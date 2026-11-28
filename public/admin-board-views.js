@@ -69,11 +69,16 @@
   }
   // The column an order lands in on a view (its key), or "" when none: the view's shop / decoration / rush filters,
   // then the first column whose steps have the order's step and whose `where` holds. The board can use it too.
-  function columnFor(def, o) {
+  // Whether the view's shop / decoration / rush filters let the order in at all.
+  function filtersHold(def, o) {
     const f = def.filters || {};
-    if (Array.isArray(f.orgIds) && f.orgIds.length && !f.orgIds.includes(o.orgId)) return "";
-    if (Array.isArray(f.decorations) && f.decorations.length && !(o.decorations || []).some(d => f.decorations.includes(d))) return "";
-    if (f.rushOnly && !factOn(o, "rush")) return "";
+    if (Array.isArray(f.orgIds) && f.orgIds.length && !f.orgIds.includes(o.orgId)) return false;
+    if (Array.isArray(f.decorations) && f.decorations.length && !(o.decorations || []).some(d => f.decorations.includes(d))) return false;
+    if (f.rushOnly && !factOn(o, "rush")) return false;
+    return true;
+  }
+  function columnFor(def, o) {
+    if (!filtersHold(def, o)) return "";
     for (const c of def.columns || []) {
       if (!(c.steps || []).includes(o.step)) continue;
       const w = c.where || {};
@@ -324,7 +329,7 @@
       root.querySelectorAll("[data-bv-count]").forEach(el => { el.textContent = ""; });
       if (st.orders) {
         const per = {}; let off = 0;
-        st.orders.forEach(o => { const k = columnFor(d.def, o); if (k) per[k] = (per[k] || 0) + 1; else if (!CLOSED.includes(o.step)) off++; });
+        st.orders.forEach(o => { const k = columnFor(d.def, o); if (k) per[k] = (per[k] || 0) + 1; else if (!CLOSED.includes(o.step) && filtersHold(d.def, o)) off++; });
         root.querySelectorAll("[data-bv-count]").forEach(el => { el.textContent = plural(per[el.dataset.bvCount] || 0, "order") + " now"; });
         counts = off ? `<div class="bv-warn">${plural(off, "open order isn't", "open orders aren't")} on this view right now.</div>` : `<div class="bv-ok">Every open order is on this view.</div>`;
       } else counts = `<div class="bv-muted">Counts show once the orders have loaded.</div>`;

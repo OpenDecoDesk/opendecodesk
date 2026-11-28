@@ -83,7 +83,7 @@ const liabRoot = (page) => page.locator("#srLiabPage");
 // Types the range into a report page's boxes: To first (an earlier To than From is the page's own error, no request),
 // then From; waits for the answer to exactly that range.
 async function setRange(page, root, action, from, to) {
-  const fromBox = root.getByLabel("From"), toBox = root.getByLabel("To");
+  const fromBox = root.getByLabel("From", { exact: true }), toBox = root.getByLabel("To", { exact: true });
   if ((await fromBox.inputValue()) === from && (await toBox.inputValue()) === to) return;
   const ans = answerOf(page, action, b => b.dateFrom === from && b.dateTo === to);
   if ((await fromBox.inputValue()) > to) {
@@ -347,8 +347,8 @@ test("Sales by…: dates, quick ranges, shop, each Group by with every column, t
   const firstBody = bodyOf((await first).request());
   expect(firstBody).toMatchObject({ action: "getSalesReport", dateFrom: today.slice(0, 8) + "01", dateTo: today, by: "customer" });
   expect(firstBody.orgId).toBeUndefined();
-  await expect(root.getByLabel("From")).toHaveValue(today.slice(0, 8) + "01");
-  await expect(root.getByLabel("To")).toHaveValue(today);
+  await expect(root.getByLabel("From", { exact: true })).toHaveValue(today.slice(0, 8) + "01");
+  await expect(root.getByLabel("To", { exact: true })).toHaveValue(today);
   await expect(root.getByRole("button", { name: "Customer", exact: true })).toHaveAttribute("aria-pressed", "true");
   const presets = root.getByRole("group", { name: "Quick ranges" }).getByRole("button");
   await expect(presets).toHaveText(["This month", `Q1 ${y}`, `Q2 ${y}`, `Q3 ${y}`, `Q4 ${y}`, String(y), String(y - 1)]);
@@ -356,19 +356,19 @@ test("Sales by…: dates, quick ranges, shop, each Group by with every column, t
   let ans = answerOf(page, "getSalesReport", b => b.dateFrom === `${y - 1}-01-01`);
   await presets.last().click();
   expect(bodyOf((await ans).request())).toMatchObject({ dateFrom: `${y - 1}-01-01`, dateTo: `${y - 1}-12-31` });
-  await expect(root.getByLabel("From")).toHaveValue(`${y - 1}-01-01`);
+  await expect(root.getByLabel("From", { exact: true })).toHaveValue(`${y - 1}-01-01`);
   await expect(presets.last()).toHaveClass(/\bon\b/);
   await expect(presets.first()).not.toHaveClass(/\bon\b/);
   ans = answerOf(page, "getSalesReport", b => b.dateFrom === `${y}-04-01`);
   await root.getByRole("button", { name: `Q2 ${y}` }).click();
   expect(bodyOf((await ans).request())).toMatchObject({ dateFrom: `${y}-04-01`, dateTo: `${y}-06-30` });
   // A date box emptied: the page's own message, nothing asked.
-  await root.getByLabel("From").fill("");
+  await root.getByLabel("From", { exact: true }).fill("");
   await expect(root.locator(".sr-body [role=alert]")).toHaveText("Choose both dates.");
   await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
   // More than three years: the server's refusal, shown on the page.
   ans = answerOf(page, "getSalesReport", b => b.dateFrom === "2021-03-01");
-  await root.getByLabel("From").fill("2021-03-01");
+  await root.getByLabel("From", { exact: true }).fill("2021-03-01");
   expect((await ans).status()).toBe(400);
   await expect(root.locator(".sr-body [role=alert]")).toHaveText("Pick at most three years.");
   await setRange(page, root, "getSalesReport", FROM, TO);
@@ -473,8 +473,8 @@ test("Sales by…: placed basis, the empty state, a load error, and an older ans
   const slow = answerOf(page, "getSalesReport", b => b.dateFrom === "2021-01-04");
   await root.getByRole("button", { name: "Show" }).click();   // Jan 4–5: no sales, held back
   const fast = answerOf(page, "getSalesReport", b => b.dateFrom === FROM && b.dateTo === TO);
-  await root.getByLabel("To").fill(TO);
-  await root.getByLabel("From").fill(FROM);
+  await root.getByLabel("To", { exact: true }).fill(TO);
+  await root.getByLabel("From", { exact: true }).fill(FROM);
   await fast;
   await expect(salesRows(page)).toHaveCount(1);
   release();
@@ -565,8 +565,8 @@ test("Profit per job: lowest margin first, the totals, est. marks, a job's cost 
   await expect(root.locator(".sr-totals")).toBeEmpty();
   await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
   // A From after the To: the page's own message, the totals cleared.
-  await root.getByLabel("From").fill("2021-02-01");
-  await root.getByLabel("To").fill("2021-01-01");
+  await root.getByLabel("From", { exact: true }).fill("2021-02-01");
+  await root.getByLabel("To", { exact: true }).fill("2021-01-01");
   await expect(root.locator(".sr-body [role=alert]")).toHaveText("The From date is after the To date.");
   await expect(root.locator(".sr-totals")).toBeEmpty();
 });
@@ -618,8 +618,8 @@ test("Gift card liability: business months, sold vs given, spent, put back, adju
   const root = liabRoot(page);
   const today = await page.evaluate(() => localToday_());
   const y = Number(today.slice(0, 4));
-  await expect(root.getByLabel("From")).toHaveValue(`${y}-01-01`);
-  await expect(root.getByLabel("To")).toHaveValue(today);
+  await expect(root.getByLabel("From", { exact: true })).toHaveValue(`${y}-01-01`);
+  await expect(root.getByLabel("To", { exact: true })).toHaveValue(today);
   await expect(root.getByLabel("Shop")).toHaveCount(0);
   await expect(root.getByRole("group", { name: "Quick ranges" }).getByRole("button")).toHaveText(["This year", String(y - 1), "This month"]);
   await setRange(page, root, "getGiftCardLiability", "2021-02-01", "2021-05-31");

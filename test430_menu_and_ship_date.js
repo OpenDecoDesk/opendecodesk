@@ -220,6 +220,10 @@ async function adminPart() {
     ok("nothing is open to start with", same(openGroups(), []));
     salesBtn.click();
     ok("a click on Sales opens it", same(openGroups(), ["Sales"]));
+    w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    ok("Escape closes it again", same(openGroups(), []));
+    salesBtn.click();
+    ok("…and a click opens it once more", same(openGroups(), ["Sales"]));
     leadsBtn.click();
     ok("a click on Leads opens Leads and closes Sales", same(openGroups(), ["Leads"]));
     leadsBtn.click();

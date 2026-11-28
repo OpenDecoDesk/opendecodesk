@@ -3319,6 +3319,15 @@ function renderAdminNav(){
     if(!window._navDropdownCloserInstalled){
       window._navDropdownCloserInstalled = true;
       document.addEventListener("click", (e) => { if(!e.target.closest(".admin-nav-group")) closeNavDropdowns(); });
+      // Escape closes an open menu dropdown (Sales, Leads and the groups) and puts focus back on its button.
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        const open = document.querySelector("#adminNav .admin-nav-group.open");
+        if (!open) return;
+        const btn = open.querySelector(":scope > button");
+        closeNavDropdowns();
+        if (btn && open.contains(document.activeElement)) btn.focus();
+      });
     }
   }
   const active = adminNavActive_();

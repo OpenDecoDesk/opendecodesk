@@ -38,12 +38,12 @@
   const dollarsToCents = (v) => {
     if (v === null || v === undefined || v === "") return null;
     const m = /^\s*\$?(\d+)(?:\.(\d{1,2}))?\s*$/.exec(String(v));
-    if (m) return Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0") || 0);
+    if (m) return Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0"));
     const n = Number(v);
     return Number.isFinite(n) ? Math.round(n * 100) : null;
   };
   const centsToDollars = (c) => (c === null || c === undefined || c === "" || !Number.isFinite(Number(c)) ? "" : (Number(c) / 100).toFixed(2));
-  const plural = (n, one, many) => n + " " + (n === 1 ? one : (many || one + "s"));
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
   const OFF_NOTE = "Turning this off hides it. Nothing is deleted. Turn it back on any time and everything is still there.";
   const LATER = (where) => "You can change this any time in Settings → Global settings → " + where + ".";
 
@@ -403,7 +403,7 @@
   function applyPreset(answers, presetId, live, ctx) {
     ctx = ctx || {};
     const p = PRESETS.find(x => x.id === presetId);
-    const a = clone(obj(answers)) || {};
+    const a = clone(obj(answers));
     a.f = obj(a.f); a.d = obj(a.d);
     if (!p) return { answers: a, dropped: [] };
     if (!cleanTypes(a.types).length) a.types = (p.types.length ? p.types : DEFAULT_TYPES).slice();
@@ -417,7 +417,7 @@
     return { answers: a, dropped };
   }
   function deepMerge(base, over) {
-    const out = clone(obj(base)) || {};
+    const out = clone(obj(base));
     for (const [k, v] of Object.entries(obj(over))) {
       out[k] = v && typeof v === "object" && !Array.isArray(v) ? deepMerge(out[k], v) : clone(v);
     }
@@ -520,7 +520,7 @@
   // "Step 2 of 4 · Question 5 of 14".
   function progress(list, id) {
     const i = Math.max(0, list.findIndex(s => s.id === id));
-    const step = list[i] || list[0];
+    const step = list[i];
     const qSteps = list.filter(s => s.kind === "questions");
     const qIndex = qSteps.findIndex(s => s.id === step.id);
     const qBefore = qSteps.slice(0, Math.max(0, qIndex)).reduce((n, s) => n + s.questions.length, 0);
@@ -558,7 +558,7 @@
     ctx = ctx || {};
     const a = obj(answers), L = liveFull(live), dd = obj(a.d), skipped = new Set(Array.isArray(ctx.skipped) ? ctx.skipped : []);
     const settings = {}, records = [], warnings = [];
-    const warn = (code, page, message, block, section) => warnings.push({ code, page: page ? (page.startsWith("d:") || page.startsWith("f:") || page === "types" ? page : "d:" + page) : "", message, block: !!block, section: section || "" });
+    const warn = (code, page, message, block, section) => warnings.push({ code, page: page.startsWith("d:") || page.startsWith("f:") || page === "types" ? page : "d:" + page, message, block: !!block, section: section || "" });
     const shown = new Set(detailPagesFor(a, live, ctx).map(p => p.id));
     // A detail page's answers count when the page is in the list and wasn't skipped.
     const page = (id) => (shown.has(id) && !skipped.has("d:" + id) ? obj(dd[id]) : null);

@@ -126,7 +126,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const pick = (el, v) => { el.value = v; fire(el, "change"); };
   const tick = (el, v) => { el.checked = v; fire(el, "change"); };
   const day = (v) => w.adminDate_(v);
-  const rowButtons = () => qa("#adminNav .admin-nav-row > button.admin-nav-btn");
+  // Phase 9's menu: Discount codes is in the Leads dropdown (Quotes, Discount codes, Email campaigns). Every page button
+  // of the row, dropdowns included, in order; and one dropdown's pages by its label.
+  const rowButtons = () => qa("#adminNav .admin-nav-row button.admin-nav-btn[data-h]");
+  const dropHashes = (label) => { const g = qa("#adminNav .admin-nav-row > .admin-nav-group").find(x => text(x.querySelector(":scope > .admin-nav-drop")) === label);
+    return g ? [...g.querySelectorAll(".admin-nav-menu button[data-h]")].map(b => b.dataset.h) : null; };
   const hashes = (btns) => btns.map(b => b.dataset.h);
   const page = () => id("dcPage");
   const listDrawn = () => !!(page() && !/Loading…/.test(id("dcBody").textContent));
@@ -143,8 +147,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   w.renderAdminNav();
   { const row = hashes(rowButtons());
     const btn = rowButtons().find(b => b.dataset.h === "discounts");
-    ok("an admin's top buttons have “Marketing” (the Discount codes page), once", row.filter(h => h === "discounts").length === 1 && !!btn && btn.textContent === "Marketing");
-    ok("…right after Quotes", row[row.indexOf("discounts") - 1] === "quotes");
+    ok("an admin's menu has “Discount codes”, once, and no “Marketing”", row.filter(h => h === "discounts").length === 1 && !!btn && btn.textContent === "Discount codes" && !/Marketing/.test(text(id("adminNav"))));
+    ok("…in the Leads dropdown, right after Quotes", row[row.indexOf("discounts") - 1] === "quotes" && same(dropHashes("Leads").slice(0, 2), ["quotes", "discounts"]));
     ok("…a button that goes to #discounts like the others", btn.dataset.adminAction === "navGo" && btn.type === "button"); }
   ok("(the built-in roles) Admin and Manager have Full on Discount codes, Back office Read, Production none",
     levelsOf("admin")["discounts.codes"] === "full" && levelsOf("manager")["discounts.codes"] === "full" && levelsOf("staff")["discounts.codes"] === "read" && levelsOf("production")["discounts.codes"] === "none");
@@ -160,10 +164,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("None on Discount codes: no button, even with everything else", !hashes(rowButtons()).includes("discounts") && hashes(rowButtons()).includes("quotes") && w.adminCanOpen_("discounts") === false);
   signInWith(withLevels("admin", { "quotes.estimates": "none" })); w.renderAdminNav();
   { const row = hashes(rowButtons());
-    ok("a role without Quotes gets Discount codes where Quotes would be: right after Customers", !row.includes("quotes") && row[row.indexOf("discounts") - 1] === "customers"); }
+    ok("a role without Quotes gets Discount codes first in Leads, right after Sales' Customers", !row.includes("quotes") && dropHashes("Leads")[0] === "discounts" && row[row.indexOf("discounts") - 1] === "customers"); }
   signInWith(withLevels("admin", { "quotes.estimates": "none", "customers.records": "none" })); w.renderAdminNav();
   { const row = hashes(rowButtons());
-    ok("…and without Customers either, right after Orders", !row.includes("customers") && row[row.indexOf("discounts") - 1] === "orders"); }
+    ok("…and without Customers either, Sales ends with Gift cards and Leads still starts with Discount codes", !row.includes("customers") && dropHashes("Leads")[0] === "discounts" && row[row.indexOf("discounts") - 1] === "giftcards"); }
   { const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));
     signInWith(Object.assign({}, nothing, { "discounts.codes": "read", "run.queue": "read" }));
     ok("a role whose first page is Discount codes lands on it, ahead of Run Order", w.adminFirstPage_() === "discounts"); }
@@ -190,7 +194,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   reset();
   w.location.hash = "#home"; await idle();
   await go();
-  ok("#discounts draws “Marketing”, the browser tab's title too, with its Discount codes tab on", text(q("#app h1")) === "Marketing" && /Marketing \(Admin\)$/.test(d.title) && hashNow() === "discounts" && text(q(".dc-tab.on")) === "Discount codes");
+  ok("#discounts draws “Discount codes”, the browser tab's title too, with no tabs (Email campaigns is its own page)", text(q("#app h1")) === "Discount codes" && /Discount codes \(Admin\)$/.test(d.title) && hashNow() === "discounts" && !q(".dc-tabs") && !q(".dc-tab"));
   ok("…lit in the menu", w.adminNavActive_() === "discounts" && rowButtons().find(b => b.dataset.h === "discounts").classList.contains("active"));
   ok("it asked for the first page: every status, every shop, 50 at a time", same(of("listDiscountCodes"), [{ action: "listDiscountCodes", q: "", org: "", status: "all", limit: 50, offset: 0 }]));
   ok("with none at all: “No discount codes yet. Make one with “+ New code”.”, no count, no pager", text(id("dcBody")) === "No discount codes yet. Make one with “+ New code”." && id("dcCount").textContent === "" && id("dcPager").innerHTML === "");

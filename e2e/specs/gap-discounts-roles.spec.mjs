@@ -23,8 +23,14 @@ const FAR = "2099-12-31";   // an expiry no run of this suite reaches
 const ACTIONS = ["listDiscountCodes", "getDiscountCode", "saveDiscountCode", "createDiscountCodes", "setDiscountCodeActive", "deleteDiscountCode"];
 
 const nav = (page) => page.getByRole("navigation", { name: "Admin" });
-const navBtn = (page) => nav(page).locator('.admin-nav-row > button[data-h="discounts"]');
-const topButtons = (page) => nav(page).locator(".admin-nav-row > button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
+// Phase 9's menu: the page is in the Leads dropdown. navBtn is its item there (in the DOM, shown once the dropdown is
+// open); clickNav opens the dropdown and chooses it. topButtons lists every page of the row, dropdowns included, in order.
+const navBtn = (page) => nav(page).locator('.admin-nav-row button[data-h="discounts"]');
+const clickNav = async (page) => {
+  await nav(page).locator(".admin-nav-row > .admin-nav-group", { has: page.locator('button[data-h="discounts"]') }).locator(".admin-nav-drop").click();
+  await clickNav(page);
+};
+const topButtons = (page) => nav(page).locator(".admin-nav-row button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
 const tryApi = (ctx, action, body) => callApi(ctx, action, body, { allowError: true, withStatus: true });
 const refused = (r, what, message = NO_ROLE) => {
   expect(r.status, what + " is refused: " + JSON.stringify(r.data)).toBe(403);
@@ -84,7 +90,7 @@ async function findRow(page, code) {
   return row;
 }
 const listShown = async (page) => {
-  await expect(page).toHaveTitle(/ — Marketing \(Admin\)$/);
+  await expect(page).toHaveTitle(/ — Discount codes \(Admin\)$/);
   await expect(page.locator("#dcPage #dcQ")).toBeVisible();
 };
 const dialog = (page) => page.locator(".admin-modal");
@@ -97,8 +103,8 @@ test("Manager: Discount codes right after Quotes; makes, changes, switches off a
   const mp = await as("manager");
   await openAdmin(mp, "home");
   const tops = await topButtons(mp);
-  expect(tops.indexOf("discounts"), "Discount codes sits right after Quotes").toBe(tops.indexOf("quotes") + 1);
-  await navBtn(mp).click();
+  expect(tops.indexOf("discounts"), "Discount codes sits right after Quotes, in Leads").toBe(tops.indexOf("quotes") + 1);
+  await clickNav(mp);
   await expect(mp).toHaveURL(/#discounts$/);
   await listShown(mp);
   await expect(mp.locator("#dcNew")).toBeVisible();
@@ -244,7 +250,7 @@ test("Back office: reads the list and a code's window with every field greyed ou
   await openAdmin(sp, "home");
   const tops = await topButtons(sp);
   expect(tops.indexOf("discounts"), "after Quotes for Back office too").toBe(tops.indexOf("quotes") + 1);
-  await navBtn(sp).click();
+  await clickNav(sp);
   await listShown(sp);
   await expect(sp.locator("#dcNew")).toBeHidden();
   await expect(sp.locator("#dcBulk")).toBeHidden();
@@ -365,7 +371,7 @@ test("A role with Discount codes at Edit makes, changes and switches off codes, 
     await expect(nav(cp)).toBeVisible();
     await openAdmin(cp, "discounts");
     await listShown(cp);
-    await expect(navBtn(cp)).toBeVisible();
+    await expect(navBtn(cp)).toHaveCount(1);
     await expect(cp.locator("#dcNew")).toBeVisible();
     await expect(cp.locator("#dcBulk")).toBeVisible();
     await cp.locator("#dcNew").click();

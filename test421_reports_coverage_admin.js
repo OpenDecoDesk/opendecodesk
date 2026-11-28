@@ -116,14 +116,14 @@ const TODAY = "2026-12-15";
     b.remove(); }
   const noteOf = (p) => { const b = box(); b.innerHTML = w.pmProfitHtml_(p); const n = text(b.querySelector(".pm-profit-note")); const est = !!b.querySelector(".sr-est"); b.remove(); return { n, est }; };
   { const plain = noteOf({ revenueCents: 1000, profitCents: 1000, costs: {} });
-    ok("not estimated and no notes: the note is only “Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet.”, no est. mark",
-      plain.n === "Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet." && !plain.est);
+    ok("not estimated and no notes: the note is only “Revenue leaves out sales tax and gift cards sold. Labor is counted when the Time clock is on.”, no est. mark",
+      plain.n === "Revenue leaves out sales tax and gift cards sold. Labor is counted when the Time clock is on." && !plain.est);
     const notes = noteOf({ revenueCents: 1000, profitCents: 1000, costs: {}, notes: ["Thread at today's price.", "  "] });
     ok("…with a note but no estimate: the note first (its full stop kept once, blank notes dropped), still no est. mark",
-      notes.n === "Thread at today's price. Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet." && !notes.est);
+      notes.n === "Thread at today's price. Revenue leaves out sales tax and gift cards sold. Labor is counted when the Time clock is on." && !notes.est);
     const est = noteOf({ revenueCents: 1000, profitCents: 1000, costs: {}, estimated: true });
     ok("…estimated without notes: “est. Part of the cost is an estimate.” and nothing after the colon",
-      est.est && est.n === "est. Part of the cost is an estimate. Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet."); }
+      est.est && est.n === "est. Part of the cost is an estimate. Revenue leaves out sales tax and gift cards sold. Labor is counted when the Time clock is on."); }
 
   // ==============================================================================================================
   console.log("\n=== Sales by… ===");

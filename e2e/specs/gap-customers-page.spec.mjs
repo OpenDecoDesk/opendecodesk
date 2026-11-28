@@ -79,25 +79,31 @@ async function saveAndRedraw(page) {
   await expect(page.locator("#custPage:not([data-e2e-old])")).toBeVisible();
   await expect(page.locator("#custForm")).toBeVisible();
 }
+// Phase 9: Customers is the last page of the menu's Sales dropdown (Orders, Gift cards, Customers).
+const salesDrop = (nav) => nav.locator(".admin-nav-row > .admin-nav-group").filter({ has: nav.page().locator(".admin-nav-drop", { hasText: /^Sales$/ }) });
+const navCustomers = (nav) => nav.locator('.admin-nav-row button[data-h="customers"]');
 const total = (page, label) => page.locator(".cust-total").filter({ has: page.locator("span", { hasText: new RegExp("^" + label + "$") }) });
 const A_DATE = /\d{1,2}\/\d{1,2}\/\d{4}/;   // the browser's own date style (the suite's Chromium is en-US)
 
 // ---- the menu and the list ---------------------------------------------------------------------------------
-test("Customers is in the menu right after Orders and opens the list: search, Show archived, + New customer, the columns", async ({ page, api }) => {
+test("Customers is in the menu's Sales dropdown after Orders and opens the list: search, Show archived, + New customer, the columns", async ({ page, api }) => {
   const t = token();
   await makeCustomer(api, { name: "Pat " + t });
   await openAdmin(page, "home");
   const nav = page.getByRole("navigation", { name: "Admin" });
-  const labels = await nav.locator(".admin-nav-row > button.admin-nav-btn").allTextContents();
-  expect(labels.indexOf("Customers"), "Customers is one of the top buttons").toBeGreaterThan(-1);
-  expect(labels.indexOf("Customers"), "right after Orders").toBe(labels.indexOf("Orders") + 1);
+  const labels = await salesDrop(nav).locator(".admin-nav-menu button.admin-nav-btn").allTextContents();
+  expect(labels.indexOf("Customers"), "Customers is one of Sales' pages").toBeGreaterThan(-1);
+  expect(labels[0], "Sales starts with Orders").toBe("Orders");
+  expect(labels[labels.length - 1], "Customers is last in Sales").toBe("Customers");
 
-  await nav.locator(".admin-nav-row").getByRole("button", { name: "Customers", exact: true }).click();
+  await salesDrop(nav).locator(".admin-nav-drop").click();
+  await salesDrop(nav).getByRole("button", { name: "Customers", exact: true }).click();
   await expect(page).toHaveURL(/#customers$/);
   await expect(page).toHaveTitle(/ — Customers \(Admin\)$/);
   await expect(pageHeading(page)).toHaveText("Customers");
   await expect(crumbs(page)).toHaveCount(0);
-  await expect(nav.locator(".admin-nav-row").getByRole("button", { name: "Customers", exact: true })).toHaveClass(/active/);
+  await expect(navCustomers(nav)).toHaveClass(/active/);
+  await expect(salesDrop(nav).locator(".admin-nav-drop")).toHaveClass(/active/);
 
   await expect(searchBox(page)).toBeVisible();
   await expect(searchBox(page)).toHaveValue("");
@@ -842,7 +848,7 @@ test("a customer's own address: #customers/<id> opens it and survives a reload; 
   await page.reload();
   await expect(page.locator(".cust-name")).toHaveText("Pat " + t);
   await expect(page).toHaveURL(new RegExp("#customers/" + id + "$"));
-  await expect(page.getByRole("navigation", { name: "Admin" }).locator(".admin-nav-row").getByRole("button", { name: "Customers", exact: true })).toHaveClass(/active/);
+  await expect(navCustomers(page.getByRole("navigation", { name: "Admin" }))).toHaveClass(/active/);
 
   // The address the order pages link to.
   await page.goto("about:blank");
@@ -890,10 +896,12 @@ test("on a phone (390×844): Customers is in ☰ Menu, the list is a card per cu
   const nav = page.getByRole("navigation", { name: "Admin" });
   await expect(nav.locator(".admin-nav-row")).toBeHidden();
   await nav.getByRole("button", { name: "Menu" }).click();
-  const sheetTop = nav.locator(".admin-nav-sheet-top").getByRole("button");
-  const labels = await sheetTop.allTextContents();
-  expect(labels.indexOf("Customers")).toBe(labels.indexOf("Orders") + 1);
-  await nav.locator(".admin-nav-sheet-top").getByRole("button", { name: "Customers", exact: true }).click();
+  // The sheet's Sales group, as the row's dropdown: Orders first, Customers last.
+  const sheetSales = nav.locator(".admin-nav-sheet-group").filter({ has: nav.page().locator(".admin-nav-label", { hasText: /^Sales$/ }) });
+  const labels = await sheetSales.getByRole("button").allTextContents();
+  expect(labels[0]).toBe("Orders");
+  expect(labels[labels.length - 1]).toBe("Customers");
+  await sheetSales.getByRole("button", { name: "Customers", exact: true }).click();
   await expect(page).toHaveURL(/#customers$/);
   await expect(nav.locator(".admin-nav-current")).toHaveText("Customers");
   await expect(searchBox(page)).toBeVisible();
@@ -970,7 +978,9 @@ test("Customers: reached by keyboard from the menu, draws its page, no console e
   const nav = page.getByRole("navigation", { name: "Admin" });
   const startTitle = await page.title();
   await nav.getByRole("button", { name: "Home", exact: true }).first().focus();
-  await tabTo(page, nav.locator(".admin-nav-row").getByRole("button", { name: "Customers", exact: true }));
+  await tabTo(page, salesDrop(nav).locator(".admin-nav-drop"));
+  await page.keyboard.press("Enter");
+  await tabTo(page, salesDrop(nav).getByRole("button", { name: "Customers", exact: true }));
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#customers$/);
   await expect(page).not.toHaveTitle(startTitle, { timeout: 5000 });
@@ -1069,7 +1079,7 @@ test("Back office edits a customer but not the exemption; Production and Read on
     // Production (Read): the list and the customer, nothing to change them with.
     const pp = await as("production");
     await openAdmin(pp, "customers");
-    await expect(pp.getByRole("navigation", { name: "Admin" }).locator(".admin-nav-row").getByRole("button", { name: "Customers", exact: true })).toBeVisible();
+    await expect(navCustomers(pp.getByRole("navigation", { name: "Admin" }))).toHaveCount(1);
     await expect(searchBox(pp)).toBeVisible();
     await expect(pp.getByRole("button", { name: "+ New customer" })).toBeHidden();
     await search(pp, t);
@@ -1093,7 +1103,7 @@ test("Back office edits a customer but not the exemption; Production and Read on
     // and the server refuses its changes.
     const vp = await as("viewer");
     await openAdmin(vp, "customers");
-    await expect(vp.getByRole("navigation", { name: "Admin" }).locator(".admin-nav-row").getByRole("button", { name: "Customers", exact: true })).toBeVisible();
+    await expect(navCustomers(vp.getByRole("navigation", { name: "Admin" }))).toHaveCount(1);
     await search(vp, t);
     await expect(row(vp, id)).toBeVisible();
     await expect(vp.getByRole("button", { name: "+ New customer" })).toBeHidden();

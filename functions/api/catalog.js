@@ -554,6 +554,9 @@ export async function onRequestGet(context){
       salesTaxMode: ((catalogData.globalSettings || {}).salesTax || {}).taxMode === "exclusive" ? "exclusive" : "inclusive",
       // The rush fee this shop offers (migrations/0082): its own rule, else the global one; null = no rush.
       rush: org.rushOffer || null,
+      // The cart's "Soonest ship date" (phase 9): only when the shop has it ticked AND Scheduling is on. The date itself
+      // comes from /api/orders estimateShipDate, worked out on the work already in; it never blocks checkout.
+      shipEstimate: org.showShipEstimate === true && features.scheduling !== false,
       // The shop's fundraiser (migrations/0110), only as the sentence under its heading and only when it's to be shown;
       // left out otherwise. It's inside the prices, so nothing in the cart depends on it.
       ...(fundraiserText ? { fundraiser: { text: fundraiserText } } : {}),

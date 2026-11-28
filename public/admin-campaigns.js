@@ -1,15 +1,16 @@
-// The Discount codes page's Email campaigns tab (migrations/0117). admin.js loads this file (and public/campaign-render.js,
-// the renderer the server sends with) the first time #discounts/campaigns is opened: ensureCampaignsPage_.
-//   #discounts/campaigns          the list: each campaign's theme, discount, audience, where it stands and how it did
-//   #discounts/campaigns/new      a new campaign (admin.js's _campaignPreset can pick a discount code for it)
-//   #discounts/campaigns/<id>     one campaign: the editor while it's a draft, else where it stands
+// The Email campaigns page (migrations/0117; the menu's Leads → Email campaigns since phase 9, once a tab of the Discount
+// codes page — admin.js sends the old #discounts/campaigns… addresses here). admin.js loads this file (and
+// public/campaign-render.js, the renderer the server sends with) the first time #campaigns is opened: ensureCampaignsPage_.
+//   #campaigns          the list: each campaign's theme, discount, audience, where it stands and how it did
+//   #campaigns/new      a new campaign (admin.js's _campaignPreset can pick a discount code for it)
+//   #campaigns/<id>     one campaign: the editor while it's a draft, else where it stands
 // The editor has four steps: who gets it (shops, the last order, how many orders, typed addresses — counted live by the
 // server), the email (a theme, then blocks: banner, heading, text, discount code, button, products, picture, divider,
 // space — or HTML written by hand), the discount (none, one code, or a code for each person) and sending (a test, now,
 // or at a time). A draft saves itself as it changes.
 //
 // A classic script like admin.js and admin-quotes.js: it uses admin.js's helpers as they are (adminApi_, adminSetHash,
-// adminTitle_, adminPageHead_, inventoryModal_, askConfirm_, adminCan_, adminDate_, adminOrgs, bizName_, dcTabsHtml_,
+// adminTitle_, adminPageHead_, inventoryModal_, askConfirm_, adminCan_, adminDate_, adminOrgs, bizName_,
 // _campaignPreset) and storefront.js's (escapeHtml, showToast). It adds one global, renderCampaigns(app, sub).
 (function () {
   "use strict";
@@ -46,13 +47,12 @@
     return "None";
   }
   function head(sub) {
-    return adminPageHead_("Marketing", { crumbs: sub ? [{ label: "Marketing", hash: "discounts" }, { label: "Email campaigns", hash: "discounts/campaigns" }, { label: sub }] : undefined })
-      + (typeof dcTabsHtml_ === "function" ? dcTabsHtml_("campaigns") : "");
+    return adminPageHead_("Email campaigns", { crumbs: sub ? [{ label: "Email campaigns", hash: "campaigns" }, { label: sub }] : undefined });
   }
 
   // ---- The list -------------------------------------------------------------------------------------------------
   async function renderList(app) {
-    const hash = "discounts/campaigns";
+    const hash = "campaigns";
     adminSetHash(hash);
     document.title = adminTitle_("Email campaigns");
     app.innerHTML = `${head()}
@@ -83,7 +83,7 @@
             const result = c.status === "draft" ? "Edited " + adminDate_(c.updatedAt) : c.status === "scheduled" ? "Sends " + when(c.scheduledAt)
               : `${plural(c.counts.sent, "sent")}${c.counts.failed ? " · " + c.counts.failed + " failed" : ""}${c.counts.queued ? " · " + c.counts.queued + " to go" : ""}${c.discount.mode !== "none" ? " · " + plural(c.codesUsed || 0, "code used", "codes used") : ""}`;
             return `<tr class="cust-row" data-cmp-row="${i}">
-              <td class="stack-title"><span class="cmp-swatch" style="background:${esc(th.bg)}"></span><a class="cust-link" href="#discounts/campaigns/${c.id}">${esc(c.name || c.subject || "Untitled campaign")}</a></td>
+              <td class="stack-title"><span class="cmp-swatch" style="background:${esc(th.bg)}"></span><a class="cust-link" href="#campaigns/${c.id}">${esc(c.name || c.subject || "Untitled campaign")}</a></td>
               <td>${esc(discountText(c))}</td>
               <td class="cust-num">${c.counts.total ? c.counts.total.toLocaleString("en-US") : "—"}</td>
               <td>${statusTag(c.status)}</td>
@@ -96,9 +96,9 @@
     }
     root.addEventListener("change", (e) => { if (e.target.id === "cmpFilter") { listFilter = e.target.value; load(); } });
     root.addEventListener("click", (e) => {
-      if (e.target.closest("#cmpNew")) { location.hash = "discounts/campaigns/new"; return; }
+      if (e.target.closest("#cmpNew")) { location.hash = "campaigns/new"; return; }
       const row = e.target.closest("tr[data-cmp-row]");
-      if (row && !e.target.closest("a")) { const c = rows[Number(row.dataset.cmpRow)]; if (c) location.hash = "discounts/campaigns/" + c.id; }
+      if (row && !e.target.closest("a")) { const c = rows[Number(row.dataset.cmpRow)]; if (c) location.hash = "campaigns/" + c.id; }
     });
     await load();
   }
@@ -119,7 +119,7 @@
     else {
       try { c = (await adminApi_({ action: "getCampaign", id: sub })).campaign; }
       catch (e) {
-        adminSetHash("discounts/campaigns/" + sub);
+        adminSetHash("campaigns/" + sub);
         app.innerHTML = head("Campaign") + `<div class="admin-panel"><div class="cust-err" role="alert">${esc(e.message)}</div></div>`;
         return;
       }
@@ -134,7 +134,7 @@
 
   // Where a campaign stands (scheduled, sending, sent, canceled — or a draft for someone who can't edit), with its email.
   function renderStatus(app, c) {
-    const hash = "discounts/campaigns/" + c.id;
+    const hash = "campaigns/" + c.id;
     adminSetHash(hash);
     document.title = adminTitle_(c.name || "Email campaign");
     const draw = () => {
@@ -174,11 +174,11 @@
         try { c = (await adminApi_({ action: "saveCampaign", campaign: c })).campaign; renderEditor(document.getElementById("app") || r.parentNode, c); } catch (e) { showToast(e.message, true); }
       });
       on("cmpCopy", async () => {
-        try { const d = await adminApi_({ action: "copyCampaign", id: c.id }); showToast("Copied. It's a new draft."); location.hash = "discounts/campaigns/" + d.campaign.id; } catch (e) { showToast(e.message, true); }
+        try { const d = await adminApi_({ action: "copyCampaign", id: c.id }); showToast("Copied. It's a new draft."); location.hash = "campaigns/" + d.campaign.id; } catch (e) { showToast(e.message, true); }
       });
       on("cmpDelete", async () => {
         if (!(await askConfirm_("Delete this campaign? It was never sent.", { confirmLabel: "Delete", danger: true }))) return;
-        try { await adminApi_({ action: "deleteCampaign", id: c.id }); showToast("Campaign deleted."); location.hash = "discounts/campaigns"; } catch (e) { showToast(e.message, true); }
+        try { await adminApi_({ action: "deleteCampaign", id: c.id }); showToast("Campaign deleted."); location.hash = "campaigns"; } catch (e) { showToast(e.message, true); }
       });
     }
     // While it sends and this page is open, the next few go every few seconds (the hourly run or the program's timer
@@ -207,7 +207,7 @@
 
   // ---- The editor -----------------------------------------------------------------------------------------------
   function renderEditor(app, c) {
-    let hash = c.id ? "discounts/campaigns/" + c.id : "discounts/campaigns/new";
+    let hash = c.id ? "campaigns/" + c.id : "campaigns/new";
     adminSetHash(hash);
     document.title = adminTitle_(c.name || "New email campaign");
     const st = { step: "who", sel: 0, view: "desktop", saving: false, savedAt: null, dirty: false, saveTimer: null, hist: [], fut: [], codes: null, products: {}, audienceSeq: 0 };
@@ -251,7 +251,7 @@
         const d = await adminApi_({ action: "saveCampaign", campaign: { id: c.id, name: c.name, subject: c.subject, preheader: c.preheader, theme: c.theme, design: c.design, audience: c.audience, discount: c.discount } });
         if (!c.id && d.campaign) {
           c.id = d.campaign.id;
-          hash = "discounts/campaigns/" + c.id;
+          hash = "campaigns/" + c.id;
           _currentAdminHash = hash;
           history.replaceState(null, "", "#" + hash);
         }

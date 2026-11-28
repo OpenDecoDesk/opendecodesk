@@ -864,6 +864,7 @@ export async function createOrg(db, o) {
       o.designImageShirt || "", o.designImageCap || "", o.designImageDetail || "",
       now, now
     ).run();
+  if (o.showShipEstimate) await db.prepare("UPDATE orgs SET showShipEstimate=1 WHERE orgId=?").bind(o.orgId).run();   // migrations/0122
 }
 
 // Written separately from updateOrg on purpose: updateOrg overwrites every
@@ -906,6 +907,8 @@ export async function updateOrg(db, orgId, o) {
       o.designImageShirt || "", o.designImageCap || "", o.designImageDetail || "",
       now, orgId
     ).run();
+  // migrations/0122: only when the form sends it, so a caller that doesn't know the tick never clears it.
+  if (o.showShipEstimate !== undefined) await db.prepare("UPDATE orgs SET showShipEstimate=? WHERE orgId=?").bind(o.showShipEstimate ? 1 : 0, orgId).run();
 }
 
 // ---- Delivery / pickup options per shop (migrations/0045) ---------------------------------------
@@ -1239,6 +1242,8 @@ function parseOrg_(row) {
     taxExemptExpires: row.taxExemptExpires || "",
     // Fundraiser (migrations/0110): parsed (percent / dollars), or null = none — and on a database from before 0110.
     fundraiser: parseFundraiser_(row.fundraiserJson),
+    // migrations/0122: the cart shows the soonest predicted ship date (only with the scheduling feature on).
+    showShipEstimate: !!Number(row.showShipEstimate),
     designImages: {
       shirt: row.designImageShirt || "",
       cap: row.designImageCap || "",
@@ -4079,8 +4084,11 @@ export async function getUserPrefs(db, id) {
     return v && typeof v === "object" && !Array.isArray(v) ? v : {};
   } catch (e) { if (/no such column/i.test(String(e && e.message)) || e instanceof SyntaxError) return {}; throw e; }
 }
-// Only what we know is kept: { home: { hidden: [known block keys] } }. Returns the cleaned value, or null when
-// `patch` isn't usable. Unknown top-level keys are dropped; keys it doesn't name keep their stored value.
+// The Run order's "Order by" choices (admin.js RUN_SORTS_), kept on the account since migrations/0122.
+export const RUN_ORDER_SORTS = ["due", "order", "customer", "type", "blank"];
+// Only what we know is kept: { home: { hidden: [known block keys] }, runorder: { type: "all" | a decoration key,
+// sort: a RUN_ORDER_SORTS key } }. Returns the cleaned value, or null when `patch` isn't usable. Unknown top-level keys
+// are dropped; keys it doesn't name keep their stored value (a runorder part left out keeps its stored value too).
 export function cleanUserPrefs(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null;
   const out = {};
@@ -4089,12 +4097,21 @@ export function cleanUserPrefs(patch) {
     if (!h || typeof h !== "object" || !Array.isArray(h.hidden)) return null;
     out.home = { hidden: HOME_BLOCKS.filter(k => h.hidden.includes(k)) };
   }
+  if ("runorder" in patch) {
+    const r = patch.runorder;
+    if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+    out.runorder = {};
+    if (r.type === "all" || DECORATION_KEYS.includes(r.type)) out.runorder.type = r.type;
+    if (RUN_ORDER_SORTS.includes(r.sort)) out.runorder.sort = r.sort;
+  }
   return out;
 }
 export async function saveUserPrefs(db, id, patch) {
   const clean = cleanUserPrefs(patch);
   if (!clean) return { error: "Those settings aren't in a form that can be saved." };
-  const merged = Object.assign(await getUserPrefs(db, id), clean);
+  const stored = await getUserPrefs(db, id);
+  if (clean.runorder) clean.runorder = Object.assign({}, stored.runorder && typeof stored.runorder === "object" ? stored.runorder : {}, clean.runorder);
+  const merged = Object.assign(stored, clean);
   const json = JSON.stringify(merged);
   if (json.length > USER_PREFS_MAX) return { error: "Those settings are too big to save." };
   await db.prepare("UPDATE users SET prefs = ? WHERE id = ?").bind(json, Number(id)).run();
@@ -4106,7 +4123,11 @@ export async function getUserByEmail(db, email) {
 }
 
 export async function listUsers(db) {
-  const { results } = await db.prepare(`SELECT ${USER_COLUMNS} FROM users ORDER BY status = 'disabled', role <> 'admin', role <> 'manager', name COLLATE NOCASE, id`).all();
+  // hourlyRateCents (migrations/0122) comes along where the column exists; a database from before it lists without it.
+  const order = "ORDER BY status = 'disabled', role <> 'admin', role <> 'manager', name COLLATE NOCASE, id";
+  try { const { results } = await db.prepare(`SELECT ${USER_COLUMNS}, hourlyRateCents FROM users ${order}`).all(); return results || []; }
+  catch (e) { if (!/no such column/i.test(String(e && e.message))) throw e; }
+  const { results } = await db.prepare(`SELECT ${USER_COLUMNS} FROM users ${order}`).all();
   return results || [];
 }
 
@@ -4299,14 +4320,21 @@ export const FEATURES = [
   { key: "giftCards", label: "Gift cards",
     description: "Gift cards: staff issue a card (a 16-character number, emailed to the person it's for), customers can buy one online when Global settings allows it, and a card's balance pays part or all of an order — at checkout, on a Local sale, on the order page or on the invoice page — across as many orders as it takes. A gift card is a payment, not a discount, so it works alongside a discount code. Cards never expire and can't be cashed out; unspent balances are a liability, not revenue. Off: the Gift cards page is hidden, the checkout has no gift card box or Gift cards button and a card can't be spent." },
   { key: "emailCampaigns", label: "Email campaigns",
-    description: "Marketing emails to your customers from the Discount codes page: pick who gets one (shops, when they last ordered, how many orders, or addresses you type), start from a holiday theme, add a discount code, and send now or later. The checkout and Local sale get a box, ticked by default, for customers to say yes to shop news and discounts, and every email has a way to unsubscribe. The tab shows once email is set up. Off: the tab and the box are hidden and nothing is sent." },
+    description: "Marketing emails to your customers from the Email campaigns page (Leads → Email campaigns): pick who gets one (shops, when they last ordered, how many orders, or addresses you type), start from a holiday theme, add a discount code, and send now or later. The checkout and Local sale get a box, ticked by default, for customers to say yes to shop news and discounts, and every email has a way to unsubscribe. The page shows once email is set up. Off: the page and the box are hidden and nothing is sent." },
   // The one switch that starts OFF (FEATURES_OFF_UNLESS_ON_): a new install, and one that never saved it, doesn't have it.
   { key: "ownGarments", label: "Customer-supplied garments",
     description: "Contract work on garments the customer brings: on a Local sale, a quote or an order's Edit items a line can be marked “Customer's own garment”. Such a line never orders or uses a blank and has no blank cost; its garments are checked in by size with their condition (and a printable slip with your waiver line), and production waits for the check-in. Off: the tick is hidden and lines can't be marked; lines marked earlier keep their mark." },
+  // Phase 9 (migrations/0122): the shop floor.
+  { key: "scheduling", label: "Scheduling and capacity",
+    description: "A capacity calendar: the people and machines you have, their hours each weekday and days off, and every open order line placed on them in 10, 15 or 20-minute chunks (each job rounded up), with late jobs flagged. Shops can also show the soonest ship date in the cart. Off: the Capacity calendar page is hidden and no shop shows a ship date." },
+  { key: "supplies", label: "Supplies stock",
+    description: "Backing, bobbins, needles, thread, ink and other supplies counted as stock with reorder levels: receive them at a cost, count them, and set how much each piece uses so making a piece takes them out of stock and its cost into profit. Off: the Supplies page is hidden and making pieces uses no supplies." },
+  { key: "timeClock", label: "Time clock",
+    description: "Staff clock in and out from the menu bar, time on each job is recorded from the Run order's Start and Mark made, and each person's hourly rate turns job time into labor cost in profit per job. Managers see and fix timesheets. Off: no clock button, no time is recorded and labor isn't counted." },
 ];
 const FEATURE_KEYS_ = FEATURES.map(f => f.key);
-// The switches that are off until ticked (migrations/0121): missing counts as off for these, as on for every other.
-const FEATURES_OFF_UNLESS_ON_ = ["ownGarments"];
+// The switches that are off until ticked (migrations/0121, 0122): missing counts as off for these, as on for every other.
+const FEATURES_OFF_UNLESS_ON_ = ["ownGarments", "timeClock"];
 // The waiver line on the garment check-in slip, saved with the switches (features.ownGarmentsWaiver).
 export const OWN_GARMENTS_WAIVER_DEFAULT = "Customer's garments are decorated at the customer's risk; we're not responsible for garments damaged in normal production.";
 export const OWN_GARMENTS_WAIVER_MAX = 1000;
@@ -6744,7 +6772,9 @@ function parseMachine_(row, hoopIds, needles) {
     macAddress: row.macAddress || "", verifiedAt: row.verifiedAt || "",
     currentHoopId: row.currentHoopId == null ? null : Number(row.currentHoopId),
     notes: row.notes || "", hoopIds: hoopIds || [], needles: needles || {},
-    stitchCount: Number(row.stitchCount) || 0, runSeconds: Number(row.runSeconds) || 0, counterUpdatedAt: row.counterUpdatedAt || "" };
+    stitchCount: Number(row.stitchCount) || 0, runSeconds: Number(row.runSeconds) || 0, counterUpdatedAt: row.counterUpdatedAt || "",
+    // migrations/0122: speed (null = the Scheduling default) and heads, for the capacity plan
+    stitchesPerMinute: row.stitchesPerMinute == null ? null : Number(row.stitchesPerMinute), heads: Number(row.heads) || 1 };
 }
 
 // The MAC is the machine's stable identity; normalize for comparison (lowercase, no separators)
@@ -6795,6 +6825,18 @@ export async function saveMachine(db, fields) {
   const macAddress = String(fields.macAddress || "").slice(0, 100);
   const needleCount = Math.max(1, Math.floor(Number(fields.needleCount) || 1));
   const currentHoopId = fields.currentHoopId != null && fields.currentHoopId !== "" ? Number(fields.currentHoopId) : null;
+  // migrations/0122: speed and heads, only when passed (other callers leave them as they are). Blank speed = the
+  // Scheduling setting's default.
+  const bad = (m) => { const e = new Error(m); e.userFacing = true; return e; };
+  let spm, heads;
+  if (fields.stitchesPerMinute !== undefined) {
+    spm = fields.stitchesPerMinute === null || fields.stitchesPerMinute === "" ? null : Number(fields.stitchesPerMinute);
+    if (spm !== null && !(Number.isInteger(spm) && spm >= 50 && spm <= 3000)) throw bad("Stitches per minute must be a whole number from 50 to 3,000 (or blank)");
+  }
+  if (fields.heads !== undefined) {
+    heads = fields.heads === null || fields.heads === "" ? 1 : Number(fields.heads);
+    if (!(Number.isInteger(heads) && heads >= 1 && heads <= 50)) throw bad("Heads must be a whole number from 1 to 50");
+  }
   let id;
   if (fields.id) {
     id = Number(fields.id);
@@ -6805,6 +6847,8 @@ export async function saveMachine(db, fields) {
       .bind(name, needleCount, ipAddress, embDir, macAddress, currentHoopId, notes, now, now).run();
     id = Number(r.meta && r.meta.last_row_id) || 0;
   }
+  if (spm !== undefined) await db.prepare("UPDATE machines SET stitchesPerMinute=? WHERE id=?").bind(spm, id).run();
+  if (heads !== undefined) await db.prepare("UPDATE machines SET heads=? WHERE id=?").bind(heads, id).run();
   if (Array.isArray(fields.hoopIds)) {
     await db.prepare("DELETE FROM machine_hoops WHERE machineId=?").bind(id).run();
     const hoopIds = [...new Set(fields.hoopIds.map(Number).filter(Boolean))];
@@ -7918,6 +7962,9 @@ async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
     for (const tid of seen.keys()) stmts.push(db.prepare(`UPDATE transfers SET quantity = (SELECT COALESCE(SUM(qtyDelta), 0) FROM transfer_movements WHERE transferId = ? AND voidedAt IS NULL), updatedAt = ?
         WHERE id = ? AND ${stillAt}`).bind(tid, now, tid, id, fromQty));
   }
+  // Supplies (migrations/0122): each piece made uses what the usage rules say, at the supply's average cost, in this same
+  // batch and on the same condition. Stock may go below zero — making a piece is never held up by supplies.
+  for (const st of await supplyConsumeStmts_(db, item, pieces, stillAt, [id, fromQty], at)) stmts.push(st);
   stmts.push(db.prepare("UPDATE order_items SET manufacturedQty = ? WHERE id = ? AND cancelDate IS NULL AND COALESCE(manufacturedQty,0) = ?")
     .bind(toQty, id, fromQty));
   const res = await db.batch(stmts);
@@ -10256,6 +10303,405 @@ async function getOtherDecorationCards_(db) {
     }
   }
   return cards;
+}
+
+// ---- Scheduling and capacity (phase 9, migrations/0122) -------------------------------------------------------
+// What the planner (functions/_lib/capacity.js — db.js can't import it: orders.js and catalog.js do, passing these
+// plain answers in) works from: the Scheduling setting, the people and machines with their usual hours, their days
+// that differ (exceptions), and the open work as jobs. The plan itself is worked out on every read, never stored.
+
+// The Scheduling setting (global_settings "capacity"). Keep in step with capacity.js DEFAULT_CAPACITY_SETTINGS (named apart so test glue can load both files).
+export const CAPACITY_SETTINGS_DEFAULTS = {
+  chunkMinutes: 15,
+  typeMinutes: {
+    embroidery: { setup: 10, perPiece: 0 },   // the machine time (stitches ÷ speed) covers the sewing
+    dtf: { setup: 5, perPiece: 0.5 },
+    screenprint: { setup: 30, perPiece: 0.5 },
+    vinyl: { setup: 5, perPiece: 2 },
+    dtg: { setup: 5, perPiece: 2 },
+    sublimation: { setup: 5, perPiece: 1.5 },
+  },
+  defaultPeopleMinutes: 2,
+  defaultStitchesPerMinute: 700,
+  blankLeadDays: 5,
+  shipDays: ["mon", "tue", "wed", "thu", "fri"],
+  planWeeks: 6,
+};
+export const CAPACITY_CHUNKS = [10, 15, 20];
+export const CAPACITY_WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const CAPACITY_DAY_NAMES_ = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
+const CAPACITY_DAY_RE_ = /^\d{4}-\d{2}-\d{2}$/;
+const capacityError_ = (m) => { const e = new Error(m); e.userFacing = true; return e; };
+const capacityNum_ = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const decorationLabel_ = (k) => (DECORATION_TYPES.find(t => t.key === k) || {}).label || k;
+const capacityDay_ = (d) => CAPACITY_DAY_RE_.test(String(d || "")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+
+// Whatever was saved, with anything missing or unreadable taken from the defaults (every type has its minutes).
+function normalizeCapacitySettings_(v) {
+  const d = CAPACITY_SETTINGS_DEFAULTS, s = v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  const tm = s.typeMinutes && typeof s.typeMinutes === "object" ? s.typeMinutes : {};
+  const typeMinutes = {};
+  for (const k of DECORATION_KEYS) {
+    const def = d.typeMinutes[k] || { setup: 0, perPiece: 0 }, got = tm[k] && typeof tm[k] === "object" ? tm[k] : {};
+    typeMinutes[k] = { setup: Math.max(0, capacityNum_(got.setup, def.setup)), perPiece: Math.max(0, capacityNum_(got.perPiece, def.perPiece)) };
+  }
+  const shipDays = Array.isArray(s.shipDays) ? CAPACITY_WEEKDAYS.filter(w => s.shipDays.includes(w)) : [];
+  return {
+    chunkMinutes: CAPACITY_CHUNKS.includes(s.chunkMinutes) ? s.chunkMinutes : d.chunkMinutes,
+    typeMinutes,
+    defaultPeopleMinutes: Math.max(0, capacityNum_(s.defaultPeopleMinutes, d.defaultPeopleMinutes)),
+    defaultStitchesPerMinute: Math.max(1, capacityNum_(s.defaultStitchesPerMinute, d.defaultStitchesPerMinute)),
+    blankLeadDays: Math.max(0, Math.floor(capacityNum_(s.blankLeadDays, d.blankLeadDays))),
+    shipDays: shipDays.length ? shipDays : d.shipDays.slice(),
+    planWeeks: Math.min(12, Math.max(1, Math.floor(capacityNum_(s.planWeeks, d.planWeeks)))),
+  };
+}
+export async function getCapacitySettings(db) {
+  return normalizeCapacitySettings_(await getSettingJson_(db, "capacity", null));
+}
+// The build step (see writeSettingBuilds): the fields passed replace the saved ones (typeMinutes per type and per
+// field); one left out keeps its value. Checks everything first and writes nothing on a refusal (userFacing).
+export async function buildCapacitySettings(db, v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw pricingError_("The scheduling settings aren't readable");
+  const next = JSON.parse(JSON.stringify(await getCapacitySettings(db)));
+  const numIn = (x, lo, hi, msg, whole) => {
+    const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
+    if (typeof n !== "number" || !Number.isFinite(n) || n < lo || n > hi || (whole && !Number.isInteger(n))) throw pricingError_(msg);
+    return whole ? n : Math.round(n * 100) / 100;
+  };
+  if (v.chunkMinutes !== undefined) {
+    const c = Number(v.chunkMinutes);
+    if (!CAPACITY_CHUNKS.includes(c)) throw pricingError_("A chunk must be 10, 15 or 20 minutes");
+    next.chunkMinutes = c;
+  }
+  if (v.typeMinutes !== undefined) {
+    if (!v.typeMinutes || typeof v.typeMinutes !== "object" || Array.isArray(v.typeMinutes)) throw pricingError_("The minutes per decoration type aren't readable");
+    for (const [k, t] of Object.entries(v.typeMinutes)) {
+      if (!DECORATION_KEYS.includes(k)) throw pricingError_("Unknown decoration type: " + String(k).slice(0, 40));
+      if (!t || typeof t !== "object" || Array.isArray(t)) throw pricingError_(decorationLabel_(k) + ": the minutes aren't readable");
+      if (t.setup !== undefined) next.typeMinutes[k].setup = numIn(t.setup, 0, 600, decorationLabel_(k) + ": setup must be 0 to 600 minutes");
+      if (t.perPiece !== undefined) next.typeMinutes[k].perPiece = numIn(t.perPiece, 0, 120, decorationLabel_(k) + ": minutes per piece must be 0 to 120");
+    }
+  }
+  if (v.defaultPeopleMinutes !== undefined) next.defaultPeopleMinutes = numIn(v.defaultPeopleMinutes, 0, 600, "Handling minutes per piece must be 0 to 600");
+  if (v.defaultStitchesPerMinute !== undefined) next.defaultStitchesPerMinute = numIn(v.defaultStitchesPerMinute, 50, 3000, "Stitches per minute must be a whole number from 50 to 3,000", true);
+  if (v.blankLeadDays !== undefined) next.blankLeadDays = numIn(v.blankLeadDays, 0, 60, "Days to get blanks must be a whole number from 0 to 60", true);
+  if (v.shipDays !== undefined) {
+    if (!Array.isArray(v.shipDays) || !v.shipDays.length || v.shipDays.some(w => !CAPACITY_WEEKDAYS.includes(w))) throw pricingError_("Tick at least one day you ship on");
+    next.shipDays = CAPACITY_WEEKDAYS.filter(w => v.shipDays.includes(w));
+  }
+  if (v.planWeeks !== undefined) next.planWeeks = numIn(v.planWeeks, 1, 12, "Weeks to plan ahead must be a whole number from 1 to 12", true);
+  return { value: next, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('capacity', ?)").bind(JSON.stringify(next))] };
+}
+export async function setCapacitySettings(db, v) {
+  const b = await buildCapacitySettings(db, v);
+  await writeSettingBuilds(db, [b]);
+  return b.value;
+}
+
+// ---- Capacity resources: the people and machines that work, and their usual minutes per weekday ----
+function capacityWeek_(raw) {
+  const w = typeof raw === "string" ? tryParse_(raw, {}) : raw;
+  const out = {};
+  for (const d of CAPACITY_WEEKDAYS) { const n = Number(w && w[d]); out[d] = Number.isFinite(n) && n > 0 ? Math.min(1440, Math.round(n)) : 0; }
+  return out;
+}
+function parseCapacityResource_(r) {
+  const kind = r.kind === "machine" ? "machine" : "person";
+  const types = tryParse_(r.decorationTypes, []);
+  const week = capacityWeek_(r.weekJson);
+  return {
+    id: Number(r.id), kind, name: r.name || "",
+    userId: r.userId == null ? null : Number(r.userId), userName: r.userName || r.userEmail || "",
+    machineId: r.machineId == null ? null : Number(r.machineId), machineName: r.machineName || "",
+    stitchesPerMinute: r.machineSpm == null ? null : Number(r.machineSpm), heads: r.machineHeads == null ? 1 : Number(r.machineHeads) || 1,
+    decorationTypes: kind === "machine" && Array.isArray(types) ? DECORATION_KEYS.filter(k => types.includes(k)) : [],
+    weekJson: week, minutesPerWeek: Object.values(week).reduce((a, b) => a + b, 0),
+    active: !!Number(r.active), sortOrder: Number(r.sortOrder) || 0, createdAt: r.createdAt || "",
+  };
+}
+// People first, then machines, each in their order. `includeInactive` adds the deleted ones (active false).
+export async function listCapacityResources(db, { includeInactive = false } = {}) {
+  try {
+    const { results } = await db.prepare(
+      `SELECT r.*, u.name AS userName, u.email AS userEmail, m.name AS machineName, m.stitchesPerMinute AS machineSpm, m.heads AS machineHeads
+       FROM capacity_resources r LEFT JOIN users u ON u.id = r.userId LEFT JOIN machines m ON m.id = r.machineId
+       WHERE ? = 1 OR r.active = 1
+       ORDER BY (r.kind = 'machine'), r.sortOrder, r.id`).bind(includeInactive ? 1 : 0).all();
+    return (results || []).map(parseCapacityResource_);
+  } catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; }   // before migrations/0122
+}
+async function getCapacityResource_(db, id) {
+  const r = await db.prepare(
+    `SELECT r.*, u.name AS userName, u.email AS userEmail, m.name AS machineName, m.stitchesPerMinute AS machineSpm, m.heads AS machineHeads
+     FROM capacity_resources r LEFT JOIN users u ON u.id = r.userId LEFT JOIN machines m ON m.id = r.machineId WHERE r.id = ?`).bind(Number(id)).first();
+  return r ? parseCapacityResource_(r) : null;
+}
+// Adds (no id) or changes one: { id?, kind, name, userId?, machineId?, decorationTypes (machines), weekJson (or week):
+// { mon: minutes, … } 0–1440 each, sortOrder? }. A person has no decoration types. Returns the saved resource.
+export async function saveCapacityResource(db, v) {
+  if (!v || typeof v !== "object") throw capacityError_("The resource isn't readable");
+  const id = v.id != null && v.id !== "" ? Number(v.id) : null;
+  const cur = id != null ? await getCapacityResource_(db, id) : null;
+  if (id != null && !cur) throw capacityError_("That person or machine isn't there any more");
+  const kind = v.kind === undefined && cur ? cur.kind : v.kind;
+  if (kind !== "person" && kind !== "machine") throw capacityError_("Choose a person or a machine");
+  const name = String(v.name === undefined && cur ? cur.name : v.name || "").trim();
+  if (!name || name.length > 80) throw capacityError_("A name is needed (up to 80 characters)");
+  const rawWeek = v.weekJson !== undefined ? v.weekJson : v.week;
+  let week;
+  if (rawWeek === undefined) week = cur ? cur.weekJson : capacityWeek_({});
+  else {
+    const w = typeof rawWeek === "string" ? tryParse_(rawWeek, null) : rawWeek;
+    if (!w || typeof w !== "object" || Array.isArray(w)) throw capacityError_("The hours per weekday aren't readable");
+    week = {};
+    for (const d of CAPACITY_WEEKDAYS) {
+      const x = w[d] === undefined || w[d] === null || w[d] === "" ? 0 : Number(w[d]);
+      if (!Number.isFinite(x) || x < 0 || x > 1440) throw capacityError_(CAPACITY_DAY_NAMES_[d] + ": the time must be 0 to 24 hours");
+      week[d] = Math.round(x);
+    }
+  }
+  let types = [];
+  if (kind === "machine") {
+    const t = v.decorationTypes === undefined ? (cur ? cur.decorationTypes : []) : v.decorationTypes;
+    if (!Array.isArray(t)) throw capacityError_("The decoration types aren't readable");
+    for (const k of t) if (!DECORATION_KEYS.includes(k)) throw capacityError_("Unknown decoration type: " + String(k).slice(0, 40));
+    types = DECORATION_KEYS.filter(k => t.includes(k));
+  }
+  const ref = async (val, curVal, table, msg) => {
+    const x = val === undefined ? curVal : val === null || val === "" ? null : Number(val);
+    if (x == null) return null;
+    if (!Number.isInteger(x) || x <= 0 || !(await db.prepare(`SELECT id FROM ${table} WHERE id = ?`).bind(x).first())) throw capacityError_(msg);
+    return x;
+  };
+  const userId = kind === "person" ? await ref(v.userId, cur ? cur.userId : null, "users", "That user isn't there any more") : null;
+  const machineId = kind === "machine" ? await ref(v.machineId, cur ? cur.machineId : null, "machines", "That machine isn't there any more") : null;
+  const sortOrder = v.sortOrder === undefined ? (cur ? cur.sortOrder : 0) : Math.trunc(Number(v.sortOrder) || 0);
+  if (cur) {
+    await db.prepare("UPDATE capacity_resources SET kind=?, name=?, userId=?, machineId=?, decorationTypes=?, weekJson=?, sortOrder=?, active=1 WHERE id=?")
+      .bind(kind, name, userId, machineId, JSON.stringify(types), JSON.stringify(week), sortOrder, id).run();
+    return getCapacityResource_(db, id);
+  }
+  const r = await db.prepare("INSERT INTO capacity_resources (kind, name, userId, machineId, decorationTypes, weekJson, sortOrder, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(kind, name, userId, machineId, JSON.stringify(types), JSON.stringify(week), sortOrder, new Date().toISOString()).run();
+  return getCapacityResource_(db, Number(r.meta && r.meta.last_row_id));
+}
+// Soft: active = 0 (the plan leaves it out; its exceptions stay, harmless). Saving it again brings it back.
+export async function deleteCapacityResource(db, id) {
+  const r = await db.prepare("UPDATE capacity_resources SET active = 0 WHERE id = ?").bind(Number(id)).run();
+  if (!(r.meta && r.meta.changes)) throw capacityError_("That person or machine isn't there any more");
+  return { ok: true };
+}
+// The days that differ from the usual week, between from and to (YYYY-MM-DD, both included; either may be left out).
+export async function listCapacityExceptions(db, { from = "", to = "" } = {}) {
+  const lo = capacityDay_(from) ? from : "0000-01-01", hi = capacityDay_(to) ? to : "9999-12-31";
+  try {
+    const { results } = await db.prepare("SELECT id, resourceId, day, minutes, note FROM capacity_exceptions WHERE day >= ? AND day <= ? ORDER BY day, resourceId")
+      .bind(lo, hi).all();
+    return (results || []).map(r => ({ id: Number(r.id), resourceId: Number(r.resourceId), day: r.day, minutes: Number(r.minutes) || 0, note: r.note || "" }));
+  } catch (e) { if (/no such table/i.test(String(e && e.message))) return []; throw e; }
+}
+// One resource's minutes on one day, replacing the usual (0 = off that day). minutes null / "" = back to the usual.
+export async function setCapacityException(db, { resourceId, day, minutes, note = "" } = {}) {
+  const rid = Number(resourceId);
+  if (!Number.isInteger(rid) || !(await db.prepare("SELECT id FROM capacity_resources WHERE id = ?").bind(rid).first())) throw capacityError_("That person or machine isn't there any more");
+  if (!capacityDay_(day)) throw capacityError_("Pick a day");
+  if (minutes === null || minutes === undefined || minutes === "") {
+    await db.prepare("DELETE FROM capacity_exceptions WHERE resourceId = ? AND day = ?").bind(rid, day).run();
+    return null;
+  }
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m < 0 || m > 1440) throw capacityError_("The time must be 0 to 24 hours");
+  const n = String(note || "").trim().slice(0, 200);
+  await db.prepare("INSERT INTO capacity_exceptions (resourceId, day, minutes, note) VALUES (?, ?, ?, ?) ON CONFLICT(resourceId, day) DO UPDATE SET minutes = excluded.minutes, note = excluded.note")
+    .bind(rid, day, Math.round(m), n).run();
+  return { resourceId: rid, day, minutes: Math.round(m), note: n };
+}
+
+// The stitch counts behind embroidery lines: per line, the latest design version's stitches summed over its hoopings
+// (a customer's own design: its order design's stitches). 0 when nothing is known.
+async function capacityStitchCounts_(db, itemIds) {
+  const out = new Map();
+  if (!itemIds.length) return out;
+  let ctx;
+  try { ctx = await hoopingContext_(db, itemIds); }
+  catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return out; throw e; }
+  const stepsBy = new Map(), versionIds = new Set(), itemDesignIds = new Set();
+  for (const id of itemIds) {
+    const it = ctx.items[id];
+    if (!it) continue;
+    const steps = planHoopings_(ctx, it);
+    stepsBy.set(id, steps);
+    for (const s of steps) { if (s.itemDesignId) itemDesignIds.add(Number(s.itemDesignId)); else if (s.versionId) versionIds.add(Number(s.versionId)); }
+  }
+  const counts = async (sql, ids) => {
+    const m = new Map();
+    if (!ids.size) return m;
+    try { for (const r of (await db.prepare(sql).bind(JSON.stringify([...ids])).all()).results || []) m.set(Number(r.id), Number(r.stitchCount) || 0); } catch (e) { /* before 0071 */ }
+    return m;
+  };
+  const byVersion = await counts("SELECT id, stitchCount FROM design_versions WHERE id IN (SELECT value FROM json_each(?))", versionIds);
+  const byItemDesign = await counts("SELECT id, stitchCount FROM order_item_designs WHERE id IN (SELECT value FROM json_each(?))", itemDesignIds);
+  for (const [id, steps] of stepsBy) out.set(id, steps.reduce((a, s) => a + (s.itemDesignId ? byItemDesign.get(Number(s.itemDesignId)) || 0 : s.versionId ? byVersion.get(Number(s.versionId)) || 0 : 0), 0));
+  return out;
+}
+// The speed and heads the plan uses for embroidery: the first embroidery machine in the capacity calendar that is
+// linked to a machine (its speed blank = the setting's default). { machineSpm: null, heads: 1 } when there's none.
+async function capacityEmbroideryMachine_(db) {
+  try {
+    const r = await db.prepare(
+      `SELECT m.stitchesPerMinute AS spm, m.heads FROM capacity_resources r JOIN machines m ON m.id = r.machineId
+       WHERE r.active = 1 AND r.kind = 'machine' AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(r.decorationTypes) THEN r.decorationTypes ELSE '[]' END) WHERE value = 'embroidery')
+       ORDER BY r.sortOrder, r.id LIMIT 1`).first();
+    return { machineSpm: r && r.spm != null ? Number(r.spm) : null, heads: r ? Number(r.heads) || 1 : 1 };
+  } catch (e) { return { machineSpm: null, heads: 1 }; }
+}
+// The open work as planner jobs: each live line still to make of every order that isn't void, test, completed,
+// shipped or picked up (not cancelled lines, digital or gift card lines, lines filled from stock, or lines already
+// made). One job per decoration type the line has: id "<orderId>#<itemId>" (a line with several types:
+// "<orderId>#<itemId>:<type>", and its second and later jobs carry skipHandling so the per-piece handling is counted
+// once). A printed type already marked made on an embroidered line (decMadeAt; DTF: transfersAppliedAt) is done.
+// cleared = the order is cleared for work (workCleared); unpaid orders are included unless includeUnpaid is false.
+export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true } = {}) {
+  const fs = await fromStockLine_(db), dg = await digitalLine_(db), cleared = await workClearedSql_(db), og = await ownGarmentSql_(db);
+  let results;
+  try {
+    ({ results } = await db.prepare(
+      `SELECT i.id AS itemId, i.orderId, i.orgId, i.productId, i.name AS itemName, i.qty, i.configJson,
+              COALESCE(i.manufacturedQty, 0) AS made, i.decMadeAt, i.transfersAppliedAt, ${og.own("i")} AS ownGarment,
+              o.customerName, o.dueDate, o.placedAt, o.rushRequested, ${cleared()} AS cleared,
+              p.runMinutes AS pRunMinutes, p.name AS productName, ${PRODUCT_DECORATION_COLS_}
+       FROM order_items i
+       JOIN orders o ON o.orderId = i.orderId
+       LEFT JOIN products p ON p.orgId = i.orgId AND p.productId = i.productId
+       WHERE i.cancelDate IS NULL AND o.isTest = 0 AND o.voidedAt IS NULL AND o.manufacturedAt IS NULL
+         AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL
+         AND NOT ${fs("i")} AND NOT ${dg("i")}${orgId ? " AND i.orgId = ?" : ""}${includeUnpaid ? "" : " AND " + cleared()}
+       ORDER BY (o.dueDate IS NULL), o.dueDate, o.placedAt, i.id`).bind(...(orgId ? [String(orgId)] : [])).all());
+  } catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; }
+  const lines = [];
+  for (const r of results || []) {
+    const left = (Number(r.qty) || 0) - (Number(r.made) || 0);
+    if (left <= 0) continue;
+    const types = lineDecorations_({ config: tryParse_(r.configJson, null) }, productFromCols_(r));
+    if (types.length) lines.push({ r, left, types });
+  }
+  if (!lines.length) return [];
+  const stitches = await capacityStitchCounts_(db, lines.filter(x => x.types.includes("embroidery")).map(x => Number(x.r.itemId)));
+  const avgBy = {};
+  for (const org of new Set(lines.map(x => x.r.orgId))) avgBy[org] = await avgRunMinutesByProduct_(db, org);
+  const machine = await capacityEmbroideryMachine_(db);
+  const jobs = [];
+  for (const { r, left, types } of lines) {
+    const todo = types.filter(t => t === "embroidery" || !(types.includes("embroidery") && (t === "dtf" ? r.transfersAppliedAt : r.decMadeAt)));
+    const avg = (avgBy[r.orgId] || {})[r.productId];
+    todo.forEach((type, n) => jobs.push({
+      id: r.orderId + "#" + r.itemId + (types.length > 1 ? ":" + type : ""), orderId: r.orderId, orgId: r.orgId, itemId: Number(r.itemId),
+      qty: left, type, ...(n > 0 ? { skipHandling: true } : {}),
+      runMinutes: r.pRunMinutes == null ? null : Number(r.pRunMinutes), avgRunMinutes: avg ? avg.minutes : null,
+      stitchCount: type === "embroidery" ? stitches.get(Number(r.itemId)) || 0 : 0,
+      machineSpm: type === "embroidery" ? machine.machineSpm : null, heads: type === "embroidery" ? machine.heads : 1,
+      dueDate: r.dueDate ? String(r.dueDate).slice(0, 10) : "", placedAt: r.placedAt || "", rush: !!Number(r.rushRequested),
+      customerName: r.customerName || "", productName: r.productName || r.itemName || "", customerOwned: !!Number(r.ownGarment),
+      cleared: !!Number(r.cleared),
+    }));
+  }
+  return jobs;
+}
+
+// The cart's lines as planner jobs, for the shop's ship-date estimate: items [{ productId, qty, size?, config? }] from
+// the PUBLISHED shop (unknown, digital and gift card products, and quantities outside 1–10,000, are left out).
+// needsBlanks = some line's blanks can't come from stock (the free stock — on hand less what open orders, paid or not,
+// will use — doesn't cover it); true when unsure (no size, no blank linked). Nothing about other orders is returned.
+export async function getShipEstimateInputs(db, orgId, items) {
+  const list = (Array.isArray(items) ? items : []).slice(0, 100);
+  const lk = priceLookups(), cartJobs = [], blankLines = [];
+  let designCounts = null, stitchesBy = null, avg = null, machine = null, needsBlanks = false;
+  for (const it of list) {
+    const productId = it && typeof it.productId === "string" ? it.productId : "";
+    const qty = Number(it && it.qty);
+    if (!productId || productId === "__giftcard__" || !Number.isInteger(qty) || qty < 1 || qty > 10000) continue;
+    const row = await publishedProductRow_(db, orgId, productId, lk);
+    if (!row || Number(row.digital)) continue;
+    if (!designCounts) {
+      designCounts = new Map(); stitchesBy = new Map();
+      try {
+        for (const r of (await db.prepare(
+          `SELECT pd.productId, count(*) AS n, SUM(COALESCE((SELECT dv.stitchCount FROM design_versions dv WHERE dv.designId = pd.designId ORDER BY dv.uploadedAt DESC, dv.id DESC LIMIT 1), 0)) AS stitches
+           FROM product_designs pd WHERE pd.orgId = ? GROUP BY pd.productId`).bind(orgId).all()).results || []) {
+          designCounts.set(r.productId, Number(r.n) || 0); stitchesBy.set(r.productId, Number(r.stitches) || 0);
+        }
+      } catch (e) { /* older database: no counts */ }
+      avg = await avgRunMinutesByProduct_(db, orgId);
+      machine = await capacityEmbroideryMachine_(db);
+    }
+    const cfg = it.config && typeof it.config === "object" && !Array.isArray(it.config) ? it.config : null;
+    const product = { decorationType: row.decorationType || "", designId: row.designId == null ? null : Number(row.designId),
+      designCount: designCounts.get(productId) || 0, noDesignNeeded: !!Number(row.noDesignNeeded), digital: false,
+      fixedTransfers: tryParse_(row.fixedTransfersJson, []) || [] };
+    const types = lineDecorations_({ config: cfg }, product);
+    if (!types.length) continue;
+    let stitchCount = 0;
+    if (types.includes("embroidery")) {
+      stitchCount = stitchesBy.get(productId) || 0;
+      // The customer's embroidery picks (configurable products) are hoopings on top of the product's own designs.
+      const picked = cfg && Array.isArray(cfg.locations) ? cfg.locations.filter(l => l && l.kind === "embroidery" && Number.isInteger(Number(l.designId)) && Number(l.designId) > 0).map(l => Number(l.designId)).slice(0, 20) : [];
+      if (picked.length) try {
+        const r = await db.prepare(`SELECT SUM(COALESCE((SELECT dv.stitchCount FROM design_versions dv WHERE dv.designId = d.value ORDER BY dv.uploadedAt DESC, dv.id DESC LIMIT 1), 0)) AS s
+          FROM json_each(?) d`).bind(JSON.stringify(picked)).first();
+        stitchCount += Number(r && r.s) || 0;
+      } catch (e) { /* older database */ }
+      if (!stitchCount && row.designId != null && !designCounts.get(productId)) try {
+        const r = await db.prepare("SELECT stitchCount FROM design_versions WHERE designId = ? ORDER BY uploadedAt DESC, id DESC LIMIT 1").bind(Number(row.designId)).first();
+        stitchCount = Number(r && r.stitchCount) || 0;
+      } catch (e) { /* older database */ }
+    }
+    const n = cartJobs.length + 1, a = avg[productId];
+    types.forEach((type, k) => cartJobs.push({
+      id: "cart#" + n + (types.length > 1 ? ":" + type : ""), orderId: "cart", itemId: n, qty, type, ...(k > 0 ? { skipHandling: true } : {}),
+      runMinutes: row.runMinutes == null ? null : Number(row.runMinutes), avgRunMinutes: a ? a.minutes : null,
+      stitchCount: type === "embroidery" ? stitchCount : 0,
+      machineSpm: type === "embroidery" ? machine.machineSpm : null, heads: type === "embroidery" ? machine.heads : 1,
+      dueDate: "", placedAt: "",
+    }));
+    if (!Number(row.noBlankNeeded)) blankLines.push({ productId, qty, size: String((it && it.size) || (cfg && cfg.size) || ""), color: cfg && cfg.garmentColor ? String(cfg.garmentColor) : "" });
+  }
+  if (blankLines.length) {
+    try {
+      const { results: links } = await db.prepare("SELECT productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ?").bind(orgId).all();
+      const linkAt = new Map((links || []).map(l => [[l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
+      const want = new Map();
+      for (const ln of blankLines) {
+        const link = ln.size ? linkAt.get([ln.productId, ln.color, ln.size].join("\u0001")) : null;
+        if (!link) { needsBlanks = true; break; }
+        const key = [Number(link.blankId), link.blankColor || "", link.blankSize || ""].join("\u0001");
+        want.set(key, (want.get(key) || 0) + ln.qty);
+      }
+      if (!needsBlanks) {
+        // What open orders (paid or not) will take out of stock: their unmade pieces whose blanks aren't on a supplier
+        // order still to arrive (those come with their own blanks) — the same lines as getBlanksToOrder's need/received.
+        const nb = await noBlankLine_(db);
+        const blankIds = JSON.stringify([...new Set([...want.keys()].map(k => Number(k.split("\u0001")[0])))]);
+        const { results: used } = await db.prepare(
+          `SELECT l.blankId, l.blankColor, l.blankSize, SUM(MAX(oi.qty - COALESCE(oi.manufacturedQty, 0), 0)) AS n
+           FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
+           JOIN product_blank_links l ON l.orgId = oi.orgId AND l.productId = oi.productId AND l.productSize = oi.size
+             AND l.productColor = (CASE WHEN oi.configJson LIKE '{%' THEN COALESCE(json_extract(oi.configJson, '$.garmentColor'), '') ELSE '' END)
+           WHERE l.blankId IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
+             AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL AND NOT ${nb("oi")}
+             AND NOT (COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NULL AND COALESCE(oi.blankOrderedAt, o.blankOrderedAt) IS NOT NULL)
+           GROUP BY l.blankId, l.blankColor, l.blankSize`).bind(blankIds).all();
+        const usedAt = new Map((used || []).map(r => [[Number(r.blankId), r.blankColor || "", r.blankSize || ""].join("\u0001"), Number(r.n) || 0]));
+        for (const [key, qty] of want) {
+          const [blankId, color, size] = key.split("\u0001");
+          const sz = await db.prepare("SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(Number(blankId), color, size).first();
+          const free = (sz ? Number(sz.quantity) || 0 : 0) - (usedAt.get(key) || 0);
+          if (free < qty) { needsBlanks = true; break; }
+        }
+      }
+    } catch (e) { needsBlanks = true; }   // unsure: assume the blanks have to be bought
+  }
+  return { cartJobs, needsBlanks };
 }
 
 // Everything the Run order page lists, in one answer. `today` is accepted for callers that pass it (the page works
@@ -19321,7 +19767,9 @@ export async function getSalesReport(db, { dateFrom, dateTo, by = "customer", or
 
 // ---- Profit per job ----
 // What an order made: revenue (net goods + shipping charged + the rush fee, never sales tax or gift cards sold) less
-// what it cost (blanks, transfers, decoration, supplies, outside digitizing, card fees, postage; labor arrives later).
+// what it cost (blanks, transfers, decoration, supplies — the supplies its made pieces used (migrations/0122), else the
+// estimate — outside digitizing, card fees, postage, and labor: its closed job time at each person's rate, while the
+// Time clock is on).
 // Worked out for many orders at once (a few queries per P8_CHUNK_ orders): orderId → the profit object.
 const P8_COST_KEYS_ = ["blanksCents", "transfersCents", "decorationCents", "suppliesCents", "digitizingCents", "cardFeesCents", "postageCents", "laborCents"];
 async function p8Profits_(db, orders, itemsBy) {
@@ -19334,7 +19782,7 @@ async function p8Profits_(db, orders, itemsBy) {
   const unmadeKeys = [...new Set(unmade.filter(p8HasProduct_).map(i => p8ProductKey_(i.orgId, i.productId)))];
   const sumBy = (rows, key = "orderId") => new Map(rows.map(r => [r[key], Number(r.c) || 0]));
   const inIds = "IN (SELECT value FROM json_each(?))";
-  const [products, pricing, decPricing, blankRows, fgRows, trRows, digRows, payRows, labelRows, linkRows, rtsRows, transferRows] = await Promise.all([
+  const [products, pricing, decPricing, blankRows, fgRows, trRows, digRows, payRows, labelRows, linkRows, rtsRows, transferRows, supplyRows, laborRows] = await Promise.all([
     p8Products_(db, live), getPricingSettings(db), getDecorationPricing(db),
     p8AllIn_(db, `SELECT orderId, COALESCE(SUM(-qtyDelta * unitCostCents), 0) AS c FROM inventory_movements
       WHERE orderId ${inIds} AND kind = 'consume' AND voidedAt IS NULL AND COALESCE(reason, '') <> 'finished' GROUP BY orderId`, ids)
@@ -19355,7 +19803,14 @@ async function p8Profits_(db, orders, itemsBy) {
       WHERE (l.orgId || char(1) || l.productId) ${inIds}`, unmadeKeys) : [],
     unmadeKeys.length ? p8AllInOpt_(db, `SELECT orgId, productId, size, variant, avgCostCents FROM ready_to_ship WHERE (orgId || char(1) || productId) ${inIds}`, unmadeKeys) : [],
     db.prepare("SELECT id, purchasePriceCents FROM transfers").all().then(r => r.results || []).catch(() => []),
+    p8AllInOpt_(db, `SELECT orderId, itemId, COALESCE(SUM(-qty * unitCostCents), 0) AS c FROM supply_movements
+      WHERE orderId ${inIds} AND kind = 'consume' AND voidedAt IS NULL GROUP BY orderId, itemId`, ids),
+    getFeatures(db).then(f => f.timeClock ? p8AllInOpt_(db, `SELECT orderId, startedAt, endedAt, rateCents FROM time_entries
+      WHERE orderId ${inIds} AND kind = 'job' AND voidedAt IS NULL AND endedAt IS NOT NULL AND rateCents IS NOT NULL`, ids) : []),
   ]);
+  const supplyBy = new Map(supplyRows.map(r => [Number(r.itemId), Number(r.c) || 0]));
+  const laborBy = new Map();
+  for (const r of laborRows) laborBy.set(r.orderId, (laborBy.get(r.orderId) || 0) + timeEntryMinutes_(r) * (Number(r.rateCents) || 0) / 60);
   const blanksBy = sumBy(blankRows), fgBy = sumBy(fgRows), digBy = sumBy(digRows), labelsBy = sumBy(labelRows);
   const payBy = new Map(payRows.map(r => [r.orderId, r]));
   const trBy = new Map(), trItems = new Set();
@@ -19420,12 +19875,17 @@ async function p8Profits_(db, orders, itemsBy) {
       if (locs.length) for (const loc of locs) dec += decorationCostCents(locationDecoration_(loc), { colors: loc.colors, locations: 1 }, decPricing);
       else for (const t of lineDecorations_(l, p ? p.dec : null)) dec += decorationCostCents(t, { colors: 1, locations: 1 }, decPricing);
       if (dec > 0) { c.decorationCents += dec * qty; decorated = true; }
-      // Supplies: the product's own cost per piece, else the Pricing default (as the pricing analysis picks it).
-      if (p && !digital) c.suppliesCents += (p.suppliesCostCents != null ? Math.max(0, Number(p.suppliesCostCents) || 0) : defaultSupplies) * qty;
+      // Supplies: what the line's made pieces used (supply_movements) plus, for pieces not made yet, the estimate; a line
+      // with none used is all estimate — the product's own cost per piece, else the Pricing default (as the pricing
+      // analysis picks it).
+      const estSupply = p && !digital ? (p.suppliesCostCents != null ? Math.max(0, Number(p.suppliesCostCents) || 0) : defaultSupplies) : 0;
+      if (supplyBy.has(Number(l.id))) c.suppliesCents += Math.round(supplyBy.get(Number(l.id))) + estSupply * (qty - made);
+      else c.suppliesCents += estSupply * qty;
     }
     c.digitizingCents = digBy.get(o.orderId) || 0;
     c.cardFeesCents = Math.max(0, Number(pay.fees) || 0);
     c.postageCents = labelsBy.get(o.orderId) || 0;
+    c.laborCents = Math.round(laborBy.get(o.orderId) || 0);
     if (blankEst) { estimated = true; notes.add("Blank cost estimated for lines not yet made"); }
     if (transferEst) { estimated = true; notes.add("Transfer cost estimated for lines not yet made"); }
     if (blankMissing) notes.add("Some lines have no blank cost to go on");
@@ -19694,4 +20154,480 @@ export async function getQuickBooksData(db, { dateFrom, dateTo } = {}) {
       amountCents: amount, feeCents, paymentIds: links.map(c => Number(c.paymentId)), kind, note: t.note || "", reference: t.externalRef || "" });
   }
   return { dateFrom, dateTo, basis, sales, payments, expenses, postage, deposits, accounts: app.accounts, categories: app.categories, settings };
+}
+
+// ---- Supplies stock (migrations/0122) --------------------------------------------------------------------------
+// Backing, bobbins, needles, thread, ink… as counted stock: `supplies` holds the count now and the average cost per
+// unit; every change is a `supply_movements` row (purchase +, consume −, adjust ±, count = the difference to the figure
+// counted), voidable. `supply_usage` says how much one piece uses: per decoration type ('' = any) or for one product
+// ('' = any; a product's own rules for a supply win over the type rules), plus, for embroidery, so much per 1,000
+// stitches. Making a piece (makeItemPieces_) takes its supplies out of stock while the `supplies` feature is on. Not in
+// the books: receiving supplies is not an expense here (enter the bill under Expenses as usual).
+export const SUPPLY_KINDS = ["backing", "bobbin", "needle", "thread", "ink", "film", "powder", "other"];
+const SUPPLY_QTY_MAX_ = 1000000, SUPPLY_COST_MAX_ = 100000000, SUPPLY_USAGE_MAX_ = 500;
+const supplyQty_ = (n) => Math.round(Number(n) * 10000) / 10000;   // quantities are kept to 4 decimal places
+const supplyText_ = (v, max) => String(v == null ? "" : v).trim().slice(0, max);
+// An ISO time from what was sent (a time, or nothing = now); null when it isn't one.
+const floorIso_ = (at) => { if (at == null || at === "") return new Date().toISOString(); const t = Date.parse(String(at)); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
+const supplyRow_ = (r) => {
+  const quantity = supplyQty_(Number(r.quantity) || 0), reorderLevel = r.reorderLevel == null ? null : supplyQty_(r.reorderLevel);
+  return { id: Number(r.id), name: r.name, kind: r.kind, unit: r.unit, quantity, reorderLevel, avgCostCents: Number(r.avgCostCents) || 0,
+    active: !!Number(r.active), note: r.note || "", createdAt: r.createdAt, low: reorderLevel != null && quantity <= reorderLevel };
+};
+const SUPPLY_COLS_ = "id, name, kind, unit, quantity, reorderLevel, avgCostCents, active, note, createdAt";
+async function supplyById_(db, id) {
+  const r = await db.prepare(`SELECT ${SUPPLY_COLS_} FROM supplies WHERE id = ?`).bind(Number(id)).first();
+  return r ? supplyRow_(r) : null;
+}
+// Every supply (active ones only unless includeInactive), by name; low = at or under its reorder level.
+export async function listSupplies(db, { includeInactive = false } = {}) {
+  const { results } = await db.prepare(`SELECT ${SUPPLY_COLS_} FROM supplies ${includeInactive ? "" : "WHERE active = 1"} ORDER BY active DESC, name COLLATE NOCASE, id`).all();
+  return { supplies: (results || []).map(supplyRow_) };
+}
+// New (no id) or changed: name 1–80, kind, unit (default "each"), reorder level (blank = none), note, active. The
+// quantity and cost only change through Receive, Count, Adjust and use. → { supply } or { error }.
+export async function saveSupply(db, v = {}) {
+  const name = supplyText_(v.name, 200), unit = supplyText_(v.unit, 200) || "each", note = supplyText_(v.note, 1000);
+  if (!name) return { error: "Give the supply a name." };
+  if (name.length > 80) return { error: "A supply's name is 80 characters at most." };
+  if (unit.length > 20) return { error: "The unit is 20 characters at most (each, yard, cone…)." };
+  if (note.length > 300) return { error: "The note is 300 characters at most." };
+  const kind = v.kind == null || v.kind === "" ? "other" : String(v.kind);
+  if (!SUPPLY_KINDS.includes(kind)) return { error: "Choose what kind of supply it is." };
+  let reorderLevel = null;
+  if (v.reorderLevel != null && v.reorderLevel !== "") {
+    reorderLevel = Number(v.reorderLevel);
+    if (!Number.isFinite(reorderLevel) || reorderLevel < 0 || reorderLevel > SUPPLY_QTY_MAX_) return { error: "The reorder level is a number from 0 up, or blank for none." };
+    reorderLevel = supplyQty_(reorderLevel);
+  }
+  const active = v.active === undefined ? 1 : (v.active ? 1 : 0);
+  if (v.id != null && v.id !== "") {
+    const id = Number(v.id);
+    if (!(await supplyById_(db, id))) return { error: "That supply isn't on file any more." };
+    await db.prepare("UPDATE supplies SET name = ?, kind = ?, unit = ?, reorderLevel = ?, note = ?, active = ? WHERE id = ?")
+      .bind(name, kind, unit, reorderLevel, note, active, id).run();
+    return { supply: await supplyById_(db, id) };
+  }
+  const r = await db.prepare("INSERT INTO supplies (name, kind, unit, quantity, reorderLevel, avgCostCents, active, note, createdAt) VALUES (?, ?, ?, 0, ?, 0, ?, ?, ?)")
+    .bind(name, kind, unit, reorderLevel, active, note, new Date().toISOString()).run();
+  return { supply: await supplyById_(db, r.meta.last_row_id) };
+}
+// Checks the supply, the time and the note every stock change shares. → { supply, at, note, by } or { error }.
+async function supplyChange_(db, { supplyId, note, by, at }, noteRequired = false) {
+  const supply = supplyId == null || supplyId === "" ? null : await supplyById_(db, supplyId);
+  if (!supply) return { error: "That supply isn't on file any more." };
+  const when = floorIso_(at);
+  if (!when) return { error: "That isn't a date and time." };
+  const n = supplyText_(note, 1000);
+  if (n.length > 300) return { error: "The note is 300 characters at most." };
+  if (noteRequired && !n) return { error: "Say why (a note) — it's kept with the change." };
+  return { supply, at: when, note: n, by: supplyText_(by, 200) };
+}
+// Stock bought: qty in (> 0) for totalCostCents in all. The average cost becomes (on hand × average + this cost) ÷
+// (on hand + qty) — or this cost ÷ qty when nothing (or less than nothing) was on hand — rounded to the cent.
+export async function receiveSupply(db, { supplyId, qty, totalCostCents = 0, note = "", by = "", at = null } = {}) {
+  const ch = await supplyChange_(db, { supplyId, note, by, at });
+  if (ch.error) return ch;
+  const q = supplyQty_(qty);
+  if (!Number.isFinite(q) || q <= 0 || q > SUPPLY_QTY_MAX_) return { error: "Say how many came in (more than 0)." };
+  const total = Number(totalCostCents == null || totalCostCents === "" ? 0 : totalCostCents);
+  if (!Number.isInteger(total) || total < 0 || total > SUPPLY_COST_MAX_) return { error: "The total cost is an amount from $0 up." };
+  const id = ch.supply.id;
+  await db.batch([
+    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) VALUES (?, 'purchase', ?, ?, ?, ?, ?)")
+      .bind(id, q, Math.round(total / q), ch.note, ch.at, ch.by),
+    // Every SET reads the row as it was, so the average uses the quantity before this purchase.
+    db.prepare(`UPDATE supplies SET avgCostCents = CAST(ROUND(CASE WHEN quantity > 0 THEN (quantity * avgCostCents + ?) / (quantity + ?) ELSE ? * 1.0 / ? END) AS INTEGER),
+        quantity = ROUND(quantity + ?, 4) WHERE id = ?`).bind(total, q, total, q, q, id),
+  ]);
+  return { supply: await supplyById_(db, id) };
+}
+// A stock count: the supply now has `counted` (0 up); the movement is the difference.
+export async function countSupply(db, { supplyId, counted, note = "", by = "", at = null } = {}) {
+  const ch = await supplyChange_(db, { supplyId, note, by, at });
+  if (ch.error) return ch;
+  const c = counted == null || counted === "" ? NaN : supplyQty_(counted);
+  if (!Number.isFinite(c) || c < 0 || c > SUPPLY_QTY_MAX_) return { error: "Say how many you counted (0 or more)." };
+  const id = ch.supply.id;
+  await db.batch([
+    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) SELECT id, 'count', ROUND(? - quantity, 4), avgCostCents, ?, ?, ? FROM supplies WHERE id = ?")
+      .bind(c, ch.note, ch.at, ch.by, id),
+    db.prepare("UPDATE supplies SET quantity = ? WHERE id = ?").bind(c, id),
+  ]);
+  return { supply: await supplyById_(db, id) };
+}
+// A correction by hand: qty ± (not 0), with a note saying why.
+export async function adjustSupply(db, { supplyId, qty, note = "", by = "", at = null } = {}) {
+  const ch = await supplyChange_(db, { supplyId, note, by, at }, true);
+  if (ch.error) return ch;
+  const q = qty == null || qty === "" ? NaN : supplyQty_(qty);
+  if (!Number.isFinite(q) || q === 0 || Math.abs(q) > SUPPLY_QTY_MAX_) return { error: "Say how many to add (+) or take off (−)." };
+  const id = ch.supply.id;
+  await db.batch([
+    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) SELECT id, 'adjust', ?, avgCostCents, ?, ?, ? FROM supplies WHERE id = ?")
+      .bind(q, ch.note, ch.at, ch.by, id),
+    db.prepare("UPDATE supplies SET quantity = ROUND(quantity + ?, 4) WHERE id = ?").bind(q, id),
+  ]);
+  return { supply: await supplyById_(db, id) };
+}
+// The history, newest first: one supply's, or an order's (what its pieces used). `before` = the id the last page
+// ended on. → { movements, next } (next: the id to pass as `before`, or null at the end).
+export async function listSupplyMovements(db, { supplyId = null, orderId = null, limit = 50, before = null } = {}) {
+  const n = Math.max(1, Math.min(200, Math.floor(Number(limit)) || 50));
+  const where = [], binds = [];
+  if (supplyId != null && supplyId !== "") { where.push("m.supplyId = ?"); binds.push(Number(supplyId)); }
+  if (orderId != null && orderId !== "") { where.push("m.orderId = ?"); binds.push(String(orderId)); }
+  if (before != null && before !== "" && Number.isFinite(Number(before))) { where.push("m.id < ?"); binds.push(Number(before)); }
+  const { results } = await db.prepare(`SELECT m.id, m.supplyId, s.name AS supplyName, s.unit, m.kind, m.qty, m.unitCostCents, m.orderId, m.itemId,
+      m.note, m.at, m.by, m.voidedAt FROM supply_movements m LEFT JOIN supplies s ON s.id = m.supplyId
+      ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY m.id DESC LIMIT ?`).bind(...binds, n + 1).all();
+  const rows = (results || []).slice(0, n).map(r => ({ id: Number(r.id), supplyId: Number(r.supplyId), supplyName: r.supplyName || "", unit: r.unit || "",
+    kind: r.kind, qty: supplyQty_(r.qty), unitCostCents: Number(r.unitCostCents) || 0, orderId: r.orderId || null,
+    itemId: r.itemId == null ? null : Number(r.itemId), note: r.note || "", at: r.at, by: r.by || "", voidedAt: r.voidedAt || null }));
+  return { movements: rows, next: (results || []).length > n ? rows[rows.length - 1].id : null };
+}
+// Undo one movement: its quantity comes back off (or back on) the supply. A purchase's cost also leaves the average
+// while some stock remains. Once only: a second void finds it voided and changes nothing.
+export async function voidSupplyMovement(db, id, by = "") {
+  const m = await db.prepare("SELECT id, supplyId, kind, qty, unitCostCents, voidedAt FROM supply_movements WHERE id = ?").bind(Number(id)).first();
+  if (!m) return { error: "That movement isn't on file." };
+  if (m.voidedAt) return { error: "That movement is already voided." };
+  const q = Number(m.qty) || 0, unit = Number(m.unitCostCents) || 0, who = supplyText_(by, 200);
+  const live = "EXISTS (SELECT 1 FROM supply_movements WHERE id = ? AND voidedAt IS NULL)";
+  const res = await db.batch([
+    m.kind === "purchase"
+      ? db.prepare(`UPDATE supplies SET avgCostCents = CASE WHEN quantity - ? > 0 THEN MAX(0, CAST(ROUND((quantity * avgCostCents - ? * ?) / (quantity - ?)) AS INTEGER)) ELSE avgCostCents END,
+          quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${live}`).bind(q, q, unit, q, q, Number(m.supplyId), Number(m.id))
+      : db.prepare(`UPDATE supplies SET quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${live}`).bind(q, Number(m.supplyId), Number(m.id)),
+    db.prepare("UPDATE supply_movements SET voidedAt = ?, note = substr(note || ?, 1, 400) WHERE id = ? AND voidedAt IS NULL")
+      .bind(new Date().toISOString(), who ? (" (voided by " + who + ")") : "", Number(m.id)),
+  ]);
+  if (!tookRow_(res[1])) return { error: "That movement is already voided." };
+  return { ok: true, supply: await supplyById_(db, m.supplyId) };
+}
+// The usage rules, with each supply's name and unit.
+export async function listSupplyUsage(db) {
+  const { results } = await db.prepare(`SELECT u.id, u.supplyId, s.name AS supplyName, s.unit, u.decorationType, u.productId, u.perPiece, u.per1000Stitches
+    FROM supply_usage u LEFT JOIN supplies s ON s.id = u.supplyId ORDER BY s.name COLLATE NOCASE, u.supplyId, u.productId, u.decorationType, u.id`).all();
+  return { usage: (results || []).map(r => ({ id: Number(r.id), supplyId: Number(r.supplyId), supplyName: r.supplyName || "", unit: r.unit || "",
+    decorationType: r.decorationType || "", productId: r.productId || "", perPiece: supplyQty_(r.perPiece), per1000Stitches: supplyQty_(r.per1000Stitches) })) };
+}
+// Replaces every usage rule with `rows` [{ supplyId, decorationType ('' = any), productId ('' = any), perPiece,
+// per1000Stitches }] in one batch. A rule using nothing is dropped; the same supply, type and product twice is refused.
+export async function saveSupplyUsage(db, rows) {
+  if (!Array.isArray(rows)) return { error: "The usage rules must be a list." };
+  if (rows.length > SUPPLY_USAGE_MAX_) return { error: `Up to ${SUPPLY_USAGE_MAX_} usage rules.` };
+  const ids = new Set(((await db.prepare("SELECT id FROM supplies").all()).results || []).map(r => Number(r.id)));
+  const clean = [], seen = new Set();
+  for (const [i, r] of rows.entries()) {
+    const at = `Rule ${i + 1}: `;
+    if (!r || typeof r !== "object") return { error: at + "isn't a rule." };
+    const supplyId = Number(r.supplyId);
+    if (!ids.has(supplyId)) return { error: at + "choose a supply." };
+    const decorationType = r.decorationType == null ? "" : String(r.decorationType);
+    if (decorationType && !DECORATION_KEYS.includes(decorationType)) return { error: at + "choose a decoration type, or Any." };
+    const productId = supplyText_(r.productId, 200);
+    if (productId.length > 64) return { error: at + "that product isn't one we know." };
+    const per = (v) => v == null || v === "" ? 0 : Number(v);
+    const perPiece = per(r.perPiece), per1000Stitches = per(r.per1000Stitches);
+    if (!Number.isFinite(perPiece) || perPiece < 0 || perPiece > 10000) return { error: at + "the amount per piece is a number from 0 up." };
+    if (!Number.isFinite(per1000Stitches) || per1000Stitches < 0 || per1000Stitches > 10000) return { error: at + "the amount per 1,000 stitches is a number from 0 up." };
+    if (per1000Stitches > 0 && decorationType && decorationType !== "embroidery") return { error: at + "only embroidery has stitches — use per piece." };
+    if (!perPiece && !per1000Stitches) continue;
+    const k = [supplyId, decorationType, productId].join("\u0001");
+    if (seen.has(k)) return { error: at + "that supply already has a rule for this type and product." };
+    seen.add(k);
+    clean.push({ supplyId, decorationType, productId, perPiece: supplyQty_(perPiece), per1000Stitches: supplyQty_(per1000Stitches) });
+  }
+  await db.batch([db.prepare("DELETE FROM supply_usage"),
+    ...clean.map(r => db.prepare("INSERT INTO supply_usage (supplyId, decorationType, productId, perPiece, per1000Stitches) VALUES (?, ?, ?, ?, ?)")
+      .bind(r.supplyId, r.decorationType, r.productId, r.perPiece, r.per1000Stitches))]);
+  return listSupplyUsage(db);
+}
+// What ONE piece of a line uses (pure): [{ supplyId, qty }] for `line` { productId, types: [decoration keys], stitchCount
+// (embroidery stitches per piece) }. Per supply, the rules for this product (when it has any) win over the rules for
+// every product; within those, the rules for the line's own types are used, else the "any type" rule. qty = per piece +
+// per 1,000 stitches × stitches ÷ 1,000 (embroidery rules, or an "any type" rule on an embroidery line).
+export function supplyUseFor_(usageRows, line) {
+  const types = Array.isArray(line && line.types) ? line.types : [], productId = String((line && line.productId) || "");
+  const stitches = Math.max(0, Number(line && line.stitchCount) || 0), embroidered = types.includes("embroidery");
+  const bySupply = new Map();
+  for (const r of usageRows || []) {
+    const pid = String(r.productId || "");
+    if (pid && pid !== productId) continue;
+    const t = String(r.decorationType || "");
+    if (t && !types.includes(t)) continue;
+    const sid = Number(r.supplyId);
+    (bySupply.get(sid) || bySupply.set(sid, []).get(sid)).push(r);
+  }
+  const out = [];
+  for (const [supplyId, list] of bySupply) {
+    const own = list.filter(r => r.productId), tier = own.length ? own : list;
+    const typed = tier.filter(r => r.decorationType), use = typed.length ? typed : tier;
+    let qty = 0;
+    for (const r of use) {
+      qty += Math.max(0, Number(r.perPiece) || 0);
+      if (embroidered && (!r.decorationType || r.decorationType === "embroidery")) qty += Math.max(0, Number(r.per1000Stitches) || 0) * stitches / 1000;
+    }
+    qty = supplyQty_(qty);
+    if (qty > 0) out.push({ supplyId, qty });
+  }
+  return out.sort((a, b) => a.supplyId - b.supplyId);
+}
+// The statements makeItemPieces_ adds to its batch when `pieces` pieces of `item` are made: one consume movement per
+// supply used (at the supply's average cost then) and the stock taken down — each on the batch's own condition
+// (`stillAt` with `stillBinds`), so a lost race uses nothing. [] when the feature is off, there are no rules or tables
+// (a database from before migrations/0122), or the line is a download.
+async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at) {
+  let rules;
+  try {
+    if ((await getFeatures(db)).supplies === false) return [];
+    rules = (await db.prepare("SELECT u.supplyId, u.decorationType, u.productId, u.perPiece, u.per1000Stitches FROM supply_usage u JOIN supplies s ON s.id = u.supplyId WHERE s.active = 1").all()).results || [];
+  } catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; }
+  if (!rules.length || !(pieces > 0)) return [];
+  const p = await db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM product_designs pd WHERE pd.orgId = p.orgId AND pd.productId = p.productId) AS designCount
+    FROM products p WHERE p.orgId = ? AND p.productId = ?`).bind(item.orgId, item.productId).first().catch(() => null);
+  const product = p ? { ...p, fixedTransfers: tryParse_(p.fixedTransfersJson, []) || [], digital: !!Number(p.digital), noDesignNeeded: !!Number(p.noDesignNeeded) } : null;
+  if (product && product.digital) return [];
+  const types = lineDecorations_(item, product);
+  let stitchCount = 0;
+  if (types.includes("embroidery") && rules.some(r => Number(r.per1000Stitches) > 0)) {
+    // The stitches of the line's own machine files (the latest per location), else its product's designs' latest versions.
+    const own = await db.prepare(`SELECT COALESCE(SUM(d.stitchCount), 0) AS n FROM order_item_designs d WHERE d.itemId = ?
+      AND d.id = (SELECT MAX(d2.id) FROM order_item_designs d2 WHERE d2.itemId = d.itemId AND d2.location = d.location)`).bind(Number(item.id)).first().catch(() => null);
+    stitchCount = Number(own && own.n) || 0;
+    if (!stitchCount) {
+      const pd = await db.prepare(`SELECT COALESCE(SUM((SELECT v.stitchCount FROM design_versions v WHERE v.designId = pd.designId ORDER BY v.id DESC LIMIT 1)), 0) AS n
+        FROM product_designs pd WHERE pd.orgId = ? AND pd.productId = ?`).bind(item.orgId, item.productId).first().catch(() => null);
+      stitchCount = Number(pd && pd.n) || 0;
+    }
+  }
+  const use = supplyUseFor_(rules, { productId: item.productId, types, stitchCount });
+  const when = floorIso_(at) || new Date().toISOString(), note = ("Used for order " + item.orderId).slice(0, 300), out = [];
+  for (const u of use) {
+    const q = supplyQty_(u.qty * pieces);
+    out.push(db.prepare(`INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, orderId, itemId, note, at, by)
+        SELECT id, 'consume', ?, avgCostCents, ?, ?, ?, ?, '' FROM supplies WHERE id = ? AND ${stillAt}`)
+      .bind(-q, item.orderId, Number(item.id), note, when, u.supplyId, ...stillBinds));
+    out.push(db.prepare(`UPDATE supplies SET quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${stillAt}`).bind(q, u.supplyId, ...stillBinds));
+  }
+  return out;
+}
+
+// ---- Staff time (migrations/0122) ------------------------------------------------------------------------------
+// time_entries: a 'shift' (clock in → clock out; one open at a time per person) or a 'job' (time on one order line or
+// one embroidery run, opened by the Run order's Start and closed by Mark made / Complete / Abort while the Time clock
+// feature is on). A closed entry keeps the person's hourly rate at that moment (rateCents), so a later raise never
+// changes past labor. Labor = minutes × rate ÷ 60.
+const TIME_SHIFT_MAX_MIN_ = 16 * 60, TIME_JOB_MAX_MIN_ = 24 * 60;
+// Minutes between an entry's start and end (0 while open), not rounded.
+function timeEntryMinutes_(r) {
+  const a = Date.parse(r && r.startedAt), b = Date.parse(r && r.endedAt);
+  return Number.isFinite(a) && Number.isFinite(b) && b > a ? (b - a) / 60000 : 0;
+}
+const timeEntryRow_ = (r) => {
+  const minutes = timeEntryMinutes_(r), rate = r.rateCents == null ? null : Number(r.rateCents);
+  return { id: Number(r.id), userId: Number(r.userId), userName: r.userName == null ? undefined : (r.userName || r.userEmail || ""), kind: r.kind,
+    startedAt: r.startedAt, endedAt: r.endedAt || null, orderId: r.orderId || null, itemId: r.itemId == null ? null : Number(r.itemId),
+    runId: r.runId == null ? null : Number(r.runId), rateCents: rate, note: r.note || "", editedBy: r.editedBy || "", voidedAt: r.voidedAt || null,
+    minutes: Math.round(minutes), laborCents: r.kind === "job" && r.endedAt && rate != null ? Math.round(minutes * rate / 60) : 0 };
+};
+const TIME_COLS_ = "t.id, t.userId, t.kind, t.startedAt, t.endedAt, t.orderId, t.itemId, t.runId, t.rateCents, t.note, t.editedBy, t.voidedAt";
+async function timeEntryById_(db, id) {
+  const r = await db.prepare(`SELECT ${TIME_COLS_}, u.name AS userName, u.email AS userEmail FROM time_entries t LEFT JOIN users u ON u.id = t.userId WHERE t.id = ?`).bind(Number(id)).first();
+  return r ? timeEntryRow_(r) : null;
+}
+// A person's hourly rate in cents, or null (none set, no such person, or a database from before migrations/0122).
+export async function getUserHourlyRate(db, userId) {
+  try { const r = await db.prepare("SELECT hourlyRateCents FROM users WHERE id = ?").bind(Number(userId)).first(); return r && r.hourlyRateCents != null ? Number(r.hourlyRateCents) : null; }
+  catch (e) { if (/no such column/i.test(String(e && e.message))) return null; throw e; }
+}
+// Sets (0–100000 cents an hour) or clears (null / "") a person's hourly rate. Entries already closed keep theirs.
+export async function setUserHourlyRate(db, userId, cents) {
+  let v = null;
+  if (cents != null && cents !== "") {
+    v = Number(cents);
+    if (!Number.isInteger(v) || v < 0 || v > 100000) return { error: "The hourly rate is an amount from $0 to $1,000." };
+  }
+  const r = await db.prepare("UPDATE users SET hourlyRateCents = ?, updatedAt = ? WHERE id = ?").bind(v, new Date().toISOString(), Number(userId)).run();
+  if (!tookRow_(r)) return { error: "That person isn't on file any more." };
+  return { ok: true, hourlyRateCents: v };
+}
+async function openShift_(db, userId) {
+  return db.prepare(`SELECT ${TIME_COLS_} FROM time_entries t WHERE t.userId = ? AND t.kind = 'shift' AND t.endedAt IS NULL AND t.voidedAt IS NULL ORDER BY t.id DESC LIMIT 1`)
+    .bind(Number(userId)).first();
+}
+// Clock in now (or at `at`). Refused while a shift is open. → { entry } or { error }.
+export async function clockIn(db, { userId, at = null, note = "" } = {}) {
+  const u = await db.prepare("SELECT id FROM users WHERE id = ?").bind(Number(userId)).first();
+  if (!u) return { error: "That person isn't on file." };
+  const when = floorIso_(at);
+  if (!when) return { error: "That isn't a date and time." };
+  if (await openShift_(db, userId)) return { error: "You're already clocked in." };
+  try {
+    const r = await db.prepare(`INSERT INTO time_entries (userId, kind, startedAt, note) SELECT ?, 'shift', ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM time_entries WHERE userId = ? AND kind = 'shift' AND endedAt IS NULL AND voidedAt IS NULL)`)
+      .bind(Number(userId), when, supplyText_(note, 300), Number(userId)).run();
+    if (!tookRow_(r)) return { error: "You're already clocked in." };
+    return { entry: await timeEntryById_(db, r.meta.last_row_id) };
+  } catch (e) { if (/UNIQUE/i.test(String(e && e.message))) return { error: "You're already clocked in." }; throw e; }
+}
+// Clock out now (or at `at`, never before the clock-in): closes the shift and every job entry the person still has
+// open, each at their rate now. Refused when not clocked in. → { shift, closedJobs } or { error }.
+export async function clockOut(db, { userId, at = null } = {}) {
+  const shift = await openShift_(db, userId);
+  if (!shift) return { error: "You're not clocked in." };
+  const when = floorIso_(at);
+  if (!when) return { error: "That isn't a date and time." };
+  if (when < shift.startedAt) return { error: "That's before you clocked in." };
+  if (timeEntryMinutes_({ startedAt: shift.startedAt, endedAt: when }) > TIME_SHIFT_MAX_MIN_)
+    return { error: "That shift is over 16 hours — ask a manager to fix it on Timesheets." };
+  const rate = "(SELECT hourlyRateCents FROM users WHERE id = ?)", end = "CASE WHEN ? < startedAt THEN startedAt ELSE ? END";
+  const res = await db.batch([
+    db.prepare(`UPDATE time_entries SET endedAt = ${end}, rateCents = ${rate} WHERE userId = ? AND kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL`)
+      .bind(when, when, Number(userId), Number(userId)),
+    db.prepare(`UPDATE time_entries SET endedAt = ?, rateCents = ${rate} WHERE id = ? AND endedAt IS NULL`).bind(when, Number(userId), Number(shift.id)),
+  ]);
+  if (!tookRow_(res[1])) return { error: "You're not clocked in." };
+  return { shift: await timeEntryById_(db, shift.id), closedJobs: Number(res[0] && res[0].meta && res[0].meta.changes) || 0 };
+}
+// { clockedIn, shift (the open one, or null), openJobs: [the person's open job entries] } — all empty on a database
+// from before migrations/0122.
+export async function myTimeStatus(db, userId) {
+  try {
+    const shift = await openShift_(db, userId);
+    const { results } = await db.prepare(`SELECT ${TIME_COLS_} FROM time_entries t WHERE t.userId = ? AND t.kind = 'job' AND t.endedAt IS NULL AND t.voidedAt IS NULL ORDER BY t.id`)
+      .bind(Number(userId)).all();
+    return { clockedIn: !!shift, shift: shift ? timeEntryRow_(shift) : null, openJobs: (results || []).map(timeEntryRow_) };
+  } catch (e) { if (/no such table/i.test(String(e && e.message))) return { clockedIn: false, shift: null, openJobs: [] }; throw e; }
+}
+// The job a run or a line is: an embroidery run (runId — its order and line are looked up), else orderId + itemId.
+async function timeJobOf_(db, { orderId = null, itemId = null, runId = null }) {
+  if (runId != null && runId !== "") {
+    const r = await db.prepare("SELECT orderId, itemId FROM production_runs WHERE id = ?").bind(Number(runId)).first().catch(() => null);
+    return { orderId: (r && r.orderId) || (orderId ? String(orderId) : null), itemId: r && r.itemId != null ? Number(r.itemId) : (itemId == null || itemId === "" ? null : Number(itemId)), runId: Number(runId) };
+  }
+  if (!orderId) return null;
+  return { orderId: String(orderId), itemId: itemId == null || itemId === "" ? null : Number(itemId), runId: null };
+}
+// Opens a job entry for the person (clocked in or not). The same job already open for them is kept, not doubled.
+// Called by the run actions only while the timeClock feature is on. → { entry } or { error }.
+export async function startJobTime_(db, { userId, orderId = null, itemId = null, runId = null, at = null } = {}) {
+  const job = await timeJobOf_(db, { orderId, itemId, runId });
+  if (!job || !Number(userId)) return { error: "No job to time." };
+  const when = floorIso_(at) || new Date().toISOString();
+  const same = job.runId != null ? "runId = ?" : "orderId = ? AND runId IS NULL AND COALESCE(itemId, -1) = COALESCE(?, -1)";
+  const sameB = job.runId != null ? [job.runId] : [job.orderId, job.itemId];
+  const open = await db.prepare(`SELECT id FROM time_entries WHERE userId = ? AND kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL AND ${same}`).bind(Number(userId), ...sameB).first();
+  if (open) return { entry: await timeEntryById_(db, open.id) };
+  const r = await db.prepare("INSERT INTO time_entries (userId, kind, startedAt, orderId, itemId, runId) VALUES (?, 'job', ?, ?, ?, ?)")
+    .bind(Number(userId), when, job.orderId, job.itemId, job.runId).run();
+  return { entry: await timeEntryById_(db, r.meta.last_row_id) };
+}
+// Closes the open job entries of that job — whoever opened them (the job is done, whoever marks it), each at its
+// person's rate; with voidIt (an undone Start) they are voided instead. → { closed }.
+export async function stopJobTime_(db, { userId = null, orderId = null, itemId = null, runId = null, at = null, voidIt = false } = {}) {
+  const job = await timeJobOf_(db, { orderId, itemId, runId });
+  if (!job) return { closed: 0 };
+  const when = floorIso_(at) || new Date().toISOString();
+  const same = job.runId != null ? "runId = ?" : "orderId = ? AND runId IS NULL AND COALESCE(itemId, -1) = COALESCE(?, -1)";
+  const sameB = job.runId != null ? [job.runId] : [job.orderId, job.itemId];
+  const r = voidIt
+    ? await db.prepare(`UPDATE time_entries SET voidedAt = ?, editedBy = ? WHERE kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL AND ${same}`)
+      .bind(when, userId != null ? String(userId) : "", ...sameB).run()
+    : await db.prepare(`UPDATE time_entries SET endedAt = CASE WHEN ? < startedAt THEN startedAt ELSE ? END, rateCents = (SELECT hourlyRateCents FROM users WHERE id = time_entries.userId)
+        WHERE kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL AND ${same}`).bind(when, when, ...sameB).run();
+  return { closed: Number(r && r.meta && r.meta.changes) || 0 };
+}
+// Entries that started between two business days (inclusive), oldest first; one person's or everyone's. Voided ones
+// are listed too (voidedAt set). → { entries } or { error }.
+export async function listTimeEntries(db, { userId = null, from, to } = {}) {
+  const bad = p8RangeError_(from, to);
+  if (bad) return { error: bad };
+  const range = await businessRange_(db, from, to);
+  const binds = [range.fromIso, range.toIso];
+  let who = "";
+  if (userId != null && userId !== "") { who = " AND t.userId = ?"; binds.push(Number(userId)); }
+  const { results } = await db.prepare(`SELECT ${TIME_COLS_}, u.name AS userName, u.email AS userEmail FROM time_entries t LEFT JOIN users u ON u.id = t.userId
+    WHERE t.startedAt >= ? AND t.startedAt <= ?${who} ORDER BY t.startedAt, t.id`).bind(...binds).all();
+  return { entries: (results || []).map(timeEntryRow_) };
+}
+// A manager's change (id) or a missed entry added (no id: userId, kind, startedAt…): start, end (blank = still open),
+// note; the end never before the start, a job 24 h at most and a shift 16 h. A closed entry with no rate yet takes the
+// person's rate now. → { entry } or { error }.
+export async function saveTimeEntry(db, v = {}, by = "") {
+  const startedAt = v.startedAt ? floorIso_(v.startedAt) : null;
+  if (!startedAt) return { error: "Give the start time." };
+  const endedAt = v.endedAt == null || v.endedAt === "" ? null : floorIso_(v.endedAt);
+  if (v.endedAt != null && v.endedAt !== "" && !endedAt) return { error: "The end isn't a date and time." };
+  const note = supplyText_(v.note, 1000);
+  if (note.length > 300) return { error: "The note is 300 characters at most." };
+  let cur = null;
+  if (v.id != null && v.id !== "") {
+    cur = await timeEntryById_(db, v.id);
+    if (!cur) return { error: "That entry isn't on file any more." };
+    if (cur.voidedAt) return { error: "That entry is voided." };
+  }
+  const kind = cur ? cur.kind : String(v.kind || "");
+  if (!["shift", "job"].includes(kind)) return { error: "Choose a shift or a job." };
+  if (endedAt && endedAt < startedAt) return { error: "The end is before the start." };
+  if (endedAt && timeEntryMinutes_({ startedAt, endedAt }) > (kind === "job" ? TIME_JOB_MAX_MIN_ : TIME_SHIFT_MAX_MIN_))
+    return { error: kind === "job" ? "A job entry is 24 hours at most." : "A shift is 16 hours at most." };
+  const editor = supplyText_(by, 200);
+  const rateSql = "CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(rateCents, (SELECT hourlyRateCents FROM users WHERE id = time_entries.userId)) END";
+  try {
+    if (cur) {
+      await db.prepare(`UPDATE time_entries SET startedAt = ?, endedAt = ?, note = ?, editedBy = ?, rateCents = ${rateSql} WHERE id = ? AND voidedAt IS NULL`)
+        .bind(startedAt, endedAt, note, editor, endedAt, cur.id).run();
+      return { entry: await timeEntryById_(db, cur.id) };
+    }
+    const userId = Number(v.userId);
+    if (!userId || !(await db.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first())) return { error: "Choose the person." };
+    const job = kind === "job" ? await timeJobOf_(db, { orderId: v.orderId, itemId: v.itemId, runId: v.runId }) : null;
+    if (kind === "job" && !job) return { error: "Say which order the job time is for." };
+    if (job && !(await db.prepare("SELECT 1 AS x FROM orders WHERE orderId = ?").bind(job.orderId).first())) return { error: "There's no order " + job.orderId + "." };
+    const r = await db.prepare(`INSERT INTO time_entries (userId, kind, startedAt, endedAt, orderId, itemId, runId, rateCents, note, editedBy)
+        VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE (SELECT hourlyRateCents FROM users WHERE id = ?) END, ?, ?)`)
+      .bind(userId, kind, startedAt, endedAt, job ? job.orderId : null, job ? job.itemId : null, job ? job.runId : null, endedAt, userId, note, editor).run();
+    return { entry: await timeEntryById_(db, r.meta.last_row_id) };
+  } catch (e) { if (/UNIQUE/i.test(String(e && e.message))) return { error: "That person already has an open shift." }; throw e; }
+}
+export async function voidTimeEntry(db, id, by = "") {
+  const r = await db.prepare("UPDATE time_entries SET voidedAt = ?, editedBy = ? WHERE id = ? AND voidedAt IS NULL")
+    .bind(new Date().toISOString(), supplyText_(by, 200), Number(id)).run();
+  if (!tookRow_(r)) return { error: "That entry isn't on file, or is already voided." };
+  return { ok: true };
+}
+// Per person per business day (the day an entry started): shift minutes, job minutes and labor cents (job time at the
+// rate it closed with), closed live entries only; plus each person's totals and how many entries are still open.
+// → { from, to, days: [{ userId, name, day, shiftMinutes, jobMinutes, laborCents }], people: [{ userId, name,
+// shiftMinutes, jobMinutes, laborCents, open }], totals } or { error }.
+export async function getTimesheet(db, { from, to, userId = null } = {}) {
+  const bad = p8RangeError_(from, to);
+  if (bad) return { error: bad };
+  const range = await businessRange_(db, from, to);
+  const binds = [range.fromIso, range.toIso];
+  let who = "";
+  if (userId != null && userId !== "") { who = " AND t.userId = ?"; binds.push(Number(userId)); }
+  const { results } = await db.prepare(`SELECT ${TIME_COLS_}, u.name AS userName, u.email AS userEmail FROM time_entries t LEFT JOIN users u ON u.id = t.userId
+    WHERE t.voidedAt IS NULL AND t.startedAt >= ? AND t.startedAt <= ?${who} ORDER BY t.startedAt, t.id`).bind(...binds).all();
+  const cells = new Map(), people = new Map();
+  for (const r of results || []) {
+    const uid = Number(r.userId), name = r.userName || r.userEmail || "";
+    const person = people.get(uid) || people.set(uid, { userId: uid, name, shift: 0, job: 0, labor: 0, open: 0 }).get(uid);
+    if (!r.endedAt) { person.open++; continue; }
+    const day = businessDay_(r.startedAt, range.tz), k = uid + "\u0001" + day;
+    const cell = cells.get(k) || cells.set(k, { userId: uid, name, day, shift: 0, job: 0, labor: 0 }).get(k);
+    const m = timeEntryMinutes_(r), labor = r.kind === "job" && r.rateCents != null ? m * Number(r.rateCents) / 60 : 0;
+    if (r.kind === "shift") { cell.shift += m; person.shift += m; } else { cell.job += m; person.job += m; }
+    cell.labor += labor; person.labor += labor;
+  }
+  const out = (x) => ({ shiftMinutes: Math.round(x.shift), jobMinutes: Math.round(x.job), laborCents: Math.round(x.labor) });
+  const days = [...cells.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.userId - b.userId || a.day.localeCompare(b.day))
+    .map(c => ({ userId: c.userId, name: c.name, day: c.day, ...out(c) }));
+  const ppl = [...people.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.userId - b.userId)
+    .map(p => ({ userId: p.userId, name: p.name, ...out(p), open: p.open }));
+  const totals = ppl.reduce((s, p) => ({ shiftMinutes: s.shiftMinutes + p.shiftMinutes, jobMinutes: s.jobMinutes + p.jobMinutes, laborCents: s.laborCents + p.laborCents }),
+    { shiftMinutes: 0, jobMinutes: 0, laborCents: 0 });
+  return { from, to, days, people: ppl, totals };
 }

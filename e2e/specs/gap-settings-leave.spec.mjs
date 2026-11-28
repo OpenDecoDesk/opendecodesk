@@ -9,6 +9,11 @@
 import { test, expect, openAdmin, toast, uniq } from "../fixtures.mjs";
 
 const menu = (page) => page.getByRole("navigation", { name: "Admin" });
+// Orders is in the menu's Sales dropdown (phase 9): open it, then choose Orders.
+const menuOrders = async (page) => {
+  await menu(page).locator(".admin-nav-row > .admin-nav-group > .admin-nav-drop", { hasText: /^Sales$/ }).click();
+  await menu(page).locator(".admin-nav-row .admin-nav-group.open .admin-nav-menu").getByRole("button", { name: "Orders", exact: true }).click();
+};
 const settingsHash = (page) => new URL(page.url()).hash;
 
 test("Global settings: leaving with a change asks first; Stay keeps it, Discard changes puts back what is saved", async ({ page, api }) => {
@@ -21,7 +26,7 @@ test("Global settings: leaving with a change asks first; Stay keeps it, Discard 
   await tagline.fill(edit);
 
   // The menu: asked first, and Stay keeps the page and the edit.
-  await menu(page).getByRole("button", { name: "Orders", exact: true }).click();
+  await menuOrders(page);
   const ask = page.getByRole("dialog").last();
   await expect(ask).toContainText("Leave without saving?");
   await ask.getByRole("button", { name: "Stay" }).click();
@@ -41,7 +46,7 @@ test("Global settings: leaving with a change asks first; Stay keeps it, Discard 
   await expect(page.getByRole("button", { name: "Save global settings" })).toBeVisible();
 
   // Nothing changed now: the menu goes straight to Orders.
-  await menu(page).getByRole("button", { name: "Orders", exact: true }).click();
+  await menuOrders(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => settingsHash(page)).not.toBe("#settings");
   expect((await api("getBusinessProfile")).business.tagline || "").toBe(saved);
@@ -51,7 +56,7 @@ test("Global settings: Leave goes where the admin was heading, without saving", 
   const { business } = await api("getBusinessProfile");
   await openAdmin(page, "settings");
   await page.locator("#gBizTagline").fill(uniq("Left tagline"));
-  await menu(page).getByRole("button", { name: "Orders", exact: true }).click();
+  await menuOrders(page);
   const ask = page.getByRole("dialog").last();
   await expect(ask).toContainText("Leave without saving?");
   await ask.getByRole("button", { name: "Leave" }).click();
@@ -80,7 +85,7 @@ test("Global settings: a successful Save stays on Global settings and clears the
   await expect(page.locator("#gBizTagline")).toBeVisible();
   await page.unroute("**/api/orders");
   // …and nothing is unsaved now: the menu goes without asking.
-  await menu(page).getByRole("button", { name: "Orders", exact: true }).click();
+  await menuOrders(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => settingsHash(page)).not.toBe("#settings");
 });

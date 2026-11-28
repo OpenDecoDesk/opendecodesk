@@ -66,6 +66,10 @@ public/admin-receivables.js the Unpaid POs report (loaded the same way)
 public/admin-salesreports.js the Sales by…, Profit per job and Gift card liability reports (loaded the same way)
 public/admin-quickbooks.js the QuickBooks export page and its account mapping (loaded the same way)
 public/admin-garments.js  the check-in window and slip for a customer's own garments (loaded the same way)
+public/admin-capacity.js  the Capacity calendar: the week's grid, the planned jobs and the Availability panel (loaded the same way)
+public/admin-supplies.js  the Supplies page: stock, receiving, counting, history and the usage rules (loaded the same way)
+public/admin-timeclock.js the Timesheets page and the menu bar's Clock in / Clock out button (loaded the same way)
+public/admin-jobticket.js the printed job ticket and its Code 128 barcodes (`code128Svg`, pure) (loaded the same way)
 public/admin.css          the admin panel's styles (loaded with admin.js)
 public/_headers           security headers and cache rules for every response
 public/vendor/pdfjs-5.6.205/  Mozilla's pdf.js, vendored, for reading vendor invoices
@@ -111,6 +115,8 @@ functions/_lib/           shared code
   desktop.js                the desktop version's start-up step (locked features, the default shop)
   quickbooks.js             the QuickBooks files: Online CSV and Desktop IIF, built from plain rows (pure:
                             no database, no imports), and the check that every IIF transaction balances
+  capacity.js               the capacity planner and the ship-date estimate (pure: no database, no imports;
+                            orders.js and catalog.js hand it plain rows from db.js)
   …
 
 migrations/               every change to the database, in order
@@ -186,7 +192,8 @@ About fifty tables (`schema.sql`). The main groups:
   and leave the `__giftcard__` lines out; costs and profit are only sent to a caller with the
   `costs.view` permission. The profit costs come from the stock, finished-goods and transfer movements of
   the order's lines (an estimate for a line not yet made), today's decoration prices, the products' supplies
-  cost, `digitizing_jobs`, the payments' `feeCents` and the shipping labels; labor is not counted yet. The
+  cost (or the supplies actually used, `supply_movements`), `digitizing_jobs`, the payments' `feeCents`, the
+  shipping labels and labor (closed job `time_entries` × their `rateCents`, with the Time clock on). The
   liability report sums `gift_card_ledger` by month. The setting `quickbooks` holds the export's form
   (`online` or `desktop`), the QuickBooks account names (`accounts`, `bankAccounts` by account id,
   `expenseAccounts` by category id), `salesAs` (`receipts` or `invoices`) and `customerName` (`customer` or
@@ -201,6 +208,23 @@ About fifty tables (`schema.sql`). The main groups:
   blank, so it is never in blanks to order, blank stock or blank cost, and the production queues take
   `ownReceivedAt` as its "blank received". The switch is the feature `ownGarments` (the one feature that is
   off when the setting is missing), and `ownGarmentsWaiver` in the same setting is the slip's waiver line.
+- **The shop floor** (migration 0122) — scheduling, supplies and staff time, each behind a feature
+  (`scheduling` and `supplies` on to start, `timeClock` off to start, in `FEATURES_OFF_UNLESS_ON_`).
+  *Scheduling:* `capacity_resources` (a person or a machine, optionally tied to a user or a `machines` row,
+  the decoration types a machine does, and its usual minutes per weekday in `weekJson`) and
+  `capacity_exceptions` (one resource's minutes on one day, replacing the usual); `machines.stitchesPerMinute`
+  and `machines.heads`; the setting `capacity` (chunk size, per-type setup and per-piece minutes, the
+  defaults, blank lead days, ship days, weeks to plan); `orgs.showShipEstimate`. **The plan is never
+  stored**: `getCapacityJobs` in `db.js` reads the open lines as plain jobs and `planCapacity` in
+  `functions/_lib/capacity.js` places them on every call; `estimateShipDate` plans a cart after them for the
+  storefront's public `estimateShipDate` action (rate-limited, answers only a date). *Supplies:*
+  `supplies` (quantity and average cost per unit), `supply_usage` (per piece and per 1,000 stitches, by
+  decoration type and/or product) and `supply_movements` (purchase, consume, adjust, count; voided, never
+  deleted). `makeItemPieces_` adds the consume movements in the same batch that uses the blanks; stock may
+  go below zero. *Staff time:* `time_entries` (a `shift` from clock in to clock out, or a `job` tied to an
+  order line or an embroidery run, with the person's `rateCents` fixed when it closes; one open shift per
+  user, by a unique index) and `users.hourlyRateCents`. The Run order prefs (`runorder: { type, sort }`) are
+  kept on the user with the Home prefs.
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no
   marketing email, and why: checkout, unsubscribe, reply or admin), `email_campaigns` (subject, theme,
   the design as blocks or HTML, who it's for, its discount, and draft → scheduled → sending → sent or
@@ -291,6 +315,12 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
   goes to production, can be completed, gets its downloads and counts in the Fundraising report while still
   owed. `orders.paid`, revenue and the books still follow the payments ledger, and the order stays on the
   Unpaid POs report until its balance is nothing.
+- **The capacity plan is worked out, never stored.** Every job rounds **up** to whole chunks (people and
+  machine time separately) and a day's time rounds down; reading the plan changes nothing. All its date
+  arithmetic is on `YYYY-MM-DD` strings, never the server's clock.
+- **The shop floor never blocks the work.** Making a piece is never refused for want of supplies, and a
+  run action never fails because its time couldn't be recorded. Supply costs, hourly rates and labor go
+  only to a caller with `costs.view`.
 - **A built-in expense category can't be deleted.** A category with a `systemKey` (`sales_tax_paid`,
   `fundraiser_payout`) is one the code looks up; it can be renamed, never removed.
 

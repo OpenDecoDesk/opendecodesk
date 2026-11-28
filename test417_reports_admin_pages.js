@@ -445,7 +445,7 @@ const TODAY = "2026-12-15";
   ok("…each with its revenue, from the real figures", prRows().some(tr => text(tr.querySelector("[data-sr-open]")) === oDec1 && text(tr.children[4]) === "$20.00") &&
     prRows().some(tr => text(tr.querySelector("[data-sr-open]")) === oDec15 && text(tr.children[4]) === "$30.00" && /Example School Shop/.test(text(tr.children[1]))));
   ok("the totals strip starts with Revenue $50.00 on 2 orders", same([...p$(".sr-totals").querySelectorAll(".gc-total")][0] ? [text(p$(".sr-totals .gc-total-n")), text(p$(".sr-totals .gc-total-l")), text(p$(".sr-totals .gc-total-note"))] : [], ["$50.00", "Revenue", "2 orders"]));
-  ok("the note says labor isn't counted yet", /Labor isn't counted yet\./.test(text(prPage())));
+  ok("the note says labor is counted when the Time clock is on (it's off)", /Labor is counted when the Time clock is on\./.test(text(prPage())));
   const PROFIT = { status: "ok", dateFrom: "2026-12-01", dateTo: TODAY, basis: "placed", rows: [
       { orderId: "ORD-NEG-1", orgId: "club", orgName: "", customerName: "<i>Pat</i>", saleDate: "2026-12-03", placedAt: "2026-12-03T15:00:00.000Z", revenueCents: 10000, costCents: 12500, profitCents: -2500, marginPct: -25, estimated: true,
         costs: { blanksCents: 6000, transfersCents: 0, decorationCents: 2500, suppliesCents: 300, digitizingCents: 2000, cardFeesCents: 320, postageCents: 1380, laborCents: 0 } },
@@ -470,14 +470,14 @@ const TODAY = "2026-12-15";
   ok("every row starts closed (▸)", prRows().every(tr => tr.querySelector(".sr-toggle").getAttribute("aria-expanded") === "false" && text(tr.querySelector(".sr-toggle")) === "▸") && !q(".sr-parts-row"));
   prRows()[0].querySelector(".sr-toggle").click(); await idle();
   const parts = () => qa("#srProfitTable .sr-parts > div").map(x => text(x.querySelector("span")) + " " + text(x.querySelector("strong")));
-  ok("opened (▾): the cost parts that aren't zero, in order, and Labor “not counted yet”",
-    same(parts(), ["Blanks $60.00", "Decoration $25.00", "Supplies $3.00", "Outside digitizing $20.00", "Card fees $3.20", "Postage $13.80", "Labor not counted yet"]) &&
+  ok("opened (▾): the cost parts that aren't zero, in order, and Labor “not counted” (the Time clock is off)",
+    same(parts(), ["Blanks $60.00", "Decoration $25.00", "Supplies $3.00", "Outside digitizing $20.00", "Card fees $3.20", "Postage $13.80", "Labor not counted"]) &&
     prRows()[0].querySelector(".sr-toggle").getAttribute("aria-expanded") === "true" && text(prRows()[0].querySelector(".sr-toggle")) === "▾");
   prRows()[1].querySelector(".sr-toggle").click(); await idle();
   const partsIn = (i) => [...qa("#srProfitTable .sr-parts-row")[i].querySelectorAll(".sr-parts > div")].map(x => text(x.querySelector("span")) + " " + text(x.querySelector("strong")));
-  ok("a second row opened: its parts are Transfers and Labor", qa("#srProfitTable .sr-parts-row").length === 2 && same(partsIn(1), ["Transfers $50.00", "Labor not counted yet"]));
+  ok("a second row opened: its parts are Transfers and Labor", qa("#srProfitTable .sr-parts-row").length === 2 && same(partsIn(1), ["Transfers $50.00", "Labor not counted"]));
   prRows()[2].querySelector(".sr-toggle").click(); await idle();
-  ok("a job with no cost parts at all still says Labor isn't counted", same(partsIn(2), ["Labor not counted yet"]));
+  ok("a job with no cost parts at all still says Labor isn't counted", same(partsIn(2), ["Labor not counted"]));
   prRows()[1].querySelector(".sr-toggle").click(); prRows()[2].querySelector(".sr-toggle").click(); await idle();
   ok("clicked again: closed", qa("#srProfitTable .sr-parts-row").length === 1);
   scripted = [{ action: "getProfitReport", body: PROFIT }];
@@ -630,7 +630,7 @@ const TODAY = "2026-12-15";
   const pbox = () => q("#pmProfit");
   const prow = () => qa("#pmProfit tr").map(tr => [...tr.children].map(text));
   const failLine = () => !!pbox() && pbox().children.length === 2 && text(q("#pmProfit .pm-profit-h")) === "Profit" && text(q("#pmProfit .pm-profit-note")) === "Profit isn't available right now.";
-  const NOTE_TAIL = "Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet.";
+  const NOTE_TAIL = "Revenue leaves out sales tax and gift cards sold. Labor is counted when the Time clock is on.";
   { const { g, release } = gate();
     scripted = [{ action: "getOrderProfit", gate: g, body: { status: "ok", profit: { revenueCents: 1, profitCents: 1, costs: {} } } }];
     reset(); const pm = await openPay(oDec1);
@@ -640,7 +640,7 @@ const TODAY = "2026-12-15";
     await closePay(pm); }
   reset(); let pm = await openPay(oDec1); await idle();
   ok("the real order: Revenue $20.00, Costs $0.00, Profit $20.00, Margin 100.0%", same(prow(), [["Revenue", "$20.00"], ["Costs", "$0.00"], ["Profit", "$20.00"], ["Margin", "100.0%"]]));
-  ok("…and the note: the server's note on blank costs, sales tax and gift cards sold left out, labor not counted yet", text(q("#pmProfit .pm-profit-note")) === "Some lines have no blank cost to go on. " + NOTE_TAIL);
+  ok("…and the note: the server's note on blank costs, sales tax and gift cards sold left out, labor counted when the Time clock is on", text(q("#pmProfit .pm-profit-note")) === "Some lines have no blank cost to go on. " + NOTE_TAIL);
   reset();
   q("#pmContent #pmAmount").value = "20"; q("#pmContent #pmSavePayment").click();
   await wait(() => of("getOrderProfit").length > 0); await idle();

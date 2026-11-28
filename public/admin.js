@@ -64,6 +64,8 @@ const ADMIN_ACTIONS_ = {
   setShippingInfo(){ setShippingInfo(this.dataset.org,this.dataset.order); },
   showOrderDates_(){ showOrderDates_(this.dataset.org,this.dataset.order); },
   showOrderDigitizing_(){ showOrderDigitizing_(this.dataset.org,this.dataset.order); },
+  printJobTicket_(){ printJobTicket_(this.dataset.org,this.dataset.order); },
+  openRunOrderCard_(event){ if (event && event.preventDefault) event.preventDefault(); openOrderFromDashboard_(this.dataset.org, this.dataset.order, this.dataset.placed || ""); },
   completeOrders(){ completeOrders(this.dataset.org, [this.dataset.order], false); },
   completeOrdersAsk_(){ completeOrdersAsk_(this.dataset.org, [this.dataset.order]); },
   showSendInvoiceModal(){ showSendInvoiceModal(this.dataset.org, this.dataset.order); },
@@ -662,6 +664,13 @@ async function adminRoute() {
   const app = document.getElementById("app");
   // `let`: the menu's Designs / Graphics / Shop setup add the shop to it below (a const threw there).
   let raw = location.hash.replace(/^#\/?/, "");
+  // Email campaigns was a tab of the old Marketing page (#discounts/campaigns…); it is its own page now (#campaigns…).
+  // An old link or bookmark lands on the same campaign, its address put right without a second history step.
+  { const oldCmp = raw.match(/^discounts\/campaigns(\/.*)?$/);
+    if (oldCmp) {
+      raw = "campaigns" + (oldCmp[1] || "");
+      try { history.replaceState(null, "", "#" + raw); } catch (e) { _currentAdminHash = raw; location.hash = raw; }
+    } }
   renderAdminNav();
 
   // Not authed yet? Show the picker shell WITHOUT changing the hash — loadAdminOrgList() reads
@@ -767,9 +776,10 @@ async function adminRoute() {
     await renderGiftCards(app, gid);
     return;
   }
-  // Its Email campaigns tab (migrations/0117): #discounts/campaigns, /new and /<id>. Its own script (public/admin-campaigns.js,
-  // with public/campaign-render.js), loaded the first time; only once email is set up and for a role that may see it.
-  const campaignsMatch = raw.match(/^discounts\/campaigns(?:\/([^/]*))?$/);
+  // Email campaigns (migrations/0117; its own page since phase 9): #campaigns, /new and /<id> (the old #discounts/campaigns…
+  // addresses are sent here at the top). Its own script (public/admin-campaigns.js, with public/campaign-render.js), loaded
+  // the first time; only once email is set up and for a role that may see it — else Discount codes, as before.
+  const campaignsMatch = raw.match(/^campaigns(?:\/([^/]*))?$/);
   if (campaignsMatch) {
     const sub = campaignsMatch[1] === "new" ? "new" : /^[1-9]\d{0,14}$/.test(campaignsMatch[1] || "") ? Number(campaignsMatch[1]) : null;
     if (!(await dcCampaignsOn_())) { await renderDiscountCodes(app); return; }
@@ -777,7 +787,7 @@ async function adminRoute() {
     catch (e) {
       adminSetHash(raw);
       document.title = adminTitle_("Email campaigns");
-      app.innerHTML = adminPageHead_("Marketing") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
+      app.innerHTML = adminPageHead_("Email campaigns") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
       return;
     }
     if (location.hash.replace(/^#\/?/, "") !== raw) return;
@@ -799,6 +809,23 @@ async function adminRoute() {
   if (raw === "revenue")   { renderRevenueReport(app); return; }
   if (raw === "salestax")  { renderSalesTaxReport(app); return; }
   if (raw === "fundraising") { renderFundraisingReport(app); return; }
+  // Phase 9 (migrations/0122): the Capacity calendar, Supplies and Timesheets, each its own script loaded the first time
+  // (public/admin-capacity.js, admin-supplies.js, admin-timeclock.js).
+  if (raw === "capacity" || raw === "supplies" || raw === "timesheets") {
+    const title = { capacity: "Capacity calendar", supplies: "Supplies", timesheets: "Timesheets" }[raw];
+    try { await ensureFloorPage_(raw); }
+    catch (e) {
+      adminSetHash(raw);
+      document.title = adminTitle_(title);
+      app.innerHTML = adminPageHead_(title) + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
+      return;
+    }
+    if (location.hash.replace(/^#\/?/, "") !== raw) return;
+    if (raw === "capacity") await renderCapacity(app);
+    else if (raw === "supplies") await renderSupplies(app);
+    else await renderTimesheets(app);
+    return;
+  }
   // Unpaid POs (migrations/0121): Net 30 orders with money owed. Its own script (public/admin-receivables.js), loaded the
   // first time, like Gift cards.
   if (raw === "unpaidpos") {
@@ -2295,16 +2322,16 @@ const ADMIN_NAV_GROUPS = [
   ]},
   { label: "Production", items: [
     ["machines", "Machines"], ["maintenance", "Machine maintenance"], ["machinefiles", "Machine files"], ["hoops", "Hoops"],
-    ["threads", "Threads"], ["abortreasons", "Abort reasons"],
+    ["threads", "Threads"], ["abortreasons", "Abort reasons"], ["capacity", "Capacity calendar"],
   ]},
-  { label: "Inventory", items: [ ["inventory", "Blanks"], ["blankorder", "Blanks to order"], ["transfers", "Transfers"] ]},
+  { label: "Inventory", items: [ ["inventory", "Blanks"], ["blankorder", "Blanks to order"], ["transfers", "Transfers"], ["supplies", "Supplies"] ]},
   { label: "Finance", items: [ ["expenses", "Expenses"], ["money", "Accounts & money"], ["reconcile", "Reconcile"], ["accountviewer", "Account viewer"], ["shoprate", "Shop rate"] ]},
   { label: "Reports", items: [ ["audit", "Audit log"], ["revenue", "Revenue report"], ["salestax", "Sales tax report"], ["fundraising", "Fundraising"], ["unpaidpos", "Unpaid POs"],
     ["salesby", "Sales by…"], ["profit", "Profit per job"], ["giftliability", "Gift card liability"], ["cogs", "Inventory & COGS"], ["runreport", "Run times"], ["books", "Periods & export"],
     ["quickbooks", "QuickBooks export"], ["taxpacket", "Tax packet"] ]},
   { label: "Settings", items: [
     ["settings", "Global settings"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
-    ["users", "Users"], ["security", "Security (2FA)"], ["password", "Change password"],
+    ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Security (2FA)"], ["password", "Change password"],
     { action: "navSignOut_", label: "Sign out" }, { action: "navSignOutEverywhere_", label: "Sign out everywhere" },
   ]},
 ];
@@ -2322,12 +2349,17 @@ const ADMIN_PAGE_FEATURE = {
   packages: "shipping",
   quotes: "quotes",
   discounts: "discounts",
+  // Email campaigns (its own page since phase 9) is gated as it was as the Discount codes page's tab; dcCampaignsOn_ adds
+  // its own switch (emailCampaigns), the role's discounts.campaigns and email being set up.
+  campaigns: "discounts",
   giftcards: "giftCards",
   // Phase 8: the QuickBooks export is Bookkeeping's; Gift card liability follows Gift cards.
   quickbooks: "bookkeeping", giftliability: "giftCards",
+  // Phase 9 (migrations/0122): the shop floor's three pages.
+  capacity: "scheduling", supplies: "supplies", timesheets: "timeClock",
 };
 // Names for the "turned off" page; replaced by the server's own list once Global settings has loaded it.
-let FEATURE_LABELS_ = { storefront: "Storefront", production: "Production", bookkeeping: "Bookkeeping", shipping: "Shipping", designVerification: "Design approval", digital: "Digital products", quotes: "Quotes", discounts: "Discount codes", giftCards: "Gift cards", emailCampaigns: "Email campaigns", ownGarments: "Customer-supplied garments" };
+let FEATURE_LABELS_ = { storefront: "Storefront", production: "Production", bookkeeping: "Bookkeeping", shipping: "Shipping", designVerification: "Design approval", digital: "Digital products", quotes: "Quotes", discounts: "Discount codes", giftCards: "Gift cards", emailCampaigns: "Email campaigns", ownGarments: "Customer-supplied garments", scheduling: "Scheduling and capacity", supplies: "Supplies stock", timeClock: "Time clock" };
 function adminFeatureOn_(key){ return typeof featureOn_ !== "function" || featureOn_(key); }
 function adminPageFeature_(hash){ return ADMIN_PAGE_FEATURE[String(hash || "").replace(/^#\/?/, "").split("/")[0]] || ""; }
 function adminPageOn_(hash){ const f = adminPageFeature_(hash); return !adminDesktopHides_(hash) && (!f || adminFeatureOn_(f)) && decorationPageOn_(hash); }
@@ -2361,8 +2393,18 @@ function decorationIsOn_(key){
   return typeof decorationOn_ === "function" ? decorationOn_(key) : true;
 }
 function decorationPageOn_(hash){
-  const t = ADMIN_PAGE_DECORATION[String(hash || "").replace(/^#\/?/, "").split("/")[0]];
+  const page = String(hash || "").replace(/^#\/?/, "").split("/")[0];
+  const t = ADMIN_PAGE_DECORATION[page];
+  // Transfers (phase 9): also shown while any transfer is still in stock with DTF off — reorder-QR transfers and the
+  // stock left over have to stay reachable from the menu.
+  if (page === "transfers" && transferStockLeft_()) return true;
   return !t || decorationIsOn_(t);
+}
+// Whether the server said some transfer still has stock (transferStockLeft): from getDecorationSettings, or from the
+// admin's /api/catalog answer (site.transferStockLeft, which storefront.js keeps in siteInfo_).
+function transferStockLeft_(){
+  if (typeof window._transferStockLeft === "boolean") return window._transferStockLeft;
+  return !!(typeof siteInfo_ !== "undefined" && siteInfo_ && siteInfo_.transferStockLeft === true);
 }
 // <option>s for the enabled types, plus `selected` even when switched off (marked). includeKeys narrows the list
 // (e.g. only the printed types); the caller adds any blank option.
@@ -2386,6 +2428,7 @@ async function loadDecorationTypes_(force){
     const r = await hoopApi_({ action: "getDecorationSettings" });
     if(!r || !Array.isArray(r.types)) return null;
     if(Array.isArray(r.registry)) window._decorationRegistry = r.registry;
+    if(typeof r.transferStockLeft === "boolean") window._transferStockLeft = r.transferStockLeft;   // the Transfers menu item (decorationPageOn_)
     _decorationPricing_ = r.pricing || {};
     _decorationLoadedAt_ = Date.now();
     applyDecorationList_(r.types);
@@ -3025,6 +3068,7 @@ function adminCanOpenPage_(hash){
   if (page === "quotes") return adminCanQuotes_();   // the same, for Quotes (migrations/0109)
   if (page === "fundraising") return adminCanFundraising_();   // and for Fundraising (migrations/0110)
   if (page === "discounts") return adminCanDiscounts_();       // and for Discount codes (migrations/0115)
+  if (page === "campaigns") return adminCanDiscounts_();       // Email campaigns: as when it was Discount codes' tab
   if (page === "giftcards") return adminCanGiftCards_();       // and for Gift cards (migrations/0120)
   if (page === "unpaidpos") return adminCanUnpaidPos_();       // and for Reports → Unpaid POs (migrations/0121)
   // Phase 8 reports, each asked for by name too. Profit per job shows costs, so it also needs costs.view; Gift card
@@ -3033,6 +3077,11 @@ function adminCanOpenPage_(hash){
   if (page === "profit") return adminCanProfit_();
   if (page === "giftliability") return adminCanGiftCards_();
   if (page === "quickbooks") return adminCan_("reports.quickbooks", "read");
+  // Phase 9 (migrations/0122), each asked for by name too: the Capacity calendar (scheduling.plan), Supplies
+  // (supplies.stock) and Timesheets (time.manage).
+  if (page === "capacity") return adminCan_("scheduling.plan", "read");
+  if (page === "supplies") return adminCan_("supplies.stock", "read");
+  if (page === "timesheets") return adminCan_("time.manage", "read");
   // The one Run order is for a role that has the production queue or the transfer queue (#runtransfer is the DTF filter).
   if (page === "runorder" || page === "runtransfer") return adminCan_("run.queue", "read") || adminCan_("transfer.queue", "read");
   return adminItemOn_(adminPageItem_(hash));
@@ -3056,6 +3105,8 @@ function adminCanProfit_(){ return adminCan_("reports.profit", "read") && adminC
 // Customer-supplied garments (migrations/0121) is the one feature that starts OFF: a switch the catalog hasn't sent
 // (an older server, or one that never had it) is off, where featureOn_ would call it on.
 function ownGarmentsOn_(){ return typeof siteFeatures !== "undefined" && !!siteFeatures && siteFeatures.ownGarments === true; }
+// The Time clock (migrations/0122) starts OFF too, the same way.
+function timeClockOn_(){ return typeof siteFeatures !== "undefined" && !!siteFeatures && siteFeatures.timeClock === true; }
 // The menu without the pages of switched-off features or the role's hidden items (a group left empty disappears).
 function adminNavGroups_(){
   return ADMIN_NAV_GROUPS.map(g => ({ label: g.label, items: g.items.filter(it => !Array.isArray(it) || (adminPageOn_(it[0]) && adminCanOpenPage_(it[0]))) }))
@@ -3139,7 +3190,7 @@ function adminNavActive_(){
   if(raw.startsWith("catalog")) return "catalog";
   // A page with a shop or record in its address belongs to its menu entry (#designs/<shop>/3 → Designs).
   const top = raw.split("/")[0];
-  if(top === "designs" || top === "graphics" || top === "maintenance" || top === "setup" || top === "customers" || top === "quotes" || top === "discounts" || top === "giftcards") return top;
+  if(top === "designs" || top === "graphics" || top === "maintenance" || top === "setup" || top === "customers" || top === "quotes" || top === "discounts" || top === "campaigns" || top === "giftcards") return top;
   if(top === "wizard") return "setup";
   return raw;
 }
@@ -3205,12 +3256,43 @@ function adminMenuKey_(e){
 function toggleNavDropdown(btn){
   const group = btn.parentNode, wasOpen = group.classList.contains("open");
   closeNavDropdowns();
-  if(!wasOpen) group.classList.add("open");
+  if(!wasOpen){ group.classList.add("open"); navAskCampaigns_(); }
 }
 function closeNavDropdowns(){
   document.querySelectorAll("#adminNav .admin-nav-group.open").forEach(g => g.classList.remove("open"));
 }
 function navGo(hash){ closeNavDropdowns(); location.hash = "#" + hash; }
+// The two dropdowns of the top row (phase 9). Sales: Orders, Gift cards, Customers. Leads: Quotes, Discount codes, Email
+// campaigns. Each page is there only when the role can open it; Email campaigns also only once its page could open
+// (dcCampaignsOn_: the switch, the role and email set up — asked once, the menu redrawn when the answer is yes).
+const ADMIN_NAV_TOP_GROUPS = [
+  { label: "Sales", items: [["orders", "Orders"], ["giftcards", "Gift cards"], ["customers", "Customers"]] },
+  { label: "Leads", items: [["quotes", "Quotes"], ["discounts", "Discount codes"], ["campaigns", "Email campaigns"]] },
+];
+function adminNavTopGroups_(){
+  return ADMIN_NAV_TOP_GROUPS.map(g => ({ label: g.label, items: g.items.filter(it => adminCanOpen_(it[0]) && (it[0] !== "campaigns" || navCampaignsOn_())) }))
+    .filter(g => g.items.length);
+}
+// Whether the menu shows Email campaigns, without waiting: the answer dcCampaignsOn_ last gave (window._campaignsReady).
+// The menu doesn't ask on every page: the question goes when a dropdown or the phone sheet is first opened
+// (navAskCampaigns_), or when Discount codes or Email campaigns is opened, and a yes redraws the menu as it was.
+function navCampaignsMayShow_(){ return adminFeatureOn_("emailCampaigns") && adminCan_("discounts.campaigns", "read") && adminCanOpen_("campaigns"); }
+function navCampaignsOn_(){ return navCampaignsMayShow_() && window._campaignsReady === true; }
+function navAskCampaigns_(){
+  if (window._campaignsReady != null || window._campaignsNavAsked || !navCampaignsMayShow_()) return;
+  window._campaignsNavAsked = true;
+  dcCampaignsOn_().catch(() => false).then(() => { window._campaignsNavAsked = false; });
+}
+// Redraw the menu with the dropdown (or phone sheet) that was open still open.
+function navRedrawKeepOpen_(){
+  const nav = document.getElementById("adminNav");
+  const open = nav && nav.querySelector(".admin-nav-group.open");
+  const which = !open ? null : open.classList.contains("admin-nav-mobile") ? "mobile" : (open.querySelector(":scope > .admin-nav-drop") || {}).textContent;
+  renderAdminNav();
+  if (!which) return;
+  const again = [...document.querySelectorAll("#adminNav .admin-nav-group")].find(g => which === "mobile" ? g.classList.contains("admin-nav-mobile") : (g.querySelector(":scope > .admin-nav-drop") || {}).textContent === which);
+  if (again) again.classList.add("open");
+}
 function renderAdminNav(){
   let nav = document.getElementById("adminNav");
   if(!adminOrgs || !adminKey || adminPending){ if(nav) nav.remove(); return; }
@@ -3240,25 +3322,25 @@ function renderAdminNav(){
   // Phones get a "☰ Menu" bar instead of the button row (CSS swaps them below 760px): the sheet lists
   // every page, grouped, so nothing hides inside a dropdown that can run off the screen.
   const navGroups = adminNavGroups_();   // pages of switched-off features are left out, here and in the sheet
-  // The same top-level pages as the desktop row (Run Transfer Sheets was missing from the phone menu).
-  const top = [["home", "Home"], ["orders", "Orders"], ["runorder", "Run Order"], ["catalog", "Manage catalog"]].filter(it => adminCanOpen_(it[0]));
-  // Customers (migrations/0108) sits right after Orders — after Home for a role without Orders. It is put in here
-  // because test57 reads the list above as it is written.
-  if (adminCanOpen_("customers")) top.splice(Math.max(top.findIndex(it => it[0] === "orders"), top.findIndex(it => it[0] === "home")) + 1, 0, ["customers", "Customers"]);
-  // Quotes (migrations/0109) right after Customers — or where Customers would be, for a role without it.
-  if (adminCanOpen_("quotes")) top.splice(Math.max(top.findIndex(it => it[0] === "customers"), top.findIndex(it => it[0] === "orders"), top.findIndex(it => it[0] === "home")) + 1, 0, ["quotes", "Quotes"]);
-  // Discount codes (migrations/0115) right after Quotes — or where Quotes would be, for a role without it.
-  if (adminCanOpen_("discounts")) top.splice(Math.max(...["quotes", "customers", "orders", "home"].map(h => top.findIndex(it => it[0] === h))) + 1, 0, ["discounts", "Marketing"]);
-  // Gift cards (migrations/0120) right after Marketing (Discount codes) — or where they would be, for a role without it.
-  if (adminCanOpen_("giftcards")) top.splice(Math.max(...["discounts", "quotes", "customers", "orders", "home"].map(h => top.findIndex(it => it[0] === h))) + 1, 0, ["giftcards", "Gift cards"]);
-  const current = top.concat(...ADMIN_NAV_GROUPS.map(g => g.items.filter(Array.isArray))).find(it => it[0] === active);
+  // The top row (phase 9): Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, then the group menus. Run Order is
+  // always right after Home; Sales and Leads are dropdowns like the groups (toggleNavDropdown), each with only the pages
+  // the role can open, and left out when that is none of them (adminNavTopGroups_).
+  const top = [["home", "Home"], ["runorder", "Run Order"]].filter(it => adminCanOpen_(it[0]));
+  const topGroups = adminNavTopGroups_();
+  const after = [["catalog", "Manage catalog"]].filter(it => adminCanOpen_(it[0]));
+  const current = top.concat(...topGroups.map(g => g.items), after, ...ADMIN_NAV_GROUPS.map(g => g.items.filter(Array.isArray))).find(it => it[0] === active);
   const currentLabel = current ? current[1] : "";
   const sheetItem = (it) => Array.isArray(it)
     ? `<button type="button" class="admin-nav-btn${active === it[0] ? " active" : ""}" data-h="${escapeHtml(it[0])}" data-admin-action="navGo">${escapeHtml(it[1])}</button>`
     : `<button type="button" class="admin-nav-btn" data-admin-action="${escapeHtml(it.action)}">${escapeHtml(it.label)}</button>`;
+  const topBtn = ([h, label]) => `<button type="button" class="admin-nav-btn${active === h ? " active" : ""}" data-h="${h}" data-admin-action="navGo">${escapeHtml(label)}</button>`;
+  const sheetGroup = (g) => `<div class="admin-nav-sheet-group"><div class="admin-nav-label">${escapeHtml(g.label)}</div>${g.items.map(sheetItem).join("")}</div>`;
+  // The phone sheet follows the row: Home and Run Order, the Sales and Leads groups, Manage catalog, then the other groups.
   nav.innerHTML = `
     <div class="admin-nav-row">
-      ${top.map(([h, label]) => `<button type="button" class="admin-nav-btn${active === h ? " active" : ""}" data-h="${h}" data-admin-action="navGo">${escapeHtml(label)}</button>`).join("")}
+      ${top.map(topBtn).join("")}
+      ${topGroups.map(groupHtml).join("")}
+      ${after.map(topBtn).join("")}
       ${navGroups.map(groupHtml).join("")}
     </div>
     <div class="admin-nav-mobile admin-nav-group">
@@ -3266,10 +3348,90 @@ function renderAdminNav(){
       <span class="admin-nav-current">${escapeHtml(currentLabel)}</span>
       <div class="admin-nav-menu admin-nav-sheet">
         <div class="admin-nav-sheet-top">${top.map(sheetItem).join("")}</div>
-        ${navGroups.map(g => `<div class="admin-nav-sheet-group"><div class="admin-nav-label">${escapeHtml(g.label)}</div>${g.items.map(sheetItem).join("")}</div>`).join("")}
+        ${topGroups.map(sheetGroup).join("")}
+        ${after.length ? `<div class="admin-nav-sheet-group admin-nav-sheet-catalog">${after.map(sheetItem).join("")}</div>` : ""}
+        ${navGroups.map(sheetGroup).join("")}
       </div>
     </div>`;
   drawShopBar_();
+  drawNavClock_(nav);
+}
+
+// ---- The Clock in button (phase 9, migrations/0122) ----
+// At the right of the menu bar, while the Time clock feature is on and the role has "Time clock — my own time"
+// (time.clock): "Clock in", or "Clocked in 2:05 · Clock out" while a shift is open. It asks myTimeStatus when first
+// drawn (and again after a few minutes, so clocking out on another device shows), and redraws with the menu. Its
+// listeners are put on the buttons themselves (no data-admin-action), which go away with each redraw.
+const NAV_CLOCK_STALE_MS_ = 5 * 60 * 1000;
+const _navClock = { status: null, at: 0, key: null, loading: false, busy: false, timer: null };
+function navClockShown_(){ return timeClockOn_() && adminCan_("time.clock", "edit") && !!(adminMe && adminMe.id != null); }
+// Hours and minutes since the shift started ("2:05").
+function navClockElapsed_(startedAt){
+  const t = adminWhen_(startedAt).getTime();
+  const m = isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 60000)) : 0;
+  return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
+}
+function navClockLabel_(){
+  const s = _navClock.status;
+  if (!s) return "Clock in";
+  return s.clockedIn ? `Clocked in ${navClockElapsed_(s.shift && s.shift.startedAt)} · Clock out` : "Clock in";
+}
+async function loadNavClock_(){
+  if (_navClock.loading) return;
+  _navClock.loading = true;
+  try {
+    const d = await adminApi_({ action: "myTimeStatus" });
+    _navClock.status = d && typeof d === "object" ? (d.time && typeof d.time === "object" ? d.time : d.status && typeof d.status === "object" ? d.status : d) : null;
+    _navClock.at = Date.now();
+  } catch (e) { _navClock.status = null; _navClock.at = Date.now(); }
+  finally { _navClock.loading = false; }
+  const nav = document.getElementById("adminNav");
+  if (nav) drawNavClock_(nav);
+}
+async function navClockToggle_(btn){
+  if (_navClock.busy) return;
+  const s = _navClock.status || {};
+  const out = !!s.clockedIn;
+  const jobs = Array.isArray(s.openJobs) ? s.openJobs.length : 0;
+  if (out && jobs && !(await askConfirm_(`Clock out?\n\n${jobs === 1 ? "The job you started is" : jobs + " jobs you started are"} stopped too.`, { confirmLabel: "Clock out" }))) return;
+  _navClock.busy = true;
+  document.querySelectorAll("#adminNav .admin-nav-clock-btn").forEach(b => { b.disabled = true; });
+  try {
+    await adminApi_({ action: out ? "clockOut" : "clockIn" });
+    showToast((out ? "Clocked out at " : "Clocked in at ") + adminTime_(new Date()) + ".");
+  } catch (e) { showToast((out ? "Couldn't clock out: " : "Couldn't clock in: ") + (e.message || "unknown error"), true); }
+  finally { _navClock.busy = false; }
+  _navClock.at = 0;
+  await loadNavClock_();
+  if (btn && btn.isConnected) btn.focus();
+}
+function drawNavClock_(nav){
+  if (!nav) return;
+  nav.querySelectorAll(".admin-nav-clock").forEach(el => el.remove());
+  if (_navClock.key !== adminKey) { _navClock.key = adminKey; _navClock.status = null; _navClock.at = 0; }
+  if (!navClockShown_()) { if (_navClock.timer) { clearInterval(_navClock.timer); _navClock.timer = null; } return; }
+  if (!_navClock.loading && (!_navClock.at || Date.now() - _navClock.at > NAV_CLOCK_STALE_MS_)) { loadNavClock_(); }
+  const on = !!(_navClock.status && _navClock.status.clockedIn);
+  for (const host of [nav.querySelector(".admin-nav-row"), nav.querySelector(".admin-nav-mobile")]) {
+    if (!host) continue;
+    const wrap = document.createElement("span");
+    wrap.className = "admin-nav-clock";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "admin-nav-btn admin-nav-clock-btn" + (on ? " on" : "");
+    b.textContent = _navClock.loading && !_navClock.status ? "Clock in…" : navClockLabel_();
+    b.disabled = _navClock.busy || (_navClock.loading && !_navClock.status);
+    b.title = on ? "Clock out: end your shift" : "Clock in: start your shift";
+    b.addEventListener("click", () => navClockToggle_(b));
+    wrap.appendChild(b);
+    // On a phone the sheet's ☰ Menu is a dropdown group: the button sits beside it, not inside the sheet.
+    if (host.classList.contains("admin-nav-mobile")) host.insertBefore(wrap, host.querySelector(".admin-nav-menu")); else host.appendChild(wrap);
+  }
+  if (on && !_navClock.timer) _navClock.timer = setInterval(() => {
+    if (!(_navClock.status && _navClock.status.clockedIn) || !navClockShown_()) { clearInterval(_navClock.timer); _navClock.timer = null; return; }
+    document.querySelectorAll("#adminNav .admin-nav-clock-btn").forEach(b => { b.textContent = navClockLabel_(); });
+  }, 30000);
+  if (!on && _navClock.timer) { clearInterval(_navClock.timer); _navClock.timer = null; }
 }
 
 // ---- The shop bar (2026-10) ----
@@ -5320,6 +5482,10 @@ function adminActionCell(org, o){
 
   // Digitizing is often sent out before the order is paid, so Digitizing… is offered on an unpaid order too.
   const digitizingBtn = !can("production.digitizing", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-admin-action="showOrderDigitizing_" title="Designs sent to an outside digitizer for this order, and what they cost" style="margin-top:4px;">Digitizing…</button>`;
+  // Every date on the order (paid or not: an unpaid order's dates can need fixing too, phase 9).
+  const datesBtn = !can("orders.details", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="showOrderDates_" title="Every date on this order — change or clear any of them" style="margin-top:4px;">Dates…</button>`;
+  // The printable job ticket (phase 9, public/admin-jobticket.js): the work order with its barcodes. Not for downloads only.
+  const ticketBtn = o.digitalOnly || !can("orders.details", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.details:read" data-admin-action="printJobTicket_" title="Print this order's job ticket: what to make, with barcodes to scan on the Run order" style="margin-top:4px;">Print job ticket</button>`;
 
   // Paid for everything but a rush fee (migrations/0082) counts as paid for the work: the stages go on — and so does
   // an order set to pay on delivery (migrations/0105).
@@ -5328,7 +5494,7 @@ function adminActionCell(org, o){
       (adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
       (can("orders.invoices", "read") ? invoiceCell_(org, o) : "") +
       (can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "") +
-      digitizingBtn + rushBtn + dlBtn + customerBtn + reorderBtn + paymentsBtn + deleteBtn;
+      datesBtn + digitizingBtn + ticketBtn + rushBtn + dlBtn + customerBtn + reorderBtn + paymentsBtn + deleteBtn;
   }
 
   const eligibleAll = FULFILLMENT_STAGES.filter(s => (s.prereqMet ? s.prereqMet(o) : s.prereqCheck(o[s.prereqField])) && (!s.prereq2 || s.prereq2(o)) && !o[FULFILLMENT_FIELD[s.stage]]);
@@ -5351,7 +5517,6 @@ function adminActionCell(org, o){
   const hasAddr = o.shippingAddress && o.shippingAddress.line1;
   const shipBtn = o.digitalOnly || !can("orders.shipping", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.shipping:edit" data-admin-action="setShippingInfo" style="margin-top:4px;">${hasAddr ? "Edit shipping" : "Set shipping"}</button>`;
   const editBtn = !can("orders.details", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>`;
-  const datesBtn = !can("orders.details", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-admin-action="showOrderDates_" title="Every date on this order — change or clear any of them" style="margin-top:4px;">Dates…</button>`;
   const completeBtn = o.completedAt
     ? `<div class="mono" style="font-size:11px;color:var(--ink-soft);margin-top:4px;">Completed ${escapeHtml(adminDate_(o.completedAt))}</div><button class="admin-btn" ${dataAttrs} data-need="orders.stepsLate:edit" data-admin-action="completeOrders" style="margin-top:4px;">Reopen</button>`
     : canCompleteOrder(o) && can("orders.stepsLate", "edit")
@@ -5359,7 +5524,7 @@ function adminActionCell(org, o){
       : "";
   // The rush fee still owed (the rest is paid), or a pay-on-delivery order's balance: Mark as paid settles it.
   const payRushBtn = !o.paid && Number(o.balanceDue) > 0 && can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid" title="${o.payOnDelivery && !o.paidForWork ? "Record the balance as paid" : "Record the rest of the balance — the rush fee — as paid"}" style="margin-top:4px;">Mark as paid</button>` : "";
-  return podTag + stageEl + completeBtn + payRushBtn + podOffBtn + acceptPoBtn + termsBtn + resendDlBtn + emailBtn + (can("orders.invoices", "read") ? invoiceCell_(org, o) : "") + shipBtn + editBtn + datesBtn + digitizingBtn + rushBtn + dlBtn + customerBtn + reorderBtn + paymentsBtn + deleteBtn;
+  return podTag + stageEl + completeBtn + payRushBtn + podOffBtn + acceptPoBtn + termsBtn + resendDlBtn + emailBtn + (can("orders.invoices", "read") ? invoiceCell_(org, o) : "") + shipBtn + editBtn + datesBtn + digitizingBtn + ticketBtn + rushBtn + dlBtn + customerBtn + reorderBtn + paymentsBtn + deleteBtn;
 }
 
 // The order row's Resend downloads (digital products, migrations/0086): a new download link, emailed with the files
@@ -7252,7 +7417,7 @@ function pmProfitHtml_(p){
       <tr class="pm-profit-sum${neg ? " pm-profit-neg" : ""}"><td>Profit</td><td class="pm-profit-n">${m(p.profitCents)}</td></tr>
       <tr class="pm-profit-cost"><td>Margin</td><td class="pm-profit-n${neg ? " pm-profit-neg" : ""}">${escapeHtml(margin)}</td></tr>
     </table>
-    <div class="pm-profit-note">${p.estimated ? `<span class="sr-est">est.</span> Part of the cost is an estimate${notes.length ? ": " + escapeHtml(notes.join("; ")) : ""}. ` : notes.length ? escapeHtml(notes.join("; ")) + ". " : ""}Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet.</div>`;
+    <div class="pm-profit-note">${p.estimated ? `<span class="sr-est">est.</span> Part of the cost is an estimate${notes.length ? ": " + escapeHtml(notes.join("; ")) : ""}. ` : notes.length ? escapeHtml(notes.join("; ")) + ". " : ""}Revenue leaves out sales tax and gift cards sold.${timeClockOn_() ? "" : " Labor is counted when the Time clock is on."}</div>`;
 }
 async function showPaymentsModal(orgId, orderId) {
   const cache = (window._ordersCache && window._ordersCache[orgId]) || [];
@@ -8126,12 +8291,12 @@ const dcLooksLikeEmail_ = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 async function renderDiscountCodes(app){
   const hash = "discounts";
   adminSetHash(hash);
-  document.title = adminTitle_("Marketing");
+  document.title = adminTitle_("Discount codes");
   const shops = (adminOrgs || []).slice().sort((a, b) => String(a.name || a.orgId).localeCompare(String(b.name || b.orgId)));
   if (_dcView.org && !shops.some(o => o.orgId === _dcView.org)) _dcView.org = "";
+  // Its own page (phase 9): Email campaigns, once its tab here, is the menu's Leads → Email campaigns (#campaigns).
   app.innerHTML = `
-    ${adminPageHead_("Marketing")}
-    ${dcTabsHtml_("codes")}
+    ${adminPageHead_("Discount codes")}
     <div class="admin-panel cust-page dc-page" id="dcPage" style="--org-accent:var(--accent);">
       <div class="cust-bar">
         <label class="cust-field cust-search"><span>Search</span>
@@ -8159,11 +8324,10 @@ async function renderDiscountCodes(app){
   const body = root.querySelector("#dcBody"), count = root.querySelector("#dcCount"), pager = root.querySelector("#dcPager");
   const stillOn = () => _currentAdminHash === hash && root.isConnected;
   let codes = [], timer = null, campaignsOn = false;
-  // The Email campaigns tab, and "Email this code" on each usable code, once email is set up (migrations/0117).
+  // "Email this code" on each usable code, once email is set up (migrations/0117).
   dcCampaignsOn_().then((on) => {
     if (!on || !stillOn()) return;
     campaignsOn = true;
-    const tab = document.getElementById("dcTabCampaigns"); if (tab) tab.hidden = false;
     if (codes.length) draw(lastTotal);
   });
   let lastTotal = 0;
@@ -8228,7 +8392,7 @@ async function renderDiscountCodes(app){
     if (btn && btn.id === "dcBulk") { dcShowBulk_(reload); return; }
     if (btn && btn.dataset.dcEmail != null) {
       const c = codes[Number(btn.dataset.dcEmail)];
-      if (c) { window._campaignPreset = { codeId: c.id, code: c.code, label: c.label }; location.hash = "discounts/campaigns/new"; }
+      if (c) { window._campaignPreset = { codeId: c.id, code: c.code, label: c.label }; location.hash = "campaigns/new"; }
       return;
     }
     if (btn && btn.dataset.dcPage) {
@@ -8651,6 +8815,29 @@ function ensureReceivablesPage_(){
   });
   return _receivablesPagePromise;
 }
+// Phase 9 (migrations/0122): Production → Capacity calendar is public/admin-capacity.js (renderCapacity(app)), Inventory →
+// Supplies is public/admin-supplies.js (renderSupplies(app)) and Settings → Timesheets is public/admin-timeclock.js
+// (renderTimesheets(app)), each loaded the same way the first time its page is opened. The menu bar's Clock in button
+// (navClock_, below) is here, not there: it shows on every page.
+const FLOOR_PAGES_ = {
+  capacity: { src: "/admin-capacity.js", fn: "renderCapacity", label: "Capacity calendar" },
+  supplies: { src: "/admin-supplies.js", fn: "renderSupplies", label: "Supplies" },
+  timesheets: { src: "/admin-timeclock.js", fn: "renderTimesheets", label: "Timesheets" },
+};
+const _floorPagePromises = {};
+function ensureFloorPage_(page){
+  const p = FLOOR_PAGES_[page];
+  if (!p) return Promise.reject(new Error("No such page"));
+  if (typeof window[p.fn] === "function") return Promise.resolve();
+  if (!_floorPagePromises[page]) _floorPagePromises[page] = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = p.src;
+    sc.onload = () => resolve();
+    sc.onerror = () => { _floorPagePromises[page] = null; sc.remove(); reject(new Error("Couldn't load the " + p.label + " page")); };
+    document.head.appendChild(sc);
+  });
+  return _floorPagePromises[page];
+}
 // Reports → Sales by…, Profit per job and Gift card liability (phase 8) are public/admin-salesreports.js, loaded the same
 // way: it defines renderSalesBy(app), renderProfitReport(app) and renderGiftCardLiability(app).
 let _salesReportsPagePromise = null;
@@ -8692,6 +8879,25 @@ function ensureGarmentsUi_(){
   });
   return _garmentsUiPromise;
 }
+// Job tickets (phase 9) are public/admin-jobticket.js, loaded the first time one is printed: it defines code128Svg and
+// showJobTicket_(orgId, orderId). Print job ticket on an order's row or card and on the Run order's cards come here.
+let _jobTicketUiPromise = null;
+function ensureJobTicketUi_(){
+  if (typeof window.showJobTicket_ === "function") return Promise.resolve();
+  if (!_jobTicketUiPromise) _jobTicketUiPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = "/admin-jobticket.js";
+    sc.onload = () => resolve();
+    sc.onerror = () => { _jobTicketUiPromise = null; sc.remove(); reject(new Error("Couldn't load the job ticket")); };
+    document.head.appendChild(sc);
+  });
+  return _jobTicketUiPromise;
+}
+async function printJobTicket_(orgId, orderId){
+  if (!orgId || !orderId) return;
+  try { await ensureJobTicketUi_(); } catch (e) { showToast(e.message || "Couldn't load the job ticket", true); return; }
+  return window.showJobTicket_(orgId, orderId);
+}
 // An order line's Check in garments… (orderRowsHtml_ / orderCardHtml_): the line, from the loaded list, in its window.
 async function showGarmentCheckinFor_(orgId, orderId, itemId){
   const caches = window._ordersCache || {};
@@ -8718,21 +8924,20 @@ function ensureCampaignsPage_(){
     .catch((e) => { _campaignsPagePromise = null; throw e; });
   return _campaignsPagePromise;
 }
-// Whether the Email campaigns tab shows: the feature on, a role that may see campaigns, and email set up (asked of the
-// server once per page load: getCampaignStatus). A discount code picked with "Email this code" waits in _campaignPreset.
+// Whether the Email campaigns page opens (and the menu's Leads → Email campaigns shows): the feature on, a role that may see
+// campaigns, and email set up (asked of the server once per page load: getCampaignStatus). The answer is kept in
+// window._campaignsReady for the menu, which is drawn without waiting; a yes it didn't have yet redraws it.
+// A discount code picked with "Email this code" waits in _campaignPreset.
 let _campaignsStatus = null;
 window._campaignPreset = null;
 async function dcCampaignsOn_(){
   if (!adminFeatureOn_("emailCampaigns") || !adminCan_("discounts.campaigns", "read")) return false;
   if (!_campaignsStatus) _campaignsStatus = adminApi_({ action: "getCampaignStatus" }).catch(() => { _campaignsStatus = null; return { emailReady: false }; });
-  return !!(await _campaignsStatus).emailReady;
-}
-// The Marketing page's two tabs (Discount codes, Email campaigns). The campaigns one starts hidden until dcCampaignsOn_ says yes.
-function dcTabsHtml_(active){
-  return `<div class="dc-tabs" role="tablist">
-    <a role="tab" href="#discounts" class="dc-tab${active === "codes" ? " on" : ""}" aria-selected="${active === "codes"}">Discount codes</a>
-    <a role="tab" href="#discounts/campaigns" class="dc-tab${active === "campaigns" ? " on" : ""}" id="dcTabCampaigns" aria-selected="${active === "campaigns"}"${active === "campaigns" ? "" : " hidden"}>Email campaigns</a>
-  </div>`;
+  const on = !!((await _campaignsStatus) || {}).emailReady;
+  const was = window._campaignsReady;
+  window._campaignsReady = on;
+  if (on && was !== true && typeof navRedrawKeepOpen_ === "function") navRedrawKeepOpen_();
+  return on;
 }
 // "From quote Q-00012" on an order made from a quote (migrations/0109): a link to the quote for a role that may
 // open Quotes, else the number alone. Nothing for any other order, or from a server older than quotes.
@@ -10861,6 +11066,7 @@ async function renderAdminOrgList(app){
       return;
     }
     window._adminOrgRegistry = data.orgs;
+    if(typeof data.globalNet30 === "boolean") window._adminGlobalNet30 = data.globalNet30;   // the shop form's Net 30 tick (globalNet30On_)
     renderAdminOrgListTable(data.orgs);
   }catch(e){
     document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Could not reach the server.</div>`;
@@ -12368,6 +12574,73 @@ function wireRushRule_(prefix){
   draw();
 }
 
+// ---- Global settings → Scheduling (phase 9, migrations/0122) ----
+// The capacity calendar's settings (global_settings `capacity`, db.js buildCapacitySettings): the chunk every job rounds up
+// to, the minutes each decoration type adds per job (setup) and per piece, the handling minutes for a product with no run
+// time of its own, the stitches per minute for a machine with none set, and the shop's ship-date estimate's blank lead
+// days, ship days and how many weeks ahead it plans. Types that are switched off keep what was saved.
+const CAP_WEEKDAYS_ = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+function capacitySettingsHtml_(c){
+  const v = (x) => x == null ? "" : escapeHtml(String(x));
+  const tm = (c && c.typeMinutes) || {};
+  const ship = Array.isArray(c.shipDays) ? c.shipDays : ["mon", "tue", "wed", "thu", "fri"];
+  const types = decorationTypesOn_();
+  window._gCapSaved = c;   // what was read: switched-off types' minutes are sent back as they were
+  return `<h2 style="margin:22px 0 12px;" id="gCapSection">Scheduling</h2>
+        <div class="admin-note" style="margin-bottom:10px;">How the <a href="#capacity">Capacity calendar</a> works out each job's time, and the soonest ship date a shop can show in its cart. Every job is rounded <strong>up</strong> to whole chunks — people time and machine time separately.</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <label style="flex:0 0 160px;">Chunk size
+            <select id="gCapChunk">${[10, 15, 20].map(n => `<option value="${n}"${Number(c.chunkMinutes) === n ? " selected" : ""}>${n} minutes</option>`).join("")}</select></label>
+          <label style="flex:0 0 220px;">Handling per piece (minutes)
+            <input type="number" id="gCapPeople" min="0" max="600" step="0.1" value="${v(c.defaultPeopleMinutes)}"></label>
+          <label style="flex:0 0 220px;">Stitches per minute (a machine with none set)
+            <input type="number" id="gCapSpm" min="50" max="3000" step="1" value="${v(c.defaultStitchesPerMinute)}"></label>
+        </div>
+        <div class="admin-note" style="margin:-4px 0 10px;">Handling per piece is the people time for a product that has no run time of its own and none measured yet (Run times). Embroidery machine time comes from each design's stitch count at the machine's speed (Machines → the machine → Stitches per minute), split across its heads.</div>
+        ${types.length ? `<table class="cap-set-types" style="border-collapse:collapse;margin:4px 0 10px;font-size:13px;">
+          <thead><tr><th style="text-align:left;padding:4px 8px;">Decoration type</th><th style="text-align:left;padding:4px 8px;">Setup per job (minutes)</th><th style="text-align:left;padding:4px 8px;">Machine time per piece (minutes)</th></tr></thead>
+          <tbody>${types.map(k => { const t = tm[k] || {}; return `<tr>
+            <td style="padding:4px 8px;">${escapeHtml(decorationLabel_(k) || k)}</td>
+            <td style="padding:4px 8px;"><input type="number" class="gCapSetup" data-type="${escapeHtml(k)}" min="0" max="600" step="1" value="${v(t.setup)}" style="max-width:110px;"></td>
+            <td style="padding:4px 8px;"><input type="number" class="gCapPer" data-type="${escapeHtml(k)}" min="0" max="120" step="0.1" value="${v(t.perPiece)}" style="max-width:110px;"${k === "embroidery" ? ` title="Embroidery machine time comes from the stitch count; this is used only for a design with none"` : ""}></td>
+          </tr>`; }).join("")}</tbody></table>` : ""}
+        <div class="admin-note" style="margin:-4px 0 10px;">Setup is people time once per job (hooping a run, burning a screen, loading a press). Machine time per piece is on the machines that do that type.</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <label style="flex:0 0 200px;">Blank lead time (business days)
+            <input type="number" id="gCapLead" min="0" max="60" step="1" value="${v(c.blankLeadDays)}"></label>
+          <label style="flex:0 0 200px;">Plan ahead (weeks)
+            <input type="number" id="gCapWeeks" min="1" max="12" step="1" value="${v(c.planWeeks)}"></label>
+        </div>
+        <fieldset style="border:none;padding:0;margin:4px 0 6px;"><legend style="font-weight:600;font-size:13px;margin-bottom:4px;">Days you ship</legend>
+          ${CAP_WEEKDAYS_.map(([k, l]) => `<label class="checkbox-row" style="display:inline-flex;margin-right:12px;"><input type="checkbox" class="gCapShip" value="${k}"${ship.includes(k) ? " checked" : ""}> ${l}</label>`).join("")}
+        </fieldset>
+        <div class="admin-note" style="margin-top:2px;">The cart's ship date adds the blank lead time when the shop's stock can't cover the cart, plans the cart after everything already in the queue, and picks the next day you ship. Each shop chooses whether to show it (the shop's settings).</div>`;
+}
+// The section's values as { value } for saveGlobalSettingsAll, or { error } (checked here first; the server checks again).
+function capacitySettingsCollect_(){
+  const $g = (id) => document.getElementById(id);
+  const num = (id) => { const e = $g(id); const t = e ? e.value.trim() : ""; return t === "" ? NaN : Number(t); };
+  const saved = window._gCapSaved || {};
+  const chunk = Number(($g("gCapChunk") || {}).value);
+  if(![10, 15, 20].includes(chunk)) return { error: "the chunk is 10, 15 or 20 minutes." };
+  const people = num("gCapPeople"), spm = num("gCapSpm"), lead = num("gCapLead"), weeks = num("gCapWeeks");
+  if(!(people >= 0 && people <= 600)) return { error: "handling per piece is 0 to 600 minutes." };
+  if(!(Number.isInteger(spm) && spm >= 50 && spm <= 3000)) return { error: "stitches per minute is a whole number from 50 to 3,000." };
+  if(!(Number.isInteger(lead) && lead >= 0 && lead <= 60)) return { error: "the blank lead time is a whole number of days from 0 to 60." };
+  if(!(Number.isInteger(weeks) && weeks >= 1 && weeks <= 12)) return { error: "plan ahead is 1 to 12 weeks." };
+  const typeMinutes = Object.assign({}, saved.typeMinutes || {});
+  for(const box of document.querySelectorAll(".gCapSetup")){
+    const k = box.dataset.type, per = [...document.querySelectorAll(".gCapPer")].find(b => b.dataset.type === k);
+    const setup = box.value.trim() === "" ? 0 : Number(box.value), perPiece = !per || per.value.trim() === "" ? 0 : Number(per.value);
+    const label = decorationLabel_(k) || k;
+    if(!(Number.isInteger(setup) && setup >= 0 && setup <= 600)) return { error: label + ": setup is a whole number of minutes from 0 to 600." };
+    if(!(perPiece >= 0 && perPiece <= 120)) return { error: label + ": machine time per piece is 0 to 120 minutes." };
+    typeMinutes[k] = { setup, perPiece };
+  }
+  const shipDays = [...document.querySelectorAll(".gCapShip:checked")].map(b => b.value);
+  if(!shipDays.length) return { error: "tick at least one day you ship." };
+  return { value: { chunkMinutes: chunk, typeMinutes, defaultPeopleMinutes: people, defaultStitchesPerMinute: spm, blankLeadDays: lead, shipDays, planWeeks: weeks } };
+}
 async function renderGlobalSettings(app){
   adminSetHash("settings");
   document.title = adminTitle_("Global settings");
@@ -12506,6 +12779,14 @@ async function renderGlobalSettings(app){
       const t = tr && (tr.terms || tr);
       if(t && Number.isInteger(Number(t.defaultDays)) && ["invoice", "order", "completed"].includes(t.startsAt)){ terms = { defaultDays: Number(t.defaultDays), startsAt: t.startsAt }; termsLoaded = true; }
     }catch(e){}
+    // Scheduling (migrations/0122): the capacity calendar's chunk, minutes per job and the ship-date estimate's lead days.
+    // Drawn, and so sent, only once read and while the feature is on.
+    let capacitySettings = null;
+    if(features.scheduling !== false) try{
+      const cr = await hoopApi_({ action: "getCapacitySettings" });
+      const c = cr && (cr.capacity || cr.settings || cr);
+      if(c && [10, 15, 20].includes(Number(c.chunkMinutes))) capacitySettings = c;
+    }catch(e){}
     // Decoration types: which kinds of work the shop does, and each one's prices (public/admin.js). Not drawn
     // (and so not sent) when the server can't say, so a failed read can't save the form's defaults over the real ones.
     let decoInfo = null;
@@ -12602,6 +12883,8 @@ async function renderGlobalSettings(app){
           </label>
         </div>
         <div class="admin-note" style="margin-top:2px;">The invoice date is the first time it was sent; sending it again doesn't move it. With “completed”, an order isn't due until it has shipped or been picked up.</div>` : ""}
+
+        ${capacitySettings ? capacitySettingsHtml_(capacitySettings) : ""}
 
         ${discountRulesLoaded ? `<h2 style="margin:22px 0 12px;">Discount codes</h2>
         <label class="checkbox-row"><input type="checkbox" id="gDiscMultiple" ${discountRules.multiple ? "checked" : ""}> More than one discount code can be used on an order</label>
@@ -13018,6 +13301,12 @@ async function submitGlobalSettings(){
       const days = Number($g("gTermsDays").value.trim());
       if(!(Number.isInteger(days) && days >= 1 && days <= 365)) return { error: "Net 30 terms: the default days to pay is a whole number from 1 to 365." };
       settings.terms = { defaultDays: days, startsAt: $g("gTermsStarts").value };
+    }
+    // Scheduling (migrations/0122): sent only when the section was drawn, and not with the feature switched off on this form.
+    if($g("gCapChunk") && stillOn("scheduling") && adminCan_("settings.global", "edit")){
+      const cap = capacitySettingsCollect_();
+      if(cap.error) return { error: "Scheduling: " + cap.error };
+      settings.capacity = cap.value;
     }
     const rushRule = readRushRule_("gRush");   // checked before anything was sent (globalSettingsProblem_)
     if(rushRule.error) return { error: "Rush fee: " + rushRule.error };
@@ -13726,6 +14015,9 @@ async function loadUsers_(){
       <div id="userCurrentWrap" style="display:none;"><label for="userCurrent">Your current password (needed to change the email you sign in with)</label>
         <input type="password" id="userCurrent" autocomplete="current-password" style="width:100%;margin:4px 0 4px;" />
         <div id="userCurrentError" class="admin-error" style="margin-bottom:8px;"></div></div>
+      ${usersRateShown_() ? `<div id="userRateWrap" style="display:none;"><label for="userRate">Hourly rate ($)</label>
+        <input type="text" id="userRate" inputmode="decimal" maxlength="9" placeholder="e.g. 18.50" style="width:160px;display:block;margin:4px 0 4px;" />
+        <div class="admin-note" style="margin-bottom:12px;">Their job time on the Run order × this rate is the labor in Profit per job (while the Time clock is on). A change counts from now on; time already recorded keeps the rate it had. Blank: no rate.</div></div>` : ""}
       <div id="userRoleWrap"><label for="userRole">Role</label>
         <select id="userRole" style="display:block;margin:4px 0 12px;">${roleOptions(givable.some(r => r.key === "production") ? "production" : (givable[givable.length - 1] || {}).key)}</select></div>
       <div class="admin-note" id="userFormNote">They get a temporary password, shown to you once, and must choose their own at their first sign-in.</div>
@@ -13882,6 +14174,11 @@ function usersEdit_(id){
   const set = (el, v) => { const e = document.getElementById(el); if(e) e.value = v; };
   set("userId", u ? String(u.id) : ""); set("userName", u ? u.name : ""); set("userEmail", u ? u.email : "");
   const show = (el, on) => { const e = document.getElementById(el); if(e) e.style.display = on ? "" : "none"; };
+  // The hourly rate (migrations/0122): someone else's, when editing (an admin may set their own).
+  const rateOn = !!u && usersRateShown_() && (u.id !== _usersMe || (adminMe && adminMe.role === "admin"));
+  show("userRateWrap", rateOn);
+  set("userRate", rateOn && u.hourlyRateCents != null ? (Number(u.hourlyRateCents) / 100).toFixed(2) : "");
+  { const r = document.getElementById("userRate"); if(r){ r.dataset.shown = r.value; r.disabled = !rateOn; } }
   show("userRoleWrap", !u); show("userFormNote", !u); show("userCancel", !!u);
   const title = document.getElementById("userFormTitle"), btn = document.getElementById("userSubmit");
   if(title) title.textContent = u ? "Edit " + (u.name || u.email || "user") : "Add a user";
@@ -13903,10 +14200,25 @@ function usersShowCurrent_(){
   if(wrap) wrap.style.display = usersOwnEmailChange_() ? "" : "none";
   if(err) err.textContent = "";
 }
+// The Hourly rate box is for a role that changes users and sees costs (the server asks for both).
+function usersRateShown_(){ return adminCan_("settings.users", "edit") && adminCan_("costs.view", "read"); }
+// The rate typed, as { cents } (null when blank) when it changed, {} when it didn't, or { error }.
+function usersRateTyped_(){
+  const box = document.getElementById("userRate");
+  if(!box || box.disabled || box.value.trim() === (box.dataset.shown || "")) return {};
+  const t = box.value.trim().replace(/^\$/, "");
+  if(t === "") return { cents: null };
+  const m = /^(\d{1,4})(?:\.(\d{1,2}))?$/.exec(t);
+  const cents = m ? Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0") || 0) : NaN;
+  return cents >= 0 && cents <= 100000 ? { cents } : { error: "The hourly rate is an amount from $0 to $1,000, like 18.50." };
+}
 async function usersSave_(ev){
   if(ev) ev.preventDefault();
   const val = (id) => { const e = document.getElementById(id); return e ? e.value.trim() : ""; };
   const id = val("userId"), name = val("userName"), email = val("userEmail");
+  const rate = usersRateTyped_();
+  if(rate.error){ showToast(rate.error, true); const r = document.getElementById("userRate"); if(r) r.focus(); return; }
+  const rateBody = "cents" in rate ? { hourlyRateCents: rate.cents } : {};
   if(id && usersOwnEmailChange_()){
     // Sent here rather than through usersCall_: a wrong password is answered 401, which there means "signed out".
     const err = document.getElementById("userCurrentError"), cur = document.getElementById("userCurrent");
@@ -13916,7 +14228,7 @@ async function usersSave_(ev){
     let res, data;
     try{
       res = await fetch("/api/admin-users", { method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({key: adminKey, action: "update", id: Number(id), name, email, current}) });
+        body: JSON.stringify({key: adminKey, action: "update", id: Number(id), name, email, current, ...rateBody}) });
       data = await res.json();
     }catch(e){ return say("Could not reach the server."); }
     if(!res.ok || !data || data.status !== "ok"){
@@ -13928,7 +14240,7 @@ async function usersSave_(ev){
     return;
   }
   if(id){
-    if(await usersCall_({action: "update", id: Number(id), name, email})){ showToast("Saved."); await loadUsers_(); }
+    if(await usersCall_({action: "update", id: Number(id), name, email, ...rateBody})){ showToast("Saved."); await loadUsers_(); }
     return;
   }
   const data = await usersCall_({action: "create", name, email, role: val("userRole")});
@@ -14176,6 +14488,8 @@ function applyCloneOrg(){
   document.getElementById("orgFormPayCheck").checked = pay.check !== false;
   document.getElementById("orgFormPayOnDelivery").checked = pay.onDelivery !== false;
   document.getElementById("orgFormPayOnDeliveryLocal").checked = pay.onDeliveryLocalOnly === true;
+  if (document.getElementById("orgFormPayNet30")) document.getElementById("orgFormPayNet30").checked = pay.net30 !== false;
+  if (document.getElementById("orgFormShipEstimate")) document.getElementById("orgFormShipEstimate").checked = !!src.showShipEstimate;
 
   document.getElementById("orgFormOrderDeadline").value = src.orderDeadline || "";
   document.getElementById("orgFormClosedMessage").value = src.closedMessage || "";
@@ -14285,6 +14599,12 @@ function deadlineCloseNote_(){
   return zone ? `Orders close at 11:59 pm on that day, ${zone} time (Global settings → Region).`
     : "Orders close at 11:59 pm on that day, in the business's time zone (Global settings → Region).";
 }
+// Global settings → Payment methods → Net 30 is on (phase 9: the shop form offers a per-shop Net 30 tick only then):
+// what listOrgsAdmin said (globalNet30), else any shop whose orders may go on Net 30 (getOrders' net30 rule).
+function globalNet30On_(){
+  if (typeof window._adminGlobalNet30 === "boolean") return window._adminGlobalNet30;
+  return Object.values(window._ordersNet30 || {}).some(r => r && r.allowed);
+}
 function renderOrgForm(app, org){
   const isEdit = !!org;
   if (isEdit) adminSetHash("catalog/orgs/" + encodeURIComponent(org.orgId) + "/edit");
@@ -14388,6 +14708,11 @@ function renderOrgForm(app, org){
         <label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="orgFormPayOnDelivery" ${orgPay.onDelivery !== false ? "checked" : ""}> Payment on delivery</label>
         <label class="checkbox-row" style="margin-left:26px;"><input type="checkbox" id="orgFormPayOnDeliveryLocal" ${orgPay.onDeliveryLocalOnly === true ? "checked" : ""}> Only for local sales</label>
         <div class="admin-note" style="margin-top:6px;">Only where Global settings → Payment methods allows payment on delivery: this shop can turn it off or limit it to the Local sale window on Orders, not turn it on when it's off there.</div>
+        ${globalNet30On_() ? `<label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="orgFormPayNet30" ${orgPay.net30 !== false ? "checked" : ""}> Net 30 (with a PO)</label>
+        <div class="admin-note" style="margin-top:6px;">Global settings → Payment methods has Net 30 on: untick to keep this shop's customers off invoice terms (orders here can't go on Net 30).</div>` : ""}
+        ${adminFeatureOn_("scheduling") ? `<h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Ship date</h3>
+        <label class="checkbox-row"><input type="checkbox" id="orgFormShipEstimate" ${org && org.showShipEstimate ? "checked" : ""}> Show the soonest ship date in the cart</label>
+        <div class="admin-note" style="margin-top:6px;">Worked out from the capacity calendar (Production → Capacity calendar): the work already booked, the cart's items, and blanks still to order. Shown with “This is an estimate — you'll get a firmer date once we accept your order.” It never stops a checkout.</div>` : ""}
 
         <label style="margin-top:16px;">Order deadline (optional)
           <input type="date" id="orgFormOrderDeadline" value="${escapeHtml(deadline)}">
@@ -14570,8 +14895,11 @@ async function submitOrgForm(isEdit){
       zelle: document.getElementById("orgFormPayZelle").checked,
       check: document.getElementById("orgFormPayCheck").checked,
       onDelivery: document.getElementById("orgFormPayOnDelivery").checked,
-      onDeliveryLocalOnly: document.getElementById("orgFormPayOnDeliveryLocal").checked
+      onDeliveryLocalOnly: document.getElementById("orgFormPayOnDeliveryLocal").checked,
+      // Net 30 only when the tick is shown (Global Net 30 on); the server keeps what the form doesn't send.
+      ...(document.getElementById("orgFormPayNet30") ? { net30: document.getElementById("orgFormPayNet30").checked } : {})
     },
+    ...(document.getElementById("orgFormShipEstimate") ? { showShipEstimate: document.getElementById("orgFormShipEstimate").checked } : {}),
     orderDeadline: document.getElementById("orgFormOrderDeadline").value.trim() || null,
     closedMessage: document.getElementById("orgFormClosedMessage").value.trim() || null,
     allowOrdersAfterDeadline: document.getElementById("orgFormAllowOrdersAfterDeadline").checked,
@@ -27533,13 +27861,51 @@ function runTypeChip_(key, off){
   return `<span class="ro-chip ro-t-${escapeHtml(key)}">${escapeHtml(runTypeLabel_(key))}${off ? " (switched off)" : ""}</span>`;
 }
 // Where a choice is held when the browser won't keep it (a private window): this visit only, but the buttons still work.
+// Signed in with a user account (phase 9): the choice is kept on the account (adminPrefs.runorder via savePrefs), so
+// it is the same in any browser; this browser's copy stays as the fallback when a save fails, and a choice made here
+// before is moved onto the account once (runPrefMigrate_).
 const runPrefMem_ = {};
+function runPrefLocal_(name){
+  try { return localStorage.getItem("odd_runorder_" + name); } catch (e) { return runPrefMem_[name] != null ? runPrefMem_[name] : null; }
+}
+function runPrefAccount_(){ return typeof homeHasAccount_ === "function" && homeHasAccount_(); }
 function runPref_(name, allowed, dflt){
-  let v = null;
-  try { v = localStorage.getItem("odd_runorder_" + name); } catch (e) { v = runPrefMem_[name]; }
+  const acct = runPrefAccount_() && adminPrefs && adminPrefs.runorder && typeof adminPrefs.runorder === "object" ? adminPrefs.runorder : null;
+  if (acct && allowed.includes(acct[name])) return acct[name];
+  const v = runPrefLocal_(name);
   return allowed.includes(v) ? v : dflt;
 }
-function runPrefSet_(name, value){ runPrefMem_[name] = value; try { localStorage.setItem("odd_runorder_" + name, value); } catch (e) { /* private window: this visit only */ } }
+// Saves { type, sort } on the account; resolves true when it was kept there.
+async function runPrefSave_(runorder){
+  try {
+    const res = await fetch("/api/admin-users", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "savePrefs", key: adminKey, prefs: { runorder } }) });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.status !== "ok") return false;
+    if (data.prefs && typeof data.prefs === "object") adminPrefs = data.prefs;
+    return true;
+  } catch (e) { return false; }
+}
+function runPrefSet_(name, value){
+  runPrefMem_[name] = value;
+  try { localStorage.setItem("odd_runorder_" + name, value); } catch (e) { /* private window: this visit only */ }
+  if (!runPrefAccount_()) return;
+  const cur = (adminPrefs && adminPrefs.runorder && typeof adminPrefs.runorder === "object") ? adminPrefs.runorder : {};
+  if (cur[name] === value) return;   // already kept on the account
+  const next = { type: cur.type || runPrefLocal_("type") || "all", sort: cur.sort || runPrefLocal_("sort") || "due" };
+  next[name] = value;
+  adminPrefs = Object.assign({}, adminPrefs, { runorder: next });   // this visit follows at once; the save goes on behind
+  runPrefSave_(next);
+}
+// The first Run order opened with an account that has no saved choice: a choice kept in this browser goes onto it.
+function runPrefMigrate_(){
+  if (!runPrefAccount_() || (adminPrefs && adminPrefs.runorder)) return;
+  const type = runPrefLocal_("type"), sort = runPrefLocal_("sort");
+  if (type == null && sort == null) return;
+  const next = { type: type || "all", sort: sort || "due" };
+  adminPrefs = Object.assign({}, adminPrefs, { runorder: next });
+  runPrefSave_(next);
+}
 // The pictures on a printed card: one tile per location (a graphic, or the customer's own file, which is private so a
 // signed link fills the picture in after the page draws).
 function runLocsHtml_(list){
@@ -27547,7 +27913,18 @@ function runLocsHtml_(list){
     ? `<div style="text-align:center;font-size:11px;color:#555;">${t.fileKey ? `<img data-design-key="${escapeHtml(t.fileKey)}" alt="The customer's design" style="width:64px;height:64px;object-fit:contain;border:1px solid #ddd;border-radius:6px;display:block;background:#fff;">` : `<div style="width:64px;height:64px;border:1px dashed #ccc;border-radius:6px;"></div>`}<div style="max-width:90px;">${escapeHtml(t.location)}<br>Customer design${t.fileKey ? `<br><button type="button" class="admin-btn rtDl" data-key="${escapeHtml(t.fileKey)}" style="padding:1px 6px;font-size:11px;margin-top:2px;">Download</button>` : " — no file (Edit items → Files)"}</div></div>`
     : `<div style="text-align:center;font-size:11px;color:#555;">${t.thumbUrl || t.imageUrl ? `<img src="${escapeHtml(t.thumbUrl || t.imageUrl)}" alt="" style="width:64px;height:64px;object-fit:cover;border:1px solid #ddd;border-radius:6px;display:block;">` : `<div style="width:64px;height:64px;border:1px dashed #ccc;border-radius:6px;"></div>`}<div style="max-width:72px;">${escapeHtml(t.location)}${t.auto ? " (QR)" : ""}<br>${escapeHtml(t.graphicName)}${t.ink ? " · " + escapeHtml(t.ink) : ""}</div></div>`).join("")}</div>`;
 }
+// Every Run order card's way to its order (phase 9): Open order (the Orders page, that order's row) and Print job
+// ticket — each only for a role that may use it.
+function runCardLinks_(c){
+  const ids = `data-org="${escapeHtml(c.orgId)}" data-order="${escapeHtml(c.orderId)}"`;
+  const open = typeof adminCanOpen_ === "function" && !adminCanOpen_("orders") ? ""
+    : `<a href="#orders" class="ro-open-order" ${ids} data-placed="${escapeHtml(c.placedAt || "")}" data-admin-action="openRunOrderCard_">Open order ${escapeHtml(c.orderId)}</a>`;
+  const ticket = !adminCan_("orders.details", "read") ? ""
+    : `<button type="button" class="ro-link-btn ro-ticket-btn" ${ids} data-need="orders.details:read" data-admin-action="printJobTicket_">Print job ticket</button>`;
+  return open || ticket ? `<div class="ro-links">${open}${open && ticket ? `<span aria-hidden="true">·</span>` : ""}${ticket}</div>` : "";
+}
 const runCardHead_ = (c, type, off) => `<div style="font-weight:700;">${runTypeChip_(type, off)} ${escapeHtml(c.orgName)} · ${escapeHtml(c.customerName)} · Qty ${c.qty}</div>
+      ${runCardLinks_(c)}
       ${dueBadge_(c.dueDate) ? `<div style="margin:2px 0;">${dueBadge_(c.dueDate)}</div>` : ""}
       <div style="font-size:13px;color:#666;margin:2px 0 6px;">${escapeHtml(c.itemName)}${c.itemSize ? " (" + escapeHtml(c.itemSize) + ")" : ""}${c.garmentColor ? " · " + escapeHtml(c.garmentColor) : ""} · Blank: ${c.blank ? escapeHtml(c.blank.name + (c.blank.color ? " / " + c.blank.color : "")) : "— none linked —"}</div>`;
 const runEmbNote_ = (c) => c.hasEmbroidery ? `<div class="rt-emb" style="font-size:12px;margin-bottom:8px;color:${c.embroideryDone ? "#166534" : "#555"};">Also embroidered — ${c.embroideryDone ? "✓ embroidery done" : "embroidery still to run (its Embroidery card is on this page)"}. Marking this ${c.type ? "decoration done" : "transfers applied"} here doesn't make the piece; finishing the embroidery does.</div>` : "";
@@ -27555,7 +27932,7 @@ const runEmbNote_ = (c) => c.hasEmbroidery ? `<div class="rt-emb" style="font-si
 function runDtfCardHtml_(c, ready, off){
   const ids = `data-item="${c.itemId}" data-order="${escapeHtml(c.orderId)}" data-org="${escapeHtml(c.orgId)}"`;
   const waits = ready ? [] : [!c.blankReceived ? (c.customerOwned ? "the customer's garments" : "blank") : "", (c.transferShort || []).length || !c.transferReceived ? "transfers" : ""].filter(Boolean);
-  return `<div class="ro-card ro-card-dtf ${ready ? "ro-card-ready" : "ro-card-waiting"}" data-type="dtf" style="border:1px solid ${ready ? "#2c6b2f" : "#ddd"};border-radius:10px;padding:14px;margin-bottom:12px;background:${ready ? "#f3f9f4" : "#fff"};">
+  return `<div class="ro-card ro-card-dtf ${ready ? "ro-card-ready" : "ro-card-waiting"}" data-type="dtf" data-ro-order="${escapeHtml(c.orderId)}" data-ro-item="${c.itemId}" style="border:1px solid ${ready ? "#2c6b2f" : "#ddd"};border-radius:10px;padding:14px;margin-bottom:12px;background:${ready ? "#f3f9f4" : "#fff"};">
       ${runCardHead_(c, "dtf", off)}
       ${runLocsHtml_(c.transfers)}
       ${runEmbNote_(Object.assign({}, c, { type: "" }))}
@@ -27572,7 +27949,7 @@ function runDtfCardHtml_(c, ready, off){
 function runOtherCardHtml_(c, ready, off){
   const ids = `data-item="${c.itemId}" data-order="${escapeHtml(c.orderId)}" data-org="${escapeHtml(c.orgId)}" data-type="${escapeHtml(c.type)}"`;
   const doneWord = c.hasEmbroidery ? "Mark done" : "Mark made";
-  return `<div class="ro-card ro-card-other ${ready ? "ro-card-ready" : "ro-card-waiting"}" data-type="${escapeHtml(c.type)}" style="border:1px solid ${c.started ? "#2c6b2f" : ready ? "#2c6b2f" : "#ddd"};border-radius:10px;padding:14px;margin-bottom:12px;background:${ready ? "#f3f9f4" : "#fff"};">
+  return `<div class="ro-card ro-card-other ${ready ? "ro-card-ready" : "ro-card-waiting"}" data-type="${escapeHtml(c.type)}" data-ro-order="${escapeHtml(c.orderId)}" data-ro-item="${c.itemId}" style="border:1px solid ${c.started ? "#2c6b2f" : ready ? "#2c6b2f" : "#ddd"};border-radius:10px;padding:14px;margin-bottom:12px;background:${ready ? "#f3f9f4" : "#fff"};">
       ${runCardHead_(c, c.type, off)}
       ${runLocsHtml_(c.locations)}
       ${runEmbNote_(c)}
@@ -29088,6 +29465,9 @@ function showMachineFormModal_(machine, hoops, onDone, prefill){
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;">Name<br><input id="mchfName" value="${escapeHtml(f.name)}" placeholder="e.g. Machine 1" style="${inp}"></label>
       <label style="font-size:12px;font-weight:600;">Needle count<br><input id="mchfNeedles" type="number" min="1" step="1" value="${f.needleCount}" style="${inp}"></label>
       <label style="font-size:12px;font-weight:600;">MAC address<br><input id="mchfMac" value="${escapeHtml(f.macAddress || "")}" placeholder="e.g. AA:BB:CC:00:11:22" style="${inp}"></label>
+      <label style="font-size:12px;font-weight:600;">Stitches per minute <span style="font-weight:400;color:#888;">— optional</span><br><input id="mchfSpm" type="number" min="50" max="3000" step="1" value="${f.stitchesPerMinute == null ? "" : escapeHtml(String(f.stitchesPerMinute))}" placeholder="the Scheduling default" style="${inp}"></label>
+      <label style="font-size:12px;font-weight:600;">Heads<br><input id="mchfHeads" type="number" min="1" max="50" step="1" value="${escapeHtml(String(f.heads || 1))}" style="${inp}"></label>
+      <div style="grid-column:1/-1;font-size:12px;color:#888;margin-top:-4px;">Used by the Capacity calendar: a design's machine time is its stitch count at this speed, with a multi-head machine sewing that many pieces at once.</div>
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;">IP address <span style="font-weight:400;color:#888;">— set automatically by "Scan for machines"</span><br><input id="mchfIp" value="${escapeHtml(f.ipAddress)}" readonly title="Populated by the scanner from this machine's MAC address" style="${roInp}"></label>
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;">EMB directory<br><input id="mchfEmbDir" value="${escapeHtml(f.embDir)}" style="${inp}"></label>
       <div style="grid-column:1/-1;">
@@ -29111,6 +29491,12 @@ function showMachineFormModal_(machine, hoops, onDone, prefill){
       notes: ov.querySelector("#mchfNotes").value.trim(), hoopIds };
     if (!payload.name) { err.textContent = "Name is required."; return; }
     if (!payload.needleCount || Number(payload.needleCount) <= 0) { err.textContent = "Needle count must be a positive number."; return; }
+    // Speed and heads (migrations/0122): blank speed = the Scheduling default.
+    const spmText = ov.querySelector("#mchfSpm").value.trim(), heads = Number(ov.querySelector("#mchfHeads").value.trim() || 1);
+    if (spmText !== "" && !(Number.isInteger(Number(spmText)) && Number(spmText) >= 50 && Number(spmText) <= 3000)) { err.textContent = "Stitches per minute is a whole number from 50 to 3,000, or blank."; return; }
+    if (!(Number.isInteger(heads) && heads >= 1 && heads <= 50)) { err.textContent = "Heads is a whole number from 1 to 50."; return; }
+    payload.stitchesPerMinute = spmText === "" ? null : Number(spmText);
+    payload.heads = heads;
     try { await machineApi_({ action: "saveMachine", machine: payload }); close(); showToast(isNew ? "Machine created." : "Machine updated."); onDone && onDone(); }
     catch (e) { err.textContent = e.message; }
   };
@@ -29185,7 +29571,8 @@ async function showMachineScanModal_(hoops, onDone){
       // Give the existing record this machine's MAC (its stable identity) plus the discovered IP,
       // then stamp verifiedAt via the same discovery path so it's treated as freshly confirmed.
       await machineApi_({ action: "saveMachine", machine: { id: target.id, name: target.name, needleCount: target.needleCount,
-        ipAddress: m.ip, macAddress: m.mac || target.macAddress || "", embDir: target.embDir, notes: target.notes, hoopIds: target.hoopIds } });
+        ipAddress: m.ip, macAddress: m.mac || target.macAddress || "", embDir: target.embDir, notes: target.notes, hoopIds: target.hoopIds,
+        ...(target.stitchesPerMinute !== undefined ? { stitchesPerMinute: target.stitchesPerMinute } : {}), ...(target.heads != null ? { heads: target.heads } : {}) } });
       if (m.mac) await machineApi_({ action: "recordMachineDiscovery", discovered: [{ mac: m.mac, ip: m.ip }] });
       showToast(`${target.name} linked to MAC ${escapeHtml(m.mac || "?")} at ${escapeHtml(m.ip)}.`);
       close(); onDone && onDone();
@@ -29684,6 +30071,7 @@ function dueBadge_(dueDate){
 // opts.soft: after an action, refill the cards in place (no page rebuild, no "Loading…") — see refreshRunOrder_.
 async function renderRunOrder(app, opts){
   const soft = !!(opts && opts.soft && document.getElementById("roBody"));
+  if (!soft) { window._roScan = null; runPrefMigrate_(); runScanWire_(); }   // a scanned order is shown until the page is opened again
   if (opts && opts.type) runPrefSet_("type", opts.type);   // #runtransfer: the DTF filter on
   if (!soft) {
   adminSetHash("runorder");
@@ -29860,7 +30248,7 @@ async function renderRunOrder(app, opts){
           return `<span style="padding:2px 8px;border-radius:999px;${done ? "background:#dcfce7;color:#166534;" : cur ? "background:#2c6b2f;color:#fff;" : "background:#eee;color:#666;"}">${done ? "✓" : cur ? "▶" : "○"} ${st.stepNo}. ${escapeHtml(st.label)}</span>`;
         }).join("")}</div>` : "";
     return `
-      <div class="run-job-card" data-itemid="${job.itemId}" data-pkey="${pkey}" style="border:1px solid ${run ? "#2c6b2f" : "#ddd"};border-radius:10px;padding:16px;margin-bottom:14px;background:${run ? "#f3f9f4" : "#fff"};">
+      <div class="run-job-card" data-itemid="${job.itemId}" data-pkey="${pkey}" data-ro-order="${escapeHtml(job.orderId)}" data-ro-item="${job.itemId}" style="border:1px solid ${run ? "#2c6b2f" : "#ddd"};border-radius:10px;padding:16px;margin-bottom:14px;background:${run ? "#f3f9f4" : "#fff"};">
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div style="display:flex;gap:12px;align-items:flex-start;">
             ${step.machineFileKey && canPreviewStitch_(step.machineFileName || "") ? `<canvas class="run-job-canvas" data-pkey="${pkey}" width="150" height="150" title="Design preview" style="width:150px;height:150px;flex:0 0 auto;background:#faf9f6;border:1px solid #eee;border-radius:6px;"></canvas>` : ""}
@@ -29872,6 +30260,7 @@ async function renderRunOrder(app, opts){
             <div style="font-size:13px;color:#666;margin-top:2px;">${escapeHtml(job.orgName)} · ${escapeHtml(job.customerName)}${pieceLabel} · ${escapeHtml(job.itemName)}${job.itemSize ? " (" + escapeHtml(job.itemSize) + ")" : ""}</div>
             ${dueBadge_(job.dueDate) ? `<div>${dueBadge_(job.dueDate)}</div>` : ""}
             ${job.activeItemCount > 1 ? `<div style="font-size:12px;color:#888;margin-top:2px;">+${job.activeItemCount - 1} more item${job.activeItemCount - 1 === 1 ? "" : "s"} on this order</div>` : ""}
+            ${runCardLinks_(job)}
             <div style="font-size:13px;color:#666;margin-top:6px;">
               Stabilizer: ${escapeHtml(step.stabilizer || "—")} &nbsp;·&nbsp;
               Hoop${(step.hoopNames || []).length > 1 ? "s" : ""}: ${escapeHtml((step.hoopNames || []).filter(Boolean).join(" or ") || "—")}
@@ -29919,17 +30308,26 @@ async function renderRunOrder(app, opts){
     let type = runPref_("type", ["all"].concat(RUN_TYPES_.map(t => t[0])), "all");
     if (type !== "all" && !visibleTypes.includes(type)) type = "all";
     const sort = runPref_("sort", RUN_SORTS_.map(s => s[0]), "due");
-    const shown = entries.filter(e => type === "all" || e.type === type);
+    // A scanned job ticket (runScan_): only that order's cards, every type, until Show all.
+    const scan = window._roScan && entries.some(e => e.src.orderId === window._roScan.orderId) ? window._roScan : null;
+    if (!scan) window._roScan = null;
+    const shown = scan ? entries.filter(e => e.src.orderId === scan.orderId) : entries.filter(e => type === "all" || e.type === type);
     const bar = document.getElementById("roBar");
     if (bar) {
       const btn = (k, label, n, off) => `<button type="button" class="admin-btn ro-filter${type === k ? " on" : ""}" data-type="${k}" aria-pressed="${type === k}">${escapeHtml(label)}${off ? " (switched off)" : ""} (${n})</button>`;
       const gang = hasDtf && (type === "all" || type === "dtf") && counts.dtf;
       bar.innerHTML = `<div class="ro-filters" role="group" aria-label="Type of work">${btn("all", "All", entries.length, false)}${visibleTypes.map(k => btn(k, runTypeLabel_(k), counts[k] || 0, !typesOn.has(k))).join("")}</div>
         <label class="ro-sort">Order by <select id="roSort">${RUN_SORTS_.map(s => `<option value="${s[0]}"${sort === s[0] ? " selected" : ""}>${escapeHtml(s[1])}</option>`).join("")}</select></label>
-        ${gang ? `<button type="button" class="admin-btn" id="rtGang" data-need="transfer.queue:read">Gang sheet totals</button>` : ""}`;
-      bar.querySelectorAll(".ro-filter").forEach(b => b.onclick = () => { runPrefSet_("type", b.dataset.type); draw_(); });
+        ${gang ? `<button type="button" class="admin-btn" id="rtGang" data-need="transfer.queue:read">Gang sheet totals</button>` : ""}
+        <span class="ro-scan"><input type="text" id="roScan" placeholder="Scan a job ticket" aria-label="Scan or type an order number" autocomplete="off" spellcheck="false" title="Scan a job ticket's barcode, or type an order number and press Enter (press / to get here)"><button type="button" class="admin-btn" id="roScanBtn">Scan</button></span>
+        ${scan ? `<div class="ro-scan-bar" role="status">Showing order <strong>${escapeHtml(scan.orderId)}</strong> · <button type="button" class="ro-link-btn" id="roScanAll">Show all</button></div>` : ""}`;
+      bar.querySelectorAll(".ro-filter").forEach(b => b.onclick = () => { window._roScan = null; runPrefSet_("type", b.dataset.type); draw_(); });
       const sel = document.getElementById("roSort"); if (sel) sel.onchange = () => { runPrefSet_("sort", sel.value); draw_(); };
       const g = document.getElementById("rtGang"); if (g) g.onclick = runGangSheet_;
+      const box = document.getElementById("roScan");
+      box.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); const v = box.value; box.value = ""; runScan_(v); } };
+      document.getElementById("roScanBtn").onclick = () => { const v = box.value.trim(); if (v) { box.value = ""; runScan_(v); } else box.focus(); };
+      const all = document.getElementById("roScanAll"); if (all) all.onclick = () => { window._roScan = null; draw_(); };
     }
     const cardOf_ = (e) => e.type === "embroidery" ? pieceCards_(e.src)
       : e.type === "dtf" ? runDtfCardHtml_(e.src, e.ready, !typesOn.has("dtf"))
@@ -29955,13 +30353,85 @@ async function renderRunOrder(app, opts){
     </div>`).join("");
     } else list = ordered_(shown, sort).map(cardOf_).join("");
     const paid = type === "all" ? paidUnrun : paidUnrun.filter(o => !o.types || o.types.includes(type));
-    body.innerHTML = paidUnrunHtml_(paid) + list + waitingOnBlanksHtml_(waiting);
+    body.innerHTML = scan ? list : paidUnrunHtml_(paid) + list + waitingOnBlanksHtml_(waiting);
     wireRunOrderHandlers_(body, queue);
     wireRunCards_(body);
     renderRunPreviews_();
     updateRunSendLabels_();
+    if (scan) runScanMark_(body, scan);
   };
+  window._roCtx.entries = entries;
+  window._roCtx.draw = draw_;
   draw_();
+}
+
+// ---- Scanning a job ticket on the Run order (phase 9) ------------------------------------------------------------
+// A job ticket's barcodes (public/admin-jobticket.js) hold "<orderId>" or "<orderId>/<itemId>". A USB keyboard-wedge
+// scanner types that and Enter: into the Scan box, or anywhere on the page (runScanWire_ catches keys arriving less
+// than 50 ms apart that end in Enter, outside text boxes). The Run order then shows that order's cards (the line's
+// marked); an order with nothing on the Run order opens on the Orders page; an unknown one says so.
+const RUN_SCAN_GAP_MS_ = 50, RUN_SCAN_MIN_ = 3;
+function runScanParse_(text){
+  const m = /^([A-Za-z0-9-]{1,64})(?:\/(\d{1,12}))?$/.exec(String(text || "").trim());
+  return m ? { orderId: m[1], itemId: m[2] != null ? Number(m[2]) : null } : null;
+}
+async function runScan_(text){
+  const raw = String(text || "").trim();
+  if (!raw) return;
+  const s = runScanParse_(raw);
+  if (!s) { showToast(`No order ${raw.slice(0, 80)}`, true); return; }
+  const ctx = window._roCtx;
+  const entries = (ctx && ctx.entries) || [];
+  const hit = entries.find(e => e.src.orderId === s.orderId) || entries.find(e => String(e.src.orderId).toLowerCase() === s.orderId.toLowerCase());
+  if (hit && document.getElementById("roBody") && ctx.draw) {
+    window._roScan = { orderId: hit.src.orderId, itemId: s.itemId };
+    ctx.draw();
+    return;
+  }
+  // Not on the Run order (made, waiting for payment, another stage): find it in any shop this user may see.
+  let found;
+  try { found = await adminApi_({ action: "findOrder", orderId: s.orderId }); }
+  catch (e) { showToast(/not found|no order|unknown order|no such/i.test(String(e && e.message)) ? `No order ${s.orderId}` : (e.message || `No order ${s.orderId}`), true); return; }
+  if (!found || !found.orgId) { showToast(`No order ${s.orderId}`, true); return; }
+  showToast(`Order ${found.orderId || s.orderId} has nothing on the Run order — opening it on Orders.`);
+  await openOrderFromDashboard_(found.orgId, found.orderId || s.orderId, found.placedAt || "");
+}
+// The scanned line's cards marked and the first one brought into view.
+function runScanMark_(body, scan){
+  const cards = [...body.querySelectorAll("[data-ro-order]")].filter(el => el.dataset.roOrder === scan.orderId);
+  const lineCards = scan.itemId != null ? cards.filter(el => Number(el.dataset.roItem) === scan.itemId) : [];
+  (lineCards.length ? lineCards : cards).forEach(el => el.classList.add("ro-scan-hit"));
+  const first = lineCards[0] || cards[0];
+  if (first && first.scrollIntoView) { try { first.scrollIntoView({ block: "nearest" }); } catch (e) { /* jsdom */ } }
+}
+// The page-wide listener, added once: only acts while the Run order is on screen. "/" (typed by hand) goes to the
+// Scan box; a scanner's "/" inside a fast burst stays part of what it typed.
+function runScanWire_(){
+  if (window._roScanWired) return;
+  window._roScanWired = true;
+  let buf = "", last = 0;
+  document.addEventListener("keydown", (ev) => {
+    if (!document.getElementById("roBody")) { buf = ""; return; }
+    const t = ev.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""))) { buf = ""; return; }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) { buf = ""; return; }
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) { buf = ""; return; }
+    const now = Date.now(), fast = buf && now - last < RUN_SCAN_GAP_MS_;
+    if (ev.key === "Enter") {
+      if (fast && buf.length >= RUN_SCAN_MIN_) { ev.preventDefault(); const text = buf; buf = ""; runScan_(text); }
+      buf = "";
+      return;
+    }
+    if (ev.key === "/" && !fast) {
+      const box = document.getElementById("roScan");
+      if (box) { ev.preventDefault(); box.focus(); }
+      buf = "";
+      return;
+    }
+    if (!ev.key || ev.key.length !== 1) return;
+    buf = fast ? buf + ev.key : ev.key;
+    last = now;
+  }, true);
 }
 
 // After a Run Order action: reload the queue in place — the scroll and the other cards' machine picks stay — and

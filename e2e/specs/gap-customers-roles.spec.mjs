@@ -25,9 +25,15 @@ const NO_EXEMPTION = "Your role can't change a customer's tax exemption. Ask an 
 const FAR = "2099-12-31";   // an expiry no run of this suite reaches
 
 const nav = (page) => page.getByRole("navigation", { name: "Admin" });
-// The Customers button in the row of top buttons (the phone menu repeats it, hidden at this width).
-const navBtn = (page) => nav(page).locator('.admin-nav-row > button[data-h="customers"]');
-const topButtons = (page) => nav(page).locator(".admin-nav-row > button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
+// The phone menu repeats it, hidden at this width.
+// Phase 9's menu: the page is in the Sales dropdown. navBtn is its item there (in the DOM, shown once the dropdown is
+// open); clickNav opens the dropdown and chooses it. topButtons lists every page of the row, dropdowns included, in order.
+const navBtn = (page) => nav(page).locator('.admin-nav-row button[data-h="customers"]');
+const clickNav = async (page) => {
+  await nav(page).locator(".admin-nav-row > .admin-nav-group", { has: page.locator('button[data-h="customers"]') }).locator(".admin-nav-drop").click();
+  await clickNav(page);
+};
+const topButtons = (page) => nav(page).locator(".admin-nav-row button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
 const requestId = () => crypto.randomUUID().replace(/-/g, "");
 const anEmail = () => slug("cr") + "@example.test";
 // A request the server may refuse: { status, data } instead of throwing.
@@ -81,11 +87,11 @@ const sent = (page, action) => page.waitForRequest(r => r.url().endsWith("/api/o
 test("Manager: adds a customer, sets the tax exemption, archives, restores and merges, in the page and at the server", async ({ api, as }, testInfo) => {
   const mp = await as("manager");
   await openAdmin(mp, "home");
-  // Customers sits right after Orders.
-  await expect(navBtn(mp)).toBeVisible();
+  // Customers is in the Sales dropdown, after Orders (and Gift cards).
+  await expect(navBtn(mp)).toHaveCount(1);
   const tops = await topButtons(mp);
-  expect(tops.indexOf("customers")).toBe(tops.indexOf("orders") + 1);
-  await navBtn(mp).click();
+  expect(tops.indexOf("customers"), "Customers is in Sales, after Orders").toBeGreaterThan(tops.indexOf("orders"));
+  await clickNav(mp);
   await expect(mp).toHaveURL(/#customers$/);
   await listShown(mp);
 
@@ -171,8 +177,8 @@ test("Manager: adds a customer, sets the tax exemption, archives, restores and m
 test("Back office: adds, changes, archives and restores a customer; the Tax exemption is read-only and Merge isn't offered", async ({ api, as }) => {
   const sp = await as("staff");
   await openAdmin(sp, "home");
-  await expect(navBtn(sp)).toBeVisible();
-  await navBtn(sp).click();
+  await expect(navBtn(sp)).toHaveCount(1);
+  await clickNav(sp);
   await listShown(sp);
 
   // + New customer.
@@ -347,8 +353,8 @@ for (const [role, label] of [["production", "Production"], ["viewer", "Read only
 
     const p = await as(role);
     await openAdmin(p, "home");
-    await expect(navBtn(p)).toBeVisible();
-    await navBtn(p).click();
+    await expect(navBtn(p)).toHaveCount(1);
+    await clickNav(p);
     await expect(p).toHaveURL(/#customers$/);
     await listShown(p);
     await expect(p.locator("#custNew")).toBeHidden();
@@ -533,10 +539,10 @@ test("A custom role starts without Customers (no button, no page, no Local sale 
 
     // -- With Read: the button, the list, a customer to read, the order's name as a link, the Customer box.
     await openAdmin(cp, "home");
-    await expect(navBtn(cp)).toBeVisible();
+    await expect(navBtn(cp)).toHaveCount(1);
     const tops = await topButtons(cp);
-    expect(tops.indexOf("customers"), "Customers sits right after Orders").toBe(tops.indexOf("orders") + 1);
-    await navBtn(cp).click();
+    expect(tops.indexOf("customers"), "Customers is in Sales, after Orders").toBeGreaterThan(tops.indexOf("orders"));
+    await clickNav(cp);
     await listShown(cp);
     await expect(cp.locator("#custNew")).toBeHidden();
     await cp.locator("#custQ").fill(custName);

@@ -16,8 +16,14 @@ const FAR = "2099-12-31";   // an expiry no run of this suite reaches
 const ACTIONS = ["listEstimates", "getEstimate", "createEstimate", "saveEstimate", "sendEstimate", "convertEstimate", "cancelEstimate"];
 
 const nav = (page) => page.getByRole("navigation", { name: "Admin" });
-const navBtn = (page) => nav(page).locator('.admin-nav-row > button[data-h="quotes"]');
-const topButtons = (page) => nav(page).locator(".admin-nav-row > button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
+// Phase 9's menu: the page is in the Leads dropdown. navBtn is its item there (in the DOM, shown once the dropdown is
+// open); clickNav opens the dropdown and chooses it. topButtons lists every page of the row, dropdowns included, in order.
+const navBtn = (page) => nav(page).locator('.admin-nav-row button[data-h="quotes"]');
+const clickNav = async (page) => {
+  await nav(page).locator(".admin-nav-row > .admin-nav-group", { has: page.locator('button[data-h="quotes"]') }).locator(".admin-nav-drop").click();
+  await clickNav(page);
+};
+const topButtons = (page) => nav(page).locator(".admin-nav-row button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
 const anEmail = () => slug("qr") + "@example.test";
 const tryApi = (ctx, action, body) => callApi(ctx, action, body, { allowError: true, withStatus: true });
 const refused = (r, message, what) => {
@@ -154,7 +160,7 @@ test("Quotes switched off in Global settings: no button or page, the server refu
     await openAdmin(page, "settings");
     await expect(page.locator("#gFeatRow-quotes")).toContainText("Quotes");
     await expect(box).toBeChecked();
-    await expect(navBtn(page)).toBeVisible();
+    await expect(navBtn(page)).toHaveCount(1);
     await box.uncheck();
     switchedOff = true;
     await saveSettings();
@@ -214,8 +220,8 @@ test("Quotes switched off in Global settings: no button or page, the server refu
     await saveSettings();
     expect((await api("getFeatures")).features.quotes).toBe(true);
     switchedOff = false;
-    await expect(navBtn(page)).toBeVisible();
-    await navBtn(page).click();
+    await expect(navBtn(page)).toHaveCount(1);
+    await clickNav(page);
     await listShown(page);
     await openQuote(page, q.id);
     await expect(page.locator("#qtTitle")).toHaveValue(before.estimate.title);

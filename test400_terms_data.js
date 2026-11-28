@@ -74,7 +74,7 @@ const DAYS_MSG = "Terms must be a whole number of days from 1 to 365 (or blank f
       same(ord, { net30: 0, poNumber: "", poAcceptedAt: null, poAcceptedBy: "", poTypedAt: null, termsDays: null }));
     ok("existing customers may not pick Net 30 and use the default days", same(one(old, "SELECT allowNet30, termsDays FROM customers"), { allowNet30: 0, termsDays: null }));
     ok("the migration only adds: it drops, renames and rebuilds nothing", !/\b(DROP|RENAME)\b/i.test(read("migrations/0121_terms_and_own_garments.sql")));
-    ok("the migration list ships it, last", (() => { const m = read("functions/_lib/migrationList.js").match(/"\d{4}_[^"]+\.sql"/g); return m[m.length - 1] === '"0121_terms_and_own_garments.sql"'; })());
+    ok("the migration list ships it, right before 0122 (phase 9)", (() => { const m = read("functions/_lib/migrationList.js").match(/"\d{4}_[^"]+\.sql"/g); return m[m.length - 2] === '"0121_terms_and_own_garments.sql"' && m[m.length - 1] === '"0122_shop_floor.sql"'; })());
     ok("the file it names is in the migrations folder", migrationFiles.includes("0121_terms_and_own_garments.sql"));
   }
 
@@ -127,7 +127,8 @@ const DAYS_MSG = "Terms must be a whole number of days from 1 to 365 (or blank f
   {
     const f = lib.FEATURES.find(x => x.key === "ownGarments");
     ok("the Features list has it, labelled Customer-supplied garments", !!f && f.label === "Customer-supplied garments" && /Customer's own garment/.test(f.description));
-    const others = lib.FEATURES.map(x => x.key).filter(k => k !== "ownGarments");
+    // Phase 9's Time clock also starts off (FEATURES_OFF_UNLESS_ON_), so "every other feature" leaves it out too.
+    const others = lib.FEATURES.map(x => x.key).filter(k => k !== "ownGarments" && k !== "timeClock");
     const n = lib.normalizeFeatures(null);
     ok("nothing saved: it is off", n.ownGarments === false);
     ok("nothing saved: every other feature is on", others.length >= 9 && others.every(k => n[k] === true));

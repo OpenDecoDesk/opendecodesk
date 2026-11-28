@@ -264,10 +264,12 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   ok("each page belongs to a menu item: a shop's settings, a new shop and the wizard are Shop setup's; the old #catalog/settings is Global settings'",
     ["setup/x", "wizard/new", "catalog/new-org", "catalog/orgs/league-101/edit"].every(h => R.adminPageItem_("#" + h) === "setup") && R.adminPageItem_("catalog/settings") === "settings" &&
     R.adminPageItem_("catalog/orgs/league-101/products") === "catalog" && R.adminPageItem_("") === "home" && R.adminPageItem_("designs/league-101") === "designs" && R.adminPageItem_("security") === "" && R.adminPageItem_("password") === "");
-  ok("Production's menu is Home, Orders, Run Order, Run Transfer Sheets, the Production menu and its own account — nothing else", (() => {
+  // Phase 9: Production also counts and receives Supplies (Inventory → Supplies, nothing else of Inventory).
+  ok("Production's menu is Home, Orders, Run Order, Run Transfer Sheets, the Production menu, Inventory's Supplies and its own account — nothing else", (() => {
     const P_ = of("production"), top = ["home", "orders", "runorder", "runtransfer", "catalog"].filter(h => P_.adminCanOpen_(h)), menus = P_.adminNavGroups_().map(g => g.label);
-    return top.join() === "home,orders,runorder,runtransfer" && menus.join() === "Production,Settings" &&
-      pagesFor("production").filter(h => !["security", "password"].includes(h)).every(h => NAV.find(g => g.label === "Production").items.some(i => i[0] === h)) && !P_.adminCanOpen_("users") && !P_.adminCanOpen_("inventory"); })());
+    return top.join() === "home,orders,runorder,runtransfer" && menus.join() === "Production,Inventory,Settings" &&
+      pagesFor("production").filter(h => !["security", "password", "supplies"].includes(h)).every(h => NAV.find(g => g.label === "Production").items.some(i => i[0] === h)) &&
+      P_.adminCanOpen_("supplies") && P_.adminCanOpen_("capacity") && !P_.adminCanOpen_("timesheets") && !P_.adminCanOpen_("users") && !P_.adminCanOpen_("inventory"); })());
   ok("…and in it only making things and moving them on is more than Read", (() => { const P_ = of("production");
     return P_.adminCan_("run.markMade", "edit") && P_.adminCan_("orders.stepsLate", "edit") && P_.adminCan_("orders.shipping", "edit") && P_.adminCan_("transfer.mark", "edit") &&
       !P_.adminCan_("orders.details", "edit") && !P_.adminCan_("orders.stepsEarly", "edit") && !P_.adminCan_("production.machines", "edit") && !P_.adminCan_("orders.payments", "read") && !P_.adminCan_("costs.view"); })());
@@ -276,7 +278,7 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   ok("before the server has said what a role may do, the page hides nothing (the server still refuses): nobody is locked out of the menu by an older server", pagesFor(null).includes("users") && of(null).adminCan_("settings.global", "full"));
   ok("a menu or item switched off is gone, and so are its pages", (() => { const off = JSON.parse(JSON.stringify(P.DEFAULT_ROLES.manager)); off.permissions.menus.finance = false; off.permissions.items.revenue = false;
     const M = roles(P.effectivePermissions(off)); return !M.adminNavGroups_().some(g => g.label === "Finance") && !M.adminCanOpen_("money") && !M.adminCanOpen_("revenue") && M.adminCanOpen_("cogs"); })());
-  ok("Users is in the Settings menu, with 2FA, Change password, Sign out and Sign out everywhere", /\["users", "Users"\], \["security", "Security \(2FA\)"\], \["password", "Change password"\],\s*\{ action: "navSignOut_", label: "Sign out" \}, \{ action: "navSignOutEverywhere_", label: "Sign out everywhere" \}/.test(adminJs));
+  ok("Users is in the Settings menu, with 2FA, Change password, Sign out and Sign out everywhere", /\["users", "Users"\], (?:\["timesheets", "Timesheets"\], )?\["security", "Security \(2FA\)"\], \["password", "Change password"\],\s*\{ action: "navSignOut_", label: "Sign out" \}, \{ action: "navSignOutEverywhere_", label: "Sign out everywhere" \}/.test(adminJs));
   const route = cut("async function adminRoute()", "function promptAdminPassphrase");
   ok("the router shows a step that is owed before any page, and a page above the user's role says so instead of loading", route.indexOf("if (adminPending) { renderPendingStep_(app); return; }") > 0 && route.indexOf("if (adminPending)") < route.indexOf("renderOrdersPage(app)") &&
     route.indexOf("if (!adminCanOpenPage_(raw)) { renderRoleOff_(app, raw); return; }") > 0 && route.indexOf("renderRoleOff_") < route.indexOf("renderOrdersPage(app)") && /if \(raw === "users"\) \{ renderUsers\(app\); return; \}/.test(route));

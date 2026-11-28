@@ -2448,6 +2448,81 @@ async function recheckDiscountCode_(){
   if(notes.length){ discountMsg_ = notes.join(" "); announceStatus(discountMsg_); }
   renderTicket(currentOrg, currentOrgId);
 }
+// ---- Soonest ship date (migrations/0122) ----
+// Shown under the cart's items when /api/catalog says catalog.shipEstimate (the shop has "Show the soonest ship date" on
+// and the Scheduling feature is on). The server plans the cart's pieces after the shop's current queue and answers
+// estimateShipDate {orgId, items} → { ok: true, shipDay } or { ok: false }. Asked ~600 ms after the cart changes, one
+// request at a time, a reply for an older cart dropped; no answer shows nothing. Never part of placing the order.
+// Digital products are left out (nothing to make); gift cards are bought on their own, never in this cart.
+const SHIP_EST_WAIT_MS_ = 600;
+let shipEst_ = { sig: "", state: "", shipDay: "" };   // state: "wait" (asking) | "ok" | "none"
+let shipEstSeq_ = 0, shipEstTimer_ = null, shipEstBusy_ = false, shipEstAgain_ = false;
+function shipEstOn_(org){ return !!(org && !org.preview && org.shipEstimate === true); }
+// The cart's lines that need making, as the server takes them.
+function shipEstItems_(org){
+  const prods = (org && org.products) || [];
+  return cart.filter(c => { const p = prods.find(x => x.id === c.productId); return !!(p && !p.digital) && Number(c.qty) > 0; })
+    .map(c => Object.assign({ productId: c.productId, qty: Number(c.qty) }, c.config ? { config: c.config } : {}));
+}
+const shipEstSig_ = (org, items) => String(org && org.orgId || "") + "|" + JSON.stringify(items);
+// "Tue, Dec 9" (the date is a plain YYYY-MM-DD day, so it is read in UTC and never shifts).
+function shipEstDay_(day){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ""))) return "";
+  const d = new Date(day + "T12:00:00Z");
+  return isNaN(d) ? "" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}
+function shipEstInner_(){
+  if(shipEst_.state === "wait") return `<div class="ship-estimate-wait">Working out a ship date…</div>`;
+  const nice = shipEst_.state === "ok" ? shipEstDay_(shipEst_.shipDay) : "";
+  if(!nice) return "";
+  return `<div>Soonest ship date: <b>${escapeHtml(nice)}</b></div>
+      <div class="ship-estimate-note">This is an estimate — you'll get a firmer date once we accept your order.</div>`;
+}
+// Called by renderTicket on every redraw: starts a new ask when the cart's lines changed, and returns the line to show.
+function shipEstimateHtml_(org){
+  const items = shipEstOn_(org) ? shipEstItems_(org) : [];
+  if(!items.length){
+    if(shipEstTimer_){ clearTimeout(shipEstTimer_); shipEstTimer_ = null; }
+    if(shipEst_.sig){ shipEst_ = { sig: "", state: "", shipDay: "" }; shipEstSeq_++; }
+    return "";
+  }
+  const sig = shipEstSig_(org, items);
+  if(sig !== shipEst_.sig){
+    shipEst_ = { sig, state: "wait", shipDay: "" };
+    shipEstSeq_++;
+    if(shipEstTimer_) clearTimeout(shipEstTimer_);
+    shipEstTimer_ = setTimeout(runShipEstimate_, SHIP_EST_WAIT_MS_);
+  }
+  return `<div class="ship-estimate" id="shipEstimate" role="status" aria-live="polite">${shipEstInner_()}</div>`;
+}
+async function askShipEstimate_(orgId, items){
+  const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "estimateShipDate", orgId, items }) });
+  const data = await res.json().catch(() => null);
+  if(!res.ok || !data || data.ok !== true || !shipEstDay_(data.shipDay)) return { ok: false };
+  return { ok: true, shipDay: String(data.shipDay) };
+}
+async function runShipEstimate_(){
+  shipEstTimer_ = null;
+  if(shipEstBusy_){ shipEstAgain_ = true; return; }      // one at a time: asked again when this one is back
+  const org = currentOrg, sig = shipEst_.sig, seq = shipEstSeq_;
+  if(!shipEstOn_(org) || !sig || shipEst_.state !== "wait") return;
+  const items = shipEstItems_(org);
+  if(shipEstSig_(org, items) !== sig) return;            // the cart changed since: its own ask is on the way
+  shipEstBusy_ = true;
+  let r;
+  try{ r = await askShipEstimate_(org.orgId, items); }catch(_){ r = { ok: false }; }
+  shipEstBusy_ = false;
+  if(seq === shipEstSeq_ && currentOrg === org && shipEst_.sig === sig){
+    shipEst_ = r.ok ? { sig, state: "ok", shipDay: r.shipDay } : { sig, state: "none", shipDay: "" };
+    const el = document.getElementById("shipEstimate");
+    if(el) el.innerHTML = shipEstInner_();
+  }
+  if(shipEstAgain_){
+    shipEstAgain_ = false;
+    if(shipEst_.state === "wait" && !shipEstTimer_) runShipEstimate_();
+  }
+}
 // ---- Net 30 (pay by invoice, migrations/0121) ----
 // Never in the catalog's payment list: a customer the shop allows Net 30 (admin → Customers → Allow Net 30) sees it once
 // the email they type is one the server recognises. The page asks checkNet30 {orgId, email} after a pause in typing
@@ -3505,6 +3580,7 @@ function renderTicket(org, orgId){
     <h2>Your order${pieces ? ` <span class="mono" style="font-size:.7em;opacity:.7;">(${pieces} ${pieces === 1 ? "item" : "items"})</span>` : ""}</h2>
     ${cart.length===0 ? '<div class="cart-empty">Nothing added yet.</div>' : lines}
     ${breakSavingsCents > 0 ? `<div class="cart-savings" style="font-size:13px;margin:6px 0;">Quantity savings: $${(breakSavingsCents / 100).toFixed(2)} (already taken off the prices above)</div>` : ""}
+    ${shipEstimateHtml_(org)}
     ${renderShippingSection(org)}
     ${rushSectionHtml_(org, cartSubtotal)}
     ${discountSectionHtml_(org)}

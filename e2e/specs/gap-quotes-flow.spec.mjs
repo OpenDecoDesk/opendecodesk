@@ -110,7 +110,8 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
 
   // ---- + New quote -------------------------------------------------------------------------------------
   await openAdmin(page, "quotes");
-  await expect(page.getByRole("navigation", { name: "Admin" }).getByRole("button", { name: "Quotes", exact: true })).toBeVisible();
+  // Quotes is in the menu's Leads dropdown (phase 9), lit while the page is open.
+  await expect(page.getByRole("navigation", { name: "Admin" }).locator('.admin-nav-row button[data-h="quotes"]')).toHaveClass(/active/);
   await expect(page.locator("#qtQ")).toHaveAttribute("placeholder", "Quote number, title or customer");
   await page.locator("#qtNew").click();
   const nq = page.getByRole("dialog", { name: "New quote" });

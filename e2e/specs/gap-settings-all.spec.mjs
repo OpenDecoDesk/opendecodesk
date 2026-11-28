@@ -249,7 +249,7 @@ test("A section whose feature the same save switches off is refused (403) naming
   const { machineSettings } = await api("getMachineSettings");
   const from = new Date().toISOString();
   const cases = [
-    { feature: "production", label: "Production", section: "Machine settings", settings: { machine: { showDeleteButton: machineSettings.showDeleteButton } } },
+    { feature: "production", label: "Run order and production", section: "Machine settings", settings: { machine: { showDeleteButton: machineSettings.showDeleteButton } } },
     { feature: "digital", label: "Digital products", section: "Digital products", settings: { digital: { days: 14, downloads: 5, email: true, attach: false, attachMb: 10 } } },
   ];
   const markers = [], switchedOff = [];

@@ -349,7 +349,7 @@ test("the right-click menu: the order's actions from the Orders list, Move to â–
   await expect(sub.getByRole("menuitem", { name: "Blanks to order", exact: true })).not.toHaveAttribute("aria-disabled", "true");
   const far = sub.getByRole("menuitem", { name: /^Shipped/ });
   await expect(far).toHaveAttribute("aria-disabled", "true");
-  await expect(far.locator(".bd-menu-why")).toHaveText("That's more than 3 steps away: move it a column or two at a time");
+  await expect(far.locator(".bd-menu-why")).toHaveText("A pickup order isn't shipped: use Ready for pickup");
   const prod = sub.getByRole("menuitem", { name: /^In production/ });
   await expect(prod.locator(".bd-menu-why")).toHaveText("Start it on the Run order");
   await expect(sub.getByRole("menuitem", { name: /^Not paid/ })).toHaveCount(0);   // where it is

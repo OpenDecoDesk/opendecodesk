@@ -180,8 +180,10 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   const o = await orderOf(api, D.pick.orgId, p.orderId);
   expect(o.readyForPickupAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   expect(o.readyEmailAt || null).toBeNull();
-  // Marking it again changes the date but sends nothing more.
-  await api("setFulfillmentStage", { org: D.pick.orgId, orderId: p.orderId, stage: "readyForPickup" });
+  // Marking it again is refused as already done (409, the Orders board's rule) and sends nothing more.
+  const twice = await api("setFulfillmentStage", { org: D.pick.orgId, orderId: p.orderId, stage: "readyForPickup" }, { allowError: true, withStatus: true });
+  expect(twice.status).toBe(409);
+  expect(twice.data.code).toBe("already_done");
   await page.waitForTimeout(2000);
   expect(emailsLogged(PICKUP_SUBJECT(p.orderId))).toBe(1);
 

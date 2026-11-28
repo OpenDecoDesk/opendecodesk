@@ -198,9 +198,11 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   await expect(btn(page, "delete")).toHaveCount(0);
   await expect(btn(page, "reset")).toHaveCount(0);
   await expect(preview(page).locator(".bv-err")).toHaveText("“Column” has no steps ticked.");
-  // Roles before the new view is saved asks to discard it first; Keep editing stays on the draft.
+  // Roles before the new view is saved says to save it first, without asking or losing the draft.
   await win(page).getByRole("tab", { name: "Roles" }).click();
-  await confirmIn(page, "This view's changes haven't been saved.", "Keep editing");
+  await expect(page.locator(".confirm-modal")).toHaveCount(0);
+  await expect(win(page)).toContainText("Save the view first, then choose which roles have it.");
+  await win(page).getByRole("tab", { name: "View" }).click();
   await expect(win(page).getByRole("tab", { name: "View" })).toHaveAttribute("aria-selected", "true");
   await expect(name).toHaveValue("New view");
 

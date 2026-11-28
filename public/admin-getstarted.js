@@ -1007,7 +1007,7 @@
       const leaf = path[path.length - 1], type = path.find(p => M().TYPE_KEYS.includes(p));
       const f = type && typeof DECO_FIELDS_ !== "undefined" ? (DECO_FIELDS_[type] || []).find(x => x.k === leaf) : null;
       const label = [r.label, type ? M().typeLabel(type) : "", f ? f.label.replace(/ \(\$\)$/, "") : SUB_LABELS[leaf] || leaf].filter(Boolean).join(" · ");
-      const show = (v) => v === true ? "On" : v === false ? "Off" : v == null || v === "" ? "(none)" : /Cents$/.test(leaf) ? "$" + dollars(v) : String(v);
+      const show = (v) => v === true ? "On" : v === false ? "Off" : v == null || v === "" ? "(none)" : (f && f.kind === "money") || /Cents$/.test(leaf) ? "$" + dollars(v) : String(v);   // centsPer1000 is money too
       out.push({ label, was: show(a), willBe: show(b), changed: true, turns: typeof b === "boolean" ? (b ? "on" : "off") : "" });
     };
     walk([], was, will);

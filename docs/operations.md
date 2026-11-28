@@ -413,6 +413,24 @@ button too, beside its other buttons on the Orders page, so a placed date can be
 paid. A date in a closed period (Periods & Export) is refused, both
 into and out of it, so a filed month never changes.
 
+### Pickup orders: Ready for pickup
+
+An order with no shipping address and no tracking number is a **pickup order** (one going out by your
+own delivery option, with an address, isn't). After QA/packed it gets a **Ready for pickup** button on
+Orders, and its delivered button reads **Picked up**. Ready for pickup is a stage like the others: it
+asks when, can be undone or changed in **Dates…**, works on several orders at once, and needs the same
+permission as the late stages (shipped, delivered). The first time it is set, the customer gets the
+"ready for pickup" email, unless it is switched off in Global settings → Customer emails; **Send the
+pickup email again** resends it ([email.md](email.md#what-gets-sent)).
+
+## Minimum order quantity
+
+A product can need a minimum number of pieces per order (the product form's **Minimum order
+(pieces)**, counted across all its sizes and colours). The shop's cart won't place an order below it
+and the server refuses one; a local sale, Edit items or a quote isn't refused but shows "Below the
+shop's minimum of 12". Details in
+[shops-and-domains.md](shops-and-domains.md#minimum-order-quantity).
+
 ## The menu
 
 The row across the top of the admin, left to right: **Home**, **Run Order** (always right after Home),
@@ -664,7 +682,17 @@ Finance → **Shop rate** (admins) works out what an hour of production costs, f
 - **Equipment** (the Depreciation categories) is spread over its life: 7 years for MACRS 7, otherwise 5,
   and you can change any item's life. An item counts in full every year until its life is used up, also
   when it was bought before the period.
-- **Your pay and profit:** what you want to pay yourself a year, and a profit % on top. Both are optional.
+- **Equipment you add here:** a machine you bought before you used OpenDecoDesk, or one you never
+  recorded as an expense. Add a row with its name, cost, the date it went into service and how many
+  years to spread it over (1 to 40); its yearly share is the cost ÷ the years, while it is in service.
+  Tick **Already in expenses** for an item that is also among your expenses: it's listed for your
+  reference but not added again.
+- **People and pay:** one row per person — a name (optionally linked to a user), their annual pay, and
+  the hours a week and weeks a year they work in production (the shop's hours to start). Type the annual
+  pay and the hourly rate follows, or type the hourly rate and the annual pay follows: hourly = annual ÷
+  (hours a week × weeks a year). The pay of everyone listed is what the rate covers. (A shop rate saved
+  before people could be listed shows its "your pay" figure as one person, "You".)
+- **Profit:** a profit % on top. Optional.
 - **Hours:** production hours a week × weeks a year. The machine time actually timed on Run order over the
   same period is shown beside them as a guide.
 
@@ -672,6 +700,33 @@ The result is the **overhead per hour**, your pay and profit per hour, and the *
 rate** keeps the figures and your changes, and price analysis then uses them (see Pricing in
 [shops-and-domains.md](shops-and-domains.md#pricing-what-an-item-costs-and-leaves)). The page works the
 numbers out again as you type; nothing is used until it's saved. Part of Bookkeeping.
+
+### Home office
+
+For a business run from home, the **Home office** panel works out the business share of the house:
+
+- **Square footage:** the home's total and the part used only for the business → "Business share: 25%".
+- **Two ways to count it:**
+  - **Actual costs × share** — list the home's costs: the mortgage (the whole payment, the same way as
+    rent), rent, shared utilities, maintenance, insurance, property tax, HOA and any line of your own,
+    each per month or per year. Utilities used only by the business (a separate line for the shop) aren't
+    listed here; they are an ordinary expense. The panel adds them up for a year, adds the shared home
+    expenses below, and takes the business share.
+  - **IRS simplified method** — $5 per business square foot, up to 300 square feet. It ignores the actual
+    costs, and the panel says so.
+
+  Which suits you is a question for your tax preparer; the page doesn't advise.
+- **Shared home expenses.** An expense category can be marked **Shared home cost (less than 100%
+  business use)** (Finance → Expenses, the category's form) — the house's electricity bill, say. Expenses
+  in such a category are **not** counted in the running costs; the Expenses page tags them "Shared home",
+  and the Home office panel lists the ones in the period (read-only, with a link to Expenses). Only their
+  business share counts, inside the home office figure, so nothing is counted twice. A category called
+  "Shared home costs" is there to start.
+- **The result** is one running-cost line, "Home office (business share)", with the totals per year and
+  per month.
+- **Include in the tax packet.** Unticked to start: the panel then says "This is for working out your shop
+  rate only. It isn't added to your tax packet." Tick it to add a Home office section to the tax packet
+  ([tax-packet.md](tax-packet.md#home-office)).
 
 ## Fundraising: the report and payouts
 

@@ -11,6 +11,7 @@
  *   POST /api/invoice {token, action:"setDelivery", …} → the customer's delivery choice, written to
  *                                          the order (fee, method, ship-to address, sales tax)
  *   POST /api/invoice {token, action:"applyCode", code}     → a discount code on this order (migrations/0120)
+ *   POST /api/invoice {token, action:"removeCode", code}    → takes one of this order's codes off again (phase 10)
  *   POST /api/invoice {token, action:"applyGiftCard", code} → a gift card pays what is still owed on this order
  *   POST /api/invoice {token, action:"setInvoicePo", poNumber} → the customer's PO number on a Net 30 order (migrations/0121)
  *
@@ -48,8 +49,8 @@
 
 import { getOrderInvoice, invoiceExpired, markInvoiceViewed, markInvoiceDeliveryChosen, getOrderById, getOrgById,
   getGlobalSettings, getProductsByOrg, productShipWeightOz, cleanShippingAddress, updateOrderShipping, isMonthClosed, insertAuditLog,
-  getLocaleSettings, getFeatures, getSalesTaxSettings, getBoxPresets, getCategoryPackMap, rushPayByMissed, localToday,
-  getDiscountRules, applyOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms } from "../_lib/db.js";
+  getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, rushPayByMissed, localToday,
+  getDiscountRules, applyOrderDiscountCode, removeOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms } from "../_lib/db.js";
 import { selectBox } from "../_lib/boxSize.js";
 import { sendInvoiceDeliveryNotification, lineDetailText } from "../_lib/email.js";
 import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
@@ -95,6 +96,20 @@ async function addOns_(env, order, org, globalSettings) {
     code = !!(await Promise.resolve().then(() => env.DB.prepare(INVOICE_CODE_BOX_SQL_).bind(order.orgId, since).first()).catch(() => null));
   }
   return { code, giftCard, multiple };
+}
+
+// Whether the customer may take a code back off this invoice's order now: the order has a code, still owes something
+// and isn't paid, void or completed (applyCode_'s rule), the Discount codes feature is on, and its month isn't closed.
+// Any failure to find out is "no".
+async function codesRemovable_(env, order) {
+  const codes = Array.isArray(order.discountCodes) ? order.discountCodes.filter(Boolean) : [];
+  if (!codes.length) return false;
+  const owing = !order.voidedAt && !order.completedAt && !order.refundedAt && !(order.paid && Number(order.balanceDue) <= 0) && Number(order.balanceDue) > 0;
+  if (!owing) return false;
+  const features = await getFeatures(env.DB).catch(() => null);
+  if (!features || features.discounts === false) return false;
+  if (order.placedAt && await isMonthClosed(env.DB, String(order.placedAt).slice(0, 7)).catch(() => true)) return false;
+  return true;
 }
 
 // The Net 30 terms the page shows (null for an order without them). The due date is db.js's (termsDueDate, worked out
@@ -172,6 +187,10 @@ async function invoiceView_(env, inv, order, org) {
     subtotal: Number(order.itemsSubtotal) || 0, discount: Number(order.discountAmount) || 0, discountNote: order.discountNote || "",
     // The codes on the order (migrations/0120) and what free-shipping codes took off its shipping (shown as "Free shipping").
     discountCodes: Array.isArray(order.discountCodes) ? order.discountCodes.map(String) : (order.discountCode ? [String(order.discountCode)] : []),
+    // …with whether each makes shipping free (phase 10: "Free shipping (code SHIPFREE)"), and whether a "Remove" shows by each.
+    discountCodeDetails: (Array.isArray(order.discountCodeDetails) ? order.discountCodeDetails : [])
+      .map(d => ({ code: String(d && d.code || ""), freeShipping: !!(d && d.freeShipping) })).filter(d => d.code),
+    canRemoveCodes: await codesRemovable_(env, order),
     shippingDiscount: Number(order.shippingDiscount) || 0,
     shipping: Number(order.shippingCost) || 0, total: Number(order.effectiveTotal) || 0,
     // Rush (migrations/0082): the fee, or still to follow — which doesn't stop paying the rest.
@@ -183,7 +202,9 @@ async function invoiceView_(env, inv, order, org) {
     received: Number(order.amountReceived) || 0, balanceDue: Number(order.balanceDue) || 0, paid: !!order.paid && Number(order.balanceDue) <= 0,
     salesTax: Number(order.salesTax) || 0, taxRate: Number(order.taxRate) || 0, taxExempt: !!order.taxExempt,
     // Tax in the listed prices or added on top (migrations/0052) — the page shows a tax line for the latter.
-    taxMode: order.taxMode === "exclusive" ? "exclusive" : "inclusive", taxJurisdiction: tax.jurisdiction || "",
+    taxMode: order.taxMode === "exclusive" ? "exclusive" : "inclusive",
+    // The state the order is taxed for (phase 10): a listed other state it ships to, else the home state.
+    taxJurisdiction: ((st) => st && st !== stateCode(tax.jurisdiction) ? st : tax.jurisdiction || "")(taxReturnState_(tax, addr && addr.state)),
     delivery: {
       // Offered only when there's a real choice to make: more than local pickup alone.
       options: options.length === 1 && options[0].type === "pickup" ? [] : options.map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee })),
@@ -254,6 +275,32 @@ async function applyCode_(context, body, got, token) {
   const record = insertAuditLog(env.DB, { orgId: order.orgId, orderId: order.orderId, action: "order.invoice_code_applied",
     detail: { code: code.toUpperCase().slice(0, 64) }, actor: "customer-invoice", ip: request.headers.get("CF-Connecting-IP") || null })
     .catch((e) => console.error("Invoice code applied, but recording it failed:", order.orderId, e));
+  if (typeof context.waitUntil === "function") context.waitUntil(record); else await record;
+  return freshInvoice_(env, token, order.orderId, org);
+}
+
+// Taking a code back off the invoice's order (the Remove by it): the same db function the order page uses, for this order
+// only, while codesRemovable_ says the order can still change. Rate limited as applyCode is.
+async function removeCode_(context, body, got, token) {
+  const { request, env } = context;
+  const { order, org } = got;
+  const rl = await rateLimited(env, "invoice_code", request, 10);
+  if (rl.blocked) return rateLimitResponse(rl.retryAfter);
+  const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+  if (!code || code.length > 64) return jsonResponse({ status: "error", message: "That code isn't on this order." }, 400);
+  if (!(Array.isArray(order.discountCodes) ? order.discountCodes : []).some(c => String(c).toUpperCase() === code)) {
+    return jsonResponse({ status: "error", message: "That code isn't on this order." }, 400);
+  }
+  if (order.placedAt && await isMonthClosed(env.DB, String(order.placedAt).slice(0, 7))) return jsonResponse({ status: "error", message: INVOICE_CHANGE_CLOSED_ }, 409);
+  if (!(await codesRemovable_(env, order))) return jsonResponse({ status: "error", message: "A code can't be taken off this order now." }, 409);
+  let r;
+  try { r = await removeOrderDiscountCode(env.DB, { orderId: order.orderId, code }); }
+  catch (e) { console.error("Taking a code off an invoice failed:", order.orderId, e); return jsonResponse({ status: "error", message: "We couldn't take that code off just now. Please try again." }, 500); }
+  if (!r || r.ok === false) return jsonResponse({ status: "error", message: String((r && (r.reason || r.message)) || "That code isn't on this order.") }, 400);
+  const record = insertAuditLog(env.DB, { orgId: order.orgId, orderId: order.orderId, action: "order.invoice_code_removed",
+    detail: { code: String(r.removed || code).slice(0, 64), discount: { from: Number(order.discountAmount) || 0, to: (Number(r.discountCents) || 0) / 100 } },
+    actor: "customer-invoice", ip: request.headers.get("CF-Connecting-IP") || null })
+    .catch((e) => console.error("Invoice code removed, but recording it failed:", order.orderId, e));
   if (typeof context.waitUntil === "function") context.waitUntil(record); else await record;
   return freshInvoice_(env, token, order.orderId, org);
 }
@@ -331,6 +378,7 @@ export async function onRequestPost(context) {
   if (got.error) return got.error;
   const { inv, order, org } = got;
   if (body.action === "applyCode") return applyCode_(context, body, got, token);
+  if (body.action === "removeCode") return removeCode_(context, body, got, token);
   if (body.action === "applyGiftCard") return applyGiftCard_(context, body, got, token);
   if (body.action === "setInvoicePo") return setInvoicePo_(context, body, got, token);
   if (body.action !== "setDelivery") return jsonResponse({ status: "error", message: "Unknown action" }, 400);

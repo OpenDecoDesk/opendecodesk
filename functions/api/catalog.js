@@ -32,7 +32,7 @@
 import { classifyHost } from "../_lib/hostConfig.js";
 import { getCatalogData, getCatalogShop } from "../_lib/catalogCache.js";
 import { jsonResponse } from "../_lib/http.js";
-import { getReadyToShipByOrg, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName } from "../_lib/db.js";
+import { getReadyToShipByOrg, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName, readShopAccess, shopUnlocked_ } from "../_lib/db.js";
 
 // ---- The shop page's stock, kept 30 seconds ----
 // Every view of a shop page needs the shop's finished stock (getReadyToShipByOrg), which of its digital products have
@@ -97,6 +97,14 @@ async function readShopStock_(env, orgId, { host = "", wantFiles = false, fresh 
     }
   }
   return { stockRead, filesRead, blankRead };
+}
+
+// A shop answer; for a shop with an access code (migrations/0123) marked private and never stored, so no cache (the
+// browser's shared ones, a proxy, the edge) can keep one visitor's answer for another.
+function noStoreIf_(coded, obj){
+  const res = jsonResponse(obj);
+  if(coded) res.headers.set("Cache-Control", "private, no-store");
+  return res;
 }
 
 // Computes which payment methods are enabled for an org.
@@ -240,6 +248,9 @@ function toClientProduct(p){
   // Quantity breaks (migrations/0109): [{ minQty, off }] in dollars, fewest pieces first; [] when none. The shop page
   // shows them as a table and the cart mirrors them; the order is priced by the server (priceItem's breakQty).
   out.qtyBreaks = clientQtyBreaks_(p.qtyBreaks);
+  // Minimum order (migrations/0123): the fewest pieces of this product an order may have, any sizes. Only sent when the
+  // product has one (2–1000); the page says so and the cart holds Place order until it's met; the server refuses below it.
+  { const m = Number(p.minQty); if(p.minQty != null && Number.isInteger(m) && m >= 2 && m <= 1000) out.minQty = m; }
   // Only said when it isn't (the cart's tax estimate skips the line); taxable is the default.
   if(p.taxable === false) out.taxable = false;
   // Sold as files (migrations/0086): no delivery, an "Instant download" tag.
@@ -409,6 +420,11 @@ export async function onRequestGet(context){
 
   // Only this shop's catalog is read (catalogCache.js caches each shop apart), never the other shops'.
   let org = null;
+  // The shop's access code (migrations/0123), read fresh from the database alongside the shop — never from a cache, so a
+  // code set or changed a moment ago is asked for at once. (No database binding: nothing to read. The typeof is for the
+  // older tests, which paste this file in without db.js.)
+  const accessRead = orgId && env.DB && typeof env.DB.prepare === "function" && typeof readShopAccess === "function"
+    ? readShopAccess(env, orgId).then(v => ({ v }), e => ({ e })) : null;
   if(orgId){
     try{ org = await getCatalogShop(env, orgId, { waitUntil: context.waitUntil?.bind(context) }); }
     catch(err){ return jsonResponse({status:"error", message:"Catalog temporarily unavailable"}, 503); }
@@ -430,6 +446,25 @@ export async function onRequestGet(context){
       return jsonResponse({status:"error", message:"Unknown org", business: catalogData.business || {}, country, features, ...decor});
     }
     return jsonResponse({status:"error", message:"Unknown org", business: catalogData.business || {}, country, features, ...decor}, 404);
+  }
+
+  // ---- A shop with an access code (migrations/0123) ----
+  // Until this visitor has typed the code (a good odd_shop_<orgId> cookie for the code as it is now), the answer is
+  // the shop's name, colours and locked-page message — no products, no prices, nothing else about it. Both answers of a
+  // coded shop are private and never stored, so no cache hands one visitor's unlocked shop to another. The admin's
+  // signed draft preview isn't asked for the code. If the fresh read fails, the cached shop's copy of the setting
+  // decides (catalogShopFromRows_ reads it live when the entry is built).
+  let coded = false;
+  if(!preview){
+    const got = accessRead ? await accessRead : null;
+    if(got && got.e) console.error("shop access read failed:", got.e);
+    let access = got && got.v ? got.v : null;
+    if(!access && org.accessCodeSet) access = { orgId, coded: true, setAt: org.accessCodeSetAt || "", message: org.accessMessage || "" };
+    coded = !!(access && access.coded);
+    if(coded && (typeof shopUnlocked_ !== "function" || !(await shopUnlocked_(request, env, access)))){
+      return noStoreIf_(true, {status:"locked", orgId, business: catalogData.business || {}, country, features, ...decor,
+        org: { orgId, name: org.name, eyebrow: org.eyebrow || "", accent: org.accent || "", accessMessage: String(access.message || "").slice(0, 300) }});
+    }
   }
 
   const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings, !!env.STRIPE_SECRET_KEY);
@@ -508,7 +543,7 @@ export async function onRequestGet(context){
     catch(e){ console.error("blank-ready fetch failed:", e); }
   }
 
-  return jsonResponse({
+  return noStoreIf_(coded, {
     status:"ok", orgId, ...(preview ? { preview: true } : {}),
     business: catalogData.business || {},   // who runs the site: name, contact, how to pay by Venmo/Zelle/check
     country,   // "US" or "OTHER" (Global settings → Region): which address format the forms use
@@ -549,6 +584,11 @@ export async function onRequestGet(context){
       // never sent to the browser.
       salesTaxRate: org.taxExempt ? 0 : (((catalogData.globalSettings || {}).salesTax || {}).rateBps || 0) / 100,
       salesTaxJurisdiction: ((catalogData.globalSettings || {}).salesTax || {}).jurisdiction || "",
+      // The other states the business collects in (phase 10) and their rates, percent: { OH: 5.75 }. The cart taxes
+      // an order shipped to one of them at its rate; {} for a tax-exempt org.
+      // (Worked out here, not imported: the unit tests glue this file with only the db.js helpers it already uses.)
+      salesTaxStates: org.taxExempt ? {} : Object.fromEntries((((catalogData.globalSettings || {}).salesTax || {}).states || [])
+        .filter(x => x && /^[A-Z]{2}$/.test(String(x.state || ""))).map(x => [x.state, (Number(x.rateBps) || 0) / 100])),
       // "inclusive": the listed prices include the tax; "exclusive": the cart adds it (the server
       // works out the real figure when the order is placed).
       salesTaxMode: ((catalogData.globalSettings || {}).salesTax || {}).taxMode === "exclusive" ? "exclusive" : "inclusive",

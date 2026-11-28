@@ -32,7 +32,7 @@
 
 import { getEstimate, getEstimateByToken, markEstimateViewed, respondToEstimate, getOrgById, getSalesTaxSettings,
   insertAuditLog, recordSystemIssue, localToday } from "../_lib/db.js";
-import { sendEstimateResponseNotification, estimateLinesView, estimateDiscountView, emailCanSend } from "../_lib/email.js";
+import { sendEstimateResponseNotification, estimateLinesView, estimateDiscountView, estimateShipCodes, emailCanSend } from "../_lib/email.js";
 import { convertEstimateToOrder_ } from "./orders.js";
 import { rateLimited, rateLimitResponse } from "../_lib/rateLimit.js";
 import { jsonResponse, featureIsOff } from "../_lib/http.js";
@@ -104,7 +104,7 @@ async function estimateView_(env, got) {
     customerNote: est.status === "changes" ? est.customerNote || "" : "",
     orderId: est.status === "accepted" || est.status === "converted" ? est.orderId || "" : "",
     lines, fees,
-    discountCodes: dv.codes, discount: dv.discount, discounts: dv.per, shippingOff: dv.shippingOff,
+    discountCodes: dv.codes, discount: dv.discount, discounts: dv.per, shippingOff: dv.shippingOff, shippingOffCodes: estimateShipCodes(totals, est.discountCodes),
     subtotal: Number(totals.subtotal) || 0, tax: Number(totals.tax) || 0, total: Number(totals.total) || 0,
     taxMode: totals.taxMode === "exclusive" ? "exclusive" : "inclusive", taxRate: (Number(totals.taxRateBps) || 0) / 100,
     taxJurisdiction: tax.jurisdiction || "",

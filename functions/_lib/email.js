@@ -480,7 +480,7 @@ function receiptLines_(order) {
   else if (deliveryIsCustom_(order)) rows.push({ label: deliveryLabel_(order), value: "Free" });
   if (rushPending) rows.push({ label: "Rush fee", value: RUSH_FOLLOW_TEXT_, muted: true });
   else if (rushCents > 0) rows.push({ label: "Rush fee", value: fmtCents_(rushShown) });
-  if (shipOffCents > 0) rows.push({ label: "Free shipping" + (codeNames_(order, true) ? " (" + codeNames_(order, true) + ")" : ""), value: "−" + fmtCents_(shipOffCents), green: true });
+  if (shipOffCents > 0) rows.push({ label: "Free shipping" + freeShipCodeNote_(order), value: "−" + fmtCents_(shipOffCents), green: true });
   if (discountCents > 0) {
     // One line per code when the order knows what each took off (discountCodes as { code, amount }); the one
     // combined line otherwise, which also names every code of a list of plain strings.
@@ -516,10 +516,21 @@ function shippingOffCents_(order, shippingCents) {
   return Math.max(0, Math.min(c || 0, shippingCents));
 }
 // The order's codes: `discountCodes` is a list of "SAVE10" or { code, amount, freeShipping }; `discountCode` the joined text.
+// An order read by db.js also carries `discountCodeDetails` [{ code, freeShipping }] (phase 10), which says which of the
+// plain names made shipping free.
 function codeList_(order) {
-  const list = Array.isArray(order.discountCodes) ? order.discountCodes : String(order.discountCode || "").split(",");
+  const details = Array.isArray(order.discountCodeDetails) ? order.discountCodeDetails.filter(d => d && typeof d === "object" && String(d.code || "").trim()) : [];
+  let list = Array.isArray(order.discountCodes) ? order.discountCodes : String(order.discountCode || "").split(",");
+  if (!list.some(c => String(c && typeof c === "object" ? c.code || "" : c || "").trim()) && details.length) list = details;
+  const freeByCode = new Map(details.map(d => [String(d.code).trim().toUpperCase(), !!d.freeShipping]));
   return list.map(c => c && typeof c === "object" ? { code: String(c.code || "").trim(), amount: c.amount, freeShipping: !!c.freeShipping } : { code: String(c || "").trim() })
-    .filter(c => c.code);
+    .filter(c => c.code)
+    .map(c => freeByCode.has(c.code.toUpperCase()) ? { ...c, freeShipping: !!c.freeShipping || freeByCode.get(c.code.toUpperCase()) } : c);
+}
+// " (code SHIPFREE)" after "Free shipping": the free-shipping code(s) by name, when the order says which; "" otherwise.
+function freeShipCodeNote_(order) {
+  const ship = codeList_(order).filter(c => c.freeShipping).map(c => c.code);
+  return ship.length ? " (code" + (ship.length > 1 ? "s " : " ") + ship.join(", ") + ")" : "";
 }
 function codeNames_(order, shippingOnly) {
   const all = codeList_(order), ship = all.filter(c => c.freeShipping);
@@ -1362,7 +1373,53 @@ export function trackingUrl(carrier, tracking) {
 // shipment = { carrier, tracking, shippedAt }. Returns true/false like every send here.
 export async function sendShippedEmail(env, order, shipment = {}) {
   if (!order || !order.contact || !String(order.contact).includes("@")) return false;
+  if (!(await emailSwitchOn_(env, "shipped"))) return false;   // Global settings → Customer emails (migrations/0123)
   return send_(env, buildShippedEmail(env, order, shipment));
+}
+// A per-email switch (db.js getEmailSettings: readyForPickup, shipped) — on unless the owner turned it off.
+async function emailSwitchOn_(env, which) {
+  try { return typeof getEmailSettings !== "function" || (await getEmailSettings(env && env.DB))[which] !== false; } catch (e) { return true; }
+}
+
+// ---- "Your order is ready for pickup" (migrations/0123) ---------------------------------------------------------
+// Sent to the customer when a pickup order (db.js isPickupOrder_) is first marked Ready for pickup, and again when the
+// shop resends it from the order. The items, where to pick it up — the order's own pickup option when it names a
+// place ("Pick up at practice"), else the business's mailing address (Business profile) — and anything still to pay:
+// "Please bring $X", with a pay-online link when the order has an invoice page (`payUrl`). Skips test and voided
+// orders and orders without an email address; `force` (a resend) sends even with the switch off.
+const PICKUP_DEFAULT_LABEL_RE_ = /^(local\s+)?pick[\s-]?up$/i;
+export async function sendReadyForPickupEmail(env, order, { payUrl = "", force = false } = {}) {
+  if (!order || order.isTest || order.voidedAt || !order.contact || !String(order.contact).includes("@")) return false;
+  if (!force && !(await emailSwitchOn_(env, "readyForPickup"))) return false;
+  return send_(env, await buildReadyForPickupEmail(env, order, { payUrl }));
+}
+export async function buildReadyForPickupEmail(env, order, { payUrl = "", profile = null } = {}) {
+  const p = profile || await businessProfile_(env);
+  const subject = `Your order is ready for pickup — ${order.orderId}`;
+  const active = (order.items || []).filter(it => !it.cancelDate);
+  const method = String(order.shippingMethod || "").trim();
+  const place = method && !PICKUP_DEFAULT_LABEL_RE_.test(method) ? method : "";
+  const address = String(p.mailingAddress || "").trim().replace(/\s*\r?\n\s*/g, ", ");
+  const where = place && address ? `${place} — ${address}` : place || address;
+  const whereLine = where ? `Pick it up at: ${where}` : "Reply to this email and we'll tell you where and when to pick it up.";
+  const due = Number(order.balanceDue) || 0;
+  const onTerms = !!Number(order.net30);
+  const link = isDesktop_(env) ? "" : String(payUrl || "");
+  const payLine = due > 0 && !onTerms ? `Please bring ${fmt$(due)} when you pick it up${link ? ", or pay online before you come" : ""}.` : "";
+  const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto">
+    <h2 style="color:#15803d">Your order is ready for pickup</h2>
+    <p>Hi ${escHtml(order.customerName || "")}, your order is packed and ready for you to collect.</p>
+    <p><strong>Order ID:</strong> ${escHtml(order.orderId)}</p>
+    <p>${where ? `<strong>Pick it up at:</strong> ${escHtml(where)}` : escHtml(whereLine)}</p>
+    ${payLine ? `<p style="background:#fef9c3;border:1px solid #fde047;border-radius:4px;padding:10px 14px;font-size:14px"><strong>${escHtml(payLine)}</strong>${link ? `<br><a href="${escHtml(link)}">Pay online</a>` : ""}</p>` : ""}
+    ${itemsTable(active, order)}
+    <p style="font-size:13px;color:#555">Questions? Reply to this email.</p>
+    %%FOOTER_HTML%%
+  </div>`;
+  const text = `Your order is ready for pickup — ${order.orderId}\n\nHi ${order.customerName || ""},\nYour order is packed and ready for you to collect.\n\n${whereLine}` +
+    (payLine ? `\n\n${payLine}${link ? "\nPay online: " + link : ""}` : "") +
+    `\n\n${itemsText_(receiptLines_({ ...order, items: active }))}\n\nQuestions? Reply to this email.\n\n%%FOOTER_TEXT%%`;
+  return { to: order.contact, subject, html, text };
 }
 export function buildShippedEmail(env, order, shipment = {}) {
   const tracking = String(shipment.tracking || "").trim();
@@ -1757,6 +1814,13 @@ export function estimateDiscountView(totals, codes) {
   const discount = num(t.discount, t.discountAmount, per.reduce((a, d) => a + d.amount, 0));
   return { codes: list, discount, per, shippingOff: num(t.shippingOff, t.shippingDiscount) };
 }
+// The codes on a quote that make shipping free, by name (phase 10), when the quote says which ({ code, freeShipping } in
+// its codes or its totals' discountCodes); [] otherwise.
+export function estimateShipCodes(totals, codes) {
+  const t = totals || {};
+  return [...(Array.isArray(codes) ? codes : []), ...(Array.isArray(t.discountCodes) ? t.discountCodes : [])]
+    .filter(c => c && typeof c === "object" && c.freeShipping).map(c => String(c.code || "").trim()).filter((c, i, a) => c && a.indexOf(c) === i);
+}
 function estimateTotalsRows_(totals, codes) {
   const t = totals || {};
   const dv = estimateDiscountView(t, codes);
@@ -1765,7 +1829,8 @@ function estimateTotalsRows_(totals, codes) {
   const rows = [{ label: "Subtotal", value: fmt$(Number(t.subtotal) || 0) }];
   if (dv.per.length > 1) for (const d of dv.per) rows.push({ label: "Discount" + (d.code ? " (" + d.code + ")" : ""), value: "−" + fmt$(d.amount), green: true });
   else if (dv.discount > 0) rows.push({ label: "Discount" + (dv.codes.length ? " (" + dv.codes.join(", ") + ")" : ""), value: "−" + fmt$(dv.discount), green: true });
-  if (dv.shippingOff > 0) rows.push({ label: "Free shipping", value: "−" + fmt$(dv.shippingOff), green: true });
+  const shipCodes = estimateShipCodes(t, codes);
+  if (dv.shippingOff > 0) rows.push({ label: "Free shipping" + (shipCodes.length ? " (code" + (shipCodes.length > 1 ? "s " : " ") + shipCodes.join(", ") + ")" : ""), value: "−" + fmt$(dv.shippingOff), green: true });
   if (t.taxMode === "exclusive" && tax > 0) rows.push({ label, value: fmt$(tax) });
   rows.push({ label: "Total", value: fmt$(Number(t.total) || 0), strong: true, rule: true });
   if (t.taxMode !== "exclusive" && tax > 0) rows.push({ label: "Includes " + label.toLowerCase(), value: fmt$(tax), muted: true, small: true });

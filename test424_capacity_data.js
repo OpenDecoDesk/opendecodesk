@@ -74,7 +74,7 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
     ok("all six new tables are there, empty", NEW_TABLES.every(t => one(old, `SELECT count(*) AS n FROM ${t}`).n === 0));
     const sql = read("migrations/0122_shop_floor.sql");
     ok("the migration only adds: it drops, renames, rebuilds and updates nothing", !/\b(DROP|RENAME|UPDATE|DELETE)\b/i.test(sql.replace(/^--.*$/gm, "")));
-    ok("the migration list ships it, last", (() => { const m = read("functions/_lib/migrationList.js").match(/"\d{4}_[^"]+\.sql"/g); return m[m.length - 1] === '"0122_shop_floor.sql"'; })());
+    ok("the migration list ships it, right before 0123 (phase 10)", (() => { const m = read("functions/_lib/migrationList.js").match(/"\d{4}_[^"]+\.sql"/g); return m[m.length - 2] === '"0122_shop_floor.sql"' && m[m.length - 1] === '"0123_shops_tax_home.sql"'; })());
     ok("the file it names is in the migrations folder", migrationFiles.includes("0122_shop_floor.sql"));
     ok("it is the only migration numbered 0122", migrationFiles.filter(f => f.startsWith("0122_")).length === 1);
   }

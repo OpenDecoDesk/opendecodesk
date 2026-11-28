@@ -446,6 +446,23 @@
         <tr class="qt-sum-total"><th>Total</th><td>${adminMoneyOr_(t.total)}</td></tr>
         ${inclusive && Number(t.tax) > 0 ? `<tr><th>Includes sales tax</th><td>${adminMoneyOr_(t.tax)}</td></tr>` : ""}
       </table>${state.estimate && state.estimate.status === "draft" ? `<div class="cust-note">Prices follow the catalog until the quote is sent; from then on they are fixed.</div>` : ""}` : "";
+      paintMinNote();
+    }
+    // Minimum order quantities (migrations/0123): a quote isn't held to a product's minimum — while it can be changed,
+    // the page says which products are under theirs (pieces across every line of the product). It uses the shop's
+    // products as a product line's window loaded them (no extra request just for this): the note shows once a product
+    // line has been added or changed here.
+    function paintMinNote() {
+      const totals = root.querySelector("#qtTotals");
+      if (!totals || typeof minQtyNoteShow_ !== "function") return;
+      let el = root.querySelector("#qtMinNote");
+      if (!el) { el = document.createElement("div"); el.id = "qtMinNote"; el.className = "cust-note min-qty-warn"; el.setAttribute("role", "status"); el.style.display = "none"; totals.after(el); }
+      const orgId = state.estimate && state.estimate.orgId;
+      const lines = (state.items || []).filter(it => it.kind === "product" && it.productId);
+      const pieces = new Map();
+      for (const it of lines) pieces.set(String(it.productId), (pieces.get(String(it.productId)) || 0) + (Math.floor(Number(it.qty)) || 0));
+      if (!editable || !lines.length || !productsByOrg[orgId]) { el.style.display = "none"; return; }
+      minQtyNoteShow_(el, pieces, productsByOrg[orgId]);
     }
     // The Discount codes box under the lines: the codes on this quote (each with a ×) and a field to add one. A code is
     // checked the way the Local sale window checks one — against this quote's goods, its shop and its customer's email

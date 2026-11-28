@@ -74,7 +74,7 @@ async function migratedDb(){
     fresh._raw.exec(read("testlib/schema-pre-0006.sql"));
     fresh._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('prime','prime','Example League','t','t');`);
     for(const f of fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort()) fresh.execFile(read("migrations/" + f));
-    console.log("a NEW database has no sales tax configured: rate 0, no home state:", eq(await lib.getSalesTaxSettings(fresh), { rateBps: 0, taxShipping: false, jurisdiction: "", taxMode: "inclusive" }));
+    console.log("a NEW database has no sales tax configured: rate 0, no home state:", eq(await lib.getSalesTaxSettings(fresh), { rateBps: 0, taxShipping: false, jurisdiction: "", taxMode: "inclusive", states: [] }));
     await lib.insertOrder(fresh, { orderId: "F1", orgId: "prime", customerName: "Fay", contact: "f@x", placedAt: "2026-09-05T00:00:00Z" },
       [{ productId: "x", name: "Polo", type: "shirt", size: "M", qty: 1, unitPrice: 16 }]);
     const f1 = await lib.getOrderById(fresh, "F1");

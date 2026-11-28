@@ -46,7 +46,9 @@ import { ensureOrgDomain, getOrgDomainStatus } from "../_lib/customDomain.js";
 import { setupStatus, setupSummary } from "../_lib/setupStatus.js";
 import { pendingMigrations, pendingMigrationsNote } from "../_lib/migrationCheck.js";
 import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib/cloudflareSetup.js";
-import { rateLimited, rateLimitResponse } from "../_lib/rateLimit.js";
+import { rateLimited, rateLimitResponse, rateLimitCheck, rateLimitHit } from "../_lib/rateLimit.js";
+import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessToken, shopAccessCookieHeader, shopAccessDenied, normalizeShopAccessCode,
+  shopAccessLimits } from "../_lib/db.js";
 import { readInvoiceWithAi } from "../_lib/invoiceAi.js";
 import { jsonResponse, featureOffResponse, signOrderToken, fetchWithTimeout } from "../_lib/http.js";
 import {
@@ -89,13 +91,14 @@ import {
   getBlankLinks, setBlankLink, deleteBlankLink,
   getOrdersByOrg, getOpenOrders, getOpenOrderStages, getOrdersByIds, HOME_STAGES, getOrderById, insertOrder,
   settleOrderBalance, settleOrderBalanceOnce, getOrderItemById, setOrderEmailTimestamp, setRefundShipping,
-  setFulfillmentStage, setTrackingNumbers,
+  setFulfillmentStage, setTrackingNumbers, getOrderInvoiceToken,
   cancelLineItemWithReason, setLineItemRefund,
   updateOrderItem, addOrderItem, recalcOrderTotals,
   getOrderTotal, getOrderForShipping,
   updateOrderCustomerInfo,
   listCustomers, getCustomer, saveCustomer, setCustomerArchived, mergeCustomers, setOrderCustomer,
   normalizeQtyBreaks_, orderBreakQty_,
+  normalizeMinQty_, cartMinQtyProblem_,
   createEstimate, getEstimate, listEstimates, saveEstimateItems, setEstimateFields, markEstimateSent, setEstimateConverted, cancelEstimate,
   listDiscountCodes, getDiscountCode, saveDiscountCode, createDiscountCodesForEmails, setDiscountCodeActive, deleteDiscountCode,
   checkDiscountCode, claimDiscountCode, releaseDiscountCodeUse,
@@ -147,6 +150,7 @@ import {
   sendDesignVerificationEmail, sendShippingPaymentEmail, sendOrderAdjustmentPaymentEmail, sendInvoiceEmail, sendTestEmail, invoiceDocument,
   buildOrderReceivedEmail, buildPaymentReceivedEmail, buildShippedEmail, buildInvoiceEmail, previewMessage, sendSampleMessage, orderPdfFile,
   emailCanSend, sendEstimateEmail,
+  sendReadyForPickupEmail, buildReadyForPickupEmail,   // migrations/0123: the pickup email
 } from "../_lib/email.js";
 import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
 import { selectBox } from "../_lib/boxSize.js";
@@ -827,8 +831,24 @@ function salesTaxInput_(b, country) {
   if (taxMode !== undefined && taxMode !== "inclusive" && taxMode !== "exclusive") {
     return { error: "Tax mode must be \"inclusive\" (prices include tax) or \"exclusive\" (tax added on top)" };
   }
-  return { rateBps: Math.round(pct * 100), jurisdiction, taxMode };
+  // The other states the business collects in (phase 10): [{ state, ratePercent }]. Left out = unchanged. db.js
+  // buildSalesTaxSettings checks the codes, duplicates, the home state and the count.
+  let states;
+  if (b.states !== undefined && b.states !== null) {
+    if (!Array.isArray(b.states)) return { error: "The other states must be a list" };
+    if (!usFormats && b.states.length) return { error: "Other states' rates are for US addresses only (Region → United States)" };
+    states = [];
+    for (const x of b.states) {
+      const st = String((x && x.state) || "").trim().toUpperCase(), p = Number(x && x.ratePercent);
+      if (!/^[A-Z]{2}$/.test(st)) return { error: "Each other state needs its 2-letter state code" };
+      if (x.ratePercent === "" || x.ratePercent == null || !Number.isFinite(p) || p < 0 || p > 15) return { error: `${st}'s tax rate must be between 0% and 15%` };
+      states.push({ state: st, rateBps: Math.round(p * 100) });
+    }
+  }
+  return { rateBps: Math.round(pct * 100), jurisdiction, taxMode, states };
 }
+// The other states as the admin reads them: [{ state, rateBps, ratePercent }].
+const salesTaxStatesView_ = (s) => ((s && s.states) || []).map(x => ({ state: x.state, rateBps: x.rateBps, ratePercent: x.rateBps / 100 }));
 // Bookkeeping: the date a sale counts on.
 function saleDateInput_(v) {
   const saleDate = String(v || "");
@@ -1146,6 +1166,21 @@ function shopRateView_(r) {
     running: r.running.map(c => ({ categoryId: c.categoryId, name: c.name, count: c.count, fromExpenses: d(c.fromExpensesCents), amount: d(c.cents), excluded: c.excluded, overridden: c.overridden, excludedByDefault: c.excludedByDefault })),
     extras: r.extras.map(x => ({ label: x.label, amount: d(x.cents) })),
     equipment: r.equipment.map(e => ({ expenseId: e.expenseId, description: e.description, date: e.date, cost: d(e.costCents), life: e.life, defaultLife: e.defaultLife, lifeOverridden: e.lifeOverridden, perYear: d(e.perYearCents) })),
+    // Phase 10: equipment typed on the page, people and pay, the home office (the saved choices themselves come back
+    // in cents as `input`; these are the worked-out figures).
+    equipmentItems: (r.equipmentItems || []).map(e => ({ id: e.id, name: e.name, cost: d(e.costCents), inServiceDate: e.inServiceDate, years: e.years,
+      alsoInExpenses: e.alsoInExpenses, inService: e.inService, perYear: d(e.perYearCents), counted: d(e.countedCents) })),
+    people: (r.people || []).map(p => ({ id: p.id, name: p.name, userId: p.userId, annualPay: d(p.annualPayCents), hoursPerWeek: p.hoursPerWeek, weeksPerYear: p.weeksPerYear,
+      hours: p.hours, hourly: d(p.hourlyCents) })),
+    home: r.home ? { totalSqFt: r.home.totalSqFt, businessSqFt: r.home.businessSqFt, share: r.home.share, sharePct: r.home.sharePct, method: r.home.method,
+      includeInTaxPacket: r.home.includeInTaxPacket,
+      costs: r.home.costs.map(c => ({ id: c.id, label: c.label, kind: c.kind, amount: d(c.amountCents), per: c.per, yearly: d(c.yearlyCents), business: d(c.businessCents) })),
+      shared: r.home.shared.map(x => ({ expenseId: x.expenseId, date: x.date, categoryId: x.categoryId, category: x.category, description: x.description, amount: d(x.amountCents), business: d(x.businessCents) })),
+      sharedByCategory: r.home.sharedByCategory.map(c => ({ categoryId: c.categoryId, name: c.name, count: c.count, amount: d(c.cents), business: d(c.businessCents) })),
+      costsYearly: d(r.home.costsYearlyCents), shared_total: d(r.home.sharedCents), totalYearly: d(r.home.totalYearlyCents), totalMonthly: d(r.home.totalMonthlyCents),
+      actual: d(r.home.actualCents), simplifiedSqFt: r.home.simplifiedSqFt, simplified: d(r.home.simplifiedCents),
+      yearly: d(r.home.yearlyCents), monthly: d(r.home.monthlyCents) } : null,
+    homeOffice: d(r.homeOfficeCents || 0), totalPay: d(r.totalPayCents ?? r.ownerPayCents),
     running_total: d(r.runningCents), equipment_total: d(r.equipmentCents), overhead: d(r.overheadCents), ownerPay: d(r.ownerPayCents),
     overheadPerHour: d(r.overheadPerHourCents), payPerHour: d(r.payPerHourCents), profitPerHour: d(r.profitPerHourCents), rate: d(r.ratePerHourCents),
     saved: r.saved ? { overheadPerHour: d(r.saved.overheadPerHourCents), rate: d(r.saved.ratePerHourCents), savedAt: r.saved.savedAt || "" } : null };
@@ -2553,7 +2588,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       const fields = { name, deductionType: c.deductionType, scheduleCLine: c.deductionType === "depreciation" ? (line || "13") : line, deductiblePct,
         useTaxable: c.useTaxable === true || c.useTaxable === 1 || c.useTaxable === "1",
         // Purchases that last (migrations/0092): kept out of Home's operating profit. Depreciation always is.
-        capital: c.deductionType === "depreciation" || c.capital === true || c.capital === 1 || c.capital === "1" };
+        capital: c.deductionType === "depreciation" || c.capital === true || c.capital === 1 || c.capital === "1",
+        // A shared home cost (migrations/0123): left out of the Shop rate's running costs; only its home office share
+        // counts. Only when the form sends it (else it stays as it is).
+        ...(c.sharedHome === undefined ? {} : { sharedHome: c.sharedHome === true || c.sharedHome === 1 || c.sharedHome === "1" }) };
       if (id) {
         const auditErr = await auditStrict({ orgId: null, orderId: null, action: "expense_category.updated", detail: { id, from: before, to: fields } });
         if (auditErr) return auditErr;
@@ -2941,7 +2979,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     totals.useTax = taxReturn.total.useTax;
     totals.netTaxDue = Math.round((totals.taxCollected - totals.taxRefunded + totals.useTax) * 100) / 100;
     return jsonResponse({ status: "ok", rows, refunds, totals, taxReturn, dateFrom, dateTo,
-      ratePercent: salesTax.rateBps / 100, jurisdiction: salesTax.jurisdiction, taxMode: salesTax.taxMode });
+      ratePercent: salesTax.rateBps / 100, jurisdiction: salesTax.jurisdiction, taxMode: salesTax.taxMode, states: salesTaxStatesView_(salesTax) });
   }
 
   // ---- Fundraising (migrations/0110) — a shop's fundraiser, the report, payouts to the group ----
@@ -3274,6 +3312,29 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "ok" });
   }
 
+  // ---- The "ready for pickup" email (migrations/0123) -------------------------------------------------------
+  // Once when a pickup order is first marked Ready for pickup (setFulfillmentStage / bulk, after the response), and
+  // again from the order's "Send the pickup email again" (resendEmail with which: "readyForPickup", which sends even
+  // with the switch off). readyEmailAt records the last send. With a balance due and an invoice page, the email links
+  // to it to pay online (never on the desktop, which has no site).
+  const pickupPayUrl_ = async (o) => {
+    if (isDesktopEdition(env) || !(Number(o.balanceDue) > 0)) return "";
+    const token = await getOrderInvoiceToken(env.DB, o.orderId).catch(() => "");
+    if (!token) return "";
+    const org = await getOrgById(env.DB, o.orgId).catch(() => null);
+    const base = org && org.subdomain ? `https://${org.subdomain}.${rootDomain(env)}` : new URL(request.url).origin;
+    return `${base}/?invoice=${token}`;
+  };
+  const sendPickupEmail_ = async (o, { force = false } = {}) => {
+    if (!o || o.isTest || o.voidedAt || !o.contact || !String(o.contact).includes("@")) return false;
+    const sent = await sendReadyForPickupEmail(env, o, { payUrl: await pickupPayUrl_(o), force });
+    if (sent) await setOrderEmailTimestamp(env.DB, o.orderId, "readyEmailAt", new Date().toISOString());
+    return sent;
+  };
+  const sendPickupEmailLater_ = (orderId) => context.waitUntil((async () => {
+    await sendPickupEmail_(await getOrderById(env.DB, orderId));
+  })().catch((e) => console.error("Ready for pickup email failed for", orderId, e)));
+
   // ---- resendEmail -----------------------------------------------------------
   if (body.action === "resendEmail") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
@@ -3284,6 +3345,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
     if (!order.contact || !order.contact.includes("@")) {
       return jsonResponse({ status: "error", message: "No valid email address on file for this order" }, 400);
+    }
+
+    // "Send the pickup email again" (migrations/0123): only once the pickup order is marked ready.
+    if (body.which === "readyForPickup") {
+      if (order.isTest || order.voidedAt) return jsonResponse({ status: "error", message: "This is a test or voided order — no pickup email goes out." }, 409);
+      if (!order.readyForPickupAt) return jsonResponse({ status: "error", message: "Mark the order Ready for pickup first." }, 409);
+      const sent = await sendPickupEmail_(order, { force: true });
+      if (!sent) return jsonResponse({ status: "error", message: "The email couldn't be sent — see Communications." }, 502);
+      audit({ orgId: order.orgId, orderId: order.orderId, action: "order.pickup_email_resent", detail: { to: order.contact } });
+      const after = await getOrderById(env.DB, order.orderId);
+      return jsonResponse({ status: "ok", resent: "readyForPickup", readyEmailAt: (after && after.readyEmailAt) || "" });
     }
 
     let resent;
@@ -4889,6 +4961,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (updated && updated.paid && !before.paid) await deliverDigital_(orderId);
     return jsonResponse({ status: "ok", orderId, order: orderCostsFor_([updated])[0],
       discountAmount: updated.discountAmount, discountNote: updated.discountNote, discountCode: updated.discountCode || "", discountCodes: updated.discountCodes || [],
+      discountCodeDetails: updated.discountCodeDetails || [],
       ...(updated.shippingDiscount != null ? { shippingDiscount: updated.shippingDiscount } : updated.shippingDiscountCents != null ? { shippingDiscount: Number(updated.shippingDiscountCents) / 100 } : {}),
       effectiveTotal: updated.effectiveTotal, balanceDue: updated.balanceDue, salesTax: updated.salesTax, ...paidState_(updated) });
   }
@@ -5473,6 +5546,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const res = await setFulfillmentStage(env.DB, body.orderId, body.stage, extras);
     const at = (res && res.at) || (when && when.at) || new Date().toISOString();
     if (body.stage === "shipped" && res && res.changed) sendShippedEmailLater_(body.orderId);
+    if (body.stage === "readyForPickup" && res && res.changed) sendPickupEmailLater_(body.orderId);
     if (body.stage === "designApproved" && isDesktopEdition(env)) await approvePendingDesignVerifications(env.DB, body.orderId, at);
     audit({ orgId: body.org, orderId: body.orderId, action: "order.fulfillment_stage",
       detail: { stage: body.stage, ...extras } });
@@ -5558,7 +5632,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!body.orderIds.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) {
       return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
     }
-    const VALID_STAGES = new Set(["blankOrdered","blankShipped","blankReceived","manufactured","digitizingComplete","designApproved","qaPacked","shipped","delivered"]);
+    const VALID_STAGES = new Set(["blankOrdered","blankShipped","blankReceived","manufactured","digitizingComplete","designApproved","qaPacked","readyForPickup","shipped","delivered"]);
     if (!VALID_STAGES.has(body.stage)) {
       return jsonResponse({ status: "error", message: "Invalid stage" }, 400);
     }
@@ -5609,6 +5683,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         const perOrderExtras = itemsByOrder[orderId] ? { ...extras, itemIds: itemsByOrder[orderId] } : extras;
         const res = await setFulfillmentStage(env.DB, orderId, body.stage, perOrderExtras);
         if (body.stage === "shipped" && res && res.changed) sendShippedEmailLater_(orderId);
+        if (body.stage === "readyForPickup" && res && res.changed) sendPickupEmailLater_(orderId);
         if (body.stage === "designApproved" && isDesktopEdition(env)) await approvePendingDesignVerifications(env.DB, orderId, new Date().toISOString());
         updated++;
       } catch (e) {
@@ -5996,9 +6071,39 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Catalog/price edits are audited: what changed, from → to. Only the
     // fields that actually differ are recorded, so a price change reads as one line in the Audit Log.
     const PRODUCT_AUDIT_FIELDS = ["name", "sub", "type", "pricingMode", "flatPrice", "sizePricing", "colorGroups", "personalizationPrice", "noDesignNeeded", "noBlankNeeded", "digital", "digitalDelivery", "runMinutes", "transferCost", "suppliesCost",
-      "customDesign", "customDesignPrice", "personalizationOptions", "images", "features", "visible", "sortOrder", "weightOz", "taxable", "versionGroup", "versionLabel", "fixedTransfers", "mockupGraphics", "decorationType"];
+      "customDesign", "customDesignPrice", "personalizationOptions", "images", "features", "visible", "sortOrder", "weightOz", "taxable", "versionGroup", "versionLabel", "fixedTransfers", "mockupGraphics", "decorationType", "minQty"];
     const ORG_AUDIT_FIELDS = ["subdomain", "name", "eyebrow", "accent", "desc", "ready", "shippingEnabled", "deliveryOptions", "enabledPayments",
-      "orderDeadline", "closedMessage", "allowOrdersAfterDeadline", "designImageShirt", "designImageCap", "designImageDetail", "rushFee", "showShipEstimate"];
+      "orderDeadline", "closedMessage", "allowOrdersAfterDeadline", "designImageShirt", "designImageCap", "designImageDetail", "rushFee", "showShipEstimate", "accessMessage"];
+    // The shop form's access code (migrations/0123), checked before anything is written. → { hash, message } where
+    // undefined keeps what is saved — hash null removes the code, a string sets it (http.js: an HMAC under the signing
+    // secret; the code itself is never kept) — or { error }. The code is only read when the form sends the field.
+    const shopAccessOf_ = async (b, orgId) => {
+      const out = {}, { codeMin: SHOP_ACCESS_CODE_MIN, codeMax: SHOP_ACCESS_CODE_MAX, messageMax: SHOP_ACCESS_MESSAGE_MAX } = shopAccessLimits();
+      if (Object.prototype.hasOwnProperty.call(b, "accessCode")) {
+        if (b.accessCode == null || b.accessCode === "") out.hash = null;
+        else if (typeof b.accessCode !== "string") return { error: "The access code isn't valid." };
+        else {
+          const c = normalizeShopAccessCode(b.accessCode);
+          if (c.length < SHOP_ACCESS_CODE_MIN || c.length > SHOP_ACCESS_CODE_MAX) return { error: `The access code needs ${SHOP_ACCESS_CODE_MIN} to ${SHOP_ACCESS_CODE_MAX} characters.` };
+          out.hash = await shopAccessCodeHash(env, orgId, c);
+          if (!out.hash) return { error: "Access codes need the site's signing secret (SIGNING_SECRET), which isn't set up yet." };
+        }
+      }
+      if (b.accessMessage !== undefined) {
+        if (b.accessMessage !== null && typeof b.accessMessage !== "string") return { error: "The locked page's message isn't valid." };
+        const m = String(b.accessMessage || "").replace(/\s+/g, " ").trim();
+        if (m.length > SHOP_ACCESS_MESSAGE_MAX) return { error: `The locked page's message can be up to ${SHOP_ACCESS_MESSAGE_MAX} characters.` };
+        out.message = m;
+      }
+      return out;
+    };
+    // Writes it once the shop is saved, and logs a code set or removed — never the code.
+    const saveShopAccess_ = async (orgId, access, hadCode) => {
+      if (access.hash === undefined && access.message === undefined) return;
+      if (access.hash === null && !hadCode) delete access.hash;   // nothing to remove
+      await setOrgAccess(env.DB, orgId, access);
+      if (access.hash !== undefined) audit({ orgId, orderId: null, action: access.hash ? "shop.access_code_set" : "shop.access_code_removed", detail: {} });
+    };
     // The shop form's payment-method boxes (phase 9): MERGED with what the shop has saved, so a way the form doesn't send
     // (the gift card's, say) is kept, and only true / false is taken. net30 is the shop's own Net 30 tick: false turns
     // Net 30 off for this shop; it can never turn on what Global settings has off (db.js net30Rule).
@@ -6051,6 +6156,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       const a = (await analyzePricing(env.DB, { orgId: b.org, productId: String(b.productId), draft }).catch(() => ({ products: [] }))).products[0];
       return a && a.belowMap ? jsonResponse({ status: "error", code: "belowMap", message: "Below the vendor's minimum advertised price (MAP): " + a.mapProblems.join("; ") + ". Raise the price to at least the MAP." }, 400) : null;
     };
+    // Minimum order (migrations/0123): body.minQty as it will be saved — empty / null / 0 is none, else a whole number
+    // from 2 to 1,000 (not sent = the product keeps its own). A quantity break below it is allowed (the form notes it).
+    // The refusal in words, or "".
+    const checkMinQty_ = (b) => {
+      if (b.minQty === undefined) return "";
+      const m = normalizeMinQty_(b.minQty);
+      if (m.error) return m.error;
+      b.minQty = m.minQty;
+      return "";
+    };
 
     // globalNet30 (phase 9): Global settings → Payment methods → Net 30 is on, so the shop form offers its per-shop tick.
     if (body.action === "listOrgsAdmin") {
@@ -6083,6 +6198,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.shippingEnabled && !featureOn("shipping")) return jsonResponse({ status: "error", message: NO_SHIPPING_FEATURE_MSG }, 400);
       const newRush = shopRushOf_(body);
       if (newRush.error) return jsonResponse({ status: "error", message: newRush.error }, 400);
+      const newAccess = await shopAccessOf_(body, body.orgId);
+      if (newAccess.error) return jsonResponse({ status: "error", message: newAccess.error }, 400);
       await createOrg(env.DB, {
         orgId: body.orgId, subdomain: body.subdomain, name: body.name,
         eyebrow: body.eyebrow || "", accent: body.accent || "#2563eb",
@@ -6100,6 +6217,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       });
       if (newDelivery) await setOrgDeliveryOptions(env.DB, body.orgId, newDelivery);
       if (!newRush.skip) await setOrgRushFee(env.DB, body.orgId, newRush.value);
+      await saveShopAccess_(body.orgId, newAccess, false);
       // Its address works at once ("coming soon" until it opens): the shop list comes from the cached catalog,
       // which is keyed by the catalog version — without this a new shop was "not found" for up to 5 minutes.
       try { await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } catch (e) { console.error("catalog version bump failed:", e); }
@@ -6174,6 +6292,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.shippingEnabled && !existingOrg.shippingEnabled && !featureOn("shipping")) return jsonResponse({ status: "error", message: NO_SHIPPING_FEATURE_MSG }, 400);
       const newRush = shopRushOf_(body);
       if (newRush.error) return jsonResponse({ status: "error", message: newRush.error }, 400);
+      const newAccess = await shopAccessOf_(body, body.orgId);
+      if (newAccess.error) return jsonResponse({ status: "error", message: newAccess.error }, 400);
       // Tax exemption is only touched when the form sends it (see setOrgTaxExemption). It is checked
       // here, before anything is written, so a refused exemption leaves the whole form unsaved.
       let exemption = null;
@@ -6205,6 +6325,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       });
       if (newDelivery) await setOrgDeliveryOptions(env.DB, body.orgId, newDelivery);
       if (!newRush.skip) await setOrgRushFee(env.DB, body.orgId, newRush.value);
+      await saveShopAccess_(body.orgId, newAccess, !!existingOrg.accessCodeSet);
       { const changes = diff_(existingOrg, await getOrgById(env.DB, body.orgId), ORG_AUDIT_FIELDS);
         if (Object.keys(changes).length) audit({ orgId: body.orgId, orderId: null, action: "org.updated", detail: { changes } }); }
       if (exemption) {
@@ -6467,6 +6588,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const breaks = productQtyBreaks_(body, null);
       if (breaks.error) return jsonResponse({ status: "error", message: breaks.error }, 400);
       if (!breaks.skip) body.qtyBreaks = breaks.breaks;
+      { const why = checkMinQty_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       // A new product has no blanks linked yet, so only a product saved again under its id (createProduct replaces the
       // row; its links stay) can meet a MAP here.
       if (breaks.breaks && breaks.breaks.length) { const below = await qtyBreaksBelowMap_(body, breaks.breaks); if (below) return below; }
@@ -6594,6 +6716,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const breaks = productQtyBreaks_(body, beforeProduct);
       if (breaks.error) return jsonResponse({ status: "error", message: breaks.error }, 400);
       if (!breaks.skip) body.qtyBreaks = breaks.breaks;
+      { const why = checkMinQty_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const below = await qtyBreaksBelowMap_(body, breaks.skip ? undefined : breaks.breaks); if (below) return below; }
       // Versions (migrations/0059): the label can be edited here; the group can only be LEFT ("" =
       // separate from the other versions) — a pair is made with createProductVersion.
@@ -7000,8 +7123,13 @@ async function handleOrdersPost_(context, listBefore = null) {
         detail.sendVia = { from: was.via, to: r.mailbox.via };
         if (r.mailbox.via === "mailbox") Object.assign(detail, { mailbox: r.mailbox.from + " via " + r.mailbox.host + ":" + r.mailbox.port, passwordChanged: r.passwordChanged });
       }
-      const emailSettings = body.emailSettings && typeof body.emailSettings === "object" ? await setEmailSettings(env.DB, body.emailSettings) : before;
-      if (emailSettings.attachPdf !== before.attachPdf) detail.attachPdf = { from: before.attachPdf, to: emailSettings.attachPdf };
+      let emailSettings = before;
+      // The per-email switches (migrations/0123) are checked before anything is saved; a refusal saves nothing.
+      if (body.emailSettings && typeof body.emailSettings === "object") {
+        try { emailSettings = await setEmailSettings(env.DB, body.emailSettings); }
+        catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
+      }
+      for (const k of ["attachPdf", "readyForPickup", "shipped"]) if (emailSettings[k] !== before[k]) detail[k] = { from: before[k], to: emailSettings[k] };
       audit({ orgId: null, orderId: null, action: "settings.email_set", detail });
       return jsonResponse({ status: "ok", emailSettings, ...(!isDesktopEdition(env) ? await emailSendingView_(env) : {}) });
     }
@@ -7022,8 +7150,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", ok: r.ok, message: r.message });
     }
     if (body.action === "previewCustomerEmail" || body.action === "sendSampleEmail" || body.action === "samplePdf") {
-      const kind = ["received", "payment", "invoice", "shipped"].includes(body.kind) ? body.kind : "received";
-      const example = body.example === "pickup" ? "pickup" : "shipping";
+      const kind = ["received", "payment", "invoice", "shipped", "ready"].includes(body.kind) ? body.kind : "received";
+      // "ready" (the ready for pickup email, migrations/0123) is always about a pickup order.
+      const example = body.example === "pickup" || kind === "ready" ? "pickup" : "shipping";
       let salesTax = {};
       try { salesTax = await getSalesTaxSettings(env.DB); } catch (e) { salesTax = {}; }
       const order = sampleOrder_({ example, method: body.method, paid: kind === "payment" || kind === "shipped", salesTax });
@@ -7034,6 +7163,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const msg = kind === "payment" ? await buildPaymentReceivedEmail(env, order, order.paidAt)
         : kind === "invoice" ? await buildInvoiceEmail(env, { order, orgName: "Sample shop", invoiceUrl: "https://" + (env.ROOT_DOMAIN || "example.com") + "/?invoice=SAMPLE", allowDelivery: false })
         : kind === "shipped" ? buildShippedEmail(env, order, { carrier: "USPS", tracking: "9400100000000000000000" })
+        : kind === "ready" ? await buildReadyForPickupEmail(env, order, { payUrl: isDesktopEdition(env) ? "" : "https://" + (env.ROOT_DOMAIN || "example.com") + "/?invoice=SAMPLE" })
         : await buildOrderReceivedEmail(env, order);
       if (body.action === "sendSampleEmail") {
         const rl = await rateLimited(env, "sample_email", request, 10);
@@ -7162,7 +7292,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // ---- Sales tax: rate, home state, and whether prices include it (migrations/0007, 0052) ----
     if (body.action === "getSalesTaxSettings") {
       const salesTax = await getSalesTaxSettings(env.DB);
-      return jsonResponse({ status: "ok", salesTax: { ...salesTax, ratePercent: salesTax.rateBps / 100 } });
+      return jsonResponse({ status: "ok", salesTax: { ...salesTax, ratePercent: salesTax.rateBps / 100, states: salesTaxStatesView_(salesTax) } });
     }
     if (body.action === "updateSalesTaxSettings") {
       // Checked as salesTaxInput_ says (the rate, the home state by Region, the mode).
@@ -7170,15 +7300,17 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (input.error) return jsonResponse({ status: "error", message: input.error }, 400);
       const { jurisdiction } = input;
       const before = await getSalesTaxSettings(env.DB);
-      const salesTax = await setSalesTaxSettings(env.DB, input);
+      let salesTax;
+      try { salesTax = await setSalesTaxSettings(env.DB, input); }
+      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
       // The storefront shows the rate and adds the tax itself when it's on top, so it must not keep
       // serving a cached catalog with the old rate or mode.
       try { await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } catch (e) { console.error("catalog version bump failed:", e); }
       audit({ orgId: null, orderId: null, action: "settings.sales_tax_set",
-        detail: { from: { rateBps: before.rateBps, jurisdiction: before.jurisdiction, taxMode: before.taxMode }, to: { rateBps: salesTax.rateBps, jurisdiction, taxMode: salesTax.taxMode } } });
+        detail: { from: { rateBps: before.rateBps, jurisdiction: before.jurisdiction, taxMode: before.taxMode, states: before.states }, to: { rateBps: salesTax.rateBps, jurisdiction, taxMode: salesTax.taxMode, states: salesTax.states } } });
       const all = await analyzePricing(env.DB).catch(() => ({ products: [] }));
       const belowTarget = belowFor_(all.products.filter(p => p.visible && p.belowTarget).map(p => ({ orgId: p.orgId, productId: p.productId, name: p.name, problems: p.problems })));
-      return jsonResponse({ status: "ok", salesTax: { ...salesTax, ratePercent: salesTax.rateBps / 100 }, belowTarget });
+      return jsonResponse({ status: "ok", salesTax: { ...salesTax, ratePercent: salesTax.rateBps / 100, states: salesTaxStatesView_(salesTax) }, belowTarget });
     }
 
     // ---- Bookkeeping: the date an order counts as sold, for its revenue and its cost alike ----
@@ -7255,7 +7387,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         const input = salesTaxInput_(s.salesTax, country);
         if (input.error) return refuse("salesTax", input.error);
         before.salesTax = await getSalesTaxSettings(env.DB);
-        builds.salesTax = await buildSalesTaxSettings(env.DB, input);
+        if ((r = await build("salesTax", () => buildSalesTaxSettings(env.DB, input)))) return r;
       }
       if (s.accounting) {
         const input = saleDateInput_(s.accounting.saleDate);
@@ -7269,7 +7401,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       if (s.email) {
         before.email = await getEmailSettings(env.DB);
-        builds.email = await buildEmailSettings(env.DB, { attachPdf: s.email.attachPdf });
+        if ((r = await build("email", () => buildEmailSettings(env.DB, { attachPdf: s.email.attachPdf, readyForPickup: s.email.readyForPickup, shipped: s.email.shipped })))) return r;
       }
       if (s.digital) {
         before.digital = await getDigitalSettings(env.DB);
@@ -7343,12 +7475,12 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (builds.salesTax) {
         const a = before.salesTax, b = v("salesTax");
         audit({ orgId: null, orderId: null, action: "settings.sales_tax_set",
-          detail: { from: { rateBps: a.rateBps, jurisdiction: a.jurisdiction, taxMode: a.taxMode }, to: { rateBps: b.rateBps, jurisdiction: b.jurisdiction, taxMode: b.taxMode } } });
+          detail: { from: { rateBps: a.rateBps, jurisdiction: a.jurisdiction, taxMode: a.taxMode, states: a.states }, to: { rateBps: b.rateBps, jurisdiction: b.jurisdiction, taxMode: b.taxMode, states: b.states } } });
       }
       if (builds.accounting) audit({ orgId: null, orderId: null, action: "settings.accounting_set", detail: { from: before.accounting, to: v("accounting") } });
       if (builds.email) {
         const detail = {};
-        if (v("email").attachPdf !== before.email.attachPdf) detail.attachPdf = { from: before.email.attachPdf, to: v("email").attachPdf };
+        for (const k of ["attachPdf", "readyForPickup", "shipped"]) if (v("email")[k] !== before.email[k]) detail[k] = { from: before.email[k], to: v("email")[k] };
         audit({ orgId: null, orderId: null, action: "settings.email_set", detail });
       }
       if (builds.digital) audit({ orgId: null, orderId: null, action: "settings.digital_set", detail: { from: before.digital, to: v("digital") } });
@@ -7378,7 +7510,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const saved = {};
       for (const k of included) saved[k] = v(k);
       if (builds.shipFrom) saved.shipFrom = v("shipFrom");
-      if (saved.salesTax) saved.salesTax = { ...saved.salesTax, ratePercent: saved.salesTax.rateBps / 100 };
+      if (saved.salesTax) saved.salesTax = { ...saved.salesTax, ratePercent: saved.salesTax.rateBps / 100, states: salesTaxStatesView_(saved.salesTax) };
       if (saved.rush) saved.rush = { rule: rushRuleView(saved.rush.rule), taxable: saved.rush.taxable };
       if (saved.decoration) saved.decoration = { types: saved.decoration.types, pricing: decorationPricingFor_(saved.decoration.pricing) };
       if (!seesPricing_()) delete saved.pricing;
@@ -10220,7 +10352,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const order = await getOrderById(env.DB, orderId);
     if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
     const NAMES = { placedAt: "The order date", blankOrderedAt: "Blank ordered", blankReceivedAt: "Blank received", digitizingCompleteAt: "Digitizing complete",
-      designApprovedAt: "Design approved", manufacturedAt: "Manufactured", qaPackedAt: "QA and packed", shippedAt: "Shipped", deliveredAt: "Delivered", completedAt: "Completed" };
+      designApprovedAt: "Design approved", manufacturedAt: "Manufactured", qaPackedAt: "QA and packed", readyForPickupAt: "Ready for pickup", shippedAt: "Shipped", deliveredAt: "Delivered", completedAt: "Completed" };
     const changes = {};
     const given = body.dates && typeof body.dates === "object" ? body.dates : {};
     for (const col of ORDER_DATE_FIELDS) {
@@ -10250,6 +10382,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (!Object.keys(changes).length && dueChange === undefined) return jsonResponse({ status: "ok", order: orderCostsFor_([order])[0], changed: 0 });
     if (changes.manufacturedAt && !order.manufacturedAt) return jsonResponse({ status: "error", message: "Manufactured is set by marking the order made (stage menu or Run Order), not here." }, 400);
+    // Ready for pickup (migrations/0123) is set from the stage menu, which checks it's a pickup order and sends the email.
+    if (changes.readyForPickupAt && !order.readyForPickupAt) return jsonResponse({ status: "error", message: "Ready for pickup is set by marking the order ready (stage menu), not here." }, 400);
     const merged = { ...order, ...changes };
     const bad = orderDatesError(merged);
     if (bad) return jsonResponse({ status: "error", message: bad + "." }, 409);
@@ -10352,6 +10486,62 @@ async function handleOrdersPost_(context, listBefore = null) {
   // window and the Local sale window check a card number with it.)
   if (host.kind === "admin" && body.action !== "checkGiftCard") {
     return jsonResponse({ status: "error", message: "Not available here." }, 403);
+  }
+  // ---- A shop's access code (migrations/0123) ----
+  // The shop a storefront request is for: its own address's, else (localhost, a developer's machine) the request's.
+  // null anywhere else — the admin host (checkGiftCard) and the bare domain, which the actions below refuse themselves.
+  const storefrontShopId_ = () => {
+    if (host.kind === "locked") return host.orgId;
+    const h = new URL(request.url).hostname;
+    return (h === "localhost" || h === "127.0.0.1") && typeof body.orgId === "string" && body.orgId ? body.orgId : null;
+  };
+  // unlockShop {orgId, code}: the shop page's "Open the shop". The customer's side, named by a constant like
+  // checkDiscountCode. Right → { ok: true } and the odd_shop_<orgId> cookie (30 days; http.js); wrong → { ok: false } with
+  // one sentence, 200. Only wrong codes count against the address: 10 in 15 minutes per shop, then 429 until the window
+  // ends. A shop with no code answers ok (nothing to open). Neither answer says anything else about the shop.
+  const STOREFRONT_UNLOCK_SHOP_ = "unlockShop";
+  if (body.action === STOREFRONT_UNLOCK_SHOP_) {
+    if (host.kind !== "locked") {
+      const h = new URL(request.url).hostname;
+      if (h !== "localhost" && h !== "127.0.0.1") return jsonResponse({ status: "error", message: "Orders are placed from a shop's own page." }, 403);
+    }
+    const shopId = storefrontShopId_();
+    if (!shopId || shopId.length > 100) return jsonResponse({ status: "error", message: "Unknown org" }, 400);
+    const bucket = "shop_unlock_" + shopId.replace(/[^A-Za-z0-9_-]/g, "_"), windowSec = 15 * 60;
+    const rl = await rateLimitCheck(env, bucket, request, 10, windowSec);
+    if (rl.blocked) return rateLimitResponse(rl.retryAfter);
+    const code = typeof body.code === "string" ? body.code : "";
+    let row = null;
+    try { row = await env.DB.prepare("SELECT accessCodeHash, accessCodeSetAt FROM orgs WHERE orgId=?").bind(shopId).first(); }
+    catch (e) {
+      if (!/no such column/i.test(String(e && e.message))) {
+        console.error("Reading the shop's access code failed:", e);
+        return jsonResponse({ status: "error", message: "We couldn't check the code just now — please try again in a moment." }, 503);
+      }
+      row = { accessCodeHash: null };
+    }
+    if (!row) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+    if (!row.accessCodeHash) return jsonResponse({ status: "ok", ok: true });
+    const norm = normalizeShopAccessCode(code);
+    const right = norm.length >= 1 && norm.length <= 200 && await checkShopAccessCode(env, shopId, norm, row.accessCodeHash);
+    const token = right ? await signShopAccessToken(env, shopId, row.accessCodeSetAt || "") : null;
+    if (!right || !token) {
+      await rateLimitHit(env, bucket, request, windowSec);
+      return jsonResponse({ status: "ok", ok: false, message: "That code isn't right." });
+    }
+    const res = jsonResponse({ status: "ok", ok: true });
+    res.headers.append("Set-Cookie", shopAccessCookieHeader(shopId, token, request));
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  }
+  // Every other public action for a shop with a code needs this visitor to have opened it: placing an order (no action),
+  // checking a code, a gift card or Net 30, the ship-date estimate and buying a gift card. A Set, not a list, so the
+  // back-office action lists (tests 106, 115) don't take these for theirs.
+  const SHOP_GATED_ACTIONS_ = new Set(["checkDiscountCode", "checkGiftCard", "checkNet30", "estimateShipDate", "buyGiftCard"]);
+  // (The typeof is for the oldest tests, which paste this file in with stand-ins for only some of db.js.)
+  if ((!body.action || SHOP_GATED_ACTIONS_.has(body.action)) && typeof shopAccessDenied === "function") {
+    const denied = await shopAccessDenied(request, env, storefrontShopId_());
+    if (denied) return denied;
   }
   // A storefront cart priced on the server, as the order is: the published shop's prices, quantity breaks
   // (migrations/0109) counting the pieces of each product across the whole cart. → { pricedItems, subtotal } (dollars);
@@ -10761,6 +10951,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     // customer; an internal error's text is logged, never echoed back.
     if (!e || !e.userFacing) console.error("Order pricing failed:", e);
     return jsonResponse({ status: "error", message: e && e.userFacing ? e.message : "We couldn't price your order — please refresh the page and try again." }, 400);
+  }
+  // Minimum order quantities (migrations/0123): pieces of each product across all its lines, against the published
+  // product's minimum — the storefront's order is refused below it (staff orders are only warned).
+  {
+    let why = "";
+    try { why = await cartMinQtyProblem_(env.DB, orgId, items, lookups); }
+    catch (e) { console.error("Checking minimum quantities failed:", e); why = ""; }
+    if (why) return jsonResponse({ status: "error", code: "belowMinQty", message: why }, 400);
   }
 
   // The cart's products as the catalog has them now (weights for the box and the parcel): read once, and only those.

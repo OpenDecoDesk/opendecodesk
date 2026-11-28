@@ -339,7 +339,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
 
   pm = await openPay(oShip);
   typeIn($("#pmCodeInput"), "SHIPFREE"); $("#pmCodeApply").click(); await idle();
-  ok("a free-shipping code on an order with $8 shipping: “Free shipping (SHIPFREE) −$8.00” under Shipping", qa("#pmContent tr").some(tr => text(tr) === "Free shipping (SHIPFREE)−$8.00"));
+  ok("a free-shipping code on an order with $8 shipping: “Free shipping (code SHIPFREE) −$8.00” under Shipping", qa("#pmContent tr").some(tr => text(tr) === "Free shipping (code SHIPFREE)−$8.00"));
   ok("…and the balance due is the goods only ($20.00)", qa("#pmContent tr").some(tr => text(tr) === "Balance due$20.00"));
   await closePay(pm);
   const shipOrder = w._ordersCache.club.find(o => o.orderId === oShip);
@@ -691,8 +691,8 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
   ok("…with the owner's own words after the codes kept: “Discount (SAVE10, TEAM5; Loyal customer)”",
     (r => r.includes("Discount (SAVE10, TEAM5; Loyal customer) −$9.00"))(rows({ ...baseO, discountAmount: 9, discountNote: "Codes SAVE10, TEAM5; Loyal customer", discountCode: "SAVE10, TEAM5" })));
   const shipO = { ...baseO, shippingCost: 8, shippingMethod: "USPS Ground Advantage", shippingDiscount: 8 };
-  ok("free shipping from a code that says so: “Free shipping (SHIPFREE) −$8.00”, and the total without it ($40.00)",
-    (r => r.includes("Free shipping (SHIPFREE) −$8.00") && r.some(x => /^Total \$40\.00/.test(x)))(rows({ ...shipO, discountCodes: [{ code: "SHIPFREE", freeShipping: true }] })));
+  ok("free shipping from a code that says so: “Free shipping (code SHIPFREE) −$8.00”, and the total without it ($40.00)",
+    (r => r.includes("Free shipping (code SHIPFREE) −$8.00") && r.some(x => /^Total \$40\.00/.test(x)))(rows({ ...shipO, discountCodes: [{ code: "SHIPFREE", freeShipping: true }] })));
   ok("…with plain code names it can't tell which, so just “Free shipping −$8.00”", (r => r.includes("Free shipping −$8.00"))(rows({ ...shipO, discountCodes: ["SAVE10", "SHIPFREE"] })));
   ok("…in cents too, never more than the shipping", (r => r.includes("Free shipping −$8.00"))(rows({ ...baseO, shippingCost: 8, shippingDiscountCents: 5000 })));
   const gp = (ref, amt, extra) => ({ amount: amt, reference: ref, kind: "payment", method: "other", ...(extra || {}) });

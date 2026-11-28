@@ -15,13 +15,14 @@ screens. Test and voided orders are left out everywhere.
 |------|---------------|
 | Cover page | Totals at a glance for the parts you ticked, how the figures are counted, and a checklist of other papers to bring |
 | Expenses | Spending by Schedule C line (from each expense category's setup), then by category, then equipment to depreciate with its placed-in-service date, business use and the method you noted |
-| Sales & use tax | The annual figures laid out like a state return, a table by month, purchases that owe use tax, and a **for review** list (below) |
+| Sales & use tax | The annual figures laid out like a state return — one for each state you collect in, your home state first — a table by month, purchases that owe use tax, and a **for review** list (below) |
 | Revenue | Proposed Schedule C lines 1, 2 and 6, a table by month, and a cash view (money actually received) for comparison |
 | Cost of goods sold | Schedule C Part III (lines 35–42) from the inventory roll-forward, inventory by group, a table by month, and warnings for estimated or missing costs |
 | First-year decisions | A checklist of choices made on the first return (accounting method, start-up costs, depreciation, vehicle, home office, estimated tax and others), with space to write each decision |
 | Owner money & start-up costs | Money the owner put in and took out by month, and expenses dated before the first sale (possible start-up costs, §195) |
 | Money owed & 1099-K | Orders that still had a balance owing on the end date, and card payments, refunds and fees by month, to check against the 1099-K |
 | Exempt sales & by state | Sales to tax-exempt customers, flagging any without a certificate on file (or with one that has expired), and sales by ship-to state |
+| Home office | Only when the Shop rate's Home office panel has **Include in the tax packet** ticked (below) |
 
 ## "Proposed"
 
@@ -45,6 +46,20 @@ The packet lists them for the accountant to decide:
 - written-off transfer sheets, whose reason isn't recorded
 
 The list is **not** added to the use tax that the Sales tax report or the packet show as due.
+
+## Home office
+
+The Home office section appears only when Finance → Shop rate → Home office has **Include in the tax
+packet** ticked; otherwise the packet leaves it out, and the Shop rate page says its home office figure
+is for the shop rate only ([operations.md](operations.md#home-office)). When it appears it shows:
+
+- the method: actual costs × business share, or the IRS simplified method ($5 per business square foot,
+  up to 300);
+- the home's total and business square footage and the business share;
+- for the actual method, each home cost and each shared home expense for the year with its business
+  share; for either method, the yearly amount;
+- a note that it is **proposed** for Schedule C line 30 (business use of home). With the actual method
+  the accountant normally works it out on Form 8829; the packet gives the figures, not a decision.
 
 ## Money owed at the end date
 

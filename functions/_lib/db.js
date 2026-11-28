@@ -214,13 +214,35 @@ const taxOn_ = (cents, rateBps, mode) =>
 // the US — Region → country OTHER — the region's name as free text). taxMode
 // applies to NEW orders; an existing order keeps its own (orders.taxMode). A setting saved before
 // modes existed has none, and means inclusive.
-const DEFAULT_SALES_TAX = { rateBps: 0, taxShipping: false, jurisdiction: "", taxMode: "inclusive" };
+const DEFAULT_SALES_TAX = { rateBps: 0, taxShipping: false, jurisdiction: "", taxMode: "inclusive", states: [] };
 
 export async function getSalesTaxSettings(db) {
   const row = await db.prepare("SELECT value FROM global_settings WHERE key='salesTax'").first();
   const s = { ...DEFAULT_SALES_TAX, ...(row ? tryParse_(row.value, {}) : {}) };
   s.taxMode = taxMode_(s.taxMode);
+  // The other states (phase 10); a setting saved before them has none.
+  s.states = (Array.isArray(s.states) ? s.states : []).filter(x => x && typeof x.state === "string")
+    .map(x => ({ state: x.state, rateBps: Math.max(0, Math.round(Number(x.rateBps) || 0)) }));
   return s;
+}
+// The other states, checked (phase 10): 2-letter US codes, no state twice, never the home state, 0–15% each, at most
+// 50. Throws a userFacing error; returns the list sorted by state.
+export const MAX_SALES_TAX_STATES = 50;
+function salesTaxStatesChecked_(states, jurisdiction) {
+  if (!Array.isArray(states)) throw pricingError_("The other states must be a list.");
+  if (states.length > MAX_SALES_TAX_STATES) throw pricingError_(`At most ${MAX_SALES_TAX_STATES} other states.`);
+  const codes = new Set(Object.values(US_STATE_CODES_)), home = stateCode(jurisdiction), seen = new Set();
+  const out = states.map((x) => {
+    const st = stateCode(x && x.state), bps = Number(x && x.rateBps);
+    if (!codes.has(st)) throw pricingError_(`"${String((x && x.state) || "").slice(0, 20)}" isn't a US state. Use its 2-letter code (OH).`);
+    if (home && st === home) throw pricingError_(`${st} is the home state; its rate is the main rate, not another state's.`);
+    if (seen.has(st)) throw pricingError_(`${st} is listed twice.`);
+    seen.add(st);
+    if (!Number.isInteger(bps) || bps < 0 || bps > 1500) throw pricingError_(`${st}'s tax rate must be between 0% and 15%.`);
+    return { state: st, rateBps: bps };
+  });
+  if (out.length && !home) throw pricingError_("Set the home state before adding other states.");
+  return out.sort((a, b) => a.state.localeCompare(b.state));
 }
 
 // ---- Global settings sections, saved in two steps ---------------------------------------------------
@@ -239,9 +261,13 @@ export async function writeSettingBuilds(db, builds, { batch = false } = {}) {
 // Home's kept figures (getDashboardMoney) depend on the sale-date basis and the Bookkeeping switch.
 const dropDashboardCache_ = (db) => db.prepare("DELETE FROM global_settings WHERE key = 'dashboardCache'");
 
-export async function buildSalesTaxSettings(db, { rateBps, jurisdiction, taxMode }) {
+export async function buildSalesTaxSettings(db, { rateBps, jurisdiction, taxMode, states }) {
   const current = await getSalesTaxSettings(db);
-  const next = { ...current, rateBps, jurisdiction, taxMode: taxMode_(taxMode === undefined ? current.taxMode : taxMode) };
+  // states left out = unchanged (less the new home state, if the home state moved onto a listed one).
+  const nextStates = states === undefined
+    ? current.states.filter(x => !jurisdiction || stateCode(x.state) !== stateCode(jurisdiction))
+    : salesTaxStatesChecked_(states, jurisdiction);
+  const next = { ...current, rateBps, jurisdiction, taxMode: taxMode_(taxMode === undefined ? current.taxMode : taxMode), states: nextStates };
   return { value: next, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('salesTax', ?)").bind(JSON.stringify(next))] };
 }
 export async function setSalesTaxSettings(db, p) {
@@ -410,6 +436,30 @@ export function isOutOfState(shipState, jurisdiction) {
   const st = stateCode(shipState), home = stateCode(jurisdiction);
   return !!st && !!home && st !== home;
 }
+// Sales tax in several states (phase 10): settings.states lists the OTHER states the business collects in, each with
+// the rate the owner typed ([{ state: "OH", rateBps: 575 }]; the home state is never in it). The rate for a ship-to
+// state: blank (pickup, hand delivery, no address) or the home state → the home rate; a listed state → its rate;
+// anything else → 0 (out of state, not this business's sale to tax, as before).
+function otherStateRate_(settings, st) {
+  const hit = (Array.isArray(settings && settings.states) ? settings.states : []).find(x => x && stateCode(x.state) === st);
+  return hit ? Math.max(0, Math.round(Number(hit.rateBps) || 0)) : null;
+}
+export function taxRateForState_(settings, shipState) {
+  const s = settings || {};
+  if (!isOutOfState(shipState, s.jurisdiction)) return Math.max(0, Math.round(Number(s.rateBps) || 0));
+  return otherStateRate_(s, stateCode(shipState)) || 0;
+}
+// Whether the business collects tax for a ship-to state at all: the home state (or blank) and every listed state.
+export function collectsInState_(settings, shipState) {
+  const s = settings || {};
+  return !isOutOfState(shipState, s.jurisdiction) || otherStateRate_(s, stateCode(shipState)) !== null;
+}
+// The state whose return a sale (or refund) goes on: a listed other state's own, else the home state's (pickup, the
+// home state, and a state not collected in, which the home return deducts as interstate). "" with no home state set.
+export function taxReturnState_(settings, shipState) {
+  const s = settings || {};
+  return isOutOfState(shipState, s.jurisdiction) && otherStateRate_(s, stateCode(shipState)) !== null ? stateCode(shipState) : stateCode(s.jurisdiction);
+}
 // Which state a ZIP code is in, from its first three digits. Built from USPS's "ZIP Locale Detail"
 // list (PostalPro, file dated 2026-10-01) by scripts/zip-prefix-table.py — regenerate it with that
 // script, don't edit it by hand. Dozens of prefixes straddle a state line (029 is RI plus one MA ZIP,
@@ -524,14 +574,27 @@ function stateOf_(shippingAddress) {
 // never today's — plus its current ship-to state and each line's taxable
 // flag. Called after anything that can change what's taxed: item add/edit,
 // discount, shipping address.
-async function recomputeOrderTax_(db, orderId) {
+// opts.prevState (phase 10, updateOrderShipping): the ship-to state before the address changed. orders.taxRateBps is
+// the rate for the order's tax state when it was placed — a listed other state's rate, else the home rate (also for
+// a state not collected in, whose lines are untaxed) — so a move between the home rate and a listed state's rate
+// (home ↔ OH, OH → PA) takes the new state's rate from today's settings and stores it; a move within the same rate
+// keeps the order's own.
+async function recomputeOrderTax_(db, orderId, opts = {}) {
   const [o, settings] = await Promise.all([
     withTaxMode_((tm) => db.prepare(`SELECT o.*, ${tm} AS taxMode FROM orders o WHERE o.orderId=?`).bind(orderId).first()),
     getSalesTaxSettings(db),
   ]);
   if (!o) return;
   const mode = taxMode_(o.taxMode);   // the order's own, never today's setting
-  const orderRate = !o.taxExempt && !isOutOfState(stateOf_(o.shippingAddress), settings.jurisdiction) ? Number(o.taxRateBps) || 0 : 0;
+  const shipState = stateOf_(o.shippingAddress);
+  if (opts.prevState !== undefined) {
+    const rateKey = (st) => otherStateRate_(settings, stateCode(st)) !== null && isOutOfState(st, settings.jurisdiction) ? stateCode(st) : "";
+    if (rateKey(opts.prevState) !== rateKey(shipState) && !o.taxExempt) {
+      o.taxRateBps = rateKey(shipState) ? taxRateForState_(settings, shipState) : Math.max(0, Math.round(Number(settings.rateBps) || 0));
+      await db.prepare("UPDATE orders SET taxRateBps=? WHERE orderId=?").bind(o.taxRateBps, orderId).run();
+    }
+  }
+  const orderRate = !o.taxExempt && collectsInState_(settings, shipState) ? Number(o.taxRateBps) || 0 : 0;
   const { results: items } = await db.prepare("SELECT id, lineTotalCents, taxable, cancelDate FROM order_items WHERE orderId=?").bind(orderId).all();
   const lineTax = items.map(it => taxOn_(Number(it.lineTotalCents), it.taxable ? orderRate : 0, mode));
   const stmts = items.map((it, n) => db.prepare("UPDATE order_items SET taxRateBps=?, taxCents=? WHERE id=?")
@@ -632,6 +695,7 @@ export async function publishedShopRows_(db, orgId) {
 export async function publishShop(db, orgId, by = "") {
   const rows = await liveShopRows_(db, orgId);
   if (!rows) return null;
+  if (rows.org && rows.org.accessCodeHash) rows.org = { ...rows.org, accessCodeHash: null };   // migrations/0123: the hash is never in a snapshot
   const at = new Date().toISOString();
   const head = (json) => db.prepare("INSERT INTO catalog_snapshots (orgId, json, publishedAt, publishedBy) VALUES (?, ?, ?, ?) ON CONFLICT(orgId) DO UPDATE SET json=excluded.json, publishedAt=excluded.publishedAt, publishedBy=excluded.publishedBy")
     .bind(orgId, json, at, String(by || "").slice(0, 200));
@@ -666,7 +730,9 @@ const PRODUCT_HISTORY_TABLES_ = ["order_items", "finished_goods_movements", "bra
 // Shop settings that take effect at once rather than on Publish, so they are never "unpublished changes" and Discard
 // leaves them as they are: the fundraiser (migrations/0110) — orders raise money by it the moment it's saved, so the
 // shop's line about it shows the same live setting (catalogShopFromRows_).
-const LIVE_ORG_COLS_ = ["fundraiserJson"];
+// The shop's access code and its locked-page message (migrations/0123) are live too: a code set or removed works at
+// once, and the snapshot never keeps the code's hash (publishShop leaves it out).
+const LIVE_ORG_COLS_ = ["fundraiserJson", "accessCodeHash", "accessCodeSetAt", "accessMessage"];
 const withoutLiveOrgCols_ = (row) => { const out = { ...row }; for (const k of LIVE_ORG_COLS_) delete out[k]; return out; };
 export async function planDiscardShopChanges(db, orgId) {
   const snap = await getCatalogSnapshot(db, orgId);
@@ -873,6 +939,126 @@ export async function createOrg(db, o) {
 export async function setOrgTaxExemption(db, orgId, { taxExempt, certificate, expires }) {
   await db.prepare("UPDATE orgs SET taxExempt=?, taxExemptCertificate=?, taxExemptExpires=?, updatedAt=? WHERE orgId=?")
     .bind(taxExempt ? 1 : 0, certificate || "", expires || null, new Date().toISOString(), orgId).run();
+}
+
+// A shop's access code (migrations/0123), written apart from updateOrg like the exemption above. `hash`: undefined
+// keeps it, null or "" removes it, a string (http.js shopAccessCodeHash) sets it — and stamps accessCodeSetAt, which
+// the unlock cookies are signed with, so every earlier unlock stops working. `message` (the locked page's line):
+// undefined keeps it. Live, not published (LIVE_ORG_COLS_): it takes effect at once.
+export async function setOrgAccess(db, orgId, { hash, message } = {}) {
+  const now = new Date().toISOString(), stmts = [];
+  if (hash !== undefined) stmts.push(db.prepare("UPDATE orgs SET accessCodeHash=?, accessCodeSetAt=?, updatedAt=? WHERE orgId=?").bind(hash || null, hash ? now : null, now, orgId));
+  if (message !== undefined) stmts.push(db.prepare("UPDATE orgs SET accessMessage=?, updatedAt=? WHERE orgId=?").bind(String(message || "").slice(0, 300), now, orgId));
+  if (stmts.length) await db.batch(stmts);
+}
+// The code itself is never stored: orgs.accessCodeHash is an HMAC of the shop id and the code (trimmed, spaces
+// collapsed, any case) under the install's signing secret and a label of its own. Typing the right code (orders.js
+// "unlockShop") sets a cookie odd_shop_<orgId> holding an expiry (30 days) and an HMAC over the shop id, the moment the
+// code was set (orgs.accessCodeSetAt) and that expiry — so a new code, or removing it and setting one again, logs
+// everyone out. shopUnlocked_ checks it; shopAccessDenied is the gate the shop's public actions use (orders.js,
+// shipping.js, customer-design.js); catalog.js reads the setting with readShopAccess. Nothing here ever reaches a page:
+// not the code, its hash or the token. (Kept here, not in http.js, because the older tests paste catalog.js and http.js
+// together with only some of their imports and exports unwrapped.)
+const SHOP_ACCESS_TTL_SECONDS_ = 30 * 24 * 60 * 60;
+const SHOP_ACCESS_LIMITS_ = Object.freeze({ codeMin: 4, codeMax: 64, messageMax: 300 });
+// The limits the shop form and createOrg / updateOrg check: the code's length (after tidying) and the message's.
+export function shopAccessLimits() { return SHOP_ACCESS_LIMITS_; }
+export const SHOP_LOCKED_MESSAGE = "This shop needs its access code.";
+export function normalizeShopAccessCode(code) {
+  return String(code == null ? "" : code).normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+}
+// The same secret as the order and download links (http.js orderTokenSecret_).
+const shopAccessSecret_ = (env) => (env && (env.SIGNING_SECRET || env.QUOTE_SIGNING_SECRET)) || "";
+async function shopAccessMac_(secret, data, label) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(label + secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(data));
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, "0")).join("");
+}
+function shopAccessSameHex_(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length || !a.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+// The hash to store for a code; "" without a signing secret, a shop or a code.
+export async function shopAccessCodeHash(env, orgId, code) {
+  const secret = shopAccessSecret_(env), c = normalizeShopAccessCode(code);
+  if (!secret || !orgId || !c) return "";
+  return shopAccessMac_(secret, String(orgId) + "|" + c, "odd-shop-code-v1:");
+}
+// Is `code` the shop's code (`hash` = orgs.accessCodeHash)? Compared in constant time.
+export async function checkShopAccessCode(env, orgId, code, hash) {
+  if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return false;
+  return shopAccessSameHex_(await shopAccessCodeHash(env, orgId, code), hash);
+}
+export function shopAccessCookieName(orgId) {
+  return "odd_shop_" + String(orgId == null ? "" : orgId).replace(/[^A-Za-z0-9_-]/g, "_");
+}
+// "<exp>.<mac>", or null without a signing secret.
+export async function signShopAccessToken(env, orgId, setAt) {
+  const secret = shopAccessSecret_(env);
+  if (!secret || !orgId) return null;
+  const exp = Math.floor(Date.now() / 1000) + SHOP_ACCESS_TTL_SECONDS_;
+  return exp + "." + await shopAccessMac_(secret, String(orgId) + "|" + String(setAt || "") + "|" + exp, "odd-shop-access-v1:");
+}
+export async function verifyShopAccessToken(env, orgId, setAt, token) {
+  const secret = shopAccessSecret_(env);
+  const m = /^(\d{9,12})\.([0-9a-f]{64})$/.exec(typeof token === "string" ? token : "");
+  if (!secret || !orgId || !m || Number(m[1]) < Math.floor(Date.now() / 1000)) return false;
+  return shopAccessSameHex_(await shopAccessMac_(secret, String(orgId) + "|" + String(setAt || "") + "|" + m[1], "odd-shop-access-v1:"), m[2]);
+}
+// The Set-Cookie value for a good unlock. Secure, except on a plain-http address other than this computer's (the
+// desktop program on the shop's own network), where a Secure cookie would never be sent back.
+export function shopAccessCookieHeader(orgId, token, request) {
+  let secure = true;
+  try {
+    const u = new URL(request.url);
+    if (u.protocol === "http:" && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) secure = false;
+  } catch (e) { /* no URL: Secure */ }
+  return shopAccessCookieName(orgId) + "=" + token + "; Path=/; HttpOnly; " + (secure ? "Secure; " : "") + "SameSite=Lax; Max-Age=" + SHOP_ACCESS_TTL_SECONDS_;
+}
+function shopAccessCookie_(request, orgId) {
+  const name = shopAccessCookieName(orgId);
+  const header = (request && request.headers && typeof request.headers.get === "function" && request.headers.get("Cookie")) || "";
+  for (const part of header.split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return "";
+}
+// The shop's access setting, read fresh: { orgId, coded, setAt, message }, or null for no such shop. A database from
+// before migrations/0123 has no code anywhere. Throws when the database can't be read. Never reads the hash itself.
+const SHOP_ACCESS_SQL_ = "SELECT accessCodeSetAt, accessMessage, CASE WHEN accessCodeHash IS NOT NULL AND accessCodeHash <> '' THEN 1 ELSE 0 END AS coded FROM orgs WHERE orgId=?";
+export async function readShopAccess(env, orgId) {
+  let row;
+  try { row = await env.DB.prepare(SHOP_ACCESS_SQL_).bind(String(orgId)).first(); }
+  catch (e) {
+    if (/no such column/i.test(String(e && e.message))) return { orgId: String(orgId), coded: false, setAt: "", message: "" };
+    throw e;
+  }
+  return row ? { orgId: String(orgId), coded: !!Number(row.coded), setAt: row.accessCodeSetAt || "", message: row.accessMessage || "" } : null;
+}
+// May this request see the shop? `access`: readShopAccess's answer (or { orgId, coded, setAt }). Open when no code is
+// set; otherwise only with a good, unexpired cookie for the code as it is now.
+export async function shopUnlocked_(request, env, access) {
+  if (!access || !access.coded) return true;
+  return verifyShopAccessToken(env, access.orgId, access.setAt, shopAccessCookie_(request, access.orgId));
+}
+const shopAccessJson_ = (obj, status) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } });
+// The gate for a shop's public actions (an order, a code or card check, a ship date, rates, a design upload):
+// null = go on; else the answer to send — 403 { status: "locked" }. No database binding (a bare test harness):
+// nothing to read, go on. A database that can't be read refuses (503) rather than letting a locked shop through.
+export async function shopAccessDenied(request, env, orgId) {
+  if (!orgId || !env || !env.DB || typeof env.DB.prepare !== "function") return null;
+  let access;
+  try { access = await readShopAccess(env, orgId); }
+  catch (e) {
+    console.error("Shop access check failed for " + orgId + ":", e);
+    return shopAccessJson_({ status: "error", message: "We couldn't open this shop just now — please try again in a moment." }, 503);
+  }
+  if (!access || await shopUnlocked_(request, env, access)) return null;
+  return shopAccessJson_({ status: "locked", message: SHOP_LOCKED_MESSAGE }, 403);
 }
 
 // Open or close a shop for orders without touching anything else on it (Shop setup → Go live, the Live switch). Unlike
@@ -1244,6 +1430,11 @@ function parseOrg_(row) {
     fundraiser: parseFundraiser_(row.fundraiserJson),
     // migrations/0122: the cart shows the soonest predicted ship date (only with the scheduling feature on).
     showShipEstimate: !!Number(row.showShipEstimate),
+    // migrations/0123: whether the shop asks for an access code, when it was last set, and its locked-page message.
+    // Never the code or its hash (accessCodeHash stays in the database).
+    accessCodeSet: !!row.accessCodeHash,
+    accessCodeSetAt: row.accessCodeHash ? row.accessCodeSetAt || "" : "",
+    accessMessage: row.accessMessage || "",
     designImages: {
       shirt: row.designImageShirt || "",
       cap: row.designImageCap || "",
@@ -1359,6 +1550,7 @@ export async function createProduct(db, orgId, p) {
     await setProductPersonalization(db, orgId, p.productId, { mode: p.personalizationMode, hoopId: p.personalizationHoopId, optionDesigns: p.personalizationOptionDesigns });
   if (p.colorGroupsCents !== undefined) await setProductColorGroups_(db, orgId, p.productId, p.colorGroupsCents);
   if (p.qtyBreaks !== undefined) await setProductQtyBreaks_(db, orgId, p.productId, p.qtyBreaks);
+  if (p.minQty !== undefined) await setProductMinQty_(db, orgId, p.productId, p.minQty);
   await setProductCosting_(db, orgId, p);
 }
 
@@ -1861,6 +2053,7 @@ export async function updateProduct(db, orgId, p) {
   await setProductCosting_(db, orgId, p);
   if (p.colorGroupsCents !== undefined) await setProductColorGroups_(db, orgId, p.productId, p.colorGroupsCents);
   if (p.qtyBreaks !== undefined) await setProductQtyBreaks_(db, orgId, p.productId, p.qtyBreaks);
+  if (p.minQty !== undefined) await setProductMinQty_(db, orgId, p.productId, p.minQty);
   if (p.noDesignNeeded !== undefined) await setProductNoDesignNeeded_(db, orgId, p.productId, !!p.noDesignNeeded);
   if (p.decorationType !== undefined) await setProductDecorationType_(db, orgId, p.productId, p.decorationType);
   if (p.noBlankNeeded !== undefined) await setProductNoBlankNeeded_(db, orgId, p.productId, !!p.noBlankNeeded);
@@ -1947,6 +2140,8 @@ function parseProduct_(row) {
     suppliesCost: fromCentsOrNull(row.suppliesCostCents),
     // migrations/0109 — quantity breaks, in dollars: [{minQty, off}] by minQty ([] before 0109).
     qtyBreaks: qtyBreaksOf_(row.qtyBreaksJson).map(b => ({ minQty: b.minQty, off: fromCents(b.offCents) })),
+    // migrations/0123 — the fewest pieces an online order may have (any sizes); null = none (and before 0123).
+    minQty: productMinQty_(row),
   };
   // migrations/0118 — the stored choice ('' = none) and the worked-out type (productsFromRows_ works it out again once
   // the product's designs are read).
@@ -2580,6 +2775,59 @@ async function setProductQtyBreaks_(db, orgId, productId, breaks) {
     .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
 }
 
+// ---- Minimum order quantity (migrations/0123) -------------------------------------------------------
+// products.minQty: the fewest pieces of the product an ONLINE order may have — counted like a quantity break, across
+// every size, color and version line of it (orderBreakQty_). NULL = no minimum. It can be over the 50-a-line limit
+// (lineQty): the sizes add up. The storefront's order is refused below it (cartMinQtyProblem_); staff orders (Local
+// sale, Edit items, quotes) are only warned (minQtyWarning_).
+export const MIN_QTY_LOW = 2, MIN_QTY_HIGH = 1000;
+// The product form's value → { minQty } (null = none: empty, null, 0) or { error } in plain words.
+export function normalizeMinQty_(v) {
+  if (v === undefined || v === null || v === "" || v === 0 || v === "0" || v === false) return { minQty: null };
+  const n = typeof v === "string" ? Number(v.trim()) : Number(v);
+  if (!Number.isInteger(n) || n < MIN_QTY_LOW || n > MIN_QTY_HIGH)
+    return { error: `The minimum order is a whole number of pieces from ${MIN_QTY_LOW} to ${MIN_QTY_HIGH.toLocaleString("en-US")} — leave it empty for none.` };
+  return { minQty: n };
+}
+// A product's (row or parsed) minimum: a whole number from 2, else null.
+export function productMinQty_(p) {
+  const n = Number(p && p.minQty);
+  return p && p.minQty != null && Number.isInteger(n) && n >= MIN_QTY_LOW ? n : null;
+}
+// The products of `items` that are under their minimum: [{productId, name, minQty, pieces, short}], in the items'
+// order. `products`: a Map or list of products (rows or parsed, by productId or id), each with name and minQty.
+export function minQtyShortfalls_(items, products) {
+  const by = new Map();
+  for (const p of products instanceof Map ? products.values() : Array.isArray(products) ? products : []) {
+    if (p) by.set(String(p.productId != null ? p.productId : p.id), p);
+  }
+  const out = [];
+  for (const [productId, pieces] of orderBreakQty_(items)) {
+    const p = by.get(productId), min = productMinQty_(p);
+    if (min != null && pieces < min) out.push({ productId, name: String(p.name || productId), minQty: min, pieces, short: min - pieces });
+  }
+  return out;
+}
+// The storefront's refusal for one shortfall, and the staff windows' warning.
+export function minQtyRefusal_(s) { return `${s.name} has a minimum of ${s.minQty} pieces; this order has ${s.pieces}.`; }
+export function minQtyWarning_(s) { return `Below the shop's minimum of ${s.minQty}: ${s.name} has ${s.pieces} ${s.pieces === 1 ? "piece" : "pieces"}.`; }
+// A storefront cart against the PUBLISHED products' minimums (what the customer was shown): the refusal for the first
+// product under its minimum, or "" when every one is met. `lk`: the request's lookups Map (publishedProductRow_).
+export async function cartMinQtyProblem_(db, orgId, items, lk) {
+  const ids = [...orderBreakQty_(items).keys()];
+  const rows = await Promise.all(ids.map(id => publishedProductRow_(db, orgId, id, lk).catch(() => null)));
+  const short = minQtyShortfalls_(items, rows.filter(Boolean));
+  return short.length ? minQtyRefusal_(short[0]) : "";
+}
+// Saves a product's minimum (as normalizeMinQty_ reads it; throws a userFacing error for one it refuses). Ignored
+// before migrations/0123.
+async function setProductMinQty_(db, orgId, productId, v) {
+  const n = normalizeMinQty_(v);
+  if (n.error) throw pricingError_(n.error);
+  await db.prepare("UPDATE products SET minQty=? WHERE orgId=? AND productId=?").bind(n.minQty, orgId, productId).run()
+    .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
+}
+
 // Server-side pricing — never trust client-supplied prices.
 // Returns {unitPrice, personalizationFee, name, type} or throws if the product
 // isn't found. name/type come from the catalog so order records can't carry
@@ -2878,7 +3126,71 @@ export function shopRatePeriod(period, today = new Date()) {
 export async function getShopRate(db) {
   const raw = await getSettingRaw(db, "shopRate").catch(() => null);
   const v = tryParse_(raw, {}) || {};
-  return v && typeof v === "object" ? v : {};
+  if (!v || typeof v !== "object") return {};
+  // Phase 10: pay is per person. A setting saved before that has only ownerPayCents: it reads as one person, "You".
+  return { ...v, people: shopRatePeople_(v) };
+}
+// Phase 10 additions to the saved setting (every older field still works):
+//   equipment: [{ id, name, costCents, inServiceDate: "YYYY-MM-DD", years (1–40), alsoInExpenses }] — equipment typed on
+//              the page, spread straight-line over its years while in service; alsoInExpenses = already counted from
+//              the capital expenses, so listed but not added.
+//   people:    [{ id, name, userId|null, annualPayCents, hoursPerWeek|null, weeksPerYear|null }] — the pay that goes into
+//              the rate (replaces ownerPayCents when there is anyone); null hours = the shop's production hours.
+//   home:      { totalSqFt, businessSqFt, method: "actual"|"simplified", costs: [{ id, label, kind, amountCents, per }],
+//              includeInTaxPacket } — the home office's business share, a running cost "Home office (business share)".
+export const SHOP_RATE_HOME_KINDS = { mortgage: "Mortgage payment", rent: "Rent", utilities: "Shared utilities", maintenance: "Maintenance and repairs",
+  insurance: "Home insurance", propertyTax: "Property tax", hoa: "HOA dues", other: "Other" };
+export const SHOP_RATE_SIMPLIFIED_ = { centsPerSqFt: 500, maxSqFt: 300 };   // the IRS simplified method: $5 a sq ft, up to 300
+const SHOP_RATE_MAX_ROWS_ = 50;
+const shopRateId_ = (v, prefix, i) => /^[A-Za-z0-9_-]{1,40}$/.test(String(v || "")) ? String(v)
+  : prefix + (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : String(Date.now() % 1e8) + i);
+const shopRateBad_ = (msg) => { const e = new Error(msg); e.status = 400; return e; };
+const shopRateCents_ = (v) => Math.max(0, Math.min(1e11, Math.round(Number(v) || 0)));
+const shopRateNum_ = (v, lo, hi) => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.max(lo, Math.min(hi, Number(v)));
+function shopRatePeople_(s) {
+  const list = Array.isArray(s && s.people) ? s.people.filter(p => p && typeof p === "object") : [];
+  if (list.length) return list;
+  const owner = Math.max(0, Math.round(Number(s && s.ownerPayCents) || 0));
+  return owner > 0 ? [{ id: "you", name: "You", userId: null, annualPayCents: owner, hoursPerWeek: null, weeksPerYear: null }] : [];
+}
+// The home office for a period: each cost a year and its business share, the period's shared home expenses (categories
+// with sharedHome, never capital ones) and theirs, and the business share by the chosen method. Cents.
+async function homeOfficeBreakdown_(db, home, from, to) {
+  const h = home && typeof home === "object" ? home : {};
+  const totalSqFt = Math.max(0, Math.min(100000, Number(h.totalSqFt) || 0));
+  const businessSqFt = Math.max(0, Math.min(totalSqFt, Number(h.businessSqFt) || 0));
+  const share = totalSqFt > 0 ? businessSqFt / totalSqFt : 0;
+  const method = h.method === "simplified" ? "simplified" : "actual";
+  const costs = (Array.isArray(h.costs) ? h.costs : []).filter(c => c && typeof c === "object").map(c => {
+    const kind = SHOP_RATE_HOME_KINDS[c.kind] ? c.kind : "other", amountCents = shopRateCents_(c.amountCents), per = c.per === "month" ? "month" : "year";
+    const yearlyCents = per === "month" ? amountCents * 12 : amountCents;
+    return { id: String(c.id || ""), label: String(c.label || "").slice(0, 80) || SHOP_RATE_HOME_KINDS[kind], kind, amountCents, per, yearlyCents, businessCents: Math.round(yearlyCents * share) };
+  });
+  let rows = [];
+  try {
+    rows = (await db.prepare(`SELECT e.id, e.expenseDate, e.description, e.amountCents, e.businessUsePct, e.categoryId, c.name AS categoryName
+      FROM expenses e JOIN expense_categories c ON c.id = e.categoryId
+      WHERE COALESCE(c.sharedHome, 0) = 1 AND NOT (c.deductionType = 'depreciation' OR COALESCE(c.capital, 0) = 1)
+        AND e.deletedAt IS NULL AND e.expenseDate >= ? AND e.expenseDate <= ? ORDER BY e.expenseDate, e.id`).bind(from, to).all()).results || [];
+  } catch (e) { if (!/no such column/i.test(String(e && e.message))) throw e; }
+  // The whole amount of a shared expense is a home cost; the square footage share is its business part.
+  const shared = rows.map(r => ({ expenseId: Number(r.id), date: r.expenseDate, categoryId: Number(r.categoryId), category: r.categoryName || "", description: r.description || "",
+    amountCents: Number(r.amountCents), businessCents: Math.round(Number(r.amountCents) * share) }));
+  const byCat = new Map();
+  for (const x of shared) {
+    const c = byCat.get(x.categoryId) || { categoryId: x.categoryId, name: x.category, count: 0, cents: 0, businessCents: 0 };
+    c.count++; c.cents += x.amountCents; byCat.set(x.categoryId, c);
+  }
+  const sharedByCategory = [...byCat.values()].map(c => ({ ...c, businessCents: Math.round(c.cents * share) })).sort((a, b) => a.name.localeCompare(b.name));
+  const costsYearlyCents = costs.reduce((n, c) => n + c.yearlyCents, 0), sharedCents = shared.reduce((n, x) => n + x.amountCents, 0);
+  const totalYearlyCents = costsYearlyCents + sharedCents;
+  const actualCents = Math.max(0, Math.round(totalYearlyCents * share));
+  const simplifiedSqFt = Math.min(businessSqFt, SHOP_RATE_SIMPLIFIED_.maxSqFt);
+  const simplifiedCents = Math.round(SHOP_RATE_SIMPLIFIED_.centsPerSqFt * simplifiedSqFt);
+  const yearlyCents = method === "simplified" ? simplifiedCents : actualCents;
+  return { totalSqFt, businessSqFt, share, sharePct: Math.round(share * 10000) / 100, method, includeInTaxPacket: h.includeInTaxPacket === true,
+    costs, shared, sharedByCategory, costsYearlyCents, sharedCents, totalYearlyCents, totalMonthlyCents: Math.round(totalYearlyCents / 12),
+    actualCents, simplifiedSqFt, simplifiedCents, yearlyCents, monthlyCents: Math.round(yearlyCents / 12) };
 }
 // The figures, from the expenses and the saved (or given) choices. Money in cents.
 export async function computeShopRate(db, input = null, { today = new Date() } = {}) {
@@ -2890,7 +3202,8 @@ export async function computeShopRate(db, input = null, { today = new Date() } =
   // Running costs: the period's expenses by category, except capital ones (equipment, tools — migrations/0092).
   const { results: inPeriod } = await db.prepare(`${EXPENSE_SELECT_} WHERE e.expenseDate >= ? AND e.expenseDate <= ? AND e.deletedAt IS NULL`).bind(per.from, per.to).all();
   const byCat = new Map();
-  for (const c of await listExpenseCategories(db)) if (!c.capital) byCat.set(Number(c.id), { categoryId: Number(c.id), name: c.name, fromExpensesCents: 0, count: 0 });
+  // Shared home costs (migrations/0123) aren't running costs: only their business share counts, in the home office line.
+  for (const c of await listExpenseCategories(db)) if (!c.capital && !c.sharedHome) byCat.set(Number(c.id), { categoryId: Number(c.id), name: c.name, fromExpensesCents: 0, count: 0 });
   for (const r of inPeriod) {
     if (isCapitalCategory_(r)) continue;
     const c = byCat.get(Number(r.categoryId)); if (!c) continue;
@@ -2904,7 +3217,9 @@ export async function computeShopRate(db, input = null, { today = new Date() } =
     return { ...c, excluded, overridden, cents, excludedByDefault: SHOP_RATE_EXCLUDED_RE_.test(c.name) };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const extras = (Array.isArray(s.extras) ? s.extras : []).map(x => ({ label: String((x && x.label) || "").slice(0, 100), cents: Math.max(0, Math.round(Number(x && x.cents) || 0)) })).filter(x => x.label || x.cents);
-  const runningCents = running.reduce((n, c) => n + c.cents, 0) + extras.reduce((n, x) => n + x.cents, 0);
+  const home = await homeOfficeBreakdown_(db, s.home, per.from, per.to);
+  const homeOfficeCents = home.yearlyCents;   // the running-cost line "Home office (business share)"
+  const runningCents = running.reduce((n, c) => n + c.cents, 0) + extras.reduce((n, x) => n + x.cents, 0) + homeOfficeCents;
   // Equipment: every expense in a capital category bought by the period's end whose life isn't used up at its start.
   const gear = await capitalRows_(db, `${EXPENSE_SELECT_} WHERE {CAP} AND e.deletedAt IS NULL AND e.expenseDate <= ? ORDER BY e.expenseDate`, [per.to]);
   const equipment = [];
@@ -2918,11 +3233,32 @@ export async function computeShopRate(db, input = null, { today = new Date() } =
     equipment.push({ expenseId: Number(r.id), description: r.description, date: start, costCents: basis, life, defaultLife, lifeOverridden: life !== defaultLife,
       perYearCents: Math.round(basis / life) });
   }
-  const equipmentCents = equipment.reduce((n, e) => n + e.perYearCents, 0);
+  // Equipment typed on the page: straight-line, cost ÷ years a year while in service during the period. One that is
+  // already in the expenses is listed but not added (it's counted above).
+  const equipmentItems = (Array.isArray(s.equipment) ? s.equipment : []).filter(x => x && typeof x === "object").map(x => {
+    const costCents = shopRateCents_(x.costCents), years = Math.max(1, Math.min(40, Math.round(Number(x.years) || 1)));
+    const start = /^\d{4}-\d{2}-\d{2}$/.test(String(x.inServiceDate || "")) ? String(x.inServiceDate) : per.from;
+    const ends = (Number(start.slice(0, 4)) + years) + start.slice(4);
+    const inService = start <= per.to && ends > per.from;
+    const perYearCents = Math.round(costCents / years), alsoInExpenses = x.alsoInExpenses === true;
+    return { id: String(x.id || ""), name: String(x.name || "").slice(0, 80), costCents, inServiceDate: start, years, alsoInExpenses, inService,
+      perYearCents, countedCents: inService && !alsoInExpenses ? perYearCents : 0 };
+  });
+  const equipmentCents = equipment.reduce((n, e) => n + e.perYearCents, 0) + equipmentItems.reduce((n, e) => n + e.countedCents, 0);
   const overheadCents = runningCents + equipmentCents;
   const hoursPerWeek = Math.max(0, Math.min(168, Number(s.hoursPerWeek) || 0)), weeksPerYear = Math.max(0, Math.min(52, Number(s.weeksPerYear) || 0));
   const hours = Math.round(hoursPerWeek * weeksPerYear * 100) / 100;
-  const ownerPayCents = Math.max(0, Math.round(Number(s.ownerPayCents) || 0)), profitPct = Math.max(0, Math.min(500, Number(s.profitPct) || 0));
+  // Pay: each person's annual pay (an older setting's ownerPayCents is one person, "You"); hourly = annual ÷ that
+  // person's production hours (the shop's when not set). The total goes into the rate in place of ownerPayCents.
+  const people = shopRatePeople_(s).map(p => {
+    const annualPayCents = shopRateCents_(p.annualPayCents);
+    const hpw = shopRateNum_(p.hoursPerWeek, 1, 100), wpy = shopRateNum_(p.weeksPerYear, 1, 52);
+    const personHours = Math.round((hpw ?? hoursPerWeek) * (wpy ?? weeksPerYear) * 100) / 100;
+    return { id: String(p.id || ""), name: String(p.name || "").slice(0, 80), userId: p.userId == null || p.userId === "" ? null : Number(p.userId),
+      annualPayCents, hoursPerWeek: hpw, weeksPerYear: wpy, hours: personHours, hourlyCents: personHours > 0 ? Math.round(annualPayCents / personHours) : null };
+  });
+  const ownerPayCents = people.length ? people.reduce((n, p) => n + p.annualPayCents, 0) : Math.max(0, Math.round(Number(s.ownerPayCents) || 0));
+  const profitPct = Math.max(0, Math.min(500, Number(s.profitPct) || 0));
   const perHour = (c) => hours > 0 ? Math.round(c / hours) : null;
   const overheadPerHourCents = perHour(overheadCents), payPerHourCents = perHour(ownerPayCents);
   const profitPerHourCents = hours > 0 ? Math.round((overheadPerHourCents + payPerHourCents) * profitPct / 100) : null;
@@ -2934,9 +3270,73 @@ export async function computeShopRate(db, input = null, { today = new Date() } =
       .bind(per.from, per.to + "T23:59:59.999Z").all();
     for (const r of runs || []) { const ms = new Date(r.finishedAt) - new Date(r.startedAt); if (ms > 0 && ms < 24 * 3600e3) timedMinutes += ms / 60000; }
   } catch (e) { timedMinutes = 0; }
-  return { period: per, running, extras, runningCents, equipment, equipmentCents, overheadCents, ownerPayCents, profitPct, hoursPerWeek, weeksPerYear, hours,
+  return { period: per, running, extras, runningCents, equipment, equipmentItems, equipmentCents, overheadCents, ownerPayCents, people, totalPayCents: ownerPayCents,
+    home, homeOfficeCents, profitPct, hoursPerWeek, weeksPerYear, hours,
     timedHours: Math.round(timedMinutes / 6) / 10, overheadPerHourCents, payPerHourCents, profitPerHourCents, ratePerHourCents,
     saved: s.result || null };
+}
+// Phase 10's equipment, people and home, checked (a 400 error names what's wrong) and cleaned for saving.
+function shopRateExtrasClean_({ equipment, people, home }) {
+  const list = (v, what) => {
+    if (v == null) return [];
+    if (!Array.isArray(v)) throw shopRateBad_(`The ${what} list isn't valid.`);
+    if (v.length > SHOP_RATE_MAX_ROWS_) throw shopRateBad_(`Up to ${SHOP_RATE_MAX_ROWS_} ${what} rows.`);
+    return v.map(x => x && typeof x === "object" ? x : {});
+  };
+  const name = (v, what) => {
+    const n = String(v == null ? "" : v).trim();
+    if (!n || n.length > 80) throw shopRateBad_(`Give each ${what} a name (up to 80 characters).`);
+    return n;
+  };
+  const cents = (v, what) => {
+    const n = Number(v);
+    if (v === "" || v == null || !Number.isFinite(n) || n < 0 || n > 1e11) throw shopRateBad_(`${what} must be $0 or more.`);
+    return Math.round(n);
+  };
+  const optRange = (v, lo, hi, msg) => {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < lo || n > hi) throw shopRateBad_(msg);
+    return Math.round(n * 100) / 100;
+  };
+  const out = {};
+  out.equipment = list(equipment, "equipment").map((x, i) => {
+    const years = Number(x.years);
+    if (!Number.isInteger(years) || years < 1 || years > 40) throw shopRateBad_("Spread each piece of equipment over 1 to 40 years.");
+    const d = String(x.inServiceDate || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T00:00:00Z"))) throw shopRateBad_("Give each piece of equipment the date it went into service.");
+    return { id: shopRateId_(x.id, "eq", i), name: name(x.name, "piece of equipment"), costCents: cents(x.costCents, "An equipment cost"), inServiceDate: d, years,
+      alsoInExpenses: x.alsoInExpenses === true };
+  });
+  out.people = list(people, "people").map((p, i) => {
+    let userId = null;
+    if (p.userId != null && p.userId !== "") {
+      userId = Number(p.userId);
+      if (!Number.isInteger(userId) || userId < 1) throw shopRateBad_("A person's linked user isn't valid.");
+    }
+    return { id: shopRateId_(p.id, "p", i), name: name(p.name, "person"), userId, annualPayCents: cents(p.annualPayCents, "Annual pay"),
+      hoursPerWeek: optRange(p.hoursPerWeek, 1, 100, "A person's hours a week must be 1 to 100."),
+      weeksPerYear: optRange(p.weeksPerYear, 1, 52, "A person's weeks a year must be 1 to 52.") };
+  });
+  const h = home && typeof home === "object" ? home : {};
+  const sqft = (v, what) => {
+    const n = v == null || v === "" ? 0 : Number(v);
+    if (!Number.isFinite(n) || n < 0 || n > 100000) throw shopRateBad_(`${what} must be 0 to 100,000 square feet.`);
+    return Math.round(n * 100) / 100;
+  };
+  const totalSqFt = sqft(h.totalSqFt, "The home's total area"), businessSqFt = sqft(h.businessSqFt, "The business area");
+  if (businessSqFt > totalSqFt) throw shopRateBad_("The business area can't be more than the home's total area.");
+  out.home = { totalSqFt, businessSqFt, method: h.method === "simplified" ? "simplified" : "actual",
+    costs: list(h.costs, "home cost").map((c, i) => {
+      const label = String(c.label == null ? "" : c.label).trim();
+      if (label.length > 80) throw shopRateBad_("A home cost's label can be up to 80 characters.");
+      if (c.kind != null && c.kind !== "" && !SHOP_RATE_HOME_KINDS[c.kind]) throw shopRateBad_("A home cost's kind isn't one of the choices.");
+      if (c.per != null && c.per !== "" && c.per !== "month" && c.per !== "year") throw shopRateBad_("A home cost is per month or per year.");
+      return { id: shopRateId_(c.id, "h", i), label, kind: SHOP_RATE_HOME_KINDS[c.kind] ? c.kind : "other", amountCents: cents(c.amountCents, "A home cost"),
+        per: c.per === "month" ? "month" : "year" };
+    }),
+    includeInTaxPacket: h.includeInTaxPacket === true };
+  return out;
 }
 // Saves the choices (cleaned) and the result worked out from them. Returns computeShopRate's answer.
 export async function setShopRate(db, input, { today = new Date() } = {}) {
@@ -2955,6 +3355,16 @@ export async function setShopRate(db, input, { today = new Date() } = {}) {
     lives, ownerPayCents: Math.max(0, Math.min(1e11, Math.round(Number(i.ownerPayCents) || 0))), profitPct: Math.max(0, Math.min(500, Number(i.profitPct) || 0)),
     hoursPerWeek: Math.max(0, Math.min(168, Number(i.hoursPerWeek) || 0)), weeksPerYear: Math.max(0, Math.min(52, Number(i.weeksPerYear) || 0)) };
   if (!(clean.hoursPerWeek > 0 && clean.weeksPerYear > 0)) { const e = new Error("Enter the production hours a week and the weeks a year."); e.status = 400; throw e; }
+  // Phase 10's equipment, people and home: a field left out keeps what was saved (an older page doesn't send them).
+  // (The saved setting as stored: an older one's ownerPayCents isn't read as a person here, so a typed ownerPayCents wins.)
+  const prev = (i.equipment === undefined || i.people === undefined || i.home === undefined)
+    ? (tryParse_(await getSettingRaw(db, "shopRate").catch(() => null), {}) || {}) : {};
+  Object.assign(clean, shopRateExtrasClean_({
+    equipment: i.equipment === undefined ? prev.equipment : i.equipment,
+    people: i.people === undefined ? (Array.isArray(prev.people) && prev.people.length ? prev.people : shopRatePeople_(clean)) : i.people,
+    home: i.home === undefined ? prev.home : i.home }));
+  // The total of people's pay is the pay in the rate; ownerPayCents follows it so older readers see the same figure.
+  if (clean.people.length || i.people !== undefined) clean.ownerPayCents = clean.people.reduce((n, p) => n + p.annualPayCents, 0);
   const r = await computeShopRate(db, clean, { today });
   clean.result = { overheadPerHourCents: r.overheadPerHourCents, ratePerHourCents: r.ratePerHourCents, savedAt: new Date().toISOString() };
   await db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('shopRate', ?)").bind(JSON.stringify(clean)).run();
@@ -4594,14 +5004,28 @@ export async function buildBusinessProfile(db, p) {
 // ---- Customer email settings ------------------------------------------------------------------
 // Global settings → Customer emails. attachPdf: the order-received and payment-received emails carry a
 // PDF of the invoice / receipt (email.js orderPdfAttachment). On unless turned off.
+// Per-email switches (migrations/0123), each on unless turned off: readyForPickup — the "ready for pickup" email when a
+// pickup order is marked ready; shipped — the "your order has shipped" email.
+export const EMAIL_SWITCHES = ["readyForPickup", "shipped"];
 export async function getEmailSettings(db) {
   let saved = {};
   try { const row = db && await db.prepare("SELECT value FROM global_settings WHERE key='emailSettings'").first(); saved = row ? (tryParse_(row.value, {}) || {}) : {}; }
   catch (e) { /* no table yet — defaults */ }
-  return { attachPdf: saved.attachPdf !== false };
+  const out = { attachPdf: saved.attachPdf !== false };
+  for (const k of EMAIL_SWITCHES) out[k] = saved[k] !== false;
+  return out;
 }
+// A switch left out keeps what is saved (a caller that only knows attachPdf never turns an email off); one sent must be
+// true or false.
 export async function buildEmailSettings(db, s) {
-  const clean = { attachPdf: !(s && s.attachPdf === false) };
+  s = s && typeof s === "object" ? s : {};
+  const saved = EMAIL_SWITCHES.some(k => s[k] === undefined) ? await getEmailSettings(db) : {};
+  const clean = { attachPdf: s.attachPdf !== false };
+  for (const k of EMAIL_SWITCHES) {
+    if (s[k] === undefined) { clean[k] = saved[k] !== false; continue; }
+    if (typeof s[k] !== "boolean") { const e = new Error(`The ${k === "shipped" ? "shipped" : "ready for pickup"} email switch must be on or off.`); e.userFacing = true; throw e; }
+    clean[k] = s[k];
+  }
   return { value: clean, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('emailSettings', ?)").bind(JSON.stringify(clean))] };
 }
 export async function setEmailSettings(db, s) {
@@ -12201,7 +12625,7 @@ async function loadOrders_(db, where, binds, orderBy, limit) {
     blankShipmentsByOrder_(db, { sub, binds }),
     invoicesByOrder_(db, sub, binds),   // the invoice link emailed for it, if any (0053)
     estimatesByOrder_(db, sub, binds),  // the quote it was made from, if any (0109)
-    discountCodeListByOrder_(db, sub, binds),  // the discount codes it used, if any (0115, several since 0120)
+    discountCodeDetailsByOrder_(db, sub, binds),  // the discount codes it used, if any (0115, several since 0120)
   ]);
   for (const r of orderRows) r.orderDesignsMissing = missing[r.orderId] || 0;
   const zone = orderRows.some(r => Number(r.net30)) ? await termsZone_(db) : null;   // Net 30 due dates' calendar
@@ -12235,7 +12659,8 @@ async function loadOrders_(db, where, binds, orderBy, limit) {
     o.blankShipments = shipmentsByOrder[r.orderId] || [];
     o.invoice = invoices[r.orderId] || null;
     o.estimate = estimates[r.orderId] || null;
-    o.discountCodes = discountCodes[r.orderId] || [];
+    o.discountCodeDetails = discountCodes[r.orderId] || [];   // [{ code, freeShipping }] — receipts name a free-shipping code
+    o.discountCodes = o.discountCodeDetails.map(d => d.code);
     o.discountCode = o.discountCodes.join(", ");
     o.brandReview = reviews.get(r.orderId) || [];
     o.catalogDrift = r.manufacturedAt || r.completedAt || r.voidedAt ? [] : drift.get(r.orderId) || [];
@@ -12257,13 +12682,14 @@ export async function getOrderById(db, orderId) {
     db.prepare("SELECT * FROM shipping_labels WHERE orderId=? ORDER BY purchasedAt ASC").bind(orderId).all(),
     Promise.resolve().then(() => getBlankShipmentsForOrder(db, orderId)).catch(() => []),
     invoicesByOrder_(db, "?", [orderId]),
-    discountCodeListByOrder_(db, "?", [orderId]),
+    discountCodeDetailsByOrder_(db, "?", [orderId]),
   ]);
   row.orderDesignsMissing = missing[orderId] || 0;
   const order = parseOrder_(row, itemRows.map(parseItem_), paymentRows.map(parsePayment_), labelRows.map(parseLabel_));
   order.blankShipments = blankShipments;
   order.invoice = invoices[orderId] || null;
-  order.discountCodes = discountCodes[orderId] || [];   // the discount codes it used (migrations/0115, several since 0120)
+  order.discountCodeDetails = discountCodes[orderId] || [];   // [{ code, freeShipping }] — receipts name a free-shipping code
+  order.discountCodes = order.discountCodeDetails.map(d => d.code);   // the discount codes it used (migrations/0115, several since 0120)
   order.discountCode = order.discountCodes.join(", ");   // …joined for older callers, "" = none
   if (order.net30) order.termsDueDate = net30DueDate_(order, terms, null, await termsZone_(db));   // with the saved terms (migrations/0121), on the business's calendar
   // The customer's own garments counted in (migrations/0121): each such line's live check-in rows.
@@ -13717,13 +14143,24 @@ export async function releaseDiscountCodeUse(db, orderId, now = new Date().toISO
 // { orderId: ["SAVE10", "TEAM5"] } for the orders a loader just read that have live uses of codes (in the order they
 // were taken); {} without 0115.
 async function discountCodeListByOrder_(db, sub, binds) {
-  try {
-    const { results } = await db.prepare(`SELECT u.orderId, c.code FROM discount_code_uses u JOIN discount_codes c ON c.id = u.codeId
-                                           WHERE u.orderId IN (${sub}) AND u.releasedAt IS NULL ORDER BY u.id`).bind(...binds).all();
-    const out = byId_();
-    for (const r of results || []) (out[r.orderId] = out[r.orderId] || []).push(r.code || "");
-    return out;
-  } catch (e) { if (noDiscountCodesYet_(e)) return byId_(); throw e; }
+  const details = await discountCodeDetailsByOrder_(db, sub, binds), out = byId_();
+  for (const [orderId, list] of Object.entries(details)) out[orderId] = list.map(d => d.code);
+  return out;
+}
+// { orderId: [{ code: "SHIPFREE", freeShipping: true }, …] }: the same codes with whether each makes shipping free, so a
+// receipt can say "Free shipping (code SHIPFREE)". Before 0120 (no freeShipping column) every code reads false; {} before 0115.
+async function discountCodeDetailsByOrder_(db, sub, binds) {
+  const read = (cols) => db.prepare(`SELECT u.orderId, c.code${cols} FROM discount_code_uses u JOIN discount_codes c ON c.id = u.codeId
+                                       WHERE u.orderId IN (${sub}) AND u.releasedAt IS NULL ORDER BY u.id`).bind(...binds).all();
+  let results;
+  try { ({ results } = await read(", c.freeShipping")); }
+  catch (e) {
+    if (!/no such column[: ]+(\w+\.)?freeShipping\b/i.test(String(e && e.message))) { if (noDiscountCodesYet_(e)) return byId_(); throw e; }
+    try { ({ results } = await read("")); } catch (e2) { if (noDiscountCodesYet_(e2)) return byId_(); throw e2; }
+  }
+  const out = byId_();
+  for (const r of results || []) (out[r.orderId] = out[r.orderId] || []).push({ code: r.code || "", freeShipping: Number(r.freeShipping) === 1 });
+  return out;
 }
 // { orderId: "SAVE10, TEAM5" }: the same, joined.
 async function discountCodesByOrder_(db, sub, binds) {
@@ -13874,10 +14311,14 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   const fixedRate = opts.taxRateBps === undefined || opts.taxRateBps === null || !Number.isFinite(Number(opts.taxRateBps)) ? null
     : Math.max(0, Math.round(Number(opts.taxRateBps)));
   const taxExempt = fixedRate === null ? exemptNow : (fixedRate === 0 && exemptNow ? 1 : 0);
-  const orderRateBps = fixedRate === null ? Number(taxSettings.rateBps) || 0 : fixedRate;
+  // The rate for the ship-to state (phase 10): a listed other state's own rate, else the home rate (kept on an order
+  // to a state not collected in too, untaxed below, so a later move to the home state is taxed as before).
+  const shipStateNow = stateOf_(order.shippingAddress);
+  const stateRateBps = collectsInState_(taxSettings, shipStateNow) ? taxRateForState_(taxSettings, shipStateNow) : Number(taxSettings.rateBps) || 0;
+  const orderRateBps = fixedRate === null ? stateRateBps : fixedRate;
   // Tax in the listed prices, or added to them: today's setting, kept on the order (migrations/0057).
   const mode = taxMode_(order.taxMode || taxSettings.taxMode);
-  const outOfState = isOutOfState(stateOf_(order.shippingAddress), taxSettings.jurisdiction);
+  const outOfState = !collectsInState_(taxSettings, shipStateNow);
   const lineRateBps = taxExempt || outOfState ? 0 : orderRateBps;
   // Each line's taxable flag: the catalog product's, or the caller's for a
   // custom (local-sale) line; default taxable.
@@ -14073,7 +14514,7 @@ export async function setOrderDisputeStatus(db, orderId, status, disputeId = "",
 
 export async function setOrderEmailTimestamp(db, orderId, field, ts) {
   // field must be one of the safe column names
-  const allowed = { receivedEmailAt: true, confirmedEmailAt: true };
+  const allowed = { receivedEmailAt: true, confirmedEmailAt: true, readyEmailAt: true };   // readyEmailAt: migrations/0123
   if (!allowed[field]) throw new Error("Invalid email timestamp field");
   await db.prepare(`UPDATE orders SET ${field}=? WHERE orderId=?`)
     .bind(ts, orderId).run();
@@ -14088,6 +14529,22 @@ export async function setOrderEmailTimestamp(db, orderId, field, ts) {
 // Mark manufactured needs the blank received, plus the design approved — or, for an order with no
 // free-form personalization (needsDesignApproval false, see NEEDS_DESIGN_APPROVAL_SQL_), digitizing
 // done, unless every product on it already has a design (needsDigitizing false).
+// A pickup order (migrations/0123): the customer collects it — not shipped by a carrier and not taken out by the
+// shop's own delivery. Submit stores a pickup with no ship-to address and an empty shippingMethod (a shop's own
+// option stores its label there instead; a carrier rate stores the carrier and keeps the address). So: something to
+// hand over (not downloads only), no address, no tracking number, no live label, and no method — or a method that
+// itself says pickup ("Local pickup", a shop's own "Pick up at practice") and isn't a carrier's name.
+const PICKUP_CARRIER_RE_ = /^(usps|ups|fedex|dhl|ontrac|lasership|carrier)\b/i;
+export function isPickupOrder_(o) {
+  if (!o || o.digitalOnly) return false;
+  let addr = o.shippingAddress;
+  if (typeof addr === "string") addr = addr.trim() && addr.trim() !== "null" ? tryParse_(addr, addr) : null;
+  if (addr && (typeof addr !== "object" || Object.values(addr).some(v => String(v == null ? "" : v).trim()))) return false;
+  if (String(o.trackingNumber || "").trim()) return false;
+  if ((o.labels || []).some(l => l && !l.voidedAt)) return false;
+  const m = String(o.shippingMethod || "").trim();
+  return !m || (/\bpick[\s-]?up\b/i.test(m) && !PICKUP_CARRIER_RE_.test(m));
+}
 function manufacturedPrereq_(o) {
   const needsApproval = o.needsDesignApproval !== false, needsDigitizing = o.needsDigitizing !== false;
   if (needsApproval && !o.designApprovedAt) return [false, "the design isn't approved yet"];
@@ -14115,19 +14572,20 @@ export function shopTime_(iso, tz = _shopTimeZone_ || "America/New_York") {
 }
 const STAGE_TIME_COL_ = { placed: "placedAt", blankOrdered: "blankOrderedAt", blankShipped: "blankShippedAt", blankReceived: "blankReceivedAt",
   digitizingComplete: "digitizingCompleteAt", designApproved: "designApprovedAt", manufactured: "manufacturedAt", qaPacked: "qaPackedAt",
-  shipped: "shippedAt", delivered: "deliveredAt", completed: "completedAt" };
+  readyForPickup: "readyForPickupAt", shipped: "shippedAt", delivered: "deliveredAt", completed: "completedAt" };
 const STAGE_TIME_LABEL_ = { placedAt: "the order date", blankOrderedAt: "the blanks were ordered", blankShippedAt: "the blanks shipped", blankReceivedAt: "the blanks were received",
   digitizingCompleteAt: "digitizing was complete", designApprovedAt: "the design was approved", manufacturedAt: "it was manufactured", qaPackedAt: "it was QA'd and packed",
-  shippedAt: "it shipped", deliveredAt: "it was delivered", completedAt: "it was completed" };
+  readyForPickupAt: "it was ready for pickup", shippedAt: "it shipped", deliveredAt: "it was delivered", completedAt: "it was completed" };
 const STAGE_TIME_NAME_ = { blankOrdered: "Blank ordered", blankShipped: "Blank shipped", blankReceived: "Blank received", digitizingComplete: "Digitizing complete",
-  designApproved: "Design approved", manufactured: "Manufactured", qaPacked: "QA and packed", shipped: "Shipped", delivered: "Delivered", completed: "Completed", placed: "The order date",
+  designApproved: "Design approved", manufactured: "Manufactured", qaPacked: "QA and packed", readyForPickup: "Ready for pickup", shipped: "Shipped", delivered: "Delivered", completed: "Completed", placed: "The order date",
   cancelled: "A cancellation", refunded: "A refund", paid: "A payment", transferReceived: "Transfer received", transfersApplied: "Transfers applied" };
 // What each step has to come after.
 const STAGE_AFTER_ = {
   blankOrdered: ["placedAt"], blankShipped: ["placedAt", "blankOrderedAt"], blankReceived: ["placedAt", "blankOrderedAt"],
   digitizingComplete: ["placedAt"], designApproved: ["placedAt", "digitizingCompleteAt"],
   manufactured: ["placedAt", "blankReceivedAt", "digitizingCompleteAt", "designApprovedAt"],
-  qaPacked: ["placedAt", "manufacturedAt"], shipped: ["placedAt", "manufacturedAt", "qaPackedAt"], delivered: ["placedAt", "qaPackedAt", "shippedAt"],
+  qaPacked: ["placedAt", "manufacturedAt"], shipped: ["placedAt", "manufacturedAt", "qaPackedAt"], delivered: ["placedAt", "qaPackedAt", "shippedAt", "readyForPickupAt"],
+  readyForPickup: ["placedAt", "manufacturedAt", "qaPackedAt"],   // a pickup order (isPickupOrder_), migrations/0123
   completed: ["placedAt", "deliveredAt"], cancelled: ["placedAt"], refunded: ["placedAt"], paid: ["placedAt"],
   transferReceived: ["placedAt"], transfersApplied: ["placedAt"],
 };
@@ -14154,7 +14612,7 @@ export function stageTimeError(o, stage, atIso, opts = {}) {
 
 // ---- An order's dates, all at once (the order's Dates… window, 2026-10) ----------------------------------------
 export const ORDER_DATE_FIELDS = ["placedAt", "blankOrderedAt", "blankReceivedAt", "digitizingCompleteAt", "designApprovedAt", "manufacturedAt",
-  "qaPackedAt", "shippedAt", "deliveredAt", "completedAt"];
+  "qaPackedAt", "readyForPickupAt", "shippedAt", "deliveredAt", "completedAt"];
 // Whether a whole set of an order's dates is in order ("" = yes): every step on or after each step it follows.
 export function orderDatesError(d) {
   for (const [stage, after] of Object.entries(STAGE_AFTER_)) {
@@ -14213,6 +14671,8 @@ export function stagePrereqError(o, stage) {
     manufactured:       manufacturedPrereq_(o),
     qaPacked:           [o.manufacturedAt, "it isn't manufactured yet"],
     shipped:            [o.qaPackedAt, "it isn't QA'd and packed yet"],
+    // Ready for pickup (migrations/0123): only an order the customer collects, once it's packed.
+    readyForPickup:     !isPickupOrder_(o) ? [false, "it isn't a pickup order — it ships or goes out by the shop's own delivery"] : [o.qaPackedAt, "it isn't QA'd and packed yet"],
     delivered:          [o.qaPackedAt, "it isn't QA'd and packed yet"],
   }[stage];
   if (!need) return "unknown stage";
@@ -14376,6 +14836,7 @@ export async function setFulfillmentStage(db, orderId, stage, extras = {}) {
     digitizingComplete:  "digitizingCompleteAt",
     designApproved:      "designApprovedAt",
     qaPacked:            "qaPackedAt",
+    readyForPickup:      "readyForPickupAt",   // migrations/0123
     shipped:             "shippedAt",
     delivered:           "deliveredAt",
   };
@@ -14420,6 +14881,11 @@ export async function setFulfillmentStage(db, orderId, stage, extras = {}) {
           .bind(now, extras.trackingNumber, orderId).run()
       : await db.prepare(`UPDATE orders SET shippedAt = COALESCE(shippedAt, ?) WHERE orderId=?`).bind(now, orderId).run();
     return { changed: !!before && !before.shippedAt && Number(r && r.meta && r.meta.changes) > 0, at: now };
+  } else if (stage === "readyForPickup") {
+    // `changed`: whether this call is what made it ready (the customer's pickup email goes out on that, once).
+    const before = await db.prepare("SELECT readyForPickupAt FROM orders WHERE orderId=?").bind(orderId).first();
+    await db.prepare("UPDATE orders SET readyForPickupAt=? WHERE orderId=?").bind(now, orderId).run();
+    return { changed: !!before && !before.readyForPickupAt, at: now };
   } else {
     await db.prepare(`UPDATE orders SET ${col}=? WHERE orderId=?`).bind(now, orderId).run();
   }
@@ -14735,6 +15201,9 @@ export async function recalcOrderTotals(db, orderId) {
 }
 
 export async function updateOrderShipping(db, orderId, { shippingAddress, totalWeightOz, shippingCost, shippingMethod, parcelLength, parcelWidth, parcelHeight }) {
+  // The ship-to state before, so a move into or out of another state's rate takes that state's rate (phase 10).
+  const prevRow = await db.prepare("SELECT shippingAddress FROM orders WHERE orderId=?").bind(orderId).first();
+  const prevState = stateOf_(prevRow && prevRow.shippingAddress);
   await db.prepare(
     "UPDATE orders SET shippingAddress=?, totalWeightOz=?, shippingCostCents=?, shippingMethod=?, parcelLength=?, parcelWidth=?, parcelHeight=? WHERE orderId=?"
   ).bind(
@@ -14748,7 +15217,7 @@ export async function updateOrderShipping(db, orderId, { shippingAddress, totalW
     orderId
   ).run();
   await syncShippingDiscount_(db, orderId);   // a code's free shipping follows the new cost (migrations/0120)
-  await recomputeOrderTax_(db, orderId);   // ship-to state decides whether it's taxed
+  await recomputeOrderTax_(db, orderId, { prevState });   // ship-to state decides whether it's taxed, and at which rate
   await refreshPaidStatus(db, orderId);
 }
 
@@ -14983,6 +15452,9 @@ async function catalogShopFromRows_(db, rows, rushSettings, pre, liveOrgRow) {
   // snapshot holds. catalog.js turns it into the line the shop shows, and only when it's to be shown.
   const live = liveOrgRow || (pre && pre.liveOrgs[org.orgId]);
   if (live) org.fundraiser = parseFundraiser_(live.fundraiserJson);
+  // The access code (migrations/0123) is live as well. catalog.js reads it fresh for every visit; this copy is what it
+  // falls back on when the database can't be read.
+  if (live) { org.accessCodeSet = !!live.accessCodeHash; org.accessCodeSetAt = live.accessCodeHash ? live.accessCodeSetAt || "" : ""; org.accessMessage = live.accessMessage || ""; }
   // The rush fee this shop offers (migrations/0082), resolved here — its own rule, else the global one — as the shop page
   // needs it (dollars; null = no rush). Never the tax setting.
   const rushSet = rushSettings || await getRushSettings(db).catch(() => null);
@@ -15433,6 +15905,13 @@ export async function markInvoiceDeliveryChosen(db, token, choice) {
 }
 // { orderId: {sentAt, sentTo, viewedAt, deliveryChosenAt} } for the orders a loader just read; {} on a
 // database without the table.
+// The order's latest invoice page token ("" = never invoiced, or no table yet) — the pickup email's pay-online link.
+export async function getOrderInvoiceToken(db, orderId) {
+  try {
+    const r = await db.prepare("SELECT token FROM order_invoices WHERE orderId=? ORDER BY sentAt DESC LIMIT 1").bind(String(orderId)).first();
+    return (r && r.token) || "";
+  } catch (e) { if (/no such table/i.test(String(e && e.message))) return ""; throw e; }
+}
 async function invoicesByOrder_(db, sub, binds) {
   try {
     const { results } = await db.prepare(`SELECT orderId, sentAt, sentTo, viewedAt, deliveryChosenAt, deliveryChoice, sendCount FROM order_invoices WHERE orderId IN (${sub})`).bind(...binds).all();
@@ -15841,6 +16320,7 @@ export const SCHEDULE_C_LINES = {
   "20a": "Rent or lease — vehicles, machinery, equipment", "20b": "Rent or lease — other business property",
   "21": "Repairs and maintenance", "22": "Supplies", "23": "Taxes and licenses", "24a": "Travel",
   "24b": "Deductible meals", "25": "Utilities", "26": "Wages", "27a": "Other expenses",
+  "30": "Business use of home",   // Form 8829 or the simplified method (the Shop rate's home office, phase 10)
 };
 export const DEDUCTION_TYPES = ["depreciation", "deductible", "none"];
 export const DEPRECIATION_METHODS = { section179: "Section 179", bonus: "100% bonus", macrs5: "MACRS 5-year", macrs7: "MACRS 7-year", ask_cpa: "Ask CPA" };
@@ -15870,7 +16350,8 @@ async function capitalRows_(db, sql, binds) {
 function parseExpenseCategory_(r) {
   return { id: Number(r.id), name: r.name, deductionType: r.deductionType, scheduleCLine: r.scheduleCLine || "",
     deductiblePct: Number(r.deductiblePct), useTaxable: !!r.useTaxable, systemKey: r.systemKey || "",
-    capital: isCapitalCategory_(r), expenseCount: Number(r.expenseCount || 0), recurringCount: Number(r.recurringCount || 0) };
+    capital: isCapitalCategory_(r), expenseCount: Number(r.expenseCount || 0), recurringCount: Number(r.recurringCount || 0),
+    sharedHome: Number(r.sharedHome) === 1 };   // a shared home cost (migrations/0123): counts only in the Shop rate's home office
 }
 function parseExpense_(r) {
   return {
@@ -15911,16 +16392,19 @@ export async function findExpenseCategoryByName(db, name) {
   return r ? Number(r.id) : null;
 }
 // `capital` (migrations/0092) is always on for a Depreciation category.
-export async function saveExpenseCategory(db, id, { name, deductionType, scheduleCLine, deductiblePct, useTaxable, capital }) {
+// `sharedHome` (migrations/0123) is written only when given (true/false), so a caller without it leaves it as it is.
+export async function saveExpenseCategory(db, id, { name, deductionType, scheduleCLine, deductiblePct, useTaxable, capital, sharedHome }) {
   const now = new Date().toISOString();
   const cap = deductionType === "depreciation" || capital ? 1 : 0;
   if (id) {
     await db.prepare("UPDATE expense_categories SET name = ?, deductionType = ?, scheduleCLine = ?, deductiblePct = ?, useTaxable = ?, capital = ?, updatedAt = ? WHERE id = ?")
       .bind(String(name).trim(), deductionType, scheduleCLine || "", Number(deductiblePct), useTaxable ? 1 : 0, cap, now, Number(id)).run();
+    if (sharedHome !== undefined) await db.prepare("UPDATE expense_categories SET sharedHome = ? WHERE id = ?").bind(sharedHome ? 1 : 0, Number(id)).run();
     return Number(id);
   }
   const r = await db.prepare(`INSERT INTO expense_categories (name, deductionType, scheduleCLine, deductiblePct, useTaxable, capital, createdAt, updatedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(String(name).trim(), deductionType, scheduleCLine || "", Number(deductiblePct), useTaxable ? 1 : 0, cap, now, now).first();
+  if (sharedHome) await db.prepare("UPDATE expense_categories SET sharedHome = 1 WHERE id = ?").bind(Number(r.id)).run();
   return Number(r.id);
 }
 // Refused (false) while any expense — even a deleted one — uses the category.
@@ -17841,6 +18325,11 @@ function parseOrder_(row, items, payments, labels) {
     // Typed-in-personalization lines still waiting for their order-specific design upload (0032).
     orderDesignsMissing: Number(row.orderDesignsMissing) || 0,
     qaPackedAt: row.qaPackedAt || "",
+    readyForPickupAt: row.readyForPickupAt || "",   // migrations/0123: a pickup order's "Ready for pickup" stage
+    readyEmailAt: row.readyEmailAt || "",           // …and when its pickup email last went out
+    // Collected by the customer, not shipped (isPickupOrder_): the Orders page's "Ready for pickup" / "Picked up".
+    pickup: isPickupOrder_({ shippingAddress: row.shippingAddress, trackingNumber: row.trackingNumber, shippingMethod: row.shippingMethod, labels,
+      digitalOnly: (items || []).some(it => !it.cancelDate) && (items || []).filter(it => !it.cancelDate).every(it => it.digital) }),
     shippedAt: row.shippedAt || "",
     deliveredAt: row.deliveredAt || "",
     completedAt: row.completedAt || "",
@@ -18844,6 +19333,7 @@ export async function getSalesTaxReport(db, dateFrom, dateTo) {
            GROUP_CONCAT(DISTINCT orgId) AS orgs
     FROM per GROUP BY month, exempt, state ORDER BY month, exempt, state
   `)).bind(dateFrom, dateTo).all());
+  const settings = await getSalesTaxSettings(db);
   return results.map(r => {
     // Listed prices after the discount, plus the tax that was added on top of them.
     const grossAfterDiscount = Math.max(0, Number(r.grossCents) - Number(r.discountCents)) + (Number(r.taxAddedCents) || 0);
@@ -18856,6 +19346,9 @@ export async function getSalesTaxReport(db, dateFrom, dateTo) {
       rushFees: fromCents(r.rushCents || 0),                  // rush fees (migrations/0082), tax included when taxed
       rushTax: fromCents(r.rushTaxCents || 0),
       orgs: String(r.orgs || "").split(",").filter(Boolean),
+      // The state's rate on file today (phase 10): the home rate for pickup / the home state, a listed state's own,
+      // null for a state not collected in.
+      ratePct: collectsInState_(settings, r.state) ? taxRateForState_(settings, r.state) / 100 : null,
     };
   });
 }
@@ -18871,55 +19364,80 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
   const settings = await getSalesTaxSettings(db);
   const { results: lines } = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
     SELECT substr(o.placedAt, 1, 7) AS month, o.orderId, o.taxExempt, o.shipState, o.discountCents, o.discountTaxCents,
-           o.shippingCostCents, o.shippingDiscountCents, o.rushFeeCents, o.rushFeeTaxCents, i.lineTotalCents, i.taxCents, i.taxable, ${tm} AS taxMode
+           o.shippingCostCents, o.shippingDiscountCents, o.rushFeeCents, o.rushFeeTaxCents, i.lineTotalCents, i.taxCents, i.taxable, i.taxRateBps AS lineRateBps, ${tm} AS taxMode
     FROM orders o JOIN order_items i ON i.orderId = o.orderId
     WHERE o.placedAt >= ? AND o.placedAt <= ? AND o.isTest = 0 AND o.voidedAt IS NULL AND i.cancelDate IS NULL AND i.productId <> '__giftcard__'
     ORDER BY o.orderId`)).bind(dateFrom, dateTo).all());
-  const months = {};
+  // One return per state collected in (phase 10). The home state's return holds every sale, as before: pickup and
+  // home-state sales are its own, and a sale shipped to another state — listed or not — is its interstate deduction.
+  // A listed other state's return holds only the sales shipped there. An order to another state that carried tax
+  // (a state since taken off the list) still files on that state's return.
+  const home = stateCode(settings.jurisdiction);
+  const taxedOrder = byId_();
+  for (const l of lines) if (Number(l.lineRateBps) > 0 || Number(l.rushFeeTaxCents) > 0) taxedOrder[l.orderId] = true;
+  const otherState = (l) => {
+    if (!isOutOfState(l.shipState, settings.jurisdiction)) return "";
+    const st = stateCode(l.shipState);
+    return otherStateRate_(settings, st) !== null || taxedOrder[l.orderId] ? st : "";
+  };
+  const buckets = {};   // state → month → figures
   // taxable = taxable sales as listed; taxIncl = the tax that is INSIDE that figure (inclusive orders
   // only), so taxable − taxIncl is taxable sales excluding tax whatever the mix of modes.
-  const M = (m) => (months[m] = months[m] || { month: m, taxable: 0, tax: 0, taxIncl: 0, exempt: 0, interstate: 0, nonTaxable: 0,
+  const blank = (m) => ({ month: m, taxable: 0, tax: 0, taxIncl: 0, exempt: 0, interstate: 0, nonTaxable: 0,
     shipping: 0, rush: 0, taxRefunded: 0, refunds: 0, useTaxBase: 0, useTax: 0, orders: new Set() });
+  const M = (st, m) => { const b = (buckets[st] = buckets[st] || {}); return (b[m] = b[m] || blank(m)); };
   const orderGross = byId_();
   for (const l of lines) orderGross[l.orderId] = (orderGross[l.orderId] || 0) + Number(l.lineTotalCents);
-  for (const l of lines) {
-    const m = M(l.month), incl = taxMode_(l.taxMode) !== "exclusive";
+  // One line onto one return; inState: the sale is that return's own (else it is the home return's interstate sale).
+  const addLine = (m, l, inState) => {
+    const incl = taxMode_(l.taxMode) !== "exclusive";
     const gross = orderGross[l.orderId] || 0, line = Number(l.lineTotalCents);
     const discShare = gross > 0 ? Math.round(Math.min(Number(l.discountCents) || 0, gross) * line / gross) : 0;
     const after = line - discShare;
     if (!m.orders.has(l.orderId)) {
       m.orders.add(l.orderId);
       if (gross > 0) m.shipping += Math.max(0, (Number(l.shippingCostCents) || 0) - (Number(l.shippingDiscountCents) || 0));   // shipping as charged (migrations/0120)
-      m.tax -= Number(l.discountTaxCents) || 0;   // tax taken off with the discount (once per order)
-      if (incl) m.taxIncl -= Number(l.discountTaxCents) || 0;
+      if (inState) {
+        m.tax -= Number(l.discountTaxCents) || 0;   // tax taken off with the discount (once per order)
+        if (incl) m.taxIncl -= Number(l.discountTaxCents) || 0;
+      }
       // The rush fee (migrations/0082) is a sale too, once per order: taxable when it carries tax, else where the
       // order's goods would go (exempt shop, shipped out of state) or non-taxable when the setting says so.
       const rush = gross > 0 ? Number(l.rushFeeCents) || 0 : 0, rushTax = gross > 0 ? Number(l.rushFeeTaxCents) || 0 : 0;
       if (rush > 0) {
         m.rush += rush;
-        if (rushTax > 0) { m.taxable += rush; m.tax += rushTax; if (incl) m.taxIncl += rushTax; }
+        if (inState && rushTax > 0) { m.taxable += rush; m.tax += rushTax; if (incl) m.taxIncl += rushTax; }
         else if (l.taxExempt) m.exempt += rush;
-        else if (isOutOfState(l.shipState, settings.jurisdiction)) m.interstate += rush;
+        else if (!inState) m.interstate += rush;
         else m.nonTaxable += rush;
       }
     }
     if (l.taxExempt) m.exempt += after;
-    else if (isOutOfState(l.shipState, settings.jurisdiction)) m.interstate += after;
+    else if (!inState) m.interstate += after;
     else if (!l.taxable) m.nonTaxable += after;
     else { m.taxable += after; m.tax += Number(l.taxCents); if (incl) m.taxIncl += Number(l.taxCents); }
+  };
+  for (const l of lines) {
+    addLine(M(home, l.month), l, !isOutOfState(l.shipState, settings.jurisdiction));
+    const st = otherState(l);
+    if (st) addLine(M(st, l.month), l, true);
   }
   for (const r of await getSalesTaxRefunds(db, dateFrom, dateTo)) {
-    const m = M(r.month); m.taxRefunded += toCents(r.taxRefunded); m.refunds += toCents(r.refunded);
+    for (const x of (r.byState && r.byState.length ? r.byState : [{ state: home, taxRefunded: r.taxRefunded, refunded: r.refunded }])) {
+      const m = M(x.state && x.state !== home && isOutOfState(x.state, settings.jurisdiction) ? x.state : home, r.month);
+      m.taxRefunded += toCents(x.taxRefunded); m.refunds += toCents(x.refunded);
+    }
   }
   const { results: untaxed } = await db.prepare(`
     SELECT e.id, e.expenseDate, e.description, e.vendor, e.amountCents, c.name AS category
     FROM expenses e JOIN expense_categories c ON c.id = e.categoryId
     WHERE e.deletedAt IS NULL AND c.useTaxable = 1 AND e.vendorChargedTax = 0 AND e.expenseDate >= ? AND e.expenseDate <= ?
     ORDER BY e.expenseDate`).bind(dateFrom.slice(0, 10), dateTo.slice(0, 10)).all();
+  // Use tax stays at the home rate, on the home return.
   const rate = Number(settings.rateBps) || 0;
   const useTaxItems = untaxed.map(e => {
     const tax = Math.sign(Number(e.amountCents)) * Math.round(Math.abs(Number(e.amountCents)) * rate / 10000);   // a refund reverses it to the cent
-    const m = M(String(e.expenseDate).slice(0, 7)); m.useTaxBase += Number(e.amountCents); m.useTax += tax;
+    const m = M(home, String(e.expenseDate).slice(0, 7)); m.useTaxBase += Number(e.amountCents); m.useTax += tax;
     return { id: Number(e.id), date: e.expenseDate, description: e.description, vendor: e.vendor || "", category: e.category,
       amount: fromCents(e.amountCents), useTax: fromCents(tax) };
   });
@@ -18931,10 +19449,21 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
       taxCollected: fromCents(m.tax), taxRefunded: fromCents(m.taxRefunded), useTaxablePurchases: fromCents(m.useTaxBase),
       useTax: fromCents(m.useTax), totalDue: fromCents(m.tax - m.taxRefunded + m.useTax), shipping: fromCents(m.shipping), rushFees: fromCents(m.rush) };
   };
-  const rows = Object.values(months).sort((a, b) => a.month.localeCompare(b.month));
-  const total = rows.reduce((t, m) => { for (const k of ["taxable", "tax", "taxIncl", "exempt", "interstate", "nonTaxable", "shipping", "rush", "taxRefunded", "refunds", "useTaxBase", "useTax"]) t[k] += m[k];
-    m.orders.forEach(o => t.orders.add(o)); return t; }, { month: "total", taxable: 0, tax: 0, taxIncl: 0, exempt: 0, interstate: 0, nonTaxable: 0, shipping: 0, rush: 0, taxRefunded: 0, refunds: 0, useTaxBase: 0, useTax: 0, orders: new Set() });
-  return { months: rows.map(out), total: out(total), useTaxItems, ratePct: rate / 100, jurisdiction: settings.jurisdiction || "" };
+  const returnOf = (st) => {
+    const rows = Object.values(buckets[st] || {}).sort((a, b) => a.month.localeCompare(b.month));
+    const total = rows.reduce((t, m) => { for (const k of ["taxable", "tax", "taxIncl", "exempt", "interstate", "nonTaxable", "shipping", "rush", "taxRefunded", "refunds", "useTaxBase", "useTax"]) t[k] += m[k];
+      m.orders.forEach(o => t.orders.add(o)); return t; }, blank("total"));
+    return { months: rows.map(out), total: out(total) };
+  };
+  // The home state first, then every listed state (a return is filed even with no sales), then any other state
+  // with tax in the range.
+  const listed = settings.states.map(x => stateCode(x.state)).filter(st => st && st !== home);
+  const extra = Object.keys(buckets).filter(st => st !== home && !listed.includes(st)).sort();
+  const homeReturn = returnOf(home);
+  const returns = [{ state: home, home: true, rateBps: rate, ratePct: rate / 100, ...homeReturn, useTaxItems }]
+    .concat([...listed, ...extra].map(st => { const bps = otherStateRate_(settings, st); return { state: st, home: false, rateBps: bps, ratePct: bps === null ? null : bps / 100, ...returnOf(st), useTaxItems: [] }; }));
+  // The top-level fields are the home state's return, as before.
+  return { months: homeReturn.months, total: homeReturn.total, useTaxItems, ratePct: rate / 100, jurisdiction: settings.jurisdiction || "", returns };
 }
 
 // ---- Tax packet (Reports → Tax packet): the few lists no other report has -----------------------
@@ -18946,7 +19475,23 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
 //   receivables    orders placed by the end date that still had money owing at the end date
 //   exempt         tax-exempt sales in the range, by shop, with whether a certificate is on file
 //   firstSaleDate  the first real (not test, not void) order ever — expenses before it may be start-up costs
-// dateFrom / dateTo are ISO times (the start and end of the days). Dollars out.
+// The Shop rate's home office for the tax packet — only when its "Include in the tax packet" is ticked (else null): the
+// method, square footage and share, a year's amounts by line (the typed costs, and the packet range's shared home
+// expenses by category) with their business share, and Schedule C line 30. Cents.
+async function taxPacketHomeOffice_(db, dateFrom, dateTo) {
+  const home = (await getShopRate(db).catch(() => ({}))).home;
+  if (!home || home.includeInTaxPacket !== true) return null;
+  const b = await homeOfficeBreakdown_(db, home, String(dateFrom).slice(0, 10), String(dateTo).slice(0, 10));
+  if (!(b.totalSqFt > 0)) return null;
+  const lines = [
+    ...b.costs.map(c => ({ label: c.label, kind: c.kind, yearlyCents: c.yearlyCents, businessCents: c.businessCents })),
+    ...b.sharedByCategory.map(c => ({ label: c.name, kind: "sharedExpenses", count: c.count, yearlyCents: c.cents, businessCents: c.businessCents })),
+  ];
+  return { method: b.method, share: b.share, sharePct: b.sharePct, sqFt: { total: b.totalSqFt, business: b.businessSqFt, simplified: b.simplifiedSqFt },
+    yearlyCents: b.yearlyCents, actualCents: b.actualCents, simplifiedCents: b.simplifiedCents, totalYearlyCents: b.totalYearlyCents,
+    lines, scheduleCLine: "30", scheduleCLabel: SCHEDULE_C_LINES["30"] };
+}
+// dateFrom / dateTo are ISO times (the start and end of the days). Dollars out (homeOffice: cents).
 export async function getTaxPacketExtras(db, dateFrom, dateTo) {
   const settings = await getSalesTaxSettings(db);
   const rate = Number(settings.rateBps) || 0;
@@ -19023,7 +19568,8 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
     certificateOnFile: !!r.certificate, certificateExpires: r.expires || "", certificateExpired: !!r.expires && String(r.expires).slice(0, 10) < end }));
 
   const first = await db.prepare("SELECT MIN(placedAt) AS d FROM orders WHERE isTest = 0 AND voidedAt IS NULL").first();
-  return { selfUsed, receivables, exempt, firstSaleDate: first && first.d ? String(first.d).slice(0, 10) : "",
+  const homeOffice = await taxPacketHomeOffice_(db, dateFrom, dateTo);
+  return { ...(homeOffice ? { homeOffice } : {}), selfUsed, receivables, exempt, firstSaleDate: first && first.d ? String(first.d).slice(0, 10) : "",
     ratePct: rate / 100, jurisdiction: settings.jurisdiction || "" };
 }
 
@@ -19067,13 +19613,14 @@ export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
       AND p.orderId IN (SELECT orderId FROM order_payments WHERE kind IN ('refund', 'dispute') AND receivedAt >= ? AND receivedAt <= ? AND voidedAt IS NULL)
     ORDER BY p.receivedAt, p.id
   `).bind(dateTo, dateFrom, dateTo).all());
-  const { jurisdiction } = await getSalesTaxSettings(db);
+  const settings = await getSalesTaxSettings(db);
   const byMonth = {}, cancelledLeft = byId_();
   for (const r of results) {
     const refund = Number(r.refundCents);
-    // Tax only on the taxable share of an in-state, non-exempt order — and never on the refund's
-    // shipping part (shipping isn't taxed; migrations/0035).
-    const rate = r.taxExempt || isOutOfState(r.shipState, jurisdiction) ? 0 : Number(r.taxRateBps) || 0;
+    // Tax only on the taxable share of a non-exempt order to a state the business collects in (the home state or a
+    // listed other state, at the order's own rate) — and never on the refund's shipping part (shipping isn't taxed;
+    // migrations/0035).
+    const rate = r.taxExempt || !collectsInState_(settings, r.shipState) ? 0 : Number(r.taxRateBps) || 0;
     const exclusive = taxMode_(r.taxMode) === "exclusive";
     let gross = Number(r.grossCents), taxable = Number(r.taxableCents);
     if (cancelledLeft[r.orderId] === undefined) {
@@ -19100,13 +19647,19 @@ export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
     // With every line cancelled the order has no tax left in "collected", so nothing more comes off either. (An
     // order with no lines at all keeps the old reading: the whole refund is taxable.)
     const taxablePart = gross > 0 ? Math.round(beyond * Math.min(taxable, gross) / gross) : Number(r.cancelledLines) > 0 ? 0 : beyond;
-    const m = (byMonth[r.month] = byMonth[r.month] || { month: r.month, refundCents: 0, taxCents: 0, count: 0 });
+    const m = (byMonth[r.month] = byMonth[r.month] || { month: r.month, refundCents: 0, taxCents: 0, count: 0, states: {} });
+    const taxBack = splitTaxInclusive(taxablePart, rate).taxCents;
     m.refundCents += refund;
-    m.taxCents += splitTaxInclusive(taxablePart, rate).taxCents;
+    m.taxCents += taxBack;
     m.count++;
+    // Which state's return it comes off (phase 10): a listed other state's, else the home state's.
+    const st = taxReturnState_(settings, r.shipState), ms = (m.states[st] = m.states[st] || { state: st, refundCents: 0, taxCents: 0, count: 0 });
+    ms.refundCents += refund; ms.taxCents += taxBack; ms.count++;
   }
   return Object.values(byMonth).sort((a, b) => a.month.localeCompare(b.month))
-    .map(m => ({ month: m.month, refunds: m.count, refunded: fromCents(m.refundCents), taxRefunded: fromCents(m.taxCents) }));
+    .map(m => ({ month: m.month, refunds: m.count, refunded: fromCents(m.refundCents), taxRefunded: fromCents(m.taxCents),
+      byState: Object.values(m.states).sort((a, b) => a.state.localeCompare(b.state))
+        .map(x => ({ state: x.state, refunds: x.count, refunded: fromCents(x.refundCents), taxRefunded: fromCents(x.taxCents) })) }));
 }
 
 // An audit entry's detail as stored: at most AUDIT_DETAIL_MAX_ bytes (review #100: the log keeps everything, so no

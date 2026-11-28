@@ -66,6 +66,11 @@ and the tax and shipping features are built around a US business (see [Region](#
   off each"), on the shop page, local sales and quotes. A product can also need a minimum number of
   pieces per online order, any sizes together.
 - Pickup orders get a Ready for pickup stage and an email telling the customer where to collect it.
+- An Orders board: every open order as a card in a column for its step, from not paid through design,
+  blanks, the run, packed and shipped to completed. Drag a card to the next step, or right-click it for the
+  Orders list's buttons; each role gets its own views (Production opens on what's ready to run, running,
+  made and packed), and managers can change the views and give them to roles. Order totals show only to
+  roles that see payments, on the board and on the Orders list.
 - Orders from another store: **Import orders…** on Orders reads an Etsy "Order Items" file, a Shopify
   orders export or a sheet of your own, matches each item to a product by SKU, and skips orders
   already imported.

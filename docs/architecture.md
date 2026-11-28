@@ -70,6 +70,8 @@ public/admin-capacity.js  the Capacity calendar: the week's grid, the planned jo
 public/admin-supplies.js  the Supplies page: stock, receiving, counting, history and the usage rules (loaded the same way)
 public/admin-timeclock.js the Timesheets page and the menu bar's Clock in / Clock out button (loaded the same way)
 public/admin-jobticket.js the printed job ticket and its Code 128 barcodes (`code128Svg`, pure) (loaded the same way)
+public/admin-board.js     the Orders board (`#orders/board`): columns, rows, cards, filters, the phone layout (loaded the same way)
+public/admin-board-views.js the board's views window, from the board's ⚙ Views and a role's Board views… (loaded the same way)
 public/admin.css          the admin panel's styles (loaded with admin.js)
 public/_headers           security headers and cache rules for every response
 public/vendor/pdfjs-5.6.205/  Mozilla's pdf.js, vendored, for reading vendor invoices
@@ -117,6 +119,8 @@ functions/_lib/           shared code
                             no database, no imports), and the check that every IIF transaction balances
   capacity.js               the capacity planner and the ship-date estimate (pure: no database, no imports;
                             orders.js and catalog.js hand it plain rows from db.js)
+  board.js                  the Orders board's steps, facts and the checks on a saved view (pure: no imports)
+  boardViews.js             the built-in board views and their seed (pure: no imports)
   …
 
 migrations/               every change to the database, in order
@@ -240,6 +244,19 @@ About fifty tables (`schema.sql`). The main groups:
   the other states collected in; `taxRateForState_` picks the rate), `emailSettings` (`readyForPickup`,
   `shipped`), and `shopRate.equipment`, `.people` and `.home` (`includeInTaxPacket` decides whether
   `getTaxPacketExtras` returns `homeOffice`).
+- **The Orders board** (migration 0124) — `board_views` (a view: its name and its definition as JSON —
+  columns, each a list of order steps optionally narrowed by facts, rows, filters, card fields, sort; `key`
+  names a built-in and is NULL for a view someone made; built-ins can be changed and reset, never deleted)
+  and `board_view_roles` (which roles have a view, and at most one default per role, by a unique partial
+  index; deleting a view or a role takes its rows). The built-ins are in `functions/_lib/boardViews.js` and
+  seeded by key, so an edited one keeps its edits. **Nothing about an order is stored for the board**:
+  `getBoardOrders` in `db.js` reads the open orders (at most 1,500, plus the last few days of closed ones
+  a view asks for) in a fixed number of queries and works out each one's step with `orderStep`, in the same
+  order as `homeOrderStage` — payment, then design, then blanks — so `HOME_OF_STEP[orderStep(o)]` in
+  `functions/_lib/board.js` is always Home's stage. Moves on the board call the same actions as the Orders
+  list; the one new one, `undoFulfillmentStage`, takes back a person's own step within 15 minutes (never
+  manufactured), checked against the audit log. Order totals go to the board only with `orders.payments`
+  read. The user's board prefs (last view, folded columns and rows) are kept on the user under `board`.
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no
   marketing email, and why: checkout, unsubscribe, reply or admin), `email_campaigns` (subject, theme,
   the design as blocks or HTML, who it's for, its discount, and draft → scheduled → sending → sent or

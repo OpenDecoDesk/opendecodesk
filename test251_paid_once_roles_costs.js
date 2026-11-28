@@ -133,7 +133,9 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   const perm = read("functions/api/admin-users.js");
   ok("nothing else on the tab is Full's on the server: only deleteRole asks for Full, and the tab's other actions are Edit's",
     /action === "deleteRole" \? \[\["settings\.users", "full"\]\] : \[\["settings\.users", "edit"\]\]/.test(perm) &&
-    [...tab.matchAll(/data-admin-action="(\w+)"/g)].map(m => m[1]).every(a => ["roleSelect_", "roleNew_", "roleCopy_", "roleSave_", "roleUndoChanges_", "loadRoles_", "roleDelete_"].includes(a)));
+    [...tab.matchAll(/data-admin-action="(\w+)"/g)].map(m => m[1]).every(a => ["roleSelect_", "roleNew_", "roleCopy_", "roleSave_", "roleUndoChanges_", "loadRoles_", "roleDelete_",
+      // Board views… (phase 12) only opens the views window; its own saves ask for orders.boardViews, not settings.users.
+      "roleBoardViews_"].includes(a)));
 
   // ---- 3. Read on Blanks: no money ---------------------------------------------------------------------------------
   console.log("\n=== Read on Blanks without costs.view: stock and details, no money ===");

@@ -333,6 +333,14 @@ Orders area: Admin and Manager in full, Back office edit, Production none. The *
 one of its own under Reports: Admin and Manager in full, Back office can read it, Production can't open
 it ([Net 30 terms and POs](#net-30-terms-and-pos) below).
 
+**Board views** — "Board views: create, edit and assign", in the Orders area — decides who changes the
+views of the orders board. Admin and Manager have it in full (make, change, delete, reset, and give views
+to roles); Back office and Production read, which lets them switch among the views given to their role.
+Using the board itself needs only order details at the read level. Order totals and balances, on the
+board and on the Orders list, show only with "Payments, discounts and refunds" at the read level, so
+Production doesn't see them. As with Customers, a role you made yourself, or a built-in one you have
+changed, starts without it ([The orders board](#the-orders-board) below).
+
 **Sales by…**, **Profit per job** and **QuickBooks export** are permissions of their own under Reports.
 Sales by… and Profit per job: Admin and Manager, nobody else; Profit per job, and the Profit box on an
 order, also need "Money, costs and margins (everywhere)". QuickBooks export: Admin and Manager in full, Back office can
@@ -443,6 +451,88 @@ for that role isn't shown at all (Production, for example, has no Leads menu).
 **Discount codes** and **Email campaigns** are pages of their own (the Marketing page and its tabs are
 gone). Old bookmarks still work: `#discounts/campaigns…` opens the same campaign at `#campaigns…`, and
 `#orders`, `#quotes`, `#giftcards`, `#customers` and `#runtransfer` open as before.
+
+## The orders board
+
+**Sales → Orders** starts its filter bar with a **List | Board** switch. **Board** (`#orders/board`) shows
+the open orders of every shop as cards, one column per step, left to right. It is another way of looking at
+the same orders: nothing is stored for the board, and each card's place is worked out from the order's own
+dates and payments every time the board loads, so it agrees with the Orders list, Home and the Run order.
+It refreshes every 90 seconds while it is on screen, and after anything you do on it. It needs "Order
+details, items and notes" at the read level; a role without that has no board.
+
+**Steps.** Each open order is at one step, in this order: not paid (or, for Net 30, PO needed or PO to
+check) → design (digitizing, proof to send, proof out, changes requested) → blanks to order → blanks ordered
+or waiting on the customer's garments → ready to run → in production → made → packed (to ship, for pickup,
+Ready for pickup) → shipped → delivered → completed. A downloads-only order goes from paid straight to
+"Digital, to close". **In production** means a piece started or made, or transfers applied, on the Run
+order. A switched-off feature skips its steps: no proof steps without Design approval, no digitizing
+without Run order and production, no garments step without Customer-supplied garments. A column whose
+steps can't happen is hidden.
+
+**Views.** A view sets the columns (each a list of steps, optionally only for some orders: rush, late,
+pay on delivery, Net 30, a balance due…), rows (by shop, due date, decoration, rush, payment or customer),
+the card's fields, the sort inside a column and starting filters. An order goes in the first column that
+takes it; one that no column takes is counted at the foot of the board ("3 open orders aren't on this
+view", with a list). A column can have a limit: over it, its heading shows "12 / 10" in amber, as a
+warning only. A card turns amber after a few days in the same step (3 unless the view says otherwise) and
+red at twice that. Completed orders show for the last 14 days, in a folded column; cancelled and voided
+orders show only with **Show cancelled** ticked. The built-in views:
+
+| View | Columns | Roles that have it |
+|---|---|---|
+| All steps | Not paid, Design, Blanks to order, Blanks ordered, Ready to run, In production, Made · to QA, Packed (one column; each card says Ship, Pickup or Digital), Shipped, Delivered · to close, Completed (14 days, folded) | Admin and Manager, who open on it |
+| Payments to chase | Not paid, no work; PO needed; PO to check; Working, pay on delivery; Delivered, balance due; Net 30 delivered, owed | Admin, Manager, Back office |
+| Back office | Not paid, PO to check, Proofs, Paid · order blanks, Blanks ordered, Garments to check in, In the shop, Ready to ship, Ready for pickup, Shipped · to close, Completed (7 days, folded) | Back office, which opens on it |
+| Production | Ready to run, In production, Made, QA'd and packed; rows by due date; no money | Production, which opens on it |
+| Coming up | Design, Blanks to order, Blanks ordered, Garments to check in (all folded) | Production |
+| Ship & pick up | Ready to ship, Packed for pickup, Ready for pickup, Shipped, Delivered | Production |
+
+The board opens on the view in the address (`#orders/board/<view>`), else the one you used last, else
+your role's. Your last view and the columns and rows you folded are kept with your account. **Production
+opens on the board**, in its Production view, after signing in; every other role opens on Home as before.
+
+**Moving a card.** Dragging a card to another column — or ⋯, a right-click or a long press, then **Move
+to…** — runs the same button as on the Orders list, with the same window, the same "when did it happen?"
+question and the same checks on the server. A drop up to three steps ahead runs each step in turn (asking
+first), and when there is more than one way there (Mark as paid or Pay on delivery, say) a **How?** window
+asks which. A column you can't drop on says why ("Blanks haven't been received yet"). The ⋯ menu has the Orders list's buttons for that order, as far as your role has them.
+Some things are never done by dragging: voids, cancelling a line, refunds, payments other than Mark as
+paid, rush, and moving a card into **In production** (start it on the Run order). If someone else
+changed the order since the board drew it, the move stops with "Changed by someone else" and the card is
+redrawn where it really is; the server also refuses a step that is already done ("Already QA'd and packed
+(Nov 28, 2026, 1:59 PM)."), on the Orders list too.
+
+**What can't be undone.** **Made** uses up the blanks and transfers and can never be taken back.
+**Shipped** and **Ready for pickup** email the customer, so the board offers no Undo for them (Dates…
+still clears the date, but not the email). A bought label is
+paid for. Payments are changed in 💰 Payments, not on the board. Otherwise, **a step you set yourself
+can be taken back for 15 minutes** (the Undo after a move), as long as nobody has changed the order's
+steps since and no later step is done. That works for Production too, which can't otherwise clear a date
+(Dates… needs the edit level of order details). A completed order is put back with **Reopen**. Every
+undo is in the audit log.
+
+**Money.** Column totals, a card's total and "Balance due" show only to a role with "Payments, discounts
+and refunds" at the read level (not Production, as it comes). **The Orders list follows the same rule:**
+without that permission it shows no order totals — the summary line above the list counts orders only,
+the Balance Due column shows "—", and a phone's order card has no total or balance due.
+
+**Changing the views.** **⚙ Views** on the board (with "Board views: create, edit and assign" at the
+edit level) opens the views window: the views on the left, with **New** and **Copy**; on the right the
+view's name and rows, its columns (steps, "only some orders", limit, amber after, days of closed orders,
+folded at first), card fields and starting filters, with a live count per column and warnings (a step on
+no column, a column hidden because its steps are switched off, a column an earlier one leaves empty). The edit level saves views. The full level also deletes a
+view someone made, puts a built-in view back as it came (**Reset to default**) and, on the **Roles** tab,
+gives views to roles: **Has this view** and **Opens first** (one per role). Built-in views can be changed
+and reset but never deleted. A role's own **Board views…** button under Settings → Users → Roles and
+permissions opens the same window on that role. Someone who can't assign views gets the view they make
+for their own role. Views for one person rather than a role are not built yet.
+
+**Home's counts** changed with the board: design now comes **before** blanks. An order that is paid but
+still waiting on digitizing or the customer's approval counts under Home's **Paid** tile until the design
+is done, then moves on to blanks; before, it counted under **Ready to run**. So Ready to run now counts
+only orders whose design is done and whose blanks are in hand. An order already made, shipped or delivered
+isn't moved back. Each Home tile is the sum of some of the board's steps, so the two always add up.
 
 ## Setup questions
 

@@ -229,7 +229,7 @@ const T = (d) => `2026-10-${String(d).padStart(2, "0")}T15:00:00.000Z`;
 
   console.log("\n=== An order with blanks and the customer's own garments: the blank roll-up waits for both ===");
   await place("MIX", [tee({ qty: 1 }), tee({ qty: 1, customerOwned: true, size: "M" })]);
-  q("UPDATE orders SET paid = 1 WHERE orderId = 'MIX'");
+  q("UPDATE orders SET paid = 1, digitizingCompleteAt = ? WHERE orderId = 'MIX'", T(4));   // design comes before blanks (phase 12)
   const [mixBlank, mixOwn] = q("SELECT id FROM order_items WHERE orderId = 'MIX' ORDER BY id").map(x => Number(x.id));
   o = await lib.getOrderById(d1, "MIX");
   ok("it has blank steps (one line uses a blank)", o.needsBlanks === true && same(o.ownGarments, { lines: 1, waiting: 1 }));

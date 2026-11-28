@@ -40,8 +40,9 @@ const at = (day) => day + "T12:00:00.000Z";
   await add("NEW1", "prime");
   await add("NEW2", "rec");
   await add("PAID1", "prime"); pay("PAID1");
-  await add("BLANK1", "rec"); pay("BLANK1"); set("BLANK1", ["blankOrderedAt"]);
-  await add("RUN1", "prime"); pay("RUN1"); set("RUN1", ["blankOrderedAt", "blankReceivedAt"]);
+  // A line with no product needs digitizing, and design comes before blanks (phase 12): the orders past "Paid" have it done.
+  await add("BLANK1", "rec"); pay("BLANK1"); set("BLANK1", ["digitizingCompleteAt", "blankOrderedAt"]);
+  await add("RUN1", "prime"); pay("RUN1"); set("RUN1", ["digitizingCompleteAt", "blankOrderedAt", "blankReceivedAt"]);
   await add("QA1", "prime"); pay("QA1"); set("QA1", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt"]);
   await add("SHIP1", "rec"); pay("SHIP1"); set("SHIP1", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt", "qaPackedAt"]);
   await add("GONE1", "rec"); pay("GONE1"); set("GONE1", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt", "qaPackedAt", "shippedAt"]);

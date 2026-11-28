@@ -594,7 +594,10 @@ The **Time clock** feature (Global settings → Features) is **off to start**. T
 - **Timesheets** (Settings → Timesheets; Admin and Manager): for a range of dates (this week to start) and
   one person or everyone, each person's shift minutes, job minutes and labor cost per day, and the
   entries themselves. An entry can be corrected (start, end, note; a job up to 24 hours, a shift up to 16)
-  or voided. **Export CSV** downloads them.
+  or voided. **Export CSV** downloads them. Two kinds of entry are marked **Check** for a manager to
+  correct: a job left running more than 12 hours when it was stopped (it is closed at the end of the
+  person's shift, or 12 hours after it started, and noted "Closed automatically — check the time"), and a
+  shift over 16 hours (clocking out always works, however long ago you clocked in).
 - **Labor in profit.** Profit per job counts **labor**: each closed job entry's minutes × its rate. With the
   Time clock off, labor stays at nothing and the report says "Labor is counted when the Time clock is on."
 

@@ -52,7 +52,7 @@
         <div id="tsSheet"><div class="cust-note">Loading…</div></div>
         <h3 class="cust-h">Entries</h3>
         <div id="tsEntries"><div class="cust-note">Loading…</div></div>
-        <div class="cust-note">A shift is the time between Clock in and Clock out; clocking out also ends any job still running. Job time is recorded from the Run order (Start to Done, Start to Mark made) and may overlap a shift. ${costs ? "Labor is job time × the person's hourly rate when the entry closed (Users → the person → Hourly rate); it is the labor in Profit per job." : ""}</div>
+        <div class="cust-note">A shift is the time between Clock in and Clock out; clocking out also ends any job still running. A job left running over 12 hours, or a shift over 16 hours, is marked Check for a manager to correct. Job time is recorded from the Run order (Start to Done, Start to Mark made) and may overlap a shift. ${costs ? "Labor is job time × the person's hourly rate when the entry closed (Users → the person → Hourly rate); it is the labor in Profit per job." : ""}</div>
       </div>`;
     const root = document.getElementById("tsPage");
     const $ = (sel) => root.querySelector(sel);
@@ -96,7 +96,7 @@
         <thead><tr><th>Person</th><th>Kind</th><th>Started</th><th>Ended</th><th class="cust-num">Time</th><th>Job</th>${costs ? `<th class="cust-num">Rate</th>` : ""}<th>Note</th>${canEdit ? "<th></th>" : ""}</tr></thead>
         <tbody>${entries.map((e, i) => { const m = minutesOf(e); return `<tr class="${e.voidedAt ? "cust-row-archived" : ""}">
           <td class="stack-title">${escapeHtml(nameOf(e.userId, e.userName || e.name))}</td>
-          <td>${escapeHtml(KIND[e.kind] || e.kind || "")}${e.voidedAt ? ` <span class="cust-tag">Void</span>` : ""}</td>
+          <td>${escapeHtml(KIND[e.kind] || e.kind || "")}${e.voidedAt ? ` <span class="cust-tag">Void</span>` : ""}${e.check && !e.voidedAt ? ` <span class="cust-tag ts-check" title="${escapeHtml(e.check)}">Check</span>${String(e.note || "").includes(e.check) ? "" : `<div class="cap-sub">${escapeHtml(e.check)}</div>`}` : ""}</td>
           <td>${escapeHtml(when(e.startedAt))}</td>
           <td>${e.endedAt ? escapeHtml(when(e.endedAt)) : e.voidedAt ? "—" : `<span class="cust-tag ts-running">Running</span>`}</td>
           <td class="cust-num">${m == null ? "—" : fmtMin(m)}</td>

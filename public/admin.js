@@ -1677,6 +1677,17 @@ async function refreshAdminMe_(){
     }
   }catch(e){ /* keep what we had */ }
 }
+// What the menu needs to be right the first time it is drawn after sign-in, asked once and side by side (each only
+// when it can matter; a failure leaves the item out): whether any transfer is still in stock (Transfers stays in
+// Inventory with DTF off — getDecorationSettings, cached a minute) and whether Email campaigns can open (Leads →
+// Email campaigns — getCampaignStatus, once per page load).
+async function navSignInLoads_(){
+  const asks = [];
+  const decoKnown = Array.isArray(window._decorationTypes) || (typeof siteDecorations !== "undefined" && Array.isArray(siteDecorations));
+  if (typeof window._transferStockLeft !== "boolean" && (!decoKnown || !decorationIsOn_("dtf")) && adminItemOn_(adminPageItem_("transfers"))) asks.push(loadDecorationTypes_());
+  if (window._campaignsReady == null && navCampaignsMayShow_()) asks.push(dcCampaignsOn_());
+  if (asks.length) await Promise.all(asks.map(p => Promise.resolve(p).catch(() => null)));
+}
 async function loadAdminOrgList(){
   const panel = document.getElementById("adminPanel");
   if(!adminKey){
@@ -1713,6 +1724,7 @@ async function loadAdminOrgList(){
     // Who is signed in, from the server — not only the copy this browser kept at sign-in, which can be
     // missing (an older sign-in) or out of date. The menu, links and buttons follow this role.
     await refreshAdminMe_();
+    await navSignInLoads_();
     renderAdminNav();
     if (adminFeatureOn_("shipping")) fetchBoxPresets(); // warm cache in background; sync loadBoxPresets() reads from it
     adminDesktopBackupNudge_();
@@ -3274,8 +3286,9 @@ function adminNavTopGroups_(){
     .filter(g => g.items.length);
 }
 // Whether the menu shows Email campaigns, without waiting: the answer dcCampaignsOn_ last gave (window._campaignsReady).
-// The menu doesn't ask on every page: the question goes when a dropdown or the phone sheet is first opened
-// (navAskCampaigns_), or when Discount codes or Email campaigns is opened, and a yes redraws the menu as it was.
+// The menu doesn't ask on every page: the question goes once at sign-in (navSignInLoads_, before the menu is first
+// drawn), else when a dropdown or the phone sheet is first opened (navAskCampaigns_), or when Discount codes or Email
+// campaigns is opened, and a yes redraws the menu as it was.
 function navCampaignsMayShow_(){ return adminFeatureOn_("emailCampaigns") && adminCan_("discounts.campaigns", "read") && adminCanOpen_("campaigns"); }
 function navCampaignsOn_(){ return navCampaignsMayShow_() && window._campaignsReady === true; }
 function navAskCampaigns_(){

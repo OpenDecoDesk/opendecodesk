@@ -169,7 +169,7 @@ function take_(book, pool, need, fromIdx) {
   return { allocations, left };
 }
 // Places one job on the book; the job's computed fields.
-function placeJob_(book, job, s, startIdx, warn) {
+function placeJob_(book, job, s, startIdx, warn, typeLabels = {}) {
   const { peopleMinutes, machineMinutes } = jobMinutes(job, s);
   const peopleChunks = chunksFor(peopleMinutes, s.chunkMinutes), machineChunks = chunksFor(machineMinutes, s.chunkMinutes);
   const type = job.type || (Array.isArray(job.types) && job.types[0]) || "embroidery";
@@ -181,7 +181,7 @@ function placeJob_(book, job, s, startIdx, warn) {
     else { const t = take_(book, people, peopleChunks, startIdx); allocations.push(...t.allocations); left += t.left; }
   }
   if (machineChunks > 0) {
-    if (!machines.length) warn("No machine set up for " + type);
+    if (!machines.length) warn("No machine set up for " + ((typeLabels && typeof typeLabels[type] === "string" && typeLabels[type]) || type));
     else { const t = take_(book, machines, machineChunks, startIdx); allocations.push(...t.allocations); left += t.left; }
   }
   const plannedDays = [...new Set(allocations.map(a => a[1]))].sort();
@@ -207,7 +207,8 @@ const weeksWord_ = (r) => r.replace(/next 1 weeks$/, "next week");
 //   jobs (in plan order): the job's own fields plus peopleMinutes, machineMinutes, peopleChunks, machineChunks,
 //   resourceIds, plannedDays, allocations ([resourceId, day, chunks]…), finishDay ("" when unplaceable), dueDate, late,
 //   unplaceable, reason.
-export function planCapacity({ jobs = [], resources = [], exceptions = [], settings = null, startDay = "", days = 0, today = "" } = {}) {
+//   typeLabels: { typeKey: "Label" } for the warnings ("No machine set up for Screen print"); a key without one is used as is.
+export function planCapacity({ jobs = [], resources = [], exceptions = [], settings = null, startDay = "", days = 0, today = "", typeLabels = {} } = {}) {
   const s = normalizeCapacitySettings(settings);
   const planFrom = DAY_RE_.test(today) ? today : DAY_RE_.test(startDay) ? startDay : "";
   const winFrom = DAY_RE_.test(startDay) ? startDay : planFrom;
@@ -221,7 +222,7 @@ export function planCapacity({ jobs = [], resources = [], exceptions = [], setti
   const startIdx = Math.max(0, book.days.indexOf(planFrom));
   const warnings = [], warn = (w) => { if (!warnings.includes(w)) warnings.push(w); };
   const out = (jobs || []).filter(Boolean).slice().sort(jobOrder).map(j => {
-    const p = placeJob_(book, j, s, startIdx, warn);
+    const p = placeJob_(book, j, s, startIdx, warn, typeLabels);
     p.reason = weeksWord_(p.reason);
     return { ...j, id: j.id ?? (j.orderId + "#" + j.itemId), orderId: j.orderId, itemId: j.itemId, ...p };
   });

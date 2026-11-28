@@ -20420,18 +20420,52 @@ async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at) {
 // feature is on). A closed entry keeps the person's hourly rate at that moment (rateCents), so a later raise never
 // changes past labor. Labor = minutes × rate ÷ 60.
 const TIME_SHIFT_MAX_MIN_ = 16 * 60, TIME_JOB_MAX_MIN_ = 24 * 60;
+// A job entry closed automatically (Done on the Run order, Clock out) more than 12 hours after it started was left
+// running: it closes at the end of the person's shift if that closed earlier, else 12 hours after the start, with
+// TIME_AUTO_NOTE_ so Timesheets asks a manager to check it.
+const TIME_JOB_AUTO_MAX_MIN_ = 12 * 60;
+const TIME_AUTO_NOTE_ = "Closed automatically — check the time";
 // Minutes between an entry's start and end (0 while open), not rounded.
 function timeEntryMinutes_(r) {
   const a = Date.parse(r && r.startedAt), b = Date.parse(r && r.endedAt);
   return Number.isFinite(a) && Number.isFinite(b) && b > a ? (b - a) / 60000 : 0;
+}
+// Why Timesheets should ask a manager to look at an entry, or "": a job closed automatically, a shift over 16 hours.
+function timeEntryCheck_(r) {
+  if (!r || r.voidedAt || !r.endedAt) return "";
+  if (r.kind === "job" && String(r.note || "").includes(TIME_AUTO_NOTE_)) return TIME_AUTO_NOTE_;
+  if (r.kind === "shift" && timeEntryMinutes_(r) > TIME_SHIFT_MAX_MIN_) return "Over 16 hours — check the time";
+  return "";
 }
 const timeEntryRow_ = (r) => {
   const minutes = timeEntryMinutes_(r), rate = r.rateCents == null ? null : Number(r.rateCents);
   return { id: Number(r.id), userId: Number(r.userId), userName: r.userName == null ? undefined : (r.userName || r.userEmail || ""), kind: r.kind,
     startedAt: r.startedAt, endedAt: r.endedAt || null, orderId: r.orderId || null, itemId: r.itemId == null ? null : Number(r.itemId),
     runId: r.runId == null ? null : Number(r.runId), rateCents: rate, note: r.note || "", editedBy: r.editedBy || "", voidedAt: r.voidedAt || null,
-    minutes: Math.round(minutes), laborCents: r.kind === "job" && r.endedAt && rate != null ? Math.round(minutes * rate / 60) : 0 };
+    minutes: Math.round(minutes), laborCents: r.kind === "job" && r.endedAt && rate != null ? Math.round(minutes * rate / 60) : 0,
+    check: timeEntryCheck_(r) };
 };
+// Statements that close open job entries (rows with id, userId, startedAt, note) at `when`, each at its person's rate
+// now. One left running more than 12 hours closes at the end of that person's shift if it closed earlier (within a
+// day of the start), else 12 hours after its start, and gets TIME_AUTO_NOTE_. Each statement changes 1 row or none.
+async function jobCloseStmts_(db, rows, when) {
+  const stmts = [];
+  for (const r of rows || []) {
+    let end = when < r.startedAt ? r.startedAt : when, note = r.note || "";
+    if (timeEntryMinutes_({ startedAt: r.startedAt, endedAt: end }) > TIME_JOB_AUTO_MAX_MIN_) {
+      const s = await db.prepare(`SELECT MIN(endedAt) AS e FROM time_entries WHERE userId = ? AND kind = 'shift' AND voidedAt IS NULL
+          AND endedAt IS NOT NULL AND endedAt > ? AND endedAt < ?`).bind(Number(r.userId), r.startedAt, end).first();
+      const shiftEnd = s && s.e ? floorIso_(s.e) : null;
+      end = shiftEnd && timeEntryMinutes_({ startedAt: r.startedAt, endedAt: shiftEnd }) <= TIME_JOB_MAX_MIN_
+        ? shiftEnd : new Date(Date.parse(r.startedAt) + TIME_JOB_AUTO_MAX_MIN_ * 60000).toISOString();
+      if (!note.includes(TIME_AUTO_NOTE_)) note = (note ? note.slice(0, 300 - TIME_AUTO_NOTE_.length - 3) + " · " : "") + TIME_AUTO_NOTE_;
+    }
+    stmts.push(db.prepare(`UPDATE time_entries SET endedAt = ?, note = ?, rateCents = (SELECT hourlyRateCents FROM users WHERE id = time_entries.userId)
+        WHERE id = ? AND kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL`).bind(end, note, Number(r.id)));
+  }
+  return stmts;
+}
+const changedRows_ = (res) => (res || []).reduce((t, x) => t + (Number(x && x.meta && x.meta.changes) || 0), 0);
 const TIME_COLS_ = "t.id, t.userId, t.kind, t.startedAt, t.endedAt, t.orderId, t.itemId, t.runId, t.rateCents, t.note, t.editedBy, t.voidedAt";
 async function timeEntryById_(db, id) {
   const r = await db.prepare(`SELECT ${TIME_COLS_}, u.name AS userName, u.email AS userEmail FROM time_entries t LEFT JOIN users u ON u.id = t.userId WHERE t.id = ?`).bind(Number(id)).first();
@@ -20473,23 +20507,24 @@ export async function clockIn(db, { userId, at = null, note = "" } = {}) {
   } catch (e) { if (/UNIQUE/i.test(String(e && e.message))) return { error: "You're already clocked in." }; throw e; }
 }
 // Clock out now (or at `at`, never before the clock-in): closes the shift and every job entry the person still has
-// open, each at their rate now. Refused when not clocked in. → { shift, closedJobs } or { error }.
+// open, each at their rate now (a job left running over 12 hours is capped: jobCloseStmts_). Refused when not clocked
+// in. A shift over 16 hours is still closed — never left stuck — and Timesheets flags it for a manager to fix.
+// → { shift, closedJobs } or { error }.
 export async function clockOut(db, { userId, at = null } = {}) {
   const shift = await openShift_(db, userId);
   if (!shift) return { error: "You're not clocked in." };
   const when = floorIso_(at);
   if (!when) return { error: "That isn't a date and time." };
   if (when < shift.startedAt) return { error: "That's before you clocked in." };
-  if (timeEntryMinutes_({ startedAt: shift.startedAt, endedAt: when }) > TIME_SHIFT_MAX_MIN_)
-    return { error: "That shift is over 16 hours — ask a manager to fix it on Timesheets." };
-  const rate = "(SELECT hourlyRateCents FROM users WHERE id = ?)", end = "CASE WHEN ? < startedAt THEN startedAt ELSE ? END";
+  const { results: openJobs } = await db.prepare("SELECT id, userId, startedAt, note FROM time_entries WHERE userId = ? AND kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL")
+    .bind(Number(userId)).all();
+  const jobs = await jobCloseStmts_(db, openJobs, when);
   const res = await db.batch([
-    db.prepare(`UPDATE time_entries SET endedAt = ${end}, rateCents = ${rate} WHERE userId = ? AND kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL`)
-      .bind(when, when, Number(userId), Number(userId)),
-    db.prepare(`UPDATE time_entries SET endedAt = ?, rateCents = ${rate} WHERE id = ? AND endedAt IS NULL`).bind(when, Number(userId), Number(shift.id)),
+    ...jobs,
+    db.prepare(`UPDATE time_entries SET endedAt = ?, rateCents = (SELECT hourlyRateCents FROM users WHERE id = ?) WHERE id = ? AND endedAt IS NULL`).bind(when, Number(userId), Number(shift.id)),
   ]);
-  if (!tookRow_(res[1])) return { error: "You're not clocked in." };
-  return { shift: await timeEntryById_(db, shift.id), closedJobs: Number(res[0] && res[0].meta && res[0].meta.changes) || 0 };
+  if (!tookRow_(res[res.length - 1])) return { error: "You're not clocked in." };
+  return { shift: await timeEntryById_(db, shift.id), closedJobs: changedRows_(res.slice(0, jobs.length)) };
 }
 // { clockedIn, shift (the open one, or null), openJobs: [the person's open job entries] } — all empty on a database
 // from before migrations/0122.
@@ -20525,19 +20560,23 @@ export async function startJobTime_(db, { userId, orderId = null, itemId = null,
   return { entry: await timeEntryById_(db, r.meta.last_row_id) };
 }
 // Closes the open job entries of that job — whoever opened them (the job is done, whoever marks it), each at its
-// person's rate; with voidIt (an undone Start) they are voided instead. → { closed }.
+// person's rate (one left running over 12 hours is capped: jobCloseStmts_); with voidIt (an undone Start) they are
+// voided instead. → { closed }.
 export async function stopJobTime_(db, { userId = null, orderId = null, itemId = null, runId = null, at = null, voidIt = false } = {}) {
   const job = await timeJobOf_(db, { orderId, itemId, runId });
   if (!job) return { closed: 0 };
   const when = floorIso_(at) || new Date().toISOString();
   const same = job.runId != null ? "runId = ?" : "orderId = ? AND runId IS NULL AND COALESCE(itemId, -1) = COALESCE(?, -1)";
   const sameB = job.runId != null ? [job.runId] : [job.orderId, job.itemId];
-  const r = voidIt
-    ? await db.prepare(`UPDATE time_entries SET voidedAt = ?, editedBy = ? WHERE kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL AND ${same}`)
-      .bind(when, userId != null ? String(userId) : "", ...sameB).run()
-    : await db.prepare(`UPDATE time_entries SET endedAt = CASE WHEN ? < startedAt THEN startedAt ELSE ? END, rateCents = (SELECT hourlyRateCents FROM users WHERE id = time_entries.userId)
-        WHERE kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL AND ${same}`).bind(when, when, ...sameB).run();
-  return { closed: Number(r && r.meta && r.meta.changes) || 0 };
+  if (voidIt) {
+    const r = await db.prepare(`UPDATE time_entries SET voidedAt = ?, editedBy = ? WHERE kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL AND ${same}`)
+      .bind(when, userId != null ? String(userId) : "", ...sameB).run();
+    return { closed: Number(r && r.meta && r.meta.changes) || 0 };
+  }
+  const { results } = await db.prepare(`SELECT id, userId, startedAt, note FROM time_entries WHERE kind = 'job' AND endedAt IS NULL AND voidedAt IS NULL AND ${same}`)
+    .bind(...sameB).all();
+  const stmts = await jobCloseStmts_(db, results, when);
+  return { closed: stmts.length ? changedRows_(await db.batch(stmts)) : 0 };
 }
 // Entries that started between two business days (inclusive), oldest first; one person's or everyone's. Voided ones
 // are listed too (voidedAt set). → { entries } or { error }.

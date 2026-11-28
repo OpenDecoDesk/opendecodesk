@@ -243,13 +243,16 @@ test.describe("users and roles", () => {
     const page = await as("production");
     await openAdmin(page, "home");
     // Phase 9's menu: Orders is in the Sales dropdown, so the row shows Sales; Orders is one of its items.
-    for (const name of ["Home", "Run Order", "Sales ▾", "Production ▾", "Settings ▾"]) {
+    // Phase 9 also gives Production Inventory → Supplies (supplies.stock), and nothing else in Inventory.
+    for (const name of ["Home", "Run Order", "Sales ▾", "Production ▾", "Inventory ▾", "Settings ▾"]) {
       await expect(menu(page).getByRole("button", { name, exact: true })).toBeVisible();
     }
     await expect(menu(page).locator('.admin-nav-row button[data-h="orders"]')).toHaveCount(1);
-    for (const name of ["Manage catalog", "Catalog ▾", "Inventory ▾", "Finance ▾", "Reports ▾"]) {
+    for (const name of ["Manage catalog", "Catalog ▾", "Finance ▾", "Reports ▾"]) {
       await expect(menu(page).getByRole("button", { name, exact: true })).toHaveCount(0);
     }
+    await expect(menu(page).locator('.admin-nav-row button[data-h="supplies"]')).toHaveCount(1);
+    for (const h of ["inventory", "blankorder", "transfers"]) await expect(menu(page).locator(`.admin-nav-row button[data-h="${h}"]`)).toHaveCount(0);
     await menu(page).getByRole("button", { name: "Settings ▾" }).click();
     await expect(menu(page).getByRole("button", { name: "Users", exact: true })).toHaveCount(0);
     await expect(menu(page).getByRole("button", { name: "Security (2FA)" })).toBeVisible();

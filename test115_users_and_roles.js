@@ -324,7 +324,7 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   ok("Global settings is hidden from Back office and Production; a manager can open it to read", !of("staff").adminCanOpen_("settings") && !of("production").adminCanOpen_("settings") && of("manager").adminCanOpen_("settings") && !of("manager").adminCan_("settings.global", "edit") &&
     !adminJs.includes("globalSettingsReadOnly_"));
   ok("the page asks the server who is signed in, and what they may do, before drawing the menu (a missing or stale copy can't show everything)",
-    /await refreshAdminMe_\(\);\s*renderAdminNav\(\);/.test(cut("async function loadAdminOrgList(){", "function renderPickerOrgButtons")) && /action: "me"/.test(cut("async function refreshAdminMe_(){", "async function loadAdminOrgList(){")) &&
+    /await refreshAdminMe_\(\);\s*(await navSignInLoads_\(\);\s*)?renderAdminNav\(\);/.test(cut("async function loadAdminOrgList(){", "function renderPickerOrgButtons")) && /action: "me"/.test(cut("async function refreshAdminMe_(){", "async function loadAdminOrgList(){")) &&
     /adminPerms = data\.permissions;/.test(cut("async function refreshAdminMe_(){", "async function loadAdminOrgList(){")) && /adminMe = null;\n  adminPerms = null;/.test(adminJs));
   ok("sign-in only takes someone who can change Global settings there to finish setup; the 'turned off' page only offers it to whoever can open it", /if \(!adminCanOpen_\("settings"\)\) return;/.test(cut("async function openSettingsIfSetupIncomplete_", "function renderPickerOrgButtons")) &&
     /\$\{adminCanOpen_\("settings"\) \? `<button class="admin-btn" data-admin-action="goSettings_">Open Global settings<\/button>` : ""\}/.test(adminJs));

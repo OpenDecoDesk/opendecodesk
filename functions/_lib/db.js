@@ -18348,7 +18348,7 @@ function parseOrder_(row, items, payments, labels) {
     readyEmailAt: row.readyEmailAt || "",           // …and when its pickup email last went out
     // Collected by the customer, not shipped (isPickupOrder_): the Orders page's "Ready for pickup" / "Picked up".
     pickup: isPickupOrder_({ shippingAddress: row.shippingAddress, trackingNumber: row.trackingNumber, shippingMethod: row.shippingMethod, labels,
-      digitalOnly: (items || []).some(it => !it.cancelDate) && (items || []).filter(it => !it.cancelDate).every(it => it.digital) }),
+      digitalOnly: items.some(it => !it.cancelDate) && items.filter(it => !it.cancelDate).every(it => it.digital) }),
     shippedAt: row.shippedAt || "",
     deliveredAt: row.deliveredAt || "",
     completedAt: row.completedAt || "",

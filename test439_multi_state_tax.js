@@ -402,6 +402,18 @@ const refusal = async (p) => { try { await p; return ""; } catch (e) { return (e
     ok("refunds by state: Indiana's on IN, Illinois's and Ohio's on the home return", ref.length === 1 &&
       same(ref[0].byState, [{ state: "IL", refunds: 2, refunded: 71.25, taxRefunded: 1.25 }, { state: "IN", refunds: 1, refunded: 21.4, taxRefunded: 1.4 }]));
     ok("…the month's totals add the states together", ref[0].refunds === 3 && ref[0].taxRefunded === 2.65);
+    // A refund of the Wisconsin order (taxed at 5%, the state since taken off the list) follows its tax: $21.00 back
+    // takes $1.00 of tax off Wisconsin's return, not the home return.
+    r1._raw.exec("INSERT INTO order_payments (orderId, amountCents, receivedAt, note, kind) VALUES ('R-WI', -2100, '2026-10-23T12:00:00.000Z', 'wi-refund', 'refund')");
+    {
+      const refWi = (await L.getSalesTaxRefunds(r1, FROM, TO))[0].byState.find(x => x.state === "WI");
+      ok("a refund of an order taxed in a state since removed comes off that state, at the order's rate ($1.00 of $21.00)",
+        !!refWi && refWi.refunds === 1 && refWi.refunded === 21 && refWi.taxRefunded === 1);
+      const R2 = Object.fromEntries((await L.getSalesTaxReturn(r1, FROM, TO)).returns.map(r => [r.state, r]));
+      ok("…on Wisconsin's return, beside the sale's tax ($5 − $1 = $4 due), and the home return's refund unchanged ($1.25)",
+        R2.WI.total.taxRefunded === 1 && R2.WI.total.totalDue === 4 && R2.IL.total.taxRefunded === 1.25);
+    }
+    r1._raw.exec("DELETE FROM order_payments WHERE note = 'wi-refund'");
 
     // With no home state: the one return holds everything, filed under no state.
     const r2 = await createD1();

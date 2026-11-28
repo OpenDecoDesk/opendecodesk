@@ -186,6 +186,8 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     r = await stage("RS-1", "readyForPickup");
     ok("marking it ready again is accepted but sends nothing more (the email goes once)", r.status === 200 && sentTo("RS-1").length === 1
       && (await L.getOrderById(d1, "RS-1")).readyEmailAt === o1.readyEmailAt);
+    ok("…and keeps the first Ready for pickup time (no new date without a chosen time)",
+      row("SELECT readyForPickupAt FROM orders WHERE orderId='RS-1'").readyForPickupAt === "2026-11-12T06:15:00.000Z");
     ok("…the step's own result says whether this call made it ready",
       (await L.setFulfillmentStage(d1, "RS-1", "readyForPickup", { at: "2026-11-12T06:15:00.000Z" })).changed === false);
 

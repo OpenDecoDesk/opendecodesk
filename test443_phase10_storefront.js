@@ -503,6 +503,22 @@ const txt = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : null;
     await wait(() => p.chips().length === 0);
     ok("the last code taken off: the codes list is gone, no free shipping row", !d.querySelector(".inv-codes") && !p.rows().some(r => /^Free shipping/.test(r)));
     ok("…and the focus goes to the code box (\"Have a discount code?\")", !!$("invCode") && d.activeElement === $("invCode") && txt(d.querySelector('label[for="invCode"]')) === "Have a discount code?");
+    ok("the invoice's date is the day it was placed on the business's calendar (Chicago: November 2, not the UTC November 3)",
+      /· November 2, 2026$/.test(txt(d.querySelector(".inv-sub"))));
+  }
+  {
+    // The last code taken off while the delivery is still to choose: the card button is disabled and there's no code
+    // box, so the focus goes to the page's heading.
+    const I = await invoiceOrder(["SAVE10"]);
+    d1.q("UPDATE order_invoices SET deliveryChosenAt = NULL, deliveryChoice = '' WHERE orderId = ?", I.orderId);
+    const p = await invPage(I.token);
+    const { d, $ } = p;
+    ok("(the delivery still to choose: the card button disabled, no code box)", !!$("invPayCard") && $("invPayCard").disabled && !$("invCode") && p.removes().length === 1);
+    p.removes()[0].click();
+    await wait(() => p.chips().length === 0);
+    const h1 = d.querySelector(".inv h1");
+    ok("…the last code taken off: the focus goes to the page's heading (tabindex -1), not the disabled card button",
+      !!h1 && d.activeElement === h1 && h1.getAttribute("tabindex") === "-1" && p.status() === "Code removed.");
   }
   {
     // The server's refusals and failures, in the alert line under the codes; the codes stay.
@@ -562,6 +578,8 @@ const txt = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : null;
     ok("…from two: \"Free shipping (codes SHIPFREE, SHIP2)\"", rows({ shippingOff: 8, shippingOffCodes: ["SHIPFREE", "SHIP2"] }) === "Free shipping (codes SHIPFREE, SHIP2) −$8.00");
     ok("…an older quote without them: \"Free shipping\"", rows({ shippingOff: 8 }) === "Free shipping −$8.00" && rows({ shippingOff: 8, shippingOffCodes: [""] }) === "Free shipping −$8.00");
     ok("…no free shipping: no row", rows({ shippingOff: 0, shippingOffCodes: ["SHIPFREE"] }) === "");
+    ok("…a missing code (null) in the list is left out, never \"(code null)\"", rows({ shippingOff: 8, shippingOffCodes: [null, "SHIPFREE"] }) === "Free shipping (code SHIPFREE) −$8.00" &&
+      rows({ shippingOff: 8, shippingOffCodes: [null] }) === "Free shipping −$8.00");
   }
 
   finished = true;

@@ -217,9 +217,9 @@ ok("the test workflow runs the scan in strict mode", /scan-private\.sh --strict/
   // time limit, so a hang ends the run instead of holding it for GitHub's six hours.
   const twJob = (name) => (tw.match(new RegExp("\\n  " + name + ":\\n((?:    .*\\n|\\s*\\n)+)")) || [])[1] || "";
   const unit = twJob("test"), e2e = twJob("e2e");
-  ok("the test job has a 20-minute limit", /^    timeout-minutes: 20\b/m.test(unit));
-  ok("an e2e job with a 45-minute limit installs Chromium with its system libraries and runs `npm run e2e` one file at a time with CI set",
-    /^    timeout-minutes: 45\b/m.test(e2e) && /^      - run: npm ci\b/m.test(e2e) && /^      - run: npx playwright install --with-deps chromium\b/m.test(e2e) &&
+  ok("the test job has a 35-minute limit", /^    timeout-minutes: 35\b/m.test(unit));
+  ok("an e2e job with a 60-minute limit installs Chromium with its system libraries and runs `npm run e2e` one file at a time with CI set",
+    /^    timeout-minutes: 60\b/m.test(e2e) && /^      - run: npm ci\b/m.test(e2e) && /^      - run: npx playwright install --with-deps chromium\b/m.test(e2e) &&
     /^      - run: npm run e2e\n        env:\n(?:          .*\n)*?          E2E_WORKERS: "1"/m.test(e2e) && /^          CI: "1"/m.test(e2e) &&
     e2e.indexOf("npm ci") < e2e.indexOf("playwright install") && e2e.indexOf("playwright install") < e2e.indexOf("npm run e2e"));
   ok("…on the same Node as the test job", (unit.match(/node-version: (\S+)/) || [])[1] === "22" && (e2e.match(/node-version: (\S+)/) || [])[1] === "22");

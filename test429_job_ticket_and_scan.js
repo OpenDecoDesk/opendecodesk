@@ -239,7 +239,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
           { location: "Left chest", type: "embroidery", graphic: "Crest", design: { name: "Club Logo", stitchCount: 8250, threadColors: [{ brand: "Example", code: "1801", name: "Red" }, "Example 1802 White"] } },
           { location: "Back", type: "screenprint", graphic: "Big crest", inkColors: ["Red", { name: "Navy" }] },
           { location: "Sleeve", type: "dtf", designName: "Flag", stitchCount: 0, ink: "Full colour" },
-          { location: "Neck", type: "vinyl", threadColors: ["Own thread"], design: { name: "Ignored", threadColors: ["Not used"] } }] },
+          { location: "Neck", type: "vinyl", threadColors: ["Own thread"], design: { name: "Ignored", threadColors: ["Not used"] } }, null] },
       { itemId: 8, name: "Club Cap", sizes: [{ size: "S/M", qty: 4 }, { size: "L/XL", qty: 6 }], blankName: "Cap 112", notes: "Low profile",
         productDesigns: [{ name: "Cap Logo", placement: "Front", stitchCount: 12000, threadColors: ["Example 1801 Red"] }, null],
         lineDesigns: [{ location: "Side", fileName: "", stitchCount: 2400, threadColors: [], notes: "Name only" }, null] },
@@ -250,7 +250,8 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
   ok("its title is 'Job ticket — order CLUB-1001' with RUSH marked", text(holder.querySelector(".jt-title")) === "Job ticket — order CLUB-1001 RUSH" && !!holder.querySelector(".jt-title .jt-rush"));
   const factsOf = (el) => Object.fromEntries([...el.querySelectorAll(".jt-facts tr")].map(tr => [text(tr.querySelector("th")), text(tr.querySelector("td"))]));
   const facts = factsOf(holder);
-  ok("the facts: customer (as text), placed and due in the business's zone (America/Chicago), and the notes", facts.Customer === "Pat <b>Example</b>" && facts.Placed === "1/4/2026" && facts.Due === "2/10/2026" && facts.Notes === "Fold, don't hang" && !holder.querySelector(".jt-facts b"));
+  ok("the facts: customer (as text), placed and due in the business's zone (America/Chicago)", facts.Customer === "Pat <b>Example</b>" && facts.Placed === "1/4/2026" && facts.Due === "2/10/2026" && !holder.querySelector(".jt-facts b"));
+  ok("no Notes row, even for an answer carrying notes (orders keep none)", same(Object.keys(facts), ["Customer", "Placed", "Due"]) && !/Fold, don't hang/.test(text(holder)));
   ok("the due date is bold", holder.querySelector(".jt-facts strong") && text(holder.querySelector(".jt-facts strong")) === "2/10/2026");
   ok("the order's barcode holds its order number", holder.querySelector(".jt-head .jt-code svg").getAttribute("aria-label") === "Barcode CLUB-1001");
   ok("each line is numbered with its product and colour", text(lines[0].querySelector(".jt-line-title")) === "1. Club Tee — Navy" && text(lines[1].querySelector(".jt-line-title")) === "2. Club Cap" && text(lines[2].querySelector(".jt-line-title")) === "3. Plain Bag");
@@ -268,6 +269,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
   ok("a printed location: the graphic's name and its ink colours", same(r0[1], ["Back", "Screen print", "Big crest", "", "Red, Navy"]));
   ok("a flat row: its design name and ink, no stitches when there are none", same(r0[2], ["Sleeve", "DTF transfer", "Flag", "", "Full colour"]));
   ok("a location's own thread colours win over its design's", same(r0[3], ["Neck", "Vinyl / heat transfer", "Ignored", "", "1. Own thread"]));
+  ok("an empty (null) location in the list is skipped, not a crash", r0.length === 4);
   const r1 = decoRows(lines[1]);
   ok("a classic product's own design and a design uploaded for the line are listed (no name → 'This line's own design')", same(r1, [["Front", "", "Cap Logo", "12,000", "1. Example 1801 Red"], ["Side", "", "This line's own design", "2,400", "Name only"]]));
   ok("a line with nothing to decorate says 'No decoration listed.'", text(lines[2].querySelector(".jt-muted")) === "No decoration listed." && !lines[2].querySelector(".jt-decos"));

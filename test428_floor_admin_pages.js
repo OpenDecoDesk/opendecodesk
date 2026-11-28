@@ -628,6 +628,16 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   reset(); await moveSave();
   const supId = (name) => d1.q("SELECT id FROM supplies WHERE name = ?", name)[0].id;
   ok("received: 10 for $42.50 (4,250 cents) with the note trimmed: “Received.”", same(of("receiveSupply"), [{ action: "receiveSupply", supplyId: supId("Cut-away <backing>"), note: "Order <b>7</b>", qty: 10, totalCostCents: 4250 }]) && lastToast().m === "Received." && !modal());
+  // A blank total cost sends no cost (the server uses the current average); a typed 0 is a free receipt. The server's
+  // answer is held back here, so the stock below stays as it was.
+  for (const [cost, want] of [["", null], ["0", 0]]) {
+    await openMove("Cut-away <backing>", "receive"); mq("#supMQty").value = "2"; mq("#supMCost").value = cost;
+    reset(); scripted = [{ action: "receiveSupply", status: 400, body: { status: "error", message: "Held <here>" } }];
+    const said = await moveSave(), sentNow = of("receiveSupply");
+    ok(cost === "" ? "a blank total cost sends no cost — the current average, not a free receipt" : "a typed total cost of 0 is sent as 0 (a free receipt)",
+      said === "Held <here>" && sentNow.length === 1 && sentNow[0].qty === 2 && (want === null ? !("totalCostCents" in sentNow[0]) : sentNow[0].totalCostCents === 0));
+    closeModals();
+  }
   ok("…10 yard in stock at $4.25 a yard, no longer low; stock value $42.50", supCells("Cut-away <backing>")[2] === "10 yard" && supCells("Cut-away <backing>")[4] === "$4.25 per yard" && !/Low/.test(supCells("Cut-away <backing>")[0]) && totals()[2] === "$42.50 Stock value At average cost");
   // Count.
   await openMove("Cut-away <backing>", "count");
@@ -1026,6 +1036,11 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   ok("Clock in: clocks in, “Clocked in at <time>.”, and asks again", of("clockIn").length === 1 && /^Clocked in at \d{1,2}:\d{2}\s[AP]M\.$/.test(lastToast().m) && !lastToast().err && of("myTimeStatus").length === 1);
   ok("…the button now reads “Clocked in 0:00 · Clock out”, marked on", clockBtns().every(b => text(b) === "Clocked in 0:00 · Clock out" && b.classList.contains("on") && b.title === "Clock out: end your shift"));
   ok("…and a timer keeps its minutes going", w.eval("!!_navClock.timer"));
+  { const was = w.eval("JSON.stringify(_navClock.status)");
+    w.eval("_navClock.status = { clockedIn: true, shift: null, openJobs: [] }; _navClock.at = Date.now();");
+    await navAgain();
+    ok("an answer saying clocked in with no shift reads “Clocked in · Clock out” (no time), marked on", clockBtns().length === 2 && clockBtns().every(b => text(b) === "Clocked in · Clock out" && b.classList.contains("on")));
+    w.eval("_navClock.status = " + was + ";"); await navAgain(); }
   ok("…the shift is open on the server for the signed-in user", d1.q("SELECT COUNT(*) AS n FROM time_entries WHERE userId = 1 AND kind = 'shift' AND endedAt IS NULL")[0].n === 1);
   reset(); clockBtns()[0].click(); await idle();
   ok("Clock out with no job running asks nothing: “Clocked out at <time>.”", of("clockOut").length === 1 && /^Clocked out at \d{1,2}:\d{2}\s[AP]M\.$/.test(lastToast().m) && clockBtns().every(b => text(b) === "Clock in") && w.eval("_navClock.timer === null"));
@@ -1049,7 +1064,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   ok("an answer under “status” is read too; a start that isn't a time counts as 0:00", clockBtns().every(b => text(b) === "Clocked in 0:00 · Clock out"));
   scripted = [{ action: "myTimeStatus", body: { clockedIn: true, shift: {} } }];
   freshClock(); await navAgain();
-  ok("…and one at the top level", clockBtns().every(b => text(b) === "Clocked in 0:00 · Clock out"));
+  ok("…and one at the top level (a shift with no start: no time shown)", clockBtns().every(b => text(b) === "Clocked in · Clock out"));
   scripted = [{ action: "clockOut", status: 400, body: { status: "error", message: "Not <now>" } }];
   reset(); clockBtns()[0].click(); await idle();
   ok("a refused clock out: “Couldn't clock out: Not <now>”", lastToast().m === "Couldn't clock out: Not <now>" && lastToast().err && !clockBtns()[0].disabled);

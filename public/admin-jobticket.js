@@ -80,7 +80,7 @@
 
   // ---- The ticket ---------------------------------------------------------------------------------------------
   // getJobTicket's answer, read leniently: { ticket: { orderId, orgId, shopName, customerName, placedAt, dueDate, rush,
-  // notes, barcode, lines: [{ itemId, productName, garmentColor, size, qty, sizes: [{ size, qty }], customerOwned,
+  // barcode, lines: [{ itemId, productName, garmentColor, size, qty, sizes: [{ size, qty }], customerOwned,
   // personalization, barcode, decorations: [{ type, location, designName, graphicName, stitchCount, threadColors, ink }] }] } }.
   const pick = (obj, ...keys) => { for (const k of keys) { if (obj && obj[k] != null && obj[k] !== "") return obj[k]; } return ""; };
   const fmtDate = (v, opts) => { if (!v) return ""; try { return typeof adminDate_ === "function" ? adminDate_(v, opts) : String(v).slice(0, 10); } catch (e) { return String(v).slice(0, 10); } };
@@ -103,6 +103,7 @@
   function decorationRows(line) {
     const rows = [];
     for (const d of (Array.isArray(line.decorations) ? line.decorations : [])) {
+      if (!d || typeof d !== "object") continue;
       const ds = d && d.design && typeof d.design === "object" ? d.design : {};
       const own = Array.isArray(d.threadColors) && d.threadColors.length ? d.threadColors : null;
       rows.push({ location: pick(d, "location", "label"), type: pick(d, "type", "decoration"),
@@ -167,7 +168,6 @@
             <tr><th>Customer</th><td>${esc(pick(t, "customerName", "customer"))}</td></tr>
             <tr><th>Placed</th><td>${esc(fmtDate(t.placedAt))}</td></tr>
             <tr><th>Due</th><td>${t.dueDate ? `<strong>${esc(fmtDate(t.dueDate))}</strong>` : "—"}</td></tr>
-            ${t.notes ? `<tr><th>Notes</th><td>${esc(t.notes)}</td></tr>` : ""}
           </tbody></table>
         </div>
         <div class="jt-code">${barcodeOr(pick(t, "barcode") || t.orderId)}</div>

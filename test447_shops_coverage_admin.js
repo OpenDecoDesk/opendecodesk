@@ -410,10 +410,12 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     const plain = cats.find(c => !c.sharedHome);
     const ex = (id, deductionType, extra) => Object.assign({ id, date: "2026-03-02", description: "Item " + id, vendor: "", category: plain.name, categoryId: plain.id, deductionType,
       scheduleCLine: "", amount: 900, deductible: 0, businessUsePct: 100, isRefund: false }, extra || {});
-    tweaks.listExpenses = (b) => { b.expenses = [ex(1, "depreciation", { depMethod: mKey, description: "Embroidery machine", scheduleCLine: "13" }), ex(2, "other", { description: "Odd one" })]; return b; };
+    tweaks.listExpenses = (b) => { b.expenses = [ex(1, "depreciation", { depMethod: mKey, description: "Embroidery machine", scheduleCLine: "13" }), ex(2, "other", { description: "Odd one" }),
+      ex(3, "depreciation", { depMethod: "retiredMethod", description: "Old press" })]; return b; };
     await aw.expLoad_(); await pause(30);
     const row = (id) => ad.querySelector(`tr[data-expense-row="${id}"]`);
     ok("a depreciation expense names its Schedule C line and its method after the type", !!row(1) && text(row(1).cells[2]).includes("Depreciation · line 13 · " + methods[mKey]));
+    ok("…a method no longer known: the type with nothing after the dot", !!row(3) && text(row(3).cells[2]) === plain.name + "Depreciation ·");
     ok("a type with no label shows none", !!row(2) && text(row(2).cells[2]) === plain.name);
     ok("no shared home expense on the list: no shared home note", !/expenses are shared home costs/.test($("expList").textContent));
     ok("a category list not loaded: an expense isn't taken for a shared home one",

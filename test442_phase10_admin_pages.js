@@ -681,6 +681,16 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     aw.shopRateHomeUpdate_(aw._sr.view);
     ok("no shared home expenses in the period: 'None in this period.'", $("srHomeShared").textContent.trim() === "None in this period.");
     await pause(450);   // (the page's last refresh lands before leaving it)
+    // Typing and then leaving the page within the refresh's pause: the refresh finds no page and does nothing.
+    let leftErr = null;
+    const onLeft = (e) => { leftErr = e; };
+    process.on("unhandledRejection", onLeft);
+    const sentBefore = sent.length;
+    type($("srHours"), "21");
+    appEl().innerHTML = "";
+    await pause(450);
+    process.off("unhandledRejection", onLeft);
+    ok("typing on the Shop rate and leaving within the pause: no error, and nothing sent", leftErr === null && sent.length === sentBefore);
   }
 
   // ======================================================================================================

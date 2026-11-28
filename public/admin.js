@@ -22175,12 +22175,16 @@ function shopRateWire_(){
   const refresh = (redraw) => {
     clearTimeout(_srTimer);
     _srTimer = setTimeout(async () => {
+      // The page was left before the pause ended (or before the answer came): nothing to refresh.
+      const gone = () => !document.getElementById("srPeriod");
+      if (gone()) return;
       try {
         const d = await hoopApi_({ action: "getShopRate", shopRate: shopRateChoices_() });
+        if (gone()) return;
         window._sr.view = d.shopRate;
         if (redraw) { window._sr.input = { ...window._sr.input, ...shopRateChoices_() }; shopRateDraw_(); return; }
         shopRateUpdateTotals_(d.shopRate);
-      } catch (e) { document.getElementById("srError").textContent = e.message; }
+      } catch (e) { const el = document.getElementById("srError"); if (el) el.textContent = e.message; }
     }, redraw ? 0 : 350);
   };
   panel.querySelector("#srPeriod").onchange = () => refresh(true);

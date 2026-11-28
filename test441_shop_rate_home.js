@@ -317,6 +317,7 @@ const Y2025 = new RealDate("2025-12-31T12:00:00Z");
       ["no in-service date", eq({ inServiceDate: "" }), "Give each piece of equipment the date it went into service."],
       ["a date that isn't YYYY-MM-DD", eq({ inServiceDate: "2025-1-01" }), "Give each piece of equipment the date it went into service."],
       ["month 13", eq({ inServiceDate: "2025-13-01" }), "Give each piece of equipment the date it went into service."],
+      ["February 30 (no such day)", eq({ inServiceDate: "2025-02-30" }), "Give each piece of equipment the date it went into service."],
       ["equipment with no name", eq({ name: "   " }), "Give each piece of equipment a name (up to 80 characters)."],
       ["equipment named with 81 characters", eq({ name: "x".repeat(81) }), "Give each piece of equipment a name (up to 80 characters)."],
       ["a negative equipment cost", eq({ costCents: -1 }), "An equipment cost must be $0 or more."],

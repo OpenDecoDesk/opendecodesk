@@ -192,6 +192,10 @@ const harness = (d1) => {
       { fromProductId: "mug", productId: "mug", name: "School Mug", sub: "", type: "other", visible: true }] });
     ok("Copy from another shop carries the minimum (12) and its absence (none)", r.status === 200 && row("tee", "school").minQty === 12 && row("mug", "school").minQty === null);
 
+    // Making a second version: the minimum comes along, as the price does.
+    r = await admin({ action: "createProductVersion", org: "club", productId: "tee", newProductId: "tee-long" });
+    ok("a new version of a product carries its minimum (12)", r.status === 200 && row("tee-long").minQty === 12);
+
   }
 
   console.log("\n=== 3. The catalog the shop page reads ===");

@@ -3320,7 +3320,8 @@ function shopRateExtrasClean_({ equipment, people, home }) {
     const years = Number(x.years);
     if (!Number.isInteger(years) || years < 1 || years > 40) throw shopRateBad_("Spread each piece of equipment over 1 to 40 years.");
     const d = String(x.inServiceDate || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T00:00:00Z"))) throw shopRateBad_("Give each piece of equipment the date it went into service.");
+    // Round-trip the day: Date.parse takes 2025-02-30 and rolls it into March.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T00:00:00Z")) || new Date(d + "T00:00:00Z").toISOString().slice(0, 10) !== d) throw shopRateBad_("Give each piece of equipment the date it went into service.");
     return { id: shopRateId_(x.id, "eq", i), name: name(x.name, "piece of equipment"), costCents: cents(x.costCents, "An equipment cost"), inServiceDate: d, years,
       alsoInExpenses: x.alsoInExpenses === true };
   });
@@ -14901,8 +14902,9 @@ export async function setFulfillmentStage(db, orderId, stage, extras = {}) {
   } else if (stage === "readyForPickup") {
     // `changed`: whether this call is what made it ready (the customer's pickup email goes out on that, once).
     const before = await db.prepare("SELECT readyForPickupAt FROM orders WHERE orderId=?").bind(orderId).first();
-    await db.prepare("UPDATE orders SET readyForPickupAt=? WHERE orderId=?").bind(now, orderId).run();
-    return { changed: !!before && !before.readyForPickupAt, at: now };
+    // Marking it ready again keeps the first time; an explicit `at` (the admin's chosen time) still sets it.
+    await db.prepare(extras.at ? "UPDATE orders SET readyForPickupAt=? WHERE orderId=?" : "UPDATE orders SET readyForPickupAt=COALESCE(readyForPickupAt, ?) WHERE orderId=?").bind(now, orderId).run();
+    return { changed: !!before && !before.readyForPickupAt, at: extras.at || (before && before.readyForPickupAt) || now };
   } else {
     await db.prepare(`UPDATE orders SET ${col}=? WHERE orderId=?`).bind(now, orderId).run();
   }
@@ -19614,9 +19616,10 @@ export async function setRefundShipping(db, paymentId, shippingAmount) {
 // refund and a line, so the line's Record refund, a card refund and a manual one all work alike. Every refund of
 // the order up to the period's end is walked (not only the period's own), so the cancelled money is used up in order.
 export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
-  const { results } = await withTaxMode_((tm) => db.prepare(`
+  const { results } = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
     SELECT p.orderId, p.receivedAt, substr(p.receivedAt, 1, 7) AS month, -p.amountCents AS refundCents, COALESCE(p.shippingCents, 0) AS shippingCents,
-           o.taxExempt, o.taxRateBps, o.shipState, ${tm} AS taxMode, COALESCE(o.discountCents, 0) AS discountCents,
+           o.taxExempt, o.taxRateBps, o.shipState, ${tm} AS taxMode, COALESCE(o.discountCents, 0) AS discountCents, o.rushFeeTaxCents AS rushTaxCents,
+           (SELECT COUNT(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND i.taxRateBps > 0 AND i.productId <> '__giftcard__') AS taxedLines,
            COALESCE((SELECT SUM(lineTotalCents) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND i.productId <> '__giftcard__'), 0) AS grossCents,
            COALESCE((SELECT SUM(lineTotalCents) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND i.taxable = 1 AND i.productId <> '__giftcard__'), 0) AS taxableCents,
            COALESCE((SELECT SUM(lineTotalCents) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NOT NULL AND i.productId <> '__giftcard__'), 0) AS cancelledCents,
@@ -19629,7 +19632,7 @@ export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
       AND NOT ${GIFT_ONLY_ORDER_SQL_}
       AND p.orderId IN (SELECT orderId FROM order_payments WHERE kind IN ('refund', 'dispute') AND receivedAt >= ? AND receivedAt <= ? AND voidedAt IS NULL)
     ORDER BY p.receivedAt, p.id
-  `).bind(dateTo, dateFrom, dateTo).all());
+  `)).bind(dateTo, dateFrom, dateTo).all());
   const settings = await getSalesTaxSettings(db);
   const byMonth = {}, cancelledLeft = byId_();
   for (const r of results) {
@@ -19637,7 +19640,10 @@ export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
     // Tax only on the taxable share of a non-exempt order to a state the business collects in (the home state or a
     // listed other state, at the order's own rate) — and never on the refund's shipping part (shipping isn't taxed;
     // migrations/0035).
-    const rate = r.taxExempt || !collectsInState_(settings, r.shipState) ? 0 : Number(r.taxRateBps) || 0;
+    // An order to another state that carried tax (a state since taken off the list) follows its tax, as
+    // getSalesTaxReturn files it: that state's return, at the order's own rate.
+    const taxedThere = isOutOfState(r.shipState, settings.jurisdiction) && (Number(r.taxedLines) > 0 || Number(r.rushTaxCents) > 0);
+    const rate = r.taxExempt || !(collectsInState_(settings, r.shipState) || taxedThere) ? 0 : Number(r.taxRateBps) || 0;
     const exclusive = taxMode_(r.taxMode) === "exclusive";
     let gross = Number(r.grossCents), taxable = Number(r.taxableCents);
     if (cancelledLeft[r.orderId] === undefined) {
@@ -19670,7 +19676,7 @@ export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
     m.taxCents += taxBack;
     m.count++;
     // Which state's return it comes off (phase 10): a listed other state's, else the home state's.
-    const st = taxReturnState_(settings, r.shipState), ms = (m.states[st] = m.states[st] || { state: st, refundCents: 0, taxCents: 0, count: 0 });
+    const st = taxedThere ? stateCode(r.shipState) : taxReturnState_(settings, r.shipState), ms = (m.states[st] = m.states[st] || { state: st, refundCents: 0, taxCents: 0, count: 0 });
     ms.refundCents += refund; ms.taxCents += taxBack; ms.count++;
   }
   return Object.values(byMonth).sort((a, b) => a.month.localeCompare(b.month))

@@ -6626,7 +6626,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!label.trim() || !newLabel.trim()) return jsonResponse({ status: "error", message: "Give each version a name (e.g. Short sleeve, Long sleeve)." }, 400);
       const group = src.versionGroup || src.productId;
       await createProduct(env.DB, body.org, Object.assign(versionSharedFrom_(src), {
-        productId: newId, pricingMode: src.pricingMode, flatPrice: src.flatPrice, sizePricing: src.sizePricing, weightOz: src.weightOz,
+        productId: newId, pricingMode: src.pricingMode, flatPrice: src.flatPrice, sizePricing: src.sizePricing, weightOz: src.weightOz, minQty: src.minQty,
         images: [], garmentColors: [], visible: false, sortOrder: (Number(src.sortOrder) || 0) + 1, versionGroup: group, versionLabel: newLabel.trim() }));
       await setProductVersion(env.DB, body.org, src.productId, { group, label: label.trim() });
       try { await setProductDesigns(env.DB, body.org, newId, (await listProductDesigns(env.DB, body.org, src.productId)).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }))); }

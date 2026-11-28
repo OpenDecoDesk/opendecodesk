@@ -774,6 +774,14 @@ function invNeedsChoice_(){
   const d = _inv.data.delivery || {};
   return !!(d.options && d.options.length) && !d.locked && !d.chosen;
 }
+// The day an order was placed, on the business's calendar (the invoice view's timeZone); the viewer's own zone only
+// when the answer has none or names one this browser doesn't know.
+function invPlacedDay_(at, zone){
+  const d = new Date(at), opts = { month: "long", day: "numeric", year: "numeric" };
+  if (isNaN(d)) return "";
+  if (zone) try { return d.toLocaleDateString("en-US", { ...opts, timeZone: String(zone) }); } catch (_) {}
+  return d.toLocaleDateString("en-US", opts);
+}
 function invDraw_(){
   const app = document.getElementById("app"), v = _inv.data, d = v.delivery || {};
   if (!app || !v) return;
@@ -910,7 +918,7 @@ function invDraw_(){
 
   app.innerHTML = `<div class="inv" style="--inv-accent:${acc};--inv-accent-ink:${typeof readableInkOn === "function" ? readableInkOn(acc) : "#fff"};">
       <h1>${escapeHtml(v.orgName)}</h1>
-      <div class="inv-sub">Invoice for order <b>${escapeHtml(v.orderId)}</b>${v.customerName ? " · " + escapeHtml(v.customerName) : ""}${v.placedAt ? " · " + escapeHtml(new Date(v.placedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })) : ""}</div>
+      <div class="inv-sub">Invoice for order <b>${escapeHtml(v.orderId)}</b>${v.customerName ? " · " + escapeHtml(v.customerName) : ""}${v.placedAt ? " · " + escapeHtml(invPlacedDay_(v.placedAt, v.timeZone)) : ""}</div>
       ${rushHtml}
       ${v.message ? `<div class="inv-note">${escapeHtml(v.message)}</div>` : ""}
       <table class="inv-items"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead><tbody>${itemRows}</tbody></table>
@@ -1055,7 +1063,10 @@ async function invRemoveCode_(code){
     if (data && data.status === "ok") {
       announceStatus("Code removed.");
       invApply_(data.invoice);
-      const next = document.querySelector("[data-inv-code-remove]") || document.getElementById("invCode") || document.getElementById("invPayCard");
+      // A disabled card button (the delivery choice still to make) can't take focus: the page's heading does then.
+      const card = document.getElementById("invPayCard"), head = document.querySelector("#app .inv h1");
+      const next = document.querySelector("[data-inv-code-remove]") || document.getElementById("invCode") || (card && !card.disabled ? card : null) || head;
+      if (next === head && head && !head.hasAttribute("tabindex")) head.setAttribute("tabindex", "-1");
       if (next) try { next.focus(); } catch (_) {}
     } else {
       _inv.removeMsg = res.status === 429 ? "Too many tries — please wait a minute and try again." : (data && data.message && res.status < 500 ? String(data.message) : "We couldn't take that code off just now. Please try again.");
@@ -1247,7 +1258,7 @@ function estDiscountRows_(v){
   let rows = "";
   if (per.length > 1) rows = per.map(d => `<tr><td>Discount${d.code ? " (" + escapeHtml(d.code) + ")" : ""}</td><td class="num">−${invMoney_(Number(d.amount))}</td></tr>`).join("");
   else if (Number(v.discount) > 0) rows = `<tr><td>Discount${codes.length ? " (" + escapeHtml(codes.join(", ")) + ")" : ""}</td><td class="num">−${invMoney_(Number(v.discount))}</td></tr>`;
-  const shipCodes = Array.isArray(v.shippingOffCodes) ? v.shippingOffCodes.map(String).filter(Boolean) : [];
+  const shipCodes = Array.isArray(v.shippingOffCodes) ? v.shippingOffCodes.filter(Boolean).map(String) : [];
   if (Number(v.shippingOff) > 0) rows += `<tr><td>Free shipping${shipCodes.length ? " (code" + (shipCodes.length > 1 ? "s " : " ") + escapeHtml(shipCodes.join(", ")) + ")" : ""}</td><td class="num">−${invMoney_(Number(v.shippingOff))}</td></tr>`;
   return rows;
 }

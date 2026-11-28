@@ -49,7 +49,7 @@
 
 import { getOrderInvoice, invoiceExpired, markInvoiceViewed, markInvoiceDeliveryChosen, getOrderById, getOrgById,
   getGlobalSettings, getProductsByOrg, productShipWeightOz, cleanShippingAddress, updateOrderShipping, isMonthClosed, insertAuditLog,
-  getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, rushPayByMissed, localToday,
+  getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, rushPayByMissed, localToday, resolveTimeZone,
   getDiscountRules, applyOrderDiscountCode, removeOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms } from "../_lib/db.js";
 import { selectBox } from "../_lib/boxSize.js";
 import { sendInvoiceDeliveryNotification, lineDetailText } from "../_lib/email.js";
@@ -181,6 +181,8 @@ async function invoiceView_(env, inv, order, org) {
   return {
     orderId: order.orderId, orgId: order.orgId, orgName: org.name || order.orgId, orgAccent: org.accent || "#1d4ed8",
     customerName: order.customerName === "Local Sale" ? "" : (order.customerName || ""), placedAt: order.placedAt || "",
+    // The business's time zone, so the page shows the day the order was placed on the shop's calendar (not the viewer's).
+    timeZone: await resolveTimeZone(env).catch(() => ""),
     message: inv.message || "",
     items: items.map(it => ({ productId: it.productId, name: it.name, size: it.size && it.size !== "OSFA" ? it.size : "", qty: it.qty,
       detail: lineDetailText(it), unitPrice: it.unitPrice, lineTotal: it.lineTotal })),

@@ -410,7 +410,7 @@ const api = new Function(
   delete tweak.getBoardOrders;
   ok("by decoration, in the types' order, then Mixed and No decoration: " + lanes.join(" | "), lanes.join("|") === "▾ Embroidery 16|▾ Mixed 1|▾ No decoration 1");
   lanes = await laneView({ lanes: "customer", columns: COLS });
-  ok("by customer: the 8 with the most cards, then Everyone else (" + lanes.join(" | ") + ")", lanes.join("|") === "▾ Pat I1 1|▾ Pat M1 1|▾ Everyone else 16");
+  ok("by customer: the 8 with the most cards, then Everyone else (" + lanes.join(" | ") + ")", lanes.join("|") === "▾ Pat I1 1|▾ Pat M1 1|▾ Pat R01 1|▾ Pat R02 1|▾ Pat R03 1|▾ Pat R04 1|▾ Pat R05 1|▾ Pat R06 1|▾ Everyone else 10");
   lanes = await laneView({ lanes: "due", columns: COLS, sortInColumn: "customer", catchAll: { label: "Everything else" } });
   ok("by due date on the business's day (Nov 9 is Today, not Overdue): " + lanes.join(" | "), lanes.join("|") === "▾ Overdue 2|▾ Today 2|▾ This week 2|▾ Later 3|▾ No due date 19");
   ok("a catch-all column takes every other open order, so no footer", text(head("__other").querySelector(".bd-col-label")) === "Everything else" && text(d.getElementById("bdFoot")) === "" &&

@@ -5454,7 +5454,7 @@ const FULFILLMENT_STAGES = [
   { stage: "qaPacked",           label: "Mark QA and packed",        prereqField: "manufacturedAt",       prereqCheck: v => !!v },
   // A pickup order (o.pickup — db.js isPickupOrder_, migrations/0123): Ready for pickup (emails the customer) instead of
   // Shipped, and Delivered reads "Picked up".
-  { stage: "readyForPickup",     label: "Mark ready for pickup",     prereqField: "qaPackedAt",           prereqCheck: v => !!v, prereq2: o => !!o.pickup },
+  { stage: "readyForPickup",     label: "Mark ready for pickup",     prereqField: "qaPackedAt",           prereqCheck: v => !!v, prereq2: o => !!o.pickup && !o.deliveredAt },
   { stage: "shipped",            label: "Mark shipped",              prereqField: "qaPackedAt",           prereqCheck: v => !!v, prereq2: o => !o.pickup },
   { stage: "delivered",          label: "Mark delivered",            prereqField: "qaPackedAt",           prereqCheck: v => !!v },
 ];

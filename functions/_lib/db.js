@@ -14688,7 +14688,8 @@ export function stagePrereqError(o, stage) {
     qaPacked:           [o.manufacturedAt, "it isn't manufactured yet"],
     shipped:            [o.qaPackedAt, "it isn't QA'd and packed yet"],
     // Ready for pickup (migrations/0123): only an order the customer collects, once it's packed.
-    readyForPickup:     !isPickupOrder_(o) ? [false, "it isn't a pickup order — it ships or goes out by the shop's own delivery"] : [o.qaPackedAt, "it isn't QA'd and packed yet"],
+    readyForPickup:     !isPickupOrder_(o) ? [false, "it isn't a pickup order — it ships or goes out by the shop's own delivery"]
+      : o.deliveredAt ? [false, "it's already been picked up"] : [o.qaPackedAt, "it isn't QA'd and packed yet"],
     delivered:          [o.qaPackedAt, "it isn't QA'd and packed yet"],
   }[stage];
   if (!need) return "unknown stage";

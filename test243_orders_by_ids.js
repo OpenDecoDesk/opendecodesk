@@ -89,8 +89,9 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   ok("the action needs what getOrders needs", JSON.stringify(api.ACTION_PERM.getOrdersByIds) === JSON.stringify(api.ACTION_PERM.getOrders));
   r = await call({ action: "getOrdersByIds", org: "acme", orderIds: ["A1"] }, looks);
   const line = r.body.orders && r.body.orders[0] && r.body.orders[0].items[0];
+  // Nor, without orders.payments Read, its prices (phase 12: order money only with that permission); the line stays.
   ok("a role without costs.view gets the order without its lines' cost of goods or the processor fees", r.status === 200 && line && !("cogs" in line) && !("cogsSource" in line) &&
-    !("processorFees" in r.body.orders[0]) && line.lineTotal === 20);
+    !("processorFees" in r.body.orders[0]) && !("lineTotal" in line) && line.qty > 0);
   const plain = await call({ action: "getOrders", org: "acme" }, looks);
   const sameAsList = plain.body.orders.find(o => o.orderId === "A1");
   ok("…exactly as getOrders gives it to that role", JSON.stringify(sameAsList) === JSON.stringify(r.body.orders[0]));

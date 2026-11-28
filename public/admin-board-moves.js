@@ -83,6 +83,9 @@
       const d = await adminApi_({ action: "getOrdersByIds", org: orgId, orderIds: [String(orderId)] });
       const o = (d && Array.isArray(d.orders) ? d.orders : []).find(x => x && x.orderId === String(orderId));
       if (!o) throw new Error("Order " + orderId + " couldn't be read. Refresh the board.");
+      // The shop's pay on delivery and Net 30 rules come with it: the menu's "Set to pay on delivery" and "Net 30…" read them.
+      if (d.payOnDelivery && typeof d.payOnDelivery === "object") (window._ordersPod = window._ordersPod || {})[orgId] = d.payOnDelivery;
+      if (d.net30 && typeof d.net30 === "object") (window._ordersNet30 = window._ordersNet30 || {})[orgId] = d.net30;
       return putInCache(orgId, o);
     })();
     fullCache.set(k, { fp, promise: p });

@@ -59,6 +59,7 @@ import {
   getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
   getProductsByOrg, getProductsByIds, priceLookups, productShipWeightOz, createProduct, updateProduct, setProductVisible,
   getGlobalSettings, setGlobalSettings, getMachineSettings, setMachineSettings, getPayOnDeliveryRule, setOrderPayOnDelivery,
+  payOnDeliveryRule, net30Rule,
   getTerms, buildTermsSettings, setTerms, setOrderTerms, acceptOrderPo, getUnpaidPoReport, net30Cleared,
   checkInGarments, listGarmentCheckins, undoGarmentCheckin, OWN_GARMENTS_WAIVER_MAX, OWN_GARMENTS_OFF_MESSAGE, GARMENT_CONDITIONS,
   getShipFromAddress, setShipFromAddress, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, setOrdersCompleted, getShippedAwaitingDelivery,
@@ -656,6 +657,11 @@ const OPEN_ORDERS_MAX = 1000;
 // The most orders one getOrdersByIds asks for: the Orders page redraws the rows an action changed (replaceOrderRows_
 // in admin.js), and sends a bigger selection as one full reload instead.
 const ORDERS_BY_IDS_MAX = 100;
+// Order money a role without orders.payments Read is never sent (orderMoneyFor_): the order's and each line's. Costs
+// (cost of goods, processor fees) follow costs.view instead (orderCostsFor_).
+const ORDER_MONEY_FIELDS_ = ["subtotal", "itemsSubtotal", "total", "effectiveTotal", "amountReceived", "refundedAmount", "netReceived",
+  "balanceDue", "payments", "discountAmount", "discountTax", "salesTax", "netSales", "rushFee", "rushFeeTax", "fundraiserRaised"];
+const LINE_MONEY_FIELDS_ = ["unitPrice", "personalizationFee", "lineTotal", "tax", "netAmount", "refundAmount", "fundraiserCents", "fundraiser"];
 // The most orders one bulk request changes. D1 caps the queries one Worker request may run (1,000 on Workers Paid),
 // and a step change runs several per order (its lines, the blank roll-up, the blanks it uses up, the shipped email),
 // so the admin page sends a bigger selection in groups of this size (postOrdersInGroups_ in admin.js).
@@ -1348,13 +1354,24 @@ async function handleOrdersPost_(context, listBefore = null) {
     .catch((e) => { console.error("Pricing check after a blank cost change failed:", e); return []; }));
   // The order lists for a role without costs.view: each line's cost of goods and each payment's processor fee
   // (and their total) are left out. Prices, payments and postage stay: they are what the order screens work with.
-  const orderCostsFor_ = (orders) => seesPricing_() ? orders : orders.map(o => {
+  // Order money too (phase 12, owner 2026-11-28): what an order and its lines come to, its payments, discount, tax,
+  // rush fee and what's still owed go only to a role with orders.payments Read (Production has none) — the Orders list,
+  // Home's lists and the board follow the one rule. Kept: what the work needs (items, quantities, dates, steps, and the
+  // shipping rate, which Edit shipping sends back), plus `owes` (still owed, yes or no: the board's balanceDue fact).
+  const orderCostsFor_ = (orders) => (seesPricing_() ? orders : orders.map(o => {
     if (!o || typeof o !== "object") return o;
     const { processorFees, ...rest } = o;
     if (Array.isArray(o.items)) rest.items = o.items.map(({ cogs, cogsSource, ...it }) => it);
     if (Array.isArray(o.payments)) rest.payments = paymentsFor_(o.payments);
     return rest;
-  });
+  })).map(orderMoneyFor_);
+  function orderMoneyFor_(o) {
+    if (!o || typeof o !== "object" || can_("orders.payments", "read")) return o;
+    const out = { ...o, owes: Number(o.balanceDue) > 0.005 };
+    for (const k of ORDER_MONEY_FIELDS_) delete out[k];
+    if (Array.isArray(o.items)) out.items = o.items.map(it => { const c = { ...it }; for (const k of LINE_MONEY_FIELDS_) delete c[k]; return c; });
+    return out;
+  }
   // An order's payments as a payment action sends them back (add, refund, void, a date or account change): the same
   // rule as orderCostsFor_ — without costs.view, no processor fee on any of them.
   const paymentsFor_ = (payments) => !Array.isArray(payments) || seesPricing_() ? payments : payments.map(({ fee, ...p }) => p);
@@ -1910,8 +1927,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!ids.length) return jsonResponse({ status: "error", message: "No order IDs" }, 400);
     if (ids.length > ORDERS_BY_IDS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${ORDERS_BY_IDS_MAX})` }, 400);
     if (!ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
-    const orders = await getOrdersByIds(env.DB, ids, { orgId: org });
-    return jsonResponse({ status: "ok", orders: orderCostsFor_(orders), max: ORDERS_BY_IDS_MAX });
+    // The shop's pay on delivery and Net 30 rules as getOrders gives them: the board's menu (which reads only these
+    // orders) offers "Set to pay on delivery" and "Net 30…" by them, as the Orders list does.
+    const [orders, podRule, net30Rule] = await Promise.all([getOrdersByIds(env.DB, ids, { orgId: org }),
+      (async () => getPayOnDeliveryRule(env.DB, org))().catch(() => ({ allowed: false, localSaleOnly: false })),
+      (async () => ({ allowed: await net30AllowedFor_(env.DB, await getOrgById(env.DB, org)), defaultDays: (await getTerms(env.DB)).defaultDays }))()
+        .catch(() => ({ allowed: false, defaultDays: 30 }))]);
+    return jsonResponse({ status: "ok", orders: orderCostsFor_(orders), max: ORDERS_BY_IDS_MAX, payOnDelivery: podRule, net30: net30Rule });
   }
 
   // ---- The Orders board (phase 12, migrations/0124) -------------------------------------------------------------
@@ -1963,6 +1985,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       getAllOrgs(env.DB)]);
     if (got.error) return jsonResponse({ status: "error", message: got.error, notReady: true }, 409);
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name || o.orgId]));
+    // Each shop's pay on delivery and Net 30 rules (as getOrders gives them), for the shops on the cards: the menu offers
+    // "Set to pay on delivery" and "Net 30…" by them. One read of Global settings and the terms, however many shops.
+    const rules = {};
+    try {
+      const [g, terms] = await Promise.all([getGlobalSettings(env.DB), getTerms(env.DB)]);
+      const ep = (g && g.enabledPayments) || {}, days = terms && terms.defaultDays;
+      const onCards = new Set(got.orders.map(o => o.orgId));
+      for (const org of orgs) if (onCards.has(org.orgId))
+        rules[org.orgId] = { payOnDelivery: payOnDeliveryRule(ep, org.enabledPayments), net30: { ...net30Rule(ep, org.enabledPayments), defaultDays: days || 30 } };
+    } catch (_) { /* no rules: the menu leaves both out, as the Orders list does when they can't be read */ }
     const counts = {}, notOnViewIds = [];
     for (const o of got.orders) {
       o.orgName = names[o.orgId] || o.orgId;
@@ -1971,7 +2003,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       o.column = boardColumnOf(view.definition, o) || (view.definition.catchAll ? BOARD_OTHER_COLUMN_ : "");
       if (!o.column && !["completed", "cancelled", "voided"].includes(o.step)) notOnViewIds.push(o.orderId);
     }
-    return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed,
+    return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules,
       ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
   }
 

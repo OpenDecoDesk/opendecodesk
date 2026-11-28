@@ -96,8 +96,10 @@ const ok = (m, c) => console.log(m + ":", !!c);
   r = await A.orders({ action: "getOrders", org: "shop1" }, prod);
   let o = lineOf(r.body);
   ok("Production (no costs.view) gets the order without cost of goods or processor fees",
-    r.status === 200 && o.items.length === 2 && o.items.every(it => !("cogs" in it) && !("cogsSource" in it)) && o.payments.every(p => !("fee" in p)) && !("processorFees" in o));
-  ok("…but with its prices and payments", o.items[0].unitPrice === 20 && o.payments.length === 1 && o.payments[0].amount === 40);
+    r.status === 200 && o.items.length === 2 && o.items.every(it => !("cogs" in it) && !("cogsSource" in it)) && !("processorFees" in o));
+  // Phase 12 (owner 2026-11-28): order money only with orders.payments Read, which Production hasn't — no prices or
+  // payments either; the lines and their quantities stay.
+  ok("…and without its prices and payments (no orders.payments Read), its lines kept", !("unitPrice" in o.items[0]) && !("payments" in o) && o.items[0].qty > 0);
   r = await A.orders({ action: "getOrders", org: "shop1" }, admin);
   o = lineOf(r.body);
   ok("an admin gets them", o.items.some(it => it.cogs === 5) && o.payments[0].fee === 1.46 && o.processorFees === 1.46);

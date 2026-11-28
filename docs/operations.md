@@ -514,8 +514,15 @@ undo is in the audit log.
 
 **Money.** Column totals, a card's total and "Balance due" show only to a role with "Payments, discounts
 and refunds" at the read level (not Production, as it comes). **The Orders list follows the same rule:**
-without that permission it shows no order totals — the summary line above the list counts orders only,
-the Balance Due column shows "—", and a phone's order card has no total or balance due.
+without that permission it shows no order money — the summary line above the list counts orders only,
+the Line Total, Discount and Balance Due columns show "—", and a phone's order card has no prices, total
+or balance due. Home's order lists do the same. The server never sends that role the amounts (line and
+order totals, payments, discounts, tax, the rush fee, what's owed); the shipping rate stays, for Edit
+shipping.
+
+**On the board from Home.** Each Home order tile has a small "on the board" link that opens the board on
+the first column holding that tile's orders. **Open in Run order** on a card opens the Run order showing
+just that order ("Showing order … · Show all").
 
 **Changing the views.** **⚙ Views** on the board (with "Board views: create, edit and assign" at the
 edit level) opens the views window: the views on the left, with **New** and **Copy**; on the right the

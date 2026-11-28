@@ -20,7 +20,9 @@ const lib = new Function(dbSrc + "\nreturn { insertOrder, createBlank };")();
 const ordersSrc = strip(read("functions/api/orders.js"));
 if (!ordersSrc.includes("const ORDERS_LIST_MAX = 2000;")) throw new Error("ORDERS_LIST_MAX not found in orders.js");
 const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
-  "const requireAdmin = async () => null; const adminActor = () => 'owner@test'; const adminUser = () => null;\n" +
+  // Signed in as the admin (testlib/roles.js adminAs): the order money goes only to a role with orders.payments Read
+  // (phase 12), and orders.js sends none when it can't tell who asks.
+  "const requireAdmin = async () => null; const adminActor = () => 'owner@test';\n" + require("./testlib/roles").adminAs() + "\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +

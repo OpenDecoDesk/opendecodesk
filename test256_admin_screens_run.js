@@ -102,7 +102,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   const tsOverlay = () => box() && box().closest(".admin-pass-overlay");
   // The script can't load: the check says so; Cancel answers "".
   tsMode = "fail";
-  let check = w.adminTurnstileCheck_("0x4AAAAAAAexample", "Too many failed sign-ins from here.");
+  let check = w.adminTurnstileCheck_("0x4AAAAAAAex", "Too many failed sign-ins from here.");
   await wait(() => tsOverlay() && /couldn't load/.test(tsOverlay().querySelector(".admin-ts-err").textContent));
   ok("the check opens its own window with the server's message", !!tsOverlay() && /One more step to sign in/.test(tsOverlay().textContent) && /Too many failed sign-ins from here\./.test(tsOverlay().textContent));
   ok("…the script is asked for only now, from Cloudflare, rendered explicitly", scriptLoads.length === 1 && /^https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js\?render=explicit$/.test(scriptLoads[0]));
@@ -111,9 +111,9 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("…Cancel closes it and answers no token", (await check) === "" && !tsOverlay());
   // Next time it's loaded again (the failed load isn't kept), and the check's own callback gives the token.
   tsMode = "ok";
-  check = w.adminTurnstileCheck_("0x4AAAAAAAexample", "");
+  check = w.adminTurnstileCheck_("0x4AAAAAAAex", "");
   await wait(() => (w.__tsRenders || []).length === 1);
-  ok("the next check tries the script again, and draws the widget with the site key in the window", scriptLoads.length === 2 && w.__tsRenders[0].opts.sitekey === "0x4AAAAAAAexample" &&
+  ok("the next check tries the script again, and draws the widget with the site key in the window", scriptLoads.length === 2 && w.__tsRenders[0].opts.sitekey === "0x4AAAAAAAex" &&
     w.__tsRenders[0].el === box() && /Complete the check to go on\./.test(tsOverlay().textContent));
   w.__tsRenders[0].opts["error-callback"]();
   ok("…a check that fails says so in the window", /The check didn't work\. Cancel, then sign in again\./.test(tsOverlay().querySelector(".admin-ts-err").textContent));
@@ -121,14 +121,14 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("…and one that ran out of time too", /ran out of time/.test(tsOverlay().querySelector(".admin-ts-err").textContent));
   w.__tsRenders[0].opts.callback("token-abc");
   ok("…passing it answers its token and closes the window", (await check) === "token-abc" && !tsOverlay());
-  check = w.adminTurnstileCheck_("0x4AAAAAAAexample", "");
+  check = w.adminTurnstileCheck_("0x4AAAAAAAex", "");
   await wait(() => (w.__tsRenders || []).length === 2);
   ok("a third check reuses the loaded script (no new request for it)", scriptLoads.length === 2);
   d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await wait(() => !tsOverlay());
   ok("…Escape closes it with no token", !tsOverlay() && (await check) === "");
   // The sign-in itself: asked for the check, it shows it and sends the sign-in again with the token.
-  sessionAnswers = [{ status: "error", code: "turnstile_required", siteKey: "0x4AAAAAAAexample", message: "Too many failed sign-ins." }, { status: "ok", user: { name: "Olive" } }];
+  sessionAnswers = [{ status: "error", code: "turnstile_required", siteKey: "0x4AAAAAAAex", message: "Too many failed sign-ins." }, { status: "ok", user: { name: "Olive" } }];
   let signing = w.adminSessionPost_({ email: "olive@example.test", key: "a password" });
   await wait(() => (w.__tsRenders || []).length === 3);
   w.__tsRenders[2].opts.callback("token-def");
@@ -136,14 +136,14 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("sign-in asked for the check: shown, then sent again with its token — and the answer is the second one", ans.status === "ok" && sessionPosts.length === 2 &&
     !("turnstileToken" in sessionPosts[0]) && sessionPosts[1].turnstileToken === "token-def" && sessionPosts[1].email === "olive@example.test");
   sessionPosts.length = 0;
-  sessionAnswers = [{ status: "error", code: "turnstile_required", siteKey: "0x4AAAAAAAexample", message: "" }];
+  sessionAnswers = [{ status: "error", code: "turnstile_required", siteKey: "0x4AAAAAAAex", message: "" }];
   signing = w.adminSessionPost_({ email: "olive@example.test", key: "a password" });
   await wait(() => tsOverlay());
   tsOverlay().querySelector(".admin-pass-cancel").click();
   ans = await signing;
   ok("…the check cancelled: { code: \"cancelled\" }, nothing sent again", ans.code === "cancelled" && sessionPosts.length === 1);
   sessionPosts.length = 0;
-  sessionAnswers = [1, 2, 3].map(() => ({ status: "error", code: "turnstile_required", siteKey: "0x4AAAAAAAexample", message: "" }));
+  sessionAnswers = [1, 2, 3].map(() => ({ status: "error", code: "turnstile_required", siteKey: "0x4AAAAAAAex", message: "" }));
   signing = w.adminSessionPost_({ email: "olive@example.test", key: "a password" });
   for (let i = 0; i < 2; i++) { const n = w.__tsRenders.length; await wait(() => w.__tsRenders.length === n + 1); w.__tsRenders[n].opts.callback("t" + i); }
   ans = await signing;

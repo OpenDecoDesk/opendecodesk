@@ -114,7 +114,7 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
   ok("…on the admin host: a shop's own address is refused even with the right key", r.status === 401 && !/items/.test(r.text));
   r = await post("admin", { action: "getSetupStatus", key: "x" });
   let body = JSON.parse(r.text); s = by(body.items);
-  ok("the admin gets the list and a summary", r.status === 200 && body.status === "ok" && body.items.length === 18 && body.summary.total === 18);
+  ok("the admin gets the list and a summary", r.status === 200 && body.status === "ok" && body.items.length === 19 && body.summary.total === 19);
   ok("a fresh database: no business profile, no tax, no time zone", !s.business.ready && !s.salesTax.ready && !s.timeZone.ready && s.rootDomain.ready && s.database.ready && s.signingSecret.ready);
   ok("the half-configured services are flagged: Stripe without its webhook secret, the images bucket without an address, a Turnstile secret without its site key",
     !s.stripe.ready && /not recorded/.test(s.stripe.note) && !s.images.ready && /R2_PUBLIC_BASE/.test(s.images.note) && !s.turnstile.ready && /EVERY order/.test(s.turnstile.note));
@@ -127,7 +127,7 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
   ok("…while the payment details on emails still name what's missing: where to mail a check, Venmo, Zelle, a contact", /Mail checks to/.test(s.paymentDetails.note) && /Venmo/.test(s.paymentDetails.note) && /Zelle/.test(s.paymentDetails.note) && /contact/.test(s.paymentDetails.note));
   d1._raw.exec(`INSERT INTO products (productId, orgId, type, name, pricingMode, createdAt, updatedAt, visible, customDesign) VALUES ('own','acme','Tee','Your design','flat','t','t',0,'transfer');`);
   body = JSON.parse((await post("admin", { action: "getSetupStatus", key: "x" })).text); s = by(body.items);
-  ok("a hidden product that takes the customer's design doesn't list the upload bot check", !s.turnstileUploads && body.items.length === 18);
+  ok("a hidden product that takes the customer's design doesn't list the upload bot check", !s.turnstileUploads && body.items.length === 19);
   d1._raw.exec(`UPDATE products SET visible = 1 WHERE productId = 'own'`);
   body = JSON.parse((await post("admin", { action: "getSetupStatus", key: "x" })).text); s = by(body.items);
   ok("a shown one does, not ready while Turnstile is half set up, and counted as recommended", !!s.turnstileUploads && !s.turnstileUploads.ready && body.summary.recommended === 3);
@@ -165,7 +165,7 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
   const panel = doc.getElementById("adminPanel");
   ok("a Setup status section is the first thing on the page, above the Business profile", !!box && panel.querySelector("h2").textContent === "Setup status" &&
     (box.compareDocumentPosition(doc.getElementById("gBizName")) & w.Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
-  ok("one row per item, each with its name, ready / not set up, and what it affects", rows.length === 18 && rows.every(r => r.querySelector("strong").textContent && /Ready|Not set up/.test(r.textContent) && r.querySelector(".admin-note").textContent.length > 30));
+  ok("one row per item, each with its name, ready / not set up, and what it affects", rows.length === 19 && rows.every(r => r.querySelector("strong").textContent && /Ready|Not set up/.test(r.textContent) && r.querySelector(".admin-note").textContent.length > 30));
   const keys = rows.map(r => r.dataset.key), ready = (k) => rows.find(r => r.dataset.key === k).dataset.ready === "1";
   ok("what's missing comes first: needed things, then optional ones that are off, then everything that's ready", (() => {
     const rk = rows.map(r => r.dataset.ready === "1" ? 3 : r.dataset.level === "required" ? 0 : r.dataset.level === "recommended" ? 1 : 2);

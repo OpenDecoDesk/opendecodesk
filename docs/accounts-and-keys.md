@@ -32,6 +32,10 @@ a bot check on orders (Turnstile), a sign-in page in front of the admin (Access)
 hostnames for new shops, and Cloudflare's own email service. They are covered
 [further down](#optional-cloudflare-extras).
 
+**Or set them from the app.** Once the site has a Cloudflare API token, the Stripe, Shippo and
+Resend keys, the bot check and file storage can be set in the admin instead of with the installer
+([Setting keys from the app](#setting-keys-from-the-app)).
+
 **Test first.** Stripe and Shippo both give you test keys that move no money. Use those until
 everything works, then switch to live keys ([Going live](#going-live)).
 
@@ -501,6 +505,103 @@ Without GitHub you can still back up by hand: create the bucket (step 3), then r
 
 ---
 
+## Setting keys from the app
+
+The Stripe, Shippo and Resend keys, the bot check, file storage and the key for your own mailbox
+can also be set in the admin, without the installer or Cloudflare's dashboard. They are on the
+detail pages of the setup questions (Settings → Setup questions): Stripe under **How customers
+pay**, Shippo under **Shipping**, Resend and your own mailbox under **Email**, and the bot check
+and file storage after them. You still create each account and copy each key as described above;
+only the last step, storing it, moves into the app.
+
+**What it needs first: a Cloudflare API token.** The app stores a key by writing it as a secret
+on its own Worker, through Cloudflare's API, so it needs a token that may do that. A site installed
+with the Deploy button has one once **Your domain** has been connected
+([install-one-click.md](install-one-click.md#5-connect-your-domain)). If not, the first page of
+these questions, **Connect your Cloudflare account**, asks for one; it is skipped when the site
+already has a token. Its **Make the key on Cloudflare** button opens Cloudflare's token page with
+these permissions filled in:
+
+| Permission | Why |
+|---|---|
+| Account → Workers Scripts: Edit | Write the keys as secrets on this Worker |
+| Zone → Workers Routes: Edit, Zone → Zone: Read, Zone → DNS: Edit | Attach `admin.<your domain>` and each shop's address |
+| Account → Workers R2 Storage: Edit | Create the file storage buckets |
+| Account → Turnstile: Edit | Create the bot check's widget |
+
+Connecting a token here doesn't need a domain: the domain can be attached later, from **Your
+domain**. A token you gave the installer for automatic hostnames
+([below](#creating-a-cloudflare-api-token)) also works for the keys, but it has no R2 or
+Turnstile permission: for those two the app says what is missing, and you can make a new token
+with the button and connect it instead.
+
+**Every key is checked before it is saved.** A key that is refused is not saved, and the page
+says why in plain words.
+
+- **Stripe.** This needs your domain connected first: Stripe has to be told the site's own address.
+  Paste the secret key. The app asks Stripe for the account the key belongs to, and shows its name
+  and whether the key is a **test** or a **live** key. A publishable key (`pk_…`) or a webhook
+  signing secret (`whsec_…`) is refused: paste the secret key that starts `sk_`. A restricted key
+  that can't read the account is refused too. Then the app makes the webhook itself, at
+  `https://admin.<your domain>/api/stripe-webhook`, with the seven events listed under
+  [Second pass](#second-pass-the-webhook-signing-secret-stripe_webhook_secret). If that Stripe account
+  already has one for the address, it is kept when the site already holds its signing secret (same
+  account, same mode). Otherwise it is replaced by a new one, because Stripe shows a signing secret
+  only when an endpoint is made. Either way there is one endpoint for the address, never two. The
+  app saves `STRIPE_WEBHOOK_SECRET` and `STRIPE_SECRET_KEY` together, so you never copy a signing
+  secret. Live keys are accepted straight away; the mode is always shown, and while a test key is
+  in use the page offers **Switch to live keys**.
+- **Shippo.** Paste the API token. It must start `shippo_test_` or `shippo_live_`, which also says
+  whether it is a test or a live token. The app makes one small call to Shippo with it; a token
+  Shippo refuses isn't saved. It saves `SHIPPO_API_KEY`.
+- **Resend.** Paste the API key, and the sender address if it isn't `orders@<your domain>`. The
+  app asks Resend for your domains and says whether the sender's domain is **Verified**; nothing is
+  delivered until it is. A key with sending access only can't list domains: it is accepted, and the
+  page asks you to check the domain on Resend's Domains page yourself. It saves `RESEND_API_KEY`
+  (and `EMAIL_FROM` when you gave an address).
+- **Your own mailbox.** The mailbox password (Global settings → Email) is stored encrypted under
+  `VENDOR_CREDENTIALS_KEY`. When the site has no such key, the app makes a long random one and
+  saves it. It never replaces one that is set, because a new one would make the saved password and
+  vendor logins unreadable. The mailbox itself is still set on Global settings → Email.
+- **Bot check (Turnstile).** With your domain connected and a token that has the Turnstile
+  permission, the app makes the widget itself (Managed mode, for your bare domain, so every shop
+  under it is covered), or uses the one it made before, and saves both of its keys. Otherwise make
+  the widget as described under [Bot check on orders](#bot-check-on-orders-turnstile) and paste the
+  site key and the secret key: the app checks the secret key with Cloudflare first. Either way it
+  saves `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` together, never one without the other.
+- **File storage (R2).** R2 must be switched on for the account first
+  ([step 3](#3-switch-on-r2-file-storage--optional)); until it is, the app says so. It then creates
+  the three buckets the code expects, `opendecodesk-images`, `opendecodesk-receipts` and
+  `opendecodesk-designs`, keeping any that already exist. When the site has no `R2_PUBLIC_BASE`, it
+  also gives the pictures bucket its public R2 development address and saves that; if it can't, it
+  says to do it in Cloudflare ([step 6](#6-afterwards-a-public-address-for-the-pictures-bucket)).
+  Attaching the buckets to the Worker (the bindings) can't be done from the app: they come from
+  `wrangler.toml`. Until the Worker has them, the page says what remains. On a Deploy-button install,
+  open `wrangler.toml` in your GitHub copy and remove the `#` at the start of the `[[r2_buckets]]`
+  lines; Cloudflare then builds the site again with them. On a command-line install, run
+  `npm run setup` again.
+
+**The rules.**
+
+- **Your password is asked for again** before a key is saved or replaced.
+- Only a role with **Set service keys** (under Global settings, at the full level) can do it. Only
+  Admin has it to start with.
+- **Keys are never stored in the database,** never shown again and never sent back to the browser.
+  The page shows only whether each one is set, test or live, and its last four characters. The
+  audit log records the same and nothing more: which service, the mode and the last four
+  characters.
+- A key already set shows that state and a **Replace** button. To remove one, delete the secret on
+  the Worker in Cloudflare (the Worker's **Settings → Variables and Secrets**).
+- **Saving a key starts a new version of the Worker.** It takes effect within seconds; the page
+  waits, reads Setup status again, and shows **Ready**.
+- **The desktop version** keeps its own Shippo key and mailbox, on its own pages. Card payments
+  are not part of it.
+
+Without a Cloudflare token, the pages show the steps in this guide instead, with a link to connect
+one.
+
+---
+
 ## Every value, in one place
 
 | Value | From | Looks like | Shown once? | Goes into |
@@ -565,6 +666,10 @@ When testing is done, swap the test values for live ones.
    card order instead: it should be delivered with status 200 and the order should read paid.
 6. In the admin, **Finance → Accounts & money**: set the account Stripe pays out to.
 7. Delete or disable the sandbox webhook destination; its calls will now fail.
+
+From the app, steps 3 and 4 are one: **Switch to live keys** on the How customers pay page takes
+the live secret key, makes the live webhook and saves both values together
+([Setting keys from the app](#setting-keys-from-the-app)).
 
 **Shippo**
 

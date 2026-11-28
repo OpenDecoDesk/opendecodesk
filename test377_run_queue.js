@@ -539,7 +539,7 @@ async function endpoint() {
   globalThis.__t377Features = { production: false };
   const got = [];
   for (const a of names) got.push([a, await call(Object.assign({ action: a }, bodies[a]), admin)]);
-  const OFF = "Production is turned off. Turn it on under Settings → Global settings → Features.";
+  const OFF = "Run order and production is turned off. Turn it on under Settings → Global settings → Features.";
   for (const [a, res] of got) ok("with Production off, " + a + " is refused for an Admin: 403 { feature: \"production\" }", res.status === 403 && res.body.status === "error" && res.body.feature === "production" && res.body.message === OFF);
   ok("…nothing was started, made, received or logged", before === JSON.stringify([d1.q("SELECT decStartedAt, decMadeAt, manufacturedQty, transferReceivedAt, transfersAppliedAt FROM order_items ORDER BY id"), d1.q("SELECT count(*) n FROM audit_log")]));
   ok("…a role that may not is told about its role first, and signed out it is the sign-in that is asked for", forbidden(await call({ action: "makeDecoratedLine", ...bodies.makeDecoratedLine }, viewer)) && (await call({ action: "getRunQueue" }, "")).status === 401);

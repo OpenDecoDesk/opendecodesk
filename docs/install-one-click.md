@@ -20,9 +20,11 @@ account and runs it on your Cloudflare account.
 > Import from PDF) was added to the code after the button test. Expect rough edges and tell us what
 > you hit.
 >
-> **Not built yet:** setting up card payments, shipping labels, email, the bot check and file
-> storage from the app (see [After the domain](#after-the-domain)), and updating a one-click install
-> to a newer version (see [Updates](#updates)).
+> **Not yet tested on a real account either:** setting up card payments, shipping labels, email, the
+> bot check and file storage from the app (see [After the domain](#after-the-domain)). It has been run
+> only against stand-ins for Cloudflare's, Stripe's, Shippo's and Resend's APIs.
+>
+> **Not built yet:** updating a one-click install to a newer version (see [Updates](#updates)).
 
 The command-line installer ([setup.md](setup.md)) is still the way to get every service set up in
 one go, and the path for anyone comfortable with a terminal.
@@ -69,7 +71,11 @@ Open the `workers.dev` address.
 1. Leave **email empty**, type the **setup password** from step 2, and sign in.
 2. It asks for your name, email and a new password. These become your own sign-in, and the setup
    password stops working.
-3. Sign in again with your email and password. Global settings opens, listing what is still to set up.
+3. Sign in again with your email and password. The setup questions open (**Get started — Set up
+   OpenDecoDesk for your shop**): what you make, how you work, then your business, payments, tax and
+   prices. Nothing is saved until you check the list of changes and apply it. **Skip — I'll set things
+   up myself** opens Global settings instead, listing what is still to set up. See
+   [operations.md](operations.md#setup-questions).
 
 **Forgot your password later?** Another admin can give you a new one under Settings → Users. If you
 are the only admin, give the site a new setup password: in Cloudflare open the Worker, then
@@ -93,8 +99,8 @@ uses `admin.<your domain>` and one address per shop; the domain itself and `www`
 Then, in the back office, open **Settings → Global settings**. The **Your domain** box is at the top:
 
 1. **Make the key on Cloudflare** opens Cloudflare's API token page with the permissions filled in:
-   Workers Scripts and Workers Routes (edit), Zone (read), DNS (edit) and R2 (edit, for file storage
-   later). Scroll down, click **Continue to summary**, then **Create Token**, and copy the key.
+   Workers Scripts and Workers Routes (edit), Zone (read), DNS (edit), R2 (edit, to create the file
+   storage buckets) and Turnstile (edit, to create the bot check). Scroll down, click **Continue to summary**, then **Create Token**, and copy the key.
 2. Paste it into the box and click **Connect**. If there is more than one domain on the account it
    asks which one.
 3. The app attaches `admin.<your domain>` to the Worker and keeps the key as a secret on the Worker
@@ -104,8 +110,13 @@ Then, in the back office, open **Settings → Global settings**. The **Your doma
    same email and password. Once you have, the `workers.dev` address is switched off.
 
 What the key can do: change this Cloudflare account's Workers, their web addresses and the
-domain's DNS records. The app uses it to attach each new shop's address. Deleting it (Cloudflare →
-My Profile → API Tokens) stops that; nothing else breaks.
+domain's DNS records, create R2 buckets and create Turnstile widgets. The app uses it to attach each
+new shop's address, and to save the keys you set from the app (below). Deleting it (Cloudflare →
+My Profile → API Tokens) stops that; keys already saved keep working and nothing else breaks.
+
+You can also connect the key without a domain: the setup questions' **Connect your Cloudflare
+account** page saves it on its own, so the other keys can be set before the domain is ready. The
+domain is attached later, from this box.
 
 What the step refuses, with a message saying what to do: a domain still waiting for its nameservers,
 a domain on a different account from the site, and an `admin.` address that already has a DNS record
@@ -113,15 +124,32 @@ a domain on a different account from the site, and an `admin.` address that alre
 
 ## After the domain
 
-Card payments, shipping labels, email, the bot check on orders and file storage aren't set up from
-the app yet. Until they are, add each one's keys yourself as secrets on the Worker: in Cloudflare open
-the Worker, then **Settings → Variables and Secrets → Add**, type **Secret**. The names are in
-[configuration.md](configuration.md), and [accounts-and-keys.md](accounts-and-keys.md) says where to
-find each key. Global settings → Setup status shows which ones the site sees.
+Card payments, shipping labels, email, the bot check on orders and file storage are set up from the
+app, on the setup questions' detail pages (Settings → Setup questions). You create each account and
+copy its key ([accounts-and-keys.md](accounts-and-keys.md) says where); the app does the rest:
 
-For Stripe, also create the webhook in Stripe yourself, pointing at
-`https://admin.<your domain>/api/stripe-webhook`, and save its signing secret as
-`STRIPE_WEBHOOK_SECRET` (the events are listed in [accounts-and-keys.md](accounts-and-keys.md)).
+- **Stripe** (How customers pay): paste the secret key. The app checks it with Stripe, shows the
+  account and whether it is a test or a live key, makes the webhook at
+  `https://admin.<your domain>/api/stripe-webhook` itself (or uses the one already there), and saves
+  both values. There is no signing secret to copy.
+- **Shippo** (Shipping): paste the API token. The app checks it with Shippo and says whether it is a
+  test or a live token.
+- **Email**: paste a Resend key (the app checks it and says which of your domains are verified), or
+  use your own mailbox on Global settings → Email (the app makes the key that mailbox password is
+  stored under, if the site has none).
+- **Bot check**: the app creates the Turnstile widget with the key from step 5, or you paste the
+  widget's two keys.
+- **File storage**: once R2 is switched on for the account, the app creates the three buckets. Attaching
+  them to the Worker comes from `wrangler.toml` in your GitHub copy; the page says what is left to do.
+
+Each key asks for your password again, is checked before it is saved, and is kept only as a secret on
+the Worker: never in the database, never shown again. Saving one starts a new version of the Worker,
+which takes a few seconds; the page then shows **Ready**. Only Admin can do this to start with. The full
+detail is in [accounts-and-keys.md](accounts-and-keys.md#setting-keys-from-the-app).
+
+Without the key from step 5, the pages show the manual way instead: in Cloudflare open the Worker,
+then **Settings → Variables and Secrets → Add**, type **Secret**, using the names in
+[configuration.md](configuration.md). Global settings → Setup status shows which ones the site sees.
 
 ## Updates
 

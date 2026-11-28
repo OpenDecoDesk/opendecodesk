@@ -42,6 +42,7 @@ export function setupStatus(env, settings) {
     addPaymentDetails_(add, business, payments);
     addSalesTax_(add, salesTax);
     addTimeZone_(add, locale, env);
+    addSetupQuestions_(add, settings);
     return items;
   }
 
@@ -134,6 +135,8 @@ export function setupStatus(env, settings) {
   add("cronSecret", "Manual roll-up key", "optional", set(env.CRON_SECRET),
     "Only for starting the morning roll-up by hand (POST /api/daily-digest). The scheduled roll-up doesn't need it.");
 
+  addSetupQuestions_(add, settings);
+
   return items;
 }
 
@@ -175,6 +178,19 @@ function addTimeZone_(add, locale, env) {
   add("timeZone", "Time zone", "recommended", set(locale.timeZone) || set(env.TIMEZONE),
     desktop ? "The dates and times printed on orders and reports." : "The hour the morning roll-up arrives and the dates printed in emails.",
     set(locale.timeZone) ? "" : set(env.TIMEZONE) ? "Using the TIMEZONE variable." : "Not set, so UTC is used (Region, below).");
+}
+
+// Get started (phase 11): the setup questions, answered (applied) or skipped. Optional, so it never sends anyone to
+// Global settings on sign-in. Only when the caller read the questions' state (`setupWizard`: null when never started;
+// { appliedAt, dismissedAt, startedAt } otherwise).
+function addSetupQuestions_(add, settings) {
+  if (!settings || !Object.prototype.hasOwnProperty.call(settings, "setupWizard")) return;
+  const w = settings.setupWizard || {};
+  const applied = set(w.appliedAt), skipped = set(w.dismissedAt);
+  add("setupQuestions", "Setup questions", "optional", applied || skipped,
+    "A few questions about your shop that turn on only what you use and fill in the main settings.",
+    applied ? "" : skipped ? "Skipped. You can answer them any time under Settings → Setup questions."
+      : set(w.startedAt) ? "Started but not applied yet. Finish them under Settings → Setup questions." : "Not answered yet. Open Settings → Setup questions.");
 }
 
 // Counts for a one-line summary: how many required / recommended things are still missing.

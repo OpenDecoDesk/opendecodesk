@@ -444,6 +444,103 @@ for that role isn't shown at all (Production, for example, has no Leads menu).
 gone). Old bookmarks still work: `#discounts/campaigns…` opens the same campaign at `#campaigns…`, and
 `#orders`, `#quotes`, `#giftcards`, `#customers` and `#runtransfer` open as before.
 
+## Setup questions
+
+**Get started — Set up OpenDecoDesk for your shop** asks what kind of shop this is and sets the
+admin up to match: it turns off the parts you don't use, so the menus stay short, and fills in
+the settings you'd otherwise find on Global settings. It looks and works like New shop setup: a
+list of steps on the left (a drop-down on a phone), a progress bar, Back, **Save & continue** and
+**Save & exit**.
+
+**When it opens.** On a new install (no orders, no settings saved yet) it opens by itself after
+the first sign-in, for anyone who can change Global settings. **Skip — I'll set things up myself**
+on its first screen goes to Global settings instead, and it doesn't open by itself again. An
+install that already had orders or settings never gets it by itself; Global settings shows a card
+about it once, which can be closed. If the questions were started but not applied, Home shows a
+line with the step you stopped on, and **Continue** opens it there. Open it any time from
+Settings → Setup questions, or **Run the setup questions again** at the top of Global settings.
+
+**Who can use it.** Anyone whose role can change Global settings (Admin to start with) can answer
+and apply. A role that can only look at Global settings sees the questions and the current answers,
+with no Apply button. Fees and targets are shown only to a role that can see costs. Setting
+service keys needs **Set service keys** as well (below).
+
+**The four steps.**
+
+1. **What you make.** Tick every kind of decoration you do: Embroidery, DTF transfers, Screen
+   print, Vinyl / heat transfer, DTG, Sublimation (at least one). Under the cards, **Start from a
+   common setup?** offers starting points that fit what you ticked — Home embroidery shop, DTF +
+   screen print shop, School and team stores with fundraising, Craft and online seller, Contract
+   decorator. A starting point only fills in the answers; you can change each one.
+2. **How you work.** Short yes-or-no questions: one per screen on a phone, two or three together
+   on a bigger screen. Each says what changes. Each also has **Not sure — leave it as it is**,
+   which changes nothing.
+3. **The details.** One page for each part you use: your business and region, how customers pay,
+   sales tax, shipping, email, prices for each decoration type, your embroidery machines, shop
+   hours and capacity, supplies to track, the time clock, your books, fees and targets, extras
+   (rush fees, discount codes, gift cards, Net 30, downloads, the garment waiver), your team and
+   your first shop. Each page has **Skip for now** (that part is left as it is) and **Open the
+   full settings**.
+4. **Review and apply.** Every change, as **Was → Will be**, grouped by section, with warnings
+   for anything that holds data (below). Nothing is saved before **Apply these settings**.
+
+**What each question changes.**
+
+| Question | Sets | "No" means |
+|---|---|---|
+| Do customers order from you online? | Storefront | Shop addresses say online ordering isn't available. The admin works as before. |
+| Do you sell files people download? | Digital products | No download page or download emails. |
+| How do orders get to customers? | Shipping, and the ship-from address | Pickup or your own delivery only: no rate quotes, labels or tracking emails. |
+| Do you want to track each job on a Run order? | Run order and production | Orders move along by hand on the Orders page. Covers every decoration type, not only embroidery. |
+| Do customers approve a proof first? | Design approval | No order waits for approval. |
+| Do you send price quotes? | Quotes | No Quotes page. |
+| Do you give discount codes? | Discount codes | No Discount codes page or code box at checkout. |
+| Do you sell gift cards? | Gift cards, and the gift card payment | No Gift cards page or gift card box. |
+| Do you send marketing emails? | Email campaigns | No Email campaigns page or "shop news" box. |
+| Do customers pay later on a purchase order? | Net 30 payment | No Net 30 choice for new orders. |
+| Can customers pay at pickup or delivery? | Pay on pickup/delivery (any order, or local sales only) | No such choice. |
+| Do customers bring their own garments? | Customer-supplied garments | No "customer's own garment" tick. |
+| Do you want to keep your books here? | Bookkeeping | No Expenses, Accounts & money, Reconcile, Periods & export or Shop rate. Payments on orders and the Revenue and Sales tax reports stay. |
+| Do you plan the week against people's and machines' hours? | Scheduling and capacity | No Capacity calendar or soonest ship date. |
+| Do you count supplies? | Supplies stock | No Supplies page. |
+| Do people clock in and out? | Time clock | No clock button or Timesheets. |
+| Do you charge extra for rush orders? | The rush fee rule | No rush fee. |
+
+The decoration types you tick decide which types show in pickers, filters and the shop page, and
+which detail pages appear: the machines page only with embroidery, a prices page for each type.
+
+**Applying.** The settings are saved together, all or nothing, like **Save** on Global settings:
+if one part is refused (for example Shipping without a Shippo key), nothing is saved and the review
+page shows which part and links to its page. Payment methods and the business profile are merged
+with what is already saved, so fields the questions don't show are kept. Then the records you added
+are made one by one: machines, people's and machines' hours, and starter supplies (each with a
+quantity of 0). If one of those fails, the settings stay saved and the page offers **Retry**; a retry
+or a later run never makes the same record twice. The **Done** page lists what was applied and what is
+**Still to do** (from Setup status), with buttons to make your first shop, add your team, or go Home.
+
+**Nothing is deleted.** Turning something off hides it. Every table and row stays, and turning it
+back on brings everything back. The review warns when something you turn off still holds data, with
+counts: gift cards that still have a balance, quotes waiting for an answer, scheduled campaigns,
+unpaid Net 30 orders, products of a decoration type you untick.
+
+**Running it again.** Every answer starts from the settings as they are now, including changes made
+on Global settings since. The review shows only real differences; with none, it says "Nothing to
+change." Progress is saved on every Back and Next, so closing the tab loses at most the screen you
+were on. Only one set of answers is kept: a second admin who opens it sees who started it and when,
+and can continue those answers or start over. Applying is written to the audit log.
+
+**Service keys.** The detail pages for payments, shipping and email can also store the Stripe,
+Shippo and Resend keys, the bot check and file storage, once the site has a Cloudflare API token
+(the **Connect your Cloudflare account** page asks for one when it hasn't). Each key asks for your
+password again, is checked with its service before it is saved, and is kept only as a secret on the
+Worker — never in the database, the page or the audit log, which records only the service, test or
+live, and the last four characters. This needs the role function **Set service keys**, which only
+Admin has to start with. How each check works is in
+[accounts-and-keys.md](accounts-and-keys.md#setting-keys-from-the-app).
+
+The desktop version has no online shop: those questions are left out, and its Shippo key and
+mailbox stay on its own pages ([desktop.md](desktop.md)).
+
 ## Machine maintenance
 
 Each run adds to its machine's stitch count and run time: the design's stitch count comes from its

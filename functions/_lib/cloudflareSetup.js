@@ -27,13 +27,15 @@ import { ensureWorkerHostname } from "./customDomain.js";
 const CF_SETUP_API = "https://api.cloudflare.com/client/v4";
 
 // What the key may do. Workers Scripts: write this Worker's secrets and switch workers.dev off.
-// Workers Routes + DNS: attach hostnames. Zone: find the domain. R2: the pictures step.
+// Workers Routes + DNS: attach hostnames. Zone: find the domain. R2: the file storage buckets.
+// Turnstile (challenge_widgets): make the bot check's widget (Get started → service keys).
 export const TOKEN_PERMISSIONS = [
   { key: "workers_scripts", type: "edit" },
   { key: "workers_routes", type: "edit" },
   { key: "zone", type: "read" },
   { key: "dns", type: "edit" },
   { key: "workers_r2", type: "edit" },
+  { key: "challenge_widgets", type: "edit" },
 ];
 export function cloudflareTokenLink() {
   return "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=" + encodeURIComponent(JSON.stringify(TOKEN_PERMISSIONS))
@@ -57,8 +59,9 @@ export function cleanDomain(raw) {
 
 function setupError_(message, code) { const e = new Error(message); e.userFacing = true; if (code) e.code = code; return e; }
 
-async function cfSetup_(token, method, path, body) {
-  const res = await fetch(CF_SETUP_API + path, {
+// `f`: the fetch to use (the service-keys steps pass one with a time limit; tests pass a stand-in). Default: fetch.
+async function cfSetup_(token, method, path, body, f) {
+  const res = await (f || fetch)(CF_SETUP_API + path, {
     method,
     headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
@@ -148,4 +151,181 @@ export async function disableWorkersDev(cfg) {
   const r = await cfSetup_(cfg.token, "POST", `/accounts/${cfg.accountId}/workers/scripts/${encodeURIComponent(cfg.service)}/subdomain`, { enabled: false, previews_enabled: false });
   if (!r.ok) throw setupError_("Couldn't switch the workers.dev address off: " + cfSetupMessage_(r) + "." + refused_(r));
   return true;
+}
+
+// ---- Service keys (Get started, phase 11: functions/_lib/serviceKeys.js) ------------------------------------------
+// The same Cloudflare key, used to save the other services' keys as Worker secrets, make the file storage buckets and
+// the bot check's widget. Every call takes `opts.fetch` (tests pass a stand-in) and has a time limit. Nothing here logs
+// or returns a key: the widget's secret goes back to serviceKeys.js only, to be saved as a secret.
+
+const CF_CALL_MS = 15000;
+// A fetch with a time limit. `f` is looked up when called, so a test can swap the global fetch between calls.
+export function cfTimedFetch_(f, ms) {
+  const limit = Number(ms) > 0 ? Number(ms) : CF_CALL_MS;
+  return (url, init) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(setupError_("Cloudflare didn't answer within " + Math.round(limit / 1000) + " seconds. Try again in a minute.", "timeout")), limit);
+    Promise.resolve().then(() => (f || fetch)(url, init)).then((r) => { clearTimeout(timer); resolve(r); }, (e) => { clearTimeout(timer); reject(e); });
+  });
+}
+const cfErrorCodes_ = (r) => ((r.data && r.data.errors) || []).map(e => Number(e.code)).filter(Boolean);
+
+// The secrets the key step writes when it is done on its own (no domain): the key, the account and the Worker. The
+// zone id too when the site already answers on a domain of that account.
+export const CF_TOKEN_SECRET_NAMES = ["CF_API_TOKEN", "CF_ACCOUNT_ID", "CF_WORKER_NAME", "CF_ZONE_ID"];
+
+// The three file storage buckets wrangler.toml binds (IMAGES, RECEIPTS, DESIGNS), by their usual names.
+export const R2_BUCKET_NAMES = { IMAGES: "opendecodesk-images", RECEIPTS: "opendecodesk-receipts", DESIGNS: "opendecodesk-designs" };
+export const TURNSTILE_WIDGET_NAME = "OpenDecoDesk";
+
+/**
+ * putWorkerSecrets(cfg, { NAME: value, … }, opts) saves each value as a secret on this site's Worker, in the order given.
+ *   cfg   { token, accountId, service }   (service: the Worker's name)
+ *   opts  { fetch, checkPlain: true }     checkPlain first refuses a name the deploy config sets as a plain setting
+ * Each secret saved makes a new version of the Worker; it is live within seconds. → { saved: [names] }.
+ * A failure part way says which were saved (e.saved).
+ */
+export async function putWorkerSecrets(cfg, values, opts = {}) {
+  const f = cfTimedFetch_(opts.fetch, opts.timeoutMs);
+  if (!cfg || !cfg.token || !cfg.accountId || !cfg.service) throw setupError_("Connect your Cloudflare account first.", "needs_cloudflare");
+  const names = Object.keys(values || {});
+  for (const n of names) {
+    if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(n)) throw new Error("Not a setting name: " + n);
+    if (typeof values[n] !== "string" || !values[n]) throw new Error("No value for " + n);
+  }
+  const worker = `/accounts/${cfg.accountId}/workers/scripts/${encodeURIComponent(cfg.service)}`;
+  if (opts.checkPlain !== false) {
+    const settings = await cfSetup_(cfg.token, "GET", worker + "/settings", null, f);
+    if (!settings.ok) throw setupError_("Couldn't find this site's Worker on Cloudflare: " + cfSetupMessage_(settings) + "." + refused_(settings));
+    const plain = ((settings.data.result || {}).bindings || []).filter(b => b.type === "plain_text" && names.includes(b.name)).map(b => b.name);
+    if (plain.length) throw setupError_(`This site sets ${plain.join(", ")} in its deploy settings (wrangler.toml), so it can't be saved here. Change it with \`npm run setup\` instead.`, "plain_setting");
+  }
+  const saved = [];
+  for (const name of names) {
+    const r = await cfSetup_(cfg.token, "PUT", worker + "/secrets", { name, text: values[name], type: "secret_text" }, f);
+    if (!r.ok) {
+      const e = setupError_(`Couldn't save ${name} on this site's Worker: ${cfSetupMessage_(r)}.` + refused_(r) + (saved.length ? " Saved before it: " + saved.join(", ") + "." : "") + " Try again.", "secret_failed");
+      e.saved = saved;
+      throw e;
+    }
+    saved.push(name);
+  }
+  return { saved };
+}
+
+// The account (and Worker, and zone) this site runs on, as the key sees them. On the workers.dev address the account is
+// the one whose workers.dev subdomain is in the address; on its own domain, the account with a Workers Custom Domain for
+// the address. → { accountId, service, zoneId } or null.
+async function cfAccountForHost_(token, hostname, f, onlyAccount) {
+  const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  const here = workersDevParts(host);
+  let accounts;
+  if (onlyAccount) accounts = [{ id: onlyAccount }];
+  else {
+    const r = await cfSetup_(token, "GET", "/accounts?per_page=50", null, f);
+    if (!r.ok) throw setupError_("Couldn't list your Cloudflare accounts: " + cfSetupMessage_(r) + "." + refused_(r));
+    accounts = r.data.result || [];
+  }
+  for (const a of accounts) {
+    if (!a || !a.id) continue;
+    if (here) {
+      const sub = await cfSetup_(token, "GET", `/accounts/${a.id}/workers/subdomain`, null, f);
+      if (sub.ok && String((sub.data.result || {}).subdomain || "").toLowerCase() === here.account) return { accountId: a.id, service: here.worker, zoneId: "" };
+    } else {
+      const d = await cfSetup_(token, "GET", `/accounts/${a.id}/workers/domains?hostname=` + encodeURIComponent(host), null, f);
+      const rec = d.ok ? (d.data.result || []).find(x => String(x.hostname || "").toLowerCase() === host) : null;
+      if (rec && rec.service) return { accountId: a.id, service: String(rec.service), zoneId: String(rec.zone_id || "") };
+    }
+  }
+  return null;
+}
+
+/**
+ * connectCloudflareToken(token, opts) — the key on its own, without the domain step (Get started's "Connect your
+ * Cloudflare account"). Checks the key, finds this site's account and Worker, and saves CF_API_TOKEN, CF_ACCOUNT_ID and
+ * CF_WORKER_NAME (CF_ZONE_ID too, on a site that already answers on its domain) as Worker secrets. A name the deploy
+ * config already sets as a plain setting is left as it is.
+ *   opts { hostname (the address this request came in on), accountId / service / zoneId (what the site already
+ *          has, "" for none), fetch }
+ * → { accountId, service, zoneId, saved: [names], cfg }   (cfg holds the key: for the caller's next step, never to send back)
+ */
+export async function connectCloudflareToken(token, opts = {}) {
+  const f = cfTimedFetch_(opts.fetch, opts.timeoutMs);
+  token = String(token || "").trim();
+  if (!token) throw setupError_("Paste the key Cloudflare showed you.");
+  if (!/^[A-Za-z0-9_-]{20,200}$/.test(token)) throw setupError_("That doesn't look like a Cloudflare key: it is one line of letters, numbers, - and _. Copy it again from Cloudflare's page.");
+  const verify = await cfSetup_(token, "GET", "/user/tokens/verify", null, f);
+  if (!verify.ok || !verify.data.result || verify.data.result.status !== "active")
+    throw setupError_("Cloudflare didn't accept that key. Copy it again, or make a new one with the button on this page.", "refused");
+  let accountId = String(opts.accountId || ""), service = String(opts.service || ""), zoneId = String(opts.zoneId || "");
+  if (!accountId || !service) {
+    const found = await cfAccountForHost_(token, opts.hostname, f, accountId || "");
+    if (!found) throw setupError_("This key can't see the Cloudflare account this site runs on. Make the key while signed in to that account, with the button on this page.", "wrong_account");
+    accountId = found.accountId; service = service || found.service; zoneId = zoneId || found.zoneId;
+  }
+  const settings = await cfSetup_(token, "GET", `/accounts/${accountId}/workers/scripts/${encodeURIComponent(service)}/settings`, null, f);
+  if (!settings.ok) throw setupError_("Couldn't find this site's Worker on Cloudflare: " + cfSetupMessage_(settings) + "." + refused_(settings));
+  const plain = new Set(((settings.data.result || {}).bindings || []).filter(b => b.type === "plain_text").map(b => b.name));
+  if (plain.has("CF_API_TOKEN")) throw setupError_("This site sets CF_API_TOKEN in its deploy settings (wrangler.toml). Change it with `npm run setup` instead.", "plain_setting");
+  const values = { CF_API_TOKEN: token, CF_ACCOUNT_ID: accountId, CF_WORKER_NAME: service };
+  if (zoneId && !opts.zoneId) values.CF_ZONE_ID = zoneId;
+  for (const n of Object.keys(values)) if (n !== "CF_API_TOKEN" && plain.has(n)) delete values[n];
+  const cfg = { token, accountId, service };
+  const { saved } = await putWorkerSecrets(cfg, values, { fetch: opts.fetch, timeoutMs: opts.timeoutMs, checkPlain: false });
+  return { accountId, service, zoneId, saved, cfg };
+}
+
+/**
+ * ensureR2Buckets(cfg, opts) makes the three file storage buckets, keeping ones that are there already, and gives the
+ * pictures bucket its public r2.dev address when `opts.publicImages` (the site shows product pictures from it).
+ * → { buckets: [{ binding, name, status: "created" | "existed" }], publicBase: "https://…" | "", publicError }
+ */
+export async function ensureR2Buckets(cfg, opts = {}) {
+  const f = cfTimedFetch_(opts.fetch, opts.timeoutMs);
+  if (!cfg || !cfg.token || !cfg.accountId) throw setupError_("Connect your Cloudflare account first.", "needs_cloudflare");
+  const names = Object.assign({}, R2_BUCKET_NAMES, opts.names || {});
+  const buckets = [];
+  for (const binding of Object.keys(names)) {
+    const name = names[binding];
+    const r = await cfSetup_(cfg.token, "POST", `/accounts/${cfg.accountId}/r2/buckets`, { name }, f);
+    const codes = cfErrorCodes_(r), msg = cfSetupMessage_(r);
+    if (r.ok) buckets.push({ binding, name, status: "created" });
+    else if (r.status === 409 || codes.includes(10004) || /already exists|already own/i.test(msg)) buckets.push({ binding, name, status: "existed" });
+    else if (codes.includes(10042) || /enable R2/i.test(msg)) throw setupError_("File storage (R2) isn't switched on for this Cloudflare account yet. Switch it on in Cloudflare (R2 in the menu; it asks for a payment method), then try again.", "r2_off");
+    else throw setupError_(`Couldn't make the bucket ${name}: ${msg}.` + refused_(r), "r2_failed");
+  }
+  let publicBase = "", publicError = "";
+  if (opts.publicImages && names.IMAGES) {
+    const r = await cfSetup_(cfg.token, "PUT", `/accounts/${cfg.accountId}/r2/buckets/${encodeURIComponent(names.IMAGES)}/domains/managed`, { enabled: true }, f);
+    const domain = r.ok ? String((r.data.result || {}).domain || "") : "";
+    if (domain && /^[a-z0-9.-]+$/i.test(domain)) publicBase = "https://" + domain.toLowerCase();
+    else publicError = "Couldn't give the pictures bucket a public address: " + cfSetupMessage_(r) + ".";
+  }
+  return { buckets, publicBase, publicError };
+}
+
+/**
+ * ensureTurnstileWidget(cfg, { domains, fetch }) finds this site's Turnstile widget (named TURNSTILE_WIDGET_NAME and
+ * covering the domains) or makes one, in Managed mode. → { sitekey, secret, status: "created" | "reused" }.
+ * A key without the Turnstile permission is refused with code "turnstile_permission" (paste the two keys instead).
+ */
+export async function ensureTurnstileWidget(cfg, opts = {}) {
+  const f = cfTimedFetch_(opts.fetch, opts.timeoutMs);
+  if (!cfg || !cfg.token || !cfg.accountId) throw setupError_("Connect your Cloudflare account first.", "needs_cloudflare");
+  const domains = [...new Set((opts.domains || []).map(d => String(d || "").trim().toLowerCase()).filter(Boolean))];
+  if (!domains.length) throw setupError_("Connect your domain first: the bot check is made for it.", "needs_domain");
+  const base = `/accounts/${cfg.accountId}/challenges/widgets`;
+  const noPermission = () => setupError_("Your Cloudflare key can't make the bot check. Make the key again with the button on this page (it now asks for Turnstile), or make the widget in Cloudflare (Turnstile → Add widget) and paste its two keys here.", "turnstile_permission");
+  const list = await cfSetup_(cfg.token, "GET", base + "?per_page=50", null, f);
+  if (!list.ok) { if (list.status === 401 || list.status === 403) throw noPermission(); throw setupError_("Couldn't list your Turnstile widgets: " + cfSetupMessage_(list) + ".", "turnstile_failed"); }
+  const mine = (list.data.result || []).find(w => w && w.name === (opts.name || TURNSTILE_WIDGET_NAME) && domains.every(d => (w.domains || []).map(x => String(x).toLowerCase()).includes(d)));
+  if (mine && mine.sitekey) {
+    const one = await cfSetup_(cfg.token, "GET", base + "/" + encodeURIComponent(mine.sitekey), null, f);
+    const w = one.ok ? (one.data.result || {}) : {};
+    if (w.sitekey && w.secret) return { sitekey: String(w.sitekey), secret: String(w.secret), status: "reused" };
+  }
+  const made = await cfSetup_(cfg.token, "POST", base, { name: opts.name || TURNSTILE_WIDGET_NAME, domains, mode: "managed" }, f);
+  if (!made.ok) { if (made.status === 401 || made.status === 403) throw noPermission(); throw setupError_("Couldn't make the bot check's widget: " + cfSetupMessage_(made) + ".", "turnstile_failed"); }
+  const w = made.data.result || {};
+  if (!w.sitekey || !w.secret) throw setupError_("Cloudflare made the widget but didn't send its keys. Try again in a minute.", "turnstile_failed");
+  return { sitekey: String(w.sitekey), secret: String(w.secret), status: "created" };
 }

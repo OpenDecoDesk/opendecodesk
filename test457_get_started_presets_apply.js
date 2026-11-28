@@ -130,7 +130,7 @@ async function applyAll(I, answers, opts = {}) {
     const r = G.resolveRecord(rec, out.created);
     const d = await I.call(Object.assign({ action: r.action }, r.body));
     if (!d.ok) { out.failed.push({ rec, d }); continue; }
-    out.created[rec.cid] = d.body.id != null ? d.body.id : true;
+    out.created[rec.cid] = d.body.id != null ? d.body.id : "made";
     out.made.push(rec.label);
     await I.call({ action: "saveSetupWizard", state: { step: "done", created: out.created } });
   }

@@ -1070,7 +1070,7 @@
       const r = G.resolveRecord(rec, S.created);
       try {
         const d = await adminApi_(Object.assign({ action: r.action }, r.body));
-        S.created[rec.cid] = d.id != null ? d.id : true;
+        S.created[rec.cid] = d.id != null ? d.id : "made";   // the server keeps ids or short text; true would be refused
         S.applied.records.push(rec.label);
         await saveCreated();
       } catch (e) { S.applied.failed.push({ rec, message: e.message }); }

@@ -15982,8 +15982,8 @@ function renderProductForm(app, orgId, product){
 
   initProductImagesField_(orgId, product && product.images ? product.images : []);
   initQtyBreaks_(product);
-  initMinQty_();
   window._prodDecoProduct = product || null;
+  initMinQty_();
   productDecorationVisibility_();
   loadDecorationTypes_().then((info) => { if(!info || !document.getElementById("prodFormDecoration")) return;
     // The list may have changed since the page loaded: draw the select and the hidden blocks again from it.
@@ -16385,8 +16385,29 @@ function minQtyBreakNote_(){
   if (!el || !box) return;
   const min = Number(box.value);
   const below = Number.isInteger(min) && min >= 2 ? (qtyBreakRowsTyped_() || []).map(b => Number(b.minQty)).filter(n => Number.isInteger(n) && n >= 2 && n < min) : [];
-  el.textContent = below.length ? `${below.length === 1 ? "The quantity break" : "Quantity breaks"} from ${below.join(", ")} pieces ${below.length === 1 ? "is" : "are"} below the minimum of ${min}. That's allowed, but online orders always start at ${min}, so ${below.length === 1 ? "it" : "they"} only matter${below.length === 1 ? "s" : ""} for staff orders.` : "";
-  el.style.display = below.length ? "" : "none";
+  const notes = [];
+  if (below.length) notes.push(`${below.length === 1 ? "The quantity break" : "Quantity breaks"} from ${below.join(", ")} pieces ${below.length === 1 ? "is" : "are"} below the minimum of ${min}. That's allowed, but online orders always start at ${min}, so ${below.length === 1 ? "it" : "they"} only matter${below.length === 1 ? "s" : ""} for staff orders.`);
+  const unreachable = Number.isInteger(min) && min >= 2 ? minQtyUnreachableNote_(min) : "";
+  if (unreachable) notes.push(unreachable);
+  el.textContent = notes.join(" ");
+  el.style.display = notes.length ? "" : "none";
+}
+// The shop's cart takes at most 50 of one size (and color) on a line, so a minimum above 50 × the size/color
+// choices the product offers can't be reached online. Only a warning: Save isn't refused.
+const MIN_QTY_LINE_CAP_ = 50;
+function minQtyChoiceCount_(){
+  const mode = document.getElementById("prodFormPricingMode");
+  const sized = mode ? mode.value === "sized" : false;
+  const sizes = sized ? [...document.querySelectorAll(".prodFormSize")].filter(i => String(i.value).trim() !== "").length : 1;
+  const product = window._prodDecoProduct || null;
+  const colors = product && Array.isArray(product.garmentColors) && product.garmentColors.length ? product.garmentColors.length : 1;
+  return Math.max(1, sizes) * colors;
+}
+function minQtyUnreachableNote_(min){
+  const choices = minQtyChoiceCount_();
+  if (!(min > MIN_QTY_LINE_CAP_ * choices)) return "";
+  if (choices === 1) return "Customers can order at most 50 of one size online, so this minimum can't be reached with one size.";
+  return `Customers can order at most 50 of each size and color online — ${choices} choices, ${MIN_QTY_LINE_CAP_ * choices} pieces at most — so this minimum can't be reached.`;
 }
 function initMinQty_(){
   const box = document.getElementById("prodFormMinQty");
@@ -16394,6 +16415,10 @@ function initMinQty_(){
   box.addEventListener("input", minQtyBreakNote_);
   const rows = document.getElementById("qtyBreakRows");
   if (rows) { rows.addEventListener("input", minQtyBreakNote_); rows.addEventListener("change", minQtyBreakNote_); }
+  // The size prices (a blank one isn't offered) and the pricing mode change how many choices there are.
+  const sizes = document.getElementById("prodFormSizePriceWrap"), mode = document.getElementById("prodFormPricingMode");
+  if (sizes) sizes.addEventListener("input", minQtyBreakNote_);
+  if (mode) mode.addEventListener("change", minQtyBreakNote_);
   minQtyBreakNote_();
 }
 // For Save: { minQty } (null = none), { error, focus }, or null when the form has no box (nothing is sent).
@@ -22029,7 +22054,7 @@ function shopRatePersonHtml_(p, v, inp, td){
   const uid = p.userId != null ? String(p.userId) : "";
   return `<tr class="sr-person" data-id="${escapeHtml(String(p.id || srNewId_("p")))}">
     <td style="${td}"><input type="text" class="sr-pname" maxlength="80" value="${name}" placeholder="e.g. Pat" aria-label="Name" style="${inp}width:100%;min-width:110px;"></td>
-    ${users.length ? `<td style="${td}"><select class="sr-puser" aria-label="Linked user (optional)" style="${inp}"><option value="">—</option>${users.map(u => { const id = String(u.id != null ? u.id : u.userId); return `<option value="${escapeHtml(id)}"${id === uid ? " selected" : ""}>${escapeHtml(u.name || u.email || id)}</option>`; }).join("")}</select></td>` : ""}
+    ${users.length ? `<td style="${td}"><select class="sr-puser" aria-label="Linked user (optional)" style="${inp}"><option value="">—</option>${users.map(u => { const id = String(u.id != null ? u.id : u.userId); return `<option value="${escapeHtml(id)}"${id === uid ? " selected" : ""}>${escapeHtml(u.name || u.email || id)}</option>`; }).join("")}${uid && !users.some(u => String(u.id != null ? u.id : u.userId) === uid) ? `<option value="${escapeHtml(uid)}" selected>A user no longer active</option>` : ""}</select></td>` : ""}
     <td style="${td}"><input type="number" class="sr-pannual" min="0" step="100" value="${srField_(p.annualPayCents)}" aria-label="Pay a year in dollars" style="${inp}width:110px;"></td>
     <td style="${td}"><input type="number" class="sr-phourly" min="0" step="0.01" aria-label="Pay an hour in dollars" style="${inp}width:90px;"></td>
     <td style="${td}"><input type="number" class="sr-phours" min="1" max="100" step="0.5" value="${p.hoursPerWeek != null ? escapeHtml(String(p.hoursPerWeek)) : ""}" aria-label="Production hours a week" style="${inp}width:72px;"></td>

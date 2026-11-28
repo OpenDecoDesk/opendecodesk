@@ -573,12 +573,20 @@ function stateOf_(shippingAddress) {
 // order from its own snapshot — rate and exemption as of when it was placed,
 // never today's — plus its current ship-to state and each line's taxable
 // flag. Called after anything that can change what's taxed: item add/edit,
-// discount, shipping address.
+// discount, shipping address. Reading an order never comes here.
 // opts.prevState (phase 10, updateOrderShipping): the ship-to state before the address changed. orders.taxRateBps is
 // the rate for the order's tax state when it was placed — a listed other state's rate, else the home rate (also for
 // a state not collected in, whose lines are untaxed) — so a move between the home rate and a listed state's rate
 // (home ↔ OH, OH → PA) takes the new state's rate from today's settings and stores it; a move within the same rate
 // keeps the order's own.
+// A state added after the order was placed: the order to it was placed untaxed, with the home rate stored only as a
+// stand-in. Once the state is listed, any edit (items, codes, the rush fee, the address) takes the state's own rate
+// from today's settings (taxRateForState_) instead of taxing it at that stale home rate. An order that isn't edited
+// keeps what it was placed with, and an order made from a quote keeps the rate the customer accepted.
+async function orderFromQuote_(db, orderId) {
+  try { return !!(await db.prepare("SELECT 1 AS x FROM estimates WHERE orderId=? LIMIT 1").bind(orderId).first()); }
+  catch (e) { return false; }   // an install older than the quotes table (migrations/0109): no order came from one
+}
 async function recomputeOrderTax_(db, orderId, opts = {}) {
   const [o, settings] = await Promise.all([
     withTaxMode_((tm) => db.prepare(`SELECT o.*, ${tm} AS taxMode FROM orders o WHERE o.orderId=?`).bind(orderId).first()),
@@ -587,11 +595,19 @@ async function recomputeOrderTax_(db, orderId, opts = {}) {
   if (!o) return;
   const mode = taxMode_(o.taxMode);   // the order's own, never today's setting
   const shipState = stateOf_(o.shippingAddress);
-  if (opts.prevState !== undefined) {
-    const rateKey = (st) => otherStateRate_(settings, stateCode(st)) !== null && isOutOfState(st, settings.jurisdiction) ? stateCode(st) : "";
-    if (rateKey(opts.prevState) !== rateKey(shipState) && !o.taxExempt) {
-      o.taxRateBps = rateKey(shipState) ? taxRateForState_(settings, shipState) : Math.max(0, Math.round(Number(settings.rateBps) || 0));
-      await db.prepare("UPDATE orders SET taxRateBps=? WHERE orderId=?").bind(o.taxRateBps, orderId).run();
+  const rateKey = (st) => otherStateRate_(settings, stateCode(st)) !== null && isOutOfState(st, settings.jurisdiction) ? stateCode(st) : "";
+  const moved = opts.prevState !== undefined && rateKey(opts.prevState) !== rateKey(shipState) && !o.taxExempt;
+  if (moved) {
+    o.taxRateBps = rateKey(shipState) ? taxRateForState_(settings, shipState) : Math.max(0, Math.round(Number(settings.rateBps) || 0));
+    await db.prepare("UPDATE orders SET taxRateBps=? WHERE orderId=?").bind(o.taxRateBps, orderId).run();
+  } else if (!o.taxExempt && rateKey(shipState)) {
+    // Listed now. Placed untaxed (no taxable line carries a rate) → it was a state not collected in then: re-pick.
+    const { results: placed } = await db.prepare("SELECT taxable, taxRateBps FROM order_items WHERE orderId=?").bind(orderId).all();
+    const wasTaxed = (placed || []).some(it => it.taxable && Number(it.taxRateBps) > 0);
+    const want = taxRateForState_(settings, shipState);
+    if (!wasTaxed && want !== Number(o.taxRateBps) && !(await orderFromQuote_(db, orderId))) {
+      o.taxRateBps = want;
+      await db.prepare("UPDATE orders SET taxRateBps=? WHERE orderId=?").bind(want, orderId).run();
     }
   }
   const orderRate = !o.taxExempt && collectsInState_(settings, shipState) ? Number(o.taxRateBps) || 0 : 0;

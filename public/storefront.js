@@ -702,6 +702,7 @@ async function giftBuySubmit_(){
     const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
     if(!res.ok || !data || data.status !== "ok"){
+      if(shopRelockIf_(res, data)) return done("");
       if(res.status === 429) return done("Too many tries — please wait a minute and try again.");
       return done(data && data.message && res.status < 500 ? String(data.message) : "We couldn't start your gift card order just now. Please try again in a moment.");
     }
@@ -1526,6 +1527,28 @@ function renderStorefrontOff(app, r){
 // owner's message ("Ask your coach for the code") and a box for the code. Nothing else about the shop reached this
 // page. The right code sets a cookie (orders.js unlockShop) and the shop is loaded again in place; a wrong one says so
 // in the alert line and leaves the box ready for another try.
+// The shop's code was changed or this visitor's unlock ran out while they were in it: every gated action (Place order,
+// a code, a gift card, Net 30, shipping, the ship date, an upload) answers 403 {status:"locked"}. Instead of only that
+// message, the access-code page comes back, with the cart kept in sessionStorage; the right code loads the shop again,
+// cart and all. Only from the shop's own page, and once: the timers still running there are ignored meanwhile.
+let shopRelocking_ = false;
+function shopRelockIf_(res, data){
+  if(!res || res.status !== 403 || !data || data.status !== "locked") return false;
+  if(route.view !== "org" || !currentOrg || currentOrg.preview || shopRelocking_) return true;
+  shopRelocking_ = true;
+  saveCart_();
+  const org = currentOrg;
+  const shop = { orgId: org.orgId, name: org.name || "", eyebrow: org.eyebrow || "", accent: org.accent || "", accessMessage: "" };
+  // The catalog's own locked answer carries the shop's message; a passing failure keeps what the page already knew.
+  Promise.resolve().then(() => resolveCurrentOrg()).catch(() => null).then((r) => {
+    shopRelocking_ = false;
+    if(route.view !== "org" || !currentOrg || currentOrg.orgId !== org.orgId) return;
+    if(r && !r.locked && r.orgId === org.orgId) return;   // open to this visitor again: nothing to type
+    route = {view:"locked", shop: Object.assign(shop, r && r.locked ? r.locked : {}, { relocked: true })};
+    render();
+  });
+  return true;
+}
 function renderShopLocked_(app, shop){
   const s = shop || {};
   document.title = (s.name || bizName_()) + " — Access code";
@@ -1538,6 +1561,7 @@ function renderShopLocked_(app, shop){
     <div class="not-ready" id="shopLocked" style="${orgAccentVars(s.accent)}">
       <div class="stitch"></div>
       <h2 id="shopLockedTitle" tabindex="-1">This shop needs an access code</h2>
+      ${s.relocked ? `<p id="shopLockedAgain">Your access to this shop has ended — the code may have changed. Type it again to carry on; your cart is kept.</p>` : ""}
       <p>${s.accessMessage ? escapeHtml(s.accessMessage) : "Type the code you were given to see the shop."}</p>
       <form id="shopLockedForm" novalidate style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:flex-end;">
         <label for="shopLockedCode" style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;font-size:13px;font-weight:600;text-align:left;">Access code
@@ -2232,6 +2256,7 @@ async function handleCustomDesignFile_(input){
     const res = await fetch("/api/customer-design?product=" + encodeURIComponent(pid), { method: "POST", headers, body: file });
     const data = await res.json().catch(() => null);
     if(customDesignUploads_[key] !== st) return;   // another file was chosen meanwhile
+    if(shopRelockIf_(res, data)) return fail((data && data.message) || "This shop needs its access code.");
     if(!res.ok || !data || data.status !== "ok") return fail((data && data.message) || "That upload didn't work — please try again.");
     Object.assign(st, { status: "done", uploadId: data.uploadId, width: data.width, height: data.height, previewUrl: URL.createObjectURL(file),
       warning: printedDecoration_(p) && Math.max(data.width, data.height) < L.softTransferSide ? "it may print soft — about 3000 px is best for a 10-inch print." : "" });
@@ -2457,6 +2482,7 @@ async function askDiscountCode_(code, others){
       email: contactEl ? contactEl.value.trim() : "", items: cart.map(({ cdPreviews, ...line }) => line) }) });
   const data = await res.json().catch(() => null);
   if(res.ok && data && data.status === "ok") return { ok: true, data };
+  if(shopRelockIf_(res, data)) return { ok: false, message: String(data.message || "This shop needs its access code.") };
   // A refusal the customer can act on comes back as the server's own sentence; anything else is a passing failure.
   if(res.status === 429) return { ok: false, message: "Too many tries — please wait a minute and try again." };
   if(data && data.message && res.status < 500) return { ok: false, message: String(data.message) };
@@ -2626,6 +2652,7 @@ async function askShipEstimate_(orgId, items){
   const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "estimateShipDate", orgId, items }) });
   const data = await res.json().catch(() => null);
+  shopRelockIf_(res, data);
   if(!res.ok || !data || data.ok !== true || !shipEstDay_(data.shipDay)) return { ok: false };
   return { ok: true, shipDay: String(data.shipDay) };
 }
@@ -2672,6 +2699,7 @@ async function askNet30_(orgId, email){
   const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "checkNet30", orgId, email }) });
   const data = await res.json().catch(() => null);
+  shopRelockIf_(res, data);
   if(!res.ok || !data || data.ok !== true) return { ok: false };
   const days = Number(data.termsDays);
   return { ok: true, termsDays: Number.isInteger(days) && days > 0 ? days : null };
@@ -2805,6 +2833,7 @@ async function checkGiftCard_(){
     const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "checkGiftCard", orgId: currentOrg.orgId, code }) });
     const data = await res.json().catch(() => null);
+    shopRelockIf_(res, data);
     const c = data && (data.card || data);
     if(res.ok && data && data.status === "ok" && data.ok !== false && c && c.last4) card = { code, last4: String(c.last4), balance: Number(c.balance) || 0 };
     else if(res.status === 429) msg = "Too many tries — please wait a minute and try again.";
@@ -3183,6 +3212,7 @@ async function fetchShippingQuote(){
       body: JSON.stringify({zip: reqZip, items, org: currentOrgId})
     });
     const data = await res.json();
+    shopRelockIf_(res, data);
     if(data.status === "ok"){
       shippingQuotedZip = reqZip;
       shippingManual = !!data.manualShipping;
@@ -3833,8 +3863,10 @@ async function saveOrder(order){
     console.error("Order submission failed — HTTP " + res.status, errText);
     // Surface the server's own message (e.g. "Shipping quote expired —
     // please refresh shipping rates") rather than a bare status code.
-    let serverMsg = "";
-    try{ serverMsg = (JSON.parse(errText) || {}).message || ""; }catch(_){}
+    let serverMsg = "", errBody = null;
+    try{ errBody = JSON.parse(errText) || {}; serverMsg = errBody.message || ""; }catch(_){}
+    // The shop's access code ran out or changed: the access-code page comes back (the cart is kept).
+    if(shopRelockIf_(res, errBody)) throw Object.assign(new Error(serverMsg || "This shop needs its access code."), { refused: true, relocked: true });
     // `refused`: the server answered and turned the order down (a 4xx with its reason), so nothing was
     // recorded. A 5xx or no answer at all can't say that — the order may have been saved before it failed.
     throw Object.assign(new Error(serverMsg || ("Order submission failed (HTTP " + res.status + ")")), { refused: res.status < 500 && !!serverMsg });
@@ -4027,6 +4059,7 @@ async function placeOrder(orgId){
     // The cart is left intact for a retry, which resends the same order id (orderIdForAttempt_), so trying
     // again can't place it twice. Only a refusal from the server means nothing was recorded; with no answer
     // (a dropped connection, a server error) the order may well have been saved.
+    if(err && err.relocked){ if(btn){ btn.disabled = false; btn.textContent = "Place order"; } return; }
     console.error("Could not save order", err);
     checkoutError_(err && err.refused
       ? "Sorry — your order could not be submitted" + (err.message ? " (" + err.message + ")" : "") +

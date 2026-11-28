@@ -1185,6 +1185,14 @@ function shopRateView_(r) {
     overheadPerHour: d(r.overheadPerHourCents), payPerHour: d(r.payPerHourCents), profitPerHour: d(r.profitPerHourCents), rate: d(r.ratePerHourCents),
     saved: r.saved ? { overheadPerHour: d(r.saved.overheadPerHourCents), rate: d(r.saved.ratePerHourCents), savedAt: r.saved.savedAt || "" } : null };
 }
+// The People table's "Linked user" choices: active users only, {id, name} (the email when a user has no name). Only
+// the Shop rate's own actions send it, so only roles that can open the Shop rate see the list.
+async function shopRateUsers_(db) {
+  try {
+    const { results } = await db.prepare("SELECT id, name, email FROM users WHERE status = 'active' ORDER BY name COLLATE NOCASE, id").all();
+    return (results || []).map(u => ({ id: Number(u.id), name: String(u.name || "").trim() || String(u.email || "") }));
+  } catch (e) { return []; }
+}
 // Global settings → Email on a cloud install: how it sends, the mailbox (no password), what the hosted
 // services have set, and whether a password can be stored (VENDOR_CREDENTIALS_KEY).
 async function emailSendingView_(env) {
@@ -6972,7 +6980,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // With `shopRate` (the page's unsaved choices, e.g. another period): worked out from those, nothing saved.
       const saved = await getShopRate(env.DB);
       const input = body.shopRate && typeof body.shopRate === "object" ? { ...body.shopRate, result: saved.result } : null;
-      return jsonResponse({ status: "ok", shopRate: shopRateView_(await computeShopRate(env.DB, input, { today: new Date((await localToday(env)) + "T12:00:00Z") })), input: saved });
+      return jsonResponse({ status: "ok", shopRate: { ...shopRateView_(await computeShopRate(env.DB, input, { today: new Date((await localToday(env)) + "T12:00:00Z") })), users: await shopRateUsers_(env.DB) }, input: saved });
     }
     if (body.action === "saveShopRate") {
       let r;
@@ -6982,7 +6990,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const all = await analyzePricing(env.DB);
       // Through belowFor_ as the other pricing saves: Shop rate Edit without Money, costs and margins hears no margins.
       const below = belowFor_(all.products.filter(p => p.visible && p.belowTarget).map(p => ({ orgId: p.orgId, productId: p.productId, name: p.name, problems: p.problems })));
-      return jsonResponse({ status: "ok", shopRate: shopRateView_(r), input: await getShopRate(env.DB), belowTarget: below });
+      return jsonResponse({ status: "ok", shopRate: { ...shopRateView_(r), users: await shopRateUsers_(env.DB) }, input: await getShopRate(env.DB), belowTarget: below });
     }
     if (body.action === "updatePricingSettings") {
       // Fees, supplies and targets are costs: a Settings editor without Money, costs and margins can't see them,

@@ -458,7 +458,8 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
   const CHANGE_NOT_READY = "Board views can't be changed yet: the database needs its latest update (migrations/0124).";
   ok("roles can't be given out yet", (r = await callOld({ action: "setBoardViewRoles", viewId: "production", roles: [{ roleKey: "staff" }] })).status === 409 && r.body.message === CHANGE_NOT_READY);
   ok("a built-in can't be reset yet", (r = await callOld({ action: "resetBoardView", viewId: "production" })).status === 409 && r.body.message === CHANGE_NOT_READY);
-  ok("and nothing can be deleted", (await callOld({ action: "deleteBoardView", viewId: "production" })).status === 404);
+  ok("a built-in can't be deleted yet either, in the same words (not \"isn't there\")", (r = await callOld({ action: "deleteBoardView", viewId: "production" })).status === 409 && r.body.message === CHANGE_NOT_READY);
+  ok("…while a view that isn't there at all is still 404", (r = await callOld({ action: "deleteBoardView", viewId: "nope" })).status === 404 && r.body.message === "That view isn't there any more.");
   ok("the data layer says the same: saving is not ready (409)", same(await lib.saveBoardView(old, { name: "X", definition: {} }), { error: NOT_READY, status: 409 }) &&
     (await lib.saveBoardView(old, { id: 3, name: "X", definition: {} })).status === 404);
   ok("…and the other changes find no stored view to change", (await lib.deleteBoardView(old, "production")).status === 404 && (await lib.setBoardViewRoles(old, "production", [])).status === 404 &&

@@ -276,6 +276,7 @@ async function makeDb(upTo) {
   ok("a step an earlier column already takes: “New column” gets no Not paid orders: “Not paid” comes first.", /“New column” gets no Not paid orders: “Not paid” comes first\./.test(preview()) &&
     /“New column” gets no Ready to run orders: “Ready to run” comes first\./.test(preview()));
   await choose($('[data-bv="fact"][data-col="0"][data-fact="rush"]'), "none");
+  ok("a fact chosen: its column's summary says Only some orders (1) at once, without a redraw", text($$(".bv-where")[0].querySelector("summary")) === "Only some orders (1)");
   ok("once Not paid takes only some orders (not rush), the warning for Not paid goes", !/gets no Not paid orders/.test(preview()) && /gets no Ready to run orders/.test(preview()));
   await choose($('[data-bv="fact"][data-col="0"][data-fact="late"]'), "all");
   await press($(`[data-bv="up"][data-col="${last}"]`));
@@ -284,8 +285,9 @@ async function makeDb(upTo) {
     $('[data-bv="fact"][data-col="0"][data-fact="rush"]').value === "none" && $('[data-bv="fact"][data-col="0"][data-fact="late"]').value === "all" && !$$(".bv-where")[1].open);
   await choose($('[data-bv="fact"][data-col="0"][data-fact="late"]'), "none");
   await choose($('[data-bv="fact"][data-col="0"][data-fact="rush"]'), "");
+  ok("…one back to Either: (1) again", text($$(".bv-where")[0].querySelector("summary")) === "Only some orders (1)");
   await choose($('[data-bv="fact"][data-col="0"][data-fact="late"]'), "");
-  ok("back to Either on every fact: the column takes every order again", /gets no Not paid orders/.test(preview()));
+  ok("back to Either on every fact: the column takes every order again", /gets no Not paid orders/.test(preview()) && text($$(".bv-where")[0].querySelector("summary")) === "Only some orders");
   await tick(stepBox(last, "unpaid"), false);
   await tick(stepBox(last, "completed"), true);
   ok("ticking Completed adds “Closed orders for (days)”", !!$(`[data-bv="num"][data-prop="closedDays"][data-col="${last}"]`));
@@ -330,7 +332,7 @@ async function makeDb(upTo) {
   const saved = allSteps.definition.columns.slice(-1)[0];
   ok("Save view: “View saved.”, and the server has the new column", lastToast()[0] === "View saved." && !lastToast()[1] && sentOf("saveBoardView").length === 1 && sentOf("saveBoardView")[0].viewId === allSteps.id &&
     saved.label === "Rush jobs" && JSON.stringify(saved.steps) === '["readyToRun"]' && saved.agingDays === 60 && saved.collapsed === true && saved.wip === undefined);
-  ok("…a column keeps the key it got when added (column), renamed or not; the others keep theirs", saved.key === "column" && allSteps.definition.columns[0].key === "not-paid" &&
+  ok("…a column added and named Rush jobs gets its key from its name on Save (rush-jobs); the others keep theirs", saved.key === "rush-jobs" && allSteps.definition.columns[0].key === "not-paid" &&
     allSteps.definition.columns.map(c => c.key).join() === sentOf("saveBoardView")[0].definition.columns.map(c => c.key).join());
   ok("…the window reads the views again and stays on the view", sentOf("listBoardViews").length === 1 && selected() === "All steps" && colLabels().pop() === "Rush jobs");
   // Remove: ✕ off with one column; removing a column takes it away.
@@ -403,7 +405,7 @@ async function makeDb(upTo) {
   await press(btn("new"));
   ok("＋ New: a \"New view\" draft at the bottom of the list, its name chosen to type over", text($$(".bv-item").pop()) === "New view" && d.activeElement === btn("name") && btn("name").value === "New view");
   ok("…one column \"Column\" with nothing ticked, and \"Add view\" (no Undo changes)", colLabels().join() === "Column" && text(btn("save")) === "Add view" && btn("undo").hidden);
-  ok("…every open step missing from it is listed while a step is switched off (Customer's garments)", /18 steps aren't on any column/.test(preview()));
+  ok("…with Customer's garments switched off and none ticked, still no warning listing them all (a switched-off step isn't counted)", !/on any column/.test(preview()));
   w.eval("applyFeatures_({ ownGarments: true })");
   await type(btn("name"), "New view");
   ok("…with every step's feature on and none ticked, no warning that would just list them all", !/on any column/.test(preview()) && /has no steps ticked/.test(preview()));
@@ -411,7 +413,7 @@ async function makeDb(upTo) {
   asked.length = 0;
   await press($('[data-bv="tab"][data-tab="roles"]'));
   ok("…its Roles part: \"Save the view first, then choose which roles have it.\" (nothing asked, nothing lost)", /Save the view first, then choose which roles have it\./.test(text(root())) &&
-    asked.length === 0 && /New view/.test(text($$(".bv-item").pop())));
+    asked.length === 0 && /New view/.test(text($$(".bv-item").pop())) && !/No views yet/.test(text(root())));
   await press($('[data-bv="tab"][data-tab="view"]'));
   ok("…back on View the draft is as it was", btn("name").value === "New view" && colLabels().join() === "Column");
   toasts.length = 0;
@@ -426,6 +428,7 @@ async function makeDb(upTo) {
   await tick(stepBox(0, "packedToShip"), true);
   ok("one step ticked: warns which open steps no column has: " + (preview().match(/\d+ steps aren't on any column \([^)]*\)/) || [""])[0],
     /17 steps aren't on any column \(Not paid, PO needed, PO to check, Digitizing, …\) — those orders won't show on this view\./.test(preview()));
+  ok("…Waiting on garments, switched off, isn't one of them (17 of the 18 open steps whose feature is on)", !/Waiting on garments/.test(preview()));
   await press(btn("add"));
   await type($('[data-bv="label"][data-col="1"]'), "Column");
   const others = ["unpaid", "poNeeded", "poToCheck", "digitizing", "proofToSend", "proofOut", "proofChanges", "blanksToOrder", "blanksOrdered",
@@ -452,9 +455,23 @@ async function makeDb(upTo) {
   // Copy.
   await press(btn("copy"));
   ok("Copy: \"Rush board copy\" with the same columns and no roles", btn("name").value === "Rush board copy" && colLabels().join() === "Column,Column" && stepBox(0, "packedToShip").checked);
+  asked.length = 0;
+  await press($('[data-bv="tab"][data-tab="roles"]'));
+  ok("…an unsaved copy's Roles part says to save it first: nothing asked, the draft kept, never \"No views yet\"", asked.length === 0 &&
+    /Save the view first, then choose which roles have it\./.test(text(root())) && !/No views yet/.test(text(root())) && /Rush board copy/.test(text($$(".bv-item").pop())));
+  await press($('[data-bv="tab"][data-tab="view"]'));
+  ok("…back on View the copy is as it was", btn("name").value === "Rush board copy" && colLabels().join() === "Column,Column");
   await press(btn("save"), 250);
   const copied = (await views()).find(v => v.name === "Rush board copy");
   ok("…saved as a view of its own with the same columns", !!copied && copied.id !== rushBoard.id && JSON.stringify(copied.definition.columns) === JSON.stringify(rushBoard.definition.columns));
+  // + Add column: the new column's key comes from its name on Save; a renamed column keeps its key.
+  await type($('[data-bv="label"][data-col="0"]'), "Packing");
+  await press(btn("add"));
+  await type($('[data-bv="label"][data-col="2"]'), "Rush jobs");
+  await tick(stepBox(2, "made"), true);
+  await press(btn("save"), 250);
+  const copyKeys = ((await views()).find(v => v.name === "Rush board copy") || { definition: { columns: [] } }).definition.columns.map(c => c.key).join(",");
+  ok("a column added and named Rush jobs is saved as rush-jobs; the renamed one keeps column (" + copyKeys + ")", copyKeys === "column,column-2,rush-jobs");
   // Unsaved changes.
   await type(btn("name"), "Changed name");
   answer = false; asked.length = 0;

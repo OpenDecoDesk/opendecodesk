@@ -39,7 +39,7 @@ global.Date = FixedDate;
 const later = (minutes) => { shift += minutes * 60000; };
 
 const boardSrc = strip(read("functions/_lib/board.js")), viewsSrc = strip(read("functions/_lib/boardViews.js")), dbSrc = strip(read("functions/_lib/db.js"));
-const lib = new Function(boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\nreturn { insertOrder, createProduct, setLocaleSettings };")();
+const lib = new Function(boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\nreturn { insertOrder, createProduct, setLocaleSettings, stagePrereqError };")();
 const api = new Function(
   strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/permissions.js")) + "\n" +
   "const requireAdmin = async (env, host, key, request, msg, need) => { const u = adminUser(request); return u && roleAllows(u.roleInfo, need) ? null : jsonResponse({ status: 'error', message: 'Your role can\\'t do this.' }, 403); };\n" +
@@ -162,10 +162,19 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   ok("…anywhere else: Reopen it first", ["not-paid", "ready", "shipped"].every(k => !t[k].ok && t[k].why === "Reopen it first"));
   t = await T("POD1");
   ok("a pay on delivery order goes back to Not paid by taking pay on delivery off", firsts(t["not-paid"]) === "podOff" && t["not-paid"].chains[0][0].hop.label() === "Take pay on delivery off");
+  const fullPOD1 = await full("POD1");
   t = await T("POD1", { designsMissing: 1 });
-  ok("design missing: digitizing can't be marked complete (one design)", !t["blanks-to-order"].ok && t["blanks-to-order"].why === "The order design hasn't been uploaded (Edit items → Files)");
+  ok("design missing: digitizing can't be marked complete (one design)", !t["blanks-to-order"].ok && t["blanks-to-order"].why === "1 order design hasn't been uploaded yet (Edit items → Files → Order design)");
   t = await T("POD1", { designsMissing: 2 });
-  ok("…two designs", t["blanks-to-order"].why === "2 order designs haven't been uploaded (Edit items → Files)");
+  ok("…two designs", t["blanks-to-order"].why === "2 order designs haven't been uploaded yet (Edit items → Files → Order design)");
+  ok("…in the server's own words (db.js stagePrereqError), one design and two", [1, 2].every(n => {
+    const server = lib.stagePrereqError({ orderDesignsMissing: n, paid: true }, "digitizingComplete");
+    return server && server === M.targets(Object.assign({}, B.order("club", "POD1"), { designsMissing: n }), fullPOD1)["blanks-to-order"].why; }));
+  t = await T("PICK1");
+  ok("a pickup order is never shipped: Shipped says so plainly (not \"more than 3 steps away\")", !t.shipped.ok && t.shipped.why === "A pickup order isn't shipped: use Ready for pickup");
+  t = await T("MADE1", { step: "readyToRun", fingerprint: "drawn-a-while-ago" });
+  ok("a card drawn before it was made, dropped on Made where it really is now: It's already there — refresh", !t.made.ok && t.made.why === "It's already there — refresh");
+  ok("…while the card's own column still says it's in it", t.ready.here === true);
   t = await T("NEW1", { step: "cancelled" }, { items: [{ id: 1, name: "Cap", cancelDate: "2026-03-01" }] });
   ok("a cancelled order stays where it is", Object.values(t).every(x => !x.ok) && t.design.why === "A cancelled or voided order stays where it is");
   t = await T("RUN1", { step: "garmentsWaiting", ownWaiting: 1 });
@@ -352,6 +361,18 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   await answer(true); await p;
   ok("a second move of the same card while one runs does nothing", sentOf("setFulfillmentStage", "MADE4").length === 1 && B.columnOf(B.order("club", "MADE4")) === "packed");
   if (d.querySelector(".bd-undo-x")) d.querySelector(".bd-undo-x").click();
+
+  // Someone else marks it delivered between the read and the act: the server's 409 already_done is no error and no move.
+  hooks.before = async (b) => { if (b.action === "setFulfillmentStage" && b.orderId === "PACK1") d1._raw.run("UPDATE orders SET deliveredAt = ? WHERE orderId = 'PACK1'", [daysAgo(0)]); };
+  const toastsBefore = toastLog.length;
+  p = M.doMove("club", "PACK1", null, { hopId: "delivered", menu: true });
+  q = await answer(true); await p;
+  hooks.before = null;
+  const raceToasts = toastLog.slice(toastsBefore);
+  ok("a step someone else set meanwhile (409 already_done): Already done by someone else, no \"Could not update stage\"", /Mark order PACK1 as delivered\?/.test(q) &&
+    raceToasts.some(m => /^Already done by someone else/.test(m)) && !raceToasts.some(m => /^Could not update stage/.test(m)));
+  ok("…the card refreshed to where it really is, with no Undo and no word of a move", B.columnOf(B.order("club", "PACK1")) === "delivered" && !d.querySelector(".bd-undo") &&
+    !/Moved order PACK1/.test(await live()) && !M.menuItems("club", "PACK1", B.order("club", "PACK1"), await full("PACK1")).some(it => /^Undo/.test(it.label)));
 
   console.log("\n=== 3b. One step from the card's menu (through the moves: read, warn, pending) ===");
   await M.doMove("club", "MADE4", null, { hopId: "manufactured", menu: true });

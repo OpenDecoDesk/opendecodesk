@@ -115,8 +115,10 @@
   function draftWarnings(d) {
     const out = [], cols = d.def.columns || [];
     const on = new Set(cols.flatMap(c => c.steps || []));
-    const missing = Object.keys(STEP).filter(k => !CLOSED.includes(k) && !featureOff(STEP[k].feature) && !on.has(k));
-    if (missing.length && missing.length < Object.keys(STEP).length - CLOSED.length)
+    // Open steps whose feature is on (a switched-off step never happens, so it's never missing).
+    const open = Object.keys(STEP).filter(k => !CLOSED.includes(k) && !featureOff(STEP[k].feature));
+    const missing = open.filter(k => !on.has(k));
+    if (missing.length && missing.length < open.length)
       out.push(plural(missing.length, "step isn't", "steps aren't") + " on any column (" + missing.slice(0, 4).map(stepLabel).join(", ") + (missing.length > 4 ? ", …" : "") + ") — those orders won't show on this view.");
     cols.forEach(c => {
       const steps = c.steps || [];
@@ -224,10 +226,11 @@
         return `<label class="bv-chk${off ? " off" : ""}"><input type="checkbox" data-bv="step" data-col="${ci}" value="${k}" ${c.steps.includes(k) ? "checked" : ""} /> ${esc(label)}${off ? " <span class=\"bv-muted\">(switched off)</span>" : ""}</label>`;
       }).join("")}</div>`).join("");
     }
+    const whereSummary = (n) => "Only some orders" + (n ? " (" + n + ")" : "");
     function whereRow(ci, c) {
       const w = c.where || { all: [], none: [] };
       const n = w.all.length + w.none.length;
-      return `<details class="bv-where"${n ? " open" : ""}><summary>Only some orders${n ? ` (${n})` : ""}</summary>
+      return `<details class="bv-where"${n ? " open" : ""}><summary>${whereSummary(n)}</summary>
         <div class="bv-facts">${FACTS.map(([k, label]) => {
           const v = w.all.includes(k) ? "all" : w.none.includes(k) ? "none" : "";
           return `<label class="bv-fact">${esc(label)}<select data-bv="fact" data-col="${ci}" data-fact="${k}" aria-label="${esc(c.label + ": " + label)}">
@@ -369,7 +372,11 @@
         c.where = c.where || { all: [], none: [] };
         c.where.all = c.where.all.filter(x => x !== f); c.where.none = c.where.none.filter(x => x !== f);
         if (t.value === "all" || t.value === "none") c.where[t.value].push(f);
-        if (!c.where.all.length && !c.where.none.length) delete c.where;
+        const n = c.where.all.length + c.where.none.length;
+        if (!n) delete c.where;
+        // The column's "Only some orders (n)" follows at once (redrawn in place: the select keeps the focus).
+        const sum = t.closest(".bv-where") && t.closest(".bv-where").querySelector("summary");
+        if (sum) sum.textContent = whereSummary(n);
         changed();
       } else if (a === "collapsed") { if (t.checked) col(t).collapsed = true; else delete col(t).collapsed; changed(); }
       else if (a === "lanes") { d.def.lanes = t.value; changed(); }
@@ -403,11 +410,11 @@
         if (!await leaveOk()) return;
         const base = a === "copy" && d ? d : null;
         st.draft = base ? { id: null, key: null, builtIn: false, name: (base.name + " copy").slice(0, 40), def: copy(base.def), roles: [] }
-          : { id: null, key: null, builtIn: false, name: "New view", def: normalize({ columns: [{ key: "column", label: "Column", steps: [] }] }), roles: [] };
+          : { id: null, key: null, builtIn: false, name: "New view", def: normalize({ columns: [{ key: "column", label: "Column", steps: [], _new: true }] }), roles: [] };
         st.sel = null; st.tab = "view"; st.dirty = true; draw();
         const n = root.querySelector('[data-bv="name"]'); if (n) { n.focus(); n.select(); }
       }
-      else if (a === "add") { const c = { key: newColumnKey("column"), label: "New column", steps: [] }; d.def.columns.push(c); changed(true);
+      else if (a === "add") { const c = { key: newColumnKey("column"), label: "New column", steps: [], _new: true }; d.def.columns.push(c); changed(true);
         const inp = root.querySelector(`[data-bv="label"][data-col="${d.def.columns.length - 1}"]`); if (inp) { inp.focus(); inp.select(); } }
       else if (a === "up" || a === "down") {
         const i = Number(b.dataset.col), j = a === "up" ? i - 1 : i + 1, cols = d.def.columns;
@@ -438,10 +445,17 @@
     async function save() {
       const d = st.draft, err = draftError(d);
       if (err) { showToast(err, true); drawPreview(); return; }
-      // New columns get a key from their name; columns that had one keep it (people's folded columns are kept by key).
-      const keys = new Set();
-      d.def.columns.forEach(c => { c.label = String(c.label).trim(); if (!c.key || keys.has(c.key)) c.key = newColumnKey(c.label, keys); keys.add(c.key); });
-      const body = { action: "saveBoardView", name: d.name.trim(), definition: d.def };
+      // New columns (＋ Add column, a new view's first) get a key from their name, unlike any other column's; columns that
+      // had one keep it (people's folded columns are kept by key). The draft keeps its own until the save is through.
+      const def = copy(d.def);
+      const kept = new Set(def.columns.filter(c => !c._new && c.key).map(c => c.key)), keys = new Set();
+      def.columns.forEach(c => {
+        c.label = String(c.label).trim();
+        if (c._new || !c.key || keys.has(c.key)) c.key = newColumnKey(c.label, new Set([...kept, ...keys]));
+        delete c._new;
+        keys.add(c.key);
+      });
+      const body = { action: "saveBoardView", name: d.name.trim(), definition: def };
       if (d.id != null) body.viewId = d.id;
       st.busy = true;
       try {

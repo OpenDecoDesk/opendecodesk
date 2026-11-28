@@ -36,12 +36,13 @@
   const LATER = { blankOrdered: ["blankReceivedAt", "manufacturedAt"], blankReceived: ["manufacturedAt"], digitizingComplete: ["designApprovedAt", "manufacturedAt"],
     designApproved: ["manufacturedAt"], manufactured: ["qaPackedAt"], qaPacked: ["readyForPickupAt", "shippedAt", "deliveredAt"], readyForPickup: ["deliveredAt"],
     shipped: ["deliveredAt"], delivered: ["completedAt"] };
-  // What holds an order at its step, for a column further on that no hop reaches.
+  // What holds an order at its step, for a column further on that no hop reaches. Where the server has words for the
+  // same thing (db.js stagePrereqError), these are its words.
   const HELD_BY = {
-    unpaid: "It isn't paid yet", poNeeded: "It's waiting for a PO", poToCheck: "The PO hasn't been accepted yet",
+    unpaid: "The order isn't paid yet", poNeeded: "It's waiting for a PO", poToCheck: "The PO hasn't been accepted yet",
     digitizing: "Digitizing isn't complete yet", proofToSend: "The design isn't approved yet", proofOut: "The design isn't approved yet",
-    proofChanges: "The design isn't approved yet", blanksToOrder: "The blanks aren't ordered yet", blanksOrdered: "Blanks haven't been received yet",
-    garmentsWaiting: "The customer's garments haven't been checked in yet", readyToRun: "It isn't made yet", inProduction: "It isn't made yet",
+    proofChanges: "The design isn't approved yet", blanksToOrder: "The blank hasn't been ordered yet", blanksOrdered: "Blanks haven't been received yet",
+    garmentsWaiting: "The customer's garments haven't been checked in yet", readyToRun: "It isn't manufactured yet", inProduction: "It isn't manufactured yet",
     made: "It isn't QA'd and packed yet", packedToShip: "It hasn't shipped yet", packedForPickup: "It hasn't been picked up yet",
     readyForPickup: "It hasn't been picked up yet", shipped: "It isn't delivered yet", deliveredOpen: "It isn't completed yet",
   };
@@ -162,13 +163,15 @@
       id: st, stage: st, need: half(st), label: (s) => stageLabel(st, s),
       ok: (s) => (def.prereqMet ? def.prereqMet(s) : def.prereqCheck(s[def.prereqField])) && (!def.prereq2 || def.prereq2(s))
         && (st === "blanksFromStock" ? !s.blankOrderedAt : !s[field]),
+      // The server's words (db.js stagePrereqError), so the board and a refused step say the same thing.
       why: (s) => (st === "digitizingComplete" || st === "designApproved") && Number(s.designsMissing) > 0
-        ? (Number(s.designsMissing) === 1 ? "The order design hasn't been uploaded (Edit items → Files)" : s.designsMissing + " order designs haven't been uploaded (Edit items → Files)") : "",
+        ? Number(s.designsMissing) + " order design" + (Number(s.designsMissing) === 1 ? " hasn't" : "s haven't") + " been uploaded yet (Edit items → Files → Order design)" : "",
       apply: (s) => { if (st === "blanksFromStock") { s.blankOrderedAt = s.blankOrderedAt || now(); s.blankReceivedAt = now(); } else s[field] = now(); if (st === "manufactured") s.started = true; },
       warn: (s) => st === "manufactured" ? "Marking it made uses up the blanks and transfers. It can't be taken back."
         : st === "designApproved" && s.needsDesignApproval === true && s.proofStatus !== "approved" ? "The customer hasn't approved the proof."
         : st === "shipped" ? "The customer is emailed that it shipped." : st === "readyForPickup" ? "The customer is emailed that it's ready." : "",
-      run: (orgId, orderId) => setFulfillmentStage(orgId, orderId, st),
+      // A 409 already_done (someone else set the same step between the read and this): "already" — no error, no Undo.
+      run: async (orgId, orderId) => { let already = false; await setFulfillmentStage(orgId, orderId, st, { onAlreadyDone: () => { already = true; } }); return already ? "already" : undefined; },
       undo: UNDO_STAGES.includes(st) ? st : "",
     };
   }
@@ -269,6 +272,8 @@
       add(colKey, [{ hop: h, s: next, before: s0, step }], h.why(s0) || (!can(h.need) ? "Your role can't " + (VERB[h.id.split(":")[0]] || "do that") : ""));
     }
     const ranks = Object.fromEntries(api.steps().map((s, i) => [s, i]));
+    // A card drawn a while ago: the column its order is really in now (the full order is newer than the card).
+    const nowStep = stepOf(s0), nowCol = nowStep !== row.step ? api.columnOf(rowOf(row, s0)) : "";
     const out = {};
     for (const c of cols) {
       if (c.key === from) { out[c.key] = { ok: false, here: true, why: "It's in this column", chains: [] }; continue; }
@@ -286,7 +291,9 @@
       if (!why) {
         const steps = c.steps || [];
         const forward = steps.some(st => ranks[st] > ranks[row.step]);
-        if (CLOSED.includes(row.step)) why = row.step === "completed" ? "Reopen it first" : "A cancelled or voided order stays where it is";
+        if (nowCol && c.key === nowCol) why = "It's already there — refresh";
+        else if (CLOSED.includes(row.step)) why = row.step === "completed" ? "Reopen it first" : "A cancelled or voided order stays where it is";
+        else if (s0.pickup && steps.length && steps.every(st => st === "packedToShip" || st === "shipped")) why = "A pickup order isn't shipped: use Ready for pickup";
         else if (steps.length && steps.every(st => st === "cancelled" || st === "voided")) why = "Cancel or void it from its ⋯ menu";
         else if (steps.includes("inProduction") && (row.step === "readyToRun" || !steps.some(st => st !== "inProduction" && ranks[st] > ranks[row.step]))) why = "Start it on the Run order";
         else if (steps.includes("made") && ranks.made < ranks[row.step]) why = "Manufactured can't be taken back — the blanks were used.";
@@ -380,8 +387,10 @@
         const s = i ? simOf(before, await ensureFull(orgId, orderId, before.fingerprint)) : n.before;
         api.setPending(orgId, orderId, hopLabel(n.hop, s) + "…");
         const windows = modalCount();
-        try { await n.hop.run(orgId, orderId, s); }
+        let res;
+        try { res = await n.hop.run(orgId, orderId, s); }
         catch (e) { showToast((e && e.message) || "Couldn't do that.", true); break; }
+        if (res === "already") { const msg = "Already done by someone else — order " + orderId + " is drawn as it is now."; showToast(msg); api.announce(msg); break; }
         await settled(windows);
         const after = await readRow(orgId, orderId);
         if (!after || after.fingerprint === before.fingerprint) break;   // cancelled, or the server said no (its message is shown)

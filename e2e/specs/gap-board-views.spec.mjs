@@ -282,7 +282,7 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   expect(v.definition.description).toBe("Desk work by shop");
   expect(v.definition.lanes).toBe("shop");
   expect(v.definition.filters.orgIds.slice().sort()).toEqual([S.shopA.orgId, S.shopB.orgId].sort());
-  expect(v.definition.columns.map(c => [c.key, c.label, c.steps])).toEqual([["column", "To be paid", ["unpaid"]], ["column-2", "Paid, to make", ["digitizing", "blanksToOrder"]]]);
+  expect(v.definition.columns.map(c => [c.key, c.label, c.steps])).toEqual([["to-be-paid", "To be paid", ["unpaid"]], ["paid-to-make", "Paid, to make", ["digitizing", "blanksToOrder"]]]);
   expect(v.definition.columns.every(c => c.wip == null)).toBe(true);
   S.viewId = v.id;
 });
@@ -343,8 +343,8 @@ test("Back office opens the board on its new default: two columns, a lane per sh
   // Its own default: the plain address, no view in it.
   expect(new URL(page.url()).hash).toBe("#orders/board");
   await expect(page.locator("#bdBoard .bd-heads [data-board-col-head]")).toHaveCount(2);
-  await expect(head(page, "column").locator(".bd-col-label")).toHaveText("To be paid");
-  await expect(head(page, "column-2").locator(".bd-col-label")).toHaveText("Paid, to make");
+  await expect(head(page, "to-be-paid").locator(".bd-col-label")).toHaveText("To be paid");
+  await expect(head(page, "paid-to-make").locator(".bd-col-label")).toHaveText("Paid, to make");
   // A lane per shop, each with its own cards only.
   const laneA = page.locator(`#bdBoard section.bd-lane[data-lane-key="s:${S.shopA.orgId}"]`);
   const laneB = page.locator(`#bdBoard section.bd-lane[data-lane-key="s:${S.shopB.orgId}"]`);
@@ -353,13 +353,13 @@ test("Back office opens the board on its new default: two columns, a lane per sh
   await expect(laneB.locator(".bd-lane-head")).toContainText(S.shopB.name);
   await expect(laneB.locator(".bd-lane-head .bd-count")).toHaveText("1");
   const cardsIn = (lane, col) => lane.locator(`[data-board-col="${col}"] [data-board-card]`);
-  await expect(cardsIn(laneA, "column")).toHaveCount(2);
-  await expect(cardsIn(laneA, "column").locator(`xpath=self::*[@data-order="${S.a1}" or @data-order="${S.a2}"]`)).toHaveCount(2);
-  await expect(cardsIn(laneA, "column-2")).toHaveCount(1);
-  await expect(cardsIn(laneA, "column-2").first()).toHaveAttribute("data-order", S.a3);
-  await expect(cardsIn(laneB, "column")).toHaveCount(1);
-  await expect(cardsIn(laneB, "column").first()).toHaveAttribute("data-order", S.b1);
-  await expect(cardsIn(laneB, "column-2")).toHaveCount(0);
+  await expect(cardsIn(laneA, "to-be-paid")).toHaveCount(2);
+  await expect(cardsIn(laneA, "to-be-paid").locator(`xpath=self::*[@data-order="${S.a1}" or @data-order="${S.a2}"]`)).toHaveCount(2);
+  await expect(cardsIn(laneA, "paid-to-make")).toHaveCount(1);
+  await expect(cardsIn(laneA, "paid-to-make").first()).toHaveAttribute("data-order", S.a3);
+  await expect(cardsIn(laneB, "to-be-paid")).toHaveCount(1);
+  await expect(cardsIn(laneB, "to-be-paid").first()).toHaveAttribute("data-order", S.b1);
+  await expect(cardsIn(laneB, "paid-to-make")).toHaveCount(0);
   // Read only on board views: no ⚙ Views.
   await expect(page.locator("#bdRefresh")).toBeVisible();
   await expect(page.locator("#bdViews")).toHaveCount(0);
@@ -381,8 +381,8 @@ test("WIP limits: over the limit the column's head turns amber, for the owner an
   await openAdmin(page, "orders/board/" + S.viewId);
   await expect(page.locator("#bdView option:checked")).toHaveText(S.name);
   await page.locator('#bdFilters select[data-bd-filter="orgId"]').selectOption(S.shopA.orgId);
-  await expect(head(page, "column").locator(".bd-count")).toHaveText("2");
-  await expect(head(page, "column")).not.toHaveClass(/bd-over/);
+  await expect(head(page, "to-be-paid").locator(".bd-count")).toHaveText("2");
+  await expect(head(page, "to-be-paid")).not.toHaveClass(/bd-over/);
 
   await openViews(page);
   // The window opens on the board's view.
@@ -393,13 +393,13 @@ test("WIP limits: over the limit the column's head turns amber, for the owner an
   await expect(toast(page)).toContainText("View saved.");
   await closeViews(page);
   // Shop A has 2 not paid: over the limit of 1 (amber, a warning only); 1 of 5 is fine.
-  const over = head(page, "column");
+  const over = head(page, "to-be-paid");
   await expect(over.locator(".bd-count")).toHaveText("2 / 1");
   await expect(over).toHaveClass(/bd-over/);
   await expect(over).toHaveCSS("background-color", "rgb(254, 243, 199)");
   await expect(over).toHaveAttribute("title", "To be paid, 2 orders, over the limit of 1 — a warning only");
-  await expect(page.locator(`#bdBoard [data-board-col="column"][data-lane="s:${S.shopA.orgId}"]`)).toHaveAttribute("aria-label", /over the limit of 1$/);
-  const fine = head(page, "column-2");
+  await expect(page.locator(`#bdBoard [data-board-col="to-be-paid"][data-lane="s:${S.shopA.orgId}"]`)).toHaveAttribute("aria-label", /over the limit of 1$/);
+  const fine = head(page, "paid-to-make");
   await expect(fine.locator(".bd-count")).toHaveText("1 / 5");
   await expect(fine).not.toHaveClass(/bd-over/);
   await expect(fine).toHaveAttribute("title", "Paid, to make, 1 order, limit 5");
@@ -433,9 +433,9 @@ test("WIP limits: over the limit the column's head turns amber, for the owner an
   await openBoard(staff);
   await expect(staff.locator("#bdView option:checked")).toHaveText(S.name);
   await staff.locator('#bdFilters select[data-bd-filter="orgId"]').selectOption(S.shopA.orgId);
-  await expect(head(staff, "column").locator(".bd-count")).toHaveText("2 / 1");
-  await expect(head(staff, "column")).toHaveClass(/bd-over/);
-  await expect(head(staff, "column-2")).not.toHaveClass(/bd-over/);
+  await expect(head(staff, "to-be-paid").locator(".bd-count")).toHaveText("2 / 1");
+  await expect(head(staff, "to-be-paid")).toHaveClass(/bd-over/);
+  await expect(head(staff, "paid-to-make")).not.toHaveClass(/bd-over/);
 });
 
 test("Back office's built-in view changed, then Reset to default: back as it ships, its roles kept", async ({ page, api }) => {

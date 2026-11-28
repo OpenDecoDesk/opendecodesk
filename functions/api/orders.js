@@ -2061,7 +2061,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const v = await getBoardView(env.DB, body.viewId, { defaults: BOARD_DEFAULT_VIEWS });
-    if (!v || v.id == null) return jsonResponse({ status: "error", message: "That view isn't there any more." }, 404);
+    if (!v || v.id == null) return jsonResponse({ status: "error", message: v ? "Board views can't be changed yet: the database needs its latest update (migrations/0124)." : "That view isn't there any more." }, v ? 409 : 404);
     if (v.builtIn) return jsonResponse({ status: "error", message: "A built-in view can't be deleted. Reset it to put it back as it shipped." }, 409);
     // Audited first, with everything about it, so it can be made again.
     const auditErr = await auditStrict({ orgId: null, orderId: null, action: "board.view_deleted", detail: { viewId: v.id, name: v.name, definition: v.definition, roles: v.roles } });

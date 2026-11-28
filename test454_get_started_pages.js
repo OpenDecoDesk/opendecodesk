@@ -313,6 +313,16 @@ const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, js
     ok("the embroidery prices page", hash() === "#getstarted/d:pricing:embroidery" && /How do you price embroidery/.test(text("#gsQ")));
     await next();
     ok("the machines page, with Machine A from the preset", hash() === "#getstarted/d:machines" && qa("[data-mrow]").length === 1 && q('[data-m="name"]').value === "Machine A");
+    for (const typed of ["0", "51"]) {
+      q('[data-m="heads"]').value = typed;
+      await next();
+      ok(`Heads typed as ${typed} is refused and the page stays`, hash() === "#getstarted/d:machines" && /Machine A: heads is a whole number from 1 to 50\./.test(text("#gsErr")));
+    }
+    q('[data-m="heads"]').value = "";
+    await next();
+    ok("…Heads left empty is 1", hash() !== "#getstarted/d:machines" && wizard().answers.d.machines.machines[0].heads === 1);
+    q("#gsBack").click();
+    await wait(() => hash() === "#getstarted/d:machines");
     await next();
     ok("the capacity page", hash() === "#getstarted/d:capacity");
     q("#gsSkip").click();
@@ -358,6 +368,13 @@ const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, js
     ok("in use: 2 gift cards still hold $75.00, under Good to know", /Good to know:/.test(good) && /2 gift cards still hold \$75\.00/.test(good));
     ok("in use: 1 discount code is still active", /1 discount code is still active\. They won't work while this is off\./.test(good));
     ok("…each with the turning-off note (nothing is deleted)", (good.match(/Nothing is deleted/g) || []).length >= 2);
+    // On a computer the questions are grouped ("f:a,b,c"), so a warning about one question ("f:giftCards") links to the
+    // screen that holds it, the way the side list names it.
+    const fixOf = (re) => { const li = [...qa("#gsReview .wiz-note li")].find(x => re.test(x.textContent)); return li && li.querySelector("a[data-gs-go]"); };
+    const gcFix = fixOf(/gift cards still hold/), dcFix = fixOf(/discount code is still active/);
+    ok("…each in-use warning has a Fix this link to the grouped questions screen that holds it", !!gcFix && !!dcFix &&
+      [gcFix, dcFix].every(a => /^f:.+,/.test(a.dataset.gsGo) && a.getAttribute("href") === "#getstarted/" + a.dataset.gsGo && /^Fix this/.test(a.textContent) && !!q(`[data-gs-step="${a.dataset.gsGo}"]`)) &&
+      gcFix.dataset.gsGo.slice(2).split(",").includes("giftCards") && dcFix.dataset.gsGo.slice(2).split(",").includes("discounts"));
     ok("in use warnings don't stop Apply", !!q("#gsApply") && !q("#gsApply").disabled);
     const added = [...qa("#gsReview details")].find(x => /Will be added/.test(x.querySelector("summary").textContent));
     ok("Will be added: Machine A and the four supplies", !!added && ["Machine: Machine A", "Supply: Backing", "Supply: Bobbins", "Supply: Needles", "Supply: Thread"].every(s => added.textContent.includes(s)));

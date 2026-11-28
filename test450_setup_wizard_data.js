@@ -304,6 +304,11 @@ const ANSWERS = { types: ["embroidery"], f: { storefront: true, shipping: "picku
     const tD = tick(1);
     r = await call({ action: "saveSetupWizard", dismiss: true });
     ok("Skip (the one-time card's No thanks) still works after Apply", r.status === 200 && r.body.state.dismissedAt === tD && r.body.state.appliedAt === JSON.parse(before).appliedAt);
+    const afterSkip = stored(d1);
+    r = await call({ action: "saveSetupWizard", state: { answers: { types: ["dtf"] }, preset: "contract" }, dismiss: true });
+    ok("…but Skip carrying changed answers or a preset is refused like any save, and nothing is kept", refused(r, tooLate) && stored(d1) === afterSkip);
+    r = await call({ action: "saveSetupWizard", state: { preset: "contract" }, dismiss: true });
+    ok("…a changed preset alone with Skip is refused too", refused(r, tooLate) && JSON.parse(stored(d1)).preset === "home-embroidery");
 
     // Apply again without a restart (Global settings re-sends the section): the answers stay, appliedAnswers moves on.
     const tB = tick(1);
@@ -415,6 +420,17 @@ const ANSWERS = { types: ["embroidery"], f: { storefront: true, shipping: "picku
     ok("open time entries: 2", u.openTimeEntries === 2);
     const r = await callOn({ DB: d7 })({ action: "getSetupWizard" });
     ok("getSetupWizard answers the same counts", r.status === 200 && same(r.body.inUse, u));
+    // A code's last day is the business's calendar day, not UTC's: at 11:30 pm in Chicago on Nov 28 (already Nov 29 in
+    // UTC) a code ending Nov 28 still counts and one that ended Nov 27 doesn't.
+    d7._raw.run("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('locale', ?)", [JSON.stringify({ timeZone: "America/Chicago", country: "US" })]);
+    dc("LASTDAY", 1, "2026-11-28"); dc("ENDED", 1, "2026-11-27");
+    const keptNow = NOW; NOW = RealDate.parse("2026-11-29T05:30:00.000Z");
+    ok("a code on its last day in the business's zone counts (UTC is already the next day)", (await L.setupWizardInUse_(d7)).discountCodes === 4);
+    ok("…the business day can be passed in: on Nov 27 both count, on Nov 29 neither", (await L.setupWizardInUse_(d7, { today: "2026-11-27" })).discountCodes === 5 &&
+      (await L.setupWizardInUse_(d7, { today: "2026-11-29" })).discountCodes === 3);
+    const r2 = await callOn({ DB: d7, TIMEZONE: "America/Chicago" })({ action: "getSetupWizard" });
+    ok("getSetupWizard counts by the business's day too", r2.status === 200 && r2.body.inUse.discountCodes === 4);
+    NOW = keptNow;
 
     // Older databases: each count is null when its table or column isn't there yet; the rest still count.
     const d8 = await freshDb("0086");

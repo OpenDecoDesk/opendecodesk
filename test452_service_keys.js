@@ -271,6 +271,11 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   W.fail = [[/goshippo/, 500, {}]];
   e = await fails(L.checkShippoKey(SH_TEST, io));
   ok("…with its HTTP status when it says nothing", /HTTP 500/.test(e.message));
+  W.fail = [[/goshippo/, 500, null]];
+  e = await fails(L.checkShippoKey(SH_TEST, io));
+  ok("…an error whose answer is JSON null is said plainly (not a crash)", code(e) === "shippo_error" && /Shippo answered with an error: HTTP 500/.test(e.message));
+  W.fail = [[/goshippo/, 401, null]];
+  ok("…a refusal with a null answer is still a refusal", code(await fails(L.checkShippoKey(SH_TEST, io))) === "refused");
   e = await fails(L.checkShippoKey(SH_TEST, { fetch: () => new Promise(() => {}), timeoutMs: 20 }));
   ok("Shippo not answering is a timeout", code(e) === "timeout" && /Shippo didn't answer/.test(e.message));
 
@@ -302,6 +307,18 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   W.fail = [[/resend/, 502, undefined]];
   e = await fails(L.checkResendKey(RE_FULL, io));
   ok("…with its HTTP status when there is no answer to read", code(e) === "resend_error" && /HTTP 502/.test(e.message));
+  W.fail = [[/resend/, 401, null]];
+  e = await fails(L.checkResendKey(RE_FULL, io));
+  ok("a refusal whose answer is JSON null is a refusal (not a crash)", code(e) === "refused" && /Resend says this key isn't valid/.test(e.message));
+  W.fail = [[/resend/, 500, null]];
+  e = await fails(L.checkResendKey(RE_FULL, io));
+  ok("…an error with a null answer gives its HTTP status", code(e) === "resend_error" && /HTTP 500/.test(e.message));
+  for (const body of [null, "ok", [1], { data: "x" }]) {
+    W.fail = [[/resend/, 200, body]];
+    e = await fails(L.checkResendKey(RE_FULL, io));
+    ok("…an OK whose answer isn't a domain list (" + JSON.stringify(body) + ") is said plainly", code(e) === "resend_error" && /^Resend's answer couldn't be read\. Try again in a minute\.$/.test(e.message));
+  }
+  W.fail = [];
 
   console.log("\n=== Turnstile, pasted keys ===");
   W.reset();

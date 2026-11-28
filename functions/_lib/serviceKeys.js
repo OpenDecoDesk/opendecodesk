@@ -41,7 +41,11 @@ function skFetch_(f, who, ms) {
     });
   });
 }
-async function skJson_(res) { try { return await res.json(); } catch (_) { return {}; } }
+// The answer's JSON object, or {} when there's none to read (no body, not JSON, or JSON that isn't an object: null, a
+// list, a string), so a field read off it is never a crash.
+async function skJson_(res) {
+  try { const d = await res.json(); return d && typeof d === "object" && !Array.isArray(d) ? d : {}; } catch (_) { return {}; }
+}
 
 // ---- Stripe ----------------------------------------------------------------------------------------------------------
 export function stripeKeyMode(key) {
@@ -148,7 +152,8 @@ export async function checkResendKey(key, opts = {}) {
   const res = await f("https://api.resend.com/domains", { method: "GET", headers: { "Authorization": "Bearer " + key } });
   const d = await skJson_(res);
   let domains = null, restricted = false;
-  if (res.ok) domains = ((d && d.data) || []).map(x => ({ name: String(x.name || "").toLowerCase(), verified: x.status === "verified" }));
+  if (res.ok && !Array.isArray(d.data)) throw skError_("Resend's answer couldn't be read. Try again in a minute.", "resend_error");
+  if (res.ok) domains = d.data.map(x => ({ name: String((x && x.name) || "").toLowerCase(), verified: !!x && x.status === "verified" }));
   else if (res.status === 401 && (d.name === "restricted_api_key" || /restricted|only send/i.test(String(d.message || "")))) restricted = true;
   else if (res.status === 400 || res.status === 401 || res.status === 403) throw skError_("Resend says this key isn't valid. Copy it again from Resend (API keys).", "refused");
   else throw skError_("Resend answered with an error: " + skScrub_(d.message || ("HTTP " + res.status), key), "resend_error");

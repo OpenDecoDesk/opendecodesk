@@ -381,6 +381,8 @@ const SHIP_FROM = { name: "Example Print Co", street1: "12 Elm St", city: "Examp
       ["production", "quotes", "ownGarments", "bookkeeping", "scheduling", "supplies", "designVerification"].every(k => f[k] === true));
     ok("features off: online shop, gift cards, email campaigns, discount codes, carrier shipping",
       ["storefront", "giftCards", "emailCampaigns", "discounts", "shipping"].every(k => f[k] === false));
+    ok("…and Digital products, on before, is turned off too though the question isn't asked without an online shop (§3)",
+      (await featuresOf(await install())).digital === true && f.digital === false && !G.questionsFor(answers, ctx0).includes("digital"));
     const pay = (await I.call({ action: "getGlobalSettings" })).body.globalSettings.enabledPayments;
     ok("payments: Net 30 on, pay on pickup or delivery for any order", pay.net30 === true && pay.onDelivery === true && pay.onDeliveryLocalOnly === false);
     ok("decoration types: embroidery, DTF and screen print", same((await I.call({ action: "getDecorationSettings" })).body.types, ["embroidery", "dtf", "screenprint"]));

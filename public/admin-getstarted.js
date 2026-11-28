@@ -595,7 +595,7 @@
       const rows = Array.isArray(d.machines) ? d.machines : [];
       const row = (m) => `<div class="gs-mini" data-mrow="${esc(m.cid)}">
           <label class="wiz-field">Name<input class="wiz-input" data-m="name" value="${esc(m.name)}" maxlength="60"></label>
-          <label class="wiz-field">Heads<input class="wiz-input" data-m="heads" type="number" min="1" max="50" step="1" value="${esc(m.heads || 1)}"></label>
+          <label class="wiz-field">Heads<input class="wiz-input" data-m="heads" type="number" min="1" max="50" step="1" value="${esc(m.heads == null || m.heads === "" ? 1 : m.heads)}"></label>
           <label class="wiz-field">Stitches a minute<input class="wiz-input" data-m="spm" type="number" min="50" max="3000" step="1" value="${esc(m.stitchesPerMinute != null ? m.stitchesPerMinute : "")}" placeholder="700"></label>
           ${S.created[m.cid] != null ? `<span class="wiz-note">Added</span>` : `<button type="button" class="admin-btn admin-btn-secondary" data-mremove>Remove</button>`}</div>`;
       return {
@@ -604,10 +604,12 @@
           <div><button type="button" class="admin-btn admin-btn-secondary" id="gsMachineAdd">＋ Add a machine</button></div>
           <p class="wiz-note" style="margin:0;">Machines are added when you apply. Needles, hoops and the rest are on the <a href="#machines" target="_blank" rel="noopener">Machines</a> page.</p>`,
         collect() {
+          // Heads left empty is 1; anything typed (0 included) is kept as typed, for check() to refuse.
+          const headsOf = (v) => (String(v).trim() === "" ? 1 : Number(v));
           d.machines = [...document.querySelectorAll("[data-mrow]")].map(r => {
             const old = rows.find(m => m.cid === r.dataset.mrow) || {};
             const spm = r.querySelector('[data-m="spm"]').value.trim();
-            return Object.assign({}, old, { cid: r.dataset.mrow, name: r.querySelector('[data-m="name"]').value.trim(), heads: Number(r.querySelector('[data-m="heads"]').value) || 1,
+            return Object.assign({}, old, { cid: r.dataset.mrow, name: r.querySelector('[data-m="name"]').value.trim(), heads: headsOf(r.querySelector('[data-m="heads"]').value),
               stitchesPerMinute: spm === "" ? null : Number(spm), needleCount: old.needleCount || 15 });
           }).filter(m => m.name || S.created[m.cid] != null);
         },

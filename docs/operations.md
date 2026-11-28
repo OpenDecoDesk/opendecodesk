@@ -36,7 +36,7 @@ Free plan). A clean-up that fails is recorded and reported in the roll-up an hou
 2. Collects what is new since the last roll-up: orders (not test or voided ones), payments, refunds
    and disputes, gift cards sold online, customers' answers to design proofs, deliveries and pickups, failed admin sign-ins,
    and problems (an email that couldn't be sent, a Stripe webhook that failed, a roll-up that
-   failed). A customer's answer to a quote shows as **Quote** (not Invoice). With the Production feature on, it also lists machine maintenance that's due (never a
+   failed). A customer's answer to a quote shows as **Quote** (not Invoice). With the Run order and production feature on, it also lists machine maintenance that's due (never a
    reason to send on its own). An **Unpaid POs** section lists POs waiting to be accepted and Net 30
    orders that have become late, with totals, or a line saying it is watching when there are none
    (never a reason to send on its own either; see [Net 30 terms and POs](#net-30-terms-and-pos)). In the
@@ -552,7 +552,7 @@ machine's own counter to set it straight.
 Production → **Machine maintenance** keeps a list of jobs per machine — oil the hook every 8 run hours,
 change the needles every 2 million stitches — and a log of when each was done. Run Order warns when
 a job on the machine is due, the morning roll-up and Communications list what's due, and the Run
-Times report shows stitches per run. It's part of the Production feature.
+Times report shows stitches per run. It's part of the Run order and production feature.
 
 ## Job tickets and scanning
 

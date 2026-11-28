@@ -4347,7 +4347,7 @@ export async function saveSetupWizard(db, state, { dismiss = false, restart = fa
     cur = { v: 1, startedAt: now, startedBy: who, created: cur && cur.created || {}, lastAppliedAt: last, appliedAt: null, appliedBy: "", appliedAnswers: null, dismissedAt: null, dismissedBy: "" };
   } else if (cur && cur.appliedAt) {
     const changed = ["answers", "preset"].filter(k => draft[k] !== undefined && JSON.stringify(draft[k]) !== JSON.stringify(cur[k] === undefined ? null : cur[k]));
-    if (changed.length && !dismiss) setupWizardRefuse_("These setup answers were already applied. Start the questions again to change them.");
+    if (changed.length) setupWizardRefuse_("These setup answers were already applied. Start the questions again to change them.");
   }
   const next = Object.assign({ v: 1, startedAt: now, startedBy: who, appliedAt: null, appliedBy: "", appliedAnswers: null, dismissedAt: null, dismissedBy: "" }, cur || {});
   for (const k of ["v", "step", "preset", "answers", "visited", "skipped"]) if (draft[k] !== undefined) next[k] = draft[k];
@@ -4375,9 +4375,12 @@ export async function buildSetupWizard(db, v, { by = "" } = {}) {
   return { value, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('setupWizard', ?)").bind(json)] };
 }
 // Counts for the review page's "turning this off" warnings. Each is its own query, and a database from before the
-// table answers null for that count rather than failing the page.
-export async function setupWizardInUse_(db) {
+// table answers null for that count rather than failing the page. `today` is the business's calendar day
+// ("YYYY-MM-DD", what a discount code's last day is measured against); left out, it's today in the saved Region zone.
+export async function setupWizardInUse_(db, { today } = {}) {
+  if (!CUSTOMER_DATE_RE_.test(String(today || ""))) today = dateInTimeZone(new Date(), await estimateZone_(db).catch(() => _shopTimeZone_));
   const one = async (sql, pick) => { try { const r = await db.prepare(sql).first(); return pick(r || {}); } catch { return null; } };
+  const one2 = async (sql, args, pick) => { try { const r = await db.prepare(sql).bind(...args).first(); return pick(r || {}); } catch { return null; } };
   const n = (r) => Number(r.n) || 0;
   const products = async () => {
     try {
@@ -4388,7 +4391,7 @@ export async function setupWizardInUse_(db) {
   const [giftCards, quotes, discountCodes, campaigns, net30Unpaid, digitalProducts, productsByType, ownGarmentOrders, openTimeEntries] = await Promise.all([
     one("SELECT count(*) AS n, COALESCE(sum(balanceCents), 0) AS c FROM gift_cards WHERE status = 'active' AND balanceCents > 0", r => ({ count: n(r), balanceCents: Number(r.c) || 0 })),
     one("SELECT count(*) AS n FROM estimates WHERE status IN ('sent', 'changes')", n),
-    one("SELECT count(*) AS n FROM discount_codes WHERE active = 1 AND (expiresOn IS NULL OR expiresOn = '' OR expiresOn >= date('now'))", n),
+    one2("SELECT count(*) AS n FROM discount_codes WHERE active = 1 AND (expiresOn IS NULL OR expiresOn = '' OR expiresOn >= ?)", [today], n),
     one("SELECT count(*) AS n FROM email_campaigns WHERE status IN ('scheduled', 'sending')", n),
     one("SELECT count(*) AS n FROM orders WHERE net30 = 1 AND paid = 0 AND voidedAt IS NULL", n),
     one("SELECT count(*) AS n FROM products WHERE digital = 1 AND visible = 1", n),

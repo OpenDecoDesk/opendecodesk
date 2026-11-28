@@ -3403,8 +3403,10 @@ async function loadNavClock_(){
 }
 async function navClockToggle_(btn){
   if (_navClock.busy) return;
+  const out = !!(_navClock.status || {}).clockedIn;
+  // The jobs running now, not when the button was last drawn (a Start on the Run order since then opened one).
+  if (out) { try { const d = await adminApi_({ action: "myTimeStatus" }); if (d && d.time && typeof d.time === "object") _navClock.status = d.time; } catch (e) { /* as it was */ } }
   const s = _navClock.status || {};
-  const out = !!s.clockedIn;
   const jobs = Array.isArray(s.openJobs) ? s.openJobs.length : 0;
   if (out && jobs && !(await askConfirm_(`Clock out?\n\n${jobs === 1 ? "The job you started is" : jobs + " jobs you started are"} stopped too.`, { confirmLabel: "Clock out" }))) return;
   _navClock.busy = true;

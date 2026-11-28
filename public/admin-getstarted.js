@@ -1022,7 +1022,7 @@
     // Phase A: every changed section and "applied", in one request: all saved, or nothing.
     let res;
     try { res = await adminSave_({ action: "saveGlobalSettingsAll", settings }); }
-    catch (e) { res = { ok: false, data: { message: "Couldn't reach the server. Nothing was saved. Try again." } }; }
+    catch (e) { res = { ok: false, data: { message: "Couldn't reach the server. Try again." } }; }
     if (!res.ok) {
       const d = res.data || {};
       if (res.signedOut) { msg.innerHTML = `<div class="wiz-err">${esc(d.message)}</div>`; btn.disabled = false; btn.textContent = "Apply these settings"; return; }

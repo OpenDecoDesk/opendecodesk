@@ -3406,6 +3406,7 @@ async function loadNavClock_(){
 }
 async function navClockToggle_(btn){
   if (_navClock.busy) return;
+  const where = btn && btn.closest && btn.closest(".admin-nav-mobile") ? ".admin-nav-mobile" : ".admin-nav-row";
   const out = !!(_navClock.status || {}).clockedIn;
   // The jobs running now, not when the button was last drawn (a Start on the Run order since then opened one).
   if (out) { try { const d = await adminApi_({ action: "myTimeStatus" }); if (d && d.time && typeof d.time === "object") _navClock.status = d.time; } catch (e) { /* as it was */ } }
@@ -3421,7 +3422,9 @@ async function navClockToggle_(btn){
   finally { _navClock.busy = false; }
   _navClock.at = 0;
   await loadNavClock_();
-  if (btn && btn.isConnected) btn.focus();
+  // The redraw put a new button where the pressed one was: focus that one, so the keyboard stays on the clock.
+  const again = btn ? document.querySelector(`#adminNav ${where} .admin-nav-clock-btn`) : null;
+  if (again) again.focus();
 }
 function drawNavClock_(nav){
   if (!nav) return;

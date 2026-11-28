@@ -624,8 +624,8 @@ async function freshDb(before) {
     let r = await as("production", { action: "getJobTicket", orderId: "TIX-1", org: "club" });
     const k = r.body.ticket;
     ok("Production reads the ticket of an order", r.status === 200 && !!k);
-    ok("the order: shop, barcode (the order number), customer, dates, rush and how it goes out", k.orderId === "TIX-1" && k.orgId === "club" && k.shopName === "Example Club" && k.barcode === "TIX-1" &&
-      k.customerName === "Example Club" && k.placedAt === t && k.dueDate === "2026-12-10" && k.rush === true && k.shippingMethod === "Local pickup" && k.notes === "" && k.isTest === false && k.voided === false);
+    ok("the order: shop, barcode (the order number), customer, dates, rush and how it goes out (no notes: orders keep none)", k.orderId === "TIX-1" && k.orgId === "club" && k.shopName === "Example Club" && k.barcode === "TIX-1" &&
+      k.customerName === "Example Club" && k.placedAt === t && k.dueDate === "2026-12-10" && k.rush === true && k.shippingMethod === "Local pickup" && !("notes" in k) && k.isTest === false && k.voided === false);
     ok("the live lines only (the cancelled one is left out); pieces is their total", same(k.lines.map(l => l.itemId), [901, 902]) && k.pieces === 8);
     const l1 = k.lines[0];
     ok("a line: its barcode <order>/<line>, product, colour, size and quantity, customer-owned and personalization", l1.barcode === "TIX-1/901" && l1.productId === "tee" && l1.name === "Club tee" &&

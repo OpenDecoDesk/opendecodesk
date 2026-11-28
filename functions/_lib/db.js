@@ -19804,12 +19804,27 @@ async function p8Profits_(db, orders, itemsBy) {
       WHERE (l.orgId || char(1) || l.productId) ${inIds}`, unmadeKeys) : [],
     unmadeKeys.length ? p8AllInOpt_(db, `SELECT orgId, productId, size, variant, avgCostCents FROM ready_to_ship WHERE (orgId || char(1) || productId) ${inIds}`, unmadeKeys) : [],
     db.prepare("SELECT id, purchasePriceCents FROM transfers").all().then(r => r.results || []).catch(() => []),
-    p8AllInOpt_(db, `SELECT orderId, itemId, COALESCE(SUM(-qty * unitCostCents), 0) AS c FROM supply_movements
-      WHERE orderId ${inIds} AND kind = 'consume' AND voidedAt IS NULL GROUP BY orderId, itemId`, ids),
+    p8AllInOpt_(db, `SELECT orderId, itemId, supplyId, at, note, COALESCE(SUM(-qty * unitCostCents), 0) AS c FROM supply_movements
+      WHERE orderId ${inIds} AND kind = 'consume' AND voidedAt IS NULL GROUP BY orderId, itemId, supplyId, at, note`, ids),
     getFeatures(db).then(f => f.timeClock ? p8AllInOpt_(db, `SELECT orderId, startedAt, endedAt, rateCents FROM time_entries
       WHERE orderId ${inIds} AND kind = 'job' AND voidedAt IS NULL AND endedAt IS NOT NULL AND rateCents IS NOT NULL`, ids) : []),
   ]);
-  const supplyBy = new Map(supplyRows.map(r => [Number(r.itemId), Number(r.c) || 0]));
+  // Per line: what its consume movements cost, and how many pieces they were for — each make writes one movement per
+  // supply on the same `at`, noted "(N pieces)", so a make's pieces are the most any one supply noted for that moment.
+  // null pieces = a movement without the count (written before it was noted): those count for every made piece.
+  const supplyBy = new Map(), supplyAt = new Map();
+  for (const r of supplyRows) {
+    const id = Number(r.itemId), cur = supplyBy.get(id) || { c: 0, pieces: 0 };
+    cur.c += Number(r.c) || 0;
+    supplyBy.set(id, cur);
+    const m = SUPPLY_PIECES_RE_.exec(String(r.note || ""));
+    if (!m) { cur.pieces = null; continue; }
+    const k = id + "\u0001" + r.at + "\u0001" + r.supplyId;
+    supplyAt.set(k, (supplyAt.get(k) || 0) + Number(m[1]));
+  }
+  const atMax = new Map();
+  for (const [k, n] of supplyAt) { const [id, at] = k.split("\u0001"), ak = id + "\u0001" + at; atMax.set(ak, Math.max(atMax.get(ak) || 0, n)); }
+  for (const [ak, n] of atMax) { const cur = supplyBy.get(Number(ak.split("\u0001")[0])); if (cur && cur.pieces != null) cur.pieces += n; }
   const laborBy = new Map();
   for (const r of laborRows) laborBy.set(r.orderId, (laborBy.get(r.orderId) || 0) + timeEntryMinutes_(r) * (Number(r.rateCents) || 0) / 60);
   const blanksBy = sumBy(blankRows), fgBy = sumBy(fgRows), digBy = sumBy(digRows), labelsBy = sumBy(labelRows);
@@ -19880,7 +19895,9 @@ async function p8Profits_(db, orders, itemsBy) {
       // with none used is all estimate — the product's own cost per piece, else the Pricing default (as the pricing
       // analysis picks it).
       const estSupply = p && !digital ? (p.suppliesCostCents != null ? Math.max(0, Number(p.suppliesCostCents) || 0) : defaultSupplies) : 0;
-      if (supplyBy.has(Number(l.id))) c.suppliesCents += Math.round(supplyBy.get(Number(l.id))) + estSupply * (qty - made);
+      // Pieces made while Supplies was off (no movements) count the estimate, like the pieces not made yet.
+      const used = supplyBy.get(Number(l.id));
+      if (used) c.suppliesCents += Math.round(used.c) + estSupply * (qty - (used.pieces == null ? made : Math.min(made, used.pieces)));
       else c.suppliesCents += estSupply * qty;
     }
     c.digitizingCents = digBy.get(o.orderId) || 0;
@@ -20404,7 +20421,10 @@ async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at) {
     }
   }
   const use = supplyUseFor_(rules, { productId: item.productId, types, stitchCount });
-  const when = floorIso_(at) || new Date().toISOString(), note = ("Used for order " + item.orderId).slice(0, 300), out = [];
+  // The note says how many pieces the movement is for, so profit can tell the pieces that used supplies from the ones
+  // made while Supplies was off (p8Profits_ reads it back with SUPPLY_PIECES_RE_).
+  const when = floorIso_(at) || new Date().toISOString(), out = [];
+  const note = ("Used for order " + item.orderId).slice(0, 280) + " (" + pieces + (pieces === 1 ? " piece)" : " pieces)");
   for (const u of use) {
     const q = supplyQty_(u.qty * pieces);
     out.push(db.prepare(`INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, orderId, itemId, note, at, by)
@@ -20414,6 +20434,9 @@ async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at) {
   }
   return out;
 }
+
+// The piece count at the end of a consume movement's note: "Used for order EX-1 (3 pieces)".
+const SUPPLY_PIECES_RE_ = /\((\d+) pieces?\)$/;
 
 // ---- Staff time (migrations/0122) ------------------------------------------------------------------------------
 // time_entries: a 'shift' (clock in → clock out; one open at a time per person) or a 'job' (time on one order line or

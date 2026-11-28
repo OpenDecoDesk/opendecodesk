@@ -365,7 +365,7 @@ const supOf = async (d1, id) => (await L.listSupplies(d1, { includeInactive: tru
     ok("a cap piece is made", r.pieceMarked === true);
     const used = rows(d1, "SELECT * FROM supply_movements WHERE itemId = 11 ORDER BY supplyId");
     ok("it writes one 'used' movement per supply, for the order and its line", used.length === 3 && used.every(m => m.kind === "consume" && m.orderId === "EX-1" && m.itemId === 11));
-    ok("noted 'Used for order EX-1' and dated when the piece was made (just before midnight in Chicago)", used.every(m => m.note === "Used for order EX-1" && m.at === "2026-11-03T05:30:00.000Z" && m.by === ""));
+    ok("noted 'Used for order EX-1' and dated when the piece was made (just before midnight in Chicago)", used.every(m => m.note === "Used for order EX-1 (1 piece)" && m.at === "2026-11-03T05:30:00.000Z" && m.by === ""));
     const bySupply = Object.fromEntries(used.map(m => [m.supplyId, m]));
     ok("the cap's own backing rule beats the embroidery one: 2 sheets at the average cost then (195)", bySupply[backing.id].qty === -2 && bySupply[backing.id].unitCostCents === 195);
     ok("thread follows the line's own stitches: latest Front 3,000 + Back 1,000 = 4,000 → 2 cones", bySupply[thread.id].qty === -2 && bySupply[thread.id].unitCostCents === 1000);
@@ -453,6 +453,16 @@ const supOf = async (d1, id) => (await L.listSupplies(d1, { includeInactive: tru
     await L.setFeatures(p, { supplies: false });
     await L.markItemPieceManufactured(p, "PJ-1", 2, T(6));
     ok("a line made while Supplies is off keeps its estimate", (await sup()) === 4 * 40 + 45);
+    // Part made while Supplies was off, the rest after: the pieces with no movements count the estimate, not $0.
+    addOrder(p, "PJ-2", [{ id: 5, productId: "cap", qty: 4 }]);
+    await L.markItemPieceManufactured(p, "PJ-2", 5, T(7));   // Supplies still off: no movement
+    await L.setFeatures(p, { supplies: true });
+    await L.markItemPieceManufactured(p, "PJ-2", 5, T(8));
+    const avg3 = (await supOf(p, s1.id)).avgCostCents, sup2 = (await L.getOrderProfit(p, "PJ-2")).costs.suppliesCents;
+    ok("one cap made with Supplies off, one after: what the second used plus the estimate for the first and the 2 not made (40¢ × 3)", sup2 === Math.round(1.5 * avg3) + 3 * 40);
+    await L.consumeBlanksForOrder(p, "PJ-2", T(9));
+    ok("the rest made in one go (noted as 2 pieces): only the piece made while Supplies was off keeps the estimate", one(p, "SELECT note FROM supply_movements WHERE itemId = 5 ORDER BY id DESC LIMIT 1").note === "Used for order PJ-2 (2 pieces)" &&
+      (await L.getOrderProfit(p, "PJ-2")).costs.suppliesCents === Math.round(1.5 * avg3 + 3 * avg3) + 40);
     ok("an order not on file has no profit", (await L.getOrderProfit(p, "PJ-404")) === null);
   }
 

@@ -279,7 +279,7 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   });
   await actionCell(page, S.paid).getByRole("button", { name: "Print job ticket" }).click();
   await expect(block.locator(".jt-rush")).toHaveText("RUSH");
-  await expect(fact("Notes")).toHaveText("Fold & bag <each>");
+  await expect(ticket.locator(".jt-facts th")).toHaveText(["Customer", "Placed", "Due"]);   // orders keep no notes: none shown
   await expect(fact("Due")).toHaveText("—");
   const one = block.locator("section.jt-line");
   await expect(one).toHaveCount(1);

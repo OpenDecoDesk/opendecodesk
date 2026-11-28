@@ -14,7 +14,7 @@
 //   state, a load error, and a slower older answer never replacing a newer one.
 // - The same orders under UTC: the business-day edges move (one order falls out, another comes in).
 // - Profit per job: lowest margin first (negative marked), the other three sorts, the totals strip (orders using
-//   estimates), "est." marks, a row's cost parts (Labor "not counted yet"), Export CSV with the parts as columns, the
+//   estimates), "est." marks, a row's cost parts (Labor "not counted" while the Time clock is off), Export CSV with the parts as columns, the
 //   order link opening the order, and the order window's Profit box (revenue, each cost part, profit, margin, the notes)
 //   and its quiet failure line.
 // - Gift card liability: months on the business calendar (a card issued at 23:30 on the last day of February is
@@ -495,7 +495,7 @@ test("Profit per job: lowest margin first, the totals, est. marks, a job's cost 
   const root = profitRoot(page);
   await expect(root.getByLabel("Sort")).toHaveValue("margin");
   await expect(root.getByLabel("Sort").locator("option")).toHaveText(["Lowest margin first", "Highest profit", "Most revenue", "Newest"]);
-  await expect(root).toContainText("Labor isn't counted yet.");
+  await expect(root).toContainText("Labor is counted when the Time clock is on.");
   await setRange(page, root, "getProfitReport", FROM, TO);
   await pickShop(page, root, "getProfitReport", D.s1.orgId);
 
@@ -519,15 +519,15 @@ test("Profit per job: lowest margin first, the totals, est. marks, a job's cost 
   expect(await cellsOf(profitRow(page, o.o3))).toEqual(["▸", o.o3 + " " + D.s2.name, D.custB.name, "3/5/2021", $(P.o3.revenue), $(P.o3.cost), $(P.o3.profit), pctText(P.o3.margin)]);
   await expect(profitRow(page, o.o3)).not.toHaveClass(/sr-neg/);
 
-  // A job's cost parts: each non-zero part, and Labor "not counted yet". Open twice closes.
+  // A job's cost parts: each non-zero part, and Labor "not counted" (the Time clock is off). Open twice closes.
   const toggle = profitRow(page, o.o1).getByRole("button", { name: "▸" });
   await toggle.click();
   const parts = profitRoot(page).locator("tr.sr-parts-row .sr-parts > div");
-  await expect(parts).toHaveText(["Transfers" + $(250), "Decoration" + $(200), "Supplies" + $(100 + D.supplies), "Outside digitizing" + $(1200), "Card fees" + $(150), "Postage" + $(800), "Labornot counted yet"]);
+  await expect(parts).toHaveText(["Transfers" + $(250), "Decoration" + $(200), "Supplies" + $(100 + D.supplies), "Outside digitizing" + $(1200), "Card fees" + $(150), "Postage" + $(800), "Labornot counted"]);
   await expect(profitRow(page, o.o1).getByRole("button", { name: "▾" })).toHaveAttribute("aria-expanded", "true");
   await profitRow(page, o.o2).getByRole("button", { name: "▸" }).click();
   await expect(profitRoot(page).locator("tr.sr-parts-row")).toHaveCount(2);
-  await expect(profitRoot(page).locator("tr.sr-parts-row").nth(1).locator(".sr-parts > div")).toHaveText(["Blanks" + $(300), "Transfers" + $(125), "Supplies" + $(50), "Labornot counted yet"]);
+  await expect(profitRoot(page).locator("tr.sr-parts-row").nth(1).locator(".sr-parts > div")).toHaveText(["Blanks" + $(300), "Transfers" + $(125), "Supplies" + $(50), "Labornot counted"]);
   await profitRow(page, o.o1).getByRole("button", { name: "▾" }).click();
   await expect(profitRoot(page).locator("tr.sr-parts-row")).toHaveCount(1);
   await profitRow(page, o.o2).getByRole("button", { name: "▾" }).click();
@@ -591,7 +591,7 @@ test("Profit per job opens the order; its 💰 Payments window shows the Profit 
     ["Outside digitizing", "−" + $(1200)], ["Card fees", "−" + $(150)], ["Postage", "−" + $(800)], ["Profit", $(P.profit)], ["Margin", pctText(P.margin)]];
   await expect(box.locator("tr")).toHaveText(want.map(([a, b]) => a + b));
   await expect(box.locator(".pm-profit-note")).toHaveText("est. Part of the cost is an estimate: Transfer cost estimated for lines not yet made; Some lines have no blank cost to go on; "
-    + "Decoration cost uses today's settings. Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet.");
+    + "Decoration cost uses today's settings. Revenue leaves out sales tax and gift cards sold. Labor is counted when the Time clock is on.");
   await expect(box.locator("tr.pm-profit-neg")).toHaveCount(0);
 
   // The under-water job: profit and margin marked; its notes without an estimate.
@@ -599,7 +599,7 @@ test("Profit per job opens the order; its 💰 Payments window shows the Profit 
   await expect(box5.locator("tr.pm-profit-sum")).toHaveText("Profit" + $(D.p.o5.profit));
   await expect(box5.locator("tr.pm-profit-sum")).toHaveClass(/pm-profit-neg/);
   await expect(box5.locator("td.pm-profit-neg")).toHaveText(pctText(D.p.o5.margin));
-  await expect(box5.locator(".pm-profit-note")).toHaveText("Refunds not tied to a line are taken off the goods; Decoration cost uses today's settings. Revenue leaves out sales tax and gift cards sold. Labor isn't counted yet.");
+  await expect(box5.locator(".pm-profit-note")).toHaveText("Refunds not tied to a line are taken off the goods; Decoration cost uses today's settings. Revenue leaves out sales tax and gift cards sold. Labor is counted when the Time clock is on.");
 
   // The server can't answer: a quiet line, the money table still there.
   await page.route("**/api/orders", (route) => actionOf(route.request()) === "getOrderProfit"

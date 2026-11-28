@@ -1683,7 +1683,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // refusal in words) is the user's mistake (400); a database without migrations/0122 says it needs the update (503).
   const P9_NOT_READY_MSG_ = "The database needs an update first (migrations/0122_shop_floor.sql). Run the migrations, then try again.";
   // The job ticket of one order (getJobTicket): the order, its live lines with their decorations and designs, and the
-  // barcode texts. One read of the graphics and designs it names (the latest version of each design).
+  // barcode texts. No order-level notes: orders keep none (the lines' design notes are on the lines). One read of the graphics and designs it names (the latest version of each design).
   const jobTicket_ = async (o) => {
     const shop = await getOrgById(env.DB, o.orgId).catch(() => null);
     const lines = (o.items || []).filter(it => it && !it.cancelDate && !it.digital);
@@ -1751,7 +1751,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     return {
       orderId: o.orderId, orgId: o.orgId, shopName: (shop && shop.name) || o.orgId, barcode: o.orderId,
       customerName: o.customerName || "", placedAt: o.placedAt || "", dueDate: o.dueDate || "", rush: !!o.rushRequested,
-      shippingMethod: o.shippingMethod || "", notes: o.notes || "", isTest: !!o.isTest, voided: !!o.voidedAt,
+      shippingMethod: o.shippingMethod || "", isTest: !!o.isTest, voided: !!o.voidedAt,
       pieces: out.reduce((n, l) => n + l.qty, 0), lines: out,
     };
   };

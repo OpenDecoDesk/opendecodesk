@@ -180,7 +180,7 @@
       const body = {
         receive: `<label class="cust-field"><span>Quantity received (${unit})</span><input id="supMQty" inputmode="decimal"></label>
           ${costs ? `<label class="cust-field cap-mt"><span>Total cost ($)</span><input id="supMCost" inputmode="decimal" placeholder="e.g. 42.50"></label>
-          <div class="cust-note">The average cost per ${unit} becomes (what is in stock × its average + this cost) ÷ the new quantity.</div>` : `<div class="cust-note">Its cost is added by someone who sees costs.</div>`}`,
+          <div class="cust-note">The average cost per ${unit} becomes (what is in stock × its average + this cost) ÷ the new quantity. Left blank, it comes in at the current average.</div>` : `<div class="cust-note">Its cost is added by someone who sees costs.</div>`}`,
         count: `<div class="cust-note">In stock now: <strong>${escapeHtml(qty(s.quantity))} ${unit}</strong>. Type what you counted; the difference is recorded.</div>
           <label class="cust-field"><span>Counted (${unit})</span><input id="supMQty" inputmode="decimal"></label>`,
         adjust: `<div class="cust-note">In stock now: <strong>${escapeHtml(qty(s.quantity))} ${unit}</strong>. Add with a plain number, take away with a minus (−3).</div>
@@ -201,7 +201,8 @@
         if (kind === "receive") {
           if (!(n > 0)) { err.textContent = "The quantity received is more than 0."; return; }
           ask.action = "receiveSupply"; ask.qty = n;
-          if (costs) { const c = q("#supMCost").value.trim(); const cents = c === "" ? 0 : toCents(c); if (!(cents >= 0)) { err.textContent = "The total cost is dollars and cents, like 42.50."; return; } ask.totalCostCents = cents; }
+          // A blank total cost sends none (the server receives it at the current average, as for a role without costs); a typed 0 is free.
+          if (costs) { const c = q("#supMCost").value.trim(); if (c !== "") { const cents = toCents(c); if (!(cents >= 0)) { err.textContent = "The total cost is dollars and cents, like 42.50."; return; } ask.totalCostCents = cents; } }
         } else if (kind === "count") {
           if (!(n >= 0)) { err.textContent = "What you counted is 0 or more."; return; }
           ask.action = "countSupply"; ask.counted = n;

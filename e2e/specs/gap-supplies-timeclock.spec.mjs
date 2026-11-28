@@ -444,7 +444,7 @@ test("Production clocks in from the menu bar, runs two caps on the Run order, cl
   expect((await supplyNow(api)).quantity).toBe(16.25);
   const used = (await api("listSupplyMovements", { orderId })).movements;
   expect(used.map(m => [m.supplyId, m.kind, m.qty, m.unitCostCents, m.itemId, m.note]).sort((a, b) => a[4] - b[4]))
-    .toEqual([[S.supplyId, "consume", -0.5, 300, S.itemA, "Used for order " + orderId], [S.supplyId, "consume", -1.25, 300, S.itemB, "Used for order " + orderId]].sort((a, b) => a[4] - b[4]));
+    .toEqual([[S.supplyId, "consume", -0.5, 300, S.itemA, "Used for order " + orderId + " (1 piece)"], [S.supplyId, "consume", -1.25, 300, S.itemB, "Used for order " + orderId + " (1 piece)"]].sort((a, b) => a[4] - b[4]));
   // The time: one shift and two jobs, all closed at Production's rate then.
   const mineNow = (await api("listTimeEntries", { from: addDay(-1), to: addDay(1), userId: S.prod.id })).entries.filter(e => S.timeIds.has(e.id));
   expect(mineNow.map(e => [e.kind, e.orderId, e.itemId, e.rateCents, !!e.endedAt]).sort()).toEqual([

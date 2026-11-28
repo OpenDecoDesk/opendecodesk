@@ -3387,7 +3387,10 @@ function navClockElapsed_(startedAt){
 function navClockLabel_(){
   const s = _navClock.status;
   if (!s) return "Clock in";
-  return s.clockedIn ? `Clocked in ${navClockElapsed_(s.shift && s.shift.startedAt)} · Clock out` : "Clock in";
+  if (!s.clockedIn) return "Clock in";
+  // An answer that says clocked in without the shift: no time to count from, so none shown.
+  const at = s.shift && s.shift.startedAt;
+  return at ? `Clocked in ${navClockElapsed_(at)} · Clock out` : "Clocked in · Clock out";
 }
 async function loadNavClock_(){
   if (_navClock.loading) return;

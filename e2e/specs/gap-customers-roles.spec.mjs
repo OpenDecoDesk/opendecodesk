@@ -31,7 +31,7 @@ const nav = (page) => page.getByRole("navigation", { name: "Admin" });
 const navBtn = (page) => nav(page).locator('.admin-nav-row button[data-h="customers"]');
 const clickNav = async (page) => {
   await nav(page).locator(".admin-nav-row > .admin-nav-group", { has: page.locator('button[data-h="customers"]') }).locator(".admin-nav-drop").click();
-  await clickNav(page);
+  await navBtn(page).click();
 };
 const topButtons = (page) => nav(page).locator(".admin-nav-row button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
 const requestId = () => crypto.randomUUID().replace(/-/g, "");

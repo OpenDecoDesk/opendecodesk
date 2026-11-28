@@ -8669,7 +8669,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         const [jobs, resources, exceptions] = await Promise.all([getCapacityJobs(env.DB, {}), listCapacityResources(env.DB), listCapacityExceptions(env.DB, { from, to })]);
         const active = (resources || []).filter(p9Active_);
         const planned = (jobs || []).filter(j => body.includeUnpaid === true || j.cleared !== false);
-        const plan = planCapacity({ jobs: planned, resources: active, exceptions, settings, startDay, days, today });
+        const typeLabels = Object.fromEntries(DECORATION_TYPES.map(t => [t.key, t.label]));   // warnings name the type by its label
+        const plan = planCapacity({ jobs: planned, resources: active, exceptions, settings, startDay, days, today, typeLabels });
         return { plan, settings, resources: active, exceptions: (exceptions || []).filter(x => x && x.day >= startDay && x.day <= viewEnd) };
       });
       if (got.reply) return got.reply;

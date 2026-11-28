@@ -1006,6 +1006,7 @@
 .sup-usage .sup-num{width:90px; text-align:right;}
 .ts-sum td{font-weight:700; border-bottom:2px solid var(--card-line,#ddd);}
 .ts-running{background:#e8f5ec; color:#1e7a3c;}
+.ts-check{background:#fef3c7; color:#92400e;}
 .ts-off{background:#fff7e6; border:1px solid #f5d9a8; border-radius:6px; padding:8px 12px;}
 @media (max-width:600px){
   .cap-hours{grid-template-columns:repeat(4, 1fr);}

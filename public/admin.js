@@ -5337,7 +5337,7 @@ async function cancelLineItem(orgId, sheetRow, itemName, lineTotal){
   // The window stays open, with the reason and time typed in it, until the server has answered: a session that
   // ended asks to sign in and sends the same cancel again, and any other problem is shown in the window.
   let data = null;
-  const ans = await confirmModal_({ title: "Cancel this item?", text: itemName + " ($" + Number(lineTotal).toFixed(2) + "). This can't be undone.",
+  const ans = await confirmModal_({ title: "Cancel this item?", text: itemName + (lineTotal === "" || lineTotal == null ? "" : " ($" + Number(lineTotal).toFixed(2) + ")") + ". This can't be undone.",
     reason: "optional", reasonLabel: "Reason (optional, e.g. “duplicate order — same as ORD-XXXXXXX”)", confirmLabel: "Cancel item", cancelLabel: "Keep it", danger: true,
     when: { label: "When was it cancelled?" },
     submit: async (a) => {
@@ -6606,7 +6606,7 @@ function cancelCell(it, o, orgId){
       // Blank already ordered — too late to cancel through the UI.
       return `<span class="muted-cell" title="Cannot cancel after blank is ordered">—</span>`;
     }
-    return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-name="${escapeHtml(it.name)}" data-total="${Number(it.lineTotal).toFixed(2)}" data-need="orders.details:full" data-admin-action="cancelLineItem">Cancel</button>`;
+    return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-name="${escapeHtml(it.name)}" data-total="${it.lineTotal == null ? "" : Number(it.lineTotal).toFixed(2)}" data-need="orders.details:full" data-admin-action="cancelLineItem">Cancel</button>`;
   }
   const d = adminDate_(it.cancelDate);
   const reason = it.cancelReason ? `<br><span class="cancel-reason">${escapeHtml(it.cancelReason)}</span>` : "";
@@ -6624,7 +6624,8 @@ function refundCell(it, o, orgId){
     return `<span class="late-cancel-warn" title="Blank was ordered before cancellation — refund and inventory need manual reconciliation">⚠ Reconcile</span>`;
   }
   if(it.refundDate){
-    return `<span class="refund-badge">$${Number(it.refundAmount).toFixed(2)}<br>${adminDate_(it.refundDate)}</span>`;
+    // Without Payments Read the server sends no amount (phase 12): "Refunded" and the date.
+    return `<span class="refund-badge">${it.refundAmount == null ? "Refunded" : "$" + Number(it.refundAmount).toFixed(2)}<br>${adminDate_(it.refundDate)}</span>`;
   }
   return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-amount="${Number(it.lineTotal).toFixed(2)}" data-pay="${escapeHtml(o.paymentMethod||"")}" data-need="orders.payments:full" data-admin-action="setLineItemRefund">Record refund</button>`;
 }

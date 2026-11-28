@@ -50,6 +50,10 @@ async function paymentsOf(page, orgId, orderId, placedAt) {
 // One embroidery piece on the Run order: pick the machine, Start job, Mark piece done, Done.
 const runCard = (page, orderId, product) => page.locator(`.run-job-card[data-ro-order="${orderId}"]`, { hasText: product });
 async function startPiece(page, orderId, product) {
+  // The Run order's type filter is saved on the account (it follows the person): another spec may have left this
+  // shared Production account on one type, so show every type first.
+  const all = page.locator(".ro-filter", { hasText: "All" }).first();
+  if (await all.count() && (await all.getAttribute("aria-pressed")) !== "true") await all.click();
   const card = runCard(page, orderId, product);
   await expect(card).toHaveCount(1);
   const machineBox = card.getByRole("combobox", { name: "Machine" });

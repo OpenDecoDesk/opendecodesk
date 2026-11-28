@@ -183,7 +183,7 @@ import { expireCheckoutSession, createCheckoutSession, CHECKOUT_LINK_SECONDS, li
 
 const ORDER_ID_RE = /^[A-Za-z0-9\-]{1,64}$/;
 // ---- Phase 9 (migrations/0122) helpers: plain "YYYY-MM-DD" days (UTC arithmetic on the string, never the clock) ----
-const p9Day_ = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+const p9Day_ = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + "T00:00:00Z")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
 const p9AddDays_ = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 // A capacity resource that is in use (switched off ones stay in the table, out of the plan).
 const p9Active_ = (r) => !!r && r.active !== 0 && r.active !== false;

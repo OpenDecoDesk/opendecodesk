@@ -32,7 +32,9 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   read("functions/_lib/permissions.js").replace(/export (async function|function|const)/g, "$1") + "\n" +
   // The real roles (functions/_lib/permissions.js) for the role the request names (the page's requests: the owner).
   "const requireAdmin = async (env, host, key, request, msg, need) => { const r = (request.headers.get('x-role') || 'admin'); return roleAllows(DEFAULT_ROLES[r] || null, need === 'staff' ? '*' : need) ? null : new Response(JSON.stringify({ status: 'error', code: 'forbidden' }), { status: 403 }); };\n" +
-  "const adminActor = () => 'olive@example.test'; const adminUser = () => null;\n" +
+  // Who asks (testlib/roles.js adminAs), the role the request names: orders.js sends order money only to a role with
+  // orders.payments Read (phase 12), none when it can't tell who asks.
+  "const adminActor = () => 'olive@example.test';\n" + require("./testlib/roles").adminAs({ roleFrom: "(request && request.headers && request.headers.get('x-role')) || 'admin'" }) + "\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: { club: 'club' }, orgs: {} });\n" +

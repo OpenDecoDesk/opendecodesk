@@ -285,9 +285,16 @@ test("a role without costs.view gets products, stock, transfers, orders, Home an
     expectOrdersWithCosts(oo.orders, "owner getOrders");
     expectOrdersWithoutCosts(to.orders, "getOrders");
     expect(to.orders.map(o => o.orderId).sort()).toEqual([...ids].sort());
+    // Order money goes only with orders.payments Read (phase 12, owner 2026-11-28), which this role hasn't: its payments
+    // and totals stay with the owner; the lines and their quantities are there.
     const paidB = to.orders.find(o => o.orderId === D.orderB.orderId);
-    expect(paidB.payments.map(p => p.amount)).toEqual([20]);
-    expect(paidB.total).toBe(20);
+    expect(paidB).not.toHaveProperty("payments");
+    expect(paidB).not.toHaveProperty("total");
+    expect(paidB.items[0]).not.toHaveProperty("lineTotal");
+    expect(paidB.items[0].qty).toBeGreaterThan(0);
+    const ownerB = oo.orders.find(o => o.orderId === D.orderB.orderId);
+    expect(ownerB.payments.map(p => p.amount)).toEqual([20]);
+    expect(ownerB.total).toBe(20);
     const [ob, tb] = await both("getOrdersByIds", { org: D.shop.orgId, orderIds: ids });
     expectOrdersWithCosts(ob.orders, "owner getOrdersByIds");
     expectOrdersWithoutCosts(tb.orders, "getOrdersByIds");

@@ -34,7 +34,7 @@ test("Home shows a new order under New, and under Paid once it is paid", async (
   // Paid (the order screens are another spec's subject; here the payment is recorded the way that screen does).
   await api("markPaidManual", { org: shop.orgId, orderId: order.orderId });
   await freshAdmin(page, "home");
-  await page.getByRole("link", { name: /^Paid \d+ Blanks not ordered yet/ }).click();
+  await page.getByRole("link", { name: /^Paid \d+ Design or blanks to do/ }).click();
   await expect(page).toHaveURL(/#home\/paid$/);
   const row = page.getByRole("row", { name: new RegExp(order.orderId) });
   await expect(row).toContainText("Paid");

@@ -149,8 +149,11 @@ test("Manufactured from the Orders screen's stage list takes the line's transfer
   const made = await orderOf(api, shop, orderId);
   expect(made.manufacturedAt).toBeTruthy();
   expect(made.items[0].cogs).toBe(5);
-  // The stage set again (as a second click or another admin would) uses nothing more.
-  await api("setFulfillmentStage", { org: shop.orgId, orderId, stage: "manufactured" });
+  // The stage set again (as a second click or another admin would) uses nothing more: the server says it's already
+  // done (phase 12: 409 already_done), and the bulk bar skips it.
+  const again = await api("setFulfillmentStage", { org: shop.orgId, orderId, stage: "manufactured" }, { allowError: true, withStatus: true });
+  expect(again.status).toBe(409);
+  expect(again.data.code).toBe("already_done");
   await api("bulkSetFulfillmentStage", { org: shop.orgId, orderIds: [orderId], stage: "manufactured" });
   expect(await onHand()).toBe(8);
   expect((await orderOf(api, shop, orderId)).items[0].cogs).toBe(5);

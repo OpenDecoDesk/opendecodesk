@@ -261,12 +261,14 @@ CREATE TABLE IF NOT EXISTS orders (
   totalCents          INTEGER NOT NULL DEFAULT 0 CHECK (totalCents >= 0),
   shippingMethod      TEXT NOT NULL DEFAULT '',
   shippingAddress     TEXT CHECK (shippingAddress IS NULL OR json_valid(shippingAddress)),
+  -- "END )" with a space: wrangler's SQL splitter (d1 execute --file) ends a CASE only at an END followed by a space or
+  -- ";", and with "END)" it read the rest of this file as one statement, too long for D1 once the file grew.
   shipState           TEXT GENERATED ALWAYS AS (
                         CASE WHEN json_valid(shippingAddress)
-                             THEN upper(trim(json_extract(shippingAddress, '$.state'))) END) VIRTUAL,
+                             THEN upper(trim(json_extract(shippingAddress, '$.state'))) END ) VIRTUAL,
   shipZip             TEXT GENERATED ALWAYS AS (
                         CASE WHEN json_valid(shippingAddress)
-                             THEN substr(trim(json_extract(shippingAddress, '$.zip')), 1, 5) END) VIRTUAL,
+                             THEN substr(trim(json_extract(shippingAddress, '$.zip')), 1, 5) END ) VIRTUAL,
   totalWeightOz       REAL NOT NULL DEFAULT 0 CHECK (totalWeightOz >= 0),
   parcelLength        REAL NOT NULL DEFAULT 0,
   parcelWidth         REAL NOT NULL DEFAULT 0,

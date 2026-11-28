@@ -40,6 +40,13 @@
     ["shipped", "Shipped"], ["deliveredOpen", "Delivered"], ["completed", "Completed"], ["cancelled", "Cancelled"], ["voided", "Voided"],
   ];
   const STEP_LABEL = Object.fromEntries(STEPS);
+  // Each step's Home tile, as functions/_lib/board.js HOME_OF_STEP has it (for the tiles' "on the board" links).
+  const HOME_OF_STEP = {
+    poNeeded: "new", poToCheck: "new", unpaid: "new", digitalOpen: "ship",
+    digitizing: "paid", proofToSend: "paid", proofOut: "paid", proofChanges: "paid", blanksToOrder: "paid",
+    blanksOrdered: "blanks", garmentsWaiting: "blanks", readyToRun: "run", inProduction: "run", made: "qa",
+    packedToShip: "ship", packedForPickup: "ship", readyForPickup: "ship",
+  };
   const STEP_RANK = Object.fromEntries(STEPS.map((s, i) => [s[0], i]));
   const CARD_FIELDS = ["id", "customer", "shop", "due", "rush", "qty", "decorations", "payment", "blockers", "aging", "total", "placed", "pills"];
   const DEFAULT_FIELDS = ["id", "customer", "shop", "due", "rush", "qty", "decorations", "payment", "blockers"];
@@ -269,6 +276,11 @@
     if (S.view && !S.view.local && S.view.id) body.viewId = /^\d+$/.test(S.view.id) ? Number(S.view.id) : S.view.id;
     if (ids) body.ids = ids;
     const d = await adminApi_(body);
+    // Each shop's pay on delivery and Net 30 rules, where admin.js's menu (orderActionList_) reads them.
+    if (d && d.rules && typeof d.rules === "object") for (const [orgId, r] of Object.entries(d.rules)) {
+      if (r && r.payOnDelivery) (window._ordersPod = window._ordersPod || {})[orgId] = r.payOnDelivery;
+      if (r && r.net30) (window._ordersNet30 = window._ordersNet30 || {})[orgId] = r.net30;
+    }
     return { rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, asOf: d.asOf || new Date().toISOString(), money: d.money };
   }
   // Every order the view needs, afresh.
@@ -807,6 +819,7 @@
     // Marks a card as being moved (dimmed, "Saving…"); text: what it says. null clears it.
     setPending: (orgId, orderId, text) => { const k = keyOf(orgId, orderId); if (text == null || text === false) S.pending.delete(k); else S.pending.set(k, text === true ? "Saving…" : String(text)); draw(); },
     announce: (text) => { const el = S.root && S.root.querySelector("#bdLive"); if (el) { el.textContent = ""; setTimeout(() => { el.textContent = String(text || ""); }, 30); } },
+    focusHome: focusHomeColumn,
     openOrder, openInRunOrder, canRunOrder, openMenu: (card, anchor) => openMenu(card, anchor, "api"), fallbackMenu,
   };
   window.__board = api;
@@ -833,9 +846,26 @@
     adminSetHash(want && (v.key === want || v.id === want) ? PAGE + "/" + encodeURIComponent(want) : hashFor(v));
     drawViewSelect();
     drawFilters();
+    const home = String(window._boardFocusHome || "");
+    window._boardFocusHome = "";
     draw();
     await loadAll();
+    if (home && stillOn() && S.root === root) focusHomeColumn(home);
     startPoll();
+  }
+  // From a Home tile's "on the board" link: the first column of this view holding that tile's orders (HOME_OF_STEP),
+  // brought into view and marked (on a phone, picked as the one column shown). None: the board as it is.
+  function focusHomeColumn(home) {
+    const c = S.cols.find(col => (col.steps || []).some(st => HOME_OF_STEP[st] === home));
+    if (!c) return null;
+    if (typeof adminIsMobile_ === "function" && adminIsMobile_()) { visit.mobileCol[viewPrefKey()] = c.key; draw(); }
+    const head = [...S.root.querySelectorAll("[data-board-col-head]")].find(el => el.dataset.boardColHead === c.key)
+      || [...S.root.querySelectorAll("[data-board-col]")].find(el => el.dataset.boardCol === c.key);
+    if (head) {
+      head.classList.add("bd-col-focus");
+      if (head.scrollIntoView) { try { head.scrollIntoView({ block: "nearest", inline: "start" }); } catch (e) { /* jsdom */ } }
+    }
+    return c.key;
   }
   window.renderOrdersBoard = renderOrdersBoard;
 })();

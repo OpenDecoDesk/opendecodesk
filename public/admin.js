@@ -708,8 +708,10 @@ async function adminRoute() {
   if (raw === "orders/all") { renderOrdersPage(app); return; }
   // The Orders board (phase 12): #orders/board, or #orders/board/<view> for one of the role's views. Its own script
   // (public/admin-board.js), loaded the first time, like Quotes. Ahead of the one-shop route below: "board" is no shop.
-  const boardMatch = raw.match(/^orders\/board(?:\/([^/]*))?$/);
+  // A Home tile's "on the board" link adds ?home=<stage>: the board opens on the first column holding that tile's orders.
+  const boardMatch = raw.match(/^orders\/board(?:\/([^/?]*))?(?:\?home=([a-z]+))?$/);
   if (boardMatch) {
+    window._boardFocusHome = boardMatch[2] || "";
     if (!adminCanBoard_()) { renderRoleOff_(app, raw); return; }
     try { await ensureBoardPage_(); }
     catch (e) {
@@ -1932,14 +1934,14 @@ function drawOpenOrdersDashboard_(){
       <td style="${td}">${escapeHtml(o.orgName)}</td>
       <td style="${td}">${escapeHtml(o.customerName || "")}</td>
       <td style="${td}font-size:13px;">${lines}</td>
-      <td style="${td}text-align:right;white-space:nowrap;">${money(o.effectiveTotal)}</td>
-      <td style="${td}text-align:right;white-space:nowrap;font-weight:600;color:${due > 0.005 ? "#b03a2e" : "#15803d"};">${due > 0.005 ? money(due) : "Paid"}</td>
+      <td style="${td}text-align:right;white-space:nowrap;">${o.effectiveTotal == null ? "—" : money(o.effectiveTotal)}</td>
+      <td style="${td}text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue == null ? "var(--ink-soft)" : due > 0.005 ? "#b03a2e" : "#15803d"};">${o.balanceDue == null ? (o.paid ? "Paid" : "—") : due > 0.005 ? money(due) : "Paid"}</td>
       <td style="${td}white-space:nowrap;">${escapeHtml(label[status])}</td>
     </tr>`;
   }).join("");
 
   el.innerHTML = `
-    <div style="margin-bottom:10px;"><strong>${all.length}</strong> open order${all.length === 1 ? "" : "s"} &middot; <strong style="color:${totalDue > 0.005 ? "#b03a2e" : "inherit"};">${money(totalDue)}</strong> balance due &middot; ${Object.entries(byShop).map(([n, c]) => `${escapeHtml(n)}: ${c}`).join(" &middot; ")}</div>
+    <div style="margin-bottom:10px;"><strong>${all.length}</strong> open order${all.length === 1 ? "" : "s"} &middot; ${orderMoneyOk_() ? `<strong style="color:${totalDue > 0.005 ? "#b03a2e" : "inherit"};">${money(totalDue)}</strong> balance due &middot; ` : ""}${Object.entries(byShop).map(([n, c]) => `${escapeHtml(n)}: ${c}`).join(" &middot; ")}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">${chip("", "All", all.length)}${DASH_STATUSES_.filter(([k]) => counts[k]).map(([k, t]) => chip(k, t, counts[k])).join("")}</div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th style="${th}">Placed</th><th style="${th}">Order</th><th style="${th}">Shop</th><th style="${th}">Customer</th><th style="${th}">Items</th><th style="${th}text-align:right;">Total</th><th style="${th}text-align:right;">Balance due</th><th style="${th}">Status</th></tr></thead>
@@ -1989,6 +1991,12 @@ const HOME_STAGES_ = [
   { key: "qa",     label: "Ready to QA",       hint: "Made, not QA'd and packed" },
   { key: "ship",   label: "Ready to ship",     hint: "Packed, not shipped or delivered" },
 ];
+// One of Home's order tiles; for a role that has the Orders board (phase 12), with a small "on the board" link under it
+// to the board's first column holding that tile's orders (#orders/board?home=<stage>, renderOrdersBoard).
+function homeTileHtml_(s){
+  const tile = `<a class="home-tile" href="#home/${s.key}" data-stage="${s.key}"><span class="home-lbl">${escapeHtml(s.label)}</span><span class="home-num">…</span><span class="home-hint">${escapeHtml(s.hint)}</span></a>`;
+  return adminCanBoard_() ? `<div class="home-tile-box">${tile}<a class="home-board-link" href="#orders/board?home=${s.key}" data-board-home="${s.key}" aria-label="${escapeHtml(s.label)} on the board">on the board</a></div>` : tile;
+}
 const homeMoney_ = (n) => (Number(n) < 0 ? "−$" : "$") + Math.abs(Math.round(Number(n) || 0)).toLocaleString("en-US");
 // When Home's figures were worked out, as the business's date and time: "Tue, Nov 17, 2:05 PM".
 function homeUpdatedAt_(iso){
@@ -2042,7 +2050,7 @@ async function renderHome(app){
       </div>` : `<div class="home-note" id="homeAllHidden" style="margin-top:14px;">Everything on Home is hidden — use ⚙ to choose what to show.</div>`}
       ${shown.includes("orders") ? `<div data-home-block="orders">
       <h3 class="home-h">Orders</h3>
-      <div id="homeStages" class="home-tiles">${HOME_STAGES_.map(s => `<a class="home-tile" href="#home/${s.key}" data-stage="${s.key}"><span class="home-lbl">${escapeHtml(s.label)}</span><span class="home-num">…</span><span class="home-hint">${escapeHtml(s.hint)}</span></a>`).join("")}</div>
+      <div id="homeStages" class="home-tiles">${HOME_STAGES_.map(s => homeTileHtml_(s)).join("")}</div>
       <div id="homeStagesNote" class="home-note"></div></div>` : ""}
       ${shown.some(k => k !== "orders") ? `<div id="homeMoney"></div>` : ""}
     </div>`;
@@ -2409,8 +2417,8 @@ async function renderHomeStage(app, key){
       <td style="${td}">${escapeHtml(o.orgName)}</td>
       <td style="${td}">${escapeHtml(o.customerName || "")}${rushPill_(o)}${o.net30 ? " " + net30Tag_(o) : ""}</td>
       <td style="${td}font-size:13px;">${lines}</td>
-      <td style="${td}text-align:right;white-space:nowrap;">${money(o.effectiveTotal)}</td>
-      <td style="${td}text-align:right;white-space:nowrap;font-weight:600;color:${due > 0.005 ? "#b03a2e" : "#15803d"};">${due > 0.005 ? money(due) : "Paid"}</td>
+      <td style="${td}text-align:right;white-space:nowrap;">${o.effectiveTotal == null ? "—" : money(o.effectiveTotal)}</td>
+      <td style="${td}text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue == null ? "var(--ink-soft)" : due > 0.005 ? "#b03a2e" : "#15803d"};">${o.balanceDue == null ? (o.paid ? "Paid" : "—") : due > 0.005 ? money(due) : "Paid"}</td>
     </tr>`;
   }).join("");
   el.innerHTML = `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
@@ -5454,8 +5462,10 @@ function net30Tag_(o){
   if(s === "PO needed") return `<span class="n30-tag n30-tag-need" title="On Net 30 terms: the work waits for a PO number">Net 30 — PO needed</span>`;
   if(s === "PO to check") return `<span class="n30-tag n30-tag-check" title="The customer typed ${escapeHtml(net30PoText_(o.poNumber))}: accept it to clear the order for work">Net 30 — PO to check</span>`;
   const due = o.termsDueDate || "";
-  const late = !!(due && Number(o.balanceDue) > 0 && localToday_() > due);
-  const bits = [net30PoText_(o.poNumber), due ? (late ? "was due " : "due ") + adminDate_(due, { month: "short", day: "numeric" }) : Number(o.balanceDue) > 0 ? "due date to come" : ""].filter(Boolean);
+  // Owed: its balance due, or — for a role the server sends no amounts (phase 12) — its `owes`. Written out here: tests lift this function out on its own.
+  const owes = o.balanceDue != null ? Number(o.balanceDue) > 0 : !!o.owes;
+  const late = !!(due && owes && localToday_() > due);
+  const bits = [net30PoText_(o.poNumber), due ? (late ? "was due " : "due ") + adminDate_(due, { month: "short", day: "numeric" }) : owes ? "due date to come" : ""].filter(Boolean);
   return `<span class="n30-tag${late ? " n30-tag-late" : ""}" title="Net ${Number(o.termsDays) || Number(net30Rule_(o.orgId).defaultDays) || 30}${o.poAcceptedBy ? " · PO accepted by " + escapeHtml(o.poAcceptedBy) : ""}">${escapeHtml(bits.join(" · "))}</span>`;
 }
 // The order's Net 30… window: put it on Net 30 (or take it off), its days, its PO, Accept PO, and when it falls due.
@@ -5750,10 +5760,11 @@ async function setPayOnDelivery_(orgId, orderId, on){
 function rushPill_(o){
   if(!o || !o.rushRequested) return "";
   // The payment deadline (migrations/0083): passed with money still owed → the rush date isn't guaranteed any more.
-  const late = !!(o.rushPayBy && Number(o.balanceDue) > 0 && localToday_() > o.rushPayBy);
+  // Owed: its balance due, or — for a role the server sends no amounts (phase 12) — its `owes`.
+  const late = !!(o.rushPayBy && (o.balanceDue != null ? Number(o.balanceDue) > 0 : !!o.owes) && localToday_() > o.rushPayBy);
   const bits = [o.dueDate ? "by " + adminDate_(o.dueDate) : "",
     o.rushPayBy && !(o.paid && !o.rushFeePending) ? (late ? "PAY-BY PASSED " : "pay by ") + adminDate_(o.rushPayBy) : "",
-    o.rushFeePending ? "fee to follow" : (Number(o.rushFee) > 0 ? "$" + Number(o.rushFee).toFixed(2) : "no fee")].filter(Boolean);
+    o.rushFeePending ? "fee to follow" : o.rushFee == null ? "" : (Number(o.rushFee) > 0 ? "$" + Number(o.rushFee).toFixed(2) : "no fee")].filter(Boolean);
   const title = late ? "Full payment wasn't received by the pay-by date — the rush date isn't guaranteed" : o.rushFeePending ? "Rush — the fee is still to follow: set it with Rush…" : "Rush order";
   return ` <span class="rush-pill${late ? " rush-pill-late" : o.rushFeePending ? " rush-pill-pending" : ""}" title="${title}">⚡ RUSH · ${escapeHtml(bits.join(" · "))}</span>`;
 }
@@ -6969,7 +6980,7 @@ function orderRowsHtml_(shownOrders, getOrg, getVerif, showShop){
         <td>${itemHasSize_(it) ? escapeHtml(it.size) : "OSFA"}</td>
         <td>${it.qty}</td>
         <td>${lineDetail_(it) ? escapeHtml(lineDetail_(it)) : "—"}</td>
-        <td>${canceled ? `<s>$${Number(it.lineTotal).toFixed(2)}</s>` : `$${Number(it.lineTotal).toFixed(2)}`}</td>
+        <td>${!orderMoneyOk_() ? "—" : canceled ? `<s>$${Number(it.lineTotal).toFixed(2)}</s>` : `$${Number(it.lineTotal).toFixed(2)}`}</td>
         <td>${cancelCol}</td>
         <td>${refundCol}</td>
         ${idx === 0 ? `
@@ -7026,8 +7037,7 @@ const ORDER_CARD_STAGES_ = [["blankOrderedAt", "Blank ordered", "blankOrdered"],
 // is part of it.
 // Order totals — what an order comes to and what's still owed — only for a role that may read its payments
 // (orders.payments read; Production has none): the Orders list and the board follow the same rule.
-function orderMoneyOk_(){ return adminCan_("orders.payments", "read"); }
-// The list's " · $X active total · $Y balance due" over these active orders ("" without orderMoneyOk_).
+function orderMoneyOk_(){ return adminCan_("orders.payments", "read"); }// The list's " · $X active total · $Y balance due" over these active orders ("" without orderMoneyOk_).
 function ordersMoneySummary_(active){
   if(!orderMoneyOk_()) return "";
   const gt = active.reduce((s, o) => s + orderActiveTotal_(o), 0), bd = active.reduce((s, o) => s + (o.balanceDue || 0), 0);
@@ -7062,14 +7072,14 @@ function orderCardHtml_(o, org, verif, showShop){
     const extra = (canceled || !/muted-cell/.test(cancel) ? cancel : "") + (refund ? " " + refund : "");
     return `<li class="${canceled ? "oc-item-cancelled" : ""}">
       <div class="oc-item-main"><span>${it.qty} × ${escapeHtml(it.name)} <span class="oc-dim">· ${escapeHtml(size || "")}</span>${ownGarmentLineHtml_(o, it, org.orgId)}${it.personalized ? ` <span class="oc-dim">· “${escapeHtml(it.persName || "yes")}”</span>` : ""}${cfgSummary_(it) ? ` <span class="oc-dim">· ${escapeHtml(cfgSummary_(it))}</span>` : ""}</span>
-        <span class="oc-num">${canceled ? `<s>${money(it.lineTotal)}</s>` : money(it.lineTotal)}</span></div>
+        <span class="oc-num">${!orderMoneyOk_() ? "" : canceled ? `<s>${money(it.lineTotal)}</s>` : money(it.lineTotal)}</span></div>
       ${extra ? `<div class="oc-item-extra">${extra}</div>` : ""}
     </li>`;
   }).join("");
   const moneyLines = [
     o.discountAmount > 0 ? `<div>Discount <span class="oc-num" style="color:#166534;">−${money(o.discountAmount)}</span>${orderDiscountNote_(o) ? ` <span class="oc-dim">${escapeHtml(orderDiscountNote_(o))}</span>` : ""}</div>` : "",
     (o.shippingMethod || o.shippingCost) ? `<div>Shipping: ${shippingMethodCell(o)}</div>` : "",
-    o.rushRequested ? `<div>Rush fee <span class="oc-num">${o.rushFeePending ? "to follow" : money(o.rushFee)}</span></div>` : "",
+    o.rushRequested && (o.rushFeePending || o.rushFee != null) ? `<div>Rush fee <span class="oc-num">${o.rushFeePending ? "to follow" : money(o.rushFee)}</span></div>` : "",
     o.balanceDue > 0.005 && orderMoneyOk_() ? `<div style="color:#b03a2e;font-weight:600;">Balance due ${money(o.balanceDue)}</div>` : "",
   ].join("");
   const tracking = trackingCell(org, o);
@@ -7451,7 +7461,7 @@ function renderOrderBreakdown(orders, blankLinks, blanks){
         <tbody>${productRows}</tbody>
       </table>
     </div>
-    <h2 style="margin-top:24px;">Payment totals</h2>
+    ${!orderMoneyOk_() ? "" : `<h2 style="margin-top:24px;">Payment totals</h2>
     <table class="admin-table" style="max-width:420px;">
       <thead><tr><th></th><th style="text-align:right;">Orders</th><th style="text-align:right;">Amount</th></tr></thead>
       <tbody>
@@ -7464,7 +7474,7 @@ function renderOrderBreakdown(orders, blankLinks, blanks){
           <td>Balance due</td><td style="text-align:right;">${outstandingCount > 0 ? outstandingCount + " outstanding" : "—"}</td><td style="text-align:right;">$${totalBalanceDue.toFixed(2)}</td>
         </tr>
       </tbody>
-    </table>
+    </table>`}
   `;
 }
 
@@ -10752,14 +10762,14 @@ function exportCsv(orgId){
         csvSafe(o.customerName), csvSafe(o.contact||""), csvSafe(o.orderId), csvSafe(it.name),
         itemHasSize_(it) ?it.size:"OSFA", it.qty,
         it.personalized ? csvSafe(it.persName||"yes") : "",
-        it.lineTotal.toFixed(2),
-        Number(it.tax || 0).toFixed(2),
-        Number(it.netAmount ?? it.lineTotal).toFixed(2),
+        it.lineTotal == null ? "" : Number(it.lineTotal).toFixed(2),
+        it.lineTotal == null ? "" : Number(it.tax || 0).toFixed(2),
+        it.lineTotal == null ? "" : Number(it.netAmount ?? it.lineTotal).toFixed(2),
         it.cancelDate ? adminDate_(it.cancelDate) : "",
         it.cancelReason ? csvSafe(it.cancelReason) : "",
         it.refundDate ? adminDate_(it.refundDate) : "",
         it.refundAmount !== null && it.refundAmount !== undefined ? Number(it.refundAmount).toFixed(2) : "",
-        csvSafe(o.paymentMethod||""), Number(o.effectiveTotal ?? o.total).toFixed(2), o.rushRequested ? (o.rushFeePending ? "to follow" : Number(o.rushFee || 0).toFixed(2)) : "", o.paid ? "Y":"N",
+        csvSafe(o.paymentMethod||""), (o.effectiveTotal ?? o.total) == null ? "" : Number(o.effectiveTotal ?? o.total).toFixed(2), o.rushRequested ? (o.rushFeePending ? "to follow" : o.rushFee == null ? "" : Number(o.rushFee || 0).toFixed(2)) : "", o.paid ? "Y":"N",
         o.receivedEmailAt||"", o.confirmedEmailAt||"",
         o.blankOrderedAt||"", csvSafe(o.blankVendor||""), csvSafe(o.blankVendorOrderId||""), o.blankEstDelivery||"",
         o.blankReceivedAt||"", csvSafe(o.blankCondition||""), csvSafe(o.blankConditionNote||""), o.manufacturedAt||"",
@@ -30975,7 +30985,9 @@ function dueBadge_(dueDate){
 // opts.soft: after an action, refill the cards in place (no page rebuild, no "Loading…") — see refreshRunOrder_.
 async function renderRunOrder(app, opts){
   const soft = !!(opts && opts.soft && document.getElementById("roBody"));
-  if (!soft) { window._roScan = null; runPrefMigrate_(); runScanWire_(); }   // a scanned order is shown until the page is opened again
+  // A scanned order is shown until the page is opened again. The board's "Open in Run order" (phase 12) opens it on
+  // that one order the same way: "Showing order X · Show all".
+  if (!soft) { const focus = String(window._runOrderFocusOrder || ""); window._runOrderFocusOrder = ""; window._roScan = focus ? { orderId: focus, itemId: null } : null; runPrefMigrate_(); runScanWire_(); }
   if (opts && opts.type) runPrefSet_("type", opts.type);   // #runtransfer: the DTF filter on
   if (!soft) {
   adminSetHash("runorder");

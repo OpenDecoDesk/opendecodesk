@@ -1946,8 +1946,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     return !!(u && u.roleInfo && u.roleInfo.locked === true && u.roleInfo.key === "admin") || can_("orders.boardViews", "full");
   };
   const boardViews_ = () => listBoardViews(env.DB, { defaults: BOARD_DEFAULT_VIEWS, role: boardRole_(), all: boardAllViews_() });
-  const boardViewOf_ = (views, ref) => ref == null || ref === "" ? null
-    : views.find(v => (v.id != null && String(v.id) === String(ref)) || (typeof ref === "string" && v.key === ref)) || null;
+  // `ref` is never empty here (its one caller checks); an empty or null one would match no view anyway.
+  const boardViewOf_ = (views, ref) => views.find(v => (v.id != null && String(v.id) === String(ref)) || (typeof ref === "string" && v.key === ref)) || null;
   const BOARD_ORG_RE_ = /^[A-Za-z0-9_-]{1,64}$/;
   const BOARD_OTHER_COLUMN_ = "_other";   // a view's catchAll column (column keys never start with "_")
 

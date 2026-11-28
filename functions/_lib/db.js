@@ -4647,7 +4647,7 @@ export async function getUserPrefs(db, id) {
 // The Run order's "Order by" choices (admin.js RUN_SORTS_), kept on the account since migrations/0122.
 export const RUN_ORDER_SORTS = ["due", "order", "customer", "type", "blank"];
 // Only what we know is kept: { home: { hidden: [known block keys] }, runorder: { type: "all" | a decoration key,
-// sort: a RUN_ORDER_SORTS key } }. Returns the cleaned value, or null when `patch` isn't usable. Unknown top-level keys
+// sort: a RUN_ORDER_SORTS key }, board: the Orders board's (cleanBoardPrefs_) }. Returns the cleaned value, or null when `patch` isn't usable. Unknown top-level keys
 // are dropped; keys it doesn't name keep their stored value (a runorder part left out keeps its stored value too).
 export function cleanUserPrefs(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null;
@@ -4664,6 +4664,61 @@ export function cleanUserPrefs(patch) {
     if (r.type === "all" || DECORATION_KEYS.includes(r.type)) out.runorder.type = r.type;
     if (RUN_ORDER_SORTS.includes(r.sort)) out.runorder.sort = r.sort;
   }
+  if ("board" in patch) {
+    const b = cleanBoardPrefs_(patch.board);
+    if (!b) return null;
+    out.board = b;
+  }
+  return out;
+}
+// The Orders board's part (phase 12): { viewId: the view last used (an id, or a built-in's key), mode: "list" |
+// "board" (Sales → Orders opens on that), collapsed: { <view>: [column keys folded] }, lanesCollapsed: { <view>: [lane
+// keys folded] } }. A view is named by its id or key; at most BOARD_PREFS_VIEWS_ views and 12 keys each are kept (the
+// board drops views that are gone when it reads them). null when it isn't usable.
+const BOARD_PREFS_VIEWS_ = 20;
+const BOARD_PREF_KEY_RE_ = /^[a-z0-9-]{1,30}$/;
+const BOARD_PREF_COL_RE_ = /^_{0,2}[a-z0-9-]{1,30}$/;
+const BOARD_PREF_LANE_RE_ = /^[^\u0000-\u001f\u007f]{1,80}$/;
+function cleanBoardPrefs_(b) {
+  if (!b || typeof b !== "object" || Array.isArray(b)) return null;
+  const out = {};
+  if ("viewId" in b) {
+    const v = b.viewId;
+    if (v === null || v === "") out.viewId = null;
+    else if (Number.isInteger(v) && v > 0) out.viewId = v;
+    else if (typeof v === "string" && BOARD_PREF_KEY_RE_.test(v)) out.viewId = v;
+    else return null;
+  }
+  if ("mode" in b) { if (b.mode !== "list" && b.mode !== "board") return null; out.mode = b.mode; }
+  for (const part of ["collapsed", "lanesCollapsed"]) {
+    if (!(part in b)) continue;
+    const m = b[part];
+    if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+    const views = Object.keys(m).filter(k => BOARD_PREF_KEY_RE_.test(k));
+    // Column keys (a view's, or the board's own "__other" / "__cancelled"); lane keys are the board's: "overdue",
+    // "s:<shop>", "d:<decoration>", "c:<customer name>" — any short text without control characters.
+    const itemRe = part === "collapsed" ? BOARD_PREF_COL_RE_ : BOARD_PREF_LANE_RE_;
+    out[part] = {};
+    for (const k of views) {
+      const list = Array.isArray(m[k]) ? [...new Set(m[k].filter(x => typeof x === "string" && itemRe.test(x)))].slice(0, part === "collapsed" ? 12 : 40) : null;
+      if (!list) return null;
+      out[part][k] = list;   // [] = nothing folded on that view (saveUserPrefs then drops it)
+    }
+  }
+  return out;
+}
+// A stored board part with a cleaned patch laid over it: the patch's views replace their own lists, an empty list
+// drops the view, and only the last BOARD_PREFS_VIEWS_ views are kept.
+function mergeBoardPrefs_(stored, patch) {
+  const base = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+  const out = Object.assign({}, base, patch);
+  for (const part of ["collapsed", "lanesCollapsed"]) {
+    if (!patch[part]) continue;
+    const m = Object.assign({}, base[part] && typeof base[part] === "object" ? base[part] : {});
+    for (const [k, list] of Object.entries(patch[part])) { delete m[k]; if (list.length) m[k] = list; }
+    out[part] = Object.fromEntries(Object.entries(m).slice(-BOARD_PREFS_VIEWS_));
+  }
+  if (out.viewId === null) delete out.viewId;
   return out;
 }
 export async function saveUserPrefs(db, id, patch) {
@@ -4671,6 +4726,7 @@ export async function saveUserPrefs(db, id, patch) {
   if (!clean) return { error: "Those settings aren't in a form that can be saved." };
   const stored = await getUserPrefs(db, id);
   if (clean.runorder) clean.runorder = Object.assign({}, stored.runorder && typeof stored.runorder === "object" ? stored.runorder : {}, clean.runorder);
+  if (clean.board) clean.board = mergeBoardPrefs_(stored.board, clean.board);
   const merged = Object.assign(stored, clean);
   const json = JSON.stringify(merged);
   if (json.length > USER_PREFS_MAX) return { error: "Those settings are too big to save." };
@@ -4783,7 +4839,10 @@ export async function roleInUse(db, key) {
 // given the role at the same moment can't be left without one. False if it was refused.
 export async function deleteRole(db, key) {
   const r = await db.prepare("DELETE FROM roles WHERE key = ?1 AND builtIn = 0 AND locked = 0 AND NOT EXISTS (SELECT 1 FROM users WHERE role = ?1)").bind(key).run();
-  return (r.meta && r.meta.changes) > 0;
+  const gone = (r.meta && r.meta.changes) > 0;
+  // Its board views (migrations/0124) go with it; nothing to do before that table exists.
+  if (gone) await db.prepare("DELETE FROM board_view_roles WHERE role = ?").bind(key).run().catch(e => { if (!noBoardViewsYet_(e)) throw e; });
+  return gone;
 }
 
 // Records a user's TOTP counter as used; false if this counter (or a later one) already was.
@@ -12672,8 +12731,10 @@ export async function getOpenOrders(db, opts = {}) {
 // orders of one step. [{orderId, orgId, placedAt, stage}].
 export async function getOpenOrderStages(db) {
   const nb = await noBlankLine_(db), dg = await digitalLine_(db), pod = await hasPayOnDeliveryColumn_(db), n30 = await hasNet30Column_(db), og = await ownGarmentSql_(db);
+  const stage = await stageSql_(db);   // design before blanks (phase 12): whether it needs digitizing / the customer's approval
   const { results } = await db.prepare(
     `SELECT o.orderId, o.orgId, o.placedAt, o.paid, o.paidForWork, ${pod ? "o.payOnDelivery" : "0 AS payOnDelivery"}, o.blankOrderedAt, o.blankReceivedAt, o.manufacturedAt,
+            o.digitizingCompleteAt, o.designApprovedAt, ${stage.approval} AS needsDesignApproval, ${stage.digitizing} AS needsDigitizing,
             o.qaPackedAt, o.shippedAt, o.deliveredAt, ${n30 ? "o.net30, o.poNumber, o.poAcceptedAt, o.poTypedAt" : "0 AS net30, '' AS poNumber, NULL AS poAcceptedAt, NULL AS poTypedAt"},
             (SELECT count(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND NOT ${nb("i")}) AS blankLines,
             (SELECT count(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND NOT ${dg("i")}) AS madeLines,
@@ -12689,6 +12750,8 @@ export async function getOpenOrderStages(db) {
       digitalOnly: !Number(r.madeLines), needsBlanks: Number(r.blankLines) > 0,
       ownGarments: { lines: Number(r.ownLines) || 0, waiting: Number(r.ownWaiting) || 0 },
       blankOrderedAt: r.blankOrderedAt, blankReceivedAt: r.blankReceivedAt, manufacturedAt: r.manufacturedAt,
+      needsDesignApproval: !!Number(r.needsDesignApproval), needsDigitizing: !!Number(r.needsDigitizing),
+      digitizingCompleteAt: r.digitizingCompleteAt, designApprovedAt: r.designApprovedAt,
       qaPackedAt: r.qaPackedAt, shippedAt: r.shippedAt, deliveredAt: r.deliveredAt });
     const poStatus = orderPoStatus_(terms);
     return { orderId: r.orderId, orgId: r.orgId, placedAt: r.placedAt, stage, ...(stage === "new" && poStatus && poStatus !== "accepted" ? { poStatus } : {}) };
@@ -14828,6 +14891,16 @@ export function stagePrereqError(o, stage) {
   }[stage];
   if (!need) return "unknown stage";
   return need[0] ? "" : need[1];
+}
+// A step that is already done ("" = it isn't): setFulfillmentStage (orders.js) refuses it with 409 rather than move the
+// date, which is what Dates… is for — a board drawn a while ago, or a second tab, would otherwise re-stamp it. Only the
+// steps whose date a second mark would overwrite: the blank steps and Shipped keep their first date (COALESCE).
+const STAGE_DONE_ = { digitizingComplete: ["digitizingCompleteAt", "digitized"], designApproved: ["designApprovedAt", "approved"],
+  manufactured: ["manufacturedAt", "made"], qaPacked: ["qaPackedAt", "QA'd and packed"], readyForPickup: ["readyForPickupAt", "ready for pickup"],
+  delivered: ["deliveredAt", "delivered"] };
+export function stageAlreadyDone_(o, stage) {
+  const s = STAGE_DONE_[stage];
+  return o && s && o[s[0]] ? `Already ${s[1]} (${shopTime_(o[s[0]])}).` : "";
 }
 
 // Returns { changed } — for "shipped", whether this call is what moved the order from not shipped
@@ -19217,9 +19290,12 @@ export async function listFundraiserPayouts(db, { orgId = null, dateFrom = null,
 export const HOME_STAGES = ["new", "paid", "blanks", "run", "qa", "ship"];
 // A customer's own garments (migrations/0121) not yet checked in hold it at "blanks" (ownGarments.waiting, as
 // parseOrder_ and getOpenOrderStages give it). A Net 30 order without an accepted PO is "new" (poStatus says why).
+// Design comes BEFORE blanks (owner, 2026-11-28; phase 12): an order still to digitize or to be approved by the customer
+// (designPending_) counts as "paid", whatever its blanks — the work right after payment.
 export function homeOrderStage(o){
   if (!workCleared(o)) return "new";   // pay on delivery (migrations/0105) and Net 30 with an accepted PO (0121) go on like a paid one
   if (o.digitalOnly) return "ship";   // downloads only: nothing to make; paid → deliver the files and complete it
+  if (designPending_(o)) return "paid";
   const blanks = o.needsBlanks !== false;
   if (blanks && !o.blankOrderedAt) return "paid";
   if (blanks && !o.blankReceivedAt) return "blanks";
@@ -19228,6 +19304,330 @@ export function homeOrderStage(o){
   if (!o.qaPackedAt) return "qa";
   if (!o.shippedAt && !o.deliveredAt) return "ship";
   return "";
+}
+
+// What design work an order still waits on before it can be made: "digitizing" (the stitch file isn't done),
+// "approval" (the customer hasn't approved the proof), or "" (none). The same rule as manufacturedPrereq_ and
+// getProductionQueue: with approval needed, the approval is enough; without it, digitizing must be complete. Only `true`
+// counts as needed here (parseOrder_ and the board give booleans from stageSql_, which honours the designVerification
+// and production switches), so an order read without those fields has no design step. An order already made,
+// shipped or delivered has none either (made before the switch was on, or imported as made).
+export function designPending_(o) {
+  if (!o || o.manufacturedAt || o.shippedAt || o.deliveredAt) return "";
+  const digitize = o.needsDigitizing === true && !o.digitizingCompleteAt;
+  if (o.needsDesignApproval === true) return o.designApprovedAt ? "" : digitize ? "digitizing" : "approval";
+  return digitize ? "digitizing" : "";
+}
+
+// ---- The Orders board (phase 12, migrations/0124) --------------------------------------------------------------------
+// The board is a view over each order's own state: nothing about an order is stored for it. Each order is at ONE step
+// (functions/_lib/board.js ORDER_STEPS, in board order), with the same precedence as homeOrderStage — payment → design →
+// blanks / garments → run → made → packed → shipped → closed — so board.js HOME_OF_STEP[orderStep(o)] ===
+// homeOrderStage(o) for every open order. `o` is a getBoardOrders row, or a parsed order (parseOrder_) with, where known:
+//   activeLines   live lines (a parsed order: activeItems); 0 = every line cancelled
+//   proofStatus   the latest design proof's status: "pending" | "revision" | "approved" | "" (none sent)
+//   started       some piece started or made, or transfers applied, on the Run order (In production)
+//   pickup        isPickupOrder_(o) (worked out here when not given)
+//   blankWaiting  lines whose blank isn't in yet (tells "waiting on the customer's garments" from "on blanks")
+export function orderStep(o) {
+  if (!o) return "";
+  if (o.voidedAt) return "voided";
+  const active = o.activeLines != null ? o.activeLines : o.activeItems;
+  if (active != null && Number(active) === 0) return "cancelled";
+  if (o.completedAt) return "completed";
+  if (!workCleared(o)) {
+    const po = orderPoStatus_(o);
+    return po === "PO needed" ? "poNeeded" : po === "PO to check" ? "poToCheck" : "unpaid";
+  }
+  if (o.digitalOnly) return "digitalOpen";
+  const design = designPending_(o);
+  if (design === "digitizing") return "digitizing";
+  if (design === "approval") return o.proofStatus === "revision" ? "proofChanges" : o.proofStatus === "pending" ? "proofOut" : "proofToSend";
+  const blanks = o.needsBlanks !== false;
+  const garments = !!(o.ownGarments && Number(o.ownGarments.waiting) > 0);
+  if (blanks && !o.blankOrderedAt) return "blanksToOrder";
+  // The order's "blanks received" waits for the customer's garments too (recomputeOrderBlankStatus_).
+  if (blanks && !o.blankReceivedAt) return garments && Number(o.blankWaiting) === 0 ? "garmentsWaiting" : "blanksOrdered";
+  if (garments) return "garmentsWaiting";
+  if (!o.manufacturedAt) return o.started ? "inProduction" : "readyToRun";
+  if (!o.qaPackedAt) return "made";
+  if (!o.shippedAt && !o.deliveredAt) {
+    const pickup = o.pickup != null ? !!o.pickup : isPickupOrder_(o);
+    return !pickup ? "packedToShip" : o.readyForPickupAt ? "readyForPickup" : "packedForPickup";
+  }
+  if (!o.deliveredAt) return "shipped";
+  return "deliveredOpen";
+}
+
+// The yes/no facts of a board row (board.js BOARD_FACTS), on the business's day `today` (YYYY-MM-DD). Late: due before
+// today and not shipped or delivered; due soon: within 2 days. Balance due: not paid in full (orders.paid, from the
+// ledger) — a fact, not an amount, so it is there for every role.
+function boardFacts_(o, today) {
+  const due = String(o.dueDate || "").slice(0, 10), out = !!(o.shippedAt || o.deliveredAt), open = !o.completedAt && !o.voidedAt;
+  const late = !!due && open && !out && due < today;
+  return {
+    rush: !!o.rushRequested,
+    rushPayByPassed: !!o.rushRequested && !!o.rushPayBy && String(o.rushPayBy).slice(0, 10) < today && !o.paid,
+    late,
+    dueSoon: !!due && open && !out && !late && due <= addDaysYmd_(today, 2),
+    noDueDate: !due,
+    balanceDue: !o.paid,
+    payOnDelivery: !!o.payOnDelivery,
+    net30: !!o.net30,
+    labelCreated: Number(o.liveLabels) > 0 && !o.shippedAt,
+    ownGarments: !!(o.ownGarments && Number(o.ownGarments.lines) > 0),
+    designsMissing: Number(o.designsMissing) > 0,
+    hasDigital: Number(o.digitalLines) > 0,
+    imported: !!o.source,
+    fromQuote: !!o.fromQuote,
+  };
+}
+// A short hash of what decides a card's place (its step, the step dates, payment and proof): the board compares it
+// before acting on a card it drew a while ago ("Changed by someone else"). There is no orders.updatedAt to use.
+function boardFingerprint_(o) {
+  const s = [o.step, o.blankOrderedAt, o.blankReceivedAt, o.digitizingCompleteAt, o.designApprovedAt, o.manufacturedAt, o.qaPackedAt, o.readyForPickupAt,
+    o.shippedAt, o.deliveredAt, o.completedAt, o.voidedAt, o.paid ? 1 : 0, o.payOnDelivery ? 1 : 0, o.poAcceptedAt, o.proofStatus, o.started ? 1 : 0,
+    o.ownGarments ? o.ownGarments.waiting : 0, o.blankWaiting, o.activeLines].map(v => v == null ? "" : String(v)).join("|");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
+}
+// When the order reached where it is (the latest step date it has), for "days in step".
+function boardStepAt_(o) {
+  const at = [o.placedAt, o.paidAt, o.poAcceptedAt, o.blankOrderedAt, o.blankReceivedAt, o.digitizingCompleteAt, o.designApprovedAt,
+    o.step === "proofOut" || o.step === "proofChanges" ? o.proofSentAt : null, o.manufacturedAt, o.qaPackedAt, o.readyForPickupAt, o.shippedAt,
+    o.deliveredAt, o.completedAt, o.voidedAt, o.step === "cancelled" ? o.lastCancelAt : null].filter(Boolean).map(String);
+  return at.length ? at.reduce((a, b) => (timeFloor_(b) > timeFloor_(a) ? b : a)) : "";
+}
+
+// The board's cards (orders.js getBoardOrders): every open order (not a test; at most BOARD_ORDERS_MAX_, the oldest
+// placed first — `more` says some were left out), plus completed orders of the last `completedDays` days and cancelled
+// or voided ones of the last `cancelledDays` (0 = none), each read once. `ids`: just these orders, open or not (a card
+// after an action, or read before acting on it). `orgIds`: only these shops'. `money`: with each card's total and
+// balance due (orders.payments Read; otherwise no amount at all). One search per kind of order, then one read each of
+// order designs missing, the lines (pieces and decorations) and the quotes — the same number of queries however many
+// orders there are. Answers { orders: [row], more, asOf } or { error, notReady } on a database without the columns
+// the board reads (migrations up to 0123).
+//   row: { orderId, orgId, customerName, placedAt, dueDate, step, stepAt, fingerprint, facts: {…}, pieces,
+//          decorations: [type keys], paid, payOnDelivery, net30, poStatus, poNumber, rushRequested, rushFeePending,
+//          rushPayBy, blankEstDelivery, ownLines, ownWaiting, designsMissing, verification, verificationSentAt, pickup,
+//          source, and only with `money`: total, balanceDue, rushFee (dollars) }
+const BOARD_ORDERS_MAX_ = 1500;   // board.js BOARD_ORDERS_MAX keeps the same value (db.js can't import it)
+const BOARD_NOT_READY_ = "The Orders board needs the database's latest updates (npm run db:migrate).";
+export async function getBoardOrders(db, opts = {}) {
+  const ids = Array.isArray(opts.ids) ? [...new Set(opts.ids.map(String))] : null;
+  const days = (v) => Number.isInteger(v) && v > 0 ? Math.min(v, 90) : 0;
+  const completedDays = days(opts.completedDays), cancelledDays = days(opts.cancelledDays);
+  const orgIds = Array.isArray(opts.orgIds) && opts.orgIds.length ? opts.orgIds.map(String) : null;
+  const money = opts.money === true;
+  const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, BOARD_ORDERS_MAX_) : BOARD_ORDERS_MAX_;
+  if (ids && !ids.length) return { orders: [], more: false, asOf: new Date().toISOString() };
+  const [stage, nb, dg, og, pod, n30, zone] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),
+    hasPayOnDeliveryColumn_(db), hasNet30Column_(db), opts.today ? null : termsZone_(db)]);
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.today || "")) ? opts.today : dateInTimeZone(new Date(), zone);
+  const li = (cond) => `(SELECT count(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND ${cond})`;
+  const cols = `o.orderId, o.orgId, o.customerName, o.placedAt, o.dueDate, o.paid, o.paidAt, o.paidForWork, ${pod ? "o.payOnDelivery" : "0 AS payOnDelivery"},
+      ${n30 ? "o.net30, o.poNumber, o.poAcceptedAt, o.poTypedAt" : "0 AS net30, '' AS poNumber, NULL AS poAcceptedAt, NULL AS poTypedAt"},
+      o.rushRequested, o.rushFeePending, o.rushPayBy, o.source, o.blankOrderedAt, o.blankReceivedAt, o.blankEstDelivery, o.digitizingCompleteAt,
+      o.designApprovedAt, o.manufacturedAt, o.qaPackedAt, o.readyForPickupAt, o.shippedAt, o.deliveredAt, o.completedAt, o.voidedAt,
+      o.shippingAddress, o.shippingMethod, o.trackingNumber,
+      ${stage.approval} AS needsDesignApproval, ${stage.digitizing} AS needsDigitizing,
+      (SELECT count(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL) AS activeLines,
+      ${li(`NOT ${nb("i")}`)} AS blankLines, ${li(`NOT ${nb("i")} AND i.blankReceivedAt IS NULL`)} AS blankWaiting,
+      ${li(`NOT ${dg("i")}`)} AS madeLines, ${li(dg("i"))} AS digitalLines, ${li(og.own("i"))} AS ownLines, ${li(og.waiting("i"))} AS ownWaiting,
+      ${li("(COALESCE(i.manufacturedQty, 0) > 0 OR i.decStartedAt IS NOT NULL OR i.decMadeAt IS NOT NULL OR i.transfersAppliedAt IS NOT NULL)")} AS startedLines,
+      (SELECT v.status || '|' || v.sentAt FROM design_verifications v WHERE v.orderId = o.orderId ORDER BY v.sentAt DESC, v.rowid DESC LIMIT 1) AS proof,
+      (SELECT count(*) FROM shipping_labels l WHERE l.orderId = o.orderId AND l.voidedAt IS NULL) AS liveLabels,
+      (SELECT MAX(i.cancelDate) FROM order_items i WHERE i.orderId = o.orderId) AS lastCancelAt
+      ${money ? `, ${ORDER_AMOUNT_COLS_}, ${balanceReceivedSql_("o.orderId", "o.taxMode")} AS receivedCents` : ""}`;
+  const shop = orgIds ? " AND o.orgId IN (SELECT value FROM json_each(?))" : "", shopBind = orgIds ? [JSON.stringify(orgIds)] : [];
+  const since = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  const read = (where, binds, tail = "") => db.prepare(`SELECT ${cols} FROM orders o WHERE ${where}${shop} ${tail}`).bind(...binds, ...shopBind).all().then(r => r.results || []);
+  let open = [], more = false, rows;
+  try {
+    if (ids) rows = await read("o.isTest = 0 AND o.orderId IN (SELECT value FROM json_each(?))", [JSON.stringify(ids)]);
+    else {
+      const [o1, done, gone] = await Promise.all([
+        read(OPEN_ORDERS_SQL_, [], `ORDER BY o.placedAt ASC LIMIT ${limit + 1}`),
+        completedDays ? read("o.isTest = 0 AND o.voidedAt IS NULL AND o.completedAt >= ?", [since(completedDays)]) : [],
+        // Cancelled (every line cancelled, the last of them lately) or voided lately; never both counted.
+        cancelledDays ? read(`o.isTest = 0 AND (o.voidedAt >= ?1 OR (o.voidedAt IS NULL AND o.completedAt IS NULL
+            AND NOT EXISTS (SELECT 1 FROM order_items ai WHERE ai.orderId = o.orderId AND ai.cancelDate IS NULL)
+            AND (SELECT MAX(ci.cancelDate) FROM order_items ci WHERE ci.orderId = o.orderId) >= ?1))`, [since(cancelledDays)]) : [],
+      ]);
+      more = o1.length > limit;
+      open = more ? o1.slice(0, limit) : o1;
+      const seen = new Set(open.map(r => r.orderId));
+      rows = open.concat(done.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)), gone.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)));
+    }
+  } catch (e) {
+    if (/no such (column|table)/i.test(String(e && e.message))) return { error: BOARD_NOT_READY_, notReady: true };
+    throw e;
+  }
+  const asOf = new Date().toISOString();
+  if (!rows.length) return { orders: [], more, asOf };
+  const sub = "SELECT value FROM json_each(?)", subBind = [JSON.stringify(rows.map(r => r.orderId))];
+  // Pieces and decoration types from the live lines (each line's own, else its product's: lineDecorations_).
+  const lineRead = db.prepare(`SELECT i.orderId, i.qty, i.configJson, ${dg("i")} AS digital, ${PRODUCT_DECORATION_COLS_}
+       FROM order_items i LEFT JOIN products p ON p.orgId = i.orgId AND p.productId = i.productId
+       WHERE i.cancelDate IS NULL AND i.orderId IN (${sub})`).bind(...subBind).all()
+    .then(r => r.results || []).catch(e => { if (/no such (column|table)/i.test(String(e && e.message))) return []; throw e; });
+  const [missing, lines, quotes] = await Promise.all([orderDesignsMissingBy_(db, sub, subBind), lineRead, estimatesByOrder_(db, sub, subBind)]);
+  const pieces = byId_(), decs = byId_();
+  for (const l of lines) {
+    if (Number(l.digital)) continue;
+    pieces[l.orderId] = (pieces[l.orderId] || 0) + (Number(l.qty) || 0);
+    const set = decs[l.orderId] || (decs[l.orderId] = new Set());
+    for (const k of lineDecorations_({ configJson: l.configJson }, productFromCols_(l))) set.add(k);
+  }
+  const orders = rows.map(r => {
+    const [proofStatus, proofSentAt] = r.proof ? String(r.proof).split("|") : ["", ""];
+    const o = {
+      orderId: r.orderId, orgId: r.orgId, customerName: r.customerName || "", placedAt: r.placedAt || "", dueDate: r.dueDate || "",
+      paid: !!Number(r.paid), paidAt: r.paidAt || "", paidForWork: !!Number(r.paid) || !!Number(r.paidForWork), payOnDelivery: !!Number(r.payOnDelivery),
+      net30: !!Number(r.net30), poNumber: r.poNumber || "", poAcceptedAt: r.poAcceptedAt || "", poTypedAt: r.poTypedAt || "",
+      rushRequested: !!Number(r.rushRequested), rushFeePending: !!Number(r.rushFeePending), rushPayBy: r.rushPayBy || "", source: r.source || "",
+      blankOrderedAt: r.blankOrderedAt || "", blankReceivedAt: r.blankReceivedAt || "", blankEstDelivery: r.blankEstDelivery || "",
+      digitizingCompleteAt: r.digitizingCompleteAt || "", designApprovedAt: r.designApprovedAt || "", manufacturedAt: r.manufacturedAt || "",
+      qaPackedAt: r.qaPackedAt || "", readyForPickupAt: r.readyForPickupAt || "", shippedAt: r.shippedAt || "", deliveredAt: r.deliveredAt || "",
+      completedAt: r.completedAt || "", voidedAt: r.voidedAt || "", lastCancelAt: r.lastCancelAt || "",
+      activeLines: Number(r.activeLines) || 0, digitalOnly: Number(r.activeLines) > 0 && !Number(r.madeLines), digitalLines: Number(r.digitalLines) || 0,
+      needsBlanks: Number(r.blankLines) > 0, blankWaiting: Number(r.blankWaiting) || 0,
+      ownGarments: { lines: Number(r.ownLines) || 0, waiting: Number(r.ownWaiting) || 0 },
+      needsDesignApproval: !!Number(r.needsDesignApproval), needsDigitizing: !!Number(r.needsDigitizing),
+      proofStatus: proofStatus || "", proofSentAt: proofSentAt || "", designsMissing: missing[r.orderId] || 0,
+      started: Number(r.startedLines) > 0, liveLabels: Number(r.liveLabels) || 0, fromQuote: !!quotes[r.orderId],
+    };
+    o.pickup = isPickupOrder_({ digitalOnly: o.digitalOnly, shippingAddress: r.shippingAddress, trackingNumber: r.trackingNumber,
+      labels: o.liveLabels ? [{}] : [], shippingMethod: r.shippingMethod });
+    o.step = orderStep(o);
+    const row = {
+      orderId: o.orderId, orgId: o.orgId, customerName: o.customerName, placedAt: o.placedAt, dueDate: o.dueDate,
+      step: o.step, stepAt: boardStepAt_(o), fingerprint: boardFingerprint_(o), facts: boardFacts_(o, today),
+      pieces: pieces[o.orderId] || 0, decorations: decs[o.orderId] ? DECORATION_KEYS.filter(k => decs[o.orderId].has(k)) : [],
+      paid: o.paid, payOnDelivery: o.payOnDelivery, net30: o.net30, poStatus: orderPoStatus_(o), poNumber: o.poNumber,
+      rushRequested: o.rushRequested, rushFeePending: o.rushFeePending, rushPayBy: o.rushPayBy, blankEstDelivery: o.blankEstDelivery,
+      ownLines: o.ownGarments.lines, ownWaiting: o.ownGarments.waiting, designsMissing: o.designsMissing,
+      verification: o.proofStatus, verificationSentAt: o.proofSentAt, pickup: o.pickup, source: o.source,
+    };
+    if (money) {
+      const owed = orderAmountsOfRow_(r).owedCents;
+      row.total = fromCents(owed);
+      row.balanceDue = fromCents(Math.max(0, owed - (Number(r.receivedCents) || 0)));
+      row.rushFee = fromCents(Number(r.rushFeeCents) || 0);
+    }
+    return row;
+  });
+  return { orders, more, asOf };
+}
+
+// ---- Board views (migrations/0124): board_views and board_view_roles --------------------------------------------
+// The rows only: what a view may hold is board.js cleanBoardView, the built-ins are boardViews.js BOARD_DEFAULT_VIEWS
+// (passed in as `defaults`: db.js can't import either file), and who may change them is orders.js. Before 0124 the
+// built-ins are read from `defaults` (id null, ready false) and nothing can be saved.
+const noBoardViewsYet_ = (e) => /no such table: board_view/i.test(String(e && e.message));
+const BOARD_VIEWS_NOT_READY_ = "Board views can't be saved yet: the database needs its latest update (migrations/0124).";
+const BOARD_VIEWS_MAX_ = 50;
+const boardViewRow_ = (r, links) => ({ id: Number(r.id), key: r.key || null, name: r.name, builtIn: !!Number(r.builtIn), sortOrder: Number(r.sortOrder) || 0,
+  definition: tryParse_(r.definition, {}) || {}, updatedAt: r.updatedAt || "", updatedBy: r.updatedBy || "",
+  roles: links.filter(l => Number(l.viewId) === Number(r.id)).map(l => ({ roleKey: l.role, isDefault: !!Number(l.isDefault) })) });
+const boardViewRef_ = (v) => v.id != null ? v.id : v.key;
+async function readBoardViews_(db, defaults) {
+  try {
+    const [{ results: rows }, { results: links }] = await Promise.all([
+      db.prepare("SELECT id, key, name, definition, builtIn, sortOrder, updatedAt, updatedBy FROM board_views ORDER BY sortOrder, name COLLATE NOCASE, id").all(),
+      db.prepare("SELECT viewId, role, isDefault FROM board_view_roles ORDER BY role").all()]);
+    return { ready: true, views: (rows || []).map(r => boardViewRow_(r, links || [])) };
+  } catch (e) {
+    if (!noBoardViewsYet_(e)) throw e;
+    return { ready: false, views: (defaults || []).map(d => ({ id: null, key: d.key, name: d.name, builtIn: true, sortOrder: Number(d.sortOrder) || 0,
+      definition: JSON.parse(JSON.stringify(d.definition || {})), updatedAt: "", updatedBy: "",
+      roles: (d.roles || []).map(r => ({ roleKey: r.roleKey, isDefault: !!r.isDefault })) })) };
+  }
+}
+// The views a role has (`all`: every view — Admin, and boardViews Full who assign them), each marked isDefault when it
+// is `role`'s default; defaultViewId = that default's id (a built-in's key before 0124), else the role's first view. A
+// role with no view gets the built-in "All steps" (anyone who can read orders may use the board).
+export async function listBoardViews(db, { defaults = [], role = "", all = false } = {}) {
+  const { ready, views } = await readBoardViews_(db, defaults);
+  const mine = (v) => v.roles.some(r => r.roleKey === role);
+  let list = all ? views : views.filter(mine);
+  if (!list.length) list = views.filter(v => v.key === "all-steps").slice(0, 1);
+  list = list.map(v => ({ ...v, isDefault: v.roles.some(r => r.roleKey === role && r.isDefault) }));
+  // No default set (the role's default view was deleted, say): the built-in it ships with, if the role still has it.
+  const shipped = ((defaults || []).find(d => (d.roles || []).some(r => r.roleKey === role && r.isDefault)) || {}).key;
+  const def = list.find(v => v.isDefault) || list.find(v => shipped && v.key === shipped && mine(v)) || list.find(mine) || list[0] || null;
+  return { ready, views: list, defaultViewId: def ? boardViewRef_(def) : null };
+}
+// One view by id (a number) or a built-in's key, or null.
+export async function getBoardView(db, ref, { defaults = [] } = {}) {
+  const { views } = await readBoardViews_(db, defaults);
+  const n = Number(ref);
+  return views.find(v => (Number.isInteger(n) && n > 0 && v.id === n) || (typeof ref === "string" && v.key === ref)) || null;
+}
+// Saves a view: `id` changes that one (a built-in's name and columns too), none makes a new one (last in the list).
+// `name` and `definition` are already clean (board.js cleanBoardView). { view, before } or { error, status }.
+export async function saveBoardView(db, { id = null, name, definition, by = "" }) {
+  const now = new Date().toISOString(), who = String(by || "").slice(0, 200), def = JSON.stringify(definition);
+  try {
+    if (id != null) {
+      const before = await getBoardView(db, id);
+      if (!before || before.id == null) return { error: "That view isn't there any more.", status: 404 };
+      await db.prepare("UPDATE board_views SET name = ?, definition = ?, updatedAt = ?, updatedBy = ? WHERE id = ?").bind(name, def, now, who, before.id).run();
+      return { view: await getBoardView(db, before.id), before };
+    }
+    const n = await db.prepare("SELECT count(*) AS n, COALESCE(MAX(sortOrder), 0) AS top FROM board_views").first();
+    if (Number(n && n.n) >= BOARD_VIEWS_MAX_) return { error: `There are already ${BOARD_VIEWS_MAX_} views. Delete one first.`, status: 409 };
+    const r = await db.prepare("INSERT INTO board_views (key, name, definition, builtIn, sortOrder, createdAt, updatedAt, updatedBy) VALUES (NULL, ?, ?, 0, ?, ?, ?, ?)")
+      .bind(name, def, (Number(n && n.top) || 0) + 10, now, now, who).run();
+    return { view: await getBoardView(db, Number(r.meta && r.meta.last_row_id)), before: null };
+  } catch (e) { if (noBoardViewsYet_(e)) return { error: BOARD_VIEWS_NOT_READY_, status: 409 }; throw e; }
+}
+// Deletes a view someone made (its role rows go with it). A built-in can't be deleted. { ok, before } or { error, status }.
+export async function deleteBoardView(db, id) {
+  try {
+    const before = await getBoardView(db, id);
+    if (!before || before.id == null) return { error: "That view isn't there any more.", status: 404 };
+    if (before.builtIn) return { error: "A built-in view can't be deleted. Reset it to put it back as it shipped.", status: 409 };
+    await db.batch([db.prepare("DELETE FROM board_view_roles WHERE viewId = ?").bind(before.id), db.prepare("DELETE FROM board_views WHERE id = ? AND builtIn = 0").bind(before.id)]);
+    return { ok: true, before };
+  } catch (e) { if (noBoardViewsYet_(e)) return { error: BOARD_VIEWS_NOT_READY_, status: 409 }; throw e; }
+}
+// Which roles have a view: `roles` [{ roleKey, isDefault }] replaces its list (checked by the caller: known roles, each
+// once). A role made default here stops being the default of its other view — one default per role. { ok, before, view }.
+export async function setBoardViewRoles(db, id, roles) {
+  try {
+    const before = await getBoardView(db, id);
+    if (!before || before.id == null) return { error: "That view isn't there any more.", status: 404 };
+    const stmts = [];
+    for (const r of roles) if (r.isDefault) stmts.push(db.prepare("UPDATE board_view_roles SET isDefault = 0 WHERE role = ? AND isDefault = 1 AND viewId <> ?").bind(r.roleKey, before.id));
+    stmts.push(db.prepare("DELETE FROM board_view_roles WHERE viewId = ?").bind(before.id));
+    for (const r of roles) stmts.push(db.prepare("INSERT INTO board_view_roles (viewId, role, isDefault) VALUES (?, ?, ?)").bind(before.id, r.roleKey, r.isDefault ? 1 : 0));
+    await db.batch(stmts);
+    return { ok: true, before, view: await getBoardView(db, before.id) };
+  } catch (e) { if (noBoardViewsYet_(e)) return { error: BOARD_VIEWS_NOT_READY_, status: 409 }; throw e; }
+}
+// Puts a built-in view's name and columns back as it shipped (`defaults`: BOARD_DEFAULT_VIEWS). Its roles stay as set.
+export async function resetBoardView(db, id, { defaults = [], by = "" } = {}) {
+  try {
+    const before = await getBoardView(db, id);
+    if (!before || before.id == null) return { error: "That view isn't there any more.", status: 404 };
+    const d = before.builtIn ? (defaults || []).find(x => x.key === before.key) : null;
+    if (!d) return { error: "Only a built-in view can be reset.", status: 409 };
+    await db.prepare("UPDATE board_views SET name = ?, definition = ?, updatedAt = ?, updatedBy = ? WHERE id = ?")
+      .bind(d.name, JSON.stringify(d.definition), new Date().toISOString(), String(by || "").slice(0, 200), before.id).run();
+    return { ok: true, before, view: await getBoardView(db, before.id) };
+  } catch (e) { if (noBoardViewsYet_(e)) return { error: BOARD_VIEWS_NOT_READY_, status: 409 }; throw e; }
+}
+
+// An order's recent step changes, newest first (orders.js undoFulfillmentStage: only your own, within 15 minutes, and
+// only while nothing has changed that step since): [{ id, createdAt, action, actor, detail }] from the audit log.
+export async function getRecentStageChanges(db, orderId, sinceIso) {
+  const { results } = await db.prepare(
+    `SELECT id, createdAt, action, actor, detail FROM audit_log WHERE orderId = ? AND createdAt >= ?
+       AND action IN ('order.fulfillment_stage', 'order.fulfillment_stage_undone', 'order.dates_changed', 'order.blanks_from_stock')
+     ORDER BY createdAt DESC, id DESC LIMIT 50`).bind(String(orderId || ""), String(sinceIso || "")).all();
+  return (results || []).map(r => ({ id: Number(r.id), createdAt: r.createdAt, action: r.action, actor: r.actor || "", detail: tryParse_(r.detail, null) }));
 }
 
 // Home's figures, worked out only for the blocks the page shows (HOME_BLOCKS; a user hides the rest, admin-users

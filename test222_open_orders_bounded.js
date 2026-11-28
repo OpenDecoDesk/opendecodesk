@@ -45,14 +45,15 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   const set = (id, cols) => d1._raw.run(`UPDATE orders SET paid = 1, ${cols.map(c => c + " = ?").join(", ")} WHERE orderId = ?`, [...cols.map(() => daysAgo(1)), id]);
   await add("NEW1", "acme", 60);
   await add("PAID1", "acme", 50); set("PAID1", ["paidAt"]);
-  await add("BLK1", "rec", 45); set("BLK1", ["blankOrderedAt"]);
-  await add("RUN1", "acme", 40); set("RUN1", ["blankOrderedAt", "blankReceivedAt"]);
+  // These products have no design linked, so each order needs digitizing — before blanks (phase 12): done past "Paid".
+  await add("BLK1", "rec", 45); set("BLK1", ["digitizingCompleteAt", "blankOrderedAt"]);
+  await add("RUN1", "acme", 40); set("RUN1", ["digitizingCompleteAt", "blankOrderedAt", "blankReceivedAt"]);
   await add("QA1", "acme", 35); set("QA1", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt"]);
   await add("QA2", "rec", 30); set("QA2", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt"]);
   await add("QA3", "acme", 25); set("QA3", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt"]);
   await add("SHIP1", "acme", 20); set("SHIP1", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt", "qaPackedAt"]);
   await add("GONE1", "rec", 15); set("GONE1", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt", "qaPackedAt", "shippedAt"]);
-  await add("NOBLANK1", "acme", 12, "sticker"); set("NOBLANK1", ["paidAt"]);
+  await add("NOBLANK1", "acme", 12, "sticker"); set("NOBLANK1", ["paidAt", "digitizingCompleteAt"]);
   await add("DIGI1", "acme", 10, "file"); set("DIGI1", ["paidAt"]);
   await add("DONE1", "acme", 70); set("DONE1", ["blankOrderedAt", "blankReceivedAt", "manufacturedAt", "qaPackedAt", "deliveredAt", "completedAt"]);
 

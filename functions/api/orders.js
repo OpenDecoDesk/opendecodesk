@@ -186,6 +186,13 @@ import {
   locationDecoration_,
 } from "../_lib/db.js";
 import { planCapacity, estimateShipDate, normalizeCapacitySettings } from "../_lib/capacity.js";
+// The Orders board (phase 12, migrations/0124): its cards, views and the narrow Undo. db.js reads; board.js checks a
+// view and places a card in a column; boardViews.js holds the built-in views (db.js can't import either).
+import { getBoardOrders, listBoardViews, getBoardView, saveBoardView, deleteBoardView, setBoardViewRoles, resetBoardView, getRecentStageChanges,
+  stageAlreadyDone_, listRoles } from "../_lib/db.js";
+import { cleanBoardView, boardColumnOf, boardClosedWindow, BOARD_CLOSED_DAYS, BOARD_UNDO_MINUTES, UNDOABLE_STAGES } from "../_lib/board.js";
+import { BOARD_DEFAULT_VIEWS } from "../_lib/boardViews.js";
+import { DEFAULT_ROLES } from "../_lib/permissions.js";
 // Payments, refunds and money integrity (kept apart from the long list above).
 import { DECORATION_TYPES, DECORATION_KEYS, DEFAULT_DECORATION_PRICING, normalizeDecorationTypes, normalizeDecorationPricing, priceDecoration } from "../_lib/db.js";
 import { expireCheckoutSession, createCheckoutSession, CHECKOUT_LINK_SECONDS, listCacheVersions_, readCachedList_, refreshCachedLists_, peekCachedList_, blankListDelta_ } from "../_lib/db.js";
@@ -1022,6 +1029,10 @@ const NO_MONTH_ACTIONS = new Set([
   "saveCapacityResource", "deleteCapacityResource", "setCapacityException", "updateCapacitySettings",
   "saveSupply", "receiveSupply", "countSupply", "adjustSupply", "voidSupplyMovement", "saveSupplyUsage",
   "clockIn", "clockOut", "saveTimeEntry", "voidTimeEntry",
+  // The Orders board (phase 12, migrations/0124): its views are how orders are shown, no money. Taking back one's own
+  // step (undoFulfillmentStage) checks the closed months itself, as setOrderDates does: Shipped, Delivered and
+  // Completed are the sale date when orders count as sold when they ship.
+  "saveBoardView", "deleteBoardView", "setBoardViewRoles", "resetBoardView", "undoFulfillmentStage",
 ]);
 
 // Costs in a reply (stripCosts_ in handleOrdersPost_): which fields are costs, by kind of answer.
@@ -1901,6 +1912,223 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
     const orders = await getOrdersByIds(env.DB, ids, { orgId: org });
     return jsonResponse({ status: "ok", orders: orderCostsFor_(orders), max: ORDERS_BY_IDS_MAX });
+  }
+
+  // ---- The Orders board (phase 12, migrations/0124) -------------------------------------------------------------
+  // Sales → Orders → Board: each open order as a card in a column of a view. Moving a card runs the existing actions
+  // (setFulfillmentStage, markPaidManual, …), so there is no "move" action here: only the cards, the views and a
+  // narrow Undo. The caller's role decides which views it has; Admin and boardViews Full see (and assign) them all.
+  const boardRole_ = () => { const u = typeof adminUser === "function" ? adminUser(request) : null; return u && u.roleInfo ? String(u.roleInfo.key || "") : ""; };
+  const boardAllViews_ = () => {
+    const u = typeof adminUser === "function" ? adminUser(request) : null;
+    return !!(u && u.roleInfo && u.roleInfo.locked === true && u.roleInfo.key === "admin") || can_("orders.boardViews", "full");
+  };
+  const boardViews_ = () => listBoardViews(env.DB, { defaults: BOARD_DEFAULT_VIEWS, role: boardRole_(), all: boardAllViews_() });
+  const boardViewOf_ = (views, ref) => ref == null || ref === "" ? null
+    : views.find(v => (v.id != null && String(v.id) === String(ref)) || (typeof ref === "string" && v.key === ref)) || null;
+  const BOARD_ORG_RE_ = /^[A-Za-z0-9_-]{1,64}$/;
+  const BOARD_OTHER_COLUMN_ = "_other";   // a view's catchAll column (column keys never start with "_")
+
+  // ---- getBoardOrders — the board's cards ----
+  // { viewId?, ids?, orgIds?, closedDays?, includeCancelled? } → { orders: [row], counts: { step: n }, more, max, asOf,
+  // money, view?, notOnView, notOnViewIds, closed: { completed, cancelled } }. Each row is db.js getBoardOrders' plus
+  // orgName and, with a view, `column` (its column's key; "" = no column takes it — counted in notOnView, open orders
+  // only). With a view, completed orders load only when a column names "completed", for that column's days; cancelled
+  // and voided ones only with includeCancelled ("Show cancelled"). Without one, closedDays of completed orders (default
+  // 14). `ids` (at most 100): just those cards, open or not, after an action or to read one before acting on it. Money
+  // (each card's total, balance due and rush fee) only for a role with orders.payments Read; costs never.
+  if (body.action === "getBoardOrders") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    let ids = null;
+    if (body.ids != null) {
+      if (!Array.isArray(body.ids) || !body.ids.length) return jsonResponse({ status: "error", message: "No order IDs" }, 400);
+      if (body.ids.length > ORDERS_BY_IDS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${ORDERS_BY_IDS_MAX})` }, 400);
+      if (!body.ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
+      ids = body.ids;
+    }
+    if (body.orgIds != null && (!Array.isArray(body.orgIds) || body.orgIds.length > 200 || !body.orgIds.every(s => typeof s === "string" && BOARD_ORG_RE_.test(s))))
+      return jsonResponse({ status: "error", message: "Invalid shop in list" }, 400);
+    let view = null;
+    if (body.viewId != null && body.viewId !== "") {
+      view = boardViewOf_((await boardViews_()).views, body.viewId);
+      if (!view) return jsonResponse({ status: "error", message: "That board view isn't one your role has." }, 404);
+    }
+    const showCancelled = body.includeCancelled === true;
+    const days = Number.isInteger(body.closedDays) ? Math.min(90, Math.max(0, body.closedDays)) : BOARD_CLOSED_DAYS;
+    const closed = view ? boardClosedWindow(view.definition, { showCancelled }) : { completed: days, cancelled: showCancelled ? days || BOARD_CLOSED_DAYS : 0 };
+    const money = can_("orders.payments", "read");
+    const [got, orgs] = await Promise.all([
+      getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null, completedDays: closed.completed, cancelledDays: closed.cancelled, money }),
+      getAllOrgs(env.DB)]);
+    if (got.error) return jsonResponse({ status: "error", message: got.error, notReady: true }, 409);
+    const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name || o.orgId]));
+    const counts = {}, notOnViewIds = [];
+    for (const o of got.orders) {
+      o.orgName = names[o.orgId] || o.orgId;
+      counts[o.step] = (counts[o.step] || 0) + 1;
+      if (!view) continue;
+      o.column = boardColumnOf(view.definition, o) || (view.definition.catchAll ? BOARD_OTHER_COLUMN_ : "");
+      if (!o.column && !["completed", "cancelled", "voided"].includes(o.step)) notOnViewIds.push(o.orderId);
+    }
+    return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed,
+      ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
+  }
+
+  // ---- listBoardViews — the board views the caller's role has ----
+  // → { views: [{ id, key, name, builtIn, sortOrder, isDefault, definition, updatedAt, updatedBy }], defaultViewId, ready }.
+  // Admin and boardViews Full get every view, each with its roles [{ roleKey, isDefault }], and `roles` [{ key, name }]
+  // (every role, to assign them). A role given no view gets "All steps". ready: false before migrations/0124 (the
+  // built-ins as they ship, which can't be changed yet).
+  if (body.action === "listBoardViews") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const full = boardAllViews_();
+    const got = await boardViews_();
+    const views = got.views.map(v => { if (full) return v; const { roles, ...rest } = v; return rest; });
+    let roles;
+    if (full) {
+      let rows = [];
+      try { rows = await listRoles(env.DB); } catch (e) { rows = []; }
+      const byKey = new Map(Object.values(DEFAULT_ROLES).map(r => [r.key, { key: r.key, name: r.name, rank: r.rank }]));
+      for (const r of rows || []) byKey.set(r.key, { key: r.key, name: r.name, rank: r.rank });
+      roles = [...byKey.values()].sort((a, b) => b.rank - a.rank || String(a.name).localeCompare(String(b.name))).map(({ key, name }) => ({ key, name }));
+    }
+    return jsonResponse({ status: "ok", views, defaultViewId: got.defaultViewId, ready: got.ready, ...(full ? { roles } : {}) });
+  }
+
+  // ---- saveBoardView — change a view (a built-in's name and columns too) or make a new one ----
+  // { viewId?, name, definition } → { view, viewId }. Checked by board.js cleanBoardView (steps and facts that exist,
+  // 1–12 columns, …). A new view made by someone who can't assign views is given to their own role, so they can use it.
+  if (body.action === "saveBoardView") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const clean = cleanBoardView(body.name, body.definition);
+    if (clean.error) return jsonResponse({ status: "error", message: clean.error }, 400);
+    let id = null;
+    if (body.viewId != null && body.viewId !== "") {
+      const v = await getBoardView(env.DB, body.viewId, { defaults: BOARD_DEFAULT_VIEWS });
+      if (!v) return jsonResponse({ status: "error", message: "That view isn't there any more." }, 404);
+      if (v.id == null) return jsonResponse({ status: "error", message: "Board views can't be saved yet: the database needs its latest update (migrations/0124)." }, 409);
+      id = v.id;
+    }
+    const got = await saveBoardView(env.DB, { id, name: clean.name, definition: clean.definition, by: adminActor(request) });
+    if (got.error) return jsonResponse({ status: "error", message: got.error }, got.status || 400);
+    let view = got.view;
+    if (!got.before && !boardAllViews_() && boardRole_()) {
+      const r = await setBoardViewRoles(env.DB, view.id, [{ roleKey: boardRole_(), isDefault: false }]);
+      if (r.view) view = r.view;
+    }
+    audit({ orgId: null, orderId: null, action: "board.view_saved", detail: { viewId: view.id, key: view.key, name: view.name, created: !got.before,
+      ...(got.before ? { before: { name: got.before.name, definition: got.before.definition } } : {}), definition: view.definition } });
+    return jsonResponse({ status: "ok", view, viewId: view.id });
+  }
+
+  // ---- deleteBoardView — a view someone made (never a built-in) ----
+  if (body.action === "deleteBoardView") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const v = await getBoardView(env.DB, body.viewId, { defaults: BOARD_DEFAULT_VIEWS });
+    if (!v || v.id == null) return jsonResponse({ status: "error", message: "That view isn't there any more." }, 404);
+    if (v.builtIn) return jsonResponse({ status: "error", message: "A built-in view can't be deleted. Reset it to put it back as it shipped." }, 409);
+    // Audited first, with everything about it, so it can be made again.
+    const auditErr = await auditStrict({ orgId: null, orderId: null, action: "board.view_deleted", detail: { viewId: v.id, name: v.name, definition: v.definition, roles: v.roles } });
+    if (auditErr) return auditErr;
+    const got = await deleteBoardView(env.DB, v.id);
+    if (got.error) return jsonResponse({ status: "error", message: got.error }, got.status || 400);
+    return jsonResponse({ status: "ok" });
+  }
+
+  // ---- setBoardViewRoles — which roles have a view, and whose default it is ----
+  // { viewId, roles: [{ roleKey, isDefault }] } (the whole list). One default per role: a role made default here stops
+  // being the default of its other view. → { view }.
+  if (body.action === "setBoardViewRoles") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const list = body.roles;
+    if (!Array.isArray(list) || list.length > 100) return jsonResponse({ status: "error", message: "Send the list of roles." }, 400);
+    let known = [];
+    try { known = (await listRoles(env.DB)).map(r => r.key); } catch (e) { known = []; }
+    known = new Set([...known, ...Object.keys(DEFAULT_ROLES)]);
+    const roles = [], seen = new Set();
+    for (const r of list) {
+      const k = r && typeof r.roleKey === "string" ? r.roleKey : "";
+      if (!known.has(k)) return jsonResponse({ status: "error", message: "One of those roles doesn't exist." }, 400);
+      if (seen.has(k)) return jsonResponse({ status: "error", message: "A role is listed twice." }, 400);
+      seen.add(k);
+      roles.push({ roleKey: k, isDefault: r.isDefault === true });
+    }
+    const v = await getBoardView(env.DB, body.viewId, { defaults: BOARD_DEFAULT_VIEWS });
+    if (!v || v.id == null) return jsonResponse({ status: "error", message: v ? "Board views can't be changed yet: the database needs its latest update (migrations/0124)." : "That view isn't there any more." }, v ? 409 : 404);
+    const got = await setBoardViewRoles(env.DB, v.id, roles);
+    if (got.error) return jsonResponse({ status: "error", message: got.error }, got.status || 400);
+    audit({ orgId: null, orderId: null, action: "board.view_roles_set", detail: { viewId: v.id, name: v.name, before: v.roles, after: roles } });
+    return jsonResponse({ status: "ok", view: got.view });
+  }
+
+  // ---- resetBoardView — a built-in view's name and columns back as it shipped (its roles stay) ----
+  if (body.action === "resetBoardView") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const v = await getBoardView(env.DB, body.viewId, { defaults: BOARD_DEFAULT_VIEWS });
+    if (!v || v.id == null) return jsonResponse({ status: "error", message: v ? "Board views can't be changed yet: the database needs its latest update (migrations/0124)." : "That view isn't there any more." }, v ? 409 : 404);
+    if (!v.builtIn) return jsonResponse({ status: "error", message: "Only a built-in view can be reset." }, 409);
+    const auditErr = await auditStrict({ orgId: null, orderId: null, action: "board.view_reset", detail: { viewId: v.id, key: v.key, before: { name: v.name, definition: v.definition } } });
+    if (auditErr) return auditErr;
+    const got = await resetBoardView(env.DB, v.id, { defaults: BOARD_DEFAULT_VIEWS, by: adminActor(request) });
+    if (got.error) return jsonResponse({ status: "error", message: got.error }, got.status || 400);
+    return jsonResponse({ status: "ok", view: got.view });
+  }
+
+  // ---- undoFulfillmentStage — take back your own step, within 15 minutes (the board's Undo) ----
+  // { orderId, stage } → { order }. Only the person who set it (the audit log's actor), only within BOARD_UNDO_MINUTES,
+  // only while nothing has changed that step since and no later step is done, and never Manufactured (its blanks and
+  // transfers were used up). Gated like the step itself (its half: stageDenied_), so Production can take back its own
+  // QA'd and packed without Edit on order details (which Dates… needs). Closed months as setOrderDates.
+  if (body.action === "undoFulfillmentStage") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const stage = String(body.stage || ""), orderId = String(body.orderId || "").trim();
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (stage === "manufactured") return jsonResponse({ status: "error", message: "Manufactured can't be taken back — the blanks and transfers were used." }, 409);
+    if (stage === "completed") return jsonResponse({ status: "error", message: "Reopen the order instead." }, 409);
+    if (!UNDOABLE_STAGES.includes(stage)) return jsonResponse({ status: "error", message: "That step can't be taken back here." }, 400);
+    { const no = stageDenied_(stage); if (no) return no; }
+    const order = await getOrderById(env.DB, orderId);
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (order.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
+    if (order.completedAt) return jsonResponse({ status: "error", message: "This order is completed. Reopen it first." }, 409);
+    const COL = { blankOrdered: "blankOrderedAt", blankReceived: "blankReceivedAt", digitizingComplete: "digitizingCompleteAt", designApproved: "designApprovedAt",
+      qaPacked: "qaPackedAt", readyForPickup: "readyForPickupAt", shipped: "shippedAt", delivered: "deliveredAt" };
+    const NAME = { blankReceivedAt: "Blank received", designApprovedAt: "Design approved", manufacturedAt: "Manufactured", readyForPickupAt: "Ready for pickup",
+      shippedAt: "Shipped", deliveredAt: "Delivered", completedAt: "Completed" };
+    const LATER = { blankOrdered: ["blankReceivedAt", "manufacturedAt"], blankReceived: ["manufacturedAt"], digitizingComplete: ["designApprovedAt", "manufacturedAt"],
+      designApproved: ["manufacturedAt"], qaPacked: ["readyForPickupAt", "shippedAt", "deliveredAt"], readyForPickup: ["deliveredAt"], shipped: ["deliveredAt"], delivered: ["completedAt"] };
+    const col = COL[stage];
+    if (!order[col]) return jsonResponse({ status: "error", message: "That step isn't done." }, 409);
+    const later = LATER[stage].find(c => order[c]);
+    if (later) return jsonResponse({ status: "error", message: `${NAME[later]} is done too: take that back first.` }, 409);
+    if (stage === "blankOrdered" && (order.items || []).some(i => !i.cancelDate && i.blankReceivedAt))
+      return jsonResponse({ status: "error", message: "Some of its blanks are received: take that back first (Dates…)." }, 409);
+    // The latest change to this step must be this person's own mark of it, made within the last few minutes.
+    const recent = await getRecentStageChanges(env.DB, orderId, new Date(Date.now() - BOARD_UNDO_MINUTES * 60000).toISOString());
+    const last = recent.find(c => {
+      const d = c.detail || {};
+      if (c.action === "order.dates_changed") return !!(d.to && typeof d.to === "object" && col in d.to);
+      if (c.action === "order.blanks_from_stock") return stage === "blankOrdered" || stage === "blankReceived";
+      return d.stage === stage;
+    });
+    const me = String(adminActor(request) || "");
+    if (!last || last.action !== "order.fulfillment_stage" || !me || me === "unknown" || last.actor !== me)
+      return jsonResponse({ status: "error", message: `Only your own step can be taken back, within ${BOARD_UNDO_MINUTES} minutes. Ask a manager to change it with Dates….` }, 409);
+    if ((stage === "shipped" || stage === "delivered") && await getSaleDateBasis(env.DB) === "shipped") {
+      const m = String(order[col]).slice(0, 7);
+      if (await isMonthClosed(env.DB, m)) return jsonResponse({ status: "error", message: "That month is closed (already filed). Reopen it under Periods & Export first." }, 409);
+    }
+    const auditErr = await auditStrict({ orgId: order.orgId, orderId, action: "order.fulfillment_stage_undone", detail: { stage, from: order[col], undoes: last.id } });
+    if (auditErr) return auditErr;
+    await setOrderDates(env.DB, orderId, { [col]: null });
+    return jsonResponse({ status: "ok", order: orderCostsFor_([await getOrderById(env.DB, orderId)])[0] });
   }
 
   // ---- getOrdersAllShops — the "All shops" Orders page in ONE request ----
@@ -5559,6 +5787,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const stageOrder = await getOrderById(env.DB, String(body.orderId));
     const why = stagePrereqError(stageOrder, body.stage);
     if (why) return jsonResponse({ status: "error", message: `Can't mark ${body.stage}: ${why}.` }, 409);
+    // Already done (phase 12): a second mark would only move its date (that's Dates…), and a board drawn a while ago
+    // or a second tab makes one likely. The blank steps and Shipped keep their first date anyway.
+    { const done = stageAlreadyDone_(stageOrder, body.stage); if (done) return jsonResponse({ status: "error", code: "already_done", message: done }, 409); }
     // When it happened (the admin's date and time, default now) — it must fit the order's other dates.
     const when = actionTime(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);

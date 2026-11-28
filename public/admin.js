@@ -48,7 +48,7 @@ const ADMIN_ACTIONS_ = {
   handleDvImageUpload(){ handleDvImageUpload(this); },
   removeRow_(){ this.closest("tr").remove(); },
   deleteTransaction(){ deleteTransaction(this.dataset.org, this.dataset.order); },
-  showPaymentsModal(){ showPaymentsModal(this.dataset.org, this.dataset.order); },
+  showPaymentsModal(){ showPaymentsModal(this.dataset.org, this.dataset.order, this.dataset.section); },
   showDownloadsModal_(){ showDownloadsModal_(this.dataset.org,this.dataset.order); },
   resendDownloadsNow_(){ resendDownloadsNow_(this.dataset.org,this.dataset.order); },
   showRushFeeModal_(){ showRushFeeModal_(this.dataset.org,this.dataset.order); },
@@ -62,6 +62,8 @@ const ADMIN_ACTIONS_ = {
   resendPickupEmail_(){ resendPickupEmail_(this.dataset.org, this.dataset.order); },
   editOrder(){ editOrder(this.dataset.org,this.dataset.order); },
   pickFulfillmentStage_(){ if (this.value) { setFulfillmentStage(this.dataset.org, this.dataset.order, this.value); this.value = ""; } },
+  // One step from the board's menu (orderActionList_'s step items): what the stage dropdown runs.
+  setOrderStage_(){ setFulfillmentStage(this.dataset.org, this.dataset.order, this.dataset.stage); },
   setShippingInfo(){ setShippingInfo(this.dataset.org,this.dataset.order); },
   showOrderDates_(){ showOrderDates_(this.dataset.org,this.dataset.order); },
   showOrderDigitizing_(){ showOrderDigitizing_(this.dataset.org,this.dataset.order); },
@@ -97,6 +99,9 @@ const ADMIN_ACTIONS_ = {
   bulkSetDueDate(){ bulkSetDueDate(this.dataset.org); },
   bulkAddTracking(){ bulkAddTracking(this.dataset.org); },
   bulkSendDesignVerification(){ bulkSendDesignVerification(this.dataset.org); },
+  // One order's (the board's menu): sendDesignVerificationFor_ / addTrackingFor_.
+  sendDesignVerificationFor_(){ sendDesignVerificationFor_(this.dataset.org, this.dataset.order); },
+  addTrackingFor_(){ addTrackingFor_(this.dataset.org, this.dataset.order); },
   bulkEditCustomerInfo(){ bulkEditCustomerInfo(this.dataset.org); },
   bulkCancelLineItems(){ bulkCancelLineItems(this.dataset.org); },
   clearBulkSelection(){ clearBulkSelection(); },
@@ -174,6 +179,7 @@ const ADMIN_ACTIONS_ = {
   roleUndoChanges_(){ roleSelect_(_roleDraft.key); },
   loadRoles_(){ loadRoles_(); },
   roleDelete_(){ roleDelete_(); },
+  roleBoardViews_(){ openBoardViewsFor_(this.dataset.key); },
   applyCloneOrg(){ applyCloneOrg(); },
   submitOrgForm(){ submitOrgForm(this.dataset.edit === '1'); },
   orgDomainSetup_(){ loadOrgDomainBox_(this.dataset.org, 'setupOrgDomain'); },
@@ -700,6 +706,22 @@ async function adminRoute() {
   // The Orders page opens on the first shop (the top of the Shop dropdown); "All shops" is #orders/all
   // ("all" is reserved, never a shop's id). #picker and an empty hash land on the first shop too.
   if (raw === "orders/all") { renderOrdersPage(app); return; }
+  // The Orders board (phase 12): #orders/board, or #orders/board/<view> for one of the role's views. Its own script
+  // (public/admin-board.js), loaded the first time, like Quotes. Ahead of the one-shop route below: "board" is no shop.
+  const boardMatch = raw.match(/^orders\/board(?:\/([^/]*))?$/);
+  if (boardMatch) {
+    if (!adminCanBoard_()) { renderRoleOff_(app, raw); return; }
+    try { await ensureBoardPage_(); }
+    catch (e) {
+      adminSetHash(raw);
+      document.title = adminTitle_("Orders board");
+      app.innerHTML = adminPageHead_("Orders") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
+      return;
+    }
+    if (location.hash.replace(/^#\/?/, "") !== raw) return;
+    await renderOrdersBoard(app, boardMatch[1] ? (routeId_(boardMatch[1]) || "") : "");
+    return;
+  }
   // Home (2026-11) is where the admin opens: an empty address and #picker land there.
   if (!raw || raw === "picker" || raw === "home") { renderHome(app); return; }
   const homeStage = raw.match(/^home\/([a-z]+)$/);
@@ -1755,6 +1777,7 @@ async function loadAdminOrgList(){
       _adminJustSignedIn = false;
       // The address may still point at a page the last person had open; if this user's role can't use it, start at Orders.
       if (!adminCanOpen_(location.hash)) adminSetHash(adminFirstPage_());
+      if (boardLandsHere_()) adminSetHash("orders/board");   // Production opens on the Orders board (phase 12)
       if (adminCan_("settings.global", "edit")) await openGetStartedOrSettings_();
     }
     // Now authed — route to wherever the hash points (empty/picker/orders all land on the unified
@@ -1960,7 +1983,7 @@ async function openOrderFromDashboard_(orgId, orderId, placedAt){
 // hasn't done), then the year's and the month's money. A tile opens #home/<stage>: those orders, every shop.
 const HOME_STAGES_ = [
   { key: "new",    label: "New",               hint: "Waiting for payment" },
-  { key: "paid",   label: "Paid",              hint: "Blanks not ordered yet",   work: ["blankorder", "Blanks to order"] },
+  { key: "paid",   label: "Paid",              hint: "Design or blanks to do",   work: ["blankorder", "Blanks to order"] },
   { key: "blanks", label: "Waiting on blanks", hint: "Ordered, not received",    work: ["blankorder", "Blanks to order"] },
   { key: "run",    label: "Ready to run",      hint: "Blanks in hand, not made", work: ["runorder", "Run Order"] },
   { key: "qa",     label: "Ready to QA",       hint: "Made, not QA'd and packed" },
@@ -3275,7 +3298,7 @@ function lineDetail_(it){
 function adminNavActive_(){
   const raw = location.hash.replace(/^#\/?/, "");
   const m = raw.match(/^orders(?:\/([^/]+))?$/);
-  if(m) return "orders";
+  if(m || /^orders\/board\//.test(raw)) return "orders";   // the Orders board's views (#orders/board/<view>) too
   if(raw === "picker" || raw === "" || raw === "home" || raw.startsWith("home/")) return "home";
   if(raw.startsWith("catalog")) return "catalog";
   // A page with a shop or record in its address belongs to its menu entry (#designs/<shop>/3 → Designs).
@@ -4064,10 +4087,12 @@ window.handleDvImageUpload = async function(input){
   }
 };
 
-async function bulkSendDesignVerification(orgId){
+// ids: these orders instead of the ticked ones (sendDesignVerificationFor_, the board's menu); the ticks are then left alone.
+async function bulkSendDesignVerification(orgId, ids){
   const checked = Array.from(document.querySelectorAll(".order-select:checked"));
-  if(!checked.length){ showToast("No orders selected.", true); return; }
-  const orderIds = checked.map(c => c.dataset.order);
+  const given = Array.isArray(ids) && ids.length ? ids.map(String) : null;
+  if(!given && !checked.length){ showToast("No orders selected.", true); return; }
+  const orderIds = given || checked.map(c => c.dataset.order);
 
   const modal = await showDesignVerifModal();
   if(!modal) return;
@@ -4087,11 +4112,13 @@ async function bulkSendDesignVerification(orgId){
     const skippedNote = data.skipped ? ` (${data.skipped} skipped — ${reasons || "no email address on file"})` : "";
     const stopped = r.error ? ` It stopped after ${r.done} of ${orderIds.length} orders (${r.error}) — the other ${orderIds.length - r.done} were not sent. Select them and try again.` : "";
     showToast(`✓ Verification email sent to ${data.sent} order${data.sent===1?"":"s"}${skippedNote}.${stopped}`, !!r.error || (!!data.skipped && !data.sent));
-    if(!r.error) clearBulkSelection();
+    if(!r.error && !given) clearBulkSelection();
   }catch(e){
     showToast("Network error — could not send verification emails.", true);
   }
 }
+// One order's Send design proof… (the board's menu): the same flow, for just this order.
+function sendDesignVerificationFor_(orgId, orderId){ return bulkSendDesignVerification(orgId, [orderId]); }
 
 // ---- Package size presets (saved on the server, shared across all orgs) ----
 const DEFAULT_BOX_PRESETS = [
@@ -5214,10 +5241,12 @@ async function setShippingInfo(orgId, orderId){
   }
 }
 
-async function bulkAddTracking(orgId){
+// ids: these orders instead of the ticked ones (addTrackingFor_, the board's menu).
+async function bulkAddTracking(orgId, ids){
   const checked = Array.from(document.querySelectorAll(".order-select:checked"));
-  if(!checked.length){ showToast("No orders selected.", true); return; }
-  const orderIds = checked.map(c => c.dataset.order);
+  const given = Array.isArray(ids) && ids.length ? ids.map(String) : null;
+  if(!given && !checked.length){ showToast("No orders selected.", true); return; }
+  const orderIds = given || checked.map(c => c.dataset.order);
 
   const trackingDetails = await showTrackingModal("Add tracking — " + orderIds.length + " order" + (orderIds.length === 1 ? "" : "s"), { required: true });
   if(trackingDetails === undefined || !trackingDetails) return;
@@ -5244,6 +5273,8 @@ async function bulkAddTracking(orgId){
     showToast("Could not reach the server.", true);
   }
 }
+// One order's Add tracking… (the board's menu): the same flow, for just this order.
+function addTrackingFor_(orgId, orderId){ return bulkAddTracking(orgId, [orderId]); }
 
 // Set (or clear) the optional due date on all selected orders at once (migrations/0038).
 async function bulkSetDueDate(orgId){
@@ -5538,8 +5569,47 @@ const FULFILLMENT_LATE_ = ["manufactured", "qaPacked", "readyForPickup", "shippe
 const FULFILLMENT_FIELD = { blankOrdered:"blankOrderedAt", blankShipped:"blankShippedAt", blankReceived:"blankReceivedAt", manufactured:"manufacturedAt", digitizingComplete:"digitizingCompleteAt", designApproved:"designApprovedAt", qaPacked:"qaPackedAt", readyForPickup:"readyForPickupAt", shipped:"shippedAt", delivered:"deliveredAt" };
 
 // Builds the Action-column cell for one order row — a dropdown of all
-// currently-eligible stages plus a resend-email button.
+// currently-eligible stages plus a resend-email button. Drawn from orderActionList_, piece by piece in its order.
 function adminActionCell(org, o){
+  return orderActionList_(org, o, true).filter(a => a.cell === "action").map(a => a.html).join("");
+}
+
+// Everything that can be done to one order, as a list — the Orders list's Action cell (adminActionCell) and the
+// board's right-click menu are both drawn from it, so they can't disagree. Each item:
+//   { group, label, act, need, data, enabled, why, danger, title, cell, html }
+//   group: status (a note, no act) · steps · payment · shipping · documents · order · closeOut · danger
+//   act: the ADMIN_ACTIONS_ name ("" for a note); need: "fn:level" for adminPermOk_ ("" = none); data: the other data-*
+//   attributes (camelCase, as dataset gives them); cell: where the Orders list draws it — "action" (this cell), "tracking"
+//   (trackingCell), "line" (a line's own cell: Check in garments…, Cancel, Record refund) or "menu" (menu only: each
+//   step the stage dropdown offers, as setOrderStage_); html: its markup there ("" for menu only).
+// The act, need, data, label and title are read off each piece's own markup, so the two can't drift apart.
+// cellOnly: just the Action cell's pieces (what adminActionCell draws), not the tracking, line and menu-only ones.
+// Written out here, not through helpers: tests lift this function out of the file on its own.
+function orderActionList_(org, o, cellOnly){
+  const unesc_ = (s) => String(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const A = (html, group, extra) => {
+    if(!html) return null;
+    const tag = (/^\s*<[^>]*>/.exec(html) || [""])[0];
+    const at = (n) => { const m = new RegExp("\\s" + n + '="([^"]*)"').exec(tag); return m ? unesc_(m[1]) : ""; };
+    const data = {};
+    tag.replace(/\sdata-([a-z-]+)="([^"]*)"/g, (m, k, v) => { if(!/^(org|order|need|admin-action|admin-change)$/.test(k)) data[k.replace(/-([a-z])/g, (x, c) => c.toUpperCase())] = unesc_(v); return m; });
+    return Object.assign({ group, label: unesc_(html.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim()), act: at("data-admin-action"), need: at("data-need"), data,
+      enabled: true, why: "", danger: /admin-btn-danger/.test(tag), title: at("title"), cell: "action", html }, extra || {});
+  };
+  // The tracking cell's pieces and each line's own buttons: on the menu, not in this cell. So are the bulk bar's Send
+  // verification and Add tracking for just this order (sendDesignVerificationFor_, addTrackingFor_), on a live order
+  // with something to make: the proof until the design is approved, tracking until there's a number (not for pickup).
+  const live = !o.voidedAt && !o.completedAt && !o.digitalOnly && (o.items || []).some(it => !it.cancelDate);
+  const proofBtn = live && !o.designApprovedAt && featureOn_("designVerification")
+    ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.details:edit" data-admin-action="sendDesignVerificationFor_" title="Email the customer the design to approve">Send design proof…</button>` : "";
+  const trackBtn = live && !o.pickup && !o.trackingNumber && !o.deliveredAt
+    ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="addTrackingFor_" title="Type in a tracking number for this order">Add tracking…</button>` : "";
+  const extras = () => cellOnly ? [] : [A(proofBtn, "steps", { cell: "menu" }), A(trackBtn, "shipping", { cell: "menu" })].concat(trackingCellParts_(org, o).map(h => A(h, "shipping", { cell: "tracking" }))).concat((o.items || []).flatMap(it => [
+    A((/<button[\s\S]*?<\/button>/.exec(ownGarmentLineHtml_(o, it, org.orgId)) || [""])[0], "steps", { cell: "line" }),
+    A(/data-admin-action=/.test(cancelCell(it, o, org.orgId)) ? cancelCell(it, o, org.orgId) : "", "danger", { cell: "line", label: "Cancel " + it.qty + " × " + it.name, danger: true }),
+    A(/data-admin-action=/.test(refundCell(it, o, org.orgId)) ? refundCell(it, o, org.orgId) : "", "danger", { cell: "line", label: "Record refund: " + it.name, danger: true }),
+  ]));
+  const list = (items) => items.filter(Boolean).concat(extras().filter(Boolean));
   const dataAttrs = `data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}"`;
   // Each button only for a role that may use it (Users → Roles and permissions); the server refuses the rest anyway.
   const can = (fn, lvl) => adminCan_(fn, lvl);
@@ -5558,7 +5628,7 @@ function adminActionCell(org, o){
 
   if(o.items.every(it => it.cancelDate)){
     // Payments stays available: money recorded on a cancelled order must be voided/refunded before the order can be voided.
-    return `<span class="muted-cell" style="font-size:12px;">Cancelled</span>` + reorderBtn + paymentsBtn + deleteBtn;
+    return list([A(`<span class="muted-cell" style="font-size:12px;">Cancelled</span>`, "status"), A(reorderBtn, "order"), A(paymentsBtn, "payment"), A(deleteBtn, "danger")]);
   }
   // The two customer emails are "Order received" and "Payment received" (email.js) — the button says which.
   const resendLabel = !o.paid ? (o.receivedEmailAt ? "Resend “Order received”" : "Send “Order received”") :
@@ -5601,11 +5671,12 @@ function adminActionCell(org, o){
   // Paid for everything but a rush fee (migrations/0082) counts as paid for the work: the stages go on — and so does
   // an order set to pay on delivery (migrations/0105).
   if(!workCleared_(o)){
-    return (can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Not paid</span>`) + podOnBtn + acceptPoBtn + termsBtn +
-      (adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
-      (can("orders.invoices", "read") ? invoiceCell_(org, o) : "") +
-      (can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "") +
-      datesBtn + digitizingBtn + ticketBtn + rushBtn + dlBtn + customerBtn + reorderBtn + paymentsBtn + deleteBtn;
+    return list([A(can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Not paid</span>`, can("orders.payments", "edit") ? "payment" : "status"),
+      A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"),
+      A(adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
+      ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
+      A(can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "", "order"),
+      A(datesBtn, "order"), A(digitizingBtn, "order"), A(ticketBtn, "documents"), A(rushBtn, "payment"), A(dlBtn, "documents"), A(customerBtn, "order"), A(reorderBtn, "order"), A(paymentsBtn, "payment"), A(deleteBtn, "danger")]);
   }
 
   const eligibleAll = FULFILLMENT_STAGES.filter(s => (s.prereqMet ? s.prereqMet(o) : s.prereqCheck(o[s.prereqField])) && (!s.prereq2 || s.prereq2(o)) && !o[FULFILLMENT_FIELD[s.stage]]);
@@ -5624,21 +5695,32 @@ function adminActionCell(org, o){
         ${eligible.map(s => `<option value="${escapeHtml(s.stage)}">${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.stage === "delivered" && o.pickup ? "Picked up" : s.label.replace(/^Mark /, "").replace(/^ready/, "Ready"))}</option>`).join("")}
         ${waiting.map(s => `<option value="" disabled>${escapeHtml(s.label.replace(/^Mark /, ""))} — upload the order design first</option>`).join("")}
       </select>`;
-  const emailBtn = (adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
-    // The pickup email again (migrations/0123), once the pickup order is marked ready and until it's picked up.
-    (adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !o.readyForPickupAt || o.deliveredAt || o.voidedAt || o.isTest ? ""
-      : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendPickupEmail_" title="${o.readyEmailAt ? "Last sent " + escapeHtml(adminDate_(o.readyEmailAt)) : "Not sent yet"}" style="margin-top:4px;">Send the pickup email again</button>`);
+  const emailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`;
+  // The pickup email again (migrations/0123), once the pickup order is marked ready and until it's picked up.
+  const pickupEmailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !o.readyForPickupAt || o.deliveredAt || o.voidedAt || o.isTest ? ""
+    : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendPickupEmail_" title="${o.readyEmailAt ? "Last sent " + escapeHtml(adminDate_(o.readyEmailAt)) : "Not sent yet"}" style="margin-top:4px;">Send the pickup email again</button>`;
   const hasAddr = o.shippingAddress && o.shippingAddress.line1;
   const shipBtn = o.digitalOnly || !can("orders.shipping", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.shipping:edit" data-admin-action="setShippingInfo" style="margin-top:4px;">${hasAddr ? "Edit shipping" : "Set shipping"}</button>`;
   const editBtn = !can("orders.details", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>`;
+  const completedNote = o.completedAt ? `<div class="mono" style="font-size:11px;color:var(--ink-soft);margin-top:4px;">Completed ${escapeHtml(adminDate_(o.completedAt))}</div>` : "";
   const completeBtn = o.completedAt
-    ? `<div class="mono" style="font-size:11px;color:var(--ink-soft);margin-top:4px;">Completed ${escapeHtml(adminDate_(o.completedAt))}</div><button class="admin-btn" ${dataAttrs} data-need="orders.stepsLate:edit" data-admin-action="completeOrders" style="margin-top:4px;">Reopen</button>`
+    ? `<button class="admin-btn" ${dataAttrs} data-need="orders.stepsLate:edit" data-admin-action="completeOrders" style="margin-top:4px;">Reopen</button>`
     : canCompleteOrder(o) && can("orders.stepsLate", "edit")
       ? `<button class="admin-btn" ${dataAttrs} data-need="orders.stepsLate:edit" data-admin-action="completeOrdersAsk_" title="${o.digitalOnly ? "Paid in full, and its downloads have gone out" : "Delivered and paid in full"} — close it out" style="margin-top:4px;background:#166534;color:#fff;border-color:#166534;">Mark completed</button>`
       : "";
   // The rush fee still owed (the rest is paid), or a pay-on-delivery order's balance: Mark as paid settles it.
   const payRushBtn = !o.paid && Number(o.balanceDue) > 0 && can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid" title="${o.payOnDelivery && !o.paidForWork ? "Record the balance as paid" : "Record the rest of the balance — the rush fee — as paid"}" style="margin-top:4px;">Mark as paid</button>` : "";
-  return podTag + stageEl + completeBtn + payRushBtn + podOffBtn + acceptPoBtn + termsBtn + resendDlBtn + emailBtn + (can("orders.invoices", "read") ? invoiceCell_(org, o) : "") + shipBtn + editBtn + datesBtn + digitizingBtn + ticketBtn + rushBtn + dlBtn + customerBtn + reorderBtn + paymentsBtn + deleteBtn;
+  // The steps the dropdown offers, one menu item each (setOrderStage_ runs the same setFulfillmentStage), and those
+  // waiting for the order design, greyed out with the reason.
+  const stepNeed = s => (FULFILLMENT_LATE_.includes(s.stage) ? "orders.stepsLate" : "orders.stepsEarly") + ":edit";
+  const stepItem = (s, enabled) => A(`<button type="button" class="admin-btn" ${dataAttrs} data-stage="${escapeHtml(s.stage)}" data-need="${stepNeed(s)}" data-admin-action="setOrderStage_"${enabled ? "" : ` disabled title="Upload the order design first"`}>${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.stage === "delivered" && o.pickup ? "Mark picked up" : s.label)}</button>`,
+    "steps", { cell: "menu", enabled, why: enabled ? "" : "Upload the order design first" });
+  const stepItems = cellOnly || o.digitalOnly ? [] : eligible.map(s => stepItem(s, true)).concat(waiting.map(s => stepItem(s, false)));
+  return list([A(podTag, "status"), A(stageEl, o.digitalOnly || !/<select/.test(stageEl) ? "status" : "steps", /<select/.test(stageEl) ? { label: "Stage", act: "", title: "" } : null),
+    A(completedNote, "status"), A(completeBtn, "closeOut"), A(payRushBtn, "payment"), A(podOffBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"),
+    A(resendDlBtn, "documents"), A(emailBtn, "documents"), A(pickupEmailBtn, "documents"), ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
+    A(shipBtn, "shipping"), A(editBtn, "order"), A(datesBtn, "order"), A(digitizingBtn, "order"), A(ticketBtn, "documents"), A(rushBtn, "payment"), A(dlBtn, "documents"),
+    A(customerBtn, "order"), A(reorderBtn, "order"), A(paymentsBtn, "payment"), A(deleteBtn, "danger")]).concat(stepItems);
 }
 
 // The order row's Resend downloads (digital products, migrations/0086): a new download link, emailed with the files
@@ -5786,7 +5868,9 @@ function showRushFeeModal_(orgId, orderId){
 
 // The invoice link emailed for an order (migrations/0053): a button to send it — offered while
 // something is still owed — and, once sent, when it went out and what the customer has done with it.
-function invoiceCell_(org, o){
+function invoiceCell_(org, o){ return invoiceCellParts_(org, o).join(""); }
+// Its pieces, one element each (empty ones left out) — orderActionList_ lists them.
+function invoiceCellParts_(org, o){
   const inv = o.invoice || null, owes = Number(o.balanceDue) > 0 && !o.voidedAt;
   // M/D on the business's calendar (the ISO text's own date is the UTC day: tomorrow, on a US evening).
   const day = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ? adminDay_(iso) : ""); return m ? `${+m[2]}/${+m[3]}` : ""; };
@@ -5801,7 +5885,7 @@ function invoiceCell_(org, o){
   // On the web: the same PDF the customer's emails carry — an invoice while something is owed, a receipt once paid.
   const webPdfBtn = !adminDesktop_() && !o.voidedAt
     ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-admin-action="downloadOrderPdf_" title="Download this order's ${owes ? "invoice" : "receipt"} as a PDF" style="margin-top:4px;">${owes ? "Invoice PDF" : "Receipt PDF"}</button>` : "";
-  return btn + pdfBtn + webPdfBtn + status;
+  return [btn, pdfBtn, webPdfBtn, status].filter(Boolean);
 }
 
 // A PDF the server drew (email.js orderPdf), saved as a download — base64 → a Blob → a link with
@@ -6095,7 +6179,9 @@ function shippingMethodCell(o){
 
 // Shows a clickable tracking link if a tracking number exists, or a "Ship"
 // button if the order has a shipping address but no label yet.
-function trackingCell(org, o){
+function trackingCell(org, o){ return trackingCellParts_(org, o).join(""); }
+// Its pieces, one element each (empty ones left out) — orderActionList_ lists them.
+function trackingCellParts_(org, o){
   // A label bought through the site is on the order even if the tracking number was never copied onto it.
   const lbl = (o.labels || []).find(l => !l.voidedAt);
   const tracking = o.trackingNumber || (lbl && lbl.trackingNumber) || "";
@@ -6111,17 +6197,17 @@ function trackingCell(org, o){
     } else if(method.startsWith("FEDEX")){
       trackUrl = "https://www.fedex.com/fedextrack/?trknbr=" + encodeURIComponent(tracking);
     }
-    return `<a href="${trackUrl}" target="_blank" rel="noopener" style="font-family:monospace;font-size:12px;">${tn}</a>${labelBtn}`;
+    return [`<a href="${trackUrl}" target="_blank" rel="noopener" style="font-family:monospace;font-size:12px;">${tn}</a>`, labelBtn].filter(Boolean);
   }
   // Already has a label: never offer "Ship" again (that would buy a second one).
-  if(lbl) return labelBtn.trim();
+  if(lbl) return [labelBtn.trim()].filter(Boolean);
   if(shippingOn && o.shippingAddress && o.shippingAddress.line1 && !o.items.every(it => it.cancelDate)){
     if(!o.paid && !o.payOnDelivery){   // pay on delivery (migrations/0105) ships before it's paid
-      return `<span style="color:var(--ink-soft);font-size:12px;">Awaiting payment</span>`;
+      return [`<span style="color:var(--ink-soft);font-size:12px;">Awaiting payment</span>`];
     }
-    return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="shipOrder">Ship</button>`;
+    return [`<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="shipOrder">Ship</button>`];
   }
-  return '<span style="color:var(--ink-soft)">—</span>';
+  return ['<span style="color:var(--ink-soft)">—</span>'];
 }
 
 // Re-opens the PDF of a label that's already bought — never buys anything.
@@ -6615,6 +6701,7 @@ function ordersFilterBar_(selectedOrgId){
   const inp = "font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;";
   return `
     <div class="orders-filter-bar" style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;margin:8px 0 14px;">
+      ${ordersViewToggle_("list")}
       <label style="${lbl}">Shop<br><select id="ordFilterOrg" data-admin-change="onOrdersOrgChange" style="${inp}min-width:150px;">${opts}</select></label>
       <label style="${lbl}">From<br><input type="date" id="ordFilterFrom" value="${escapeHtml(f.from || "")}" data-admin-change="onOrdersDateChange" style="${inp}"></label>
       <label style="${lbl}">To<br><input type="date" id="ordFilterTo" value="${escapeHtml(f.to || "")}" data-admin-change="onOrdersDateChange" style="${inp}"></label>
@@ -6670,7 +6757,16 @@ function rerenderOrdersView(){
 // After an action on the Orders page: reload the orders in place instead of rebuilding the page — the filters,
 // the scroll, the ticked orders (and the bulk bar) stay — then flash the orders that changed. On the All-shops page
 // it stays on All shops. Called from anywhere else (no orders list on screen), it opens that shop's orders.
+// Is the orders board (#orders/board, public/admin-board.js) on screen? Then an order action's redraw goes to the board
+// (window.boardRefreshOrders_(orgId, ids or null = all, fresh orders or null), which admin-board.js sets) instead of the
+// list drawing rows or opening a shop's Orders page: refreshOrdersInPlace_, refreshOrderRows_, replaceOrderRows_ and
+// applyOrderUpdate check it first.
+function boardShowing_(){
+  try { return !!(window.__board && typeof window.__board.showing === "function" && window.__board.showing()) && typeof window.boardRefreshOrders_ === "function"; }
+  catch (e) { return false; }
+}
 async function refreshOrdersInPlace_(org){
+  if(boardShowing_()) return window.boardRefreshOrders_(org ? org.orgId : null, null, null);
   const app = document.getElementById("app");
   const onAll = location.hash.replace(/^#\/?/, "") === "orders/all";
   const onOrders = /^#?\/?orders(\/|$)/.test(location.hash) && document.getElementById("adminPanel");
@@ -6704,6 +6800,7 @@ function ordersListShowing_(orgId){
 // After an action on these orders of one shop: asks the server for just them and redraws their rows. Falls back
 // to reloading the whole list when the list isn't on screen, there are too many, or the answer isn't usable.
 async function refreshOrderRows_(orgId, orderIds){
+  if(boardShowing_()) return window.boardRefreshOrders_(orgId, (orderIds || []).filter(Boolean).map(String), null);
   const org = (adminOrgs || []).find(o => o.orgId === orgId);
   if(!org) return;
   const ids = [...new Set((orderIds || []).filter(Boolean).map(String))];
@@ -6727,6 +6824,14 @@ async function refreshOrderRows_(orgId, orderIds){
 // counts and totals above follow, and the redrawn rows flash. Falls back to the full reload (refreshOrdersInPlace_)
 // whenever it can't — returns true when the rows were redrawn, false when it fell back.
 async function replaceOrderRows_(orgId, orders){
+  if(boardShowing_()){
+    const fresh = Array.isArray(orders) ? orders.filter(o => o && typeof o.orderId === "string") : null;
+    // The loaded copies the handlers read (window._ordersCache) take the answer too.
+    const cache = (window._ordersCache || {})[orgId];
+    if(fresh && Array.isArray(cache)) fresh.forEach(o => { const old = cache.find(x => x.orderId === o.orderId); if(old) Object.assign(old, o); });
+    await window.boardRefreshOrders_(orgId, fresh && fresh.length ? fresh.map(o => o.orderId) : null, fresh && fresh.length ? fresh : null);
+    return true;
+  }
   let done = false;
   try{ done = patchOrderRows_(orgId, orders); }
   catch(e){ console.error("Couldn't redraw the order rows; reloading the list:", e); done = false; }
@@ -6871,7 +6976,7 @@ function orderRowsHtml_(shownOrders, getOrg, getVerif, showShop){
           <td rowspan="${o.items.length}">${escapeHtml(o.paymentMethod || "—")}${o.net30 ? `<br>${net30Tag_(o)}` : ""}</td>
           <td rowspan="${o.items.length}" data-paid-td>${paidLabel_(o)}</td>
           <td rowspan="${o.items.length}" data-discount-td style="text-align:right;white-space:nowrap;">${o.discountAmount > 0 ? `<span style="color:#166534;">−$${Number(o.discountAmount).toFixed(2)}</span>${orderDiscountNote_(o) ? `<br><span style="font-size:11px;color:var(--ink-soft);">${escapeHtml(orderDiscountNote_(o))}</span>` : ""}` : "—"}</td>
-          <td rowspan="${o.items.length}" data-balance-td style="text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue > 0.005 ? "#b03a2e" : "var(--ink-soft)"};">${o.balanceDue > 0.005 ? `$${Number(o.balanceDue).toFixed(2)}` : o.amountReceived > 0 ? "Settled" : "—"}</td>
+          <td rowspan="${o.items.length}" data-balance-td style="text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue > 0.005 && orderMoneyOk_() ? "#b03a2e" : "var(--ink-soft)"};">${!orderMoneyOk_() ? "—" : o.balanceDue > 0.005 ? `$${Number(o.balanceDue).toFixed(2)}` : o.amountReceived > 0 ? "Settled" : "—"}</td>
           <td rowspan="${o.items.length}">${emailBadge(o.receivedEmailAt)}</td>
           <td rowspan="${o.items.length}">${emailBadge(o.confirmedEmailAt)}</td>
           <td rowspan="${o.items.length}" data-stage-td="blankOrderedAt">${fulfillmentBadge(o.blankOrderedAt, o, "blankOrdered")}</td>
@@ -6919,6 +7024,15 @@ const ORDER_CARD_STAGES_ = [["blankOrderedAt", "Blank ordered", "blankOrdered"],
 // (db.js orderAmounts); this is only the "active total" shown in the list headers and the cards.
 // When the order's sales tax is added on top of its prices (o.taxMode "exclusive") the lines' tax
 // is part of it.
+// Order totals — what an order comes to and what's still owed — only for a role that may read its payments
+// (orders.payments read; Production has none): the Orders list and the board follow the same rule.
+function orderMoneyOk_(){ return adminCan_("orders.payments", "read"); }
+// The list's " · $X active total · $Y balance due" over these active orders ("" without orderMoneyOk_).
+function ordersMoneySummary_(active){
+  if(!orderMoneyOk_()) return "";
+  const gt = active.reduce((s, o) => s + orderActiveTotal_(o), 0), bd = active.reduce((s, o) => s + (o.balanceDue || 0), 0);
+  return ` &middot; <strong>$${gt.toFixed(2)}</strong> active total &middot; <strong style="color:${bd>0.005?"#b03a2e":"var(--ink-soft)"};">$${bd.toFixed(2)}</strong> balance due`;
+}
 function orderActiveTotal_(o){
   const active = (o.items || []).filter(it => !it.cancelDate);
   const lines = active.reduce((s, it) => s + (Number(it.lineTotal) || 0), 0);
@@ -6956,7 +7070,7 @@ function orderCardHtml_(o, org, verif, showShop){
     o.discountAmount > 0 ? `<div>Discount <span class="oc-num" style="color:#166534;">−${money(o.discountAmount)}</span>${orderDiscountNote_(o) ? ` <span class="oc-dim">${escapeHtml(orderDiscountNote_(o))}</span>` : ""}</div>` : "",
     (o.shippingMethod || o.shippingCost) ? `<div>Shipping: ${shippingMethodCell(o)}</div>` : "",
     o.rushRequested ? `<div>Rush fee <span class="oc-num">${o.rushFeePending ? "to follow" : money(o.rushFee)}</span></div>` : "",
-    o.balanceDue > 0.005 ? `<div style="color:#b03a2e;font-weight:600;">Balance due ${money(o.balanceDue)}</div>` : "",
+    o.balanceDue > 0.005 && orderMoneyOk_() ? `<div style="color:#b03a2e;font-weight:600;">Balance due ${money(o.balanceDue)}</div>` : "",
   ].join("");
   const tracking = trackingCell(org, o);
   const detail = [["“Order received” email", emailBadge(o.receivedEmailAt)], ["“Payment received” email", emailBadge(o.confirmedEmailAt)]]
@@ -6976,7 +7090,7 @@ function orderCardHtml_(o, org, verif, showShop){
         <div class="oc-dim">Due: ${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "—"} <button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDueDate" title="Set due date" aria-label="Set due date">✎</button></div>
         ${showShop ? `<div class="oc-dim">${escapeHtml(org.name || org.orgId)}</div>` : ""}
       </div>
-      <div class="oc-amt"><div class="oc-total">${money(total)}</div>
+      <div class="oc-amt">${orderMoneyOk_() ? `<div class="oc-total">${money(total)}</div>` : ""}
         <div class="oc-dim"><span style="color:${o.paid ? "#166534" : o.payOnDelivery ? "#b45309" : "#b03a2e"};font-weight:600;">${paidLabel_(o)}</span> · ${escapeHtml(o.paymentMethod || "—")}</div>${o.net30 ? `<div class="oc-dim">${net30Tag_(o)}</div>` : ""}</div>
     </div>
     <div class="oc-status">${status}</div>
@@ -7091,9 +7205,7 @@ function drawAllShopsOrders_(){
 function allShopsSummaryHtml_(shown){
   const orgs = adminOrgs || [];
   const activeOrders = shown.filter(o => !o.voidedAt && o.items.some(it => !it.cancelDate));
-  const grandTotal = activeOrders.reduce((s, o) => s + orderActiveTotal_(o), 0);
-  const balanceDue = activeOrders.reduce((s, o) => s + (o.balanceDue || 0), 0);
-  return `<strong>${activeOrders.length}</strong> order${activeOrders.length===1?"":"s"} across ${orgs.length} shop${orgs.length===1?"":"s"} &middot; <strong>$${grandTotal.toFixed(2)}</strong> active total &middot; <strong style="color:${balanceDue>0.005?"#b03a2e":"var(--ink-soft)"};">$${balanceDue.toFixed(2)}</strong> balance due`;
+  return `<strong>${activeOrders.length}</strong> order${activeOrders.length===1?"":"s"} across ${orgs.length} shop${orgs.length===1?"":"s"}${ordersMoneySummary_(activeOrders)}`;
 }
 
 // opts.soft: refill the list in place (refreshOrdersInPlace_) — the filter bar, scroll and ticks stay. Returns a
@@ -7177,12 +7289,11 @@ function drawShopOrders_(org){
     }
     // Exclude orders where every item is cancelled from counts and totals.
     const activeOrders = shownOrders.filter(o => !o.voidedAt && o.items.some(it => !it.cancelDate));
-    const grandTotal = activeOrders.reduce((s, o) => s + orderActiveTotal_(o), 0);
     // The newest few hundred are drawn (ordersRenderSlice_); the counts, totals and breakdown cover them all.
     const toDraw = ordersRenderSlice_(shownOrders);
 
     panel.innerHTML = `
-      <div id="ordSummaryBar" class="admin-summary"><strong>${activeOrders.length}</strong> order${activeOrders.length===1?"":"s"} &middot; <strong>$${grandTotal.toFixed(2)}</strong> active total &middot; <strong style="color:${activeOrders.reduce((s,o)=>s+(o.balanceDue||0),0)>0.005?"#b03a2e":"var(--ink-soft)"};">$${activeOrders.reduce((s,o)=>s+(o.balanceDue||0),0).toFixed(2)}</strong> balance due</div>
+      <div id="ordSummaryBar" class="admin-summary"><strong>${activeOrders.length}</strong> order${activeOrders.length===1?"":"s"}${ordersMoneySummary_(activeOrders)}</div>
       ${ordersMoreNote_([org.orgId])}
       <div id="bulkBar" class="bulk-bar" style="display:none;">
         <span id="bulkBarCount" class="bulk-bar-count"></span>
@@ -7220,9 +7331,7 @@ function drawShopOrders_(org){
       const summaryEl = document.getElementById("ordSummaryBar");
       if(summaryEl){
         const ao = freshOrders.filter(o => !o.voidedAt && o.items.some(it => !it.cancelDate));
-        const gt = ao.reduce((s, o) => s + orderActiveTotal_(o), 0);
-        const bd = ao.reduce((s, o) => s + (o.balanceDue || 0), 0);
-        summaryEl.innerHTML = `<strong>${ao.length}</strong> order${ao.length===1?"":"s"} &middot; <strong>$${gt.toFixed(2)}</strong> active total &middot; <strong style="color:${bd>0.005?"#b03a2e":"var(--ink-soft)"};">$${bd.toFixed(2)}</strong> balance due`;
+        summaryEl.innerHTML = `<strong>${ao.length}</strong> order${ao.length===1?"":"s"}${ordersMoneySummary_(ao)}`;
       }
       const breakdownEl = document.getElementById("ordBreakdownSection");
       if(breakdownEl) breakdownEl.innerHTML = renderOrderBreakdown(freshOrders, blankLinks, blanks);
@@ -7402,6 +7511,8 @@ function applyOrderUpdate(orgId, orderId, fields, org){
   const o = cache.find(x => x.orderId === orderId);
   if(!o) return false;
   Object.assign(o, fields);
+  // The board: it re-reads the order (true: nothing for the caller to reload).
+  if(boardShowing_()){ window.boardRefreshOrders_(orgId, [orderId], null); return true; }
   if(refreshOrderCard_(orgId, orderId)) return true;
   const firstRow = document.querySelector(`tr[data-order="${CSS.escape(orderId)}"]`);
   if(!firstRow) return false;
@@ -7551,7 +7662,20 @@ function freeShipCodeNote_(o, orderCodes) {
   const ship = details.filter(d => d && d.freeShipping && d.code).map(d => String(d.code));
   return ship.length ? " (code" + (ship.length > 1 ? "s " : " ") + ship.join(", ") + ")" : "";
 }
-async function showPaymentsModal(orgId, orderId) {
+// The Payments window's parts that section (showPaymentsModal's third argument) can open it on: scrolled to, its
+// first box focused. "giftcard" also picks Gift card as the way to pay. A part the role or order doesn't have: nothing.
+function pmShowSection_(ov, section){
+  const first = { payment: "#pmAmount", refund: "#pmRefundAmount", discount: "#pmDiscountAmount", code: "#pmCodeInput", giftcard: "#pmGiftCode" }[section];
+  if (!first || !ov) return;
+  const m = ov.querySelector("#pmMethod");
+  if (section === "giftcard" && m && [...m.options].some(x => x.value === "__giftcard__")) { m.value = "__giftcard__"; m.dispatchEvent(new Event("change", { bubbles: true })); }
+  const el = ov.querySelector(first);
+  if (!el || el.disabled || el.closest("[hidden]")) return;
+  if (el.scrollIntoView) el.scrollIntoView({ block: "center" });
+  try { el.focus(); } catch (e) {}
+}
+// section (optional): "payment", "refund", "discount", "code" or "giftcard" — open the window on that part (pmShowSection_).
+async function showPaymentsModal(orgId, orderId, section) {
   const cache = (window._ordersCache && window._ordersCache[orgId]) || [];
   let order = cache.find(o => o.orderId === orderId);
   if (!order) return;
@@ -7758,6 +7882,8 @@ async function showPaymentsModal(orgId, orderId) {
       `;
       ov.querySelector(".pm-inner").prepend(content);
       pmLoadProfit_(content.querySelector("#pmProfit"), orderId);
+      // Opened on one part (section: the board's menu): once, after the window's own handlers are on.
+      if (section) { const s = section; section = null; setTimeout(() => pmShowSection_(ov, s), 0); }
 
       // Payment method → its usual account (still changeable)
       const pmMethodEl = ov.querySelector("#pmMethod"), pmAccountEl = ov.querySelector("#pmAccount");
@@ -8130,8 +8256,8 @@ function updateOrderTableRow(orgId, orderId, updated) {
   // Update balance cell
   document.querySelectorAll(`tr[data-order="${CSS.escape(orderId)}"] td[data-balance-td]`).forEach(td => {
     const b = updated.balanceDue;
-    td.style.color = b > 0.005 ? "#b03a2e" : "var(--ink-soft)";
-    td.textContent = b > 0.005 ? `$${b.toFixed(2)}` : updated.amountReceived > 0 ? "Settled" : "—";
+    td.style.color = b > 0.005 && orderMoneyOk_() ? "#b03a2e" : "var(--ink-soft)";
+    td.textContent = !orderMoneyOk_() ? "—" : b > 0.005 ? `$${b.toFixed(2)}` : updated.amountReceived > 0 ? "Settled" : "—";
   });
   if(window._refreshOrderFinancials) window._refreshOrderFinancials();
 }
@@ -8979,6 +9105,40 @@ function ensureFloorPage_(page){
     document.head.appendChild(sc);
   });
   return _floorPagePromises[page];
+}
+// Sales → Orders → Board (phase 12, migrations/0124, #orders/board[/<view>]) is public/admin-board.js, loaded the first time
+// it is opened: it defines renderOrdersBoard(app, viewKey) and window.__board. BOARD_SCRIPTS_ are loaded in order; a script
+// for the board's moves and menu goes after the page's.
+const BOARD_SCRIPTS_ = ["/admin-board.js", "/admin-board-moves.js"];
+let _boardPagePromise = null;
+function ensureBoardPage_(){
+  if (typeof window.renderOrdersBoard === "function" && _boardPagePromise) return _boardPagePromise;
+  const load = (src) => new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
+    const sc = document.createElement("script");
+    sc.src = src;
+    sc.onload = () => resolve();
+    sc.onerror = () => { sc.remove(); reject(new Error("Couldn't load the Orders board")); };
+    document.head.appendChild(sc);
+  });
+  if (!_boardPagePromise) _boardPagePromise = BOARD_SCRIPTS_.reduce((p, src) => p.then(() => load(src)), Promise.resolve())
+    .catch(e => { _boardPagePromise = null; throw e; });
+  return _boardPagePromise;
+}
+// The board needs the orders' details (getBoardOrders asks for orders.details, read).
+function adminCanBoard_(){ return adminCan_("orders.details", "read") && adminCanOpen_("orders"); }
+// The Orders list's List | Board switch (on the list's filter bar and the board's own bar). on: "list" or "board".
+function ordersViewToggle_(on){
+  if (!adminCanBoard_()) return "";
+  const list = "orders/" + (adminLastShop_() || "all");
+  return `<div class="ord-view-toggle" role="group" aria-label="Show orders as"><a href="#${escapeHtml(list)}"${on === "list" ? ' class="ord-view-on" aria-current="page"' : ""}>List</a><a href="#orders/board"${on === "board" ? ' class="ord-view-on" aria-current="page"' : ""}>Board</a></div>`;
+}
+// Production (phase 12, owner 2026-11-28) opens on the Orders board — its role's default view, "Production" — after
+// signing in; every other role keeps Home. Only from the plain landing address: a link to a page still goes there.
+function boardLandsHere_(){
+  const raw = location.hash.replace(/^#\/?/, "");
+  if (raw && raw !== "picker" && raw !== "home") return false;
+  return !!adminMe && adminMe.role === "production" && adminCanBoard_();
 }
 // Settings → Setup questions (phase 11, #getstarted) is two scripts, loaded the first time it is opened, in order:
 // public/admin-getstarted-model.js (the questions, presets and the payload they make: window.__getStarted, no DOM),
@@ -14358,6 +14518,8 @@ function renderRolesTab_(){
         <label class="role-field" for="roleRank">Rank (1–${Math.max(1, myRank - 1)})<input type="number" id="roleRank" min="1" max="${Math.max(1, myRank - 1)}" step="1" value="${draft.rank}" ${dis} data-admin-input="roleDraftRank_" style="width:90px;" /></label>
         <div class="admin-note" style="flex:1;min-width:220px;">${draft.locked ? "Admin always has everything and can't be changed." : !draft.canEdit ? "This role ranks at or above yours, so you can see it but not change it." : "Only someone whose role ranks above this one can change it, or give it to someone." + (draft.builtIn ? " A built-in role can be changed but not deleted." : "")}</div>
       </div>
+      ${draft.key && !draft.locked && adminCan_("orders.boardViews", "edit") ? `<div class="admin-note role-board-views" style="margin-bottom:12px;">Orders board: which views this role sees, and which one it opens on.
+        <button type="button" class="admin-btn admin-btn-secondary" data-key="${escapeHtml(draft.key)}" data-admin-action="roleBoardViews_">Board views…</button></div>` : ""}
       ${everywhereHtml}
       ${(d.areas || []).map(menuHtml).join("")}
       ${!editable ? "" : `<div class="admin-actions" style="margin-top:12px;">
@@ -14366,6 +14528,25 @@ function renderRolesTab_(){
         ${draft.key && !draft.builtIn && adminCan_("settings.users", "full") ? `<button type="button" class="admin-btn admin-btn-danger" data-need="settings.users:full" data-admin-action="roleDelete_" ${draft.userCount ? `title="Give its users another role first"` : ""}>Delete role</button>` : ""}
       </div>`}
     </div>`}`;
+}
+// Orders → Board → ⚙ Views (phase 12) is public/admin-board-views.js, loaded the first time it is opened: it defines
+// openBoardViewsEditor(opts). The board's header opens it too (with its loaded cards, for the counts).
+let _boardViewsEditorPromise = null;
+function ensureBoardViewsEditor_(){
+  if (typeof window.openBoardViewsEditor === "function") return Promise.resolve();
+  if (!_boardViewsEditorPromise) _boardViewsEditorPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = "/admin-board-views.js";
+    sc.onload = () => resolve();
+    sc.onerror = () => { _boardViewsEditorPromise = null; sc.remove(); reject(new Error("Couldn't load the board views")); };
+    document.head.appendChild(sc);
+  });
+  return _boardViewsEditorPromise;
+}
+// Users → Roles → Board views…: the views window on that role's default view, at its Roles part.
+async function openBoardViewsFor_(roleKey){
+  try { await ensureBoardViewsEditor_(); window.openBoardViewsEditor({ roleKey: roleKey || "" }); }
+  catch (e) { showToast(e.message || "Couldn't load the board views", true); }
 }
 // Switching an item on starts its functions at Read (as far as your own role goes); off hides them all.
 function roleSetItem_(item, on){
@@ -18554,6 +18735,11 @@ const AUDIT_ACTION_LABELS = {
   "order.pay_on_delivery_set": "Pay on delivery set",
   "order.fulfillment_stage":  "Fulfillment stage",
   "order.bulk_fulfillment_stage": "Bulk fulfillment stage",
+  "order.fulfillment_stage_undone": "Fulfillment stage taken back",
+  "board.view_saved":         "Board view saved",
+  "board.view_deleted":       "Board view deleted",
+  "board.view_roles_set":     "Board view roles set",
+  "board.view_reset":         "Board view reset",
   "order.pickup_email_resent": "Pickup email sent again",
   "order.edited":             "Order edited",
   "order.tracking_set":       "Tracking set",
@@ -18636,6 +18822,11 @@ function auditDetailSummary(action, detail) {
       case "order.created_local_sale": return escapeHtml(detail.customerName || "") + " · " + adminMoney_(detail.total || 0) + " · " + (detail.items || 0) + " item(s)" + (detail.paid ? " · Paid" : "") + (detail.payOnDelivery ? " · Pay on delivery" : "");
       case "order.pay_on_delivery_set": return detail.to ? "On" : "Off";
       case "order.fulfillment_stage": return escapeHtml(detail.stage || "");
+      case "order.fulfillment_stage_undone": return escapeHtml(detail.stage || "");
+      case "board.view_saved":
+      case "board.view_deleted":
+      case "board.view_roles_set": return escapeHtml(detail.name || "") + (detail.created ? " (new)" : "");
+      case "board.view_reset":    return escapeHtml(detail.key || "");
       case "order.bulk_fulfillment_stage": return escapeHtml(detail.stage || "") + " · " + (detail.updated || 0) + " orders";
       case "order.edited":        return [detail.removals && `−${detail.removals} removed`, detail.additions && `+${detail.additions} added`, detail.updates && `${detail.updates} updated`, detail.priceDiff ? `Δ${adminMoney_(detail.priceDiff)}` : null].filter(Boolean).join(" · ");
       case "order.tracking_set":  return escapeHtml(detail.trackingNumber || "—");

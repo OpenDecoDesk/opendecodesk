@@ -478,6 +478,8 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     "getSetupWizard", "saveSetupWizard",
     // …and the service keys it can set on the server (Stripe, Shippo, email, Turnstile, R2), with any feature set
     "getServiceKeysStatus", "saveServiceKey", "removeServiceKey",
+    // Phase 12: the Orders board (its cards, its views, and taking back your own step) belongs to no feature, as Orders
+    "getBoardOrders", "listBoardViews", "saveBoardView", "deleteBoardView", "setBoardViewRoles", "resetBoardView", "undoFulfillmentStage",
   ];
   const names = (text) => [...text.matchAll(/"(\w+)"/g)].map(m => m[1]);
   const mapSrc = ordersJs.match(/const FEATURE_ACTIONS = \{([\s\S]*?)\n\};/)[1];

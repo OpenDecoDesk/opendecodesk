@@ -1,0 +1,51 @@
+-- The Orders board (phase 12, 2026-11): saved board views and which roles have them.
+--   board_views       a view: its name and definition (JSON: columns — each a list of order steps, optionally narrowed by
+--                     facts — lanes, filters, card fields, sort). key names a built-in ('all-steps', 'back-office',
+--                     'production', …; functions/_lib/boardViews.js BOARD_DEFAULT_VIEWS) and is NULL for a view someone
+--                     made. Built-ins can be edited and put back, never deleted. updatedBy = who saved it last.
+--   board_view_roles  which roles have a view, and at most one default per role (the view the board opens on). role is
+--                     roles.key; a built-in role may have no roles row (permissions.js DEFAULT_ROLES). Deleting a view
+--                     takes its rows with it; deleting a role does too (db.js deleteRole).
+-- The built-ins are seeded below (boardViews.js boardViewsSeedSql writes these lines), INSERT OR IGNORE by key, so an
+-- edited built-in keeps its edits. Nothing about an order is stored: a board works each order's step out when read.
+-- ADDITIVE ONLY: two new tables and their rows. Nothing is rewritten.
+CREATE TABLE IF NOT EXISTS board_views (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  key         TEXT UNIQUE CHECK (key IS NULL OR length(key) BETWEEN 1 AND 30),
+  name        TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 40),
+  definition  TEXT NOT NULL CHECK (json_valid(definition) AND length(definition) <= 16384),
+  builtIn     INTEGER NOT NULL DEFAULT 0 CHECK (builtIn IN (0, 1)),
+  sortOrder   INTEGER NOT NULL DEFAULT 0,
+  createdAt   TEXT NOT NULL,
+  updatedAt   TEXT NOT NULL,
+  updatedBy   TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS board_view_roles (
+  viewId    INTEGER NOT NULL REFERENCES board_views(id) ON DELETE CASCADE,
+  role      TEXT NOT NULL CHECK (length(role) BETWEEN 1 AND 40),
+  isDefault INTEGER NOT NULL DEFAULT 0 CHECK (isDefault IN (0, 1)),
+  PRIMARY KEY (viewId, role)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_board_view_role_default ON board_view_roles(role) WHERE isDefault = 1;
+CREATE INDEX IF NOT EXISTS idx_board_view_roles_role ON board_view_roles(role);
+INSERT OR IGNORE INTO board_views (key, name, definition, builtIn, sortOrder, createdAt, updatedAt, updatedBy) VALUES
+  ('all-steps', 'All steps', '{"description":"Every open order, one column per step.","lanes":"none","sortInColumn":"due","filters":{"orgIds":[],"decorations":[],"rushOnly":false,"dueWithinDays":null,"payment":[]},"cardFields":["id","customer","shop","due","rush","qty","decorations","payment","blockers"],"columns":[{"key":"not-paid","label":"Not paid","steps":["unpaid","poNeeded","poToCheck"]},{"key":"design","label":"Design","steps":["digitizing","proofToSend","proofOut","proofChanges"]},{"key":"blanks-to-order","label":"Blanks to order","steps":["blanksToOrder"]},{"key":"blanks-ordered","label":"Blanks ordered","steps":["blanksOrdered","garmentsWaiting"]},{"key":"ready","label":"Ready to run","steps":["readyToRun"],"wip":15},{"key":"in-production","label":"In production","steps":["inProduction"],"wip":10},{"key":"made","label":"Made · to QA","steps":["made"]},{"key":"packed","label":"Packed","steps":["packedToShip","packedForPickup","readyForPickup","digitalOpen"]},{"key":"shipped","label":"Shipped","steps":["shipped"]},{"key":"delivered","label":"Delivered · to close","steps":["deliveredOpen"]},{"key":"completed","label":"Completed (14 days)","steps":["completed"],"collapsed":true,"closedDays":14}]}', 1, 10, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '');
+INSERT OR IGNORE INTO board_views (key, name, definition, builtIn, sortOrder, createdAt, updatedAt, updatedBy) VALUES
+  ('payments', 'Payments to chase', '{"description":"Orders waiting on money: unpaid, POs, pay on delivery and balances still due.","lanes":"none","sortInColumn":"placed","filters":{"orgIds":[],"decorations":[],"rushOnly":false,"dueWithinDays":null,"payment":[]},"cardFields":["id","customer","shop","due","rush","qty","decorations","payment","blockers","total","aging"],"columns":[{"key":"not-paid","label":"Not paid, no work","steps":["unpaid"]},{"key":"po-needed","label":"PO needed","steps":["poNeeded"]},{"key":"po-to-check","label":"PO to check","steps":["poToCheck"]},{"key":"pay-on-delivery","label":"Working, pay on delivery","steps":["digitizing","proofToSend","proofOut","proofChanges","blanksToOrder","blanksOrdered","garmentsWaiting","readyToRun","inProduction","made","packedToShip","packedForPickup","readyForPickup","shipped"],"where":{"all":["payOnDelivery"],"none":[]}},{"key":"balance-due","label":"Delivered, balance due","steps":["deliveredOpen"],"where":{"all":["balanceDue"],"none":["net30"]}},{"key":"net30-owed","label":"Net 30 delivered, owed","steps":["deliveredOpen","completed"],"where":{"all":["net30","balanceDue"],"none":[]},"closedDays":30}]}', 1, 20, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '');
+INSERT OR IGNORE INTO board_views (key, name, definition, builtIn, sortOrder, createdAt, updatedAt, updatedBy) VALUES
+  ('back-office', 'Back office', '{"description":"Payments, proofs, blanks and getting orders out the door.","lanes":"none","sortInColumn":"due","filters":{"orgIds":[],"decorations":[],"rushOnly":false,"dueWithinDays":null,"payment":[]},"cardFields":["id","customer","shop","due","rush","qty","decorations","payment","blockers","total"],"columns":[{"key":"not-paid","label":"Not paid","steps":["unpaid"]},{"key":"po","label":"PO to check","steps":["poToCheck","poNeeded"]},{"key":"proofs","label":"Proofs","steps":["digitizing","proofToSend","proofOut","proofChanges"]},{"key":"order-blanks","label":"Paid · order blanks","steps":["blanksToOrder"]},{"key":"blanks-ordered","label":"Blanks ordered","steps":["blanksOrdered"]},{"key":"garments","label":"Garments to check in","steps":["garmentsWaiting"]},{"key":"in-the-shop","label":"In the shop","steps":["readyToRun","inProduction","made"]},{"key":"to-ship","label":"Ready to ship","steps":["packedToShip","digitalOpen"]},{"key":"pickup","label":"Ready for pickup","steps":["packedForPickup","readyForPickup"]},{"key":"to-close","label":"Shipped · to close","steps":["shipped","deliveredOpen"]},{"key":"completed","label":"Completed (7 days)","steps":["completed"],"collapsed":true,"closedDays":7}]}', 1, 30, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '');
+INSERT OR IGNORE INTO board_views (key, name, definition, builtIn, sortOrder, createdAt, updatedAt, updatedBy) VALUES
+  ('production', 'Production', '{"description":"What''s ready to run, running, made and packed, by due date.","lanes":"due","sortInColumn":"due","filters":{"orgIds":[],"decorations":[],"rushOnly":false,"dueWithinDays":null,"payment":[]},"cardFields":["id","customer","shop","due","rush","qty","decorations","blockers","aging"],"columns":[{"key":"ready","label":"Ready to run","steps":["readyToRun"],"wip":15},{"key":"in-production","label":"In production","steps":["inProduction"],"wip":10},{"key":"made","label":"Made","steps":["made"]},{"key":"packed","label":"QA''d and packed","steps":["packedToShip","packedForPickup","readyForPickup"]}]}', 1, 40, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '');
+INSERT OR IGNORE INTO board_views (key, name, definition, builtIn, sortOrder, createdAt, updatedAt, updatedBy) VALUES
+  ('coming-up', 'Coming up', '{"description":"A look ahead at orders not ready to run yet.","lanes":"none","sortInColumn":"due","filters":{"orgIds":[],"decorations":[],"rushOnly":false,"dueWithinDays":null,"payment":[]},"cardFields":["id","customer","shop","due","rush","qty","decorations","blockers"],"columns":[{"key":"design","label":"Design","steps":["digitizing","proofToSend","proofOut","proofChanges"],"collapsed":true},{"key":"blanks-to-order","label":"Blanks to order","steps":["blanksToOrder"],"collapsed":true},{"key":"blanks-ordered","label":"Blanks ordered","steps":["blanksOrdered"],"collapsed":true},{"key":"garments","label":"Garments to check in","steps":["garmentsWaiting"],"collapsed":true}]}', 1, 50, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '');
+INSERT OR IGNORE INTO board_views (key, name, definition, builtIn, sortOrder, createdAt, updatedAt, updatedBy) VALUES
+  ('ship-pickup', 'Ship & pick up', '{"description":"Packed orders on their way out: shipping, pickup and delivery.","lanes":"none","sortInColumn":"due","filters":{"orgIds":[],"decorations":[],"rushOnly":false,"dueWithinDays":null,"payment":[]},"cardFields":["id","customer","shop","due","rush","qty","blockers"],"columns":[{"key":"to-ship","label":"Ready to ship","steps":["packedToShip"]},{"key":"packed-pickup","label":"Packed for pickup","steps":["packedForPickup"]},{"key":"pickup","label":"Ready for pickup","steps":["readyForPickup"]},{"key":"shipped","label":"Shipped","steps":["shipped"]},{"key":"delivered","label":"Delivered","steps":["deliveredOpen"]}]}', 1, 60, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '');
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'admin', 1 FROM board_views WHERE key = 'all-steps';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'manager', 1 FROM board_views WHERE key = 'all-steps';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'admin', 0 FROM board_views WHERE key = 'payments';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'manager', 0 FROM board_views WHERE key = 'payments';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'staff', 0 FROM board_views WHERE key = 'payments';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'staff', 1 FROM board_views WHERE key = 'back-office';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'production', 1 FROM board_views WHERE key = 'production';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'production', 0 FROM board_views WHERE key = 'coming-up';
+INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'production', 0 FROM board_views WHERE key = 'ship-pickup';

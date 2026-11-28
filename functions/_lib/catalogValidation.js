@@ -43,8 +43,9 @@ export function validateOrgFields(body, isCreate) {
   if (isCreate && !ORG_ID_RE.test(String(body.orgId || ""))) {
     return { error: "Org ID must be 2-40 lowercase letters, numbers, or hyphens." };
   }
-  // "all" is the admin's All-shops Orders page (#orders/all), so it can't be a shop's id.
-  if (isCreate && String(body.orgId) === "all") return { error: "“all” is reserved — pick another Org ID." };
+  // "all" is the admin's All-shops Orders page (#orders/all) and "board" the Orders board (#orders/board, phase 12), so
+  // neither can be a shop's id.
+  if (isCreate && (String(body.orgId) === "all" || String(body.orgId) === "board")) return { error: `“${String(body.orgId)}” is reserved — pick another Org ID.` };
   if (body.subdomain && !SUBDOMAIN_RE.test(String(body.subdomain))) {
     return { error: "Subdomain must be 2-40 lowercase letters or numbers (no hyphens)." };
   }

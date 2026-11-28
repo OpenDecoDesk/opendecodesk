@@ -31,7 +31,8 @@ export const PERMISSION_AREAS = [
       ["orders.terms", "Net 30 terms and PO numbers"],
       ["orders.invoices", "Invoices and receipts"],
       ["orders.downloads", "Digital downloads"],
-      ["orders.import", "Import orders"]] } ] },
+      ["orders.import", "Import orders"],
+      ["orders.boardViews", "Board views: create, edit and assign"]] } ] },
   { key: "customers", label: "Customers", items: [
     { hash: "customers", label: "Customers", fns: [["customers.records", "Customer records"]] } ] },
   { key: "quotes", label: "Quotes", items: [
@@ -135,7 +136,9 @@ const BY_FN = {
   "orders.details": {
     read: ["getOrders", "getOrdersByIds", "getOrdersAllShops", "getOpenOrders", "getOrderItemFiles", "getOrderItemDesigns", "listDesignVerifications",
       // Phase 9: a scanned order id looked up across the shops, and the printable job ticket.
-      "findOrder", "getJobTicket"],
+      "findOrder", "getJobTicket",
+      // Phase 12: the Orders board's cards (each order's step and facts; money only with orders.payments Read).
+      "getBoardOrders"],
     edit: ["updateCustomerInfo", "editOrder", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog",
       "saveOrderItemFile", "saveOrderItemDesign", "createLocalSale", "checkLocalSaleCode", "sendDesignVerification",
       // Reorder (phase 6) reads a past order to start a new Local sale from it: reading the order AND making a sale, so Edit.
@@ -163,6 +166,10 @@ const BY_FN = {
   "orders.invoices": { read: ["getInvoiceDocument", "getOrderPdf"], edit: ["sendInvoice", "resendEmail"] },
   "orders.downloads": { read: ["getOrderDownloads"], edit: ["resendDownloads", "resetDownloads"], full: ["revokeDownloads"] },
   "orders.import": { edit: ["importOrders"] },
+  // The Orders board (phase 12, migrations/0124). Its views: Read lists the ones the role has (anyone who can read
+  // orders gets that too, ALSO below); Edit changes views and makes new ones; Full deletes them, puts a built-in back
+  // and chooses which roles have each (and whose default it is). The board's cards are an order read (getBoardOrders).
+  "orders.boardViews": { read: ["listBoardViews"], edit: ["saveBoardView"], full: ["deleteBoardView", "setBoardViewRoles", "resetBoardView"] },
   // Customer records (migrations/0108). A tax exemption is Full's: saveCustomer asks for Full itself when its save
   // changes one. Merging moves a customer's orders and retires the record: Full.
   "customers.records": {
@@ -377,6 +384,8 @@ const ALSO = {
   getTermsSettings: [["orders.terms", "read"], ["reports.receivables", "read"], ["customers.records", "read"]],
   // Scheduling settings (phase 9): the chunk size and minutes, shown on the Capacity calendar and in Global settings.
   getCapacitySettings: [["settings.global", "read"]],
+  // The Orders board (phase 12): whoever can read orders can switch among the board views their role has.
+  listBoardViews: [["orders.details", "read"]],
 };
 
 // action → [[fn, level], ...] (any one is enough), or "*" (anyone signed in).
@@ -387,6 +396,9 @@ for (const [a, alt] of Object.entries(ALSO)) ACTION_PERM[a] = alt === "*" ? "*" 
 // itself (ORDER_STEP_FN), so Production can move an order made → shipped but not order its blanks.
 ACTION_PERM.setFulfillmentStage = [["orders.stepsEarly", "edit"], ["orders.stepsLate", "edit"]];
 ACTION_PERM.bulkSetFulfillmentStage = [["orders.stepsEarly", "edit"], ["orders.stepsLate", "edit"]];
+// Taking back one's own step within 15 minutes (the Orders board's Undo, phase 12): the same as setting it — the
+// action then asks for the step's own half, as setFulfillmentStage does.
+ACTION_PERM.undoFulfillmentStage = [["orders.stepsEarly", "edit"], ["orders.stepsLate", "edit"]];
 export const LATE_STAGES = ["manufactured", "qaPacked", "readyForPickup", "shipped", "delivered", "completed"];   // readyForPickup: migrations/0123
 export const stageFn = (stage) => LATE_STAGES.includes(stage) ? "orders.stepsLate" : "orders.stepsEarly";
 
@@ -402,6 +414,7 @@ const STAFF_FNS = only_({
   "home.counts": "read",
   "orders.details": "edit", "orders.stepsEarly": "edit", "orders.stepsLate": "edit", "orders.shipping": "edit", "orders.payments": "edit", "orders.invoices": "edit",
   "orders.terms": "edit",
+  "orders.boardViews": "read",   // phase 12: switch among the board views given to the role
   "customers.records": "edit", "quotes.estimates": "edit", "discounts.codes": "read", "giftcards.cards": "edit",
   "run.queue": "read", "run.runs": "edit", "run.markMade": "edit", "transfer.queue": "read", "transfer.mark": "edit",
   "production.digitizing": "edit",
@@ -416,6 +429,7 @@ const STAFF_FNS = only_({
 const PRODUCTION_FNS = only_({
   "home.counts": "read",
   "orders.details": "read", "orders.stepsEarly": "read", "orders.stepsLate": "edit", "orders.shipping": "edit", "orders.invoices": "read",
+  "orders.boardViews": "read",   // phase 12: the Production view and the others given to the role
   "customers.records": "read",
   "run.queue": "read", "run.runs": "edit", "run.markMade": "edit", "transfer.queue": "read", "transfer.mark": "edit",
   "production.machines": "read", "production.maintenance": "read", "production.maintenanceLog": "edit", "production.machinefiles": "read",

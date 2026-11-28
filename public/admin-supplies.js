@@ -54,7 +54,9 @@
       </div>`;
     const root = document.getElementById("supPage");
     const $ = (sel) => root.querySelector(sel);
-    let supplies = [], usage = [], products = null, asked = 0, askedUsage = 0, usageDirty = false;
+    // usageLoaded: the rules have been read. Until then (or when they couldn't be) the supplies' answer doesn't draw the
+    // rules panel: "No rules yet" over rules that exist, saved, would replace them all.
+    let supplies = [], usage = [], products = null, asked = 0, askedUsage = 0, usageDirty = false, usageLoaded = false;
 
     function draw() {
       const list = supplies.filter(s => view.inactive || (s.active !== 0 && s.active !== false));
@@ -271,7 +273,7 @@
         if (mine !== asked || !stillOn(root)) return;
         supplies = Array.isArray(d && d.supplies) ? d.supplies : Array.isArray(d) ? d : [];
         draw();
-        if (!usageDirty) drawUsage();
+        if (!usageDirty && usageLoaded) drawUsage();
       } catch (e) {
         if (mine !== asked || !stillOn(root)) return;
         $("#supTotals").innerHTML = "";
@@ -286,7 +288,7 @@
         const rows = Array.isArray(d && d.usage) ? d.usage : Array.isArray(d && d.rows) ? d.rows : Array.isArray(d) ? d : [];
         usage = rows.map(u => ({ supplyId: u.supplyId, decorationType: u.decorationType || "", productId: u.productId || "", perPiece: Number(u.perPiece) || 0, per1000Stitches: Number(u.per1000Stitches) || 0 }));
         if (d && Array.isArray(d.products)) products = d.products;
-        usageDirty = false;
+        usageDirty = false; usageLoaded = true;
         drawUsage();
       } catch (e) {
         if (mine !== askedUsage || !stillOn(root)) return;

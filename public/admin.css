@@ -1031,3 +1031,50 @@
 .sr-home-tax{margin-top:10px; font-size:13px; font-weight:600;}
 .sr-dim{opacity:.55;}
 .exp-tag-shared{display:inline-block; font-size:10px; font-weight:700; padding:1px 6px; border-radius:3px; background:#e0e7ff; color:#3730a3; vertical-align:1px;}
+/* Settings → Setup questions, "Get started" (phase 11, public/admin-getstarted.js): the shop wizard's .wiz layout, plus
+   big tick cards, the step text, the review's Was → Will be rows, the key panels and a sticky bar on phones. */
+.gs-banner, .gs-card{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; background:#fff; color:#111; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; margin:8px 0 12px; font-size:14px;}
+.gs-card{border-color:#c7d2fe;}
+.gs-card-actions{display:flex; flex-wrap:wrap; gap:8px;}
+.gs-again{margin:0 0 12px;}
+.gs-stepline{font-size:13px; color:#e5e7eb;}
+body.shop-mgmt .gs-stepline{color:var(--ink-soft);}
+.gs-fs{border:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; min-width:0;}
+.gs-fs + .gs-fs{margin-top:18px; padding-top:16px; border-top:1px solid #f3f4f6;}
+.gs-fs legend{font-size:18px; font-weight:700; padding:0; margin:0 0 4px;}
+.gs-cards{display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:8px;}
+.gs-cards .wiz-choice{min-height:44px;}
+.gs-changes{font-size:13px; color:#374151; margin:0;}
+.gs-changes strong{font-weight:600;}
+.gs-off-note{font-size:13px; color:#7c2d12;}
+.gs-presets{margin-top:14px; display:flex; flex-direction:column; gap:6px;}
+.gs-presets h3{font-size:16px; margin:0;}
+.gs-row{display:flex; flex-wrap:wrap; gap:10px;}
+.gs-row > .wiz-field{flex:1 1 200px; min-width:0;}
+.gs-sum{margin:0; padding-left:0; list-style:none; display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:4px 14px; font-size:14px;}
+.gs-sum li{display:flex; gap:6px;}
+.gs-review details{border:1px solid #e5e7eb; border-radius:8px; padding:8px 12px; background:#fff;}
+.gs-review details + details{margin-top:8px;}
+.gs-review summary{cursor:pointer; font-weight:700; min-height:28px;}
+.gs-review table{width:100%; border-collapse:collapse; font-size:14px; margin-top:6px;}
+.gs-review th, .gs-review td{text-align:left; padding:5px 6px; border-top:1px solid #f3f4f6; vertical-align:top; overflow-wrap:anywhere;}
+.gs-review th{font-size:12px; color:#6b7280; font-weight:600;}
+.gs-review tr.gs-same td{color:#9ca3af;}
+.gs-refused{border-color:#fca5a5!important; background:#fef2f2!important;}
+.gs-key{border:1px solid #e5e7eb; border-radius:8px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; background:#fff;}
+.gs-key h3{font-size:16px; margin:0;}
+.gs-key-state{font-size:14px;}
+.gs-key-row{display:flex; flex-wrap:wrap; gap:8px; align-items:center;}
+.gs-key-row .wiz-input{flex:1 1 240px; min-width:0;}
+.gs-ok{color:#14532d;} .gs-bad{color:#b91c1c;}
+.gs-list{margin:0; padding-left:18px; font-size:14px;} .gs-list li{margin:3px 0;}
+.gs-mini{display:grid; grid-template-columns:1fr 90px 120px auto; gap:6px; align-items:end;}
+.gs-mini .wiz-input{min-width:0;}
+.gs-pw{max-width:380px;}
+@media(max-width:760px){
+  .gs-screen-nav{position:sticky; bottom:0; background:#fff; margin:14px -16px -16px; padding:10px 16px; border-top:1px solid #e5e7eb; z-index:5;}
+  .gs-screen-nav .admin-btn{min-height:44px;}
+  .gs-mini{grid-template-columns:1fr 1fr;}
+  .gs-cards{grid-template-columns:1fr;}
+}
+@media (prefers-reduced-motion: reduce){ .wiz-progress span{transition:none;} }

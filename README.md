@@ -152,6 +152,12 @@ and the tax and shipping features are built around a US business (see [Region](#
 **Running it**
 - An admin panel on its own address, with a sign-in for each person, three roles (back office, manager, admin), two-step sign-in that can be required, and an audit log.
 - [Feature switches](#feature-switches), so the parts you don't use are out of the way.
+- Setup questions ("Get started") that open on a new install: what you make and how you work, in plain
+  questions with starting points for common shops, then your business, payments, tax and prices. They
+  turn off what you don't use and show every change before saving it; run them again any time from
+  Settings → Setup questions.
+- Stripe, Shippo and Resend keys, the bot check and file storage set from the admin: each key is checked
+  with its service first (the Stripe webhook is made for you) and kept only as a secret on the Worker.
 
 ## The desktop version
 
@@ -169,7 +175,8 @@ The **Deploy to Cloudflare** button above needs no terminal, Node.js or git: a C
 a free GitHub account. It copies the code into your GitHub account, makes the database, and deploys.
 You sign in on the `workers.dev` address it gives with a setup password you choose on Cloudflare's
 page, then connect your domain from **Global settings → Your domain** with one Cloudflare key.
-File storage, card payments, shipping, email and updates aren't set up from the app yet. Step by
+Card payments, shipping, email, the bot check and file storage are then set up from the app with that
+key (not yet tried on a real account); updates aren't built yet. Step by
 step, with what has and hasn't been tested: [docs/install-one-click.md](docs/install-one-click.md).
 
 ## Requirements
@@ -239,7 +246,8 @@ Fourteen parts of the site are optional. Each has a switch in the admin under Se
 Features. **All are on by default except Customer-supplied garments and the Time clock**, which start off. Turning one off hides its pages in the admin menu (opening one
 of them directly shows a "this feature is turned off" page), and the server refuses its actions. Nothing
 is deleted — every table and row stays — so turning it back on brings everything back as it was. Each
-change is written to the audit log.
+change is written to the audit log. The setup questions (Settings → Setup questions) set these
+switches from plain answers about how the shop works ([docs/operations.md](docs/operations.md#setup-questions)).
 
 - **Storefront** — customers can browse shops and place orders online. Off: the install is back office
   only. Every shop address and the root domain show a short "Online ordering isn't available here." page
@@ -247,9 +255,9 @@ change is written to the audit log.
   and the server refuses a customer's order, card checkout and shipping-rate quote. Nothing in the admin
   is hidden: orders are entered there (Local sale), payment links and design proofs you email still work,
   and Publish, a shop's "ready" box and custom-domain setup keep working for when it is turned back on.
-- **Production** — embroidery production: Threads (and needle settings), Hoops, Designs and their stitch
-  files, Machines, Machine maintenance, Machine Files, the Run order (and its Start / Mark made on every
-  type of work), digitizing records, Abort reasons, the Run Times report and the send-agent relay.
+- **Run order and production** — the Run order (and its Start / Mark made on every type of work, not
+  only embroidery), and embroidery production: Threads (and needle settings), Hoops, Designs and their
+  stitch files, Machines, Machine maintenance, Machine Files, digitizing records, Abort reasons, the Run Times report and the send-agent relay.
   Off: orders are still moved through their stages by hand on the Orders page — including Mark
   manufactured, which uses up the blanks — no digitizing step or order-design upload is asked for, and the
   catalog health check stops flagging missing designs, hoops and stitch files.
@@ -350,7 +358,7 @@ accepted, so the check catches a clearly wrong state, not every possible mismatc
 | [docs/email.md](docs/email.md) | Cloudflare email or Resend, verifying your domain, which inbox gets what |
 | [docs/sales-tax.md](docs/sales-tax.md) | The rate and home state, prices with or without tax, what is taxed, the reports |
 | [docs/tax-packet.md](docs/tax-packet.md) | The printable packet for your accountant: expenses by Schedule C line, sales & use tax, revenue, cost of goods, first-year decisions |
-| [docs/operations.md](docs/operations.md) | The morning roll-up, backups and restoring, migrations, upgrading, users and roles, the reports and the QuickBooks export |
+| [docs/operations.md](docs/operations.md) | The setup questions, the morning roll-up, backups and restoring, migrations, upgrading, users and roles, the reports and the QuickBooks export |
 | [docs/desktop.md](docs/desktop.md) | The desktop version: what it leaves out, where its data is, backups, building it |
 | [docs/architecture.md](docs/architecture.md) | How a request flows, the files, the data, the security model |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running the tests, how they're written, the rules the code keeps |

@@ -126,9 +126,17 @@ expected, not confirmed):
    ([operations.md](operations.md#users-and-roles)), and change your password under
    Settings → Change password.
 2. **Turn on two-step sign-in**: Settings → Security (2FA).
-3. **Settings → Global settings.** The **Setup status** list at the top shows what's still missing.
-   While something required or recommended is missing, signing in opens this page first.
-   Fill in the Business profile, Region and Sales tax.
+3. **The setup questions open first.** On a new install (no orders, no settings saved yet),
+   signing in opens **Get started — Set up OpenDecoDesk for your shop**. It asks what you make and
+   how you work, a few plain questions at a time, then the details: your business and region, how
+   customers pay, sales tax, shipping, email and your prices. It shows every change before it saves
+   anything, and turns off the parts of the admin you said you don't use (nothing is deleted).
+   **Skip — I'll set things up myself** goes straight to Global settings instead, and the questions
+   don't open by themselves again. You can run them any time from Settings → Setup questions
+   ([operations.md](operations.md#setup-questions)).
+   After that, **Settings → Global settings** is the full page. The **Setup status** list at the top
+   shows what's still missing. While something required or recommended is missing, signing in opens
+   this page first. Check the Business profile, Region and Sales tax are filled in.
 4. **Make the images bucket public.** In the Cloudflare dashboard, give the bucket
    `opendecodesk-images` a public address: a custom domain (for example `images.myshop.com`) or
    the public development address R2 offers. (These are Cloudflare's screens; their wording isn't
@@ -143,6 +151,10 @@ expected, not confirmed):
    Stripe then shows a signing secret (`whsec_…`): run
    `npm run setup` again, answer `y` to Stripe, press Enter at the key (it's kept) and paste the
    signing secret. Until you do, card payments are charged but not recorded.
+   If you gave the installer a Cloudflare API token, you can do this from the app instead: paste the
+   Stripe secret key in the setup questions (How customers pay), and the app checks it, makes this
+   webhook for you and saves both values. The same goes for the Shippo and Resend keys, the bot check
+   and file storage. See [accounts-and-keys.md](accounts-and-keys.md#setting-keys-from-the-app).
 7. **Create your first shop** — [shops-and-domains.md](shops-and-domains.md).
 8. **Set up backups** — [operations.md](operations.md).
 

@@ -92,6 +92,9 @@ export const PERMISSION_AREAS = [
     { hash: "taxpacket", label: "Tax packet", fns: [["reports.taxpacket", "Printable tax packet for the accountant"]] } ] },
   { key: "settings", label: "Settings", items: [
     { hash: "settings", label: "Global settings", fns: [["settings.global", "Global settings"]] },
+    // Get started (phase 11): the setup questions are Global settings' own function, so this item has no switch or
+    // level of its own (`follows`: the Roles screen shows it under Global settings; the function stays that item's).
+    { hash: "getstarted", label: "Setup questions", fns: [["settings.global", "Global settings"]], follows: "settings" },
     { hash: "vendors", label: "Vendor integrations", fns: [["settings.vendors", "Vendor connections"]] },
     { hash: "comms", label: "Communications", fns: [["settings.comms", "Customer communications"]] },
     { hash: "orphans", label: "Orphaned images", fns: [["settings.orphans", "Orphaned images"]] },
@@ -112,7 +115,8 @@ export const EVERYWHERE_FNS = [["costs.view", "Money, costs and margins (everywh
 export const PERM_FUNCTIONS = [];
 export const ITEM_OF_FN = Object.create(null);
 export const MENU_OF_ITEM = Object.create(null);
-for (const m of PERMISSION_AREAS) for (const it of m.items) { MENU_OF_ITEM[it.hash] = m.key; for (const [k] of it.fns) { PERM_FUNCTIONS.push(k); ITEM_OF_FN[k] = it.hash; } }
+// A function belongs to the first item that lists it: an item that `follows` another shares that one's function.
+for (const m of PERMISSION_AREAS) for (const it of m.items) { MENU_OF_ITEM[it.hash] = m.key; for (const [k] of it.fns) if (!ITEM_OF_FN[k]) { PERM_FUNCTIONS.push(k); ITEM_OF_FN[k] = it.hash; } }
 for (const [k] of EVERYWHERE_FNS) PERM_FUNCTIONS.push(k);
 const isEverywhere_ = (fn) => EVERYWHERE_FNS.some(([k]) => k === fn);
 // A role saved before costs.view left Home has no `costsApart` mark: there, Home hidden (its item or its menu) still
@@ -300,12 +304,17 @@ const BY_FN = {
   "settings.global": {
     read: ["getGlobalSettings", "getFeatures", "getBusinessProfile", "getLocaleSettings", "getSalesTaxSettings", "getShipFromAddress", "getSetupStatus",
       "getRushSettings", "getEmailSettings", "getDecorationSettings", "getDigitalSettings", "getDiscountRules", "getGiftCardSettings", "previewCustomerEmail", "samplePdf", "getAccountingSettings",
-      "getTermsSettings"],
+      "getTermsSettings", "getSetupWizard",
+      "getServiceKeysStatus"],   // which service keys are set (mode and last 4 at most, never a key) — phase 11
     edit: ["saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
       "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
       "updateDecorationSettings", "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
       "updateDiscountRules", "updateGiftCardSettings", "updateTermsSettings",
-      "updateCapacitySettings"] },   // Global settings → Scheduling (phase 9)
+      "updateCapacitySettings",   // Global settings → Scheduling (phase 9)
+      "saveSetupWizard"],   // Settings → Setup questions (phase 11): the draft; its Apply is saveGlobalSettingsAll
+    // Set service keys (phase 11): Stripe, Shippo, Resend, Turnstile, R2, the mailbox key and the Cloudflare key, saved
+    // as Worker secrets after the password is asked again. Full only: Admin by default.
+    full: ["saveServiceKey"] },
   "settings.vendors": {
     read: ["vendorDirectorySearch", "vendorDirectoryEndpoints"],
     edit: ["saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks"],

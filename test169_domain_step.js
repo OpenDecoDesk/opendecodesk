@@ -47,8 +47,8 @@ function cloudflare() {
   const perms = JSON.parse(link.searchParams.get("permissionGroupKeys"));
   ok("it opens Cloudflare's own token page with the permissions filled in, for every account and zone, named for the app", link.origin === "https://dash.cloudflare.com" && link.pathname === "/profile/api-tokens" &&
     link.searchParams.get("accountId") === "*" && link.searchParams.get("zoneId") === "all" && link.searchParams.get("name") === "OpenDecoDesk");
-  ok("…asking for Workers scripts and routes, the zone, its DNS and R2 — nothing about billing, members or other keys",
-    perms.map(p => p.key + ":" + p.type).sort().join() === "dns:edit,workers_r2:edit,workers_routes:edit,workers_scripts:edit,zone:read" && !/billing|api_tokens|member/.test(link.search));
+  ok("…asking for Workers scripts and routes, the zone, its DNS, R2 and Turnstile — nothing about billing, members or other keys",
+    perms.map(p => p.key + ":" + p.type).sort().join() === "challenge_widgets:edit,dns:edit,workers_r2:edit,workers_routes:edit,workers_scripts:edit,zone:read" && !/billing|api_tokens|member/.test(link.search));
   ok("the address it is opened on names the Worker and the account; nothing else does", JSON.stringify(S.workersDevParts("OpenDecoDesk.Someone.workers.dev.")) === '{"worker":"opendecodesk","account":"someone"}' &&
     ["admin.myshop.com", "a.b.c.workers.dev", "someone.workers.dev", "x.someone.workers.dev.evil.com"].every(h => S.workersDevParts(h) === null));
   ok("a domain is read the way people type it", S.cleanDomain(" https://www.MyShop.com/shop ") === "myshop.com" && S.cleanDomain("myshop") === "" && S.cleanDomain("my shop.com") === "");

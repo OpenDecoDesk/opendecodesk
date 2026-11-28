@@ -4278,6 +4278,136 @@ export async function listShopWizards(db) {
     return { orgId: r.key.slice("shopWizard:".length), step: v.step || "", done: !!v.done, updatedAt: v.updatedAt || "" }; });
 }
 
+// ---- Get started: the setup questions (admin → Settings → Setup questions; phase 11) ------------------------------
+// One global_settings key, 'setupWizard': where the questions are and what was answered, so the owner can stop at any
+// screen and come back. It is working state, not settings: Apply writes the real settings through Global settings →
+// Save (orders.js saveGlobalSettingsAll), with buildSetupWizard's statement in the same batch, so "applied" is never
+// on record unless the settings were saved. No service key, password or token is ever kept here (refused below).
+//   { v, step, preset, answers, visited, skipped, created: { clientId: serverId }, startedAt, startedBy, updatedAt,
+//     appliedAt, appliedBy, appliedAnswers, lastAppliedAt, dismissedAt, dismissedBy }
+const SETUP_WIZARD_MAX_ = 100000;   // characters of JSON
+// What the page may send, and what only the server writes (sent back as it was read: ignored).
+const SETUP_WIZARD_DRAFT_KEYS_ = ["v", "step", "preset", "answers", "visited", "skipped", "created"];
+const SETUP_WIZARD_SERVER_KEYS_ = ["startedAt", "startedBy", "updatedAt", "appliedAt", "appliedBy", "appliedAnswers", "lastAppliedAt", "dismissedAt", "dismissedBy"];
+// Field names and values that would mean a secret was put in the answers. Keys are set on the Worker (saveServiceKey),
+// never here: a draft holding one is refused, not cleaned, so the page finds out.
+const SETUP_WIZARD_SECRET_NAME_ = /^(mailbox|key|secret|token|apikey|secretkey|sitekey|webhooksecret)$|password|passwd|secret|apikey|apitoken/i;
+const SETUP_WIZARD_SECRET_VALUE_ = /^\s*(sk|rk|pk)_(test|live)_|^\s*whsec_|^\s*shippo_(test|live)_|^\s*re_[A-Za-z0-9_]{16,}\s*$/;
+const setupWizardRefuse_ = (message) => { throw Object.assign(new Error(message), { userFacing: true }); };
+function setupWizardCheckSecrets_(v, depth = 0) {
+  if (depth > 12) setupWizardRefuse_("The setup answers are nested too deeply to save.");
+  if (typeof v === "string") { if (SETUP_WIZARD_SECRET_VALUE_.test(v)) setupWizardRefuse_("A service key can't be kept in the setup answers. Keys are saved on the server, under Service keys."); return; }
+  if (!v || typeof v !== "object") return;
+  for (const [k, x] of Object.entries(v)) {
+    if (!Array.isArray(v) && SETUP_WIZARD_SECRET_NAME_.test(k)) setupWizardRefuse_(`"${String(k).slice(0, 40)}" can't be kept in the setup answers: keys and passwords are never saved here.`);
+    setupWizardCheckSecrets_(x, depth + 1);
+  }
+}
+// The client ids → server ids of the records Apply made (machines, capacity hours, supplies): kept across saves, so
+// a retry or a re-run never makes a record twice.
+function setupWizardCreated_(cur, sent) {
+  const out = Object.assign({}, cur && typeof cur === "object" && !Array.isArray(cur) ? cur : {});
+  if (sent == null) return out;
+  if (typeof sent !== "object" || Array.isArray(sent)) setupWizardRefuse_("That isn't a valid list of records made.");
+  for (const [cid, id] of Object.entries(sent)) {
+    if (!/^[\w:.-]{1,60}$/.test(cid) || !(typeof id === "number" && Number.isFinite(id) || typeof id === "string" && id.length <= 80)) setupWizardRefuse_("That isn't a valid list of records made.");
+    out[cid] = id;
+  }
+  return out;
+}
+const setupWizardSize_ = (state) => {
+  const json = JSON.stringify(state);
+  if (json.length > SETUP_WIZARD_MAX_) setupWizardRefuse_("The setup answers are too large to save.");
+  return json;
+};
+export async function getSetupWizard(db) {
+  const v = tryParse_(await getSettingRaw(db, "setupWizard"), null);
+  return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+}
+// Saves the draft (Back, Next, a rail jump, Save & exit), or with opts.dismiss records "Skip — I'll set things up
+// myself" (and the one-time card on Global settings), or with opts.restart starts the questions again. Once applied,
+// a save may only note the records made and where the page is; the answers change only after a restart (whose
+// draft is the new one, the last Apply kept as lastAppliedAt). `by` is who is saving. Returns the stored state.
+export async function saveSetupWizard(db, state, { dismiss = false, restart = false, by = "" } = {}) {
+  const sent = state == null && (dismiss || restart) ? {} : state;
+  if (!sent || typeof sent !== "object" || Array.isArray(sent)) setupWizardRefuse_("Nothing to save.");
+  const unknown = Object.keys(sent).filter(k => !SETUP_WIZARD_DRAFT_KEYS_.includes(k) && !SETUP_WIZARD_SERVER_KEYS_.includes(k));
+  if (unknown.length) setupWizardRefuse_(`"${String(unknown[0]).slice(0, 40)}" isn't part of the setup answers.`);
+  const draft = {};
+  for (const k of SETUP_WIZARD_DRAFT_KEYS_) if (sent[k] !== undefined) draft[k] = sent[k];
+  setupWizardCheckSecrets_(draft);
+  if (draft.step !== undefined && (typeof draft.step !== "string" || draft.step.length > 80)) setupWizardRefuse_("That isn't a step of the setup questions.");
+  if (draft.preset !== undefined && draft.preset !== null && (typeof draft.preset !== "string" || draft.preset.length > 60)) setupWizardRefuse_("That isn't one of the common setups.");
+  if (draft.answers !== undefined && draft.answers !== null && (typeof draft.answers !== "object" || Array.isArray(draft.answers))) setupWizardRefuse_("Those aren't setup answers.");
+  for (const k of ["visited", "skipped"]) if (draft[k] !== undefined && !(Array.isArray(draft[k]) && draft[k].every(x => typeof x === "string" && x.length <= 80))) setupWizardRefuse_("That isn't a list of steps.");
+  const now = new Date().toISOString(), who = String(by || "").slice(0, 200);
+  let cur = await getSetupWizard(db);
+  if (restart) {
+    const last = cur && (cur.appliedAt || cur.lastAppliedAt) || null;
+    cur = { v: 1, startedAt: now, startedBy: who, created: cur && cur.created || {}, lastAppliedAt: last, appliedAt: null, appliedBy: "", appliedAnswers: null, dismissedAt: null, dismissedBy: "" };
+  } else if (cur && cur.appliedAt) {
+    const changed = ["answers", "preset"].filter(k => draft[k] !== undefined && JSON.stringify(draft[k]) !== JSON.stringify(cur[k] === undefined ? null : cur[k]));
+    if (changed.length && !dismiss) setupWizardRefuse_("These setup answers were already applied. Start the questions again to change them.");
+  }
+  const next = Object.assign({ v: 1, startedAt: now, startedBy: who, appliedAt: null, appliedBy: "", appliedAnswers: null, dismissedAt: null, dismissedBy: "" }, cur || {});
+  for (const k of ["v", "step", "preset", "answers", "visited", "skipped"]) if (draft[k] !== undefined) next[k] = draft[k];
+  next.created = setupWizardCreated_(next.created, draft.created);
+  if (dismiss) { next.dismissedAt = now; next.dismissedBy = who; }
+  next.updatedAt = now;
+  const json = setupWizardSize_(next);
+  await setSettingRaw(db, "setupWizard", json);
+  return JSON.parse(json);
+}
+// The `setupWizard` section of Global settings → Save: { preset, answers } as applied. Returns { value, stmts } for the
+// same db.batch as the settings it applied, recording appliedAt / appliedBy / appliedAnswers (the draft kept).
+export async function buildSetupWizard(db, v, { by = "" } = {}) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) setupWizardRefuse_("Those aren't setup answers.");
+  const answers = v.answers === undefined ? null : v.answers;
+  if (answers !== null && (typeof answers !== "object" || Array.isArray(answers))) setupWizardRefuse_("Those aren't setup answers.");
+  if (v.preset !== undefined && v.preset !== null && (typeof v.preset !== "string" || v.preset.length > 60)) setupWizardRefuse_("That isn't one of the common setups.");
+  setupWizardCheckSecrets_({ answers, preset: v.preset });
+  const now = new Date().toISOString(), cur = await getSetupWizard(db);
+  const value = Object.assign({ v: 1, startedAt: now, startedBy: String(by || "").slice(0, 200), created: {}, dismissedAt: null, dismissedBy: "" }, cur || {}, {
+    appliedAt: now, appliedBy: String(by || "").slice(0, 200), appliedAnswers: answers,
+    preset: v.preset !== undefined ? v.preset : (cur && cur.preset) || null, updatedAt: now });
+  if (answers !== null && (!cur || cur.answers === undefined || cur.answers === null)) value.answers = answers;
+  const json = setupWizardSize_(value);
+  return { value, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('setupWizard', ?)").bind(json)] };
+}
+// Counts for the review page's "turning this off" warnings. Each is its own query, and a database from before the
+// table answers null for that count rather than failing the page.
+export async function setupWizardInUse_(db) {
+  const one = async (sql, pick) => { try { const r = await db.prepare(sql).first(); return pick(r || {}); } catch { return null; } };
+  const n = (r) => Number(r.n) || 0;
+  const products = async () => {
+    try {
+      const rows = (await db.prepare("SELECT decorationType AS t, count(*) AS n FROM products WHERE decorationType <> '' GROUP BY decorationType").all()).results || [];
+      const out = {}; for (const r of rows) out[r.t] = Number(r.n) || 0; return out;
+    } catch { return null; }
+  };
+  const [giftCards, quotes, discountCodes, campaigns, net30Unpaid, digitalProducts, productsByType, ownGarmentOrders, openTimeEntries] = await Promise.all([
+    one("SELECT count(*) AS n, COALESCE(sum(balanceCents), 0) AS c FROM gift_cards WHERE status = 'active' AND balanceCents > 0", r => ({ count: n(r), balanceCents: Number(r.c) || 0 })),
+    one("SELECT count(*) AS n FROM estimates WHERE status IN ('sent', 'changes')", n),
+    one("SELECT count(*) AS n FROM discount_codes WHERE active = 1 AND (expiresOn IS NULL OR expiresOn = '' OR expiresOn >= date('now'))", n),
+    one("SELECT count(*) AS n FROM email_campaigns WHERE status IN ('scheduled', 'sending')", n),
+    one("SELECT count(*) AS n FROM orders WHERE net30 = 1 AND paid = 0 AND voidedAt IS NULL", n),
+    one("SELECT count(*) AS n FROM products WHERE digital = 1 AND visible = 1", n),
+    products(),
+    one("SELECT count(DISTINCT o.orderId) AS n FROM orders o JOIN order_items i ON i.orderId = o.orderId WHERE i.customerOwned = 1 AND o.voidedAt IS NULL AND o.completedAt IS NULL", n),
+    one("SELECT count(*) AS n FROM time_entries WHERE endedAt IS NULL AND voidedAt IS NULL", n),
+  ]);
+  return { giftCards, quotes, discountCodes, campaigns, net30Unpaid, digitalProducts, productsByType, ownGarmentOrders, openTimeEntries };
+}
+// A new install, where the questions open on their own after sign-in: no Features ever saved, no order, and the
+// questions never started, applied or skipped. Any doubt (a read failing) counts as not new.
+export async function setupWizardFresh_(db) {
+  try {
+    if (await getSettingRaw(db, "features") != null) return false;
+    if (await getSettingRaw(db, "setupWizard") != null) return false;
+    return !(await db.prepare("SELECT 1 AS x FROM orders LIMIT 1").first());
+  } catch { return false; }
+}
+
 // Links every color × size of a product to ONE blank, replacing the product's links (the wizard's "this product is
 // made from that blank"). Names match ignoring case and spaces, as the product form's autoPick does; a product
 // without colors (productColors = [""]) takes the blank's unnamed color, else its first; a one-size product
@@ -4730,8 +4860,8 @@ const LEGACY_SHIP_FROM_ENV = { name: "SHIP_FROM_NAME", street1: "SHIP_FROM_STREE
 export const FEATURES = [
   { key: "storefront", label: "Storefront",
     description: "Customers can browse shops and place orders online. Off: every shop address and the main address show a short “online ordering isn't available” page, and the site is back office only — orders are entered in the admin, and payment links and design proofs you send still work." },
-  { key: "production", label: "Production",
-    description: "Embroidery production: threads, hoops, designs and their stitch files, machines, Machine Files, Run Order and the Run Times report. Off: orders are still moved through their stages by hand on the Orders page, and no digitizing step or design is asked for." },
+  { key: "production", label: "Run order and production",
+    description: "The Run order and Run times for every decoration type, and for embroidery the threads, hoops, designs and their stitch files, machines and Machine Files. Off: orders are still moved through their stages by hand on the Orders page, and no digitizing step or design is asked for." },
   { key: "bookkeeping", label: "Bookkeeping",
     description: "Expenses and receipts, Accounts & money, Reconcile, and Periods & Export (closing months, the accountant export). Off: payments on orders, the Revenue and Sales Tax reports and Stripe fees stay; months closed earlier stay locked." },
   { key: "shipping", label: "Shipping",

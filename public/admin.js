@@ -876,6 +876,25 @@ async function adminRoute() {
   if (raw === "users") { renderUsers(app); return; }
   // Global Settings lives in the Settings menu (#settings); the old #catalog/settings link still works.
   if (raw === "settings" || raw === "catalog/settings") { renderGlobalSettings(app); return; }
+  // #settings/<section> (the setup questions' "Open the full settings" links): Global settings, scrolled to that
+  // section's heading (id="gs-<section>").
+  { const gsSection = raw.match(/^settings\/([A-Za-z]+)$/);
+    if (gsSection) { window._gScrollTo = "gs-" + gsSection[1]; renderGlobalSettings(app); return; } }
+  // Settings → Setup questions (phase 11): "Get started", #getstarted or #getstarted/<step>, its own two scripts loaded the
+  // first time (ensureGetStartedPage_: the model, then the screens).
+  if (raw === "getstarted" || raw.startsWith("getstarted/")) {
+    const step = raw.startsWith("getstarted/") ? raw.slice("getstarted/".length) : "";
+    try { await ensureGetStartedPage_(); }
+    catch (e) {
+      adminSetHash(raw);
+      document.title = adminTitle_("Setup questions");
+      app.innerHTML = adminPageHead_("Setup questions") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
+      return;
+    }
+    if (!/^getstarted(\/|$)/.test(location.hash.replace(/^#\/?/, ""))) return;
+    await renderGetStarted(app, decodeURIComponent(step));
+    return;
+  }
   // A new shop is made with the New shop setup wizard; the old form's address leads there.
   if (raw === "catalog/new-org" || raw === "wizard/new") { await renderShopWizard(app, null); return; }
   const wizardMatch = raw.match(/^wizard\/([^/]+)(\/products)?$/);
@@ -1736,7 +1755,7 @@ async function loadAdminOrgList(){
       _adminJustSignedIn = false;
       // The address may still point at a page the last person had open; if this user's role can't use it, start at Orders.
       if (!adminCanOpen_(location.hash)) adminSetHash(adminFirstPage_());
-      if (adminCan_("settings.global", "edit")) await openSettingsIfSetupIncomplete_();
+      if (adminCan_("settings.global", "edit")) await openGetStartedOrSettings_();
     }
     // Now authed — route to wherever the hash points (empty/picker/orders all land on the unified
     // Orders page; a deep link like #machines goes there).
@@ -1749,20 +1768,72 @@ async function loadAdminOrgList(){
   }
 }
 
-// Straight after signing in: when the install still has something required or recommended that
-// isn't set (Global settings → Setup status), open Global settings instead of Orders. Only from
-// the plain landing address — a link to a particular page still goes to that page — and a
-// failure here never gets in the way of signing in.
-async function openSettingsIfSetupIncomplete_(){
+// Straight after signing in (phase 11): a new install (nothing saved yet: no feature switches, no orders, the setup
+// questions never opened) opens the setup questions, #getstarted. Setup questions started but not applied or skipped:
+// no redirect, Home and Global settings show a banner instead. Otherwise, when the install still has something
+// required or recommended that isn't set (Global settings → Setup status), open Global settings instead of Orders.
+// Only from the plain landing address — a link to a particular page still goes to that page — and a failure here
+// never gets in the way of signing in (an older server without the setup questions: today's behaviour).
+async function openGetStartedOrSettings_(){
   const raw = location.hash.replace(/^#\/?/, "");
   if (raw && raw !== "picker" && raw !== "orders" && raw !== "home") return;
   if (!adminCanOpen_("settings")) return;   // only an admin can finish it there
+  const gs = await getStartedInfo_(true);
+  if (gs && gs.fresh === true && !gs.state) { adminSetHash("getstarted"); return; }
+  if (gs && gs.state && gs.state.startedAt && !gs.state.appliedAt && !gs.state.dismissedAt) return;
   try{
     const res = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({action: "getSetupStatus", key: adminKey}) });
     const data = await res.json();
     if (res.ok && data && data.status === "ok" && data.summary && (data.summary.required > 0 || data.summary.recommended > 0)) adminSetHash("settings");
   }catch(e){ /* the Orders page it is */ }
+}
+// The setup questions' state (getSetupWizard: { state, fresh, inUse, ready }), read at most once a minute (force: now).
+// null when it can't be read (a role without settings.global, an older server). Never throws.
+let _getStartedInfo = null, _getStartedInfoAt = 0;
+async function getStartedInfo_(force){
+  if (!adminCan_("settings.global", "read")) return null;
+  if (!force && _getStartedInfo && Date.now() - _getStartedInfoAt < 60000) return _getStartedInfo;
+  try{
+    const res = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ action: "getSetupWizard", key: adminKey }) });
+    const data = await res.json();
+    _getStartedInfo = res.ok && data && data.status === "ok" ? { state: data.state || null, fresh: data.fresh === true, inUse: data.inUse || null, ready: data.ready || {} } : null;
+  }catch(e){ _getStartedInfo = null; }
+  _getStartedInfoAt = Date.now();
+  return _getStartedInfo;
+}
+// Home and Global settings: a one-line banner while the setup questions are started but not applied ("Finish the setup
+// questions"). On Global settings (where: "settings") also, for an install that was set up before the questions existed
+// (never started, not new), a one-time card that can be dismissed, and for whoever can change settings, the "Run the
+// setup questions again" button. Drawn into the box with that id; nothing when there's nothing to say.
+async function drawGetStartedBox_(boxId, where){
+  const box = document.getElementById(boxId);
+  if (!box || !adminCan_("settings.global", "read")) return;
+  const gs = await getStartedInfo_(false);
+  if (!box.isConnected) return;
+  const st = gs && gs.state, edit = adminCan_("settings.global", "edit");
+  const started = !!(st && st.startedAt && !st.appliedAt && !st.dismissedAt);
+  let html = "";
+  if (started && edit) {
+    // Which of the four steps the saved screen is in ("types", "f:…", "d:…", "review": the screens' ids).
+    const s = String(st.step || ""), at = /^f:/.test(s) ? 2 : /^d:/.test(s) ? 3 : /^(review|apply)/.test(s) ? 4 : 1;
+    html = `<div class="gs-banner" role="status"><span>Finish the setup questions. You're on step ${at} of 4.</span>
+      <a class="admin-btn" href="#getstarted">Continue</a></div>`;
+  } else if (where === "settings" && gs && !st && !gs.fresh && edit) {
+    html = `<div class="gs-card" id="gsNewCard"><div><strong>New: answer a few questions to tidy up your menus.</strong>
+      <div class="admin-note" style="margin:4px 0 0;">Say what you make and how you work. Pages you don't use go away. Nothing is deleted.</div></div>
+      <div class="gs-card-actions"><a class="admin-btn" href="#getstarted">Answer the questions</a>
+      <button type="button" class="admin-btn admin-btn-secondary" id="gsNewCardDismiss">No thanks</button></div></div>`;
+  }
+  if (where === "settings" && edit && gs) html += `<div class="gs-again"><a class="admin-btn admin-btn-secondary" href="#getstarted" id="gsRunAgain">Run the setup questions again</a></div>`;
+  box.innerHTML = html;
+  const dismiss = box.querySelector("#gsNewCardDismiss");
+  if (dismiss) dismiss.addEventListener("click", async () => {
+    dismiss.disabled = true;
+    try { await hoopApi_({ action: "saveSetupWizard", dismiss: true }); _getStartedInfo = null; const card = box.querySelector("#gsNewCard"); if (card) card.remove(); }
+    catch (e) { dismiss.disabled = false; showToast("Couldn't save that: " + e.message, true); }
+  });
 }
 
 function renderPickerOrgButtons(panel){
@@ -1933,6 +2004,7 @@ async function renderHome(app){
   const shown = homeShown_();
   app.innerHTML = `
     ${adminPageHead_("Home")}
+    <div id="gsHomeBox" style="max-width:980px;margin:0 auto;"></div>
     <div class="admin-panel home-dash" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;">
         <h2 style="font-size:20px;margin:0;">Dashboard</h2>
@@ -1952,6 +2024,7 @@ async function renderHome(app){
       ${shown.some(k => k !== "orders") ? `<div id="homeMoney"></div>` : ""}
     </div>`;
   document.getElementById("homeCog").onclick = () => homeLayoutModal_(app);
+  drawGetStartedBox_("gsHomeBox", "home");   // the setup questions' "Finish" banner (phase 11), on its own
   if (!shown.length) return;
   document.getElementById("homeRefresh").onclick = () => loadHome_(true);
   await loadHome_(false);
@@ -2345,7 +2418,7 @@ const ADMIN_NAV_GROUPS = [
     ["salesby", "Sales by…"], ["profit", "Profit per job"], ["giftliability", "Gift card liability"], ["cogs", "Inventory & COGS"], ["runreport", "Run times"], ["books", "Periods & export"],
     ["quickbooks", "QuickBooks export"], ["taxpacket", "Tax packet"] ]},
   { label: "Settings", items: [
-    ["settings", "Global settings"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
+    ["settings", "Global settings"], ["getstarted", "Setup questions"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
     ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Security (2FA)"], ["password", "Change password"],
     { action: "navSignOut_", label: "Sign out" }, { action: "navSignOutEverywhere_", label: "Sign out everywhere" },
   ]},
@@ -2374,7 +2447,7 @@ const ADMIN_PAGE_FEATURE = {
   capacity: "scheduling", supplies: "supplies", timesheets: "timeClock",
 };
 // Names for the "turned off" page; replaced by the server's own list once Global settings has loaded it.
-let FEATURE_LABELS_ = { storefront: "Storefront", production: "Production", bookkeeping: "Bookkeeping", shipping: "Shipping", designVerification: "Design approval", digital: "Digital products", quotes: "Quotes", discounts: "Discount codes", giftCards: "Gift cards", emailCampaigns: "Email campaigns", ownGarments: "Customer-supplied garments", scheduling: "Scheduling and capacity", supplies: "Supplies stock", timeClock: "Time clock" };
+let FEATURE_LABELS_ = { storefront: "Storefront", production: "Run order and production", bookkeeping: "Bookkeeping", shipping: "Shipping", designVerification: "Design approval", digital: "Digital products", quotes: "Quotes", discounts: "Discount codes", giftCards: "Gift cards", emailCampaigns: "Email campaigns", ownGarments: "Customer-supplied garments", scheduling: "Scheduling and capacity", supplies: "Supplies stock", timeClock: "Time clock" };
 function adminFeatureOn_(key){ return typeof featureOn_ !== "function" || featureOn_(key); }
 function adminPageFeature_(hash){ return ADMIN_PAGE_FEATURE[String(hash || "").replace(/^#\/?/, "").split("/")[0]] || ""; }
 function adminPageOn_(hash){ const f = adminPageFeature_(hash); return !adminDesktopHides_(hash) && (!f || adminFeatureOn_(f)) && decorationPageOn_(hash); }
@@ -2522,7 +2595,7 @@ function decorationSettingsHtml_(info){
   };
   const rows = reg.map(t => gFeatureRowHtml_(t.key, { label: t.label || decorationLabel_(t.key), desc: escapeHtml(DECO_TYPE_TEXT_[t.key] || ""),
     checked: on.has(t.key), panel: panelFor(t.key), cls: "gDecoType" })).join("");
-  return `<h2 style="margin:22px 0 6px;">Decoration types</h2>
+  return `<h2 id="gs-decoration" style="margin:22px 0 6px;">Decoration types</h2>
         <div class="admin-note" style="margin-bottom:10px;">Tick the kinds of work you do. The Run order, graphics, products, quotes and the shop pages show only these. Unticking one hides it from the pickers; nothing is deleted, and orders and graphics that already use it stay as they are (marked “switched off”). Prices are per piece unless they say otherwise.</div>
         <div id="gDecoration">${rows}</div>`;
 }
@@ -2865,7 +2938,7 @@ function globalFeaturesHtml_(c){
     rows.push(gFeatureRowHtml_("suppliers", { label: "Supplier connections", cls: "gProgramFeature", checked: !!c.suppliersOn, panel: gSuppliersPanelHtml_(!!c.suppliersOn),
       desc: "A supplier's live product data and prices (PromoStandards), ordering blanks from it from Blanks to order, and its shipment notices." }));
   }
-  return `<h2 style="margin:22px 0 6px;">Features</h2>
+  return `<h2 id="gs-features" style="margin:22px 0 6px;">Features</h2>
         <div class="admin-note" style="margin-bottom:10px;">Tick what you use; each one opens to show what it needs. Turning one off hides its pages and stops its actions; nothing is deleted, and turning it back on brings everything back as it was. Stock of blanks and transfers, and cost of goods, are always on — making an order uses them.${c.desktop ? "" : `<br>
           <strong>Storefront</strong> is the one switch that hides nothing here: with it off, customers see an “online ordering isn't available” page on every shop address, and you keep entering orders, sending payment links and design proofs, and using Publish, a shop's “ready” box and its custom domain exactly as before (they only matter once it's back on).`}</div>
         <div id="gFeatures">${rows.join("")}</div>`;
@@ -3097,6 +3170,8 @@ function adminCanOpenPage_(hash){
   if (page === "capacity") return adminCan_("scheduling.plan", "read");
   if (page === "supplies") return adminCan_("supplies.stock", "read");
   if (page === "timesheets") return adminCan_("time.manage", "read");
+  // Settings → Setup questions (phase 11, #getstarted): whoever can read Global settings sees the answers; Apply needs edit.
+  if (page === "getstarted") return adminCan_("settings.global", "read");
   // The one Run order is for a role that has the production queue or the transfer queue (#runtransfer is the DTF filter).
   if (page === "runorder" || page === "runtransfer") return adminCan_("run.queue", "read") || adminCan_("transfer.queue", "read");
   return adminItemOn_(adminPageItem_(hash));
@@ -8905,6 +8980,24 @@ function ensureFloorPage_(page){
   });
   return _floorPagePromises[page];
 }
+// Settings → Setup questions (phase 11, #getstarted) is two scripts, loaded the first time it is opened, in order:
+// public/admin-getstarted-model.js (the questions, presets and the payload they make: window.__getStarted, no DOM),
+// then public/admin-getstarted.js (the screens: renderGetStarted(app, step)).
+let _getStartedPagePromise = null;
+function ensureGetStartedPage_(){
+  if (typeof window.renderGetStarted === "function" && window.__getStarted) return Promise.resolve();
+  const load = (src) => new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = src;
+    sc.onload = () => resolve();
+    sc.onerror = () => { sc.remove(); reject(new Error("Couldn't load the setup questions")); };
+    document.head.appendChild(sc);
+  });
+  if (!_getStartedPagePromise) _getStartedPagePromise = (window.__getStarted ? Promise.resolve() : load("/admin-getstarted-model.js"))
+    .then(() => typeof window.renderGetStarted === "function" ? null : load("/admin-getstarted.js"))
+    .catch(e => { _getStartedPagePromise = null; throw e; });
+  return _getStartedPagePromise;
+}
 // Reports → Sales by…, Profit per job and Gift card liability (phase 8) are public/admin-salesreports.js, loaded the same
 // way: it defines renderSalesBy(app), renderProfitReport(app) and renderGiftCardLiability(app).
 let _salesReportsPagePromise = null;
@@ -11631,6 +11724,9 @@ async function renderShopWizard(app, orgId, opts){
     adminSetHash("wizard/new");
     _wiz.state = { v: 1, step: "name", completed: [], products: [], answers: {} };
   }
+  // The Global payment methods and the setup questions' state, before the first screen (the Payment and Decoration
+  // steps read them). A failed read narrows nothing.
+  await wizLoad_("globals").catch(() => {});
   wizDraw_();
 }
 
@@ -11736,8 +11832,25 @@ async function wizLoad_(...what){
     threads: () => threadApi_({ action: "listThreads" }).then(r => r.threads || []),
     pricing: () => hoopApi_({ action: "getPricingSettings" }).then(r => r.pricing || {}),
     brandRules: () => hoopApi_({ action: "getBrandRules" }).then(r => r.rules || {}),
-    categories: () => loadProductCategories_().then(() => true) };
-  await Promise.all(need.map(k => get[k]().then(v => { d[k] = v; }, () => { d[k] = k === "pricing" || k === "brandRules" ? {} : []; })));
+    categories: () => loadProductCategories_().then(() => true),
+    globals: wizGlobals_ };
+  await Promise.all(need.map(k => get[k]().then(v => { d[k] = v; }, () => { d[k] = k === "pricing" || k === "brandRules" || k === "globals" ? {} : []; })));
+}
+// What the wizard needs from the install's own settings (read with settings.global read; without it, or when a read
+// fails, nothing is narrowed): the Global payment-method boxes (`payments`, null when unknown) and whether the setup
+// questions (Get started, #getstarted) were applied (`setupApplied`).
+async function wizGlobals_(){
+  if (!adminCan_("settings.global", "read")) return { payments: null, setupApplied: false };
+  const [payments, setupApplied] = await Promise.all([
+    hoopApi_({ action: "getGlobalSettings" }).then(r => ((r && r.globalSettings) || {}).enabledPayments || {}, () => null),
+    hoopApi_({ action: "getSetupWizard" }).then(r => !!(r && r.state && r.state.appliedAt), () => false)]);
+  return { payments, setupApplied };
+}
+// The payment methods the shop's Payment step offers: those Global settings → Payment methods leaves on (each is on
+// unless saved as false). A shop can't turn on a method that's off for every shop (catalog.js computeEnabledPayments).
+function wizPaymentsOn_(){
+  const g = (_wiz && _wiz.data && _wiz.data.globals && _wiz.data.globals.payments) || {};
+  return WIZ_PAYMENTS_.filter(([k]) => g[k] !== false);
 }
 // The shop's settings, saved whole (updateOrg replaces every field it's given), with changes on top.
 async function wizSaveOrg_(changes){
@@ -11817,7 +11930,9 @@ function wizScreen_(step){
     }
     case "decorate":
       return { title: "How will you decorate for this shop?", help: "This is the starting choice for every product — each one can still be different.",
-        html: wizDecoChoices_(a.decoration).map(([v, l, x]) => radio("wizDeco", v, l, (a.decoration || wizDecoDefault_()) === v, x)).join(""),
+        html: wizDecoChoices_(a.decoration).map(([v, l, x]) => radio("wizDeco", v, l, (a.decoration || wizDecoDefault_()) === v, x)).join("") +
+          // The types offered come from the setup questions once they were applied (they set decoration.types).
+          (_wiz.data.globals && _wiz.data.globals.setupApplied ? `<div class="wiz-note" id="wizDecoFromSetup">Picked up from your setup answers: these are the kinds of decoration you said you do. To change them, go to <a href="#getstarted">Settings → Setup questions</a>.</div>` : ""),
         save: async () => { a.decoration = picked("wizDeco")[0] || wizDecoDefault_(); return ""; } };
     case "delivery": {
       const list = o.deliveryOptions || [];
@@ -11845,12 +11960,17 @@ function wizScreen_(step){
         } };
     }
     case "payment": {
-      const ep = o.enabledPayments || {};
+      const ep = o.enabledPayments || {}, offer = wizPaymentsOn_(), off = WIZ_PAYMENTS_.filter(x => !offer.includes(x));
+      // Only the methods Global settings leaves on are offered; one that's off for every shop is named, not offered.
+      const offNote = off.length ? `<div class="wiz-note" id="wizPayOff">${escapeHtml(off.map(x => x[1]).join(", "))} ${off.length === 1 ? "is" : "are"} turned off for every shop. You can turn ${off.length === 1 ? "it" : "them"} on in Settings → Global settings → Payment methods.</div>` : "";
+      if (!offer.length) return { title: "How can customers pay?", help: "Every payment method is turned off for all shops. Turn one on in Settings → Global settings → Payment methods, then come back to this step.",
+        html: offNote, save: async () => "" };
       return { title: "How can customers pay?", help: "Card goes through Stripe; the others show your payment details after the order.",
-        html: WIZ_PAYMENTS_.map(([k, l]) => check("wizPay", k, l, ep[k] !== false)).join(""),
+        html: offer.map(([k, l]) => check("wizPay", k, l, ep[k] !== false)).join("") + offNote,
         save: async () => { const on = picked("wizPay"); if (!on.length) return "Pick at least one way to pay.";
-          // The shop's other payment settings (pay on delivery, migrations/0105) are kept as they are.
-          await wizSaveOrg_({ enabledPayments: Object.assign({}, ep, Object.fromEntries(WIZ_PAYMENTS_.map(([k]) => [k, on.includes(k)]))) }); return ""; } };
+          // The shop's other payment settings (pay on delivery, migrations/0105) and its ticks for methods that are off
+          // for every shop are kept as they are.
+          await wizSaveOrg_({ enabledPayments: Object.assign({}, ep, Object.fromEntries(offer.map(([k]) => [k, on.includes(k)]))) }); return ""; } };
     }
     case "deadline": {
       const d = o.orderDeadline ? String(o.orderDeadline).slice(0, 10) : "";
@@ -12474,7 +12594,7 @@ function wizLiveScreen_(){
     html: `<ul class="wiz-summary"><li><strong>${escapeHtml(o.name || "")}</strong>${url ? ` — ${escapeHtml(url)}` : ""}</li>
         <li>${st.products.filter(x => x.saved).length} product${st.products.filter(x => x.saved).length === 1 ? "" : "s"} made in this setup</li>
         <li>Delivery: ${escapeHtml((o.deliveryOptions || []).map(x => x.label || x.type).join(", ") || "—")}</li>
-        <li>Payment: ${escapeHtml(WIZ_PAYMENTS_.filter(([k]) => (o.enabledPayments || {})[k] !== false).map(x => x[1]).join(", "))}</li></ul>
+        <li>Payment: ${escapeHtml(wizPaymentsOn_().filter(([k]) => (o.enabledPayments || {})[k] !== false).map(x => x[1]).join(", ") || "—")}</li></ul>
       ${st.checkOk ? "" : `<div class="wiz-warn">“Check everything” found something to fix — you can still open the shop, but customers may see it.</div>`}
       <div class="wiz-note">Opening shows every product made here and publishes the shop. You can close it again from Manage catalog.</div>`,
     nextLabel: "Open for orders &amp; publish",
@@ -12655,7 +12775,7 @@ function capacitySettingsHtml_(c){
   const ship = Array.isArray(c.shipDays) ? c.shipDays : ["mon", "tue", "wed", "thu", "fri"];
   const types = decorationTypesOn_();
   window._gCapSaved = c;   // what was read: switched-off types' minutes are sent back as they were
-  return `<h2 style="margin:22px 0 12px;" id="gCapSection">Scheduling</h2>
+  return `<span id="gs-capacity"></span><h2 style="margin:22px 0 12px;" id="gCapSection">Scheduling</h2>
         <div class="admin-note" style="margin-bottom:10px;">How the <a href="#capacity">Capacity calendar</a> works out each job's time, and the soonest ship date a shop can show in its cart. Every job is rounded <strong>up</strong> to whole chunks — people time and machine time separately.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label style="flex:0 0 160px;">Chunk size
@@ -12719,12 +12839,14 @@ async function renderGlobalSettings(app){
       <h1>Global settings</h1>
       <div class="stitch stitch-thick"></div>
     </div>
+    <div id="gsSettingsBox"></div>
     <div id="domainSetupBox"></div>
     <div id="setupStatusBox"></div>
     <div class="admin-panel" style="--org-accent:var(--accent);" id="adminPanel">
       <div class="admin-summary">Loading&hellip;</div>
     </div>
   `;
+  drawGetStartedBox_("gsSettingsBox", "settings");   // phase 11: the setup questions' banner, one-time card and "Run again"
   loadDomainSetup_();
   loadSetupStatus_();
   try{
@@ -12872,7 +12994,7 @@ async function renderGlobalSettings(app){
     document.getElementById("adminPanel").innerHTML = `
       <div class="admin-form">
         ${setupStatusHtml_(setupItems)}
-        <h2 style="margin-bottom:12px;">Business profile</h2>
+        <h2 id="gs-business" style="margin-bottom:12px;">Business profile</h2>
         <div class="admin-note" style="margin-bottom:14px;">${adminDesktop_()
           ? "Your business. The name appears on packing slips, labels, invoices and reports, and in the window title; the rest is printed where customers need it (how to pay, where to mail a check). Leave anything you don't use blank."
           : "Who runs this site. The name appears on the storefront, in every email, on labels and in the browser tab; the rest tells customers how to reach you and how to pay. Leave anything you don't use blank."}</div>
@@ -12899,7 +13021,7 @@ async function renderGlobalSettings(app){
 
         ${customerEmailsBoxHtml_(emailSettings, desktop ? null : emailSending)}
 
-        <h2 style="margin:22px 0 12px;">Region</h2>
+        <h2 id="gs-locale" style="margin:22px 0 12px;">Region</h2>
         <div class="admin-note" style="margin-bottom:14px;">Where the business is. ${adminDesktop_()
           ? "The time zone decides the dates and times on orders and reports"
           : "The time zone decides the hour the daily roll-up arrives and the dates and times printed in emails"}; the country decides how addresses are checked.</div>
@@ -12923,7 +13045,7 @@ async function renderGlobalSettings(app){
 
         ${decoInfo ? decorationSettingsHtml_(decoInfo) : ""}
 
-        <h2 style="margin:22px 0 12px;">Payment methods</h2>
+        <h2 id="gs-payments" style="margin:22px 0 12px;">Payment methods</h2>
         <div class="admin-note" style="margin-bottom:14px;">These are site-wide toggles. Disabling a method here removes it for <strong>all shops</strong>, even if that org has it enabled. Org-level settings can further restrict methods but cannot re-enable a globally disabled one.</div>
         <label class="checkbox-row"${adminDesktop_() ? ' style="display:none;"' : ""}><input type="checkbox" id="gPayCard" ${checked("card")}> Credit / Debit Card (requires Stripe)</label>
         <label class="checkbox-row"><input type="checkbox" id="gPayVenmo" ${checked("venmo")}> Venmo</label>
@@ -12937,7 +13059,7 @@ async function renderGlobalSettings(app){
         <label class="checkbox-row" style="margin-top:14px;"><input type="checkbox" id="gPayNet30" ${pay.net30 === true ? "checked" : ""}> Net 30 (with a PO)</label>
         <div class="admin-note" style="margin-top:6px;">The customer pays by invoice within the days set under Net 30 terms below. An order on Net 30 goes ahead — blanks, the run, delivery and completing it — once it has a PO: one typed by staff counts at once, one the customer types (at checkout or on the invoice page) waits for <strong>Accept PO</strong>. The money stays owed until it is paid, on Reports → Unpaid POs. Staff can put any order on Net 30 (<strong>Net 30…</strong> on the order, or the Local sale); at checkout it is offered only to customers whose record allows it (Customers → the customer → Allow Net 30).</div>
 
-        ${termsLoaded ? `<h2 style="margin:22px 0 12px;">Net 30 terms</h2>
+        ${termsLoaded ? `<h2 id="gs-terms" style="margin:22px 0 12px;">Net 30 terms</h2>
         <div class="admin-note" style="margin-bottom:10px;">When a Net 30 order falls due. A customer can have days of their own (Customers → the customer → Terms), and an order can too (Net 30… on the order); otherwise it's the default here. The due date is worked out when it's shown, so a change here moves the due dates of orders already on terms.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label style="flex:0 0 170px;">Default days to pay
@@ -12955,11 +13077,11 @@ async function renderGlobalSettings(app){
 
         ${capacitySettings ? capacitySettingsHtml_(capacitySettings) : ""}
 
-        ${discountRulesLoaded ? `<h2 style="margin:22px 0 12px;">Discount codes</h2>
+        ${discountRulesLoaded ? `<h2 id="gs-discountRules" style="margin:22px 0 12px;">Discount codes</h2>
         <label class="checkbox-row"><input type="checkbox" id="gDiscMultiple" ${discountRules.multiple ? "checked" : ""}> More than one discount code can be used on an order</label>
         <div class="admin-note" style="margin-top:6px;">Off: one code per order. On: percent codes add up (10% and 15% make 25%, never more than the whole price), then amount codes come off what is left; a free-shipping code makes shipping free. A gift card is a payment, not a discount, so it can be used with a code either way.</div>` : ""}
 
-        ${giftSettingsLoaded ? `<h2 style="margin:22px 0 12px;">Gift cards</h2>
+        ${giftSettingsLoaded ? `<h2 id="gs-giftCards" style="margin:22px 0 12px;">Gift cards</h2>
         <div class="admin-note" style="margin-bottom:10px;">You can always issue a gift card from the Gift cards page. A card's balance can be spent on any order, never expires and can't be cashed out. Whether cards can be spent is the Gift cards box under Payment methods.</div>
         <label class="checkbox-row"><input type="checkbox" id="gGiftSell" ${giftSettings.cardReady ? (giftSettings.sellOnline ? "checked" : "") : `disabled aria-describedby="gGiftSellNote"`}> Customers can buy gift cards on the shop (paid by card; the card is emailed once it is paid)</label>
         ${giftSettings.cardReady
@@ -12978,7 +13100,7 @@ async function renderGlobalSettings(app){
         </div>
         <div class="admin-note" style="margin-top:2px;">Shown as buttons on the shop, with a box for any other amount between the two figures.</div>` : ""}
 
-        <h2 style="margin:22px 0 12px;">Sales tax</h2>
+        <h2 id="gs-salesTax" style="margin:22px 0 12px;">Sales tax</h2>
         <div class="admin-note" style="margin-bottom:14px;">Leave the rate at 0 if you don't collect sales tax. Orders shipped to another state, tax-exempt shops and non-taxable products carry no tax; shipping is never taxed. Changing the rate, the state or how prices are shown affects <strong>new orders only</strong> — every order keeps what it was placed with.</div>
         <label>How prices are shown
           <select id="gTaxMode" style="max-width:420px;">
@@ -13004,7 +13126,7 @@ async function renderGlobalSettings(app){
         </div>
 
         <div id="gBooksExtra">
-        <h2 style="margin:22px 0 12px;">Bookkeeping</h2>
+        <h2 id="gs-accounting" style="margin:22px 0 12px;">Bookkeeping</h2>
         <label>Count a sale — its revenue and its cost — when
           <select id="gSaleDate" style="max-width:420px;">
             <option value="shipped" ${accounting.saleDate === "placed" ? "" : "selected"}>it ships or is delivered (recommended)</option>
@@ -13018,7 +13140,7 @@ async function renderGlobalSettings(app){
         </div>
 
         <div id="gProductionExtra"${productionOn ? "" : ' style="display:none;"'}>
-        ${pricingLoaded ? `<h2 style="margin:22px 0 12px;">Pricing</h2>
+        ${pricingLoaded ? `<h2 id="gs-pricing" style="margin:22px 0 12px;">Pricing</h2>
         <div class="admin-note" style="margin-bottom:14px;">What each product's Pricing panel takes off the price to show what an item leaves. Card processing is counted on every item as if paid by card (the worst case). The targets are optional — leave one blank to not be alerted on it. They're an <strong>or</strong>: an item that meets either one is fine (a $5 cap that makes $40/hr against a $10 / $40/hr pair isn't flagged; the hourly target counts only for products with a run time). An item that misses every target set is flagged on its product, on the Products list, in Price analysis and (once, when it slips) in the 6 AM email.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label style="flex:0 0 150px;">Card fee (%)
@@ -13041,7 +13163,7 @@ async function renderGlobalSettings(app){
           </label>
         </div>` : ""}
 
-        <h2 style="margin:22px 0 12px;">Rush orders</h2>
+        <h2 id="gs-rush" style="margin:22px 0 12px;">Rush orders</h2>
         <div class="admin-note" style="margin-bottom:14px;">What a customer pays to have an order rushed. Every shop uses this unless its own settings say otherwise (Shop settings → Rush orders). A <strong>fee to follow</strong> is for costs you can't know up front, like expedited shipping: the customer asks for rush, you work out the fee and set it on the order (Orders → Rush…), then send an invoice. The fee — known or to follow — can be changed on any order, and an unpaid rush fee never holds up production. Saving takes effect on every shop at once — no need to Publish.</div>
         <div id="gRushRule">${rushRuleFieldsHtml_("gRush", rush.rule, { allowOff: true })}</div>
         <label class="checkbox-row"><input type="checkbox" id="gRushTaxable" ${rush.taxable ? "checked" : ""}> Rush fee is taxable — it carries sales tax like the items (inside the fee when prices include tax, added to it when tax is added on top), except on tax-exempt and out-of-state orders</label>
@@ -13152,7 +13274,7 @@ async function backfillStripeFees(btn){
 // same code that sends them, from a made-up order using your Business profile, sales tax and payment methods.
 function customerEmailsBoxHtml_(settings, sending){
   const admin = adminCan_("settings.global", "edit");
-  return `${sending ? emailSendingBoxHtml_(sending, admin) : ""}<h2 style="margin:22px 0 12px;">Customer emails</h2>
+  return `${sending ? emailSendingBoxHtml_(sending, admin) : ""}<h2 id="gs-email" style="margin:22px 0 12px;">Customer emails</h2>
     <div class="admin-note" style="margin-bottom:10px;">The “Order received” email goes out when an order is placed, with how to pay; the “Payment received” email when you record the payment. Both list the items priced before tax, the sales tax above the total, and your business details from above.</div>
     <label class="checkbox-row"><input type="checkbox" id="gEmailAttachPdf" ${settings && settings.attachPdf === false ? "" : "checked"} ${admin ? "" : "disabled"}> Attach a PDF to order emails — an invoice while something is owed, a receipt once paid</label>
     <label class="checkbox-row"><input type="checkbox" id="gEmailReadyForPickup" ${settings && settings.readyForPickup === false ? "" : "checked"} ${admin ? "" : "disabled"}> Send the “Ready for pickup” email</label>
@@ -14206,12 +14328,14 @@ function renderRolesTab_(){
     <div class="perm-item">${d.everywhere.map(fnRow).join("")}</div></div>` : "";
   const menuHtml = (m) => {
     const mOn = p.menus[m.key] !== false;
-    const items = m.items.map(it => {
+    // An item that `follows` another (Settings → Setup questions follows Global settings, phase 11) shares that item's
+    // function and has no switch or levels of its own here.
+    const items = m.items.filter(it => !it.follows).map(it => {
       const iOn = mOn && p.items[it.hash] !== false && it.fns.some(([fn]) => roleFnOn_(p, fn));
       const fns = !iOn ? "" : it.fns.map(fnRow).join("");
       return `<div class="perm-item"><div class="perm-item-head"><label class="perm-switch"><input type="checkbox" ${iOn ? "checked" : ""} ${dis} data-item="${escapeHtml(it.hash)}" data-admin-change="roleSetItem_" /> ${escapeHtml(it.label)}</label>${iOn ? "" : `<span class="perm-off">hidden</span>`}</div>${fns}</div>`;
     }).join("");
-    const anyOn = mOn && m.items.some(it => p.items[it.hash] !== false && it.fns.some(([fn]) => roleFnOn_(p, fn)));
+    const anyOn = mOn && m.items.some(it => !it.follows && p.items[it.hash] !== false && it.fns.some(([fn]) => roleFnOn_(p, fn)));
     return `<div class="perm-menu"><div class="perm-menu-head"><label class="perm-switch"><input type="checkbox" ${anyOn ? "checked" : ""} ${dis} data-menu="${escapeHtml(m.key)}" data-admin-change="roleSetMenu_" /> ${escapeHtml(m.label)}</label>${anyOn ? "" : `<span class="perm-off">hidden</span>`}</div>${anyOn ? items : ""}</div>`;
   };
   panel.innerHTML = `
@@ -14255,7 +14379,7 @@ function roleSetItem_(item, on){
 function roleSetMenu_(menuKey, on){
   const m = ((_rolesData || {}).areas || []).find(x => x.key === menuKey);
   if(!m) return;
-  if(on){ delete _roleDraft.permissions.menus[menuKey]; for(const it of m.items) roleSetItem_(it.hash, true); }
+  if(on){ delete _roleDraft.permissions.menus[menuKey]; for(const it of m.items) if(!it.follows) roleSetItem_(it.hash, true); }
   else { _roleDraft.permissions.menus[menuKey] = false; for(const it of m.items) for(const [fn] of it.fns) _roleDraft.permissions.fns[fn] = "none"; }
   renderRolesTab_();
 }

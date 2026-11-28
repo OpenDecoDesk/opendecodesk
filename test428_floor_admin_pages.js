@@ -189,7 +189,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   const itemsOf = (label) => groups.find(g => g.label === label).items.filter(Array.isArray);
   ok("Production has “Capacity calendar” (#capacity), last after Abort reasons", same(itemsOf("Production").slice(-2), [["abortreasons", "Abort reasons"], ["capacity", "Capacity calendar"]]));
   ok("Inventory has “Supplies” (#supplies) after Transfers", same(itemsOf("Inventory").slice(-2), [["transfers", "Transfers"], ["supplies", "Supplies"]]));
-  ok("Settings has “Timesheets” (#timesheets) right after Users", same(itemsOf("Settings").slice(4, 6), [["users", "Users"], ["timesheets", "Timesheets"]]));
+  ok("Settings has “Timesheets” (#timesheets) right after Users", same(itemsOf("Settings").slice(5, 7), [["users", "Users"], ["timesheets", "Timesheets"]]));
   ok("the pages follow the switches Scheduling and capacity, Supplies stock and Time clock",
     w.adminPageFeature_("capacity") === "scheduling" && w.adminPageFeature_("#supplies") === "supplies" && w.adminPageFeature_("timesheets/x") === "timeClock" &&
     w.eval("FEATURE_LABELS_.scheduling") === "Scheduling and capacity" && w.eval("FEATURE_LABELS_.supplies") === "Supplies stock" && w.eval("FEATURE_LABELS_.timeClock") === "Time clock");

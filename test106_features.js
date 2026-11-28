@@ -126,12 +126,12 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
 
   await setF({ production: false });
   const prodActions = ["listThreads", "listHoops", "listDesigns", "listMachines", "getProductionQueue", "getRunQueue", "listActiveRuns", "getRunReportByDesign", "listAbortReasons", "getNeedleSettings", "getMachineSettings", "startRun", "markManufacturedOnMachine", "saveDesignVersion", "setProductDesigns", "saveOrderItemDesign"];
-  const refused = []; for (const a of prodActions) refused.push(off403(await admin({ action: a, org: "acme" }), "Production"));
+  const refused = []; for (const a of prodActions) refused.push(off403(await admin({ action: a, org: "acme" }), "Run order and production"));
   ok("off: threads, hoops, designs, machines, Run Order, runs, the run report, abort reasons and needle settings all answer 403 naming the feature", refused.every(Boolean));
   r = await post("admin", { action: "listThreads", key: "wrong" });
   ok("…but only to an admin: someone not signed in learns nothing about the switches", r.status === 401);
   r = await admin({ action: "saveHoop", hoop: { name: "Sneaky", widthMm: 1, heightMm: 1 } });
-  ok("off: nothing is written (the hoop table is as it was)", off403(r, "Production") && d1.q("SELECT count(*) n FROM hoops")[0].n === 1);
+  ok("off: nothing is written (the hoop table is as it was)", off403(r, "Run order and production") && d1.q("SELECT count(*) n FROM hoops")[0].n === 1);
   ok("off: unrelated admin work carries on (orders, blanks, shops, transfers, revenue)", (await admin({ action: "getOrders", org: "acme" })).status === 200 && (await admin({ action: "getBlanks" })).status === 200 &&
     (await admin({ action: "listOrgs" })).status === 200 && (await admin({ action: "listTransfers", org: "acme" })).status === 200 && (await admin({ action: "getBlanksToOrder" })).status === 200);
   r = await admin({ action: "getCatalogIssues" });
@@ -474,6 +474,10 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     // Phase 9: Global settings → Scheduling (with any feature set, as the other settings), and a scanned order looked up
     // and its printable job ticket (the orders themselves)
     "getCapacitySettings", "updateCapacitySettings", "findOrder", "getJobTicket",
+    // Phase 11: Get started, the setup questions (Settings → Setup questions): with any feature set, as Global settings
+    "getSetupWizard", "saveSetupWizard",
+    // …and the service keys it can set on the server (Stripe, Shippo, email, Turnstile, R2), with any feature set
+    "getServiceKeysStatus", "saveServiceKey",
   ];
   const names = (text) => [...text.matchAll(/"(\w+)"/g)].map(m => m[1]);
   const mapSrc = ordersJs.match(/const FEATURE_ACTIONS = \{([\s\S]*?)\n\};/)[1];
@@ -721,7 +725,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
 
   console.log("\n=== README ===");
   const readme = read("README.md");
-  ok("the README has a Features section naming the switches and what each hides", /\n## Feature switches\n/.test(readme) && ["Storefront", "Production", "Bookkeeping", "Shipping", "Design approval"].every(l => readme.includes("**" + l + "**")));
+  ok("the README has a Features section naming the switches and what each hides", /\n## Feature switches\n/.test(readme) && ["Storefront", "Run order and production", "Bookkeeping", "Shipping", "Design approval"].every(l => readme.includes("**" + l + "**")));
   ok("…says inventory is always on, and no longer lists feature switches as to-do", /always on/.test(readme.split("\n## Feature switches\n")[1].split("\n## ")[0]) && !/Feature switches;/.test(readme));
 
   console.log(`\n${pass} passed, ${fail} failed`);

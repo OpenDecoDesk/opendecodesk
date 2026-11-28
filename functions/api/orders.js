@@ -46,6 +46,10 @@ import { ensureOrgDomain, getOrgDomainStatus } from "../_lib/customDomain.js";
 import { setupStatus, setupSummary } from "../_lib/setupStatus.js";
 import { pendingMigrations, pendingMigrationsNote } from "../_lib/migrationCheck.js";
 import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib/cloudflareSetup.js";
+// Service keys set from the app (Get started, phase 11): checked with each service, saved as Worker secrets, never in D1.
+import { serviceKeysStatus, saveServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
+import { checkCurrentPassword } from "../_lib/adminAuth.js";
+import { getUserById } from "../_lib/db.js";
 import { rateLimited, rateLimitResponse, rateLimitCheck, rateLimitHit } from "../_lib/rateLimit.js";
 import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessToken, shopAccessCookieHeader, shopAccessDenied, normalizeShopAccessCode,
   shopAccessLimits } from "../_lib/db.js";
@@ -128,6 +132,7 @@ import {
   writeOffBlanks, getBlankMovements, markBlankPricesChecked, setBlankArchived, getBlankVendorPriceHistory, getProductPriceChanges, confirmProductPrices, getBlankPriceReminder, getBlanksNeedingPriceCheck, getBlankProductUses, recomputeBlankAverageCosts, planVendorBlanks, applyVendorBlanks, cleanColorGroups_, suggestColorGroups, listVendorConnections, getVendorConnectionRow, saveVendorConnection, setVendorConnectionStatus, deleteVendorConnection, linkBlanksToVendorConnection, receiveBlanksOnce, receiptGroupForKey, receiptEntryId, setBlankCounts,
   getSiteSetting, setSiteDomain,
   getPublishedOrg, setOrgReady, getShopWizard, saveShopWizard, deleteShopWizard, listShopWizards, setProductLinksFromBlank, publishShop, getPublishState, getDraftCatalogShop, signPreviewToken,
+  getSetupWizard, saveSetupWizard, buildSetupWizard, setupWizardInUse_, setupWizardFresh_,
   planDiscardShopChanges, discardShopChanges, applyProductPrices, priceRuleFor_, priceRuleMinCents_,
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
   nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
@@ -724,6 +729,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "listProducts", "createProduct", "updateProduct", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion", "copyProductsFromOrg", "importProducts", "importBlanks", "getBlanksToOrder",
   "freeShippingSuggestions", "listVendors", "saveVendor", "deleteVendor", "recordRestockOrder", "cancelRestockOrder",
   "getGlobalSettings", "updateGlobalSettings", "getSetupStatus", "getCloudflareSetup", "connectCloudflare", "getMachineSettings", "updateMachineSettings",
+  "getServiceKeysStatus", "saveServiceKey",   // service keys set from the app (Get started, phase 11)
   "getShipFromAddress", "updateShipFromAddress", "getBusinessProfile", "updateBusinessProfile",
   "getLocaleSettings", "updateLocaleSettings", "getFeatures", "updateFeatures",
   "getShopRate", "saveShopRate",
@@ -747,6 +753,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "getBrandRules", "updateBrandRules", "listBrandApprovals", "addBrandApproval", "revokeBrandApproval",
   "getPublishState", "getPreviewLink", "setOrgReady",
   "getShopWizard", "saveShopWizard", "listShopWizards", "deleteShopWizard", "buildProductFromBlank",
+  "getSetupWizard", "saveSetupWizard",   // Get started: the setup questions (phase 11)
   "listThreads", "saveThread", "deleteThread", "importThreadChart",
   "listSpoolSizes", "saveSpoolSize", "deleteSpoolSize", "saveThreadInventory", "deleteThreadInventory",
   "getNeedleSettings", "saveNeedleSize", "deleteNeedleSize", "saveNeedleType", "deleteNeedleType",
@@ -882,7 +889,28 @@ const GLOBAL_SETTINGS_SECTIONS_ = {
   giftCards: { action: "updateGiftCardSettings", label: "Gift cards" },
   terms: { action: "updateTermsSettings", label: "Net 30 terms" },
   capacity: { action: "updateCapacitySettings", label: "Scheduling" },   // phase 9: chunks, minutes per type, ship days
+  // Phase 11: Get started's Apply records { preset, answers } as applied, in the same write as the settings it sends.
+  setupWizard: { action: "saveSetupWizard", label: "Setup questions" },
 };
+
+// Setup status's rows (functions/_lib/setupStatus.js) from what the database holds: for getSetupStatus, and the
+// `ready` booleans of getSetupWizard. Says only whether each thing is set — never a key, token or id.
+async function setupStatusItems_(env) {
+  const safe = async (f, fallback) => { try { return await f(); } catch (e) { return fallback; } };
+  const [business, salesTax, locale, global, setupWizard] = await Promise.all([
+    safe(() => getBusinessProfile(env.DB), {}), safe(() => getSalesTaxSettings(env.DB), {}), safe(() => getLocaleSettings(env.DB), {}),
+    safe(() => getGlobalSettings(env.DB), {}), safe(() => getSetupWizard(env.DB), null),
+  ]);
+  const mailbox = await safe(async () => emailMailboxForBrowser(await getEmailMailbox(env.DB)), null);
+  // Database updates this code needs that the database hasn't had (migrationCheck.js): the Database line says so.
+  const pending = await safe(() => pendingMigrations(env.DB), null);
+  const migrations = pending ? { pending, note: pendingMigrationsNote(pending) } : null;
+  // A shown product that takes the customer's own design: its shop page takes uploads from anyone (customer-design.js).
+  const customDesign = await safe(async () => !!(await env.DB.prepare("SELECT 1 AS x FROM products WHERE visible = 1 AND customDesign IS NOT NULL AND customDesign != '' LIMIT 1").first()), false);
+  // The setup questions' row (phase 11): applied (now or before a restart), skipped or started — dates only.
+  const wizardRow = setupWizard ? { appliedAt: setupWizard.appliedAt || setupWizard.lastAppliedAt || null, dismissedAt: setupWizard.dismissedAt || null, startedAt: setupWizard.startedAt || null } : null;
+  return setupStatus(env, { business, salesTax, locale, payments: (global && global.enabledPayments) || null, mailbox, customDesign, setupWizard: wizardRow, migrations });
+}
 
 // A product's price must be entered: a flat price, or at least one size's (a blank box used to save as $0).
 // `before` is the stored product on an update (only what's sent is checked there).
@@ -983,8 +1011,10 @@ const NO_MONTH_ACTIONS = new Set([
   "saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
   "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
   "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
+  "saveServiceKey",   // a key saved as a Worker secret (phase 11): no month's numbers change
   "saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "deleteVendorConnection", "deleteOrphanImages",
   "clearSystemIssues",   // Communications: the list of problems for the next roll-up
+  "saveSetupWizard",   // Get started (phase 11): where the setup questions are and what was answered; Apply is saveGlobalSettingsAll
   // Phase 9 (migrations/0122). The capacity plan is worked out when read: who and what is available, and the Scheduling
   // settings, change no month's numbers. Supplies are no inventory in the books (their use is a cost on the order's
   // profit, not a booked movement), so receiving, counting and voiding them touches no month either. Staff time is
@@ -6833,19 +6863,29 @@ async function handleOrdersPost_(context, listBefore = null) {
     // ---- Setup status: which parts of the install are configured (functions/_lib/setupStatus.js).
     // Says only whether each thing is set — never a key, token or id.
     if (body.action === "getSetupStatus") {
-      const safe = async (f, fallback) => { try { return await f(); } catch (e) { return fallback; } };
-      const [business, salesTax, locale, global] = await Promise.all([
-        safe(() => getBusinessProfile(env.DB), {}), safe(() => getSalesTaxSettings(env.DB), {}), safe(() => getLocaleSettings(env.DB), {}),
-        safe(() => getGlobalSettings(env.DB), {}),
-      ]);
-      const mailbox = await safe(async () => emailMailboxForBrowser(await getEmailMailbox(env.DB)), null);
-      // Database updates this code needs that the database hasn't had (migrationCheck.js): the Database line says so.
-      const pending = await safe(() => pendingMigrations(env.DB), null);
-      const migrations = pending ? { pending, note: pendingMigrationsNote(pending) } : null;
-      // A shown product that takes the customer's own design: its shop page takes uploads from anyone (customer-design.js).
-      const customDesign = await safe(async () => !!(await env.DB.prepare("SELECT 1 AS x FROM products WHERE visible = 1 AND customDesign IS NOT NULL AND customDesign != '' LIMIT 1").first()), false);
-      const items = setupStatus(env, { business, salesTax, locale, payments: (global && global.enabledPayments) || null, mailbox, customDesign, migrations });
+      const items = await setupStatusItems_(env);
       return jsonResponse({ status: "ok", items, summary: setupSummary(items) });
+    }
+
+    // ---- Get started: the setup questions (phase 11; db.js getSetupWizard). The state, whether this is a new install
+    // (the questions open on their own), the counts behind the review page's "turning this off" warnings, and which
+    // services are ready — booleans from setup status only, never a key, token or id. Apply is saveGlobalSettingsAll
+    // with its `setupWizard` section; this saves the draft, or { dismiss: true } (Skip), or { restart: true }.
+    if (body.action === "getSetupWizard") {
+      const safe = async (f, fallback) => { try { return await f(); } catch (e) { return fallback; } };
+      const [state, fresh, inUse, items] = await Promise.all([safe(() => getSetupWizard(env.DB), null), setupWizardFresh_(env.DB),
+        safe(() => setupWizardInUse_(env.DB), null), safe(() => setupStatusItems_(env), [])]);
+      const isReady = (key) => !!(items.find(i => i.key === key) || {}).ready;
+      const has = (v) => v != null && String(v).trim() !== "";
+      const ready = { stripe: isReady("stripe"), shippo: isReady("shippo"), email: isReady("email"), turnstile: isReady("turnstile"),
+        images: isReady("images"), desktop: isDesktopEdition(env), cloudflare: has(env.CF_API_TOKEN) && has(env.CF_ACCOUNT_ID) };
+      return jsonResponse({ status: "ok", state, fresh, inUse, ready });
+    }
+    if (body.action === "saveSetupWizard") {
+      try {
+        const state = await saveSetupWizard(env.DB, body.state, { dismiss: body.dismiss === true, restart: body.restart === true, by: adminActor(request) });
+        return jsonResponse({ status: "ok", state });
+      } catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
     }
 
     // ---- The domain step of a Deploy-button install (functions/_lib/cloudflareSetup.js). Shown while the
@@ -6889,6 +6929,42 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       audit({ orgId: null, orderId: null, action: "site.domain_connected", detail: { rootDomain: done.rootDomain, adminHost: done.adminHost, steps: done.steps, shops } });
       return jsonResponse({ status: "ok", connected: { rootDomain: done.rootDomain, adminHost: done.adminHost, adminUrl: done.adminUrl, shops } });
+    }
+
+    // ---- Service keys set from the app (Get started, phase 11: functions/_lib/serviceKeys.js). Each key is checked
+    // with its service and saved as a secret on the Worker through the owner's Cloudflare key. No key is stored in the
+    // database, sent back, or written to the audit log (the mode and the last 4 characters at most).
+    if (body.action === "getServiceKeysStatus") {
+      if (isDesktopEdition(env)) return jsonResponse({ status: "ok", desktop: true, keys: { services: {}, tokenLink: "" } });
+      const host = new URL(request.url).hostname;
+      return jsonResponse({ status: "ok", keys: serviceKeysStatus(env, { hostname: host, rootDomain: env.ROOT_DOMAIN ? rootDomain(env) : "" }) });
+    }
+    if (body.action === "saveServiceKey") {
+      const service = String(body.service || "");
+      if (!SERVICE_KEY_SERVICES.includes(service)) return jsonResponse({ status: "error", message: "Unknown service." }, 400);
+      if (isDesktopEdition(env)) return jsonResponse({ status: "error", code: "desktop", message: "On the desktop edition, keys are set in the desktop program, not here." }, 403);
+      // The password again (as voids ask it), within the sign-in failure budgets: a borrowed session can't set a key.
+      const me = typeof adminUser === "function" ? adminUser(request) : null;
+      if (!me || me.id == null || me.bootstrap) return jsonResponse({ status: "error", code: "own_account", message: "Sign in with your own account first." }, 403);
+      let user = null;
+      try { user = await getUserById(env.DB, me.id); } catch (e) { console.error("saveServiceKey: could not read the user:", e && e.message); }
+      if (!user) return jsonResponse({ status: "error", message: "Your session ended. Sign in again." }, 401);
+      const wrongPassword = await checkCurrentPassword(env, request, user, String(body.password || ""));
+      if (wrongPassword) return wrongPassword;
+      const host = new URL(request.url).hostname;
+      const root = env.ROOT_DOMAIN ? rootDomain(env) : "";
+      let done;
+      try {
+        done = await saveServiceKeyValue(env, { service, key: body.serviceKey, siteKey: body.siteKey, from: body.from, hostname: host, rootDomain: root,
+          adminHost: root ? adminSubdomains(env)[0] + "." + root : "" });
+      } catch (e) {
+        if (!e || !e.userFacing) console.error("saveServiceKey failed:", service, e && e.name);
+        audit({ orgId: null, orderId: null, action: "settings.service_key_failed", detail: { service, code: (e && e.code) || (e && e.userFacing ? "refused" : "unexpected") } });
+        return jsonResponse({ status: "error", code: (e && e.code) || null, message: e && e.userFacing ? e.message : "Couldn't reach the service. Try again in a minute." },
+          e && e.userFacing ? (e.code === "timeout" ? 504 : 400) : 502);
+      }
+      audit({ orgId: null, orderId: null, action: "settings.service_key_saved", detail: { service, mode: done.mode || "", last4: done.last4 || "" } });
+      return jsonResponse({ status: "ok", saved: done, message: "Saved. The site starts using it within a few seconds." });
     }
 
     if (body.action === "updateGlobalSettings") {
@@ -7460,6 +7536,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         before.capacity = await getCapacitySettings(env.DB);
         if ((r = await build("capacity", () => buildCapacitySettings(env.DB, s.capacity)))) return r;
       }
+      // Get started's Apply (phase 11): { preset, answers } recorded as applied — last, so it is only ever on record
+      // in the same write as every section above (db.js buildSetupWizard).
+      if (s.setupWizard && (r = await build("setupWizard", () => buildSetupWizard(env.DB, s.setupWizard, { by: adminActor(request) })))) return r;
 
       // Everything checked: the write, all of it or none of it.
       const writes = Object.values(builds);
@@ -7497,6 +7576,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (builds.giftCards) audit({ orgId: null, orderId: null, action: "settings.gift_cards_set", detail: { from: before.giftCards, to: v("giftCards") } });
       if (builds.terms) audit({ orgId: null, orderId: null, action: "settings.terms_set", detail: { from: before.terms, to: v("terms") } });
       if (builds.capacity) audit({ orgId: null, orderId: null, action: "settings.capacity_set", detail: { from: before.capacity, to: v("capacity") } });
+      if (builds.setupWizard) audit({ orgId: null, orderId: null, action: "settings.setup_wizard_applied",
+        detail: { preset: v("setupWizard").preset || null, sectionsChanged: included.filter(k => k !== "setupWizard").map(label) } });
       if (decorationChanges && decorationChanges.prices) decorationAuditPrices_(decorationChanges);
       if (builds.pricing) audit({ orgId: null, orderId: null, action: "settings.pricing_set", detail: v("pricing") });
       if (builds.rush) {
@@ -7521,6 +7602,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (saved.salesTax) saved.salesTax = { ...saved.salesTax, ratePercent: saved.salesTax.rateBps / 100, states: salesTaxStatesView_(saved.salesTax) };
       if (saved.rush) saved.rush = { rule: rushRuleView(saved.rush.rule), taxable: saved.rush.taxable };
       if (saved.decoration) saved.decoration = { types: saved.decoration.types, pricing: decorationPricingFor_(saved.decoration.pricing) };
+      if (saved.setupWizard) saved.setupWizard = { appliedAt: saved.setupWizard.appliedAt, appliedBy: saved.setupWizard.appliedBy, preset: saved.setupWizard.preset || null };
       if (!seesPricing_()) delete saved.pricing;
       // A Region save also sends the time zone now in force (the Region's, else TIMEZONE, else UTC): the admin page
       // shows every date and "today" on it.

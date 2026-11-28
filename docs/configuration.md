@@ -9,7 +9,11 @@ OpenDecoDesk is configured in three places:
 3. **Global settings** — everything about the business itself, edited in the admin under
    **Settings → Global settings** and stored in the database.
 
-`npm run setup` fills in 1 and 2 for you (see [setup.md](setup.md)). The admin's
+`npm run setup` fills in 1 and 2 for you (see [setup.md](setup.md)). Most of the keys in 2 can also
+be set from the admin, once the site has a Cloudflare API token
+([accounts-and-keys.md](accounts-and-keys.md#setting-keys-from-the-app)). The setup questions
+(**Settings → Setup questions**) fill in much of 3 from a few plain answers
+([operations.md](operations.md#setup-questions)). The admin's
 **Settings → Global settings → Setup status** list shows which of these are set on a running install —
 only whether each is set, never its value.
 
@@ -82,7 +86,11 @@ address, now a Global setting; a saved value wins).
 
 ## Secrets
 
-Set by `npm run setup`, or one at a time with `npx wrangler secret put NAME`.
+Set by `npm run setup`, or one at a time with `npx wrangler secret put NAME`. `STRIPE_SECRET_KEY`,
+`STRIPE_WEBHOOK_SECRET`, `SHIPPO_API_KEY`, `RESEND_API_KEY`, the two Turnstile keys and
+`VENDOR_CREDENTIALS_KEY` can also be saved from the admin's setup questions, which check each key
+first and write it as a Worker secret through `CF_API_TOKEN`
+([accounts-and-keys.md](accounts-and-keys.md#setting-keys-from-the-app)).
 
 | Name | Required | What it does |
 |---|---|---|
@@ -120,7 +128,10 @@ when that install's owner becomes its first user, and each user's own secret is 
 
 ## Global settings (in the admin, stored in the database)
 
-**Settings → Global settings.** All of these take effect without a deploy.
+**Settings → Global settings.** All of these take effect without a deploy. The setup questions
+(**Settings → Setup questions**, [operations.md](operations.md#setup-questions)) set most of them
+from plain answers, and save them the same way, all or nothing; **Run the setup questions again**
+is at the top of the page.
 
 | Section | What it holds | Default | Notes |
 |---|---|---|---|
@@ -128,7 +139,7 @@ when that install's owner becomes its first user, and each user's own secret is 
 | **Business profile** | Business name, one-line description, footer line, contact email shown to customers, phone, website, your own inbox, a receipts inbox, Venmo username, Zelle contact, "checks payable to", "mail checks to", a payment note (e.g. "Cash is fine at pickup"), the purchase order prefix for orders placed with suppliers. The order emails and their PDFs print the contact details and how to pay from here ([email.md](email.md)). | all blank ("Our shop" stands in for a missing name) | Live as soon as saved. |
 | **Customer emails** | Whether the order emails carry a PDF invoice / receipt; whether the Ready for pickup and Shipped emails are sent; **Preview emails…** and **View sample PDF receipt…** ([email.md](email.md)). | PDF attached; both emails on | Live as soon as saved. |
 | **Region** | Time zone; country (`US` or `OTHER`). | time zone from `TIMEZONE`, else UTC; country `US` | Country `OTHER` makes addresses free text and turns carrier shipping off. |
-| **Features** | Fourteen switches: Storefront, Production, Bookkeeping, Shipping, Design approval, Digital products, Quotes, Discount codes, Gift cards, Email campaigns, Customer-supplied garments, Scheduling and capacity, Supplies stock, Time clock. A ticked one opens a panel with its settings (Production: Machine Files — and the Run order, which has no switch of its own; Shipping: the Shippo key and the ship-from address; Digital products: the download limits and email; Customer-supplied garments: the waiver line printed on the garment check-in slip). | all on except Customer-supplied garments and Time clock (off); the waiver starts as "Customer's garments are decorated at the customer's risk; we're not responsible for garments damaged in normal production." | See the README. Live within about half a minute. |
+| **Features** | Fourteen switches: Storefront, Run order and production, Bookkeeping, Shipping, Design approval, Digital products, Quotes, Discount codes, Gift cards, Email campaigns, Customer-supplied garments, Scheduling and capacity, Supplies stock, Time clock. A ticked one opens a panel with its settings (Run order and production: Machine Files — and the Run order for every decoration type; Shipping: the Shippo key and the ship-from address; Digital products: the download limits and email; Customer-supplied garments: the waiver line printed on the garment check-in slip). | all on except Customer-supplied garments and Time clock (off); the waiver starts as "Customer's garments are decorated at the customer's risk; we're not responsible for garments damaged in normal production." | See the README. Live within about half a minute. |
 | **Decoration types** | Which kinds of work the shop does: Embroidery, DTF transfer, Screen print, Vinyl / heat transfer, DTG, Sublimation (at least one). Under each ticked type, its prices, in dollars. Embroidery: **Price by stitch count**, the price per 1,000 stitches, the fewest stitches charged and the lowest price. Screen print: the price per ink colour (per location), the screen setup per colour, the reorder setup per colour, the cost per colour per piece and the most colours. DTF, Vinyl, DTG and Sublimation: the cost and the price per location, and a setup fee. | Embroidery and DTF ticked, every price 0, stitch pricing off | Saved with the other sections by **Save**, all or nothing. A type that is switched off disappears from pickers, the Run order's buttons and the shop page, but not from records that already use it: those still show, marked "(switched off)". The shop page follows within about half a minute. |
 | **Payment methods** | Which of Card, Venmo, Zelle, Check, Gift card and **Net 30 (with a PO)** are offered, site-wide (a gift card is spent wherever payments are taken; Net 30 is offered at checkout only to customers whose record allows it — see [operations.md](operations.md#net-30-terms-and-pos)). Each shop can turn more off, never back on. | all on except Net 30 (off) (Card also needs Stripe) | **The one section that needs Publish** (Manage catalog → Publish) to reach the storefront. |
 | **Discount codes** | **Allow more than one code on an order** (percent codes add up, capped at 100%; amount codes come off what is left; a gift card is never a code). | off (one code) | Live as soon as saved; no Publish needed. |
@@ -137,7 +148,7 @@ when that install's owner becomes its first user, and each user's own secret is 
 | **Net 30 terms** | The default number of days a Net 30 order has to pay (1 to 365; a customer or an order can have its own), and **Terms start**: when the invoice is sent (an order whose invoice was never sent counts from its order date), the order date, or when the order is completed (shipped or picked up). | 30 days, from the invoice | Live as soon as saved. Due dates are worked out whenever they're read, never stored, so a change moves the due dates of Net 30 orders already placed (the days only for orders without days of their own). |
 | **Sales tax** | Rate, home state (or region), whether prices include the tax or it is added at checkout, and the other states you collect in, each with its own rate. | no rate: nothing is taxed; no other states | Applies to new orders. See [sales-tax.md](sales-tax.md). |
 | **Ship-from address** | The sender's name, address, phone and email for shipping quotes and labels. | blank | In the Shipping feature's panel. Every field is required while Shipping is on: nothing saves until it's complete. |
-| **Machine Files** | Whether delete buttons are shown on the Machine Files page. | off | In the Production feature's panel. |
+| **Machine Files** | Whether delete buttons are shown on the Machine Files page. | off | In the Run order and production feature's panel. |
 | **Scheduling** | The chunk size work is planned in (10, 15 or 20 minutes; every job rounds up to whole chunks); for each decoration type that is on, the setup minutes per job and the machine minutes per piece; the handling minutes per piece for a product with no run time; the stitches per minute for a machine that hasn't said; the days to get blanks; the ship days; and how many weeks to plan (1 to 12). See [operations.md](operations.md#scheduling-settings). | 15-minute chunks; embroidery 10 setup / 0 per piece, DTF 5 / 0.5, screen print 30 / 0.5, vinyl 5 / 2, DTG 5 / 2, sublimation 5 / 1.5; 2 handling minutes; 700 stitches a minute; 5 days for blanks; Monday to Friday; 6 weeks | Shown with the Scheduling and capacity feature. Live as soon as saved; the plan is worked out again each time it is read. |
 
 Settings kept elsewhere in the admin: **package sizes** (Catalog → Package sizes), the **accounts

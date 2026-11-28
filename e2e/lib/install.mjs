@@ -96,6 +96,11 @@ export function buildDatabase() {
   run(["d1", "execute", "DB", "--local", "--yes", "--config", CONFIG, "--persist-to", STATE_DIR, "--file", sqlFile], "Building the database");
   const out = run(["d1", "migrations", "apply", "DB", "--local", "--config", CONFIG, "--persist-to", STATE_DIR], "Applying migrations");
   if (!/No migrations to apply/i.test(out)) throw new Error("A fresh database should have every migration already; wrangler said:\n" + out);
+  // The setup questions (Get started, phase 11) open by themselves on a new install. The suite's specs start from
+  // Global settings as before, so they are recorded as skipped ("Skip — I'll set things up myself").
+  const skipped = JSON.stringify({ v: 1, dismissedAt: "2026-01-01T00:00:00.000Z", dismissedBy: "e2e seed", created: {} });
+  run(["d1", "execute", "DB", "--local", "--yes", "--config", CONFIG, "--persist-to", STATE_DIR, "--command",
+    "INSERT OR REPLACE INTO global_settings (key, value) VALUES ('setupWizard', '" + skipped.replace(/'/g, "''") + "')"], "Skipping the setup questions");
 }
 
 export async function waitForServer(base, ms = 90_000) {

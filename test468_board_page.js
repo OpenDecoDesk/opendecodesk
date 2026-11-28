@@ -481,6 +481,27 @@ const api = new Function(
     d.querySelector('[data-bd-filter="due"]').value === "7" && d.querySelector('[data-bd-filter="payment"]').value === "paid");
   ok("…and narrow the cards: " + allCards().join(" "), allCards().join(" ") === "R04 R08");
   delete tweak.listBoardViews;
+  // The views window saves new starting filters for this view: the board starts from them, not this visit's old ones.
+  {
+    let changed = null;
+    const keep = w.openBoardViewsEditor;
+    w.openBoardViewsEditor = (o) => { changed = o.onChange; };
+    d.getElementById("bdViews").click();
+    await waitFor(() => changed);
+    await call({ action: "saveBoardView", viewId: fview, name: "Example filters", definition: { lanes: "none", columns: COLS, filters: { orgIds: ["district", "league"] } } });
+    await changed();
+    await settle();
+    w.openBoardViewsEditor = keep;
+    const shopSel = d.querySelector('[data-bd-filter="orgId"]');
+    ok("after the views window saves new filters, the board starts from them (no decoration, due or payment left over)",
+      d.querySelector('[data-bd-filter="deco"]').value === "" && d.querySelector('[data-bd-filter="due"]').value === "" && d.querySelector('[data-bd-filter="payment"]').value === "");
+    ok("a view's Shops filter of two shops is kept: only their cards (" + allCards().join(" ") + ")", allCards().join(" ") === "M1 R04 R08 R12 R16" &&
+      shopSel.value === "" && shopSel.selectedOptions[0].textContent === "This view's shops (2)");
+    await setSel(shopSel, "*");
+    ok("…All shops shows the rest too", allCards().length === 18 && allCards().includes("R01"));
+    await setSel(d.querySelector('[data-bd-filter="orgId"]'), "club");
+    ok("…and one shop just that shop's", allCards().length === 13 && !allCards().includes("M1"));
+  }
 
   console.log("\n=== Coming up: folded columns, and a step a switched-off feature can't reach ===");
   as("production");

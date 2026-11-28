@@ -189,7 +189,9 @@
     const k = viewPrefKey();
     if (!visit.filters[k]) {
       const d = (S.view && S.view.filters) || {};
+      // orgIds: the view's shops when it names two or more (one is the Shop filter itself); "*" in the Shop filter is all.
       visit.filters[k] = { q: "", orgId: Array.isArray(d.orgIds) && d.orgIds.length === 1 ? String(d.orgIds[0]) : "",
+        orgIds: Array.isArray(d.orgIds) && d.orgIds.length > 1 ? d.orgIds.map(String) : [],
         deco: Array.isArray(d.decorations) && d.decorations.length === 1 ? String(d.decorations[0]) : "", rushOnly: !!d.rushOnly,
         due: d.dueWithinDays != null && d.dueWithinDays !== "" ? String(d.dueWithinDays) : "",
         payment: Array.isArray(d.payment) && d.payment.length === 1 ? String(d.payment[0]) : "", showCancelled: false };
@@ -212,7 +214,8 @@
   }
   function passes(o, f) {
     if (!f.showCancelled && (o.step === "cancelled" || o.step === "voided")) return false;
-    if (f.orgId && o.orgId !== f.orgId) return false;
+    if (f.orgId && f.orgId !== "*" && o.orgId !== f.orgId) return false;
+    if (!f.orgId && f.orgIds && f.orgIds.length && !f.orgIds.includes(o.orgId)) return false;
     if (f.deco && !(Array.isArray(o.decorations) && o.decorations.includes(f.deco))) return false;
     if (f.rushOnly && !(fact(o, "rush") || o.rushRequested)) return false;
     if (f.payment && payKind(o) !== f.payment) return false;
@@ -479,7 +482,7 @@
     const decos = typeof decorationTypesOn_ === "function" ? decorationTypesOn_() : [];
     const opt = (v, l, cur) => `<option value="${escapeHtml(v)}"${String(cur) === String(v) ? " selected" : ""}>${escapeHtml(l)}</option>`;
     S.root.querySelector("#bdFilters").innerHTML = `
-      ${shops.length > 1 ? `<label class="bd-field">Shop<select data-bd-filter="orgId">${opt("", "All shops", f.orgId)}${shops.map(o => opt(o.orgId, o.name, f.orgId)).join("")}</select></label>` : ""}
+      ${shops.length > 1 ? `<label class="bd-field">Shop<select data-bd-filter="orgId">${f.orgIds && f.orgIds.length ? opt("", "This view's shops (" + f.orgIds.length + ")", f.orgId) + opt("*", "All shops", f.orgId) : opt("", "All shops", f.orgId)}${shops.map(o => opt(o.orgId, o.name, f.orgId)).join("")}</select></label>` : ""}
       ${decos.length > 1 ? `<label class="bd-field">Decoration<select data-bd-filter="deco">${opt("", "All types", f.deco)}${decos.map(k => opt(k, typeof runTypeLabel_ === "function" ? runTypeLabel_(k) : k, f.deco)).join("")}</select></label>` : ""}
       <label class="bd-field">Due<select data-bd-filter="due">${DUE_FILTERS.map(([v, l]) => opt(v, l, f.due)).join("")}</select></label>
       <label class="bd-field">Payment<select data-bd-filter="payment">${PAY_FILTERS.map(([v, l]) => opt(v, l, f.payment)).join("")}</select></label>
@@ -767,7 +770,10 @@
     const cur = S.view && !S.view.local ? (S.view.id ? (/^\d+$/.test(S.view.id) ? Number(S.view.id) : S.view.id) : S.view.key) : undefined;
     return ensureBoardViewsEditor_().then(() => window.openBoardViewsEditor({ orders: S.orders, viewId: cur, onChange: async () => {
       const keep = S.view ? (S.view.key || S.view.id) : "";
+      // A view whose starting filters were changed starts from the new ones (this visit's choices on it are dropped).
+      const was = new Map(S.views.map(v => [v.key || v.id || "all-steps", JSON.stringify(v.filters || {})]));
       await loadViews();
+      S.views.forEach(v => { const k = v.key || v.id || "all-steps"; if (was.has(k) && was.get(k) !== JSON.stringify(v.filters || {})) delete visit.filters[k]; });
       if (!stillOn()) return;
       S.view = pickView(keep);
       drawViewSelect(); drawFilters(); draw();

@@ -494,7 +494,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   r = await itemsFor("acme", "NEW1");
   w.__board.columns = realCols;
   ok("no column to offer: \"Nowhere from here\" with what holds it (" + r.items[0].sub.map(x => x.label + ": " + x.why).join("") + ")",
-    r.items[0].label === "Move to" && r.items[0].sub.length === 1 && r.items[0].sub[0].label === "Nowhere from here" && r.items[0].sub[0].why === "It isn't paid yet");
+    r.items[0].label === "Move to" && r.items[0].sub.length === 1 && r.items[0].sub[0].label === "Nowhere from here" && r.items[0].sub[0].why === "The order isn't paid yet");
   r = await itemsFor("acme", "CAN1");
   const cancelledRow = Object.assign({}, r.row, { step: "cancelled" });
   ok("a cancelled or voided card has no Move to", !BM().menuItems("acme", "CAN1", cancelledRow, r.fo).some(x => x.label === "Move to") && !BM().menuItems("acme", "CAN1", Object.assign({}, r.row, { step: "voided" }), r.fo).some(x => x.label === "Move to"));

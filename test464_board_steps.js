@@ -453,10 +453,10 @@ function part5() {
   t = at({ needsBlanks: true, ...DONE }, FULL);
   ok("…and the same column lights up for a role that records payments", t["blanks-to-order"].ok === true);
   t = at({ ...B_PAID, needsDigitizing: true }, FULL, { designsMissing: 1 });
-  ok("why not: an order design not uploaded — \"The order design hasn't been uploaded (Edit items → Files)\"",
-    t["blanks-to-order"].why === "The order design hasn't been uploaded (Edit items → Files)");
+  ok("why not: an order design not uploaded — \"1 order design hasn't been uploaded yet (Edit items → Files → Order design)\"",
+    t["blanks-to-order"].why === "1 order design hasn't been uploaded yet (Edit items → Files → Order design)");
   t = at({ ...B_PAID, needsDigitizing: true }, FULL, { designsMissing: 2 });
-  ok("why not: two not uploaded — \"2 order designs haven't been uploaded (Edit items → Files)\"", t["blanks-to-order"].why === "2 order designs haven't been uploaded (Edit items → Files)");
+  ok("why not: two not uploaded — \"2 order designs haven't been uploaded yet (Edit items → Files → Order design)\"", t["blanks-to-order"].why === "2 order designs haven't been uploaded yet (Edit items → Files → Order design)");
   t = at({ ...B_PACKED, paid: false, payOnDelivery: true, deliveredAt: "2026-11-08T15:00:00Z" });
   ok("why not: delivered with money owed to Completed — \"A balance is still due\"", t.completed.ok === false && t.completed.why === "A balance is still due");
   t = at({ ...B_PACKED, deliveredAt: "2026-11-08T15:00:00Z" });

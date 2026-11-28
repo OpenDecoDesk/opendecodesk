@@ -7543,7 +7543,9 @@ function applyOrderUpdate(orgId, orderId, fields, org){
   return true;
 }
 
-async function setFulfillmentStage(orgId, orderId, stage){
+// opts.onAlreadyDone: the board's — a 409 already_done (someone else set this step meanwhile) calls it instead of the
+// error toast.
+async function setFulfillmentStage(orgId, orderId, stage, opts){
   const stageLabels = { blankOrdered:"blank ordered", blankShipped:"blank shipped", blankReceived:"blank received", manufactured:"manufactured", digitizingComplete:"digitizing complete", designApproved:"design approved", qaPacked:"QA and packed", readyForPickup:"ready for pickup", shipped:"shipped", delivered:"delivered" };
   const label = stageLabels[stage] || stage;
 
@@ -7593,6 +7595,7 @@ async function setFulfillmentStage(orgId, orderId, stage){
     const data = await res.json();
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(res);
+      if(res.status === 409 && data && data.code === "already_done" && opts && typeof opts.onAlreadyDone === "function"){ opts.onAlreadyDone(data.message || ""); return; }
       showToast("Could not update stage: " + ((data && data.message) || "unknown error"), true);
       return;
     }

@@ -10334,7 +10334,8 @@ const CAPACITY_DAY_RE_ = /^\d{4}-\d{2}-\d{2}$/;
 const capacityError_ = (m) => { const e = new Error(m); e.userFacing = true; return e; };
 const capacityNum_ = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const decorationLabel_ = (k) => (DECORATION_TYPES.find(t => t.key === k) || {}).label || k;
-const capacityDay_ = (d) => CAPACITY_DAY_RE_.test(String(d || "")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+// A real calendar day: "2026-12-32" or "2026-13-01" is no day (and must not throw: an invalid Date's toISOString does).
+const capacityDay_ = (d) => CAPACITY_DAY_RE_.test(String(d || "")) && Number.isFinite(Date.parse(d + "T00:00:00Z")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
 
 // Whatever was saved, with anything missing or unreadable taken from the defaults (every type has its minutes).
 function normalizeCapacitySettings_(v) {

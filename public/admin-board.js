@@ -544,7 +544,7 @@
         ${anyTotal && !shut ? `<span class="bd-money">${escapeHtml(adminMoney_(money))}</span>` : ""}
       </div>`;
     };
-    const lanes = lanesFor(shown);
+    const lanes = lanesFor([].concat(...byCol.values()));   // the cards on this view (not the orders no column takes)
     const laneHtml = lanes.map(l => {
       const inLane = (c) => (byCol.get(c.key) || []).filter(l.of);
       const count = cols.reduce((s, c) => s + inLane(c).length, 0);

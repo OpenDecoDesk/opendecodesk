@@ -162,7 +162,8 @@
       }
       const want = keepId != null ? keepId : first ? opts.viewId : null;
       const byRole = first && opts.roleKey ? st.views.find(v => (v.roles || []).some(r => r.roleKey === opts.roleKey && r.isDefault)) : null;
-      const v = st.views.find(v => v.id === want || v.key === want) || byRole || st.views[0];
+      // (Views people made have no key: a null `want` must not match them.)
+      const v = (want != null && st.views.find(v => v.id === want || v.key === want)) || byRole || st.views[0];
       pick(v ? v.id : null, true);
       if (first && opts.roleKey && canFull) st.tab = "roles";
       else if (!st.draft || st.draft.id == null) st.tab = "view";
@@ -387,7 +388,12 @@
       if (!b || b.tagName === "INPUT" || b.tagName === "SELECT" || b.disabled || st.busy) return;
       const a = b.dataset.bv, d = st.draft;
       if (a === "pick") { const id = st.views.find(v => String(v.id) === b.dataset.id); if (id && id.id !== st.sel && await leaveOk()) { st.tab = "view"; pick(id.id); } }
-      else if (a === "tab") { if (b.dataset.tab === st.tab) return; if (b.dataset.tab === "roles" && !await leaveOk()) return; if (b.dataset.tab === "roles") pick(st.sel, true); st.tab = b.dataset.tab; draw(); }
+      else if (a === "tab") {
+        if (b.dataset.tab === st.tab) return;
+        // A saved view's Roles part is of the view as saved; a new one's only says to save it first (nothing to discard).
+        if (b.dataset.tab === "roles" && d && d.id != null) { if (!await leaveOk()) return; pick(st.sel, true); }
+        st.tab = b.dataset.tab; draw();
+      }
       else if (a === "new" || a === "copy") {
         if (!await leaveOk()) return;
         const base = a === "copy" && d ? d : null;
@@ -402,7 +408,7 @@
         const i = Number(b.dataset.col), j = a === "up" ? i - 1 : i + 1, cols = d.def.columns;
         if (j < 0 || j >= cols.length) return;
         [cols[i], cols[j]] = [cols[j], cols[i]]; changed(true);
-        const again = root.querySelector(`[data-bv="${a}"][data-col="${j}"]`) || root.querySelector(`[data-bv="label"][data-col="${j}"]`); if (again) again.focus();
+        const again = root.querySelector(`[data-bv="${a}"][data-col="${j}"]:not(:disabled)`) || root.querySelector(`[data-bv="label"][data-col="${j}"]`); if (again) again.focus();
       }
       else if (a === "remove") { d.def.columns.splice(Number(b.dataset.col), 1); changed(true); }
       else if (a === "undo") { pick(st.sel); }

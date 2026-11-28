@@ -6874,7 +6874,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "getSetupWizard") {
       const safe = async (f, fallback) => { try { return await f(); } catch (e) { return fallback; } };
       const [state, fresh, inUse, items] = await Promise.all([safe(() => getSetupWizard(env.DB), null), setupWizardFresh_(env.DB),
-        safe(() => setupWizardInUse_(env.DB), null), safe(() => setupStatusItems_(env), [])]);
+        safe(async () => setupWizardInUse_(env.DB, { today: await localToday(env) }), null), safe(() => setupStatusItems_(env), [])]);
       const isReady = (key) => !!(items.find(i => i.key === key) || {}).ready;
       const has = (v) => v != null && String(v).trim() !== "";
       const ready = { stripe: isReady("stripe"), shippo: isReady("shippo"), email: isReady("email"), turnstile: isReady("turnstile"),

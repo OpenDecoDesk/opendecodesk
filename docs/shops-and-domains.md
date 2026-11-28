@@ -270,7 +270,7 @@ brings it up to date. It lists each change per line with a tick, so you can take
 For a reorder QR or Printed transfer the catalog still has, it also offers (unticked) to remove it from a
 line made without it. It works on made and completed orders too: only the order's record changes, so follow
 it with **Use transfers for past orders** for the stock. On a line that already took its transfers out of
-stock, every change starts unticked. With the Production feature off, the stitching parts (designs, What
+stock, every change starts unticked. With the Run order and production feature off, the stitching parts (designs, What
 Run Order will do, and their warnings) are left out.
 
 ## Versions of a product
@@ -686,7 +686,7 @@ install starts with Embroidery and DTF ticked, as before, and at least one must 
 ticked type are its prices ([configuration.md](configuration.md#global-settings-in-the-admin-stored-in-the-database)).
 Product and graphic pickers, the new-product wizard, the Run order's buttons, the menus (Transfers
 follows DTF; Machines, Threads, Hoops, Machine Files and the stitch tools follow Embroidery, as well as
-the Production feature) and the shop page's "Embroidered / Printed (DTF) / Screen printed / Vinyl /
+the Run order and production feature) and the shop page's "Embroidered / Printed (DTF) / Screen printed / Vinyl /
 DTG printed / Sublimated" labels all follow what is ticked. A type switched off is hidden from choosing,
 never from what already exists: an old product, order line or graphic still shows it, marked
 "(switched off)".
@@ -714,7 +714,7 @@ button on) is one list of every piece of work still to do, each card tagged with
   cards ([operations.md](operations.md#job-tickets-and-scanning)). With the Time clock on, Start and Mark
   made also record the job's time ([operations.md](operations.md#the-time-clock-and-timesheets)).
 
-The page is part of the Production feature, and a role needs the Run order or Transfer permission to
+The page is part of the Run order and production feature, and a role needs the Run order or Transfer permission to
 open it; it shows only the types that role can see. Start and Mark made need the Mark made permission.
 Every one is in the audit log.
 

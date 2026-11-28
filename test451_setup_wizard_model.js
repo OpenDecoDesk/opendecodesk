@@ -304,6 +304,22 @@ const SHIP_FROM = { name: "Example Stitch", street1: "12 Elm St", city: "Columbu
     ok("the waiver line is cut to 1,000 characters", G.buildPayload(w, {}, {}).settings.features.ownGarmentsWaiver.length === 1000);
     w.f.ownGarments = false;
     ok("no waiver line while customer-supplied garments end up off", !("ownGarmentsWaiver" in G.buildPayload(w, {}, {}).settings.features));
+    // A question not asked because of another answer (digital, with no online shop) still sends the preset's value:
+    // the contract preset turns Digital products off (§3), though digital isn't asked once the online shop is off.
+    const liveOn = { features: { storefront: true, digital: true } };
+    const ct = G.applyPreset({ types: ["embroidery"] }, "contract", liveOn, {}).answers;
+    ok("the contract preset: digital isn't asked (no online shop) …", !G.questionsFor(ct, {}).includes("digital"));
+    ok("…but its Digital products off is sent with the online shop off", G.buildPayload(ct, liveOn, {}).settings.features.digital === false &&
+      G.buildPayload(ct, liveOn, {}).settings.features.storefront === false && G.featureOn("digital", ct, liveOn, {}) === false);
+    const ctDesk = G.applyPreset({ types: ["embroidery"] }, "contract", liveOn, { desktop: true }).answers;
+    ok("…not on the desktop, which has no digital switch to send", !("digital" in (G.buildPayload(ctDesk, liveOn, { desktop: true }).settings.features || {})));
+    const changed = JSON.parse(JSON.stringify(ct)); changed.f.digital = true;
+    ok("a hidden answer that is no longer the preset's (the person changed it) sends nothing", !("digital" in G.buildPayload(changed, liveOn, {}).settings.features));
+    const noPreset = JSON.parse(JSON.stringify(ct)); noPreset.preset = "";
+    ok("…and without a preset a question not asked sends nothing, as before", !("digital" in G.buildPayload(noPreset, liveOn, {}).settings.features));
+    const skippedQ = JSON.parse(JSON.stringify(ct)); skippedQ.f.storefront = true; skippedQ.f.digital = "unsure";
+    ok("a question the person was asked and answered Not sure still sends nothing, preset or not", G.questionsFor(skippedQ, {}).includes("digital") &&
+      !("digital" in G.buildPayload(skippedQ, liveOn, {}).settings.features));
   }
 
   console.log("=== Apply: carrier shipping and the ship-from address ===");
@@ -529,6 +545,10 @@ const SHIP_FROM = { name: "Example Stitch", street1: "12 Elm St", city: "Columbu
     ok("heads over 50 stops Apply: Too big: heads is a whole number from 1 to 50.", warnOf(p.warnings, "machine_heads").message === "Too big: heads is a whole number from 1 to 50." && warnOf(p.warnings, "machine_heads").block && warnOf(p.warnings, "machine_heads").page === "d:machines");
     ok("a speed under 50 stops Apply: whole number from 50 to 3,000", warnOf(p.warnings, "machine_spm").message === "Too slow: stitches per minute is a whole number from 50 to 3,000.");
     ok("half a head stops Apply too, and none of the three is sent", p.warnings.filter(w => w.code === "machine_heads").length === 2 && !rec("m6") && !rec("m7") && !rec("m8"));
+    const zero = allYes(); zero.d.machines = { machines: [{ cid: "z1", name: "Zero", heads: 0 }, { cid: "z2", name: "Typed zero", heads: "0" }] };
+    const pz = G.buildPayload(zero, {}, {});
+    ok("heads of 0 (a number or typed) is refused like 51, not made 1", pz.warnings.filter(w => w.code === "machine_heads").map(w => w.message).join("|") ===
+      "Zero: heads is a whole number from 1 to 50.|Typed zero: heads is a whole number from 1 to 50." && !pz.records.some(r => r.kind === "machine"));
     ok("a person's hours: each day kept between 0 and 1,440 minutes", eq(rec("r1").body.resource, { kind: "person", name: "Pat", week: { sun: 0, mon: 480, tue: 1440, wed: 0, thu: 0, fri: 0, sat: 0 } }) && rec("r1").action === "saveCapacityResource");
     ok("a machine's types are only ticked ones, and it waits for the machine made before it", eq(rec("r2").body.resource.decorationTypes, ["embroidery"]) && rec("r2").machineCid === "m1");
     ok("a machine already in the shop is linked by its id", rec("r3").body.resource.machineId === 4);

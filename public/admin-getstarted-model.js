@@ -228,8 +228,16 @@
 
   const answered = (v) => v !== undefined && v !== null && v !== "unsure" && v !== "";
   const asked = (id, a, ctx) => { const q = Q[id]; return !!q && (!q.askIf || q.askIf(a || {}, ctx || {})); };
-  // A question's answer as it counts: only an answered question that is asked now.
-  const answerOf = (id, a, ctx) => { const v = obj(obj(a).f)[id]; return asked(id, a, ctx) && answered(v) ? v : undefined; };
+  // A question's answer as it counts: an answered question that is asked now, or one not asked because of another
+  // answer (digital, with no online shop) whose value is still the chosen preset's (the contract preset turns digital
+  // off). A question the person skipped or answered Not sure sends nothing.
+  const answerOf = (id, a, ctx) => {
+    const v = obj(obj(a).f)[id];
+    if (!answered(v)) return undefined;
+    if (asked(id, a, ctx)) return v;
+    const p = PRESETS.find(x => x.id === obj(a).preset), set = p ? obj(p.f(ctx || {})) : {};
+    return has(set, id) && same(set[id], v) ? v : undefined;
+  };
 
   // A feature as it will be: the answer, else the live value (null = unknown, no live given). Locked ones are off.
   function featureOn(k, a, live, ctx) {
@@ -708,7 +716,7 @@
       for (const m of Array.isArray(machinesPage.machines) ? machinesPage.machines : []) {
         const name = String(m.name || "").trim();
         if (!name || !m.cid || created[m.cid] != null || liveMachineNames.has(name.toLowerCase())) continue;
-        const heads = Number(m.heads) || 1, spm = m.stitchesPerMinute === "" || m.stitchesPerMinute == null ? null : Number(m.stitchesPerMinute);
+        const heads = m.heads == null || String(m.heads).trim() === "" ? 1 : Number(m.heads), spm = m.stitchesPerMinute === "" || m.stitchesPerMinute == null ? null : Number(m.stitchesPerMinute);
         if (!(Number.isInteger(heads) && heads >= 1 && heads <= 50)) { warn("machine_heads", "machines", name + ": heads is a whole number from 1 to 50.", true); continue; }
         if (spm !== null && !(Number.isInteger(spm) && spm >= 50 && spm <= 3000)) { warn("machine_spm", "machines", name + ": stitches per minute is a whole number from 50 to 3,000.", true); continue; }
         records.push({ kind: "machine", cid: m.cid, label: name, action: "saveMachine",

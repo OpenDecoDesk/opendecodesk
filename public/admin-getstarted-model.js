@@ -744,7 +744,7 @@
     const off = (k) => settings.features && settings.features[k] === false && L.features[k] === true;
     const say = (code, k, msg) => warn(code, "f:" + k, msg + " " + OFF_NOTE, false, "features");
     const gc = obj(inUse.giftCards);
-    if (off("giftCards") && n(gc.count)) say("off_giftCards", "giftCards", plural(n(gc.count), "gift card") + " still hold $" + centsToDollars(n(gc.balanceCents)) + ". Turning Gift cards off means they can't be spent until you turn it back on.");
+    if (off("giftCards") && n(gc.count)) say("off_giftCards", "giftCards", plural(n(gc.count), "gift card still holds", "gift cards still hold") + " $" + centsToDollars(n(gc.balanceCents)) + ". Turning Gift cards off means they can't be spent until you turn it back on.");
     if (off("quotes") && n(inUse.quotes)) say("off_quotes", "quotes", plural(n(inUse.quotes), "quote is", "quotes are") + " waiting for an answer. Their links will say quotes aren't available.");
     if (off("discounts") && n(inUse.discountCodes)) say("off_discounts", "discounts", plural(n(inUse.discountCodes), "discount code is", "discount codes are") + " still active. They won't work while this is off.");
     if (off("emailCampaigns") && n(inUse.campaigns)) say("off_emailCampaigns", "emailCampaigns", plural(n(inUse.campaigns), "campaign is", "campaigns are") + " scheduled and won't send.");

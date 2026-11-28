@@ -1816,8 +1816,8 @@ async function drawGetStartedBox_(boxId, where){
   const started = !!(st && st.startedAt && !st.appliedAt && !st.dismissedAt);
   let html = "";
   if (started && edit) {
-    // Which of the four steps the saved screen is in ("types", "f:…", "d:…", "review": the screens' ids).
-    const s = String(st.step || ""), at = /^f:/.test(s) ? 2 : /^d:/.test(s) ? 3 : /^(review|apply)/.test(s) ? 4 : 1;
+    // Which of the four steps the saved screen is in ("types", "f:…", "summary", "d:…", "review": the screens' ids).
+    const s = String(st.step || ""), at = /^(f:|summary$)/.test(s) ? 2 : /^d:/.test(s) ? 3 : /^(review|apply)/.test(s) ? 4 : 1;
     html = `<div class="gs-banner" role="status"><span>Finish the setup questions. You're on step ${at} of 4.</span>
       <a class="admin-btn" href="#getstarted">Continue</a></div>`;
   } else if (where === "settings" && gs && !st && !gs.fresh && edit) {

@@ -36,8 +36,10 @@ export const PERMISSION_AREAS = [
     { hash: "customers", label: "Customers", fns: [["customers.records", "Customer records"]] } ] },
   { key: "quotes", label: "Quotes", items: [
     { hash: "quotes", label: "Quotes", fns: [["quotes.estimates", "Quotes"]] } ] },
-  { key: "discounts", label: "Marketing", items: [
-    { hash: "discounts", label: "Marketing", fns: [["discounts.codes", "Discount codes"], ["discounts.campaigns", "Email campaigns"]] } ] },
+  // The top menu's Leads (phase 9): Discount codes and Email campaigns are two pages now (#discounts, #campaigns), still
+  // one item here so a role saved with it switched off keeps both off.
+  { key: "discounts", label: "Leads", items: [
+    { hash: "discounts", label: "Discount codes and email campaigns", fns: [["discounts.codes", "Discount codes"], ["discounts.campaigns", "Email campaigns"]] } ] },
   { key: "giftcards", label: "Gift cards", items: [
     { hash: "giftcards", label: "Gift cards", fns: [["giftcards.cards", "Gift cards: issue, look up, adjust and void"]] } ] },
   { key: "runorder", label: "Run Order", items: [
@@ -60,11 +62,15 @@ export const PERMISSION_AREAS = [
     { hash: "hoops", label: "Hoops", fns: [["production.hoops", "Hoops"]] },
     { hash: "threads", label: "Threads", fns: [["production.threads", "Threads, spools and needles"]] },
     { hash: "abortreasons", label: "Abort reasons", fns: [["production.abortreasons", "Abort reasons"]] },
-    { hash: "digitizing", label: "Outside digitizing", fns: [["production.digitizing", "Designs sent to an outside digitizer, and their cost"]] } ] },
+    { hash: "digitizing", label: "Outside digitizing", fns: [["production.digitizing", "Designs sent to an outside digitizer, and their cost"]] },
+    // Phase 9 (migrations/0122): people and machine hours per weekday, days off, and the open work placed on them.
+    { hash: "capacity", label: "Capacity calendar", fns: [["scheduling.plan", "Capacity calendar: people and machine hours, and the plan"]] } ] },
   { key: "inventory", label: "Inventory", items: [
     { hash: "inventory", label: "Blanks", fns: [["inventory.blanks", "Blank stock"]] },
     { hash: "blankorder", label: "Blanks to order", fns: [["inventory.blankorder", "Blanks to order and restocks"], ["inventory.supplierOrders", "Order from suppliers"]] },
-    { hash: "transfers", label: "Transfers", fns: [["inventory.transfers", "Transfer stock"]] } ] },
+    { hash: "transfers", label: "Transfers", fns: [["inventory.transfers", "Transfer stock"]] },
+    // Phase 9: backing, bobbins, needles, thread, ink… counted as stock, and how much each piece uses.
+    { hash: "supplies", label: "Supplies", fns: [["supplies.stock", "Supplies: receive, count and how much each piece uses"]] } ] },
   { key: "finance", label: "Finance", items: [
     { hash: "expenses", label: "Expenses", fns: [["finance.expenses", "Expenses"]] },
     { hash: "money", label: "Accounts and money", fns: [["finance.money", "Accounts and money"]] },
@@ -90,6 +96,11 @@ export const PERMISSION_AREAS = [
     { hash: "comms", label: "Communications", fns: [["settings.comms", "Customer communications"]] },
     { hash: "orphans", label: "Orphaned images", fns: [["settings.orphans", "Orphaned images"]] },
     { hash: "users", label: "Users", fns: [["settings.users", "Users and roles"]] } ] },
+  // Phase 9: staff time. The Time clock is everyone's own clock in / out (the button in the menu bar, no page of its
+  // own); Timesheets is everyone's time, fixed by a manager. Two items, so a role can clock in without seeing others'.
+  { key: "time", label: "Staff time", items: [
+    { hash: "timeclock", label: "Time clock", fns: [["time.clock", "Time clock — my own time"]] },
+    { hash: "timesheets", label: "Timesheets", fns: [["time.manage", "Timesheets: everyone's time, fixed by a manager"]] } ] },
 ];
 // Always there for everyone signed in: their own account.
 export const ALWAYS_ITEMS = ["security", "password"];
@@ -118,7 +129,9 @@ const BY_FN = {
   // An order's profit (phase 8): its costs, so costs.view; orders.js also asks for orders.details Read.
   "costs.view": { read: ["analyzePricing", "getPricingSettings", "getOrderProfit"] },
   "orders.details": {
-    read: ["getOrders", "getOrdersByIds", "getOrdersAllShops", "getOpenOrders", "getOrderItemFiles", "getOrderItemDesigns", "listDesignVerifications"],
+    read: ["getOrders", "getOrdersByIds", "getOrdersAllShops", "getOpenOrders", "getOrderItemFiles", "getOrderItemDesigns", "listDesignVerifications",
+      // Phase 9: a scanned order id looked up across the shops, and the printable job ticket.
+      "findOrder", "getJobTicket"],
     edit: ["updateCustomerInfo", "editOrder", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog",
       "saveOrderItemFile", "saveOrderItemDesign", "createLocalSale", "checkLocalSaleCode", "sendDesignVerification",
       // Reorder (phase 6) reads a past order to start a new Local sale from it: reading the order AND making a sale, so Edit.
@@ -218,6 +231,12 @@ const BY_FN = {
   // Designs sent out to be digitized (migrations/0118): who it went to, when, what it cost. Recording its cost as an
   // expense also needs Expenses Edit (saveDigitizingJob asks for it itself). Deleting a record is Full's.
   "production.digitizing": { read: ["listDigitizingJobs"], edit: ["saveDigitizingJob"], full: ["deleteDigitizingJob"] },
+  // Capacity calendar (phase 9): the plan is worked out on every read, never stored. Setting who and what is available
+  // (people, machines, a day's hours) is Edit; removing a person or machine only switches it off, so Edit too. The
+  // Scheduling settings themselves are Global settings' (updateCapacitySettings, below).
+  "scheduling.plan": {
+    read: ["getCapacityPlan", "listCapacityResources", "getCapacitySettings"],
+    edit: ["saveCapacityResource", "deleteCapacityResource", "setCapacityException"] },
   "inventory.blanks": {
     read: ["getInventory", "getBlanks", "getBlankMovements", "getBlankVendorPriceHistory", "getBlankLinks", "getReadyToShip", "getFinishedGoodsMovements",
       "previewBlankCatchUp", "previewVendorBlanks", "suggestColorGroups", "listVendorConnections", "fetchVendorProducts"],
@@ -235,6 +254,15 @@ const BY_FN = {
     read: ["listTransfers", "getTransferSheet", "getTransferMovements", "previewTransferCatchUp"],
     edit: ["saveTransfer", "receiveTransferSheet", "applyTransferCatchUp", "restoreTransferMovement"],
     full: ["deleteTransfer", "writeOffTransfers", "countTransferStock", "voidTransferMovement", "editTransferSheet"] },
+  // Supplies stock (phase 9): counted and received on the floor, so Edit does all of it (no money is booked: supplies
+  // are no inventory in the books). What they cost goes only to costs.view (orders.js supplyCostsFor_).
+  "supplies.stock": {
+    read: ["listSupplies", "listSupplyMovements", "listSupplyUsage"],
+    edit: ["saveSupply", "receiveSupply", "countSupply", "adjustSupply", "voidSupplyMovement", "saveSupplyUsage"] },
+  // Staff time (phase 9). time.clock is always the signed-in user's own clock; time.manage is everyone's. Hourly
+  // rates and labor cost go only to costs.view.
+  "time.clock": { read: ["myTimeStatus"], edit: ["clockIn", "clockOut"] },
+  "time.manage": { read: ["listTimeEntries", "getTimesheet"], edit: ["saveTimeEntry", "voidTimeEntry"] },
   "finance.expenses": {
     read: ["listExpenses", "previewExpenseImport", "listRecurringExpenses", "listExpenseCategories"],
     edit: ["saveExpense", "importExpenses", "saveRecurringExpense", "stopRecurringExpense", "saveExpenseCategory", "recordFundraiserPayout"],
@@ -276,7 +304,8 @@ const BY_FN = {
     edit: ["saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
       "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
       "updateDecorationSettings", "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
-      "updateDiscountRules", "updateGiftCardSettings", "updateTermsSettings"] },
+      "updateDiscountRules", "updateGiftCardSettings", "updateTermsSettings",
+      "updateCapacitySettings"] },   // Global settings → Scheduling (phase 9)
   "settings.vendors": {
     read: ["vendorDirectorySearch", "vendorDirectoryEndpoints"],
     edit: ["saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks"],
@@ -337,6 +366,8 @@ const ALSO = {
   // Net 30 terms (Global settings → Net 30 terms): the usual days and when they start, which the order window's Terms
   // area, the Unpaid POs report and a customer's "Terms (days)" box (blank = the usual) show.
   getTermsSettings: [["orders.terms", "read"], ["reports.receivables", "read"], ["customers.records", "read"]],
+  // Scheduling settings (phase 9): the chunk size and minutes, shown on the Capacity calendar and in Global settings.
+  getCapacitySettings: [["settings.global", "read"]],
 };
 
 // action → [[fn, level], ...] (any one is enough), or "*" (anyone signed in).
@@ -356,6 +387,7 @@ const only_ = (fns) => Object.assign(all_("none"), fns);
 const MANAGER_FNS = Object.assign(all_("full"), {
   "settings.global": "read", "catalog.brandrules": "read", "settings.vendors": "none", "settings.orphans": "none", "settings.users": "none",
   "reports.audit": "none", "finance.shoprate": "none", "inventory.supplierOrders": "none",
+  "time.clock": "edit",   // phase 9: their own clock (nothing in it is Full's)
 });
 const STAFF_FNS = only_({
   "home.counts": "read",
@@ -369,6 +401,8 @@ const STAFF_FNS = only_({
   "production.hoops": "edit", "production.threads": "edit", "production.abortreasons": "edit",
   "inventory.blanks": "edit", "inventory.blankorder": "edit", "inventory.transfers": "edit",
   "reports.runtimes": "read", "reports.fundraising": "read", "reports.receivables": "read", "reports.quickbooks": "read", "settings.comms": "read",
+  // Phase 9: the Capacity calendar to look at, supplies to receive and count, and their own time clock.
+  "scheduling.plan": "read", "supplies.stock": "edit", "time.clock": "edit",
 });
 const PRODUCTION_FNS = only_({
   "home.counts": "read",
@@ -377,6 +411,8 @@ const PRODUCTION_FNS = only_({
   "run.queue": "read", "run.runs": "edit", "run.markMade": "edit", "transfer.queue": "read", "transfer.mark": "edit",
   "production.machines": "read", "production.maintenance": "read", "production.maintenanceLog": "edit", "production.machinefiles": "read",
   "production.hoops": "read", "production.threads": "read", "production.abortreasons": "read", "production.digitizing": "read",
+  // Phase 9: the plan to look at; supplies are counted and received on the floor; their own time clock.
+  "scheduling.plan": "read", "supplies.stock": "edit", "time.clock": "edit",
 });
 // rank: who may change whom (admin-users.js): only a higher rank lowers, raises or edits a lower one.
 export const DEFAULT_ROLES = {

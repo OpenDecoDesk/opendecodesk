@@ -167,11 +167,45 @@ import {
   getQuickBooksSettings, setQuickBooksSettings, getQuickBooksData,
 } from "../_lib/db.js";
 import { buildQuickBooksExport, qbSummary } from "../_lib/quickbooks.js";
+// Phase 9 (migrations/0122): the shop floor — the capacity calendar and the shop's ship-date estimate (db.js reads the
+// data, capacity.js plans it: db.js can't import capacity.js), supplies stock, staff time and the job ticket.
+import {
+  getCapacitySettings, buildCapacitySettings, setCapacitySettings, listCapacityResources, saveCapacityResource, deleteCapacityResource,
+  listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs,
+  listSupplies, saveSupply, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
+  clockIn, clockOut, myTimeStatus, startJobTime_, stopJobTime_, listTimeEntries, saveTimeEntry, voidTimeEntry, getTimesheet,
+  locationDecoration_,
+} from "../_lib/db.js";
+import { planCapacity, estimateShipDate, normalizeCapacitySettings } from "../_lib/capacity.js";
 // Payments, refunds and money integrity (kept apart from the long list above).
 import { DECORATION_TYPES, DECORATION_KEYS, DEFAULT_DECORATION_PRICING, normalizeDecorationTypes, normalizeDecorationPricing, priceDecoration } from "../_lib/db.js";
 import { expireCheckoutSession, createCheckoutSession, CHECKOUT_LINK_SECONDS, listCacheVersions_, readCachedList_, refreshCachedLists_, peekCachedList_, blankListDelta_ } from "../_lib/db.js";
 
 const ORDER_ID_RE = /^[A-Za-z0-9\-]{1,64}$/;
+// ---- Phase 9 (migrations/0122) helpers: plain "YYYY-MM-DD" days (UTC arithmetic on the string, never the clock) ----
+const p9Day_ = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+const p9AddDays_ = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+// A capacity resource that is in use (switched off ones stay in the table, out of the plan).
+const p9Active_ = (r) => !!r && r.active !== 0 && r.active !== false;
+// What an action's form sent: body[name] when it is an object, else the body itself — without the key and action.
+const p9Input_ = (body, name) => {
+  const src = name && body[name] && typeof body[name] === "object" && !Array.isArray(body[name]) ? body[name] : body;
+  const { key, action, ...rest } = src;
+  return rest;
+};
+// The storefront's ship-date estimate (phase 9): the plan of the work already in, kept 60 seconds per database in this
+// isolate (it is the same for every cart), and the owner's note shown under the date.
+const SHIP_ESTIMATE_BASE_ = new WeakMap();
+const SHIP_ESTIMATE_BASE_MS_ = 60000;
+const SHIP_ESTIMATE_NOTE_ = "This is an estimate — you'll get a firmer date once we accept your order.";
+// The id a db.js save answered with: a number, or an object's id.
+const p9Id_ = (v) => {
+  const o = v && typeof v === "object" ? (v.supply || v.entry || v.resource || v) : null;
+  const n = typeof v === "number" ? v : o && typeof o === "object" ? Number(o.id) : 0;
+  return Number.isInteger(n) && n > 0 ? n : 0;
+};
+// A db.js list answer, whether it came as the list itself or wrapped ({ supplies: [...] }).
+const p9List_ = (v, name) => Array.isArray(v) ? v : v && typeof v === "object" && Array.isArray(v[name]) ? v[name] : [];
 // What staff may record in one Local sale or quote (migrations/0109): bulk orders. The storefront's own limits
 // (20 lines, MAX_LINE_QTY pieces a line) are unchanged.
 const STAFF_MAX_LINES = 100;
@@ -734,6 +768,12 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   // Decoration types (migrations/0118): which types the shop does and what each costs; the one Run order; outside digitizing.
   "getDecorationSettings", "updateDecorationSettings", "priceDecoration", "getRunQueue", "setDecorationStarted", "makeDecoratedLine",
   "listDigitizingJobs", "saveDigitizingJob", "deleteDigitizingJob",
+  // Phase 9 (migrations/0122): the capacity calendar and its settings, supplies stock, staff time, scanning an order
+  // and its job ticket.
+  "getCapacityPlan", "listCapacityResources", "saveCapacityResource", "deleteCapacityResource", "setCapacityException", "getCapacitySettings", "updateCapacitySettings",
+  "listSupplies", "saveSupply", "receiveSupply", "countSupply", "adjustSupply", "listSupplyMovements", "voidSupplyMovement", "listSupplyUsage", "saveSupplyUsage",
+  "clockIn", "clockOut", "myTimeStatus", "listTimeEntries", "getTimesheet", "saveTimeEntry", "voidTimeEntry",
+  "findOrder", "getJobTicket",
 ]);
 
 // ---- Roles: see functions/_lib/permissions.js (ACTION_PERM) and functions/_lib/adminAuth.js -----
@@ -821,6 +861,7 @@ const GLOBAL_SETTINGS_SECTIONS_ = {
   discountRules: { action: "updateDiscountRules", label: "Discount codes" },
   giftCards: { action: "updateGiftCardSettings", label: "Gift cards" },
   terms: { action: "updateTermsSettings", label: "Net 30 terms" },
+  capacity: { action: "updateCapacitySettings", label: "Scheduling" },   // phase 9: chunks, minutes per type, ship days
 };
 
 // A product's price must be entered: a flat price, or at least one size's (a blank box used to save as $0).
@@ -924,6 +965,13 @@ const NO_MONTH_ACTIONS = new Set([
   "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
   "saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "deleteVendorConnection", "deleteOrphanImages",
   "clearSystemIssues",   // Communications: the list of problems for the next roll-up
+  // Phase 9 (migrations/0122). The capacity plan is worked out when read: who and what is available, and the Scheduling
+  // settings, change no month's numbers. Supplies are no inventory in the books (their use is a cost on the order's
+  // profit, not a booked movement), so receiving, counting and voiding them touches no month either. Staff time is
+  // labor on profit per job, never a booked expense.
+  "saveCapacityResource", "deleteCapacityResource", "setCapacityException", "updateCapacitySettings",
+  "saveSupply", "receiveSupply", "countSupply", "adjustSupply", "voidSupplyMovement", "saveSupplyUsage",
+  "clockIn", "clockOut", "saveTimeEntry", "voidTimeEntry",
 ]);
 
 // Costs in a reply (stripCosts_ in handleOrdersPost_): which fields are costs, by kind of answer.
@@ -962,7 +1010,7 @@ const dropFields_ = (v, drop) => Array.isArray(v) ? v.map(x => dropFields_(x, dr
 const MONEY_AUDIT_ACTIONS_ = new RegExp("^(settings\\.pricing|settings\\.decoration_prices_set|digitizing\\.|settings\\.shop_rate|payment\\.|expense\\.|recurring_expense\\.|fundraiser\\.payout_recorded$|" +
   "inventory\\.(received|order_received|receipt_account_changed|vendor_prices_changed|average_cost_recomputed|catch_up|movement_voided|movement_restored|made_for_stock)$|" +
   "transfer\\.(received|sheet_edited|catch_up|movement_voided|movement_restored|receipt_account_changed)$|" +
-  "supplier_order\\.(placed|failed)$|statement\\.(created_entry|reconciled)$|payments\\.(deposit_mapped|stripe_fees_backfilled)$|product\\.prices_confirmed$)");
+  "supplier_order\\.(placed|failed)$|supply\\.received$|statement\\.(created_entry|reconciled)$|payments\\.(deposit_mapped|stripe_fees_backfilled)$|product\\.prices_confirmed$)");
 // A product's own costs in a product.created / product.updated entry's changes (the rest of the change stays).
 const PRODUCT_COST_AUDIT_FIELDS_ = ["transferCost", "suppliesCost"];
 
@@ -1047,6 +1095,18 @@ const FEATURE_ACTIONS = {
   // existed can't let them through. A line marked as the customer's own on a sale, a quote or Edit items is refused there.
   ownGarments: [
     "checkInGarments", "undoGarmentCheckin", "listGarmentCheckins",
+  ],
+  // Phase 9 (migrations/0122). The Scheduling settings (getCapacitySettings / updateCapacitySettings) stay available
+  // when it is off, as the other Global settings do; a shop's "Show the soonest ship date" needs it on (catalog.js).
+  scheduling: [
+    "getCapacityPlan", "listCapacityResources", "saveCapacityResource", "deleteCapacityResource", "setCapacityException",
+  ],
+  supplies: [
+    "listSupplies", "saveSupply", "receiveSupply", "countSupply", "adjustSupply", "listSupplyMovements", "voidSupplyMovement", "listSupplyUsage", "saveSupplyUsage",
+  ],
+  // Off until switched on (db.js FEATURES_OFF_UNLESS_ON_): each action also asks timeClockOn_ itself, as ownGarments' do.
+  timeClock: [
+    "clockIn", "clockOut", "myTimeStatus", "listTimeEntries", "getTimesheet", "saveTimeEntry", "voidTimeEntry",
   ],
 };
 const ACTION_FEATURE = {};
@@ -1598,6 +1658,101 @@ async function handleOrdersPost_(context, listBefore = null) {
   const ownGarmentsOn_ = () => (catalogData.features || {}).ownGarments === true;
   // A line marked "Customer's own garment" (a sale, a quote, Edit items) while the feature is off.
   const ownGarmentsLineOff_ = () => jsonResponse({ status: "error", feature: "ownGarments", message: OWN_GARMENTS_OFF_MESSAGE + "." }, 400);
+  // ---- Phase 9 (migrations/0122): the shop floor --------------------------------------------------------------
+  // The Time clock is OFF unless switched on (db.js FEATURES_OFF_UNLESS_ON_): only an explicit true counts, as for
+  // ownGarments, so a catalog cached before the switch existed doesn't turn it on.
+  const timeClockOn_ = () => (catalogData.features || {}).timeClock === true;
+  const timeClockOff_ = () => featureOffResponse("timeClock", featureLabel_("timeClock"));
+  // The signed-in user's id (the time clock is always their own), or 0.
+  const actorUserId_ = () => { const u = typeof adminUser === "function" ? adminUser(request) : null; const id = u ? Number(u.id) : 0; return Number.isInteger(id) && id > 0 ? id : 0; };
+  // Time on a job from the Run order (Start / Finish / Abort / Mark made), with the Time clock on: charged to whoever
+  // pressed the button. It never fails the run action: a problem is logged and the action's answer goes out as usual.
+  const jobTime_ = async (kind, args) => {
+    if (!timeClockOn_()) return;
+    const userId = actorUserId_();
+    if (!userId) return;
+    try { await (kind === "start" ? startJobTime_ : stopJobTime_)(env.DB, { userId, at: new Date().toISOString(), ...args }); }
+    catch (e) { console.error("Time tracking (" + kind + ") failed; the run action went on:", e); }
+  };
+  // What supplies cost and what staff time costs (rates, labor) go only to costs.view, wherever they sit in the answer.
+  const SUPPLY_COST_RE_ = /^(avgCost|unitCost|totalCost|cost|value)Cents$|^(avgCost|unitCost|totalCost)$/;
+  const TIME_COST_RE_ = /^(rate|hourlyRate|labor|laborCost)Cents$|^(hourlyRate|labor|laborCost)$/;
+  const supplyCostsFor_ = (data) => seesPricing_() ? data : dropFields_(data, (k) => SUPPLY_COST_RE_.test(k));
+  const timeCostsFor_ = (data) => seesPricing_() ? data : dropFields_(data, (k) => TIME_COST_RE_.test(k));
+  // A db.js call of phase 9: its answer `{ value }`, or `{ reply }` — the refusal to send. A userFacing throw (or a plain
+  // refusal in words) is the user's mistake (400); a database without migrations/0122 says it needs the update (503).
+  const P9_NOT_READY_MSG_ = "The database needs an update first (migrations/0122_shop_floor.sql). Run the migrations, then try again.";
+  // The job ticket of one order (getJobTicket): the order, its live lines with their decorations and designs, and the
+  // barcode texts. One read of the graphics and designs it names (the latest version of each design).
+  const jobTicket_ = async (o) => {
+    const shop = await getOrgById(env.DB, o.orgId).catch(() => null);
+    const lines = (o.items || []).filter(it => it && !it.cancelDate && !it.digital);
+    const cfgOf = (it) => it.config && typeof it.config === "object" ? it.config : {};
+    const locsOf = (it) => (Array.isArray(cfgOf(it).locations) ? cfgOf(it).locations : []).filter(l => l && l.location);
+    const graphicIds = [...new Set(lines.flatMap(it => locsOf(it).map(l => Number(l.graphicId)).filter(n => Number.isInteger(n) && n > 0)))];
+    const inList = (n) => Array.from({ length: n }, () => "?").join(",");
+    const graphics = new Map();
+    if (graphicIds.length) {
+      const { results } = await env.DB.prepare(`SELECT id, name, kind, designId, inkColorsJson FROM graphics WHERE id IN (${inList(graphicIds.length)})`).bind(...graphicIds).all();
+      for (const g of results || []) graphics.set(Number(g.id), g);
+    }
+    // A classic product's own designs (no locations picked on the line), in run order.
+    const productDesigns = new Map();
+    for (const pid of [...new Set(lines.filter(it => !locsOf(it).length && it.productId).map(it => it.productId))]) {
+      productDesigns.set(pid, await listProductDesigns(env.DB, o.orgId, pid).catch(() => []));
+    }
+    const designIds = [...new Set([...[...graphics.values()].map(g => Number(g.designId)), ...[...productDesigns.values()].flat().map(d => Number(d.designId))]
+      .filter(n => Number.isInteger(n) && n > 0))];
+    const designs = new Map();
+    if (designIds.length) {
+      const { results } = await env.DB.prepare(`SELECT d.id, d.name, d.stabilizer, v.stitchCount, v.threadColorsJson FROM designs d
+        LEFT JOIN design_versions v ON v.id = (SELECT id FROM design_versions WHERE designId = d.id ORDER BY uploadedAt DESC, id DESC LIMIT 1)
+        WHERE d.id IN (${inList(designIds.length)})`).bind(...designIds).all();
+      for (const d of results || []) designs.set(Number(d.id), d);
+    }
+    const parse = (t) => { try { const v = JSON.parse(t || "[]"); return Array.isArray(v) ? v.slice(0, 40) : []; } catch (_) { return []; } };
+    const designView = (id, extra) => {
+      const d = designs.get(Number(id));
+      return d ? { name: d.name || "", stitchCount: d.stitchCount == null ? null : Number(d.stitchCount), threadColors: parse(d.threadColorsJson), stabilizer: d.stabilizer || "", ...extra } : null;
+    };
+    const out = [];
+    for (const it of lines) {
+      const cfg = cfgOf(it), locs = locsOf(it);
+      const decorations = locs.map(l => {
+        const g = graphics.get(Number(l.graphicId));
+        return { location: String(l.location), type: locationDecoration_(l), graphic: g ? g.name || "" : "", custom: !!l.custom,
+          ink: typeof l.ink === "string" ? l.ink : "", inkColors: g ? parse(g.inkColorsJson) : [], design: g && g.designId ? designView(g.designId, {}) : null };
+      });
+      // Designs uploaded for this very line (personalization, the customer's own stitched design), newest first.
+      const own = await listOrderItemDesigns(env.DB, it.id).catch(() => []);
+      out.push({
+        itemId: Number(it.id), barcode: `${o.orderId}/${it.id}`, productId: it.productId || "", name: it.name || "", type: it.type || "",
+        size: it.size || "", qty: Number(it.qty) || 0, color: String(cfg.garmentColor || cfg.color || ""),
+        customerOwned: !!it.customerOwned, personalized: !!it.personalized, persName: it.persName || "",
+        decorations,
+        productDesigns: (productDesigns.get(it.productId) || []).map(pd => designView(pd.designId, { placement: pd.placement || "" })).filter(Boolean),
+        lineDesigns: own.map(d => ({ location: d.location || "", fileName: d.machineFileName || d.designFileName || "", stitchCount: d.stitchCount, threadColors: Array.isArray(d.threadColors) ? d.threadColors.slice(0, 40) : [], notes: d.notes || "" })),
+      });
+    }
+    return {
+      orderId: o.orderId, orgId: o.orgId, shopName: (shop && shop.name) || o.orgId, barcode: o.orderId,
+      customerName: o.customerName || "", placedAt: o.placedAt || "", dueDate: o.dueDate || "", rush: !!o.rushRequested,
+      shippingMethod: o.shippingMethod || "", notes: o.notes || "", isTest: !!o.isTest, voided: !!o.voidedAt,
+      pieces: out.reduce((n, l) => n + l.qty, 0), lines: out,
+    };
+  };
+  const p9Call_ = async (run) => {
+    let value;
+    try { value = await run(); }
+    catch (e) {
+      const msg = String((e && e.message) || "");
+      if (/no such (table|column)/i.test(msg)) return { reply: jsonResponse({ status: "error", message: P9_NOT_READY_MSG_ }, 503) };
+      if (e && (e.userFacing || (msg && !/SQLITE|D1_|constraint|syntax|undefined|not a function|Cannot read/i.test(msg)))) return { reply: jsonResponse({ status: "error", message: msg }, /not found/i.test(msg) ? 404 : 400) };
+      throw e;
+    }
+    if (value && typeof value === "object" && !Array.isArray(value) && typeof value.error === "string") return { reply: jsonResponse({ status: "error", message: value.error }, value.status || 400) };
+    return { value };
+  };
   // A db.js call of phase 7 (Net 30, garments): its answer `{ value }`, or `{ reply }` — the refusal to send. db.js refuses
   // with { error } or a userFacing throw; a database without migrations/0121 says it needs the update.
   const termsCall_ = async (run) => {
@@ -5829,7 +5984,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     const PRODUCT_AUDIT_FIELDS = ["name", "sub", "type", "pricingMode", "flatPrice", "sizePricing", "colorGroups", "personalizationPrice", "noDesignNeeded", "noBlankNeeded", "digital", "digitalDelivery", "runMinutes", "transferCost", "suppliesCost",
       "customDesign", "customDesignPrice", "personalizationOptions", "images", "features", "visible", "sortOrder", "weightOz", "taxable", "versionGroup", "versionLabel", "fixedTransfers", "mockupGraphics", "decorationType"];
     const ORG_AUDIT_FIELDS = ["subdomain", "name", "eyebrow", "accent", "desc", "ready", "shippingEnabled", "deliveryOptions", "enabledPayments",
-      "orderDeadline", "closedMessage", "allowOrdersAfterDeadline", "designImageShirt", "designImageCap", "designImageDetail", "rushFee"];
+      "orderDeadline", "closedMessage", "allowOrdersAfterDeadline", "designImageShirt", "designImageCap", "designImageDetail", "rushFee", "showShipEstimate"];
+    // The shop form's payment-method boxes (phase 9): MERGED with what the shop has saved, so a way the form doesn't send
+    // (the gift card's, say) is kept, and only true / false is taken. net30 is the shop's own Net 30 tick: false turns
+    // Net 30 off for this shop; it can never turn on what Global settings has off (db.js net30Rule).
+    const DEFAULT_SHOP_PAYMENTS_ = { card: true, venmo: true, zelle: true, check: true };
+    const shopPaymentsOf_ = (sent, stored) => {
+      const base = stored && typeof stored === "object" && !Array.isArray(stored) ? { ...stored } : { ...DEFAULT_SHOP_PAYMENTS_ };
+      if (!sent || typeof sent !== "object" || Array.isArray(sent)) return base;
+      for (const [k, v] of Object.entries(sent)) if (typeof v === "boolean" && /^[A-Za-z0-9_]{1,40}$/.test(k)) base[k] = v;
+      return base;
+    };
     // The shop's rush fee (migrations/0082), only when sent: {use: "default" | "off" | "own", rule}. undefined = leave it.
     const shopRushOf_ = (b) => {
       if (b.rushFee === undefined) return { skip: true };
@@ -5873,7 +6038,12 @@ async function handleOrdersPost_(context, listBefore = null) {
       return a && a.belowMap ? jsonResponse({ status: "error", code: "belowMap", message: "Below the vendor's minimum advertised price (MAP): " + a.mapProblems.join("; ") + ". Raise the price to at least the MAP." }, 400) : null;
     };
 
-    if (body.action === "listOrgsAdmin") return listAnswer_("orgs", "orgs");
+    // globalNet30 (phase 9): Global settings → Payment methods → Net 30 is on, so the shop form offers its per-shop tick.
+    if (body.action === "listOrgsAdmin") {
+      let globalNet30 = false;
+      try { globalNet30 = ((await getGlobalSettings(env.DB)) || {}).enabledPayments?.net30 === true; } catch (_) { globalNet30 = false; }
+      return listAnswer_("orgs", "orgs", (d) => d, { globalNet30 });
+    }
 
     if (body.action === "createOrg") {
       if (!body.orgId || !body.subdomain || !body.name) {
@@ -5904,13 +6074,15 @@ async function handleOrdersPost_(context, listBefore = null) {
         eyebrow: body.eyebrow || "", accent: body.accent || "#2563eb",
         desc: body.desc || "", ready: !!body.ready,
         shippingEnabled: !!body.shippingEnabled,
-        enabledPayments: body.enabledPayments || { card: true, venmo: true, zelle: true, check: true },
+        enabledPayments: shopPaymentsOf_(body.enabledPayments, null),
         orderDeadline: body.orderDeadline || null,
         closedMessage: body.closedMessage || null,
         allowOrdersAfterDeadline: body.allowOrdersAfterDeadline !== false,
         designImageShirt: body.designImageShirtUrl || "",
         designImageCap: body.designImageCapUrl || "",
         designImageDetail: body.designImageDetailUrl || "",
+        // "Show the soonest ship date in the cart" (phase 9); the cart shows it only while Scheduling is on (catalog.js).
+        showShipEstimate: body.showShipEstimate === true,
       });
       if (newDelivery) await setOrgDeliveryOptions(env.DB, body.orgId, newDelivery);
       if (!newRush.skip) await setOrgRushFee(env.DB, body.orgId, newRush.value);
@@ -6007,13 +6179,15 @@ async function handleOrdersPost_(context, listBefore = null) {
         name: body.name, eyebrow: body.eyebrow || "", accent: body.accent || "#2563eb",
         desc: body.desc || "", ready: !!body.ready,
         shippingEnabled: !!body.shippingEnabled,
-        enabledPayments: body.enabledPayments || { card: true, venmo: true, zelle: true, check: true },
+        enabledPayments: shopPaymentsOf_(body.enabledPayments, existingOrg.enabledPayments),
         orderDeadline: body.orderDeadline || null,
         closedMessage: body.closedMessage || null,
         allowOrdersAfterDeadline: body.allowOrdersAfterDeadline !== false,
         designImageShirt: body.designImageShirtUrl || "",
         designImageCap: body.designImageCapUrl || "",
         designImageDetail: body.designImageDetailUrl || "",
+        // A form that doesn't send the tick (an older page) keeps what is saved.
+        showShipEstimate: body.showShipEstimate === undefined ? !!existingOrg.showShipEstimate : body.showShipEstimate === true,
       });
       if (newDelivery) await setOrgDeliveryOptions(env.DB, body.orgId, newDelivery);
       if (!newRush.skip) await setOrgRushFee(env.DB, body.orgId, newRush.value);
@@ -7127,6 +7301,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         before.terms = await getTerms(env.DB);
         if ((r = await build("terms", () => buildTermsSettings(env.DB, input.value)))) return r;
       }
+      // Scheduling (phase 9): checked as updateCapacitySettings checks it (db.js buildCapacitySettings).
+      if (s.capacity) {
+        before.capacity = await getCapacitySettings(env.DB);
+        if ((r = await build("capacity", () => buildCapacitySettings(env.DB, s.capacity)))) return r;
+      }
 
       // Everything checked: the write, all of it or none of it.
       const writes = Object.values(builds);
@@ -7163,6 +7342,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (builds.discountRules) audit({ orgId: null, orderId: null, action: "settings.discount_rules_set", detail: { from: before.discountRules, to: v("discountRules") } });
       if (builds.giftCards) audit({ orgId: null, orderId: null, action: "settings.gift_cards_set", detail: { from: before.giftCards, to: v("giftCards") } });
       if (builds.terms) audit({ orgId: null, orderId: null, action: "settings.terms_set", detail: { from: before.terms, to: v("terms") } });
+      if (builds.capacity) audit({ orgId: null, orderId: null, action: "settings.capacity_set", detail: { from: before.capacity, to: v("capacity") } });
       if (decorationChanges && decorationChanges.prices) decorationAuditPrices_(decorationChanges);
       if (builds.pricing) audit({ orgId: null, orderId: null, action: "settings.pricing_set", detail: v("pricing") });
       if (builds.rush) {
@@ -8392,7 +8572,10 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // ---- Decoration types: which the shop does, what each costs (migrations/0118) ----
     if (body.action === "getDecorationSettings") {
-      return jsonResponse({ status: "ok", types: await getDecorationTypes(env.DB), registry: DECORATION_TYPES, pricing: decorationPricingFor_(await getDecorationPricing(env.DB)) });
+      // transferStockLeft (phase 9): any transfer still in stock, so the menu keeps Transfers while DTF is off and some
+      // are left to use up (the reorder QR and other printed types use them too).
+      const transferStockLeft = await env.DB.prepare("SELECT 1 AS x FROM transfers WHERE quantity > 0 LIMIT 1").first().then(r => !!r).catch(() => false);
+      return jsonResponse({ status: "ok", types: await getDecorationTypes(env.DB), registry: DECORATION_TYPES, pricing: decorationPricingFor_(await getDecorationPricing(env.DB)), transferStockLeft });
     }
     if (body.action === "updateDecorationSettings") {
       const before = { types: await getDecorationTypes(env.DB), pricing: await getDecorationPricing(env.DB) };
@@ -8447,6 +8630,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       try { await setDecorationStarted(env.DB, String(body.orderId), Number(body.itemId), on, when ? when.at : null); }
       catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not update the line" }, 400); }
       audit({ orgId: body.org || null, orderId: String(body.orderId), action: on ? "order.decoration_started" : "order.decoration_unstarted", detail: { itemId: Number(body.itemId) } });
+      // Time clock (phase 9): Start opens a job entry; its undo voids it (the work didn't start after all).
+      await jobTime_(on ? "start" : "stop", { orderId: String(body.orderId), itemId: Number(body.itemId), ...(on ? {} : { voidIt: true }) });
       return jsonResponse({ status: "ok", started: on });
     }
     // "Mark made" on such a line: the pieces made and their blanks used — or, on a line that is also embroidered, only its
@@ -8462,7 +8647,249 @@ async function handleOrdersPost_(context, listBefore = null) {
       catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not mark made" }, 400); }
       audit({ orgId: body.org || null, orderId: String(body.orderId), action: "order.decoration_made",
         detail: { itemId: Number(body.itemId), orderComplete: !!res.orderComplete, ...(res.applied ? { applied: true } : {}), ...(res.alreadyDone ? { alreadyDone: true } : {}) } });
+      await jobTime_("stop", { orderId: String(body.orderId), itemId: Number(body.itemId) });   // the job's time ends (phase 9)
       return jsonResponse({ status: "ok", orderComplete: !!res.orderComplete, ...(res.applied ? { applied: true } : {}), ...(res.alreadyDone ? { alreadyDone: true } : {}) });
+    }
+
+    // ---- Phase 9 (migrations/0122): the capacity calendar -------------------------------------------------------
+    // The plan is worked out on every read (capacity.js planCapacity), never stored: the open work (cleared orders; with
+    // includeUnpaid the unpaid ones too), the people and machines and their hours, and the Scheduling settings. startDay
+    // (default today) and weeks (default 1) are the window shown; jobs are placed from today, at least the settings' plan
+    // weeks ahead, so a later week still shows what earlier weeks couldn't fit.
+    if (body.action === "getCapacityPlan") {
+      const today = await localToday(env);
+      const startDay = body.startDay == null || body.startDay === "" ? today : String(body.startDay);
+      if (!p9Day_(startDay)) return jsonResponse({ status: "error", message: "Pick the first day as YYYY-MM-DD." }, 400);
+      const weeks = body.weeks == null || body.weeks === "" ? 1 : Number(body.weeks);
+      if (!Number.isInteger(weeks) || weeks < 1 || weeks > 12) return jsonResponse({ status: "error", message: "Show 1 to 12 weeks." }, 400);
+      const got = await p9Call_(async () => {
+        const settings = normalizeCapacitySettings(await getCapacitySettings(env.DB));
+        const days = weeks * 7, viewEnd = p9AddDays_(startDay, days - 1), horizon = p9AddDays_(today, settings.planWeeks * 7 - 1);
+        const from = startDay < today ? startDay : today, to = viewEnd > horizon ? viewEnd : horizon;
+        const [jobs, resources, exceptions] = await Promise.all([getCapacityJobs(env.DB, {}), listCapacityResources(env.DB), listCapacityExceptions(env.DB, { from, to })]);
+        const active = (resources || []).filter(p9Active_);
+        const planned = (jobs || []).filter(j => body.includeUnpaid === true || j.cleared !== false);
+        const plan = planCapacity({ jobs: planned, resources: active, exceptions, settings, startDay, days, today });
+        return { plan, settings, resources: active, exceptions: (exceptions || []).filter(x => x && x.day >= startDay && x.day <= viewEnd) };
+      });
+      if (got.reply) return got.reply;
+      const { plan, settings, resources, exceptions } = got.value;
+      // resourceList / exceptions: the Availability panel's people and machines (their hours per weekday) and the
+      // window's days off or extra hours, so the page draws both without another request.
+      return jsonResponse({ status: "ok", today, startDay, weeks, includeUnpaid: body.includeUnpaid === true, ...plan, settings, resourceList: resources, exceptions });
+    }
+    if (body.action === "listCapacityResources") {
+      const got = await p9Call_(() => listCapacityResources(env.DB));
+      if (got.reply) return got.reply;
+      return jsonResponse({ status: "ok", resources: got.value });
+    }
+    // Add or change a person or a machine ({ id?, kind, name, userId?, machineId?, decorationTypes, weekJson, sortOrder }).
+    if (body.action === "saveCapacityResource") {
+      const v = p9Input_(body, "resource");
+      const got = await p9Call_(() => saveCapacityResource(env.DB, v));
+      if (got.reply) return got.reply;
+      audit({ orgId: null, orderId: null, action: "capacity.resource_saved", detail: { id: p9Id_(got.value) || Number(v.id) || null, kind: v.kind || "", name: String(v.name || "").slice(0, 80) } });
+      return jsonResponse({ status: "ok", id: p9Id_(got.value) || Number(v.id) || null, resources: await listCapacityResources(env.DB) });
+    }
+    // Remove a person or machine from the plan: switched off (active = 0), so nothing that names it breaks.
+    if (body.action === "deleteCapacityResource") {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "id required" }, 400);
+      const got = await p9Call_(() => deleteCapacityResource(env.DB, id));
+      if (got.reply) return got.reply;
+      audit({ orgId: null, orderId: null, action: "capacity.resource_removed", detail: { id } });
+      return jsonResponse({ status: "ok", resources: await listCapacityResources(env.DB) });
+    }
+    // One day's hours for one person or machine, replacing the usual (minutes; null = back to the usual), with a note.
+    if (body.action === "setCapacityException") {
+      const resourceId = Number(body.resourceId), day = String(body.day || "");
+      if (!Number.isInteger(resourceId) || resourceId < 1) return jsonResponse({ status: "error", message: "resourceId required" }, 400);
+      if (!p9Day_(day)) return jsonResponse({ status: "error", message: "Pick the day as YYYY-MM-DD." }, 400);
+      const minutes = body.minutes === null || body.minutes === undefined || body.minutes === "" ? null : Number(body.minutes);
+      if (minutes !== null && !(Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440)) return jsonResponse({ status: "error", message: "A day's time is 0 to 1,440 minutes." }, 400);
+      const note = String(body.note || "").trim().slice(0, 200);
+      const got = await p9Call_(() => setCapacityException(env.DB, { resourceId, day, minutes, note }));
+      if (got.reply) return got.reply;
+      audit({ orgId: null, orderId: null, action: minutes === null ? "capacity.exception_cleared" : "capacity.exception_set", detail: { resourceId, day, minutes, note } });
+      return jsonResponse({ status: "ok", resourceId, day, minutes, note });
+    }
+    // Global settings → Scheduling: the chunk size, minutes per decoration type, default handling minutes and stitches per
+    // minute, blank lead days, ship days and plan weeks (db.js buildCapacitySettings checks them).
+    if (body.action === "getCapacitySettings") {
+      const got = await p9Call_(() => getCapacitySettings(env.DB));
+      if (got.reply) return got.reply;
+      return jsonResponse({ status: "ok", capacity: got.value });
+    }
+    if (body.action === "updateCapacitySettings") {
+      const input = body.capacity && typeof body.capacity === "object" && !Array.isArray(body.capacity) ? body.capacity : p9Input_(body, "");
+      const before = await getCapacitySettings(env.DB).catch(() => null);
+      const got = await p9Call_(() => setCapacitySettings(env.DB, input));
+      if (got.reply) return got.reply;
+      const saved = got.value && typeof got.value === "object" && got.value.value ? got.value.value : (got.value || await getCapacitySettings(env.DB));
+      audit({ orgId: null, orderId: null, action: "settings.capacity_set", detail: { from: before, to: saved } });
+      return jsonResponse({ status: "ok", capacity: saved });
+    }
+
+    // ---- Phase 9: supplies stock (backing, bobbins, needles, thread, ink…) ---------------------------------------
+    // Counted items with reorder levels; making a piece takes what it uses (db.js makeItemPieces_). What they cost —
+    // average cost, a movement's unit cost, a receipt's total — goes only to costs.view (supplyCostsFor_).
+    if (body.action === "listSupplies") {
+      const got = await p9Call_(() => listSupplies(env.DB, { includeInactive: body.includeInactive === true }));
+      if (got.reply) return got.reply;
+      return jsonResponse({ status: "ok", supplies: supplyCostsFor_(p9List_(got.value, "supplies")) });
+    }
+    if (body.action === "saveSupply") {
+      const v = p9Input_(body, "supply");
+      // A role without costs.view never sees the average cost, so it can't set one either: the stored one stays.
+      if (!seesPricing_()) delete v.avgCostCents;
+      const got = await p9Call_(() => saveSupply(env.DB, v));
+      if (got.reply) return got.reply;
+      const id = p9Id_(got.value) || Number(v.id) || null;
+      audit({ orgId: null, orderId: null, action: "supply.saved", detail: { id, name: String(v.name || "").slice(0, 80), kind: v.kind || "", unit: v.unit || "", reorderLevel: v.reorderLevel ?? null, active: v.active ?? null } });
+      return jsonResponse({ status: "ok", id, supply: supplyCostsFor_((got.value && got.value.supply) || null), supplies: supplyCostsFor_(p9List_(await listSupplies(env.DB, { includeInactive: true }), "supplies")) });
+    }
+    // Receive (a purchase: qty and what it all cost, which sets the average cost), Count (the counted figure replaces the
+    // quantity) and Adjust (± with a note). Each is a movement; stock may go below zero (making a piece is never blocked).
+    if (body.action === "receiveSupply" || body.action === "countSupply" || body.action === "adjustSupply") {
+      const supplyId = Number(body.supplyId);
+      if (!Number.isInteger(supplyId) || supplyId < 1) return jsonResponse({ status: "error", message: "supplyId required" }, 400);
+      const when = actionTime(body);
+      if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
+      const at = when ? when.at : new Date().toISOString(), by = adminActor(request), note = String(body.note || "").trim().slice(0, 500);
+      const num = (v) => v === null || v === undefined || v === "" ? NaN : Number(v);
+      let run, detail;
+      if (body.action === "receiveSupply") {
+        const qty = num(body.qty);
+        if (!(Number.isFinite(qty) && qty > 0 && qty <= 1e7)) return jsonResponse({ status: "error", message: "Enter how many came in (more than 0)." }, 400);
+        // What it cost (cents, the whole receipt). Left out — a role that isn't shown costs has no box for it — it came in at
+        // the current average cost, so receiving it doesn't move the average.
+        let total = body.totalCostCents === null || body.totalCostCents === undefined || body.totalCostCents === "" ? null : Number(body.totalCostCents);
+        if (total !== null && !(Number.isInteger(total) && total >= 0 && total <= 1e9)) return jsonResponse({ status: "error", message: "The total cost must be $0 or more, in cents." }, 400);
+        if (total === null) {
+          const row = await env.DB.prepare("SELECT avgCostCents FROM supplies WHERE id = ?").bind(supplyId).first().catch(() => null);
+          total = Math.max(0, Math.round((Number(row && row.avgCostCents) || 0) * qty));
+        }
+        run = () => receiveSupply(env.DB, { supplyId, qty, totalCostCents: total, note, by, at });
+        detail = { supplyId, qty, totalCostCents: total, note };
+      } else if (body.action === "countSupply") {
+        const counted = num(body.counted);
+        if (!(Number.isFinite(counted) && counted >= 0 && counted <= 1e7)) return jsonResponse({ status: "error", message: "Enter the count (0 or more)." }, 400);
+        run = () => countSupply(env.DB, { supplyId, counted, note, by, at });
+        detail = { supplyId, counted, note };
+      } else {
+        const qty = num(body.qty);
+        if (!(Number.isFinite(qty) && qty !== 0 && Math.abs(qty) <= 1e7)) return jsonResponse({ status: "error", message: "Enter how much to add (+) or take off (−)." }, 400);
+        if (!note) return jsonResponse({ status: "error", message: "Say why in the note." }, 400);
+        run = () => adjustSupply(env.DB, { supplyId, qty, note, by, at });
+        detail = { supplyId, qty, note };
+      }
+      const got = await p9Call_(run);
+      if (got.reply) return got.reply;
+      audit({ orgId: null, orderId: null, action: { receiveSupply: "supply.received", countSupply: "supply.counted", adjustSupply: "supply.adjusted" }[body.action], detail });
+      return jsonResponse({ status: "ok", supply: supplyCostsFor_((got.value && got.value.supply) || null), supplies: supplyCostsFor_(p9List_(await listSupplies(env.DB, { includeInactive: true }), "supplies")) });
+    }
+    if (body.action === "listSupplyMovements") {
+      const f = {};
+      if (body.supplyId != null && body.supplyId !== "") { f.supplyId = Number(body.supplyId); if (!Number.isInteger(f.supplyId) || f.supplyId < 1) return jsonResponse({ status: "error", message: "supplyId must be a whole number" }, 400); }
+      if (body.orderId != null && body.orderId !== "") { f.orderId = String(body.orderId); if (!ORDER_ID_RE.test(f.orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400); }
+      if (body.limit != null && body.limit !== "") f.limit = Math.min(200, Math.max(1, Number(body.limit) || 50));
+      if (body.before != null && body.before !== "") f.before = body.before;
+      const got = await p9Call_(() => listSupplyMovements(env.DB, f));
+      if (got.reply) return got.reply;
+      return jsonResponse({ status: "ok", movements: supplyCostsFor_(p9List_(got.value, "movements")), next: (got.value && got.value.next) ?? null });
+    }
+    // Void a movement: its quantity goes back (a receipt's or a count's too).
+    if (body.action === "voidSupplyMovement") {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "id required" }, 400);
+      const got = await p9Call_(() => voidSupplyMovement(env.DB, id, adminActor(request)));
+      if (got.reply) return got.reply;
+      audit({ orgId: null, orderId: null, action: "supply.movement_voided", detail: { id } });
+      return jsonResponse({ status: "ok", supply: supplyCostsFor_((got.value && got.value.supply) || null), supplies: supplyCostsFor_(p9List_(await listSupplies(env.DB, { includeInactive: true }), "supplies")) });
+    }
+    // "How supplies are used": per piece (and per 1,000 stitches for embroidery), by decoration type or product.
+    if (body.action === "listSupplyUsage") {
+      const got = await p9Call_(() => listSupplyUsage(env.DB));
+      if (got.reply) return got.reply;
+      return jsonResponse({ status: "ok", usage: p9List_(got.value, "usage") });
+    }
+    if (body.action === "saveSupplyUsage") {
+      if (!Array.isArray(body.rows)) return jsonResponse({ status: "error", message: "rows must be a list" }, 400);
+      const got = await p9Call_(() => saveSupplyUsage(env.DB, body.rows));
+      if (got.reply) return got.reply;
+      const usage = p9List_(got.value && (Array.isArray(got.value) || got.value.usage) ? got.value : await listSupplyUsage(env.DB), "usage");
+      audit({ orgId: null, orderId: null, action: "supply.usage_set", detail: { rules: usage.length } });
+      return jsonResponse({ status: "ok", usage });
+    }
+
+    // ---- Phase 9: staff time --------------------------------------------------------------------------------------
+    // Clock in / out and "am I in?" are always the signed-in user's own (time.clock). Timesheets are everyone's
+    // (time.manage). Hourly rates and labor cost go only to costs.view (timeCostsFor_). Off unless switched on.
+    if (["clockIn", "clockOut", "myTimeStatus", "listTimeEntries", "getTimesheet", "saveTimeEntry", "voidTimeEntry"].includes(body.action) && !timeClockOn_()) return timeClockOff_();
+    if (body.action === "clockIn" || body.action === "clockOut" || body.action === "myTimeStatus") {
+      const userId = actorUserId_();
+      if (!userId) return jsonResponse({ status: "error", message: "Sign in as yourself to use the time clock." }, 400);
+      if (body.action !== "myTimeStatus") {
+        const at = new Date().toISOString();
+        const got = await p9Call_(() => body.action === "clockIn" ? clockIn(env.DB, { userId, at, note: String(body.note || "").trim().slice(0, 200) }) : clockOut(env.DB, { userId, at }));
+        if (got.reply) return got.reply;
+        audit({ orgId: null, orderId: null, action: body.action === "clockIn" ? "time.clocked_in" : "time.clocked_out", detail: { userId } });
+      }
+      const got = await p9Call_(() => myTimeStatus(env.DB, userId));
+      if (got.reply) return got.reply;
+      return jsonResponse({ status: "ok", time: timeCostsFor_(got.value) });
+    }
+    if (body.action === "listTimeEntries" || body.action === "getTimesheet") {
+      const from = String(body.from || ""), to = String(body.to || "");
+      if (!p9Day_(from) || !p9Day_(to) || to < from) return jsonResponse({ status: "error", message: "Pick the dates as YYYY-MM-DD, the first on or before the last." }, 400);
+      if (p9AddDays_(from, 366) < to) return jsonResponse({ status: "error", message: "Up to a year at a time." }, 400);
+      const f = { from, to };
+      if (body.userId != null && body.userId !== "") { f.userId = Number(body.userId); if (!Number.isInteger(f.userId) || f.userId < 1) return jsonResponse({ status: "error", message: "userId must be a whole number" }, 400); }
+      const got = await p9Call_(() => body.action === "getTimesheet" ? getTimesheet(env.DB, f) : listTimeEntries(env.DB, f));
+      if (got.reply) return got.reply;
+      // Timesheets: { from, to, days, people, totals } per person per day; entries: the list itself.
+      if (body.action === "getTimesheet") return jsonResponse({ status: "ok", timesheet: timeCostsFor_(got.value) });
+      return jsonResponse({ status: "ok", entries: timeCostsFor_(p9List_(got.value, "entries")) });
+    }
+    // A manager fixes an entry (its start, end and note) or voids it.
+    if (body.action === "saveTimeEntry") {
+      const v = p9Input_(body, "entry");
+      delete v.rateCents;   // the rate is the person's when the entry closed (db.js), never typed here
+      const got = await p9Call_(() => saveTimeEntry(env.DB, v, adminActor(request)));
+      if (got.reply) return got.reply;
+      audit({ orgId: null, orderId: null, action: "time.entry_saved", detail: { id: p9Id_(got.value) || Number(v.id) || null, startedAt: v.startedAt || null, endedAt: v.endedAt || null, note: String(v.note || "").slice(0, 200) } });
+      return jsonResponse({ status: "ok", id: p9Id_(got.value) || Number(v.id) || null, entry: timeCostsFor_((got.value && got.value.entry) || null) });
+    }
+    if (body.action === "voidTimeEntry") {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "id required" }, 400);
+      const got = await p9Call_(() => voidTimeEntry(env.DB, id, adminActor(request)));
+      if (got.reply) return got.reply;
+      audit({ orgId: null, orderId: null, action: "time.entry_voided", detail: { id } });
+      return jsonResponse({ status: "ok" });
+    }
+
+    // ---- Phase 9: scanning and the job ticket ---------------------------------------------------------------------
+    // findOrder: a scanned order number ("<orderId>" or "<orderId>/<itemId>") looked up across every shop → where it is,
+    // so the Run order can open it on the Orders page. Exact case first, then any case (a scanner may shift letters).
+    if (body.action === "findOrder") {
+      const raw = String(body.orderId || "").trim();
+      const orderId = raw.replace(/\/\d{1,12}$/, "");
+      if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
+      const row = await env.DB.prepare("SELECT orderId, orgId, placedAt FROM orders WHERE orderId = ? COLLATE NOCASE ORDER BY (orderId = ?) DESC LIMIT 1").bind(orderId, orderId).first();
+      if (!row) return jsonResponse({ status: "error", message: "No order " + orderId + "." }, 404);
+      return jsonResponse({ status: "ok", orderId: row.orderId, orgId: row.orgId, placedAt: row.placedAt || "" });
+    }
+    // getJobTicket: everything a printed work order shows — the order (shop, customer, dates, due, rush) and each live
+    // line (product, colour, size and qty, decorations by location, their designs with stitch counts and thread colours,
+    // customer-owned, personalization) — and the barcode texts: "<orderId>" for the order, "<orderId>/<itemId>" a line.
+    // No prices or costs.
+    if (body.action === "getJobTicket") {
+      const orderId = String(body.orderId || "");
+      if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+      const o = await getOrderById(env.DB, orderId);
+      if (!o || (body.org && String(body.org) !== o.orgId)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+      return jsonResponse({ status: "ok", ticket: await jobTicket_(o) });
     }
 
     // ---- Designs sent to an outside digitizer, and what it cost (migrations/0118) ----
@@ -8773,6 +9200,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const runId = typeof started === "number" ? started : started.runId;
       audit({ orgId: body.org, orderId: body.orderId, action: "run.started", detail: { runId, itemId: Number(body.itemId), machineId: body.machineId ?? null,
         pieceNo: started.pieceNo ?? null, stepNo: started.stepNo ?? null } });
+      await jobTime_("start", { orderId: String(body.orderId), itemId: Number(body.itemId), runId });   // time on the job (phase 9)
       return jsonResponse({ status: "ok", runId, pieceNo: started.pieceNo ?? null, stepNo: started.stepNo ?? null });
     }
     // What the finish prompt shows first: this run's start, and the design's usual time on this machine.
@@ -8792,6 +9220,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         pieceNo: res.pieceNo ?? null, stepNo: res.stepNo ?? null, pieceComplete: !!res.pieceComplete, orderComplete: !!res.orderComplete,
         ...(Object.keys(res.issues || {}).length ? { issues: res.issues } : {}), ...(res.issueNote ? { issueNote: res.issueNote } : {}),
         ...(res.counted ? { stitches: res.counted.stitches, seconds: res.counted.seconds } : {}) } });
+      await jobTime_("stop", { runId: Number(body.runId) });   // the run's time ends (phase 9)
       return jsonResponse({ status: "ok", orderComplete: !!res.orderComplete, pieceComplete: !!res.pieceComplete,
         pieceNo: res.pieceNo ?? null, nextStepNo: res.nextStepNo ?? null, counted: res.counted || null });
     }
@@ -8824,6 +9253,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not abort the job" }, 400); }
       audit({ orgId: body.org || null, orderId: body.orderId || null, action: "run.aborted", detail: { runId: Number(body.runId), abortReasonId: body.abortReasonId ?? null, abortNote: body.abortNote || "",
         ...(res && res.counted ? { stitches: res.counted.stitches, seconds: res.counted.seconds } : {}) } });
+      await jobTime_("stop", { runId: Number(body.runId) });   // time spent counts, even on an aborted run (phase 9)
       return jsonResponse({ status: "ok", counted: (res && res.counted) || null });
     }
     // ---- Machine counters & maintenance (migrations/0071) -------------------
@@ -10047,6 +10477,63 @@ async function handleOrdersPost_(context, listBefore = null) {
     try { orgRow = await getPublishedOrg(env.DB, checkOrgId, priceLookups()); } catch (_) { orgRow = null; }
     const t = await net30ForCheckout_(orgRow, body.email);
     return t ? jsonResponse({ status: "ok", ok: true, termsDays: t.termsDays }) : no();
+  }
+
+  // ---- estimateShipDate — the cart's "Soonest ship date" (phase 9, migrations/0122) ----
+  // The customer's side, not a back-office action (named by a constant, as checkNet30 is). Only for a shop that shows it
+  // (its "Show the soonest ship date" tick) with Scheduling on: the cart's lines are planned AFTER all the work already
+  // cleared to start (capacity.js estimateShipDate), from today plus the blank lead days when the cart needs blanks the
+  // shop doesn't have. The answer is the day alone and the note — never anything about other orders — or `{ ok: false }`
+  // for anything that can't be worked out (no error: the cart then just shows nothing). Never blocks checkout. No
+  // sign-in, so it is rate-limited per address (20 a minute).
+  const STOREFRONT_ESTIMATE_SHIP_ = "estimateShipDate";
+  if (body.action === STOREFRONT_ESTIMATE_SHIP_) {
+    const no = () => jsonResponse({ status: "ok", ok: false });
+    let shopId = body.orgId;
+    if (host.kind === "locked") shopId = host.orgId;
+    else {
+      const h = new URL(request.url).hostname;
+      if (h !== "localhost" && h !== "127.0.0.1") return jsonResponse({ status: "error", message: "Orders are placed from a shop's own page." }, 403);
+    }
+    const rl = await rateLimited(env, "ship_estimate", request, 20);
+    if (rl.blocked) return rateLimitResponse(rl.retryAfter);
+    if (!featureOn("storefront") || !featureOn("scheduling")) return no();
+    if (typeof shopId !== "string" || !shopId || shopId.length > 100) return no();
+    if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) return no();
+    const items = [];
+    for (const it of body.items) {
+      if (!it || typeof it !== "object" || typeof it.productId !== "string" || !it.productId || it.productId.length > 100) return no();
+      const qty = Number(it.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 10000) return no();
+      const config = it.config && typeof it.config === "object" && !Array.isArray(it.config) && JSON.stringify(it.config).length <= 20000 ? it.config : undefined;
+      items.push({ productId: it.productId, qty, ...(config ? { config } : {}) });
+    }
+    try {
+      const orgRow = await getPublishedOrg(env.DB, shopId, priceLookups());
+      if (!orgRow || !orgRow.ready || !orgRow.showShipEstimate) return no();
+      let base = SHIP_ESTIMATE_BASE_.get(env.DB);
+      if (!base || Date.now() - base.at > SHIP_ESTIMATE_BASE_MS_) {
+        const today = await localToday(env);
+        const settings = normalizeCapacitySettings(await getCapacitySettings(env.DB));
+        const [jobs, resources, exceptions] = await Promise.all([getCapacityJobs(env.DB, {}), listCapacityResources(env.DB),
+          listCapacityExceptions(env.DB, { from: today, to: p9AddDays_(today, settings.planWeeks * 7 + settings.blankLeadDays * 2 + 14) })]);
+        const active = (resources || []).filter(p9Active_);
+        // Only the work cleared to start holds the shop's time: an unpaid order may never come in.
+        const plan = planCapacity({ jobs: (jobs || []).filter(j => j.cleared !== false), resources: active, exceptions, settings, startDay: today, days: settings.planWeeks * 7, today });
+        base = { at: Date.now(), today, settings, resources: active, exceptions, plan };
+        SHIP_ESTIMATE_BASE_.set(env.DB, base);
+      }
+      const inputs = await getShipEstimateInputs(env.DB, shopId, items);
+      const cartJobs = (inputs && inputs.cartJobs) || [];
+      if (!cartJobs.length) return no();
+      const est = estimateShipDate({ plan: base.plan, cartJobs, resources: base.resources, exceptions: base.exceptions, settings: base.settings,
+        today: base.today, needsBlanks: !!(inputs && inputs.needsBlanks) });
+      if (!est || !p9Day_(est.shipDay)) return no();
+      return jsonResponse({ status: "ok", ok: true, shipDay: est.shipDay, note: SHIP_ESTIMATE_NOTE_ });
+    } catch (e) {
+      console.error("Ship-date estimate failed:", e);
+      return no();
+    }
   }
 
   // ---- buyGiftCard — a customer buys a gift card online (phase 6) ----

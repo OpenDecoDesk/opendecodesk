@@ -73,6 +73,11 @@ and the tax and shipping features are built around a US business (see [Region](#
   every kind of work, soonest due first, with quick buttons to show one type and an **Order by** choice;
   each card has its own Start and Mark made. Embroidery can be priced by stitch count, and screen print by
   ink colour, on a quote or in the product form's price helper.
+- Shop floor: a printed job ticket per order with Code 128 barcodes, read on the Run order by any USB
+  barcode scanner; a capacity calendar of people and machine time, planned in 10-, 15- or 20-minute chunks,
+  with each job's planned days and late flags; an optional soonest-ship-date estimate in a shop's cart;
+  supplies (backing, bobbins, needles, thread, ink) counted, received at average cost and used up as pieces
+  are made; and a time clock whose job time puts labor into profit per job.
 - Outside digitizing: record a design sent to a digitizing vendor, when it went and came back, and what it
   cost, on an order or a quote, and the cost can be filed as an expense.
 - Customer-supplied garments (contract work): a line on a local sale, a quote or an order can be the
@@ -223,8 +228,8 @@ without it.
 
 ## Feature switches
 
-Eleven parts of the site are optional. Each has a switch in the admin under Settings → Global settings →
-Features. **All are on by default except Customer-supplied garments**, which starts off. Turning one off hides its pages in the admin menu (opening one
+Fourteen parts of the site are optional. Each has a switch in the admin under Settings → Global settings →
+Features. **All are on by default except Customer-supplied garments and the Time clock**, which start off. Turning one off hides its pages in the admin menu (opening one
 of them directly shows a "this feature is turned off" page), and the server refuses its actions. Nothing
 is deleted — every table and row stays — so turning it back on brings everything back as it was. Each
 change is written to the audit log.
@@ -264,20 +269,30 @@ change is written to the audit log.
 - **Quotes** — building quotes for customers, emailing them, and the page where a customer accepts one
   or asks for changes (see docs/shops-and-domains.md). Off: the Quotes page is hidden, and a quote link
   already emailed says "Quotes aren't available." Orders made from quotes stay as they are.
-- **Discount codes** — codes customers type at checkout, and the Discount codes tab of the Marketing page where you make
+- **Discount codes** — codes customers type at checkout, and the Discount codes page (Leads menu) where you make
   them (see docs/operations.md). Off: the page is hidden, the checkout shows no code box, and an order
   sent with a code is refused ("Discount codes aren't available right now."). Orders that already used
   a code keep their discount.
 - **Gift cards** — the Gift cards page, selling cards online and paying with one. Off: the page is hidden
   and cards can't be bought, issued or spent (see docs/operations.md). Cards that exist keep their balance.
-- **Email campaigns** — marketing emails to your customers, on the Marketing page's Email campaigns
-  tab (shown once email is set up), and the box at checkout and on a Local sale where customers say yes
-  to shop news and discounts (see docs/operations.md). Off: the tab and the box are hidden, and nothing
+- **Email campaigns** — marketing emails to your customers, on the Email campaigns page (Leads menu,
+  shown once email is set up), and the box at checkout and on a Local sale where customers say yes
+  to shop news and discounts (see docs/operations.md). Off: the page and the box are hidden, and nothing
   scheduled is sent.
 - **Customer-supplied garments** — contract work: a line on a local sale, a quote or an order marked as
   the customer's own garment, with no blank and no blank cost, and its garments checked in before it is
   run (see docs/shops-and-domains.md). **Off to start.** Off: no line can be marked ("Customer-supplied
   garments are switched off in Global settings"); lines already marked stay as they are.
+- **Scheduling and capacity** — the Capacity calendar (people and machine hours by week, every job rounded
+  up to 10-, 15- or 20-minute chunks, late jobs flagged), Global settings → Scheduling, and a shop's
+  soonest-ship-date line in the cart (see docs/operations.md). Off: the page, the settings and the cart's
+  ship date are hidden. Availability already entered is kept.
+- **Supplies stock** — the Supplies page (backing, bobbins, needles, thread, ink…) and supplies used up as
+  pieces are made (see docs/operations.md). Off: the page is hidden and making a piece no longer counts
+  supplies; profit goes back to the products' supplies estimate for new work.
+- **Time clock** — clocking in and out, job time from the Run order, Timesheets and labor in Profit per job
+  (see docs/operations.md). **Off to start.** Off: no clock button, no job time recorded, and labor isn't
+  counted; entries already recorded are kept.
 
 **Inventory is always on.** Stock of blanks and transfers, and cost of goods, are part of making an order
 (marking it manufactured uses the blanks), so there is no switch for them in this release.

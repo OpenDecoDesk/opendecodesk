@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS orgs (
   rushFeeJson          TEXT NOT NULL DEFAULT '',
   -- Fundraiser (migrations/0110): '' = none; {"mode":"percent","percentBps",…} or {"mode":"perPiece","cents",…},
   -- with "label" and "showOnShop". Inside the listed price; changes affect new orders only.
-  fundraiserJson       TEXT NOT NULL DEFAULT ''
+  fundraiserJson       TEXT NOT NULL DEFAULT '',
+  -- migrations/0122: the cart shows the soonest predicted ship date (with the scheduling feature on).
+  showShipEstimate     INTEGER NOT NULL DEFAULT 0 CHECK (showShipEstimate IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS products (
@@ -168,7 +170,8 @@ CREATE TABLE IF NOT EXISTS users (
   createdAt          TEXT    NOT NULL,
   updatedAt          TEXT    NOT NULL,
   lastLoginAt        TEXT,
-  prefs              TEXT     -- the user's own settings, JSON; NULL = defaults (0091)
+  prefs              TEXT,    -- the user's own settings, JSON; NULL = defaults (0091)
+  hourlyRateCents    INTEGER CHECK (hourlyRateCents IS NULL OR hourlyRateCents BETWEEN 0 AND 100000)   -- pay per hour (0122)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email <> '';
 
@@ -574,6 +577,78 @@ CREATE TABLE IF NOT EXISTS garment_checkins (
 );
 CREATE INDEX IF NOT EXISTS idx_garment_checkins_item ON garment_checkins(itemId);
 
+-- The shop floor (migrations/0122): capacity resources and their days off, supplies stock (items, usage rules and
+-- movements) and staff time entries. See the migration for the rules.
+CREATE TABLE IF NOT EXISTS capacity_resources (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind          TEXT NOT NULL CHECK (kind IN ('person', 'machine')),
+  name          TEXT NOT NULL,
+  userId        INTEGER,
+  machineId     INTEGER,
+  decorationTypes TEXT NOT NULL DEFAULT '[]',
+  weekJson      TEXT NOT NULL DEFAULT '{}',
+  active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  sortOrder     INTEGER NOT NULL DEFAULT 0,
+  createdAt     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS capacity_exceptions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  resourceId  INTEGER NOT NULL,
+  day         TEXT NOT NULL,
+  minutes     INTEGER NOT NULL CHECK (minutes BETWEEN 0 AND 1440),
+  note        TEXT NOT NULL DEFAULT '',
+  UNIQUE (resourceId, day)
+);
+CREATE TABLE IF NOT EXISTS supplies (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  name          TEXT NOT NULL,
+  kind          TEXT NOT NULL DEFAULT 'other' CHECK (kind IN ('backing', 'bobbin', 'needle', 'thread', 'ink', 'film', 'powder', 'other')),
+  unit          TEXT NOT NULL DEFAULT 'each',
+  quantity      REAL NOT NULL DEFAULT 0,
+  reorderLevel  REAL,
+  avgCostCents  INTEGER NOT NULL DEFAULT 0,
+  active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  note          TEXT NOT NULL DEFAULT '',
+  createdAt     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS supply_usage (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  supplyId       INTEGER NOT NULL,
+  decorationType TEXT NOT NULL DEFAULT '',
+  productId      TEXT NOT NULL DEFAULT '',
+  perPiece       REAL NOT NULL DEFAULT 0 CHECK (perPiece >= 0),
+  per1000Stitches REAL NOT NULL DEFAULT 0 CHECK (per1000Stitches >= 0)
+);
+CREATE TABLE IF NOT EXISTS supply_movements (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  supplyId      INTEGER NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN ('purchase', 'consume', 'adjust', 'count')),
+  qty           REAL NOT NULL,
+  unitCostCents INTEGER NOT NULL DEFAULT 0,
+  orderId       TEXT, itemId INTEGER,
+  note          TEXT NOT NULL DEFAULT '',
+  at            TEXT NOT NULL,
+  by            TEXT NOT NULL DEFAULT '',
+  voidedAt      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_supply_movements_supply ON supply_movements(supplyId);
+CREATE INDEX IF NOT EXISTS idx_supply_movements_order ON supply_movements(orderId) WHERE orderId IS NOT NULL;
+CREATE TABLE IF NOT EXISTS time_entries (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  userId      INTEGER NOT NULL,
+  kind        TEXT NOT NULL CHECK (kind IN ('shift', 'job')),
+  startedAt   TEXT NOT NULL,
+  endedAt     TEXT,
+  orderId     TEXT, itemId INTEGER, runId INTEGER,
+  rateCents   INTEGER,
+  note        TEXT NOT NULL DEFAULT '',
+  editedBy    TEXT NOT NULL DEFAULT '',
+  voidedAt    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_time_entries_user ON time_entries(userId, startedAt);
+CREATE INDEX IF NOT EXISTS idx_time_entries_order ON time_entries(orderId) WHERE orderId IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_time_entries_open_shift ON time_entries(userId) WHERE kind = 'shift' AND endedAt IS NULL AND voidedAt IS NULL;
+
 -- Email campaigns (migrations/0117): addresses that asked for no marketing email, the campaigns, and who each
 -- one went to. See the migration for the rules.
 CREATE TABLE IF NOT EXISTS marketing_optouts (
@@ -966,7 +1041,10 @@ CREATE TABLE IF NOT EXISTS machines (
   -- migrations/0071: the machine's stitch counter and cumulative run time (cache of machine_counter_events)
   stitchCount    INTEGER NOT NULL DEFAULT 0,
   runSeconds     INTEGER NOT NULL DEFAULT 0,
-  counterUpdatedAt TEXT
+  counterUpdatedAt TEXT,
+  -- migrations/0122: speed (NULL = the Scheduling default) and heads, for machine time in the capacity plan
+  stitchesPerMinute INTEGER CHECK (stitchesPerMinute IS NULL OR stitchesPerMinute BETWEEN 50 AND 3000),
+  heads          INTEGER NOT NULL DEFAULT 1 CHECK (heads BETWEEN 1 AND 50)
 );
 
 -- Which hoops a machine supports — the Run Order screen only offers a machine a job whose

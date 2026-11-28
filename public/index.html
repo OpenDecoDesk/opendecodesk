@@ -414,6 +414,12 @@
   .ticket-topay-line{color:#F6F3EC; font-weight:600;}
   .gift-covers{color:#86efac;}
   .gift-refused{color:#b03a2e;}
+  /* The soonest ship date under the cart's items (migrations/0122, catalog.shipEstimate) */
+  .ship-estimate{margin:10px 0 4px; font-size:13px; color:#F6F3EC;}
+  .ship-estimate:empty{display:none;}
+  .ship-estimate b{color:var(--org-accent);}
+  .ship-estimate-note{font-size:12px; opacity:.7; margin-top:2px;}
+  .ship-estimate-wait{opacity:.7; font-style:italic;}
   /* The shop page's "Gift cards" button and its buying form */
   .gift-buy-row{margin-top:14px;}
   .gift-buy-btn{font-family:'IBM Plex Mono',monospace; font-size:12px; text-transform:uppercase; letter-spacing:.06em; background:none; border:1px solid var(--org-accent); color:var(--org-accent); padding:8px 16px; border-radius:var(--radius); cursor:pointer; font-weight:600;}

@@ -23,8 +23,14 @@ const FAR = "2099-12-31";   // an expiry no run of this suite reaches
 const ACTIONS = ["listEstimates", "getEstimate", "createEstimate", "saveEstimate", "sendEstimate", "convertEstimate", "cancelEstimate"];
 
 const nav = (page) => page.getByRole("navigation", { name: "Admin" });
-const navBtn = (page) => nav(page).locator('.admin-nav-row > button[data-h="quotes"]');
-const topButtons = (page) => nav(page).locator(".admin-nav-row > button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
+// Phase 9's menu: the page is in the Leads dropdown. navBtn is its item there (in the DOM, shown once the dropdown is
+// open); clickNav opens the dropdown and chooses it. topButtons lists every page of the row, dropdowns included, in order.
+const navBtn = (page) => nav(page).locator('.admin-nav-row button[data-h="quotes"]');
+const clickNav = async (page) => {
+  await nav(page).locator(".admin-nav-row > .admin-nav-group", { has: page.locator('button[data-h="quotes"]') }).locator(".admin-nav-drop").click();
+  await clickNav(page);
+};
+const topButtons = (page) => nav(page).locator(".admin-nav-row button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
 const anEmail = () => slug("qr") + "@example.test";
 const tryApi = (ctx, action, body) => callApi(ctx, action, body, { allowError: true, withStatus: true });
 const refused = (r, message, what) => {
@@ -139,11 +145,11 @@ test("Manager: the Quotes button after Customers; makes, fills, saves, sends, co
 
   const mp = await as("manager");
   await openAdmin(mp, "home");
-  await expect(navBtn(mp)).toBeVisible();
+  await expect(navBtn(mp)).toHaveCount(1);
   await expect(navBtn(mp)).toHaveText("Quotes");
   const tops = await topButtons(mp);
-  expect(tops.indexOf("quotes"), "Quotes sits right after Customers").toBe(tops.indexOf("customers") + 1);
-  await navBtn(mp).click();
+  expect(tops.indexOf("quotes"), "Quotes is first in Leads, right after Sales' Customers").toBe(tops.indexOf("customers") + 1);
+  await clickNav(mp);
   await expect(mp).toHaveURL(/#quotes$/);
   await listShown(mp);
 
@@ -230,8 +236,8 @@ test("Back office: starts a quote from the customer's page, fills, saves, sends 
 
   const sp = await as("staff");
   await openAdmin(sp, "home");
-  await expect(navBtn(sp)).toBeVisible();
-  await navBtn(sp).click();
+  await expect(navBtn(sp)).toHaveCount(1);
+  await clickNav(sp);
   await listShown(sp);
   await expect(sp.locator("#qtNew")).toBeVisible();
 
@@ -318,8 +324,8 @@ test("Read only: opens the list and a quote to read; no New, Save, Send, Convert
 
   const vp = await as("viewer");
   await openAdmin(vp, "home");
-  await expect(navBtn(vp)).toBeVisible();
-  await navBtn(vp).click();
+  await expect(navBtn(vp)).toHaveCount(1);
+  await clickNav(vp);
   await listShown(vp);
   await expect(vp.locator("#qtNew")).toBeHidden();
   await vp.locator("#qtQ").fill(q.number);
@@ -468,8 +474,8 @@ test("A role with Quotes at Edit still needs Customers to start a quote, Payment
     await openAdmin(cp, "home");
     let tops = await topButtons(cp);
     expect(tops).not.toContain("customers");
-    expect(tops.indexOf("quotes"), "without Customers, Quotes sits where Customers would").toBe(tops.indexOf("orders") + 1);
-    await navBtn(cp).click();
+    expect(tops.indexOf("quotes"), "without Customers, Quotes still starts Leads, right after the rest of Sales").toBe(Math.max(tops.indexOf("orders"), tops.indexOf("giftcards")) + 1);
+    await clickNav(cp);
     await listShown(cp);
     await cp.locator("#qtNew").click();
     await expect(toast(cp)).toContainText("Your role can't pick a customer, so it can't start a quote. Ask an admin.");
@@ -500,7 +506,7 @@ test("A role with Quotes at Edit still needs Customers to start a quote, Payment
 
     await openQuote(cp, q.id);
     tops = await topButtons(cp);
-    expect(tops.indexOf("quotes"), "with Customers, Quotes sits right after it").toBe(tops.indexOf("customers") + 1);
+    expect(tops.indexOf("quotes"), "with Customers (Sales' last), Quotes sits right after it").toBe(tops.indexOf("customers") + 1);
     await expect(cp.locator(`#qtPage .cust-sub a.cust-link[href="#customers/${custId}"]`)).toBeVisible();
     await expect(cp.locator("#qtConvert")).toBeVisible();
     await cp.locator("#qtConvert").click();

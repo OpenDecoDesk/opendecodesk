@@ -131,7 +131,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const money = (n) => w.adminMoney_(n);
   const day = (v) => w.adminDate_(v);
   const when = (v) => w.adminDateTime_(v);
-  const rowButtons = () => qa("#adminNav .admin-nav-row > button.admin-nav-btn");
+  // Phase 9's menu: Gift cards is in the Sales dropdown (Orders, Gift cards, Customers). Every page button of the row,
+  // dropdowns included, in order; and one dropdown's pages by its label.
+  const rowButtons = () => qa("#adminNav .admin-nav-row button.admin-nav-btn[data-h]");
+  const dropHashes = (label) => { const g = qa("#adminNav .admin-nav-row > .admin-nav-group").find(x => text(x.querySelector(":scope > .admin-nav-drop")) === label);
+    return g ? [...g.querySelectorAll(".admin-nav-menu button[data-h]")].map(b => b.dataset.h) : null; };
   const hashes = (btns) => btns.map(b => b.dataset.h);
   const off = (el) => !!el && el.hasAttribute("data-perm-off");
   const page = () => id("gcPage");
@@ -150,7 +154,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   { const row = hashes(rowButtons());
     const btn = rowButtons().find(b => b.dataset.h === "giftcards");
     ok("an admin's top buttons have “Gift cards”, once", row.filter(h => h === "giftcards").length === 1 && !!btn && btn.textContent === "Gift cards");
-    ok("…right after Discount codes", row[row.indexOf("giftcards") - 1] === "discounts");
+    ok("…in the Sales dropdown, right after Orders and before Customers", same(dropHashes("Sales"), ["orders", "giftcards", "customers"]) && row[row.indexOf("giftcards") - 1] === "orders");
     ok("…a button that goes to #giftcards like the others", btn.dataset.adminAction === "navGo" && btn.type === "button"); }
   ok("the page's own script isn't loaded until Gift cards is opened", fetchedGift() === 0 && typeof w.renderGiftCards !== "function");
   ok("(the built-in roles) Admin and Manager have Full on Gift cards, Back office Edit, Production none",
@@ -167,10 +171,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("None on Gift cards: no button, even with everything else", !hashes(rowButtons()).includes("giftcards") && hashes(rowButtons()).includes("discounts") && w.adminCanOpen_("giftcards") === false);
   signInWith(withLevels("admin", { "discounts.codes": "none" })); w.renderAdminNav();
   { const row = hashes(rowButtons());
-    ok("a role without Discount codes gets Gift cards where they would be: right after Quotes", !row.includes("discounts") && row[row.indexOf("giftcards") - 1] === "quotes"); }
+    ok("a role without Discount codes still has Gift cards in Sales, right after Orders", !row.includes("discounts") && same(dropHashes("Sales"), ["orders", "giftcards", "customers"])); }
   signInWith(withLevels("admin", { "discounts.codes": "none", "quotes.estimates": "none", "customers.records": "none" })); w.renderAdminNav();
   { const row = hashes(rowButtons());
-    ok("…and without Quotes and Customers either, right after Orders", !row.includes("quotes") && !row.includes("customers") && row[row.indexOf("giftcards") - 1] === "orders"); }
+    ok("…and without Quotes and Customers either: Sales is Orders and Gift cards, and with nothing left in it there is no Leads", !row.includes("quotes") && !row.includes("customers") && same(dropHashes("Sales"), ["orders", "giftcards"]) && dropHashes("Leads") === null); }
   asRoles("admin");
   features({ giftCards: false }); w.renderAdminNav();
   ok("with the Gift cards feature turned off there is no button, even for an admin", !hashes(rowButtons()).includes("giftcards") && hashes(rowButtons()).includes("discounts") && w.adminCanOpen_("giftcards") === false);

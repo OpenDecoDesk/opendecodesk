@@ -149,7 +149,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   };
   const openQ = (id) => go("quotes/" + id, oneDrawn);
   const redrawn = async (act) => { const old = page(); await act(); return wait(() => page() && page() !== old && oneDrawn()); };
-  const rowButtons = () => qa("#adminNav .admin-nav-row > button.admin-nav-btn");
+  // Phase 9's menu: Quotes is first in the Leads dropdown (Quotes, Discount codes, Email campaigns). Every page button of
+  // the row, dropdowns included, in order.
+  const rowButtons = () => qa("#adminNav .admin-nav-row button.admin-nav-btn[data-h]");
+  const leads = () => { const g = qa("#adminNav .admin-nav-row > .admin-nav-group").find(x => x.querySelector(":scope > .admin-nav-drop").textContent === "Leads");
+    return g ? [...g.querySelectorAll(".admin-nav-menu button[data-h]")].map(b => b.dataset.h) : []; };
   const hashes = (btns) => btns.map(b => b.dataset.h);
   const lines = () => qa("#qtLines table.qt-lines tbody tr");
   const cells = (tr) => [...tr.children].map(td => td.textContent.trim());
@@ -166,7 +170,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("the page's own script isn't loaded until Quotes is opened", !served.some(u => /admin-quotes\.js/.test(u)) && typeof w.renderQuotes !== "function");
   const adminRow = hashes(rowButtons());
   ok("an admin's top buttons have Quotes, named “Quotes”, once", adminRow.filter(h => h === "quotes").length === 1 && rowButtons().find(b => b.dataset.h === "quotes").textContent === "Quotes");
-  ok("…right after Customers", adminRow[adminRow.indexOf("quotes") - 1] === "customers");
+  ok("…first in Leads, right after Sales' Customers", leads()[0] === "quotes" && adminRow[adminRow.indexOf("quotes") - 1] === "customers");
   ok("…a button that goes to #quotes like the others", rowButtons().find(b => b.dataset.h === "quotes").dataset.adminAction === "navGo" && rowButtons().find(b => b.dataset.h === "quotes").type === "button");
   ok("(the built-in roles) Admin and Manager have Full on Quotes, Back office Edit, Production none",
     levelsOf("admin")["quotes.estimates"] === "full" && levelsOf("manager")["quotes.estimates"] === "full" && levelsOf("staff")["quotes.estimates"] === "edit" && levelsOf("production")["quotes.estimates"] === "none");
@@ -179,7 +183,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   signInWith(withLevels("admin", { "quotes.estimates": "read" })); w.renderAdminNav();
   ok("Read on Quotes is enough for the button", hashes(rowButtons()).includes("quotes") && w.adminCanQuotes_() === true && w.adminCanOpen_("quotes/3") === true);
   signInWith(withLevels("admin", { "customers.records": "none" })); w.renderAdminNav();
-  ok("a role without Customers gets Quotes where Customers would be: right after Orders", !hashes(rowButtons()).includes("customers") && hashes(rowButtons())[hashes(rowButtons()).indexOf("quotes") - 1] === "orders");
+  ok("a role without Customers still has Quotes first in Leads, right after the rest of Sales (Gift cards)", !hashes(rowButtons()).includes("customers") && leads()[0] === "quotes" && hashes(rowButtons())[hashes(rowButtons()).indexOf("quotes") - 1] === "giftcards");
   asRoles("admin");
   features({ quotes: false }); w.renderAdminNav();
   ok("with the Quotes feature turned off there is no Quotes button, even for an admin", !hashes(rowButtons()).includes("quotes") && hashes(rowButtons()).includes("customers") && w.adminCanOpen_("quotes") === false);

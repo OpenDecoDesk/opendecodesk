@@ -7,11 +7,13 @@
 import { test, expect, openAdmin, waitIdle, shopUrl, apiContext, callApi } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
-// The menu as public/admin.js draws it (ADMIN_NAV_GROUPS and the buttons before them): [hash, menu label, page label in
-// the menu, page title]. The title is "<business> — <page title> (Admin)"; a few pages name their shop after it.
-const TOP = [["home", "Home", "Home"], ["orders", "Orders", "Orders — "], ["runorder", "Run Order", "Run Order"],
-  ["catalog", "Manage catalog", "Manage catalog"]];
+// The menu as public/admin.js draws it (phase 9: Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, then
+// ADMIN_NAV_GROUPS): [hash, menu label, page label in the menu, page title]. The title is "<business> — <page title>
+// (Admin)"; a few pages name their shop after it. Leads → Email campaigns is left out: it shows only once email is set up.
+const TOP = [["home", "Home", "Home"], ["runorder", "Run Order", "Run Order"], ["catalog", "Manage catalog", "Manage catalog"]];
 const GROUPS = {
+  Sales: [["orders", "Orders", "Orders — "], ["giftcards", "Gift cards", "Gift cards"], ["customers", "Customers", "Customers"]],
+  Leads: [["quotes", "Quotes", "Quotes"], ["discounts", "Discount codes", "Discount codes"]],
   Catalog: [["setup", "Shop setup", "shop setup"], ["designs", "Designs", "Designs — "], ["graphics", "Graphics", "Graphics"],
     ["categories", "Product categories", "Product categories"], ["locations", "Decoration locations", "Decoration locations"],
     ["brandrules", "Brand rules", "Brand rules"], ["packages", "Package sizes", "Package sizes"]],

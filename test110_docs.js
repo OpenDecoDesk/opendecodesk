@@ -55,7 +55,7 @@ ok("the defaults it states match the code: admin subdomain, roll-up hour, time z
 ok("each section of Global settings in the admin is in the reference", [...read("public/admin.js").matchAll(/<h2 style="margin(?:-bottom:12px|:22px 0 (?:12|6)px);">([A-Za-z -]+)<\/h2>/g)].map(m => m[1]).filter(h => ["Setup status", "Business profile", "Region", "Features", "Payment methods", "Sales tax"].includes(h)).length >= 6 &&
   /Ship-from address \$\{G_REQ_\}/.test(read("public/admin.js")) && /<div style="font-weight:600;margin-bottom:4px;">Machine Files<\/div>/.test(read("public/admin.js")) &&
   ["Setup status", "Business profile", "Region", "Features", "Payment methods", "Sales tax", "Ship-from address", "Machine Files"].every(h => config.includes("**" + h + "**")));
-ok("it names all eleven feature switches, as the code does", dbSrc.match(/export const FEATURES = \[[\s\S]*?\n\];/)[0].match(/\{ key: "(\w+)", label: "([^"]+)"/g).length === 11 && ["Storefront", "Production", "Bookkeeping", "Shipping", "Design approval", "Digital products", "Quotes", "Discount codes", "Gift cards", "Email campaigns", "Customer-supplied garments"].every(l => config.includes(l) && readme.includes("**" + l + "**")));
+ok("it names all fourteen feature switches, as the code does", dbSrc.match(/export const FEATURES = \[[\s\S]*?\n\];/)[0].match(/\{ key: "(\w+)", label: "([^"]+)"/g).length === 14 && ["Storefront", "Production", "Bookkeeping", "Shipping", "Design approval", "Digital products", "Quotes", "Discount codes", "Gift cards", "Email campaigns", "Customer-supplied garments", "Scheduling and capacity", "Supplies stock", "Time clock"].every(l => config.includes(l) && readme.includes("**" + l + "**")));
 ok("it says which one section needs Publish — the one whose save doesn't refresh the catalog", /Payment methods\*\* \|[^\n]*needs Publish/.test(config) &&
   !/bumpCatalogVersion/.test(read("functions/api/orders.js").match(/if \(body\.action === "updateGlobalSettings"\) \{[\s\S]*?\n    \}/)[0]) &&
   ["updateBusinessProfile", "updateLocaleSettings", "updateFeatures", "updateSalesTaxSettings"].every(a => /bumpCatalogVersion/.test(read("functions/api/orders.js").match(new RegExp('if \\(body\\.action === "' + a + '"\\) \\{[\\s\\S]*?\\n    \\}\\n'))[0])));
@@ -244,12 +244,15 @@ console.log("\n=== Menu paths name menus that exist ===");
   const groupsSrc = adminSrc.slice(adminSrc.indexOf("const ADMIN_NAV_GROUPS = ["), adminSrc.indexOf("// Flat list of every page hash"));
   const menus = {};
   for (const g of groupsSrc.matchAll(/\{ label: "([^"]+)", items: \[([\s\S]*?)\]\}/g)) menus[g[1]] = [...g[2].matchAll(/\["[a-z]+", "([^"]+)"\]|label: "([^"]+)"/g)].map(m => m[1] || m[2]);
+  // The top row's own dropdowns (phase 9): Sales and Leads (ADMIN_NAV_TOP_GROUPS).
+  const topSrc = adminSrc.slice(adminSrc.indexOf("const ADMIN_NAV_TOP_GROUPS = ["), adminSrc.indexOf("];", adminSrc.indexOf("const ADMIN_NAV_TOP_GROUPS = [")));
+  for (const g of topSrc.matchAll(/\{ label: "([^"]+)", items: \[([\s\S]*?)\] \}/g)) menus[g[1]] = [...g[2].matchAll(/\["[a-z]+", "([^"]+)"\]/g)].map(m => m[1]);
   const files = [...DOCS, "scripts/setup.mjs", "desktop/main.js", "public/admin.js", "public/index.html", "public/storefront.js", "functions/_lib/email.js", "functions/_lib/http.js",
     "functions/_lib/supplierOrders.js", "functions/api/orders.js", "functions/api/admin-users.js", "functions/api/admin-password.js"];
   const wrong = [];
   for (const f of files) {
     const t = read(f).replace(/\*\*/g, "").replace(/&rarr;/g, "→").replace(/\s*\n\s*(\/\/\s*)?/g, " ");
-    for (const m of t.matchAll(/\b(Tools|Security|Catalog|Production|Inventory|Finance|Reports|Settings) → ([A-Z][\w&()]*(?: [\w&()]+)*)/g)) {
+    for (const m of t.matchAll(/\b(Tools|Security|Sales|Leads|Catalog|Production|Inventory|Finance|Reports|Settings) → ([A-Z][\w&()]*(?: [\w&()]+)*)/g)) {
       const [, menu, rest] = m;
       if (menu === "Security" && /^2-Step/.test(rest)) continue;   // Google's own account settings
       // Another program's or site's Settings (Cloudflare, GitHub, macOS, Shippo), not the admin's menu.
@@ -261,7 +264,8 @@ console.log("\n=== Menu paths name menus that exist ===");
     }
   }
   if (wrong.length) console.log("   wrong:", wrong.slice(0, 12).join("; "));
-  ok("the menus are read from the admin (Catalog … Settings)", ["Catalog", "Production", "Inventory", "Finance", "Reports", "Settings"].every(g => (menus[g] || []).length) && menus.Settings.includes("Users"));
+  ok("the menus are read from the admin (Sales, Leads, Catalog … Settings)", ["Sales", "Leads", "Catalog", "Production", "Inventory", "Finance", "Reports", "Settings"].every(g => (menus[g] || []).length) && menus.Settings.includes("Users") &&
+    menus.Sales.includes("Orders") && menus.Leads.includes("Discount codes") && menus.Leads.includes("Email campaigns"));
   ok("every 'Menu → Page' path in the docs, installer, desktop program, server messages and admin names a real menu and one of its pages", wrong.length === 0);
 }
 

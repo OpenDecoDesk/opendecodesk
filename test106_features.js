@@ -68,16 +68,16 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
 
   console.log("=== The setting: everything on unless saved off ===");
   const KEYS = ["production", "bookkeeping", "shipping", "designVerification", "digital", "quotes", "discounts", "giftCards", "emailCampaigns"];   // the nine with admin pages / actions
-  const ALL = ["storefront", ...KEYS, "ownGarments"];   // ownGarments (phase 7): the one switch that starts off
-  ok("eleven features, each with a name and a plain sentence", lib.FEATURES.map(f => f.key).join() === ALL.join() && lib.FEATURES.every(f => f.label && f.description.length > 40));
+  const ALL = ["storefront", ...KEYS, "ownGarments", "scheduling", "supplies", "timeClock"];   // ownGarments (phase 7) and timeClock (phase 9): the switches that start off
+  ok("fourteen features, each with a name and a plain sentence", lib.FEATURES.map(f => f.key).join() === ALL.join() && lib.FEATURES.every(f => f.label && f.description.length > 40));
   ok("there is no inventory switch", !lib.FEATURES.some(f => /inventor|blank|stock/i.test(f.key)));
   const WAIVER = "Customer's garments are decorated at the customer's risk; we're not responsible for garments damaged in normal production.";
-  ok("a new install has the ten on and Customer-supplied garments off (with the slip's waiver line)", JSON.stringify(await lib.getFeatures(d1)) === JSON.stringify({ storefront: true, production: true, bookkeeping: true, shipping: true, designVerification: true, digital: true, quotes: true, discounts: true, giftCards: true, emailCampaigns: true, ownGarments: false, ownGarmentsWaiver: WAIVER }));
+  ok("a new install has the twelve on and Customer-supplied garments and Time clock off (with the slip's waiver line)", JSON.stringify(await lib.getFeatures(d1)) === JSON.stringify({ storefront: true, production: true, bookkeeping: true, shipping: true, designVerification: true, digital: true, quotes: true, discounts: true, giftCards: true, emailCampaigns: true, ownGarments: false, scheduling: true, supplies: true, timeClock: false, ownGarmentsWaiver: WAIVER }));
   ok("no database, or one without the settings table, is all on too", (await lib.getFeatures(null)).shipping === true && (await lib.getFeatures({ prepare(){ throw new Error("no such table: global_settings"); } })).production === true);
-  ok("only an explicit false is off (junk and missing keys are on) — but Customer-supplied garments only an explicit true turns on", JSON.stringify(lib.normalizeFeatures({ production: 0, shipping: "no", bookkeeping: false, other: false })) === JSON.stringify({ storefront: true, production: true, bookkeeping: false, shipping: true, designVerification: true, digital: true, quotes: true, discounts: true, giftCards: true, emailCampaigns: true, ownGarments: false, ownGarmentsWaiver: WAIVER })
+  ok("only an explicit false is off (junk and missing keys are on) — but Customer-supplied garments only an explicit true turns on", JSON.stringify(lib.normalizeFeatures({ production: 0, shipping: "no", bookkeeping: false, other: false })) === JSON.stringify({ storefront: true, production: true, bookkeeping: false, shipping: true, designVerification: true, digital: true, quotes: true, discounts: true, giftCards: true, emailCampaigns: true, ownGarments: false, scheduling: true, supplies: true, timeClock: false, ownGarmentsWaiver: WAIVER })
     && lib.normalizeFeatures({ ownGarments: 1 }).ownGarments === false && lib.normalizeFeatures({ ownGarments: true }).ownGarments === true);
   r = await admin({ action: "getFeatures" });
-  ok("the admin gets the switches and the list to draw them from", r.status === 200 && r.body.features.production === true && r.body.list.length === 11 && r.body.list[0].label === "Storefront" && r.body.list[4].label === "Design approval" && r.body.list[5].label === "Digital products" && r.body.list[6].label === "Quotes" && r.body.list[7].label === "Discount codes" && r.body.list[8].label === "Gift cards" && r.body.list[9].label === "Email campaigns" && r.body.list[10].label === "Customer-supplied garments");
+  ok("the admin gets the switches and the list to draw them from", r.status === 200 && r.body.features.production === true && r.body.list.length === 14 && r.body.list[0].label === "Storefront" && r.body.list[4].label === "Design approval" && r.body.list[5].label === "Digital products" && r.body.list[6].label === "Quotes" && r.body.list[7].label === "Discount codes" && r.body.list[8].label === "Gift cards" && r.body.list[9].label === "Email campaigns" && r.body.list[10].label === "Customer-supplied garments" && r.body.list[11].label === "Scheduling and capacity" && r.body.list[12].label === "Supplies stock" && r.body.list[13].label === "Time clock");
   r = await admin({ action: "updateFeatures", features: { inventory: false } });
   ok("a feature that doesn't exist is refused (no inventory switch can be invented)", r.status === 400 && /isn't a feature/.test(r.body.message));
   r = await admin({ action: "updateFeatures", features: { shipping: "off" } });
@@ -431,6 +431,10 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     emailCampaigns: ["getCampaignStatus", "listCampaigns", "getCampaign", "previewAudience", "saveCampaign", "copyCampaign", "deleteCampaign",   // Discount codes → Email campaigns
       "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut"],
     ownGarments: ["checkInGarments", "undoGarmentCheckin", "listGarmentCheckins"],   // an order line's Check in garments…
+    // Phase 9 (migrations/0122): the Capacity calendar, the Supplies page, and the time clock and Timesheets.
+    scheduling: ["getCapacityPlan", "listCapacityResources", "saveCapacityResource", "deleteCapacityResource", "setCapacityException"],
+    supplies: ["listSupplies", "saveSupply", "receiveSupply", "countSupply", "adjustSupply", "listSupplyMovements", "voidSupplyMovement", "listSupplyUsage", "saveSupplyUsage"],
+    timeClock: ["clockIn", "clockOut", "myTimeStatus", "listTimeEntries", "getTimesheet", "saveTimeEntry", "voidTimeEntry"],
   };
   // The features that own admin actions: the seven with pages.
   const ACTION_KEYS = Object.keys(EXPECTED);
@@ -467,6 +471,9 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     "getTermsSettings", "updateTermsSettings", "setOrderTerms", "acceptOrderPo", "getUnpaidPoReport",
     // Phase 8 reports that aren't bookkeeping: sales by customer / product / shop / decoration, and profit per job
     "getSalesReport", "getProfitReport", "getOrderProfit",
+    // Phase 9: Global settings → Scheduling (with any feature set, as the other settings), and a scanned order looked up
+    // and its printable job ticket (the orders themselves)
+    "getCapacitySettings", "updateCapacitySettings", "findOrder", "getJobTicket",
   ];
   const names = (text) => [...text.matchAll(/"(\w+)"/g)].map(m => m[1]);
   const mapSrc = ordersJs.match(/const FEATURE_ACTIONS = \{([\s\S]*?)\n\};/)[1];
@@ -598,7 +605,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   console.log("--- Global settings → Features ---");
   await go("settings"); await settle(() => doc.querySelectorAll("#gFeatures .gFeature").length === 8);
   const boxes = () => [...doc.querySelectorAll("#gFeatures .gFeature")];
-  ok("one checkbox per feature, all ticked but Customer-supplied garments (off until ticked), each with its name and sentence", boxes().length === 11 && boxes().every(b => b.checked === (b.dataset.feature !== "ownGarments")) && boxes().map(b => b.dataset.feature).join() === ALL.join() &&
+  ok("one checkbox per feature, all ticked but Customer-supplied garments and Time clock (off until ticked), each with its name and sentence", boxes().length === 14 && boxes().every(b => b.checked === (b.dataset.feature !== "ownGarments" && b.dataset.feature !== "timeClock")) && boxes().map(b => b.dataset.feature).join() === ALL.join() &&
     lib.FEATURES.every(f => doc.getElementById("gFeatures").textContent.includes(f.label) && doc.getElementById("gFeatures").textContent.includes(f.description)));
   ok("it says inventory is always on", /Stock of blanks and transfers, and cost of goods, are always on/.test(doc.getElementById("adminPanel").textContent));
   ok("all on: Shipping's and Production's panels are open (ship-from address, Machine Files)", !doc.getElementById("gPanel-shipping").hidden && !!doc.getElementById("gShipFromSection") &&
@@ -618,7 +625,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     allReq.features && allReq.features.shipping === false && !allReq.shipFrom && allReq.machine && allReq.machine.showDeleteButton === false);
   sent.length = 0;
   await go("settings"); await settle(() => doc.querySelectorAll("#gFeatures .gFeature").length === 8);
-  ok("the form comes back showing what's saved, without the switched-off feature's section", boxes().filter(b => !b.checked).map(b => b.dataset.feature).join() === "bookkeeping,shipping,ownGarments" &&
+  ok("the form comes back showing what's saved, without the switched-off feature's section", boxes().filter(b => !b.checked).map(b => b.dataset.feature).join() === "bookkeeping,shipping,ownGarments,timeClock" &&
     doc.getElementById("gPanel-shipping").hidden && !doc.getElementById("gPanel-production").hidden);
   boxes().forEach(b => { b.checked = true; });
   await w.submitGlobalSettings(); await tick(80);

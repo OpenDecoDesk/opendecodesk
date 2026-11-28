@@ -881,8 +881,9 @@ test("a role without Customers gets a plain name, no customer search on a sale a
     const nav = cp.getByRole("navigation", { name: "Admin" });
     await expect(nav).toBeVisible();
     await expect(cp.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
-    await expect(nav.getByRole("button", { name: "Orders", exact: true })).toBeVisible();
-    await expect(nav.getByRole("button", { name: "Customers", exact: true })).toHaveCount(0);
+    // Phase 9: both live in the menu's Sales dropdown (closed here), so they are looked for by page, not by what shows.
+    await expect(nav.locator('.admin-nav-row button[data-h="orders"]')).toHaveCount(1);
+    await expect(nav.locator('.admin-nav-row button[data-h="customers"]')).toHaveCount(0);
     // The linked order's name is text, not a link, and neither order has a customer button.
     await expect(orderRow(cp, linked)).toContainText(c.name);
     await expect(nameLink(cp, linked)).toHaveCount(0);

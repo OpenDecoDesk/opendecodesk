@@ -117,8 +117,14 @@ const wait = async (cond, n = 500) => { for (let i = 0; i < n && !cond(); i++) a
   const without = (perms, fns) => Object.assign({}, perms, Object.fromEntries(fns.map(f => [f, "none"])));
   const noCustomers = without(levelsOf("admin"), ["customers.records"]);
   const noOrders = without(levelsOf("admin"), ORDERS_FNS);
-  const rowButtons = () => [...d.querySelectorAll("#adminNav .admin-nav-row > button.admin-nav-btn")];
-  const sheetButtons = () => [...d.querySelectorAll("#adminNav .admin-nav-sheet .admin-nav-sheet-top > button.admin-nav-btn")];
+  // Phase 9's menu: Home · Run Order · Sales ▾ (Orders, Gift cards, Customers) · Leads ▾ · Manage catalog, then the groups.
+  // Every page button of the row, dropdowns included, in order — and the phone sheet's, which follows the row.
+  const rowButtons = () => [...d.querySelectorAll("#adminNav .admin-nav-row button.admin-nav-btn[data-h]")];
+  const sheetButtons = () => [...d.querySelectorAll("#adminNav .admin-nav-sheet button.admin-nav-btn[data-h]")];
+  const salesHashes = () => { const g = [...d.querySelectorAll("#adminNav .admin-nav-row > .admin-nav-group")].find(x => x.querySelector(":scope > .admin-nav-drop").textContent === "Sales");
+    return g ? [...g.querySelectorAll(".admin-nav-menu button[data-h]")].map(b => b.dataset.h) : []; };
+  const sheetSales = () => { const g = [...d.querySelectorAll("#adminNav .admin-nav-sheet-group")].find(x => (x.querySelector(".admin-nav-label") || {}).textContent === "Sales");
+    return g ? [...g.querySelectorAll("button[data-h]")].map(b => b.dataset.h) : []; };
   const hashes = (btns) => btns.map(b => b.dataset.h);
   const before = (list, h) => list[list.indexOf(h) - 1];
 
@@ -146,23 +152,25 @@ const wait = async (cond, n = 500) => { for (let i = 0; i < n && !cond(); i++) a
   console.log("\n=== Customers in the menu (renderAdminNav) ===");
   signIn("admin"); w.renderAdminNav();
   const adminRow = hashes(rowButtons());
-  ok("an admin's top buttons have Customers", adminRow.filter(h => h === "customers").length === 1 && rowButtons().find(b => b.dataset.h === "customers").textContent === "Customers");
-  ok("…right after Orders, then Quotes (migrations/0109) and Discount codes (migrations/0111), then Gift cards (migrations/0120), before Run Order", before(adminRow, "customers") === "orders" && adminRow[adminRow.indexOf("customers") + 1] === "quotes" && adminRow[adminRow.indexOf("customers") + 2] === "discounts" && adminRow[adminRow.indexOf("customers") + 3] === "giftcards" && adminRow[adminRow.indexOf("customers") + 4] === "runorder" && adminRow[0] === "home");
+  ok("an admin's menu has Customers, once", adminRow.filter(h => h === "customers").length === 1 && rowButtons().find(b => b.dataset.h === "customers").textContent === "Customers");
+  ok("…in the Sales dropdown, after Orders and Gift cards (migrations/0120); Home and Run Order come first, then Leads' Quotes (migrations/0109) and Discount codes (migrations/0111)",
+    JSON.stringify(salesHashes()) === '["orders","giftcards","customers"]' && JSON.stringify(adminRow.slice(0, 7)) === '["home","runorder","orders","giftcards","customers","quotes","discounts"]');
   ok("…as a button that goes to #customers like the others", rowButtons().find(b => b.dataset.h === "customers").dataset.adminAction === "navGo" && rowButtons().find(b => b.dataset.h === "customers").type === "button");
-  ok("the phone's menu sheet has it too, in the same place", hashes(sheetButtons()).filter(h => h === "customers").length === 1 && before(hashes(sheetButtons()), "customers") === "orders" &&
-    sheetButtons().find(b => b.dataset.h === "customers").textContent === "Customers" && JSON.stringify(hashes(sheetButtons())) === JSON.stringify(adminRow));
-  ok("…and it is in no dropdown menu a second time", d.querySelectorAll('#adminNav [data-h="customers"]').length === 2);
+  ok("the phone's menu sheet has it too, in the same place (its Sales group), and lists the row's pages in the row's order", hashes(sheetButtons()).filter(h => h === "customers").length === 1 && before(hashes(sheetButtons()), "customers") === "giftcards" &&
+    JSON.stringify(sheetSales()) === JSON.stringify(salesHashes()) && sheetButtons().find(b => b.dataset.h === "customers").textContent === "Customers" && JSON.stringify(hashes(sheetButtons())) === JSON.stringify(adminRow));
+  ok("…and in no other menu a second time (once in the row, once in the sheet)", d.querySelectorAll('#adminNav [data-h="customers"]').length === 2);
   for (const [role, label] of [["manager", "Manager"], ["staff", "Back office"], ["production", "Production"]]) {
     signIn(role); w.renderAdminNav();
     const r = hashes(rowButtons());
-    ok(label + " gets the button too, after " + (r.includes("orders") ? "Orders" : "Home"), r.includes("customers") && before(r, "customers") === (r.includes("orders") ? "orders" : "home") && hashes(sheetButtons()).includes("customers"));
+    const sales = salesHashes(), want = ["orders", "giftcards", "customers"].filter(h => w.adminCanOpen_(h));
+    ok(label + " gets it too, last in Sales (" + sales.join(", ") + ")", r.includes("customers") && JSON.stringify(sales) === JSON.stringify(want) && sales[sales.length - 1] === "customers" && hashes(sheetButtons()).includes("customers"));
   }
   signInWith(noOrders); w.renderAdminNav();
-  ok("a role without Orders gets Customers right after Home", !hashes(rowButtons()).includes("orders") && JSON.stringify(hashes(rowButtons()).slice(0, 2)) === '["home","customers"]' &&
-    JSON.stringify(hashes(sheetButtons()).slice(0, 2)) === '["home","customers"]');
+  ok("a role without Orders still gets Customers in Sales, the dropdown without Orders", !hashes(rowButtons()).includes("orders") && salesHashes().includes("customers") && !salesHashes().includes("orders") &&
+    JSON.stringify(sheetSales()) === JSON.stringify(salesHashes()));
   signInWith(noCustomers); w.renderAdminNav();
-  ok("a role that can't open Customers gets no button — top row or phone sheet", rowButtons().length > 0 && !d.querySelector('#adminNav [data-h="customers"]') && hashes(rowButtons()).includes("orders") &&
-    !/Customers/.test(d.querySelector("#adminNav .admin-nav-sheet-top").textContent));
+  ok("a role that can't open Customers gets no button — top row, Sales or phone sheet", rowButtons().length > 0 && !d.querySelector('#adminNav [data-h="customers"]') && hashes(rowButtons()).includes("orders") &&
+    !salesHashes().includes("customers") && !/Customers/.test(d.querySelector("#adminNav .admin-nav-sheet").textContent));
   ok("…and the rest of its buttons are in the order they always were", JSON.stringify(hashes(rowButtons())) === JSON.stringify(adminRow.filter(h => h !== "customers")));
   // Where someone lands when the address points at a page that isn't theirs (adminFirstPage_).
   const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));

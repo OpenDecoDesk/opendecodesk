@@ -37,6 +37,10 @@
   const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
   const stillOn = (hash, root) => _currentAdminHash === hash && !!root && root.isConnected;
   const shopsSorted = () => (adminOrgs || []).slice().sort((a, b) => String(a.name || a.orgId).localeCompare(String(b.name || b.orgId)));
+  // Labor (phase 9) is job time from the Time clock at each person's hourly rate: counted only while that feature is on.
+  const laborOn = () => typeof siteFeatures !== "undefined" && !!siteFeatures && siteFeatures.timeClock === true;
+  const LABOR_ON_NOTE = "Labor is the time staff recorded on each job (the Run order's Start to Done or Mark made) at each person's hourly rate.";
+  const LABOR_OFF_NOTE = "Labor is counted when the Time clock is on.";
   const shopName = (orgId, given) => given || ((adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId || "";
 
   // The quick ranges under the dates. kind "quarters": this month, Q1–Q4 and the year (Sales by… and Profit per job);
@@ -223,7 +227,7 @@
         <div class="cust-note sr-basis"></div>
         <div class="gc-totals sr-totals" aria-live="polite"></div>
         <div class="sr-body"><div class="cust-note">Loading…</div></div>
-        <div class="cust-note">Profit is what the job brought in — items after discounts and refunds, shipping and rush charged; never sales tax or gift cards sold — less what it cost: blanks and transfers used (estimated for items not made yet), decoration and supplies at today's settings, outside digitizing, card fees and postage. <strong>Labor isn't counted yet.</strong> A job marked <span class="sr-est">est.</span> uses an estimate for part of its cost.</div>
+        <div class="cust-note">Profit is what the job brought in — items after discounts and refunds, shipping and rush charged; never sales tax or gift cards sold — less what it cost: blanks and transfers used (estimated for items not made yet), decoration and supplies at today's settings, outside digitizing, card fees and postage. ${laborOn() ? LABOR_ON_NOTE : `<strong>${LABOR_OFF_NOTE}</strong>`} A job marked <span class="sr-est">est.</span> uses an estimate for part of its cost.</div>
       </div>`;
     const root = document.getElementById("srProfitPage");
     const $ = (s) => root.querySelector(s);
@@ -233,7 +237,8 @@
     function partsHtml(costs) {
       const c = costs || {};
       const parts = COST_PARTS.filter(([k]) => num(c[k]) || k === "laborCents");
-      return `<div class="sr-parts">${parts.map(([k, l]) => `<div><span>${escapeHtml(l)}</span><strong>${k === "laborCents" && !num(c[k]) ? "not counted yet" : money(c[k])}</strong></div>`).join("")}</div>`;
+      const on = laborOn();
+      return `<div class="sr-parts">${parts.map(([k, l]) => `<div><span>${escapeHtml(l)}</span><strong>${k === "laborCents" && !num(c[k]) ? (on ? "none recorded" : "not counted") : money(c[k])}</strong></div>`).join("")}</div>`;
     }
     function draw() {
       const d = report || {};

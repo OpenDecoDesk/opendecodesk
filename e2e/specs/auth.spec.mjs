@@ -242,9 +242,11 @@ test.describe("users and roles", () => {
   test("Production sees only its pages; others say Not available and the server refuses them", async ({ as, }, testInfo) => {
     const page = await as("production");
     await openAdmin(page, "home");
-    for (const name of ["Home", "Orders", "Run Order", "Production ▾", "Settings ▾"]) {
+    // Phase 9's menu: Orders is in the Sales dropdown, so the row shows Sales; Orders is one of its items.
+    for (const name of ["Home", "Run Order", "Sales ▾", "Production ▾", "Settings ▾"]) {
       await expect(menu(page).getByRole("button", { name, exact: true })).toBeVisible();
     }
+    await expect(menu(page).locator('.admin-nav-row button[data-h="orders"]')).toHaveCount(1);
     for (const name of ["Manage catalog", "Catalog ▾", "Inventory ▾", "Finance ▾", "Reports ▾"]) {
       await expect(menu(page).getByRole("button", { name, exact: true })).toHaveCount(0);
     }

@@ -168,7 +168,12 @@ Manage catalog → the shop → **Edit**:
 - **Delivery & pickup** — the list customers choose from: local pickup, carrier shipping (US, with
   the Shipping feature), and any number of your own options with a flat fee.
 - **Payment methods** — a shop can turn off methods that are on site-wide; it can't turn on one
-  that is off site-wide. That includes Net 30 (see "Net 30 at checkout" below).
+  that is off site-wide. That includes Net 30: while **Net 30 (with a PO)** is on in Global settings, the
+  shop's list has its own **Net 30 (with a PO)** tick (see "Net 30 at checkout" below). Saving the shop
+  keeps the methods its form doesn't list (Gift card) as they were.
+- **Soonest ship date** — **Show the soonest ship date in the cart**, offered while the Scheduling and
+  capacity feature is on: the cart shows an estimated ship date worked out from the work already planned,
+  with a note that a firmer date follows once the order is accepted ([operations.md](operations.md#the-ship-date-in-the-cart)).
 - **Payment on delivery** — follows Global settings: a shop can turn it off, or limit it to the
   Local sale window on Orders, but can't turn it on when it's off site-wide.
 - **Order deadline** — a date, a message for afterwards, and whether orders are still accepted
@@ -641,7 +646,8 @@ never from what already exists: an old product, order line or graphic still show
 button on) is one list of every piece of work still to do, each card tagged with its type:
 
 - **Quick buttons** at the top: **All (n)** and one button per type with its count. A type switched off
-  but with cards left still has a button, marked "(switched off)". The choice is remembered.
+  but with cards left still has a button, marked "(switched off)". The choice is remembered on your
+  account, so it follows you to another computer.
 - **Order by**: Due date (the default: soonest first, orders with no date last, then the order date),
   Order date, Customer / shop, Type, or Blank (the blank's type, then the blank, colour and size, with
   headings, as embroidery was always grouped). The choice is remembered. Cards still waiting on a blank
@@ -655,6 +661,9 @@ button on) is one list of every piece of work still to do, each card tagged with
   piece made, using up the blanks as Mark manufactured does. A line that is also embroidered says
   **Mark done** instead, and only records this part; the embroidery is finished on its own cards.
 - **Paid, not yet run** above the list now has a Type column.
+- Every card has **Open order** and **Print job ticket**, and a scanned job ticket shows that order's
+  cards ([operations.md](operations.md#job-tickets-and-scanning)). With the Time clock on, Start and Mark
+  made also record the job's time ([operations.md](operations.md#the-time-clock-and-timesheets)).
 
 The page is part of the Production feature, and a role needs the Run order or Transfer permission to
 open it; it shows only the types that role can see. Start and Mark made need the Mark made permission.
@@ -876,7 +885,7 @@ The customer types the code and presses **Apply**; the totals show the discount 
 checks the code again. The order is checked once more when it is placed, and the confirmation and the
 order-received email show the discount. With more than one code allowed (Global settings → Discount codes)
 there is an **Add another code** link, each code has a ×, and a free-shipping code shows as "Free shipping
-(CODE)". Making codes is on Marketing → Discount codes ([operations.md](operations.md#discount-codes)).
+(CODE)". Making codes is on Leads → Discount codes ([operations.md](operations.md#discount-codes)).
 
 ## Gift cards at checkout
 

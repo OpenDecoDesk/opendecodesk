@@ -16,8 +16,14 @@ const FAR = "2099-12-31";
 const ACTIONS = ["listDiscountCodes", "getDiscountCode", "saveDiscountCode", "createDiscountCodes", "setDiscountCodeActive", "deleteDiscountCode"];
 
 const nav = (page) => page.getByRole("navigation", { name: "Admin" });
-const navBtn = (page) => nav(page).locator('.admin-nav-row > button[data-h="discounts"]');
-const topButtons = (page) => nav(page).locator(".admin-nav-row > button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
+// Phase 9's menu: the page is in the Leads dropdown. navBtn is its item there (in the DOM, shown once the dropdown is
+// open); clickNav opens the dropdown and chooses it. topButtons lists every page of the row, dropdowns included, in order.
+const navBtn = (page) => nav(page).locator('.admin-nav-row button[data-h="discounts"]');
+const clickNav = async (page) => {
+  await nav(page).locator(".admin-nav-row > .admin-nav-group", { has: page.locator('button[data-h="discounts"]') }).locator(".admin-nav-drop").click();
+  await clickNav(page);
+};
+const topButtons = (page) => nav(page).locator(".admin-nav-row button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
 const tryApi = (ctx, action, body) => callApi(ctx, action, body, { allowError: true, withStatus: true });
 const newCode = (prefix) => slug(prefix).toUpperCase().slice(0, 24);
 const anEmail = () => slug("ds") + "@example.com";
@@ -110,7 +116,7 @@ test("Discount codes switched off in Global settings: no menu item or page, the 
     await openAdmin(page, "settings");
     await expect(page.locator("#gFeatRow-discounts")).toContainText("Discount codes");
     await expect(box).toBeChecked();
-    await expect(navBtn(page)).toBeVisible();
+    await expect(navBtn(page)).toHaveCount(1);
     await box.uncheck();
     switchedOff = true;
     await saveSettings();
@@ -171,9 +177,9 @@ test("Discount codes switched off in Global settings: no menu item or page, the 
     await saveSettings();
     expect((await api("getFeatures")).features.discounts).toBe(true);
     switchedOff = false;
-    await expect(navBtn(page)).toBeVisible();
-    await navBtn(page).click();
-    await expect(page).toHaveTitle(/ — Marketing \(Admin\)$/);
+    await expect(navBtn(page)).toHaveCount(1);
+    await clickNav(page);
+    await expect(page).toHaveTitle(/ — Discount codes \(Admin\)$/);
     await page.locator("#dcQ").fill(c.code);
     const row = page.locator("#dcBody tr[data-dc-row]", { hasText: c.code });
     await expect(row).toHaveCount(1);

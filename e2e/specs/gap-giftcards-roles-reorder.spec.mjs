@@ -26,8 +26,14 @@ const PAGE_ACTIONS = ["listGiftCards", "getGiftCard", "giftCardTotals", "issueGi
 const PRODUCTS = [{ name: "Sample Tee", price: 20 }, { name: "Sample Cap", price: 18, type: "cap", idPrefix: "cap" }];
 
 const nav = (page) => page.getByRole("navigation", { name: "Admin" });
-const navBtn = (page) => nav(page).locator('.admin-nav-row > button[data-h="giftcards"]');
-const topButtons = (page) => nav(page).locator(".admin-nav-row > button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
+// Phase 9's menu: the page is in the Sales dropdown. navBtn is its item there (in the DOM, shown once the dropdown is
+// open); clickNav opens the dropdown and chooses it. topButtons lists every page of the row, dropdowns included, in order.
+const navBtn = (page) => nav(page).locator('.admin-nav-row button[data-h="giftcards"]');
+const clickNav = async (page) => {
+  await nav(page).locator(".admin-nav-row > .admin-nav-group", { has: page.locator('button[data-h="giftcards"]') }).locator(".admin-nav-drop").click();
+  await clickNav(page);
+};
+const topButtons = (page) => nav(page).locator(".admin-nav-row button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
 const tryApi = (ctx, action, body) => callApi(ctx, action, body, { allowError: true, withStatus: true });
 const refused = (r, what, message = NO_ROLE, status = 403) => {
   expect(r.status, what + " is refused: " + JSON.stringify(r.data)).toBe(status);
@@ -111,8 +117,8 @@ test("Manager: Gift cards right after Discount codes; issues a card, shows its n
   const mp = await as("manager");
   await openAdmin(mp, "home");
   const tops = await topButtons(mp);
-  expect(tops.indexOf("giftcards"), "Gift cards sits right after Discount codes").toBe(tops.indexOf("discounts") + 1);
-  await navBtn(mp).click();
+  expect(tops.indexOf("giftcards"), "Gift cards sits in Sales, right after Orders").toBe(tops.indexOf("orders") + 1);
+  await clickNav(mp);
   await expect(mp).toHaveURL(/#giftcards$/);
   await listShown(mp);
   await expect(mp.locator("#gcNew")).toBeVisible();
@@ -253,8 +259,8 @@ test("Back office: issues a card and shows and resends it, but has no Adjust or 
   const sp = await as("staff");
   await openAdmin(sp, "home");
   const tops = await topButtons(sp);
-  expect(tops.indexOf("giftcards"), "after Discount codes for Back office too").toBe(tops.indexOf("discounts") + 1);
-  await navBtn(sp).click();
+  expect(tops.indexOf("giftcards"), "after Orders for Back office too").toBe(tops.indexOf("orders") + 1);
+  await clickNav(sp);
   await listShown(sp);
   await expect(sp.locator("#gcNew")).toBeVisible();
 
@@ -681,7 +687,7 @@ test("Gift cards switched off in Global settings: no menu item or page, the serv
     // -- Off, through the page.
     await expect(page.locator("#gFeatRow-giftCards")).toContainText("Gift cards");
     await expect(box).toBeChecked();
-    await expect(navBtn(page)).toBeVisible();
+    await expect(navBtn(page)).toHaveCount(1);
     await box.uncheck();
     switchedOff = true;
     await saveSettings();
@@ -731,8 +737,8 @@ test("Gift cards switched off in Global settings: no menu item or page, the serv
     await saveSettings();
     expect((await api("getFeatures")).features.giftCards).toBe(true);
     switchedOff = false;
-    await expect(navBtn(page)).toBeVisible();
-    await navBtn(page).click();
+    await expect(navBtn(page)).toHaveCount(1);
+    await clickNav(page);
     await listShown(page);
     const row = await findRow(page, card.recipientName);
     await expect(row.locator("td").nth(1)).toHaveText("$50.00");

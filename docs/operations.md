@@ -309,7 +309,19 @@ with Customers, a role you made yourself, or a built-in one you have changed, st
 **Discount codes** is a permission of its own, "Discount codes". Manager and Admin can make, change,
 switch off and delete codes; Back office can look at them and the orders that used them; Production
 can't open the page. As with Customers, a role you made yourself, or a built-in one you have changed,
-starts without it ([Discount codes](#discount-codes) below). On the Roles screen it is listed under **Marketing**.
+starts without it ([Discount codes](#discount-codes) below). On the Roles screen it is listed under **Leads**,
+with Email campaigns, as in the menu.
+
+**Capacity calendar**, **Supplies** and **Timesheets** are permissions of their own: on the Roles screen
+Capacity calendar is under Production, Supplies under Inventory, and Timesheets under **Staff time**, with
+**Time clock — my own time**. Capacity calendar: Admin and Manager in full, Back office and Production
+can look at it (changing who is available needs the edit level). Supplies: Admin and Manager in full, Back
+office and Production edit, so they can receive and count on the floor. Timesheets: Admin and Manager in
+full, nobody else. Time clock — my own time (clocking yourself in and out) is every built-in role's. Supply costs,
+hourly rates and labor are only sent to a role with "Money, costs and margins (everywhere)". As with
+Customers, a role you made yourself, or a built-in one you have changed, starts without them ([Scheduling
+and capacity](#scheduling-and-capacity), [Supplies](#supplies), [The time clock and
+timesheets](#the-time-clock-and-timesheets) below).
 
 **Gift cards** is a permission of its own, "Gift cards": Admin and Manager in full (including adjusting and
 voiding), Back office can look, issue and resend, Production can't open the page. As with Customers, a
@@ -396,8 +408,23 @@ Every step recorded on an order — paid, manufactured, shipped, delivered, comp
 payment or refund, a local sale, a stock count correction or a transfer write-off — asks when it happened,
 with the date and time defaulting to now, so a step entered later still carries its real date. A date in
 the future, or one out of order (shipped before it was made), is refused. An order's **Dates…** window
-changes or clears any of its dates at once. A date in a closed period (Periods & Export) is refused, both
+changes or clears any of its dates at once — an order still waiting for payment has the **Dates…**
+button too, beside its other buttons on the Orders page, so a placed date can be corrected before it is
+paid. A date in a closed period (Periods & Export) is refused, both
 into and out of it, so a filed month never changes.
+
+## The menu
+
+The row across the top of the admin, left to right: **Home**, **Run Order** (always right after Home),
+**Sales ▾** (Orders, Gift cards, Customers), **Leads ▾** (Quotes, Discount codes, Email campaigns),
+**Manage catalog**, then the menus Catalog, Production, Inventory, Finance, Reports and Settings. Each
+menu with ▾ opens a list; on a phone the menu button opens a sheet with Home and Run Order first, then the
+Sales and Leads lists, then the others. A role sees only what it can open, and a list with nothing in it
+for that role isn't shown at all (Production, for example, has no Leads menu).
+
+**Discount codes** and **Email campaigns** are pages of their own (the Marketing page and its tabs are
+gone). Old bookmarks still work: `#discounts/campaigns…` opens the same campaign at `#campaigns…`, and
+`#orders`, `#quotes`, `#giftcards`, `#customers` and `#runtransfer` open as before.
 
 ## Machine maintenance
 
@@ -411,6 +438,165 @@ Production → **Machine maintenance** keeps a list of jobs per machine — oil 
 change the needles every 2 million stitches — and a log of when each was done. Run Order warns when
 a job on the machine is due, the morning roll-up and Communications list what's due, and the Run
 Times report shows stitches per run. It's part of the Production feature.
+
+## Job tickets and scanning
+
+**A job ticket** is the printed work order that travels with the garments. **Print job ticket** is on an
+order's row on the Orders page and on every Run order card, for a role that can see order details
+(Production included). It prints one page per order, black on white: the shop, the customer, when it was
+placed, the due date and **RUSH** when it is one, with the order number as a barcode. Then each line: the
+product and colour, the sizes and how many of each, the decorations by location — design name, stitch
+count and thread colours when they are known — "customer's own garment" for contract work, any
+personalization, a barcode for that line, and boxes to tick by hand: Blanks, Decorated, QA, Packed.
+
+**The barcodes** are Code 128 with the text printed under them: the order number (`A1B2C3`) for the order,
+and the order number, a slash and the line (`A1B2C3/2`) for a line.
+
+**Scanning.** Any ordinary USB or Bluetooth barcode scanner works — the kind sold as a "keyboard wedge",
+which types what it reads followed by Enter, as if typed very quickly; there is nothing to install and no
+setting to change, as long as it reads Code 128 (nearly all do) and sends Enter after each scan (the
+usual setting). On the **Run order**:
+
+- Scan while the page is open, without clicking anywhere first: the page notices keys arriving faster than
+  anyone types (under 50 ms apart, three characters or more, ending in Enter) and takes them as a scan. It
+  doesn't do this while you are typing in a box.
+- Or click **Scan** (or press `/`) and scan or type into the box.
+
+A scanned order shows just that order's cards, the line highlighted for a line barcode, with "Showing order
+A1B2C3 · Show all" above them. An order with nothing on the Run order (not paid yet, or already made) opens
+on the Orders page instead, and a number that isn't an order says "No order A1B2C3". Every Run order card
+also has an **Open order** link.
+
+## Scheduling and capacity
+
+The **Capacity calendar** (Production → Capacity calendar) shows, a week at a time, how much people time
+and machine time the shop has, how much of it the open orders need, and when each job is likely to be
+done. It is worked out fresh every time the page opens, from the orders and the availability below —
+nothing on it is stored, so it is never out of date and there is nothing to undo. It is part of the
+**Scheduling and capacity** feature (Global settings → Features, on to start).
+
+**Chunks.** Time is planned in chunks of 10, 15 or 20 minutes (Global settings → Scheduling; 15 to
+start), and every job is **rounded up** to whole chunks, its people time and its machine time separately:
+with 15-minute chunks, a job of 31 minutes takes 3 chunks (45 minutes), and one of 1 minute takes 1. A
+day's available time is rounded down to whole chunks. The page says "1 chunk = 15 min".
+
+**Availability.** In the **Availability** panel, add:
+
+- **People** — a name, the user it is (optional: someone without a sign-in can be planned too) and the
+  hours they work on each day of the week (`8`, `7:30`, or 0 for a day off).
+- **Machines** — a name, the machine from Production → Machines it is (optional: a press or printer that
+  isn't in that list is fine), the decoration types it does, and its hours on each day of the week.
+
+**Exceptions** change one day: click a cell in the grid to set that person's or machine's hours for that
+day only, with a note ("Holiday", "Machine A in for service", "Saturday overtime"); **Clear** goes back to
+their usual hours. Read-only roles see the grid but can't change it.
+
+**What a job needs.** Each order line still to make is a job (a line with two decoration types is one job
+per type), for the pieces not yet made:
+
+- **People time** = minutes per piece × pieces, plus the type's setup minutes. Minutes per piece is the
+  product's own run minutes when it has them, else the average measured on the Run order for that
+  product, else the default handling minutes (2 to start).
+- **Machine time, embroidery** = the stitches per piece ÷ the machine's stitches per minute × the rounds
+  it takes (pieces ÷ heads, rounded up). Stitches come from the line's designs; a machine's stitches per
+  minute and heads are on its form under Production → Machines (blank: the default, 700 stitches a minute,
+  1 head).
+- **Machine time, other types** = the type's minutes per piece × pieces.
+
+**How jobs are placed.** Jobs are planned in order of due date (no due date last), then when the order was
+placed. Each job's people chunks go to the earliest free time of any person, and its machine chunks to the
+earliest free time of a machine that does its type; a job may be split across days, people and machines.
+Nothing is planned before today. Its **planned days** are the days it uses, and it is done on the last of
+them.
+
+**What the page shows.** A grid of people, then machines, by day (Monday to Sunday, with the previous and
+next week), each cell "booked / available" chunks with a bar — red when more is booked than there is.
+Below it, the jobs in plan order: the order (click to open it), customer, product, type, pieces, people
+and machine time in chunks and minutes, the planned days and the due date. A job that finishes after its
+due date is flagged **LATE**. One that doesn't fit says "Not enough time in the next 6 weeks", and a type
+no machine does gives a warning ("No machine set up for" that type) while its people time is still
+planned.
+
+**Unpaid orders.** Only work cleared to start (paid, or Net 30 with an accepted PO) is planned to start;
+tick **Include unpaid orders** to see the plan with orders still waiting for payment as well.
+
+### Scheduling settings
+
+Settings → Global settings → **Scheduling** (Admin):
+
+- **Chunk size** — 10, 15 or 20 minutes.
+- **Per type** (for each decoration type that is on): **setup minutes** per job and **minutes per piece**
+  of machine time. To start: embroidery 10 / 0 (its machine time comes from the stitches), DTF 5 / 0.5,
+  screen print 30 / 0.5, vinyl 5 / 2, DTG 5 / 2, sublimation 5 / 1.5.
+- **Handling minutes per piece** — people time for a product with no run minutes and no measured average
+  (2 to start).
+- **Stitches per minute** — for a machine that hasn't said (700 to start).
+- **Days to get blanks** — added before the work when a cart needs blanks you don't have (5 business
+  days to start).
+- **Ship days** — the days you ship (Monday to Friday to start).
+- **Weeks to plan** — how far ahead the plan looks, 1 to 12 (6 to start).
+
+### The ship date in the cart
+
+A shop can show its customers the soonest it could ship: tick **Show the soonest ship date in the cart**
+in the shop's settings (Manage catalog → the shop → Edit; offered while the Scheduling and capacity
+feature is on). The cart then shows "Soonest ship date: Tue, Dec 9" under the items, with the note "This
+is an estimate — you'll get a firmer date once we accept your order."
+
+The date is worked out on the server: the cart's lines are planned **after** all the work already
+planned, on the time that is left — after the days to get blanks when the cart needs blanks that aren't in
+stock — and the date is the first ship day after the work would be done. It never shows anything about
+other orders, it never stops a checkout, and when it can't be worked out (or for a cart of only downloads
+or gift cards) the line just isn't shown. It is not on the order confirmation: the firmer date comes from
+you once the order is accepted.
+
+## Supplies
+
+Inventory → **Supplies** keeps count of what is used up making pieces — backing, bobbins, needles, thread,
+ink, film, powder or anything else — each with its unit (each, yard, sheet, oz, cone), the quantity on
+hand and a **reorder level**. A supply at or under its reorder level is marked **Low**. It is part of the
+**Supplies stock** feature (Global settings → Features, on to start).
+
+- **Receive** — the quantity that came in and what it all cost. The **average cost** per unit is worked
+  out again: what was on hand at its average cost plus what you paid, over the new quantity.
+- **Count** — type what is on the shelf; the difference is recorded as a count.
+- **Adjust** — add or take away, with a note saying why.
+- **History** — every movement of a supply, with who and when. A movement entered by mistake is
+  **voided**, which puts the quantity back.
+
+**How supplies are used.** The table under the list says how much of each supply one piece uses: a
+supply, a decoration type (or **Any**), a product (or **Any**), how much **per piece** and, for
+embroidery, how much **per 1,000 stitches** (bobbin thread, say). A rule for a product wins over a rule
+for its type for the same supply.
+
+**When pieces are made** — Mark made on the Run order, or Mark manufactured on Orders — each piece takes
+its supplies off the count, at their average cost. A count may go below zero: making a piece is never
+stopped because the supplies say there isn't enough (count them and put it right). The order's **Profit
+per job** uses those supplies at what they cost, in place of the product's supplies estimate.
+
+Costs (average cost, what a delivery cost) are only shown to a role with "Money, costs and margins
+(everywhere)"; Back office and Production can still receive and count.
+
+## The time clock and timesheets
+
+The **Time clock** feature (Global settings → Features) is **off to start**. Turned on:
+
+- **Clocking in and out.** A **Clock in** button sits at the right of the menu bar for everyone who signs
+  in. While you are in it reads "Clocked in 2:05 · Clock out". Clocking out also stops any job time you
+  left running.
+- **Job time** is recorded from the Run order by itself: **Start** on a card starts timing that job for
+  the person who pressed it, and **Mark made** (or finishing or stopping an embroidery run) stops it.
+  Undoing a Start removes its time. Starting a job when you forgot to clock in still records the job. Time
+  tracking never stops a run: if it fails, the run goes ahead.
+- **Hourly rates.** Each user's **Hourly rate ($)** is in their window under Settings → Users (set by an
+  admin; seen only with "Money, costs and margins (everywhere)"). A job entry takes the person's rate when
+  it closes, so changing a rate later doesn't change past jobs.
+- **Timesheets** (Settings → Timesheets; Admin and Manager): for a range of dates (this week to start) and
+  one person or everyone, each person's shift minutes, job minutes and labor cost per day, and the
+  entries themselves. An entry can be corrected (start, end, note; a job up to 24 hours, a shift up to 16)
+  or voided. **Export CSV** downloads them.
+- **Labor in profit.** Profit per job counts **labor**: each closed job entry's minutes × its rate. With the
+  Time clock off, labor stays at nothing and the report says "Labor is counted when the Time clock is on."
 
 ## Cleaning up images
 
@@ -575,12 +761,15 @@ code or shipping refund) and the rush fee. Sales tax is never revenue, and a gif
   still to make (an estimate).
 - **Decoration** — each line's decoration cost from Global settings → Decoration types, **at today's
   settings** (embroidery has none here).
-- **Supplies** — the product's supplies cost per piece, or the default from the pricing settings when the
-  product has none.
+- **Supplies** — the supplies a line actually used when its pieces were made ([Supplies](#supplies)), at
+  their average cost; for a line with none recorded, the product's supplies cost per piece, or the default
+  from the pricing settings when the product has none.
 - **Outside digitizing** — the digitizing jobs recorded for the order.
 - **Card fees** — the processor's fees on the order's payments.
 - **Postage** — the shipping labels bought for it.
-- **Labor isn't counted yet.** Production time will be added in a later version.
+- **Labor** — the job time recorded for the order on the Run order, each entry's minutes at the person's
+  hourly rate ([The time clock and timesheets](#the-time-clock-and-timesheets)). With the Time clock off
+  it is nothing, and the report says "Labor is counted when the Time clock is on."
 
 **Margin** is profit as a percent of revenue (none when there is no revenue). An order using an estimate
 is marked **est.** and its notes say which part.
@@ -668,8 +857,8 @@ Bookkeeping feature ([Users and roles](#users-and-roles)).
 
 ## Discount codes
 
-Codes a customer types at checkout on a shop's page, made on the **Discount codes** tab of the **Marketing** page (in the menu
-after Quotes). Each code is either:
+Codes a customer types at checkout on a shop's page, made on the **Discount codes** page (Leads → Discount
+codes). Each code is either:
 
 - **For one person** — tied to one email address. It works once, and only on an order placed with that
   email (spaces and capitals don't matter). Anyone else typing it is told the code isn't valid; the
@@ -890,8 +1079,8 @@ reorder of.
 
 ## Email campaigns
 
-Marketing emails to your customers, on the **Marketing** page's **Email campaigns** tab. The tab
-shows once email is set up (Global settings → Email on the website; the mailbox in the desktop
+Marketing emails to your customers, on the **Email campaigns** page (Leads → Email campaigns). The page
+is in the menu once email is set up (Global settings → Email on the website; the mailbox in the desktop
 program), for a role with the **Email campaigns** permission (Admin and Manager by default: read sees
 campaigns, edit writes them and sends tests, full sends, schedules, cancels and deletes). The feature
 switch is **Email campaigns** (Global settings → Features).
@@ -912,8 +1101,8 @@ edited as HTML from then on. Undo and redo go back 50 steps. A draft saves itsel
 
 **The discount.** None; **one code for everyone** (an existing, usable code); or **a code for each
 person** — single use, tied to their email, made when the campaign starts (with a percent and an
-optional max, or an amount, an expiry, a shop and a prefix). The campaign's codes appear on the Codes
-tab, and the campaign list shows how many were used. **Email this code** on a code starts a campaign
+optional max, or an amount, an expiry, a shop and a prefix). The campaign's codes appear on the Discount codes
+page, and the campaign list shows how many were used. **Email this code** on a code starts a campaign
 with it.
 
 **Sending.** **Send me a test** first. Then **Send now**, or **Schedule** a time. Emails go a few at a

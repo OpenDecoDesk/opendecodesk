@@ -14,7 +14,9 @@
  *   { action: "saveRole", key?, name, rank, permissions }   a new role (no key) or a change to one
  *   { action: "deleteRole", key }          a custom role nobody holds (full)
  *   { action: "create", name, email, role }→ { user, temporaryPassword }   (shown once)
- *   { action: "update", id, name, email, current? }   current: your own password, needed to change your own email
+ *   { action: "update", id, name, email, current?, hourlyRateCents? }   current: your own password, needed to change your own
+ *                                          email; hourlyRateCents (migrations/0122, the Time clock's labor cost): only with
+ *                                          Money, costs and margins (costs.view) too, and not your own unless you are an admin
  *   { action: "setRole", id, role }        role: a roles.key
  *   { action: "setStatus", id, status }    status: "active" | "disabled"
  *   { action: "resetPassword", id }        → { temporaryPassword }          (shown once)
@@ -49,7 +51,7 @@ import {
   require2fa, setRequire2fa, recoveryCodesLeft, checkCurrentPassword,
 } from "../_lib/adminAuth.js";
 import { insertAuditLog, listUsers, getUserById, getUserByEmail, insertUser, updateUser, setUserRoleAndStatus, deleteUserSessions,
-  listRoles, getRoleRow, insertRole, updateRole, deleteRole, roleInUse, getUserPrefs, saveUserPrefs, resolveTimeZone } from "../_lib/db.js";
+  listRoles, getRoleRow, insertRole, updateRole, deleteRole, roleInUse, getUserPrefs, saveUserPrefs, resolveTimeZone, setUserHourlyRate } from "../_lib/db.js";
 import { resolveRole } from "../_lib/adminAuth.js";
 import { PERMISSION_AREAS, EVERYWHERE_FNS, PERM_FUNCTIONS, DEFAULT_ROLES, normalizePermissions, effectivePermissions, effectiveLevel, permRank } from "../_lib/permissions.js";
 
@@ -126,9 +128,12 @@ export async function onRequestPost(context){
     const beyondMe = (r) => iAmAdmin || !r ? [] : PERM_FUNCTIONS.filter(k => permRank(effectiveLevel(r, k)) > permRank(myLevels[k]));
     const BEYOND_MSG = (over) => "That role can do more than your own role can (" + over.slice(0, 3).join(", ") + (over.length > 3 ? ", …" : "") + "). Ask an admin.";
 
+    const seesCosts = permRank(myLevels["costs.view"]) >= permRank("read");
     const view = async (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, has2fa: !!u.totpSecret,
       recoveryCodesLeft: recoveryCodesLeft(u), mustChangePassword: !!u.mustChangePassword, passwordUsable: await userHasUsablePassword(env, u),
-      lastLoginAt: u.lastLoginAt || null, createdAt: u.createdAt });
+      lastLoginAt: u.lastLoginAt || null, createdAt: u.createdAt,
+      // A person's hourly rate (migrations/0122) is a cost: only to a role with costs.view, and only when one is set.
+      ...(seesCosts && u.hourlyRateCents != null ? { hourlyRateCents: Number(u.hourlyRateCents) } : {}) });
     const audit = async (auditAction, target, detail) => {
       try{
         await insertAuditLog(env.DB, { orgId: null, orderId: null, action: auditAction, detail, actor: adminActor(request),
@@ -261,10 +266,22 @@ export async function onRequestPost(context){
       }
       const taken = await getUserByEmail(env.DB, email);
       if(taken && taken.id !== target.id) return bad("Another user already has that email.", 409);
-      const auditErr = await audit("security.user_updated", target, { before: who(target), after: { email, name } });
+      // The hourly rate (migrations/0122): checked before anything is written, so a refused rate changes nothing.
+      const rateSent = Object.prototype.hasOwnProperty.call(body, "hourlyRateCents");
+      let rate = null;
+      if(rateSent){
+        if(!seesCosts) return bad("Only a role that sees costs can set an hourly rate.", 403);
+        if(isMe && !iAmAdmin) return bad("Your own hourly rate is set by someone else.", 403);
+        if(body.hourlyRateCents != null && body.hourlyRateCents !== ""){
+          rate = Number(body.hourlyRateCents);
+          if(!Number.isInteger(rate) || rate < 0 || rate > 100000) return bad("The hourly rate is an amount from $0 to $1,000.");
+        }
+      }
+      const auditErr = await audit("security.user_updated", target, { before: who(target), after: { email, name, ...(rateSent ? { hourlyRateCents: rate } : {}) } });
       if(auditErr) return auditErr;
       try{ await updateUser(env.DB, target.id, { name, email }); }
       catch(e){ if(/UNIQUE/i.test(String(e && e.message))) return bad("Another user already has that email.", 409); throw e; }
+      if(rateSent){ const r = await setUserHourlyRate(env.DB, target.id, rate); if(r && r.error) return bad(r.error); }
       return jsonResponse({status:"ok", user: await view(await getUserById(env.DB, target.id))});
     }
 

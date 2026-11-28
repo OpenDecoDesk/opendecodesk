@@ -19422,9 +19422,10 @@ export async function getBoardOrders(db, opts = {}) {
   const money = opts.money === true;
   const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, BOARD_ORDERS_MAX_) : BOARD_ORDERS_MAX_;
   if (ids && !ids.length) return { orders: [], more: false, asOf: new Date().toISOString() };
+  const givenDay = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.today || ""));   // anything else: the business's own day
   const [stage, nb, dg, og, pod, n30, zone] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),
-    hasPayOnDeliveryColumn_(db), hasNet30Column_(db), opts.today ? null : termsZone_(db)]);
-  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.today || "")) ? opts.today : dateInTimeZone(new Date(), zone);
+    hasPayOnDeliveryColumn_(db), hasNet30Column_(db), givenDay ? null : termsZone_(db)]);
+  const today = givenDay ? opts.today : dateInTimeZone(new Date(), zone);
   const li = (cond) => `(SELECT count(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND ${cond})`;
   const cols = `o.orderId, o.orgId, o.customerName, o.placedAt, o.dueDate, o.paid, o.paidAt, o.paidForWork, ${pod ? "o.payOnDelivery" : "0 AS payOnDelivery"},
       ${n30 ? "o.net30, o.poNumber, o.poAcceptedAt, o.poTypedAt" : "0 AS net30, '' AS poNumber, NULL AS poAcceptedAt, NULL AS poTypedAt"},

@@ -1012,3 +1012,22 @@
   .cap-hours{grid-template-columns:repeat(4, 1fr);}
   .cap-week-label{min-width:0;}
 }
+/* Shop rate: equipment added on the page, people and pay, the home office panel (phase 10) */
+.sr-scroll{overflow-x:auto; max-width:100%;}
+.sr-sub{margin:12px 0 4px; font-size:13px; font-weight:700; color:#444;}
+.sr-muted{font-size:12px; color:#666;}
+.sr-warn{color:#b03a2e; font-weight:600;}
+.sr-fixed-line{display:flex; justify-content:space-between; gap:10px; font-size:13px; padding:3px 6px; border-bottom:1px solid #f0f0f0;}
+.sr-home{border:1px solid var(--card-line,#ddd); border-radius:8px; padding:12px 14px; background:var(--surface,#fff);}
+.sr-home-row{display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end;}
+.sr-home-share{font-size:14px; padding-bottom:6px;}
+.sr-home-method{border:none; padding:0; margin:12px 0 4px; display:flex; flex-direction:column; gap:4px; font-size:13px;}
+.sr-home-method legend{font-size:12px; font-weight:600; margin-bottom:4px; padding:0;}
+.sr-home-method label, .sr-home-tax{display:flex; align-items:center; gap:6px;}
+.sr-home-note{background:#fff7e6; border:1px solid #f5d9a8; border-radius:6px; padding:8px 12px; font-size:13px; margin:8px 0;}
+.sr-home-note[hidden]{display:none;}
+.sr-home-result{margin:12px 0 8px; border-top:1px solid #ddd; padding-top:6px;}
+.sr-home-result .sr-fixed-line:last-child{font-weight:700; border-bottom:none;}
+.sr-home-tax{margin-top:10px; font-size:13px; font-weight:600;}
+.sr-dim{opacity:.55;}
+.exp-tag-shared{display:inline-block; font-size:10px; font-weight:700; padding:1px 6px; border-radius:3px; background:#e0e7ff; color:#3730a3; vertical-align:1px;}

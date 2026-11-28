@@ -107,6 +107,14 @@ To customers, as things happen:
   customer by itself: it is recorded and reported to you in the roll-up. (Stripe can send its own
   receipt, depending on your Stripe settings.)
 - **Your order has shipped** — once, when an order becomes shipped (Shipping feature).
+- **Your order is ready for pickup** — once, when you mark a pickup order **Ready for pickup** on
+  Orders (a pickup order is one with no shipping address and no tracking number; an order going out
+  by your own delivery option, with an address, is not one). Subject "Your order is ready for
+  pickup — <order>". It lists the items, says where to pick up (the pickup option's own text from
+  the shop's Delivery & pickup list, else your business address from the Business profile), and,
+  while something is owed, "Please bring $X" — or the pay-online link when the order has one. Test
+  and void orders, and orders without an email address, get nothing. **Send the pickup email
+  again** on the order sends it once more. Undoing the stage doesn't unsend it.
 - **Design proof** — when you send a design for approval (Design approval feature).
 - **Payment request** — when you email a payment link.
 - **Quote** — when you send a quote (Quotes feature): your message, the lines, fees and totals, the
@@ -139,6 +147,21 @@ To customers, as things happen:
   "Receipt <order>.pdf"). It's made by the site itself (no browser, nothing to pay for) and attached
   on every provider. Turn it off with Global settings → Customer emails → "Attach a PDF to order
   emails". Orders → **Invoice PDF** / **Receipt PDF** downloads the same file.
+- **Free shipping by code**: when a code made shipping free, the receipt row names it — "Free
+  shipping (code SHIPFREE)" — in the email, the PDF, the admin receipt and the customer's invoice
+  page.
+
+### Switching some emails off
+
+Global settings → **Customer emails** has a tick for each email that only says something has
+happened, both on to start:
+
+- **Ready for pickup** — email the customer when a pickup order is marked Ready for pickup.
+- **Shipped** — email the customer when an order is marked shipped.
+
+With a tick off, that email isn't sent when the stage changes; nothing else about the stage changes.
+The other emails (order received, payment received, invoices, quotes, proofs) have no switch: they
+carry what the customer needs to pay or approve.
 
 All of it comes from **Global settings → Business profile**. Setup status lists "Payment details on
 emails" until what the emails need is filled in (where to mail a check, your Venmo name and Zelle
@@ -147,7 +170,7 @@ address if you take those, and a contact email or phone).
 ### Seeing them before a customer does
 
 Global settings → **Customer emails** → **Preview emails…** shows any of them — Order received,
-Payment received, Invoice, Shipped — for a sample order **with shipping** (a carrier, a discount) or
+Payment received, Invoice, Shipped, Ready for pickup (always the pickup sample) — for a sample order **with shipping** (a carrier, a discount) or
 **without** (pickup, an untaxed item), paid by Check, Venmo, Zelle or Card. It shows the subject, the
 email as it will look, the plain-text version, and the PDF. Nothing is saved or sent. **Send me this
 sample** (admins) emails it to your inbox with "[Sample]" in front of the subject; **View sample PDF

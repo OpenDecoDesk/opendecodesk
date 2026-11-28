@@ -130,7 +130,7 @@ const TODAY = new Date("2026-11-15T12:00:00Z");
   await w.renderShopRate(app); await tick(100);
   const $ = (id) => doc.getElementById(id);
   ok("it shows each category, equipment, your pay, the hours and the saved rate", doc.querySelectorAll("#srRunning tr[data-cat]").length >= 4 && doc.querySelectorAll("#srEquipment tr[data-exp]").length === 2 &&
-    $("srPay").value === "30000" && $("srHours").value === "20" && $("srRate").textContent === "$40.77" && /Saved/.test($("srSaved").textContent));
+    doc.querySelector("#srPeople .sr-pannual").value === "30000" && $("srHours").value === "20" && $("srRate").textContent === "$40.77" && /Saved/.test($("srSaved").textContent));
   ok("an overridden figure is marked ✎", /✎/.test(doc.querySelector(`#srRunning tr[data-cat="${cat("Insurance")}"]`).textContent));
   $("srHours").value = "40"; $("srHours").dispatchEvent(new w.Event("input", { bubbles: true })); await tick(600);
   ok("changing the hours works the rate out again (not saved yet)", $("srHoursTotal").textContent === "1920" && $("srRate").textContent !== "$40.77");

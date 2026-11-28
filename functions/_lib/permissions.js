@@ -378,7 +378,7 @@ for (const [a, alt] of Object.entries(ALSO)) ACTION_PERM[a] = alt === "*" ? "*" 
 // itself (ORDER_STEP_FN), so Production can move an order made → shipped but not order its blanks.
 ACTION_PERM.setFulfillmentStage = [["orders.stepsEarly", "edit"], ["orders.stepsLate", "edit"]];
 ACTION_PERM.bulkSetFulfillmentStage = [["orders.stepsEarly", "edit"], ["orders.stepsLate", "edit"]];
-export const LATE_STAGES = ["manufactured", "qaPacked", "shipped", "delivered", "completed"];
+export const LATE_STAGES = ["manufactured", "qaPacked", "readyForPickup", "shipped", "delivered", "completed"];   // readyForPickup: migrations/0123
 export const stageFn = (stage) => LATE_STAGES.includes(stage) ? "orders.stepsLate" : "orders.stepsEarly";
 
 // ---- Built-in roles ---------------------------------------------------------------------------

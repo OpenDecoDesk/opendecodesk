@@ -59,6 +59,7 @@ const ADMIN_ACTIONS_ = {
   acceptOrderPoRow_(){ acceptOrderPoRow_(this.dataset.org, this.dataset.order); },
   showGarmentCheckinFor_(){ showGarmentCheckinFor_(this.dataset.org, this.dataset.order, this.dataset.item); },
   resendEmail(){ resendEmail(this.dataset.org, this.dataset.order); },
+  resendPickupEmail_(){ resendPickupEmail_(this.dataset.org, this.dataset.order); },
   editOrder(){ editOrder(this.dataset.org,this.dataset.order); },
   pickFulfillmentStage_(){ if (this.value) { setFulfillmentStage(this.dataset.org, this.dataset.order, this.value); this.value = ""; } },
   setShippingInfo(){ setShippingInfo(this.dataset.org,this.dataset.order); },
@@ -131,6 +132,8 @@ const ADMIN_ACTIONS_ = {
   connectDomain_(){ connectDomain_(); },
   connectPickedDomain_(){ connectDomain_(document.getElementById('cfDomainPick').value); },
   regionCountryChanged_(){ regionCountryChanged_(); },
+  taxStateAdd_(){ taxStateAdd_(); },
+  taxStateRemove_(){ const row = this.closest(".gTaxStateRow"); if(row) row.remove(); },
   productDecorationChanged_(){ productDecorationChanged_(); },
   submitGlobalSettings(){ submitGlobalSettings(); },
   backfillStripeFees(){ backfillStripeFees(this); },
@@ -1772,7 +1775,7 @@ function renderPickerOrgButtons(panel){
 const DASH_STATUSES_ = [
   ["unpaid", "Awaiting payment"], ["notStarted", "Paid or pay on delivery — not started"], ["digitalPaid", "Paid — downloads only, ready to complete"], ["blankOrderedAt", "Blank ordered"],
   ["digitizingCompleteAt", "Digitizing done"], ["blankReceivedAt", "Blank received"], ["designApprovedAt", "Design approved"],
-  ["manufacturedAt", "Manufactured"], ["qaPackedAt", "QA & packed"], ["shippedAt", "Shipped"], ["deliveredAt", "Delivered"],
+  ["manufacturedAt", "Manufactured"], ["qaPackedAt", "QA & packed"], ["readyForPickupAt", "Ready for pickup"], ["shippedAt", "Shipped"], ["deliveredAt", "Delivered"],
 ];
 // The furthest milestone an order has reached (later stages win), else paid/unpaid.
 function dashOrderStatus_(o){
@@ -3799,7 +3802,7 @@ async function bulkSetFulfillmentStage(orgId, stage){
   const checked = Array.from(document.querySelectorAll(".order-select:checked"));
   if(!checked.length){ showToast("No orders selected.", true); return; }
   const orderIds = checked.map(c => c.dataset.order);
-  const stageLabels = { blankOrdered:"blank ordered", blankShipped:"blank shipped", blankReceived:"blank received", manufactured:"manufactured", digitizingComplete:"digitizing complete", designApproved:"design approved", qaPacked:"QA and packed", shipped:"shipped", delivered:"delivered" };
+  const stageLabels = { blankOrdered:"blank ordered", blankShipped:"blank shipped", blankReceived:"blank received", manufactured:"manufactured", digitizingComplete:"digitizing complete", designApproved:"design approved", qaPacked:"QA and packed", readyForPickup:"ready for pickup", shipped:"shipped", delivered:"delivered" };
   const label = stageLabels[stage] || stage;
 
   let extraFields = {};
@@ -5449,12 +5452,15 @@ const FULFILLMENT_STAGES = [
   { stage: "designApproved",     label: "Mark design approved",      prereqField: "paid",                 prereqCheck: v => v === true, prereqMet: o => workCleared_(o), prereq2: o => o.needsDesignApproval !== false && (o.needsDigitizing === false || !!o.digitizingCompleteAt) },
   { stage: "manufactured",       label: "Mark manufactured",         prereqField: "blankReceivedAt",      prereqCheck: v => !!v, prereqMet: o => o.needsBlanks === false ? workCleared_(o) : !!o.blankReceivedAt, prereq2: o => o.needsDesignApproval !== false ? !!o.designApprovedAt : (o.needsDigitizing === false || !!o.digitizingCompleteAt) },
   { stage: "qaPacked",           label: "Mark QA and packed",        prereqField: "manufacturedAt",       prereqCheck: v => !!v },
-  { stage: "shipped",            label: "Mark shipped",              prereqField: "qaPackedAt",           prereqCheck: v => !!v },
+  // A pickup order (o.pickup — db.js isPickupOrder_, migrations/0123): Ready for pickup (emails the customer) instead of
+  // Shipped, and Delivered reads "Picked up".
+  { stage: "readyForPickup",     label: "Mark ready for pickup",     prereqField: "qaPackedAt",           prereqCheck: v => !!v, prereq2: o => !!o.pickup },
+  { stage: "shipped",            label: "Mark shipped",              prereqField: "qaPackedAt",           prereqCheck: v => !!v, prereq2: o => !o.pickup },
   { stage: "delivered",          label: "Mark delivered",            prereqField: "qaPackedAt",           prereqCheck: v => !!v },
 ];
 // The steps from made onward (functions/_lib/permissions.js LATE_STAGES): orders.stepsLate; the rest orders.stepsEarly.
-const FULFILLMENT_LATE_ = ["manufactured", "qaPacked", "shipped", "delivered", "completed"];
-const FULFILLMENT_FIELD = { blankOrdered:"blankOrderedAt", blankShipped:"blankShippedAt", blankReceived:"blankReceivedAt", manufactured:"manufacturedAt", digitizingComplete:"digitizingCompleteAt", designApproved:"designApprovedAt", qaPacked:"qaPackedAt", shipped:"shippedAt", delivered:"deliveredAt" };
+const FULFILLMENT_LATE_ = ["manufactured", "qaPacked", "readyForPickup", "shipped", "delivered", "completed"];
+const FULFILLMENT_FIELD = { blankOrdered:"blankOrderedAt", blankShipped:"blankShippedAt", blankReceived:"blankReceivedAt", manufactured:"manufacturedAt", digitizingComplete:"digitizingCompleteAt", designApproved:"designApprovedAt", qaPacked:"qaPackedAt", readyForPickup:"readyForPickupAt", shipped:"shippedAt", delivered:"deliveredAt" };
 
 // Builds the Action-column cell for one order row — a dropdown of all
 // currently-eligible stages plus a resend-email button.
@@ -5540,10 +5546,13 @@ function adminActionCell(org, o){
     ? `<span class="mono" style="font-size:11px;color:var(--ink-soft);">All stages ✓</span>`
     : `<select ${dataAttrs} data-admin-change="pickFulfillmentStage_" style="font-size:12px;padding:4px 6px;border:1px solid var(--border,#ccc);border-radius:4px;background:var(--surface,#fff);color:var(--ink,#111);cursor:pointer;display:block;width:100%;margin-bottom:4px;">
         <option value="">— Stage —</option>
-        ${eligible.map(s => `<option value="${escapeHtml(s.stage)}">${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.label.replace(/^Mark /, ""))}</option>`).join("")}
+        ${eligible.map(s => `<option value="${escapeHtml(s.stage)}">${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.stage === "delivered" && o.pickup ? "Picked up" : s.label.replace(/^Mark /, "").replace(/^ready/, "Ready"))}</option>`).join("")}
         ${waiting.map(s => `<option value="" disabled>${escapeHtml(s.label.replace(/^Mark /, ""))} — upload the order design first</option>`).join("")}
       </select>`;
-  const emailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`;
+  const emailBtn = (adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
+    // The pickup email again (migrations/0123), once the pickup order is marked ready and until it's picked up.
+    (adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !o.readyForPickupAt || o.deliveredAt || o.voidedAt || o.isTest ? ""
+      : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendPickupEmail_" title="${o.readyEmailAt ? "Last sent " + escapeHtml(adminDate_(o.readyEmailAt)) : "Not sent yet"}" style="margin-top:4px;">Send the pickup email again</button>`);
   const hasAddr = o.shippingAddress && o.shippingAddress.line1;
   const shipBtn = o.digitalOnly || !can("orders.shipping", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.shipping:edit" data-admin-action="setShippingInfo" style="margin-top:4px;">${hasAddr ? "Edit shipping" : "Set shipping"}</button>`;
   const editBtn = !can("orders.details", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>`;
@@ -6800,7 +6809,7 @@ function orderRowsHtml_(shownOrders, getOrg, getVerif, showShop){
           <td rowspan="${o.items.length}" data-stage-td="designApprovedAt">${fulfillmentBadge(o.designApprovedAt, o, "designApproved")}</td>
           <td rowspan="${o.items.length}" data-stage-td="qaPackedAt">${fulfillmentBadge(o.qaPackedAt)}</td>
           <td rowspan="${o.items.length}" data-stage-td="shippedAt">${fulfillmentBadge(o.shippedAt, o, "shipped")}</td>
-          <td rowspan="${o.items.length}" data-stage-td="deliveredAt">${fulfillmentBadge(o.deliveredAt)}</td>
+          <td rowspan="${o.items.length}" data-stage-td="deliveredAt">${!o.deliveredAt && o.readyForPickupAt ? `<span class="mono" style="font-size:11px;" title="Ready for pickup — not picked up yet">Ready for pickup ${fulfillmentBadge(o.readyForPickupAt)}</span>` : fulfillmentBadge(o.deliveredAt)}</td>
           <td rowspan="${o.items.length}" data-completed-td>${o.completedAt ? `<span class="mono" style="font-size:12px;">✓ ${escapeHtml(adminDate_(o.completedAt))}</span>` : `<span style="color:var(--ink-soft)">—</span>`}</td>
           <td rowspan="${o.items.length}">${shippingMethodCell(o)}</td>
           <td rowspan="${o.items.length}" data-tracking-td>${trackingCell(org, o)}</td>
@@ -6827,7 +6836,7 @@ if(window.matchMedia && !window._ordersMqInstalled){
 // [date field, label, fulfillmentBadge stage] in the order the work happens.
 const ORDER_CARD_STAGES_ = [["blankOrderedAt", "Blank ordered", "blankOrdered"], ["blankShippedAt", "Blank shipped", "blankShipped"], ["blankReceivedAt", "Blank received", "blankReceived"],
   ["digitizingCompleteAt", "Digitizing complete", "digitizingComplete"], ["designApprovedAt", "Design approved", "designApproved"], ["manufacturedAt", "Manufactured"],
-  ["qaPackedAt", "QA & packed"], ["shippedAt", "Shipped", "shipped"], ["deliveredAt", "Delivered"]];
+  ["qaPackedAt", "QA & packed"], ["readyForPickupAt", "Ready for pickup"], ["shippedAt", "Shipped", "shipped"], ["deliveredAt", "Delivered"]];
 
 // An order's total BEFORE its discount — active lines plus shipping (none once every line is
 // cancelled) — from the lines themselves, because the orders list is patched in place after an
@@ -6878,7 +6887,9 @@ function orderCardHtml_(o, org, verif, showShop){
   const detail = [["“Order received” email", emailBadge(o.receivedEmailAt)], ["“Payment received” email", emailBadge(o.confirmedEmailAt)]]
     .concat(ORDER_CARD_STAGES_.slice(0, 4).map(s => [s[1], fulfillmentBadge(o[s[0]], o, s[2])]))
     .concat([["Verification sent", verifSentCell(verif, 1)], ["Change request", changeRequestCell(verif, 1, org)]])
-    .concat(ORDER_CARD_STAGES_.slice(4).map(s => [s[1], fulfillmentBadge(o[s[0]], o, s[2])]))
+    // A pickup order (migrations/0123) shows Ready for pickup and "Picked up"; any other order neither.
+    .concat(ORDER_CARD_STAGES_.slice(4).filter(s => s[0] !== "readyForPickupAt" || o.pickup || o.readyForPickupAt)
+      .map(s => [s[0] === "deliveredAt" && o.pickup ? "Picked up" : s[1], fulfillmentBadge(o[s[0]], o, s[2])]))
     .concat([["Completed", o.completedAt ? fulfillmentBadge(o.completedAt) : "—"]])
     .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${String(v).replace(/^\s*<td[^>]*>|<\/td>\s*$/g, "")}</dd>`).join("");
   return `<div class="order-card" data-order-card="${escapeHtml(o.orderId)}" data-org="${escapeHtml(org.orgId)}" data-shop="${showShop ? 1 : 0}">
@@ -7107,6 +7118,7 @@ function drawShopOrders_(org){
         ${adminCan_("orders.stepsEarly", "edit") ? adminFeatureOn_("production") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="digitizingComplete" data-admin-action="bulkSetFulfillmentStage">→ Digitizing complete</button>` : "" : ""}
         ${adminCan_("orders.stepsEarly", "edit") ? adminFeatureOn_("designVerification") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="designApproved" data-admin-action="bulkSetFulfillmentStage">→ Design approved</button>` : "" : ""}
         ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="qaPacked" data-admin-action="bulkSetFulfillmentStage">→ QA &amp; packed</button>` : ""}
+        ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="readyForPickup" data-admin-action="bulkSetFulfillmentStage" title="Pickup orders only: emails each customer that their order is ready">→ Ready for pickup</button>` : ""}
         ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="shipped" data-admin-action="bulkSetFulfillmentStage">→ Shipped</button>` : ""}
         ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="delivered" data-admin-action="bulkSetFulfillmentStage">→ Delivered</button>` : ""}
         ${adminCan_("orders.details", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkSetDueDate">⏱ Set due date</button>` : ""}
@@ -7335,7 +7347,7 @@ function applyOrderUpdate(orgId, orderId, fields, org){
 }
 
 async function setFulfillmentStage(orgId, orderId, stage){
-  const stageLabels = { blankOrdered:"blank ordered", blankShipped:"blank shipped", blankReceived:"blank received", manufactured:"manufactured", digitizingComplete:"digitizing complete", designApproved:"design approved", qaPacked:"QA and packed", shipped:"shipped", delivered:"delivered" };
+  const stageLabels = { blankOrdered:"blank ordered", blankShipped:"blank shipped", blankReceived:"blank received", manufactured:"manufactured", digitizingComplete:"digitizing complete", designApproved:"design approved", qaPacked:"QA and packed", readyForPickup:"ready for pickup", shipped:"shipped", delivered:"delivered" };
   const label = stageLabels[stage] || stage;
 
   if(stage === "blanksFromStock"){
@@ -7363,7 +7375,10 @@ async function setFulfillmentStage(orgId, orderId, stage){
     if(r === undefined) return;
     extraFields = { at: r.at, ...(r.tn ? { trackingNumber: r.tn } : {}) };
   } else {
-    const at = await askWhen_("Mark order " + orderId + " as " + label + "?");
+    const cachedO = ((window._ordersCache && window._ordersCache[orgId]) || []).find(x => x.orderId === orderId);
+    const at = await askWhen_(stage === "delivered" && cachedO && cachedO.pickup ? "Mark order " + orderId + " as picked up?"
+      : stage === "readyForPickup" ? "Mark order " + orderId + " as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off in Global settings → Customer emails)."
+      : "Mark order " + orderId + " as " + label + "?");
     if(!at) return;
     extraFields = { at };
   }
@@ -7387,6 +7402,8 @@ async function setFulfillmentStage(orgId, orderId, stage){
     const orgObj = (adminOrgs || []).find(x => x.orgId === orgId);
     // Per-item blank stages (migrations/0039) roll up to summaries — re-fetch the order instead of patching.
     if(/^blank/.test(stage)){ await refreshOrderRows_(orgId, [orderId]); return; }
+    // Ready for pickup: re-read the order a moment later, so its row shows when the pickup email went out.
+    if(stage === "readyForPickup"){ showToast("Marked ready for pickup.", false); setTimeout(() => refreshOrderRows_(orgId, [orderId]), 1500); }
     if(orgObj){
       const updates = { [FULFILLMENT_FIELD[stage]]: data.timestamp || new Date().toISOString() };
       if(stage === "shipped" && extraFields.trackingNumber) updates.trackingNumber = extraFields.trackingNumber;
@@ -7448,6 +7465,16 @@ function pmProfitHtml_(p){
       <tr class="pm-profit-cost"><td>Margin</td><td class="pm-profit-n${neg ? " pm-profit-neg" : ""}">${escapeHtml(margin)}</td></tr>
     </table>
     <div class="pm-profit-note">${p.estimated ? `<span class="sr-est">est.</span> Part of the cost is an estimate${notes.length ? ": " + escapeHtml(notes.join("; ")) : ""}. ` : notes.length ? escapeHtml(notes.join("; ")) + ". " : ""}Revenue leaves out sales tax and gift cards sold.${timeClockOn_() ? "" : " Labor is counted when the Time clock is on."}</div>`;
+}
+// " (code SHIPFREE)" after "Free shipping" on the receipt: the code(s) that made shipping free, from the order's
+// discountCodeDetails (phase 10) when they are about the same codes; otherwise (an older answer) it names all its codes, as before.
+function freeShipCodeNote_(o, orderCodes) {
+  const codes = (orderCodes || []).map(c => String(c).toUpperCase()).sort().join(",");
+  const details = o && Array.isArray(o.discountCodeDetails) && o.discountCodeDetails.length
+    && o.discountCodeDetails.map(d => String(d && d.code || "").toUpperCase()).sort().join(",") === codes ? o.discountCodeDetails : null;
+  if (!details) return (orderCodes || []).length ? " (" + orderCodes.join(", ") + ")" : "";
+  const ship = details.filter(d => d && d.freeShipping && d.code).map(d => String(d.code));
+  return ship.length ? " (code" + (ship.length > 1 ? "s " : " ") + ship.join(", ") + ")" : "";
 }
 async function showPaymentsModal(orgId, orderId) {
   const cache = (window._ordersCache && window._ordersCache[orgId]) || [];
@@ -7514,7 +7541,7 @@ async function showPaymentsModal(orgId, orderId) {
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px;">
           <tr><td style="padding:3px 0;color:#666;">Subtotal</td><td style="padding:3px 0;text-align:right;">$${Number(o.itemsSubtotal ?? o.subtotal).toFixed(2)}</td></tr>
           ${o.shippingCost > 0 ? `<tr><td style="padding:3px 0;color:#666;">Shipping</td><td style="padding:3px 0;text-align:right;">$${Number(o.shippingCost).toFixed(2)}</td></tr>` : ""}
-          ${shipOff > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Free shipping${orderCodes.length ? " (" + escapeHtml(orderCodes.join(", ")) + ")" : ""}</td><td style="padding:3px 0;text-align:right;color:#166534;">−$${shipOff.toFixed(2)}</td></tr>` : ""}
+          ${shipOff > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Free shipping${escapeHtml(freeShipCodeNote_(o, orderCodes))}</td><td style="padding:3px 0;text-align:right;color:#166534;">−$${shipOff.toFixed(2)}</td></tr>` : ""}
           ${o.rushRequested ? `<tr><td style="padding:3px 0;color:#666;">Rush fee</td><td style="padding:3px 0;text-align:right;">${o.rushFeePending ? "to follow" : "$" + Number(o.rushFee || 0).toFixed(2)}</td></tr>` : ""}
           ${discountAmount > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Discount${orderDiscountNote_(o) ? " (" + escapeHtml(orderDiscountNote_(o)) + ")" : ""}</td><td style="padding:3px 0;text-align:right;color:#166534;">−$${discountAmount.toFixed(2)}</td></tr>` : ""}
           ${o.taxMode === "exclusive" && !o.taxExempt ? `<tr><td style="padding:3px 0;color:#666;">Sales tax (${Number(o.taxRate || 0)}%) — added to the prices</td><td style="padding:3px 0;text-align:right;">$${Number(o.salesTax || 0).toFixed(2)}</td></tr>` : ""}
@@ -7996,7 +8023,9 @@ function orderWithAnswer_(order, d){
   const r = d && d.order && typeof d.order === "object" ? d.order : (d || {});
   const out = Object.assign({}, order, paidOf_(r.paid !== undefined ? r : d));
   ["payments", "amountReceived", "balanceDue", "effectiveTotal", "discountAmount", "discountNote", "discountCode", "discountCodes", "salesTax",
-    "shippingCost", "shippingDiscount", "shippingDiscountCents", "refundedAmount", "netReceived", "itemsSubtotal", "taxMode", "taxRate"].forEach(k => { if (r[k] !== undefined) out[k] = r[k]; });
+    "shippingCost", "shippingDiscount", "shippingDiscountCents", "refundedAmount", "netReceived", "itemsSubtotal", "taxMode", "taxRate", "discountCodeDetails"].forEach(k => { if (r[k] !== undefined) out[k] = r[k]; });
+  // New codes without their details: the old details no longer match them, so they go (the receipt names all codes then).
+  if (r.discountCodes !== undefined && r.discountCodeDetails === undefined) delete out.discountCodeDetails;
   return out;
 }
 function paidOf_(d){ return d && typeof d.paid === "boolean" ? { paid: d.paid, paidForWork: !!d.paidForWork, paidAt: d.paidAt || null, ...(typeof d.payOnDelivery === "boolean" ? { payOnDelivery: d.payOnDelivery } : {}) } : {}; }
@@ -8038,7 +8067,7 @@ function updateOrderTableRow(orgId, orderId, updated) {
 // refuses dates out of order, in the future, or moving money / cost of goods into or out of a closed month, and
 // audits each change. Paid is the payments' own date (Payments…). The ✎ by the order and due dates open it too.
 const ORDER_DATE_ROWS_ = [["placedAt", "Order date"], ["blankOrderedAt", "Blank ordered"], ["blankReceivedAt", "Blank received"], ["digitizingCompleteAt", "Digitizing complete"],
-  ["designApprovedAt", "Design approved"], ["manufacturedAt", "Manufactured"], ["qaPackedAt", "QA and packed"], ["shippedAt", "Shipped"], ["deliveredAt", "Delivered"], ["completedAt", "Completed"]];
+  ["designApprovedAt", "Design approved"], ["manufacturedAt", "Manufactured"], ["qaPackedAt", "QA and packed"], ["readyForPickupAt", "Ready for pickup"], ["shippedAt", "Shipped"], ["deliveredAt", "Delivered"], ["completedAt", "Completed"]];
 async function editOrderDate(btn){ return showOrderDates_(btn.dataset.org, btn.dataset.order); }
 async function editOrderDueDate(btn){ return showOrderDates_(btn.dataset.org, btn.dataset.order); }
 async function showOrderDates_(orgId, orderId){
@@ -8049,8 +8078,8 @@ async function showOrderDates_(orgId, orderId){
   // steps sees the later dates but can't change them, and the other way round. The order date is the order's own.
   const stepHalfOk = (col) => col === "placedAt" || adminCan_(FULFILLMENT_LATE_.includes(col.replace(/At$/, "")) ? "orders.stepsLate" : "orders.stepsEarly", "edit");
   const row = (col, label) => {
-    const v = o[col] || "", halfOk = stepHalfOk(col), fixed = col === "placedAt" || (col === "manufacturedAt" && !v) || !halfOk;
-    const off = col === "manufacturedAt" && !v ? "disabled title=\"Set by marking the order made\"" : !halfOk ? "disabled title=\"Your role can't change this step\"" : "";
+    const v = o[col] || "", halfOk = stepHalfOk(col), fixed = col === "placedAt" || (col === "manufacturedAt" && !v) || (col === "readyForPickupAt" && !v) || !halfOk;
+    const off = col === "manufacturedAt" && !v ? "disabled title=\"Set by marking the order made\"" : col === "readyForPickupAt" && !v ? "disabled title=\"Set by marking the order ready for pickup\"" : !halfOk ? "disabled title=\"Your role can't change this step\"" : "";
     return `<tr data-date-row="${col}"><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;white-space:nowrap;">${escapeHtml(label)}</td>
       <td style="padding:5px 0;"><input type="datetime-local" class="od-input" data-col="${col}" value="${escapeHtml(v ? localDateTime_(v) : "")}" data-shown="${escapeHtml(v ? localDateTime_(v) : "")}"
         max="${localDateTime_(Date.now() + 60000)}" ${off} style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
@@ -8058,7 +8087,7 @@ async function showOrderDates_(orgId, orderId){
   };
   const { ov, close } = inventoryModal_(`Dates — ${escapeHtml(orderId)}`, `
     <div style="font-size:12px;color:#666;margin-bottom:8px;">When each step happened, in your time. Change any of them (empty = not done yet). Dates have to stay in order, and the order date and Manufactured can't move into or out of a closed month.</div>
-    <table style="border-collapse:collapse;">${ORDER_DATE_ROWS_.map(([c, l]) => row(c, l)).join("")}
+    <table style="border-collapse:collapse;">${ORDER_DATE_ROWS_.filter(([c]) => c !== "readyForPickupAt" || o.readyForPickupAt).map(([c, l]) => row(c, c === "deliveredAt" && o.pickup ? "Picked up" : l)).join("")}
       <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Due</td><td style="padding:5px 0;"><input type="date" class="od-due" value="${escapeHtml(o.dueDate || "")}" style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
         <button type="button" class="od-due-clear" title="No due date" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button></td></tr>
       <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Paid</td><td style="padding:5px 0;font-size:13px;color:#555;">${o.paidAt ? escapeHtml(adminDateTime_(o.paidAt)) : "—"} <span style="font-size:12px;color:#888;">(each payment's own date — Payments…)</span></td></tr>
@@ -8123,6 +8152,14 @@ async function resendEmail(orgId, orderId){
   }catch(e){
     showToast("Could not reach the server.", true);
   }
+}
+// "Send the pickup email again" (migrations/0123): the "ready for pickup" email, sent even when its switch is off.
+async function resendPickupEmail_(orgId, orderId){
+  if(!await askConfirm_("Send the “ready for pickup” email for " + orderId + " to the customer again?")) return;
+  try{ await adminApi_({ action: "resendEmail", which: "readyForPickup", org: orgId, orderId }); }
+  catch(e){ showToast("Could not send the pickup email: " + ((e && e.message) || "unknown error"), true); return; }
+  showToast("“Ready for pickup” email sent.", false);
+  await refreshOrderRows_(orgId, [orderId]);
 }
 
 // Lets the owner verify the live Stripe flow end to end (Checkout, the
@@ -9472,6 +9509,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
 
         <div id="lsPricePreview" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:5px;padding:8px 12px;font-size:14px;margin-bottom:8px;font-weight:600;"></div>
         <div id="lsBreakNote" role="status" style="display:none;font-size:12px;color:var(--ink-soft,#666);margin:-4px 0 10px;"></div>
+        <div id="lsMinNote" class="min-qty-warn" role="status" style="display:none;font-size:12px;color:#92400e;margin:-4px 0 10px;"></div>
 
         ${adminFeatureOn_("discounts") ? `<div id="lsCodeWrap" class="ls-code" style="margin-bottom:10px;">
           ${LS("Discount code", true, "lsCode")}
@@ -9891,6 +9929,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
       const note = overlay.querySelector("#lsBreakNote");
       note.textContent = broke ? "Quantity breaks count every piece of a product in this sale. They're worked out again from the shop's published prices when the sale is recorded." : "";
       note.style.display = broke ? "" : "none";
+      minQtyNoteShow_(overlay.querySelector("#lsMinNote"), pieces, productMap);
     }
 
     // Item numbers, the × buttons' names and the add button follow the list.
@@ -12957,6 +12996,12 @@ async function renderGlobalSettings(app){
         <label><span id="gTaxJurisdictionLabel">${us ? "State you collect sales tax for (2-letter code)" : "State / region you collect sales tax for"}</span>
           <input type="text" id="gTaxJurisdiction" maxlength="${us ? 2 : 50}" value="${escapeHtml(salesTax.jurisdiction || "")}" placeholder="${us ? "e.g. OH" : "e.g. Ontario"}" style="${us ? "max-width:80px;text-transform:uppercase;" : "max-width:320px;"}">
         </label>
+        <div id="gTaxStatesBox" style="margin:4px 0 14px;${us ? "" : "display:none;"}">
+          <div style="font-weight:600;margin-bottom:4px;">Other states you collect in</div>
+          <div class="admin-note" style="margin-bottom:8px;">Only states where you're registered to collect sales tax. An order shipped to one of these is taxed at the rate you type here; an order shipped to any other state carries no tax, and pickup is taxed at the home rate above. Type each state's rate yourself — local and county rates aren't added.</div>
+          <div id="gTaxStates">${(Array.isArray(salesTax.states) ? salesTax.states : []).map(x => taxStateRowHtml_(x.state, x.ratePercent != null ? x.ratePercent : (Number(x.rateBps) || 0) / 100)).join("")}</div>
+          <button type="button" class="admin-btn" id="gTaxStateAdd" data-need="settings.global:edit" data-admin-action="taxStateAdd_">Add a state</button>
+        </div>
 
         <div id="gBooksExtra">
         <h2 style="margin:22px 0 12px;">Bookkeeping</h2>
@@ -13032,9 +13077,38 @@ async function renderGlobalSettings(app){
 // predate fee tracking. Safe to run again (only fills fees still at $0).
 // The Region country was switched in the form: the state and ZIP boxes follow at once (nothing is
 // saved until Save), so a region name or postal code can be typed before saving.
+// Sales tax in several states (phase 10): Global settings → Sales tax → "Other states you collect in", one row per state
+// (state, its rate %, Remove). The home state is the one above; the server refuses it here, a state twice, or a rate
+// outside 0–15%.
+const TAX_US_STATES_ = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
+function taxStateRowHtml_(state, pct){
+  const st = String(state || "").toUpperCase();
+  return `<div class="gTaxStateRow" style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
+    <select class="gTaxStateCode" aria-label="State" style="max-width:110px;"><option value="">State…</option>${TAX_US_STATES_.map(c => `<option value="${c}" ${c === st ? "selected" : ""}>${c}</option>`).join("")}</select>
+    <input type="number" class="gTaxStateRate" aria-label="${escapeHtml(st || "State")} tax rate (%)" min="0" max="15" step="0.001" value="${pct === "" || pct == null ? "" : escapeHtml(String(pct))}" placeholder="Rate %" style="max-width:110px;">
+    <span>%</span>
+    <button type="button" class="admin-btn" data-need="settings.global:edit" data-admin-action="taxStateRemove_">Remove</button>
+  </div>`;
+}
+function taxStateAdd_(){
+  const box = document.getElementById("gTaxStates"); if(!box) return;
+  box.insertAdjacentHTML("beforeend", taxStateRowHtml_("", ""));
+  const sel = box.lastElementChild && box.lastElementChild.querySelector(".gTaxStateCode"); if(sel) sel.focus();
+}
+// The rows as the server takes them ([{ state, ratePercent }]); a row left completely blank is skipped. null when the
+// box isn't on the page or is hidden (Region outside the US): the list is then left as it is.
+function taxStatesCollect_(){
+  const box = document.getElementById("gTaxStatesBox");
+  if(!box || box.style.display === "none") return null;
+  return [...document.querySelectorAll("#gTaxStates .gTaxStateRow")].map(r => {
+    const state = r.querySelector(".gTaxStateCode").value, v = r.querySelector(".gTaxStateRate").value.trim();
+    return { state, ratePercent: v === "" ? "" : parseFloat(v) };
+  }).filter(x => x.state || x.ratePercent !== "");
+}
 function regionCountryChanged_(){
   const us = (document.getElementById("gLocaleCountry") || {}).value !== "OTHER";
   const set = (id, text) => { const e = document.getElementById(id); if(e) e.textContent = text; };
+  const taxStatesBox = document.getElementById("gTaxStatesBox"); if(taxStatesBox) taxStatesBox.style.display = us ? "" : "none";
   set("gTaxJurisdictionLabel", us ? "State you collect sales tax for (2-letter code)" : "State / region you collect sales tax for");
   set("gShipStateLabel", us ? "State" : "State / region");
   set("gShipZipLabel", us ? "ZIP" : "Postal code");
@@ -13081,6 +13155,10 @@ function customerEmailsBoxHtml_(settings, sending){
   return `${sending ? emailSendingBoxHtml_(sending, admin) : ""}<h2 style="margin:22px 0 12px;">Customer emails</h2>
     <div class="admin-note" style="margin-bottom:10px;">The “Order received” email goes out when an order is placed, with how to pay; the “Payment received” email when you record the payment. Both list the items priced before tax, the sales tax above the total, and your business details from above.</div>
     <label class="checkbox-row"><input type="checkbox" id="gEmailAttachPdf" ${settings && settings.attachPdf === false ? "" : "checked"} ${admin ? "" : "disabled"}> Attach a PDF to order emails — an invoice while something is owed, a receipt once paid</label>
+    <label class="checkbox-row"><input type="checkbox" id="gEmailReadyForPickup" ${settings && settings.readyForPickup === false ? "" : "checked"} ${admin ? "" : "disabled"}> Send the “Ready for pickup” email</label>
+    <div class="admin-note" style="margin:-2px 0 8px 26px;">When you mark a pickup order Ready for pickup: the items, where to pick it up (the business address above) and anything still to pay. “Send the pickup email again” on the order works even when this is off.</div>
+    <label class="checkbox-row"><input type="checkbox" id="gEmailShipped" ${settings && settings.shipped === false ? "" : "checked"} ${admin ? "" : "disabled"}> Send the “Your order has shipped” email</label>
+    <div class="admin-note" style="margin:-2px 0 8px 26px;">Once, when an order is marked shipped or the carrier first scans the package, with the tracking link.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;">
       <button type="button" class="admin-btn" id="gEmailPreviewBtn" data-admin-action="showEmailPreview_">Preview emails…</button>
       <button type="button" class="admin-btn admin-btn-secondary" data-admin-action="showEmailPreviewPdf_">View sample PDF receipt…</button>
@@ -13121,7 +13199,7 @@ function emailSendingChanges_(){
   const same = m.via === "mailbox" && m.host === out.host.toLowerCase() && Number(m.port) === out.port && m.security === out.security && m.from === out.from && (m.user || m.from) === out.user;
   return same && !out.password ? null : out;
 }
-const EMAIL_PREVIEW_KINDS_ = [["received", "Order received"], ["payment", "Payment received"], ["invoice", "Invoice"], ["shipped", "Shipped"]];
+const EMAIL_PREVIEW_KINDS_ = [["received", "Order received"], ["payment", "Payment received"], ["invoice", "Invoice"], ["shipped", "Shipped"], ["ready", "Ready for pickup"]];
 function showEmailPreview_(opts = {}){
   const sel = "font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;";
   const opt = (pairs, val) => pairs.map(([v, l]) => `<option value="${escapeHtml(v)}" ${v === val ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
@@ -13194,7 +13272,7 @@ function showEmailPreview_(opts = {}){
       $("epText").textContent = p.text || "";
       $("epAttach").textContent = (p.attachments || []).length
         ? "Attached: " + p.attachments.map(a => `${a.filename} (${Math.max(1, Math.round(a.bytes / 1024))} KB)`).join(", ")
-        : ($("epKind").value === "shipped" ? "" : "No PDF attached (switched off above, or the shipping cost is still to come).");
+        : (["shipped", "ready"].includes($("epKind").value) ? "" : "No PDF attached (switched off above, or the shipping cost is still to come).");
     } catch (e) { $("epErr").textContent = e.message || "Couldn't make the preview."; }
     if (tab === "pdf") loadPdf();
   }
@@ -13273,6 +13351,8 @@ async function submitGlobalSettings(){
         ...($g("gPayNet30") ? { net30: $g("gPayNet30").checked } : {}) },
       salesTax: { ratePercent: parseFloat($g("gTaxRate").value), jurisdiction: $g("gTaxJurisdiction").value.trim(), taxMode: ($g("gTaxMode") || {}).value || undefined },
     };
+    const taxStates = taxStatesCollect_();
+    if(taxStates) settings.salesTax.states = taxStates;
     // Region: the country decides how the ship-from address, and the tax state, are checked (the server does it first).
     if($g("gLocaleCountry")) settings.locale = { timeZone: $g("gLocaleTimeZone").value.trim(), country: $g("gLocaleCountry").value };
     // Features, with Shipping's ship-from address when Shipping is ticked: saved together, or neither.
@@ -13298,7 +13378,8 @@ async function submitGlobalSettings(){
       ownerEmail: gv("gBizOwnerEmail"), receiptsEmail: gv("gBizReceiptsEmail"), venmo: gv("gBizVenmo"), zelle: gv("gBizZelle"),
       legalName: gv("gBizLegalName"), mailingAddress: gv("gBizMailing"), poPrefix: gv("gBizPoPrefix"),
       phone: gv("gBizPhone"), website: gv("gBizWebsite"), paymentNote: gv("gBizPaymentNote") };
-    if($g("gEmailAttachPdf") && adminCan_("settings.global", "edit")) settings.email = { attachPdf: $g("gEmailAttachPdf").checked };
+    if($g("gEmailAttachPdf") && adminCan_("settings.global", "edit")) settings.email = { attachPdf: $g("gEmailAttachPdf").checked,
+      ...($g("gEmailReadyForPickup") ? { readyForPickup: $g("gEmailReadyForPickup").checked } : {}), ...($g("gEmailShipped") ? { shipped: $g("gEmailShipped").checked } : {}) };
     // Digital products (migrations/0086): the delivery defaults, while the feature is on.
     if($g("gDigDays") && stillOn("digital") && adminCan_("settings.global", "edit")){
       const v = (id) => $g(id).value.trim();
@@ -14743,6 +14824,7 @@ function renderOrgForm(app, org){
         ${adminFeatureOn_("scheduling") ? `<h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Ship date</h3>
         <label class="checkbox-row"><input type="checkbox" id="orgFormShipEstimate" ${org && org.showShipEstimate ? "checked" : ""}> Show the soonest ship date in the cart</label>
         <div class="admin-note" style="margin-top:6px;">Worked out from the capacity calendar (Production → Capacity calendar): the work already booked, the cart's items, and blanks still to order. Shown with “This is an estimate — you'll get a firmer date once we accept your order.” It never stops a checkout.</div>` : ""}
+        ${orgAccessSectionHtml_(org)}
 
         <label style="margin-top:16px;">Order deadline (optional)
           <input type="date" id="orgFormOrderDeadline" value="${escapeHtml(deadline)}">
@@ -14799,6 +14881,62 @@ function renderOrgForm(app, org){
     if (pick && txt) { pick.oninput = () => { txt.value = pick.value; }; txt.addEventListener("input", () => { if (/^#[0-9a-f]{6}$/i.test(txt.value.trim())) pick.value = txt.value.trim(); }); } }
   if (isEdit && !adminDesktop_()) loadOrgDomainBox_(org.orgId, "getOrgDomainStatus");
   if (isEdit) loadOrgTierBox_(org.orgId);
+  wireOrgAccess_();
+}
+
+// ---- The shop form's access code (migrations/0123) ----
+// "Require an access code to see this shop": a code box (4–64 characters) and the locked page's message. The saved
+// code is never sent back — the form only says one is set, and when — so it offers Replace (type a new one) and
+// Remove (untick). The code box is filled only while typing; Save sends it, and the server keeps only its hash.
+function orgAccessSectionHtml_(org){
+  const set = !!(org && org.accessCodeSet);
+  const when = set && org.accessCodeSetAt ? adminDate_(org.accessCodeSetAt, { month: "short", day: "numeric" }) : "";
+  return `<h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Access code</h3>
+        <label class="checkbox-row"><input type="checkbox" id="orgFormAccessOn" ${set ? "checked" : ""} aria-controls="orgFormAccessBox"> Require an access code to see this shop</label>
+        <div class="admin-note" style="margin-top:4px;">Visitors type the code once to see the shop's products and prices; it's remembered on their device for 30 days. Changing or removing the code asks everyone for it again. Customers' invoice, quote and proof links keep working without it.</div>
+        <div id="orgFormAccessBox" data-set="${set ? "1" : "0"}" style="margin:8px 0 4px 26px;${set ? "" : "display:none;"}">
+          ${set ? `<div id="orgFormAccessState" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;margin-bottom:6px;">
+            <span>A code is set${when ? ` (changed ${escapeHtml(when)})` : ""}.</span>
+            <button type="button" class="admin-btn admin-btn-sm" id="orgFormAccessReplace">Replace</button>
+            <button type="button" class="admin-btn admin-btn-sm admin-btn-danger" id="orgFormAccessRemove">Remove</button>
+          </div>` : ""}
+          <label id="orgFormAccessCodeRow" ${set ? 'style="display:none;"' : ""}>${set ? "New access code" : "Access code"}
+            <input type="text" id="orgFormAccessCode" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="4 to 64 characters, e.g. tigers2026">
+          </label>
+          <div class="admin-note" id="orgFormAccessCodeNote" ${set ? 'style="display:none;"' : ""}>Not case-sensitive. It isn't shown again after you save, so keep a note of it.</div>
+          <label>Message on the locked page (optional)
+            <input type="text" id="orgFormAccessMessage" maxlength="300" value="${escapeHtml((org && org.accessMessage) || "")}" placeholder="e.g. Ask your coach for the code.">
+          </label>
+        </div>`;
+}
+function wireOrgAccess_(){
+  const on = document.getElementById("orgFormAccessOn"), box = document.getElementById("orgFormAccessBox");
+  if (!on || !box) return;
+  const row = document.getElementById("orgFormAccessCodeRow"), note = document.getElementById("orgFormAccessCodeNote"), code = document.getElementById("orgFormAccessCode");
+  const show = (el, yes) => { if (el) el.style.display = yes ? "" : "none"; };
+  const showCode = () => { show(row, true); show(note, true); code.focus(); };
+  on.addEventListener("change", () => {
+    show(box, on.checked);
+    if (on.checked && box.dataset.set !== "1") showCode();
+  });
+  const replace = document.getElementById("orgFormAccessReplace"), remove = document.getElementById("orgFormAccessRemove");
+  if (replace) replace.addEventListener("click", () => { showCode(); replace.disabled = true; });
+  if (remove) remove.addEventListener("click", () => { on.checked = false; show(box, false); code.value = ""; on.focus(); });
+}
+// What Save sends for the access code: {} to keep it as it is, { accessCode: null } to remove it, { accessCode: "…" } to
+// set or replace it — plus the message — or { error }.
+function readOrgAccess_(){
+  const on = document.getElementById("orgFormAccessOn"), box = document.getElementById("orgFormAccessBox");
+  if (!on || !box) return {};
+  const had = box.dataset.set === "1";
+  const codeEl = document.getElementById("orgFormAccessCode"), msgEl = document.getElementById("orgFormAccessMessage");
+  const message = msgEl ? msgEl.value.trim() : "";
+  if (message.length > 300) return { error: "The locked page's message can be up to 300 characters." };
+  if (!on.checked) return had ? { accessCode: null, accessMessage: message } : { accessMessage: message };
+  const code = codeEl ? codeEl.value.trim() : "";
+  if (!code) return had ? { accessMessage: message } : { error: "Type the access code, or untick “Require an access code”." };
+  if (code.length < 4 || code.length > 64) return { error: "The access code needs 4 to 64 characters." };
+  return { accessCode: code, accessMessage: message };
 }
 
 // Configurable-product tier prices (Small/Medium/Large add-ons) + the org's default Reorder QR
@@ -14947,6 +15085,8 @@ async function submitOrgForm(isEdit){
   // the shop to exist), and checked here first so a mistake in it stops the whole Save.
   const fundraiser = readOrgFundraiser_();
   if(fundraiser && fundraiser.error){ errEl.textContent = fundraiser.error; return; }
+  // The access code (migrations/0123): sent only when it is being set, replaced or removed.
+  { const access = readOrgAccess_(); if(access.error){ errEl.textContent = access.error; return; } Object.assign(body, access); }
   { const why = webAddressProblem_(body.subdomain, isEdit ? body.orgId : null); if(why){ errEl.textContent = why; return; } }
   if(body.accent && !isValidAccent(body.accent)){
     errEl.textContent = "Accent must be a valid CSS color (e.g. #1E7A4C, navy, rgb(30,122,76)).";
@@ -15785,6 +15925,7 @@ function renderProductForm(app, orgId, product){
           <div class="size-price-grid">${sizeRows}</div>
         </div>
         <div id="prodDecoHelper" class="deco-helper"></div>
+        ${minQtySectionHtml_(product)}
         ${qtyBreaksSectionHtml_(product)}
         ${isEdit ? `<details id="priceCalc" class="price-calc"><summary>Work out the prices from the blank's cost or MAP&hellip;</summary><div id="priceCalcBody"></div></details>` : ""}
         ${isEdit ? `<div id="colorGroupsSection" style="margin:10px 0 4px;"></div>` : ""}
@@ -15841,6 +15982,7 @@ function renderProductForm(app, orgId, product){
 
   initProductImagesField_(orgId, product && product.images ? product.images : []);
   initQtyBreaks_(product);
+  initMinQty_();
   window._prodDecoProduct = product || null;
   productDecorationVisibility_();
   loadDecorationTypes_().then((info) => { if(!info || !document.getElementById("prodFormDecoration")) return;
@@ -16222,6 +16364,68 @@ function qtyBreaksDraft_(){
     .filter((b, i, all) => i === 0 || b.minQty !== all[i - 1].minQty).slice(0, QTY_BREAKS_MAX_);
 }
 
+// ---- Minimum order quantity (product form, migrations/0123) -------------------------------------
+// The fewest pieces of this product an ONLINE order may have, all sizes and colors together (2–1000; empty = none).
+// The shop page says so and holds Place order until it's met; the server refuses below it. Staff orders (Local sale,
+// Edit items, quotes) are only warned. A product from a server older than 0123 has no minQty field: the box isn't
+// drawn and nothing is sent.
+function minQtySectionHtml_(product){
+  if (product && !Object.prototype.hasOwnProperty.call(product, "minQty")) return "";
+  const v = product && product.minQty != null ? escapeHtml(String(product.minQty)) : "";
+  return `<div id="minQtySection" style="margin:12px 0 4px;">
+    <label for="prodFormMinQty" style="font-family:'IBM Plex Mono',monospace;font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;display:block;">Minimum order (pieces)</label>
+    <input type="number" id="prodFormMinQty" min="2" max="1000" step="1" value="${v}" placeholder="None" aria-describedby="prodFormMinQtyHelp" style="width:110px;margin:0 0 4px;">
+    <div class="admin-note" id="prodFormMinQtyHelp" style="margin:0 0 6px;">The fewest pieces of this product one online order may have, all sizes and colors together (2 to 1,000; leave empty for none). The shop page says so and the cart won't place the order until it's met. Local sales, Edit items and quotes aren't held to it — they show a warning.</div>
+    <div class="admin-note" id="prodFormMinQtyNote" role="status" style="display:none;margin:0 0 6px;color:#92400e;"></div>
+  </div>`;
+}
+// The note under the box: a quantity break below the minimum is allowed (it just never applies on the shop's page).
+function minQtyBreakNote_(){
+  const el = document.getElementById("prodFormMinQtyNote"), box = document.getElementById("prodFormMinQty");
+  if (!el || !box) return;
+  const min = Number(box.value);
+  const below = Number.isInteger(min) && min >= 2 ? (qtyBreakRowsTyped_() || []).map(b => Number(b.minQty)).filter(n => Number.isInteger(n) && n >= 2 && n < min) : [];
+  el.textContent = below.length ? `${below.length === 1 ? "The quantity break" : "Quantity breaks"} from ${below.join(", ")} pieces ${below.length === 1 ? "is" : "are"} below the minimum of ${min}. That's allowed, but online orders always start at ${min}, so ${below.length === 1 ? "it" : "they"} only matter${below.length === 1 ? "s" : ""} for staff orders.` : "";
+  el.style.display = below.length ? "" : "none";
+}
+function initMinQty_(){
+  const box = document.getElementById("prodFormMinQty");
+  if (!box) return;
+  box.addEventListener("input", minQtyBreakNote_);
+  const rows = document.getElementById("qtyBreakRows");
+  if (rows) { rows.addEventListener("input", minQtyBreakNote_); rows.addEventListener("change", minQtyBreakNote_); }
+  minQtyBreakNote_();
+}
+// For Save: { minQty } (null = none), { error, focus }, or null when the form has no box (nothing is sent).
+function readMinQty_(){
+  const box = document.getElementById("prodFormMinQty");
+  if (!box) return null;
+  const raw = box.value.trim();
+  if (raw === "") return { minQty: null };
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 2 || n > 1000) return { error: "The minimum order is a whole number of pieces from 2 to 1,000 — leave it empty for none.", focus: box };
+  return { minQty: n };
+}
+// Staff windows (Local sale, Edit items, quotes): the products under their minimum, one line each. `pieces`:
+// Map(productId → pieces); `products`: a list (productId or id) or an object by productId.
+function minQtyWarnings_(pieces, products){
+  const list = Array.isArray(products) ? products : Object.values(products || {});
+  const by = new Map(list.filter(Boolean).map(p => [String(p.productId != null ? p.productId : p.id), p]));
+  const out = [];
+  for (const [pid, n] of pieces || []) {
+    const p = by.get(String(pid)), min = p ? Number(p.minQty) : 0;
+    if (p && p.minQty != null && Number.isInteger(min) && min >= 2 && n > 0 && n < min)
+      out.push(`Below the shop's minimum of ${min}: ${p.name || pid} has ${n} ${n === 1 ? "piece" : "pieces"}.`);
+  }
+  return out;
+}
+function minQtyNoteShow_(el, pieces, products){
+  if (!el) return;
+  const w = minQtyWarnings_(pieces, products);
+  el.textContent = w.length ? w.join(" ") + " Online orders are held to it; this one isn't." : "";
+  el.style.display = w.length ? "" : "none";
+}
+
 // ---- Product images (product form) ---------------------------------------------------------------
 // The product's own pictures as thumbnail tiles — same look as a blank's photos — that can be put in
 // order (drag, or the ◀ ▶ buttons) and removed; add by uploading (several at once) or pasting a URL.
@@ -16530,6 +16734,10 @@ async function submitProductForm(orgId, isEdit){
     const qb = readQtyBreaks_(lowest);
     if(qb && qb.error){ errEl.textContent = qb.error; if(qb.focus) qb.focus.focus(); return; }
     if(qb) body.qtyBreaks = qb.breaks; }
+  // Minimum order (migrations/0123): sent each save (null = none); not sent when the form has no box.
+  { const mq = readMinQty_();
+    if(mq && mq.error){ errEl.textContent = mq.error; if(mq.focus) mq.focus.focus(); return; }
+    if(mq) body.minQty = mq.minQty; }
   try{
     // A session that ended (24 hours, or signed out elsewhere) asks to sign in and sends this same save again;
     // the form is left exactly as it is meanwhile, and if nobody signs in.
@@ -18183,6 +18391,8 @@ const AUDIT_ACTION_LABELS = {
   "settings.accounting_set":  "Bookkeeping sale date set",
   "org.tax_exemption_set":    "Tax exemption set",
   "org.fundraiser_set":       "Fundraiser set",
+  "shop.access_code_set":     "Shop access code set",
+  "shop.access_code_removed": "Shop access code removed",
   "fundraiser.payout_recorded": "Fundraiser payout recorded",
   "report.accountant_export": "Accountant export",
   "payments.stripe_fees_backfilled": "Stripe fees backfilled",
@@ -18192,6 +18402,7 @@ const AUDIT_ACTION_LABELS = {
   "order.pay_on_delivery_set": "Pay on delivery set",
   "order.fulfillment_stage":  "Fulfillment stage",
   "order.bulk_fulfillment_stage": "Bulk fulfillment stage",
+  "order.pickup_email_resent": "Pickup email sent again",
   "order.edited":             "Order edited",
   "order.tracking_set":       "Tracking set",
   "order.bulk_tracking_set":  "Bulk tracking set",
@@ -18401,6 +18612,41 @@ async function renderSalesTaxReport(app) {
             <thead><tr><th style="${thL}">Date</th><th style="${thL}">Purchase</th><th style="${thL}">Category</th><th style="${th}">Amount</th><th style="${th}">Use tax</th></tr></thead>
             <tbody>${d.taxReturn.useTaxItems.map(u => `<tr><td style="${cellL}">${escapeHtml(u.date)}</td><td style="${cellL}">${escapeHtml(u.description)}${u.vendor ? " — " + escapeHtml(u.vendor) : ""}</td><td style="${cellL}">${escapeHtml(u.category)}</td><td style="${cell}">${fmt(u.amount)}</td><td style="${cell}">${fmt(u.useTax)}</td></tr>`).join("")}</tbody>
           </table></div></details>` : ""}
+        ${(() => {
+          // Sales tax in several states (phase 10): one return per state collected in — the home state's above (it
+          // deducts every other state's sales as out of state), each other state's here with only the sales shipped
+          // there. A CSV of each.
+          const rets = Array.isArray(d.taxReturn.returns) ? d.taxReturn.returns : [];
+          if (rets.length < 2) return "";
+          const pct = (r) => r.ratePct == null ? "not on file" : escapeHtml(String(r.ratePct)) + "%";
+          return `<h3 style="margin:4px 0 8px;font-size:15px;">Returns by state</h3>
+          <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:14px;">
+            <table class="taxStateReturns" style="width:100%;border-collapse:collapse;font-size:14px;">
+              <thead><tr><th style="${thL}">State</th><th style="${th}">Rate</th><th style="${th}">Taxable sales</th><th style="${th}">Tax collected</th>
+                <th style="${th}">Tax refunded</th><th style="${th}">Use tax</th><th style="${th}">Total due</th><th style="${th}">CSV</th></tr></thead>
+              <tbody>${rets.map((r, n) => `<tr data-state="${escapeHtml(r.state)}"><td style="${cellL}">${escapeHtml(r.state || "Home")}${r.home ? " (home)" : ""}</td><td style="${cell}">${pct(r)}</td>
+                <td style="${cell}">${fmt(r.total.taxableSales)}</td><td style="${cell}">${fmt(r.total.taxCollected)}</td>
+                <td style="${cell}">${r.total.taxRefunded ? "−" + fmt(r.total.taxRefunded) : "—"}</td><td style="${cell}">${r.total.useTax ? fmt(r.total.useTax) : "—"}</td>
+                <td style="${cell}font-weight:700;">${fmt(r.total.totalDue)}</td>
+                <td style="${cell}"><button type="button" class="taxReturnCsv admin-btn" data-n="${n}" style="padding:3px 8px;font-size:12px;">Download</button></td></tr>`).join("")}</tbody>
+            </table>
+          </div>
+          ${rets.filter(r => !r.home).map(r => `<h3 style="margin:4px 0 8px;font-size:15px;">${escapeHtml(r.state)} sales tax return (${pct(r)})</h3>
+          <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:20px;">
+            <table class="taxStateReturn" data-state="${escapeHtml(r.state)}" style="width:100%;border-collapse:collapse;font-size:14px;">
+              <thead><tr><th style="${thL}">Month</th><th style="${th}">Gross sales</th><th style="${th}">Exempt shops</th><th style="${th}">Non-taxable</th>
+                <th style="${th}">Taxable sales</th><th style="${th}">Tax collected</th><th style="${th}">Tax refunded</th><th style="${th}">Total due</th></tr></thead>
+              <tbody>${r.months.length ? r.months.map(m => `<tr><td style="${cellL}">${escapeHtml(monthLabel(m.month))}</td><td style="${cell}">${fmt(m.grossSales)}</td>
+                <td style="${cell}">${m.exemptSales ? fmt(m.exemptSales) : "—"}</td><td style="${cell}">${m.nonTaxableSales ? fmt(m.nonTaxableSales) : "—"}</td>
+                <td style="${cell}">${fmt(m.taxableSales)}</td><td style="${cell}">${fmt(m.taxCollected)}</td>
+                <td style="${cell}">${m.taxRefunded ? "−" + fmt(m.taxRefunded) : "—"}</td><td style="${cell}font-weight:700;">${fmt(m.totalDue)}</td></tr>`).join("")
+                : `<tr><td colspan="8" style="${cellL}color:#888;">No sales shipped to ${escapeHtml(r.state)} in this period.</td></tr>`}</tbody>
+              <tfoot><tr><td style="${foot}text-align:left;">Total</td><td style="${foot}">${fmt(r.total.grossSales)}</td><td style="${foot}">${fmt(r.total.exemptSales)}</td>
+                <td style="${foot}">${fmt(r.total.nonTaxableSales)}</td><td style="${foot}">${fmt(r.total.taxableSales)}</td><td style="${foot}">${fmt(r.total.taxCollected)}</td>
+                <td style="${foot}">${r.total.taxRefunded ? "−" + fmt(r.total.taxRefunded) : "—"}</td><td style="${foot}">${fmt(r.total.totalDue)}</td></tr></tfoot>
+            </table>
+          </div>`).join("")}`;
+        })()}
         <h3 style="margin:4px 0 8px;font-size:15px;">Detail by ship-to state</h3>
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;">
           <table style="width:100%;border-collapse:collapse;font-size:14px;">
@@ -18412,7 +18658,7 @@ async function renderSalesTaxReport(app) {
             <tbody>
               ${d.rows.length ? d.rows.map(r => `<tr>
                 <td style="${cellL}">${escapeHtml(monthLabel(r.month))}</td>
-                <td style="${cellL}">${escapeHtml(r.state || "— (local / pickup)")}</td>
+                <td style="${cellL}">${escapeHtml(r.state || "— (local / pickup)")}${r.state && (d.states || []).length ? (r.ratePct == null ? " · not collected" : " · " + escapeHtml(String(r.ratePct)) + "%") : ""}</td>
                 <td style="${cellL}">${r.exempt ? "Exempt (" + escapeHtml(r.orgs.join(", ")) + ")" : "Taxable"}</td>
                 <td style="${cell}">${r.orders}</td>
                 <td style="${cell}">${fmt(r.grossSales)}</td>
@@ -18437,6 +18683,14 @@ async function renderSalesTaxReport(app) {
             <tbody>${d.refunds.map(r => `<tr><td style="${cellL}">${escapeHtml(monthLabel(r.month))}</td><td style="${cell}">${r.refunds}</td><td style="${cell}">${fmt(r.refunded)}</td><td style="${cell}">${fmt(r.taxRefunded)}</td></tr>`).join("")}</tbody>
           </table>
         </div>` : ""}`;
+      // Each state's return as a CSV (phase 10), month by month with the total last.
+      el.querySelectorAll(".taxReturnCsv").forEach(b => b.addEventListener("click", () => {
+        const r = (d.taxReturn.returns || [])[Number(b.dataset.n)]; if(!r) return;
+        const rows = r.months.map(m => ({ ...m, month: m.month })).concat([{ ...r.total, month: "Total" }]).map(m => ({ ...m, state: r.state, ratePct: r.ratePct }));
+        downloadCsv_(`sales-tax-return-${r.state || "home"}-${d.dateFrom}-to-${d.dateTo}.csv`, rows, [["state", "State"], ["ratePct", "Rate %"], ["month", "Month"],
+          ["grossSales", "Gross sales"], ["exemptSales", "Exempt sales"], ["interstateSales", "Out of state"], ["nonTaxableSales", "Non-taxable"],
+          ["taxableSales", "Taxable sales"], ["taxCollected", "Tax collected"], ["taxRefunded", "Tax refunded"], ["useTax", "Use tax"], ["totalDue", "Total due"]]);
+      }));
     }catch(e){
       el.innerHTML = `<div style="color:#b03a2e;font-size:14px;padding:20px 0;">Network error.</div>`;
     }
@@ -21638,9 +21892,35 @@ function shopRateChoices_(){
     if (life != null && life !== e.defaultLife) lives[tr.dataset.exp] = life;
   });
   const extras = [...document.querySelectorAll("#srExtras .sr-extra")].map(r => ({ label: r.querySelector(".sr-xlabel").value.trim(), cents: Math.round((num(r.querySelector(".sr-xamt")) || 0) * 100) })).filter(x => x.label || x.cents);
-  return { period: $("srPeriod").value, categories, lives, extras, ownerPayCents: Math.round((num($("srPay")) || 0) * 100), profitPct: num($("srProfit")) || 0,
+  const val = (tr, sel) => { const e = tr.querySelector(sel); return e ? e.value.trim() : ""; };
+  // Equipment added here (not from expenses): straight line over its years.
+  const equipment = [...document.querySelectorAll("#srOwnEquip tr.sr-own")].map(tr => ({ id: tr.dataset.id, name: val(tr, ".sr-ename"),
+    costCents: srCents_(tr.querySelector(".sr-ecost")), inServiceDate: val(tr, ".sr-edate"), years: num(tr.querySelector(".sr-eyears")) || 0,
+    alsoInExpenses: tr.querySelector(".sr-ealso").checked })).filter(e => e.name || e.costCents);
+  // People and pay: each person's annual pay; their own hours only when typed (blank = the shop's).
+  const people = [...document.querySelectorAll("#srPeople tr.sr-person")].map(tr => {
+    const p = { id: tr.dataset.id, name: val(tr, ".sr-pname"), annualPayCents: srCents_(tr.querySelector(".sr-pannual")) };
+    const u = tr.querySelector(".sr-puser"); if (u && u.value) p.userId = Number(u.value);
+    const h = num(tr.querySelector(".sr-phours")), w = num(tr.querySelector(".sr-pweeks"));
+    if (h != null) p.hoursPerWeek = h; if (w != null) p.weeksPerYear = w;
+    return p;
+  }).filter(p => p.name || p.annualPayCents);
+  const method = (document.querySelector('input[name="srHomeMethod"]:checked') || {}).value || "actual";
+  const home = { totalSqFt: num($("srHomeTotal")) || 0, businessSqFt: num($("srHomeBiz")) || 0, method,
+    costs: [...document.querySelectorAll("#srHomeCosts tr.sr-hcost")].map(tr => ({ id: tr.dataset.id, kind: val(tr, ".sr-hkind"), label: val(tr, ".sr-hlabel"),
+      amountCents: srCents_(tr.querySelector(".sr-hamt")), per: val(tr, ".sr-hper") === "month" ? "month" : "year" })).filter(c => c.label || c.amountCents),
+    includeInTaxPacket: !!($("srHomeTax") && $("srHomeTax").checked) };
+  // ownerPayCents stays for older readers: the people's total (people replaces it in the rate).
+  return { period: $("srPeriod").value, categories, lives, extras, equipment, people, home,
+    ownerPayCents: people.reduce((a, p) => a + p.annualPayCents, 0), profitPct: num($("srProfit")) || 0,
     hoursPerWeek: num($("srHours")) || 0, weeksPerYear: num($("srWeeks")) || 0 };
 }
+// Shop rate helpers: dollars typed → cents, cents → a field's value, a new row's id, the home-cost kinds.
+const srCents_ = (el) => el && el.value !== "" && Number.isFinite(Number(el.value)) ? Math.max(0, Math.round(Number(el.value) * 100)) : 0;
+const srField_ = (cents) => cents == null || cents === "" || !Number.isFinite(Number(cents)) ? "" : String(Math.round(Number(cents)) / 100);
+const srNewId_ = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const SR_HOME_KINDS_ = [["mortgage", "Mortgage (the whole payment)"], ["rent", "Rent"], ["utilities", "Shared utilities"], ["maintenance", "Repairs and maintenance"],
+  ["insurance", "Home insurance"], ["propertyTax", "Property tax"], ["hoa", "HOA fees"], ["other", "Other"]];
 function shopRateDraw_(){
   const { view: v, input: i } = window._sr, panel = document.getElementById("srPanel");
   const inp = "font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
@@ -21656,28 +21936,32 @@ function shopRateDraw_(){
         <span style="font-weight:400;color:#666;">${escapeHtml(v.period.from)} – ${escapeHtml(v.period.to)}</span></label>
     </div>
     ${sec("Running costs (a year)")}
-    <table style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Count</th><th style="${th}">Category</th><th style="${th}text-align:right;">From expenses</th><th style="${th}">Use</th><th style="${th}text-align:right;">Counted</th></tr></thead>
-      <tbody id="srRunning">${v.running.map(c => `<tr data-cat="${c.categoryId}">
+    <div class="sr-scroll"><table style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Count</th><th style="${th}">Category</th><th style="${th}text-align:right;">From expenses</th><th style="${th}">Use</th><th style="${th}text-align:right;">Counted</th></tr></thead>
+      <tbody id="srRunning">${v.running.filter(c => c.categoryId != null).map(c => `<tr data-cat="${c.categoryId}">
         <td style="${td}"><input type="checkbox" class="sr-inc"${c.excluded ? "" : " checked"} aria-label="Count ${escapeHtml(c.name)}"></td>
         <td style="${td}">${escapeHtml(c.name)}${c.excludedByDefault ? `<div style="font-size:11px;color:#666;">Already in each product's "shop supplies" cost — left out unless you tick it.</div>` : ""}</td>
         <td style="${td}text-align:right;">${srMoney_(c.fromExpenses)}</td>
         <td style="${td}"><input type="number" class="sr-amt" min="0" step="0.01" value="${c.overridden ? c.amount : c.fromExpenses}" style="${inp}width:110px;"${c.excluded ? " disabled" : ""}>${c.overridden ? ` <span title="Your figure — the expenses say ${srMoney_(c.fromExpenses)}">✎</span>` : ""}</td>
-        <td style="${td}text-align:right;" class="sr-counted">${c.excluded ? "—" : srMoney_(c.amount)}</td></tr>`).join("") || `<tr><td colspan="5" style="${td}color:#666;">No expenses in this period.</td></tr>`}</tbody></table>
+        <td style="${td}text-align:right;" class="sr-counted">${c.excluded ? "—" : srMoney_(c.amount)}</td></tr>`).join("") || `<tr><td colspan="5" style="${td}color:#666;">No expenses in this period.</td></tr>`}</tbody></table></div>
+    <div id="srRunningFixed">${shopRateFixedLinesHtml_(v)}</div>
     <div id="srExtras" style="margin-top:6px;">${(v.extras.length ? v.extras : []).map(x => shopRateExtraHtml_(x, inp)).join("")}</div>
     <button type="button" class="admin-btn admin-btn-secondary" id="srAddExtra" data-need="finance.shoprate:edit" style="padding:3px 10px;font-size:12px;margin-top:4px;">+ Add a cost not in expenses</button>
     <div style="text-align:right;font-size:13px;margin-top:6px;">Running costs <b id="srRunningTotal">${srMoney_(v.running_total)}</b></div>
     ${sec("Equipment, spread over its life")}
-    <table style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Item</th><th style="${th}">Bought</th><th style="${th}text-align:right;">Cost</th><th style="${th}">Life (years)</th><th style="${th}text-align:right;">A year</th></tr></thead>
-      <tbody id="srEquipment">${v.equipment.map(e => `<tr data-exp="${e.expenseId}"><td style="${td}">${escapeHtml(e.description)}</td><td style="${td}">${escapeHtml(e.date)}</td>
+    <h4 class="sr-sub">From capital expenses</h4>
+    <div class="sr-scroll"><table style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Item</th><th style="${th}">Bought</th><th style="${th}text-align:right;">Cost</th><th style="${th}">Life (years)</th><th style="${th}text-align:right;">A year</th></tr></thead>
+      <tbody id="srEquipment">${v.equipment.filter(e => e.expenseId != null).map(e => `<tr data-exp="${e.expenseId}"><td style="${td}">${escapeHtml(e.description)}</td><td style="${td}">${escapeHtml(e.date)}</td>
         <td style="${td}text-align:right;">${srMoney_(e.cost)}</td><td style="${td}"><input type="number" class="sr-life" min="1" max="50" step="1" value="${e.life}" style="${inp}width:70px;">${e.lifeOverridden ? ` <span title="Your figure — ${e.defaultLife} years from the expense's depreciation choice">✎</span>` : ""}</td>
-        <td style="${td}text-align:right;" class="sr-peryear">${srMoney_(e.perYear)}</td></tr>`).join("") || `<tr><td colspan="5" style="${td}color:#666;">No equipment expenses still within their life.</td></tr>`}</tbody></table>
+        <td style="${td}text-align:right;" class="sr-peryear">${srMoney_(e.perYear)}</td></tr>`).join("") || `<tr><td colspan="5" style="${td}color:#666;">No equipment expenses still within their life.</td></tr>`}</tbody></table></div>
     <div class="admin-note" style="margin-top:4px;">Expenses in capital categories (equipment, tools). The life starts from the depreciation choice on the expense (MACRS 5 or 7 years; 5 otherwise). Equipment counts every year until its life is used up, also when bought before the period.</div>
+    <h4 class="sr-sub">Added here</h4>
+    <div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Item</th><th style="${th}text-align:right;">Cost ($)</th><th style="${th}">In service since</th><th style="${th}">Years</th><th style="${th}">Already in expenses</th><th style="${th}text-align:right;">A year</th><th style="${th}"></th></tr></thead>
+      <tbody id="srOwnEquip">${(Array.isArray(i.equipment) ? i.equipment : []).map(e => shopRateOwnEquipHtml_(e, inp, td)).join("")}</tbody></table></div>
+    <button type="button" class="admin-btn admin-btn-secondary" id="srAddEquip" data-need="finance.shoprate:edit" style="padding:3px 10px;font-size:12px;margin-top:4px;">+ Add equipment</button>
+    <div class="admin-note" style="margin-top:4px;">Machines and tools you didn't enter as expenses (bought before you used this app, or a gift), spread evenly over the years you expect to use them. Tick <i>Already in expenses</i> for an item that's also an expense above: it's listed but not counted twice.</div>
     <div style="text-align:right;font-size:13px;margin-top:6px;">Equipment <b id="srEquipmentTotal">${srMoney_(v.equipment_total)}</b> a year</div>
-    ${sec("Your pay and profit (optional)")}
-    <div style="display:flex;gap:16px;flex-wrap:wrap;">
-      <label style="font-size:13px;">What you want to pay yourself a year ($)<br><input type="number" id="srPay" min="0" step="100" value="${i.ownerPayCents ? i.ownerPayCents / 100 : ""}" placeholder="0" style="${inp}width:150px;"></label>
-      <label style="font-size:13px;">Profit on top (%)<br><input type="number" id="srProfit" min="0" max="500" step="1" value="${i.profitPct || ""}" placeholder="0" style="${inp}width:90px;"></label>
-    </div>
+    ${sec("Home office")}
+    ${shopRateHomeHtml_(v, i, inp, th, td)}
     ${sec("Hours")}
     <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;">
       <label style="font-size:13px;">Production hours a week<br><input type="number" id="srHours" min="0" max="168" step="0.5" value="${i.hoursPerWeek || ""}" style="${inp}width:90px;"></label>
@@ -21685,6 +21969,13 @@ function shopRateDraw_(){
       <div style="font-size:13px;padding-bottom:6px;">= <b id="srHoursTotal">${v.hours || 0}</b> hours a year</div>
     </div>
     <div class="admin-note" style="margin-top:4px;">Timed on Run order over the same period: <b>${v.timedHours}</b> hours (machine time actually recorded).</div>
+    ${sec("People and pay (optional)")}
+    <div class="admin-note" style="margin-top:0;">What each person should earn. Type the yearly pay or the hourly pay: the other follows, from that person's production hours (blank hours = the shop's hours above). Everyone's pay together is the pay in the rate.</div>
+    <div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Name</th>${Array.isArray(v.users) && v.users.length ? `<th style="${th}">User</th>` : ""}<th style="${th}">A year ($)</th><th style="${th}">An hour ($)</th><th style="${th}">Hours a week</th><th style="${th}">Weeks a year</th><th style="${th}"></th></tr></thead>
+      <tbody id="srPeople">${shopRatePeopleOf_(i).map(p => shopRatePersonHtml_(p, v, inp, td)).join("")}</tbody></table></div>
+    <button type="button" class="admin-btn admin-btn-secondary" id="srAddPerson" data-need="finance.shoprate:edit" style="padding:3px 10px;font-size:12px;margin-top:4px;">+ Add a person</button>
+    ${sec("Profit (optional)")}
+    <label style="font-size:13px;">Profit on top (%)<br><input type="number" id="srProfit" min="0" max="500" step="1" value="${i.profitPct || ""}" placeholder="0" style="${inp}width:90px;"></label>
     ${sec("Shop rate")}
     <div id="srResult">${shopRateResultHtml_(v)}</div>
     <div id="srError" class="admin-error"></div>
@@ -21692,17 +21983,164 @@ function shopRateDraw_(){
       <button type="button" class="admin-btn" id="srSave" data-need="finance.shoprate:edit">Save shop rate</button>
       <span id="srSaved" style="font-size:12px;color:#666;">${v.saved ? `Saved ${escapeHtml(adminDate_(v.saved.savedAt))}: ${srMoney_(v.saved.rate)}/hour` : "Not saved yet: price analysis doesn't use it."}</span>
     </div>`;
+  shopRateLocalSync_(v);
   shopRateWire_();
 }
 function shopRateExtraHtml_(x, inp){
   return `<div class="sr-extra" style="display:flex;gap:8px;align-items:center;margin-bottom:4px;"><input type="text" class="sr-xlabel" maxlength="100" placeholder="e.g. Electricity share" value="${escapeHtml((x && x.label) || "")}" style="${inp}flex:1 1 220px;">
     <input type="number" class="sr-xamt" min="0" step="0.01" placeholder="a year" value="${x && x.amount != null ? x.amount : ""}" style="${inp}width:110px;"><button type="button" class="admin-btn admin-btn-secondary sr-xdel" style="padding:2px 8px;font-size:12px;" aria-label="Remove">×</button></div>`;
 }
+const SR_INP_ = "font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
+const SR_TD_ = "padding:4px 6px;font-size:13px;border-bottom:1px solid #f0f0f0;";
+// Equipment added on this page (shopRate.equipment): one row each. The server's rows for them (matched by id) say
+// what this period counts; until it answers, a year is cost ÷ years.
+function shopRateOwnEquipHtml_(e, inp, td){
+  e = e || { inServiceDate: localToday_() }; inp = inp || SR_INP_; td = td || SR_TD_;
+  const id = escapeHtml(String(e.id || srNewId_("e"))), name = escapeHtml(e.name || "");
+  return `<tr class="sr-own" data-id="${id}">
+    <td style="${td}"><input type="text" class="sr-ename" maxlength="80" value="${name}" placeholder="e.g. Heat press" aria-label="Equipment name" style="${inp}width:100%;min-width:140px;"></td>
+    <td style="${td}text-align:right;"><input type="number" class="sr-ecost" min="0" step="0.01" value="${srField_(e.costCents)}" aria-label="Cost in dollars" style="${inp}width:100px;"></td>
+    <td style="${td}"><input type="date" class="sr-edate" value="${escapeHtml(e.inServiceDate || "")}" aria-label="In service since" style="${inp}"></td>
+    <td style="${td}"><input type="number" class="sr-eyears" min="1" max="40" step="1" value="${Number(e.years) > 0 ? Number(e.years) : 5}" aria-label="Years to spread it over" style="${inp}width:64px;"></td>
+    <td style="${td}text-align:center;"><input type="checkbox" class="sr-ealso"${e.alsoInExpenses ? " checked" : ""} aria-label="Already in expenses"></td>
+    <td style="${td}text-align:right;" class="sr-eperyear"></td>
+    <td style="${td}"><button type="button" class="admin-btn admin-btn-secondary sr-edel" style="padding:2px 8px;font-size:12px;" aria-label="Remove ${name || "this equipment"}">×</button></td></tr>`;
+}
+const srOwnRows_ = (v) => [...(Array.isArray(v.equipmentItems) ? v.equipmentItems : []), ...(v.equipment || []).filter(e => e.expenseId == null)];
+function shopRateOwnEquipSync_(v){
+  const server = v ? srOwnRows_(v) : [];
+  document.querySelectorAll("#srOwnEquip tr.sr-own").forEach(tr => {
+    const cell = tr.querySelector(".sr-eperyear"), cost = srCents_(tr.querySelector(".sr-ecost")), years = Number(tr.querySelector(".sr-eyears").value) || 0;
+    if (tr.querySelector(".sr-ealso").checked) { cell.innerHTML = `<span class="sr-muted" title="Counted from Expenses, not again here">in expenses</span>`; return; }
+    const s = server.find(x => String(x.id) === tr.dataset.id);
+    if (s && s.inService === false) { cell.innerHTML = `<span class="sr-muted" title="Not in service during this period (not yet, or its years are used up)">not in this period</span>`; return; }
+    cell.textContent = s && s.perYear != null ? srMoney_(s.perYear) : years >= 1 && cost ? srMoney_(Math.round(cost / years) / 100) : "—";
+  });
+}
+// People and pay (shopRate.people). With none saved yet, the old "your pay" becomes one person, You.
+function shopRatePeopleOf_(i){
+  if (i && Array.isArray(i.people) && i.people.length) return i.people;
+  return i && Number(i.ownerPayCents) > 0 ? [{ id: "you", name: "You", annualPayCents: Number(i.ownerPayCents) }] : [];
+}
+function shopRatePersonHtml_(p, v, inp, td){
+  p = p || {}; inp = inp || SR_INP_; td = td || SR_TD_;
+  const users = v && Array.isArray(v.users) ? v.users : [];
+  const name = escapeHtml(p.name || "");
+  const uid = p.userId != null ? String(p.userId) : "";
+  return `<tr class="sr-person" data-id="${escapeHtml(String(p.id || srNewId_("p")))}">
+    <td style="${td}"><input type="text" class="sr-pname" maxlength="80" value="${name}" placeholder="e.g. Pat" aria-label="Name" style="${inp}width:100%;min-width:110px;"></td>
+    ${users.length ? `<td style="${td}"><select class="sr-puser" aria-label="Linked user (optional)" style="${inp}"><option value="">—</option>${users.map(u => { const id = String(u.id != null ? u.id : u.userId); return `<option value="${escapeHtml(id)}"${id === uid ? " selected" : ""}>${escapeHtml(u.name || u.email || id)}</option>`; }).join("")}</select></td>` : ""}
+    <td style="${td}"><input type="number" class="sr-pannual" min="0" step="100" value="${srField_(p.annualPayCents)}" aria-label="Pay a year in dollars" style="${inp}width:110px;"></td>
+    <td style="${td}"><input type="number" class="sr-phourly" min="0" step="0.01" aria-label="Pay an hour in dollars" style="${inp}width:90px;"></td>
+    <td style="${td}"><input type="number" class="sr-phours" min="1" max="100" step="0.5" value="${p.hoursPerWeek != null ? escapeHtml(String(p.hoursPerWeek)) : ""}" aria-label="Production hours a week" style="${inp}width:72px;"></td>
+    <td style="${td}"><input type="number" class="sr-pweeks" min="1" max="52" step="1" value="${p.weeksPerYear != null ? escapeHtml(String(p.weeksPerYear)) : ""}" aria-label="Weeks a year" style="${inp}width:64px;"></td>
+    <td style="${td}"><button type="button" class="admin-btn admin-btn-secondary sr-pdel" style="padding:2px 8px;font-size:12px;" aria-label="Remove ${name || "this person"}">×</button></td></tr>`;
+}
+// One person's row: the yearly pay from the hourly (from = "hourly") or the hourly from the yearly, over that
+// person's production hours (their own, or the shop's while left blank, shown as the placeholder).
+function shopRatePersonSync_(tr, from){
+  const pos = (el) => el && el.value !== "" && Number(el.value) > 0 ? Number(el.value) : 0;
+  const shopH = pos(document.getElementById("srHours")), shopW = pos(document.getElementById("srWeeks")) || 48;
+  const ph = tr.querySelector(".sr-phours"), pw = tr.querySelector(".sr-pweeks"), a = tr.querySelector(".sr-pannual"), h = tr.querySelector(".sr-phourly");
+  ph.placeholder = shopH ? String(shopH) : ""; pw.placeholder = String(shopW);
+  const hours = (pos(ph) || shopH) * (pos(pw) || shopW);
+  h.placeholder = hours > 0 ? "" : "—";
+  if (from === "hourly") { if (hours > 0 && h.value !== "" && Number.isFinite(Number(h.value))) a.value = String(Math.round(Number(h.value) * hours * 100) / 100); }
+  else h.value = hours > 0 && a.value !== "" && Number.isFinite(Number(a.value)) ? (Math.round(Number(a.value) / hours * 100) / 100).toFixed(2) : "";
+}
+// The home office panel (shopRate.home): square footage → the business share, the method, the home's costs, the
+// shared home expenses found in the period (from the server: v.home.shared), and whether it goes in the tax packet.
+function shopRateHomeHtml_(v, i, inp, th, td){
+  const h = i && i.home && typeof i.home === "object" ? i.home : {};
+  const simple = h.method === "simplified";
+  const lab = "font-size:13px;";
+  return `<div class="sr-home" id="srHome">
+    <div class="admin-note" style="margin-top:0;">Run the shop from home? Part of the home's costs is a cost of running it. The business share is the space used only for the business, divided by the whole home.</div>
+    <div class="sr-home-row">
+      <label style="${lab}">Whole home (sq ft)<br><input type="number" id="srHomeTotal" min="0" max="100000" step="1" value="${Number(h.totalSqFt) > 0 ? Number(h.totalSqFt) : ""}" style="${inp}width:110px;"></label>
+      <label style="${lab}">Used only for the business (sq ft)<br><input type="number" id="srHomeBiz" min="0" max="100000" step="1" value="${Number(h.businessSqFt) > 0 ? Number(h.businessSqFt) : ""}" style="${inp}width:110px;"></label>
+      <div class="sr-home-share" id="srHomeShare" role="status" aria-live="polite"></div>
+    </div>
+    <fieldset class="sr-home-method"><legend>How to count it</legend>
+      <label><input type="radio" name="srHomeMethod" value="actual"${simple ? "" : " checked"}> Actual costs × share</label>
+      <label><input type="radio" name="srHomeMethod" value="simplified"${simple ? " checked" : ""}> IRS simplified method ($5 per sq ft, up to 300 sq ft)</label>
+    </fieldset>
+    <div class="sr-home-note" id="srHomeSimpleNote"${simple ? "" : " hidden"}>The simplified method ignores the actual costs below: it counts $5 for each square foot used for the business, up to 300 sq ft ($1,500 a year).</div>
+    <div class="admin-note">Ask your tax preparer which method suits you.</div>
+    <div id="srHomeActual"${simple ? ' class="sr-dim"' : ""}>
+      <h4 class="sr-sub">The home's costs</h4>
+      <div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Kind</th><th style="${th}">What</th><th style="${th}">Amount ($)</th><th style="${th}">Per</th><th style="${th}"></th></tr></thead>
+        <tbody id="srHomeCosts">${(Array.isArray(h.costs) ? h.costs : []).map(c => shopRateHomeCostHtml_(c, inp, td)).join("")}</tbody></table></div>
+      <button type="button" class="admin-btn admin-btn-secondary" id="srAddHomeCost" data-need="finance.shoprate:edit" style="padding:3px 10px;font-size:12px;margin-top:4px;">+ Add a home cost</button>
+      <div class="admin-note" style="margin-top:4px;">A mortgage counts as the whole payment, the same as rent. Utilities used only by the business (its own phone line, say) aren't shared: record them in Expenses as usual.</div>
+      <h4 class="sr-sub">Shared home expenses in this period</h4>
+      <div id="srHomeShared"></div>
+      <div class="admin-note" style="margin-top:4px;">Expenses in a category marked <i>Shared home cost</i> (<a href="#expenses">Expenses</a> → ⚙ categories). They're left out of the running costs above and count here only, at the business share.</div>
+    </div>
+    <div class="sr-home-result" id="srHomeResult" role="status" aria-live="polite"></div>
+    <label class="sr-home-tax"><input type="checkbox" id="srHomeTax"${h.includeInTaxPacket ? " checked" : ""}> Include in the tax packet</label>
+    <div class="admin-note" style="margin-top:2px;">Ticked, the tax packet gets a Home office section with these figures for your tax preparer (Schedule C line 30, business use of home).</div>
+    <div class="sr-home-note" id="srHomeTaxNote"${h.includeInTaxPacket ? " hidden" : ""}>This is for working out your shop rate only. It isn't added to your tax packet.</div>
+  </div>`;
+}
+function shopRateHomeCostHtml_(c, inp, td){
+  c = c || {}; inp = inp || SR_INP_; td = td || SR_TD_;
+  const kind = SR_HOME_KINDS_.some(k => k[0] === c.kind) ? c.kind : "other";
+  return `<tr class="sr-hcost" data-id="${escapeHtml(String(c.id || srNewId_("h")))}">
+    <td style="${td}"><select class="sr-hkind" aria-label="Kind of cost" style="${inp}">${SR_HOME_KINDS_.map(([k, l]) => `<option value="${k}"${k === kind ? " selected" : ""}>${escapeHtml(l)}</option>`).join("")}</select></td>
+    <td style="${td}"><input type="text" class="sr-hlabel" maxlength="80" value="${escapeHtml(c.label || "")}" placeholder="e.g. Electric and gas" aria-label="What it is" style="${inp}width:100%;min-width:120px;"></td>
+    <td style="${td}"><input type="number" class="sr-hamt" min="0" step="0.01" value="${srField_(c.amountCents)}" aria-label="Amount in dollars" style="${inp}width:100px;"></td>
+    <td style="${td}"><select class="sr-hper" aria-label="Per" style="${inp}"><option value="month"${c.per === "year" ? "" : " selected"}>a month</option><option value="year"${c.per === "year" ? " selected" : ""}>a year</option></select></td>
+    <td style="${td}"><button type="button" class="admin-btn admin-btn-secondary sr-hdel" style="padding:2px 8px;font-size:12px;" aria-label="Remove this cost">×</button></td></tr>`;
+}
+// The shared home expenses the server found (dollars), whatever it calls the amount.
+const srSharedOf_ = (v) => (v && v.home && Array.isArray(v.home.shared) ? v.home.shared : []).map(x => ({ category: x.category || x.categoryName || "",
+  description: x.description || "", date: x.date || "", amount: x.amount != null ? Number(x.amount) || 0 : (Number(x.amountCents) || 0) / 100 }));
+// The home office figures from the fields as typed (all in cents): the same sums the server makes.
+function shopRateHomeCalc_(v){
+  const n = (id) => { const e = document.getElementById(id); return e && e.value !== "" ? Math.max(0, Number(e.value) || 0) : 0; };
+  const total = n("srHomeTotal"), biz = n("srHomeBiz");
+  const share = total > 0 ? Math.min(biz, total) / total : 0;
+  const method = (document.querySelector('input[name="srHomeMethod"]:checked') || {}).value === "simplified" ? "simplified" : "actual";
+  const costsCents = [...document.querySelectorAll("#srHomeCosts tr.sr-hcost")].reduce((a, tr) => a + srCents_(tr.querySelector(".sr-hamt")) * (tr.querySelector(".sr-hper").value === "month" ? 12 : 1), 0);
+  const sharedCents = srSharedOf_(v).reduce((a, x) => a + Math.round(x.amount * 100), 0);
+  const actualCents = Math.round((costsCents + sharedCents) * share), simpleSqFt = Math.min(biz, 300), simpleCents = 500 * simpleSqFt;
+  const businessCents = method === "simplified" ? simpleCents : actualCents;
+  return { total, biz, over: biz > total && total > 0, share, method, costsCents, sharedCents, actualCents, simpleSqFt, simpleCents, businessCents, monthCents: Math.round(businessCents / 12) };
+}
+function shopRateHomeUpdate_(v){
+  const $ = (id) => document.getElementById(id);
+  if (!$("srHome")) return;
+  const c = shopRateHomeCalc_(v), m = (cents) => srMoney_(Math.round(cents) / 100), pct = Math.round(c.share * 1000) / 10;
+  $("srHomeShare").innerHTML = c.over ? `<span class="sr-warn">The business space can't be more than the whole home.</span>`
+    : c.total > 0 ? `Business share: <b>${pct}%</b>` : `<span class="sr-muted">Enter both to see the business share.</span>`;
+  $("srHomeSimpleNote").hidden = c.method !== "simplified";
+  $("srHomeActual").classList.toggle("sr-dim", c.method === "simplified");
+  $("srHomeTaxNote").hidden = $("srHomeTax").checked;
+  const shared = srSharedOf_(v);
+  $("srHomeShared").innerHTML = shared.length ? `<div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><tbody>${shared.map(x => `<tr>
+      <td style="${SR_TD_}">${escapeHtml(x.date)}</td><td style="${SR_TD_}">${escapeHtml(x.description)}<div class="sr-muted">${escapeHtml(x.category)}</div></td>
+      <td style="${SR_TD_}text-align:right;">${srMoney_(x.amount)}</td><td style="${SR_TD_}text-align:right;" title="The business share">${m(x.amount * 100 * c.share)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="sr-muted" style="font-size:13px;">None in this period.</div>`;
+  const row = (l, a) => `<div class="sr-fixed-line"><span>${l}</span><b>${a}</b></div>`;
+  $("srHomeResult").innerHTML = c.method === "simplified"
+    ? row(`${c.simpleSqFt} sq ft × $5 (simplified method)`, m(c.simpleCents) + " a year")
+      + row("Home office (business share)", `${m(c.businessCents)} a year · ${m(c.monthCents)} a month`)
+    : row("The home's costs", m(c.costsCents) + " a year") + row("Shared home expenses", m(c.sharedCents))
+      + row("Together", m(c.costsCents + c.sharedCents))
+      + row(`Home office (business share, ${pct}%)`, `${m(c.businessCents)} a year · ${m(c.monthCents)} a month`);
+}
+// Everything worked out on the page itself: each person's hourly, each added item's year, the home office.
+function shopRateLocalSync_(v){
+  document.querySelectorAll("#srPeople tr.sr-person").forEach(tr => shopRatePersonSync_(tr, "annual"));
+  shopRateOwnEquipSync_(v);
+  shopRateHomeUpdate_(v);
+}
 function shopRateResultHtml_(v){
   const row = (l, a, b, strong) => `<div style="display:flex;gap:10px;font-size:14px;padding:3px 0;${strong ? "font-weight:700;border-top:1px solid #ddd;margin-top:4px;padding-top:6px;" : ""}"><span style="flex:1;">${l}</span><span style="min-width:140px;text-align:right;color:#555;">${a}</span><span style="min-width:120px;text-align:right;">${b}</span></div>`;
   if (!(v.hours > 0)) return `<div class="admin-note">Enter the hours a week and the weeks a year to work out the rate.</div>`;
   return row("Overhead <span style='font-size:12px;color:#666;'>— charged on each product: run time × this</span>", `${srMoney_(v.overhead)} ÷ ${v.hours} h`, srMoney_(v.overheadPerHour) + "/hour")
-    + row("+ your pay", `${srMoney_(v.ownerPay)} ÷ ${v.hours} h`, srMoney_(v.payPerHour) + "/hour")
+    + row(Array.isArray(v.people) && v.people.length > 1 ? "+ everyone's pay" : "+ pay", `${srMoney_(v.ownerPay)} ÷ ${v.hours} h`, srMoney_(v.payPerHour) + "/hour")
     + row(`+ profit ${v.profitPct || 0}%`, "", srMoney_(v.profitPerHour) + "/hour")
     + row("Shop rate <span style='font-size:12px;color:#666;font-weight:400;'>— what an hour of production must earn</span>", "", `<span id="srRate">${srMoney_(v.rate)}</span>/hour`, true);
 }
@@ -21721,15 +22159,46 @@ function shopRateWire_(){
     }, redraw ? 0 : 350);
   };
   panel.querySelector("#srPeriod").onchange = () => refresh(true);
-  panel.addEventListener("input", (e) => { if (e.target.id !== "srPeriod") refresh(false); });
+  // What the page works out itself, at once, as a field changes (the server's figures follow in refresh).
+  const local = (t) => {
+    const cl = t.classList, person = t.closest("tr.sr-person");
+    if (person) shopRatePersonSync_(person, cl.contains("sr-phourly") ? "hourly" : "annual");
+    if (t.id === "srHours" || t.id === "srWeeks") document.querySelectorAll("#srPeople tr.sr-person").forEach(tr => shopRatePersonSync_(tr, "annual"));
+    if (t.closest("tr.sr-own")) shopRateOwnEquipSync_(null);
+    if (t.closest("#srHome")) shopRateHomeUpdate_(window._sr.view);
+  };
+  panel.addEventListener("input", (e) => { if (e.target.id !== "srPeriod") { local(e.target); refresh(false); } });
   panel.addEventListener("change", (e) => {
     if (e.target.classList.contains("sr-inc")) { const a = e.target.closest("tr").querySelector(".sr-amt"); a.disabled = !e.target.checked; refresh(false); }
+    else if (e.target.id !== "srPeriod" && (e.target.type === "checkbox" || e.target.type === "radio" || e.target.tagName === "SELECT")) { local(e.target); refresh(false); }
   });
   panel.querySelector("#srAddExtra").onclick = () => {
     document.getElementById("srExtras").insertAdjacentHTML("beforeend", shopRateExtraHtml_(null, "font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;"));
     document.querySelector("#srExtras .sr-extra:last-child .sr-xlabel").focus();
   };
-  panel.addEventListener("click", (e) => { if (e.target.classList.contains("sr-xdel")) { e.target.closest(".sr-extra").remove(); refresh(false); } });
+  // + Add equipment / a person / a home cost: a new empty row, its first field focused.
+  const addRow = (tbodyId, html, focusSel) => {
+    const tb = document.getElementById(tbodyId); tb.insertAdjacentHTML("beforeend", html);
+    const tr = tb.lastElementChild; if (tr.classList.contains("sr-person")) shopRatePersonSync_(tr, "annual");
+    const f = tr.querySelector(focusSel); if (f) f.focus();
+    shopRateLocalSync_(window._sr.view);
+  };
+  panel.querySelector("#srAddEquip").onclick = () => addRow("srOwnEquip", shopRateOwnEquipHtml_(null), ".sr-ename");
+  panel.querySelector("#srAddPerson").onclick = () => addRow("srPeople", shopRatePersonHtml_(null, window._sr.view), ".sr-pname");
+  panel.querySelector("#srAddHomeCost").onclick = () => addRow("srHomeCosts", shopRateHomeCostHtml_(null), ".sr-hkind");
+  // × on a row: gone, focus back on that table's Add button.
+  const dels = { "sr-edel": ["tr", "srAddEquip"], "sr-pdel": ["tr", "srAddPerson"], "sr-hdel": ["tr", "srAddHomeCost"] };
+  panel.addEventListener("click", (e) => {
+    const btn = e.target.closest ? e.target.closest("button") : null;
+    if (!btn) return;
+    if (btn.classList.contains("sr-xdel")) { btn.closest(".sr-extra").remove(); refresh(false); return; }
+    const k = Object.keys(dels).find(c => btn.classList.contains(c));
+    if (!k) return;
+    btn.closest(dels[k][0]).remove();
+    const add = document.getElementById(dels[k][1]); if (add) add.focus();
+    shopRateLocalSync_(window._sr.view);
+    refresh(false);
+  });
   panel.querySelector("#srSave").onclick = async () => {
     const err = document.getElementById("srError"); err.textContent = "";
     try {
@@ -21746,8 +22215,15 @@ function shopRateUpdateTotals_(v){
   document.querySelectorAll("#srRunning tr[data-cat]").forEach(tr => { const c = v.running.find(x => String(x.categoryId) === tr.dataset.cat); if (c) tr.querySelector(".sr-counted").textContent = c.excluded ? "—" : srMoney_(c.amount); });
   document.querySelectorAll("#srEquipment tr[data-exp]").forEach(tr => { const e = v.equipment.find(x => String(x.expenseId) === tr.dataset.exp); if (e) tr.querySelector(".sr-peryear").textContent = srMoney_(e.perYear); });
   set("srRunningTotal", srMoney_(v.running_total)); set("srEquipmentTotal", srMoney_(v.equipment_total)); set("srHoursTotal", String(v.hours || 0));
+  const fixed = document.getElementById("srRunningFixed"); if (fixed) fixed.innerHTML = shopRateFixedLinesHtml_(v);
+  shopRateOwnEquipSync_(v);
+  shopRateHomeUpdate_(v);
   const r = document.getElementById("srResult"); if (r) r.innerHTML = shopRateResultHtml_(v);
 }
+// Running-cost lines that aren't an expense category (the home office's business share): shown, not editable here.
+const shopRateFixedLinesHtml_ = (v) => (v.running || []).filter(c => c.categoryId == null)
+  .map(c => `<div class="sr-fixed-line"><span>${escapeHtml(c.name || c.label || "")}</span><b>${c.excluded ? "—" : srMoney_(c.amount)}</b></div>`).join("")
+  + (Number(v.homeOffice) > 0 ? `<div class="sr-fixed-line"><span>Home office (business share) <span class="sr-muted">— from the Home office section below</span></span><b>${srMoney_(v.homeOffice)}</b></div>` : "");
 
 // ---- Account viewer (Finance → Account viewer) --------------------------------------------------
 // One account's register: every movement in the date range, newest first, with the running balance. Nothing
@@ -22530,7 +23006,7 @@ function expFillCategorySelect_(selectedId){
   if (!sel) return;
   const keep = selectedId || sel.value;
   sel.innerHTML = `<option value="">Choose…</option>` + _exp.categories.map(c =>
-    `<option value="${c.id}">${escapeHtml(c.name)}${c.deductionType === "depreciation" ? " (depreciation)" : c.deductionType === "none" ? " (not deductible)" : c.capital ? " (capital)" : ""}</option>`).join("");
+    `<option value="${c.id}">${escapeHtml(c.name)}${c.sharedHome ? " (shared home)" : c.deductionType === "depreciation" ? " (depreciation)" : c.deductionType === "none" ? " (not deductible)" : c.capital ? " (capital)" : ""}</option>`).join("");
   if (keep && _exp.categories.some(c => String(c.id) === String(keep))) sel.value = String(keep);
   expOnCategoryChange_();
 }
@@ -22844,15 +23320,22 @@ async function expLoad_(){
       <tbody>${d.expenses.map(x => `<tr data-expense-row="${x.id}">
         <td style="${td}white-space:nowrap;">${escapeHtml(x.date)}</td>
         <td style="${td}">${x.isRefund ? `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:#dcfce7;color:#166534;margin-right:5px;" title="Money back for an earlier purchase — reduces this category">REFUND</span>` : ""}${x.recurringId ? expRecurringTag_(x.recurringId) : ""}${escapeHtml(x.description)}${x.vendor ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(x.vendor)}</span>` : ""}${x.businessUsePct < 100 ? `<br><span style="font-size:12px;color:#666;">${x.businessUsePct}% business use</span>` : ""}${x.useTaxDue ? `<br><span style="font-size:12px;color:#b45309;font-weight:600;">Use tax due — no sales tax charged</span>` : ""}<br><span style="font-size:12px;color:${x.paidPersonally || x.accountId ? "#666" : "#b45309"};">${x.paidPersonally ? "Paid personally" : x.accountId ? "Paid from " + escapeHtml(((_exp.accounts || []).find(a => a.id === x.accountId) || {}).name || "account") : "Paid from: not set"}</span></td>
-        <td style="${td}">${escapeHtml(x.category)}<br><span style="font-size:12px;color:#666;">${escapeHtml(EXP_TYPE_LABEL[x.deductionType] || "")}${x.scheduleCLine ? " · line " + escapeHtml(x.scheduleCLine) : ""}${x.deductionType === "depreciation" && x.depMethod ? " · " + escapeHtml(_exp.methods[x.depMethod] || "") : ""}</span></td>
+        <td style="${td}">${escapeHtml(x.category)}${expSharedHome_(x) ? ` <span class="exp-tag-shared" title="A shared home cost: counted only in the Shop rate's home office share, not in its running costs">Shared home</span>` : ""}<br><span style="font-size:12px;color:#666;">${escapeHtml(EXP_TYPE_LABEL[x.deductionType] || "")}${x.scheduleCLine ? " · line " + escapeHtml(x.scheduleCLine) : ""}${x.deductionType === "depreciation" && x.depMethod ? " · " + escapeHtml(_exp.methods[x.depMethod] || "") : ""}</span></td>
         <td style="${td}text-align:right;white-space:nowrap;">${expMoney_(x.amount)}</td>
         <td style="${td}text-align:right;white-space:nowrap;">${x.deductionType === "deductible" ? expMoney_(x.deductible) : x.deductionType === "depreciation" ? `<span style="font-size:12px;color:#666;">capital</span>` : "—"}</td>
         <td style="${td}white-space:nowrap;text-align:right;">
           ${x.receiptKey ? `<button type="button" class="admin-btn" style="padding:3px 8px;font-size:12px;" title="${escapeHtml(x.receiptName || "Receipt")}" data-key="${escapeHtml(x.receiptKey)}" data-admin-action="expViewReceipt_">📎 Receipt</button>` : ""}
           <button type="button" class="admin-btn" style="padding:3px 8px;font-size:12px;" data-id="${x.id}" data-need="finance.expenses:edit" data-admin-action="expEdit_">Edit</button>
           <button class="admin-btn-danger" type="button" style="padding:3px 8px;font-size:12px;border-radius:4px;cursor:pointer;" data-id="${x.id}" data-need="finance.expenses:full" data-admin-action="expDelete_">Delete</button>
-        </td></tr>`).join("")}</tbody></table></div>`
+        </td></tr>`).join("")}</tbody></table></div>${d.expenses.some(expSharedHome_) ? `
+      <div class="admin-note" style="margin-top:6px;"><span class="exp-tag-shared">Shared home</span> expenses are shared home costs (less than 100% business use). The Shop rate leaves them out of its running costs and counts only the business share, in its <a href="#shoprate">home office</a> section.</div>` : ""}`
     : `<div style="color:#888;">No expenses recorded for this period.</div>`;
+}
+// A shared home cost's expense (its category has sharedHome): tagged on the list.
+function expSharedHome_(x){
+  if (x && x.sharedHome) return true;
+  const c = x && (_exp.categories || []).find(c => c.id === x.categoryId);
+  return !!(c && c.sharedHome);
 }
 
 // Import expenses from a CSV (card/bank statement or a spreadsheet): same parser
@@ -23005,15 +23488,16 @@ function showExpenseCategoriesModal_(){
       <td style="padding:5px 4px;"><input data-f="deductiblePct" type="number" min="0" max="100" step="1" value="${c ? c.deductiblePct : 100}" style="${inp}width:62px;"></td>
       <td style="padding:5px 4px;text-align:center;"><input data-f="useTaxable" type="checkbox" ${c && c.useTaxable ? "checked" : ""} title="Goods the business buys and uses: use tax is owed when the vendor doesn't charge sales tax"></td>
       <td style="padding:5px 4px;text-align:center;"><input data-f="capital" type="checkbox" ${c && (c.capital || c.deductionType === "depreciation") ? "checked" : ""}${c && c.deductionType === "depreciation" ? " disabled" : ""} title="${c && c.deductionType === "depreciation" ? "Depreciation categories are always capital" : "Equipment and other purchases that last: kept out of Home's operating profit"}"></td>
+      <td style="padding:5px 4px;text-align:center;"><input data-f="sharedHome" type="checkbox" ${c && c.sharedHome ? "checked" : ""} aria-label="Shared home cost (less than 100% business use)" title="Shared home cost (less than 100% business use): counted only in the Shop rate's home office share"></td>
       <td style="padding:5px 4px;text-align:center;font-size:12px;color:#666;">${c ? c.expenseCount : ""}</td>
       <td style="padding:5px 4px;white-space:nowrap;">
         <button type="button" class="admin-btn" data-save="${c ? c.id : "new"}" style="padding:3px 8px;font-size:12px;">${c ? "Save" : "Add"}</button>
         ${c && c.systemKey ? `<span title="Payments of collected sales tax to the state. Home shows them as sales tax going out. It can be renamed but not deleted." style="font-size:11px;color:#666;">Built in</span>` : c ? `<button type="button" data-del="${c.id}" ${c.expenseCount > 0 ? `disabled title="Used by ${c.expenseCount} expense(s) — can't delete"` : `title="Delete category"`} style="padding:3px 8px;font-size:12px;border-radius:4px;border:1px solid #fca5a5;background:#fee2e2;color:#b03a2e;cursor:${c.expenseCount > 0 ? "not-allowed" : "pointer"};opacity:${c.expenseCount > 0 ? ".45" : "1"};">Delete</button>` : ""}
       </td></tr>`;
   const { ov } = inventoryModal_("Expense categories", `
-    <div style="font-size:12px;color:#555;margin-bottom:10px;"><strong>Deductible</strong>: ordinary expenses (Schedule C Part II). <strong>Depreciation</strong>: capital equipment such as machines (Form 4562). <strong>None</strong>: not deductible. Deductible % is for items only partly deductible — business meals are 50%. <strong>Use tax</strong>: goods you buy and use (equipment, supplies) — use tax is owed when the seller didn't charge sales tax. <strong>Capital</strong>: equipment and other purchases that last — Home keeps them out of operating profit. It doesn't change the tax side: a small machine deducted now under the de minimis rule is Deductible and Capital; Depreciation categories are always Capital. A category can only be deleted when no expense uses it.</div>
+    <div style="font-size:12px;color:#555;margin-bottom:10px;"><strong>Deductible</strong>: ordinary expenses (Schedule C Part II). <strong>Depreciation</strong>: capital equipment such as machines (Form 4562). <strong>None</strong>: not deductible. Deductible % is for items only partly deductible — business meals are 50%. <strong>Use tax</strong>: goods you buy and use (equipment, supplies) — use tax is owed when the seller didn't charge sales tax. <strong>Capital</strong>: equipment and other purchases that last — Home keeps them out of operating profit. It doesn't change the tax side: a small machine deducted now under the de minimis rule is Deductible and Capital; Depreciation categories are always Capital. <strong>Shared home</strong>: a shared home cost (less than 100% business use), such as the home's electric bill when you work from home — it's left out of the Shop rate's running costs and counts only in its home office share (the business part of the home). A category can only be deleted when no expense uses it.</div>
     <div style="overflow-x:auto;"><table style="border-collapse:collapse;width:100%;font-size:13px;">
-      <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 4px;">Name</th><th style="padding:5px 4px;">Deduction</th><th style="padding:5px 4px;">Sched. C line</th><th style="padding:5px 4px;">Ded. %</th><th style="padding:5px 4px;" title="Use tax applies when no sales tax was charged">Use tax</th><th style="padding:5px 4px;" title="Purchases that last: kept out of Home's operating profit">Capital</th><th style="padding:5px 4px;"># used</th><th></th></tr></thead>
+      <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 4px;">Name</th><th style="padding:5px 4px;">Deduction</th><th style="padding:5px 4px;">Sched. C line</th><th style="padding:5px 4px;">Ded. %</th><th style="padding:5px 4px;" title="Use tax applies when no sales tax was charged">Use tax</th><th style="padding:5px 4px;" title="Purchases that last: kept out of Home's operating profit">Capital</th><th style="padding:5px 4px;" title="Shared home cost (less than 100% business use)">Shared home</th><th style="padding:5px 4px;"># used</th><th></th></tr></thead>
       <tbody id="expCatRows">${_exp.categories.map(row).join("")}${row(null)}</tbody>
     </table></div>
     <div id="expCatErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>`, 900);
@@ -23043,7 +23527,8 @@ function showExpenseCategoriesModal_(){
         if (!f("name").trim()) { errEl.textContent = "Enter a category name."; return; }
         const d = await expApi_({ action: "saveExpenseCategory", category: { id: saveId === "new" ? undefined : Number(saveId),
           name: f("name").trim(), deductionType: f("deductionType"), scheduleCLine: f("scheduleCLine"), deductiblePct: f("deductiblePct"),
-          useTaxable: tr.querySelector('[data-f="useTaxable"]').checked, capital: tr.querySelector('[data-f="capital"]').checked } });
+          useTaxable: tr.querySelector('[data-f="useTaxable"]').checked, capital: tr.querySelector('[data-f="capital"]').checked,
+          sharedHome: tr.querySelector('[data-f="sharedHome"]').checked } });
         redraw(d.categories);
         showToast(saveId === "new" ? "Category added." : "Category saved.");
       } else {
@@ -23430,6 +23915,24 @@ async function loadTaxPacket_(dateFrom, dateTo){
   return data;
 }
 
+// getTaxPacketExtras' homeOffice ({ method, share, sqFt, yearlyCents, lines }, present only when the Shop rate's
+// home office is ticked for the tax packet) in dollars for the packet, or null. Money may come as cents or dollars.
+function taxPacketHomeOffice_(h){
+  if (!h || typeof h !== "object") return null;
+  const dollars = (o, base) => o[base + "Cents"] != null ? (Number(o[base + "Cents"]) || 0) / 100 : Number(o[base]) || 0;
+  const sq = h.sqFt && typeof h.sqFt === "object" ? h.sqFt : { business: h.sqFt };
+  const share = Number(h.share) || 0;
+  return {
+    method: h.method === "simplified" ? "simplified" : "actual",
+    totalSqFt: Number(sq.total != null ? sq.total : sq.totalSqFt != null ? sq.totalSqFt : h.totalSqFt) || 0,
+    businessSqFt: Number(sq.business != null ? sq.business : sq.businessSqFt != null ? sq.businessSqFt : h.businessSqFt) || 0,
+    sharePct: Math.round((share > 1 ? share : share * 100) * 10) / 10,
+    yearly: dollars(h, "yearly"),
+    lines: (Array.isArray(h.lines) ? h.lines : []).map(l => ({ label: String(l.label || l.description || l.category || l.kind || ""),
+      yearly: dollars(l, "yearly") || dollars(l, "amount"), business: dollars(l, "business") || dollars(l, "share") })),
+  };
+}
+
 // The packet as a complete HTML page (no scripts: the desktop program prints it with JavaScript off).
 // `sections` is the list of section keys to include, in TAX_PACKET_SECTIONS_ order.
 function taxPacketHtml_(data, sections, opts){
@@ -23465,6 +23968,7 @@ function taxPacketHtml_(data, sections, opts){
   const state = (data.tax && data.tax.jurisdiction) || extras.jurisdiction || "";
   const ratePct = (data.tax && data.tax.ratePercent) || extras.ratePct || 0;
   const inv = data.inventory;
+  const homeOffice = taxPacketHomeOffice_(extras.homeOffice);
 
   // ---- Figures the cover repeats ----
   const deductibleAll = num(num(exp.totals.deductible) + cardFees + postage);
@@ -23495,6 +23999,7 @@ function taxPacketHtml_(data, sections, opts){
     if (on("cogs") && part3) glance.push(["Cost of goods sold (Schedule C line 4 / line 42)", $(part3.l42)]);
     if (on("expenses")) glance.push([`Deductible expenses, including card fees and postage ${proposed}`, $(deductibleAll)]);
     if (on("expenses") && exp.assets.length) glance.push(["Equipment to depreciate or expense (cost)", $(exp.totals.capital)]);
+    if (on("expenses") && homeOffice) glance.push([`Business use of home (Schedule C line 30) ${proposed}`, $(homeOffice.yearly)]);
     if (on("salestax")) glance.push([`${esc(state || "State")} sales & use tax due for the period`, $(taxTotals.netTaxDue)]);
     if (on("salestax") && extras.selfUsed.length) glance.push(["Possible extra use tax on stock used by the shop (for review)", $(sum(extras.selfUsed, x => x.useTax))]);
     const saleDate = (data.revenue && data.revenue.saleDate) === "placed" ? "the date it was ordered" : "the date it shipped";
@@ -23523,7 +24028,7 @@ function taxPacketHtml_(data, sections, opts){
         <li>The year-end stock count</li>
       </ul>
       <h3>What's in this packet</h3>
-      <ol>${TAX_PACKET_SECTIONS_.filter(s => s[0] !== "cover" && on(s[0])).map(s => `<li>${esc(s[1])}</li>`).join("")}</ol>
+      <ol>${TAX_PACKET_SECTIONS_.filter(s => s[0] !== "cover" && on(s[0])).map(s => `<li>${esc(s[1])}${s[0] === "expenses" && homeOffice ? "; home office" : ""}</li>`).join("")}</ol>
     </section>`);
   }
 
@@ -23545,6 +24050,23 @@ function taxPacketHtml_(data, sections, opts){
       <h3>Equipment and other things to depreciate</h3>
       <p class="note">These are not in the totals above. Choose for each: deduct it all this year (Section 179 or bonus) or spread it over several years.</p>
       ${table(["Placed in service", "What", "Category", "Cost", "Business use", "Method noted"], exp.assets.map(a => [esc(day(a.placedInService)), esc(a.description + (a.vendor ? " (" + a.vendor + ")" : "")), esc(a.category), $(a.cost), esc(a.businessUsePct + "%"), esc(a.method)]), { right: [3, 4], empty: "No equipment purchases recorded." })}
+    </section>`);
+  }
+
+  // Home office: only when the Shop rate's home office calculator is ticked "Include in the tax packet" (extras.homeOffice),
+  // printed with the expenses (it's a Schedule C line).
+  if (on("expenses") && homeOffice) {
+    const h = homeOffice;
+    out.push(`<section>${top("Home office (business use of home)")}
+      <p>From the shop's home office figures (Shop rate → Home office). Schedule C line 30 is the expense for business use of the home: with actual costs it's worked out on Form 8829; the simplified method is $5 a square foot of the business space, up to 300 square feet. Which method to use is your decision with the accountant.</p>
+      ${table(["", ""], [["Method", esc(h.method === "simplified" ? "Simplified method ($5 per sq ft, up to 300 sq ft)" : "Actual costs × the business share")],
+        ["Whole home", esc(h.totalSqFt ? h.totalSqFt.toLocaleString("en-US") + " sq ft" : "—")], ["Used only for the business", esc(h.businessSqFt ? h.businessSqFt.toLocaleString("en-US") + " sq ft" : "—")],
+        ["Business share", esc(h.sharePct + "%")]])}
+      ${h.method === "simplified" ? "" : `<h3>The home's costs for the year</h3>
+      ${table(["What", "A year", "Business share"], h.lines.map(l => [esc(l.label), $(l.yearly), $(l.business)])
+        .concat(h.lines.length ? [{ total: true, cells: ["Total", $(sum(h.lines, l => l.yearly)), $(sum(h.lines, l => l.business))] }] : []), { right: [1, 2], empty: "No home costs entered." })}`}
+      ${table(["Line", "", "Amount"], [{ total: true, cells: ["30", `Expenses for business use of the home ${proposed}`, $(h.yearly)] }], { right: [2] })}
+      <p class="note">Expenses in categories marked as a shared home cost are counted here at the business share only. If one of those categories is also set up as deductible, make sure it isn't claimed twice.</p>
     </section>`);
   }
 
@@ -23571,6 +24093,11 @@ function taxPacketHtml_(data, sections, opts){
       <h3>By month</h3>
       ${table(["Month", "Gross sales", "Taxable sales", "Tax collected", "Tax refunded", "Use tax", "Due"],
         (ret.months || []).map(m => [esc(mon(m.month)), $(m.grossSales), $(m.taxableSales), $(m.taxCollected), $(m.taxRefunded), $(m.useTax), $(m.totalDue)]), { right: [1, 2, 3, 4, 5, 6] })}
+      ${((ret.returns || []).filter(r => !r.home).length ? `<h3>Other states</h3>
+      <p class="note">Each other state the business collects in files its own return: only the sales shipped there, at its own rate. The figures above are the ${esc(state || "home state")}'s return, which counts those sales as shipped out of state. Use tax is the home state's only.</p>
+      ${table(["State", "Rate", "Gross sales", "Exempt", "Non-taxable", "Taxable sales", "Tax collected", "Tax refunded", "Due"],
+        ret.returns.filter(r => !r.home).map(r => [esc(r.state), r.ratePct == null ? "not on file" : esc(String(r.ratePct)) + "%", $(r.total.grossSales), $(r.total.exemptSales),
+          $(r.total.nonTaxableSales), $(r.total.taxableSales), $(r.total.taxCollected), $(r.total.taxRefunded), $(r.total.totalDue)]), { right: [1, 2, 3, 4, 5, 6, 7, 8] })}` : "")}
       <h3>Purchases that owe use tax</h3>
       ${table(["Date", "What", "Vendor", "Category", "Cost", "Use tax"], (ret.useTaxItems || []).map(x => [esc(day(x.date)), esc(x.description), esc(x.vendor), esc(x.category), $(x.amount), $(x.useTax)]), { right: [4, 5], empty: "None — every taxable purchase was charged sales tax." })}
       <h3>For review: stock used by the shop itself</h3>
@@ -31380,6 +31907,10 @@ function showEditOrderModal(order, products, ctx){
       // The payment email's own message goes with the payment button: shown only when it is.
       const emailWrap = overlay.querySelector("#editOrderEmailWrap");
       if(emailWrap) emailWrap.style.display = diff > 0 && mayRequestPay_ ? "" : "none";
+      // Minimum order quantities (migrations/0123): staff aren't held to them — only told.
+      const pieces = new Map();
+      for(const r of state.rows) if(!r._removed && r.productId) pieces.set(r.productId, (pieces.get(r.productId) || 0) + (Math.floor(Number(r.qty)) || 0));
+      minQtyNoteShow_(overlay.querySelector("#editOrderMinNote"), pieces, products);
     }
 
     const overlay = document.createElement("div");
@@ -31409,6 +31940,7 @@ function showEditOrderModal(order, products, ctx){
           <span>New total: <strong id="editOrderNewTotal">$0.00</strong></span>
           <span id="editOrderDiff" style="font-weight:600;"></span>
         </div>
+        <div id="editOrderMinNote" class="min-qty-warn" role="status" style="display:none;font-size:12px;color:#92400e;margin:-8px 0 12px;"></div>
         <div id="editOrderEmailWrap" style="display:none;margin-bottom:12px;font-size:13px;">
           <label for="editOrderEmailBody" style="display:block;font-weight:600;margin-bottom:4px;">Message in the payment email <span style="font-weight:400;color:var(--ink-soft,#666);">(optional — leave blank for a standard note about the balance for the changes)</span></label>
           <textarea id="editOrderEmailBody" rows="3" maxlength="3000" style="width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--border,#ccc);border-radius:4px;"></textarea>

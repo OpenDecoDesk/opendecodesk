@@ -43,7 +43,12 @@ CREATE TABLE IF NOT EXISTS orgs (
   -- with "label" and "showOnShop". Inside the listed price; changes affect new orders only.
   fundraiserJson       TEXT NOT NULL DEFAULT '',
   -- migrations/0122: the cart shows the soonest predicted ship date (with the scheduling feature on).
-  showShipEstimate     INTEGER NOT NULL DEFAULT 0 CHECK (showShipEstimate IN (0, 1))
+  showShipEstimate     INTEGER NOT NULL DEFAULT 0 CHECK (showShipEstimate IN (0, 1)),
+  -- migrations/0123: an access code to see the shop. NULL hash = open to everyone; only a keyed hash is kept.
+  -- accessCodeSetAt changes with the code (part of the unlock cookie); accessMessage shows on the locked page.
+  accessCodeHash       TEXT,
+  accessCodeSetAt      TEXT,
+  accessMessage        TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS products (
@@ -114,6 +119,8 @@ CREATE TABLE IF NOT EXISTS products (
   qtyBreaksJson             TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(qtyBreaksJson)),
   -- migrations/0118: the product's own decoration; '' = worked out from its design / transfers (productDecoration_).
   decorationType            TEXT NOT NULL DEFAULT '' CHECK (decorationType IN ('', 'embroidery', 'dtf', 'screenprint', 'vinyl', 'dtg', 'sublimation')),
+  -- migrations/0123: the fewest pieces of this product an online order may have (all its lines); NULL = none.
+  minQty                    INTEGER CHECK (minQty IS NULL OR minQty BETWEEN 2 AND 1000),
   PRIMARY KEY (orgId, productId)
 );
 
@@ -324,6 +331,9 @@ CREATE TABLE IF NOT EXISTS orders (
   , poTypedAt           TEXT                      -- when the customer typed the PO (waits for Accept PO)
   , termsDays           INTEGER CHECK (termsDays IS NULL OR termsDays BETWEEN 1 AND 365)  -- NULL = the default days
   , invoicedAt          TEXT
+  -- migrations/0123: the "Ready for pickup" stage (a pickup order) and when its email was last sent.
+  , readyForPickupAt    TEXT
+  , readyEmailAt        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_orders_net30 ON orders(net30) WHERE net30 = 1;
 
@@ -1487,7 +1497,8 @@ CREATE TABLE IF NOT EXISTS expense_categories (
   updatedAt     TEXT NOT NULL,
   useTaxable    INTEGER NOT NULL DEFAULT 0 CHECK (useTaxable IN (0, 1)),  -- owes use tax if untaxed (0013)
   systemKey     TEXT,  -- a category the app relies on, e.g. 'sales_tax_paid' (0090); can't be deleted
-  capital       INTEGER NOT NULL DEFAULT 0 CHECK (capital IN (0, 1))  -- purchases that last; kept out of operating profit (0092)
+  capital       INTEGER NOT NULL DEFAULT 0 CHECK (capital IN (0, 1)),  -- purchases that last; kept out of operating profit (0092)
+  sharedHome    INTEGER NOT NULL DEFAULT 0 CHECK (sharedHome IN (0, 1))  -- shared home costs: only the home office share counts (0123)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_categories_system ON expense_categories(systemKey) WHERE systemKey IS NOT NULL;
 
@@ -1571,6 +1582,10 @@ INSERT OR IGNORE INTO expense_categories (name, deductionType, scheduleCLine, de
 UPDATE expense_categories SET capital = 1 WHERE deductionType = 'depreciation';
 INSERT OR IGNORE INTO expense_categories (name, deductionType, scheduleCLine, deductiblePct, createdAt, updatedAt, capital) VALUES
   ('Small equipment & tools', 'deductible', '22', 100, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1);
+-- Shared home costs (migrations/0123): home costs shared with the business; the Shop rate's home office counts only
+-- the business share of them.
+INSERT OR IGNORE INTO expense_categories (name, deductionType, scheduleCLine, deductiblePct, createdAt, updatedAt, sharedHome) VALUES
+  ('Shared home costs', 'none', '', 100, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1);
 
 -- Audit log — admin changes to orders (see migrations/0002 and 0004)
 CREATE TABLE IF NOT EXISTS audit_log (

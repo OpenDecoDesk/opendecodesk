@@ -225,6 +225,21 @@ About fifty tables (`schema.sql`). The main groups:
   order line or an embroidery run, with the person's `rateCents` fixed when it closes; one open shift per
   user, by a unique index) and `users.hourlyRateCents`. The Run order prefs (`runorder: { type, sort }`) are
   kept on the user with the Home prefs.
+- **Shops, tax and the home office** (migration 0123) — additive only. `orders.readyForPickupAt` (the
+  Ready for pickup stage, for a pickup order — `isPickupOrder_`: no shipping address and no tracking
+  number — after QA/packed) and `orders.readyEmailAt` (when the pickup email last went). `orgs.accessCodeHash`
+  (NULL = the shop is open; only a keyed hash of the code, never the code), `orgs.accessCodeSetAt` and
+  `orgs.accessMessage`: the public `unlockShop` action sets an HttpOnly cookie `odd_shop_<orgId>` holding a
+  token signed with `SIGNING_SECRET` over the shop, `accessCodeSetAt` and an expiry (30 days), so a new code
+  invalidates every earlier unlock; `shopUnlocked_` gates the catalog (a locked shop gets no products or
+  prices, and a coded shop's catalog answers are `private, no-store`) and the shop's public actions, not the
+  token pages (invoice, quote, proof, downloads). `products.minQty` (NULL or 2–1000, counted with
+  `orderBreakQty_` and enforced on storefront submit only). `expense_categories.sharedHome` (with one
+  built-in "Shared home costs" category): left out of the Shop rate's running costs and counted only as the
+  business share in its home office line. Settings, no schema: `salesTax.states` (`[{ state, rateBps }]`,
+  the other states collected in; `taxRateForState_` picks the rate), `emailSettings` (`readyForPickup`,
+  `shipped`), and `shopRate.equipment`, `.people` and `.home` (`includeInTaxPacket` decides whether
+  `getTaxPacketExtras` returns `homeOffice`).
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no
   marketing email, and why: checkout, unsubscribe, reply or admin), `email_campaigns` (subject, theme,
   the design as blocks or HTML, who it's for, its discount, and draft → scheduled → sending → sent or

@@ -186,6 +186,38 @@ Manage catalog → the shop → **Edit**:
 - **Fundraiser** — none, a percent of each item's price, or an amount per piece, for the group the
   shop raises money for (see "Fundraising" below).
 - **Reorder QR code & option prices** — for configurable products.
+- **Access code** — **Require an access code to see this shop** (see "A shop with an access code"
+  below).
+
+## A shop with an access code
+
+A shop for one team, school or company can be closed to everyone who doesn't have its code. On the
+shop's form, tick **Require an access code to see this shop**, type the code (4 to 64 characters) and,
+if you like, a message for the locked page — "Ask your coach for the code" (up to 300 characters).
+
+- **The code is never shown again.** It is stored only as a one-way hash; the form says "A code is set
+  (changed Nov 28)" with **Replace** and **Remove**. If you forget it, replace it. The audit log records
+  that a code was set or removed, never the code.
+- **What a visitor sees.** Until they type the code, the shop's address shows only its name, colour,
+  your message and a box for the code with **Open the shop**. No products and no prices are sent to the
+  browser before the code is right; a wrong one says "That code isn't right.", and repeated wrong
+  guesses from one address are slowed down (about ten in 15 minutes per shop).
+- **How long it lasts.** A right code sets a cookie for that shop, good for **30 days** on that browser;
+  after that, or on another device, the code is asked for again.
+- **Changing the code signs everyone out.** The cookie carries the time the code was set, so a new
+  code (or removing and setting one again) makes every earlier unlock stop working at once. Removing
+  the code opens the shop to everyone.
+- **What is locked.** The catalog, placing an order, checking a discount code, a gift card or Net 30,
+  the ship-date estimate, buying a gift card, shipping rates and customers' design uploads. **Not
+  locked:** links you send — invoices, quotes, design proofs and download links work without the code,
+  since the link itself is the customer's key. Your admin preview isn't locked either.
+- **Caching.** A shop with a code is never cached for everyone: each visitor's catalog is fetched
+  fresh, so one visitor's unlocked page can't be served to another.
+- The root domain lists no shops (see [How addresses work](#how-addresses-work)), so a locked shop's
+  name isn't shown anywhere but its own address.
+
+This keeps casual visitors out; it is not an account system. Anyone you give the code to can pass it
+on — replace it when that matters.
 
 ## Product categories
 
@@ -283,6 +315,23 @@ price at or under a break's amount is refused until the break is lowered.
   ([Pricing](#pricing-what-an-item-costs-and-leaves)).
 - Like prices, a change to the breaks reaches the shop page, and the orders priced from it, when the
   shop is published.
+
+## Minimum order quantity
+
+A product can need a minimum number of pieces per order — 12 shirts for a team order, say. On the
+product form, **Minimum order (pieces)**, near the quantity breaks: from 2 to 1,000, or empty for no
+minimum. It counts the way breaks do: the pieces of that product in the order, across all its sizes
+and colours, so "12" can be eight mediums and four larges. (It can be more than 50, the most on one
+line, because the sizes add up.) A quantity break below the minimum is allowed; the form notes it.
+
+- **The shop page** shows "Minimum order: 12 pieces (any sizes)" on the product. The cart shows "Add 4
+  more to reach the minimum of 12" under it, and **Place order** stays off, saying why, until every
+  product's minimum is met.
+- **The server checks it** when the order is placed and refuses one that falls short: "Club Tee has a
+  minimum of 12 pieces; this order has 8."
+- **Staff aren't refused.** A local sale, Edit items or a quote can go below the minimum; the window
+  shows "Below the shop's minimum of 12" so it's a choice, not an accident.
+- Like prices, a new minimum reaches the shop page when the shop is published.
 
 ## Copying products from another shop
 
@@ -737,6 +786,10 @@ changed once the order is paid, shipped or in a closed month, or when the invoic
 delivery fixed. Sending again keeps the same link and renews it for 60 days; the customer's choice is
 in the morning roll-up. On a Net 30 order the page shows the terms and takes the customer's PO number
 (see "Net 30 at checkout" below).
+
+Each discount code on the invoice page has a **Remove** button while the codes can still change (the same
+rule as adding one: not once the order is paid or locked); the page redraws with the new totals and says
+"Code removed." A code that made shipping free shows as "Free shipping (code SHIPFREE)".
 
 ## Customers
 

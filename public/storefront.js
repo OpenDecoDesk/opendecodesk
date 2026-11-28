@@ -362,6 +362,8 @@ async function resolveCurrentOrg(){
       adminScriptVersion_ = typeof data.adminScript === "string" ? data.adminScript : ""; return {admin:true}; }
     // Global settings → Features → Storefront is off: no shop is served here (see catalog.js).
     if(data.status === "closed") return {closed:true};
+    // A shop with an access code this visitor hasn't typed yet (migrations/0123): its name, colour and message only.
+    if(data.status === "locked") return {locked: Object.assign({orgId: data.orgId}, data.org || {})};
     if(data.status !== "ok") return null;
     return Object.assign({orgId: data.orgId, preview: data.preview === true}, data.catalog);
   }catch(e){
@@ -519,6 +521,9 @@ function render(){
 
   // Storefront switched off: the same short page on every shop address and the main one.
   if(route.view === "closed"){ currentOrgId = null; renderStorefrontOff(app, route); return; }
+
+  // A shop that asks for its access code first (migrations/0123).
+  if(route.view === "locked"){ currentOrgId = null; renderShopLocked_(app, route.shop); return; }
 
   // The server couldn't be reached (or had a passing error): not the same as an unknown address.
   if(route.view === "load-error"){ currentOrgId = null; renderLoadError(app); return; }
@@ -728,12 +733,12 @@ async function giftBuySubmit_(){
 // with carrier rates for an address — and pay the balance. Everything comes from /api/invoice; a
 // delivery choice is saved there (the fee is the server's) and the page is redrawn from its answer.
 const _inv = { token: "", data: null, pick: "", rates: [], ratesZip: "", rateIdx: -1, manual: false, addr: {}, busy: "", err: "", paidNote: false,
-  codeText: "", codeMsg: "", giftText: "", giftMsg: "", giftOk: "", poText: "", poMsg: "", poOk: "" };
+  codeText: "", codeMsg: "", giftText: "", giftMsg: "", giftOk: "", poText: "", poMsg: "", poOk: "", removeMsg: "" };
 const invMoney_ = (n) => "$" + Number(n || 0).toFixed(2);
 async function renderInvoice(app, token, justPaid){
   document.title = "Invoice";
   Object.assign(_inv, { token, data: null, pick: "", rates: [], ratesZip: "", rateIdx: -1, manual: false, addr: {}, busy: "", err: "", paidNote: !!justPaid,
-    codeText: "", codeMsg: "", giftText: "", giftMsg: "", giftOk: "", poText: "", poMsg: "", poOk: "" });
+    codeText: "", codeMsg: "", giftText: "", giftMsg: "", giftOk: "", poText: "", poMsg: "", poOk: "", removeMsg: "" });
   app.innerHTML = `<div class="inv" role="status">Loading your invoice…</div>`;
   let res, data;
   try { res = await fetch("/api/invoice?token=" + encodeURIComponent(token)); data = await res.json(); }
@@ -780,9 +785,20 @@ function invDraw_(){
   const deliveryRow = cur
     ? `<tr><td>${escapeHtml(cur.label)}</td><td class="num">${cur.fee == null ? "To follow" : Number(cur.fee) > 0 ? invMoney_(cur.fee) : "Free"}</td></tr>`
     : (v.shipping > 0 ? `<tr><td>Delivery</td><td class="num">${invMoney_(v.shipping)}</td></tr>` : "");
-  // What free-shipping codes took off the shipping (migrations/0120).
+  // What free-shipping codes took off the shipping (migrations/0120), naming the code(s) that did it (phase 10:
+  // discountCodeDetails); an older answer without the details names all the codes, as before.
+  const shipCodes = Array.isArray(v.discountCodeDetails) && v.discountCodeDetails.length
+    ? v.discountCodeDetails.filter(c => c && c.freeShipping).map(c => String(c.code)) : null;
+  const freeShipNote = shipCodes ? (shipCodes.length ? " (code" + (shipCodes.length > 1 ? "s " : " ") + shipCodes.join(", ") + ")" : "")
+    : (v.discountCodes || []).length ? " (" + v.discountCodes.join(", ") + ")" : "";
   const freeShipRow = Number(v.shippingDiscount) > 0
-    ? `<tr><td>Free shipping${(v.discountCodes || []).length ? " (" + escapeHtml(v.discountCodes.join(", ")) + ")" : ""}</td><td class="num">−${invMoney_(v.shippingDiscount)}</td></tr>` : "";
+    ? `<tr><td>Free shipping${escapeHtml(freeShipNote)}</td><td class="num">−${invMoney_(v.shippingDiscount)}</td></tr>` : "";
+  // The codes on the order, each with a Remove while the order can still change (the server's canRemoveCodes).
+  const codesOn = (v.discountCodes || []).map(String).filter(Boolean);
+  const codesHtml = v.canRemoveCodes && codesOn.length && !v.paid ? `<div class="inv-addon"><div class="inv-codes" role="group" aria-label="Discount codes on this order">
+      <span>${codesOn.length > 1 ? "Codes" : "Code"} on this order:</span>
+      ${codesOn.map(c => `<span class="inv-code-chip"><span>${escapeHtml(c)}</span><button type="button" class="inv-btn second" data-inv-code-remove="${escapeHtml(c)}" aria-label="Remove code ${escapeHtml(c)}"${_inv.busy === "remove" ? " disabled" : ""}>${_inv.busy === "remove" ? "Removing…" : "Remove"}</button></span>`).join("")}
+    </div><div class="inv-err" id="invCodeRemoveMsg" role="alert">${escapeHtml(_inv.removeMsg)}</div></div>` : "";
   // Gift cards are a payment: listed as paid, and out of "Paid so far" so nothing is counted twice.
   const giftPaid = (v.giftCardPaid || []).filter(g => Number(g.amount) > 0);
   const giftRows = giftPaid.map(g => `<tr class="inv-gift"><td>Paid by ${escapeHtml(String(g.label || "gift card").replace(/^Gift card/i, "gift card"))}</td><td class="num">−${invMoney_(g.amount)}</td></tr>`).join("");
@@ -883,6 +899,7 @@ function invDraw_(){
           <div class="${_inv.giftOk ? "inv-detail" : "inv-err"}" id="invGiftMsg" role="alert">${escapeHtml(_inv.giftMsg)}</div></div>` : ""}
       </div>` : "";
     payHtml = `${_inv.paidNote ? `<div class="inv-banner inv-wait" role="status">Thanks — your payment is being confirmed. This page will update in a moment.</div>` : ""}
+      ${codesHtml}
       ${addOnHtml}
       ${wait ? `<p class="inv-detail" style="font-size:14px;">Choose how you'd like to get your order above — the total depends on it — then pay here.</p>` : ""}
       ${rushShort}
@@ -990,6 +1007,7 @@ function invWire_(){
   const save = document.getElementById("invSaveDelivery"); if (save) save.onclick = invSaveDelivery_;
   const card = document.getElementById("invPayCard"); if (card) card.onclick = invPayCard_;
   const codeBtn = document.getElementById("invCodeBtn"); if (codeBtn) codeBtn.onclick = () => invAddOn_("applyCode");
+  document.querySelectorAll("[data-inv-code-remove]").forEach(b => { b.onclick = () => invRemoveCode_(b.getAttribute("data-inv-code-remove")); });
   const giftBtn = document.getElementById("invGiftBtn"); if (giftBtn) giftBtn.onclick = () => invAddOn_("applyGiftCard");
   const codeBox = document.getElementById("invCode");
   if (codeBox) { codeBox.oninput = () => { _inv.codeText = codeBox.value; }; codeBox.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); invAddOn_("applyCode"); } }; }
@@ -1023,6 +1041,26 @@ async function invAddOn_(action){
       invDraw_();
     }
   } catch (e) { _inv.busy = ""; setMsg("We couldn't reach the server — try again."); invDraw_(); }
+}
+// Takes a code back off the order (removeCode). The server's answer is the invoice as it is now; the page redraws and
+// says "Code removed." — focus goes to the next code's Remove, else the code box, else the card button.
+async function invRemoveCode_(code){
+  if (!code || _inv.busy) return;
+  _inv.removeMsg = ""; _inv.busy = "remove"; invDraw_();
+  try {
+    const res = await fetch("/api/invoice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: _inv.token, action: "removeCode", code }) });
+    const data = await res.json().catch(() => null);
+    _inv.busy = "";
+    if (data && data.status === "ok") {
+      announceStatus("Code removed.");
+      invApply_(data.invoice);
+      const next = document.querySelector("[data-inv-code-remove]") || document.getElementById("invCode") || document.getElementById("invPayCard");
+      if (next) try { next.focus(); } catch (_) {}
+    } else {
+      _inv.removeMsg = res.status === 429 ? "Too many tries — please wait a minute and try again." : (data && data.message && res.status < 500 ? String(data.message) : "We couldn't take that code off just now. Please try again.");
+      invDraw_();
+    }
+  } catch (e) { _inv.busy = ""; _inv.removeMsg = "We couldn't reach the server — try again."; invDraw_(); }
 }
 // Carrier rates for the typed ZIP, from the same /api/shipping the storefront uses (each rate comes
 // back signed for this shop, these items and that ZIP — that signature is what gets saved).
@@ -1208,7 +1246,8 @@ function estDiscountRows_(v){
   let rows = "";
   if (per.length > 1) rows = per.map(d => `<tr><td>Discount${d.code ? " (" + escapeHtml(d.code) + ")" : ""}</td><td class="num">−${invMoney_(Number(d.amount))}</td></tr>`).join("");
   else if (Number(v.discount) > 0) rows = `<tr><td>Discount${codes.length ? " (" + escapeHtml(codes.join(", ")) + ")" : ""}</td><td class="num">−${invMoney_(Number(v.discount))}</td></tr>`;
-  if (Number(v.shippingOff) > 0) rows += `<tr><td>Free shipping</td><td class="num">−${invMoney_(Number(v.shippingOff))}</td></tr>`;
+  const shipCodes = Array.isArray(v.shippingOffCodes) ? v.shippingOffCodes.map(String).filter(Boolean) : [];
+  if (Number(v.shippingOff) > 0) rows += `<tr><td>Free shipping${shipCodes.length ? " (code" + (shipCodes.length > 1 ? "s " : " ") + escapeHtml(shipCodes.join(", ")) + ")" : ""}</td><td class="num">−${invMoney_(Number(v.shippingOff))}</td></tr>`;
   return rows;
 }
 function estWire_(){
@@ -1481,6 +1520,62 @@ function renderStorefrontOff(app, r){
       ${business.supportEmail ? `<p style="margin-top:6px;"><a href="mailto:${escapeHtml(business.supportEmail)}" style="color:var(--accent); font-weight:600;">${escapeHtml(business.supportEmail)}</a></p>` : ""}
     </div>
   `;
+}
+
+// A shop with an access code (migrations/0123), before this visitor has typed it: the shop's name and colour, the
+// owner's message ("Ask your coach for the code") and a box for the code. Nothing else about the shop reached this
+// page. The right code sets a cookie (orders.js unlockShop) and the shop is loaded again in place; a wrong one says so
+// in the alert line and leaves the box ready for another try.
+function renderShopLocked_(app, shop){
+  const s = shop || {};
+  document.title = (s.name || bizName_()) + " — Access code";
+  app.innerHTML = `
+    <div class="org-hero" style="${orgAccentVars(s.accent)}">
+      ${s.eyebrow ? `<div class="org-eyebrow-lg">${escapeHtml(s.eyebrow)}</div>` : ""}
+      <h1>${escapeHtml(s.name || "")}</h1>
+      <div class="stitch stitch-thick"></div>
+    </div>
+    <div class="not-ready" id="shopLocked" style="${orgAccentVars(s.accent)}">
+      <div class="stitch"></div>
+      <h2 id="shopLockedTitle" tabindex="-1">This shop needs an access code</h2>
+      <p>${s.accessMessage ? escapeHtml(s.accessMessage) : "Type the code you were given to see the shop."}</p>
+      <form id="shopLockedForm" novalidate style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:flex-end;">
+        <label for="shopLockedCode" style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;font-size:13px;font-weight:600;text-align:left;">Access code
+          <input type="text" id="shopLockedCode" name="code" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" required
+            aria-describedby="shopLockedError" style="font-size:16px;padding:8px 10px;border:1px solid #ccc;border-radius:6px;min-width:0;width:220px;max-width:100%;">
+        </label>
+        <button type="submit" class="admin-btn" id="shopLockedOpen" style="background:var(--org-accent);color:var(--org-accent-ink,#fff);border-color:var(--org-accent);">Open the shop</button>
+      </form>
+      <div id="shopLockedError" role="alert" aria-live="assertive" style="margin-top:10px;min-height:1.2em;color:#b03a2e;font-size:14px;"></div>
+    </div>
+  `;
+  const form = document.getElementById("shopLockedForm"), input = document.getElementById("shopLockedCode");
+  const btn = document.getElementById("shopLockedOpen"), err = document.getElementById("shopLockedError");
+  const fail = (msg) => { err.textContent = msg; btn.disabled = false; btn.textContent = "Open the shop"; input.setAttribute("aria-invalid", "true"); input.focus(); input.select(); };
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = input.value.trim();
+    if(!code){ fail("Type the access code."); return; }
+    err.textContent = ""; btn.disabled = true; btn.textContent = "Opening…";
+    let data = null, res = null;
+    try{
+      res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ action: "unlockShop", orgId: s.orgId, code }) });
+      data = await res.json().catch(() => null);
+    }catch(x){ fail("We couldn't reach the shop — check your connection and try again."); return; }
+    if(!data || !res.ok || data.status !== "ok"){ fail((data && data.message) || "Something went wrong — please try again."); return; }
+    if(!data.ok){ fail(data.message || "That code isn't right."); return; }
+    // The cookie is set: load the shop itself now.
+    const resolved = await resolveCurrentOrg();
+    if(resolved && resolved.locked){ fail("Your browser didn't keep the code. Allow cookies for this site, then try again."); return; }
+    if(!resolved || resolved.error || resolved.closed || resolved.admin){ window.location.reload(); return; }
+    currentOrg = resolved;
+    route = {view:"org", org: currentOrg.orgId};
+    render();
+    const h = document.querySelector("#app h1, h1");
+    if(h){ if(!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1"); h.focus(); }
+  });
+  input.focus();
 }
 
 // When the shop stops taking orders (ms): the catalog's orderClosesAt — 11:59:59 pm on the deadline day in the
@@ -1807,6 +1902,7 @@ function renderProductRow(p, org){
       ${decorationsHtml_(p)}
       ${imageRow}
       ${featureList}
+      ${minQtyHtml_(p)}
       ${qtyBreaksHtml_(p)}
       ${isSized ? `<div class="product-controls">${sizeOptions}</div>` : ""}
       ${personalizeRow}
@@ -1890,6 +1986,7 @@ function renderConfigurableProduct(p, org){
       ${decorationsHtml_(p)}
       ${imageRow}
       ${featureList}
+      ${minQtyHtml_(p)}
       ${qtyBreaksHtml_(p)}
       ${colors.length ? `<div class="cfg-field-label">Garment color</div>${swatches}` : swatches}
       ${(p.colorGroups || []).length ? `<div class="cfg-color-note" style="font-size:12px;color:var(--ink-soft);margin-top:4px;">Some colors are priced differently — the price follows the color you pick.</div>` : ""}
@@ -2227,6 +2324,36 @@ function cartNextBreakHtml_(c, idx, pieces){
   const next = qtyBreaksOf_(cartProducts_().find(p => p.id === c.productId)).find(b => Number(b.minQty) > have);
   if(!next) return "";
   return `<small class="qty-break-next">Add ${Number(next.minQty) - have} more ${escapeHtml(c.name)} for $${Number(next.off).toFixed(2)} off each.</small>`;
+}
+// ---- Minimum order quantity (migrations/0123) ----
+// A product's minimum comes with the catalog as `minQty` (only when it has one): the fewest pieces of it one order may
+// have, counted like a quantity break — every size, color and design line of it together. The cart holds Place order
+// until each one is met; the server refuses the order below it anyway.
+function minQtyOf_(p){ const n = Number(p && p.minQty); return p && p.minQty != null && Number.isInteger(n) && n >= 2 ? n : 0; }
+// On the product card: "Minimum order: 12 pieces (any sizes)". Empty without a minimum.
+function minQtyHtml_(p){
+  const m = minQtyOf_(p);
+  return m ? `<div class="min-qty-note" style="font-size:13px;font-weight:600;margin:8px 0 4px;">Minimum order: ${m} pieces (any sizes)</div>` : "";
+}
+// The cart's products under their minimum: [{ productId, name, min, have }], in cart order.
+function cartMinShort_(){
+  const pieces = cartPiecesByProduct_(), products = cartProducts_(), out = [];
+  for(const [pid, have] of pieces){
+    const p = products.find(x => x.id === pid), m = minQtyOf_(p);
+    if(m && have < m) out.push({ productId: pid, name: (p && p.name) || (cart.find(c => c.productId === pid) || {}).name || "This item", min: m, have });
+  }
+  return out;
+}
+// Under a cart line, on the product's last line only: "Add 4 more to reach the minimum of 12".
+function cartMinLineHtml_(c, idx, pieces){
+  if(idx !== cart.map(x => x.productId).lastIndexOf(c.productId)) return "";
+  const m = minQtyOf_(cartProducts_().find(p => p.id === c.productId)), have = pieces.get(c.productId) || 0;
+  return m && have < m ? `<small class="min-qty-short" style="color:#92400e;">Add ${m - have} more to reach the minimum of ${m}</small>` : "";
+}
+// Why Place order is held, in words ("" when every minimum is met).
+function cartMinReason_(){
+  const s = cartMinShort_()[0];
+  return s ? `${s.name} has a minimum of ${s.min} pieces — add ${s.min - s.have} more to place your order.` : "";
 }
 function changeCartQty_(idx, delta){
   const c = cart[idx]; if(!c) return;
@@ -3335,13 +3462,23 @@ function cartSummaryText(){
 // for display — the order's real figure is the server's (saveOrder returns it).
 // `discount` (dollars, a discount code's): comes off the taxable goods in proportion, as the server takes the
 // discount's tax share (its taxable part, taxed at the rate).
-function cartTax_(org, delivery, rushFee, discount){
-  const rate = Number(org && org.salesTaxRate) || 0;
-  if(!org || org.salesTaxMode !== "exclusive" || !rate) return { added: false, tax: 0, outOfState: false };
-  const home = org.salesTaxJurisdiction || "";
+// The rate for where the order goes (phase 10), as the server picks it: pickup, the shop's own delivery and the home
+// state → the home rate; a ZIP in one of org.salesTaxStates (the other states the business collects in) → that
+// state's rate; any other state → none. { rate (percent), state, outOfState }.
+function cartTaxRate_(org, delivery){
+  const home = (org && org.salesTaxJurisdiction) || "", homeRate = Number(org && org.salesTaxRate) || 0;
   const shipping = delivery && (delivery.kind === "quote" || delivery.kind === "manual");
   const zipSt = shipping && isUS_() ? zipStates_(shippingZip) : [];
-  if(home && zipSt.length && !zipSt.includes(home)) return { added: true, tax: 0, outOfState: true };
+  if(!home || !zipSt.length || zipSt.includes(home)) return { rate: homeRate, state: home, outOfState: false };
+  const others = (org && org.salesTaxStates) || {};
+  const hit = zipSt.find(st => Object.prototype.hasOwnProperty.call(others, st));
+  return hit ? { rate: Number(others[hit]) || 0, state: hit, outOfState: false } : { rate: 0, state: zipSt[0], outOfState: true };
+}
+function cartTax_(org, delivery, rushFee, discount){
+  const anyOther = !!(org && org.salesTaxStates && Object.keys(org.salesTaxStates).length);
+  if(!org || org.salesTaxMode !== "exclusive" || !(Number(org.salesTaxRate) || anyOther)) return { added: false, tax: 0, outOfState: false };
+  const at = cartTaxRate_(org, delivery), rate = at.rate;
+  if(at.outOfState) return { added: true, tax: 0, outOfState: true, state: at.state };
   const bps = Math.round(rate * 100);
   let itemsCents = 0, taxableCents = 0;
   const cents = cart.reduce((sum, c) => {
@@ -3354,7 +3491,7 @@ function cartTax_(org, delivery, rushFee, discount){
   }, 0) + (org.rush && org.rush.taxable && rushFee > 0 ? Math.round(Math.round(rushFee * 100) * bps / 10000) : 0);   // a taxed rush fee
   const discountCents = Math.min(Math.round((Number(discount) || 0) * 100), itemsCents);
   const discountTaxCents = discountCents > 0 && itemsCents > 0 ? Math.round(Math.round(discountCents * taxableCents / itemsCents) * bps / 10000) : 0;
-  return { added: true, tax: Math.max(0, cents - discountTaxCents) / 100, outOfState: false };
+  return { added: true, tax: Math.max(0, cents - discountTaxCents) / 100, outOfState: false, rate, state: at.state };
 }
 // The rush fee this shop offers (org.rush from /api/catalog: its own rule, else the global one) on
 // `subtotal` dollars of merchandise: {fee, pending, text}. The server works it out the same way.
@@ -3496,6 +3633,7 @@ function renderTicket(org, orgId){
         </div>
         ${c.breakOff > 0 ? `<small class="qty-break-on">Quantity price: ${c.breakMin}+ pieces, $${Number(c.breakOff).toFixed(2)} off each</small>` : ""}
         ${cartNextBreakHtml_(c, idx, piecesOf)}
+        ${cartMinLineHtml_(c, idx, piecesOf)}
       </div>
       <div class="l-price">$${c.lineTotal.toFixed(2)}<button class="remove-x" data-action="remove" data-idx="${idx}" data-org="${orgId}" aria-label="Remove ${escapeHtml(c.name)}">&times;</button></div>
     </div>
@@ -3541,13 +3679,15 @@ function renderTicket(org, orgId){
     : `<div class="t-label">Total</div><div class="t-amount">$${grandTotal.toFixed(2)}</div>`;
   // Tax-included pricing must be disclosed to the buyer; tax added on top gets its own row in the
   // breakdown below, and a line saying so.
-  const taxWhat = `${escapeHtml(String(org.salesTaxRate))}% ${escapeHtml(org.salesTaxJurisdiction || "")}`.trim() + " sales tax";
-  const taxNote = cart.length > 0 && org.salesTaxRate && cartTax.added
+  // The rate and state for where it goes (phase 10: another state the business collects in has its own rate).
+  const taxAt = ((at) => at.outOfState ? { rate: Number(org.salesTaxRate) || 0, state: org.salesTaxJurisdiction || "", outOfState: true } : at)(cartTaxRate_(org, delivery));
+  const taxWhat = `${escapeHtml(String(taxAt.rate))}% ${escapeHtml(taxAt.state || "")}`.trim() + " sales tax";
+  const taxNote = cart.length > 0 && (org.salesTaxRate || taxAt.rate) && cartTax.added
     ? `<div class="ticket-tax-note" style="font-size:12px;opacity:.7;margin-top:4px;">${cartTax.outOfState
         ? `No ${escapeHtml(org.salesTaxJurisdiction || "")} sales tax on orders shipped to another state.`
         : `${taxWhat} is added to the listed prices${offersShipping_(org) ? "; shipping is not taxed" : (shippingCost > 0 ? "; the delivery fee is not taxed" : "")}.`}</div>`
-    : cart.length > 0 && org.salesTaxRate
-    ? `<div class="ticket-tax-note" style="font-size:12px;opacity:.7;margin-top:4px;">Prices include ${escapeHtml(String(org.salesTaxRate))}% ${escapeHtml(org.salesTaxJurisdiction || "")} sales tax${offersShipping_(org) ? "; shipping is not taxed" : (shippingCost > 0 ? "; the delivery fee is not taxed" : "")}.</div>`
+    : cart.length > 0 && taxAt.rate
+    ? `<div class="ticket-tax-note" style="font-size:12px;opacity:.7;margin-top:4px;">Prices include ${escapeHtml(String(taxAt.rate))}% ${escapeHtml(taxAt.state || "")} sales tax${offersShipping_(org) ? "; shipping is not taxed" : (shippingCost > 0 ? "; the delivery fee is not taxed" : "")}.</div>`
     : "";
 
   // When shipping is active, show a breakdown above the total line so the
@@ -3562,7 +3702,7 @@ function renderTicket(org, orgId){
         <span>$${shippingCost.toFixed(2)}</span>
       </div>` : ""}
       ${rush ? `<div class="ticket-breakdown-line"><span>Rush fee</span><span>${rush.pending ? "to follow" : "$" + rushFee.toFixed(2)}</span></div>` : ""}
-      ${cartTax.tax > 0 ? `<div class="ticket-breakdown-line ticket-tax-line"><span>Sales tax (${escapeHtml(String(org.salesTaxRate))}%)</span><span>$${cartTax.tax.toFixed(2)}</span></div>` : ""}
+      ${cartTax.tax > 0 ? `<div class="ticket-breakdown-line ticket-tax-line"><span>Sales tax (${escapeHtml(String(cartTax.rate != null ? cartTax.rate : org.salesTaxRate))}%)</span><span>$${cartTax.tax.toFixed(2)}</span></div>` : ""}
     </div>` : "";
 
   // Save the current payment selection and whatever the customer has
@@ -3614,7 +3754,8 @@ function renderTicket(org, orgId){
       <div class="form-hint" id="paymentHint">Choose how you'll pay — you'll see how to pay after you place the order.</div>`;
       })()}
       <div class="checkout-msg" id="checkoutMsg" role="alert"${checkoutMsg_ ? "" : " hidden"}>${escapeHtml(checkoutMsg_)}</div>
-      <button class="place-order-btn" id="placeOrderBtn" ${cart.length===0 ? "disabled":""} data-action="place-order" data-org="${orgId}">Place order</button>
+      ${(() => { const why = cartMinReason_(); return `${why ? `<div class="form-hint min-qty-hold" id="minQtyHold">${escapeHtml(why)}</div>` : ""}
+      <button class="place-order-btn" id="placeOrderBtn" ${cart.length===0 || why ? "disabled":""}${why ? ' aria-describedby="minQtyHold"' : ""} data-action="place-order" data-org="${orgId}">Place order</button>`; })()}
     </div>
   `;
 
@@ -3741,6 +3882,8 @@ async function placeOrder(orgId){
     return;
   }
   if(cart.length===0) return;
+  // A product under its minimum (migrations/0123): the button is held already; said again here (the server refuses it too).
+  { const why = cartMinReason_(); if(why){ checkoutError_(why); return; } }
   // Net 30 chosen while the address was being changed: ask about this address before sending it (the server decides
   // again anyway, and refuses with its own sentence).
   const net30Chosen = paymentMethod === NET30_METHOD_ && !giftAllNow;
@@ -4145,6 +4288,11 @@ function showConfirmation(orgId, order){
     const paidOrderId = params.get("orderId");
     if(params.get("stripe")) history.replaceState({}, "", window.location.pathname);
     route = {view:"closed", paid, orderId: paid ? paidOrderId : null};
+    render();
+    return;
+  }
+  if(resolved && resolved.locked){
+    route = {view:"locked", shop: resolved.locked};
     render();
     return;
   }

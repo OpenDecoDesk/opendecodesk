@@ -1,7 +1,8 @@
 # Sales tax
 
-OpenDecoDesk handles the simple case: **one rate, charged on orders in your home state.** It is a
-record-keeping aid, not tax advice — check what applies to you with your state and your accountant.
+OpenDecoDesk handles the simple cases: **one rate for your home state**, and, if you collect in other
+states too, **one rate you type for each of them.** It is a record-keeping aid, not tax advice — check
+what applies to you with your state and your accountant.
 
 **A new install collects no sales tax** until you set a rate.
 
@@ -13,6 +14,25 @@ Settings → Global settings → **Sales tax**:
 - **Home state** — the 2-letter code of the state you collect tax for. (With Region → country
   `OTHER`, it is your region's name as free text.)
 - **Prices include sales tax**, or **sales tax is added at checkout.**
+- **Other states you collect in** — only if you are registered to collect sales tax in states besides
+  your home state. **Add a state**, pick it, and type its rate (0 to 15%); **Remove** takes it off. Up to
+  50 states, each once; your home state isn't one of them. The rates are the ones you type: nothing
+  looks them up or keeps them current, so check them when a state changes its rate.
+
+### Which rate an order gets
+
+The rate comes from where the order goes:
+
+| The order | Rate |
+|---|---|
+| Pickup, or no shipping address (a shop's own delivery option, a local sale) | Home rate |
+| Shipped to your home state | Home rate |
+| Shipped to one of your other states | That state's rate |
+| Shipped to any other state | No tax (0) |
+
+The same rule applies in the cart (it shows the rate for the address typed), on the customer's invoice
+page when they choose a delivery, and when an order's address is changed afterwards. Use tax
+(below) stays at the home rate.
 
 Orders imported from another store (Orders → Import orders…) get **no** sales tax here: Etsy and
 Shopify charged their own, and the order is recorded as tax-exempt so it isn't charged twice. The
@@ -52,9 +72,10 @@ A line of an order is taxed when **all** of these are true:
    work that isn't taxable where you are. A custom line on a local sale or a quote chooses for
    itself, and so does a fee on a quote (setup, digitizing, art).
 2. **Neither the shop nor the customer is tax-exempt** (below).
-3. **The order is not shipped to another state.** An order with no shipping address — pickup, or
-   one of a shop's own delivery options — counts as in your home state. If no home state is set,
-   nothing counts as out of state.
+3. **The order is not shipped to a state you don't collect in.** An order with no shipping
+   address — pickup, or one of a shop's own delivery options — counts as in your home state. An order
+   shipped to one of your other states is taxed at that state's rate. If no home state is set, nothing
+   counts as out of state.
 
 Also:
 
@@ -122,7 +143,7 @@ Things to know:
 A quote ([shops-and-domains.md](shops-and-domains.md#quotes)) shows its tax by the same rules as a
 local sale for that customer: its product lines are taxable when the product is, its custom lines
 and fees when you ticked them, and nothing is taxed when the shop or the customer is exempt. A
-quote has no shipping address, so it counts as in your home state.
+quote has no shipping address, so it counts as in your home state and gets the home rate.
 
 - **Until it is sent**, its tax follows the current settings.
 - **Sending it keeps** the rate and whether prices include tax, as they were that moment (a rate of
@@ -175,7 +196,11 @@ for ([operations.md](operations.md#gift-cards)).
 - The totals for the period: tax collected, tax refunded, use tax, and what is due.
 - A month-by-month table laid out like a state sales and use tax return: gross sales, the amounts
   taken off for exempt shops and customers, out-of-state orders and non-taxable items, taxable sales, and tax.
-- A breakdown by month, taxable or exempt, and ship-to state.
+- A breakdown by month, taxable or exempt, and ship-to state, with the rate charged in each state.
+- **A return for each state you collect in** — your home state first, then each of the other states
+  that had sales in the period: gross sales, deductions, taxable sales, the rate and the tax, and the
+  refunds belonging to that state. File each with its own state. The CSV download has a part for each
+  state.
 
 Things to know when reading it:
 
@@ -196,8 +221,10 @@ tax. That list is for review only and is never added to the use tax due.
 
 ## What it does not do
 
-- Local (city or county) rates on top of the state rate.
-- Collecting another state's tax on orders shipped there (destination-based tax).
+- Local (city, county or district) rates on top of the state rate: each state gets one rate.
+- Looking rates up. Every rate is one you type, and it stays as typed until you change it.
+- Tracking economic nexus: it doesn't tell you when your sales into a state mean you should register
+  there. Add a state only once you are registered; orders to states you haven't added carry no tax.
 - Taxed shipping.
 - VAT or GST rules. Outside the US you still get one rate and one home region, nothing more.
 - Filing anything. The report gives you the numbers to put on your return.

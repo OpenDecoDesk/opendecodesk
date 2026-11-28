@@ -124,4 +124,5 @@ export const MIGRATIONS = [
   "0120_gift_cards_multi_codes.sql",
   "0121_terms_and_own_garments.sql",
   "0122_shop_floor.sql",
+  "0123_shops_tax_home.sql",
 ];

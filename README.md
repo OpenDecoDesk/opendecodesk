@@ -44,6 +44,8 @@ and the tax and shipping features are built around a US business (see [Region](#
 - Versions of a product — short and long sleeve on one card with a toggle, each with its own sizes,
   prices, colors and blank — and copying products from one shop to another.
 - An order deadline per shop, an optional bot check (Cloudflare Turnstile), and emailed confirmations.
+- An optional access code per shop: a team or company shop shows nothing — no products, no prices —
+  until the visitor types its code.
 - Publish per shop: edits stay a draft (with a signed preview link) until that shop is published.
 - A guided setup for a new shop — one question per screen, products built from blanks — and a shop bar
   on every catalog screen.
@@ -61,7 +63,9 @@ and the tax and shipping features are built around a US business (see [Region](#
   changes from a link; an accepted quote becomes an order at the prices quoted, and its invoice can
   go out straight away.
 - Quantity breaks: a product can cost less per piece from a number of pieces up ("12+ pieces: $2.00
-  off each"), on the shop page, local sales and quotes.
+  off each"), on the shop page, local sales and quotes. A product can also need a minimum number of
+  pieces per online order, any sizes together.
+- Pickup orders get a Ready for pickup stage and an email telling the customer where to collect it.
 - Orders from another store: **Import orders…** on Orders reads an Etsy "Order Items" file, a Shopify
   orders export or a sheet of your own, matches each item to a product by SKU, and skips orders
   already imported.
@@ -114,8 +118,11 @@ and the tax and shipping features are built around a US business (see [Region](#
 - An account viewer: one account's register with a running balance and a receipt on every row. A stock
   purchase shows as one charge, as on the statement, and its paying account can be changed for the whole
   receipt at once.
-- Sales tax: one rate and home state, prices that include tax or tax added at checkout, exempt shops
-  and exempt customers, and a sales-tax report.
+- Sales tax: a home state and rate, plus any other states you collect in at rates you type, prices
+  that include tax or tax added at checkout, exempt shops and exempt customers, and a sales-tax report
+  with a return for each state.
+- A shop rate: what an hour of production costs, from your expenses, equipment, the pay of each person
+  and an optional home office share.
 - Fundraising for team, school and club shops: part of every sale goes back to the group — a percent of
   the price or an amount per piece, inside the prices, optionally said on the shop page ("$2.00 of every
   item supports Example Boosters"). A Fundraising report shows what each shop raised, what was paid out

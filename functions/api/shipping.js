@@ -28,7 +28,7 @@
 import { rateLimited, rateLimitResponse } from "../_lib/rateLimit.js";
 import { jsonResponse, fetchWithTimeout } from "../_lib/http.js";
 import { selectBox } from "../_lib/boxSize.js";
-import { getBoxPresets, getProductsByOrg, getShipFromAddress, lineQty, QTY_MESSAGE, getCategoryPackMap, getOrderInvoice, invoiceExpired } from "../_lib/db.js";
+import { getBoxPresets, getProductsByOrg, getShipFromAddress, lineQty, QTY_MESSAGE, getCategoryPackMap, getOrderInvoice, invoiceExpired, shopAccessDenied } from "../_lib/db.js";
 import { classifyHost } from "../_lib/hostConfig.js";
 import { getCatalogData } from "../_lib/catalogCache.js";
 import { signQuote, canonicalItems } from "../_lib/quoteToken.js";
@@ -118,6 +118,18 @@ export async function onRequestPost(context){
     // (localhost) may name it in the request instead.
     else if(host.kind === "root" && typeof body.org === "string" && /^(localhost|127\.0\.0\.1)$/.test(new URL(request.url).hostname)) orgId = body.org;
   }catch(e){ /* unresolved org → quotes are returned unsigned (not orderable) */ }
+
+  // A shop with an access code (migrations/0123): rates only for a visitor who has opened it — or for that shop's
+  // invoice page (a valid, unexpired invoice token for one of its orders), which is token-gated, not code-gated.
+  // (The typeof is for the older tests, which paste this file in with only some of db.js.)
+  if(orgId && typeof shopAccessDenied === "function"){
+    const denied = await shopAccessDenied(request, env, orgId);
+    if(denied){
+      const tok = /^[a-z0-9]{16,64}$/.test(String((body && body.invoiceToken) || "")) ? String(body.invoiceToken) : "";
+      const inv = tok ? await getOrderInvoice(env.DB, tok).catch(() => null) : null;
+      if(!inv || invoiceExpired(inv) || inv.orgId !== orgId) return denied;
+    }
+  }
 
   // A storefront cart (the shop is known, so its rates get signed) is rebuilt from the catalog: each
   // line is the catalog's product — its weight, its type — and the quantity, and nothing else from

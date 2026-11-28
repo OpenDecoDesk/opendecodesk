@@ -33,7 +33,7 @@ import { rateLimited, rateLimitCheck, rateLimitHit, rateLimitResponse } from "..
 import { verifyTurnstile } from "../_lib/turnstile.js";
 import { readBodyWithLimit, hasValidMagicBytes } from "../_lib/fileUpload.js";
 import { imageSize } from "../_lib/imageInfo.js";
-import { getOrgById } from "../_lib/db.js";
+import { getOrgById, shopAccessDenied } from "../_lib/db.js";
 
 export const CUSTOMER_DESIGN_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 export const CUSTOMER_DESIGN_MAX_BYTES = 10 * 1024 * 1024;
@@ -60,6 +60,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
   if (host.kind !== "locked" || !host.orgId) return fail("Not available here.", 403);
   const orgId = host.orgId;
   if (((catalog && catalog.features) || {}).storefront === false) return jsonResponse({ status: "error", feature: "storefront", message: "Online ordering isn't available here." }, 403);
+  // A shop with an access code (migrations/0123): only a visitor who has opened it.
+  { const denied = await shopAccessDenied(request, env, orgId); if (denied) return denied; }
 
   // 2. Rate limits, before any more database work: 10 a minute, and 20 stored in 48 hours (counted below, once
   // one is stored, so a refused upload doesn't use one up).

@@ -272,7 +272,7 @@ test("More than one code, through Global settings: 10% and 15% add up to 25%, an
     // The Orders page and its Payments window.
     const pm = await paymentsWindow(page, shop, order.orderId);
     await expect(orderRow(page, order.orderId).locator("td[data-discount-td]")).toHaveText(`−$30.00Codes ${p15}, ${a5}, ${p10}, ${fs}`);
-    await expect(pm).toContainText(`Free shipping (${p15}, ${a5}, ${p10}, ${fs})−$5.00`);
+    await expect(pm).toContainText(`Free shipping (code ${fs})−$5.00`);   // phase 10: only the code that made shipping free
     await expect(pm).toContainText(/Amount due\s*\$70\.00/);
     await expect(pm.locator(".pm-code-chip")).toHaveCount(4);
     await page.locator("#pmCloseBottom").click();

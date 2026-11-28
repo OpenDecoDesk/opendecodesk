@@ -1711,9 +1711,23 @@ async function handleOrdersPost_(context, listBefore = null) {
       for (const d of results || []) designs.set(Number(d.id), d);
     }
     const parse = (t) => { try { const v = JSON.parse(t || "[]"); return Array.isArray(v) ? v.slice(0, 40) : []; } catch (_) { return []; } };
+    // A design's thread colours are needles pointing at the thread list ({ needle, threadId }): each gets its thread's
+    // brand, code and name, so the ticket can print "Example 1801 Red".
+    const threadById = new Map();
+    const namedThreads = async (list) => {
+      const arr = Array.isArray(list) ? list : [];
+      const idOf = (t) => t && typeof t === "object" ? Number(t.threadId) : NaN;
+      const need = [...new Set(arr.map(idOf).filter(n => Number.isInteger(n) && n > 0 && !threadById.has(n)))];
+      if (need.length) {
+        const { results } = await env.DB.prepare(`SELECT id, brand, code, name FROM threads WHERE id IN (${inList(need.length)})`).bind(...need).all().catch(() => ({ results: [] }));
+        for (const r of results || []) threadById.set(Number(r.id), { brand: r.brand || "", code: r.code || "", name: r.name || "" });
+      }
+      return arr.map(t => threadById.has(idOf(t)) ? Object.assign({}, t, threadById.get(idOf(t))) : t);
+    };
+    for (const d of designs.values()) d.threads = await namedThreads(parse(d.threadColorsJson));
     const designView = (id, extra) => {
       const d = designs.get(Number(id));
-      return d ? { name: d.name || "", stitchCount: d.stitchCount == null ? null : Number(d.stitchCount), threadColors: parse(d.threadColorsJson), stabilizer: d.stabilizer || "", ...extra } : null;
+      return d ? { name: d.name || "", stitchCount: d.stitchCount == null ? null : Number(d.stitchCount), threadColors: d.threads, stabilizer: d.stabilizer || "", ...extra } : null;
     };
     const out = [];
     for (const it of lines) {
@@ -1731,7 +1745,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         customerOwned: !!it.customerOwned, personalized: !!it.personalized, persName: it.persName || "",
         decorations,
         productDesigns: (productDesigns.get(it.productId) || []).map(pd => designView(pd.designId, { placement: pd.placement || "" })).filter(Boolean),
-        lineDesigns: own.map(d => ({ location: d.location || "", fileName: d.machineFileName || d.designFileName || "", stitchCount: d.stitchCount, threadColors: Array.isArray(d.threadColors) ? d.threadColors.slice(0, 40) : [], notes: d.notes || "" })),
+        lineDesigns: await Promise.all(own.map(async d => ({ location: d.location || "", fileName: d.machineFileName || d.designFileName || "", stitchCount: d.stitchCount, threadColors: await namedThreads(Array.isArray(d.threadColors) ? d.threadColors.slice(0, 40) : []), notes: d.notes || "" }))),
       });
     }
     return {

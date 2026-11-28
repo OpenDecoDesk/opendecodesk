@@ -659,7 +659,7 @@
       if (a.failed) { api.announce(a.failed); cancelKb(true); return; }
       const list = okCols(a);
       if (!list.length) {
-        api.announce("Order " + a.orderId + " can't be moved from here. " + (HELD_BY[a.row.step] || "") + ". Dropped.");
+        api.announce("Order " + a.orderId + " can't be moved from here. " + (HELD_BY[a.row.step] ? HELD_BY[a.row.step] + ". " : "") + "Dropped.");
         cancelKb(true);
         return;
       }

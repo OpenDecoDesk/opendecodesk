@@ -129,7 +129,7 @@ export async function onRequestPost({ request, env }){
   // Global settings → Features → Production switched off: the admin can't queue machine jobs or ask
   // about the agent. (The agent's own polls above are left alone — they read no database, and with
   // nothing able to queue a job they simply find nothing.)
-  if(await featureIsOff(env, "production")) return featureOffResponse("production", "Production");
+  if(await featureIsOff(env, "production")) return featureOffResponse("production", "Run order and production");
 
   if(op === "status"){
     const p = await relay.status(!!body.hot);

@@ -313,8 +313,8 @@ const BY_FN = {
       "updateCapacitySettings",   // Global settings → Scheduling (phase 9)
       "saveSetupWizard"],   // Settings → Setup questions (phase 11): the draft; its Apply is saveGlobalSettingsAll
     // Set service keys (phase 11): Stripe, Shippo, Resend, Turnstile, R2, the mailbox key and the Cloudflare key, saved
-    // as Worker secrets after the password is asked again. Full only: Admin by default.
-    full: ["saveServiceKey"] },
+    // as Worker secrets after the password is asked again, and removed the same way. Full only: Admin by default.
+    full: ["saveServiceKey", "removeServiceKey"] },
   "settings.vendors": {
     read: ["vendorDirectorySearch", "vendorDirectoryEndpoints"],
     edit: ["saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks"],

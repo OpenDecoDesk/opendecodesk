@@ -590,8 +590,11 @@ says why in plain words.
   The page shows only whether each one is set, test or live, and its last four characters. The
   audit log records the same and nothing more: which service, the mode and the last four
   characters.
-- A key already set shows that state and a **Replace** button. To remove one, delete the secret on
-  the Worker in Cloudflare (the Worker's **Settings → Variables and Secrets**).
+- A key already set shows that state, a **Replace** button and a **Remove** button. Remove asks
+  you to confirm and for your password again, then deletes the key from the Worker's secrets.
+  Removing the Stripe key also removes the Stripe webhook it made; if that can't be done, the page
+  says so, and you remove it in Stripe (**Developers → Webhooks**). File storage and the mailbox
+  key have no Remove. The audit log records which service was removed.
 - **Saving a key starts a new version of the Worker.** It takes effect within seconds; the page
   waits, reads Setup status again, and shows **Ready**.
 - **The desktop version** keeps its own Shippo key and mailbox, on its own pages. Card payments

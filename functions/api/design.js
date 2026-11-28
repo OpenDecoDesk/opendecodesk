@@ -99,7 +99,7 @@ export async function onRequestPost({ request, env }) {
     // Each family of files has its own readers: passing the gate above for one family (say, digital product
     // files) mustn't sign a link to another (an order's customer photos).
     if (!mayView_(request, key)) return jsonResponse({ status: "error", message: "Your role can't do this. Ask an admin." }, 403);
-    if (productionOff && key.startsWith("designs/")) return featureOffResponse("production", "Production");
+    if (productionOff && key.startsWith("designs/")) return featureOffResponse("production", "Run order and production");
     const secret = linkSecret(env);
     if (!secret) return jsonResponse({ status: "error", message: "No signing secret configured" }, 500);
     const exp = Math.floor(Date.now() / 1000) + LINK_TTL_SECONDS;
@@ -126,7 +126,7 @@ export async function onRequestPost({ request, env }) {
   const isImage = IMAGE_TYPES[contentType] === reqExt;
   const isEmbroidery = !isImage && isEmbroideryExt(reqExt);
   const roleParam = url.searchParams.get("role") || "";
-  if (productionOff && (designId || roleParam)) return featureOffResponse("production", "Production");
+  if (productionOff && (designId || roleParam)) return featureOffResponse("production", "Run order and production");
   if (designId || roleParam) {
     // A design version's two files are role-restricted — and so are an order-specific design's
     // (a line-item upload that names a role, migrations/0032): any embroidery format, but a known

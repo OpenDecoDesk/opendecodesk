@@ -47,7 +47,7 @@ import { setupStatus, setupSummary } from "../_lib/setupStatus.js";
 import { pendingMigrations, pendingMigrationsNote } from "../_lib/migrationCheck.js";
 import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib/cloudflareSetup.js";
 // Service keys set from the app (Get started, phase 11): checked with each service, saved as Worker secrets, never in D1.
-import { serviceKeysStatus, saveServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
+import { serviceKeysStatus, saveServiceKeyValue, removeServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
 import { checkCurrentPassword } from "../_lib/adminAuth.js";
 import { getUserById } from "../_lib/db.js";
 import { rateLimited, rateLimitResponse, rateLimitCheck, rateLimitHit } from "../_lib/rateLimit.js";
@@ -729,7 +729,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "listProducts", "createProduct", "updateProduct", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion", "copyProductsFromOrg", "importProducts", "importBlanks", "getBlanksToOrder",
   "freeShippingSuggestions", "listVendors", "saveVendor", "deleteVendor", "recordRestockOrder", "cancelRestockOrder",
   "getGlobalSettings", "updateGlobalSettings", "getSetupStatus", "getCloudflareSetup", "connectCloudflare", "getMachineSettings", "updateMachineSettings",
-  "getServiceKeysStatus", "saveServiceKey",   // service keys set from the app (Get started, phase 11)
+  "getServiceKeysStatus", "saveServiceKey", "removeServiceKey",   // service keys set (and removed) from the app (Get started, phase 11)
   "getShipFromAddress", "updateShipFromAddress", "getBusinessProfile", "updateBusinessProfile",
   "getLocaleSettings", "updateLocaleSettings", "getFeatures", "updateFeatures",
   "getShopRate", "saveShopRate",
@@ -1011,7 +1011,7 @@ const NO_MONTH_ACTIONS = new Set([
   "saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
   "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
   "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
-  "saveServiceKey",   // a key saved as a Worker secret (phase 11): no month's numbers change
+  "saveServiceKey", "removeServiceKey",   // a key saved as (or removed from) a Worker secret (phase 11): no month's numbers change
   "saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "deleteVendorConnection", "deleteOrphanImages",
   "clearSystemIssues",   // Communications: the list of problems for the next roll-up
   "saveSetupWizard",   // Get started (phase 11): where the setup questions are and what was answered; Apply is saveGlobalSettingsAll
@@ -6939,7 +6939,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       const host = new URL(request.url).hostname;
       return jsonResponse({ status: "ok", keys: serviceKeysStatus(env, { hostname: host, rootDomain: env.ROOT_DOMAIN ? rootDomain(env) : "" }) });
     }
-    if (body.action === "saveServiceKey") {
+    if (body.action === "saveServiceKey" || body.action === "removeServiceKey") {
+      const removing = body.action === "removeServiceKey";
       const service = String(body.service || "");
       if (!SERVICE_KEY_SERVICES.includes(service)) return jsonResponse({ status: "error", message: "Unknown service." }, 400);
       if (isDesktopEdition(env)) return jsonResponse({ status: "error", code: "desktop", message: "On the desktop edition, keys are set in the desktop program, not here." }, 403);
@@ -6953,6 +6954,19 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (wrongPassword) return wrongPassword;
       const host = new URL(request.url).hostname;
       const root = env.ROOT_DOMAIN ? rootDomain(env) : "";
+      // Remove: the Worker secret(s) deleted through the Cloudflare key (Stripe's webhook endpoint too, best effort).
+      if (removing) {
+        let gone;
+        try {
+          gone = await removeServiceKeyValue(env, { service, hostname: host, adminHost: root ? adminSubdomains(env)[0] + "." + root : "" });
+        } catch (e) {
+          if (!e || !e.userFacing) console.error("removeServiceKey failed:", service, e && e.name);
+          return jsonResponse({ status: "error", code: (e && e.code) || null, message: e && e.userFacing ? e.message : "Couldn't reach Cloudflare. Try again in a minute." },
+            e && e.userFacing ? (e.code === "timeout" ? 504 : 400) : 502);
+        }
+        audit({ orgId: null, orderId: null, action: "settings.service_key_removed", detail: { service } });
+        return jsonResponse({ status: "ok", removed: gone, message: "Removed. The site stops using it within a few seconds." });
+      }
       let done;
       try {
         done = await saveServiceKeyValue(env, { service, key: body.serviceKey, siteKey: body.siteKey, from: body.from, hostname: host, rootDomain: root,

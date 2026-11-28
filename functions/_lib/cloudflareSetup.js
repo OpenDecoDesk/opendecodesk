@@ -212,6 +212,31 @@ export async function putWorkerSecrets(cfg, values, opts = {}) {
   return { saved };
 }
 
+/**
+ * deleteWorkerSecrets(cfg, [names], opts) removes each secret from this site's Worker, in the order given
+ * (DELETE /accounts/{id}/workers/scripts/{name}/secrets/{secret}). One the Worker doesn't have (404) is skipped and
+ * listed in `missing`. Each removal makes a new version of the Worker. → { removed: [names], missing: [names] }.
+ * A failure part way says which were removed (e.removed).
+ */
+export async function deleteWorkerSecrets(cfg, names, opts = {}) {
+  const f = cfTimedFetch_(opts.fetch, opts.timeoutMs);
+  if (!cfg || !cfg.token || !cfg.accountId || !cfg.service) throw setupError_("Connect your Cloudflare account first.", "needs_cloudflare");
+  for (const n of names || []) if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(n)) throw new Error("Not a setting name: " + n);
+  const worker = `/accounts/${cfg.accountId}/workers/scripts/${encodeURIComponent(cfg.service)}`;
+  const removed = [], missing = [];
+  for (const name of names || []) {
+    const r = await cfSetup_(cfg.token, "DELETE", worker + "/secrets/" + encodeURIComponent(name), null, f);
+    if (r.status === 404) { missing.push(name); continue; }
+    if (!r.ok) {
+      const e = setupError_(`Couldn't remove ${name} from this site's Worker: ${cfSetupMessage_(r)}.` + refused_(r) + (removed.length ? " Removed before it: " + removed.join(", ") + "." : "") + " Try again.", "secret_failed");
+      e.removed = removed;
+      throw e;
+    }
+    removed.push(name);
+  }
+  return { removed, missing };
+}
+
 // The account (and Worker, and zone) this site runs on, as the key sees them. On the workers.dev address the account is
 // the one whose workers.dev subdomain is in the address; on its own domain, the account with a Workers Custom Domain for
 // the address. → { accountId, service, zoneId } or null.

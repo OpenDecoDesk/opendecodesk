@@ -11,7 +11,7 @@
  * No database here. Every outside call goes through `opts.fetch` (default: the global fetch, looked up when called) with
  * a time limit, so tests can stand in for Stripe, Shippo, Resend and Cloudflare.
  */
-import { putWorkerSecrets, connectCloudflareToken, ensureR2Buckets, ensureTurnstileWidget, workersDevParts, cloudflareTokenLink } from "./cloudflareSetup.js";
+import { putWorkerSecrets, deleteWorkerSecrets, connectCloudflareToken, ensureR2Buckets, ensureTurnstileWidget, workersDevParts, cloudflareTokenLink } from "./cloudflareSetup.js";
 
 export const SERVICE_KEY_SERVICES = ["stripe", "shippo", "resend", "turnstile", "r2", "mailboxKey", "cloudflare"];
 // The events the site reads (functions/api/stripe-webhook.js; docs/accounts-and-keys.md lists the same seven).
@@ -308,4 +308,65 @@ export async function saveServiceKeyValue(env, req, opts = {}) {
   const value = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
   const { saved } = await put({ VENDOR_CREDENTIALS_KEY: value });
   return { service, mode: "", last4: "", names: saved, notes, remaining };
+}
+
+// ---- Removing a key --------------------------------------------------------------------------------------------------
+// The Worker secrets each service's Remove deletes, in order: the key that switches the service on goes first (Stripe's
+// key before its signing secret, so no card is taken that can't reach its order; Turnstile's secret before its site key,
+// so the check is never on with nothing to show). File storage and the mailbox key aren't removed here.
+export const SERVICE_KEY_SECRETS = {
+  stripe: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"],
+  shippo: ["SHIPPO_API_KEY"],
+  resend: ["RESEND_API_KEY"],
+  turnstile: ["TURNSTILE_SECRET_KEY", "TURNSTILE_SITE_KEY"],
+  cloudflare: ["CF_API_TOKEN"],
+};
+// Removes the webhook endpoints for `url` that `key` made. Best effort: → "removed" | "none" | "failed".
+async function removeStripeWebhook_(key, url, io) {
+  if (!key || !url) return { status: "none" };
+  try {
+    const f = skFetch_(io.fetch, "Stripe", io.timeoutMs);
+    const found = [];
+    let after = "";
+    for (let page = 0; page < 10; page++) {
+      const r = await stripeCall_(f, key, "GET", "/v1/webhook_endpoints?limit=100" + (after ? "&starting_after=" + encodeURIComponent(after) : ""));
+      if (!r.ok) return { status: "failed", message: skScrub_(r.message, key) };
+      const list = (r.data && r.data.data) || [];
+      for (const e of list) if (e && e.id && sameUrl_(e.url, url)) found.push(e);
+      if (!r.data.has_more || !list.length) break;
+      after = list[list.length - 1].id;
+    }
+    if (!found.length) return { status: "none" };
+    for (const e of found) {
+      const r = await stripeCall_(f, key, "DELETE", "/v1/webhook_endpoints/" + encodeURIComponent(e.id));
+      if (!r.ok && r.status !== 404) return { status: "failed", message: skScrub_(r.message, key) };
+    }
+    return { status: "removed" };
+  } catch (e) { return { status: "failed", message: (e && e.userFacing && e.message) || "Stripe couldn't be reached" }; }
+}
+
+/**
+ * removeServiceKeyValue(env, req, opts) deletes a service's key (and what goes with it) from the Worker's secrets.
+ *   req   { service, hostname, adminHost ("admin.<domain>", "" without a domain) }   opts { fetch, timeoutMs }
+ * → { service, names: [secrets removed], notes, webhook (Stripe: "removed"|"none"|"failed") }. Stripe's webhook endpoint
+ *   for this site is removed too, best effort: a note says when it couldn't be. Throws a userFacing Error otherwise.
+ */
+export async function removeServiceKeyValue(env, req, opts = {}) {
+  env = env || {}; req = req || {};
+  const service = String(req.service || "");
+  if (!SERVICE_KEY_SERVICES.includes(service)) throw skError_("Unknown service.", "unknown_service");
+  if (service === "mailboxKey") throw skError_("The mailbox key isn't removed here: without it the saved mailbox password and vendor logins can't be read.", "not_removable");
+  if (service === "r2") throw skError_("File storage isn't removed here: it holds your pictures and files. Remove the buckets in Cloudflare (R2) if you mean to.", "not_removable");
+  const cfg = skWorkerCfg_(env, req.hostname);
+  if (!cfg) throw skError_("Connect your Cloudflare account first: keys are removed from the site through it.", "needs_cloudflare");
+  const io = { fetch: opts.fetch, timeoutMs: opts.timeoutMs };
+  const oldStripe = String(env.STRIPE_SECRET_KEY || "").trim();
+  const { removed, missing } = await deleteWorkerSecrets(cfg, SERVICE_KEY_SECRETS[service], io);
+  if (!removed.length) throw skError_("There's no key saved on the site to remove. A key set in wrangler.toml is removed there.", "not_set");
+  const notes = [];
+  if (missing.length) notes.push("Not saved on the site, so left as it is: " + missing.join(", ") + ".");
+  if (service !== "stripe") return { service, names: removed, notes };
+  const hook = await removeStripeWebhook_(oldStripe, req.adminHost ? "https://" + req.adminHost + "/api/stripe-webhook" : "", io);
+  if (hook.status === "failed") notes.push("The Stripe webhook for this site couldn't be removed" + (hook.message ? " (" + hook.message + ")" : "") + ". Remove it in Stripe: Developers → Webhooks.");
+  return { service, names: removed, notes, webhook: hook.status };
 }

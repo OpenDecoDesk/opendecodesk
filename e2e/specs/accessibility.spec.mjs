@@ -24,7 +24,7 @@ const GROUPS = {
     ["accountviewer", "Account viewer", "Account viewer"], ["shoprate", "Shop rate", "Shop rate"]],
   Reports: [["audit", "Audit log", "Audit log"], ["revenue", "Revenue report", "Revenue report"], ["salestax", "Sales tax report", "Sales tax report"],
     ["cogs", "Inventory & COGS", "Inventory & COGS"], ["runreport", "Run times", "Run times"], ["books", "Periods & export", "Periods & export"]],
-  Settings: [["settings", "Global settings", "Global settings"], ["vendors", "Vendor integrations", "Vendor integrations"], ["comms", "Communications", "Communications"],
+  Settings: [["settings", "Global settings", "Global settings"], ["getstarted", "Setup questions", "Setup questions"], ["vendors", "Vendor integrations", "Vendor integrations"], ["comms", "Communications", "Communications"],
     ["orphans", "Orphaned images", "Orphaned images"], ["users", "Users", "Users"], ["security", "Security (2FA)", "Security"], ["password", "Change password", "Change password"]],
 };
 

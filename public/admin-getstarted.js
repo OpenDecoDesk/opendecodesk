@@ -415,7 +415,7 @@
     const d = S.answers.d[id] = obj(S.answers.d[id]);
     const body = DETAIL[step.page] ? DETAIL[step.page](d, ctx, step) : { html: "" };
     const keys = G.keysFor(id, ctx);
-    const link = page.anchor && /^gs-[A-Za-z]+$/.test(page.anchor) && page.anchor !== "gs-domain"
+    const link = page.anchor && /^gs-[A-Za-z]+$/.test(page.anchor)
       ? `<a href="#settings/${esc(page.anchor.slice(3))}" target="_blank" rel="noopener">Open the full settings</a>` : "";
     return {
       title: step.title,
@@ -796,6 +796,15 @@
     turnstile: { title: "Bot check (Turnstile)", what: "Keeps spam out of your shop's checkout. We make it on Cloudflare for you, or you can paste its two keys.", button: "Make it for me" },
     r2: { title: "File storage (R2)", what: "Keeps product pictures and design files. We make the storage on Cloudflare for you.", button: "Make the storage" },
   };
+  // The keys a panel can remove (the server deletes their Worker secrets). File storage and the mailbox key have none.
+  const REMOVABLE = ["stripe", "shippo", "resend", "turnstile", "cloudflare"];
+  const REMOVE_TEXT = {
+    stripe: "Card payments stop: the shop can't take cards until a key is saved again. Stripe's webhook for this site is removed too.",
+    shippo: "Shipping labels and live rates stop until a key is saved again.",
+    resend: "Email stops sending through Resend until a key is saved again.",
+    turnstile: "The bot check on your shop's checkout is switched off.",
+    cloudflare: "This site can't save or remove your other keys any more, or set up the bot check and file storage, until the key is saved again.",
+  };
   const MANUAL = "Set it by hand with npm run setup, or in Cloudflare's dashboard under the Worker's Variables and Secrets. See docs/accounts-and-keys.md.";
   function keyPanelHtml(service, ctx) {
     const t = KEY_TEXT[service] || { title: service, what: "" }, k = obj(S.keys[service]);
@@ -821,28 +830,32 @@
       ${service === "resend" ? `<label class="wiz-field" style="font-weight:400;">Send from <span class="wiz-opt">(optional, an address on your verified domain)</span><input class="wiz-input" type="email" data-key-from maxlength="200" placeholder="orders@your-domain.com"></label>` : ""}
       ${service === "cloudflare" ? `<div><a class="admin-btn admin-btn-secondary" id="gsCfLink" href="${esc(/^https:\/\/dash\.cloudflare\.com\//.test(tokenLink) ? tokenLink : "https://dash.cloudflare.com/profile/api-tokens")}" target="_blank" rel="noopener">Make the key on Cloudflare</a></div>` : ""}
       ${service === "stripe" && k.set && k.mode === "test" ? `<p class="wiz-note" style="margin:0;">You're using test keys: no real money moves. When you're ready, <button type="button" class="admin-btn admin-btn-secondary" data-key-live>Switch to live keys</button></p>` : ""}`;
+    const remove = full && k.set && !needsCf && REMOVABLE.includes(service)
+      ? `<div class="gs-key-row"><button type="button" class="admin-btn admin-btn-secondary" data-key-remove>Remove</button></div>` : "";
     return `<section class="gs-key" data-service="${esc(service)}" aria-label="${esc(t.title)}">
       <h3>${esc(t.title)}</h3><div class="gs-key-state" data-key-state>${state}</div>
-      <p class="wiz-note" style="margin:0;">${esc(t.what)}</p>${body}
+      <p class="wiz-note" style="margin:0;">${esc(t.what)}</p>${body}${remove}
       <div class="wiz-err" data-key-msg role="status" style="min-height:0;margin:0;"></div></section>`;
   }
   function wireKeyPanels(root) {
     root.querySelectorAll(".gs-key[data-service]").forEach(panel => {
       const service = panel.dataset.service;
       panel.querySelectorAll("[data-key-save]").forEach(btn => btn.addEventListener("click", () => saveKey(panel, service, btn)));
+      const rm = panel.querySelector("[data-key-remove]");
+      if (rm) rm.addEventListener("click", () => removeKey(panel, service, rm));
       const live = panel.querySelector("[data-key-live]");
       if (live) live.addEventListener("click", () => { const i = panel.querySelector("[data-key-input]"); if (i) { i.placeholder = "sk_live_…"; i.focus(); } });
       const go = panel.querySelector("[data-gs-go]");
       if (go) go.addEventListener("click", (e) => { e.preventDefault(); collectNow(); S.step = go.dataset.gsGo; saveDraft().then(draw); });
     });
   }
-  // The password, asked again before a key is saved or replaced (never kept).
-  function askPassword() {
+  // The password, asked again before a key is saved, replaced or removed (never kept).
+  function askPassword(removing) {
     return new Promise((resolve) => {
       const { ov, close } = inventoryModal_("Type your password", `<form id="gsPwForm" class="gs-pw" autocomplete="off">
-          <p style="margin:0 0 8px;font-size:14px;">To save a key, type your own password again. You stay signed in either way.</p>
+          <p style="margin:0 0 8px;font-size:14px;">To ${removing ? "remove" : "save"} a key, type your own password again. You stay signed in either way.</p>
           <label class="wiz-field" for="gsPw">Password<input class="wiz-input" type="password" id="gsPw" autocomplete="current-password"></label>
-          <div class="wiz-nav" style="border:none;padding-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="gsPwCancel">Cancel</button><button type="submit" class="admin-btn">Save the key</button></div>
+          <div class="wiz-nav" style="border:none;padding-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="gsPwCancel">Cancel</button><button type="submit" class="admin-btn">${removing ? "Remove the key" : "Save the key"}</button></div>
         </form>`, 420, { onClose: () => resolve("") });
       let done = false;
       const finish = (v) => { if (done) return; done = true; close(); resolve(v); };
@@ -902,6 +915,33 @@
     collectNow(); draw();
     const again = document.querySelector(`.gs-key[data-service="${service}"] [data-key-msg]`);
     if (again) { if (obj(keys[service]).ready) told.push("Ready."); show(again); }
+  }
+
+  // Remove: confirmed, the password asked again, then removeServiceKey deletes the key from the Worker's secrets (and,
+  // for Stripe, the webhook it made; the server says when that couldn't be done). The state is read again after.
+  async function removeKey(panel, service, btn) {
+    const msg = panel.querySelector("[data-key-msg]"), t = KEY_TEXT[service] || { title: service };
+    msg.className = "wiz-err"; msg.textContent = "";
+    if (!await askConfirm_(`Remove the key for ${t.title}?\n\n${REMOVE_TEXT[service] || ""}`, { confirmLabel: "Remove", danger: true })) return;
+    const password = await askPassword(true);
+    if (!password) return;
+    btn.disabled = true; const label = btn.textContent; btn.textContent = "Removing…";
+    const res = await postKey({ action: "removeServiceKey", service, password });
+    btn.disabled = false; btn.textContent = label;
+    if (!res.ok) { msg.textContent = (res.data && res.data.message) || "That key wasn't removed."; return; }
+    const d = res.data || {}, gone = obj(d.removed), notes = Array.isArray(gone.notes) ? gone.notes : [];
+    const told = [d.message || "Removed."];
+    if (gone.webhook === "removed") told.push("Stripe's webhook for this site is removed too.");
+    const show = (el) => { el.className = "wiz-note gs-ok"; el.innerHTML = esc(told.join(" ")) + (notes.length ? `<ul class="gs-list">${notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""); };
+    show(msg);
+    await new Promise(r => setTimeout(r, 4000));
+    if (!stillHere()) return;
+    const [keys, info] = await Promise.all([loadKeys(), loadInfo()]);
+    if (!stillHere()) return;
+    S.keys = keys; if (!info.error) S.info.ready = info.ready;
+    collectNow(); draw();
+    const again = document.querySelector(`.gs-key[data-service="${service}"] [data-key-msg]`);
+    if (again) show(again);
   }
 
   // ---- Step 4: the review, and Apply ----

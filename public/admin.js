@@ -6020,7 +6020,7 @@ function fulfillmentBadge(dateStr, order, stage){
   if(!dateStr && order && stage === "designApproved" && order.needsDesignApproval === false)
     return `<span style="font-size:11px;color:var(--ink-soft)" title="${adminFeatureOn_("designVerification") ? "No free-form personalization on this order, so no design approval is needed" : "Design approval is turned off (Global settings → Features)"}">Not needed</span>`;
   if(!dateStr && order && stage === "digitizingComplete" && order.needsDigitizing === false)
-    return `<span style="font-size:11px;color:var(--ink-soft)" title="${adminFeatureOn_("production") ? "Every product on this order already has a design, so no digitizing is needed" : "Production is turned off (Global settings → Features), so no digitizing step is asked for"}">Not needed</span>`;
+    return `<span style="font-size:11px;color:var(--ink-soft)" title="${adminFeatureOn_("production") ? "Every product on this order already has a design, so no digitizing is needed" : "Run order and production is turned off (Global settings → Features), so no digitizing step is asked for"}">Not needed</span>`;
   // A bought label isn't "shipped" — the carrier may not have it yet (the daily tracking check marks
   // it shipped on the first carrier scan). Show that state instead of a bare dash.
   if(!dateStr && order && stage === "shipped" && (order.labels || []).some(l => !l.voidedAt))
@@ -12629,9 +12629,11 @@ async function loadDomainSetup_(){
   let d;
   try { d = (await hoopApi_({ action: "getCloudflareSetup" })).cloudflare; } catch (e) { return; }
   if (!d || !d.onWorkersDev) { box.innerHTML = ""; return; }
-  if (d.hasDomain) { box.innerHTML = domainMovedHtml_(d.adminSubdomain + "." + d.rootDomain, null); return; }
+  // #settings/domain (Get started's "Open the full settings" on D0): the box is drawn after the page, so it scrolls itself.
+  const scrollHere = () => { const h = document.getElementById("gs-domain"); if (window._gScrollTo === "gs-domain" && h) { window._gScrollTo = null; if (h.scrollIntoView) h.scrollIntoView({ block: "start" }); } };
+  if (d.hasDomain) { box.innerHTML = domainMovedHtml_(d.adminSubdomain + "." + d.rootDomain, null); scrollHere(); return; }
   box.innerHTML = `<div class="admin-form domain-setup" style="max-width:none;border:1px solid #fed7aa;border-radius:6px;padding:12px 14px;margin-bottom:14px;background:#fff;color:#111;">
-    <h2 style="margin:0 0 8px;">Your domain</h2>
+    <h2 id="gs-domain" style="margin:0 0 8px;">Your domain</h2>
     <div class="admin-note" style="margin-bottom:10px;">This admin is on Cloudflare's own address for now. You can build shops and preview them, but they can take orders only once the site has its own domain: the admin moves to <b>${escapeHtml(d.adminSubdomain)}.</b><i>your domain</i>, and each shop gets <i>its name</i>.<i>your domain</i>.</div>
     <ol style="margin:0 0 10px 18px;padding:0;line-height:1.5;font-size:14px;">
       <li style="margin-bottom:8px;"><b>Put your domain on Cloudflare</b>, if it isn't already: in <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Cloudflare</a>, Domains → Add a domain. Cloudflare walks you through it; the last step is changing the domain's nameservers where you bought it. Wait until Cloudflare shows the domain as Active.</li>
@@ -12645,6 +12647,7 @@ async function loadDomainSetup_(){
     <div class="admin-error" id="cfDomainError" role="alert"></div>
     <div class="admin-note" style="margin-top:8px;">What the key can do: change this Cloudflare account's Workers, their web addresses and your domain's DNS records (and, later, file storage for pictures). It is kept as a secret on this site's Worker and never shown again. Deleting it in Cloudflare (My Profile → API Tokens) stops the site attaching new shops' addresses; nothing else breaks.</div>
   </div>`;
+  scrollHere();
 }
 async function connectDomain_(domain){
   const err = document.getElementById("cfDomainError"), btn = document.getElementById("cfConnectBtn"), choose = document.getElementById("cfDomainChoose");
@@ -12670,7 +12673,7 @@ function domainMovedHtml_(adminHost, shops){
   const url = "https://" + adminHost + "/";
   const failed = (shops || []).filter(x => !x.ok);
   return `<div class="admin-form domain-setup" style="max-width:none;border:1px solid #bbf7d0;border-radius:6px;padding:12px 14px;margin-bottom:14px;background:#fff;color:#111;">
-    <h2 style="margin:0 0 8px;">Your domain is connected</h2>
+    <h2 id="gs-domain" style="margin:0 0 8px;">Your domain is connected</h2>
     <div style="font-size:14px;line-height:1.5;">The admin's address is now <a href="${escapeHtml(url)}"><b>${escapeHtml(adminHost)}</b></a>. Open it and sign in with the same email and password. Its security certificate can take a few minutes to arrive: if the page doesn't open yet, wait and try again.</div>
     <div class="admin-note" style="margin-top:6px;">Once you have signed in there, this address (workers.dev) is switched off.${(shops || []).length ? ` ${shops.length - failed.length} of ${shops.length} shop address${shops.length === 1 ? "" : "es"} set up.` : ""}</div>
     ${failed.length ? `<div class="wiz-warn" style="margin-top:8px;">${failed.map(x => `<div><b>${escapeHtml(x.hostname)}</b>: ${escapeHtml(x.error || "not set up")}</div>`).join("")}<div style="margin-top:4px;">Fix that in Cloudflare, then open the shop's settings and click Set up domain.</div></div>` : ""}

@@ -355,7 +355,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   ok("on: a receipt link is signed", (await rView()).status === 200);
   await setF({ production: false, bookkeeping: false });
   r = await dView(`designs/1/${KEY32}.dst`);
-  ok("production off: /api/design refuses a design file's link", r.status === 403 && /^Production is turned off/.test(r.body.message));
+  ok("production off: /api/design refuses a design file's link", r.status === 403 && /^Run order and production is turned off/.test(r.body.message));
   ok("production off: …and a design version's or an order design's upload", (await dUpload("designId=1&role=machine&ext=dst")).status === 403 && (await dUpload("itemId=5&role=machine&ext=dst")).status === 403);
   ok("production off: a line item's plain attachments (part of the order) still work", (await dView(`order-files/5/${KEY32}.png`)).status === 200 && (await dUpload("itemId=5&ext=zzz")).status === 400);
   r = await rView();
@@ -370,7 +370,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     const aEnv = { ...env, AGENT_TOKEN: "t".repeat(40) };
     const call = async (op, body, token) => { const res = await agent({ env: aEnv, request: { url: "https://admin.example.com/api/agent?op=" + op, headers: hdr(token ? { "X-Agent-Token": token } : {}), json: async () => body || {} } }); return { status: res.status, body: JSON.parse(await res.text()) }; };
     r = await call("status", {});
-    ok("production off: the admin can't ask about the send-agent or queue a machine job", r.status === 403 && /^Production is turned off/.test(r.body.message) && (await call("submit", { type: "discover" })).status === 403);
+    ok("production off: the admin can't ask about the send-agent or queue a machine job", r.status === 403 && /^Run order and production is turned off/.test(r.body.message) && (await call("submit", { type: "discover" })).status === 403);
     ok("production off: the agent's own polls are left alone (they just find nothing)", (r = await call("poll", {}, aEnv.AGENT_TOKEN)).status === 200 && r.body.job === null);
     await setF({ production: true, bookkeeping: true });
     ok("on: the relay answers the admin again", (await call("status", {})).status === 200);
@@ -477,7 +477,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     // Phase 11: Get started, the setup questions (Settings → Setup questions): with any feature set, as Global settings
     "getSetupWizard", "saveSetupWizard",
     // …and the service keys it can set on the server (Stripe, Shippo, email, Turnstile, R2), with any feature set
-    "getServiceKeysStatus", "saveServiceKey",
+    "getServiceKeysStatus", "saveServiceKey", "removeServiceKey",
   ];
   const names = (text) => [...text.matchAll(/"(\w+)"/g)].map(m => m[1]);
   const mapSrc = ordersJs.match(/const FEATURE_ACTIONS = \{([\s\S]*?)\n\};/)[1];
@@ -575,7 +575,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   ok("design approval off: the Orders page has no Send verification or → Design approved, and doesn't ask for verifications", !!doc.getElementById("bulkBar") && !bulk.some(l => /Send verification|Design approved/.test(l)) &&
     bulk.some(l => /Manufactured/.test(l)) && !sent.includes("listDesignVerifications") && sent.includes("getOrders"));
   ok("production off: no → Digitizing complete either", !bulk.some(l => /Digitizing/.test(l)));
-  ok("…and a stage the server marks \"not needed\" says why", /Design approval is turned off/.test(w.fulfillmentBadge("", { needsDesignApproval: false }, "designApproved")) && /Production is turned off/.test(w.fulfillmentBadge("", { needsDigitizing: false }, "digitizingComplete")));
+  ok("…and a stage the server marks \"not needed\" says why", /Design approval is turned off/.test(w.fulfillmentBadge("", { needsDesignApproval: false }, "designApproved")) && /Run order and production is turned off/.test(w.fulfillmentBadge("", { needsDigitizing: false }, "digitizingComplete")));
   ok("bookkeeping off: the forms ask the server for no accounts", (await w.loadAccounts_()).accounts.length === 0 && !sent.includes("listAccounts"));
   // Blanks → Receive order with Bookkeeping off: the stock side of the form, nothing about money.
   await setF({ bookkeeping: false, production: false });   // on the server too, as it would be

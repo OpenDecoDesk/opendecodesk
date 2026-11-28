@@ -129,7 +129,15 @@ export async function onRequestPost(context){
     const BEYOND_MSG = (over) => "That role can do more than your own role can (" + over.slice(0, 3).join(", ") + (over.length > 3 ? ", …" : "") + "). Ask an admin.";
 
     const seesCosts = permRank(myLevels["costs.view"]) >= permRank("read");
-    const view = async (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, has2fa: !!u.totpSecret,
+    // getUserById doesn't read the rate (its columns must work before migrations/0122): read it here for a
+    // costs.view caller, so an answer after a save carries the rate just set. Before 0122 there is none.
+    const withRate_ = async (u) => {
+      if (!seesCosts || !u || u.hourlyRateCents !== undefined) return u;
+      try { const r = await env.DB.prepare("SELECT hourlyRateCents FROM users WHERE id = ?").bind(u.id).first(); return { ...u, hourlyRateCents: r ? r.hourlyRateCents : null }; }
+      catch (e) { return u; }
+    };
+    const view = async (u0) => { const u = await withRate_(u0); return viewOf_(u); };
+    const viewOf_ = async (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, has2fa: !!u.totpSecret,
       recoveryCodesLeft: recoveryCodesLeft(u), mustChangePassword: !!u.mustChangePassword, passwordUsable: await userHasUsablePassword(env, u),
       lastLoginAt: u.lastLoginAt || null, createdAt: u.createdAt,
       // A person's hourly rate (migrations/0122) is a cost: only to a role with costs.view, and only when one is set.

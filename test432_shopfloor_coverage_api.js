@@ -417,6 +417,7 @@ async function freshDb() {
     const upd = (cookie, u, extra) => A.users({ action: "update", id: u.id, name: u.name, email: u.email, ...extra }, cookie);
     let r = await upd(owner, sam, { hourlyRateCents: 1800 });
     ok("an admin sets Sam's rate: saved", r.status === 200 && r.body.status === "ok" && A.user("sam@example.com").hourlyRateCents === 1800);
+    ok("…and the answer carries the rate just set", !!r.body.user && r.body.user.hourlyRateCents === 1800);
     const au = A.audit("security.user_updated").slice(-1)[0];
     ok("…the audit has the rate", !!au && JSON.parse(au.detail).after.hourlyRateCents === 1800);
     r = await A.users({ action: "list" }, payroll);

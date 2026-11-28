@@ -56,7 +56,7 @@
   const B = () => (window.__board && typeof window.__board.showing === "function" ? window.__board : null);
   const keyOf = (orgId, orderId) => String(orgId || "") + "\u0001" + String(orderId || "");
   const now = () => new Date().toISOString();
-  const lower1 = (s) => s ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+  const lower1 = (s) => s && !/^[A-Z]{2}/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;   // "QA'd" stays as it is
   const can = (need) => !need || adminPermOk_(need);
   const half = (stage) => (FULFILLMENT_LATE_.includes(stage) ? "orders.stepsLate" : "orders.stepsEarly") + ":edit";
   const orgOf = (orgId) => (adminOrgs || []).find(o => o.orgId === orgId) || { orgId, name: orgId };
@@ -256,6 +256,8 @@
       }
     };
     walk(s0, [], [stepOf(s0)], "");
+    // Anything ahead reachable at all (a step back doesn't count: an order held at its step says what holds it).
+    const reachable = Object.values(found).some(x => x.chains.length);
     // Backward: one hop.
     for (const h of backHops(s0, row.orgId, row.orderId)) {
       const next = Object.assign({}, s0); next.items = s0.items;
@@ -267,7 +269,6 @@
       add(colKey, [{ hop: h, s: next, before: s0, step }], h.why(s0) || (!can(h.need) ? "Your role can't " + (VERB[h.id.split(":")[0]] || "do that") : ""));
     }
     const ranks = Object.fromEntries(api.steps().map((s, i) => [s, i]));
-    const reachable = Object.values(found).some(x => x.chains.length);
     const out = {};
     for (const c of cols) {
       if (c.key === from) { out[c.key] = { ok: false, here: true, why: "It's in this column", chains: [] }; continue; }
@@ -514,7 +515,7 @@
       paint();
       if (a.onReady) a.onReady();
       return a;
-    }, (e) => { if (active === a) { a.failed = (e && e.message) || "This order couldn't be read."; a.targets = {}; paint(); } return a; });
+    }, (e) => { if (active === a) { a.failed = (e && e.message) || "This order couldn't be read."; a.targets = {}; paint(); if (a.onReady) a.onReady(); } return a; });
     return a;
   }
   function putDown() { active = null; unpaint(); }
@@ -646,7 +647,7 @@
     api.announce("Picked up order " + a.orderId + ". Checking where it can go…");
     a.onReady = () => {
       if (kb !== a) return;
-      if (a.failed) { api.announce(a.failed); cancelKb(); return; }
+      if (a.failed) { api.announce(a.failed); cancelKb(true); return; }
       const list = okCols(a);
       if (!list.length) {
         api.announce("Order " + a.orderId + " can't be moved from here. " + (HELD_BY[a.row.step] || "") + ". Dropped.");

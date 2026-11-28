@@ -162,7 +162,7 @@ const callsOf = (cf) => cf.calls.map(c => c.method + " " + c.path + c.search);
     "Couldn't find this site's Worker on Cloudflare: Authentication error. Make the key again with the button on this page: it asks for exactly the permissions needed." && cf.puts.length === 0);
   cf = cloudflare(); cf.rules.push({ method: "GET", re: /\/settings$/, fn: () => reply(404, null, [{ message: "This Worker does not exist on your account." }, { message: "" }, { message: "Check its name." }]) });
   a = await tryIt(() => S.putWorkerSecrets(cfg, { SHIPPO_API_KEY: "test-key-for-stub-1" }, { fetch: cf.fetch }));
-  ok("…a Worker that isn't there: Cloudflare's messages joined, and no make-the-key-again hint", a.e.message === "Couldn't find this site's Worker on Cloudflare: This Worker does not exist on your account.; Check its name.." && cf.puts.length === 0);
+  ok("…a Worker that isn't there: Cloudflare's messages joined, ending in one full stop, and no make-the-key-again hint", a.e.message === "Couldn't find this site's Worker on Cloudflare: This Worker does not exist on your account.; Check its name." && cf.puts.length === 0);
 
   cf = cloudflare(); let putN = 0;
   cf.rules.push({ method: "PUT", re: /\/secrets$/, fn: () => (++putN === 2 ? reply(500, null, []) : null) });

@@ -640,8 +640,8 @@ const copy = (v) => JSON.parse(JSON.stringify(v));
     ok("Done: Added Machine C and Needles", /Added: Machine C, Needles\./.test(text(".wiz-body")));
     ok("…Not added: Backing, with no reason given (none came back)", /Settings are saved\. Not added: Backing\. Try again$/.test(text(".wiz-body .wiz-warn")));
     const notes = sentOf("saveSetupWizard").filter(b => b.state && b.state.created && "s:needles" in b.state.created);
-    ok("a record saved with no id back is noted as made (true) in the created list the page sends; the failed one isn't",
-      notes.length > 0 && notes.every(b => b.state.created["s:needles"] === true && !("s:backing" in b.state.created) && typeof b.state.created.dup1 === "number"));
+    ok("a record saved with no id back is noted as made (\"made\", which the server keeps; true it refuses) in the created list the page sends; the failed one isn't",
+      notes.length > 0 && notes.every(b => b.state.created["s:needles"] === "made" && !("s:backing" in b.state.created) && typeof b.state.created.dup1 === "number"));
     ok("the machine's id is kept in the saved draft", typeof wizard().created.dup1 === "number" && !("s:backing" in wizard().created));
 
     // The answer's settings, kept by the page: features onto switches that were never read, the decoration list as a

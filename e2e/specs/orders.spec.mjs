@@ -80,6 +80,9 @@ test("an order walks every fulfillment step to completed", async ({ page, api })
   await api("saveVendor", { vendor: { name: vendor, forBlanks: true } });
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
+  // A shipping address, so the order ships (an order with none is a pickup order: Ready for pickup instead of shipped).
+  await api("setShippingInfo", { org: shop.orgId, orderId: id, totalWeightOz: 0, shippingCost: 0, shippingMethod: "",
+    shippingAddress: { name: "Casey Customer", line1: "1 Example Way", line2: "", city: "Sampletown", state: "CA", zip: "90001", country: "US" } });
   await ordersPage(page, shop);
   await markPaidThroughPage(page, id);
 

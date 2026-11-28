@@ -152,7 +152,7 @@ test("Shop settings: a shop that unticks Payment on delivery gets no button whil
 });
 
 // ---- On an order ------------------------------------------------------------------------------------------
-test("Pay on delivery on an unpaid order: every step goes ahead to delivered, and it's completed once paid", async ({ page, api }) => {
+test("Pay on delivery on an unpaid order: every step goes ahead to picked up, and it's completed once paid", async ({ page, api }) => {
   await withGlobalPod(api, {}, async () => {
     const vendor = uniq("Test Blank Co");
     await api("saveVendor", { vendor: { name: vendor, forBlanks: true } });
@@ -191,14 +191,17 @@ test("Pay on delivery on an unpaid order: every step goes ahead to delivered, an
       await confirmOk(page);
       await expect(stageCell(page, id, field)).toContainText(/\d/);
     }
-    await pick("shipped");
-    await page.locator(".tracking-input").fill("TRACK-E2E-POD");
-    await page.getByRole("button", { name: "Mark shipped" }).click();
-    await expect(stageCell(page, id, "shippedAt")).toContainText(/\d/);
-    // Delivered: not completed, a balance is still due.
-    await pick("delivered");
+    // A pickup order (no shipping address): Ready for pickup instead of shipped, and delivered reads "Picked up".
+    await expect(stageSelect(page, id).locator("option", { hasText: /^shipped$/ })).toHaveCount(0);
+    await pick("Ready for pickup");
+    await confirmOk(page);
+    await expect(toast(page)).toContainText("Marked ready for pickup.");
+    await expect(stageCell(page, id, "deliveredAt")).toContainText(/^Ready for pickup \d/);
+    // Picked up (delivered): not completed, a balance is still due.
+    await pick("Picked up");
     await confirmOk(page);
     await expect(toast(page)).toContainText("1 delivered order can't be completed yet — a balance is still due.");
+    await expect(stageCell(page, id, "deliveredAt")).not.toContainText("Ready for pickup");
     await expect(stageCell(page, id, "deliveredAt")).toContainText(/\d/);
     await expect(actionCell(page, id).getByRole("button", { name: "Mark completed" })).toHaveCount(0);
     let o = await orderOf(api, shop, id);

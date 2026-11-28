@@ -382,7 +382,8 @@
         for (const q of qs) {
           const sel = document.querySelector(`input[name="gsQ-${q.id}"]:checked`);
           const v = sel ? sel.value : "unsure";
-          a.f[q.id] = v === "yes" ? true : v === "no" ? false : v;
+          // A choice question keeps its value ("no" on "pay when you pick up" is a choice, not false).
+          a.f[q.id] = q.kind === "choice" ? v : v === "yes" ? true : v === "no" ? false : v;
         }
       },
       wire(root) {
@@ -967,7 +968,9 @@
     S.pending = { payload, diff };
     const blocks = payload.warnings.filter(w => w.block), notes = payload.warnings.filter(w => !w.block);
     const pageLabel = (pg) => { const s = list.find(x => x.id === pg); return s ? railLabel(s) : ""; };
-    const fix = (w) => w.page && list.some(s => s.id === w.page) ? ` <a href="#getstarted/${esc(w.page)}" data-gs-go="${esc(w.page)}">Fix this${pageLabel(w.page) ? " (" + esc(pageLabel(w.page)) + ")" : ""}</a>` : "";
+    // A warning's page: that screen, or for one question ("f:quotes") the screen holding it (grouped on a computer).
+    const stepOf = (pg) => { if (!pg) return ""; const s = list[G.findStep(list, pg)]; return s && (s.id === pg || (pg.startsWith("f:") && s.kind === "questions")) ? s.id : ""; };
+    const fix = (w) => { const id = stepOf(w.page); return id ? ` <a href="#getstarted/${esc(id)}" data-gs-go="${esc(id)}">Fix this${pageLabel(id) ? " (" + esc(pageLabel(id)) + ")" : ""}</a>` : ""; };
     const sectionPage = (key) => { const p = G.DETAIL_PAGES.find(x => (x.sections || []).includes(key)); const id = p ? "d:" + p.id : key === "decoration" ? "types" : key === "features" ? "summary" : ""; return list.some(s => s.id === id) ? id : ""; };
     const L = G.liveFull(loaded.live);
     const sec = (s) => {

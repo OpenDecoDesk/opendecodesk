@@ -1,9 +1,10 @@
 // Phase 9 on the pages, end to end in a real browser: the job ticket, scanning on the Run order, the new menu and the
 // leftovers.
-//   - Print job ticket on an order's row (public/admin-jobticket.js, loaded the first time): the print block's header
+//   - Print job ticket on an order's row (public/admin-jobticket.js, loaded the first time), printed from a hidden frame
+//     holding only the ticket (never the page, which is left as it is): the ticket's header
 //     (shop, order, customer, placed and due in the business's zone, the order's barcode) and each line (product, sizes,
 //     decorations with design name, stitches and threads or ink, the line's barcode "<orderId>/<itemId>", the four boxes),
-//     no money, and the block gone after printing. The barcodes are decoded here as Code 128 (set B, checksum, stop).
+//     no money, and the frame gone after printing. The barcodes are decoded here as Code 128 (set B, checksum, stop).
 //   - The Run order: the Scan box (Enter and the Scan button), "/" to reach it, a scanner's fast keystrokes anywhere on the
 //     page (a slow typist's are not a scan), an order id or "<orderId>/<itemId>" (that line's card marked), any case,
 //     Show all, an unknown or malformed scan, an order with nothing on the Run order opened on Orders; Open order and
@@ -20,6 +21,7 @@
 // switch), so it runs alone (ALONE in e2e/playwright.config.mjs) and puts every one back at the end.
 import { test, expect, ADMIN, openAdmin, leaveAdmin, waitIdle, toast, callApi, apiContext, slug, uniq } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
+import { stubFramePrint, printFrame, framePrints, frameAfterprint } from "../lib/print-frame.mjs";
 
 test.describe.configure({ mode: "serial" });
 // The browser is in Tokyo; the business is in Chicago. Every date the pages show must be the business's.
@@ -54,11 +56,9 @@ async function ordersPage(page, shop, from) {
   }
 }
 
-// window.print() is the browser's print window: here it only counts, so the print block stays to be read until the test
-// says the printing ended (afterprint).
-async function stubPrint(page) {
-  await page.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
-}
+// print() is the browser's print window: here the print frame's only counts (e2e/lib/print-frame.mjs), so the frame
+// stays to be read until the test says the printing ended (afterprint, from the frame).
+const stubPrint = stubFramePrint;
 // Nothing focused: keys go to the page itself (as after clicking on an empty part of it).
 const offBoxes = (page) => page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
 // The pages of the menu the first time it is drawn on a page load (before anything could open a dropdown).
@@ -73,7 +73,9 @@ async function watchFirstNav(page) {
   });
 }
 const firstNav = (page) => page.evaluate(() => window.__firstNav);
-const printed = (page) => page.evaluate(() => window.__printed);
+const printed = (page) => page.evaluate(() => window.__prints.length);
+// The print frame's body: what goes to paper, and nothing else.
+const frameBody = (page) => page.frameLocator("iframe.print-frame").locator("body");
 
 // ---- Code 128, decoded from the SVG's bars ----------------------------------------------------------------------
 // The standard symbol table (bar, space, bar, space, bar, space widths; the stop has a seventh, its last bar).
@@ -203,16 +205,35 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   const asked = page.waitForRequest(r => r.url().endsWith("/api/orders") && (r.postDataJSON() || {}).action === "getJobTicket");
   await cell.getByRole("button", { name: "Print job ticket" }).click();
   expect((await asked).postDataJSON()).toMatchObject({ action: "getJobTicket", orderId: S.paid, org: S.shop.orgId });
-  const block = page.locator("#jtPrint");
-  await expect(block).toBeAttached();
+  await expect(printFrame(page)).toHaveCount(1);
   await expect.poll(() => printed(page)).toBe(1);
-  await expect(page.locator("body")).toHaveClass(/\bjt-printing\b/);
-  // On screen the block isn't shown; on paper it is the only thing.
-  await expect(block).toBeHidden();
+  // What was printed: the frame, holding only the ticket with admin.css loaded; never the page, which isn't changed.
+  const p0 = (await framePrints(page))[0];
+  expect(p0.title).toBe("Job ticket — order " + S.paid);
+  expect(p0.bodyClass).toBe("print-doc jt-print");
+  expect(p0.children).toEqual(["article.jt-ticket"]);
+  expect(p0.links.map(h => new URL(h).pathname)).toEqual(["/admin.css"]);
+  expect(p0.sheets.length).toBe(1);
+  expect(p0.sheets[0]).toBeGreaterThan(0);   // the stylesheet had loaded when it printed
+  expect(p0.inline).toBe(0);
+  expect(p0.pageClass).not.toMatch(/print/);
+  expect(p0.pageHasPrintout).toBe(false);
+  expect(await page.evaluate(() => window.__pagePrinted)).toBe(0);
+  await expect(page.locator("body")).not.toHaveClass(/print/);
+  await expect(page.locator("#jtPrint, .jt-ticket")).toHaveCount(0);
+  // The frame is hidden on the page: no size, no border, out of the tab order and away from screen readers.
+  const fr = printFrame(page);
+  await expect(fr).toHaveAttribute("aria-hidden", "true");
+  await expect(fr).toHaveAttribute("tabindex", "-1");
+  await expect(fr).toHaveAttribute("title", "Print");
+  expect(await fr.evaluate(f => { const c = getComputedStyle(f); return [c.position, f.offsetWidth, f.offsetHeight, c.borderTopWidth]; })).toEqual(["fixed", 0, 0, "0px"]);
+  // On paper the ticket shows in the frame, styled by admin.css (the frame has no size on the page, so this reads the
+  // styles rather than what is on screen), and the page around the button is untouched (no print rules needed).
   await page.emulateMedia({ media: "print" });
-  await expect(block).toBeVisible();
-  await expect(page.locator("#app")).toBeHidden();
-  await expect(nav(page)).toBeHidden();
+  const block = frameBody(page);
+  expect(await block.evaluate(b => [b.className, getComputedStyle(b).display, getComputedStyle(b.querySelector("article.jt-ticket")).display,
+    getComputedStyle(b.querySelector(".jt-head")).display, getComputedStyle(b.querySelector(".jt-ticket")).breakAfter])).toEqual(["print-doc jt-print", "block", "block", "flex", "auto"]);
+  await expect(page.locator("#app")).toBeVisible();
 
   const ticket = block.locator("article.jt-ticket");
   await expect(ticket).toHaveCount(1);
@@ -257,10 +278,12 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   // No money anywhere on it.
   await expect(block).not.toContainText("$");
 
-  // The printing ends: the block goes and the page comes back.
+  // The page's own afterprint doesn't touch the frame; the frame's (the printing ended) takes it away.
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
-  await expect(block).toHaveCount(0);
-  await expect(page.locator("body")).not.toHaveClass(/\bjt-printing\b/);
+  await expect(printFrame(page)).toHaveCount(1);
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveClass(/print/);
   await expect(page.locator("#app")).toBeVisible();
   await page.emulateMedia({ media: "screen" });
 
@@ -288,11 +311,15 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   await expect(one.locator(".jt-sizes th")).toHaveText(["S", "M", "Total"]);
   await expect(one.locator(".jt-sizes td")).toHaveText(["1", "2", "3"]);
   await expect(one.locator(".jt-muted")).toHaveText("No decoration listed.");
-  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect.poll(() => printed(page)).toBe(2);
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
   shape = "empty";
   await actionCell(page, S.paid).getByRole("button", { name: "Print job ticket" }).click();
   await expect(block.locator(".jt-ticket > .jt-muted")).toHaveText("Nothing left to make on this order.");
-  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect.poll(() => printed(page)).toBe(3);
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
   await page.unroute("**/api/orders");
   expect(await printed(page)).toBe(3);
   // The encoder refuses what a Code 128 set B barcode can't hold.
@@ -305,8 +332,9 @@ test("Print job ticket on an order's row: the header, each line with its decorat
     ? route.fulfill({ status: 404, json: { status: "error", message: "Order not found" } }) : route.fallback());
   await actionCell(page, S.paid).getByRole("button", { name: "Print job ticket" }).click();
   await expect(toast(page)).toContainText("Order not found");
-  await expect(block).toHaveCount(0);
+  await expect(printFrame(page)).toHaveCount(0);
   expect(await printed(page)).toBe(3);
+  expect(await page.evaluate(() => window.__pagePrinted)).toBe(0);
   await page.unroute("**/api/orders");
 
   // The server: the wrong shop or a bad id is refused, and Production may read a ticket.
@@ -467,11 +495,12 @@ test("Run order cards: Open order goes to the order's row on Orders; Print job t
   await expect(links.locator(".ro-ticket-btn")).toHaveText("Print job ticket");
 
   await links.locator(".ro-ticket-btn").click();
-  await expect(page.locator("#jtPrint .jt-title")).toHaveText("Job ticket — order " + S.other);
+  await expect(frameBody(page).locator(".jt-title")).toHaveText("Job ticket — order " + S.other);
   await expect.poll(() => printed(page)).toBe(1);
-  await expect(page.locator("#jtPrint .jt-facts tr", { hasText: "Due" }).locator("td")).toHaveText("12/20/2026");
-  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
-  await expect(page.locator("#jtPrint")).toHaveCount(0);
+  await expect(frameBody(page).locator(".jt-facts tr", { hasText: "Due" }).locator("td")).toHaveText("12/20/2026");
+  expect((await framePrints(page))[0].pageHasPrintout).toBe(false);
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
 
   await links.locator(".ro-open-order").click();
   await expect(page).toHaveURL(new RegExp("#orders/" + S.shop.orgId + "$"));

@@ -10,7 +10,7 @@
 //     window), the card in its new column, an Undo toast, the step set on the server. A card changed by someone else
 //     since it was drawn isn't moved ("Changed by someone else — it's now in …").
 //   - The right-click menu (and the ⋯ button) built from orderActionList_: Mark as paid (its window; the card moves
-//     on), Move to ▸ with the columns it can and can't go to, and Print job ticket (getJobTicket, the print block).
+//     on), Move to ▸ with the columns it can and can't go to, and Print job ticket (getJobTicket, its own print frame).
 //   - Keyboard move mode: Space picks a card up and says where it can go, Escape puts it down, Right chooses the next
 //     column it can go to, Enter drops it (the blank order window, then Blanks ordered); arrows move between cards.
 //   - Refresh reads the orders again (a change made elsewhere shows).
@@ -21,6 +21,7 @@
 // changes no board view. Every test uses this spec's own shop and orders, and the board is narrowed to that shop.
 import { test, expect, ADMIN, openAdmin, navTo, toast, uniq, waitIdle, apiContext, callApi } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
+import { stubFramePrint, printFrame, framePrints, frameAfterprint } from "../lib/print-frame.mjs";
 import crypto from "node:crypto";
 
 const ZONE = "America/Chicago";
@@ -379,7 +380,7 @@ test("the right-click menu: the order's actions from the Orders list, Move to �
 });
 
 test("the ⋯ button and Shift+F10 open the same menu; Print job ticket prints the order's ticket", async ({ page }) => {
-  await page.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+  await stubFramePrint(page);
   await openBoard(page);
   // From the keyboard: Shift+F10 on the card, arrows within, Escape back to the card.
   const c = card(page, S.toOrder);
@@ -406,9 +407,18 @@ test("the ⋯ button and Shift+F10 open the same menu; Print job ticket prints t
   await menu.getByRole("menuitem", { name: "Print job ticket", exact: true }).click();
   expect(sentOf(await asked)).toMatchObject({ action: "getJobTicket", orderId: S.toOrder, org: S.shop.orgId });
   await expect(page.locator(".bd-menu")).toHaveCount(0);
-  await expect(page.locator("#jtPrint article.jt-ticket .jt-title")).toHaveText("Job ticket — order " + S.toOrder);
-  await expect.poll(() => page.evaluate(() => window.__printed)).toBe(1);
-  await expect(page.locator("#jtPrint .jt-shop")).toHaveText(S.shop.name);
+  const ticket = page.frameLocator("iframe.print-frame").locator("body.print-doc > article.jt-ticket");
+  await expect(ticket.locator(".jt-title")).toHaveText("Job ticket — order " + S.toOrder);
+  await expect.poll(async () => (await framePrints(page)).length).toBe(1);
+  await expect(ticket.locator(".jt-shop")).toHaveText(S.shop.name);
+  // Only the ticket went to the printer: the board was never printed nor changed.
+  const [p0] = await framePrints(page);
+  expect(p0.children).toEqual(["article.jt-ticket"]);
+  expect(p0.pageHasPrintout).toBe(false);
+  expect(p0.pageClass).not.toMatch(/print/);
+  expect(await page.evaluate(() => window.__pagePrinted)).toBe(0);
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
 });
 
 test("the keyboard: arrows move between cards; Space picks one up and says where it can go, Escape puts it down, Right and Enter move it", async ({ page, api }) => {

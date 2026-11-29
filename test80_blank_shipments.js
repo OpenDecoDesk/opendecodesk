@@ -200,8 +200,8 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
 
   console.log("\n=== admin UI wiring ===");
   const a = read("public/admin.js");
-  ok("a Blank shipped stage + column + bulk button exist", /blankShipped:"blankShippedAt"/.test(a) &&
-    /<th>Blank Shipped<\/th>/.test(a) && /data-stage="blankShipped"/.test(a) && /\["blankShippedAt", "Blank shipped", "blankShipped"\]/.test(a));
+  ok("a Blank shipped stage + Orders Key dates row + bulk button exist", /blankShipped:"blankShippedAt"/.test(a) &&
+    /<th>Key dates<\/th>/.test(a) && /data-stage="blankShipped"/.test(a) && /\["blankShippedAt", "Blank shipped", "blankShipped"\]/.test(a));
   ok("the Blank-shipped modal adds AND edits/removes tracking numbers, each with a line-item checklist",
     /function showBlankShippedModal/.test(a) && /\+ Add tracking number/.test(a) && /class="bsItem"/.test(a) &&
     /async function blankShippedFlow_/.test(a) && /action: "addBlankShipment"/.test(a) &&

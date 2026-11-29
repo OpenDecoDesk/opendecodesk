@@ -7096,13 +7096,15 @@ function orderMoneyHtml_(o){
 // work happens. Steps not reached yet are left out; "Next" says what comes.
 function orderKeyDatesHtml_(o, org, verif){
   const ids = `data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}"`;
-  const edit = (act, title) => `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="${act}" title="${title}" aria-label="${title}">✎</button>`;
+  // Written out, not built from a value: every data-admin-* name in the admin is a literal (test249).
+  const editDate = `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDate" title="Edit order date" aria-label="Edit order date">✎</button>`;
+  const editDue = `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDueDate" title="Set due date" aria-label="Set due date">✎</button>`;
   const shipped = o.shippedAt || o.deliveredAt;
   const late = o.dueDate && !shipped && !o.completedAt && adminDay_(o.dueDate) < localToday_();
   const row = (label, value, cls) => `<div class="ot-date${cls ? " " + cls : ""}"><span class="ot-date-k">${escapeHtml(label)}</span><span>${value}</span></div>`;
   const out = [
-    row("Placed", `<span data-date-td>${escapeHtml(adminDate_(o.placedAt))}</span> ${edit("editOrderDate", "Edit order date")}`),
-    row("Due", `<span data-due-td>${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "—"}</span> ${edit("editOrderDueDate", "Set due date")}`, late ? "ot-late" : ""),
+    row("Placed", `<span data-date-td>${escapeHtml(adminDate_(o.placedAt))}</span> ${editDate}`),
+    row("Due", `<span data-due-td>${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "—"}</span> ${editDue}`, late ? "ot-late" : ""),
   ];
   if(o.receivedEmailAt) out.push(row("Order email", escapeHtml(adminDate_(o.receivedEmailAt))));
   if(o.confirmedEmailAt) out.push(row("Payment email", escapeHtml(adminDate_(o.confirmedEmailAt))));

@@ -206,7 +206,7 @@ const iso = (daysAgo, h = 12) => { const d = new Date(Date.now() - daysAgo * 864
     const fulfillmentBadge = new Function("escapeHtml", badgeSrc + "\nreturn fulfillmentBadge;")(s => String(s));
     console.log("the Shipped cell shows 'Label created — not shipped yet' for a labeled, unshipped order:",
       /Label created/.test(fulfillmentBadge("", { labels: [{ voidedAt: "" }] }, "shipped")) && !/Label created/.test(fulfillmentBadge("", { labels: [{ voidedAt: "2026-01-01" }] }, "shipped")));
-    console.log("…and is passed the order so it can:", /fulfillmentBadge\(o\.shippedAt, o, "shipped"\)/.test(adminJs));
+    console.log("…and is passed the order so it can (the Orders Key dates badge each step with its order and stage):", /fulfillmentBadge\(o\[field\], o, stage\)/.test(adminJs) && /\["shippedAt", "Shipped", "shipped"\]/.test(adminJs));
   } catch (e) {
     console.log("test66 crashed:", false);
     console.error(e);

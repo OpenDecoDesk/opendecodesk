@@ -252,7 +252,7 @@ console.log("\n=== Menu paths name menus that exist ===");
   const wrong = [];
   for (const f of files) {
     const t = read(f).replace(/\*\*/g, "").replace(/&rarr;/g, "→").replace(/\s*\n\s*(\/\/\s*)?/g, " ");
-    for (const m of t.matchAll(/\b(Tools|Security|Sales|Leads|Catalog|Production|Inventory|Finance|Reports|Settings) → ([A-Z][\w&()]*(?: [\w&()]+)*)/g)) {
+    for (const m of t.matchAll(/\b(Tools|Security|Sales|Leads|Catalog|Production|Inventory|Finance|Reports|Settings) → ([A-Z][\w&()-]*(?: [\w&()-]+)*)/g)) {
       const [, menu, rest] = m;
       if (menu === "Security" && /^2-Step/.test(rest)) continue;   // Google's own account settings
       // Another program's or site's Settings (Cloudflare, GitHub, macOS, Shippo), not the admin's menu.

@@ -242,8 +242,8 @@ shop page. The first question has three answers: **Nothing** (every piece is the
 then shows only the cards that kind of product uses.
 
 The designs under **On every piece** are stitched on every piece, *as well as* the graphic the customer
-picks, then the pick, then any personalization. Under the question, **What Run Order will do** lists
-those hoopings as last saved, worked out by the same code Run Order uses, so a pick that can't be run
+picks, then the pick, then any personalization. Under the question, **What Run order will do** lists
+those hoopings as last saved, worked out by the same code Run order uses, so a pick that can't be run
 shows here first.
 
 The **Decoration** box says how the product is decorated: one of the types switched on in Global
@@ -271,7 +271,7 @@ For a reorder QR or Printed transfer the catalog still has, it also offers (unti
 line made without it. It works on made and completed orders too: only the order's record changes, so follow
 it with **Use transfers for past orders** for the stock. On a line that already took its transfers out of
 stock, every change starts unticked. With the Run order and production feature off, the stitching parts (designs, What
-Run Order will do, and their warnings) are left out.
+Run order will do, and their warnings) are left out.
 
 ## Versions of a product
 
@@ -363,8 +363,8 @@ aren't tracked. A configurable product's colors normally come from the blanks ti
 no blank, type the colors in by name instead.
 
 A product that is made with **no blank at all** — a patch cut from twill on hand — gets **No blank
-needed** on the product form. Its order lines then skip Blank ordered / received, go to Run Order once
-paid (and the design is ready), stay off Blanks to Order, and the catalog check stops asking for a
+needed** on the product form. Its order lines then skip Blank ordered / received, go to Run order once
+paid (and the design is ready), stay off Blanks to order, and the catalog check stops asking for a
 blank link. Record its materials under Expenses as supplies.
 
 ## Customer-supplied garments
@@ -380,7 +380,7 @@ it. The line is priced like any other — the price is the decoration — and is
 stock. The customer's quote shows it as "(your garments)", and a quote's marked lines stay marked when it
 becomes an order.
 
-**No blanks, no blank cost.** A customer's own line never goes on Blanks to Order, never takes blanks out of
+**No blanks, no blank cost.** A customer's own line never goes on Blanks to order, never takes blanks out of
 stock (Mark manufactured, Use blanks from stock) and has no blank cost in cost of goods.
 
 **Checking the garments in.** Instead of its blank, the line waits for the customer's garments. In the
@@ -403,7 +403,7 @@ checked in, and **Paid, not yet run** shows "Waiting on the customer's garments"
 ## Blanks from stock
 
 Blanks come out of stock when an order's pieces are made, not when they're received. An order whose
-blanks are already on the shelf shows **In stock** on Run Order's "Paid, not yet run" list, with **Use
+blanks are already on the shelf shows **In stock** on Run order's "Paid, not yet run" list, with **Use
 from stock**; on the Orders page the stage menu has **Use blanks from stock**. Either marks the order's
 blanks ordered and received from "In stock" in one go. Stock is offered to orders soonest due first,
 and only when it covers the whole order; otherwise you're told what's short, and nothing changes.
@@ -500,7 +500,7 @@ every call to the vendor's web services — when, what, the answer or the vendor
 the full request (the password blanked) and response; logs are kept 30 days. A picture a vendor repeats on
 every color (a catalog shot) isn't taken as any one color's, and SanMar's parts each bring their own color.
 
-**Ordering blanks from a supplier** (admins): on Blanks to Order, a supplier whose connection offers
+**Ordering blanks from a supplier** (admins): on Blanks to order, a supplier whose connection offers
 PromoStandards Purchase Order gets **Order from <supplier>…**. The window checks each line's part and
 the supplier's stock, then places the order, shipped to your ship-from address (Global settings →
 Ship-from), and marks the order lines "blanks ordered" with the PO number. PO numbers start with the
@@ -513,7 +513,7 @@ or bank) in your S&S account settings first. **A supplier's test service isn't a
 placed a real order. On a test connection the PO number starts `TEST-` and the order says "TEST ORDER —
 DO NOT PROCESS OR SHIP", but a supplier's system may ignore both, so check with the supplier. **Mark
 cancelled…** records an order you cancelled with the supplier (it doesn't contact them): its lines that
-haven't shipped or arrived go back on Blanks to Order, and its shipments stop being checked.
+haven't shipped or arrived go back on Blanks to order, and its shipments stop being checked.
 
 **Brand rules:** some brands may only be resold on the supplier's terms — most only decorated, and a
 large order (100 pieces of one style by default) only after the supplier approves the logo. Catalog →
@@ -521,7 +521,7 @@ large order (100 pieces of one style by default) only after the supplier approve
 restricted — verify each with the supplier you buy it from — and per brand sets the large quantity,
 whether it must be decorated (with categories that may be sold plain), whether a large order needs
 approval, a note, and the logo concerns. A product on such a brand is flagged by the catalog check, an
-order with a large quantity of one style gets a **Supplier review** pill, and Blanks to Order marks it.
+order with a large quantity of one style gets a **Supplier review** pill, and Blanks to order marks it.
 **Price rule:** Brand rules also sets a price over MAP — dollars or percent, generally and per brand.
 The setup wizard and the product form's **Work out the prices from the blank's cost or MAP…** start a
 blank with a MAP at that price, and a price under the rule (but not under MAP) is a warning on the
@@ -535,7 +535,7 @@ A manager records the supplier's approval on the product's form, with the suppli
 **The vendor list:** every vendor box — a blank, Receive order, Import from PDF, Mark blank ordered, a
 transfer sheet, an expense — picks from one list (**Manage…** beside the box, for a manager), so one
 supplier isn't spelled two ways. Each vendor can be **For blanks** (offered where a blank's vendor is
-chosen and in Blanks to Order), carry its free shipping, or be **Hidden** (no longer offered, kept on
+chosen and in Blanks to order), carry its free shipping, or be **Hidden** (no longer offered, kept on
 its records). Records keep the vendor's name, so renaming a vendor renames every record that names it;
 a vendor can be deleted only while nothing names it. A name that isn't on the list is refused (the
 expense CSV import leaves it blank, the blank CSV import flags the row). The first upgrade builds the
@@ -544,11 +544,11 @@ list from the names already in use.
 **Reorder points and free shipping:** a supplier charges marked-up freight on a small order, so keep
 the blanks you sell most in stock and top each order up to the free-shipping amount. The blank form's
 **Keep** column is a reorder point per color and size ("keep at least N" not set aside); Blanks shows
-a chip and a **Below reorder point** filter, and Blanks to Order adds the restock under each row's
+a chip and a **Below reorder point** filter, and Blanks to order adds the restock under each row's
 count, with an **Include restock** box — change a row's restock or leave it out (✕), and ↺ puts the
 suggestion back. Restock you've already ordered (from the Order window, or **Mark as ordered**) isn't
 suggested again until it arrives. Each vendor's free shipping — a dollar amount ($0 = every order ships
-free) or a piece count, or none — is set on the vendor in the vendor list (✎ on its Blanks to Order
+free) or a piece count, or none — is set on the vendor in the vendor list (✎ on its Blanks to order
 block, or **Manage…** beside any vendor box); SanMar and S&S start at their published $200. **Get me to free shipping** fills an order up to it: reorder
 shortfalls first, then your best sellers (by the last 90 and 365 days), plus anything you add — then
 Copy / CSV, Mark as ordered, or continue to the Order window.
@@ -632,7 +632,7 @@ the product's form. It then needs no blank, no design and no shipping, and has o
   on the product). Blank means no limit. Emailed files don't use up downloads.
 - **An order of only downloads** has no stages: there's nothing to make, pack or ship. It goes from
   received to paid to completed: once it's paid, its row offers **Mark completed**, with no stage list,
-  shipping or rush. It isn't in Run Order's backlog either. An order with downloads and other items
+  shipping or rush. It isn't in Run order's backlog either. An order with downloads and other items
   goes through its stages as usual for the rest.
 - **On the order:** once it's paid, **Resend downloads** on its row emails the customer a new link, with
   the files when they fit; the old link stops working. **Downloads…** shows each file's downloads and
@@ -652,7 +652,7 @@ Managers see, on a product's form, what each item costs the shop under its price
 the blank (its vendor price, else the average cost), the card fee, sales tax, transfers (the reorder QR,
 printed transfers and the product's own **DTF / transfer cost per item**) and **Shop supplies per
 item**. Give it a **Run time** and it shows the hourly rate too (or the average of its timed runs on
-Run Order). When sales tax is added on top of your prices, the tax isn't a cost; the card fee is then
+Run order). When sales tax is added on top of your prices, the tax isn't a cost; the card fee is then
 on the price plus the tax.
 
 Global settings → **Pricing** sets the card fee, the default supplies cost and two optional targets —
@@ -685,7 +685,7 @@ Embroidery, DTF transfer, Screen print, Vinyl / heat transfer, DTG and Sublimati
 install starts with Embroidery and DTF ticked, as before, and at least one must stay ticked. Under each
 ticked type are its prices ([configuration.md](configuration.md#global-settings-in-the-admin-stored-in-the-database)).
 Product and graphic pickers, the new-product wizard, the Run order's buttons, the menus (Transfers
-follows DTF; Machines, Threads, Hoops, Machine Files and the stitch tools follow Embroidery, as well as
+follows DTF; Machines, Threads, Hoops, Machine files and the stitch tools follow Embroidery, as well as
 the Run order and production feature) and the shop page's "Embroidered / Printed (DTF) / Screen printed / Vinyl /
 DTG printed / Sublimated" labels all follow what is ticked. A type switched off is hidden from choosing,
 never from what already exists: an old product, order line or graphic still shows it, marked
@@ -999,7 +999,7 @@ offers rush, and every change is in the audit log.
 - The fee is part of what's owed. A fee still to follow never holds up paying for the rest; collect it
   afterwards, for example with Send invoice.
 - **An unpaid rush fee doesn't hold up production.** An order paid for everything except the rush fee
-  goes on to the Run order and Blanks to Order; marking it completed still needs it paid
+  goes on to the Run order and Blanks to order; marking it completed still needs it paid
   in full.
 - With a full-payment date, the invoice email (its subject too), the order-received email and the
   invoice page say plainly that without full payment by then the rush delivery date can't be
@@ -1017,7 +1017,7 @@ own design**):
 
 - **Embroidery** — you digitize the customer's image and upload the stitch file for that line (Orders
   → Edit items → Files → Order design) before Digitizing complete. The customer approves the proof
-  as for a typed-in name, and Run Order runs the stitch file you uploaded.
+  as for a typed-in name, and Run order runs the stitch file you uploaded.
 - **Transfer** — the line goes to the Run order as a DTF transfer card with the customer's image, printed as uploaded.
 - **Add-on per piece** — added to the price, like a graphic's add-on. Blank means free. A
   configurable product can set its own add-on at each location (under the location, in the product's
@@ -1028,7 +1028,7 @@ doesn't flag the product for having no design). On one with a design the custome
 **Use my own design instead**, which replaces that design on that item. A configurable product
 offers **Custom — upload your own** at each location, and the customer can use it at as many
 locations as they like. Stitched, each of those locations gets its own order design: Files shows
-an **Order design** slot per location, and each one's hooping on Run Order waits for its stitch file.
+an **Order design** slot per location, and each one's hooping on Run order waits for its stitch file.
 
 What the shop page accepts: PNG, JPG or WebP, up to 10 MB, at least 500 px on the long side and at
 most 10,000 px on either side. A transfer under 1,500 px gets a warning that it may print soft. The

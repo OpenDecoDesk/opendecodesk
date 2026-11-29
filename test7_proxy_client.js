@@ -222,7 +222,11 @@ function lastToastText(win){
   console.log("Table re-rendered to show Paid:", afterHtml.includes(">Paid<"));
   console.log("Confirmed-email column now shows a checkmark + date (mock reflects the new paid status):", afterHtml.includes("✓ 7/17/2026"));
   console.log("X1's 'Mark as paid' button is gone now that it's paid:", !adminWindow.document.querySelector('button[data-order="X1"][data-admin-action="markOrderPaid"]'));
-  console.log("X1 now shows 'Resend confirmation' instead:", !!adminWindow.document.querySelector('button[data-order="X1"][data-admin-action="resendEmail"]'));
+  // The row shows one action and a ⋯ (the board's menu); the resend is one of the order's actions there.
+  const x1 = ((adminWindow._ordersCache || {})["league-101"] || []).find(o => o.orderId === "X1");
+  const x1Org = (adminWindow.eval("adminOrgs") || []).find(o => o.orgId === "league-101") || { orgId: "league-101" };
+  console.log("X1 now offers 'Resend confirmation' instead (on its ⋯ menu):", !!x1 && adminWindow.orderActionList_(x1Org, x1, false).some(a => a.act === "resendEmail") &&
+    !!adminWindow.document.querySelector('button[data-order="X1"][data-admin-action="openOrderMenu_"]'));
   console.log("X2 (still unpaid) still has its Mark-as-paid button — only X1 changed:", !!adminWindow.document.querySelector('button[data-order^="X2"][data-admin-action="markOrderPaid"]'));
 
   console.log("\n=== Admin subdomain: 'Refresh' button re-fetches this org's orders ===");

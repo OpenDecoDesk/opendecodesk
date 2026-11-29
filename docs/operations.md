@@ -441,10 +441,10 @@ shop's minimum of 12". Details in
 
 ## The menu
 
-The row across the top of the admin, left to right: **Home**, **Run Order** (always right after Home),
+The row across the top of the admin, left to right: **Home**, **Run order** (always right after Home),
 **Sales ▾** (Orders, Gift cards, Customers), **Leads ▾** (Quotes, Discount codes, Email campaigns),
 **Manage catalog**, then the menus Catalog, Production, Inventory, Finance, Reports and Settings. Each
-menu with ▾ opens a list; on a phone the menu button opens a sheet with Home and Run Order first, then the
+menu with ▾ opens a list; on a phone the menu button opens a sheet with Home and Run order first, then the
 Sales and Leads lists, then the others. A role sees only what it can open, and a list with nothing in it
 for that role isn't shown at all (Production, for example, has no Leads menu).
 
@@ -647,7 +647,7 @@ part-way can say how many stitches it got through. On **Machines**, type a readi
 machine's own counter to set it straight.
 
 Production → **Machine maintenance** keeps a list of jobs per machine — oil the hook every 8 run hours,
-change the needles every 2 million stitches — and a log of when each was done. Run Order warns when
+change the needles every 2 million stitches — and a log of when each was done. Run order warns when
 a job on the machine is due, the morning roll-up and Communications list what's due, and the Run
 Times report shows stitches per run. It's part of the Run order and production feature.
 

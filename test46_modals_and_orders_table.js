@@ -15,7 +15,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
   const stock = src.slice(src.indexOf("async function showStockModal("), src.indexOf("function renderCreateProductForm("));
   const shared = src.match(/function inventoryModal_\(title, bodyHtml, width, opts\)\{[\s\S]*?ov\.innerHTML = `<div style="background:#fff;color:#1a1a1a;/);
   console.log("the stock window sets dark text on its white background:", /inventoryModal_\("Finished stock/.test(stock) && !!shared);
-  console.log("the stock window's button has its own visible colours:", /id="fsClose"/.test(stock) && /class="admin-btn fsCorrect"(?: data-need="[^"]*")? style="[^"]*background:#fff;color:#333/.test(stock));
+  console.log("the stock window's button has its own visible colours (the shared secondary button):", /id="fsClose"/.test(stock) && /class="admin-btn fsCorrect admin-btn-secondary[^"]*"/.test(stock));
 }
 
 // Persistent admin header: every tool page appears in one of the ADMIN_NAV_GROUPS dropdowns.

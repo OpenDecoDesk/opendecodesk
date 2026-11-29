@@ -17,6 +17,7 @@
 // playwright.config.mjs and puts both back as found (the switch starts off). Every test makes its own shop and data.
 import { test, expect, ADMIN, openAdmin, toast, uniq, slug, confirmDialog, callApi, apiContext, waitIdle } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
+import { stubFramePrint, printFrame, framePrints, frameAfterprint } from "../lib/print-frame.mjs";
 import crypto from "node:crypto";
 
 test.describe.configure({ mode: "serial" });
@@ -320,6 +321,9 @@ test("Check in garments… with a short count needs a note, then saves; the line
 });
 
 test("the print slip shows the order, the counts and the waiver (or leaves it off); with no waiver set the window says so", async ({ page, api }) => {
+  // No printer here: the slip's own print frame only counts its print() (e2e/lib/print-frame.mjs), and the slip is read
+  // in that frame while it is there.
+  await stubFramePrint(page);
   const dlg = await openCheckin(page, S.shop.orgId, S.orderId, "Garments…");
   await expect(dlg.locator("#ogLast")).toContainText("Checked in ");
   await expect(dlg.locator("#ogLast")).toContainText("Saving again replaces that count.");
@@ -327,10 +331,8 @@ test("the print slip shows the order, the counts and the waiver (or leaves it of
   await expect(rows.first().getByLabel("Received")).toHaveValue("2");
   await expect(rows.first().getByLabel("Note")).toHaveValue("One short — Example Club brings it Friday");
   await expect(dlg.locator("#ogSum")).toHaveText("2 of 3 received · 1 size not as expected");
-  // No printer here: print() is caught, and the slip is read while it is on the page.
-  await page.evaluate(() => { window.__printed = []; window.print = () => { const s = document.getElementById("ogSlipPrint"); window.__printed.push({ html: s ? s.innerText : "", printing: document.body.classList.contains("og-printing") }); }; });
   await dlg.getByRole("button", { name: "Print slip" }).click();
-  const slip = page.locator("#ogSlipPrint");
+  const slip = page.frameLocator("iframe.print-frame").locator("body.print-doc.og-print > .og-slip");
   await expect(slip).toBeAttached();
   await expect(slip.locator(".og-slip-h")).toContainText("Garment check-in");
   const facts = slip.locator(".og-slip-facts");
@@ -341,20 +343,30 @@ test("the print slip shows the order, the counts and the waiver (or leaves it of
   expect((await slip.locator(".og-slip-counts tbody td").allTextContents()).map(s => s.trim())).toEqual(["OSFA", "3", "2", "Good", "One short — Example Club brings it Friday"]);
   await expect(slip.locator(".og-slip-waiver")).toHaveText(WAIVER);
   await expect(slip).toContainText("Customer signature");
-  expect(await page.evaluate(() => window.__printed.length)).toBe(1);
-  expect(await page.evaluate(() => window.__printed[0].printing)).toBe(true);
-  // Printing over: the slip is tidied away.
-  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
-  await expect(slip).toHaveCount(0);
-  expect(await page.evaluate(() => document.body.classList.contains("og-printing"))).toBe(false);
+  await expect.poll(async () => (await framePrints(page)).length).toBe(1);
+  // Only the slip went to the printer, from its own frame: the page was never printed nor changed.
+  const [p0] = await framePrints(page);
+  expect(p0.title).toBe("Garment check-in — order " + S.orderId);
+  expect(p0.bodyClass).toBe("print-doc og-print");
+  expect(p0.children).toEqual(["div.og-slip"]);
+  expect(p0.sheets.length === 1 && p0.sheets[0] > 0).toBe(true);
+  expect(p0.pageHasPrintout).toBe(false);
+  expect(p0.pageClass).not.toMatch(/print/);
+  expect(await page.evaluate(() => window.__pagePrinted)).toBe(0);
+  await expect(page.locator("#ogSlipPrint, .og-slip")).toHaveCount(0);
+  // Printing over (the frame says so): the frame is tidied away.
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.className)).not.toMatch(/print/);
   // The waiver left off this time.
   await dlg.locator("#ogWaiver").uncheck();
   await dlg.getByRole("button", { name: "Print slip" }).click();
   await expect(slip).toBeAttached();
   await expect(slip.locator(".og-slip-waiver")).toHaveCount(0);
   await expect(slip).not.toContainText(WAIVER);
-  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
-  await expect(slip).toHaveCount(0);
+  await expect.poll(async () => (await framePrints(page)).length).toBe(2);
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
   // Close: the waiver tick was changed, so the window asks first.
   await dlg.getByRole("button", { name: "Cancel" }).click();
   await confirmDialog(page, "Discard");
@@ -367,11 +379,13 @@ test("the print slip shows the order, the counts and the waiver (or leaves it of
     await expect(d2).toContainText("No waiver line is set (Global settings → Features → Customer-supplied garments).");
     await expect(d2.locator("#ogWaiver")).toBeDisabled();
     await expect(d2.locator("#ogWaiver")).not.toBeChecked();
-    await page.evaluate(() => { window.print = () => {}; });
+    const before = (await framePrints(page)).length;   // the window opened on a fresh page load: counted afresh
     await d2.getByRole("button", { name: "Print slip" }).click();
-    await expect(page.locator("#ogSlipPrint")).toBeAttached();
-    await expect(page.locator("#ogSlipPrint .og-slip-waiver")).toHaveCount(0);
-    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await expect(slip).toBeAttached();
+    await expect(slip.locator(".og-slip-waiver")).toHaveCount(0);
+    await expect.poll(async () => (await framePrints(page)).length).toBe(before + 1);
+    await frameAfterprint(page);
+    await expect(printFrame(page)).toHaveCount(0);
     await d2.getByRole("button", { name: "Cancel" }).click();
     await expect(d2).toHaveCount(0);
   } finally {

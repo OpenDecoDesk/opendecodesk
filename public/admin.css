@@ -300,6 +300,38 @@
   .oc-actions > select, .oc-actions > span, .oc-actions > div{flex:1 1 100%; margin:0!important;}
   .oc-actions > select{font-size:15px!important; padding:9px 8px!important;}
   .oc-actions > .admin-btn{flex:1 1 calc(50% - 6px); margin:0!important; padding:10px 8px;}
+  /* The Orders table (admin.js orderRowsHtml_): one row per order, eight columns that share the page's width (a fixed
+     layout, so one long value wraps in its own cell instead of widening the whole table). */
+  .orders-table{table-layout:fixed; width:100%; min-width:980px; font-family:inherit; font-size:13px;}
+  .orders-table th{white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .orders-table td{padding:8px 8px; vertical-align:top; overflow-wrap:anywhere;}
+  .orders-table .ot-tick{width:34px; text-align:center; padding-left:4px; padding-right:2px;}
+  .orders-table th:nth-child(2){width:15%;} .orders-table th:nth-child(3){width:20%;} .orders-table th:nth-child(4){width:12%;}
+  .orders-table th:nth-child(5){width:17%;} .orders-table th:nth-child(6){width:11%;} .orders-table th:nth-child(7){width:11%;}
+  .orders-table th:nth-child(8){width:14%;}
+  .orders-table .ot-name{font-weight:600;}
+  .orders-table .ot-dim{color:var(--ink-soft); font-size:12px;}
+  .orders-table .ot-dim.mono{font-family:'IBM Plex Mono',monospace; font-size:11px;}
+  .orders-table .ot-lines{list-style:none; margin:0; padding:0;}
+  .orders-table .ot-lines li{display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px; padding:1px 0;}
+  .orders-table .ot-lines li + li{border-top:1px dashed color-mix(in srgb,var(--card-line) 50%,transparent); margin-top:3px; padding-top:4px;}
+  .orders-table .ot-line-what{flex:1 1 120px; min-width:0;}
+  .orders-table .ot-line-cancelled .ot-line-what{text-decoration:line-through; color:var(--ink-soft);}
+  .orders-table .ot-line-note{flex:1 1 100%; font-size:12px;}
+  .orders-table .ot-num{white-space:nowrap; font-variant-numeric:tabular-nums;}
+  .orders-table .ot-total{font-weight:600; font-variant-numeric:tabular-nums;}
+  .orders-table .ot-due{color:#b03a2e; font-weight:600;}
+  .orders-table .ot-dates{font-size:12px;}
+  .orders-table .ot-dates-grid{display:grid; grid-template-columns:max-content minmax(0, 1fr); column-gap:8px; line-height:1.55;}
+  .orders-table .ot-date{display:contents;}
+  .orders-table .ot-date-k{color:var(--ink-soft);}
+  .orders-table .ot-late > *, .orders-table .ot-late .ot-date-k{color:#b03a2e; font-weight:600;}
+  .orders-table .ot-ship{font-size:12px;}
+  .orders-table .ot-next-step{font-weight:600;}
+  .orders-table .ot-next-done{font-weight:400; color:var(--ink-soft);}
+  .orders-table .ot-action .oa-cell{flex-wrap:wrap;}
+  .orders-table .ot-action .oa-primary{white-space:normal; text-align:left; line-height:1.25;}
+  .orders-table .oc-icon-btn{font-size:11px; padding:0 5px; margin-left:2px;}
   /* An order's actions (admin.js adminActionCell): one primary action and ⋯ (the board's menu), on a row and a card. */
   .oa-cell{display:flex; flex-wrap:nowrap; gap:6px; align-items:center; margin-top:2px;}
   .oa-cell .oa-primary{white-space:nowrap;}

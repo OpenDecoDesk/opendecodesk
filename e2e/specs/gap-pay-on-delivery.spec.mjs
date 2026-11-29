@@ -18,7 +18,7 @@
 // API (saveGlobalSettingsAll with the payments section only) and puts the saved value back in a `finally`. Other
 // specs never save that section for real (their page Saves are refused or answered by a stub), and payment on
 // delivery adds a button only to unpaid rows of owner and manager, which no other spec counts.
-import { test, expect, openAdmin, leaveAdmin, toast, uniq, ADMIN, apiContext, callApi, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
+import { test, expect, openAdmin, leaveAdmin, toast, uniq, ADMIN, apiContext, callApi, orderAction, openOrderMenu, orderMenu, keyDate } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -64,8 +64,8 @@ const expectSteps = async (page, scope) => {
   await page.keyboard.press("Escape");
   await expect(orderMenu(page)).toHaveCount(0);
 };
-const paidCell = (page, orderId) => orderRow(page, orderId).locator("td[data-paid-td]");
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+const paidCell = (page, orderId) => orderRow(page, orderId).locator("[data-paid-td]");
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
   await expect(ok).toBeVisible();
@@ -213,12 +213,14 @@ test("Pay on delivery on an unpaid order: every step goes ahead to picked up, an
     await pick("Mark ready for pickup");
     await confirmOk(page);
     await expect(toast(page)).toContainText("Marked ready for pickup.");
-    await expect(stageCell(page, id, "deliveredAt")).toContainText(/^Ready for pickup \d/);
+    await expect(keyDate(orderRow(page, id), "Ready for pickup")).toContainText(/\d/);
+    await expect(stageCell(page, id, "readyForPickupAt")).toContainText(/\d/);
+    await expect(stageCell(page, id, "deliveredAt")).toHaveCount(0);   // not picked up yet
     // Picked up (delivered): not completed, a balance is still due.
     await pick("Mark picked up");
     await confirmOk(page);
     await expect(toast(page)).toContainText("1 delivered order can't be completed yet — a balance is still due.");
-    await expect(stageCell(page, id, "deliveredAt")).not.toContainText("Ready for pickup");
+    await expect(keyDate(orderRow(page, id), "Picked up")).toContainText(/\d/);
     await expect(stageCell(page, id, "deliveredAt")).toContainText(/\d/);
     await expectNoAction(page, actionCell(page, id), "Mark completed");
     let o = await orderOf(api, shop, id);
@@ -340,7 +342,7 @@ test("Only for local sales: no button on the row, but the Local sale window reco
     await expect(toast(page)).toContainText("Local sale recorded — ");
 
     const row = page.locator("tr[data-order]", { hasText: customer }).first();
-    await expect(row.locator("td[data-paid-td]")).toHaveText("Unpaid · on delivery");
+    await expect(row.locator("[data-paid-td]")).toHaveText("Unpaid · on delivery");
     await expectSteps(page, row.locator("td[data-action-td]"));
     await expectAction(page, row.locator("td[data-action-td]"), "Not pay on delivery");
     const made = (await api("getOrders", { org: shop.orgId })).orders.find(o => o.customerName === customer);

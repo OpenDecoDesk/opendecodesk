@@ -2,7 +2,7 @@
 // (check, Venmo, Zelle) with pickup or a delivery fee, the confirmation; a shop that isn't open and an address
 // with no shop; the invoice page a customer opens from the admin's Send invoice link; and the design approval
 // page. The shop and its products are made with the owner's API; everything tested is done through the pages.
-import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi, orderAction } from "../fixtures.mjs";
+import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi, orderAction, keyDate } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -329,8 +329,11 @@ test("design approval: the owner sends a proof, the customer approves one order 
 
   // The owner's Orders page shows both answers.
   await openOrders(admin);
-  await expect(orderRow(admin, a.orderId)).toContainText("✓ Approved");
-  await expect(orderRow(admin, b.orderId)).toContainText("⚠ Changes");
+  // A: approved — its Key dates have Design approved with the day; B: the proof row says changes were asked (and it
+  // has no Design approved).
+  await expect(keyDate(orderRow(admin, a.orderId), "Design approved")).toContainText(/\d/);
+  await expect(keyDate(orderRow(admin, b.orderId), "Proof sent")).toContainText("⚠ changes asked");
+  await expect(keyDate(orderRow(admin, b.orderId), "Design approved")).toHaveCount(0);
 });
 
 test("a broken design approval link says it's invalid", async ({ as }) => {

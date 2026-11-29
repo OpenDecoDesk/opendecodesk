@@ -95,8 +95,12 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
       && !!w.document.getElementById("ordIncludeCompleted") && !w.document.getElementById("ordIncludeCompleted").checked
       && !!w.document.getElementById("ordIncludeCancelled") && !w.document.getElementById("ordIncludeCancelled").checked;
   })());
-  console.log("All-shops table has a leading Shop column and merges both shops (completed/void/cancelled hidden by default):",
-    /^Shop/.test(w.document.querySelector("#adminPanel thead th").textContent) && allIds() === "PAID1,PART1,SHIP1,TEST-1,UNPAID1");
+  // One row per order: on All shops each row's Order cell names its shop (there is no Shop column).
+  const shopLine = (id) => { const tr = w.document.querySelector(`#adminPanel tr[data-order="${id}"]`); return tr ? [...tr.querySelectorAll("td.ot-order > .ot-dim")].map(el => el.textContent.trim()) : []; };
+  const allShopRows = () => { const trs = [...w.document.querySelectorAll("#adminPanel tbody tr[data-order]")]; return trs.length > 0 && trs.every(tr => tr.dataset.shop === "1"); };
+  console.log("All-shops table names each order's shop in its Order cell and merges both shops (completed/void/cancelled hidden by default):",
+    allShopRows() && shopLine("PAID1").includes("REC") && shopLine("UNPAID1").includes("Example League") &&
+    ![...w.document.querySelectorAll("#adminPanel thead th")].some(th => /^Shop$/.test(th.textContent.trim())) && allIds() === "PAID1,PART1,SHIP1,TEST-1,UNPAID1");
   console.log("a merged row carries its own shop (per-row action uses that shop):",
     w.document.querySelector('tr[data-order="PAID1"] .order-select').dataset.org === "rec" &&
     w.document.querySelector('tr[data-order="UNPAID1"] .order-select').dataset.org === "prime");
@@ -108,6 +112,8 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   const paintShop = async (org) => { w.renderAdminOrders(app, org); await new Promise(x => setTimeout(x, 30)); await wait(() => w.document.getElementById("ordSummaryBar") || /No orders match/.test(app.textContent)); };
   const rec = { orgId: "rec", name: "REC" }, prime = { orgId: "prime", name: "Example League" };
   await paintShop(rec);
+  console.log("a single shop's rows don't repeat the shop's name:", shopLine("PAID1").length > 0 && !shopLine("PAID1").includes("REC") &&
+    [...w.document.querySelectorAll("#adminPanel tbody tr[data-order]")].every(tr => tr.dataset.shop === "0"));
   const cancBox = () => w.document.getElementById("ordIncludeCancelled");
   console.log("single-shop view has both include boxes in the filter bar, unticked, and the bulk bar + breakdown are back:",
     !!cancBox() && !cancBox().checked && /Include cancelled/.test(cancBox().parentElement.textContent) &&
@@ -143,7 +149,8 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   w.history.replaceState(null, "", "#"); await w.adminRoute();
   console.log("the admin's home address opens Home now (test192), not Orders:", w.location.hash === "#home" && !!w.document.querySelector(".home-tile"));
   await route("#orders/all");
-  console.log("All shops is still there, at #orders/all:", w.location.hash === "#orders/all" && w.document.getElementById("ordFilterOrg").value === "" && /^Shop/.test(w.document.querySelector("#adminPanel thead th").textContent));
+  console.log("All shops is still there, at #orders/all:", w.location.hash === "#orders/all" && w.document.getElementById("ordFilterOrg").value === "" && allShopRows() &&
+    [...w.document.querySelectorAll("#adminPanel tbody tr[data-order]")].every(tr => shopLine(tr.dataset.order).some(x => x === "REC" || x === "Example League")));
   w.rerenderOrdersView(); await new Promise(x => setTimeout(x, 30)); await wait(() => w.document.getElementById("ordFilterOrg"));
   console.log("…Refresh / a filter change there stays on All shops:", w.location.hash === "#orders/all" && w.document.getElementById("ordFilterOrg").value === "");
   await route("#orders/rec");

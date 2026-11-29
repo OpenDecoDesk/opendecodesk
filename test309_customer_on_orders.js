@@ -141,8 +141,8 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   };
   const rowsOf = (id) => [...d.querySelectorAll(`#adminPanel tr[data-order="${id}"]`)];
   const cardOf = (id) => d.querySelector(`#adminPanel .order-card[data-order-card="${id}"]`);
-  // Where the order's customer name is: the table's Customer cell, or the card's heading.
-  const nameBox = (id) => cardOf(id) ? cardOf(id).querySelector(".oc-name") : (rowsOf(id)[0] ? rowsOf(id)[0].children[[...d.querySelectorAll("#adminPanel thead th")].findIndex(th => th.textContent === "Customer")] : null);
+  // Where the order's customer name is: the name line of the table row's Order cell, or the card's heading.
+  const nameBox = (id) => cardOf(id) ? cardOf(id).querySelector(".oc-name") : (rowsOf(id)[0] ? rowsOf(id)[0].querySelector("td.ot-order > .ot-name") : null);
   const nameLink = (id) => nameBox(id) && nameBox(id).querySelector("a");
   // The row's Action cell holds one primary action and a ⋯ menu; the rest of what the order offers comes from
   // orderActionList_. An order drawn on the page has its actions (the old cell's pieces, as the page's role sees them now)

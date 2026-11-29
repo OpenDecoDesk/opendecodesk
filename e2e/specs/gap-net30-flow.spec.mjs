@@ -95,7 +95,7 @@ const expectSteps = async (page, scope) => {
   await page.keyboard.press("Escape");
   await expect(orderMenu(page)).toHaveCount(0);
 };
-const paidCell = (page, orderId) => orderRow(page, orderId).locator("td[data-paid-td]");
+const paidCell = (page, orderId) => orderRow(page, orderId).locator("[data-paid-td]");
 const n30Tag = (page, orderId) => orderRow(page, orderId).locator(".n30-tag");
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");

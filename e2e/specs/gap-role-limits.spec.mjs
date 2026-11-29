@@ -9,7 +9,7 @@
 // Each refusal is checked in the page (the field read-only, the button not there) where the page offers one, at
 // the API (403), and then through the owner's API: nothing the refused request carried was written.
 // Every test makes its own shop, orders, blanks and products with unique names; nothing install-wide changes.
-import { test, expect, openAdmin, uniq, ADMIN, apiContext, callApi, orderAction } from "../fixtures.mjs";
+import { test, expect, openAdmin, uniq, ADMIN, apiContext, callApi, orderAction, balanceLine } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -93,7 +93,7 @@ test("Back office: Edit items offers no Remove on the order's lines, and a bigge
   await expect(staff.locator("#editOrderNewTotal")).toHaveText("$55.00");
   await staff.locator("#editOrderSave").click();
   await expect(staff.locator("#editOrderSave")).toHaveCount(0);
-  await expect(orderRow(staff, id).locator("td[data-balance-td]")).toHaveText("$55.00");
+  await expect(balanceLine(orderRow(staff, id))).toHaveText("$55.00 due");
 
   // The server has it: the Tee at 2, the Cap untouched, and no third line.
   const after = await orderState(api, shop, id);

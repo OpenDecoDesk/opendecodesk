@@ -17,7 +17,7 @@
 // Every test makes its own shop (codes are made for that shop only, so no other spec's checkout ever shows the box)
 // and its own codes, with this run's tag in every code, so the tests are independent of each other and of the files
 // running beside this one. No install-wide setting is changed.
-import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, user, orderAction } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, user, orderAction, balanceLine } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import fs from "node:fs";
 
@@ -212,8 +212,8 @@ test("the owner makes a percent code and a code for one person on the page; the 
   // ---- the Orders page: "Code …", the discount and the balance ------------------------------------------------
   await ordersPage(page, shop);
   const row = orderRow(page, order.orderId);
-  await expect(row.locator("td[data-discount-td]")).toHaveText(`−$4.00Code ${pct}`);
-  await expect(row.locator("td[data-balance-td]")).toHaveText("$36.00");
+  await expect(row.locator("[data-discount-td]")).toHaveText(`Discount −$4.00 Code ${pct}`);
+  await expect(balanceLine(row)).toHaveText("$36.00 due");
   const o = (await api("getOrders", { org: shop.orgId })).orders.find(x => x.orderId === order.orderId);
   expect(o).toMatchObject({ discountAmount: 4, discountNote: "Code " + pct, discountCode: pct, balanceDue: 36 });
   // 💰 Payments says it too.
@@ -399,8 +399,8 @@ test("a 100% code places an order with nothing to pay", async ({ page, api, as }
 
   await ordersPage(page, shop);
   const row = orderRow(page, order.orderId);
-  await expect(row.locator("td[data-discount-td]")).toHaveText(`−$40.00Code ${code}`);
-  await expect(row.locator("td[data-balance-td]")).not.toHaveText(/\$/);
+  await expect(row.locator("[data-discount-td]")).toHaveText(`Discount −$40.00 Code ${code}`);
+  await expect(row.locator(".ot-money .ot-due")).toHaveCount(0);   // nothing owed: no "$… due"
   const o = (await api("getOrders", { org: shop.orgId })).orders.find(x => x.orderId === order.orderId);
   expect(o).toMatchObject({ discountAmount: 40, balanceDue: 0, discountCode: code });
 });

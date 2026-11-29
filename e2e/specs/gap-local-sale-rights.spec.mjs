@@ -151,7 +151,11 @@ test("Local sale: the window shows no Paid or Delivered box to a role without th
     await expect(toast(cp)).toContainText("Local sale recorded — ");
     const row = cp.locator("tr[data-order]", { hasText: customer });
     await expect(row).toHaveCount(1);
-    await expect(row).toContainText("Unpaid");
+    // Unpaid: this role sees no amounts, but its Money cell still says Unpaid; the action cell says Not paid, and Next is Payment.
+    await expect(row.locator(".ot-money [data-paid-td]")).toHaveText(/^Unpaid/);
+    await expect(row.locator(".ot-money")).not.toContainText("$");
+    await expect(row.locator("td[data-action-td]")).toContainText("Not paid");
+    await expect(row.locator(".ot-next")).toContainText("Payment");
     const made = (await api("getOrders", { org: shop.orgId })).orders.find(o => o.customerName === customer);
     expect(made.paid).toBeFalsy();
     expect(made.deliveredAt || "").toBe("");

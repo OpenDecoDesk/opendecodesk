@@ -196,12 +196,30 @@ export async function orderMenuItem(page, scope, name, under) {
   }
   return m.getByRole("menuitem", { name, exact: typeof name === "string" });
 }
+// Closes the order's ⋯ menu and any submenu of it (Escape closes a submenu first, then the menu).
+export async function closeOrderMenu(page) {
+  for (let i = 0; i < 3 && await page.locator(".bd-menu").count(); i++) await page.keyboard.press("Escape");
+  await expect(page.locator(".bd-menu")).toHaveCount(0);
+}
 // Runs the order's action `name`: the row's primary button when that's the one, else the ⋯ menu's item.
 export async function orderAction(page, scope, name, under) {
   const primary = scope.locator(".oa-primary").filter({ hasText: name });
   if (!under && await primary.count()) { await primary.first().click(); return; }
   await (await orderMenuItem(page, scope, name, under)).click();
 }
+
+// ---- An order's row on the Orders table (admin.js orderRowsHtml_): one row per order ----------------------------
+// Its line `name` in the Items cell ("2 × Sample Tee · L · …" and the line total; a cancelled one struck through with
+// its badge, a refunded one with its refund).
+export const orderLine = (row, name) => row.locator(".ot-lines > li", { hasText: name });
+// What's still owed, in the Money cell: "$55.00 due", or "Settled" once paid in full. Neither (no such element) for an
+// order that owes nothing and was paid nothing, or for a role that doesn't see money.
+export const balanceLine = (row) => row.locator(".ot-money > div").filter({ hasText: /^\s*(Settled|\$[\d,]+\.\d\d due)\s*$/ });
+// A Key dates row ("Placed", "Due", "Blank ordered", "Shipped", "Completed", …): its label and value. Steps not reached
+// have no row.
+export const keyDate = (row, label) => row.locator(".ot-dates .ot-date").filter({
+  has: row.page().locator(".ot-date-k", { hasText: new RegExp("^\\s*" + String(label).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$") }),
+});
 
 // The app's own confirm window: click its button.
 export async function confirmDialog(page, buttonName) {

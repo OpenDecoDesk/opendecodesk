@@ -31,7 +31,7 @@ const ordersPage = async (page, shop) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
   await expect(ok).toBeVisible();

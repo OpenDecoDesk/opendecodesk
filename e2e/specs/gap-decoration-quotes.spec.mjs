@@ -286,7 +286,8 @@ test("A quote with a configurable product priced by stitches and a screen print 
   expect(o.items.find(i => i.name === "Names on the back")).toMatchObject({ qty: 6, unitPrice: 5 });
   expect(o.items.find(i => /^Setup fee — Screen setup — 2 colors/.test(i.name))).toMatchObject({ unitPrice: 40 });
   await openAdmin(page, "orders/" + shop.orgId);
-  const rows = page.locator(`tr[data-order="${orderId}"]`);
+  // One row for the order; its lines in the Items cell.
+  const rows = page.locator(`tr[data-order="${orderId}"]`).locator(".ot-lines > li");
   await expect(rows.filter({ hasText: tee.name })).toContainText("$189.00");
   await expect(rows.filter({ hasText: tee.name })).toContainText("Crest");
 

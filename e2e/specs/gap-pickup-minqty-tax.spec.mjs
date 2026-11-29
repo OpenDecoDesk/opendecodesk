@@ -3,7 +3,7 @@
 //
 // - Ready for pickup (db.js isPickupOrder_ / stagePrereqError, orders.js setFulfillmentStage, admin.js stage menu): a
 //   pickup order, once QA'd and packed, offers "Ready for pickup" (and not "shipped"); marking it asks first, says so,
-//   shows "Ready for pickup ✓" in the Delivered cell and sends the customer's email; "Send the pickup email again" asks
+//   shows its Ready for pickup date in the row's Key dates and sends the customer's email; "Send the pickup email again" asks
 //   and sends it again; "Picked up" completes it. An order the shop delivers has no such step and the server refuses it;
 //   the bulk bar's "→ Ready for pickup" skips it. Read only is refused; Production may mark it but not resend.
 //   This install has no email provider: every email the app sends is logged by the server as "No email provider is set
@@ -27,7 +27,7 @@
 // only this file uses: home IN at 6.75%, OH at 5.25%, MI not collected.
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { test, expect, openAdmin, toast, uniq, shopUrl, waitIdle, apiContext, callApi, orderAction, openOrderMenu, orderMenu, orderMenuItem } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, shopUrl, waitIdle, apiContext, callApi, orderAction, openOrderMenu, orderMenu, orderMenuItem, keyDate } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 import { LOG_FILE } from "../lib/install.mjs";
 
@@ -94,7 +94,7 @@ const stageOptions = async (page, orderId) => {
   await expect(orderMenu(page)).toHaveCount(0);
   return names;
 };
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
   await expect(ok).toBeVisible();
@@ -192,7 +192,8 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   const req = (await sent).request();
   expect(JSON.parse(req.postData())).toMatchObject({ action: "setFulfillmentStage", org: D.pick.orgId, orderId: p.orderId, stage: "readyForPickup" });
   await expect(toast(page)).toContainText("Marked ready for pickup.");
-  await expect(stageCell(page, p.orderId, "deliveredAt")).toContainText(/^Ready for pickup \d{1,2}\/\d{1,2}\/\d{4}$/);
+  await expect(keyDate(orderRow(page, p.orderId), "Ready for pickup")).toContainText(/\d{1,2}\/\d{1,2}\/\d{4}/);   // its Key dates: Ready for pickup, not picked up yet
+  await expect(stageCell(page, p.orderId, "deliveredAt")).toHaveCount(0);
   // The email went out once (logged as not sent: this install has no provider), to the customer.
   await expect.poll(() => emailsLogged(PICKUP_SUBJECT(p.orderId)), { timeout: 15_000 }).toBe(1);
   // The steps now: Picked up only; and the resend on the ⋯ menu.
@@ -236,9 +237,9 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   await confirmOk(page);
   await expect(orderRow(page, p.orderId)).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Include completed" }).check();
-  await expect(orderRow(page, p.orderId).locator("td[data-completed-td]")).toContainText(/\d/);
+  await expect(keyDate(orderRow(page, p.orderId), "Completed")).toContainText(/✓ \d/);
   await expect(stageCell(page, p.orderId, "deliveredAt")).toContainText(/\d/);
-  await expect(stageCell(page, p.orderId, "deliveredAt")).not.toContainText("Ready for pickup");
+  await expect(keyDate(orderRow(page, p.orderId), "Picked up")).toContainText(/\d/);   // a pickup order's delivered step reads Picked up
   await expectNoAction(page, actionCell(page, p.orderId), "Send the pickup email again");
   const done = await orderOf(api, D.pick.orgId, p.orderId);
   expect(done.deliveredAt).toBeTruthy();
@@ -277,7 +278,8 @@ test("Ready for pickup in bulk: only the pickup orders are marked (and emailed);
   await ordersPage(prod, D.pick.orgId);
   await orderAction(prod, actionCell(prod, q.orderId), "Mark ready for pickup");
   await confirmOk(prod);
-  await expect(stageCell(prod, q.orderId, "deliveredAt")).toContainText(/^Ready for pickup \d{1,2}\/\d{1,2}\/\d{4}$/);
+  await expect(keyDate(orderRow(prod, q.orderId), "Ready for pickup")).toContainText(/\d{1,2}\/\d{1,2}\/\d{4}/);   // its Key dates: Ready for pickup, not picked up yet
+  await expect(stageCell(prod, q.orderId, "deliveredAt")).toHaveCount(0);
   await expectNoAction(prod, actionCell(prod, q.orderId), "Send the pickup email again");
   await expect.poll(() => emailsLogged(PICKUP_SUBJECT(q.orderId)), { timeout: 15_000 }).toBe(1);
 });
@@ -312,7 +314,8 @@ test("The “Ready for pickup” email switched off in Global settings: marking 
   await ordersPage(page, D.pick.orgId);
   await orderAction(page, actionCell(page, p.orderId), "Mark ready for pickup");
   await confirmOk(page);
-  await expect(stageCell(page, p.orderId, "deliveredAt")).toContainText(/^Ready for pickup \d{1,2}\/\d{1,2}\/\d{4}$/);
+  await expect(keyDate(orderRow(page, p.orderId), "Ready for pickup")).toContainText(/\d{1,2}\/\d{1,2}\/\d{4}/);   // its Key dates: Ready for pickup, not picked up yet
+  await expect(stageCell(page, p.orderId, "deliveredAt")).toHaveCount(0);
   // Give the server's after-the-answer work time to run: nothing is logged for it.
   await page.waitForTimeout(3000);
   expect(emailsLogged(PICKUP_SUBJECT(p.orderId))).toBe(0);

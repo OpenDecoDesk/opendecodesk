@@ -12,7 +12,7 @@
 // Every test makes its own shop and order (unique names); nothing install-wide changes. Sales tax isn't switched on
 // here: it is one install-wide rate that settings.spec checks is 0, so a ship-to state can't be shown moving the tax
 // without disturbing the specs beside this one (the shops here are tax-exempt, as makeShop makes them).
-import { test, expect, openAdmin, toast, uniq, ADMIN, apiContext, callApi, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, ADMIN, apiContext, callApi, orderAction, openOrderMenu, orderMenu, balanceLine } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -39,7 +39,7 @@ const expectNoAction = async (page, scope, name) => {
   await page.keyboard.press("Escape");
   await expect(orderMenu(page)).toHaveCount(0);
 };
-const trackingCell = (page, orderId) => orderRow(page, orderId).locator("td[data-tracking-td]");
+const trackingCell = (page, orderId) => orderRow(page, orderId).locator("[data-tracking-td]");
 const shipWindow = (page) => page.getByRole("dialog", { name: "Shipping information" });
 const requestId = () => uniq("pay").replace(/\W/g, "");
 
@@ -190,7 +190,7 @@ test("Set shipping saves the recipient, address, weight and box; the row offers 
 
   // A fresh load shows the same: still settled, no shipping charge, and the window opens on what was saved.
   await ordersPage(page, shop);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("Settled");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
   await orderAction(page, actionCell(page, id), "Edit shipping");
   await expect(dlg.getByLabel("Recipient name")).toHaveValue("Robin Recipient");
   await expect(dlg.getByLabel(/^Address line 1/)).toHaveValue("12 Example Street");
@@ -320,7 +320,7 @@ test("A shipping charge on the order shows as the current rate, is quoted in the
   await ordersPage(page, shop);
   // The list's Shipping column: method and cost; the order is settled.
   await expect(orderRow(page, id)).toContainText("Flat rate $7.50");
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("Settled");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
 
   await orderAction(page, actionCell(page, id), "Edit shipping");
   const dlg = shipWindow(page);
@@ -363,7 +363,7 @@ test("A shipping charge on the order shows as the current rate, is quoted in the
   // The list after a fresh load: the same charge, still settled.
   await ordersPage(page, shop);
   await expect(orderRow(page, id)).toContainText("Flat rate $7.50");
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("Settled");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
   // The window opens with the shipping paid saved.
   await orderAction(page, actionCell(page, id), "Edit shipping");
   await expect(dlg.getByLabel("Shipping paid ($)")).toHaveValue("7.50");

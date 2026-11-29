@@ -420,10 +420,12 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
   expect(Number(o.total)).toBe(308);
   await openAdmin(page, "orders/" + shop.orgId);
   const rows = page.locator(`tr[data-order="${orderId}"]`);
-  await expect(rows.filter({ hasText: "Sample Tee" })).toContainText("$216.00");
-  await expect(rows.filter({ hasText: "Sample Cap" })).toContainText("$25.00");
-  await expect(rows.filter({ hasText: "Extra patch" })).toContainText("$42.00");
-  await expect(rows.filter({ hasText: "Setup fee — Left logo" })).toContainText("$25.00");
+  await expect(rows).toHaveCount(1);   // one row per order; its lines in the Items cell
+  const lines = rows.locator(".ot-lines > li");
+  await expect(lines.filter({ hasText: "Sample Tee" })).toContainText("$216.00");
+  await expect(lines.filter({ hasText: "Sample Cap" })).toContainText("$25.00");
+  await expect(lines.filter({ hasText: "Extra patch" })).toContainText("$42.00");
+  await expect(lines.filter({ hasText: "Setup fee — Left logo" })).toContainText("$25.00");
   const pill = rows.first().locator("a.order-estimate-link");
   await expect(pill).toHaveText("From quote " + number);
   await expect(pill).toHaveAttribute("href", `#/quotes/${id}`);

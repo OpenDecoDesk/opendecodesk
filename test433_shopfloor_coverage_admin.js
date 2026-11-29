@@ -10,8 +10,8 @@ process.env.TZ = "UTC";
 //                      menu with no phone bar, the 30-second timer counting up and stopping;
 //   orders             Open order with no placed date, the Action cell for a role without invoices, the Profit box's
 //                      note with the Time clock on, the job ticket file that won't load (no message);
-//   the job ticket     sizes and decorations with missing parts, no date or business-name helper, a print tidied by
-//                      its afterprint and then its late timer (a second print left alone), a failure with no message;
+//   the job ticket     sizes and decorations with missing parts, no date or business-name helper, a print frame tidied
+//                      by its afterprint and then its late timer (a second frame left alone), a failure with no message;
 //   the Run order      a running embroidery card, an empty scan, the scanned card scrolled into view, a scanner typing
 //                      with nothing focused, choices kept with no browser storage and moved onto the account;
 //   leftovers          a scanned machine with no MAC, Scheduling settings with parts missing, the Hourly rate on your
@@ -23,6 +23,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok } = require("./testlib/check");
 const { autoConfirm } = require("./testlib/confirm.js");
+const { stubFramePrint, frames } = require("./testlib/frame-print.js");
 const roles = require("./testlib/roles");
 const { JSDOM, ResourceLoader, VirtualConsole } = require("jsdom");
 
@@ -288,8 +289,10 @@ const TODAY = "2026-01-15";
   console.log("\n=== The job ticket ===");
   // ==============================================================================================================
   await w.ensureJobTicketUi_();
-  const prints = [];
-  w.print = () => prints.push(!!q("#jtPrint"));
+  // Tickets print from a hidden frame of their own (admin.js printInFrame_): what each frame held is in prints.
+  const prints = stubFramePrint(w).prints;
+  const printed = () => { const p = prints[prints.length - 1]; if (!p) return null; const div = d.createElement("div"); div.innerHTML = p.html; return div; };
+  const frameAfterprint = () => { const f = frames(w)[0]; if (f) f.contentWindow.dispatchEvent(new f.contentWindow.Event("afterprint")); };
   const ticket = (o) => ({ body: { status: "ok", ticket: Object.assign({ orderId: "CLUB-1001", customerName: "Pat Example", placedAt: "2026-01-05T05:30:00Z", lines: [] }, o) } });
   {
     const realDate = w.adminDate_, realBiz = w.bizName_;
@@ -301,7 +304,7 @@ const TODAY = "2026-01-15";
       lineDesigns: [{ threadColors: "red" }] }] }) }];
     reset(); await w.showJobTicket_("club", "CLUB-1001");
     w.adminDate_ = realDate; w.bizName_ = realBiz;
-    const blk = q("#jtPrint");
+    const blk = printed();
     const rows = blk ? [...blk.querySelectorAll(".jt-decos tbody tr")].map(r => [...r.cells].map(text)) : [];
     ok("with no business-name helper and no shop in the answer, the ticket's shop line is empty", !!blk && text(blk.querySelector(".jt-shop")) === "");
     ok("…with no date helper, Placed is the answer's own date (2026-01-05)", !!blk && text([...blk.querySelectorAll(".jt-facts tr")].find(r => text(r.cells[0]) === "Placed").cells[1]) === "2026-01-05");
@@ -313,26 +316,26 @@ const TODAY = "2026-01-15";
   {
     const realST = w.setTimeout, late = [];
     w.setTimeout = function (fn, ms) { if (ms === 60000) { late.push(fn); return 0; } return realST.apply(this, arguments); };
-    w.dispatchEvent(new w.Event("afterprint"));
+    frameAfterprint();
     scripted = [{ action: "getJobTicket", ...ticket({ orderId: "CLUB-1001" }) }];
     await w.showJobTicket_("club", "CLUB-1001");
-    w.dispatchEvent(new w.Event("afterprint"));
-    const firstGone = !q("#jtPrint") && !d.body.classList.contains("jt-printing");
+    frameAfterprint();
+    const firstGone = !frames(w).length;
     scripted = [{ action: "getJobTicket", ...ticket({ orderId: "CLUB-1002" }) }];
     await w.showJobTicket_("club", "CLUB-1002");
     late[0]();
     ok("a print tidied by afterprint, then its own late timer firing while a second ticket prints: the second ticket is left in place",
-      firstGone && late.length === 2 && !!q("#jtPrint") && /CLUB-1002/.test(text(q("#jtPrint .jt-title"))) && d.body.classList.contains("jt-printing"));
-    w.dispatchEvent(new w.Event("afterprint"));
+      firstGone && late.length === 2 && frames(w).length === 1 && /CLUB-1002/.test(frames(w)[0].contentWindow.document.querySelector(".jt-title").textContent));
+    frameAfterprint();
     late[1]();
-    ok("…the second is tidied by its own afterprint", !q("#jtPrint") && !d.body.classList.contains("jt-printing"));
+    ok("…the second is tidied by its own afterprint", !frames(w).length && !d.body.classList.contains("jt-printing") && !q(".jt-ticket"));
     w.setTimeout = realST;
   }
   { const realApi = w.adminApi_;
     w.adminApi_ = async () => { throw new Error(""); };
     reset(); const r = await w.showJobTicket_("club", "CLUB-1001");
     w.adminApi_ = realApi;
-    ok("a ticket that fails with no message: “Couldn't print the job ticket.”, nothing printed", r === null && lastToast().m === "Couldn't print the job ticket." && lastToast().err && !q("#jtPrint")); }
+    ok("a ticket that fails with no message: “Couldn't print the job ticket.”, nothing printed", r === null && lastToast().m === "Couldn't print the job ticket." && lastToast().err && !frames(w).length); }
 
   // ==============================================================================================================
   console.log("\n=== The Run order ===");

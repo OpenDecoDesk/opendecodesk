@@ -4,6 +4,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { stubFramePrint, frames } = require("./testlib/frame-print.js");
 const { JSDOM, ResourceLoader, VirtualConsole } = require("jsdom");
 
 // Phase 7 in the admin pages (public/admin.js, public/admin-receivables.js, public/admin-garments.js,
@@ -94,7 +95,11 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     beforeParse(win) {
       win.CSS = win.CSS || { escape: (s) => String(s).replace(/["\\]/g, "\\$&") };
       win.scrollTo = () => {};
-      win.print = () => { win.__printed = (win.__printed || 0) + 1; win.__slipAtPrint = win.document.getElementById("ogSlipPrint") ? win.document.getElementById("ogSlipPrint").outerHTML : ""; win.__printingClass = win.document.body.classList.contains("og-printing"); };
+      // The slip prints from a hidden frame of its own (admin.js printInFrame_), never the page: what the frame held is kept.
+      const fp = stubFramePrint(win);
+      fp.onPrint = (fw) => { const p = fp.prints[fp.prints.length - 1]; win.__printed = (win.__printed || 0) + 1; win.__slipAtPrint = p.html; win.__printClass = p.bodyClass; win.__printTitle = p.title;
+        win.__pageTouched = /print/.test(p.pageClass) || p.pageHasPrintout; if (win.__onPrint) return win.__onPrint(fw); };
+      win.print = () => { win.__pagePrinted = (win.__pagePrinted || 0) + 1; };
       win.URL.createObjectURL = (b) => { blobs.push(b); return "blob:csv"; };
       win.URL.revokeObjectURL = () => {};
       win.fetch = async (url, init) => {
@@ -747,27 +752,30 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
 
   console.log("\n--- The slip ---");
   w.__printed = 0;
-  ogq("#ogPrint").click(); await idle();
+  const frameAfterprint = () => { const f = frames(w)[0]; if (f) f.contentWindow.dispatchEvent(new f.contentWindow.Event("afterprint")); };
+  ogq("#ogPrint").click(); await idle(); await wait(() => w.__printed === 1);
   { const slip = d.createElement("div"); slip.innerHTML = w.__slipAtPrint || "";
-    ok("Print slip prints a slip on its own (the page hidden while it prints)", w.__printed === 1 && w.__printingClass === true);
+    ok("Print slip prints the slip on its own, from a hidden frame holding only it (body.print-doc.og-print), never the page", w.__printed === 1 && !w.__pagePrinted && w.__printClass === "print-doc og-print" &&
+      slip.children.length === 1 && slip.children[0].className === "og-slip" && w.__printTitle === "Garment check-in — order " + oOwn);
+    ok("…the page itself untouched while it prints (no class on its body, no slip in it)", w.__pageTouched === false && !d.querySelector(".og-slip") && !d.body.classList.contains("og-printing"));
     ok("…headed “… — Garment check-in”, with the order, the customer, the item and when it was checked in",
       /— Garment check-in$/.test(text(slip.querySelector(".og-slip-h"))) && same([...slip.querySelectorAll(".og-slip-facts th")].map(text), ["Order", "Customer", "Item", "Checked in"]) &&
       text(slip.querySelector(".og-slip-facts")).includes(oOwn) && text(slip.querySelector(".og-slip-facts")).includes("Pat Example"));
     ok("…the counts as the form shows them, the condition in words, the note as text",
       same([...slip.querySelectorAll(".og-slip-counts tbody td")].map(text), ["One size", "3", "2", "Good", "one short <i>pat</i>"]) && !slip.querySelector(".og-slip-counts i"));
     ok("…the waiver line and a place to sign", text(slip.querySelector(".og-slip-waiver")) === WAIVER && /Customer signature\s*Date/.test(text(slip.querySelector(".og-slip-sign")))); }
-  ok("…the slip stays while the browser prints", !!id("ogSlipPrint") && d.body.classList.contains("og-printing"));
-  w.dispatchEvent(new w.Event("afterprint"));
-  ok("…and goes once printing is done, the page back", !id("ogSlipPrint") && !d.body.classList.contains("og-printing"));
+  ok("…the frame stays while the browser prints", frames(w).length === 1);
+  frameAfterprint();
+  ok("…and goes once printing is done", !frames(w).length && !d.querySelector(".og-slip"));
   tick(ogq("#ogWaiver"), false);
-  ogq("#ogPrint").click(); await idle();
+  ogq("#ogPrint").click(); await idle(); await wait(() => w.__printed === 2);
   ok("the waiver unticked: the slip prints without it", w.__printed === 2 && !/og-slip-waiver/.test(w.__slipAtPrint));
-  w.dispatchEvent(new w.Event("afterprint"));
-  { const was = w.print; w.print = () => { throw new Error("no printer"); };
-    ogq("#ogPrint").click(); await idle();
-    w.dispatchEvent(new w.Event("afterprint"));
-    ok("no printer: nothing breaks, and the slip is tidied away", !id("ogSlipPrint") && !d.body.classList.contains("og-printing"));
-    w.print = was; }
+  frameAfterprint();
+  { w.__onPrint = () => { throw new Error("no printer"); };
+    ogq("#ogPrint").click(); await idle(); await wait(() => w.__printed === 3);
+    frameAfterprint();
+    ok("no printer: nothing breaks, and the slip's frame is tidied away", w.__printed === 3 && !frames(w).length && !d.querySelector(".og-slip"));
+    w.__onPrint = null; }
 
   console.log("\n--- Undo ---");
   reset();
@@ -810,8 +818,8 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   ok("rows answered as `rows`, a count that isn't a number read as 0", ogRows().length === 1 && same(cellVals(ogRows()[0]), ["S", "0", "2", "other", "seams"]) && /by sam@example\.com\./.test(text(ogq("#ogLast"))));
   ok("no waiver line saved: its tick off and disabled, with a note saying where to set one", !ogq("#ogWaiver").checked && ogq("#ogWaiver").disabled && !ogq(".og-waiver") &&
     /No waiver line is set \(Global settings → Features → Customer-supplied garments\)\./.test(text(og())));
-  ogq("#ogPrint").click(); await idle(); w.dispatchEvent(new w.Event("afterprint"));
-  ok("…and the slip has none", !/og-slip-waiver/.test(w.__slipAtPrint));
+  { const n = w.__printed; ogq("#ogPrint").click(); await idle(); await wait(() => w.__printed === n + 1); frameAfterprint(); }
+  ok("…and the slip has none", !/og-slip-waiver/.test(w.__slipAtPrint) && !frames(w).length);
   await closeOg();
   scripted = [{ action: "listGarmentCheckins", body: { status: "ok" } }];
   w.eval('siteFeatures.ownGarmentsWaiver = "  From the catalog.  "');

@@ -4,6 +4,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { stubFramePrint, frames } = require("./testlib/frame-print.js");
 const { JSDOM, ResourceLoader, VirtualConsole } = require("jsdom");
 // Phase 7 in the admin pages, the parts the other tests leave unrun (a V8 coverage measurement found them):
 //   the Orders row buttons clicked through the page's own click handling (Net 30…, Accept PO, Check in garments…);
@@ -97,7 +98,11 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     beforeParse(win) {
       win.CSS = win.CSS || { escape: (s) => String(s).replace(/["\\]/g, "\\$&") };
       win.scrollTo = () => {};
-      win.print = () => { win.__printed = (win.__printed || 0) + 1; win.__slipAtPrint = win.document.getElementById("ogSlipPrint") ? win.document.getElementById("ogSlipPrint").outerHTML : ""; win.__printingClass = win.document.body.classList.contains("og-printing"); };
+      // The slip prints from a hidden frame of its own (admin.js printInFrame_), never the page: what the frame held is kept.
+      const fp = stubFramePrint(win);
+      fp.onPrint = (fw) => { const p = fp.prints[fp.prints.length - 1]; win.__printed = (win.__printed || 0) + 1; win.__slipAtPrint = p.html; win.__printClass = p.bodyClass;
+        win.__pageTouched = /print/.test(p.pageClass) || p.pageHasPrintout; if (win.__onPrint) return win.__onPrint(fw); };
+      win.print = () => { win.__pagePrinted = (win.__pagePrinted || 0) + 1; };
       win.URL.createObjectURL = (b) => { blobs.push(b); return "blob:csv"; };
       win.URL.revokeObjectURL = () => {};
       win.fetch = async (url, init) => {
@@ -431,11 +436,12 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   ok("…one size not as expected: “2 of 3 received · 1 size not as expected”", text(ogq("#ogSum")) === "2 of 3 received · 1 size not as expected");
   choose(ogRows()[0].querySelector(".og-cond"), "damaged");
   ok("two sizes not as expected: “… · 2 sizes not as expected”", text(ogq("#ogSum")) === "2 of 3 received · 2 sizes not as expected");
-  { let slipSeen = "";
-    w.print = () => { const s = d.getElementById("ogSlipPrint"); slipSeen = s ? s.outerHTML : ""; };
-    const before = Date.now(); ogq("#ogPrint").click();
-    ok("…the slip stays up while the browser prints, and goes once it says printing ended", !!d.getElementById("ogSlipPrint") && (w.dispatchEvent(new w.Event("afterprint")), !d.getElementById("ogSlipPrint")));
-    const slip = d.createElement("div"); slip.innerHTML = slipSeen;
+  const frameAfterprint = () => { const f = frames(w)[0]; if (f) f.contentWindow.dispatchEvent(new f.contentWindow.Event("afterprint")); };
+  { const n = w.__printed || 0;
+    const before = Date.now(); ogq("#ogPrint").click(); await wait(() => (w.__printed || 0) === n + 1);
+    ok("…the slip's own frame stays up while the browser prints, and goes once it says printing ended (the page never touched)", frames(w).length === 1 && w.__pageTouched === false && !w.__pagePrinted &&
+      (frameAfterprint(), !frames(w).length));
+    const slip = d.createElement("div"); slip.innerHTML = w.__slipAtPrint || "";
     const at = text([...slip.querySelectorAll(".og-slip-facts tr")].find(tr => text(tr.querySelector("th")) === "Checked in").querySelector("td"));
     ok("a slip printed before any timed count says it was checked in now", at !== "" && (at === w.adminDateTime_(new Date(before).toISOString()) || at === w.adminDateTime_(new Date().toISOString()))); }
   { const errs = pageErrors; const before = ogRows().length;
@@ -450,22 +456,21 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   ok("…no customer in its head (none given), and no name for the line", !ogq(".og-head .og-dim + .og-dim") && text(ogq(".og-head strong")) === "");
   { const keepBiz = w.bizName_;
     w.bizName_ = undefined;
-    Object.defineProperty(w, "onafterprint", { value: undefined, writable: true, configurable: true });
-    let slipSeen = "", classSeen = false;
-    w.print = () => { const s = d.getElementById("ogSlipPrint"); slipSeen = s ? s.outerHTML : ""; classSeen = d.body.classList.contains("og-printing"); };
-    ogq("#ogPrint").click();
-    const slip = d.createElement("div"); slip.innerHTML = slipSeen;
-    ok("the slip with no business name: just “Garment check-in”", text(slip.querySelector(".og-slip-h")) === "Garment check-in" && classSeen);
+    w.__onPrint = (fw) => Object.defineProperty(fw, "onafterprint", { value: undefined, writable: true, configurable: true });
+    let n = w.__printed || 0;
+    ogq("#ogPrint").click(); await wait(() => (w.__printed || 0) === n + 1);
+    const slip = d.createElement("div"); slip.innerHTML = w.__slipAtPrint || "";
+    ok("the slip with no business name: just “Garment check-in”", text(slip.querySelector(".og-slip-h")) === "Garment check-in" && w.__printClass === "print-doc og-print");
     ok("…no Customer row, an empty Item, and the time it was checked in", ![...slip.querySelectorAll(".og-slip-facts th")].some(th => text(th) === "Customer") &&
       text([...slip.querySelectorAll(".og-slip-facts tr")].find(tr => text(tr.querySelector("th")) === "Item").querySelector("td")) === "" &&
       text([...slip.querySelectorAll(".og-slip-facts tr")].find(tr => text(tr.querySelector("th")) === "Checked in").querySelector("td")) !== "");
-    ok("a browser that never says when printing ends: the slip is tidied away at once", !d.getElementById("ogSlipPrint") && !d.body.classList.contains("og-printing"));
+    ok("a browser that never says when printing ends: the slip's frame is tidied away at once", !frames(w).length);
     let afters = 0;
-    w.print = () => { w.dispatchEvent(new w.Event("afterprint")); afters++; };
+    w.__onPrint = (fw) => { fw.dispatchEvent(new fw.Event("afterprint")); afters++; };
     const errs = pageErrors;
-    ogq("#ogPrint").click();
-    ok("…one that says so while printing: tidied once, nothing left behind and nothing breaks", afters === 1 && !d.getElementById("ogSlipPrint") && !d.body.classList.contains("og-printing") && pageErrors === errs);
-    delete w.onafterprint;
+    n = w.__printed; ogq("#ogPrint").click(); await wait(() => w.__printed === n + 1);
+    ok("…one that says so while printing: tidied once, nothing left behind and nothing breaks", afters === 1 && !frames(w).length && !d.querySelector(".og-slip") && pageErrors === errs);
+    w.__onPrint = null;
     w.bizName_ = keepBiz; }
   ogq("#ogUndo").click();
   asked = await answer(true); await idle();

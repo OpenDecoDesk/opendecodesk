@@ -113,6 +113,7 @@
     if (s.completedAt) return "completed";
     if (!workCleared_(s)) { const po = net30Status_(s); return po === "PO needed" ? "poNeeded" : po === "PO to check" ? "poToCheck" : "unpaid"; }
     if (s.digitalOnly) return "digitalOpen";
+    if (s.shippedAt || s.deliveredAt) return s.deliveredAt ? "deliveredOpen" : "shipped";   // past every make step (db.js orderStep)
     const design = designPending(s);
     if (design === "digitizing") return "digitizing";
     if (design === "approval") return s.proofStatus === "revision" ? "proofChanges" : s.proofStatus === "pending" ? "proofOut" : "proofToSend";

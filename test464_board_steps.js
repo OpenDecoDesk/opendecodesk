@@ -96,6 +96,12 @@ const CASES = [
   ["shipped, not delivered: Shipped (on the way, not a Home tile)", { ...PACKED, ...ADDR, shippedAt: "2026-11-07T15:00:00Z" }, "shipped", ""],
   ["delivered (or picked up), not completed: Delivered", { ...PACKED, pickup: true, deliveredAt: "2026-11-08T15:00:00Z" }, "deliveredOpen", ""],
   ["delivered without a shipped date: Delivered", { ...PACKED, ...ADDR, deliveredAt: "2026-11-08T15:00:00Z" }, "deliveredOpen", ""],
+  // Imported from a store as already fulfilled: paid and shipped, with no make step recorded (ORDE-SHOPIFY-1001 on test
+  // was shown as Ready to run, and an Etsy one as Blanks to order, though the Run order rightly left them out).
+  ["imported as shipped, no blank needed and no make step: Shipped, not Ready to run", { ...PAID, ...ADDR, needsBlanks: false, shippedAt: "2026-11-05T19:00:00Z" }, "shipped", ""],
+  ["imported as shipped, blanks needed but none ordered: Shipped, not Blanks to order", { ...PAID, ...ADDR, shippedAt: "2026-11-04T19:00:00Z" }, "shipped", ""],
+  ["imported as shipped with a design still to digitize: Shipped", { ...PAID, ...ADDR, needsDigitizing: true, shippedAt: "2026-11-04T19:00:00Z" }, "shipped", ""],
+  ["imported as delivered with nothing made: Delivered", { ...PAID, needsBlanks: false, deliveredAt: "2026-11-06T19:00:00Z" }, "deliveredOpen", ""],
   ["downloads only, paid: Digital, to close", { ...PAID, digitalOnly: true, needsDigitizing: true }, "digitalOpen", "ship"],
   ["downloads only, not paid: Not paid", { activeLines: 1, digitalOnly: true }, "unpaid", "new"],
   ["completed: Completed", { ...PACKED, deliveredAt: "2026-11-08T15:00:00Z", completedAt: "2026-11-09T15:00:00Z" }, "completed", null],

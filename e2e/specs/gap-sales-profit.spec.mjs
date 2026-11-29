@@ -35,7 +35,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { test, expect, openAdmin, navTo, uniq, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, navTo, uniq, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { CONFIG, STATE_DIR, REPO } from "../lib/install.mjs";
 
@@ -118,13 +118,15 @@ const salesRow = (page, label) => salesRows(page).filter({ has: page.locator("td
 const salesCells = (label, r, share) => [label, String(r.orders), String(r.qty), $(r.gross), minus(r.disc), minus(r.ref), $(r.gross - r.disc - r.ref)]
   .concat(share === undefined ? [] : [pctText(share)]);
 // Opens an order's 💰 Payments window from its shop's Orders page (the dates widened to the order's day, as a report's
-// order link does).
-async function paymentsOf(page, orgId, orderId, day) {
+// order link does). 💰 Payments… is under 💰 Payments on the order's ⋯ menu for a role that records payments, and on the
+// menu itself for one that only reads them (readOnly).
+async function paymentsOf(page, orgId, orderId, day, { readOnly = false } = {}) {
   await openAdmin(page, "orders/" + orgId);
   await page.evaluate(([o, i, d]) => openOrderFromDashboard_(o, i, d), [orgId, orderId, day + "T12:00:00Z"]);
   const row = page.locator(`tr[data-order="${orderId}"]`).first();
   await expect(row).toBeVisible();
-  await row.locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  if (readOnly) await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…");
+  else await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   await expect(page.locator("#pmContent")).toContainText("Amount due");
   return page.locator("#pmContent");
 }
@@ -581,7 +583,7 @@ test("Profit per job opens the order; its 💰 Payments window shows the Profit 
   const row = page.locator(`tr[data-order="${o.o1}"]`).first();
   await expect(row).toBeVisible();
   const asked = answerOf(page, "getOrderProfit", b => b.orderId === o.o1);
-  await row.locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText("Amount due");
   expect((await asked).status()).toBe(200);
@@ -743,7 +745,7 @@ test("A role with Profit per job but without costs.view is refused \"You can't s
     await expect(nav.getByRole("button", { name: "Profit per job", exact: true })).toHaveCount(0);
     await openAdmin(vp, "profit");
     await expect(vp.locator("#roleOffPanel")).toContainText("Not available to you. Your role (Read only) doesn't include this page.");
-    await paymentsOf(vp, D.s1.orgId, D.o.o1, "2021-03-01");
+    await paymentsOf(vp, D.s1.orgId, D.o.o1, "2021-03-01", { readOnly: true });
     await expect(vp.locator("#pmProfit")).toHaveCount(0);
   } finally { await restoreViewer(); }
 });

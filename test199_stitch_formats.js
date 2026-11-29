@@ -244,7 +244,7 @@ const dstTc = (tcLines, blocks) => {
   await pick("design.vp3", file);
   ok("without any thread stock kept, nothing says \"none on hand\"", !doc.querySelector("#dsgvThreadRows .dsg-flag-nostock") && !/none on hand/.test(stopsText()));
 
-  console.log("\n=== Edit colors and Run Order ===");
+  console.log("\n=== Edit colors and Run order ===");
   closeAll(doc);
   w._dsgCtx = { threads };
   w.fetchDesignFileBytes_ = async () => file;
@@ -264,7 +264,7 @@ const dstTc = (tcLines, blocks) => {
   ok("the design page lists every stop the file has, the empty one too, with its red flag",
     /1\. .*1800/.test(mapText) && /2\. no thread picked/.test(mapText) && /Not in thread catalog/.test(mapText) && /3\. .*1801/.test(mapText) && /None on hand/.test(mapText));
   ok("…without the pick buttons (those are in Edit colors)", !doc.querySelector("#dsgThreadMap button"));
-  ok("Run Order draws a preview for every readable format", /canPreviewStitch_\(step\.machineFileName/.test(adminJs) && !/\\\.\(dst\|dsb\)\$\/i\.test\(step/.test(adminJs));
+  ok("Run order draws a preview for every readable format", /canPreviewStitch_\(step\.machineFileName/.test(adminJs) && !/\\\.\(dst\|dsb\)\$\/i\.test\(step/.test(adminJs));
 
   console.log(`\n${fail ? "FAIL" : "PASS"} — ${pass} passed, ${fail} failed`);
   if (fail) process.exit(1);

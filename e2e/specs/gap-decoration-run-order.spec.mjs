@@ -194,7 +194,7 @@ test("orders for Screen print and DTF are placed and paid", async ({ api, as }) 
 test("Run order: type buttons with counts, Order by, the card, Start then Mark made, a DTF order with Gang sheet totals", async ({ page, api }) => {
   test.setTimeout(150_000);
   await openAdmin(page, "runorder");
-  await expect(page).toHaveTitle(/Run Order/);
+  await expect(page).toHaveTitle(/Run order/);
   // One menu item for everything: the old Run Transfer Sheets item is gone.
   const nav = page.getByRole("navigation", { name: "Admin" });
   await expect(nav.locator('button[data-h="runorder"]').first()).toBeAttached();

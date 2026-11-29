@@ -5,7 +5,7 @@ const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 
 // Editing a transfer sheet sets each transfer's count from its history inside the save (2026-11, review round 2).
 // It used to replay the history in JS and write that count back, so a use recorded between the read and the save
-// (Run Order finishing a line) was overwritten and the count came out too high. Now the count is SUM(qtyDelta) of the
+// (Run order finishing a line) was overwritten and the count came out too high. Now the count is SUM(qtyDelta) of the
 // live movements, and the save — one batch, as before — writes nothing if any of the sheet's transfers gained or lost
 // a movement since it was read: the screen says "Stock changed while you were editing; try again." Real migrations,
 // db.js and orders.js on sql.js. Invented data only.
@@ -54,7 +54,7 @@ const ok = (label, cond) => { if (!cond) failed++; console.log(label + ": " + !!
   const cogs = () => d1.q("SELECT cogsCents FROM order_items WHERE id = ?", item)[0].cogsCents;
   ok("set up: 8 Crest at $6.00, 20 QR at $2.00", t(A).q === 8 && t(A).c === 600 && t(B).q === 20 && sum(A) === 8);
 
-  // Every batch the save sends; `meanwhile` runs once just before the save's batch — Run Order using one Crest then.
+  // Every batch the save sends; `meanwhile` runs once just before the save's batch — Run order using one Crest then.
   const sent = [];
   let meanwhile = null;
   const batch = d1.batch.bind(d1);
@@ -71,7 +71,7 @@ const ok = (label, cond) => { if (!cond) failed++; console.log(label + ": " + !!
   const edit = () => call({ action: "editTransferSheet", movementId: purchases().find(m => !m.voidedAt).id, receivedAt: "2026-09-10", vendor: "Example Prints", vendorRef: "S1", total: 100, accountId: acct,
     rows: [{ transferId: A, count: 10, pctOfSheet: 50 }, { transferId: B, count: 20, pctOfSheet: 50 }] });
 
-  console.log("=== Saving while Run Order uses a Crest ===");
+  console.log("=== Saving while Run order uses a Crest ===");
   const beforeRows = JSON.stringify(purchases());
   meanwhile = runOrderUsesOne;
   r = await edit();

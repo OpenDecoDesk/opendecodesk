@@ -64,6 +64,8 @@ const ADMIN_ACTIONS_ = {
   pickFulfillmentStage_(){ if (this.value) { setFulfillmentStage(this.dataset.org, this.dataset.order, this.value); this.value = ""; } },
   // One step from the board's menu (orderActionList_'s step items): what the stage dropdown runs.
   setOrderStage_(){ setFulfillmentStage(this.dataset.org, this.dataset.order, this.dataset.stage); },
+  // The Orders list's ⋯ on a row: the board's own order menu (admin-board-moves.js openListMenu), from orderActionList_.
+  openOrderMenu_(){ openOrderMenu_(this); },
   setShippingInfo(){ setShippingInfo(this.dataset.org,this.dataset.order); },
   showOrderDates_(){ showOrderDates_(this.dataset.org,this.dataset.order); },
   showOrderDigitizing_(){ showOrderDigitizing_(this.dataset.org,this.dataset.order); },
@@ -633,14 +635,17 @@ function adminBreadcrumbs(items) {
     if (!item.hash) return `<span class="bc-group">${escapeHtml(item.label)}</span>`;   // a menu name, not a page
     return `<a class="bc-link" href="#${escapeHtml(item.hash)}">${escapeHtml(item.label)}</a>`;
   });
-  return `<nav class="breadcrumbs" aria-label="Breadcrumb">${parts.join('<span class="bc-sep"> › </span>')}</nav>`;
+  // A trail that links back somewhere (not just "<Menu> › <Page>", nor the old "Orders" root) is shown under the
+  // menu; the others stay for screen readers only (admin.css .admin-hero .breadcrumbs).
+  const trail = items.slice(0, -1).some(it => it.hash && it.hash !== "picker");
+  return `<nav class="breadcrumbs${trail ? " bc-trail" : ""}" aria-label="Breadcrumb">${parts.join('<span class="bc-sep"> › </span>')}</nav>`;
 }
 
 // Every admin page's tab title: "<Business> — <Page> (Admin)".
 function adminTitle_(page){ return bizName_() + " — " + page + " (Admin)"; }
 // Every admin page's heading: breadcrumbs, the title and (optionally) more under it. A page in a menu gets
 // "<Menu> › <Page>" by itself; pass crumbs for a page deeper down (a shop's products, a design). The heading is
-// hidden on screen (index.html .admin-hero — the highlighted menu says where you are) but kept for screen readers'
+// shown under the menu as a compact title (admin.css .admin-hero), and is the page's one h1 for screen readers'
 // page structure and tests, so put anything the admin must SEE or use in the page itself, not in `after`.
 function adminPageHead_(title, opts){
   opts = opts || {};
@@ -650,7 +655,8 @@ function adminPageHead_(title, opts){
     const g = (typeof ADMIN_NAV_GROUPS !== "undefined" ? ADMIN_NAV_GROUPS : []).find(gr => gr.items.some(it => Array.isArray(it) && it[0] === page));
     crumbs = g ? [{ label: g.label }, { label: title }] : [];
   }
-  return `<div class="org-hero admin-hero" style="--org-accent:var(--accent);">${adminBreadcrumbs(crumbs)}<h1 class="org-name">${escapeHtml(title)}</h1>${opts.after || ""}</div>`;
+  // opts.srOnly: a page that already shows its name and a ‹ back link in the panel (a customer, a quote).
+  return `<div class="org-hero admin-hero${opts.srOnly ? " admin-hero-sr" : ""}" style="--org-accent:var(--accent);">${adminBreadcrumbs(crumbs)}<h1 class="org-name">${escapeHtml(title)}</h1>${opts.after || ""}</div>`;
 }
 
 // A shop or product id taken from the address bar names the screen to draw, so it has to look like
@@ -1610,7 +1616,7 @@ async function adminLoginOnce_(){
   try{
     data = await adminSessionPost_({email, key});
   }catch(e){
-    showToast("Login request failed — check your connection.", true);
+    showToast("Couldn't reach the server to sign in — check your connection.", true);
     return "";
   }
   if(data && data.code === "cancelled") return "";
@@ -1622,7 +1628,7 @@ async function adminLoginOnce_(){
     try{
       data = await adminSessionPost_({email, key, totpCode});
     }catch(e){
-      showToast("Login request failed — check your connection.", true);
+      showToast("Couldn't reach the server to sign in — check your connection.", true);
       return "";
     }
     if(data && data.code === "cancelled") return "";
@@ -1644,7 +1650,7 @@ async function adminLoginOnce_(){
     return "";
   }
 
-  showToast(data && data.message === "Unauthorized" ? "That email and password don't match." : ((data && data.message) || "Login failed."), true);
+  showToast(data && data.message === "Unauthorized" ? "That email and password don't match." : ((data && data.message) || "Sign-in failed."), true);
   return "";
 }
 
@@ -1696,9 +1702,10 @@ let adminOrgs = null; // cached org list for this session, once the passphrase c
 
 function renderAdminPicker(app){
   document.title = adminTitle_("Sign in");
+  // Drawn while signing in or loading: the panel says what's happening, so the title is for screen readers only.
   app.innerHTML = `
-    <div class="org-hero admin-hero" style="--org-accent:var(--accent);">
-            <h1>Orders</h1>
+    <div class="org-hero admin-hero admin-hero-sr" style="--org-accent:var(--accent);">
+            <h1>Sign in</h1>
       <div class="stitch stitch-thick"></div>
     </div>
     <div class="admin-panel" style="--org-accent:var(--accent);" id="adminPanel">
@@ -1988,7 +1995,7 @@ const HOME_STAGES_ = [
   { key: "new",    label: "New",               hint: "Waiting for payment" },
   { key: "paid",   label: "Paid",              hint: "Design or blanks to do",   work: ["blankorder", "Blanks to order"] },
   { key: "blanks", label: "Waiting on blanks", hint: "Ordered, not received",    work: ["blankorder", "Blanks to order"] },
-  { key: "run",    label: "Ready to run",      hint: "Blanks in hand, not made", work: ["runorder", "Run Order"] },
+  { key: "run",    label: "Ready to run",      hint: "Blanks in hand, not made", work: ["runorder", "Run order"] },
   { key: "qa",     label: "Ready to QA",       hint: "Made, not QA'd and packed" },
   { key: "ship",   label: "Ready to ship",     hint: "Packed, not shipped or delivered" },
 ];
@@ -2074,9 +2081,9 @@ function homeLayoutModal_(app){
       : `<div class="home-note">Saved in this browser only — sign in with a user account to keep it everywhere.</div>`}
     <div id="homeLayoutErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap;">
-      <button type="button" class="admin-btn" id="homeLayoutAll" style="background:#fff;color:var(--ink);border:1px solid var(--card-line);">Show all</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="homeLayoutAll">Show all</button>
       <span style="display:flex;gap:8px;">
-        <button type="button" class="admin-btn" id="homeLayoutCancel" style="background:#fff;color:var(--ink);border:1px solid var(--card-line);">Cancel</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="homeLayoutCancel">Cancel</button>
         <button type="button" class="admin-btn" id="homeLayoutSave">Save</button>
       </span>
     </div>`, 420);
@@ -2313,9 +2320,9 @@ function drawHomeMoney_(d){
   const pct = (p) => p.productRevenue > 0 ? Math.round(p.productNet / p.productRevenue * 100) + "%" : "—";
   const net = (v) => `<td class="home-num-cell" style="font-weight:600;color:${v < 0 ? "#b03a2e" : "#15803d"};">${homeMoney_(v)}</td>`;
   const row = (label, p) => `<tr><td class="home-row-lbl">${label}</td><td class="home-num-cell">${homeMoney_(p.productRevenue)}</td><td class="home-num-cell">${homeMoney_(p.cogs)}</td>${net(p.productNet)}<td class="home-num-cell">${pct(p)}</td></tr>`;
-  const links = [["revenue", "Revenue report"], ["expenses", "Expenses"], ["cogs", "Inventory and COGS"]].filter(([h]) => adminCanOpen_(h))
+  const links = [["revenue", "Revenue report"], ["expenses", "Expenses"], ["cogs", "Inventory & COGS"]].filter(([h]) => adminCanOpen_(h))
     .map(([h, t]) => `<a href="#${h}">${t} →</a>`).join(" · ");
-  const warn = y.missingCost ? `<div class="home-note" style="color:#b45309;">${y.missingCost} made line${y.missingCost === 1 ? " has" : "s have"} no cost this year, so COGS reads low — see Inventory and COGS.</div>` : "";
+  const warn = y.missingCost ? `<div class="home-note" style="color:#b45309;">${y.missingCost} made line${y.missingCost === 1 ? " has" : "s have"} no cost this year, so COGS reads low — see Inventory & COGS.</div>` : "";
   const pieColors = homePieColors_(y, m);
   el.innerHTML = `
     ${on("totals") ? `<div data-home-block="totals">
@@ -2435,7 +2442,7 @@ async function renderHomeStage(app, key){
 // function call). ADMIN_NAV_TOOLS is kept (flat list of every page hash) for other code that
 // still iterates it — see below.
 const ADMIN_NAV_GROUPS = [
-  // Home, Orders, Customers, Quotes, Run Order, Run Transfer Sheets and Manage catalog are the buttons before these menus.
+  // Home, Orders, Customers, Quotes, Run order, Run Transfer Sheets and Manage catalog are the buttons before these menus.
   { label: "Catalog", items: [
     ["setup", "Shop setup"], ["designs", "Designs"], ["graphics", "Graphics"], ["categories", "Product categories"], ["locations", "Decoration locations"],
     ["brandrules", "Brand rules"], ["packages", "Package sizes"],
@@ -2451,7 +2458,7 @@ const ADMIN_NAV_GROUPS = [
     ["quickbooks", "QuickBooks export"], ["taxpacket", "Tax packet"] ]},
   { label: "Settings", items: [
     ["settings", "Global settings"], ["getstarted", "Setup questions"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
-    ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Security (2FA)"], ["password", "Change password"],
+    ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Two-step sign-in"], ["password", "Change password"],
     { action: "navSignOut_", label: "Sign out" }, { action: "navSignOutEverywhere_", label: "Sign out everywhere" },
   ]},
 ];
@@ -2814,7 +2821,7 @@ async function adminDesktopFirstRunKey_(){
   try{ return (await window.oddDesktop.firstRunKey()) || null; }catch(e){ return null; }
 }
 // ---- Global settings → Features: each switch opens to show what it needs ---------------------------
-// A ticked feature shows its panel right under it — Production: Machine Files; Shipping: the Shippo key
+// A ticked feature shows its panel right under it — Production: Machine files; Shipping: the Shippo key
 // and the ship-from address; in the desktop version also Email (the mailbox, with Design approval
 // under it) and Supplier connections (the vendors, as on the Vendor integrations page). Unticking
 // closes the panel and keeps what's in it. Save (submitGlobalSettings) checks every open panel
@@ -2850,9 +2857,9 @@ function gFeatureRowHtml_(key, { label, desc, checked, panel = "", sub = false, 
 function gRequiredNote_(what, all = true){ return `<div class="g-feat-req">${all ? "All fields below are" : `Every field marked ${G_REQ_} is`} required while ${what} is on.${all ? ` ${G_REQ_} required` : ""}</div>`; }
 function gProductionPanelHtml_(machineSettings, loaded){
   return `<div id="gMachineSection" data-loaded="${loaded ? "1" : ""}">
-            <div style="font-weight:600;margin-bottom:4px;">Machine Files</div>
-            <div class="admin-note" style="margin-bottom:8px;">The Machine Files screen can show a <strong>Delete</strong> button on each file. Deleting over the machine protocol is currently disabled in the machines' firmware (the command exists but always refuses — see the machine agent's <a href="${MACHINE_AGENT_HOME}/blob/main/PROTOCOL.md" target="_blank" rel="noopener">PROTOCOL.md</a>), so the button is hidden by default. Turn it on only if a firmware update enables delete.</div>
-            <label class="checkbox-row"><input type="checkbox" id="gMachShowDelete" ${machineSettings.showDeleteButton ? "checked" : ""}> Show delete buttons on Machine Files</label>
+            <div style="font-weight:600;margin-bottom:4px;">Machine files</div>
+            <div class="admin-note" style="margin-bottom:8px;">The Machine files screen can show a <strong>Delete</strong> button on each file. Deleting over the machine protocol is currently disabled in the machines' firmware (the command exists but always refuses — see the machine agent's <a href="${MACHINE_AGENT_HOME}/blob/main/PROTOCOL.md" target="_blank" rel="noopener">PROTOCOL.md</a>), so the button is hidden by default. Turn it on only if a firmware update enables delete.</div>
+            <label class="checkbox-row"><input type="checkbox" id="gMachShowDelete" ${machineSettings.showDeleteButton ? "checked" : ""}> Show delete buttons on Machine files</label>
           </div>`;
 }
 // Digital products (migrations/0086): the delivery defaults each digital product uses unless it sets its own.
@@ -2879,7 +2886,7 @@ function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey }){
               <input type="password" id="gShippoKey" maxlength="200" autocomplete="off" spellcheck="false" placeholder="${keySet ? "A key is saved — paste a new one to replace it" : "shippo_live_… or shippo_test_…"}" style="max-width:360px;">
             </label>
             <div class="admin-note" id="gShippoStatus" style="margin:-4px 0 12px;">${keySet ? `✓ A key is saved (never shown). ` : ""}From your Shippo account: Settings → API. Labels are paid to Shippo. Carrier rates, labels and tracking need the internet.
-              ${keySet ? `<button type="button" class="admin-btn admin-btn-secondary" id="gShippoRemove" style="padding:2px 10px;font-size:12px;margin-left:6px;">Remove key</button>` : ""}</div>`
+              ${keySet ? `<button type="button" class="admin-btn admin-btn-danger admin-btn-sm" id="gShippoRemove" style="margin-left:6px;">Remove key</button>` : ""}</div>`
     : `<div style="margin-bottom:12px;"><strong>Shippo key</strong> ${G_REQ_} — ${cloudKey ? `✓ set (the <code>SHIPPO_API_KEY</code> secret)` : `<span style="color:#b03a2e;">not set</span>: add the <code>SHIPPO_API_KEY</code> secret (docs/configuration.md)`}</div>`;
   return `${gRequiredNote_("Shipping")}
             ${keyHtml}
@@ -3454,10 +3461,10 @@ function renderAdminNav(){
   // Phones get a "☰ Menu" bar instead of the button row (CSS swaps them below 760px): the sheet lists
   // every page, grouped, so nothing hides inside a dropdown that can run off the screen.
   const navGroups = adminNavGroups_();   // pages of switched-off features are left out, here and in the sheet
-  // The top row (phase 9): Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, then the group menus. Run Order is
+  // The top row (phase 9): Home · Run order · Sales ▾ · Leads ▾ · Manage catalog, then the group menus. Run order is
   // always right after Home; Sales and Leads are dropdowns like the groups (toggleNavDropdown), each with only the pages
   // the role can open, and left out when that is none of them (adminNavTopGroups_).
-  const top = [["home", "Home"], ["runorder", "Run Order"]].filter(it => adminCanOpen_(it[0]));
+  const top = [["home", "Home"], ["runorder", "Run order"]].filter(it => adminCanOpen_(it[0]));
   const topGroups = adminNavTopGroups_();
   const after = [["catalog", "Manage catalog"]].filter(it => adminCanOpen_(it[0]));
   const current = top.concat(...topGroups.map(g => g.items), after, ...ADMIN_NAV_GROUPS.map(g => g.items.filter(Array.isArray))).find(it => it[0] === active);
@@ -3467,7 +3474,7 @@ function renderAdminNav(){
     : `<button type="button" class="admin-nav-btn" data-admin-action="${escapeHtml(it.action)}">${escapeHtml(it.label)}</button>`;
   const topBtn = ([h, label]) => `<button type="button" class="admin-nav-btn${active === h ? " active" : ""}" data-h="${h}" data-admin-action="navGo">${escapeHtml(label)}</button>`;
   const sheetGroup = (g) => `<div class="admin-nav-sheet-group"><div class="admin-nav-label">${escapeHtml(g.label)}</div>${g.items.map(sheetItem).join("")}</div>`;
-  // The phone sheet follows the row: Home and Run Order, the Sales and Leads groups, Manage catalog, then the other groups.
+  // The phone sheet follows the row: Home and Run order, the Sales and Leads groups, Manage catalog, then the other groups.
   nav.innerHTML = `
     <div class="admin-nav-row">
       ${top.map(topBtn).join("")}
@@ -3750,7 +3757,7 @@ async function shopBarDiscard_(orgId){
       <p style="margin:0;color:#666;font-size:12px;">Graphics, transfers, decoration locations, blank links, designs and option prices aren't part of a publish (they're always live), so they're left as they are.</p>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
-      <button type="button" class="admin-btn" id="dcKeep" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;">Keep my changes</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="dcKeep">Keep my changes</button>
       <button type="button" class="admin-btn admin-btn-danger admin-btn-danger-solid" id="dcGo">Discard changes</button></div>`, 640);
   ov.querySelector("#dcKeep").onclick = close;
   ov.querySelector("#dcGo").onclick = async () => {
@@ -4236,7 +4243,7 @@ async function showVendorLog_(conn){
       <button type="button" class="admin-btn" id="vlRefresh" style="padding:3px 10px;font-size:12px;">Refresh</button>
     </div>
     <div id="vlList" style="border:1px solid #ddd;border-radius:6px;max-height:34vh;overflow:auto;"><div class="admin-summary" style="padding:10px;">Loading&hellip;</div></div>
-    <div style="margin-top:6px;"><button type="button" class="admin-btn" id="vlMore" style="display:none;padding:3px 10px;font-size:12px;background:#fff;color:var(--ink,#222);border:1px solid #ccc;">Older…</button></div>
+    <div style="margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="vlMore" style="display:none;">Older…</button></div>
     <div id="vlDetail" style="margin-top:10px;"></div>`, 1100);
   const $ = (id) => ov.querySelector("#" + id);
   let entries = [], more = false, open = null;
@@ -4304,7 +4311,7 @@ async function renderVendorIntegrations(app){
 // desktop version's Global settings → Features → Supplier connections panel.
 async function mountVendorConnections_(root){
   root.innerHTML = `
-      <div style="font-size:13px;color:#666;margin-bottom:12px;line-height:1.5;">Connect suppliers through <b>PromoStandards</b>, the industry's shared web services (S&amp;S, SanMar, OTTO Cap and ~1,900 others). A connected vendor's prices, colors, sizes, descriptions and images come in live — reviewed before anything changes — instead of from a downloaded file.</div>
+      <div style="font-size:13px;color:#666;margin-bottom:12px;line-height:1.5;">Connect vendors through <b>PromoStandards</b>, the industry's shared web services (S&amp;S, SanMar, OTTO Cap and ~1,900 others). A connected vendor's prices, colors, sizes, descriptions and images come in live — reviewed before anything changes — instead of from a downloaded file.</div>
       <div style="margin-bottom:12px;"><button data-need="settings.vendors:edit" type="button" class="admin-btn" id="vcConnect">+ Connect a vendor</button></div>
       <div id="vcBody" style="color:#888;font-size:14px;">Loading…</div>`;
   if (!adminKey) { adminKey = (await adminLogin()) || ""; if (!adminKey) return; }
@@ -4336,7 +4343,7 @@ async function mountVendorConnections_(root){
     body.querySelectorAll(".vcLog").forEach(b => b.onclick = () => showVendorLog_(byId(b.dataset.id)));
     body.querySelectorAll(".vcDel").forEach(b => b.onclick = async () => {
       if (!await askConfirm_(`Disconnect ${byId(b.dataset.id).name}? Its saved login is deleted and its blanks are unlinked (the blanks themselves stay).`)) return;
-      try { await hoopApi_({ action: "deleteVendorConnection", id: Number(b.dataset.id) }); showToast("Disconnected."); draw(); } catch (e) { showToast(e.message); }
+      try { await hoopApi_({ action: "deleteVendorConnection", id: Number(b.dataset.id) }); showToast("Disconnected."); draw(); } catch (e) { showToast(e.message, true); }
     });
   };
   document.getElementById("vcConnect").onclick = () => showVendorConnect_(null, {}, draw);
@@ -4371,7 +4378,7 @@ function showVendorConnect_(existing, labels, onDone){
     try { r = await hoopApi_({ action: "vendorDirectoryEndpoints", code: company.code }); } catch (e) { step.textContent = e.message; return; }
     endpoints = r.endpoints; lab = r.labels || lab;
     const env = existing && existing.endpoints.environment === "test" ? "test" : "production";
-    // Optional services and what they're for: images; and ordering from Blanks to Order (migrations/0072) — stock,
+    // Optional services and what they're for: images; and ordering from Blanks to order (migrations/0072) — stock,
     // placing the order, its tracking numbers. Ordering also has to be turned on by the supplier for the account.
     const USE = { media: "images", inv: "stock check when ordering", po: "placing orders", osn: "tracking numbers of orders" };
     const row = (key, need) => { const e = endpoints[key]; if (!e) return ""; const url = existing && existing.endpoints[key] ? existing.endpoints[key] : pickUrl(e, env);
@@ -4379,7 +4386,7 @@ function showVendorConnect_(existing, labels, onDone){
         <td style="padding:4px 6px;">${e.pick ? "" : `<span style="color:${need ? "#b03a2e" : "#b45309"};">not offered${e.options.length ? " in this version" : ""}</span><br>`}<input class="vcUrl" data-key="${key}" value="${escapeHtml(url)}" placeholder="https://…" style="width:100%;box-sizing:border-box;padding:4px 6px;font-size:12px;border:1px solid #ccc;border-radius:4px;"></td></tr>`; };
     step.innerHTML = `<div style="margin-bottom:6px;"><b>${escapeHtml(company.name)}</b> (${escapeHtml(company.code)}) — the services this site uses. Filled in from the directory; change one only if the vendor tells you to.</div>
       <table style="width:100%;border-collapse:collapse;font-size:13px;">${row("product", true)}${row("ppc", true)}${row("media", false)}${row("inv", false)}${row("po", false)}${row("osn", false)}</table>
-      ${endpoints.po ? `<div style="font-size:12px;color:#555;margin-top:4px;">Purchase Order lets an admin place orders from Inventory → Blanks to Order. The supplier has to turn ordering on for your account first (usually after a test order on its TEST services — make a second connection for those, with the test login).</div>` : ""}
+      ${endpoints.po ? `<div style="font-size:12px;color:#555;margin-top:4px;">Purchase Order lets an admin place orders from Inventory → Blanks to order. The supplier has to turn ordering on for your account first (usually after a test order on its TEST services — make a second connection for those, with the test login).</div>` : ""}
       <label style="display:flex;gap:6px;align-items:center;margin:8px 0;font-size:12px;"><input type="checkbox" id="vcTestEnv"${env === "test" ? " checked" : ""}> Use the vendor's TEST services (to try it out; prices may not be real)</label>
       <div style="margin:10px 0 6px;font-weight:600;">Login${existing && existing.hasCredentials ? ` <span style="font-weight:400;color:#15803d;">— saved (leave blank to keep it)</span>` : ""}</div>
       ${!r.credentialsReady ? `<div style="color:#92400e;background:#fffbeb;border:1px solid #f59e0b;border-radius:5px;padding:6px 8px;margin-bottom:6px;">Add the <code>VENDOR_CREDENTIALS_KEY</code> variable in Cloudflare first — the login is stored encrypted with it.</div>` : ""}
@@ -4394,7 +4401,7 @@ function showVendorConnect_(existing, labels, onDone){
         <label style="display:block;margin-top:6px;">FOB point <input id="vcFob" value="${escapeHtml(existing && existing.overrides.fobId || "")}" placeholder="automatic" style="padding:4px 6px;border:1px solid #ccc;border-radius:4px;"></label>
       </details>
       <div id="vcErr" style="color:#b03a2e;min-height:18px;margin-top:8px;"></div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;">${existing ? "" : `<button type="button" id="vcBack" style="padding:6px 12px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Back</button>`}<button type="button" class="admin-btn" id="vcSave">${existing ? "Save" : "Connect"}</button></div>`;
+      <div style="display:flex;gap:8px;justify-content:flex-end;">${existing ? "" : `<button class="admin-btn admin-btn-secondary" type="button" id="vcBack">Back</button>`}<button type="button" class="admin-btn" id="vcSave">${existing ? "Save" : "Connect"}</button></div>`;
     const testEnv = step.querySelector("#vcTestEnv");
     testEnv.onchange = () => step.querySelectorAll(".vcUrl").forEach(inp => { inp.value = pickUrl(endpoints[inp.dataset.key], testEnv.checked ? "test" : "production") || inp.value; });
     if (step.querySelector("#vcBack")) step.querySelector("#vcBack").onclick = showSearch;
@@ -4442,8 +4449,8 @@ function showVendorTest_(conn, onDone){
       out.innerHTML = `<div style="color:#15803d;font-weight:600;margin-bottom:4px;">✓ ${escapeHtml(conn.name)} answered.</div>
         <div><b>${escapeHtml(p.name || style)}</b> ${escapeHtml(p.brand || "")} <span style="color:#888;">(vendor product ID ${escapeHtml(p.productId)})</span></div>
         <div style="color:#555;">${colors.length} colors · sizes ${escapeHtml((p.sizes || []).join(", "))} · ${imgs} images</div>
-        <div style="color:#555;">${escapeHtml(firstColor)}: ${Object.entries(pr).map(([z, v]) => escapeHtml(z) + " $" + Number(v).toFixed(2)).join(" · ") || "no prices"}</div>
-        ${onFile ? `<div style="margin-top:6px;">On file: <b>${escapeHtml(onFile.name)}</b> — ${(onFile.colors || []).length} colors; vendor price ${escapeHtml(((onFile.sizes || []).find(z => z.vendorPrice != null) || {}).vendorPrice != null ? "$" + Number((onFile.sizes || []).find(z => z.vendorPrice != null).vendorPrice).toFixed(2) + " (" + (onFile.sizes || []).find(z => z.vendorPrice != null).size + ")" : "not entered")}</div>` : ""}`;
+        <div style="color:#555;">${escapeHtml(firstColor)}: ${Object.entries(pr).map(([z, v]) => escapeHtml(z) + " " + adminMoney_(v)).join(" · ") || "no prices"}</div>
+        ${onFile ? `<div style="margin-top:6px;">On file: <b>${escapeHtml(onFile.name)}</b> — ${(onFile.colors || []).length} colors; vendor price ${escapeHtml(((onFile.sizes || []).find(z => z.vendorPrice != null) || {}).vendorPrice != null ? adminMoney_(Number((onFile.sizes || []).find(z => z.vendorPrice != null).vendorPrice)) + " (" + (onFile.sizes || []).find(z => z.vendorPrice != null).size + ")" : "not entered")}</div>` : ""}`;
     } catch (e) { out.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div><div style="font-size:12px;color:#666;margin-top:4px;">If the login is right, the vendor may want its product ID written differently (Edit… → Advanced).</div>`; }
   };
 }
@@ -4455,13 +4462,13 @@ function showVendorLinkBlanks_(conn, onDone){
   const ticked = (b) => b.vendorConnectionId === conn.id || (b.vendorConnectionId == null && sameVendorName_(b.vendor, conn.name));
   const { ov, close } = inventoryModal_("Blanks from " + escapeHtml(conn.name), `<div style="font-size:13px;color:#555;margin-bottom:8px;">Tick the blanks this vendor supplies. Their SKU is used as the vendor's style #.</div>
     <div style="max-height:50vh;overflow:auto;border:1px solid #eee;border-radius:6px;">${all.map(b => `<label style="display:flex;gap:8px;align-items:center;padding:4px 8px;font-size:13px;border-bottom:1px solid #f3f3f3;"><input type="checkbox" class="vlb" value="${b.id}"${ticked(b) ? " checked" : ""}> <b>${escapeHtml(b.sku || "(no SKU)")}</b> ${escapeHtml(b.name)} <span style="color:#888;">${escapeHtml(b.vendor || "")}</span></label>`).join("") || `<div style="padding:8px;color:#888;">No blanks yet.</div>`}</div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"><button type="button" id="vlbCancel" style="padding:6px 12px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button><button type="button" class="admin-btn" id="vlbSave">Save</button></div>`, 680);
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"><button class="admin-btn admin-btn-secondary" type="button" id="vlbCancel">Cancel</button><button type="button" class="admin-btn" id="vlbSave">Save</button></div>`, 680);
   ov.querySelector("#vlbCancel").onclick = close;
   ov.querySelector("#vlbSave").onclick = async () => {
     try {
       const r = await hoopApi_({ action: "linkVendorConnectionBlanks", id: conn.id, blankIds: [...ov.querySelectorAll(".vlb:checked")].map(x => Number(x.value)) });
       close(); showToast(`${r.linked} blank${r.linked === 1 ? "" : "s"} linked to ${conn.name}.`); if (onDone) onDone();
-    } catch (e) { showToast(e.message); }
+    } catch (e) { showToast(e.message, true); }
   };
   if (!(window._blanksAll || []).length) hoopApi_({ action: "getBlanks" }).then(r => { window._blanksAll = r.blanks || []; if (!window._blanksAll.length) return; close(); showVendorLinkBlanks_(conn, onDone); }, () => {});
 }
@@ -4488,7 +4495,7 @@ async function fetchFromVendors_(jobs, opts){
 }
 async function refreshBlanksFromVendors_(blankIds, onDone){
   let conns = window._vendorConnections;
-  if (!conns) { try { conns = (await hoopApi_({ action: "listVendorConnections" })).connections || []; } catch (e) { showToast(e.message); return; } }
+  if (!conns) { try { conns = (await hoopApi_({ action: "listVendorConnections" })).connections || []; } catch (e) { showToast(e.message, true); return; } }
   const blanks = (window._blanksAll || []).filter(b => b.vendorConnectionId && b.sku && (blankIds ? blankIds.includes(b.id) : !b.archivedAt));   // "all": not the archived (migrations/0104)
   if (!blanks.length) { showToast(conns.length ? "No blanks are linked to a connected vendor yet — Settings → Vendor integrations → Link blanks." : "No vendor is connected yet — Settings → Vendor integrations."); return; }
   const { ov, close } = inventoryModal_("Refreshing from vendors", `<div id="rfStatus" style="font-size:13px;color:#555;">Starting…</div>`, 520);
@@ -4499,7 +4506,7 @@ async function refreshBlanksFromVendors_(blankIds, onDone){
 }
 async function showVendorStyleLookup_(onDone){
   let conns = [];
-  try { conns = ((await hoopApi_({ action: "listVendorConnections" })).connections || []).filter(c => c.hasCredentials); } catch (e) { showToast(e.message); return; }
+  try { conns = ((await hoopApi_({ action: "listVendorConnections" })).connections || []).filter(c => c.hasCredentials); } catch (e) { showToast(e.message, true); return; }
   if (!conns.length) { showToast("No vendor is connected yet — Settings → Vendor integrations."); return; }
   const { ov, close } = inventoryModal_("New blank from a connected vendor", `<div style="font-size:13px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -4684,7 +4691,7 @@ async function renderPackageSizes(app){
     <div class="admin-actions" style="display:flex;gap:8px;margin-top:10px;">
       <button data-need="catalog.packages:edit" type="button" class="admin-btn" id="pkgAddRow">+ Add size</button>
       <span style="flex:1"></span>
-      <button data-need="catalog.packages:edit" type="button" class="admin-btn" id="pkgDiscard" style="background:#fff;color:#232323;border:1px solid #999;">Discard changes</button>
+      <button data-need="catalog.packages:edit" type="button" class="admin-btn admin-btn-secondary" id="pkgDiscard">Discard changes</button>
       <button data-need="catalog.packages:edit" type="button" class="admin-btn" id="pkgSave">Save</button>
     </div>`;
 
@@ -4844,7 +4851,7 @@ async function showShippingModal(order){
           return `<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:5px;border:1px solid ${isSel?"#1d4ed8":"#e5e7eb"};background:${isSel?"#eff6ff":"#fff"};cursor:pointer;margin-bottom:6px;">
             <input type="radio" name="shipRate" value="${i}" ${isSel?"checked":""} style="accent-color:#1d4ed8;">
             <span>${label}${est}</span>
-            <span style="margin-left:auto;font-weight:700;">$${r.amount.toFixed(2)}</span>
+            <span style="margin-left:auto;font-weight:700;">${adminMoney_(r.amount)}</span>
           </label>`;
         }).join("") +
         `<div style="margin-top:6px;font-size:12px;color:#555">Or enter a custom amount:
@@ -4895,7 +4902,7 @@ async function showShippingModal(order){
         const owing = effectiveCost != null ? Math.round((effectiveCost - alreadyPaid) * 100) / 100 : null;
         const canSend = !rateDirty && selectedRate && owing != null && owing > 0;
         sendBtn.style.display = canSend ? "inline-block" : "none";
-        if(canSend) sendBtn.textContent = "Save & email payment link ($" + owing.toFixed(2) + ")";
+        if(canSend) sendBtn.textContent = "Save & email payment link (" + adminMoney_(owing) + ")";
       }
       if(hintEl){
         hintEl.textContent = rateDirty && mayCharge_ ? 'Click "Get rates" after changing weight or box.' : "";
@@ -4932,12 +4939,12 @@ async function showShippingModal(order){
       const owing = cost != null ? Math.round((cost - alreadyPaid) * 100) / 100 : null;
       const methodStr = method ? ` (${method})` : "";
       if(owing != null && alreadyPaid > 0){
-        const owingStr = "$" + owing.toFixed(2);
-        const totalStr = "$" + Number(cost).toFixed(2);
-        const paidStr  = "$" + Number(alreadyPaid).toFixed(2);
+        const owingStr = adminMoney_(owing);
+        const totalStr = adminMoney_(Number(cost));
+        const paidStr  = adminMoney_(Number(alreadyPaid));
         return `Hi ${name},\n\nYour order ${id} is ready to ship! The total shipping${methodStr} is ${totalStr}. You have already paid ${paidStr} toward shipping, so the remaining balance is ${owingStr}. Please use the secure link below to pay.`;
       }
-      const costStr = cost != null ? "$" + Number(cost).toFixed(2) : "[shipping fee]";
+      const costStr = cost != null ? adminMoney_(Number(cost)) : "[shipping fee]";
       return `Hi ${name},\n\nYour order ${id} is ready to ship! Please pay the shipping fee of ${costStr}${methodStr} using the secure link below.`;
     }
     function syncEmailPreview(){
@@ -5081,7 +5088,7 @@ async function showShippingModal(order){
     const _boxStr = _dimStr ? ` · ${_presetLabel} box (${_dimStr})` : "";
     const preRate = (order && order.shippingMethod && order.shippingCost > 0)
       ? `<div style="margin-top:10px;padding:8px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;font-size:13px;">
-          Current rate: <strong>${escapeHtml(order.shippingMethod)}</strong> — <strong>$${Number(order.shippingCost).toFixed(2)}</strong>${escapeHtml(_boxStr)}
+          Current rate: <strong>${escapeHtml(order.shippingMethod)}</strong> — <strong>${adminMoney_(Number(order.shippingCost))}</strong>${escapeHtml(_boxStr)}
           <div style="font-size:12px;color:#555;margin-top:3px;">Saving keeps this cost unless you pick a new rate or enter a custom amount.</div>
          </div>` : "";
 
@@ -5091,7 +5098,7 @@ async function showShippingModal(order){
       ? ((selectedRate.provider ? selectedRate.provider + " " : "") + selectedRate.service).trim()
       : (order && order.shippingMethod ? order.shippingMethod : "");
     const initialEmailBody = hasEmail
-      ? `Hi ${order.customerName},\n\nYour order ${order.orderId} is ready to ship! Please pay the shipping fee of ${_initCost != null ? "$" + Number(_initCost).toFixed(2) : "[shipping fee]"}${_initMethod ? ` (${_initMethod})` : ""} using the secure link below.`
+      ? `Hi ${order.customerName},\n\nYour order ${order.orderId} is ready to ship! Please pay the shipping fee of ${_initCost != null ? adminMoney_(Number(_initCost)) : "[shipping fee]"}${_initMethod ? ` (${_initMethod})` : ""} using the secure link below.`
       : "";
     const emailSectionHtml = hasEmail
       ? `<div style="margin-top:14px;border-top:1px solid #e5e7eb;padding-top:14px;">
@@ -5139,7 +5146,7 @@ async function showShippingModal(order){
         <div style="margin-bottom:10px;">
           <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Box size</label>
           <select id="shipBox" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">
-            ${_presetArr.map(p => `<option value="${escapeHtml(p.key)}"${initialPreset===p.key?" selected":""}>${escapeHtml(p.name)} — ${p.length}×${p.width}×${p.height} in (+$${Number(p.packingCost).toFixed(2)} packing)</option>`).join("")}
+            ${_presetArr.map(p => `<option value="${escapeHtml(p.key)}"${initialPreset===p.key?" selected":""}>${escapeHtml(p.name)} — ${p.length}×${p.width}×${p.height} in (+${adminMoney_(Number(p.packingCost))} packing)</option>`).join("")}
             <option value="custom"${initialPreset==="custom"?" selected":""}>Custom</option>
           </select>
           <div id="shipBoxCustom" style="display:${initialPreset==="custom"?"block":"none"};margin-top:8px;">
@@ -5372,7 +5379,7 @@ async function cancelLineItem(orgId, sheetRow, itemName, lineTotal){
   // The window stays open, with the reason and time typed in it, until the server has answered: a session that
   // ended asks to sign in and sends the same cancel again, and any other problem is shown in the window.
   let data = null;
-  const ans = await confirmModal_({ title: "Cancel this item?", text: itemName + (lineTotal === "" || lineTotal == null ? "" : " ($" + Number(lineTotal).toFixed(2) + ")") + ". This can't be undone.",
+  const ans = await confirmModal_({ title: "Cancel this item?", text: itemName + (lineTotal === "" || lineTotal == null ? "" : " (" + adminMoney_(lineTotal) + ")") + ". This can't be undone.",
     reason: "optional", reasonLabel: "Reason (optional, e.g. “duplicate order — same as ORD-XXXXXXX”)", confirmLabel: "Cancel item", cancelLabel: "Keep it", danger: true,
     when: { label: "When was it cancelled?" },
     submit: async (a) => {
@@ -5385,11 +5392,11 @@ async function cancelLineItem(orgId, sheetRow, itemName, lineTotal){
     } });
   if(!ans.ok || !data) return;
   if(data.alreadyCancelled){
-    showToast("This item was already canceled — nothing changed and no email was sent.");
+    showToast("This item was already cancelled — nothing changed and no email was sent.");
   } else if(data.lateCancel){
-    showToast("Item canceled. ⚠ Blank was already ordered — manual reconciliation needed (inventory + refund decision).", true);
+    showToast("Item cancelled. ⚠ Blank was already ordered — manual reconciliation needed (inventory + refund decision).", true);
   } else {
-    showToast("Item canceled." + (data.emailSent ? " Customer notified by email." : ""));
+    showToast("Item cancelled." + (data.emailSent ? " Customer notified by email." : ""));
   }
   refreshLineRows_(orgId, sheetRow);
 }
@@ -5454,7 +5461,7 @@ async function setLineItemRefund(orgId, sheetRow, defaultAmount, paymentMethod){
       showToast("Refund record failed: " + ((data && data.message) || "unknown error"), true);
       return;
     }
-    showToast(data.ledger ? "Refund of $" + amount.toFixed(2) + " recorded — it's in 💰 Payments."
+    showToast(data.ledger ? "Refund of " + adminMoney_(amount) + " recorded — it's in 💰 Payments."
       : got.method === "card" ? "Refund noted on the line. The Stripe refund shows in 💰 Payments once it's made."
       : "Refund noted on the line.");
     refreshLineRows_(orgId, sheetRow);
@@ -5613,10 +5620,41 @@ const FULFILLMENT_STAGES = [
 const FULFILLMENT_LATE_ = ["manufactured", "qaPacked", "readyForPickup", "shipped", "delivered", "completed"];
 const FULFILLMENT_FIELD = { blankOrdered:"blankOrderedAt", blankShipped:"blankShippedAt", blankReceived:"blankReceivedAt", manufactured:"manufacturedAt", digitizingComplete:"digitizingCompleteAt", designApproved:"designApprovedAt", qaPacked:"qaPackedAt", readyForPickup:"readyForPickupAt", shipped:"shippedAt", delivered:"deliveredAt" };
 
-// Builds the Action-column cell for one order row — a dropdown of all
-// currently-eligible stages plus a resend-email button. Drawn from orderActionList_, piece by piece in its order.
+// Builds the Action-column cell for one order row (and a phone card's actions): what the order's state is, ONE primary
+// action — Mark as paid while it waits for payment, Complete once it can be closed out, else its next step — and a ⋯
+// button that opens the same menu as the board's cards (openOrderMenu_), with everything else the role may do to it.
+// Drawn from orderActionList_ (as the board's menu is), so the two can't disagree.
 function adminActionCell(org, o){
-  return orderActionList_(org, o, true).filter(a => a.cell === "action").map(a => a.html).join("");
+  const list = orderActionList_(org, o, false).filter(Boolean);
+  const usable = (a) => a.act && a.enabled && (!a.need || adminPermOk_(a.need));
+  // What the order's state is: Cancelled, Not paid, Pay on delivery, All stages ✓, Downloads only, Completed <date>.
+  const notes = list.filter(a => a.group === "status" && !a.act && a.html && !/<select/.test(a.html)).map(a => a.html);
+  const primary = list.find(a => usable(a) && a.act === "markOrderPaid")
+    || list.find(a => usable(a) && a.act === "completeOrdersAsk_")
+    // The next step — not for an order already completed, nor a make step on one already shipped, picked up or delivered
+    // (it is past them, as the board and Home count it, even with none recorded); Mark delivered still is.
+    || (o.completedAt ? null : list.find(a => usable(a) && a.act === "setOrderStage_" &&
+      (!(o.shippedAt || o.deliveredAt || o.readyForPickupAt) || a.data.stage === "delivered")));
+  // The primary as a button of its own markup, without the stacked layout's margins and inline colours.
+  const primaryHtml = !primary ? "" : primary.html
+    .replace(/\sstyle="[^"]*"/, "")
+    .replace(/class="admin-btn[^"]*"/, 'class="admin-btn admin-btn-sm oa-primary"')
+    .replace(/^<button(?![^>]*type=)/, '<button type="button"');
+  const more = list.some(a => usable(a) && a !== primary && a.cell !== "tracking")
+    ? `<button type="button" class="admin-btn admin-btn-secondary admin-btn-sm oa-more" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-admin-action="openOrderMenu_" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for order ${escapeHtml(o.orderId)}" title="Actions">⋯</button>`
+    : "";
+  return `${notes.join("")}<div class="oa-cell">${primaryHtml}${more}</div>`;
+}
+// The row's ⋯: the board's menu for this order, from the order as the list holds it. The board's script (loaded
+// once, as the board loads it) builds and runs the menu; its items are data-admin-action buttons the dispatcher runs.
+async function openOrderMenu_(btn){
+  const orgId = btn.dataset.org, orderId = btn.dataset.order;
+  const fo = ((window._ordersCache || {})[orgId] || []).find(x => x && x.orderId === orderId);
+  if (!fo) { showToast("Couldn't find order " + orderId + " on this page — refresh the list.", true); return; }
+  try { await ensureBoardPage_(); }
+  catch (e) { showToast("Couldn't open the menu: " + e.message, true); return; }
+  if (!btn.isConnected) return;
+  window.__boardMoves.openListMenu(btn, orgId, orderId, fo);
 }
 
 // Everything that can be done to one order, as a list — the Orders list's Action cell (adminActionCell) and the
@@ -5799,7 +5837,7 @@ function rushPill_(o){
   const late = !!(o.rushPayBy && (o.balanceDue != null ? Number(o.balanceDue) > 0 : !!o.owes) && localToday_() > o.rushPayBy);
   const bits = [o.dueDate ? "by " + adminDate_(o.dueDate) : "",
     o.rushPayBy && !(o.paid && !o.rushFeePending) ? (late ? "PAY-BY PASSED " : "pay by ") + adminDate_(o.rushPayBy) : "",
-    o.rushFeePending ? "fee to follow" : o.rushFee == null ? "" : (Number(o.rushFee) > 0 ? "$" + Number(o.rushFee).toFixed(2) : "no fee")].filter(Boolean);
+    o.rushFeePending ? "fee to follow" : o.rushFee == null ? "" : (Number(o.rushFee) > 0 ? adminMoney_(Number(o.rushFee)) : "no fee")].filter(Boolean);
   const title = late ? "Full payment wasn't received by the pay-by date — the rush date isn't guaranteed" : o.rushFeePending ? "Rush — the fee is still to follow: set it with Rush…" : "Rush order";
   return ` <span class="rush-pill${late ? " rush-pill-late" : o.rushFeePending ? " rush-pill-pending" : ""}" title="${title}">⚡ RUSH · ${escapeHtml(bits.join(" · "))}</span>`;
 }
@@ -5831,7 +5869,7 @@ async function showDownloadsModal_(orgId, orderId){
       ${adminCan_("orders.downloads", "edit") ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
         <button data-need="orders.downloads:edit" type="button" class="admin-btn" data-dl="resendDownloads">Resend link</button>
         <button data-need="orders.downloads:edit" type="button" class="admin-btn admin-btn-secondary" data-dl="resetDownloads">Reset downloads</button>
-        <button data-need="orders.downloads:full" type="button" class="admin-btn admin-btn-secondary" data-dl="revokeDownloads">Revoke</button></div>` : ""}
+        <button data-need="orders.downloads:full" type="button" class="admin-btn admin-btn-danger" data-dl="revokeDownloads">Revoke</button></div>` : ""}
       <div class="admin-error" style="margin-top:6px;">${escapeHtml(msg || "")}</div>`;
     body.querySelectorAll("[data-dl]").forEach(b => b.onclick = async () => {
       const act = b.dataset.dl;
@@ -5856,7 +5894,7 @@ function showRushFeeModal_(orgId, orderId){
   const inp = "font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;";
   const fee = o.rushRequested && !o.rushFeePending ? Number(o.rushFee || 0).toFixed(2) : "";
   const { ov, close } = inventoryModal_(`Rush — ${escapeHtml(orderId)}`, `
-    <div style="font-size:13px;color:#555;margin-bottom:10px;">${escapeHtml(o.customerName || "")} · items $${Number(o.itemsSubtotal || 0).toFixed(2)}. A rush fee is added to what the order comes to; an unpaid one doesn't hold up production.</div>
+    <div style="font-size:13px;color:#555;margin-bottom:10px;">${escapeHtml(o.customerName || "")} · items ${adminMoney_(Number(o.itemsSubtotal || 0))}. A rush fee is added to what the order comes to; an unpaid one doesn't hold up production.</div>
     <label style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:10px;cursor:pointer;"><input type="checkbox" id="rfOn" ${o.rushRequested ? "checked" : ""}> <b>Rush this order</b></label>
     <div id="rfBody">
       <label style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:6px;cursor:pointer;"><input type="radio" name="rfKind" value="amount" ${o.rushFeePending ? "" : "checked"}> Fee $ <input type="number" id="rfAmount" min="0" max="1000" step="0.01" value="${escapeHtml(fee)}" style="${inp}width:110px;"></label>
@@ -5979,8 +6017,8 @@ function showSendInvoiceModal(orgId, orderId){
   const inp = "font-size:14px;padding:7px 9px;border:1px solid #ccc;border-radius:4px;width:100%;box-sizing:border-box;";
   const { ov, close } = inventoryModal_(o.invoice ? "Resend invoice" : "Send invoice", `
     <div style="font-size:13px;color:#555;margin-bottom:12px;">${adminDesktop_()
-      ? `Emails ${escapeHtml(o.customerName && o.customerName !== "Local Sale" ? o.customerName : "the customer")} the invoice for order <b>${escapeHtml(o.orderId)}</b>, with a PDF of it attached: what's owed (<b>$${Number(o.balanceDue).toFixed(2)}</b>) and how to pay, from your Business profile (Venmo, Zelle, a check by mail).`
-      : `Emails ${escapeHtml(o.customerName && o.customerName !== "Local Sale" ? o.customerName : "the customer")} a link to a page showing order <b>${escapeHtml(o.orderId)}</b> and what's owed (<b>$${Number(o.balanceDue).toFixed(2)}</b>), where they can pay online.`}</div>
+      ? `Emails ${escapeHtml(o.customerName && o.customerName !== "Local Sale" ? o.customerName : "the customer")} the invoice for order <b>${escapeHtml(o.orderId)}</b>, with a PDF of it attached: what's owed (<b>${adminMoney_(Number(o.balanceDue))}</b>) and how to pay, from your Business profile (Venmo, Zelle, a check by mail).`
+      : `Emails ${escapeHtml(o.customerName && o.customerName !== "Local Sale" ? o.customerName : "the customer")} a link to a page showing order <b>${escapeHtml(o.orderId)}</b> and what's owed (<b>${adminMoney_(Number(o.balanceDue))}</b>), where they can pay online.`}</div>
     ${o.rushRequested ? `<div id="siRush" style="font-size:13px;border:1px solid #fdba74;background:#fff7ed;border-radius:6px;padding:8px 10px;margin-bottom:12px;">⚡ Rush order${o.dueDate ? " — due " + escapeHtml(adminDate_(o.dueDate)) : ""}. ${o.rushPayBy
       ? `The email and invoice page say full payment must be received by <b>${escapeHtml(adminDate_(o.rushPayBy))}</b>, or the rush date can't be guaranteed.`
       : `No “full payment received by” date is set — set one with <b>Rush…</b> first if the rush date depends on being paid in time.`}</div>` : ""}
@@ -5991,7 +6029,7 @@ function showSendInvoiceModal(orgId, orderId){
     <div id="siErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div id="siDone" hidden style="border:1px solid #86efac;background:#f0fdf4;border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:10px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="siCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="siCancel">Cancel</button>
       <button type="button" id="siSend" class="admin-btn">Send invoice</button>
     </div>`, 520);
   ov.querySelector("#siCancel").onclick = close;
@@ -6073,13 +6111,13 @@ async function deleteTransaction(orgId, orderId){
 function showDeleteConfirmModal(orderId, order){
   return new Promise((resolve) => {
     const itemLines = order ? order.items.map(it =>
-      `<li>${escapeHtml(it.name)}${it.size && it.size !== "OSFA" ? " (" + escapeHtml(it.size) + ")" : ""} × ${it.qty} — $${Number(it.lineTotal).toFixed(2)}</li>`
+      `<li>${escapeHtml(it.name)}${it.size && it.size !== "OSFA" ? " (" + escapeHtml(it.size) + ")" : ""} × ${it.qty} — ${adminMoney_(Number(it.lineTotal))}</li>`
     ).join("") : "";
     const summary = order ? `
       <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:5px;padding:10px 14px;margin:10px 0;font-size:13px;">
         <div><strong>${escapeHtml(order.customerName || "—")}</strong>${order.contact ? " · " + escapeHtml(order.contact) : ""}</div>
         <ul style="margin:6px 0 0;padding-left:18px;">${itemLines}</ul>
-        <div style="margin-top:6px;font-weight:600;">Total: $${Number(order.total).toFixed(2)}</div>
+        <div style="margin-top:6px;font-weight:600;">Total: ${adminMoney_(Number(order.total))}</div>
       </div>` : "";
 
     const overlay = document.createElement("div");
@@ -6219,7 +6257,7 @@ function fulfillmentBadge(dateStr, order, stage){
 function shippingMethodCell(o){
   if(!o.shippingMethod && !o.shippingCost) return '<span style="color:var(--ink-soft)">—</span>';
   const method = o.shippingMethod ? escapeHtml(o.shippingMethod) : "Carrier";
-  const cost   = o.shippingCost   ? ` <span style="color:var(--ink-soft)">$${Number(o.shippingCost).toFixed(2)}</span>` : "";
+  const cost   = o.shippingCost   ? ` <span style="color:var(--ink-soft)">${adminMoney_(Number(o.shippingCost))}</span>` : "";
   return method + cost;
 }
 
@@ -6407,7 +6445,7 @@ async function shipOrder(orgId, orderId){
       return `<label style="display:flex;align-items:center;gap:8px;padding:8px 0;cursor:pointer;border-bottom:1px solid #eee;">
         <input type="radio" name="shipRate" value="${i}" ${isSel?"checked":i===0&&!storedMethod?"checked":""} style="accent-color:var(--accent);">
         <span><strong>${escapeHtml(r.provider)} ${escapeHtml(r.service)}</strong>${days}<br>
-          <span style="font-size:13px;color:#555;">$${r.amount.toFixed(2)} ${escapeHtml(r.currency)}</span></span>
+          <span style="font-size:13px;color:#555;">${adminMoney_(r.amount)} ${escapeHtml(r.currency)}</span></span>
       </label>`;
     }).join("");
   }
@@ -6415,7 +6453,7 @@ async function shipOrder(orgId, orderId){
   const originalRateRow = (order && order.shippingMethod && order.shippingCost > 0)
     ? `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;padding:8px 12px;margin-bottom:12px;font-size:13px;">
         <span style="color:#64748b;font-weight:600;">Quoted to customer:</span>
-        ${escapeHtml(order.shippingMethod)} — <strong>$${Number(order.shippingCost).toFixed(2)}</strong>${escapeHtml(_oBoxStr)}
+        ${escapeHtml(order.shippingMethod)} — <strong>${adminMoney_(Number(order.shippingCost))}</strong>${escapeHtml(_oBoxStr)}
        </div>` : "";
 
   const initialCustom = initialLabelPreset === "custom"
@@ -6646,7 +6684,7 @@ function cancelCell(it, o, orgId){
   const d = adminDate_(it.cancelDate);
   const reason = it.cancelReason ? `<br><span class="cancel-reason">${escapeHtml(it.cancelReason)}</span>` : "";
   const late = it.lateCancel ? `<br><span class="late-cancel-warn" title="Blank already ordered — manual reconciliation needed">⚠ Late cancel</span>` : "";
-  return `<span class="canceled-badge">Canceled ${d}</span>${reason}${late}`;
+  return `<span class="canceled-badge">Cancelled ${d}</span>${reason}${late}`;
 }
 
 // Per-item refund column: only meaningful when the item is canceled + paid.
@@ -6660,7 +6698,7 @@ function refundCell(it, o, orgId){
   }
   if(it.refundDate){
     // Without Payments Read the server sends no amount (phase 12): "Refunded" and the date.
-    return `<span class="refund-badge">${it.refundAmount == null ? "Refunded" : "$" + Number(it.refundAmount).toFixed(2)}<br>${adminDate_(it.refundDate)}</span>`;
+    return `<span class="refund-badge">${it.refundAmount == null ? "Refunded" : adminMoney_(Number(it.refundAmount))}<br>${adminDate_(it.refundDate)}</span>`;
   }
   return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-amount="${Number(it.lineTotal).toFixed(2)}" data-pay="${escapeHtml(o.paymentMethod||"")}" data-need="orders.payments:full" data-admin-action="setLineItemRefund">Record refund</button>`;
 }
@@ -7016,14 +7054,14 @@ function orderRowsHtml_(shownOrders, getOrg, getVerif, showShop){
         <td>${itemHasSize_(it) ? escapeHtml(it.size) : "OSFA"}</td>
         <td>${it.qty}</td>
         <td>${lineDetail_(it) ? escapeHtml(lineDetail_(it)) : "—"}</td>
-        <td>${!orderMoneyOk_() ? "—" : canceled ? `<s>$${Number(it.lineTotal).toFixed(2)}</s>` : `$${Number(it.lineTotal).toFixed(2)}`}</td>
+        <td>${!orderMoneyOk_() ? "—" : canceled ? `<s>${adminMoney_(Number(it.lineTotal))}</s>` : `${adminMoney_(Number(it.lineTotal))}`}</td>
         <td>${cancelCol}</td>
         <td>${refundCol}</td>
         ${idx === 0 ? `
           <td rowspan="${o.items.length}">${escapeHtml(o.paymentMethod || "—")}${o.net30 ? `<br>${net30Tag_(o)}` : ""}</td>
           <td rowspan="${o.items.length}" data-paid-td>${paidLabel_(o)}</td>
-          <td rowspan="${o.items.length}" data-discount-td style="text-align:right;white-space:nowrap;">${o.discountAmount > 0 ? `<span style="color:#166534;">−$${Number(o.discountAmount).toFixed(2)}</span>${orderDiscountNote_(o) ? `<br><span style="font-size:11px;color:var(--ink-soft);">${escapeHtml(orderDiscountNote_(o))}</span>` : ""}` : "—"}</td>
-          <td rowspan="${o.items.length}" data-balance-td style="text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue > 0.005 && orderMoneyOk_() ? "#b03a2e" : "var(--ink-soft)"};">${!orderMoneyOk_() ? "—" : o.balanceDue > 0.005 ? `$${Number(o.balanceDue).toFixed(2)}` : o.amountReceived > 0 ? "Settled" : "—"}</td>
+          <td rowspan="${o.items.length}" data-discount-td style="text-align:right;white-space:nowrap;">${o.discountAmount > 0 ? `<span style="color:#166534;">−${adminMoney_(Number(o.discountAmount))}</span>${orderDiscountNote_(o) ? `<br><span style="font-size:11px;color:var(--ink-soft);">${escapeHtml(orderDiscountNote_(o))}</span>` : ""}` : "—"}</td>
+          <td rowspan="${o.items.length}" data-balance-td style="text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue > 0.005 && orderMoneyOk_() ? "#b03a2e" : "var(--ink-soft)"};">${!orderMoneyOk_() ? "—" : o.balanceDue > 0.005 ? `${adminMoney_(Number(o.balanceDue))}` : o.amountReceived > 0 ? "Settled" : "—"}</td>
           <td rowspan="${o.items.length}">${emailBadge(o.receivedEmailAt)}</td>
           <td rowspan="${o.items.length}">${emailBadge(o.confirmedEmailAt)}</td>
           <td rowspan="${o.items.length}" data-stage-td="blankOrderedAt">${fulfillmentBadge(o.blankOrderedAt, o, "blankOrdered")}</td>
@@ -7077,7 +7115,7 @@ function orderMoneyOk_(){ return adminCan_("orders.payments", "read"); }// The l
 function ordersMoneySummary_(active){
   if(!orderMoneyOk_()) return "";
   const gt = active.reduce((s, o) => s + orderActiveTotal_(o), 0), bd = active.reduce((s, o) => s + (o.balanceDue || 0), 0);
-  return ` &middot; <strong>$${gt.toFixed(2)}</strong> active total &middot; <strong style="color:${bd>0.005?"#b03a2e":"var(--ink-soft)"};">$${bd.toFixed(2)}</strong> balance due`;
+  return ` &middot; <strong>${adminMoney_(gt)}</strong> active total &middot; <strong style="color:${bd>0.005?"#b03a2e":"var(--ink-soft)"};">${adminMoney_(bd)}</strong> balance due`;
 }
 function orderActiveTotal_(o){
   const active = (o.items || []).filter(it => !it.cancelDate);
@@ -7190,7 +7228,7 @@ async function renderOrdersPage(app, opts){
   ordersRollDates_();
   window._ordersShown_ = null;
   if(!(opts && opts.soft && document.getElementById("adminPanel"))){
-    app.innerHTML = `${ordersFilterBar_("")}<div class="admin-panel orders-panel" style="--org-accent:var(--accent);" id="adminPanel"><div class="admin-summary">Loading orders&hellip;</div></div>`;
+    app.innerHTML = `${adminPageHead_("Orders")}${ordersFilterBar_("")}<div class="admin-panel orders-panel" style="--org-accent:var(--accent);" id="adminPanel"><div class="admin-summary">Loading orders&hellip;</div></div>`;
     window._ordersRenderLimit = ORDERS_RENDER_STEP_;
   }
   if(!adminKey) adminKey = (await adminLogin()) || "";
@@ -7264,6 +7302,7 @@ function renderAdminOrders(app, org, opts){
   window._ordersShown_ = null;
   if(!(opts && opts.soft && document.getElementById("adminPanel"))){
     app.innerHTML = `
+    ${adminPageHead_("Orders")}
     ${ordersFilterBar_(org.orgId)}
     <div class="admin-panel orders-panel" style="--org-accent:var(--accent);" id="adminPanel">
       <div class="admin-summary">Loading orders&hellip;</div>
@@ -7302,14 +7341,13 @@ function renderAdminOrders(app, org, opts){
     const panel = document.getElementById("adminPanel");
     if(orders && orders.error){
       panel.innerHTML = `
-        <h2>Orders</h2>
         <div class="admin-empty">${orders.error === "Unauthorized" ? SESSION_ENDED_ : escapeHtml(orders.error)}</div>
         <div class="admin-actions"><button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-admin-action="selectAdminOrg">Try again</button></div>
       `;
       return;
     }
     if(orders.length === 0){
-      panel.innerHTML = `<h2>Orders</h2><div class="admin-empty">No orders placed yet for ${escapeHtml(org.name)}.</div>`;
+      panel.innerHTML = `<div class="admin-empty">No orders placed yet for ${escapeHtml(org.name)}.</div>`;
       return;
     }
     // Completed orders are hidden unless "Include completed" is ticked; counts, totals, the
@@ -7478,7 +7516,7 @@ function renderOrderBreakdown(orders, blankLinks, blanks){
   const outstandingCount = activeOrders.filter(o => (o.balanceDue || 0) > 0.005).length;
 
   const discountRow = totalDiscounts > 0
-    ? `<tr><td style="color:var(--ink-soft);">Discounts</td><td></td><td style="text-align:right; color:#166534;">−$${totalDiscounts.toFixed(2)}</td></tr>`
+    ? `<tr><td style="color:var(--ink-soft);">Discounts</td><td></td><td style="text-align:right; color:#166534;">−${adminMoney_(totalDiscounts)}</td></tr>`
     : "";
 
   return `
@@ -7502,13 +7540,13 @@ function renderOrderBreakdown(orders, blankLinks, blanks){
     <table class="admin-table" style="max-width:420px;">
       <thead><tr><th></th><th style="text-align:right;">Orders</th><th style="text-align:right;">Amount</th></tr></thead>
       <tbody>
-        <tr><td>Order subtotal</td><td style="text-align:right;">${activeOrders.length}</td><td style="text-align:right;">$${orderSubtotal.toFixed(2)}</td></tr>
+        <tr><td>Order subtotal</td><td style="text-align:right;">${activeOrders.length}</td><td style="text-align:right;">${adminMoney_(orderSubtotal)}</td></tr>
         ${discountRow}
-        <tr style="border-top:1px solid var(--card-line);"><td style="font-weight:600;">Effective total</td><td></td><td style="text-align:right; font-weight:600;">$${effectiveTotal.toFixed(2)}</td></tr>
-        <tr><td style="color:var(--ink-soft); font-size:12px;">${activeOrders.some(o => o.taxMode === "exclusive") ? "…of which sales tax" : "…includes sales tax"}</td><td></td><td style="text-align:right; color:var(--ink-soft); font-size:12px;">$${totalSalesTax.toFixed(2)}</td></tr>
-        <tr><td style="color:var(--ink-soft);">Received</td><td style="text-align:right; color:var(--ink-soft);">${settledCount} settled</td><td style="text-align:right; color:#166534; font-weight:600;">$${totalReceived.toFixed(2)}</td></tr>
+        <tr style="border-top:1px solid var(--card-line);"><td style="font-weight:600;">Effective total</td><td></td><td style="text-align:right; font-weight:600;">${adminMoney_(effectiveTotal)}</td></tr>
+        <tr><td style="color:var(--ink-soft); font-size:12px;">${activeOrders.some(o => o.taxMode === "exclusive") ? "…of which sales tax" : "…includes sales tax"}</td><td></td><td style="text-align:right; color:var(--ink-soft); font-size:12px;">${adminMoney_(totalSalesTax)}</td></tr>
+        <tr><td style="color:var(--ink-soft);">Received</td><td style="text-align:right; color:var(--ink-soft);">${settledCount} settled</td><td style="text-align:right; color:#166534; font-weight:600;">${adminMoney_(totalReceived)}</td></tr>
         <tr style="border-top:2px solid var(--card-line); font-weight:600; color:${totalBalanceDue > 0.005 ? "#b03a2e" : "var(--ink-soft)"};">
-          <td>Balance due</td><td style="text-align:right;">${outstandingCount > 0 ? outstandingCount + " outstanding" : "—"}</td><td style="text-align:right;">$${totalBalanceDue.toFixed(2)}</td>
+          <td>Balance due</td><td style="text-align:right;">${outstandingCount > 0 ? outstandingCount + " outstanding" : "—"}</td><td style="text-align:right;">${adminMoney_(totalBalanceDue)}</td>
         </tr>
       </tbody>
     </table>`}
@@ -7769,11 +7807,11 @@ async function showPaymentsModal(orgId, orderId, section) {
         <tr style="${p.voidedAt ? "opacity:.5;text-decoration:line-through;" : ""}">
           <td style="padding:4px 8px;white-space:nowrap;">${adminDate_(p.receivedAt)}${!p.voidedAt && !p.fromStripe
             ? ` <button type="button" data-pay-id="${p.id}" data-pay-date="${escapeHtml(String(p.receivedAt).slice(0, 10))}" data-need="orders.payments:edit" data-admin-action="pmSetPaymentDate" title="Change the date this money was received" style="padding:0 4px;background:none;border:none;cursor:pointer;color:#1d4ed8;font-size:12px;">✎</button>` : ""}</td>
-          <td style="padding:4px 8px;white-space:nowrap;${p.amount < 0 ? "color:#b03a2e;" : ""}">${p.amount < 0 ? "−$" + Math.abs(Number(p.amount)).toFixed(2) : "$" + Number(p.amount).toFixed(2)}${p.kind === "refund" ? " <span style=\"font-size:11px;\">refund</span>" : p.kind === "dispute" ? " <span style=\"font-size:11px;\">lost dispute</span>" : ""}${
-            (p.kind === "refund" || p.kind === "dispute") && !p.voidedAt ? `<br><span class="pm-refund-ship" style="font-size:11px;color:#666;">${Number(p.shipping) > 0 ? `$${Number(p.shipping).toFixed(2)} of it shipping (no tax)` : "all goods (tax backed out)"}</span>
+          <td style="padding:4px 8px;white-space:nowrap;${p.amount < 0 ? "color:#b03a2e;" : ""}">${adminMoney_(p.amount)}${p.kind === "refund" ? " <span style=\"font-size:11px;\">refund</span>" : p.kind === "dispute" ? " <span style=\"font-size:11px;\">lost dispute</span>" : ""}${
+            (p.kind === "refund" || p.kind === "dispute") && !p.voidedAt ? `<br><span class="pm-refund-ship" style="font-size:11px;color:#666;">${Number(p.shipping) > 0 ? `${adminMoney_(Number(p.shipping))} of it shipping (no tax)` : "all goods (tax backed out)"}</span>
               <button type="button" data-pay-id="${p.id}" data-ship="${Number(p.shipping || 0).toFixed(2)}" data-refund="${Math.abs(Number(p.amount)).toFixed(2)}" data-need="orders.payments:full" data-admin-action="pmSetRefundShipping"
                 title="How much of this refund was shipping — shipping isn't taxed, so no sales tax comes back on that part" style="padding:0 4px;background:none;border:none;cursor:pointer;color:#1d4ed8;font-size:11px;">Shipping part…</button>` : ""}</td>
-          <td style="padding:4px 8px;font-size:12px;">${isGiftPay(p) ? "Gift card" : escapeHtml(METHOD_LABEL[p.method] || "Other")}${p.reference ? " · " + escapeHtml(p.reference) : ""}${p.fee > 0 ? ` <span style="color:#666;">(fee $${Number(p.fee).toFixed(2)})</span>` : ""}
+          <td style="padding:4px 8px;font-size:12px;">${isGiftPay(p) ? "Gift card" : escapeHtml(METHOD_LABEL[p.method] || "Other")}${p.reference ? " · " + escapeHtml(p.reference) : ""}${p.fee > 0 ? ` <span style="color:#666;">(fee ${adminMoney_(Number(p.fee))})</span>` : ""}
             <br>${!p.voidedAt && !p.fromStripe && accounts.length && !isGiftPay(p)
               ? `<select data-pay-id="${p.id}" class="pm-acct" title="Account the money went into / came out of" style="font-size:11px;padding:1px 3px;border:1px solid #ccc;border-radius:3px;">${accountOptions_(accounts, p.accountId || "", { blank: !p.accountId })}</select>`
               : `<span style="color:#666;">${escapeHtml(acctName(p.accountId) || (p.accountId ? "" : "no account"))}</span>`}</td>
@@ -7788,23 +7826,23 @@ async function showPaymentsModal(orgId, orderId, section) {
       content.id = "pmContent";
       content.innerHTML = `
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px;">
-          <tr><td style="padding:3px 0;color:#666;">Subtotal</td><td style="padding:3px 0;text-align:right;">$${Number(o.itemsSubtotal ?? o.subtotal).toFixed(2)}</td></tr>
-          ${o.shippingCost > 0 ? `<tr><td style="padding:3px 0;color:#666;">Shipping</td><td style="padding:3px 0;text-align:right;">$${Number(o.shippingCost).toFixed(2)}</td></tr>` : ""}
-          ${shipOff > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Free shipping${escapeHtml(freeShipCodeNote_(o, orderCodes))}</td><td style="padding:3px 0;text-align:right;color:#166534;">−$${shipOff.toFixed(2)}</td></tr>` : ""}
-          ${o.rushRequested ? `<tr><td style="padding:3px 0;color:#666;">Rush fee</td><td style="padding:3px 0;text-align:right;">${o.rushFeePending ? "to follow" : "$" + Number(o.rushFee || 0).toFixed(2)}</td></tr>` : ""}
-          ${discountAmount > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Discount${orderDiscountNote_(o) ? " (" + escapeHtml(orderDiscountNote_(o)) + ")" : ""}</td><td style="padding:3px 0;text-align:right;color:#166534;">−$${discountAmount.toFixed(2)}</td></tr>` : ""}
-          ${o.taxMode === "exclusive" && !o.taxExempt ? `<tr><td style="padding:3px 0;color:#666;">Sales tax (${Number(o.taxRate || 0)}%) — added to the prices</td><td style="padding:3px 0;text-align:right;">$${Number(o.salesTax || 0).toFixed(2)}</td></tr>` : ""}
-          <tr style="font-weight:600;border-top:1px solid #e5e7eb;"><td style="padding:4px 0;">Amount due</td><td style="padding:4px 0;text-align:right;">$${effectiveTotal.toFixed(2)}</td></tr>
-          ${o.taxMode === "exclusive" && !o.taxExempt ? "" : `<tr><td style="padding:2px 0;color:#666;font-size:12px;">${o.taxExempt ? "Tax-exempt order" : "Includes sales tax (" + Number(o.taxRate || 0) + "%)"}</td><td style="padding:2px 0;text-align:right;color:#666;font-size:12px;">${o.taxExempt ? "—" : "$" + Number(o.salesTax || 0).toFixed(2)}</td></tr>`}
+          <tr><td style="padding:3px 0;color:#666;">Subtotal</td><td style="padding:3px 0;text-align:right;">${adminMoney_(Number(o.itemsSubtotal ?? o.subtotal))}</td></tr>
+          ${o.shippingCost > 0 ? `<tr><td style="padding:3px 0;color:#666;">Shipping</td><td style="padding:3px 0;text-align:right;">${adminMoney_(Number(o.shippingCost))}</td></tr>` : ""}
+          ${shipOff > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Free shipping${escapeHtml(freeShipCodeNote_(o, orderCodes))}</td><td style="padding:3px 0;text-align:right;color:#166534;">−${adminMoney_(shipOff)}</td></tr>` : ""}
+          ${o.rushRequested ? `<tr><td style="padding:3px 0;color:#666;">Rush fee</td><td style="padding:3px 0;text-align:right;">${o.rushFeePending ? "to follow" : adminMoney_(Number(o.rushFee || 0))}</td></tr>` : ""}
+          ${discountAmount > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Discount${orderDiscountNote_(o) ? " (" + escapeHtml(orderDiscountNote_(o)) + ")" : ""}</td><td style="padding:3px 0;text-align:right;color:#166534;">−${adminMoney_(discountAmount)}</td></tr>` : ""}
+          ${o.taxMode === "exclusive" && !o.taxExempt ? `<tr><td style="padding:3px 0;color:#666;">Sales tax (${Number(o.taxRate || 0)}%) — added to the prices</td><td style="padding:3px 0;text-align:right;">${adminMoney_(Number(o.salesTax || 0))}</td></tr>` : ""}
+          <tr style="font-weight:600;border-top:1px solid #e5e7eb;"><td style="padding:4px 0;">Amount due</td><td style="padding:4px 0;text-align:right;">${adminMoney_(effectiveTotal)}</td></tr>
+          ${o.taxMode === "exclusive" && !o.taxExempt ? "" : `<tr><td style="padding:2px 0;color:#666;font-size:12px;">${o.taxExempt ? "Tax-exempt order" : "Includes sales tax (" + Number(o.taxRate || 0) + "%)"}</td><td style="padding:2px 0;text-align:right;color:#666;font-size:12px;">${o.taxExempt ? "—" : adminMoney_(Number(o.salesTax || 0))}</td></tr>`}
           ${orderFundraiserText_(o, orgId) ? `<tr class="pm-fundraiser"><td colspan="2" style="padding:2px 0;color:#854d0e;font-size:12px;" title="Inside the price: the customer pays the same">${escapeHtml(orderFundraiserText_(o, orgId))} (inside the price)</td></tr>` : ""}
-          ${amountReceived > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Received</td><td style="padding:3px 0;text-align:right;color:#166534;">$${amountReceived.toFixed(2)}</td></tr>` : ""}
-          ${refundedAmount > 0 ? `<tr><td style="padding:3px 0;color:#b03a2e;">Refunded</td><td style="padding:3px 0;text-align:right;color:#b03a2e;">−$${refundedAmount.toFixed(2)}</td></tr>
-          <tr><td style="padding:3px 0;color:#666;">Net kept</td><td style="padding:3px 0;text-align:right;">$${Number(o.netReceived || 0).toFixed(2)}</td></tr>` : ""}
-          ${processorFees > 0 ? `<tr><td style="padding:2px 0;color:#666;font-size:12px;">Stripe fees (expense)</td><td style="padding:2px 0;text-align:right;color:#666;font-size:12px;">$${processorFees.toFixed(2)}</td></tr>` : ""}
-          ${labelCost > 0 ? `<tr><td style="padding:2px 0;color:#666;font-size:12px;">Postage paid (expense)</td><td style="padding:2px 0;text-align:right;color:#666;font-size:12px;">$${labelCost.toFixed(2)}</td></tr>` : ""}
+          ${amountReceived > 0 ? `<tr><td style="padding:3px 0;color:#166534;">Received</td><td style="padding:3px 0;text-align:right;color:#166534;">${adminMoney_(amountReceived)}</td></tr>` : ""}
+          ${refundedAmount > 0 ? `<tr><td style="padding:3px 0;color:#b03a2e;">Refunded</td><td style="padding:3px 0;text-align:right;color:#b03a2e;">−${adminMoney_(refundedAmount)}</td></tr>
+          <tr><td style="padding:3px 0;color:#666;">Net kept</td><td style="padding:3px 0;text-align:right;">${adminMoney_(Number(o.netReceived || 0))}</td></tr>` : ""}
+          ${processorFees > 0 ? `<tr><td style="padding:2px 0;color:#666;font-size:12px;">Stripe fees (expense)</td><td style="padding:2px 0;text-align:right;color:#666;font-size:12px;">${adminMoney_(processorFees)}</td></tr>` : ""}
+          ${labelCost > 0 ? `<tr><td style="padding:2px 0;color:#666;font-size:12px;">Postage paid (expense)</td><td style="padding:2px 0;text-align:right;color:#666;font-size:12px;">${adminMoney_(labelCost)}</td></tr>` : ""}
           ${credit > 0.005
-            ? `<tr style="font-weight:700;border-top:1px solid #e5e7eb;color:#92400e;"><td style="padding:4px 0;" title="More was received than the order comes to — refund the difference, or keep it as a credit">Credit (paid more than owed)</td><td style="padding:4px 0;text-align:right;">$${credit.toFixed(2)}</td></tr>`
-            : `<tr style="font-weight:700;border-top:1px solid #e5e7eb;color:${balanceDue > 0.005 ? "#b03a2e" : "#166534"};"><td style="padding:4px 0;">Balance due</td><td style="padding:4px 0;text-align:right;">${balanceDue > 0.005 ? "$" + balanceDue.toFixed(2) : "Settled ✓"}</td></tr>`}
+            ? `<tr style="font-weight:700;border-top:1px solid #e5e7eb;color:#92400e;"><td style="padding:4px 0;" title="More was received than the order comes to — refund the difference, or keep it as a credit">Credit (paid more than owed)</td><td style="padding:4px 0;text-align:right;">${adminMoney_(credit)}</td></tr>`
+            : `<tr style="font-weight:700;border-top:1px solid #e5e7eb;color:${balanceDue > 0.005 ? "#b03a2e" : "#166534"};"><td style="padding:4px 0;">Balance due</td><td style="padding:4px 0;text-align:right;">${balanceDue > 0.005 ? adminMoney_(balanceDue) : "Settled ✓"}</td></tr>`}
         </table>
         ${adminCan_("costs.view", "read") ? `<div class="pm-profit" id="pmProfit" aria-live="polite"><div class="pm-profit-h">Profit</div><div class="pm-profit-note">Working it out…</div></div>` : ""}
 
@@ -7849,7 +7887,7 @@ async function showPaymentsModal(orgId, orderId, section) {
               <label style="display:block;font-size:12px;margin-bottom:3px;" for="pmGiftCode">Gift card number</label>
               <div style="display:flex;gap:6px;">
                 <input id="pmGiftCode" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="flex:1;min-width:0;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-transform:uppercase;">
-                <button type="button" id="pmGiftCheck" style="padding:6px 12px;border:1px solid #ccc;border-radius:4px;cursor:pointer;font-size:13px;background:#fff;">Check</button>
+                <button class="admin-btn admin-btn-secondary" type="button" id="pmGiftCheck">Check</button>
               </div>
               <div id="pmGiftInfo" role="status" aria-live="polite" style="font-size:12px;margin-top:3px;min-height:16px;"></div>
             </div>
@@ -7959,7 +7997,7 @@ async function showPaymentsModal(orgId, orderId, section) {
         try {
           const d = await adminApi_({ action: "checkGiftCard", code });
           const card = d && d.ok ? (d.card || d) : null;
-          if (card && card.last4 != null) { info.style.color = "#166534"; info.textContent = `Gift card ••${card.last4} has $${(Number(card.balance) || 0).toFixed(2)}.`; }
+          if (card && card.last4 != null) { info.style.color = "#166534"; info.textContent = `Gift card ••${card.last4} has ${adminMoney_((Number(card.balance) || 0))}.`; }
           else info.textContent = (d && d.reason) || "That gift card number isn't right.";
         } catch (ex) { info.textContent = (ex && ex.message) || "Couldn't check the gift card."; }
         finally { giftCheck.disabled = false; }
@@ -8036,7 +8074,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           const updated = Object.assign({}, order, paidOf_(d), { payments: d.payments || order.payments });
           updateOrderCache(orgId, orderId, updated);
           openModal(updated);
-          showToast(amt > 0 ? `$${amt.toFixed(2)} of the refund marked as shipping.` : "Refund marked as all goods.");
+          showToast(amt > 0 ? `${adminMoney_(amt)} of the refund marked as shipping.` : "Refund marked as all goods.");
         } catch(e) { showToast("Network error.", true); }
       };
 
@@ -8058,23 +8096,23 @@ async function showPaymentsModal(orgId, orderId, section) {
           updateOrderTableRow(orgId, orderId, updated);
           const took = d.takenCents != null ? Number(d.takenCents) / 100 : (d.taken != null ? Number(d.taken) : null);
           const left = d.balanceCents != null ? Number(d.balanceCents) / 100 : (d.cardBalance != null ? Number(d.cardBalance) : null);
-          showToast((d.duplicate ? "That gift card payment was already recorded — it isn't taken twice." : took != null ? `Took $${took.toFixed(2)} from the gift card` + (left != null ? `; $${left.toFixed(2)} is left on it.` : ".") : "Gift card applied."));
+          showToast((d.duplicate ? "That gift card payment was already recorded — it isn't taken twice." : took != null ? `Took ${adminMoney_(took)} from the gift card` + (left != null ? `; ${adminMoney_(left)} is left on it.` : ".") : "Gift card applied."));
           openModal(updated);
         } catch (ex) { errEl.textContent = (ex && ex.message) || "Couldn't take the gift card."; } });
       };
       // Put money from a gift card payment back on the card (refundToGiftCard). Voiding the payment does the same for all of it.
       window.pmRefundToGiftCard = async (idStr, amountStr) => {
         const max = Number(amountStr) || 0;
-        const amt = await askText_(`How much goes back on the gift card?\n\nUp to $${max.toFixed(2)}, the amount of this payment.`, {
+        const amt = await askText_(`How much goes back on the gift card?\n\nUp to ${adminMoney_(max)}, the amount of this payment.`, {
           label: "Amount ($)", value: max.toFixed(2), inputMode: "decimal", confirmLabel: "Refund to card",
-          validate: (v) => { const n = Number(String(v).replace(/[$,\s]/g, "")); return v !== "" && Number.isFinite(n) && n > 0 && n <= max + 0.0001 ? { value: n } : { error: `Enter an amount from $0.01 to $${max.toFixed(2)}.` }; } });
+          validate: (v) => { const n = Number(String(v).replace(/[$,\s]/g, "")); return v !== "" && Number.isFinite(n) && n > 0 && n <= max + 0.0001 ? { value: n } : { error: `Enter an amount from $0.01 to ${adminMoney_(max)}.` }; } });
         if (amt === null) return;
         try {
           const d = await adminApi_({ action: "refundToGiftCard", paymentId: Number(idStr), amount: amt, orderId, requestId: newRequestId_() });
           const updated = orderWithAnswer_(order, d);
           updateOrderCache(orgId, orderId, updated);
           updateOrderTableRow(orgId, orderId, updated);
-          showToast(`$${amt.toFixed(2)} put back on the gift card.`);
+          showToast(`${adminMoney_(amt)} put back on the gift card.`);
           openModal(updated);
         } catch (ex) { showToast("Not refunded: " + ((ex && ex.message) || "unknown error"), true); }
       };
@@ -8152,7 +8190,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           // Ask: apply remainder as discount, leave as partial, or cancel
           showBalanceMismatchPrompt(amount, remainder, doSave, errEl);
         } else if (remainder < -0.005) {
-          if (!await askConfirm_(`This payment ($${amount.toFixed(2)}) exceeds the balance due by $${Math.abs(remainder).toFixed(2)}. Record anyway?`)) return;
+          if (!await askConfirm_(`This payment (${adminMoney_(amount)}) exceeds the balance due by ${adminMoney_(Math.abs(remainder))}. Record anyway?`)) return;
           await doSave(false, "");
         } else {
           await doSave(false, "");
@@ -8170,7 +8208,7 @@ async function showPaymentsModal(orgId, orderId, section) {
         if (shippingAmount < 0 || shippingAmount > amount + 0.0001) { errEl.textContent = "The shipping part must be between $0 and the refund amount."; return; }
         const refundWhen = readWhen_(ov.querySelector("#pmRefundDate"));
         if (refundWhen.error) { errEl.textContent = refundWhen.error; return; }
-        if (!await askConfirm_(`Record a $${amount.toFixed(2)} refund on ${orderId}? This is added to the books as money returned.`)) return;
+        if (!await askConfirm_(`Record a ${adminMoney_(amount)} refund on ${orderId}? This is added to the books as money returned.`)) return;
         await whileSaving_(refundBtn, async () => { try {
           const r = await fetch("/api/orders", {method:"POST",headers:{"Content-Type":"application/json"},
             body: JSON.stringify({action:"recordRefund", key:adminKey, orderId, amount, requestId: refundRequestId,
@@ -8244,13 +8282,13 @@ async function whileSaving_(btn, fn) {
 
 function showBalanceMismatchPrompt(paymentAmount, remainder, doSave, errEl) {
   const { ov, close } = inventoryModal_("Payment doesn't cover the full balance", `
-      <p style="font-size:13px;color:#444;margin:0 0 16px;">After this payment of <strong>$${paymentAmount.toFixed(2)}</strong>, <strong>$${remainder.toFixed(2)}</strong> remains unpaid. What would you like to do?</p>
+      <p style="font-size:13px;color:#444;margin:0 0 16px;">After this payment of <strong>${adminMoney_(paymentAmount)}</strong>, <strong>${adminMoney_(remainder)}</strong> remains unpaid. What would you like to do?</p>
       <div style="margin-bottom:10px;">
         <label style="display:block;font-size:12px;margin-bottom:4px;">Discount reason (if waiving remainder)</label>
         <input id="balMismatchNote" type="text" placeholder="e.g. Agreed price adjustment" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;">
-        <button type="button" id="balWaive" class="admin-btn" style="text-align:left;">Apply $${remainder.toFixed(2)} remainder as discount (settle the order)</button>
+        <button type="button" id="balWaive" class="admin-btn" style="text-align:left;">Apply ${adminMoney_(remainder)} remainder as discount (settle the order)</button>
         <button type="button" id="balPartial" class="admin-btn admin-btn-secondary" style="text-align:left;">Record as partial payment (leave balance outstanding)</button>
         <button type="button" id="balCancel" class="admin-btn admin-btn-secondary">Cancel — go back</button>
       </div>`, 420);
@@ -8298,7 +8336,7 @@ function updateOrderTableRow(orgId, orderId, updated) {
   // Update discount cell
   document.querySelectorAll(`tr[data-order="${CSS.escape(orderId)}"] td[data-discount-td]`).forEach(td => {
     td.innerHTML = updated.discountAmount > 0
-      ? `<span style="color:#166534;">−$${Number(updated.discountAmount).toFixed(2)}</span>${orderDiscountNote_(updated) ? `<br><span style="font-size:11px;color:var(--ink-soft);">${escapeHtml(orderDiscountNote_(updated))}</span>` : ""}`
+      ? `<span style="color:#166534;">−${adminMoney_(Number(updated.discountAmount))}</span>${orderDiscountNote_(updated) ? `<br><span style="font-size:11px;color:var(--ink-soft);">${escapeHtml(orderDiscountNote_(updated))}</span>` : ""}`
       : "—";
   });
   // The Paid / Unpaid cell, from the server's paid flag (a payment that settles the order shows it at once).
@@ -8307,7 +8345,7 @@ function updateOrderTableRow(orgId, orderId, updated) {
   document.querySelectorAll(`tr[data-order="${CSS.escape(orderId)}"] td[data-balance-td]`).forEach(td => {
     const b = updated.balanceDue;
     td.style.color = b > 0.005 && orderMoneyOk_() ? "#b03a2e" : "var(--ink-soft)";
-    td.textContent = !orderMoneyOk_() ? "—" : b > 0.005 ? `$${b.toFixed(2)}` : updated.amountReceived > 0 ? "Settled" : "—";
+    td.textContent = !orderMoneyOk_() ? "—" : b > 0.005 ? `${adminMoney_(b)}` : updated.amountReceived > 0 ? "Settled" : "—";
   });
   if(window._refreshOrderFinancials) window._refreshOrderFinancials();
 }
@@ -10007,7 +10045,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
     // The customer's own design: a location's own add-on, else the product's.
     const customDesignPrice_ = (p, loc) => loc && loc.customDesignPriceCents != null && loc.customDesignPriceCents !== "" && Number.isFinite(Number(loc.customDesignPriceCents))
       ? Number(loc.customDesignPriceCents) / 100 : Number(p.customDesignPrice) || 0;
-    const plus_ = (v) => v > 0 ? ` (+$${v.toFixed(2)})` : "";
+    const plus_ = (v) => v > 0 ? ` (+${adminMoney_(v)})` : "";
     // A plain product with no design of its own is made from the customer's (db.js customDesignRequired).
     const customDesignRequired_ = (p) => !!(p && p.customDesign && !p.configurable && p.designId == null && !p.noDesignNeeded);
     const cfgColor_ = (line, p) => (p.garmentColors || []).length ? f(line, "color").value : "";
@@ -10083,7 +10121,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
       const sel = f(line, "size"), was = sel.value;
       const color = isCfg_(p) ? cfgColor_(line, p) : "";
       sel.innerHTML = productSizes_(p.sizePricing)
-        .map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)} — $${basePrice_(p, color, s).toFixed(2)}</option>`).join("");
+        .map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)} — ${adminMoney_(basePrice_(p, color, s))}</option>`).join("");
       if(was && [...sel.options].some(o => o.value === was)) sel.value = was;
     }
 
@@ -10129,7 +10167,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
 
       f(line, "persWrap").style.display = hasPers ? "" : "none";
       if(hasPers){
-        f(line, "persPriceNote").textContent = `(+$${Number(p.personalizationPrice).toFixed(2)})`;
+        f(line, "persPriceNote").textContent = `(+${adminMoney_(Number(p.personalizationPrice))})`;
         const hasOptions = p.personalizationOptions && p.personalizationOptions.length > 0;
         f(line, "persOptionWrap").style.display = hasOptions ? "" : "none";
         if(hasOptions){
@@ -10184,7 +10222,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
       if(pid === "__custom__"){
         const unitPrice = parseFloat(f(line, "customUnitPrice").value) || 0;
         const total = unitPrice * qty;
-        return { total, text: unitPrice > 0 ? `$${unitPrice.toFixed(2)}${qty > 1 ? " × " + qty : ""} = $${total.toFixed(2)}` : "" };
+        return { total, text: unitPrice > 0 ? `${adminMoney_(unitPrice)}${qty > 1 ? " × " + qty : ""} = ${adminMoney_(total)}` : "" };
       }
 
       const p = productMap[pid];
@@ -10197,19 +10235,19 @@ function showLocalSaleModal(products, blanks, opts = {}){
       if(f(line, "override").checked){
         const customUnitPrice = parseFloat(f(line, "customPrice").value) || 0;
         const total = customUnitPrice * qty;
-        let text = `$${customUnitPrice.toFixed(2)} (custom)`;
+        let text = `${adminMoney_(customUnitPrice)} (custom)`;
         if(qty > 1) text += ` × ${qty}`;
-        return { total, text: text + ` = $${total.toFixed(2)}` };
+        return { total, text: text + ` = ${adminMoney_(total)}` };
       }
       const brk = breakFor(p, (pieces || piecesByProduct()).get(pid) || qty);
       const off = brk ? Math.min(brk.off, Math.max(0, catalogBase_(line, p))) : 0;
       const unit = catalogUnitPrice - off;
       const total = (unit + persFee) * qty;
-      let text = `$${unit.toFixed(2)}`;
-      if(off > 0) text += ` (was $${catalogUnitPrice.toFixed(2)}, ${brk.minQty}+ pieces)`;
-      if(persFee) text += ` + $${persFee.toFixed(2)} personalization`;
+      let text = `${adminMoney_(unit)}`;
+      if(off > 0) text += ` (was ${adminMoney_(catalogUnitPrice)}, ${brk.minQty}+ pieces)`;
+      if(persFee) text += ` + ${adminMoney_(persFee)} personalization`;
       if(qty > 1) text += ` × ${qty}`;
-      return { total, text: text + ` = $${total.toFixed(2)}`, broke: off > 0 };
+      return { total, text: text + ` = ${adminMoney_(total)}`, broke: off > 0 };
     }
 
     // The price box: one item, its price as before; several, each item's price on its own block and the running
@@ -10231,7 +10269,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
         if (!r.applied) return;
         const per = cmb.perCode[i++] || { goodsOffCents: 0, shippingOffCents: 0 };
         const parts = [];
-        if (r.applied.kind !== "shipping") parts.push(`$${(per.goodsOffCents / 100).toFixed(2)} off`);
+        if (r.applied.kind !== "shipping") parts.push(`${adminMoney_((per.goodsOffCents / 100))} off`);
         if (r.applied.kind === "shipping" || r.applied.freeShipping) parts.push("free shipping");
         r.msg.style.color = "#1b5e20";
         r.msg.textContent = `✓ ${r.applied.code}: ${r.applied.label} — ${parts.join(" and ")}`;
@@ -10257,15 +10295,15 @@ function showLocalSaleModal(products, blanks, opts = {}){
         el.textContent = many ? lp.text : "";
         el.style.display = many && lp.text ? "" : "none";
       });
-      const text0 = many ? `Total for ${all.length} items: $${sum.toFixed(2)}` : linePrice(all[0], pieces).text;
+      const text0 = many ? `Total for ${all.length} items: ${adminMoney_(sum)}` : linePrice(all[0], pieces).text;
       goodsSum = sum;
       const cmb = comboNow(sum);
       const off = text0 ? cmb.goodsOffCents / 100 : 0;
       const names = appliedCodes().map(c => c.code);
-      const text = off > 0 ? text0 + ` − $${off.toFixed(2)} code${names.length > 1 ? "s" : ""} ${names.join(", ")}` : text0;
+      const text = off > 0 ? text0 + ` − ${adminMoney_(off)} code${names.length > 1 ? "s" : ""} ${names.join(", ")}` : text0;
       const shipCost = shipNow();
       overlay.querySelector("#lsPricePreview").textContent = text && shipCost > 0
-        ? text + (cmb.shippingOffCents > 0 ? ` + $0.00 shipping (free with ${names.join(", ")})` : ` + $${shipCost.toFixed(2)} shipping`) : text;
+        ? text + (cmb.shippingOffCents > 0 ? ` + $0.00 shipping (free with ${names.join(", ")})` : ` + ${adminMoney_(shipCost)} shipping`) : text;
       if (codeRows.some(r => r.applied)) showCodeMsg();
       if (typeof updateGiftNote === "function") updateGiftNote();
       const note = overlay.querySelector("#lsBreakNote");
@@ -10459,7 +10497,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
         const take = Math.min(Math.round(g.balance * 100), owed);
         owed -= take;
         return `<div class="ls-gift-chip" style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;margin-top:6px;padding:6px 10px;border:1px solid #bae6fd;border-radius:5px;background:#f0f9ff;">
-          <span>Gift card ••${escapeHtml(g.last4)} — balance $${g.balance.toFixed(2)}${goodsSum > 0 ? `, pays about $${(take / 100).toFixed(2)} (before sales tax)` : ""}</span>
+          <span>Gift card ••${escapeHtml(g.last4)} — balance ${adminMoney_(g.balance)}${goodsSum > 0 ? `, pays about ${adminMoney_((take / 100))} (before sales tax)` : ""}</span>
           <button type="button" data-gift-remove="${i}" aria-label="Remove gift card ••${escapeHtml(g.last4)}" title="Take this gift card off" style="font-size:18px;line-height:1;padding:0 6px;border:none;background:none;cursor:pointer;color:var(--ink-soft,#666);">×</button>
         </div>`;
       }).join("");
@@ -10482,7 +10520,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
             giftCards.push({ code: typed, last4: String(card.last4), balance: Number(card.balance) || 0 });
             giftInput.value = "";
             giftMsg.style.color = "#1b5e20";
-            giftMsg.textContent = `✓ Gift card ••${card.last4} has $${(Number(card.balance) || 0).toFixed(2)}.`;
+            giftMsg.textContent = `✓ Gift card ••${card.last4} has ${adminMoney_((Number(card.balance) || 0))}.`;
             updateGiftNote();
           } else giftMsg.textContent = (d && d.reason) || "That gift card number isn't right.";
         } catch (ex) { giftMsg.textContent = (ex && ex.message) || "Couldn't check the gift card."; }
@@ -10555,7 +10593,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
         updatePricePreview();
         if (!isCustom && l.priceThen != null && Number.isFinite(Number(l.priceThen))) {
           const now = linePrice(line, piecesByProduct()).total / qty;
-          if (Math.abs(now - Number(l.priceThen)) >= 0.005) changed.push(`${l.name || p.name} (was $${Number(l.priceThen).toFixed(2)}, now $${now.toFixed(2)})`);
+          if (Math.abs(now - Number(l.priceThen)) >= 0.005) changed.push(`${l.name || p.name} (was ${adminMoney_(Number(l.priceThen))}, now ${adminMoney_(now)})`);
         }
       }
       renumber(); updatePricePreview();
@@ -11026,9 +11064,9 @@ function showLabelFontSettings(current){
           <tbody>${buildRows(vals)}</tbody>
         </table>
         <div style="display:flex;gap:8px;justify-content:space-between;margin-top:20px;">
-          <button id="lfsResetBtn" style="padding:8px 14px;border:1px solid #ccc;background:#fff;color:#1a1a1a;border-radius:6px;cursor:pointer;font-size:13px">Reset</button>
+          <button class="admin-btn admin-btn-secondary" id="lfsResetBtn">Reset</button>
           <div style="display:flex;gap:8px;">
-            <button id="lfsCancelBtn" style="padding:8px 16px;border:1px solid #ccc;background:#fff;color:#1a1a1a;border-radius:6px;cursor:pointer;font-size:13px">Cancel</button>
+            <button class="admin-btn admin-btn-secondary" id="lfsCancelBtn">Cancel</button>
             <button id="lfsOkBtn" style="padding:8px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">Apply</button>
           </div>
         </div>`;
@@ -11515,7 +11553,7 @@ function pricingTableHtml_(a, settings){
   const hasDeco = a.rows.some(r => Number(r.decoration) > 0) || Number(a.decorationCost) > 0;
   const decoName = a.decorationLabel || decorationLabel_(a.decoration) || "Decoration";
   return `<div style="overflow-x:auto;"><table class="pricing-table" style="border-collapse:collapse;width:100%;">
-    <thead><tr><th style="${th}text-align:left;">${hasGroups ? "Colors · size" : "Size"}</th><th style="${th}">Price</th>${hasMap ? `<th style="${th}" title="The blank's minimum advertised price — the price can't be below it">MAP</th>` : ""}<th style="${th}">Blank</th><th style="${th}" title="Card processing at ${settings.cardPct}% + $${Number(settings.cardFixed).toFixed(2)}, as if paid by card">Card</th>
+    <thead><tr><th style="${th}text-align:left;">${hasGroups ? "Colors · size" : "Size"}</th><th style="${th}">Price</th>${hasMap ? `<th style="${th}" title="The blank's minimum advertised price — the price can't be below it">MAP</th>` : ""}<th style="${th}">Blank</th><th style="${th}" title="Card processing at ${settings.cardPct}% + ${adminMoney_(Number(settings.cardFixed))}, as if paid by card">Card</th>
       <th style="${th}" title="${settings && settings.taxMode === "exclusive" ? "Sales tax is added on top of your prices, so it costs you nothing (the card fee above is on the price plus tax)" : "Sales tax backed out of the price (in-state)"}">Tax</th><th style="${th}" title="Linked transfers (reorder QR, printed transfers) + this product's own DTF / transfer cost">DTF</th>${hasDeco ? `<th style="${th}" title="What ${escapeHtml(decoName)} costs you per piece (Global settings → Decoration types)">${escapeHtml(decoName)}</th>` : ""}<th style="${th}">Supplies</th>${hasOverhead ? `<th style="${th}" title="Run time × the overhead per hour from Finance → Shop rate">Overhead</th>` : ""}
       <th style="${th}">Costs</th><th style="${th}">Income</th><th style="${th}">$/hr</th></tr></thead>
     <tbody>${a.rows.map(r => `<tr class="pricing-row${r.flags.length ? " pricing-flagged" : ""}">
@@ -11565,7 +11603,7 @@ async function showPriceAnalysis_(params, opts){
     st.targetHourly != null ? `${pricingMoney_(st.targetHourly)}/hr${st.targetHourlySource === "shopRate" ? ` after overhead (shop rate ${pricingMoney_(st.shopRate.rate)}/hr − overhead ${pricingMoney_(st.shopRate.overheadPerHour)}/hr)` : ""}` : ""].filter(Boolean).join(" and ");
   const overheadNote = st.shopRate ? `Overhead: run time × ${pricingMoney_(st.shopRate.overheadPerHour)}/hr (Finance → Shop rate); income is after it. ` : "";
   body.style.color = "var(--ink,#111)";
-  body.innerHTML = `<div style="font-size:12px;color:#555;margin-bottom:10px;line-height:1.5;">Costs per item: blank (vendor price, else average cost) + card ${st.cardPct}% + $${Number(st.cardFixed).toFixed(2)} + ${st.taxMode === "exclusive" ? `no sales tax (it's added on top of your prices; the card fee includes it)` : `sales tax ${st.taxRateBps / 100}% (taxable products)`} + DTF / transfers + shop supplies $${Number(st.supplies).toFixed(2)} (unless the product sets its own).
+  body.innerHTML = `<div style="font-size:12px;color:#555;margin-bottom:10px;line-height:1.5;">Costs per item: blank (vendor price, else average cost) + card ${st.cardPct}% + ${adminMoney_(Number(st.cardFixed))} + ${st.taxMode === "exclusive" ? `no sales tax (it's added on top of your prices; the card fee includes it)` : `sales tax ${st.taxRateBps / 100}% (taxable products)`} + DTF / transfers + shop supplies ${adminMoney_(Number(st.supplies))} (unless the product sets its own).
       ${escapeHtml(overheadNote)}${targets ? `Targets: <b>${escapeHtml(targets)}</b>. ` : `No targets set — add them in Global settings → Pricing to flag items. `}${list.length > 1 ? `<b style="color:${below ? "#b03a2e" : "#166534"};">${below} of ${list.length} product${list.length === 1 ? "" : "s"} below target.</b>` : ""}</div>
     ${list.map(a => `<details class="pa-product" ${list.length === 1 || a.belowTarget || a.belowMap ? "open" : ""} style="border:1px solid ${a.belowTarget || a.belowMap ? "#fca5a5" : "#e5e7eb"};border-radius:6px;padding:6px 10px;margin-bottom:8px;">
       <summary style="cursor:pointer;font-size:13px;"><b>${escapeHtml(a.name)}</b>${params && params.org ? "" : ` <span style="color:#666;">(${escapeHtml(orgName(a.orgId))})</span>`}${a.visible ? "" : ` <span style="color:#888;">· hidden</span>`} — ${pricingLineHtml_(a)}
@@ -11607,7 +11645,7 @@ function blankReadyLineHtml_(byColor){
 
 // ---- Catalog health markers (getCatalogIssues) --------------------------------------------
 // ⚠ N next to a shop's Products / Designs buttons, and the issue list on each product and design.
-// Red when something is an error (Run Order or ordering can't work right), amber when only warnings.
+// Red when something is an error (Run order or ordering can't work right), amber when only warnings.
 async function fetchCatalogIssues_(orgId){
   try {
     const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -11684,7 +11722,7 @@ function renderAdminOrgListTable(orgs){
     // The shop as a whole (no visible products).
     panel.querySelectorAll("[data-shop-issues]").forEach(el => { const o = issues.orgs[el.dataset.shopIssues]; el.innerHTML = o && o.shop && o.shop.length ? o.shop.map(x => "⚠ " + escapeHtml(x.text)).join("<br>") : ""; });
     const note = document.getElementById("catalogIssueNote");
-    if (note) note.innerHTML = shops ? `⚠ marks a shop's products or designs with something missing (red: Run Order or ordering can't work right; amber: worth fixing). Open them to see what.` : "";
+    if (note) note.innerHTML = shops ? `⚠ marks a shop's products or designs with something missing (red: Run order or ordering can't work right; amber: worth fixing). Open them to see what.` : "";
   });
 }
 
@@ -11730,9 +11768,9 @@ function publishStateHtml_(st){
   if (!st || adminDesktop_()) return "";   // the desktop version has no shop pages to publish
 
   if (st.state === "never") return `<span class="pub-state pub-never" title="Until it's published once, every change shows to shoppers straight away">Not published yet — changes show at once</span>`;
-  if (st.state === "current") return `<span class="pub-state pub-current">✓ Published ${escapeHtml(adminDay_(st.publishedAt))}</span>`;
+  if (st.state === "current") return `<span class="pub-state pub-current">✓ Published ${escapeHtml(adminDate_(st.publishedAt))}</span>`;
   const bits = [st.changedProducts && st.changedProducts.length ? `${st.changedProducts.length} product${st.changedProducts.length === 1 ? "" : "s"}` : "", st.shopChanged ? "shop settings" : ""].filter(Boolean).join(", ");
-  return `<span class="pub-state pub-changed" title="Shoppers still see the version published ${escapeHtml(adminDay_(st.publishedAt))}">● Unpublished changes${bits ? " (" + escapeHtml(bits) + ")" : ""}</span>`;
+  return `<span class="pub-state pub-changed" title="Shoppers still see the version published ${escapeHtml(adminDate_(st.publishedAt))}">● Unpublished changes${bits ? " (" + escapeHtml(bits) + ")" : ""}</span>`;
 }
 function drawPublishStates_(){
   const all = window._publishState || {};
@@ -11889,9 +11927,9 @@ function wizardPrices_(blank, colors, sizes, method, params, rounding){
     for (const c of cols) { const x = cells[c + "|" + s]; if (x.price == null && x.missing) x.price = fill; }
     if (!known.length) problems.push(`No price for ${s}` + (method === "manual" ? "" : " — the blank has no cost for it"));
   }
-  for (const x of Object.values(cells)) if (x.below) problems.push(`${x.color ? x.color + " " : ""}${x.size} is below MAP ($${x.map.toFixed(2)})`);
+  for (const x of Object.values(cells)) if (x.below) problems.push(`${x.color ? x.color + " " : ""}${x.size} is below MAP (${adminMoney_(x.map)})`);
   // Under the price rule (params.rule, Brand rules) — a warning only; it never stops a save.
-  const warnings = [...new Set(Object.values(cells).filter(x => x.underRule).map(x => `${x.color ? x.color + " " : ""}${x.size} $${x.price.toFixed(2)} is under your price rule ($${x.ruleMin.toFixed(2)}, ${priceRuleText_(params.rule)})`))];
+  const warnings = [...new Set(Object.values(cells).filter(x => x.underRule).map(x => `${x.color ? x.color + " " : ""}${x.size} ${adminMoney_(x.price)} is under your price rule (${adminMoney_(x.ruleMin)}, ${priceRuleText_(params.rule)})`))];
   const flat = sizes.length === 1 && String(sizes[0]).toUpperCase() === "OSFA";
   const vec = (c) => sizes.map(s => cells[c + "|" + s].price);
   const sets = [];
@@ -11915,7 +11953,7 @@ function priceRuleFor_(rules, brand){
   if (b) return { add: b.add, unit: b.unit, brand: b.brand };
   return rules.priceRule ? { add: rules.priceRule.add, unit: rules.priceRule.unit, brand: "" } : null;
 }
-const priceRuleText_ = (r) => r.unit === "pct" ? `MAP + ${r.add}%` : `MAP + $${Number(r.add).toFixed(2)}`;
+const priceRuleText_ = (r) => r.unit === "pct" ? `MAP + ${r.add}%` : `MAP + ${adminMoney_(Number(r.add))}`;
 // Sets a pricing choice (wizard / product form) to the price rule: an amount over MAP, $ or %.
 function applyPriceRule_(pr, rule){ if (!rule) return false; pr.method = "map"; pr.mapAdd = rule.add; pr.mapUnit = rule.unit; return true; }
 
@@ -12662,8 +12700,8 @@ function wizPricingScreen_(p, markDone, rebuildIfSaved, nextStep){
         const groups = [{ label: "Standard" + (res.colorGroups.length ? ` (${res.standardColors.length} colors)` : ""), colors: res.standardColors }].concat(res.colorGroups);
         const cell = (g, s) => { const x = g.colors.map(c => res.cells[c + "|" + s]).filter(Boolean); const one = x[0] || {};
           const cost = Math.max(...x.map(y => y.cost || 0)), left = wizLeaves_(one.price, cost, _wiz.data.pricing);
-          return `<td class="${x.some(y => y.below) ? "wiz-bad" : x.some(y => y.underRule) ? "wiz-soft" : ""}"><strong>${one.price != null ? "$" + Number(one.price).toFixed(2) : "—"}</strong>
-            <small>cost ${cost ? "$" + cost.toFixed(2) : "?"}${x.some(y => y.map != null) ? ` · MAP $${Math.max(...x.map(y => y.map || 0)).toFixed(2)}` : ""}${x.some(y => y.raised) ? " · raised to MAP" : ""}${left != null ? ` · leaves $${left.toFixed(2)}` : ""}</small></td>`; };
+          return `<td class="${x.some(y => y.below) ? "wiz-bad" : x.some(y => y.underRule) ? "wiz-soft" : ""}"><strong>${one.price != null ? adminMoney_(Number(one.price)) : "—"}</strong>
+            <small>cost ${cost ? adminMoney_(cost) : "?"}${x.some(y => y.map != null) ? ` · MAP ${adminMoney_(Math.max(...x.map(y => y.map || 0)))}` : ""}${x.some(y => y.raised) ? " · raised to MAP" : ""}${left != null ? ` · leaves ${adminMoney_(left)}` : ""}</small></td>`; };
         box.innerHTML = `
           <div class="wiz-field">Sizes <div class="wiz-chips">${allSizes.map(s => `<label class="wiz-chip"><input type="checkbox" class="wizSize" value="${escapeHtml(s)}"${p.sizes.includes(s) ? " checked" : ""}> ${escapeHtml(s)}</label>`).join("")}</div></div>
           <div class="wiz-field">How to price
@@ -13269,7 +13307,7 @@ async function renderGlobalSettings(app){
         ${bizField("gBizWebsite", "website", "Website (optional)", "Blank = this site.", 'maxlength="200" placeholder="https://"')}
         </div>
         ${bizField("gBizPaymentNote", "paymentNote", "Note on paying (optional)", "Added to “How to pay” on emails and invoices — e.g. “Cash is fine at pickup.”", 'maxlength="300"')}
-        ${bizField("gBizPoPrefix", "poPrefix", "Purchase order prefix", "Starts the number of each order placed with a supplier from Blanks to Order (PO-20261021-1). Letters and numbers; blank = PO.", 'maxlength="10" placeholder="PO"')}
+        ${bizField("gBizPoPrefix", "poPrefix", "Purchase order prefix", "Starts the number of each order placed with a supplier from Blanks to order (PO-20261021-1). Letters and numbers; blank = PO.", 'maxlength="10" placeholder="PO"')}
 
         ${customerEmailsBoxHtml_(emailSettings, desktop ? null : emailSending)}
 
@@ -13408,7 +13446,7 @@ async function renderGlobalSettings(app){
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label style="flex:0 0 220px;">Target effective hourly rate ($/hr)
             <input type="number" id="gPriceTargetHourly" min="0" step="0.01" value="${pv(pricing.targetHourly)}" placeholder="${pricing.shopRate ? `${Number(pricing.shopRate.target).toFixed(2)} from Shop rate` : "optional"}">
-            ${pricing.shopRate ? `<span class="admin-note" id="gPriceShopRateNote" style="display:block;font-weight:400;">Blank = <b>$${Number(pricing.shopRate.target).toFixed(2)}/hr after overhead</b> from <a href="#shoprate">Finance → Shop rate</a> ($${Number(pricing.shopRate.rate).toFixed(2)}/hr). Type a figure to use your own instead.</span>` : ""}
+            ${pricing.shopRate ? `<span class="admin-note" id="gPriceShopRateNote" style="display:block;font-weight:400;">Blank = <b>${adminMoney_(Number(pricing.shopRate.target))}/hr after overhead</b> from <a href="#shoprate">Finance → Shop rate</a> (${adminMoney_(Number(pricing.shopRate.rate))}/hr). Type a figure to use your own instead.</span>` : ""}
           </label>
           <label style="flex:0 0 220px;">Target income per item ($)
             <input type="number" id="gPriceTargetIncome" min="0" step="0.01" value="${pv(pricing.targetIncome)}" placeholder="optional">
@@ -13461,7 +13499,7 @@ function taxStateRowHtml_(state, pct){
     <select class="gTaxStateCode" aria-label="State" style="max-width:110px;"><option value="">State…</option>${TAX_US_STATES_.map(c => `<option value="${c}" ${c === st ? "selected" : ""}>${c}</option>`).join("")}</select>
     <input type="number" class="gTaxStateRate" aria-label="${escapeHtml(st || "State")} tax rate (%)" min="0" max="15" step="0.001" value="${pct === "" || pct == null ? "" : escapeHtml(String(pct))}" placeholder="Rate %" style="max-width:110px;">
     <span>%</span>
-    <button type="button" class="admin-btn" data-need="settings.global:edit" data-admin-action="taxStateRemove_">Remove</button>
+    <button type="button" class="admin-btn admin-btn-danger" data-need="settings.global:edit" data-admin-action="taxStateRemove_">Remove</button>
   </div>`;
 }
 function taxStateAdd_(){
@@ -13505,7 +13543,7 @@ async function backfillStripeFees(btn){
     const total = (d.results || []).reduce((s, x) => s + x.fee, 0);
     const nf = (d.notFound && d.notFound.length) ? `Couldn't match in Stripe: ${d.notFound.join(", ")}` : "";
     const parts = [];
-    if(d.updated) parts.push(`recorded fees on ${d.updated} payment${d.updated === 1 ? "" : "s"} ($${total.toFixed(2)})`);
+    if(d.updated) parts.push(`recorded fees on ${d.updated} payment${d.updated === 1 ? "" : "s"} (${adminMoney_(total)})`);
     if(d.redated) parts.push(`corrected the date on ${d.redated} payment${d.redated === 1 ? "" : "s"}`);
     // Each click does a limited number of Stripe lookups; the next one carries on.
     const more = d.more ? ` More payments to check${d.datesToCheck ? ` (${d.datesToCheck})` : ""} — press Sync Stripe fees & dates again to carry on.` : "";
@@ -13685,7 +13723,7 @@ function setupStatusHtml_(items){
 }
 // Of everything on the Global settings form, only the payment-method boxes wait for Publish: they
 // travel with the cached catalog and saving them doesn't refresh it. Features, region, sales tax
-// and the business profile refresh it themselves; the ship-from address and the Machine Files
+// and the business profile refresh it themselves; the ship-from address and the Machine files
 // setting are read fresh every time. So the "saved" message only mentions Publish when a
 // payment-method box actually changed (compared with how the form was drawn).
 function globalSettingsNeedPublish_(){
@@ -13760,7 +13798,7 @@ async function submitGlobalSettings(){
       settings.digital = { days: v("gDigDays") === "" ? null : Number(v("gDigDays")), downloads: v("gDigDownloads") === "" ? null : Number(v("gDigDownloads")),
         email: $g("gDigEmail").checked, attach: $g("gDigAttach").checked, attachMb: Number(v("gDigAttachMb")) || 10 };
     }
-    // The Machine Files setting is saved only if its section was shown when the page loaded.
+    // The Machine files setting is saved only if its section was shown when the page loaded.
     if(($g("gMachineSection") || {dataset: {}}).dataset.loaded === "1" && stillOn("production")) settings.machine = { showDeleteButton: $g("gMachShowDelete").checked };
     // Pricing is sent only when its section was shown (a role with costs.view, and it loaded).
     if($g("gPriceCardPct")) settings.pricing = { cardPct: gv("gPriceCardPct"), cardFixed: gv("gPriceCardFixed"), supplies: gv("gPriceSupplies"), targetHourly: gv("gPriceTargetHourly"), targetIncome: gv("gPriceTargetIncome") };
@@ -13965,7 +14003,7 @@ async function renderAccountSetup(app){
   const u = data.user || {}, needPassword = !data.hasPassword;
   panel.innerHTML = `
       <form class="admin-form" id="acctForm" data-need-password="${needPassword ? "1" : "0"}" data-admin-submit="submitAccountSetup" style="max-width:440px;">
-        <h2 style="margin-bottom:8px;">Finish setting up</h2>
+
         <p class="admin-note" style="margin-bottom:16px;">${needPassword && adminDesktop_()
           ? "Welcome. Say who you are and choose a password. Each time the program opens, you sign in with your email and that password. Next comes Global settings: your business's name, where you are and your sales tax."
           : needPassword
@@ -14043,7 +14081,6 @@ function renderChangePassword(app, forced){
     </div>
     <div class="admin-panel" style="--org-accent:var(--accent);" id="adminPanel">
       <form class="admin-form" id="pwForm" data-admin-submit="submitChangePassword" style="max-width:440px;">
-        <h2 style="margin-bottom:8px;">${forced ? "Choose your password" : "Change password"}</h2>
         <p class="admin-note" style="margin-bottom:16px;">${forced
           ? "You signed in with a temporary password. Choose one of your own before going any further; the temporary one stops working as soon as you do."
           : "Changing your password signs you out everywhere you are signed in, this browser included."}
@@ -14096,16 +14133,16 @@ async function submitChangePassword(ev){
   showToast("Password changed. Sign in with the new one.");
 }
 
-// Security (2FA): your own two-step sign-in. `forced` is the mandatory enrolment a user lands on
+// Settings → Two-step sign-in: your own two-step sign-in. `forced` is the mandatory enrolment a user lands on
 // when two-step is required and they have none (adminPending === "2fa"): no menu, no other page.
 let _tfa = { forced: false, required: false, codesLeft: 0 };
 async function render2FASetup(app, forced){
   if(!forced) adminSetHash("security");
-  document.title = adminTitle_(forced ? "Set up two-step sign-in" : "Security");
+  document.title = adminTitle_(forced ? "Set up two-step sign-in" : "Two-step sign-in");
   app.innerHTML = `
     <div class="org-hero admin-hero" style="--org-accent:var(--accent);">
-            ${forced ? "" : adminBreadcrumbs([{label:"Orders", hash:"picker"}, {label:"Security"}])}
-      <h1>${forced ? "Set up two-step sign-in" : "Security"}</h1>
+            ${forced ? "" : adminBreadcrumbs([{label:"Settings"}, {label:"Two-step sign-in"}])}
+      <h1>${forced ? "Set up two-step sign-in" : "Two-step sign-in"}</h1>
       <div class="stitch stitch-thick"></div>
     </div>
     <div class="admin-panel" style="--org-accent:var(--accent);" id="adminPanel">
@@ -14143,7 +14180,6 @@ function render2FAPanel(enabled){
   if(enabled){
     panel.innerHTML = `
       <div class="admin-form">
-        <h2 style="margin-bottom:8px;">Two-factor authentication</h2>
         <p class="admin-note" style="margin-bottom:16px;">
           <strong style="color:var(--org-accent);">Active</strong> — your account is protected by an authenticator app.
           Every sign-in needs your password plus a 6-digit code.
@@ -14158,13 +14194,13 @@ function render2FAPanel(enabled){
         </div>
         ${_tfa.required ? `
         <p class="admin-note" id="tfa-required-note">Two-step sign-in is required here, so it can't be switched off. To move it to a new phone, ask an admin to reset it (Settings → Users); you then set it up again at your next sign-in.</p>` : `
-        <h3 style="margin:0 0 8px;">Disable 2FA</h3>
-        <p class="admin-note" style="margin-bottom:12px;">Enter your current authenticator code to confirm you still have access before disabling.</p>
+        <h3 style="margin:0 0 8px;">Turn off two-step sign-in</h3>
+        <p class="admin-note" style="margin-bottom:12px;">Enter your current authenticator code to confirm you still have access before turning it off.</p>
         <label for="tfa-disable-code">Current authentication code</label>
         <input type="text" id="tfa-disable-code" inputmode="numeric" maxlength="12"
                autocomplete="one-time-code" placeholder="6-digit code" style="width:180px;margin-top:4px;" />
         <div class="admin-actions" style="margin-top:14px;">
-          <button class="admin-btn" data-admin-action="submit2FADisable">Disable 2FA</button>
+          <button class="admin-btn" data-admin-action="submit2FADisable">Turn off two-step sign-in</button>
         </div>`}
         <div id="tfa-error" class="admin-error" style="margin-top:8px;"></div>
       </div>
@@ -14172,14 +14208,13 @@ function render2FAPanel(enabled){
   }else{
     panel.innerHTML = `
       <div class="admin-form">
-        <h2 style="margin-bottom:8px;">Two-factor authentication</h2>
         <p class="admin-note" style="margin-bottom:16px;">
           ${_tfa.forced
             ? "<strong>Two-step sign-in is required here.</strong> Add an authenticator app (Google Authenticator or any TOTP app) to carry on; nothing else opens until you have."
-            : "Not enabled. Add Google Authenticator (or any TOTP app) to require a 6-digit code at every login." + (_tfa.required ? " It is required here: you will be asked to set it up at your next sign-in." : "")}
+            : "Not enabled. Add Google Authenticator (or any TOTP app) to require a 6-digit code at every sign-in." + (_tfa.required ? " It is required here: you will be asked to set it up at your next sign-in." : "")}
         </p>
         <div class="admin-actions" style="margin-bottom:20px;">
-          <button class="admin-btn" data-admin-action="start2FASetup">Set up 2FA</button>
+          <button class="admin-btn" data-admin-action="start2FASetup">Set up two-step sign-in</button>
           ${_tfa.forced ? `<button class="admin-btn" type="button" data-admin-action="adminSignOut">Sign out</button>` : ""}
         </div>
         <div id="tfa-setup-area"></div>
@@ -14293,11 +14328,11 @@ async function start2FASetup(){
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
         <input type="text" id="tfa-verify-code" inputmode="numeric" maxlength="6"
                autocomplete="one-time-code" placeholder="6-digit code" style="width:180px;" />
-        <button class="admin-btn" data-admin-action="submit2FAActivate">Activate 2FA</button>
+        <button class="admin-btn" data-admin-action="submit2FAActivate">Turn on two-step sign-in</button>
       </div>
     </div>
     <div id="tfa-error" class="admin-error" role="alert" style="margin-top:8px;"></div>
-    <div class="admin-note" style="margin-top:14px;color:#888;">The key is only shown once — if you close this page before activating, click "Set up 2FA" again to get a new one.</div>
+    <div class="admin-note" style="margin-top:14px;color:#888;">The key is only shown once — if you close this page before activating, click "Set up two-step sign-in" again to get a new one.</div>
   `;
 
   // Render QR code into its container (container is now in the DOM)
@@ -14365,7 +14400,7 @@ async function submit2FAActivate(){
     return;
   }
 
-  showToast("Two-factor authentication is now active.", false);
+  showToast("Two-step sign-in is on.", false);
   // If this was the step owed at sign-in, carry on to the admin once the codes are saved.
   const wasForced = _tfa.forced;
   const after = () => { if(wasForced){ _tfa.forced = false; adminStepDone_(data.pending); } else render2FAPanel(true); };
@@ -14388,7 +14423,7 @@ async function submit2FADisable(){
     });
     const data = await res.json();
     if(!res.ok || data.status === "error"){
-      if(errEl) errEl.textContent = (data && data.message) || "Could not disable 2FA.";
+      if(errEl) errEl.textContent = (data && data.message) || "Couldn't turn off two-step sign-in.";
       return;
     }
   }catch(e){
@@ -14396,7 +14431,7 @@ async function submit2FADisable(){
     return;
   }
 
-  showToast("Two-factor authentication disabled.", false);
+  showToast("Two-step sign-in is off.", false);
   render2FAPanel(false);
 }
 
@@ -14481,7 +14516,6 @@ async function loadUsers_(){
   };
   panel.innerHTML = `
     ${usersTabsHtml_()}
-    <h2 style="margin-bottom:8px;">Users</h2>
     <div class="admin-note" style="margin-bottom:12px;">What each role sees and may do is set under <a href="#" data-admin-action="usersShowRoles_">Roles and permissions</a>.
       You can only change someone whose role ranks below yours, and only give a role ranked below yours. Nobody changes their own role.
       A user is disabled, never deleted, so the audit log keeps their name.</div>
@@ -14517,7 +14551,7 @@ async function loadUsers_(){
       <label style="display:flex;gap:8px;align-items:flex-start;">
         <input type="checkbox" id="require2fa" ${data.require2fa ? "checked" : ""} data-admin-change="usersSetRequire2fa_" style="margin-top:3px;" />
         <span><strong>Require two-step sign-in for everyone</strong>
-          <span class="admin-note" style="display:block;">Nobody is signed out. At their next sign-in, anyone without an authenticator app must set one up before anything else opens. Turn your own on first (Security (2FA)).</span></span>
+          <span class="admin-note" style="display:block;">Nobody is signed out. At their next sign-in, anyone without an authenticator app must set one up before anything else opens. Turn your own on first (Settings → Two-step sign-in).</span></span>
       </label>
     </div>`}`;
 }
@@ -15609,11 +15643,11 @@ async function renderProductList(app, orgId, opts){
 }
 
 function productPriceSummary(p){
-  if(p.pricingMode === "flat") return "$" + Number(p.flatPrice).toFixed(2) + " flat";
+  if(p.pricingMode === "flat") return adminMoney_(Number(p.flatPrice)) + " flat";
   const prices = Object.values(p.sizePricing || {}).map(Number);
   if(prices.length === 0) return "No sizes priced";
   const min = Math.min(...prices), max = Math.max(...prices);
-  return min === max ? "$" + min.toFixed(2) : "$" + min.toFixed(2) + "–$" + max.toFixed(2);
+  return min === max ? adminMoney_(min) : adminMoney_(min) + "–" + adminMoney_(max);
 }
 
 // A shop's products in the order its page shows them: one group per category, in the managed order
@@ -15690,7 +15724,7 @@ function renderProductListTable(orgId, products){
   panel.innerHTML = `
     <div class="admin-actions" style="margin:6px 0 10px 0;">
       <button data-need="catalog.products:edit" class="admin-btn" data-org="${escapeHtml(orgId)}" data-admin-action="goWizardProducts_" title="Pick blanks and turn them into products, one question at a time">＋ Add products from blanks</button>
-      <button data-need="catalog.products:edit" class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="goProductNew_">+ New Product (full form)</button>
+      <button data-need="catalog.products:edit" class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="goProductNew_">+ New product (full form)</button>
       <button data-need="catalog.products:edit" class="admin-btn" id="prodImportCsvBtn" title="Add or update many products at once from a spreadsheet saved as CSV">Import CSV&hellip;</button>
       <button class="admin-btn" id="prodCopyBtn" title="Copy products — with their prices, sizes, colors and blank links — from another shop">Copy from another shop&hellip;</button>
       ${adminCan_("costs.view", "read") ? `<button class="admin-btn" id="prodListPriceBtn" title="What each item costs and leaves, and which are below your targets">Price analysis</button>` : ""}
@@ -15771,7 +15805,7 @@ async function showCopyProductsModal_(orgId, onDone){
       <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:12px 0 4px;"><input type="checkbox" id="cpImages" checked> Copy product photos too</label>
       <div style="font-size:12px;color:#777;margin-bottom:10px;">Overlay mockups aren't copied — make them on this shop's products (each shop's graphics differ).</div>
       <div id="cpErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn" id="cpCancel" style="background:#fff;color:#333;border:1px solid #ccc;">Cancel</button><button type="button" class="admin-btn" id="cpGo" disabled>Copy products</button></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn admin-btn-secondary" id="cpCancel">Cancel</button><button type="button" class="admin-btn" id="cpGo" disabled>Copy products</button></div>
     </div>`, 1100);
   ov.querySelector("#cpCancel").onclick = close;
   const grid = ov.querySelector("#cpGrid"), go = ov.querySelector("#cpGo"), err = ov.querySelector("#cpErr");
@@ -15963,7 +15997,7 @@ function stockNewComboHtml_(f) {
       <button type="button" class="admin-btn" id="fsNewMake" style="padding:3px 8px;font-size:12px;">Make for stock</button>
       <span style="color:#999;">or</span>
       <input type="number" min="0" step="1" id="fsNewCount" placeholder="Count" style="width:64px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-align:right;" aria-label="Counted on hand" data-need-form="inventory.blanks:full">
-      <button type="button" class="admin-btn" id="fsNewCorrect" data-need="inventory.blanks:full" style="padding:3px 8px;font-size:12px;background:#fff;color:#333;border:1px solid #ccc;">Enter count</button>
+      <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="fsNewCorrect" data-need="inventory.blanks:full">Enter count</button>
     </div></div>`;
 }
 function wireStockNewCombo_(ov, f, { orgId, productId, err, money, reload }) {
@@ -16072,7 +16106,7 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
           <div style="margin-bottom:4px;"><input type="number" min="1" step="1" class="fsMakeQty" placeholder="Qty" style="${inp}" ${r.blank ? "" : "disabled"} aria-label="How many made, ${escapeHtml(aria)}">
             <button type="button" class="admin-btn fsMake" data-need="inventory.blanks:edit" style="padding:3px 8px;font-size:12px;" ${r.blank ? "" : "disabled title=\"Link this size to a blank on the product first\""}>Make for stock</button></div>
           <div><input type="number" min="0" step="1" class="fsCount" value="${r.onHand}" style="${inp}" aria-label="Counted on hand, ${escapeHtml(aria)}" data-need-form="inventory.blanks:full">
-            <button type="button" class="admin-btn fsCorrect" data-need="inventory.blanks:full" style="padding:3px 8px;font-size:12px;background:#fff;color:#333;border:1px solid #ccc;">Correct count</button></div>
+            <button type="button" class="admin-btn fsCorrect admin-btn-secondary admin-btn-sm" data-need="inventory.blanks:full">Correct count</button></div>
         </td></tr>`;
     };
     const head = `<thead><tr style="text-align:left;background:#f3f4f6;font-size:12px;">${f.configurable ? `<th style="padding:6px 8px;">Combination</th>` : ""}<th style="padding:6px 8px;">Size</th><th style="padding:6px 8px;${num}">On hand</th><th style="padding:6px 8px;${num}">Set aside</th>
@@ -16106,7 +16140,7 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     const list = mv.movements || [], canVoid = adminCan_("inventory.blanks", "full");
     ov.querySelector("#fsHistory").innerHTML = list.length ? `<table style="width:100%;border-collapse:collapse;color:#1a1a1a;">${list.map(m => `
       <tr style="${m.voidedAt ? "text-decoration:line-through;color:#999;" : ""}">
-        <td style="padding:3px 6px;white-space:nowrap;">${escapeHtml(adminDay_(m.occurredAt))}</td>
+        <td style="padding:3px 6px;white-space:nowrap;">${escapeHtml(adminDate_(m.occurredAt))}</td>
         <td style="padding:3px 6px;">${escapeHtml(FINISHED_KIND_LABELS_[m.kind] || m.kind)}${m.orderId ? " · " + escapeHtml(m.orderId) : ""}${m.voidedAt ? ` <span style="text-decoration:none;color:#b03a2e;">(voided: ${escapeHtml(m.voidReason)})</span>` : ""}</td>
         <td style="padding:3px 6px;">${escapeHtml([m.variantLabel, f.flat ? "" : m.size].filter(Boolean).join(" · "))}</td>
         <td style="padding:3px 6px;${num}">${m.qtyDelta > 0 ? "+" : ""}${m.qtyDelta}</td>
@@ -16175,7 +16209,7 @@ function renderProductForm(app, orgId, product){
   app.innerHTML = `
     <div class="org-hero admin-hero" style="--org-accent:var(--accent);">
             ${adminBreadcrumbs(crumbs)}
-      <h1>${isEdit ? "Edit Product" : "New Product"} — ${escapeHtml(orgName)}</h1>
+      <h1>${isEdit ? "Edit product" : "New product"} — ${escapeHtml(orgName)}</h1>
       <div class="stitch stitch-thick"></div>
     </div>
     <div class="admin-actions" style="margin:6px 0 10px 0;align-items:center;">
@@ -16231,7 +16265,7 @@ function renderProductForm(app, orgId, product){
             <label class="pick-row prod-mode-choice"><input type="radio" name="prodMode" value="colors"> <span><b>A color</b><br><span class="prod-mode-sub">The customer picks the garment color; every piece gets the same decoration.</span></span></label>
             <label class="pick-row prod-mode-choice"><input type="radio" name="prodMode" value="options"> <span><b>A color and a graphic</b><br><span class="prod-mode-sub">The customer picks the color and a graphic at one or more decoration locations — added to whatever every piece gets.</span></span></label>
           </div>
-          <div id="prodRunPreview" class="prod-run-preview"><em style="color:#888;font-size:13px;">Working out what Run Order will do&hellip;</em></div>
+          <div id="prodRunPreview" class="prod-run-preview"><em style="color:#888;font-size:13px;">Working out what Run order will do&hellip;</em></div>
         </section>
         ` : ""}
         ${featureOn_("digital") ? digitalProductCardHtml_(product, isEdit) : ""}
@@ -16246,7 +16280,7 @@ function renderProductForm(app, orgId, product){
           <input type="checkbox" id="prodFormNoBlank" ${product && product.noBlankNeeded ? "checked" : ""}>
           No blank needed (e.g. a patch) — it's made from shop supplies, so nothing is ordered, received or counted for it
         </label>
-        <div class="admin-note" style="margin-top:-6px;">Orders for it skip the blank-ordered / received steps and go straight to Run Order once paid and the design is ready. Record its materials (patch twill, thread) under Expenses as supplies.</div>
+        <div class="admin-note" style="margin-top:-6px;">Orders for it skip the blank-ordered / received steps and go straight to Run order once paid and the design is ready. Record its materials (patch twill, thread) under Expenses as supplies.</div>
         <label>Weight per item (oz) — optional; leave blank to use the blank's weight
           <input type="number" min="0" step="0.1" id="prodFormWeight" value="${product && product.weightOz != null ? product.weightOz : ""}" placeholder="${product && product.blankWeightOz ? `blank: ${product.blankWeightOz} oz` : "e.g. 12"}">
           <span style="font-size:12px;color:#666;font-weight:400;">${product && product.blankWeightOz ? `Its blank weighs ${escapeHtml(blankWeightText_(product))} — shipping uses that unless a weight is typed here.` : "Shipping uses the linked blank's weight (Inventory → Blanks → Edit → Weight). Type one here only to override it, or when the product has no blank."}</span>
@@ -16265,7 +16299,7 @@ function renderProductForm(app, orgId, product){
           <div class="prod-slot" data-slot="cfgQrWrap"></div>` : ""}
         <label class="checkbox-row"${adminFeatureOn_("production") ? "" : ' style="display:none;"'}>
           <input type="checkbox" id="prodFormNoDesign" ${product && product.noDesignNeeded ? "checked" : ""}>
-          No embroidery design needed (e.g. DTF-pressed) — Run Order won't expect a design
+          No embroidery design needed (e.g. DTF-pressed) — Run order won't expect a design
         </label>
         </section>
         ${isEdit ? `
@@ -16424,7 +16458,7 @@ function renderProductForm(app, orgId, product){
             if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Couldn't save that");
             list = list.filter(x => x.code !== "blankPriceChanged"); draw();
             showToast("Prices confirmed against the current blank prices.");
-          } catch (e) { btn.disabled = false; showToast(e.message); }
+          } catch (e) { btn.disabled = false; showToast(e.message, true); }
         };
       };
       draw();
@@ -16489,15 +16523,15 @@ function wireProductMode_(app, product){
   });
 }
 
-// "What Run Order will do" (as last saved): planProductPreview on the server, which plans made-up lines with the
-// same code Run Order uses — so a design that would be stitched on every piece, or a pick that can't be run, shows here.
+// "What Run order will do" (as last saved): planProductPreview on the server, which plans made-up lines with the
+// same code Run order uses — so a design that would be stitched on every piece, or a pick that can't be run, shows here.
 async function loadRunPreview_(orgId, product){
   const box = document.getElementById("prodRunPreview");
   if (!box) return;
-  if (!adminFeatureOn_("production")) { box.remove(); return; }   // Production off: there's no Run Order
+  if (!adminFeatureOn_("production")) { box.remove(); return; }   // Production off: there's no Run order
   let pv;
   try { pv = (await hoopApi_({ action: "previewProductHoopings", org: orgId, productId: product.productId })).preview; }
-  catch (e) { box.innerHTML = `<div class="admin-note" style="color:#b03a2e;">Couldn't work out what Run Order will do: ${escapeHtml(e.message)}</div>`; return; }
+  catch (e) { box.innerHTML = `<div class="admin-note" style="color:#b03a2e;">Couldn't work out what Run order will do: ${escapeHtml(e.message)}</div>`; return; }
   box.innerHTML = runPreviewHtml_(pv);
 }
 function runPreviewHtml_(pv){
@@ -16517,7 +16551,7 @@ function runPreviewHtml_(pv){
   const n = always.length;
   const locs = pv.offersOptions ? pv.picks.length : 0;
   const total = `${n} hooping${n === 1 ? "" : "s"}${locs ? ` + 1 for each location the customer picks embroidery at` : ""}`;
-  return `<div class="prod-sub-head">What Run Order will do <span class="rp-dim" style="font-weight:400;">(as last saved)</span></div>
+  return `<div class="prod-sub-head">What Run order will do <span class="rp-dim" style="font-weight:400;">(as last saved)</span></div>
     <ul class="rp-list">${rows.join("")}</ul><div class="rp-total">Per piece: ${escapeHtml(total)}.</div>`;
 }
 
@@ -16739,14 +16773,14 @@ function readQtyBreaks_(lowest){
     const minQty = Number(minRaw), off = Number(offRaw);
     if (!Number.isInteger(minQty) || minQty < 2 || minQty > 100000) return { error: "A quantity break starts at a whole number of pieces from 2 to 100000.", focus: minEl };
     if (offRaw === "" || !(off > 0) || Math.round(off * 100) / 100 !== off) return { error: "Enter the dollars off each piece for the break from " + minQty + " pieces (more than $0, in cents at most).", focus: offEl };
-    if (lowest != null && off >= lowest) return { error: "The break from " + minQty + " pieces takes off $" + off.toFixed(2) + " — it must be less than the product's lowest price ($" + Number(lowest).toFixed(2) + ").", focus: offEl };
+    if (lowest != null && off >= lowest) return { error: "The break from " + minQty + " pieces takes off " + adminMoney_(off) + " — it must be less than the product's lowest price (" + adminMoney_(lowest) + ").", focus: offEl };
     out.push({ minQty, off, minEl, offEl });
   }
   if (out.length > QTY_BREAKS_MAX_) return { error: "A product can have at most " + QTY_BREAKS_MAX_ + " quantity breaks.", focus: out[QTY_BREAKS_MAX_].minEl };
   out.sort((a, b) => a.minQty - b.minQty);
   for (let i = 1; i < out.length; i++) {
     if (out[i].minQty === out[i - 1].minQty) return { error: "Two quantity breaks start at " + out[i].minQty + " pieces — give each its own number.", focus: out[i].minEl };
-    if (!(out[i].off > out[i - 1].off)) return { error: "A bigger break must take more off: from " + out[i].minQty + " pieces should be more than $" + out[i - 1].off.toFixed(2) + " off.", focus: out[i].offEl };
+    if (!(out[i].off > out[i - 1].off)) return { error: "A bigger break must take more off: from " + out[i].minQty + " pieces should be more than " + adminMoney_(out[i - 1].off) + " off.", focus: out[i].offEl };
   }
   return { breaks: out.map(b => ({ minQty: b.minQty, off: b.off })) };
 }
@@ -16977,7 +17011,7 @@ function versionsBoxHtml_(orgId, product){
       <button type="button" class="admin-btn" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(product.productId)}" data-need="catalog.products:edit" data-admin-action="showAddVersionModal_">+ Add a version (e.g. long sleeve)…</button>`);
   const tab = (p) => p.productId === product.productId
     ? `<span class="admin-btn" aria-current="true" style="padding:4px 12px;font-size:13px;">${escapeHtml(p.versionLabel || p.productId)}</span>`
-    : `<button data-perm-keep type="button" class="admin-btn version-tab" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="versionGoTo_" style="padding:4px 12px;font-size:13px;background:#fff;color:var(--ink,#111);border:1px solid var(--card-line,#ccc);">${escapeHtml(p.versionLabel || p.productId)}${p.visible ? "" : " (hidden)"}</button>`;
+    : `<button data-perm-keep type="button" class="admin-btn version-tab admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="versionGoTo_">${escapeHtml(p.versionLabel || p.productId)}${p.visible ? "" : " (hidden)"}</button>`;
   const other = others[0];
   return box(`
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;" role="tablist" aria-label="Versions">${all.map(tab).join("")}</div>
@@ -17014,7 +17048,7 @@ async function showAddVersionModal_(orgId, productId){
     <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">New version's product ID<input id="avId" maxlength="40" value="${escapeHtml(suggestedId)}" style="${inp}"></label>
     <div style="font-size:12px;color:#777;margin-bottom:12px;">Lowercase letters, numbers and hyphens. Can't be changed later.</div>
     <div id="avErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn" id="avCancel" style="background:#fff;color:#333;border:1px solid #ccc;">Cancel</button><button type="button" class="admin-btn" id="avSave">Add version</button></div>`, 480);
+    <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn admin-btn-secondary" id="avCancel">Cancel</button><button type="button" class="admin-btn" id="avSave">Add version</button></div>`, 480);
   ov.querySelector("#avCancel").onclick = close;
   ov.querySelector("#avSave").onclick = async () => {
     const btn = ov.querySelector("#avSave"), err = ov.querySelector("#avErr");
@@ -17231,7 +17265,7 @@ function loadPricingSection_(orgId, product){
       const avg = document.getElementById("prodFormAvgRun");
       if (avg) avg.textContent = a && a.avgRunMinutes != null ? `Average of its timed runs: ${a.avgRunMinutes} min (${a.avgRunPieces} piece${a.avgRunPieces === 1 ? "" : "s"})` : "No timed runs of this product yet.";
       const sup = document.getElementById("prodFormSuppliesCost");
-      if (sup) sup.placeholder = `default $${Number(d.settings.supplies).toFixed(2)}`;
+      if (sup) sup.placeholder = `default ${adminMoney_(Number(d.settings.supplies))}`;
     } catch (e) { if (mine === seq) el.innerHTML = `<div style="color:#b03a2e;font-size:12px;">${escapeHtml(e.message)}</div>`; }
   };
   const panel = el.closest(".admin-panel") || document;
@@ -17326,7 +17360,7 @@ function loadColorGroupsSection_(orgId, product){
     const zs = flat() ? [""] : sizes();
     const inGroup = new Map(); groups.forEach((g, i) => g.colors.forEach(col => inGroup.set(col, i)));
     const head = zs.map(z => `<th style="padding:3px 6px;font-size:11px;">${z === "" ? "Price" : escapeHtml(z)}</th>`).join("");
-    const costHint = (col, z) => costs && costs[col] && costs[col][z || "OSFA"] != null ? `<div style="font-size:10px;color:#888;">blank $${Number(costs[col][z || "OSFA"]).toFixed(2)}</div>` : "";
+    const costHint = (col, z) => costs && costs[col] && costs[col][z || "OSFA"] != null ? `<div style="font-size:10px;color:#888;">blank ${adminMoney_(Number(costs[col][z || "OSFA"]))}</div>` : "";
     el.innerHTML = `<div style="font-family:'IBM Plex Mono',monospace;font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;">Color price groups</div>
       <div class="admin-note" style="margin:0 0 6px;">For colors whose blank costs more or less. A color in a group is priced by its group; every other color takes the prices above (Standard).</div>
       <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:12px;">
@@ -17336,7 +17370,7 @@ function loadColorGroupsSection_(orgId, product){
           <td style="padding:3px 6px;"><input class="cgLabel" value="${escapeHtml(g.label || "")}" placeholder="Heathers" aria-label="Group name" style="width:110px;padding:3px 5px;"></td>
           <td style="padding:3px 6px;min-width:240px;max-width:360px;">${colors.map(col => { const other = inGroup.has(col) && inGroup.get(col) !== i; return `<label style="display:inline-flex;flex-direction:row;gap:4px;align-items:center;margin:0 10px 3px 0;text-transform:none;letter-spacing:normal;font-family:inherit;font-size:12px;white-space:nowrap;${other ? "color:#bbb;" : ""}"><input type="checkbox" class="cgColor" data-i="${i}" value="${escapeHtml(col)}"${g.colors.includes(col) ? " checked" : ""}${other ? " disabled" : ""} style="display:inline-block;width:auto;margin:0;">${escapeHtml(col)}</label>`; }).join("")}</td>
           ${zs.map(z => `<td style="padding:3px 6px;"><input type="number" min="0" step="0.01" class="cgPrice" data-size="${escapeHtml(z)}" value="${money(z === "" ? g.flatPrice : g.sizePricing[z])}" aria-label="${escapeHtml((g.label || "Group") + " " + (z || "price"))}" style="width:70px;padding:3px 5px;">${costHint(g.colors[0], z)}</td>`).join("")}
-          <td style="padding:3px 6px;"><button type="button" class="cgRemove" data-i="${i}" style="font-size:11px;">Remove</button></td></tr>`).join("")}
+          <td style="padding:3px 6px;"><button type="button" class="cgRemove admin-btn admin-btn-danger admin-btn-sm" data-i="${i}">Remove</button></td></tr>`).join("")}
       </table></div>
       <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="admin-btn" id="cgAdd" style="padding:3px 10px;font-size:12px;">+ Add group</button>
@@ -17674,7 +17708,7 @@ async function loadProductConfigSection(orgId, product){
       </div>`;
     };
     host.innerHTML = `<div style="font-weight:600;">Embroidered graphics (for mockups) ${manageLocationsBtn_('data-after="productFormLocationsChanged_"')}</div>
-      <div class="admin-note" style="margin:2px 0 8px;">Which embroidery shows where — so the mockups below can picture it. <b>Pictures only</b>: what's stitched still comes from the product's designs (Designs above), and nothing here changes orders, Run Order or the price. Pick from this shop's embroidery graphics (Graphics screen, with a picture).</div>
+      <div class="admin-note" style="margin:2px 0 8px;">Which embroidery shows where — so the mockups below can picture it. <b>Pictures only</b>: what's stitched still comes from the product's designs (Designs above), and nothing here changes orders, Run order or the price. Pick from this shop's embroidery graphics (Graphics screen, with a picture).</div>
       ${embList.map(rowHtml).join("")}
       <button type="button" class="admin-btn" id="cfgEmbAdd" style="padding:2px 10px;">+ Add embroidered graphic</button>
       ${embGraphics.length ? "" : `<div style="font-size:11px;color:#b45309;margin-top:4px;">This shop has no embroidery graphics yet — add one on the Graphics screen (kind: Embroidery) with its picture.</div>`}`;
@@ -17928,7 +17962,7 @@ async function showOverlayEditorModal_(opts){
         </div>
         ${others.length ? `<div style="display:flex;gap:6px;margin-top:6px;">
           <select id="ovFrom" style="font-size:12px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;flex:1;min-width:0;">${otherOptions}</select>
-          <button type="button" id="ovCopy" style="padding:5px 10px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;font-size:12px;">Copy from</button></div>
+          <button class="admin-btn admin-btn-secondary admin-btn-sm" type="button" id="ovCopy">Copy from</button></div>
         <label style="display:block;font-size:12px;margin-top:8px;"><input type="checkbox" id="ovApplyAll"> Also apply to <b>all ${others.length} other mockup${others.length === 1 ? "" : "s"}</b> when I save (they're re-made with the ticked size/position)</label>`
         : `<div style="font-size:11px;color:#777;margin-top:6px;">No other mockups yet — once there are, you can copy from one or apply this to all.</div>`}
         ${opts.onBlock ? `<label style="display:block;font-size:12px;margin-top:12px;padding:8px;border:1px solid #fca5a5;border-radius:6px;background:#fef2f2;"><input type="checkbox" id="ovBlock" ${opts.blocked ? "checked" : ""}> <b>Don't offer ${escapeHtml(opts.comboLabel || "this combination")}</b>
@@ -17936,7 +17970,7 @@ async function showOverlayEditorModal_(opts){
         <div id="ovErr" style="color:#b03a2e;font-size:12px;min-height:16px;margin-top:8px;"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">
           ${opts.hasExisting ? `<button class="admin-btn-danger" type="button" id="ovRemove" style="padding:6px 14px;border-radius:5px;cursor:pointer;margin-right:auto;">Remove mockup</button>` : ""}
-          <button type="button" id="ovCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+          <button class="admin-btn admin-btn-secondary" type="button" id="ovCancel">Cancel</button>
           <button type="button" id="ovSave" class="admin-btn">Save mockup</button>
         </div>
       </div>
@@ -18110,7 +18144,7 @@ async function loadDigitalFiles_(orgId, product){
   const draw = (files, msg) => {
     section.innerHTML = `${files.length ? `<table style="border-collapse:collapse;width:100%;font-size:13px;margin-bottom:8px;">${files.map(f => `<tr>
         <td style="padding:4px 6px;border-bottom:1px solid #eee;">${escapeHtml(f.fileName)}</td><td style="padding:4px 6px;border-bottom:1px solid #eee;color:#666;">${escapeHtml(digitalFileSize_(f.bytes))}</td>
-        <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;"><button type="button" class="admin-btn admin-btn-secondary dig-del" data-need="catalog.productFiles:full" data-id="${f.id}" style="padding:2px 8px;font-size:12px;">Remove</button></td></tr>`).join("")}</table>`
+        <td style="padding:4px 6px;border-bottom:1px solid #eee;text-align:right;"><button type="button" class="admin-btn admin-btn-danger admin-btn-sm dig-del" data-need="catalog.productFiles:full" data-id="${f.id}">Remove</button></td></tr>`).join("")}</table>`
         : `<div class="admin-note" style="color:#b03a2e;">No files yet: it isn't shown in the shop until it has at least one.</div>`}
       ${product.digital ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <input type="file" id="digFileInput" style="font-size:12px;"><button type="button" class="admin-btn admin-btn-secondary" id="digUpload" data-need="catalog.productFiles:edit" style="padding:3px 10px;font-size:12px;">Upload</button>
@@ -18441,9 +18475,7 @@ async function renderRevenueReport(app) {
   const defaultTo   = reportToDay_();
 
   app.innerHTML = `
-    <div class="org-hero admin-hero" style="--org-accent:var(--accent);">
-            <h1 class="org-name">Revenue Report</h1>
-    </div>
+    ${adminPageHead_("Revenue report")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
       <form id="revFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:20px;">
         <div>
@@ -18846,8 +18878,8 @@ const AUDIT_ACTION_LABELS = {
   "product.hidden":           "Product hidden",
   "product.shown":            "Product shown",
   "order.shipped_auto":       "Picked up by carrier",
-  "security.2fa_enabled":     "2FA enabled",
-  "security.2fa_disabled":    "2FA disabled",
+  "security.2fa_enabled":     "Two-step sign-in turned on",
+  "security.2fa_disabled":    "Two-step sign-in turned off",
   "security.recovery_codes_made":  "Recovery codes made",
   "security.recovery_code_used":   "Recovery code used",
   "security.password_changed":     "Password changed",
@@ -18969,9 +19001,7 @@ async function renderSalesTaxReport(app) {
   const y = adminYear_();
   const q = (n) => [y + "-" + ["01","04","07","10"][n] + "-01", y + "-" + ["03-31","06-30","09-30","12-31"][n]];
   app.innerHTML = `
-    <div class="org-hero admin-hero" style="--org-accent:var(--accent);">
-            <h1 class="org-name">Sales Tax Report</h1>
-    </div>
+    ${adminPageHead_("Sales tax report")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
       <form id="taxFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:20px;">
         <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">From</label>
@@ -19042,7 +19072,7 @@ async function renderSalesTaxReport(app) {
         ${d.taxReturn.useTaxItems.length ? `<details style="margin-bottom:20px;"><summary style="cursor:pointer;font-size:14px;font-weight:600;">Use tax: ${d.taxReturn.useTaxItems.length} purchase${d.taxReturn.useTaxItems.length === 1 ? "" : "s"} with no sales tax charged</summary>
           <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
             <thead><tr><th style="${thL}">Date</th><th style="${thL}">Purchase</th><th style="${thL}">Category</th><th style="${th}">Amount</th><th style="${th}">Use tax</th></tr></thead>
-            <tbody>${d.taxReturn.useTaxItems.map(u => `<tr><td style="${cellL}">${escapeHtml(u.date)}</td><td style="${cellL}">${escapeHtml(u.description)}${u.vendor ? " — " + escapeHtml(u.vendor) : ""}</td><td style="${cellL}">${escapeHtml(u.category)}</td><td style="${cell}">${fmt(u.amount)}</td><td style="${cell}">${fmt(u.useTax)}</td></tr>`).join("")}</tbody>
+            <tbody>${d.taxReturn.useTaxItems.map(u => `<tr><td style="${cellL}">${escapeHtml(adminDate_(u.date))}</td><td style="${cellL}">${escapeHtml(u.description)}${u.vendor ? " — " + escapeHtml(u.vendor) : ""}</td><td style="${cellL}">${escapeHtml(u.category)}</td><td style="${cell}">${fmt(u.amount)}</td><td style="${cell}">${fmt(u.useTax)}</td></tr>`).join("")}</tbody>
           </table></div></details>` : ""}
         ${(() => {
           // Sales tax in several states (phase 10): one return per state collected in — the home state's above (it
@@ -19685,7 +19715,7 @@ async function showBlankCatchUp_(onDone, filter){
   const td = "padding:5px 8px;border-bottom:1px solid #e5e5e5;font-size:12px;vertical-align:top;";
   const rows = d.lines.map(l => `<tr>
       <td style="${td}"><input type="checkbox" data-cu="${l.itemId}" ${l.locked ? "disabled" : "checked"}></td>
-      <td style="${td}">${escapeHtml(String(l.useDate).slice(0, 10))}</td>
+      <td style="${td}">${escapeHtml(adminDate_(l.useDate))}</td>
       <td style="${td}">${escapeHtml(l.orderId)}<div style="color:#777;">${escapeHtml(l.customerName || "")}</div></td>
       <td style="${td}">${escapeHtml(l.name)}${l.size ? " (" + escapeHtml(l.size) + ")" : ""} × ${l.qty}</td>
       <td style="${td}">${escapeHtml(l.blankName)}${l.blankSize ? " — " + escapeHtml(l.blankSize) : ""}</td>
@@ -19702,7 +19732,7 @@ async function showBlankCatchUp_(onDone, filter){
     ${d.shortLines ? `<div style="margin-top:10px;padding:8px 12px;border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:12px;color:#78350f;">${d.shortLines} line${d.shortLines === 1 ? "" : "s"} would take more blanks than were in stock on that day — stock goes negative (see Notes) until you enter the missing receipts. If you already counted stock by hand AFTER those orders, applying them would count the same blanks twice; untick those lines.</div>` : ""}
     <div id="cuErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
-      <button type="button" class="admin-btn" id="cuCancel" style="background:#fff;color:#232323;border:1px solid #999;">Cancel</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="cuCancel">Cancel</button>
       <button type="button" class="admin-btn" id="cuApply">Apply to ticked lines</button></div>`;
   const boxes = () => [...body.querySelectorAll("input[data-cu]:not(:disabled)")];
   const refresh = () => {
@@ -19761,7 +19791,7 @@ async function showTransferCatchUp_(onDone, filter){
   const transfers = [...new Map(d.lines.flatMap(l => l.uses).map(u => [Number(u.transferId), u.name])).entries()];
   const row = (l) => `<tr>
       <td style="${td}"><input type="checkbox" data-tcu="${l.itemId}" data-shop="${escapeHtml(l.orgId)}" title="Tick or untick this line's transfers" ${l.locked ? "disabled" : ""}></td>
-      <td style="${td}">${escapeHtml(String(l.useDate).slice(0, 10))}</td>
+      <td style="${td}">${escapeHtml(adminDate_(l.useDate))}</td>
       <td style="${td}">${escapeHtml(l.orderId)}<div style="color:#777;">${escapeHtml(l.customerName || "")}</div></td>
       <td style="${td}">${escapeHtml(l.name)}${l.size ? " (" + escapeHtml(l.size) + ")" : ""} × ${l.qty}</td>
       <td style="${td}">${l.uses.map((u, i) => `<label style="display:block;cursor:pointer;white-space:nowrap;"><input type="checkbox" data-tcu-use="${l.itemId}:${i}" data-line="${l.itemId}" data-shop="${escapeHtml(l.orgId)}" data-tid="${Number(u.transferId)}" ${l.locked ? "disabled" : ticked(l, u) ? "checked" : ""}> ${escapeHtml(u.name)} × ${u.qty} @ ${fmt(u.unitCost)}${u.added ? ` <span style="color:#78350f;">(added from the product)</span>` : ""}${u.shortBy > 0 ? ` <span style="color:#b03a2e;">short ${u.shortBy}</span>` : ""}</label>`).join("")}</td>
@@ -19782,7 +19812,7 @@ async function showTransferCatchUp_(onDone, filter){
     <div style="margin-top:10px;font-size:12px;color:#666;">A use dated in the past changes how many were on hand when later sheets came in, so later uses whose average moved are re-costed too (except in a closed month, and pieces made for stock).${d.recostLines && !filter ? ` With every transfer ticked that's ${d.recostLines} order line${d.recostLines === 1 ? "" : "s"}${d.recostTotal == null ? "" : `, ${d.recostTotal >= 0 ? "+" : "−"}${fmt(Math.abs(d.recostTotal))}`}.` : ""}</div>
     <div id="tcuErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
-      <button type="button" class="admin-btn" id="tcuCancel" style="background:#fff;color:#232323;border:1px solid #999;">Cancel</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="tcuCancel">Cancel</button>
       <button type="button" class="admin-btn" id="tcuApply">Apply ticked transfers</button></div>`;
   const useBoxes = () => [...body.querySelectorAll("input[data-tcu-use]:not(:disabled)")];
   const useOf = (b) => { const [id, i] = b.dataset.tcuUse.split(":"); const l = d.lines.find(x => String(x.itemId) === id); return { l, u: l.uses[Number(i)] }; };
@@ -19851,7 +19881,7 @@ function showWriteOffModal_(blank, onDone){
     <label id="woOtherWrap" style="display:none;font-size:12px;font-weight:600;margin-bottom:10px;">Details<br><input type="text" id="woOther" maxlength="300" style="${inp}width:100%;box-sizing:border-box;"></label>
     <div id="woError" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="woCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="woCancel">Cancel</button>
       <button class="admin-btn-danger admin-btn-danger-solid" type="button" id="woSave" style="padding:6px 14px;border-radius:5px;cursor:pointer;font-weight:600;">Write off</button>
     </div>` : `<div style="color:#777;font-size:13px;">Nothing in stock for this blank right now.</div>`}`);
   if (!sizes.length) return;
@@ -20360,7 +20390,7 @@ function pdfParseProblem_(parsed, items){
   if (nums) {
     const printed = Math.round(pdfNum_(nums[nums.length - 1]) * 100);
     const sum = lines.reduce((t, l) => t + Math.round(l.lineTotal * 100), 0);
-    if (Math.abs(printed - sum) > 1) return `The lines read add up to $${(sum / 100).toFixed(2)}, but the PDF's subtotal is $${(printed / 100).toFixed(2)}.`;
+    if (Math.abs(printed - sum) > 1) return `The lines read add up to ${adminMoney_((sum / 100))}, but the PDF's subtotal is ${adminMoney_((printed / 100))}.`;
   }
   return "";
 }
@@ -20482,14 +20512,14 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, onDone, show
       <label style="font-size:12px;font-weight:600;">Invoice / order #<br><input id="piRef" value="${escapeHtml(parsed.vendorRef)}" style="${inp}width:130px;"></label>
       <label style="font-size:12px;font-weight:600;">Date<br><input id="piDate" type="date" value="${escapeHtml(parsed.receivedAt || localToday_())}" style="${inp}"></label>
       <label style="font-size:12px;font-weight:600;">Shipping &amp; other costs<br>$<input id="piShip" type="number" min="0" step="0.01" value="${parsed.extraCost ? Number(parsed.extraCost).toFixed(2) : ""}" style="${inp}width:90px;"></label>
-      ${parsed.source === "ai" || !readWithAi ? "" : `<button type="button" class="admin-btn admin-btn-sm" id="piAi" style="align-self:flex-end;background:#fff;color:#232323;border:1px solid #999;" title="Not what the PDF says? Have a Workers AI model read it instead">Read with AI</button>`}
+      ${parsed.source === "ai" || !readWithAi ? "" : `<button type="button" class="admin-btn admin-btn-sm admin-btn-secondary" id="piAi" style="align-self:flex-end;" title="Not what the PDF says? Have a Workers AI model read it instead">Read with AI</button>`}
     </div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
       <thead><tr style="background:#f0f0f0;font-size:12px;text-align:left;"><th style="padding:5px 6px;"><input type="checkbox" id="piAll" checked></th><th style="padding:5px 6px;">Item</th><th style="padding:5px 6px;">Sizes</th><th style="padding:5px 6px;">Blank</th><th style="padding:5px 6px;">Category ${manageCategoriesBtn_('data-select=".pi-type"')}</th></tr></thead>
       <tbody>${rowsHtml}</tbody></table></div>
     <div id="piErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-      <button type="button" class="admin-btn" id="piCancel" style="background:#fff;color:#232323;border:1px solid #999;">Cancel</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="piCancel">Cancel</button>
       <button type="button" class="admin-btn" id="piNext">Next: review &amp; save…</button></div>`;
   body.querySelector("#piAll").addEventListener("change", (e) => body.querySelectorAll(".pi-on").forEach(b => { b.checked = e.target.checked; }));
   // The Type dropdown only applies to a NEW blank — disable it when a row is mapped to an existing one.
@@ -20577,7 +20607,7 @@ async function showReceiveOrderModal(onDone, prefill){
     <div id="roReceiptNote" style="font-size:12px;color:#555;margin-bottom:6px;"></div>
     <div id="roError" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="roCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="roCancel">Cancel</button>
       <button type="button" id="roSave" class="admin-btn" style="padding:6px 14px;">Record order</button>
     </div>`, 680, { guard: true });
   ov.querySelector("#roCancel").onclick = close;
@@ -20615,7 +20645,7 @@ async function showReceiveOrderModal(onDone, prefill){
       const receiptFile = ov.querySelector("#roReceipt").files[0];
       if (receiptFile) { save.textContent = "Uploading receipt…"; const r = await uploadReceipt_(receiptFile); body.receiptKey = r.key; body.receiptName = r.name; }
       const r = await mnApi_(body);
-      close(); showToast(`Order recorded — $${Number(r.total).toFixed(2)}.`, false); onDone && onDone();
+      close(); showToast(`Order recorded — ${adminMoney_(Number(r.total))}.`, false); onDone && onDone();
       if (r.belowTarget && r.belowTarget.length) setTimeout(() => belowTargetToast_(r.belowTarget, "With the new average costs, "), 2000);
     } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = "Record order"; }
   };
@@ -20683,7 +20713,7 @@ async function showBlankHistoryModal(blank, onDone){
 }
 
 // Schedule C Part III: beginning & ending inventory, purchases, COGS.
-// ---- Blanks to Order (Inventory → Blanks to Order) -------------------------------------------------
+// ---- Blanks to order (Inventory → Blanks to order) -------------------------------------------------
 // One table per supplier: every blank / color / size the open orders still need, with its price and
 // cost, a total per supplier and a grand total. The server (getBlanksToOrder) hands back raw counts —
 // needed, reserved for orders whose blanks are already in, on hand, price — and this screen works out
@@ -20705,7 +20735,7 @@ function blanksToOrderRow_(r, useStock, includeRestock = true, edits = null){
   const toOrder = base + restock;
   return { ...r, free, base, restock, suggestedRestock, restockEdited, toOrder, cost: Math.round(toOrder * (Number(r.price) || 0) * 100) / 100 };
 }
-// A Blanks to Order row's restock, under its To order count: an editable count with ✕ (leave it out) and ↺ (back to the
+// A Blanks to order row's restock, under its To order count: an editable count with ✕ (leave it out) and ↺ (back to the
 // suggestion) — or, left out, "Add back".
 function restockCellHtml_(r){
   if (!r.suggestedRestock) return "";
@@ -20785,12 +20815,12 @@ async function renderBlanksToOrder(app){
     const supplierHtml = t.suppliers.map((s, si) => `
       <div class="bto-supplier" data-supplier="${escapeHtml(s.vendor)}" style="margin-bottom:22px;">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
-          <h2 style="margin:0;font-size:17px;">${escapeHtml(s.vendor || "No supplier set")}</h2>
+          <h2 style="margin:0;font-size:17px;">${escapeHtml(s.vendor || "No vendor set")}</h2>
           ${s.vendor && costs ? freeShipHeaderHtml_(s, si) : ""}
           <span style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;">${orderableRows_(s).length ? `<button type="button" class="admin-btn bto-order" data-need="inventory.supplierOrders:edit" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Check the supplier's stock and place the order through its web service">Order from ${escapeHtml(s.vendor || "supplier")}…</button>` : ""}
           <button type="button" class="admin-btn bto-copy" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Copy this supplier's list to paste into a spreadsheet or their order form">Copy list</button></span>
         </div>
-        ${s.vendor ? "" : `<div style="font-size:12px;color:#92400e;margin-bottom:4px;">These blanks have no vendor — set it on the blank (Inventory → Blanks → Edit) to group them with a supplier.</div>`}
+        ${s.vendor ? "" : `<div style="font-size:12px;color:#92400e;margin-bottom:4px;">These blanks have no vendor — set it on the blank (Inventory → Blanks → Edit) to group them by vendor.</div>`}
         ${supplierNotOrderableHtml_(s, supplier)}
         ${brandApprovalNeededHtml_(s.rows)}
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
@@ -20803,7 +20833,7 @@ async function renderBlanksToOrder(app){
             <td style="${td}${num}font-weight:700;">${r.toOrder}${restockCellHtml_(r)}</td>
             ${costs ? `<td style="${td}${num}">${Number(r.price) > 0 ? money(r.price) : `<span style="color:#b03a2e;" title="This size has no cost on the blank">no price</span>`}</td>
             <td style="${td}${num}">${money(r.cost)}</td>` : ""}</tr>`).join("")}</tbody>
-          <tfoot><tr><td colspan="${view.useStock ? 7 : 5}" style="${td}font-weight:700;border-top:2px solid #ccc;">Total for ${escapeHtml(s.vendor || "no supplier")}</td>
+          <tfoot><tr><td colspan="${view.useStock ? 7 : 5}" style="${td}font-weight:700;border-top:2px solid #ccc;">Total for ${escapeHtml(s.vendor || "no vendor")}</td>
             <td style="${td}${num}font-weight:700;border-top:2px solid #ccc;">${s.qty}</td>${costs ? `<td style="${td}border-top:2px solid #ccc;"></td>
             <td class="bto-supplier-total" style="${td}${num}font-weight:700;border-top:2px solid #ccc;">${money(s.cost)}</td>` : ""}</tr></tfoot>
         </table></div>
@@ -20860,7 +20890,7 @@ async function renderBlanksToOrder(app){
       const lines = [["Blank", "Brand", "SKU", "Color", "Size", "Qty", ...(costs ? ["Price", "Cost"] : [])].join("\t")]
         .concat(s.rows.map(r => [r.blank, r.brand, r.sku, r.color, r.size].map(v => csvSafe(String(v || "")).replace(/[\t\r\n]+/g, " ")).concat([r.toOrder, ...(costs ? [Number(r.price || 0).toFixed(2), r.cost.toFixed(2)] : [])]).join("\t")))
         .concat([["Total", "", "", "", "", s.qty, ...(costs ? ["", s.cost.toFixed(2)] : [])].join("\t")]);
-      try { await navigator.clipboard.writeText(lines.join("\n")); showToast(`Copied ${s.rows.length} line${s.rows.length === 1 ? "" : "s"} for ${s.vendor || "no supplier"}.`); }
+      try { await navigator.clipboard.writeText(lines.join("\n")); showToast(`Copied ${s.rows.length} line${s.rows.length === 1 ? "" : "s"} for ${s.vendor || "no vendor"}.`); }
       catch (e) { showToast("Couldn't copy — select the table and copy it by hand.", true); }
     });
   };
@@ -20910,10 +20940,10 @@ function freeShipProgress_(fs, cents, pieces){
   if (!fs) return null;
   if (freeShipMet_(fs, cents, pieces)) return { met: true, toGoCents: 0, toGoPieces: 0, label: "free shipping" };
   const toGoCents = fs.overCents ? fs.overCents - cents : null, toGoPieces = fs.minQty ? fs.minQty - pieces : null;
-  const label = [toGoCents != null ? "$" + (toGoCents / 100).toFixed(2) + " to go" : "", toGoPieces != null ? `${toGoPieces} piece${toGoPieces === 1 ? "" : "s"} to go` : ""].filter(Boolean).join(" or ");
+  const label = [toGoCents != null ? adminMoney_((toGoCents / 100)) + " to go" : "", toGoPieces != null ? `${toGoPieces} piece${toGoPieces === 1 ? "" : "s"} to go` : ""].filter(Boolean).join(" or ");
   return { met: false, toGoCents, toGoPieces, label };
 }
-// A Blanks to Order supplier block's header: its free shipping (✎ to change it) and, when short, the button.
+// A Blanks to order supplier block's header: its free shipping (✎ to change it) and, when short, the button.
 function freeShipHeaderHtml_(s, si){
   const fs = s.freeShipping;
   if (!fs) return `<button type="button" class="bto-fs-edit" data-need="inventory.blankorder:full" data-si="${si}" style="background:none;border:none;color:#2563eb;cursor:pointer;font-size:12px;padding:0;">Set free shipping…</button>`;
@@ -20930,7 +20960,7 @@ function restockOrdersHtml_(list){
   return `<div id="btoRestockOrders" style="margin-top:22px;"><h2 style="margin:0 0 4px;font-size:16px;">Restock ordered by hand</h2>
     <div style="font-size:12px;color:#666;margin-bottom:6px;">Recorded from “Get me to free shipping”, so these blanks aren't suggested again while they're on their way. A line stops counting once that blank is received (or after 45 days).</div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>
-    ${list.map(o => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDay_(o.createdAt))}</td><td style="${td}">${escapeHtml(o.vendor)}${o.reference ? ` · <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(o.reference)}</span>` : ""}</td>
+    ${list.map(o => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(o.createdAt))}</td><td style="${td}">${escapeHtml(o.vendor)}${o.reference ? ` · <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(o.reference)}</span>` : ""}</td>
       <td style="${td}">${o.lines.length} line${o.lines.length === 1 ? "" : "s"}, ${o.pieces} piece${o.pieces === 1 ? "" : "s"}${o.waiting ? "" : ` <span style="color:#166534;">· received</span>`}</td>
       <td style="${td}text-align:right;"><button type="button" class="admin-btn bto-rso-cancel admin-btn-danger" data-need="inventory.blankorder:full" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Cancel</button></td></tr>`).join("")}
     </tbody></table></div></div>`;
@@ -20983,7 +21013,7 @@ function fillToFreeShipping_(base, candidates, fs){
   return { lines: [...out.values()], cents, pieces, met: met(), noHistory };
 }
 
-// "Get me to free shipping" for one vendor: the lines already in the order (`baseRows`, Blanks to Order rows), the
+// "Get me to free shipping" for one vendor: the lines already in the order (`baseRows`, Blanks to order rows), the
 // suggestions from fillToFreeShipping_, a live tally against the vendor's free shipping, + Add item (blanks on file —
 // and, for a vendor with a connection, a live look-up of a style # not on file), then Continue to order (a Purchase
 // Order connection, admin), Copy order list / Download CSV, and Mark as ordered… (recorded so the restock isn't
@@ -21006,7 +21036,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
   const connIds = [...new Set(cands.map(c => c.vendorConnectionId).filter(Boolean))];
   const sup = ctx.supplier;
   $("fsBody").innerHTML = `
-    <div style="font-size:13px;color:#555;margin-bottom:10px;">${fs ? `${escapeHtml(vendor)} ships free ${escapeHtml(freeShipText_(fs))}.` : `${escapeHtml(vendor)} has no free shipping set — set it on Blanks to Order (Set free shipping…), or use this window to build an order list.`}
+    <div style="font-size:13px;color:#555;margin-bottom:10px;">${fs ? `${escapeHtml(vendor)} ships free ${escapeHtml(freeShipText_(fs))}.` : `${escapeHtml(vendor)} has no free shipping set — set it on Blanks to order (Set free shipping…), or use this window to build an order list.`}
       Suggestions: sizes below their reorder point first, then your best sellers from this vendor against what's free. Change any quantity or untick a line.</div>
     <div id="fsLines" style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;max-height:44vh;overflow-y:auto;"></div>
     <div id="fsNote" style="font-size:12px;color:#92400e;margin-top:6px;"></div>
@@ -21021,9 +21051,9 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;">
       <strong id="fsTally" style="font-size:15px;"></strong>
       <span style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="admin-btn" id="fsCopy" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;" title="Copy the ticked lines to paste into the vendor's site, an email or a spreadsheet">Copy order list</button>
-        <button type="button" class="admin-btn" id="fsCsv" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;">Download CSV</button>
-        <button type="button" class="admin-btn" id="fsMark" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;" title="You placed this order yourself (vendor site, phone, email): record it so the restock isn't suggested again while it's on its way">Mark as ordered…</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="fsCopy" title="Copy the ticked lines to paste into the vendor's site, an email or a spreadsheet">Copy order list</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="fsCsv">Download CSV</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="fsMark" title="You placed this order yourself (vendor site, phone, email): record it so the restock isn't suggested again while it's on its way">Mark as ordered…</button>
         <button type="button" class="admin-btn" id="fsOrder" style="display:none;">Continue to order</button>
       </span>
     </div>`;
@@ -21177,7 +21207,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
   const restockLines = () => on().map(l => ({ blankId: l.blankId, color: l.color, size: l.size, qty: l.kind === "base" ? Math.max(0, Number((l.r && l.r.restock) || 0)) : l.qty })).filter(l => l.qty > 0);
   $("fsMark").onclick = async () => {
     if (!on().length) { showToast("Nothing ticked.", true); return; }
-    const ref = await askText_(`Record this ${vendor} order as placed (on ${vendor}'s site, by phone or email)?\n\nThe restock in it won't be suggested again until it's received. Order lines on Blanks to Order still need “Mark blank ordered” on the order.`,
+    const ref = await askText_(`Record this ${vendor} order as placed (on ${vendor}'s site, by phone or email)?\n\nThe restock in it won't be suggested again until it's received. Order lines on Blanks to order still need “Mark blank ordered” on the order.`,
       { label: "Vendor order # (optional)", value: "", confirmLabel: "Record as placed" });
     if (ref === null) return;
     try {
@@ -21224,7 +21254,7 @@ function brandReviewPills_(o){
     ? ` <span title="The supplier's logo approval is on file for ${escapeHtml(b.brand)}" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#f3f4f6;color:#555;white-space:nowrap;">✓ ${escapeHtml(b.brand)} approved</span>`
     : ` <span class="brand-review" title="${b.pieces} pieces of ${escapeHtml(b.blank)} — ${escapeHtml(b.brand)} needs the supplier's logo approval for ${b.threshold}+ (add it on the product)" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#fee2e2;color:#b03a2e;white-space:nowrap;">⚠ Supplier review: ${escapeHtml(b.brand)} ${escapeHtml(b.style)} ×${b.pieces}</span>`).join("");
 }
-// Under a supplier's table on Blanks to Order: styles whose to-order pieces reach their brand's large quantity
+// Under a supplier's table on Blanks to order: styles whose to-order pieces reach their brand's large quantity
 // without an approval for every product they're for.
 function brandApprovalNeededHtml_(rows){
   const styles = new Map();
@@ -21248,9 +21278,9 @@ async function loadBrandApprovalBox_(orgId, product, brands){
   const draw = () => {
     box.innerHTML = `<div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 12px;margin-top:8px;background:#fff;color:#111;font-size:13px;">
       <b>Supplier logo approval</b> <span style="color:#666;">(${brands.map(escapeHtml).join(", ")})</span>
-      ${approvals.length ? `<ul style="margin:6px 0 0 18px;">${approvals.map(a => `<li class="ba-item"><span style="${a.revokedAt ? "color:#888;text-decoration:line-through;" : ""}">${escapeHtml(a.brand)} — approved ${escapeHtml(a.approvedOn)}${a.maxQty != null ? `, up to ${a.maxQty}` : ", any quantity"}${a.note ? ` · ${escapeHtml(a.note)}` : ""}</span>
+      ${approvals.length ? `<ul style="margin:6px 0 0 18px;">${approvals.map(a => `<li class="ba-item"><span style="${a.revokedAt ? "color:#888;text-decoration:line-through;" : ""}">${escapeHtml(a.brand)} — approved ${escapeHtml(adminDate_(a.approvedOn))}${a.maxQty != null ? `, up to ${a.maxQty}` : ", any quantity"}${a.note ? ` · ${escapeHtml(a.note)}` : ""}</span>
         <button type="button" class="admin-btn ba-view" data-key="${escapeHtml(a.fileKey)}" style="padding:1px 7px;font-size:11px;">📎 View</button>
-        ${a.revokedAt ? `<span style="color:#888;"> revoked ${escapeHtml(adminDay_(a.revokedAt))}${a.revokeNote ? ": " + escapeHtml(a.revokeNote) : ""}</span>` : canEdit ? `<button type="button" class="admin-btn ba-revoke admin-btn-danger" data-need="catalog.brandApprovals:full" data-id="${a.id}" style="padding:1px 7px;font-size:11px;">Revoke…</button>` : ""}</li>`).join("")}</ul>`
+        ${a.revokedAt ? `<span style="color:#888;"> revoked ${escapeHtml(adminDate_(a.revokedAt))}${a.revokeNote ? ": " + escapeHtml(a.revokeNote) : ""}</span>` : canEdit ? `<button type="button" class="admin-btn ba-revoke admin-btn-danger" data-need="catalog.brandApprovals:full" data-id="${a.id}" style="padding:1px 7px;font-size:11px;">Revoke…</button>` : ""}</li>`).join("")}</ul>`
         : `<div style="color:#b03a2e;margin-top:4px;">None on file — a large order of this product can't be ordered from the supplier here until it's added (verify the logo with the supplier).</div>`}
       ${canEdit ? `<button type="button" class="admin-btn" id="baAdd" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ Add approval…</button>` : ""}</div>`;
     box.querySelectorAll(".ba-view").forEach(b => b.onclick = () => expViewReceipt_(b.dataset.key));
@@ -21279,7 +21309,7 @@ async function showBrandApprovalModal_(orgId, product, brands, onDone){
     ${others.length ? `<details style="margin-bottom:8px;"><summary>Same logo on other products of this shop? (${others.length})</summary>
       <div style="max-height:160px;overflow:auto;margin-top:4px;">${others.map(p => `<label class="pick-row" style="display:block;"><input type="checkbox" class="baOther" value="${escapeHtml(p.productId)}"> ${escapeHtml(p.name)}</label>`).join("")}</div></details>` : ""}
     <div id="baErr" style="color:#b03a2e;min-height:18px;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" id="baCancel" style="padding:6px 12px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button><button type="button" class="admin-btn" id="baSave">Save approval</button></div></div>`, 560);
+    <div style="display:flex;justify-content:flex-end;gap:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="baCancel">Cancel</button><button type="button" class="admin-btn" id="baSave">Save approval</button></div></div>`, 560);
   ov.querySelector("#baCancel").onclick = close;
   ov.querySelector("#baSave").onclick = async () => {
     const err = ov.querySelector("#baErr"), btn = ov.querySelector("#baSave");
@@ -21363,7 +21393,7 @@ async function showPriceImpact_(rules, opts){
       if (only && !changes) continue;
       if (r.blank !== last) { last = r.blank; html += `<tr class="pi-blank"><th colspan="${canApply ? 7 : 6}" style="text-align:left;padding:8px 6px 3px;background:#f8fafc;">${escapeHtml(r.blank)}${r.brand ? ` <span style="color:#666;font-weight:400;">· ${escapeHtml(r.brand)}</span>` : ""}</th></tr>`; }
       html += `<tr class="pi-row">${canApply ? `<td style="padding:3px 6px;width:22px;">${changes ? `<input type="checkbox" class="pi-pick" data-k="${escapeHtml(keyOf(r))}"${unticked.has(keyOf(r)) ? "" : " checked"} aria-label="Apply this price">` : ""}</td>` : ""}<td style="padding:3px 6px;">${escapeHtml(r.shop)}</td><td style="padding:3px 6px;">${escapeHtml(r.product)}</td><td style="padding:3px 6px;">${escapeHtml(r.what)} <span style="color:#888;font-size:11px;">MAP ${money(r.map)}</span></td>
-        <td class="pi-before" style="padding:3px 6px;text-align:right;">${money(r.before)}</td><td class="pi-after" style="padding:3px 6px;text-align:right;${changes ? `font-weight:700;color:${a > r.before ? "#166534" : "#b03a2e"};` : ""}">${money(a)}</td><td class="pi-change" style="padding:3px 6px;text-align:right;${changes ? `color:${a > r.before ? "#166534" : "#b03a2e"};` : "color:#888;"}">${a == null ? "—" : changes ? (a > r.before ? "+" : "−") + "$" + Math.abs(a - r.before).toFixed(2) : "$0.00"}</td></tr>`;
+        <td class="pi-before" style="padding:3px 6px;text-align:right;">${money(r.before)}</td><td class="pi-after" style="padding:3px 6px;text-align:right;${changes ? `font-weight:700;color:${a > r.before ? "#166534" : "#b03a2e"};` : ""}">${money(a)}</td><td class="pi-change" style="padding:3px 6px;text-align:right;${changes ? `color:${a > r.before ? "#166534" : "#b03a2e"};` : "color:#888;"}">${a == null ? "—" : changes ? (a > r.before ? "+" : "−") + adminMoney_(Math.abs(a - r.before)) : "$0.00"}</td></tr>`;
     }
     body.querySelector("#piSummary").textContent = rows.length ? `${rows.length} price${rows.length === 1 ? "" : "s"} on blanks with a MAP: ${up} would go up, ${down} would go down.` : "";
     const apply = body.querySelector("#piApply");
@@ -21394,8 +21424,8 @@ async function showPriceImpact_(rules, opts){
     <div id="piDone" style="font-size:12px;margin-top:8px;"></div>
     ${canApply ? `<div id="piRuleNote" style="font-size:12px;color:#555;margin-top:6px;"></div>` : ""}
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap;">
-      <button type="button" class="admin-btn" id="piClose" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;">Close</button>
-      ${opts.canEdit ? `<button type="button" class="admin-btn" id="piSave" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;">Save this rule</button>` : ""}
+      <button type="button" class="admin-btn admin-btn-secondary" id="piClose">Close</button>
+      ${opts.canEdit ? `<button type="button" class="admin-btn admin-btn-secondary" id="piSave">Save this rule</button>` : ""}
       ${canApply ? `<button type="button" class="admin-btn" id="piApply" disabled>Apply these prices</button>` : ""}</div>`;
   const readRules = () => {
     edit.priceRule = readUnit_(body.querySelector(".pi-gen"));
@@ -21470,7 +21500,7 @@ async function renderBrandRules(app){
   document.title = adminTitle_("Brand rules");
   app.innerHTML = `${adminPageHead_("Brand rules")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:1040px;margin:8px auto 60px;">
-      <div style="font-size:13px;color:#666;margin-bottom:12px;">Your price rule over MAP, and the brands suppliers restrict — <b>verify each with the supplier you buy it from</b>. Most can only be sold decorated, and a large order needs the supplier's logo approval. A product linked to one of these blanks is flagged; an order — or an order placed with a supplier from Blanks to Order — with a <b>large</b> number of one style needs the supplier's logo approval on the product. Ordering from the supplier here is blocked until it's on file; an admin can override that, with a reason.</div>
+      <div style="font-size:13px;color:#666;margin-bottom:12px;">Your price rule over MAP, and the brands suppliers restrict — <b>verify each with the supplier you buy it from</b>. Most can only be sold decorated, and a large order needs the supplier's logo approval. A product linked to one of these blanks is flagged; an order — or an order placed with a supplier from Blanks to order — with a <b>large</b> number of one style needs the supplier's logo approval on the product. Ordering from the supplier here is blocked until it's on file; an admin can override that, with a reason.</div>
       <div id="brBody">Loading…</div></div>`;
   const body = document.getElementById("brBody");
   let rules, cats = [];
@@ -21492,7 +21522,7 @@ async function renderBrandRules(app){
           <td style="padding:3px 6px;">MAP + ${unitPick_("", b, dis)}</td>
           <td style="padding:3px 6px;">${canEdit ? `<button type="button" class="admin-btn br-pdel admin-btn-danger" data-i="${i}" style="padding:2px 8px;font-size:12px;">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
-          ${canEdit ? `<button type="button" class="admin-btn" id="brPAdd" style="padding:3px 10px;font-size:12px;background:#fff;color:var(--ink,#222);border:1px solid #ccc;">+ Add a brand's price rule</button>` : ""}
+          ${canEdit ? `<button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="brPAdd">+ Add a brand's price rule</button>` : ""}
           <button type="button" class="admin-btn" id="brImpact" style="padding:3px 10px;font-size:12px;">Show price impact&hellip;</button></div>
       </div>
       <div style="font-weight:700;margin-bottom:4px;">Restricted brands</div>
@@ -21506,7 +21536,7 @@ async function renderBrandRules(app){
           <td data-label="May be sold plain" style="padding:4px;">${cats.map(c => `<label class="pick-row" style="display:inline-block;margin-right:6px;font-size:12px;"><input type="checkbox" class="br-cat" value="${escapeHtml(c.key)}" ${(b.exceptCategories || []).includes(c.key) ? "checked" : ""} ${dis}> ${escapeHtml(c.name)}</label>`).join("")}</td>
           <td data-label="Note" style="padding:4px;"><input class="br-note" value="${escapeHtml(b.note || "")}" style="width:100%;min-width:180px;" ${dis}></td>
           <td style="padding:4px;">${canEdit ? `<button type="button" class="admin-btn br-del admin-btn-danger" data-i="${i}" style="padding:2px 8px;font-size:12px;">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
-      ${canEdit ? `<div style="display:flex;gap:8px;margin-top:12px;"><button type="button" class="admin-btn" id="brAdd" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;">+ Add brand</button><button type="button" class="admin-btn" id="brSave">Save</button></div>` : `<div style="color:#666;margin-top:10px;font-size:12px;">Only an admin can change these.</div>`}`;
+      ${canEdit ? `<div style="display:flex;gap:8px;margin-top:12px;"><button type="button" class="admin-btn admin-btn-secondary" id="brAdd">+ Add brand</button><button type="button" class="admin-btn" id="brSave">Save</button></div>` : `<div style="color:#666;margin-top:10px;font-size:12px;">Only an admin can change these.</div>`}`;
     body.querySelector("#brImpact").onclick = () => showPriceImpact_(canEdit ? read() : rules, { canEdit, onSaved: (saved) => { rules = saved; draw(); } });
     if (!canEdit) return;
     const read = () => ({ largeQty: Number(body.querySelector("#brQty").value), concerns: body.querySelector("#brConcerns").value.split("\n").map(x => x.trim()).filter(Boolean),
@@ -21555,20 +21585,20 @@ function supplierNotOrderableHtml_(block, ctx){
   return `<div class="bto-not-orderable" style="font-size:12px;color:#92400e;margin-bottom:4px;">Can't be ordered from here, order by hand: ${parts.join(" ")}</div>`;
 }
 const SUPPLIER_ORDER_STATUS_ = { sending: "Sending…", placed: "Placed", failed: "Refused", unknown: "No answer — check the supplier's site" };
-// The "Orders placed with suppliers" list under Blanks to Order.
+// The "Orders placed with suppliers" list under Blanks to order.
 function supplierOrdersHtml_(orders){
   const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;", td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
   const rows = (orders || []).map(o => {
     const pieces = (o.lines || []).reduce((n, l) => n + (Number(l.qty) || 0), 0);
     const ships = (o.shipments || []).map(s => `${escapeHtml(s.carrier)} ${escapeHtml(s.trackingNumber)}${s.deliveredAt ? " · delivered" : s.status ? " · " + escapeHtml(s.status.toLowerCase().replace(/_/g, " ")) : ""}`).join("<br>");
     const color = o.cancelledAt ? "#555" : o.status === "placed" ? "#166534" : o.status === "sending" ? "#555" : "#b03a2e";
-    const statusText = o.cancelledAt ? `Cancelled at the supplier ${adminDay_(o.cancelledAt)}` : (SUPPLIER_ORDER_STATUS_[o.status] || o.status);
+    const statusText = o.cancelledAt ? `Cancelled at the supplier ${adminDate_(o.cancelledAt)}` : (SUPPLIER_ORDER_STATUS_[o.status] || o.status);
     return `<tr class="so-row" data-id="${o.id}">
       <td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(o.poNumber)}${o.environment === "test" ? ` <span style="font-size:10px;background:#fef3c7;color:#92400e;padding:1px 5px;border-radius:3px;">TEST</span>` : ""}</td>
-      <td style="${td}">${escapeHtml(adminDay_(o.placedAt || o.createdAt))}</td>
+      <td style="${td}">${escapeHtml(adminDate_(o.placedAt || o.createdAt))}</td>
       <td style="${td}">${escapeHtml(o.vendor)}</td>
       <td style="${td}">${(o.lines || []).length} line${(o.lines || []).length === 1 ? "" : "s"} · ${pieces} pc</td>
-      <td style="${td}text-align:right;">${o.total == null ? "—" : "$" + Number(o.total).toFixed(2)}</td>
+      <td style="${td}text-align:right;">${o.total == null ? "—" : adminMoney_(Number(o.total))}</td>
       <td style="${td}color:${color};">${escapeHtml(statusText)}${o.cancelledAt && o.cancelNote ? `<div style="font-size:11px;color:#555;">${escapeHtml(o.cancelNote)}</div>` : ""}${o.error && !o.cancelledAt ? `<div style="font-size:11px;color:#7f1d1d;">${escapeHtml(o.error)}</div>` : ""}</td>
       <td style="${td}font-size:12px;">${ships || (o.status === "placed" && !o.cancelledAt ? `<span style="color:#888;">none yet</span>` : "")}</td>
       <td style="${td}white-space:nowrap;">
@@ -21614,7 +21644,7 @@ function wireSupplierOrders_(root, ctx, reload){
   const all = root.querySelector(".so-check-all");
   if (all) all.onclick = () => check(all, null);
   root.querySelectorAll(".so-receive").forEach(b => b.onclick = () => { const o = find(b.dataset.id); if (o) showReceiveOrderModal(reload, supplierOrderReceivePrefill_(o)); });
-  // Cancelled with the supplier (by phone, on its site…): recorded here, and the lines go back on Blanks to Order.
+  // Cancelled with the supplier (by phone, on its site…): recorded here, and the lines go back on Blanks to order.
   root.querySelectorAll(".so-cancel").forEach(b => b.onclick = async () => {
     const o = find(b.dataset.id);
     if (!o) return;
@@ -21632,7 +21662,7 @@ function wireSupplierOrders_(root, ctx, reload){
   root.querySelectorAll(".so-retry").forEach(b => b.onclick = async () => {
     const o = find(b.dataset.id);
     if (!o) return;
-    if (o.status === "unknown" && !await askConfirm_(`Send order ${o.poNumber} to ${o.vendor} again?\n\nIt got no answer, so it may already be there — check your orders on the supplier's site first. It goes again with the same PO number, which a supplier ignores if it already has it.`)) return;
+    if (o.status === "unknown" && !await askConfirm_(`Send order ${o.poNumber} to ${o.vendor} again?\n\nIt got no answer, so it may already be there — check your orders on the vendor's site first. It goes again with the same PO number, which a supplier ignores if it already has it.`)) return;
     if (o.status === "failed" && !await askConfirm_(`Send order ${o.poNumber} to ${o.vendor} again, unchanged?`)) return;
     b.disabled = true;
     const r = await supplierOrderCall_({ action: "placeSupplierOrder", retryId: o.id });
@@ -21651,7 +21681,7 @@ async function supplierOrderCall_(body){
   } catch (e) { return { ok: false, d: { status: "error", message: "The request didn't get through — check your connection." } }; }
 }
 // The order window: which connection, each line's quantity / the supplier's stock / price, ship method, PO number,
-// then Place order. `rows` are Blanks to Order rows (to order = the default quantity; `items` = the order lines).
+// then Place order. `rows` are Blanks to order rows (to order = the default quantity; `items` = the order lines).
 function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
   const companies = new Set(rows.map(r => (ctx.companies || {})[r.vendorConnectionId]).filter(Boolean));
   const conns = ctx.connections.filter(c => companies.has(c.companyCode)).sort((a, b) => (a.environment === "test") - (b.environment === "test"));
@@ -21674,7 +21704,7 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
     <div id="soFree" style="font-size:13px;margin-top:8px;"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
       <strong id="soTotal"></strong>
-      <span style="display:flex;gap:8px;"><button type="button" class="admin-btn" id="soCheck" style="background:#fff;color:var(--ink,#222);border:1px solid #ccc;">Check stock &amp; prices</button>
+      <span style="display:flex;gap:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="soCheck">Check stock &amp; prices</button>
         <button type="button" class="admin-btn" id="soPlace" disabled>Place order</button></span>
     </div>`, 940);
   const $ = (id) => ov.querySelector("#" + id);
@@ -21942,7 +21972,7 @@ async function renderInventoryReport(app){
         </table></div>
         ${(d.taxedResale || []).length ? `<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:10px 14px;font-size:13px;color:#78350f;margin-bottom:18px;">
           <strong>Sales tax was paid on ${d.taxedResale.length} blank purchase${d.taxedResale.length === 1 ? "" : "s"}</strong> — blanks you resell should be bought tax-free with a resale certificate. Give the vendor your certificate and ask about a refund:
-          <ul style="margin:6px 0 0 18px;">${d.taxedResale.slice(0, 20).map(t => `<li>${escapeHtml(String(t.date).slice(0, 10))} — ${escapeHtml(t.vendor || "vendor?")}${t.invoice ? " #" + escapeHtml(t.invoice) : ""}: ${escapeHtml(t.blank)}${t.size ? " (" + escapeHtml(t.size) + ")" : ""} × ${t.qty}, ${adminMoney_(t.cost)}</li>`).join("")}</ul></div>` : ""}
+          <ul style="margin:6px 0 0 18px;">${d.taxedResale.slice(0, 20).map(t => `<li>${escapeHtml(adminDate_(t.date))} — ${escapeHtml(t.vendor || "vendor?")}${t.invoice ? " #" + escapeHtml(t.invoice) : ""}: ${escapeHtml(t.blank)}${t.size ? " (" + escapeHtml(t.size) + ")" : ""} × ${t.qty}, ${adminMoney_(t.cost)}</li>`).join("")}</ul></div>` : ""}
         ${missingCostHtml_(d.cogs.missingCost)}
         <div style="font-size:13px;color:#555;margin:18px 0 0;">Ending inventory — ${escapeHtml(adminDate_(d.dateTo))}</div>
         ${stockTable("Blanks for sale", d.ending.rows.filter(r => !r.forTesting), "cogs-end-sale")}
@@ -22061,7 +22091,7 @@ async function mnLoad_(){
         `<button type="button" class="mn-stock-kind" data-k="${k}" style="padding:4px 10px;font-size:12px;border:0;border-right:1px solid #ccc;cursor:pointer;background:#fff;color:#111;">${l}</button>`).join("")}</div>
       <span id="mnStockSum" style="font-size:13px;color:#555;"></span></div>` : ""}
     <div id="mnStock" style="margin-bottom:24px;">${table(["Date", "Bought", "Vendor", "Paid from", "Amount", ""], stock.map(x => `<tr class="mn-stock-row" data-kind="${escapeHtml(x.kind)}" id="sheet-${Number(x.ids[0])}">
-        <td style="${td}white-space:nowrap;">${escapeHtml(x.date)}</td>
+        <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(x.date))}</td>
         <td style="${td}"><span style="font-size:11px;font-weight:700;color:#555;text-transform:uppercase;letter-spacing:.04em;">${x.kind === "transfers" ? "Transfers" : "Blanks"}</span><br>${x.items.map(escapeHtml).join("<br>")}${(x.extras || []).map(e => `<div style="font-size:12px;color:#555;">+ ${escapeHtml(e.label)} ${fmt(e.amount)}</div>`).join("")}</td>
         <td style="${td}">${escapeHtml(x.vendor || "—")}${x.vendorRef ? `<div style="font-size:12px;color:#666;">#${escapeHtml(x.vendorRef)}</div>` : ""}${x.vendorChargedTax ? `<div style="font-size:11px;color:#b45309;">sales tax charged</div>` : ""}</td>
         <td style="${td}">${x.paidPersonally ? "Personal funds" : x.accountId ? escapeHtml(x.accountName || name(x.accountId)) : `<span style="color:#b45309;">not set</span>`}</td>
@@ -22117,7 +22147,7 @@ async function mnLoad_(){
       <div><label style="${lbl}">Reference</label><input data-f="reference" maxlength="100" style="${inp}width:110px;"></div>
       <button type="button" class="admin-pass-submit mn-save" style="padding:6px 14px;font-size:13px;">Add</button>
     </div>
-    ${table(["Date", "Description", "Type", "Into", "Amount", ""], d.income.map(i => `<tr><td style="${td}">${escapeHtml(i.date)}</td><td style="${td}">${escapeHtml(i.description)}${i.reference ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(i.reference)}</span>` : ""}</td>
+    ${table(["Date", "Description", "Type", "Into", "Amount", ""], d.income.map(i => `<tr><td style="${td}">${escapeHtml(adminDate_(i.date))}</td><td style="${td}">${escapeHtml(i.description)}${i.reference ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(i.reference)}</span>` : ""}</td>
       <td style="${td}">${escapeHtml(incomeTypes[i.type] || i.type)}</td><td style="${td}">${escapeHtml(name(i.accountId))}</td><td style="${td}text-align:right;">${fmt(i.amount)}</td><td style="${td}">${del("income", i.id)}</td></tr>`), "None this year.")}
 
     <h2 style="font-size:17px;margin:24px 0 6px;">Owner contributions &amp; draws</h2>
@@ -22130,7 +22160,7 @@ async function mnLoad_(){
       <div style="flex:1;min-width:160px;"><label style="${lbl}">Note</label><input data-f="note" maxlength="300" style="${inp}width:100%;"></div>
       <button type="button" class="admin-pass-submit mn-save" style="padding:6px 14px;font-size:13px;">Add</button>
     </div>
-    ${table(["Date", "Type", "Account", "Note", "Amount", ""], d.owner.map(o => `<tr><td style="${td}">${escapeHtml(o.date)}</td><td style="${td}">${o.kind === "contribution" ? "Put in" : "Took out"}</td>
+    ${table(["Date", "Type", "Account", "Note", "Amount", ""], d.owner.map(o => `<tr><td style="${td}">${escapeHtml(adminDate_(o.date))}</td><td style="${td}">${o.kind === "contribution" ? "Put in" : "Took out"}</td>
       <td style="${td}">${escapeHtml(name(o.accountId))}</td><td style="${td}">${escapeHtml(o.note)}</td><td style="${td}text-align:right;">${fmt(o.amount)}</td><td style="${td}">${del("owner", o.id)}</td></tr>`), "None this year.")}
 
     <h2 style="font-size:17px;margin:24px 0 6px;">Transfers between accounts</h2>
@@ -22143,7 +22173,7 @@ async function mnLoad_(){
       <div style="flex:1;min-width:160px;"><label style="${lbl}">Note</label><input data-f="note" maxlength="300" style="${inp}width:100%;"></div>
       <button type="button" class="admin-pass-submit mn-save" style="padding:6px 14px;font-size:13px;">Add</button>
     </div>
-    ${table(["Date", "From", "To", "Note", "Amount", ""], d.transfers.map(t => `<tr><td style="${td}">${escapeHtml(t.date)}</td><td style="${td}">${escapeHtml(name(t.fromAccountId))}</td>
+    ${table(["Date", "From", "To", "Note", "Amount", ""], d.transfers.map(t => `<tr><td style="${td}">${escapeHtml(adminDate_(t.date))}</td><td style="${td}">${escapeHtml(name(t.fromAccountId))}</td>
       <td style="${td}">${escapeHtml(name(t.toAccountId))}</td><td style="${td}">${escapeHtml(t.note)}${t.externalRef ? ` <span style="font-size:11px;color:#666;">(automatic)</span>` : ""}</td>
       <td style="${td}text-align:right;">${fmt(t.amount)}</td><td style="${td}">${t.externalRef ? "" : del("transfer", t.id)}</td></tr>`), "None this year.")}
     <div id="mnErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;"></div>`;
@@ -22206,7 +22236,7 @@ async function mnChangeReceiptAccount_(kind, movementId){
   const current = r.paidPersonally ? "personal" : (r.accountId ? String(r.accountId) : "");
   body.style.color = "#1a1a1a";
   body.innerHTML = `
-    <div style="margin-bottom:8px;"><strong>${escapeHtml(r.vendor || "Receipt")}</strong>${r.vendorRef ? " #" + escapeHtml(r.vendorRef) : ""} · ${escapeHtml(r.date)}</div>
+    <div style="margin-bottom:8px;"><strong>${escapeHtml(r.vendor || "Receipt")}</strong>${r.vendorRef ? " #" + escapeHtml(r.vendorRef) : ""} · ${escapeHtml(adminDate_(r.date))}</div>
     <div style="font-size:12px;color:#555;margin-bottom:6px;">Everything below moves to the account you choose:</div>
     <ul id="rcaList" style="margin:0 0 10px 18px;padding:0;font-size:13px;">
       <li>${r.stock.length} stock line${r.stock.length === 1 ? "" : "s"} · ${fmt(r.stockTotal)}<div style="font-size:12px;color:#666;">${r.stock.slice(0, 8).map(x => escapeHtml(x.label) + " ×" + x.qty).join("<br>")}${r.stock.length > 8 ? "<br>… and " + (r.stock.length - 8) + " more" : ""}</div></li>
@@ -22217,7 +22247,7 @@ async function mnChangeReceiptAccount_(kind, movementId){
     <label style="font-size:12px;font-weight:600;">Paid from<br><select id="rcaAccount" style="font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;min-width:240px;">${accountOptions_(acc.accounts, current, { personal: true, blank: !current })}</select></label>
     <div id="rcaProblem" style="font-size:13px;color:#b03a2e;margin:8px 0;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="rcaCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="rcaCancel">Cancel</button>
       <button type="button" id="rcaSave" class="admin-pass-submit" style="padding:6px 14px;font-size:13px;" disabled>Move whole receipt</button>
     </div>`;
   const sel = body.querySelector("#rcaAccount"), save = body.querySelector("#rcaSave"), problem = body.querySelector("#rcaProblem");
@@ -22382,7 +22412,7 @@ function shopRateDraw_(){
     ${sec("Equipment, spread over its life")}
     <h4 class="sr-sub">From capital expenses</h4>
     <div class="sr-scroll"><table style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Item</th><th style="${th}">Bought</th><th style="${th}text-align:right;">Cost</th><th style="${th}">Life (years)</th><th style="${th}text-align:right;">A year</th></tr></thead>
-      <tbody id="srEquipment">${v.equipment.filter(e => e.expenseId != null).map(e => `<tr data-exp="${e.expenseId}"><td style="${td}">${escapeHtml(e.description)}</td><td style="${td}">${escapeHtml(e.date)}</td>
+      <tbody id="srEquipment">${v.equipment.filter(e => e.expenseId != null).map(e => `<tr data-exp="${e.expenseId}"><td style="${td}">${escapeHtml(e.description)}</td><td style="${td}">${escapeHtml(adminDate_(e.date))}</td>
         <td style="${td}text-align:right;">${srMoney_(e.cost)}</td><td style="${td}"><input type="number" class="sr-life" min="1" max="50" step="1" value="${e.life}" style="${inp}width:70px;">${e.lifeOverridden ? ` <span title="Your figure — ${e.defaultLife} years from the expense's depreciation choice">✎</span>` : ""}</td>
         <td style="${td}text-align:right;" class="sr-peryear">${srMoney_(e.perYear)}</td></tr>`).join("") || `<tr><td colspan="5" style="${td}color:#666;">No equipment expenses still within their life.</td></tr>`}</tbody></table></div>
     <div class="admin-note" style="margin-top:4px;">Expenses in capital categories (equipment, tools). The life starts from the depreciation choice on the expense (MACRS 5 or 7 years; 5 otherwise). Equipment counts every year until its life is used up, also when bought before the period.</div>
@@ -22551,7 +22581,7 @@ function shopRateHomeUpdate_(v){
   $("srHomeTaxNote").hidden = $("srHomeTax").checked;
   const shared = srSharedOf_(v);
   $("srHomeShared").innerHTML = shared.length ? `<div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><tbody>${shared.map(x => `<tr>
-      <td style="${SR_TD_}">${escapeHtml(x.date)}</td><td style="${SR_TD_}">${escapeHtml(x.description)}<div class="sr-muted">${escapeHtml(x.category)}</div></td>
+      <td style="${SR_TD_}">${escapeHtml(adminDate_(x.date))}</td><td style="${SR_TD_}">${escapeHtml(x.description)}<div class="sr-muted">${escapeHtml(x.category)}</div></td>
       <td style="${SR_TD_}text-align:right;">${srMoney_(x.amount)}</td><td style="${SR_TD_}text-align:right;" title="The business share">${m(x.amount * 100 * c.share)}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="sr-muted" style="font-size:13px;">None in this period.</div>`;
   const row = (l, a) => `<div class="sr-fixed-line"><span>${l}</span><b>${a}</b></div>`;
@@ -22723,7 +22753,7 @@ async function avSearch_(again){
   list.innerHTML = d.rows.length ? `<table style="width:100%;border-collapse:collapse;">
       <thead><tr><th style="${th}">Date</th><th style="${th}">Category</th><th style="${th}">Description</th><th style="${th}text-align:right;">Amount</th><th style="${th}text-align:right;">Balance</th><th style="${th}">Receipt</th></tr></thead>
       <tbody>${d.rows.map(r => `<tr>
-        <td style="${td}white-space:nowrap;">${escapeHtml(r.date)}</td>
+        <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(r.date))}</td>
         <td style="${td}white-space:nowrap;">${escapeHtml(r.category)}</td>
         <td style="${td}">${receiptLineHtml_(r.description, r.parts, fmt)}</td>
         <td style="${td}text-align:right;white-space:nowrap;color:${r.amount < 0 ? "#b03a2e" : "#166534"};">${r.amount < 0 ? "−" : "+"}${fmt(Math.abs(r.amount))}</td>
@@ -22829,7 +22859,7 @@ async function rcLoad_(data){
     <h3 style="font-size:15px;margin:0 0 6px;">On the statement, not in the books — ${unmatched.length}</h3>
     ${unmatched.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:18px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th style="${th}">Date</th><th style="${th}">Description</th><th style="${th}text-align:right;">Amount</th><th style="${th}"></th></tr></thead>
-      <tbody>${unmatched.map(l => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(l.date)}</td>
+      <tbody>${unmatched.map(l => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(l.date))}</td>
         <td style="${td}">${escapeHtml(l.description)}${l.status === "broken" ? `<br><span style="font-size:12px;color:#b45309;">Its matched entry was voided or deleted — match it again</span>` : ""}</td>
         <td style="${td}text-align:right;white-space:nowrap;color:${l.amount < 0 ? "#b03a2e" : "#15803d"};">${fmt(l.amount)}</td>
         <td style="${td}white-space:nowrap;text-align:right;">${locked ? "" : btn("rc-match", l.id, "Match…") + " " + btn("rc-create", l.id, "Create…") + " " + btn("rc-ignore", l.id, "Ignore")}</td></tr>`).join("")}</tbody></table></div>`
@@ -22839,16 +22869,16 @@ async function rcLoad_(data){
     <p style="font-size:12px;color:#666;margin:0 0 6px;">Not cleared yet (e.g. a check not deposited), dated wrong, or put in the wrong account.</p>
     ${d.unmatchedBook.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:10px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th style="${th}">Date</th><th style="${th}">Entry</th><th style="${th}text-align:right;">Amount</th></tr></thead>
-      <tbody>${d.unmatchedBook.map(m => `<tr><td style="${td}">${escapeHtml(m.date)}</td><td style="${td}">${receiptLineHtml_(m.label, m.parts, fmt)}</td><td style="${td}text-align:right;">${fmt(m.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<div style="color:#888;margin-bottom:10px;">None.</div>`}
+      <tbody>${d.unmatchedBook.map(m => `<tr><td style="${td}">${escapeHtml(adminDate_(m.date))}</td><td style="${td}">${receiptLineHtml_(m.label, m.parts, fmt)}</td><td style="${td}text-align:right;">${fmt(m.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<div style="color:#888;margin-bottom:10px;">None.</div>`}
     ${d.unclearedEarlier.length ? `<details data-keep-open="rc-uncleared" style="margin-bottom:18px;"><summary style="cursor:pointer;font-size:13px;">${d.unclearedEarlier.length} earlier entr${d.unclearedEarlier.length === 1 ? "y" : "ies"} still not on any statement (${fmt(d.unclearedEarlier.reduce((a, m) => a + m.amount, 0))})</summary>
-      <ul style="font-size:13px;margin:6px 0 0 18px;">${d.unclearedEarlier.map(m => `<li>${escapeHtml(m.date)} — ${m.parts && m.parts.length > 1 ? receiptLineHtml_(m.label + " — " + fmt(m.amount), m.parts, fmt) : escapeHtml(m.label) + " — " + fmt(m.amount)}</li>`).join("")}</ul></details>` : ""}
+      <ul style="font-size:13px;margin:6px 0 0 18px;">${d.unclearedEarlier.map(m => `<li>${escapeHtml(adminDate_(m.date))} — ${m.parts && m.parts.length > 1 ? receiptLineHtml_(m.label + " — " + fmt(m.amount), m.parts, fmt) : escapeHtml(m.label) + " — " + fmt(m.amount)}</li>`).join("")}</ul></details>` : ""}
 
     <details data-keep-open="rc-matched" style="margin-bottom:8px;"><summary style="cursor:pointer;font-size:14px;font-weight:600;">Matched — ${matched.length}</summary>
       <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
-      <tbody>${matched.map(l => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(l.date)}</td><td style="${td}">${escapeHtml(l.description)}<br><span style="color:#666;">↔ ${l.matched.map(m => m.parts && m.parts.length > 1 ? receiptLineHtml_(m.label + " " + fmt(m.amount), m.parts, fmt) : escapeHtml(m.label) + " " + fmt(m.amount)).join(" + ")}</span></td>
+      <tbody>${matched.map(l => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(l.date))}</td><td style="${td}">${escapeHtml(l.description)}<br><span style="color:#666;">↔ ${l.matched.map(m => m.parts && m.parts.length > 1 ? receiptLineHtml_(m.label + " " + fmt(m.amount), m.parts, fmt) : escapeHtml(m.label) + " " + fmt(m.amount)).join(" + ")}</span></td>
         <td style="${td}text-align:right;">${fmt(l.amount)}</td><td style="${td}text-align:right;">${locked ? "" : btn("rc-unmatch", l.id, "Unmatch")}</td></tr>`).join("") || `<tr><td style="${td}color:#888;">None.</td></tr>`}</tbody></table></div></details>
     ${ignored.length ? `<details data-keep-open="rc-ignored"><summary style="cursor:pointer;font-size:14px;font-weight:600;">Ignored — ${ignored.length}</summary>
-      <ul style="font-size:13px;margin:6px 0 0 18px;">${ignored.map(l => `<li>${escapeHtml(l.date)} — ${escapeHtml(l.description)} — ${fmt(l.amount)} <span style="color:#666;">(${escapeHtml(l.ignoreReason)})</span> ${locked ? "" : btn("rc-unignore", l.id, "Undo")}</li>`).join("")}</ul></details>` : ""}`;
+      <ul style="font-size:13px;margin:6px 0 0 18px;">${ignored.map(l => `<li>${escapeHtml(adminDate_(l.date))} — ${escapeHtml(l.description)} — ${fmt(l.amount)} <span style="color:#666;">(${escapeHtml(l.ignoreReason)})</span> ${locked ? "" : btn("rc-unignore", l.id, "Undo")}</li>`).join("")}</ul></details>` : ""}`;
 
   const err = el.querySelector("#rcErr");
   const act = async (body) => { err.textContent = ""; try { const r = await mnApi_(body); await keepView_(() => rcLoad_(r.lines ? r : undefined)); return r; } catch (e) { err.textContent = e.message; showToast(e.message, true); } };
@@ -22880,14 +22910,14 @@ function rcMatchModal_(d, line, act){
   const fmt = adminMoney_;
   const near = d.candidates.slice().sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(line.date)) - Math.abs(Date.parse(b.date) - Date.parse(line.date)));
   const { ov, close } = inventoryModal_("Match statement line", `
-    <div style="font-size:14px;margin-bottom:8px;"><strong>${escapeHtml(line.date)}</strong> — ${escapeHtml(line.description)} — <strong>${fmt(line.amount)}</strong></div>
+    <div style="font-size:14px;margin-bottom:8px;"><strong>${escapeHtml(adminDate_(line.date))}</strong> — ${escapeHtml(line.description)} — <strong>${fmt(line.amount)}</strong></div>
     <div style="font-size:12px;color:#555;margin-bottom:8px;">Tick the recorded entries this line is (several if it's a combined deposit). They must add up to the line's amount.</div>
     <div style="max-height:320px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;">${near.length ? near.map(m => `<label style="display:flex;gap:8px;padding:5px 8px;border-bottom:1px solid #f0f0f0;font-size:13px;align-items:center;">
-      <input type="checkbox" value="${escapeHtml((m.keys || [m.key]).join(","))}" data-amt="${m.amount}"><span style="width:84px;">${escapeHtml(m.date)}</span><span style="flex:1;">${receiptLineHtml_(m.label, m.parts, fmt)}</span><span>${fmt(m.amount)}</span></label>`).join("")
+      <input type="checkbox" value="${escapeHtml((m.keys || [m.key]).join(","))}" data-amt="${m.amount}"><span style="width:84px;">${escapeHtml(adminDate_(m.date))}</span><span style="flex:1;">${receiptLineHtml_(m.label, m.parts, fmt)}</span><span>${fmt(m.amount)}</span></label>`).join("")
       : `<div style="padding:10px;color:#888;font-size:13px;">No unmatched entries in this account around this date — use Create… instead.</div>`}</div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
       <span id="rcmSum" style="font-size:13px;">Selected: $0.00</span>
-      <span><button type="button" id="rcmCancel" style="padding:6px 12px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <span><button class="admin-btn admin-btn-secondary" type="button" id="rcmCancel">Cancel</button>
       <button type="button" id="rcmOk" class="admin-btn" style="padding:6px 12px;">Match</button></span></div>`, 620);
   const boxes = () => [...ov.querySelectorAll('input[type="checkbox"]')];
   const upd = () => { const sum = boxes().filter(x => x.checked).reduce((a, x) => a + Number(x.dataset.amt), 0);
@@ -22924,7 +22954,7 @@ function blankOrderForm_(el, opts){
   const blankName = (b) => b.name || [b.brand, b.color].filter(Boolean).join(" ") || "Blank #" + b.id;
   el.innerHTML = `<div id="rccGroups"></div>
           <div id="rccUnmatched" style="font-size:12px;color:#b03a2e;margin-bottom:6px;"></div>
-          <button type="button" id="rccAddBlank" style="padding:4px 10px;border:1px dashed #999;border-radius:5px;background:#fff;cursor:pointer;font-size:12px;margin-bottom:6px;">+ Add another blank</button>
+          <button class="admin-btn admin-btn-secondary admin-btn-sm" type="button" id="rccAddBlank" style="margin-bottom:6px;">+ Add another blank</button>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0;">
             <label style="font-size:12px;font-weight:600;">Vendor<br>${vendorPickerHtml_("rccVendor", "", { blanks: true, style: inp + "width:150px;" })}</label>
             <label style="font-size:12px;font-weight:600;">Invoice / order #<br><input id="rccRef" maxlength="100" style="${inp}width:130px;"></label></div>
@@ -23068,7 +23098,7 @@ function rcRefundForm_(el, { cats, line, onChange }){
     if(o){
       if(o.categoryId) catEl.value = String(o.categoryId);
       const left = Math.round(o.amount * 100) - Math.round(o.refunded * 100);
-      note = `Original: ${escapeHtml(o.date)}, ${adminMoney_(o.amount)}${o.refunded ? ` (${adminMoney_(o.refunded)} already refunded)` : ""}.` +
+      note = `Original: ${escapeHtml(adminDate_(o.date))}, ${adminMoney_(o.amount)}${o.refunded ? ` (${adminMoney_(o.refunded)} already refunded)` : ""}.` +
         (refundCents > left ? ` <strong style="color:#b03a2e;">This refund is more than what's left (${adminMoney_(left / 100)}).</strong>` : "");
       if(o.date.slice(0, 4) !== String(line.date).slice(0, 4)){
         note += ` <strong style="color:#92400e;">That purchase was in ${escapeHtml(o.date.slice(0, 4))}. A refund in a later tax year is normally reported as other income (you're recovering an earlier deduction) — ask your CPA, or record it as Other income instead.</strong>`;
@@ -23093,7 +23123,7 @@ function rcRefundForm_(el, { cats, line, onChange }){
         return { ...x, refunded: refunded[x.id] || 0, score: shared * 10 + (Math.round(x.amount * 100) === refundCents ? 5 : 0) };
       }).sort((a, b) => b.score - a.score || b.date.localeCompare(a.date)).slice(0, 60);
       origEl.innerHTML = `<option value="">— Not sure / not listed (just pick the category) —</option>` + list.map(x =>
-        `<option value="${x.id}">${escapeHtml(x.date)} · ${escapeHtml(x.description)}${x.vendor ? " · " + escapeHtml(x.vendor) : ""} — ${adminMoney_(x.amount)} (${escapeHtml(x.category)})</option>`).join("");
+        `<option value="${x.id}">${escapeHtml(adminDate_(x.date))} · ${escapeHtml(x.description)}${x.vendor ? " · " + escapeHtml(x.vendor) : ""} — ${adminMoney_(x.amount)} (${escapeHtml(x.category)})</option>`).join("");
       if(list[0] && list[0].score >= 10){ origEl.value = String(list[0].id); changed(); }   // a strong match is preselected — easy to change
     }catch(e){ origEl.innerHTML = `<option value="">— Couldn't load purchases; pick the category —</option>`; }
   })();
@@ -23117,7 +23147,7 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
       (change <em>covers</em>; the rest stays for the next deposit); a check or Zelle payment already in this account, or a card payment in a Stripe payout, is matched whole.</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px;font-size:12px;">
       <label>Show <select id="vmFilter" style="${inp}"><option value="">All</option><option value="venmo"${startFilter === "venmo" ? " selected" : ""}>Venmo</option><option value="cash">Cash</option><option value="check">Checks</option><option value="zelle">Zelle</option><option value="card"${startFilter === "card" ? " selected" : ""}>Stripe (cards)</option></select></label>
-      <button type="button" id="vmOldest" style="padding:2px 8px;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer;font-size:12px;">Tick oldest first until it covers the deposit</button></div>
+      <button class="admin-btn admin-btn-secondary admin-btn-sm" type="button" id="vmOldest">Tick oldest first until it covers the deposit</button></div>
     <div id="vmList" style="max-height:250px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;font-size:13px;">Loading…</div>
     <div id="vmSum" style="font-size:13px;font-weight:600;margin:8px 0 4px;"></div>
     <div id="vmFeeRow" style="display:none;margin-bottom:6px;"><label style="font-size:12px;font-weight:600;"><span id="vmFeeLabel">Record the difference as</span><br>
@@ -23171,7 +23201,7 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
     const shown = pays;
     listEl.innerHTML = shown.length ? `<div id="vmEmpty" style="display:none;padding:10px;color:#888;"></div><table style="border-collapse:collapse;width:100%;">${shown.map(p => `<tr data-method="${escapeHtml(p.method)}" style="border-bottom:1px solid #f0f0f0;">
         <td style="padding:4px 8px;width:24px;"><input type="checkbox" data-pid="${p.id}"></td>
-        <td style="padding:4px 4px;white-space:nowrap;">${escapeHtml(adminDay_(p.receivedAt))}</td>
+        <td style="padding:4px 4px;white-space:nowrap;">${escapeHtml(adminDate_(p.receivedAt))}</td>
         <td style="padding:4px 8px;"><span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:#e0e7ff;color:#3730a3;">${escapeHtml((METHOD[p.method] || p.method).toUpperCase())}</span> ${escapeHtml(p.orderId)}
           <div style="font-size:11px;color:#777;">${escapeHtml(p.customerName)} · in ${escapeHtml(p.accountName)}${p.direct ? " (matched whole)" : ""}</div></td>
         <td style="padding:4px 8px;font-size:12px;color:#555;">${p.cashedOut > 0 ? `${$(Math.round(p.remaining * 100))} left of ${$(Math.round(p.amount * 100))}<div style="font-size:11px;color:#777;">${$(Math.round(p.cashedOut * 100))} already deposited</div>` : `${$(Math.round(p.amount * 100))}`}</td>
@@ -23206,13 +23236,13 @@ async function rcCreateModal_(d, line, act){
                         ["deposit", "Deposit — Stripe payout, Venmo, Zelle, cash or checks (map to orders)"], ["owner", "Owner put money in"], ["transfer", "Transfer from another account"]]
                      : [["expense", "Business expense"], ["blanks", "Blank purchase (inventory, R&D, personal)"], ["owner", "Owner took money out"], ["transfer", "Transfer to another account"]];
   const { ov, close } = inventoryModal_("Record this statement line", `
-    <div style="font-size:14px;margin-bottom:10px;"><strong>${escapeHtml(line.date)}</strong> — ${escapeHtml(line.description)} — <strong>${adminMoney_(line.amount)}</strong></div>
+    <div style="font-size:14px;margin-bottom:10px;"><strong>${escapeHtml(adminDate_(line.date))}</strong> — ${escapeHtml(line.description)} — <strong>${adminMoney_(line.amount)}</strong></div>
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:8px;">It's a<br><select id="rccKind" style="${inp}">${kinds.map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
     <div id="rccHint" style="font-size:12px;color:#555;margin:-2px 0 10px;"></div>
     <label id="rccDescWrap" style="font-size:12px;font-weight:600;display:block;margin-bottom:8px;">Description<br><input id="rccDesc" value="${escapeHtml(line.description)}" maxlength="300" style="${inp}width:100%;"></label>
     <div id="rccExtra"></div>
-    <div id="rccNote" style="font-size:12px;color:#555;margin:6px 0 10px;">Dated ${escapeHtml(line.date)}, ${adminMoney_(Math.abs(line.amount))}, in ${escapeHtml(d.account.name)} — and matched to this line. Edit details (receipt, vendor, business-use %) afterwards on the Expenses or Accounts &amp; money screen.</div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" id="rccCancel" style="padding:6px 12px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+    <div id="rccNote" style="font-size:12px;color:#555;margin:6px 0 10px;">Dated ${escapeHtml(adminDate_(line.date))}, ${adminMoney_(Math.abs(line.amount))}, in ${escapeHtml(d.account.name)} — and matched to this line. Edit details (receipt, vendor, business-use %) afterwards on the Expenses or Accounts &amp; money screen.</div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="rccCancel">Cancel</button>
       <button type="button" id="rccOk" class="admin-btn" style="padding:6px 12px;">Create &amp; match</button></div>`, 620);
   const extra = ov.querySelector("#rccExtra"), kindEl = ov.querySelector("#rccKind");
   let blankForm = null, refundForm = null, venmoForm = null;
@@ -23308,7 +23338,7 @@ function rcImportPreview_(d, file){
           <label style="display:flex;gap:4px;align-items:center;"><input type="checkbox" data-k="flip" ${mp.flip ? "checked" : ""}> Flip signs</label>
         </div>
         <div style="font-size:12px;color:#555;margin:8px 0 4px;">Preview — money <strong>into</strong> ${escapeHtml(d.account.name)} should be positive, money out negative${d.account.type === "credit_card" ? " (a card charge is money out)" : ""}. ${lines.length} line${lines.length === 1 ? "" : "s"} (${inMonth} in ${escapeHtml(d.month)})${errors.length ? `, <span style="color:#b03a2e;">${errors.length} unreadable (rows ${errors.slice(0, 5).join(", ")}${errors.length > 5 ? "…" : ""})</span>` : ""}.</div>
-        <table style="border-collapse:collapse;font-size:12px;margin-bottom:8px;">${lines.slice(0, 5).map(l => `<tr><td style="padding:2px 8px;">${escapeHtml(l.date)}</td><td style="padding:2px 8px;">${escapeHtml(l.description)}</td><td style="padding:2px 8px;text-align:right;color:${l.amount < 0 ? "#b03a2e" : "#15803d"};">${adminMoney_(l.amount)}</td></tr>`).join("")}</table>
+        <table style="border-collapse:collapse;font-size:12px;margin-bottom:8px;">${lines.slice(0, 5).map(l => `<tr><td style="padding:2px 8px;">${escapeHtml(adminDate_(l.date))}</td><td style="padding:2px 8px;">${escapeHtml(l.description)}</td><td style="padding:2px 8px;text-align:right;color:${l.amount < 0 ? "#b03a2e" : "#15803d"};">${adminMoney_(l.amount)}</td></tr>`).join("")}</table>
         <button type="button" id="rcImport" class="admin-btn" style="padding:5px 12px;font-size:12px;" ${lines.length ? "" : "disabled"}>Import ${lines.length} line${lines.length === 1 ? "" : "s"}</button>`;
       mapEl.querySelectorAll("[data-k]").forEach(x => x.onchange = () => { const k = x.dataset.k; mp[k] = k === "flip" ? x.checked : k === "mode" ? x.value : Number(x.value); draw(); });
       mapEl.querySelector("#rcImport").onclick = async () => {
@@ -23498,7 +23528,7 @@ function expEdit_(id){
   document.getElementById("expMethod").value = x.depMethod || "ask_cpa";
   document.getElementById("expReceipt").value = "";
   document.getElementById("expReceiptCurrent").innerHTML = x.receiptKey
-    ? `Current: ${escapeHtml(x.receiptName || "receipt")} <button type="button" id="expReceiptRemove" style="font-size:11px;padding:1px 6px;cursor:pointer;">Remove</button> <span style="color:#777;">(choose a file to replace it)</span>` : "";
+    ? `Current: ${escapeHtml(x.receiptName || "receipt")} <button type="button" id="expReceiptRemove" class="admin-btn admin-btn-danger admin-btn-sm">Remove</button> <span style="color:#777;">(choose a file to replace it)</span>` : "";
   document.getElementById("expRepeat").value = "";
   expOnRepeatChange_();
   const rm = document.getElementById("expReceiptRemove");
@@ -23754,7 +23784,7 @@ async function expLoad_(){
   listEl.innerHTML = d.expenses.length ? `<div data-keep-scroll="expenses" style="overflow:auto;max-height:60vh;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th style="${th}">Date</th><th style="${th}">Description</th><th style="${th}">Category</th><th style="${th}text-align:right;">Amount</th><th style="${th}text-align:right;">Deductible</th><th style="${th}"></th></tr></thead>
       <tbody>${d.expenses.map(x => `<tr data-expense-row="${x.id}">
-        <td style="${td}white-space:nowrap;">${escapeHtml(x.date)}</td>
+        <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(x.date))}</td>
         <td style="${td}">${x.isRefund ? `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:#dcfce7;color:#166534;margin-right:5px;" title="Money back for an earlier purchase — reduces this category">REFUND</span>` : ""}${x.recurringId ? expRecurringTag_(x.recurringId) : ""}${escapeHtml(x.description)}${x.vendor ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(x.vendor)}</span>` : ""}${x.businessUsePct < 100 ? `<br><span style="font-size:12px;color:#666;">${x.businessUsePct}% business use</span>` : ""}${x.useTaxDue ? `<br><span style="font-size:12px;color:#b45309;font-weight:600;">Use tax due — no sales tax charged</span>` : ""}<br><span style="font-size:12px;color:${x.paidPersonally || x.accountId ? "#666" : "#b45309"};">${x.paidPersonally ? "Paid personally" : x.accountId ? "Paid from " + escapeHtml(((_exp.accounts || []).find(a => a.id === x.accountId) || {}).name || "account") : "Paid from: not set"}</span></td>
         <td style="${td}">${escapeHtml(x.category)}${expSharedHome_(x) ? ` <span class="exp-tag-shared" title="A shared home cost: counted only in the Shop rate's home office share, not in its running costs">Shared home</span>` : ""}<br><span style="font-size:12px;color:#666;">${escapeHtml(EXP_TYPE_LABEL[x.deductionType] || "")}${x.scheduleCLine ? " · line " + escapeHtml(x.scheduleCLine) : ""}${x.deductionType === "depreciation" && x.depMethod ? " · " + escapeHtml(_exp.methods[x.depMethod] || "") : ""}</span></td>
         <td style="${td}text-align:right;white-space:nowrap;">${expMoney_(x.amount)}</td>
@@ -23858,7 +23888,7 @@ function showExpenseImportModal_(){
         <thead><tr style="background:#f3f4f6;text-align:left;"><th style="${td}"><input type="checkbox" id="eiAll" checked title="Tick all / none"></th><th style="${td}">Date</th><th style="${td}">Description</th><th style="${td}">Vendor</th><th style="${td}text-align:right;">Amount</th><th style="${td}">Category</th><th style="${td}"></th></tr></thead>
         <tbody>${rows.map((r, i) => `<tr data-i="${i}">
           <td style="${td}"><input type="checkbox" class="ei-on" ${r.duplicate ? "" : "checked"}></td>
-          <td style="${td}white-space:nowrap;">${escapeHtml(r.date)}</td>
+          <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(r.date))}</td>
           <td style="${td}"><input class="ei-desc" value="${escapeHtml(r.description)}" maxlength="300" style="${inp}width:100%;min-width:180px;"></td>
           <td style="${td}"><select class="ei-vendor" style="${inp}max-width:130px;">${vendorOptionsHtml_(r.vendor, { placeholder: "— none —" })}</select></td>
           <td style="${td}text-align:right;white-space:nowrap;">${adminMoney_(r.amount)}</td>
@@ -23866,7 +23896,7 @@ function showExpenseImportModal_(){
           <td style="${td}font-size:11px;color:#b45309;">${[r.duplicate ? "Looks already recorded" : "", r.vendorNotListed ? `“${escapeHtml(r.vendorNotListed)}” isn't in the vendor list — add it with Manage vendors, or pick one` : ""].filter(Boolean).join("<br>")}</td></tr>`).join("")}</tbody></table></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
         <span id="eiCount" style="font-size:13px;"></span>
-        <span><button type="button" id="eiCancel" style="padding:6px 12px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+        <span><button class="admin-btn admin-btn-secondary" type="button" id="eiCancel">Cancel</button>
         <button type="button" id="eiGo" class="admin-pass-submit" style="padding:6px 14px;font-size:13px;">Import</button></span></div>`;
     const trs = () => [...reviewEl.querySelectorAll("tbody tr")];
     const count = () => { const on = trs().filter(tr => tr.querySelector(".ei-on").checked);
@@ -24113,7 +24143,7 @@ async function renderCommunications(app, opts){
         <td style="${td}white-space:nowrap;">${escapeHtml(x.orderId)}</td><td style="${td}">${escapeHtml(x.orgName)}</td><td style="${td}">${escapeHtml(x.customerName)}</td>
         <td style="${td}font-family:monospace;font-size:12px;">${escapeHtml(x.carrier)} ${escapeHtml(x.tracking)}</td>
         <td style="${td}white-space:nowrap;${sub}">${escapeHtml(when(x.shippedAt))}</td>
-        <td style="${td}">${escapeHtml(x.status || "")}${x.statusDate ? `<br><span style="${sub}">${escapeHtml(x.statusDate)}</span>` : ""}${x.statusDetail ? `<br><span style="color:#666;font-size:11px;">${escapeHtml(x.statusDetail)}</span>` : ""}</td>
+        <td style="${td}">${escapeHtml(x.status || "")}${x.statusDate ? `<br><span style="${sub}">${escapeHtml(adminDate_(x.statusDate))}</span>` : ""}${x.statusDetail ? `<br><span style="color:#666;font-size:11px;">${escapeHtml(x.statusDetail)}</span>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>`
     : `<div style="color:#888;">Nothing is waiting on a delivery (shipped orders need a tracking number to be checked).</div>`;
 
@@ -24158,8 +24188,8 @@ async function renderCommunications(app, opts){
     <p style="margin:0 0 18px;color:#555;font-size:13px;">This is what the next roll-up email (${adminDesktop_() ? "the first check after 6 AM while the program is open" : "about 6 AM"}) will contain. ${d.orders.length || d.notices.length || pickedUp.length || (d.issues || []).length || (d.security && d.security.count >= 5) ? "" : "<strong>Nothing new — no email will be sent.</strong>"}</p>
     ${d.security && d.security.count ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fffbeb;">
       <h2 style="margin:0 0 6px;color:#92400e;font-size:16px;">🔒 ${d.security.count} failed admin sign-in${d.security.count === 1 ? "" : "s"}</h2>
-      <div style="font-size:14px;">${Number(d.security.passphrase || 0)} wrong password, ${Number(d.security.code || 0)} wrong 2FA code · ${escapeHtml(when(d.security.first))} – ${escapeHtml(when(d.security.last))} · from ${escapeHtml((d.security.ips || []).join(", ") || "unknown")}</div>
-      ${Number(d.security.code || 0) > 0 ? `<div style="font-size:13px;margin-top:4px;"><strong>A wrong 2FA code means the password was right</strong> — change it if that wasn't you.</div>` : ""}
+      <div style="font-size:14px;">${Number(d.security.passphrase || 0)} wrong password, ${Number(d.security.code || 0)} wrong two-step code · ${escapeHtml(when(d.security.first))} – ${escapeHtml(when(d.security.last))} · from ${escapeHtml((d.security.ips || []).join(", ") || "unknown")}</div>
+      ${Number(d.security.code || 0) > 0 ? `<div style="font-size:13px;margin-top:4px;"><strong>A wrong two-step code means the password was right</strong> — change it if that wasn't you.</div>` : ""}
       <div style="font-size:12px;color:#555;margin-top:4px;">Reported in the next roll-up (5 or more send one even with no orders), then cleared.</div></div>` : ""}
     ${(d.issues || []).length ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fffbeb;">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px;"><h2 style="margin:0;color:#92400e;font-size:16px;">⚠️ Problems since the last roll-up</h2>
@@ -24184,7 +24214,7 @@ async function renderCommunications(app, opts){
       <ul style="margin:0;padding-left:18px;font-size:14px;">${d.maintenanceDue.map(t => `<li><b>${escapeHtml(t.machineName)}</b> — ${escapeHtml(t.name)} <span style="color:#666;">· ${escapeHtml(maintProgressText_(t))}</span></li>`).join("")}</ul>` : ""}
     ${(d.recurringRecorded || []).length ? `<h2 style="font-size:17px;margin:22px 0 8px;" id="commsRecurring">🔁 Recurring expenses recorded — ${d.recurringRecorded.length}</h2>
       <div style="font-size:13px;color:#555;margin:0 0 8px;">Recorded automatically on the day they came due; listed in the next roll-up. Change one on <a href="#expenses">Expenses</a>.</div>
-      <ul style="margin:0;padding-left:18px;font-size:14px;">${d.recurringRecorded.map(x => `<li>${escapeHtml(x.date)} — <b>${escapeHtml(x.description)}</b> ${escapeHtml(expMoney_(x.amount))} <span style="color:#666;">· ${escapeHtml([x.frequency, x.paidFrom].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>` : ""}
+      <ul style="margin:0;padding-left:18px;font-size:14px;">${d.recurringRecorded.map(x => `<li>${escapeHtml(adminDate_(x.date))} — <b>${escapeHtml(x.description)}</b> ${escapeHtml(expMoney_(x.amount))} <span style="color:#666;">· ${escapeHtml([x.frequency, x.paidFrom].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>` : ""}
     <div style="display:flex;align-items:center;gap:8px;margin:22px 0 8px;flex-wrap:wrap;">
       <h2 style="font-size:17px;margin:0;">👕 Blanks in transit from the vendor${awaitingBlanks.length ? ` — ${awaitingBlanks.length}` : ""}</h2>
       ${adminFeatureOn_("shipping") ? `<button class="admin-btn" style="font-size:12px;padding:4px 10px;" data-need="orders.stepsEarly:edit" data-admin-action="checkBlankShipmentsNow">Check now</button>` : ""}</div>
@@ -24199,7 +24229,7 @@ async function renderCommunications(app, opts){
 
 // "Refresh all from connected vendors": the reminder's blanks, fetched live into the review window.
 async function refreshPriceReminderFromVendors_(){
-  if (!window._blanksAll || !window._blanksAll.length) { try { window._blanksAll = (await hoopApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast(e.message); return; } }
+  if (!window._blanksAll || !window._blanksAll.length) { try { window._blanksAll = (await hoopApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast(e.message, true); return; } }
   const ids = [...document.querySelectorAll(".price-check-blank")].map(el => Number(el.dataset.id)).filter(Boolean);
   await refreshBlanksFromVendors_(ids.length ? ids : null, () => refreshComms_());
 }
@@ -24408,8 +24438,13 @@ function taxPacketHtml_(data, sections, opts){
 
   // ---- Figures the cover repeats ----
   const deductibleAll = num(num(exp.totals.deductible) + cardFees + postage);
-  const line1 = num(num(ret.total.grossSales) + num(ret.total.shipping));
+  // Line 1 counts each order on the same sale date as cost of goods (Global settings → Bookkeeping), from the Revenue
+  // report: goods less discounts and tax, plus shipping and rush fees charged less their tax. The sales tax return's
+  // own figures (by the date ordered) are the fallback for a server without that total.
+  const rev = (data.revenue || {}).total || {};
+  const line1 = rev.grossReceipts != null ? num(rev.grossReceipts) : num(num(ret.total.grossSales) + num(ret.total.shipping));
   const line2 = num(num(taxTotals.refunded) - num(taxTotals.taxRefunded));
+  const saleDateWord = (data.revenue && data.revenue.saleDate) === "placed" ? "the date it was ordered" : "the date it shipped";
   const otherIncome = books.income || [];
   const incomeOn = (re) => sum(otherIncome.filter(i => re.test(String(i.type))), i => i.amount);
   // Schedule C Part III from the inventory roll-forward: blanks, finished stock and transfer sheets together.
@@ -24438,7 +24473,6 @@ function taxPacketHtml_(data, sections, opts){
     if (on("expenses") && homeOffice) glance.push([`Business use of home (Schedule C line 30) ${proposed}`, $(homeOffice.yearly)]);
     if (on("salestax")) glance.push([`${esc(state || "State")} sales & use tax due for the period`, $(taxTotals.netTaxDue)]);
     if (on("salestax") && extras.selfUsed.length) glance.push(["Possible extra use tax on stock used by the shop (for review)", $(sum(extras.selfUsed, x => x.useTax))]);
-    const saleDate = (data.revenue && data.revenue.saleDate) === "placed" ? "the date it was ordered" : "the date it shipped";
     out.push(`<section class="cover">
       <div class="top">Prepared ${esc(printed)}</div>
       <h1 class="big">${esc(biz)}</h1>
@@ -24447,7 +24481,7 @@ function taxPacketHtml_(data, sections, opts){
       ${glance.length ? `<h3>At a glance</h3>${table(["", "Amount"], glance, { right: [1] })}` : ""}
       <h3>How the figures are counted</h3>
       <ul>
-        <li>Revenue and cost of goods count each order on ${saleDate} (an accrual view). Sales tax counts each order on the date it was ordered.</li>
+        <li>Revenue and cost of goods count each order on ${saleDateWord} (an accrual view). Sales tax counts each order on the date it was ordered.</li>
         <li>Money actually received in the period (a cash view) is shown on the Revenue page for comparison.</li>
         <li>Test orders and voided orders are left out everywhere.</li>
       </ul>
@@ -24551,16 +24585,18 @@ function taxPacketHtml_(data, sections, opts){
     const cash = (data.cash || {}).total || {};
     const services = incomeOn(/line 1\)/), line6 = incomeOn(/line 6\)/), interest = incomeOn(/Schedule B/);
     out.push(`<section>${top("3. Revenue")}
-      ${missing("tax", "sales figures")}${missing("books", "refund and other-income figures")}
+      ${missing("revenue", "revenue report")}${missing("tax", "sales figures")}${missing("books", "refund and other-income figures")}
       <h3>Proposed Schedule C income lines</h3>
       ${table(["Line", "", "Amount"], [
-        ["1", `Gross receipts: sales before tax ${$(ret.total.grossSales)} + shipping charged ${$(ret.total.shipping)} ${proposed}`, $(line1)],
+        ["1", (rev.grossReceipts != null ? `Gross receipts: goods, shipping and rush fees sold in the period, less discounts and sales tax, each order counted on ${saleDateWord} ${proposed}`
+          : `Gross receipts: sales before tax ${$(ret.total.grossSales)} + shipping charged ${$(ret.total.shipping)} ${proposed}`), $(line1)],
         ...(services ? [["1", `Services income (entered under Accounts & money) ${proposed}`, $(services)]] : []),
         ["2", `Returns and allowances: refunds less the sales tax in them ${proposed}`, $(line2)],
         ["6", "Other business income", $(line6)],
       ], { right: [2] })}
       ${interest ? `<p class="note">Interest earned (goes on Schedule B, not Schedule C): ${$(interest)}.</p>` : ""}
       <h3>By month (by the date ordered)</h3>
+      <p class="note">This table is laid out like the sales tax return, which counts each order on the date it was ordered, so its total can differ from line 1 when orders ship in a later period.</p>
       ${table(["Month", "Orders", "Sales before tax", "Shipping charged", "Sales tax collected", "Refunds paid"], months, { right: [1, 2, 3, 4, 5] })}
       <h3>Cash view: money actually received in the period</h3>
       ${data.cash ? table(["", "Amount"], [["Received from customers", $(cash.received)], ["Refunded to customers", $(cash.refunded)], ["Card processing fees", $(cash.fees)], { total: true, cells: ["Net received", $(cash.net)] }], { right: [1] }) : missing("cash", "cash figures")}
@@ -24907,9 +24943,7 @@ async function renderAuditLog(app) {
   const thirtyAgoStr = localToday_(-30);
 
   app.innerHTML = `
-    <div class="org-hero admin-hero" style="--org-accent:var(--accent);">
-            <h1 class="org-name">Audit Log</h1>
-    </div>
+    ${adminPageHead_("Audit log")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:1100px;margin:8px auto 60px;">
       <form id="auditFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:16px;">
         <div>
@@ -25362,8 +25396,8 @@ async function findDuplicateBlankPhotos_(onDone){
           <span${p.cross ? ` class="dp-cross" title="${escapeHtml("The same photo is on " + p.cross.join(", ") + " — a picture of the whole style, not this color's")}"` : ""}>${p.of >= 0 ? `#${p.of + 1}: ${escapeHtml(p.why)}` : p.cross ? `on ${p.cross.length} colors` : `#${p.i + 1}`}</span></label>`).join("")}</div></div>`).join("")}</div>`).join("")}</div>
     <div id="dpErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
-      <button type="button" id="dpCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
-      <button type="button" id="dpRemove" class="admin-btn" data-need="inventory.blanks:edit">Remove duplicates (${dupCount})</button></div>`;
+      <button class="admin-btn admin-btn-secondary" type="button" id="dpCancel">Cancel</button>
+      <button type="button" id="dpRemove" class="admin-btn admin-btn-danger" data-need="inventory.blanks:edit">Remove duplicates (${dupCount})</button></div>`;
   const removeBtn = ov.querySelector("#dpRemove");
   const count = () => { const n = ov.querySelectorAll(".dpPick:checked").length; removeBtn.textContent = `Remove duplicates (${n})`; removeBtn.disabled = !n; };
   ov.querySelector("#dpList").addEventListener("change", count);
@@ -25517,7 +25551,7 @@ function renderBlanksTable(panel, app, blanks, query) {
               // Below its reorder point (migrations/0074): amber, unless it's out altogether (red wins).
               const low = (window._blanksLow || {})[[b.id, s.color != null ? s.color : (c.color || ""), s.size].join("|")];
               const tips = [held ? `${s.quantity} on hand; ${held} set aside for orders whose blanks are in — they come out of stock when those pieces are made.` : "",
-                low ? `Below its reorder point: keep ${low.keep}, ${Math.max(0, low.free)} free${low.onOrder ? ` (counting ${low.onOrder} on order)` : ""} — see Blanks to Order.` : ""].filter(Boolean);
+                low ? `Below its reorder point: keep ${low.keep}, ${Math.max(0, low.free)} free${low.onOrder ? ` (counting ${low.onOrder} on order)` : ""} — see Blanks to order.` : ""].filter(Boolean);
               const tip = tips.length ? ` title="${escapeHtml(tips.join(" "))}"` : "";
               const bg = out ? "#fef2f2" : low ? "#fffbeb" : "var(--surface,#fff)", fg = out ? "#b03a2e" : low ? "#92400e" : "var(--ink)";
               return `<span class="blank-size-cell${low ? " blank-size-low" : ""}"${tip} style="display:inline-block;margin:1px 3px 1px 0;padding:1px 6px;border:1px solid ${low && !out ? "#fcd34d" : "var(--border,#ccc)"};border-radius:3px;font-size:11px;white-space:nowrap;background:${bg};color:${fg}">${escapeHtml(s.size)}: ${s.quantity}${held ? ` <span style="color:#b45309;">· ${held} set aside</span>` : ""}${low ? ` <span style="color:#92400e;">· keep ${low.keep}</span>` : ""}${costs ? " · " + blankSizePrices_(s) : ""}</span>`;
@@ -25535,10 +25569,10 @@ function renderBlanksTable(panel, app, blanks, query) {
       if (b.forTesting) { testingValue += totalValue; testingStock += totalStock; }
       html += `
         <tr data-blank-row="${b.id}" style="border-bottom:1px solid var(--card-line);">
-          <td style="padding:8px 10px;font-weight:600;vertical-align:top;">${escapeHtml(b.name || "—")}${b.forTesting ? ` <span class="blank-testing-badge" title="For testing / shop use — still inventory (it could be sold), reported as its own group" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#ede9fe;color:#5b21b6;vertical-align:middle;">TESTING</span>` : ""}${b.archivedAt ? ` <span class="blank-archived-badge" title="Archived ${escapeHtml(String(b.archivedAt).slice(0, 10))}: off product linking and vendor matching; its stock and history stay" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#e5e7eb;color:#374151;vertical-align:middle;">ARCHIVED</span>` : ""}${b.needleType ? `<div style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">Needle: ${escapeHtml(b.needleType)}</div>` : ""}${blankUsesHtml_(b)}${costs && (window._blanksPriceCheck || []).includes(b.id) ? `<div class="blank-price-check" title="Used by products on sale — check the vendor's prices (Edit → enter any change, or Prices are current)" style="font-weight:400;font-size:11px;color:#b45309;margin-top:2px;">💲 ${escapeHtml(blankPricesCheckedLabel_(b))}</div>` : ""}</td>
+          <td style="padding:8px 10px;font-weight:600;vertical-align:top;">${escapeHtml(b.name || "—")}${b.forTesting ? ` <span class="blank-testing-badge" title="For testing / shop use — still inventory (it could be sold), reported as its own group" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#ede9fe;color:#5b21b6;vertical-align:middle;">TESTING</span>` : ""}${b.archivedAt ? ` <span class="blank-archived-badge" title="Archived ${escapeHtml(adminDate_(b.archivedAt))}: off product linking and vendor matching; its stock and history stay" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#e5e7eb;color:#374151;vertical-align:middle;">ARCHIVED</span>` : ""}${b.needleType ? `<div style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">Needle: ${escapeHtml(b.needleType)}</div>` : ""}${blankUsesHtml_(b)}${costs && (window._blanksPriceCheck || []).includes(b.id) ? `<div class="blank-price-check" title="Used by products on sale — check the vendor's prices (Edit → enter any change, or Prices are current)" style="font-weight:400;font-size:11px;color:#b45309;margin-top:2px;">💲 ${escapeHtml(blankPricesCheckedLabel_(b))}</div>` : ""}</td>
           <td style="padding:8px 10px;color:var(--ink-soft);vertical-align:top;">${escapeHtml(b.vendor)}</td>
           <td style="padding:8px 10px;font-family:monospace;font-size:12px;vertical-align:top;">${escapeHtml(b.brand)}${b.sku ? " / " + escapeHtml(b.sku) : ""}</td>
-          <td style="padding:8px 10px;vertical-align:top;">${colorBlocks}<div style="font-size:11px;color:var(--ink-soft);margin-top:3px;">${totalStock} units${totalHeld ? ` · ${totalHeld} set aside` : ""}${costs ? ` · $${totalValue.toFixed(2)} value` : ""}</div></td>
+          <td style="padding:8px 10px;vertical-align:top;">${colorBlocks}<div style="font-size:11px;color:var(--ink-soft);margin-top:3px;">${totalStock} units${totalHeld ? ` · ${totalHeld} set aside` : ""}${costs ? ` · ${adminMoney_(totalValue)} value` : ""}</div></td>
           <td style="padding:8px 10px;white-space:nowrap;vertical-align:top;">
             <button class="admin-btn" style="padding:3px 10px;font-size:12px;" data-blank-id="${b.id}" data-need="inventory.blanks:edit" data-admin-action="blankEdit">Edit</button>
             <button class="admin-btn" style="padding:3px 10px;font-size:12px;margin-left:4px;" data-blank-id="${b.id}" data-admin-action="blankHistory" title="Every stock movement for this blank">History</button>
@@ -25560,11 +25594,11 @@ function renderBlanksTable(panel, app, blanks, query) {
     grandTotalValue += sectionValue;
 
     html += `</tbody></table>`;
-    html += `<div style="text-align:right;font-size:12px;color:var(--ink-soft);padding:3px 10px 12px;border-bottom:1px solid var(--card-line);">${escapeHtml(label)} ${costs ? "held value" : "in stock"}: <strong style="color:var(--ink);">${sectionStock} units${costs ? ` · $${sectionValue.toFixed(2)}` : ""}</strong></div>`;
+    html += `<div style="text-align:right;font-size:12px;color:var(--ink-soft);padding:3px 10px 12px;border-bottom:1px solid var(--card-line);">${escapeHtml(label)} ${costs ? "held value" : "in stock"}: <strong style="color:var(--ink);">${sectionStock} units${costs ? ` · ${adminMoney_(sectionValue)}` : ""}</strong></div>`;
   });
 
-  html += costs ? `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks' held value" : "Total held inventory value"}: $${grandTotalValue.toFixed(2)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${grandTotalStock} units)</span>
-    <div class="blank-group-totals" style="font-weight:400;font-size:12px;color:var(--ink-soft);margin-top:2px;">For sale $${(grandTotalValue - testingValue).toFixed(2)} (${grandTotalStock - testingStock} units) · For testing / shop use $${testingValue.toFixed(2)} (${testingStock} units)</div></div>`
+  html += costs ? `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks' held value" : "Total held inventory value"}: ${adminMoney_(grandTotalValue)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${grandTotalStock} units)</span>
+    <div class="blank-group-totals" style="font-weight:400;font-size:12px;color:var(--ink-soft);margin-top:2px;">For sale ${adminMoney_((grandTotalValue - testingValue))} (${grandTotalStock - testingStock} units) · For testing / shop use ${adminMoney_(testingValue)} (${testingStock} units)</div></div>`
     : `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks in stock" : "Total blanks in stock"}: ${grandTotalStock} units
     <div class="blank-group-totals" style="font-weight:400;font-size:12px;color:var(--ink-soft);margin-top:2px;">For sale ${grandTotalStock - testingStock} units · For testing / shop use ${testingStock} units</div></div>`;
   panel.innerHTML = html;
@@ -25640,8 +25674,8 @@ function blankUsesHtml_(b) {
 
 // A size's prices on the Blanks list: the vendor price, and the average cost while there's stock.
 function blankSizePrices_(s) {
-  const vp = s.vendorPrice != null ? "$" + Number(s.vendorPrice).toFixed(2) : "";
-  const avg = Number(s.quantity) > 0 && Number(s.purchasePrice) > 0 ? "$" + Number(s.purchasePrice).toFixed(2) : "";
+  const vp = s.vendorPrice != null ? adminMoney_(Number(s.vendorPrice)) : "";
+  const avg = Number(s.quantity) > 0 && Number(s.purchasePrice) > 0 ? adminMoney_(Number(s.purchasePrice)) : "";
   if (vp && avg) return avg === vp ? vp : `${vp} <span style="color:var(--ink-soft);" title="Average cost of the pieces on hand">(avg ${avg})</span>`;
   if (avg) return `<span style="color:var(--ink-soft);" title="Average cost of the pieces on hand — no vendor price entered">avg ${avg}</span>`;
   return vp || `<span style="color:var(--ink-soft);" title="No vendor price entered">—</span>`;
@@ -25749,7 +25783,7 @@ async function showBlankModal(blank, onSave) {
       // Vendor price: typed. Average cost: worked out from what was received (shipping and fees landed
       // in) — shown, never typed, and only while there's stock for it to describe.
       const avgCell = (s) => s.existing && Number(s.baseQuantity) > 0 && Number(s.purchasePrice) > 0
-        ? `<span title="Average cost of the ${Number(s.baseQuantity)} on hand — cost of goods uses this">$${Number(s.purchasePrice).toFixed(2)}</span>` : `<span style="color:#bbb;">—</span>`;
+        ? `<span title="Average cost of the ${Number(s.baseQuantity)} on hand — cost of goods uses this">${adminMoney_(Number(s.purchasePrice))}</span>` : `<span style="color:#bbb;">—</span>`;
       const sizeRows = c.sizes.map((s, si) => `
         <tr>
           <td style="padding:3px 5px;"><input type="text" value="${escapeHtml(s.size || "")}" placeholder="S" style="width:56px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="size"></td>
@@ -25758,7 +25792,7 @@ async function showBlankModal(blank, onSave) {
           <td style="padding:3px 5px;"><input type="number" min="0" step="0.01" value="${s.weightOz != null ? Number(s.weightOz) : ""}" placeholder="—" aria-label="Weight (oz)" title="One piece's weight in ounces — shipping quotes use it for every product made from this size" style="width:64px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="weightOz"></td>
           <td style="padding:3px 5px;font-size:13px;white-space:nowrap;" data-avg-cell>${avgCell(s)}</td>
           <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.quantity != null ? s.quantity : ""}" placeholder="0" style="width:64px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="quantity"${isNew ? "" : ' data-need-form="inventory.blanks:full"'}></td>
-          <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.reorderPoint != null ? s.reorderPoint : ""}" placeholder="—" aria-label="Keep at least" title="Reorder point: keep at least this many free for new orders — Blanks to Order suggests a restock when it drops below" style="width:56px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="reorderPoint"></td>
+          <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.reorderPoint != null ? s.reorderPoint : ""}" placeholder="—" aria-label="Keep at least" title="Reorder point: keep at least this many free for new orders — Blanks to order suggests a restock when it drops below" style="width:56px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="reorderPoint"></td>
           <td style="padding:3px 5px;"><button class="admin-btn-danger" type="button" data-ci="${ci}" data-size-rm="${si}"${s.existing && Number(s.baseQuantity) > 0 ? ' data-need="inventory.blanks:full"' : ""} style="padding:3px 8px;border-radius:4px;cursor:pointer;font-size:12px;">✕</button></td>
         </tr>`).join("");
       const imgs = c.images.map((img, ii) => `
@@ -25782,7 +25816,7 @@ async function showBlankModal(blank, onSave) {
             <div>${imgs}<label style="display:inline-block;padding:5px 10px;background:#e5e7eb;border-radius:4px;cursor:pointer;font-size:12px;">+ Add image<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" data-img-add="${ci}" style="display:none;"></label> <span data-img-status="${ci}" style="font-size:12px;color:#666;"></span></div>
           </div>
           <table style="border-collapse:collapse;width:100%;font-size:13px;">
-            <thead><tr style="text-align:left;"><th style="padding:3px 5px;font-size:12px;color:#666;">Size</th><th style="padding:3px 5px;font-size:12px;color:#666;">Vendor price ($)</th><th style="padding:3px 5px;font-size:12px;color:#666;" title="Minimum advertised price — products can't be priced below it">MAP ($)</th><th style="padding:3px 5px;font-size:12px;color:#666;" title="One piece's weight in ounces — used for shipping">Weight (oz)</th><th style="padding:3px 5px;font-size:12px;color:#666;">Avg cost (in stock)</th><th style="padding:3px 5px;font-size:12px;color:#666;">In stock</th><th style="padding:3px 5px;font-size:12px;color:#666;" title="Reorder point: keep at least this many free — Blanks to Order suggests a restock below it">Keep</th><th></th></tr></thead>
+            <thead><tr style="text-align:left;"><th style="padding:3px 5px;font-size:12px;color:#666;">Size</th><th style="padding:3px 5px;font-size:12px;color:#666;">Vendor price ($)</th><th style="padding:3px 5px;font-size:12px;color:#666;" title="Minimum advertised price — products can't be priced below it">MAP ($)</th><th style="padding:3px 5px;font-size:12px;color:#666;" title="One piece's weight in ounces — used for shipping">Weight (oz)</th><th style="padding:3px 5px;font-size:12px;color:#666;">Avg cost (in stock)</th><th style="padding:3px 5px;font-size:12px;color:#666;">In stock</th><th style="padding:3px 5px;font-size:12px;color:#666;" title="Reorder point: keep at least this many free — Blanks to order suggests a restock below it">Keep</th><th></th></tr></thead>
             <tbody>${sizeRows}</tbody>
           </table>
           ${colors.length > 1 ? `<button type="button" data-vp-all="${ci}" title="Give every other color the same vendor price per size (and the weight, where a size has none)" style="margin-top:6px;margin-right:4px;padding:3px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;cursor:pointer;font-size:12px;">Same vendor prices for all colors</button>` : ""}
@@ -25811,7 +25845,7 @@ async function showBlankModal(blank, onSave) {
           <div><label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Brand</label>${inp(f.brand, "Jerzees", "blkBrand")}</div>
           <div><label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">SKU</label>${inp(f.sku, "63374", "blkSku")}</div>
           <div${adminFeatureOn_("production") ? "" : ' style="display:none;"'}>
-            <label for="blkNeedleType" style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Needle type <span style="font-weight:400;color:#666;">(shown on Run Order)</span></label>
+            <label for="blkNeedleType" style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Needle type <span style="font-weight:400;color:#666;">(shown on Run order)</span></label>
             <select id="blkNeedleType" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">
               <option value="">— Not set —</option>
               ${needleTypes.map(t => `<option value="${t.id}"${Number(f.needleTypeId) === t.id ? " selected" : ""}>${escapeHtml(t.name)}</option>`).join("")}
@@ -25851,7 +25885,7 @@ async function showBlankModal(blank, onSave) {
           f.pricesCheckedAt = r.pricesCheckedAt; blank.pricesCheckedAt = r.pricesCheckedAt;
           const el = ov.querySelector("#blkCheckedAt"); el.textContent = blankPricesCheckedLabel_(f); el.style.color = "#555";
           showToast("Marked the prices as checked today.");
-        } catch (e) { showToast(e.message); }
+        } catch (e) { showToast(e.message, true); }
       };
       ov.querySelector("#blkPriceHist").onclick = () => showBlankPriceHistory_(blank);
       ov.querySelector("#blkRecompute").onclick = async () => {
@@ -25863,9 +25897,9 @@ async function showBlankModal(blank, onSave) {
           const avg = new Map(((fresh && fresh.sizes) || []).map(z => [(z.color || "") + "|" + z.size, z.purchasePrice]));
           colors.forEach(c => c.sizes.forEach(z => { const k = (c.color || "") + "|" + z.size; if (z.existing && avg.has(k)) { z.purchasePrice = avg.get(k); z.basePurchasePrice = avg.get(k); } }));
           drawColors();
-          showToast("Average cost re-worked: " + r.changed.map(x => `${x.color ? x.color + " " : ""}${x.size} $${Number(x.from).toFixed(2)} → $${Number(x.to).toFixed(2)}`).join(", "));
+          showToast("Average cost re-worked: " + r.changed.map(x => `${x.color ? x.color + " " : ""}${x.size} ${adminMoney_(Number(x.from))} → ${adminMoney_(Number(x.to))}`).join(", "));
           window._blanksCache = r.blanks || window._blanksCache;
-        } catch (e) { showToast(e.message); }
+        } catch (e) { showToast(e.message, true); }
       };
     }
 
@@ -25985,7 +26019,7 @@ function showMergeBlanksModal_(target, onDone) {
     : `<div style="color:#888;">No other blanks to merge in.</div>`;
   const { ov, close } = inventoryModal_("Merge blanks into " + escapeHtml(target.name || "this blank"), `${body}
     <div id="mrgErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;"><button type="button" id="mrgCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button><button type="button" id="mrgSave" class="admin-btn">Merge</button></div>`, 560);
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;"><button class="admin-btn admin-btn-secondary" type="button" id="mrgCancel">Cancel</button><button type="button" id="mrgSave" class="admin-btn">Merge</button></div>`, 560);
   ov.querySelector("#mrgCancel").onclick = close;
   ov.querySelector("#mrgSave").onclick = async () => {
     const sourceIds = [...ov.querySelectorAll(".mrgSrc:checked")].map(c => Number(c.value));
@@ -26045,7 +26079,7 @@ async function renderThreadCatalog(app){
         <button type="button" class="admin-btn" id="thrNewBtn" data-need="production.threads:edit">+ New thread</button>
         <button type="button" class="admin-btn" id="thrImportBtn" data-need="production.threads:edit">Import chart file…</button>
         <button type="button" class="admin-btn" id="thrSpoolBtn" data-need="production.threads:edit" title="Manage the shared list of spool sizes (description + length in metres)">Manage spool sizes…</button>
-        <button type="button" class="admin-btn" id="thrNeedleBtn" data-need="production.threads:edit" title="The needle Run Order recommends: needle size by thread weight, and the needle types a blank can pick">Needle settings…</button>
+        <button type="button" class="admin-btn" id="thrNeedleBtn" data-need="production.threads:edit" title="The needle Run order recommends: needle size by thread weight, and the needle types a blank can pick">Needle settings…</button>
         <input type="file" id="thrImportFile" style="display:none;">
       </div>
       <div id="thrBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
@@ -26132,7 +26166,7 @@ function showThreadFormModal_(thread, onDone){
     </div>
     <div id="thfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="thfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="thfCancel">Cancel</button>
       <button type="button" id="thfSave" class="admin-btn">${isNew ? "Create thread" : "Save changes"}</button>
     </div>`, 480, { guard: true });
   ov.querySelector("#thfCancel").onclick = close;
@@ -26172,7 +26206,7 @@ async function showSpoolSizesModal_(onDone){
         <button type="button" class="admin-btn" id="ssAdd">Add</button>
       </div>
       <div id="ssErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
-      <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button type="button" id="ssClose" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Done</button></div>`;
+      <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="ssClose">Done</button></div>`;
     body.querySelector("#ssClose").onclick = () => { close(); onDone && onDone(); };
     body.querySelector("#ssAdd").onclick = async () => {
       const err = body.querySelector("#ssErr"); err.textContent = "";
@@ -26193,7 +26227,7 @@ async function showSpoolSizesModal_(onDone){
 }
 
 // ---- Needle settings (migrations/0044) ------------------------------------------------------
-// The needle Run Order recommends has two halves: its SIZE follows the thread (thread weight →
+// The needle Run order recommends has two halves: its SIZE follows the thread (thread weight →
 // needle size, e.g. 40 wt → 75/11) and its TYPE follows the garment (each blank picks one of the
 // needle types — Sharp, Ballpoint, …). Both lists are edited here, from the Threads screen.
 
@@ -26228,10 +26262,10 @@ function recommendedNeedle_(threadColors, threads, needleSizes, blank){
     noWeight: perColor.length > 0 && !byWeight.length };
 }
 
-// The Run Order card's "Needle:" line for a recommendedNeedle_ result. One size → "75/11 Ballpoint";
+// The Run order card's "Needle:" line for a recommendedNeedle_ result. One size → "75/11 Ballpoint";
 // mixed weights → the type, then each size with the weight it goes with. Anything that can't be
 // worked out says what to set and where, instead of leaving the operator to guess.
-// Run Order card: the transfers this embroidered line ALSO needs pressed (a reorder QR, or a transfer
+// Run order card: the transfers this embroidered line ALSO needs pressed (a reorder QR, or a transfer
 // option) — that half is done on Run Transfer Sheets and tracked on its own (migrations/0048).
 function runTransfersNoteHtml_(job){
   const t = (job && job.transfers) || [];
@@ -26269,7 +26303,7 @@ async function showNeedleSettingsModal_(threads){
     const have = new Set(sizes.map(s => normThreadWeight_(s.weight)));
     const unset = [...new Set((threads || []).map(t => normThreadWeight_(t.weight)).filter(w => w && !have.has(w)))].sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b));
     body.innerHTML = `
-      <div style="font-size:12px;color:#666;margin-bottom:14px;">Run Order recommends a needle for every job: the <b>size</b> follows the thread&rsquo;s weight, and the <b>type</b> follows the blank being stitched.</div>
+      <div style="font-size:12px;color:#666;margin-bottom:14px;">Run order recommends a needle for every job: the <b>size</b> follows the thread&rsquo;s weight, and the <b>type</b> follows the blank being stitched.</div>
 
       <h4 style="font-size:14px;margin:0 0 6px;">Needle size by thread weight</h4>
       ${sizes.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
@@ -26301,7 +26335,7 @@ async function showNeedleSettingsModal_(threads){
       <div style="font-size:12px;color:#666;margin-top:8px;">Each blank picks its needle type on Blanks &rarr; Edit.</div>
 
       <div id="ndErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;">${escapeHtml(errText || "")}</div>
-      <div style="display:flex;justify-content:flex-end;margin-top:4px;"><button type="button" id="ndClose" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Done</button></div>`;
+      <div style="display:flex;justify-content:flex-end;margin-top:4px;"><button class="admin-btn admin-btn-secondary" type="button" id="ndClose">Done</button></div>`;
 
     // Every change goes through here: save, then redraw from the answer; a refusal redraws with the reason.
     const send = async (req) => {
@@ -26371,7 +26405,7 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
         <button type="button" class="admin-btn" id="tiAdd" ${sizes.length ? "" : "disabled"}>Add</button>
       </div>
       <div id="tiErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
-      <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button type="button" id="tiClose" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Done</button></div>`;
+      <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="tiClose">Done</button></div>`;
     body.querySelector("#tiClose").onclick = close;
     body.querySelector("#tiAdd").onclick = async () => {
       const err = body.querySelector("#tiErr"); err.textContent = "";
@@ -26429,7 +26463,7 @@ async function showThreadImportModal_(file, onDone){
       <tbody>${rowsHtml}</tbody></table></div>
     <div id="thiErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-      <button type="button" class="admin-btn" id="thiCancel" style="background:#fff;color:#232323;border:1px solid #999;">Cancel</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="thiCancel">Cancel</button>
       <button type="button" class="admin-btn" id="thiGo">Import ticked rows</button></div>`;
   body.querySelector("#thiAll").addEventListener("change", (e) => body.querySelectorAll(".thi-on").forEach(c => { c.checked = e.target.checked; }));
   body.querySelectorAll("input[data-f]").forEach(inpEl => inpEl.addEventListener("input", () => { parsed.rows[Number(inpEl.dataset.i)][inpEl.dataset.f] = inpEl.value; }));
@@ -26824,7 +26858,7 @@ async function showVendorFileImport_(mode, onDone){
     </div>
     <div id="vfStatus" style="font-size:13px;color:#555;margin:10px 0;min-height:18px;"></div>
     <div id="vfStyles"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button type="button" id="vfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button><button type="button" id="vfNext" class="admin-btn" disabled>Review…</button></div>`, 780);
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="admin-btn admin-btn-secondary" type="button" id="vfCancel">Cancel</button><button type="button" id="vfNext" class="admin-btn" disabled>Review…</button></div>`, 780);
   ov.querySelector("#vfCancel").onclick = close;
   let scan = null, files = [], picked = new Set(), aliasOf = new Map();
   const keyOf = (p) => (p.brand ? p.brand.toLowerCase() + "|" : "") + p.style.toLowerCase();
@@ -27119,7 +27153,7 @@ async function showVendorBlankReview_(products, opts){
       ${plans.map(card).join("")}
       <div id="vbErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;">
-        <button type="button" id="vbCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+        <button class="admin-btn admin-btn-secondary" type="button" id="vbCancel">Cancel</button>
         <button type="button" id="vbApply" class="admin-btn"${n ? "" : " disabled"}>Create / apply (${n})</button></div>`;
     body.querySelector("#vbCancel").onclick = close;
     body.querySelector("#vbFolder").onchange = (e) => { useFolder([...(e.target.files || [])]); draw(); };
@@ -27336,7 +27370,7 @@ async function showCsvImportModal_(cfg){
   const body = ov.querySelector("#csvImpBody");
   const fail = (html) => { body.innerHTML = `<div style="color:#b03a2e;font-size:13px;">${html}</div>
     <div style="font-size:12px;color:#555;margin-top:10px;line-height:1.5;">${cfg.columnsHelp}</div>
-    <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button type="button" class="admin-btn" id="csvImpClose" style="background:#fff;color:#232323;border:1px solid #999;">Close</button></div>`;
+    <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button type="button" class="admin-btn admin-btn-secondary" id="csvImpClose">Close</button></div>`;
     body.querySelector("#csvImpClose").onclick = close; };
   let parsed;
   try { parsed = csvToObjects_(await cfg.file.text()); }
@@ -27408,7 +27442,7 @@ async function showCsvImportModal_(cfg){
     <details style="font-size:12px;color:#555;margin-top:8px;"><summary style="cursor:pointer;">Which columns are read?</summary><div style="margin-top:4px;line-height:1.5;">${cfg.columnsHelp}</div></details>
     <div id="csvImpErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-      <button type="button" class="admin-btn" id="csvImpCancel" style="background:#fff;color:#232323;border:1px solid #999;">Cancel</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="csvImpCancel">Cancel</button>
       <button type="button" class="admin-btn" id="csvImpGo"></button></div>`;
   const goBtn = body.querySelector("#csvImpGo");
   const ticked = () => [...body.querySelectorAll(".csv-on:checked")].map(c => Number(c.dataset.i));
@@ -27657,7 +27691,7 @@ function showHoopFormModal_(hoop, onDone){
     </div>
     <div id="hpfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="hpfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="hpfCancel">Cancel</button>
       <button type="button" id="hpfSave" class="admin-btn">${isNew ? "Create hoop" : "Save changes"}</button>
     </div>`, 420, { guard: true });
   ov.querySelector("#hpfCancel").onclick = close;
@@ -27672,7 +27706,7 @@ function showHoopFormModal_(hoop, onDone){
   };
 }
 
-// ---- Abort reasons (migrations/0030) — the Run Order abort dropdown's managed list -------------
+// ---- Abort reasons (migrations/0030) — the Run order abort dropdown's managed list -------------
 // Same simple list/form shape as Hoops. Deleting one is always safe: aborted runs snapshot the
 // reason label, so no run depends on the row surviving.
 async function renderAbortReasons(app){
@@ -27681,7 +27715,7 @@ async function renderAbortReasons(app){
   app.innerHTML = `
     ${adminPageHead_("Abort reasons")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:640px;margin:8px auto 60px;">
-      <div style="font-size:13px;color:#666;margin-bottom:14px;">The reasons offered when a run is aborted on the Run Order screen. "Machine problem" is the default selection. Sort order sets the dropdown order.</div>
+      <div style="font-size:13px;color:#666;margin-bottom:14px;">The reasons offered when a run is aborted on the Run order screen. "Machine problem" is the default selection. Sort order sets the dropdown order.</div>
       <div style="margin-bottom:14px;"><button type="button" class="admin-btn" id="arNewBtn" data-need="production.abortreasons:edit">+ New reason</button></div>
       <div id="arBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
     </div>`;
@@ -27726,7 +27760,7 @@ function showAbortReasonFormModal_(reason, onDone){
     </div>
     <div id="arfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="arfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="arfCancel">Cancel</button>
       <button type="button" id="arfSave" class="admin-btn">${isNew ? "Create reason" : "Save changes"}</button>
     </div>`, 420);
   ov.querySelector("#arfCancel").onclick = close;
@@ -27813,7 +27847,7 @@ function showLocationFormModal_(location, onDone){
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Notes (optional)<br><input id="locfNotes" value="${escapeHtml(f.notes || "")}" style="${inp}"></label>
     <div id="locfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="locfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="locfCancel">Cancel</button>
       <button type="button" id="locfSave" class="admin-btn">${isNew ? "Create" : "Save changes"}</button>
     </div>`, 440);
   ov.querySelector("#locfCancel").onclick = close;
@@ -27970,7 +28004,7 @@ function vendorFreeShipLabel_(v){
 async function mountVendorManager_(box, onChange){
   const canEdit = adminCan_("inventory.blankorder", "full");
   box.innerHTML = `
-    <div style="font-size:13px;color:#555;margin-bottom:12px;line-height:1.45;">Every vendor box picks from this list — blanks, receipts, transfer sheets, expenses, blank orders. <b>For blanks</b> puts a vendor in the blank pickers and Blanks to Order, with its <b>free shipping</b>. Renaming a vendor renames it on every record. A vendor that's on records can't be deleted — hide it instead, so it's no longer offered.</div>
+    <div style="font-size:13px;color:#555;margin-bottom:12px;line-height:1.45;">Every vendor box picks from this list — blanks, receipts, transfer sheets, expenses, blank orders. <b>For blanks</b> puts a vendor in the blank pickers and Blanks to order, with its <b>free shipping</b>. Renaming a vendor renames it on every record. A vendor that's on records can't be deleted — hide it instead, so it's no longer offered.</div>
     ${canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;"><button type="button" class="admin-btn" data-vd-new>+ New vendor</button>
       <label style="font-size:13px;display:inline-flex;gap:6px;align-items:center;"><input type="checkbox" data-vd-showhidden> Show hidden vendors</label></div>` : ""}
     <div data-vd-body style="max-height:60vh;overflow-y:auto;color:#888;font-size:14px;">Loading…</div>`;
@@ -28037,7 +28071,7 @@ function showVendorFormModal_(vendor, onSaved){
   const inp = "font-size:13px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
   const { ov, close } = inventoryModal_(isNew ? "New vendor" : `Edit vendor — ${escapeHtml(vendor.name)}`, `
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Name<br><input id="vfmName" value="${escapeHtml(f.name)}" maxlength="100" placeholder="e.g. SanMar" style="${inp}width:100%;"></label>
-    <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:12px;"><input type="checkbox" id="vfmBlanks"${f.forBlanks ? " checked" : ""}> For blanks — offered when picking a blank's vendor and in Blanks to Order</label>
+    <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:12px;"><input type="checkbox" id="vfmBlanks"${f.forBlanks ? " checked" : ""}> For blanks — offered when picking a blank's vendor and in Blanks to order</label>
     <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:12px;"><input type="checkbox" id="vfmDigitizes"${f.forDigitizing ? " checked" : ""}> Digitizes designs — offered first when recording a design sent out to be digitized (on an order or a quote)</label>
     <fieldset id="vfmShip" style="border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;margin:0 0 12px;">
       <legend style="font-size:12px;font-weight:600;padding:0 4px;">Free shipping</legend>
@@ -28052,7 +28086,7 @@ function showVendorFormModal_(vendor, onSaved){
     ${isNew ? "" : `<div style="font-size:12px;color:#666;margin-bottom:6px;">Renaming changes the name on every blank, receipt, expense and order that names it.</div>`}
     <div id="vfmErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="vfmCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="vfmCancel">Cancel</button>
       <button type="button" id="vfmSave" class="admin-btn">${isNew ? "Add vendor" : "Save changes"}</button>
     </div>`, 500);
   const none = ov.querySelector("#vfmNone");
@@ -28102,7 +28136,7 @@ function showCategoryFormModal_(category, onSaved){
     <div style="font-size:12px;color:#666;margin-bottom:8px;">"Counts as" decides which limit in Catalog &rarr; Package sizes it uses up (Max shirts, Max sweatshirts, Max caps). With "Nothing", an order containing it gets no automatic shipping rate — the customer is told a quote will follow.</div>
     <div id="pcfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="pcfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="pcfCancel">Cancel</button>
       <button type="button" id="pcfSave" class="admin-btn">${isNew ? "Create category" : "Save changes"}</button>
     </div>`, 520);
   ov.querySelector("#pcfCancel").onclick = close;
@@ -28368,7 +28402,7 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
     </div>
     <div id="gfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="gfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="gfCancel">Cancel</button>
       <button type="button" id="gfSave" class="admin-btn">${isNew ? "Create" : "Save changes"}</button>
     </div>`, 560);
   let imageUrl = f.imageUrl || "", thumbUrlV = f.thumbUrl || "";
@@ -28452,7 +28486,7 @@ async function renderTransfers(app){
       <tbody>${transfers.map(t => `<tr style="border-bottom:1px solid #eee;">
         <td style="padding:5px 6px;font-weight:600;">${escapeHtml(t.name)}${t.description ? `<br><span style="font-size:11px;color:#777;">${escapeHtml(t.description)}</span>` : ""}</td>
         <td style="padding:5px 6px;">${t.quantity}</td>
-        <td style="padding:5px 6px;">${t.purchasePrice == null ? "—" : "$" + Number(t.purchasePrice).toFixed(2)}</td>
+        <td style="padding:5px 6px;">${t.purchasePrice == null ? "—" : adminMoney_(Number(t.purchasePrice))}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
           <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="inventory.transfers:edit" data-admin-action="transferEdit_">Edit</button>
           <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-admin-action="transferHistory_">History</button>
@@ -28509,7 +28543,7 @@ async function renderTransfers(app){
       if (m.kind === "purchase") {
         const sheet = [m.vendor, m.vendorRef ? "#" + m.vendorRef : ""].filter(Boolean).join(" ") || "Sheet";
         return `${escapeHtml(sheet)}${m.pctOfSheet != null ? `<span style="color:#666;"> · ${Number(m.pctOfSheet)}% of sheet</span>` : ""}` +
-          (!m.voidedAt ? ` <button class="admin-btn" style="padding:1px 6px;font-size:11px;" data-mid="${m.id}" data-need="inventory.transfers:full" data-admin-action="transferOpenSheet_">Open sheet</button>` : "");
+          (!m.voidedAt ? ` <button class="admin-btn admin-btn-secondary admin-btn-sm" data-mid="${m.id}" data-need="inventory.transfers:full" data-admin-action="transferOpenSheet_">Open sheet</button>` : "");
       }
       if (m.kind === "consume" && m.orderId) return m.orderOrgId
         ? `<button type="button" class="admin-btn" style="padding:1px 6px;font-size:11px;" data-org="${escapeHtml(m.orderOrgId)}" data-order="${escapeHtml(m.orderId)}" data-admin-action="transferOpenOrder_">Order ${escapeHtml(m.orderId)}</button>`
@@ -28520,10 +28554,10 @@ async function renderTransfers(app){
     const { ov, close } = inventoryModal_("History — " + escapeHtml(t.name), `<div style="max-height:60vh;overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:4px 6px;">Date</th><th style="padding:4px 6px;">Kind</th><th style="padding:4px 6px;">Qty</th><th style="padding:4px 6px;">Unit</th><th style="padding:4px 6px;">Sheet / order</th><th style="padding:4px 6px;"></th></tr></thead>
       <tbody>${moves.map(m => `<tr style="border-bottom:1px solid #eee;${m.voidedAt ? "text-decoration:line-through;color:#999;" : ""}"${m.voidedAt && m.voidReason ? ` title="${escapeHtml("Voided: " + m.voidReason)}"` : ""}>
-        <td style="padding:4px 6px;">${escapeHtml(adminDay_(m.occurredAt))}</td><td style="padding:4px 6px;">${escapeHtml(m.kind)}</td>
-        <td style="padding:4px 6px;">${m.qtyDelta}</td><td style="padding:4px 6px;">${m.unitCost == null ? "—" : "$" + Number(m.unitCost).toFixed(2)}</td>
+        <td style="padding:4px 6px;">${escapeHtml(adminDate_(m.occurredAt))}</td><td style="padding:4px 6px;">${escapeHtml(m.kind)}</td>
+        <td style="padding:4px 6px;">${m.qtyDelta}</td><td style="padding:4px 6px;">${m.unitCost == null ? "—" : adminMoney_(Number(m.unitCost))}</td>
         <td style="padding:4px 6px;">${where(m)}</td>
-        <td style="padding:4px 6px;white-space:nowrap;">${!m.voidedAt && (["purchase", "adjust", "writeoff"].includes(m.kind) || (m.kind === "consume" && m.itemId && m.reason !== "finished")) ? `<button class="admin-btn" style="padding:1px 6px;font-size:11px;" data-mid="${m.id}" data-need="inventory.transfers:full" data-admin-action="transferVoid_">Void</button>` : ""}${m.voidedAt && m.kind === "consume" ? `<span style="font-size:11px;color:#999;" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : ""))}">voided</span>` : ""}${m.voidedAt && ["purchase", "adjust", "writeoff"].includes(m.kind) && m.voidReason !== "Sheet edited" ? `<button class="admin-btn" style="padding:1px 6px;font-size:11px;background:#dcfce7;color:#166534;border:1px solid #86efac;" data-mid="${m.id}" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : "") + " — click to make this entry count again")}" data-need="inventory.transfers:edit" data-admin-action="transferRestore_">Undo void</button>` : ""}${m.voidedAt && m.voidReason === "Sheet edited" ? `<span style="font-size:11px;color:#999;">replaced by an edit</span>` : ""}</td>
+        <td style="padding:4px 6px;white-space:nowrap;">${!m.voidedAt && (["purchase", "adjust", "writeoff"].includes(m.kind) || (m.kind === "consume" && m.itemId && m.reason !== "finished")) ? `<button class="admin-btn admin-btn-danger admin-btn-sm" data-mid="${m.id}" data-need="inventory.transfers:full" data-admin-action="transferVoid_">Void</button>` : ""}${m.voidedAt && m.kind === "consume" ? `<span style="font-size:11px;color:#999;" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : ""))}">voided</span>` : ""}${m.voidedAt && ["purchase", "adjust", "writeoff"].includes(m.kind) && m.voidReason !== "Sheet edited" ? `<button class="admin-btn" style="padding:1px 6px;font-size:11px;background:#dcfce7;color:#166534;border:1px solid #86efac;" data-mid="${m.id}" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : "") + " — click to make this entry count again")}" data-need="inventory.transfers:edit" data-admin-action="transferRestore_">Undo void</button>` : ""}${m.voidedAt && m.voidReason === "Sheet edited" ? `<span style="font-size:11px;color:#999;">replaced by an edit</span>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>`, 820);
     window.transferOpenSheet_ = (mid) => { close(); openTransferSheet_(Number(mid), load); };
     window.transferOpenOrder_ = (org, order) => { close(); openOrderFromDashboard_(org, order); };
@@ -28531,7 +28565,7 @@ async function renderTransfers(app){
       const m = moves.find(x => String(x.id) === String(mid));
       const use = m && m.kind === "consume";
       const ans = await confirmModal_({ title: use ? `Void this use for order ${m.orderId}?` : "Void this entry?",
-        text: use ? `The transfer goes back into stock and its cost ($${(Math.abs(m.qtyDelta) * Number(m.unitCost)).toFixed(2)}) comes off the order line's cost of goods sold. Use this when the order was made without this transfer. The line shows up again in Inventory & COGS → Use transfers for past orders…, so it can be recorded once the transfer is here.`
+        text: use ? `The transfer goes back into stock and its cost (${adminMoney_((Math.abs(m.qtyDelta) * Number(m.unitCost)))}) comes off the order line's cost of goods sold. Use this when the order was made without this transfer. The line shows up again in Inventory & COGS → Use transfers for past orders…, so it can be recorded once the transfer is here.`
           : "It stays in history (struck through) but stops counting toward stock or cost.",
         reason: "required", confirmLabel: "Void", danger: true });
       if (!ans.ok) return;
@@ -28556,7 +28590,7 @@ function showTransferFormModal_(t, onDone){
     <label style="font-size:12px;font-weight:600;display:block;margin-top:8px;">Description<br><input id="tfDesc" value="${escapeHtml(f.description || "")}" style="${inp}"></label>
     <label style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;margin-top:8px;"><input type="checkbox" id="tfVis" ${f.visible !== false ? "checked" : ""}> Visible</label>
     <div id="tfErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" id="tfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button><button type="button" id="tfSave" class="admin-btn">${isNew ? "Create" : "Save"}</button></div>`, 440, { guard: true });
+    <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="admin-btn admin-btn-secondary" type="button" id="tfCancel">Cancel</button><button type="button" id="tfSave" class="admin-btn">${isNew ? "Create" : "Save"}</button></div>`, 440, { guard: true });
   ov.querySelector("#tfCancel").onclick = close;
   ov.querySelector("#tfSave").onclick = async () => {
     const payload = { id: f.id, name: ov.querySelector("#tfName").value.trim(), description: ov.querySelector("#tfDesc").value.trim(), visible: ov.querySelector("#tfVis").checked };
@@ -28647,7 +28681,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
       : `<div style="color:#b03a2e;">Add a transfer item first (+ New transfer).</div>`}
     <div id="trErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div id="trPreview"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" id="trCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button><button type="button" id="trSave" class="admin-btn">${ed ? "Preview changes" : "Receive"}</button></div>`, 760, { guard: true });
+    <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="admin-btn admin-btn-secondary" type="button" id="trCancel">Cancel</button><button type="button" id="trSave" class="admin-btn">${ed ? "Preview changes" : "Receive"}</button></div>`, 760, { guard: true });
   loadAccounts_().then(d => { const cc = d.accounts.find(a => a.type === "credit_card" && a.active);
     const sel = ed ? (ed.paidPersonally ? "personal" : (ed.accountId || "")) : ((cc && cc.id) || "");
     ov.querySelector("#trPaid").innerHTML = accountOptions_(d.accounts, sel, { personal: true, blank: ed ? !ed.accountId && !ed.paidPersonally : !cc }); })
@@ -28669,8 +28703,8 @@ function showTransferSheetModal_(transfers, onDone, existing){
     rows.forEach((r, i) => {
       const count = parseInt(r.querySelector(".trCount").value) || 0;
       const dollars = pctSum ? total * (pcts[i] / 100) : 0;
-      r.querySelector(".trRowDollars").textContent = noTotal ? "—" : "$" + dollars.toFixed(2);
-      r.querySelector(".trRowPer").textContent = count && !noTotal ? "$" + (dollars / count).toFixed(2) : "—";
+      r.querySelector(".trRowDollars").textContent = noTotal ? "—" : adminMoney_(dollars);
+      r.querySelector(".trRowPer").textContent = count && !noTotal ? adminMoney_((dollars / count)) : "—";
     });
     const woPct = Math.max(0, parseFloat(ov.querySelector("#trWoPct").value) || 0), pePct = Math.max(0, parseFloat(ov.querySelector("#trPePct").value) || 0);
     const all = pctSum + woPct + pePct, left = 100 - all, over = all > 100.05, done = Math.abs(left) <= 0.05;
@@ -28681,8 +28715,8 @@ function showTransferSheetModal_(transfers, onDone, existing){
     sum.textContent = `Rows ${r2(pctSum)}%` + (woPct ? ` + written off ${r2(woPct)}%` : "") + (pePct ? ` + personal ${r2(pePct)}%` : "") + ` = ${r2(all)}% of the sheet` +
       (done ? " ✓" : over ? " — over 100%" : started ? ` — ${r2(left)}% still to assign` : "");
     sum.style.color = over ? "#b03a2e" : done ? "#166534" : started ? "#b45309" : "#666";
-    ov.querySelector("#trWoAmt").textContent = woPct ? "$" + (total * woPct / 100).toFixed(2) : "";
-    ov.querySelector("#trPeAmt").textContent = pePct ? "$" + (total * pePct / 100).toFixed(2) : "";
+    ov.querySelector("#trWoAmt").textContent = woPct ? adminMoney_((total * woPct / 100)) : "";
+    ov.querySelector("#trPeAmt").textContent = pePct ? adminMoney_((total * pePct / 100)) : "";
     ov.querySelector("#trWoCatWrap").style.display = woPct > 0 ? "" : "none";
     ov.querySelector("#trWoDescWrap").style.display = woPct > 0 ? "" : "none";
     ov.querySelector("#trPeDescWrap").style.display = pePct > 0 ? "" : "none";
@@ -28741,7 +28775,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
         const total = parseInvoiceTotal_(await extractPdfItems_(file));
         if (total > 0) { ov.querySelector("#trTotal").value = total.toFixed(2); recompute(); }
         if (adminFeatureOn_("bookkeeping")) { try { const dt = new DataTransfer(); dt.items.add(file); ov.querySelector("#trReceipt").files = dt.files; } catch (e) {} }
-        note.textContent = total > 0 ? `Found total $${total.toFixed(2)} in ${file.name} — confirm it's right. Saved as the receipt.`
+        note.textContent = total > 0 ? `Found total ${adminMoney_(total)} in ${file.name} — confirm it's right. Saved as the receipt.`
           : `No total found in ${file.name}; enter the sheet total by hand. Saved as the receipt.`;
       } catch (e) { note.textContent = e.message || "Could not read that PDF."; }
     };
@@ -29462,7 +29496,7 @@ async function loadDesignDetail_(designId){
       ${versions.length ? `<table class="stack-mobile dsg-versions" style="width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Uploaded</th><th style="padding:5px 6px;">Design file</th><th style="padding:5px 6px;">Machine file</th><th style="padding:5px 6px;">Threads</th><th style="padding:5px 6px;">Stitches</th><th style="padding:5px 6px;">Notes</th></tr></thead>
         <tbody>${versions.map((v, i) => `<tr style="border-bottom:1px solid #eee;${i === 0 ? "font-weight:600;" : ""}">
-          <td data-label="Uploaded" style="padding:5px 6px;">${escapeHtml(adminDay_(v.uploadedAt))}${i === 0 ? ' <span style="font-weight:400;color:#2c6b2f;">(current)</span>' : ""}</td>
+          <td data-label="Uploaded" style="padding:5px 6px;">${escapeHtml(adminDate_(v.uploadedAt))}${i === 0 ? ' <span style="font-weight:400;color:#2c6b2f;">(current)</span>' : ""}</td>
           <td data-label="Design file" style="padding:5px 6px;">${v.designFileKey ? `${escapeHtml(v.designFileName)} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-key="${escapeHtml(v.designFileKey)}" data-admin-action="downloadDesignFile_">Download</button>` : '<span style="color:#888;font-weight:400;">—</span>'}</td>
           <td data-label="Machine file" style="padding:5px 6px;">${escapeHtml(v.machineFileName)} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-key="${escapeHtml(v.machineFileKey)}" data-admin-action="downloadDesignFile_">Download</button></td>
           <td data-label="Threads" style="padding:5px 6px;">${v.threadColors.length ? v.threadColors.map(tc => threadSwatch_(tc.threadId)).join("") + v.threadColors.length + " needle" + (v.threadColors.length === 1 ? "" : "s") : "—"} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-need="catalog.designs:edit" data-vid="${v.id}" data-admin-action="editVersionColors_">Edit colors</button></td>
@@ -29486,7 +29520,7 @@ async function loadDesignDetail_(designId){
         await ensureStitchReaders_(cur.machineFileExt);
         const parsed = parseStitchFile_(await fetchDesignFileBytes_(cur.machineFileKey), cur.machineFileExt);
         renderDstPreview_(canvas, parsed, dstColorForNeedle_(rows, threadsById, parsed.fileColors));
-        if (info) info.textContent = `${parsed.needleStops} needle stop${parsed.needleStops === 1 ? "" : "s"} · ${parsed.stitchCount.toLocaleString()} stitches · current version (${adminDay_(cur.uploadedAt)})`;
+        if (info) info.textContent = `${parsed.needleStops} needle stop${parsed.needleStops === 1 ? "" : "s"} · ${parsed.stitchCount.toLocaleString()} stitches · current version (${adminDate_(cur.uploadedAt)})`;
         // Once the file is read, the thread map lists every stop it has — an empty one too — with what the file
         // names for it and its flags (the closest-thread buttons belong to Edit colors, not here).
         const map = document.getElementById("dsgThreadMap");
@@ -29550,7 +29584,7 @@ function showDesignFormModal_(orgId, design, hoops, onDone){
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Stabilizer<br><input id="dsgfStabilizer" value="${escapeHtml(f.stabilizer)}" placeholder="e.g. medium-weight cutaway" style="${inp}"></label>
     <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;">
       <div style="flex:1;min-width:170px;"><div style="font-size:12px;font-weight:600;">Hoops — design on its own</div>
-        <div style="font-size:11px;color:#888;margin-bottom:4px;">Any of these works; Run Order picks the cheapest change.</div>${hoopBoxes("dsgfHoopOwn", own)}</div>
+        <div style="font-size:11px;color:#888;margin-bottom:4px;">Any of these works; Run order picks the cheapest change.</div>${hoopBoxes("dsgfHoopOwn", own)}</div>
       <div style="flex:1;min-width:170px;"><div style="font-size:12px;font-weight:600;">Hoops — with a typed-in name</div>
         <div style="font-size:11px;color:#888;margin-bottom:4px;">When the name is stitched in the same hooping (e.g. logo + name in a 7.7" x 12.5"). Empty = same as on its own.</div>${hoopBoxes("dsgfHoopPers", pers)}</div>
     </div>
@@ -29561,7 +29595,7 @@ function showDesignFormModal_(orgId, design, hoops, onDone){
     </label>
     <div id="dsgfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="dsgfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="dsgfCancel">Cancel</button>
       <button type="button" id="dsgfSave" class="admin-btn">${isNew ? "Create design" : "Save changes"}</button>
     </div>`, 440, { guard: true });
   ov.querySelector("#dsgfCancel").onclick = close;
@@ -29804,7 +29838,7 @@ function showDesignVersionUploadModal_(designId, onDone, opts){
     </div>
     <div id="dsgvErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="dsgvCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="dsgvCancel">Cancel</button>
       <button type="button" id="dsgvSave" class="admin-btn">Upload</button>
     </div>`, 820);
   const canvas = ov.querySelector("#dsgvCanvas");
@@ -29878,7 +29912,7 @@ function showDesignVersionUploadModal_(designId, onDone, opts){
       const v = ((d && d.versions) || [])[0];
       if (v && (v.threadColors || []).some(tc => tc && tc.threadId)) {
         prevVersion = v; copyBtn.disabled = false;
-        copyBtn.title = `Copies the thread map of the version uploaded ${adminDay_(v.uploadedAt)}, stop by stop`;
+        copyBtn.title = `Copies the thread map of the version uploaded ${adminDate_(v.uploadedAt)}, stop by stop`;
       } else copyBtn.title = v ? "The previous version has no thread colors to copy" : "This design has no earlier version yet";
     }).catch(() => { copyBtn.title = "Couldn't load the previous version"; });
   }
@@ -29941,7 +29975,7 @@ function showEditVersionColorsModal_(version, onDone){
     </div>
     <div id="dsgcErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="dsgcCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="dsgcCancel">Cancel</button>
       <button type="button" id="dsgcSave" class="admin-btn">Save colors</button>
     </div>`, 820);
   const canvas = ov.querySelector("#dsgcCanvas");
@@ -30011,7 +30045,7 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
     </label>
     <div id="oifErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="oifClose" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Close</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="oifClose">Close</button>
       <button type="button" id="oifUpload" class="admin-btn" data-need="orders.details:edit|catalog.designs:edit">Upload</button>
     </div>`, 440);
   let files = [];
@@ -30043,7 +30077,7 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
     try { files = (await designApi_({ action: "getOrderItemFiles", itemId })).files || []; draw(); }
     catch (e) { ov.querySelector("#oifBody").innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; }
   };
-  // The order-specific designs (migrations/0032): newest upload per location wins; Run Order runs them.
+  // The order-specific designs (migrations/0032): newest upload per location wins; Run order runs them.
   const loadDesign = async () => {
     const el = ov.querySelector("#oifDesign");
     try {
@@ -30052,7 +30086,7 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
       const curFor = (loc) => list.find(d => (d.location || "") === loc) || (loc && customSlots === 1 ? list.find(d => !d.location) : null) || null;
       el.innerHTML = slots.map((slot, i) => { const cur = curFor(slot.location);
         return `<div style="${i ? "margin-top:10px;" : ""}">${slots.length > 1 || slot.label ? `<div style="font-weight:600;color:#111;margin-bottom:2px;">${escapeHtml(slot.label || "Typed-in name")}</div>` : ""}
-          ${cur ? `<div style="color:#111;">${escapeHtml(cur.machineFileName)} · ${cur.threadColors.length} thread${cur.threadColors.length === 1 ? "" : "s"} · uploaded ${escapeHtml(adminDay_(cur.uploadedAt))}
+          ${cur ? `<div style="color:#111;">${escapeHtml(cur.machineFileName)} · ${cur.threadColors.length} thread${cur.threadColors.length === 1 ? "" : "s"} · uploaded ${escapeHtml(adminDate_(cur.uploadedAt))}
             <button type="button" class="admin-btn oifDesignDl" data-key="${escapeHtml(cur.machineFileKey)}" style="padding:2px 8px;font-size:11px;margin-left:6px;">Download</button></div>`
           : `<div style="color:#b45309;">None yet — upload it before the design is sent for approval.</div>`}
           <button type="button" class="admin-btn oifDesignUp" data-need="orders.details:edit|catalog.designs:edit" data-i="${i}" style="margin-top:6px;">${cur ? "Upload a new version…" : "Upload order design…"}</button></div>`; }).join("");
@@ -30092,7 +30126,7 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
 // ---- Machines (migrations/0025) — global catalog + each machine's LIVE state ---------------
 // Not per-org (like Threads/Hoops) — the shop's machines run jobs for any org. A machine's
 // currentHoopId and machine_needles are its LIVE state: what's physically mounted/threaded on
-// it right now. The mounted hoop follows what Run Order last ran on it; the needles are kept
+// it right now. The mounted hoop follows what Run order last ran on it; the needles are kept
 // up to date by hand here.
 async function machineApi_(body){ return adminApi_(body); }
 
@@ -30102,7 +30136,7 @@ async function renderMachines(app){
   app.innerHTML = `
     ${adminPageHead_("Machines")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
-      <div style="font-size:13px;color:#666;margin-bottom:14px;">Each machine's current hoop and per-needle thread reflect what's physically loaded on it right now. Run Order updates the hoop when a run uses another one; correct either here by hand after a manual change. <b>The hoop and needle boxes save as soon as you change them.</b></div>
+      <div style="font-size:13px;color:#666;margin-bottom:14px;">Each machine's current hoop and per-needle thread reflect what's physically loaded on it right now. Run order updates the hoop when a run uses another one; correct either here by hand after a manual change. <b>The hoop and needle boxes save as soon as you change them.</b></div>
       <div style="margin-bottom:14px;"><button type="button" class="admin-btn" id="mchNewBtn" data-need="production.machines:edit">+ New machine</button>
         <button type="button" class="admin-btn" id="mchScanBtn" data-need="production.machines:edit" style="margin-left:8px;">Scan for machines&hellip;</button>
         <button type="button" class="admin-btn" id="mchStitchesBtn" data-need="catalog.designs:edit" style="margin-left:8px;" title="Reads the stitch count of every design file (DST / DSB) that doesn't have one yet">Read design stitch counts</button>
@@ -30369,7 +30403,7 @@ async function renderMaintenance(app, machineIdStr){
   app.innerHTML = `
     ${adminPageHead_("Machine maintenance")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:960px;margin:8px auto 60px;">
-      <div style="font-size:13px;color:#666;margin-bottom:12px;">Tasks are set per machine on <a href="#machines">Machines</a> (Tasks&hellip;). Run time and stitches come from Run Order: every finished run adds its design's stitches; an untimed "Mark done" adds an estimated time (marked ≈).</div>
+      <div style="font-size:13px;color:#666;margin-bottom:12px;">Tasks are set per machine on <a href="#machines">Machines</a> (Tasks&hellip;). Run time and stitches come from Run order: every finished run adds its design's stitches; an untimed "Mark done" adds an estimated time (marked ≈).</div>
       <div id="mntDue" style="margin-bottom:16px;"></div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:10px;font-size:13px;">
         <label>Machine<br><select id="mntMachine" style="padding:4px;"><option value="">All machines</option></select></label>
@@ -30471,7 +30505,7 @@ function showMachineFormModal_(machine, hoops, onDone, prefill){
     </div>
     <div id="mchfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="mchfCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="mchfCancel">Cancel</button>
       <button type="button" id="mchfSave" class="admin-btn">${isNew ? "Create machine" : "Save changes"}</button>
     </div>`, 460, { guard: true });
   ov.querySelector("#mchfCancel").onclick = close;
@@ -30503,7 +30537,7 @@ async function showMachineScanModal_(hoops, onDone){
   const { ov, close } = inventoryModal_("Scan for machines", `
     <div id="mchScanBody" style="font-size:13px;color:#888;min-height:60px;">Scanning the shop network&hellip; (a few seconds; up to a minute if the agent was idle)</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
-      <button type="button" id="mchScanClose" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Close</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="mchScanClose">Close</button>
     </div>`, 480);
   ov.querySelector("#mchScanClose").onclick = close;
   const body = ov.querySelector("#mchScanBody");
@@ -30573,7 +30607,7 @@ async function showMachineScanModal_(hoops, onDone){
   });
 }
 
-// ---- Run Order — touch-friendly "what to run next", grouped by blank ----------
+// ---- Run order — touch-friendly "what to run next", grouped by blank ----------
 // Every item one manufacture away (paid, design approved, blanks received, not yet made) across
 // EVERY org, grouped by blank type → blank → size (same grouping shape renderAdminBlanks uses).
 // Per job: the design's thread map, a proposed machine (favoring no hoop change — especially
@@ -30713,8 +30747,8 @@ async function ensureMachineFresh_(machine){
 // (machineFileKey/machineFileName), never the native design-software project file, which a
 // machine can't run — then hands the agent that link plus the target machine's IP/EMB-dir so it
 // can fetch and send it in one step; the file's bytes never pass through this browser tab.
-// `file` is anything with {machineFileKey, machineFileName} — a Run Order job's `.design`, or a
-// design version picked directly on the Machine Files screen.
+// `file` is anything with {machineFileKey, machineFileName} — a Run order job's `.design`, or a
+// design version picked directly on the Machine files screen.
 async function sendDesignToMachine_(file, machine){
   if (!file || !file.machineFileKey) { showToast("No machine file uploaded for this design yet.", true); return false; }
   if (!machine) { showToast("Pick a machine first.", true); return false; }
@@ -30908,7 +30942,7 @@ function proposeMachine_(design, machines, hoopsById, excludeIds){
 
 async function runOrderApi_(body){ return adminApi_(body); }
 
-// Run Order with nothing ready to run: the orders whose blanks are ordered but not received yet, so
+// Run order with nothing ready to run: the orders whose blanks are ordered but not received yet, so
 // the operator can see what's coming (and chase a late delivery). Each links to its shop's orders.
 // A carrier tracking URL from a carrier name + number (mirrors email.js's trackingUrl).
 function carrierTrackUrl_(carrier, tracking){
@@ -31070,9 +31104,9 @@ async function renderRunOrder(app, opts){
   if (opts && opts.type) runPrefSet_("type", opts.type);   // #runtransfer: the DTF filter on
   if (!soft) {
   adminSetHash("runorder");
-  document.title = adminTitle_("Run Order");
+  document.title = adminTitle_("Run order");
   app.innerHTML = `
-    ${adminPageHead_("Run Order")}
+    ${adminPageHead_("Run order")}
     <div class="admin-panel" style="--org-accent:var(--accent);max-width:1100px;margin:8px auto 60px;">
       <div id="roBar" class="ro-bar"></div>
       <div id="roAgentStatus" style="font-size:12px;color:#888;margin-bottom:10px;">Checking send agent&hellip;</div>
@@ -31429,7 +31463,7 @@ function runScanWire_(){
   }, true);
 }
 
-// After a Run Order action: reload the queue in place — the scroll and the other cards' machine picks stay — and
+// After a Run order action: reload the queue in place — the scroll and the other cards' machine picks stay — and
 // flash the cards that are new (a piece's next hooping, a piece just started).
 async function refreshRunOrder_(){
   const before = new Set(Object.keys((window._roCtx && window._roCtx.cards) || {}));
@@ -31437,7 +31471,7 @@ async function refreshRunOrder_(){
   const now = Object.keys((window._roCtx && window._roCtx.cards) || {});
   if (before.size) flashRows_(now.filter(k => !before.has(k)).map(k => `.run-job-card[data-pkey="${k}"]`));
 }
-// One Run Order card redrawn from what's already loaded (no server call).
+// One Run order card redrawn from what's already loaded (no server call).
 function redrawRunCard_(pkey, queue){
   const ctx = window._roCtx, card = ctx && ctx.cards && ctx.cards[pkey];
   const el = [...document.querySelectorAll(".run-job-card")].find(x => x.dataset.pkey === pkey);
@@ -31653,7 +31687,7 @@ async function showRunFinishModal_(opts){
     <div id="rfFoot" style="position:sticky;bottom:-22px;background:#fff;margin:0 -22px -22px;padding:0 22px 22px;border-top:1px solid #eee;">
     <div id="rfErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px;">
-      <button type="button" id="rfCancel" style="min-height:52px;padding:12px 20px;font-size:15px;border:1px solid #bbb;border-radius:10px;background:#fff;cursor:pointer;">Cancel — still running</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="rfCancel" style="min-height:52px;">Cancel — still running</button>
       <button type="button" id="rfDone" style="min-height:52px;padding:12px 26px;font-size:16px;font-weight:700;border:none;border-radius:10px;background:var(--org-accent,#2c6b2f);color:#fff;cursor:pointer;">${escapeHtml(opts.doneLabel || "Mark done")}</button>
     </div></div>`;
   const clampN = (v) => Math.max(1, Math.min(99, Math.floor(Number(v)) || 1));
@@ -31718,7 +31752,7 @@ function showAbortModal_(runId, orgId, orderId){
     </div>
     <div id="abErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button type="button" id="abCancel" style="padding:6px 14px;border:1px solid #ccc;border-radius:5px;background:#fff;cursor:pointer;">Cancel</button>
+      <button class="admin-btn admin-btn-secondary" type="button" id="abCancel">Cancel</button>
       <button class="admin-btn-danger admin-btn-danger-solid" type="button" id="abDo" style="padding:6px 14px;border:1px solid #b03a2e;border-radius:5px;color:#fff;cursor:pointer;">Abort job</button>
     </div>`, 420);
   ov.querySelector("#abCancel").onclick = close;
@@ -31733,9 +31767,9 @@ function showAbortModal_(runId, orgId, orderId){
   };
 }
 
-// ---- Machine Files — browse a machine's files, copy them off it (Download, as .DSB), and send a
-// design version to it directly, outside the Run Order flow (e.g. re-sending an old version, or
-// loading a machine before any order needs it). Talks to the same local agent as the Run Order
+// ---- Machine files — browse a machine's files, copy them off it (Download, as .DSB), and send a
+// design version to it directly, outside the Run order flow (e.g. re-sending an old version, or
+// loading a machine before any order needs it). Talks to the same local agent as the Run order
 // screen's Send button.
 async function renderMachineFiles(app){
   adminSetHash("machinefiles");
@@ -31830,7 +31864,7 @@ async function drawMachineFilesBody_(){
       versions = r.versions || [];
       const withMachine = versions.filter(v => v.machineFileKey);
       versionSel.innerHTML = withMachine.length
-        ? withMachine.map((v, i) => `<option value="${v.id}">${escapeHtml(adminDay_(v.uploadedAt))} — ${escapeHtml(v.machineFileName)}${i === 0 ? " (current)" : ""}</option>`).join("")
+        ? withMachine.map((v, i) => `<option value="${v.id}">${escapeHtml(adminDate_(v.uploadedAt))} — ${escapeHtml(v.machineFileName)}${i === 0 ? " (current)" : ""}</option>`).join("")
         : `<option value="">No version has a machine file</option>`;
       versionSel.disabled = !withMachine.length;
       sendBtn.disabled = !withMachine.length;
@@ -31868,7 +31902,7 @@ async function loadMachineFileList_(machine, opts){
   if (typeof window._mfRelabelSend === "function") window._mfRelabelSend();
   if (!files.length) { el.innerHTML = `<div style="color:#888;">No files in this directory.</div>`; return; }
   const ck = name => `mf:${machine.id}|${name}`;
-  // The Delete column only shows when the Global Settings "Show delete buttons on Machine Files"
+  // The Delete column only shows when the Global Settings "Show delete buttons on Machine files"
   // toggle is on (off by default — deleting is firmware-disabled today; see the send-agent's protocol notes).
   const showDelete = !!(window._mfCtx && window._mfCtx.showDelete);
   el.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
@@ -31981,7 +32015,7 @@ async function editOrder(orgId, orderId){
     if(data.priceDiff > 0 && result.requestPayment){
       msg = data.emailSent ? "Order updated. Payment link emailed to customer." : "Order updated. Payment link created but email failed.";
     } else if(data.priceDiff < 0){
-      msg = "Order updated. Total decreased by $" + Math.abs(data.priceDiff).toFixed(2) + ".";
+      msg = "Order updated. Total decreased by " + adminMoney_(Math.abs(data.priceDiff)) + ".";
     }
     showToast(msg);
     refreshOrderRows_(orgId, [orderId]);
@@ -32015,7 +32049,7 @@ async function refreshOrderFromCatalog_(order){
       ${l.made ? `<div style="font-size:12px;color:#78350f;margin-top:2px;">Already made: this changes the order's record only. ${l.usedStock ? "The transfers it already took out of stock stay as they are." : "To take its transfers out of stock, use Use transfers for past orders (Inventory &amp; COGS) after this."}</div>` : ""}</div>`).join("")}</div>
     <div id="rfcErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
-      <button type="button" class="admin-btn" id="rfcCancel" style="background:#fff;color:#232323;border:1px solid #999;">Cancel</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="rfcCancel">Cancel</button>
       <button type="button" class="admin-btn" id="rfcApply">Apply ticked changes</button></div>`;
   return await new Promise((resolve) => {
     const { ov, close } = inventoryModal_("Update " + escapeHtml(order.orderId) + " from the catalog", html, 640, { onClose: () => resolve(false) });
@@ -32210,8 +32244,8 @@ function showEditOrderModal(order, products, ctx){
         // file is attached with Files once it's saved). Adding one to a line already ordered isn't offered (Files is).
         const customOpt = (row._customLocs || []).includes(loc.key) ? `<option value="custom" ${cur.custom ? "selected" : ""}>Customer design</option>` : "";
         const newCustomOpt = !customOpt && row.itemId == null && prod.customDesign
-          ? `<option value="custom" ${cur.custom ? "selected" : ""}>Customer's own design${customDesignCents_(prod, loc.key) ? ` (+$${(customDesignCents_(prod, loc.key) / 100).toFixed(2)})` : ""}</option>` : "";
-        const optHtml = `<option value="">None</option>` + customOpt + opts.map(g => `<option value="${g.id}" ${!cur.custom && String(cur.graphicId) === String(g.id) ? "selected" : ""}>${escapeHtml(g.name)}${addOnCents_(g) ? ` (+$${(addOnCents_(g) / 100).toFixed(2)})` : ""}</option>`).join("") + newCustomOpt;
+          ? `<option value="custom" ${cur.custom ? "selected" : ""}>Customer's own design${customDesignCents_(prod, loc.key) ? ` (+${adminMoney_((customDesignCents_(prod, loc.key) / 100))})` : ""}</option>` : "";
+        const optHtml = `<option value="">None</option>` + customOpt + opts.map(g => `<option value="${g.id}" ${!cur.custom && String(cur.graphicId) === String(g.id) ? "selected" : ""}>${escapeHtml(g.name)}${addOnCents_(g) ? ` (+${adminMoney_((addOnCents_(g) / 100))})` : ""}</option>`).join("") + newCustomOpt;
         const g = gById_[cur.graphicId];
         const inkHtml = g && g.inkColors && g.inkColors.length > 1
           ? ` <select data-rowidx="${idx}" data-cfgfield="ink" data-loc="${escapeHtml(loc.key)}" aria-label="Thread color for ${escapeHtml(loc.label || loc.key)}" style="${ss}">${g.inkColors.map(ic => `<option ${ic === (cur.ink || "") ? "selected" : ""}>${escapeHtml(ic)}</option>`).join("")}</select>`
@@ -32282,13 +32316,13 @@ function showEditOrderModal(order, products, ctx){
               : row._removed
                 ? (row.personalized ? `<span style="font-size:12px;color:var(--ink-soft);">"${escapeHtml(row.persName || "")}"</span>` : `<span style="font-size:12px;color:var(--ink-soft);">—</span>`)
                 : (curProd && curProd.personalizationPrice != null
-                  ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;"><input type="checkbox" data-rowidx="${idx}" data-field="personalized" ${row.personalized ? "checked" : ""}> Personalized${Number(curProd.personalizationPrice) ? ` (+$${Number(curProd.personalizationPrice).toFixed(2)})` : ""}</label>
+                  ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;"><input type="checkbox" data-rowidx="${idx}" data-field="personalized" ${row.personalized ? "checked" : ""}> Personalized${Number(curProd.personalizationPrice) ? ` (+${adminMoney_(Number(curProd.personalizationPrice))})` : ""}</label>
                      ${row.personalized ? `<input type="text" placeholder="Name / text" value="${escapeHtml(row.persName || "")}" data-rowidx="${idx}" data-field="persName" style="font-size:12px;width:100px;padding:3px 4px;margin-top:3px;border:1px solid var(--border,#ccc);border-radius:3px;background:var(--surface,#fff);color:var(--ink,#111);">` : ""}`
                   : (row.itemId == null && curProd && curProd.customDesign ? "" : `<span style="font-size:12px;color:var(--ink-soft);">—</span>`))
                   // A new line of a product that takes the customer's own design: ticked to use it (fixed when the
                   // product has no design of its own); the file is attached with Files once the edit is saved.
                   + (row.itemId == null && curProd && curProd.customDesign
-                    ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;margin-top:3px;" title="Attach the file with Files once the edit is saved"><input type="checkbox" data-rowidx="${idx}" data-field="customDesign" ${row.customDesign ? "checked" : ""} ${customDesignRequired_(curProd) ? "disabled" : ""}> Customer's own design${Number(curProd.customDesignPrice) ? ` (+$${Number(curProd.customDesignPrice).toFixed(2)})` : ""}</label>`
+                    ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;margin-top:3px;" title="Attach the file with Files once the edit is saved"><input type="checkbox" data-rowidx="${idx}" data-field="customDesign" ${row.customDesign ? "checked" : ""} ${customDesignRequired_(curProd) ? "disabled" : ""}> Customer's own design${Number(curProd.customDesignPrice) ? ` (+${adminMoney_(Number(curProd.customDesignPrice))})` : ""}</label>`
                     : "")
             }
           </td>
@@ -32299,7 +32333,7 @@ function showEditOrderModal(order, products, ctx){
             }
           </td>
           <td style="padding:6px 4px;vertical-align:top;text-align:right;font-size:12px;">
-            $${calcRowTotal(row).toFixed(2)}
+            ${adminMoney_(calcRowTotal(row))}
           </td>
           <td style="padding:6px 4px;vertical-align:top;">
             ${row._removed
@@ -32332,16 +32366,16 @@ function showEditOrderModal(order, products, ctx){
           diffEl.textContent = "No price change";
           diffEl.style.color = "var(--ink-soft,#666)";
         } else if(diff > 0){
-          diffEl.textContent = "+" + diff.toFixed(2) + " additional charge" + (taxOnTop ? " + sales tax" : "");
+          diffEl.textContent = "+" + adminMoney_(diff) + " additional charge" + (taxOnTop ? " + sales tax" : "");
           diffEl.style.color = "#dc2626";
         } else {
-          diffEl.textContent = diff.toFixed(2) + " credit due" + (taxOnTop ? " (and its sales tax)" : "");
+          diffEl.textContent = adminMoney_(Math.abs(diff)) + " credit due" + (taxOnTop ? " (and its sales tax)" : "");
           diffEl.style.color = "#15803d";
         }
       }
-      if(newTotalEl) newTotalEl.textContent = "$" + newTotal.toFixed(2) + (taxOnTop ? " + sales tax" : "");
+      if(newTotalEl) newTotalEl.textContent = adminMoney_(newTotal) + (taxOnTop ? " + sales tax" : "");
       if(payBtn) payBtn.style.display = diff > 0 && mayRequestPay_ ? "inline-block" : "none";
-      if(payBtn) payBtn.textContent = "Save & request payment (+" + diff.toFixed(2) + (taxOnTop ? " + tax" : "") + ")";
+      if(payBtn) payBtn.textContent = "Save & request payment (+" + adminMoney_(diff) + (taxOnTop ? " + tax" : "") + ")";
       // The payment email's own message goes with the payment button: shown only when it is.
       const emailWrap = overlay.querySelector("#editOrderEmailWrap");
       if(emailWrap) emailWrap.style.display = diff > 0 && mayRequestPay_ ? "" : "none";
@@ -32356,7 +32390,7 @@ function showEditOrderModal(order, products, ctx){
     overlay.innerHTML = `
       <div class="admin-pass-box" style="max-width:720px;width:95vw;max-height:85vh;overflow-y:auto;">
         <div style="font-weight:700;font-size:16px;margin-bottom:4px;">Edit items — ${escapeHtml(order.orderId)}</div>
-        <div style="font-size:13px;color:var(--ink-soft,#666);margin-bottom:12px;">${escapeHtml(order.customerName)} · Original total: $${Number(order.total).toFixed(2)}</div>
+        <div style="font-size:13px;color:var(--ink-soft,#666);margin-bottom:12px;">${escapeHtml(order.customerName)} · Original total: ${adminMoney_(Number(order.total))}</div>
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
           <thead>
             <tr style="border-bottom:1px solid var(--border,#ccc);">

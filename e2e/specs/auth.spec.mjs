@@ -244,7 +244,7 @@ test.describe("users and roles", () => {
     await openAdmin(page, "home");
     // Phase 9's menu: Orders is in the Sales dropdown, so the row shows Sales; Orders is one of its items.
     // Phase 9 also gives Production Inventory → Supplies (supplies.stock), and nothing else in Inventory.
-    for (const name of ["Home", "Run Order", "Sales ▾", "Production ▾", "Inventory ▾", "Settings ▾"]) {
+    for (const name of ["Home", "Run order", "Sales ▾", "Production ▾", "Inventory ▾", "Settings ▾"]) {
       await expect(menu(page).getByRole("button", { name, exact: true })).toBeVisible();
     }
     await expect(menu(page).locator('.admin-nav-row button[data-h="orders"]')).toHaveCount(1);
@@ -255,7 +255,7 @@ test.describe("users and roles", () => {
     for (const h of ["inventory", "blankorder", "transfers"]) await expect(menu(page).locator(`.admin-nav-row button[data-h="${h}"]`)).toHaveCount(0);
     await menu(page).getByRole("button", { name: "Settings ▾" }).click();
     await expect(menu(page).getByRole("button", { name: "Users", exact: true })).toHaveCount(0);
-    await expect(menu(page).getByRole("button", { name: "Security (2FA)" })).toBeVisible();
+    await expect(menu(page).getByRole("button", { name: "Two-step sign-in" })).toBeVisible();
 
     for (const hash of ["users", "expenses", "audit", "settings"]) {
       await openAdmin(page, hash);
@@ -386,7 +386,7 @@ test.describe("users and roles", () => {
     await expect(toast(theirPage)).toContainText("That email and password don't match.");
     await tryAgain(theirPage);
     await signInThroughPage(theirPage, { email: u.email, password: temp });
-    await expect(theirPage.getByRole("heading", { name: "Choose your password", level: 2 })).toBeVisible();
+    await expect(theirPage.getByRole("heading", { name: "Choose your password", level: 1 })).toBeVisible();
     await expect(menu(theirPage)).toHaveCount(0);
     // While that step is owed the server answers nothing else.
     const pending = await client(await theirPage.context().storageState());

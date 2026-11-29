@@ -5,9 +5,9 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 
 // Blanks from stock: an order whose blanks are already on the shelf showed "Blanks not ordered
-// yet" on Run Order — only an order's own blank stages counted, never the stock on hand. Now the run
+// yet" on Run order — only an order's own blank stages counted, never the stock on hand. Now the run
 // pages say "In stock" (soonest due first, so two orders aren't both promised the same blanks) with a
-// "Use from stock" button, and the Orders stage menu has "Use blanks from stock": the waiting lines are
+// "Use from stock" button, and the order's menu (the Orders list's ⋯) has "Use blanks from stock": the waiting lines are
 // marked ordered + received from "In stock", the blanks are spoken for, and they come out of stock when
 // the order is made. Refused, saying what's short, when the stock doesn't cover the order.
 // Real db.js / orders.js on sql.js; the admin pieces in jsdom.
@@ -85,7 +85,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const a = await lib.getOrderById(d1, "A");
   ok("every line is marked ordered and received, from 'In stock'", a.items.every(i => i.blankOrderedAt && i.blankReceivedAt && i.blankVendor === "In stock") && a.blankReceivedAt && a.blankOrderedAt);
   ok("…so the blank no longer holds up making it", lib.stagePrereqError(a, "manufactured") !== "the blank hasn't been received yet");
-  ok("…the order's 3 are spoken for (Blanks to Order won't offer them to anyone else)", stock() === 14 &&
+  ok("…the order's 3 are spoken for (Blanks to order won't offer them to anyone else)", stock() === 14 &&
     (await lib.getBlanksToOrder(d1)).suppliers.flatMap(s => s.rows).find(x => x.blankId === cap).reserved === 3);
   ok("…and it's in the audit log", Number(d1.q("SELECT count(*) n FROM audit_log WHERE action='order.blanks_from_stock' AND orderId='A'")[0].n) === 1);
   ok("the 3 show as set aside — still on hand, not yet deducted", (await lib.getBlankReservations(d1))[KEY] === 3 && stock() === 14);
@@ -119,9 +119,11 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   await new Promise(res => setTimeout(res, 150));
   await w.loadAdminScript();
   w.eval('adminKey = "cookie";');
-  const opts = (o) => { const div = d.createElement("div"); div.innerHTML = w.adminActionCell({ orgId: "club" }, o); return [...div.querySelectorAll("select option")].map(x => x.value); };
+  // The steps the order's menu offers now (the Orders list's ⋯ and the board's card menu), from orderActionList_.
+  const steps = (o) => w.orderActionList_({ orgId: "club" }, o, false).filter(a => a && a.act === "setOrderStage_" && a.enabled);
+  const opts = (o) => steps(o).map(a => a.data.stage);
   const b = await lib.getOrderById(d1, "B");
-  ok("the Orders stage menu offers 'Use blanks from stock' on a paid order waiting for its blanks", opts(b).includes("blanksFromStock") && /Use blanks from stock/.test(w.adminActionCell({ orgId: "club" }, b)));
+  ok("the Orders stage menu offers 'Use blanks from stock' on a paid order waiting for its blanks", opts(b).includes("blanksFromStock") && steps(b).some(a => a.data.stage === "blanksFromStock" && /Use blanks from stock/.test(a.label)));
   ok("…but not once its blanks are ordered", !opts(await lib.getOrderById(d1, "A")).includes("blanksFromStock"));
   unrun = await lib.getPaidUnrunOrders(d1);
   // Free 3 more caps' worth by cancelling down B's quantity: 11 on hand covers 9.
@@ -130,7 +132,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const html = w.paidUnrunHtml_(unrun.map(o => Object.assign({}, o)));
   const box = d.createElement("div"); box.innerHTML = html; d.body.appendChild(box);
   const rowOf = (id) => [...box.querySelectorAll("tr")].find(tr => [...tr.querySelectorAll("a")].some(a => a.textContent === id));
-  ok("Run Order's list says In stock with a 'Use from stock' button for an order the shelf covers", /In stock/.test(rowOf("B").textContent) && rowOf("B").querySelector(".ro-use-stock"));
+  ok("Run order's list says In stock with a 'Use from stock' button for an order the shelf covers", /In stock/.test(rowOf("B").textContent) && rowOf("B").querySelector(".ro-use-stock"));
   ok("…and still 'Blanks not ordered yet' where it doesn't (no blank linked)", /Blanks not ordered yet/.test(rowOf("X").textContent) && !rowOf("X").querySelector(".ro-use-stock"));
   let rerendered = "";
   w.eval("renderRunOrder = async () => { window.__rr = 'runorder'; }; renderRunTransfer = async () => { window.__rr = 'runtransfer'; };");

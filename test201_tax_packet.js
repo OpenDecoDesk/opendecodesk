@@ -14,7 +14,7 @@ const strip = (src) => src
   .replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "")
   .replace(/export (async function|function|const)/g, "$1");
 const dbSrc = strip(read("functions/_lib/db.js"));
-const lib = new Function(dbSrc + `\nreturn { insertOrder, getOrderById, addOrderPayment, setSalesTaxSettings, setOrgTaxExemption };`)();
+const lib = new Function(dbSrc + `\nreturn { insertOrder, getOrderById, addOrderPayment, setSalesTaxSettings, setOrgTaxExemption, setAccountingSettings };`)();
 const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" +
   "const requireAdmin = async () => null; const adminActor = () => 'test';\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
@@ -111,6 +111,15 @@ const ok = (desc, v) => { if (!v) failed++; console.log(desc + ":", !!v); };
   ok("audited", d1.q("SELECT count(*) n FROM audit_log WHERE action = 'report.tax_packet'")[0].n === 2);
   r = await call({ action: "getTaxPacketExtras", dateFrom: "2026-1-1", dateTo: "2026-06-30" });
   ok("a bad date is refused", r.status === 400);
+  // More than 100 orders still owing: D1 takes at most 100 bound values in one statement, so the orders are looked up
+  // in batches (it failed with "too many SQL variables" when it asked for 200 at once).
+  const many = [];
+  for (let i = 0; i < 230; i++) many.push(lib.insertOrder(d1, { orderId: "M" + String(i).padStart(3, "0"), orgId: "shop", customerName: "Many " + i, contact: "m@x", placedAt: "2026-06-10T00:00:00Z" }, [tee(1)]));
+  await Promise.all(many);
+  r = await call({ action: "getTaxPacketExtras", ...range });
+  ok("230 more unpaid orders: the money owed still loads, every one listed with its customer", r.status === 200 &&
+    r.body.receivables.filter(o => /^M\d{3}$/.test(o.orderId)).length === 230 && r.body.receivables.every(o => o.customer));
+  d1._raw.exec("DELETE FROM order_items WHERE orderId LIKE 'M%'; DELETE FROM orders WHERE orderId LIKE 'M%';");
 
   console.log("\n=== The admin page (jsdom) ===");
   const adminJs = read("public/admin.js");
@@ -140,8 +149,23 @@ const ok = (desc, v) => { if (!v) failed++; console.log(desc + ":", !!v); };
   ok("expenses: the deductible total is the expense report's plus card fees (proposed)", text.includes(fmt(dedAll)) && /Commissions and fees — Card processing fees/.test(text));
   ok("expenses: meals at 50% ($20), the machine listed to depreciate with its method", text.includes(fmt(20)) && /Embroidery machine/.test(text) && /Section 179/.test(text));
   ok("sales tax: the total due is the sales tax report's", text.includes(fmt(tax.taxReturn.total.totalDue)) && /For review: stock used by the shop itself/.test(text) && text.includes(fmt(1.38)));
-  const line1 = Math.round((tax.taxReturn.total.grossSales + tax.taxReturn.total.shipping) * 100) / 100;
-  ok("revenue: line 1 gross receipts from the same sales figures", text.includes(fmt(line1)) && /Returns and allowances/.test(text));
+  // Line 1 counts each order on the same sale date as cost of goods (the Revenue report's grossReceipts), not the sales tax
+  // return's date ordered. The cover's at-a-glance row and the Revenue section's line 1 both show it.
+  const cell = (re) => { const tr = [...doc.querySelectorAll("tr")].find(r => re.test(r.textContent)); return tr ? tr.lastElementChild.textContent : null; };
+  ok("revenue: the Revenue report gives line 1's gross receipts", typeof data.revenue.total.grossReceipts === "number");
+  ok("…and line 1 is that figure, on the cover and in the Revenue section", cell(/Gross receipts \(Schedule C line 1\)/) === fmt(data.revenue.total.grossReceipts) &&
+    cell(/^1Gross receipts: goods, shipping and rush fees/) === fmt(data.revenue.total.grossReceipts) && /Returns and allowances/.test(text));
+  ok("…saying which date each order counts on, and that the month table (by the date ordered) can differ",
+    /each order counted on the date it shipped/.test(text) && /so its total can differ from line 1/.test(text));
+  // Counted on the date ordered (Global settings → Bookkeeping), line 1 is the sales tax return's sales before tax plus shipping.
+  await lib.setAccountingSettings(d1, { saleDate: "placed" });
+  const placed = await w.loadTaxPacket_("2026-01-01", "2026-06-30");
+  const line1Placed = Math.round((placed.tax.taxReturn.total.grossSales + placed.tax.taxReturn.total.shipping) * 100) / 100;
+  const docPlaced = new JSDOM(w.taxPacketHtml_(placed, all, { business: "Test Shop", today: "2026-07-01" })).window.document;
+  const cellPlaced = [...docPlaced.querySelectorAll("tr")].find(r => /Gross receipts \(Schedule C line 1\)/.test(r.textContent));
+  ok("…counted on the date ordered, line 1 is the sales tax return's sales before tax plus shipping", placed.revenue.total.grossReceipts === line1Placed &&
+    cellPlaced && cellPlaced.lastElementChild.textContent === fmt(line1Placed) && /each order counted on the date it was ordered/.test(docPlaced.body.textContent));
+  await lib.setAccountingSettings(d1, { saleDate: "shipped" });
   const inv = data.inventory, t = inv.transfers;
   const l40 = Math.round((inv.rollForward.beginning + t.beginning.value + t.notYetSold.beginning + inv.totals.purchases + t.totals.purchases + inv.totals.corrections) * 100) / 100;
   const l42 = Math.round((l40 - (inv.rollForward.ending + t.ending.value + t.notYetSold.ending)) * 100) / 100;

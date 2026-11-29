@@ -59,7 +59,7 @@ export const DESIGN_KEY_RE = /^((designs|order-files)\/[a-z0-9-]+|digital\/[a-z0
 // formats, instructions).
 const DIGITAL_EXTRA_EXTS = new Set(["pdf", "zip"]);
 // Who may open a link to each family of files (functions/_lib/permissions.js). Design files are for anyone who
-// sees designs, orders or the production queues (Run Order shows them); an order's own files for the order and
+// sees designs, orders or the production queues (Run order shows them); an order's own files for the order and
 // production screens; a digital product's files for the product-files and downloads screens.
 const DESIGN_VIEW_NEEDS = [["catalog.designs", "read"], ["orders.details", "read"], ["run.queue", "read"], ["transfer.queue", "read"], ["production.machinefiles", "read"]];
 const VIEW_NEEDS_BY_PREFIX = {

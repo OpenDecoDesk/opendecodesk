@@ -97,7 +97,7 @@ const near = (a, b) => Math.abs(a - b) < 0.005;
   const cogs = Number(d1._raw.exec(`SELECT cogsCents FROM order_items WHERE id=${item}`)[0].values[0][0]);
   ok("making it uses 2 transfers (20 → 18) and puts them in COGS (2 × 50¢)", onHand === 18 && cogs === 100);
 
-  // Embroidered AND printed: the product's own design runs on Run Order, the DTF on Run Transfer Sheets.
+  // Embroidered AND printed: the product's own design runs on Run order, the DTF on Run Transfer Sheets.
   await lib.createProduct(d1, "club", { productId: "cap", type: "shirt", name: "Cap", pricingMode: "flat", flatPrice: 25, visible: true, noDesignNeeded: false, noBlankNeeded: true,
     fixedTransfers: [{ locationId: BACK, graphicId: crest }] });
   const capLine = await lib.priceItem(d1, "club", "cap", "OSFA", 1, false, null);

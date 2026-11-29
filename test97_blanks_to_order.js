@@ -3,7 +3,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 
-// Inventory → Blanks to Order: what to buy from each supplier for the open orders — each line resolved
+// Inventory → Blanks to order: what to buy from each supplier for the open orders — each line resolved
 // to its blank / color / size, added up, priced, totalled per supplier — and what's left off it and why.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
@@ -143,7 +143,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("Black L: 2 needed, 5 on hand but 4 spoken for → 1 free → order 1", sm[1].slice(5).join("|") === "2|1 of 5|1|$11.50|$11.50");
   ok("a total cost per supplier", totalOf("SanMar") === "$107.50" && totalOf("S&S Activewear") === "$25.52" && totalOf("") === "$24.00");
   ok("a size with no price is flagged and the supplier's total says it's low", /no price/.test(rowsOf("S&S Activewear").map(r => r.join(" ")).join(" ")) && /no price on the blank, so this total is low/.test(sups()[0].textContent));
-  ok("blanks with no vendor are grouped under 'No supplier set' with how to fix it", /No supplier set/.test(sups()[2].textContent) && /set it on the blank/.test(sups()[2].textContent));
+  ok("blanks with no vendor are grouped under 'No vendor set' with how to fix it", /No vendor set/.test(sups()[2].textContent) && /set it on the blank/.test(sups()[2].textContent));
   ok("a grand total across suppliers", d.getElementById("btoGrand").textContent.replace(/\s+/g, " ").includes("3 suppliers · 22 pieces") && /Total \$157\.02/.test(d.getElementById("btoGrand").textContent));
   ok("what's left off is explained (unpaid, already on order)", /7 pieces on 1 unpaid order are left out/.test(d.getElementById("btoBody").textContent) && /9 pieces are already on a supplier order/.test(d.getElementById("btoBody").textContent));
   ok("unlinked lines are listed with why", /3 order lines aren't on this list/.test(d.getElementById("btoUnlinked").textContent) && /custom line with no product/.test(d.getElementById("btoUnlinked").textContent));

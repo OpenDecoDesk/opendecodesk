@@ -127,7 +127,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   await setF({ production: false });
   const prodActions = ["listThreads", "listHoops", "listDesigns", "listMachines", "getProductionQueue", "getRunQueue", "listActiveRuns", "getRunReportByDesign", "listAbortReasons", "getNeedleSettings", "getMachineSettings", "startRun", "markManufacturedOnMachine", "saveDesignVersion", "setProductDesigns", "saveOrderItemDesign"];
   const refused = []; for (const a of prodActions) refused.push(off403(await admin({ action: a, org: "acme" }), "Run order and production"));
-  ok("off: threads, hoops, designs, machines, Run Order, runs, the run report, abort reasons and needle settings all answer 403 naming the feature", refused.every(Boolean));
+  ok("off: threads, hoops, designs, machines, Run order, runs, the run report, abort reasons and needle settings all answer 403 naming the feature", refused.every(Boolean));
   r = await post("admin", { action: "listThreads", key: "wrong" });
   ok("…but only to an admin: someone not signed in learns nothing about the switches", r.status === 401);
   r = await admin({ action: "saveHoop", hoop: { name: "Sneaky", widthMm: 1, heightMm: 1 } });
@@ -170,7 +170,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   await place("P-BACK"); await admin({ action: "markPaidManual", org: "acme", orderId: "P-BACK" });
   await place("PERS-2", { items: [{ productId: "tee", size: "M", qty: 1, personalized: true, persName: "Sam" }] });
   ok("back on: digitizing and the order-design upload are asked for again", (await lib.getOrderById(d1, "P-BACK")).needsDigitizing === true && (await lib.getOrderById(d1, "PERS-2")).orderDesignsMissing === 1);
-  ok("back on: the Run Order queue loads", (await admin({ action: "getProductionQueue" })).status === 200);
+  ok("back on: the Run order queue loads", (await admin({ action: "getProductionQueue" })).status === 200);
 
   // ------------------------------------------------------------------------------------------------
   console.log("\n=== Bookkeeping ===");
@@ -331,7 +331,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   ok("off: nor can a picture be uploaded through it", (await vUpload(token)).status === 403);
   r = await stage("PERS-2", "manufactured");
   ok("off: the order is made without an approval", r.status === 200 && !!(await lib.getOrderById(d1, "PERS-2")).manufacturedAt);
-  ok("off: the Run Order queue's rule follows (no approval wanted for typed-in text)", (await lib.getProductionQueue(d1)).every(j => j.orderId !== "PERS-2"));
+  ok("off: the Run order queue's rule follows (no approval wanted for typed-in text)", (await lib.getProductionQueue(d1)).every(j => j.orderId !== "PERS-2"));
 
   await setF({ designVerification: true });
   await place("PERS-3", { items: [{ productId: "tee", size: "M", qty: 1, personalized: true, persName: "Lee" }] });
@@ -395,8 +395,8 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
       "getRunQueue", "setDecorationStarted", "makeDecoratedLine",                                             // the one Run order: every decoration type
       "getTransferQueue", "getGangSheet", "setTransferReceived", "setTransfersApplied", "makeTransferLine",   // its DTF cards (gated by Production since phase 5)
       "listMachines", "getMachine", "saveMachine", "deleteMachine", "setMachineHoop", "setMachineNeedle", "recordMachineDiscovery", // Machines
-      "getMachineSettings", "updateMachineSettings",                                                          // Machine Files
-      "getProductionQueue", "markManufacturedOnMachine",                                                      // Run Order
+      "getMachineSettings", "updateMachineSettings",                                                          // Machine files
+      "getProductionQueue", "markManufacturedOnMachine",                                                      // Run order
       "listActiveRuns", "startRun", "completeRun", "getRunStats", "abortRun", "markHoopingDone",              // runs
       "listAbortReasons", "saveAbortReason", "deleteAbortReason",                                             // Abort reasons
       "getRunReportByDesign",                                                                                 // Run Times report
@@ -534,7 +534,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   const desktop = () => labels("#adminNav .admin-nav-row .admin-nav-btn"), mobile = () => labels("#adminNav .admin-nav-sheet .admin-nav-btn");
   const go = async (hash) => { w.location.hash = "#" + hash; await w.adminRoute(); await tick(60); };
   const NAV = {
-    production: ["Run Order", "Machines", "Machine maintenance", "Machine files", "Hoops", "Abort reasons", "Threads", "Run times", "Designs"],
+    production: ["Run order", "Machines", "Machine maintenance", "Machine files", "Hoops", "Abort reasons", "Threads", "Run times", "Designs"],
     bookkeeping: ["Expenses", "Accounts & money", "Reconcile", "Account viewer", "Periods & export"],
     shipping: ["Package sizes"],
   };
@@ -614,7 +614,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   ok("one checkbox per feature, all ticked but Customer-supplied garments and Time clock (off until ticked), each with its name and sentence", boxes().length === 14 && boxes().every(b => b.checked === (b.dataset.feature !== "ownGarments" && b.dataset.feature !== "timeClock")) && boxes().map(b => b.dataset.feature).join() === ALL.join() &&
     lib.FEATURES.every(f => doc.getElementById("gFeatures").textContent.includes(f.label) && doc.getElementById("gFeatures").textContent.includes(f.description)));
   ok("it says inventory is always on", /Stock of blanks and transfers, and cost of goods, are always on/.test(doc.getElementById("adminPanel").textContent));
-  ok("all on: Shipping's and Production's panels are open (ship-from address, Machine Files)", !doc.getElementById("gPanel-shipping").hidden && !!doc.getElementById("gShipFromSection") &&
+  ok("all on: Shipping's and Production's panels are open (ship-from address, Machine files)", !doc.getElementById("gPanel-shipping").hidden && !!doc.getElementById("gShipFromSection") &&
     !doc.getElementById("gPanel-production").hidden && !!doc.getElementById("gMachineSection"));
   const auditBefore = d1.q("SELECT count(*) n FROM audit_log WHERE action='settings.features_set'")[0].n;
   boxes().find(b => b.dataset.feature === "bookkeeping").checked = false;
@@ -627,7 +627,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   ok("…with one audit entry naming both", d1.q("SELECT count(*) n FROM audit_log WHERE action='settings.features_set'")[0].n === auditBefore + 1 && /"bookkeeping":\{"from":true,"to":false\}/.test(aud.detail) && /"shipping":\{"from":true,"to":false\}/.test(aud.detail));
   ok("…the menu follows at once, without reloading", !desktop().includes("Expenses") && !desktop().includes("Package sizes") && !mobile().includes("Reconcile") && desktop().includes("Machines"));
   const allReq = (sentBodies.find(b => b.action === "saveGlobalSettingsAll") || {}).settings || {};
-  ok("…all in one request, without the ship-from address of the feature just switched off (Machine Files, still on, goes with it)", sent.filter(a => /^update|^saveGlobal/.test(a)).join() === "saveGlobalSettingsAll" &&
+  ok("…all in one request, without the ship-from address of the feature just switched off (Machine files, still on, goes with it)", sent.filter(a => /^update|^saveGlobal/.test(a)).join() === "saveGlobalSettingsAll" &&
     allReq.features && allReq.features.shipping === false && !allReq.shipFrom && allReq.machine && allReq.machine.showDeleteButton === false);
   sent.length = 0;
   await go("settings"); await settle(() => doc.querySelectorAll("#gFeatures .gFeature").length === 8);

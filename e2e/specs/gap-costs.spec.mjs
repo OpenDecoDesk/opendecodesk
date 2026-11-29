@@ -9,7 +9,7 @@
 // orders, a transfer, a blank and an expense (deleted again at the end). Nothing install-wide is changed.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, openAdmin, uniq, slug, freshIp, apiContext, callApi, serveImages, watchCsp, waitIdle, signInThroughPage } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, uniq, slug, freshIp, apiContext, callApi, serveImages, watchCsp, waitIdle, signInThroughPage, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -450,7 +450,7 @@ test("Production gets blanks and orders without costs; the owner gets them with"
   const owner = await apiContext("owner", testInfo.workerIndex);
   const prod = await apiContext("production", testInfo.workerIndex);
   try {
-    // Blanks (Run Order and the blanks step read them): no purchase or vendor price without Blanks or costs.view.
+    // Blanks (Run order and the blanks step read them): no purchase or vendor price without Blanks or costs.view.
     const blankOf = async (ctx) => (await callApi(ctx, "getBlanks")).blanks.find(x => x.id === D.blankId);
     const ob = await blankOf(owner), pb = await blankOf(prod);
     expect(costKeys(ob, BLANK_COSTS)).toEqual(expect.arrayContaining(["purchasePrice", "vendorPrice"]));
@@ -498,7 +498,7 @@ test("Back office gets every shop's orders without costs, but still sees transfe
     // Mark as paid on order C redraws that order from getOrdersByIds, whose answer has no costs.
     await ordersPage(sp, D.shop);
     const cell = orderRow(sp, D.orderC.orderId).locator("td[data-action-td]");
-    await cell.getByRole("button", { name: "Mark as paid" }).click();
+    await orderAction(sp, cell, "Mark as paid");
     const answer = sp.waitForResponse(r => r.url().endsWith("/api/orders") && /"action":"getOrdersByIds"/.test(r.request().postData() || ""));
     const ok = sp.locator(".confirm-modal #cmOk");
     await expect(ok).toBeVisible();

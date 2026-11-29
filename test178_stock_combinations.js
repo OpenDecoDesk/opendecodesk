@@ -123,7 +123,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   let line = await place("A-1", "M", 2, "Navy", [{ location: "lc", graphicId: 11 }]);
   ok("an order for a combination in stock is filled from it", line.fromStock === 1 && line.stockVariant === navyCrest);
   ok("…its pieces are set aside (5 on hand, 3 left to sell)", (await lib.getReadyToShipByOrg(d1, "acme")).find(x => x.variant === navyCrest).quantity === 3);
-  ok("…and it isn't on Run Order", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "A-1"));
+  ok("…and it isn't on Run order", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "A-1"));
   line = await place("A-2", "M", 1, "Navy", [{ location: "lc", graphicId: 12, ink: "Silver" }]);
   ok("another graphic or ink on the same color isn't filled from that stock", line.fromStock === 0 && line.stockVariant === "");
   line = await place("A-3", "M", 1, "Navy", [{ location: "lc", graphicId: 11 }, { location: "back", graphicId: 11 }]);

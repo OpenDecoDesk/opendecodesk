@@ -9,7 +9,7 @@ const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 // typed-in name gets its hooping, the catalog check warns about settings that contradict each other or
 // that the product's setup never uses (settingConflicts_), open order lines saved with settings that no
 // longer match the catalog are flagged (orderLineDrift_ → order.catalogDrift, openLinesStale), and the
-// product form's "What Run Order will do" box (planProductPreview). Real migrations + db.js + orders.js.
+// product form's "What Run order will do" box (planProductPreview). Real migrations + db.js + orders.js.
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src
@@ -28,7 +28,7 @@ const ok = (label, v) => console.log(label + ":", !!v);
 
 (async () => {
   try {
-    console.log("=== Run Order: the product's designs plus the customer's pick ===");
+    console.log("=== Run order: the product's designs plus the customer's pick ===");
     const design = (id, name, file = "k" + id) => ({ id, name, stabilizer: "", hoopIds: [1], personalizationHoopIds: [], versionId: id,
       threadColors: [], machineFileKey: file, machineFileName: name + ".dst" });
     const ctx = { hoopNames: { 1: "Flat" }, itemDesigns: {}, itemDesignsAt: {}, graphicDesignIds: { 30: 3 },
@@ -47,7 +47,7 @@ const ok = (label, v) => console.log(label + ":", !!v);
     plan = lib.planHoopings_(noPds, line({ config: { locations: [pick] } }));
     ok("with no designs of its own, only the pick is stitched", plan.length === 1 && plan[0].designName === "Star emblem");
     plan = lib.planHoopings_(noPds, line({ config: { locations: [Object.assign({}, pick, { kind: "transfer", designId: null })] } }));
-    ok("a transfer-only pick and no designs: nothing for Run Order (it's on Run Transfer Sheets)", plan.length === 0);
+    ok("a transfer-only pick and no designs: nothing for Run order (it's on Run Transfer Sheets)", plan.length === 0);
     plan = lib.planHoopings_(ctx, line({ config: { locations: [Object.assign({}, pick, { kind: "transfer", designId: null })] } }));
     ok("a transfer pick still gets the product's own design stitched", plan.length === 1 && plan[0].designName === "Back crest");
     plan = lib.planHoopings_(noPds, line({ productDesignId: 4, config: { locations: [pick] } }));
@@ -153,7 +153,7 @@ const ok = (label, v) => console.log(label + ":", !!v);
     ok("OpenDecoDesk: the box is a staff action (staff edit products there), under the Production feature",
       may("staff", "previewProductHoopings") && listOf("STAFF_ACTIONS") === "" &&
       /production: \[[\s\S]*?"previewProductHoopings"[\s\S]*?\],/.test(ordersJs));
-    ok("…and with Production off the form shows no Run Order box, designs or “No embroidery design needed”",
+    ok("…and with Production off the form shows no Run order box, designs or “No embroidery design needed”",
       /if \(!adminFeatureOn_\("production"\)\) \{ box\.remove\(\); return; \}/.test(adm) &&
       /prod-sub-head" id="productDesignsBlock"\$\{adminFeatureOn_\("production"\)[^\n]*Stitched on every piece/.test(adm) && /checkbox-row"\$\{adminFeatureOn_\("production"\)[^\n]*\n\s*<input type="checkbox" id="prodFormNoDesign"/.test(adm));
     ok("…and the sales-tax box names no state", /Subject to sales tax/.test(adm) && !/Subject to [A-Z][a-z]+ sales tax/.test(adm));

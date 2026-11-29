@@ -581,9 +581,19 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
   d1._raw.exec("UPDATE products SET flatPriceCents = 1200 WHERE productId = 'mug' AND orgId = 'club'");
   await w.refreshAdminOrders("club"); await idle();
   await wait(() => !!q(`#app tr[data-order="${oOld}"]`), 1500);
-  const reBtn = (oid) => q(`#app tr[data-order="${oid}"] [data-admin-action="reorderOrder_"]`);
+  // What an order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to stack.
+  const actionsHtml = (o) => w.orderActionList_({ orgId: "club", name: "Example Club" }, o, true).filter(x => x && x.cell === "action").map(x => x.html).join("");
+  // A row on the page: its order's actions put in a scratch box in the document, so a click runs the page's own handler.
+  const reBtn = (oid) => {
+    const o = q(`#app tr[data-order="${oid}"]`) && (w._ordersCache.club || []).find(x => x.orderId === oid);
+    if (!o) return null;
+    const box = d.getElementById("t395Actions") || d.body.appendChild(Object.assign(d.createElement("div"), { id: "t395Actions" }));
+    box.innerHTML = actionsHtml(o);
+    return box.querySelector('[data-admin-action="reorderOrder_"]');
+  };
   ok("the order's actions have Reorder (orders.details edit) with its title", !!reBtn(oOld) && reBtn(oOld).dataset.need === "orders.details:edit" && reBtn(oOld).title === "Start a new Local sale with this order's items" && reBtn(oOld).dataset.order === oOld);
-  const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = w.adminActionCell({ orgId: "club", name: "Example Club" }, o); return h; };
+  ok("…on its row, Reorder is behind the ⋯ (the row's Action cell is one primary action and the ⋯)", !!q(`#app tr[data-order="${oOld}"] .oa-more`) && !q(`#app tr[data-order="${oOld}"] [data-admin-action="reorderOrder_"]`));
+  const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = actionsHtml(o); return h; };
   const base = w._ordersCache.club.find(o => o.orderId === oOld);
   ok("an order that sold a gift card has no Reorder", !cellOf(Object.assign({}, base, { items: [{ productId: "__giftcard__", name: "Gift card for Sam", qty: 1 }] })).querySelector('[data-admin-action="reorderOrder_"]'));
   ok("a cancelled order keeps Reorder (its items can be sold again)", !!cellOf(Object.assign({}, base, { items: base.items.map(it => Object.assign({}, it, { cancelDate: "2026-11-01" })) })).querySelector('[data-admin-action="reorderOrder_"]'));

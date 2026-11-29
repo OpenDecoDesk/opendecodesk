@@ -17,7 +17,7 @@
 // Every test makes its own shop (codes are made for that shop only, so no other spec's checkout ever shows the box)
 // and its own codes, with this run's tag in every code, so the tests are independent of each other and of the files
 // running beside this one. No install-wide setting is changed.
-import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, user } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, user, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import fs from "node:fs";
 
@@ -217,7 +217,7 @@ test("the owner makes a percent code and a code for one person on the page; the 
   const o = (await api("getOrders", { org: shop.orgId })).orders.find(x => x.orderId === order.orderId);
   expect(o).toMatchObject({ discountAmount: 4, discountNote: "Code " + pct, discountCode: pct, balanceDue: 36 });
   // 💰 Payments says it too.
-  await row.locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   await expect(page.locator("#pmContent")).toContainText(`Discount (Code ${pct})−$4.00`);
   await expect(page.locator("#pmContent")).toContainText(/Amount due\s*\$36\.00/);
   await page.locator("#pmCloseBottom").click();
@@ -349,7 +349,7 @@ test("voiding an order gives its use back: Used drops, the window says Given bac
 
   // Void it on the Orders page (the owner confirms it's them).
   await ordersPage(page, shop);
-  await orderRow(page, order.orderId).locator("td[data-action-td]").getByRole("button", { name: "Void…" }).click();
+  await orderAction(page, orderRow(page, order.orderId).locator("td[data-action-td]"), "Void…");
   await page.locator("#delReason").fill("Example void " + TAG);
   await page.locator("#delConfirm").click();
   const who = page.getByRole("dialog", { name: "Confirm it's you to void " + order.orderId });

@@ -12,7 +12,7 @@
 // The first test touches install-wide settings: it reads them first and puts back anything that changed in a
 // finally (nothing should change). The others make their own expense, shop and orders and read only those.
 import crypto from "node:crypto";
-import { test, expect, toast, uniq } from "../fixtures.mjs";
+import { test, expect, toast, uniq, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { freshAdmin } from "../lib/money.mjs";
 
@@ -144,7 +144,7 @@ test("Orders on a phone (390×844): Mark as paid redraws that order's card only,
   await page.locator(".order-cards").evaluate((el) => { el.dataset.e2eKept = "1"; });
   const actions = recordActions(page);
 
-  await card(id).locator(".oc-actions").getByRole("button", { name: "Mark as paid" }).click();
+  await orderAction(page, card(id).locator(".oc-actions"), "Mark as paid");
   await expect(page.locator(".confirm-modal")).toContainText("Mark order " + id + " as paid?");
   await page.locator(".confirm-modal #cmOk").click();
 
@@ -153,6 +153,10 @@ test("Orders on a phone (390×844): Mark as paid redraws that order's card only,
   await expect(card(id)).toHaveCount(1);
   await expect(card(id)).not.toHaveAttribute("data-e2e-kept", "1");
   await expect(card(id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
+  const m = await openOrderMenu(page, card(id).locator(".oc-actions"));
+  await expect(m.getByRole("menuitem", { name: "Mark as paid", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
   await expect(card(otherId)).toHaveAttribute("data-e2e-kept", "1");
   await expect(paidState(otherId)).toContainText("Unpaid");
   await expect(page.locator(".order-cards")).toHaveAttribute("data-e2e-kept", "1");

@@ -19,7 +19,7 @@
 // supplies it.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { test, expect, ADMIN, openAdmin, toast, slug, uniq, shopUrl, confirmDialog, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, slug, uniq, shopUrl, confirmDialog, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { CONFIG, STATE_DIR, REPO } from "../lib/install.mjs";
 
@@ -357,7 +357,7 @@ async function orderWithShop(api, prefix = "dqd") {
 const openDigitizing = async (page, shop, orderId) => {
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
-  await page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]").getByRole("button", { name: "Digitizing…" }).click();
+  await orderAction(page, page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]"), "Digitizing…");
   const dlg = page.getByRole("dialog", { name: "Outside digitizing — " + orderId });
   await expect(dlg).toBeVisible();
   return dlg;

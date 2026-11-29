@@ -9,7 +9,7 @@ const roles = require("./testlib/roles");
 // Phase 9's new menu and the shop cart's soonest ship date, run in the real pages (jsdom):
 //   the admin menu (public/admin.js renderAdminNav, ADMIN_NAV_TOP_GROUPS, adminNavTopGroups_, navCampaignsMayShow_,
 //     navCampaignsOn_, navAskCampaigns_, navRedrawKeepOpen_, navSignInLoads_, toggleNavDropdown): the top row Home ·
-//     Run Order · Sales ▾ · Leads ▾ · Manage catalog, then the menus, for every built-in role and custom roles; the
+//     Run order · Sales ▾ · Leads ▾ · Manage catalog, then the menus, for every built-in role and custom roles; the
 //     Sales and Leads dropdowns following the role and the feature switches, left out when empty; Email campaigns in
 //     Leads only once its page could open (asked once, when a dropdown or the phone sheet is first opened, or at
 //     sign-in); the dropdowns' buttons, opening and closing; the phone sheet following the row;
@@ -150,39 +150,39 @@ async function adminPart() {
   freshCampaigns();
   w.eval("window._campaignsReady = true;");   // email is set up: Email campaigns can show (the asking is below)
   asRole("admin"); draw();
-  ok("Admin: Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, then Catalog, Production, Inventory, Finance, Reports and Settings",
-    same(rowSeq(), ["Home", "Run Order", "Sales ▾", "Leads ▾", "Manage catalog"].concat(MENUS)));
+  ok("Admin: Home · Run order · Sales ▾ · Leads ▾ · Manage catalog, then Catalog, Production, Inventory, Finance, Reports and Settings",
+    same(rowSeq(), ["Home", "Run order", "Sales ▾", "Leads ▾", "Manage catalog"].concat(MENUS)));
   ok("…Sales: Orders, Gift cards, Customers", same(dropItems("Sales"), ["Orders", "Gift cards", "Customers"]));
   ok("…Leads: Quotes, Discount codes, Email campaigns", same(dropItems("Leads"), ["Quotes", "Discount codes", "Email campaigns"]));
   ok("…each going to its own page", same(rowHashes().slice(0, 9), ["home", "runorder", "orders", "giftcards", "customers", "quotes", "discounts", "campaigns", "catalog"]));
   ok("no “Marketing” anywhere in the menu, and no Orders, Customers, Quotes or Gift cards button outside the dropdowns",
     !/Marketing/.test(text(q("#adminNav"))) && qa("#adminNav .admin-nav-row > button[data-h]").map(b => b.dataset.h).join(",") === "home,runorder,catalog");
   asRole("manager"); draw();
-  ok("Manager: the same row, and the same Sales and Leads", same(rowSeq(), ["Home", "Run Order", "Sales ▾", "Leads ▾", "Manage catalog"].concat(MENUS)) &&
+  ok("Manager: the same row, and the same Sales and Leads", same(rowSeq(), ["Home", "Run order", "Sales ▾", "Leads ▾", "Manage catalog"].concat(MENUS)) &&
     same(dropItems("Sales"), ["Orders", "Gift cards", "Customers"]) && same(dropItems("Leads"), ["Quotes", "Discount codes", "Email campaigns"]));
   asRole("staff"); draw();
   { const row = rowSeq();
-    ok("Back office: Home · Run Order · Sales ▾ · Leads ▾ first (" + row.join(", ") + ")", same(row.slice(0, 4), ["Home", "Run Order", "Sales ▾", "Leads ▾"]));
+    ok("Back office: Home · Run order · Sales ▾ · Leads ▾ first (" + row.join(", ") + ")", same(row.slice(0, 4), ["Home", "Run order", "Sales ▾", "Leads ▾"]));
     ok("…Sales: Orders, Gift cards, Customers", same(dropItems("Sales"), ["Orders", "Gift cards", "Customers"]));
     ok("…Leads: Quotes and Discount codes, without Email campaigns (discounts.campaigns none) though email is set up",
       levelsOf("staff")["discounts.campaigns"] === "none" && same(dropItems("Leads"), ["Quotes", "Discount codes"]));
     ok("…Manage catalog only as its role allows, after Leads", row.includes("Manage catalog") === w.adminCanOpen_("catalog") && (!row.includes("Manage catalog") || row.indexOf("Manage catalog") === 4)); }
   asRole("production"); draw();
   { const row = rowSeq();
-    ok("Production: Home · Run Order · Sales ▾ and no Leads (" + row.join(", ") + ")", same(row.slice(0, 3), ["Home", "Run Order", "Sales ▾"]) && !row.includes("Leads ▾") && !drop("Leads"));
+    ok("Production: Home · Run order · Sales ▾ and no Leads (" + row.join(", ") + ")", same(row.slice(0, 3), ["Home", "Run order", "Sales ▾"]) && !row.includes("Leads ▾") && !drop("Leads"));
     ok("…Sales has Orders and Customers only (no Gift cards for it)", levelsOf("production")["giftcards.cards"] === "none" && same(dropItems("Sales"), ["Orders", "Customers"]));
     ok("…then its own menus, Production among them", row.includes("Production ▾") && row.indexOf("Production ▾") > row.indexOf("Sales ▾")); }
 
   console.log("\n=== Custom roles ===");
   asCustom(only({ "orders.details": "read", "quotes.estimates": "read" })); draw();
-  ok("a front desk with Orders and Quotes only: Sales ▾ (Orders) · Leads ▾ (Quotes), no Home or Run Order",
+  ok("a front desk with Orders and Quotes only: Sales ▾ (Orders) · Leads ▾ (Quotes), no Home or Run order",
     same(rowSeq().slice(0, 2), ["Sales ▾", "Leads ▾"]) && same(dropItems("Sales"), ["Orders"]) && same(dropItems("Leads"), ["Quotes"]) && !rowHashes().includes("home") && !rowHashes().includes("runorder"));
   asCustom(only({ "run.queue": "read", "discounts.codes": "read", "discounts.campaigns": "read" })); draw();
-  ok("Run Order and Leads only: Run Order first, then Leads ▾ (Discount codes, Email campaigns), and no Sales at all",
-    same(rowSeq().slice(0, 2), ["Run Order", "Leads ▾"]) && !drop("Sales") && same(dropItems("Leads"), ["Discount codes", "Email campaigns"]));
+  ok("Run order and Leads only: Run order first, then Leads ▾ (Discount codes, Email campaigns), and no Sales at all",
+    same(rowSeq().slice(0, 2), ["Run order", "Leads ▾"]) && !drop("Sales") && same(dropItems("Leads"), ["Discount codes", "Email campaigns"]));
   asCustom(only({ "home.counts": "read", "transfer.queue": "read", "giftcards.cards": "read" })); draw();
-  ok("the transfer queue alone is enough for Run Order, right after Home; Sales has Gift cards only; no Leads",
-    same(rowSeq().slice(0, 3), ["Home", "Run Order", "Sales ▾"]) && same(dropItems("Sales"), ["Gift cards"]) && !drop("Leads"));
+  ok("the transfer queue alone is enough for Run order, right after Home; Sales has Gift cards only; no Leads",
+    same(rowSeq().slice(0, 3), ["Home", "Run order", "Sales ▾"]) && same(dropItems("Sales"), ["Gift cards"]) && !drop("Leads"));
   asCustom(only({ "home.counts": "read", "discounts.campaigns": "full" })); draw();
   ok("Email campaigns without Discount codes can't open (its page follows Discount codes): no Leads", !drop("Leads") && w.adminCanOpen_("campaigns") === false && same(rowSeq(), ["Home"].concat(rowSeq().slice(1))) && rowSeq()[0] === "Home" && !rowHashes().includes("campaigns"));
   asCustom(only({ "home.counts": "read", "catalog.products": "read" })); draw();
@@ -199,11 +199,11 @@ async function adminPart() {
   w.applyFeatures_({ discounts: false }); draw();
   ok("Discount codes off: Email campaigns goes with it (its page is gated as the Discount codes page)", same(dropItems("Leads"), ["Quotes"]) && w.adminCanOpen_("campaigns") === false);
   w.applyFeatures_({ quotes: false, discounts: false }); draw();
-  ok("Quotes and Discount codes off: no Leads dropdown at all, Manage catalog straight after Sales", !drop("Leads") && same(rowSeq().slice(0, 4), ["Home", "Run Order", "Sales ▾", "Manage catalog"]));
+  ok("Quotes and Discount codes off: no Leads dropdown at all, Manage catalog straight after Sales", !drop("Leads") && same(rowSeq().slice(0, 4), ["Home", "Run order", "Sales ▾", "Manage catalog"]));
   w.applyFeatures_({ production: false }); draw();
-  ok("Production off: no Run Order, Sales straight after Home", same(rowSeq().slice(0, 2), ["Home", "Sales ▾"]) && !rowHashes().includes("runorder"));
+  ok("Production off: no Run order, Sales straight after Home", same(rowSeq().slice(0, 2), ["Home", "Sales ▾"]) && !rowHashes().includes("runorder"));
   w.applyFeatures_({}); draw();
-  ok("all on again: the full row is back", same(rowSeq(), ["Home", "Run Order", "Sales ▾", "Leads ▾", "Manage catalog"].concat(MENUS)));
+  ok("all on again: the full row is back", same(rowSeq(), ["Home", "Run order", "Sales ▾", "Leads ▾", "Manage catalog"].concat(MENUS)));
 
   // ==============================================================================================================
   console.log("\n=== The dropdowns' buttons, opening and closing ===");
@@ -244,7 +244,7 @@ async function adminPart() {
     ok("at #customers/9, Sales is lit: Customers", same(lit("customers/9"), { sales: true, leads: false, current: "Customers" }));
     ok("at #orders/club, Sales is lit: Orders", same(lit("orders/club"), { sales: true, leads: false, current: "Orders" }));
     ok("at #quotes, Leads is lit: Quotes", same(lit("quotes"), { sales: false, leads: true, current: "Quotes" }));
-    ok("at #runorder neither is lit, and the phone bar says Run Order", same(lit("runorder"), { sales: false, leads: false, current: "Run Order" }));
+    ok("at #runorder neither is lit, and the phone bar says Run order", same(lit("runorder"), { sales: false, leads: false, current: "Run order" }));
     w.history.replaceState(null, "", "#discounts"); draw();
   }
 
@@ -256,11 +256,11 @@ async function adminPart() {
     ok(label + ": the sheet lists the row's pages in the row's order", sheetHashes().length > 0 && same(sheetHashes(), rowHashes()));
   }
   asRole("admin"); draw();
-  ok("Admin's sheet: Home and Run Order at the top, then Sales, Leads, Manage catalog on its own, then the menus",
-    same(sheetTop(), ["Home", "Run Order"]) && same(sheetGroups(), ["Sales", "Leads", "(Manage catalog)", "Catalog", "Production", "Inventory", "Finance", "Reports", "Settings"]));
+  ok("Admin's sheet: Home and Run order at the top, then Sales, Leads, Manage catalog on its own, then the menus",
+    same(sheetTop(), ["Home", "Run order"]) && same(sheetGroups(), ["Sales", "Leads", "(Manage catalog)", "Catalog", "Production", "Inventory", "Finance", "Reports", "Settings"]));
   ok("…its Sales and Leads groups match the dropdowns", same(sheetGroupItems("Sales"), dropItems("Sales")) && same(sheetGroupItems("Leads"), dropItems("Leads")));
   asCustom(only({ "orders.details": "read", "quotes.estimates": "read" })); draw();
-  ok("a role with no Home, Run Order or Manage catalog: an empty top, Sales and Leads, and no catalog group",
+  ok("a role with no Home, Run order or Manage catalog: an empty top, Sales and Leads, and no catalog group",
     same(sheetTop(), []) && same(sheetGroups().slice(0, 2), ["Sales", "Leads"]) && !q("#adminNav .admin-nav-sheet-catalog") && same(sheetHashes(), rowHashes()));
   asRole("production"); draw();
   ok("Production's sheet has no Leads group", sheetGroupItems("Leads") === null && same(sheetGroupItems("Sales"), ["Orders", "Customers"]));

@@ -7,10 +7,10 @@
 import { test, expect, openAdmin, waitIdle, shopUrl, apiContext, callApi } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
-// The menu as public/admin.js draws it (phase 9: Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, then
+// The menu as public/admin.js draws it (phase 9: Home · Run order · Sales ▾ · Leads ▾ · Manage catalog, then
 // ADMIN_NAV_GROUPS): [hash, menu label, page label in the menu, page title]. The title is "<business> — <page title>
 // (Admin)"; a few pages name their shop after it. Leads → Email campaigns is left out: it shows only once email is set up.
-const TOP = [["home", "Home", "Home"], ["runorder", "Run Order", "Run Order"], ["catalog", "Manage catalog", "Manage catalog"]];
+const TOP = [["home", "Home", "Home"], ["runorder", "Run order", "Run order"], ["catalog", "Manage catalog", "Manage catalog"]];
 const GROUPS = {
   Sales: [["orders", "Orders", "Orders — "], ["giftcards", "Gift cards", "Gift cards"], ["customers", "Customers", "Customers"]],
   Leads: [["quotes", "Quotes", "Quotes"], ["discounts", "Discount codes", "Discount codes"]],
@@ -25,11 +25,11 @@ const GROUPS = {
   Reports: [["audit", "Audit log", "Audit log"], ["revenue", "Revenue report", "Revenue report"], ["salestax", "Sales tax report", "Sales tax report"],
     ["cogs", "Inventory & COGS", "Inventory & COGS"], ["runreport", "Run times", "Run times"], ["books", "Periods & export", "Periods & export"]],
   Settings: [["settings", "Global settings", "Global settings"], ["getstarted", "Setup questions", "Setup questions"], ["vendors", "Vendor integrations", "Vendor integrations"], ["comms", "Communications", "Communications"],
-    ["orphans", "Orphaned images", "Orphaned images"], ["users", "Users", "Users"], ["security", "Security (2FA)", "Security"], ["password", "Change password", "Change password"]],
+    ["orphans", "Orphaned images", "Orphaned images"], ["users", "Users", "Users"], ["security", "Two-step sign-in", "Two-step sign-in"], ["password", "Change password", "Change password"]],
 };
 
 
-// Run Order and Machine files look for the optional send-agent: on this computer (http://127.0.0.1:8787/ping,
+// Run order and Machine files look for the optional send-agent: on this computer (http://127.0.0.1:8787/ping,
 // which the browser reports as a CORS / ERR_FAILED error when no agent is running) and through the relay
 // (/api/agent?op=status, 503 "isn't set up" when AGENT_TOKEN isn't set). With no agent installed these two are
 // the expected answers, not faults of the page; nothing else is let through.

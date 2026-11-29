@@ -5,7 +5,7 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 
 // A plain (non-configurable) product can carry a reorder QR code (migrations/0048), and a line that is
-// both embroidered and has a transfer is in TWO queues — Run Order for the embroidery, Run Transfer
+// both embroidered and has a transfer is in TWO queues — Run order for the embroidery, Run Transfer
 // Sheets for the transfer — each tracked on its own, so finishing one doesn't hide it from the other.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
@@ -77,13 +77,13 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const pq = () => lib.getProductionQueue(d1);
   let t = await tq(), jobs = await pq();
   const tCard = (id) => t.find(c => c.orderId === id), job = (id) => jobs.find(j => j.orderId === id);
-  ok("the embroidered polo is on Run Order (its embroidery)…", !!job("P1") && job("P1").steps.length === 1);
+  ok("the embroidered polo is on Run order (its embroidery)…", !!job("P1") && job("P1").steps.length === 1);
   ok("…and on Run Transfer Sheets (its QR), flagged as also embroidered, embroidery not done", !!tCard("P1") && tCard("P1").hasEmbroidery === true && tCard("P1").embroideryDone === false &&
     tCard("P1").transfers.length === 1 && tCard("P1").transfers[0].graphicName === "League QR DTF" && tCard("P1").transfers[0].auto === true && tCard("P1").qty === 2);
-  ok("Run Order's card says it also needs a transfer pressed", job("P1").transfers.length === 1 && job("P1").transfers[0].graphicName === "League QR DTF" && job("P1").transfersApplied === false);
+  ok("Run order's card says it also needs a transfer pressed", job("P1").transfers.length === 1 && job("P1").transfers[0].graphicName === "League QR DTF" && job("P1").transfersApplied === false);
   ok("a plain product with no embroidery and a QR is transfer-only on Run Transfer Sheets", !!tCard("P2") && tCard("P2").hasEmbroidery === false);
-  ok("…and is no longer on Run Order (nothing to embroider)", !job("P2"));
-  ok("an embroidered polo with no QR is only on Run Order", !!job("P3") && !tCard("P3") && job("P3").transfers.length === 0);
+  ok("…and is no longer on Run order (nothing to embroider)", !job("P2"));
+  ok("an embroidered polo with no QR is only on Run order", !!job("P3") && !tCard("P3") && job("P3").transfers.length === 0);
   ok("a configurable transfer-only line is still only on Run Transfer Sheets", !!tCard("P4") && tCard("P4").hasEmbroidery === false && !job("P4"));
   ok("the gang sheet counts every transfer still to press (2 QR on the polo + 1 on the tee, 1 crest)", JSON.stringify((await lib.getGangSheet(d1)).map(g => g.graphic + ":" + g.count)) === JSON.stringify(["Crest transfer:1", "League QR DTF:3"]));
 
@@ -95,10 +95,10 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
     await call({ action: "completeRun", runId, org: "league", orderId: "P1" });
   }
   o = await lib.getOrderById(d1, "P1");
-  ok("both pieces are made by finishing the embroidery on Run Order", madeQty("P1") === 2 && !!o.manufacturedAt);
+  ok("both pieces are made by finishing the embroidery on Run order", madeQty("P1") === 2 && !!o.manufacturedAt);
   ok("making the line used the QR transfer's stock once per piece", Number(d1.q(`SELECT COALESCE(SUM(qtyDelta),0) n FROM transfer_movements WHERE transferId=${tQr} AND kind='consume'`)[0].n) === -2);
   t = await tq(); jobs = await pq();
-  ok("it leaves Run Order…", !job("P1"));
+  ok("it leaves Run order…", !job("P1"));
   ok("…but stays on Run Transfer Sheets until its QR is pressed, now showing the embroidery as done", !!tCard("P1") && tCard("P1").embroideryDone === true);
   r = await call({ action: "setTransfersApplied", orderId: "P1", itemId: poloItem, org: "league" });
   t = await tq();
@@ -117,7 +117,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   o = await lib.getOrderById(d1, "P5");
   ok("'Mark made' on an embroidered line only marks its transfers applied — it does NOT make the piece", r.status === 200 && r.body.applied === true && madeQty("P5") === 0 && !o.manufacturedAt);
   t = await tq(); jobs = await pq();
-  ok("it leaves Run Transfer Sheets and is still on Run Order, noted as pressed", !tCard("P5") && !!job("P5") && job("P5").transfersApplied === true);
+  ok("it leaves Run Transfer Sheets and is still on Run order, noted as pressed", !tCard("P5") && !!job("P5") && job("P5").transfersApplied === true);
 
   console.log("\n=== Transfer-only lines are unchanged ===");
   r = await call({ action: "makeTransferLine", orderId: "P2", itemId: stickerItem, org: "league" });
@@ -159,7 +159,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("prices and the order total don't move", o.items[0].unitPrice === before.items[0].unitPrice && o.items[1].unitPrice === before.items[1].unitPrice && o.effectiveTotal === before.effectiveTotal);
   ok("it's audited", Number(d1.q("SELECT count(*) n FROM audit_log WHERE action='order.lines_refreshed' AND orderId='F1'")[0].n) === 1);
   t = await tq(); jobs = await pq();
-  ok("the queues follow: the hoodie is now on Run Order with its embroidery, and on Run Transfer Sheets for its QR", jobs.some(j => j.orderId === "F1" && j.steps[0].designId === design) && t.filter(c => c.orderId === "F1").length === 2);
+  ok("the queues follow: the hoodie is now on Run order with its embroidery, and on Run Transfer Sheets for its QR", jobs.some(j => j.orderId === "F1" && j.steps[0].designId === design) && t.filter(c => c.orderId === "F1").length === 2);
   r = await call({ action: "refreshOrderFromCatalog", orderId: "F1", org: "league", preview: true });
   ok("a second pass finds nothing to do", r.body.lines.length === 0);
   r = await call({ action: "refreshOrderFromCatalog", orderId: "P1", org: "league", preview: true });
@@ -221,7 +221,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const p7 = await lib.getOrderById(d1, "P7");
   ok("pressing it takes the line off the list without making the piece", !cardOf("Seven") && madeQty("P7") === 0 && !!cardOf("Eight"));
 
-  console.log("\n=== Run Order card and Edit items ===");
+  console.log("\n=== Run order card and Edit items ===");
   ok("Edit items has an 'Update from catalog…' button that previews, asks, then applies", /id="editOrderRefresh"/.test(adminJs) && /preview: true/.test(adminJs) && typeof w.refreshOrderFromCatalog_ === "function");
   await call({ orderId: "F2", orgId: "league", customerName: "Fix", contact: "c@x.com", paymentMethod: "Venmo", items: [{ productId: "polo-none", size: "L", qty: 1 }] }, "league");
   await d1.prepare("UPDATE products SET reorderQr='none' WHERE orgId='league' AND productId='polo-none'").run();
@@ -234,7 +234,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const did = await pending;
   ok("Apply ticked changes applies it", did === true && !(await lib.getOrderById(d1, "F2")).items[0].config && !d.querySelector("#rfcApply"));
   ok("with nothing to change it says so and opens nothing", (await w.refreshOrderFromCatalog_({ orderId: "F2", orgId: "league" })) === false && !d.querySelector("#rfcApply"));
-  ok("the Run Order card notes the transfer: still to press, then pressed", /Also needs a transfer pressed: League QR DTF/.test(w.runTransfersNoteHtml_({ transfers: [{ graphicName: "League QR DTF", auto: true }], transfersApplied: false })) &&
+  ok("the Run order card notes the transfer: still to press, then pressed", /Also needs a transfer pressed: League QR DTF/.test(w.runTransfersNoteHtml_({ transfers: [{ graphicName: "League QR DTF", auto: true }], transfersApplied: false })) &&
     /✓ Transfers pressed: League QR DTF/.test(w.runTransfersNoteHtml_({ transfers: [{ graphicName: "League QR DTF", auto: true }], transfersApplied: true })) && w.runTransfersNoteHtml_({ transfers: [] }) === "");
   ok("Edit items treats a plain line's QR-only snapshot as a plain line (no color/graphic pickers)", /it\.config && Array\.isArray\(it\.config\.locations\) && !it\.config\.plain/.test(adminJs));
   ok("order views show nothing extra for it (the QR isn't a customer choice)", w.cfgSummary_({ config: { garmentColor: "", plain: true, locations: [{ location: "reorderqr", auto: true, graphicName: "League QR DTF" }] } }) === "");

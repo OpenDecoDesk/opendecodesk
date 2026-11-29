@@ -15,7 +15,7 @@
 //
 // It changes an install-wide setting (the Customer-supplied garments switch and its waiver), so it is in ALONE in
 // playwright.config.mjs and puts both back as found (the switch starts off). Every test makes its own shop and data.
-import { test, expect, ADMIN, openAdmin, toast, uniq, slug, confirmDialog, callApi, apiContext, waitIdle } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, slug, confirmDialog, callApi, apiContext, waitIdle, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { stubFramePrint, printFrame, framePrints, frameAfterprint } from "../lib/print-frame.mjs";
 import crypto from "node:crypto";
@@ -539,7 +539,7 @@ test("switched off on the page: the ticks are gone and the server refuses custom
 
   // Edit items on the quote's order: no tick, the line still tagged.
   await ordersPage(page, S.shop.orgId);
-  await lineRow(page, S.quoteOrderId).locator("td[data-action-td]").getByRole("button", { name: "Edit items" }).click();
+  await orderAction(page, lineRow(page, S.quoteOrderId).locator("td[data-action-td]"), "Edit items");
   const edit = page.locator("#editOrderRows");
   await expect(edit.locator("tr")).toHaveCount(1);
   await expect(edit.locator("input[data-field=customerOwned]")).toHaveCount(0);

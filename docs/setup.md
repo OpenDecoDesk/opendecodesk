@@ -125,7 +125,7 @@ expected, not confirmed):
    that email and password. You are the first admin. Add other people under Settings → Users
    ([operations.md](operations.md#users-and-roles)), and change your password under
    Settings → Change password.
-2. **Turn on two-step sign-in**: Settings → Security (2FA).
+2. **Turn on two-step sign-in**: Settings → Two-step sign-in.
 3. **The setup questions open first.** On a new install (no orders, no settings saved yet),
    signing in opens **Get started — Set up OpenDecoDesk for your shop**. It asks what you make and
    how you work, a few plain questions at a time, then the details: your business and region, how

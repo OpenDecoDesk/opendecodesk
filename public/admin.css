@@ -38,11 +38,21 @@
   .admin-table td{padding:6px 10px; border-bottom:1px solid color-mix(in srgb,var(--card-line) 30%,transparent); vertical-align:top;}
   /* ---- admin: persistent header (shops + tools) ---- */
   #adminNav{position:sticky; top:0; z-index:900; background:#fff; border-bottom:1px solid var(--card-line); padding:8px 16px; box-shadow:0 1px 4px rgba(0,0,0,.12);}
-  /* The per-page header (breadcrumb + title) is redundant with the highlighted menu above,
-     so it's removed entirely on admin screens — content sits right under the sticky menu.
-     Applied only to admin.js pages (they add .admin-hero); the storefront's .org-hero is
-     untouched. */
-  .admin-hero{display:none!important;}
+  /* The per-page title (admin.js adminPageHead_): a compact heading under the sticky menu, so a page inside a
+     menu (Finance → Expenses) says which page it is. The trail shows only on pages deeper down that link back
+     (a customer, a quote, a shop's designs: adminBreadcrumbs .bc-trail). Applied only to admin.js pages (they
+     add .admin-hero); the storefront's .org-hero is untouched. */
+  .admin-hero{padding:16px 0 8px;}
+  /* A shop's catalog pages name themselves in the shop bar (Products, Designs…): the title stays for screen readers. */
+  body.shop-mgmt .admin-hero, .admin-hero.admin-hero-sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap;}
+  .admin-hero h1, .admin-hero h1.org-name{font-size:22px; line-height:1.25; color:#fff; margin:0; letter-spacing:0;}
+  .admin-hero .stitch{display:none;}
+  .admin-hero .breadcrumbs{display:none; margin:0 0 4px; padding:0;}
+  .admin-hero .breadcrumbs.bc-trail{display:block;}
+  .admin-hero .bc-link{color:#d9d6cc; text-decoration:underline;}
+  .admin-hero .bc-group, .admin-hero .bc-sep{color:#a9a89e;}
+  .admin-hero .bc-current{color:#fff;}
+  @media (max-width:760px){ .admin-hero{padding:12px 0 6px;} .admin-hero h1, .admin-hero h1.org-name{font-size:19px;} }
   .admin-nav-row{display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:2px 0;}
   .admin-nav-label{font-family:'IBM Plex Mono',monospace; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-soft); margin:0 4px 0 8px;}
   .admin-nav-btn{font-family:'IBM Plex Mono',monospace; font-size:11px; letter-spacing:.03em; background:#fff; color:var(--ink); border:1px solid #bbb; border-radius:var(--radius); padding:5px 10px; cursor:pointer;}
@@ -290,6 +300,13 @@
   .oc-actions > select, .oc-actions > span, .oc-actions > div{flex:1 1 100%; margin:0!important;}
   .oc-actions > select{font-size:15px!important; padding:9px 8px!important;}
   .oc-actions > .admin-btn{flex:1 1 calc(50% - 6px); margin:0!important; padding:10px 8px;}
+  /* An order's actions (admin.js adminActionCell): one primary action and ⋯ (the board's menu), on a row and a card. */
+  .oa-cell{display:flex; flex-wrap:nowrap; gap:6px; align-items:center; margin-top:2px;}
+  .oa-cell .oa-primary{white-space:nowrap;}
+  .oa-cell .oa-more{min-width:34px; font-size:15px; line-height:1; padding-left:8px; padding-right:8px;}
+  .oc-actions .oa-cell .admin-btn{padding:10px 12px;}
+  .oc-actions .oa-cell .oa-primary{flex:1 1 auto;}
+  .oc-actions .oa-cell .oa-more{flex:0 0 auto; min-width:48px;}
   .oc-select-all{display:flex; align-items:center; gap:8px; margin:0 0 8px; font-size:14px;}
   .oc-select-all input{width:20px; height:20px;}
   @media (max-width:760px){

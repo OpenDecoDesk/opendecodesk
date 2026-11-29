@@ -3,7 +3,7 @@
 // order-files/… (an order line's own files, which may be a customer's photo) and digital/… (a digital product's
 // files). It used to sign any of them for a role passing its gate on any one of five read permissions, so a role that
 // sees only designs could open a customer's upload. Now each family has its own readers:
-//   designs/     Designs, Order details, the Run and Transfer queues, Machine files (Run Order shows designs)
+//   designs/     Designs, Order details, the Run and Transfer queues, Machine files (Run order shows designs)
 //   order-files/ Order details, the Run and Transfer queues, Machine files
 //   digital/     Digital product files, an order's digital downloads
 // and a key of no family, or a role with none of them, is refused. The real sign-in (testlib/auth-harness:

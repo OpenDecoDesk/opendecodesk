@@ -137,7 +137,7 @@ export async function onRequestPost({ request, env }){
   }
   if(op === "submit"){
     // Reading a file off a machine is Machine files' (the gate above also lets in Machines and run-only roles).
-    // Listing a machine's files is too, and part of a run: Run Order's Resend label names the file already there.
+    // Listing a machine's files is too, and part of a run: Run order's Resend label names the file already there.
     // Sending a design writes a file onto the machine: part of a run, or Edit on Machine files. Deleting a machine's
     // file or scanning for machines needs more. Any one listed is enough.
     const roleNeed = { read: [["production.machinefiles", "read"]], list: [["production.machinefiles", "read"], ["run.runs", "edit"]],

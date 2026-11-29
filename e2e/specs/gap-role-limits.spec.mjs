@@ -9,7 +9,7 @@
 // Each refusal is checked in the page (the field read-only, the button not there) where the page offers one, at
 // the API (403), and then through the owner's API: nothing the refused request carried was written.
 // Every test makes its own shop, orders, blanks and products with unique names; nothing install-wide changes.
-import { test, expect, openAdmin, uniq, ADMIN, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, uniq, ADMIN, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -68,7 +68,7 @@ test("Back office: Edit items offers no Remove on the order's lines, and a bigge
   expect(order.total).toBe("35.00");
   const staff = await as("staff");
   await ordersPage(staff, shop);
-  await actionCell(staff, id).getByRole("button", { name: "Edit items" }).click();
+  await orderAction(staff, actionCell(staff, id), "Edit items");
   const rows = staff.locator("#editOrderRows tr");
   await expect(rows).toHaveCount(2);
   // Taking a saved line off is a cancellation (Full on order details): no Remove on either line.

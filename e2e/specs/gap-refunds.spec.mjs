@@ -11,7 +11,7 @@
 // - → Add tracking sets the number on every selected order in one request and counts orders it didn't find.
 //
 // Every test makes its own shop and orders and only looks at those: other specs run beside this one.
-import { test, expect, openAdmin, toast, uniq, ADMIN } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, ADMIN, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -61,7 +61,7 @@ const watchOrderRequests = (page) => {
 // Edit items: the window's rows are its order's open lines, in order. The index of each row whose product is `pid`
 // (read from the row's product list before any row is taken off — a removed row shows only the name).
 const openEditItems = async (page, orderId) => {
-  await actionCell(page, orderId).getByRole("button", { name: "Edit items" }).click();
+  await orderAction(page, actionCell(page, orderId), "Edit items");
   await expect(page.locator("#editOrderSave")).toBeVisible();
   return page.locator("#editOrderRows tr");
 };
@@ -79,7 +79,7 @@ const setRemovedRefund = async (row, amount, method) => {
 
 // 💰 Payments for the order; returns the window's content and its refund rows (the history rows of refunds).
 const openPayments = async (page, orderId) => {
-  await actionCell(page, orderId).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, orderId), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText("Amount due");
   return { pm, refundRows: pm.locator("tr", { hasText: "Refund — " }) };
@@ -244,7 +244,7 @@ test("a cancelled line's Record refund by check goes into Payments once; by card
   const cancelLine = async (name) => {
     await lineRow(page, id, name).getByRole("button", { name: "Cancel", exact: true }).click();
     await page.locator(".confirm-modal #cmOk").click();
-    await expect(toast(page)).toContainText("Item canceled.");
+    await expect(toast(page)).toContainText("Item cancelled.");
     await expect(lineRow(page, id, name).getByRole("button", { name: "Record refund" })).toBeVisible();
   };
   await cancelLine("Sample Cap");
@@ -416,7 +416,7 @@ test("a cancelled, refunded line replaced by a new one puts its price back on th
   await ordersPage(page, shop);
   await lineRow(page, id, "Sample Cap").getByRole("button", { name: "Cancel", exact: true }).click();
   await page.locator(".confirm-modal #cmOk").click();
-  await expect(toast(page)).toContainText("Item canceled.");
+  await expect(toast(page)).toContainText("Item cancelled.");
   await lineRow(page, id, "Sample Cap").getByRole("button", { name: "Record refund" }).click();
   const dlg = page.locator(".admin-modal", { has: page.locator("#lrMethod") });
   await dlg.locator("#lrMethod").selectOption("check");

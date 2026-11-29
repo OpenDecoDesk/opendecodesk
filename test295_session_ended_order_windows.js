@@ -87,7 +87,7 @@ const EXPIRED = "Session expired — please log in again.";
   await acting; await tick();
   let sent = sentOf("cancelLineItem");
   ok("…after signing in, the same cancel is sent again, unchanged", sent.length === 2 && same(sent[0], sent[1]) && sent[1].sheetRow === 41 && sent[1].reason === "Ordered twice — same as the one before" && !!sent[1].at);
-  ok("…and the window closes as done: \"Item canceled. Customer notified by email.\"", !confirmWin() && toasts.includes("Item canceled. Customer notified by email."));
+  ok("…and the window closes as done: \"Item cancelled. Customer notified by email.\"", !confirmWin() && toasts.includes("Item cancelled. Customer notified by email."));
 
   signedIn(); reset(); expire.cancelLineItem = 1;
   acting = w.cancelLineItem("acme", 41, "Club tee (M)", 18);
@@ -98,12 +98,12 @@ const EXPIRED = "Session expired — please log in again.";
   await wait(() => /session ended/.test((d.getElementById("cmSubmitErr") || {}).textContent || ""));
   ok("Cancel item, sign-in cancelled: the window is still there with the reason typed", asked && !!confirmWin() && d.getElementById("cmReason").value === "A reason typed before the session ended");
   ok("…it says nothing was cancelled and to sign in; its buttons work again", /^Nothing was cancelled: your session ended\. Press Cancel item again and sign in\.$/.test(d.getElementById("cmSubmitErr").textContent) &&
-    !d.getElementById("cmOk").disabled && !d.getElementById("cmCancel").disabled && sentOf("cancelLineItem").length === 1 && !toasts.some(t => /Item canceled/.test(t)));
+    !d.getElementById("cmOk").disabled && !d.getElementById("cmCancel").disabled && sentOf("cancelLineItem").length === 1 && !toasts.some(t => /Item cancelled/.test(t)));
   d.getElementById("cmOk").click();
   asked = await signIn();
   await acting; await tick();
   ok("…pressing Cancel item again asks to sign in, then cancels with the reason that was typed", asked && sentOf("cancelLineItem").length === 2 &&
-    sentOf("cancelLineItem")[1].reason === "A reason typed before the session ended" && !confirmWin() && toasts.includes("Item canceled. Customer notified by email."));
+    sentOf("cancelLineItem")[1].reason === "A reason typed before the session ended" && !confirmWin() && toasts.includes("Item cancelled. Customer notified by email."));
 
   signedIn(); reset(); refuse = { action: "cancelLineItem", status: 400, message: "That month is closed." };
   acting = w.cancelLineItem("acme", 41, "Club tee (M)", 18);
@@ -115,7 +115,7 @@ const EXPIRED = "Session expired — please log in again.";
     d.getElementById("cmSubmitErr").style.display !== "none" && d.getElementById("cmReason").value === "Out of stock" && !signInBox());
   d.getElementById("cmCancel").click();
   await acting;
-  ok("…Keep it then closes it, and nothing more is sent", !confirmWin() && sentOf("cancelLineItem").length === 1 && !toasts.some(t => /Item canceled/.test(t)));
+  ok("…Keep it then closes it, and nothing more is sent", !confirmWin() && sentOf("cancelLineItem").length === 1 && !toasts.some(t => /Item cancelled/.test(t)));
 
   signedIn(); reset(); gate = { action: "cancelLineItem" };
   { const g = gate;
@@ -127,7 +127,7 @@ const EXPIRED = "Session expired — please log in again.";
     await tick(30);
     ok("while the request is on its way the window can't be closed and a second press sends nothing", !!confirmWin() && d.getElementById("cmOk").disabled && d.getElementById("cmCancel").disabled && sentOf("cancelLineItem").length === 1);
     g.open(); await acting; await tick();
-    ok("…and it closes once the server has answered", !confirmWin() && toasts.includes("Item canceled. Customer notified by email.")); }
+    ok("…and it closes once the server has answered", !confirmWin() && toasts.includes("Item cancelled. Customer notified by email.")); }
 
   // ---------------------------------------------------------------------------------------------------------------
   console.log("\n=== Mark as paid ===");

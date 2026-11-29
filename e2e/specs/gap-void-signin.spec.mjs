@@ -15,13 +15,28 @@
 // Every test makes its own shop, order and user; nothing install-wide is changed.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, openAdmin, navTo, toast, uniq, user, ADMIN, freshIp, slug, signInThroughPage } from "../fixtures.mjs";
+import { test, expect, openAdmin, navTo, toast, uniq, user, ADMIN, freshIp, slug, signInThroughPage, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
 const menu = (page) => page.getByRole("navigation", { name: "Admin" });
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
 // The shop's Orders page, as a real page load.
 const ordersPage = async (page, shop) => {
   if (page.url().startsWith(ADMIN)) await page.goto("about:blank");
@@ -74,7 +89,7 @@ test("Void refuses another user's correct email and password, and Cancel keeps y
     if (r.method() === "POST" && r.url().endsWith("/api/orders") && /"action":"voidOrder"/.test(r.postData() || "")) voids.push(r.postData());
   });
 
-  await actionCell(page, id).getByRole("button", { name: "Void…" }).click();
+  await orderAction(page, actionCell(page, id), "Void…");
   await expect(page.getByText("⚠ Void this order?")).toBeVisible();
   await page.locator("#delReason").fill("Gap test: not to be voided");
   await page.locator("#delConfirm").click();
@@ -108,7 +123,7 @@ test("Void refuses another user's correct email and password, and Cancel keeps y
   await ordersPage(page, shop);
   await expect(page.getByRole("dialog", { name: "Sign in" })).toHaveCount(0);
   await expect(orderRow(page, id)).toBeVisible();
-  await expect(actionCell(page, id).getByRole("button", { name: "Void…" })).toBeVisible();
+  await expectAction(page, actionCell(page, id), "Void…");
   // And the server has it not voided: the owner's own list still has it as open.
   const { orders } = await api("getOrders", { org: shop.orgId });
   const o = orders.find((x) => x.orderId === id);

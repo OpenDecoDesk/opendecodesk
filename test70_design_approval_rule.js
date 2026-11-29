@@ -9,8 +9,8 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 // Design approval only when it's needed: an order needs the customer's design approval
 // only when an active line has FREE-FORM personalization text. No personalization, or text that is
 // one of the product's preset options, skips approval — Mark manufactured then needs digitizing
-// done instead (server stagePrereqError, the client stage dropdown, and the Run Order queue all
-// agree). Run Order with nothing ready lists the orders "Waiting on blanks". Real SQL via sql.js.
+// done instead (server stagePrereqError, the client stage dropdown, and the Run order queue all
+// agree). Run order with nothing ready lists the orders "Waiting on blanks". Real SQL via sql.js.
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src
@@ -89,7 +89,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     const r = await call({ action: "setFulfillmentStage", org: "prime", orderId: "PLAIN", stage: "manufactured" });
     console.log("the real setFulfillmentStage action marks it manufactured without an approval:", r.status === 200 && !!(await lib.getOrderById(d1, "PLAIN")).manufacturedAt);
 
-    console.log("\n=== Run Order queue ===");
+    console.log("\n=== Run order queue ===");
     await order("Q-PLAIN", [line("cap")], { paid: 1, blankOrderedAt: "2026-09-02", blankReceivedAt: "2026-09-03", digitizingCompleteAt: "2026-09-03" });
     await order("Q-PRESET", [line("cap", { personalized: true, persName: "Left side" })], { paid: 1, blankOrderedAt: "2026-09-02", blankReceivedAt: "2026-09-03", digitizingCompleteAt: "2026-09-03" });
     await order("Q-FREE", [line("polo", { personalized: true, persName: "PIPPIN" })], { paid: 1, blankOrderedAt: "2026-09-02", blankReceivedAt: "2026-09-03", digitizingCompleteAt: "2026-09-03" });
@@ -136,7 +136,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     d1._raw.run("UPDATE orders SET paid=1, blankOrderedAt='2026-09-02', blankReceivedAt='2026-09-03' WHERE orderId='D-CAP'");
     console.log("Mark manufactured needs neither approval nor digitizing — just the blanks:", await prereq("D-CAP") === "");
     q = (await lib.getProductionQueue(d1)).map(j => j.orderId);
-    console.log("…and it's on Run Order straight away:", q.includes("D-CAP"));
+    console.log("…and it's on Run order straight away:", q.includes("D-CAP"));
     await order("D-FREE", [line("cap", { personalized: true, persName: "BILBO" })], { paid: 1, blankOrderedAt: "2026-09-02", blankReceivedAt: "2026-09-03" });
     console.log("typed-in text on a product with a design still needs digitizing (the name has to be digitized):", await digi("D-FREE") === true);
     const dFreeOrder = await lib.getOrderById(d1, "D-FREE");
@@ -174,8 +174,10 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     await new Promise(res => setTimeout(res, 150));
     await win.loadAdminScript();
     win.eval('adminKey = "cookie"; adminOrgs = [{orgId:"prime", name:"Example League"}];');
-    const stageOptions = (o) => { const el = win.document.createElement("div"); el.innerHTML = win.adminActionCell({ orgId: "prime", name: "PRIME" }, o);
-      return [...el.querySelectorAll("select option")].map(x => x.value).filter(Boolean); };
+    // The steps the order's menu offers (the Orders list's ⋯ and the board's card menu): orderActionList_'s step items
+    // that can be used now, as the stage dropdown's choices were.
+    const stageOptions = (o) => win.orderActionList_({ orgId: "prime", name: "PRIME" }, o, false)
+      .filter(a => a && a.act === "setOrderStage_" && a.enabled).map(a => a.data.stage);
     const base = { orderId: "X", items: [{ name: "Cap", cancelDate: "" }], paid: true, blankOrderedAt: "d", blankReceivedAt: "d", digitizingCompleteAt: "d" };
     const skip = stageOptions(Object.assign({ needsDesignApproval: false }, base));
     const need = stageOptions(Object.assign({ needsDesignApproval: true }, base));
@@ -198,7 +200,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     await win.renderRunOrder(app);
     await new Promise(res => setTimeout(res, 60));
     const body = win.document.getElementById("roBody");
-    console.log("Run Order with nothing ready shows Waiting on blanks with each order:",
+    console.log("Run order with nothing ready shows Waiting on blanks with each order:",
       /Waiting on blanks \(1\)/.test(body.textContent) && /W-1/.test(body.textContent) && /2 × Polo · L/.test(body.textContent) && /S&S · SS-1/.test(body.textContent));
     console.log("names are escaped, the shop is named, a past expected date is flagged overdue, the order links to its shop:",
       !body.querySelector(".ro-waiting-card i") && /Example League/.test(body.textContent) && /Overdue — expected 1\/1\/2000/.test(body.textContent) &&

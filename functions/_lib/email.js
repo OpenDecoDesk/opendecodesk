@@ -1172,8 +1172,8 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
     <p style="color:#555;margin:0 0 16px">Everything since the last roll-up.${adminUrl ? ` <a href="${escHtml(adminUrl)}">Open the admin panel</a>` : ""}</p>
     ${sec ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:18px;background:#fffbeb">
       <h3 style="margin:0 0 6px;color:#92400e;font-size:16px">🔒 ${plural(sec.count, "failed admin sign-in")}</h3>
-      <p style="margin:0;font-size:14px">${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong 2FA code, between ${escHtml(when(sec.first))} and ${escHtml(when(sec.last))}, from ${escHtml((sec.ips || []).join(", ") || "unknown IPs")}.
-      ${Number(sec.code || 0) > 0 ? "<br><strong>A wrong 2FA code means the password was right — change it if that wasn't you.</strong>" : ""}</p></div>` : ""}
+      <p style="margin:0;font-size:14px">${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong two-step code, between ${escHtml(when(sec.first))} and ${escHtml(when(sec.last))}, from ${escHtml((sec.ips || []).join(", ") || "unknown IPs")}.
+      ${Number(sec.code || 0) > 0 ? "<br><strong>A wrong two-step code means the password was right — change it if that wasn't you.</strong>" : ""}</p></div>` : ""}
     ${issues.length ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:18px;background:#fffbeb">
       <h3 style="margin:0 0 6px;color:#92400e;font-size:16px">⚠️ Problems since the last roll-up</h3>
       <ul style="margin:0;padding-left:18px;font-size:14px">${issues.map(x => `<li><strong>${escHtml(x.label)}: ${Number(x.count)}</strong>
@@ -1243,8 +1243,8 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
   const noticeText = (x) => `  ${when(x.createdAt)}  ${KIND[x.kind] || x.kind}  ${x.orderId} (${orgName(x.orgId)})  ${x.summary}${x.detail ? " — " + x.detail : ""}`;
   const text = [
     issues.length ? "PROBLEMS SINCE THE LAST ROLL-UP\n" + issues.map(x => `  ${x.label}: ${x.count}${(x.samples || []).length ? " — e.g. " + x.samples.join(" · ") : ""}`).join("\n") : "",
-    sec ? `SECURITY: ${plural(sec.count, "failed admin sign-in")} (${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong 2FA code) from ${(sec.ips || []).join(", ") || "unknown IPs"}` +
-      (Number(sec.code || 0) > 0 ? " — a wrong 2FA code means the passphrase was right; change it if that wasn't you." : "") : "",
+    sec ? `SECURITY: ${plural(sec.count, "failed admin sign-in")} (${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong two-step code) from ${(sec.ips || []).join(", ") || "unknown IPs"}` +
+      (Number(sec.code || 0) > 0 ? " — a wrong two-step code means the password was right; change it if that wasn't you." : "") : "",
     urgent.length ? "NEEDS ATTENTION\n" + urgent.map(noticeText).join("\n") : "",
     n ? `${plural(n, "new order")} — ${fmt$(total)}\n\n` + groups.map(g =>
       `${g.name} — ${plural(g.orders.length, "order")}, ${fmt$(g.total / 100)}\n` + g.orders.map(o =>

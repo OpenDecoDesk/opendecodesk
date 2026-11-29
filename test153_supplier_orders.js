@@ -6,7 +6,7 @@ const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 
-// Ordering blanks from a supplier through PromoStandards (migrations/0072): Blanks to Order → Order from SanMar…
+// Ordering blanks from a supplier through PromoStandards (migrations/0072): Blanks to order → Order from SanMar…
 // checks the supplier's parts and stock, places the order with Purchase Order 1.0.0 sendPO, marks the order lines
 // "blanks ordered" with the PO number, and the supplier's Order Shipment Notification turns into blank shipments.
 // Admin only. The supplier's SOAP is recorded below in the shapes of the published WSDLs (SanMar's live ones);
@@ -111,7 +111,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   ok("shipments: Order Shipment Notification queried by PO number (query type 1), each tracking number once", ships.map(s => s.trackingNumber).join() === "1Z999,1Z888" && ships[0].carrier === "UPS" && ships[0].shipDate === "2026-10-22" &&
     calls[0].action === '"getOrderShipmentNotification"' && /<ns:queryType>1<\/ns:queryType><ns:referenceNumber>PO-1<\/ns:referenceNumber>/.test(calls[0].body));
 
-  console.log("\n=== Ordering from Blanks to Order ===");
+  console.log("\n=== Ordering from Blanks to order ===");
   const d1 = await createD1();
   d1._raw.exec(read("testlib/schema-pre-0006.sql"));
   for (const f of fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort()) d1.execFile(read("migrations/" + f));
@@ -144,7 +144,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   await call({ action: "linkVendorConnectionBlanks", id: cid, blankIds: [polo] });
   const bto = await lib.getBlanksToOrder(d1);
   const rowFor = (c, s) => bto.suppliers[0].rows.find(x => x.color === c && x.size === s);
-  ok("Blanks to Order rows say which order lines they're for and which connection their blank uses", rowFor("Black", "S").items.length === 1 && rowFor("Black", "S").vendorConnectionId === cid && rowFor("Navy", "S").vendorPrice === null);
+  ok("Blanks to order rows say which order lines they're for and which connection their blank uses", rowFor("Black", "S").items.length === 1 && rowFor("Black", "S").vendorConnectionId === cid && rowFor("Navy", "S").vendorPrice === null);
 
   for (const a of ["listSupplierOrders", "previewSupplierOrder", "placeSupplierOrder", "checkSupplierOrderShipments", "cancelSupplierOrder"]) {
     const m = await call({ action: a, connectionId: cid, lines: [] }, { role: "manager" }), s = await call({ action: a, connectionId: cid, lines: [] }, { role: "staff" });
@@ -268,7 +268,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   const o4 = await placeOrder([["S", 4, "Black"], ["S", 1, "Navy"]]);
   await w.renderBlanksToOrder(d.getElementById("app"));
   await wait(() => d.querySelector(".bto-supplier"));
-  ok("a manager sees Blanks to Order and Copy list, but no Order button and no supplier orders", d.querySelector(".bto-copy") && !d.querySelector(".bto-order") && !d.getElementById("btoSupplierOrders") && !d.querySelector(".bto-not-orderable") &&
+  ok("a manager sees Blanks to order and Copy list, but no Order button and no supplier orders", d.querySelector(".bto-copy") && !d.querySelector(".bto-order") && !d.getElementById("btoSupplierOrders") && !d.querySelector(".bto-not-orderable") &&
     !sentUi.some(b => b.action === "listSupplierOrders"));
   // A SanMar blank that isn't linked to the connection, needed by an open order.
   const tee = (await lib.createBlank(d1, { name: "Core Tee", productType: "shirt", vendor: "SanMar", brand: "Port & Co", sku: "PC54", color: "", colors: [{ color: "Navy", sizes: sz([["M", 3.5]]) }] })).id;

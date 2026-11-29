@@ -11,7 +11,7 @@
 //     Show all, an unknown or malformed scan, an order with nothing on the Run order opened on Orders; Open order and
 //     Print job ticket on the cards.
 //   - Dates… on an unpaid order (and none for Production, whose setOrderDates the server refuses).
-//   - The menu for Admin and Production: Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, the dropdowns' items in
+//   - The menu for Admin and Production: Home · Run order · Sales ▾ · Leads ▾ · Manage catalog, the dropdowns' items in
 //     order, the phone sheet at 375 px in the same order; Discount codes with no tabs; Email campaigns as its own page and
 //     the old #discounts/campaigns… links sent there; Leads → Email campaigns on the first render after sign-in when the
 //     campaigns page could open (email answered ready), and not without email, with the switch off, or for Production.
@@ -20,7 +20,7 @@
 //   - Transfers in the Inventory menu straight after sign-in with DTF off while some transfer is still in stock.
 // It changes install-wide settings (the business time zone, the decoration types, Global Net 30, the Email campaigns
 // switch), so it runs alone (ALONE in e2e/playwright.config.mjs) and puts every one back at the end.
-import { test, expect, ADMIN, openAdmin, leaveAdmin, waitIdle, toast, callApi, apiContext, slug, uniq } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, leaveAdmin, waitIdle, toast, callApi, apiContext, slug, uniq, openOrderMenu, orderMenu, orderMenuItem, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 import { stubFramePrint, printFrame, framePrints, frameAfterprint } from "../lib/print-frame.mjs";
 
@@ -195,16 +195,19 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   await stubPrint(page);
   await ordersPage(page, S.shop, "2026-02-01");
   const cell = actionCell(page, S.paid);
-  await expect(cell.getByRole("button", { name: "Dates…" })).toBeVisible();
+  // Dates… and Print job ticket are on the order's ⋯ menu.
+  await expect(await orderMenuItem(page, cell, "Dates…")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
   expect(await page.evaluate(() => typeof window.showJobTicket_)).toBe("undefined");   // loaded the first time a ticket is printed
   // The ticket's script can't be loaded (offline): it says so, nothing prints, and the next click tries again.
   await page.route("**/admin-jobticket.js", (route) => route.abort());
-  await cell.getByRole("button", { name: "Print job ticket" }).click();
+  await orderAction(page, cell, "Print job ticket");
   await expect(toast(page)).toContainText("Couldn't load the job ticket");
   expect(await printed(page)).toBe(0);
   await page.unroute("**/admin-jobticket.js");
   const asked = page.waitForRequest(r => r.url().endsWith("/api/orders") && (r.postDataJSON() || {}).action === "getJobTicket");
-  await cell.getByRole("button", { name: "Print job ticket" }).click();
+  await orderAction(page, cell, "Print job ticket");
   expect((await asked).postDataJSON()).toMatchObject({ action: "getJobTicket", orderId: S.paid, org: S.shop.orgId });
   await expect(printFrame(page)).toHaveCount(1);
   await expect.poll(() => printed(page)).toBe(1);
@@ -301,7 +304,7 @@ test("Print job ticket on an order's row: the header, each line with its decorat
     else t.lines = [];
     return route.fulfill({ response: res, json });
   });
-  await actionCell(page, S.paid).getByRole("button", { name: "Print job ticket" }).click();
+  await orderAction(page, actionCell(page, S.paid), "Print job ticket");
   await expect(block.locator(".jt-rush")).toHaveText("RUSH");
   await expect(ticket.locator(".jt-facts th")).toHaveText(["Customer", "Placed", "Due"]);   // orders keep no notes: none shown
   await expect(fact("Due")).toHaveText("—");
@@ -316,7 +319,7 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   await frameAfterprint(page);
   await expect(printFrame(page)).toHaveCount(0);
   shape = "empty";
-  await actionCell(page, S.paid).getByRole("button", { name: "Print job ticket" }).click();
+  await orderAction(page, actionCell(page, S.paid), "Print job ticket");
   await expect(block.locator(".jt-ticket > .jt-muted")).toHaveText("Nothing left to make on this order.");
   await expect.poll(() => printed(page)).toBe(3);
   await frameAfterprint(page);
@@ -331,7 +334,7 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   // A ticket that can't be read says so, and nothing prints.
   await page.route("**/api/orders", (route) => (route.request().postDataJSON() || {}).action === "getJobTicket"
     ? route.fulfill({ status: 404, json: { status: "error", message: "Order not found" } }) : route.fallback());
-  await actionCell(page, S.paid).getByRole("button", { name: "Print job ticket" }).click();
+  await orderAction(page, actionCell(page, S.paid), "Print job ticket");
   await expect(toast(page)).toContainText("Order not found");
   await expect(printFrame(page)).toHaveCount(0);
   expect(await printed(page)).toBe(3);
@@ -422,10 +425,11 @@ test("Print job tickets on the Orders page: three ticked (one downloads only), s
 test("Dates… on an unpaid order: the window opens and saves its due date; Production has no Dates… and the server refuses it", async ({ page, api, as }) => {
   await ordersPage(page, S.shop);
   const cell = actionCell(page, S.unpaid);
-  await expect(cell.getByRole("button", { name: "Mark as paid" })).toBeVisible();
-  const dates = cell.getByRole("button", { name: "Dates…" });
-  await expect(dates).toHaveAttribute("data-need", "orders.details:edit");
-  await expect(cell.getByRole("button", { name: "Print job ticket" })).toBeVisible();
+  await expect(cell.locator(".oa-primary")).toHaveText("Mark as paid");
+  // Dates… and Print job ticket on its ⋯ menu.
+  const dates = await orderMenuItem(page, cell, "Dates…");
+  await expect(dates).toHaveAttribute("data-admin-action", "showOrderDates_");
+  await expect(orderMenu(page).getByRole("menuitem", { name: "Print job ticket", exact: true })).toBeVisible();
   await dates.click();
   const dlg = page.getByRole("dialog", { name: "Dates — " + S.unpaid });
   await expect(dlg).toBeVisible();
@@ -441,8 +445,10 @@ test("Dates… on an unpaid order: the window opens and saves its due date; Prod
   const pp = await as("production");
   await ordersPage(pp, S.shop);
   const pc = actionCell(pp, S.unpaid);
-  await expect(pc.getByRole("button", { name: "Print job ticket" })).toBeVisible();
-  await expect(pc.getByRole("button", { name: "Dates…" })).toHaveCount(0);
+  const pm = await openOrderMenu(pp, pc);
+  await expect(pm.getByRole("menuitem", { name: "Print job ticket", exact: true })).toBeVisible();
+  await expect(pm.getByRole("menuitem", { name: "Dates…", exact: true })).toHaveCount(0);
+  await pp.keyboard.press("Escape");
   const r = await tryApi(await apiContext("production"), "setOrderDates", { org: S.shop.orgId, orderId: S.unpaid, dates: {}, dueDate: "2026-12-31" });
   expect(r).toMatchObject({ status: 403, data: { status: "error", message: NO_ROLE } });
   expect((await api("getOrders", { org: S.shop.orgId })).orders.find(x => x.orderId === S.unpaid).dueDate).toBe("2026-12-24");
@@ -597,7 +603,7 @@ test("Run order cards: Open order goes to the order's row on Orders; Print job t
   await expect(pcard.locator(".ro-ticket-btn")).toBeVisible();
 });
 
-test("the menu for Admin: Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, the dropdowns, and the phone sheet in the same order", async ({ page }) => {
+test("the menu for Admin: Home · Run order · Sales ▾ · Leads ▾ · Manage catalog, the dropdowns, and the phone sheet in the same order", async ({ page }) => {
   await openAdmin(page, "home");
   const row = await rowButtons(page);
   expect(row.slice(0, 2)).toEqual(["home", "runorder"]);
@@ -629,7 +635,7 @@ test("the menu for Admin: Home · Run Order · Sales ▾ · Leads ▾ · Manage 
   await menu.click();
   const sheet = nav(page).locator(".admin-nav-sheet");
   await expect(sheet).toBeVisible();
-  await expect(sheet.locator(".admin-nav-sheet-top button")).toHaveText(["Home", "Run Order"]);
+  await expect(sheet.locator(".admin-nav-sheet-top button")).toHaveText(["Home", "Run order"]);
   const labels = await sheet.locator(".admin-nav-sheet-group > .admin-nav-label").allTextContents();
   expect(labels.slice(0, 2)).toEqual(["Sales", "Leads"]);
   const sheetPages = await sheet.locator("button[data-h]").evaluateAll(els => els.map(e => e.dataset.h));
@@ -639,10 +645,10 @@ test("the menu for Admin: Home · Run Order · Sales ▾ · Leads ▾ · Manage 
   expect(width).toBeLessThanOrEqual(375);
   await sheet.locator('button[data-h="runorder"]').click();
   await expect(page).toHaveURL(/#runorder$/);
-  await expect(nav(page).locator(".admin-nav-current")).toHaveText("Run Order");
+  await expect(nav(page).locator(".admin-nav-current")).toHaveText("Run order");
 });
 
-test("the menu for Production: Run Order right after Home, Sales with what it may open, no Leads; the phone sheet the same", async ({ as }) => {
+test("the menu for Production: Run order right after Home, Sales with what it may open, no Leads; the phone sheet the same", async ({ as }) => {
   const pp = await as("production");
   await openAdmin(pp, "runorder");
   const row = await rowButtons(pp);
@@ -656,7 +662,7 @@ test("the menu for Production: Run Order right after Home, Sales with what it ma
   await openAdmin(pp, "runorder");
   await nav(pp).getByRole("button", { name: "Menu" }).click();
   const sheet = nav(pp).locator(".admin-nav-sheet");
-  await expect(sheet.locator(".admin-nav-sheet-top button")).toHaveText(["Home", "Run Order"]);
+  await expect(sheet.locator(".admin-nav-sheet-top button")).toHaveText(["Home", "Run order"]);
   expect((await sheet.locator(".admin-nav-sheet-group > .admin-nav-label").allTextContents())[0]).toBe("Sales");
   expect(await sheet.locator("button[data-h]").evaluateAll(els => els.map(e => e.dataset.h))).toEqual(row);
 });

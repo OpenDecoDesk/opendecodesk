@@ -28,6 +28,8 @@ test.describe.configure({ mode: "serial" });
 
 const MONTH = (new Date().getFullYear() - 1) + "-08";
 const day = (d) => MONTH + "-" + String(d).padStart(2, "0");
+// The same day as the pages show it (M/D/YYYY).
+const shownDay = (d) => Number(MONTH.slice(5)) + "/" + d + "/" + MONTH.slice(0, 4);
 const CLOSED_MONTH = "2020-10";
 
 test.afterAll(async () => {
@@ -111,7 +113,7 @@ test("a deposit covers one cash payment whole and part of another; the line is m
   await expect(map.locator("[data-k=mode]")).toHaveValue("one");
   await expect(map.locator("[data-k=desc]")).toHaveValue("1");
   await expect(map).toContainText(`2 lines (2 in ${MONTH}), 1 unreadable (rows 3).`);
-  await expect(map.locator("table tr").first()).toContainText(`${day(10)}${D.dep1}$30.00`);
+  await expect(map.locator("table tr").first()).toContainText(`${shownDay(10)}${D.dep1}$30.00`);
   await map.getByRole("button", { name: "Import 2 lines" }).click();
   await expect(toast(page)).toContainText("Imported 2 new lines; 0 matched automatically.");
   await expect(unmatchedHeading(page)).toHaveText("On the statement, not in the books — 2");
@@ -280,7 +282,7 @@ test("a refund is linked to the purchase it refunds; one over what's left of it 
   const orig = dlg.locator("#rfOrig");
   await expect(orig).toHaveValue(String(expense.id));
   await expect(dlg.locator("#rfCat")).toHaveValue(String(office.id));
-  await expect(dlg.locator("#rfNote")).toHaveText(`Original: ${day(5)}, $25.00.`);
+  await expect(dlg.locator("#rfNote")).toHaveText(`Original: ${shownDay(5)}, $25.00.`);
   await dlg.getByRole("button", { name: "Create & match" }).click();
   await expect(dlg).toHaveCount(0);
   await expect(unmatchedHeading(page)).toHaveText("On the statement, not in the books — 1");
@@ -290,7 +292,7 @@ test("a refund is linked to the purchase it refunds; one over what's left of it 
   const ok = dlg.getByRole("button", { name: "Create & match" });
   await expect(orig).toHaveValue(String(expense.id));
   // $7 of the $25 is already refunded: a $20 refund is more than the $18 left — said on the form…
-  await expect(dlg.locator("#rfNote")).toHaveText(`Original: ${day(5)}, $25.00 ($7.00 already refunded). This refund is more than what's left ($18.00).`);
+  await expect(dlg.locator("#rfNote")).toHaveText(`Original: ${shownDay(5)}, $25.00 ($7.00 already refunded). This refund is more than what's left ($18.00).`);
   // No purchase and no category: can't be sent.
   await orig.selectOption("");
   await expect(dlg.locator("#rfNote")).toHaveText("");
@@ -299,7 +301,7 @@ test("a refund is linked to the purchase it refunds; one over what's left of it 
   // The older purchase was in the tax year before: the form says a refund of it is normally other income.
   if (oldListed) {
     await orig.selectOption(String(oldExpense.id));
-    await expect(dlg.locator("#rfNote")).toContainText(`Original: ${oldDate}, $30.00. That purchase was in ${oldDate.slice(0, 4)}. A refund in a later tax year is normally reported as other income`);
+    await expect(dlg.locator("#rfNote")).toContainText(`Original: 12/31/${oldDate.slice(0, 4)}, $30.00. That purchase was in ${oldDate.slice(0, 4)}. A refund in a later tax year is normally reported as other income`);
   }
   await orig.selectOption(String(expense.id));
   await expect(dlg.locator("#rfCat")).toHaveValue(String(office.id));
@@ -384,7 +386,7 @@ test("in a closed month Create… is refused until the month is reopened; an exp
     const kind = dlg.getByLabel("It's a");
     await expect(kind.locator("option")).toHaveText(["Business expense", "Blank purchase (inventory, R&D, personal)", "Owner took money out", "Transfer to another account"]);
     await expect(kind).toHaveValue("expense");
-    await expect(dlg.locator("#rccNote")).toContainText(`Dated ${CLOSED_MONTH}-05, $15.00, in ${account}`);
+    await expect(dlg.locator("#rccNote")).toContainText(`Dated 10/5/2020, $15.00, in ${account}`);
     // No category: nothing is sent and the window stays open.
     let asked = 0;
     const count = (r) => { if (/"action":"createFromStatementLine"/.test(r.postData() || "")) asked++; };

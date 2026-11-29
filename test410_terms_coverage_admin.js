@@ -195,21 +195,26 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   const n30 = () => { const m = modal(); return m && m.querySelector("#n30Form") ? m : null; };
   const n30q = (s) => n30().querySelector(s);
   const closeTerms = async () => { n30q("#n30Cancel").click(); await pause(20); if (confirmBox()) confirmBox().querySelector("#cmOk").click(); await wait(() => !n30()); };
-  { const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = w.adminActionCell(ORG, o); return h; };
+  // What an order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to
+  // stack — the cell itself (adminActionCell) is now one primary action and a ⋯.
+  const actionsHtml = (org, o) => w.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+  { const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = actionsHtml(ORG, o); return h; };
     const has = (h, a) => !!h.querySelector(`[data-admin-action="${a}"]`);
     signInWith(withLevels("admin", { "orders.invoices": "none" }));
-    ok("a role with no access to invoices gets none of the invoice buttons on a cleared order's row, but still Net 30…", !has(cellOf(get(oOk)), "showSendInvoiceModal") && !has(cellOf(get(oOk)), "downloadOrderPdf_") &&
+    ok("a role with no access to invoices gets none of the invoice buttons on a cleared order's actions, but still Net 30…", !has(cellOf(get(oOk)), "showSendInvoiceModal") && !has(cellOf(get(oOk)), "downloadOrderPdf_") &&
       has(cellOf(get(oOk)), "showOrderTerms_"));
     asRoles("admin");
-    ok("…an admin's row has them", has(cellOf(get(oOk)), "showSendInvoiceModal") && has(cellOf(get(oOk)), "downloadOrderPdf_")); }
+    ok("…an admin's actions have them", has(cellOf(get(oOk)), "showSendInvoiceModal") && has(cellOf(get(oOk)), "downloadOrderPdf_")); }
+  // The row's Net 30… and Accept PO are on its ⋯ menu: their markup from the order's actions, put in the document, so a
+  // click goes through the page's own dispatcher as the menu's items do.
   const host = d.createElement("div"); d.body.appendChild(host);
   const place = (html) => { host.innerHTML = html; return host; };
   const btnIn = (action) => host.querySelector(`[data-admin-action="${action}"]`);
-  place(w.adminActionCell(ORG, get(oCheck)));
+  place(actionsHtml(ORG, get(oCheck)));
   reset(); btnIn("showOrderTerms_").click(); await wait(() => !!n30()); await idle();
   ok("clicking a row's Net 30… opens that order's Net 30 window", !!n30() && text(n30().querySelector("[data-dialog-title]")) === "Net 30 — " + oCheck);
   await closeTerms();
-  place(w.adminActionCell(ORG, get(oCheck)));
+  place(actionsHtml(ORG, get(oCheck)));
   reset(); btnIn("acceptOrderPoRow_").click();
   let asked = await answer(false); await idle();
   ok("clicking a row's Accept PO asks about that order's PO, and No sends nothing", /^Accept PO-1002 for order /.test(asked) && asked.includes(oCheck) && of("acceptOrderPo").length === 0);
@@ -243,7 +248,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     await closeTerms();
     w._ordersNet30.club = keep;
     w._ordersCache.club = w._ordersCache.club.filter(x => x.orderId !== "FAKE-ACC"); }
-  { const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = w.adminActionCell(ORG, o); return h; };
+  { const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = actionsHtml(ORG, o); return h; };
     const has = (h, a) => !!h.querySelector(`[data-admin-action="${a}"]`);
     const noStatus = (o, extra) => { const c = Object.assign(copy(o), extra || {}); delete c.poStatus; return c; };
     ok("a row whose order came without a PO status: a typed PO not accepted still gets Accept PO", has(cellOf(noStatus(get(oCheck))), "acceptOrderPoRow_"));

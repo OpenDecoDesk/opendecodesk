@@ -14,7 +14,7 @@
 // Read only role the other specs share is never changed. Every shop, customer and order here is this file's own.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, openAdmin, waitIdle, toast, confirmDialog, signInThroughPage, callApi, apiContext, freshIp, slug, uniq } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, waitIdle, toast, confirmDialog, signInThroughPage, callApi, apiContext, freshIp, slug, uniq, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -70,6 +70,21 @@ const ordersPage = async (page, shop) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
 // The Customers list is up (its heading is hidden on screen, kept for screen readers: the title and the search say it).
 const listShown = async (page) => {
   await expect(page).toHaveTitle(/ — Customers \(Admin\)$/);
@@ -250,8 +265,8 @@ test("Back office: unlinks an order from its customer and links it to another, o
   await ordersPage(sp, shop);
   // A linked order: the name opens the customer, and the button is Unlink customer.
   await expect(orderRow(sp, orderId).locator("a.order-customer-link")).toHaveAttribute("href", "#/customers/" + first);
-  await expect(actionCell(sp, orderId).getByRole("button", { name: "Link to a customer…" })).toHaveCount(0);
-  await actionCell(sp, orderId).getByRole("button", { name: "Unlink customer" }).click();
+  await expectNoAction(sp, actionCell(sp, orderId), "Link to a customer…");
+  await orderAction(sp, actionCell(sp, orderId), "Unlink customer");
   await expect(sp.getByRole("dialog").last()).toContainText(`Take order ${orderId} off its customer's record?`);
   await confirmDialog(sp, "Unlink");
   await expect(toast(sp)).toContainText(`Order ${orderId} is no longer linked to a customer.`);
@@ -259,7 +274,7 @@ test("Back office: unlinks an order from its customer and links it to another, o
   expect((await orderOf(api, shop, orderId)).customerId).toBeNull();
 
   // Unlinked: Link to a customer… finds one, and Link puts the order on their record.
-  await actionCell(sp, orderId).getByRole("button", { name: "Link to a customer…" }).click();
+  await orderAction(sp, actionCell(sp, orderId), "Link to a customer…");
   const form = sp.locator("#pickCustomerForm");
   await expect(form).toBeVisible();
   await expect(form.getByRole("button", { name: "Link", exact: true })).toBeDisabled();
@@ -269,7 +284,7 @@ test("Back office: unlinks an order from its customer and links it to another, o
   await form.getByRole("button", { name: "Link", exact: true }).click();
   await expect(toast(sp)).toContainText(`Order ${orderId} linked to ${otherName}.`);
   await expect(orderRow(sp, orderId).locator("a.order-customer-link")).toHaveAttribute("href", "#/customers/" + other);
-  await expect(actionCell(sp, orderId).getByRole("button", { name: "Unlink customer" })).toBeVisible();
+  await expectAction(sp, actionCell(sp, orderId), "Unlink customer");
   expect((await orderOf(api, shop, orderId)).customerId).toBe(other);
   expect((await api("getCustomer", { id: other })).totals.orderCount).toBe(1);
   expect((await api("getCustomer", { id: first })).totals.orderCount).toBe(0);
@@ -396,8 +411,12 @@ for (const [role, label] of [["production", "Production"], ["viewer", "Read only
     await expect(orderRow(p, looseId).locator("a.order-customer-link")).toHaveCount(0);
     for (const o of [orderId, looseId]) {
       await expect(orderRow(p, o)).toBeVisible();
-      await expect(actionCell(p, o).getByRole("button", { name: /Link to a customer|Unlink customer/ })).toHaveCount(0);
+      await expectNoAction(p, actionCell(p, o), /Link to a customer|Unlink customer/);
+      // Not even hidden: neither the cell nor the ⋯ menu holds the action.
       await expect(actionCell(p, o).locator('[data-admin-action="linkOrderCustomer_"], [data-admin-action="unlinkOrderCustomer_"]')).toHaveCount(0);
+      const m = await openOrderMenu(p, actionCell(p, o));
+      await expect(m.locator('[data-admin-action="linkOrderCustomer_"], [data-admin-action="unlinkOrderCustomer_"]')).toHaveCount(0);
+      await p.keyboard.press("Escape");
     }
     await orderRow(p, orderId).locator("a.order-customer-link").click();
     await expect(p).toHaveURL(new RegExp("#/?customers/" + id + "$"));
@@ -506,7 +525,7 @@ test("A custom role starts without Customers (no button, no page, no Local sale 
       await ordersPage(cp, shop);
       await expect(orderRow(cp, orderId)).toContainText(custName);
       await expect(orderRow(cp, orderId).locator("a.order-customer-link")).toHaveCount(0);
-      await expect(actionCell(cp, orderId).getByRole("button", { name: /Link to a customer|Unlink customer/ })).toHaveCount(0);
+      await expectNoAction(cp, actionCell(cp, orderId), /Link to a customer|Unlink customer/);
       await cp.getByRole("button", { name: "+ Local sale" }).click();
       await expect(cp.locator("#localSaleForm #lsProduct")).toBeVisible();
       await expect(cp.locator("#lsCustomerWrap")).toHaveCount(0);
@@ -564,7 +583,7 @@ test("A custom role starts without Customers (no button, no page, no Local sale 
 
     await ordersPage(cp, shop);
     await expect(orderRow(cp, orderId).locator("a.order-customer-link")).toHaveAttribute("href", "#/customers/" + custId);
-    await expect(actionCell(cp, orderId).getByRole("button", { name: /Link to a customer|Unlink customer/ })).toHaveCount(0);
+    await expectNoAction(cp, actionCell(cp, orderId), /Link to a customer|Unlink customer/);
     // The Local sale form now has the Customer box: a customer picked there goes with the sale.
     await cp.getByRole("button", { name: "+ Local sale" }).click();
     const form = cp.locator("#localSaleForm");

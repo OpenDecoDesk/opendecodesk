@@ -357,9 +357,12 @@ const named = (db, type) => db.q(`SELECT name FROM sqlite_master WHERE type='${t
   sent.length = 0;
   w.location.hash = "#comms"; await w.adminRoute(); await tick(60);
   ok("opening one of those pages says it isn't in the desktop version, and asks the server nothing", !!doc.getElementById("desktopOffPanel") && sent.length === 0);
-  const cell = w.adminActionCell({ orgId: "shop" }, { orderId: "X1", paid: false, items: [{}], balanceDue: 20 });
-  ok("an order has no Send received / Resend email or Send invoice button", /Mark as paid/.test(cell) && !/resendEmail|showSendInvoiceModal/.test(cell));
-  ok("a paid one has no email button either", !/resendEmail/.test(w.adminActionCell({ orgId: "shop" }, { orderId: "X2", paid: true, items: [{}], shippingAddress: { line1: "1 Main" } })));
+  // An order's actions: the pieces its stacked Action cell drew, now on the row's ⋯ menu (orderActionList_ draws both).
+  const actionsOf = (o) => w.orderActionList_({ orgId: "shop" }, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+  const cell = actionsOf({ orderId: "X1", paid: false, items: [{}], balanceDue: 20 });
+  ok("an order has no Send received / Resend email or Send invoice button", /Mark as paid/.test(cell) && !/resendEmail|showSendInvoiceModal/.test(cell) &&
+    /class="[^"]*\boa-primary\b[^"]*"[^>]*data-admin-action="markOrderPaid"/.test(w.adminActionCell({ orgId: "shop" }, { orderId: "X1", paid: false, items: [{}], balanceDue: 20 })));
+  ok("a paid one has no email button either", !/resendEmail/.test(actionsOf({ orderId: "X2", paid: true, items: [{}], shippingAddress: { line1: "1 Main" } })));
   ok("there is nothing to publish", w.publishStateHtml_({ state: "never" }) === "");
   ok("Global settings → Features → Supplier connections: saving turns them on, and file imports work either way", /<strong>Save<\/strong> with this ticked to turn supplier connections on/.test(w.gSuppliersPanelHtml_(false)) &&
     /Importing a supplier's files/.test(w.gSuppliersPanelHtml_(false)) && /id="gSuppliersBody"><div class="admin-summary">/.test(w.gSuppliersPanelHtml_(true)));
@@ -408,7 +411,7 @@ const named = (db, type) => db.q(`SELECT name FROM sqlite_master WHERE type='${t
   ok("…and only from main, run by hand (there is no tag trigger: the version is worked out, not typed)", /"\$GITHUB_REF" != "refs\/heads\/main"/.test(wf) && /exit 1/.test(wf) && !/\n  push:/.test(wf) && !/tags:/.test(wf));
   ok("Local sale has a Ship this order section with the address, carrier and charge", ["lsShip", "lsShipLine1", "lsShipCity", "lsShipZip", "lsShipCarrier", "lsShipService", "lsShipCost"].every(id => adminJs.includes(`id="${id}"`)) && !adminJs.includes('id="lsAddress"'));
   w.eval('siteEdition = ""');
-  ok("…while a cloud install's admin keeps all of them", /resendEmail/.test(w.adminActionCell({ orgId: "shop" }, { orderId: "X1", paid: false, items: [{}], balanceDue: 20 })) && /showSendInvoiceModal/.test(w.adminActionCell({ orgId: "shop" }, { orderId: "X1", paid: false, items: [{}], balanceDue: 20 })) && /Not published yet/.test(w.publishStateHtml_({ state: "never" })));
+  ok("…while a cloud install's admin keeps all of them", /resendEmail/.test(actionsOf({ orderId: "X1", paid: false, items: [{}], balanceDue: 20 })) && /showSendInvoiceModal/.test(actionsOf({ orderId: "X1", paid: false, items: [{}], balanceDue: 20 })) && /Not published yet/.test(w.publishStateHtml_({ state: "never" })));
   ok("the page loads its fonts from this site, not Google", /href="\/vendor\/fonts-1\/fonts\.css"/.test(storefrontPage()) && !/googleapis|gstatic/.test(storefrontPage() + adminJs + read("public/_headers")) && fs.existsSync(__dirname + "/public/vendor/fonts-1/OFL-Fraunces.txt"));
   ok("every font file the stylesheet names is there", (read("public/vendor/fonts-1/fonts.css").match(/url\(([^)]+)\)/g) || []).every(u => fs.existsSync(__dirname + "/public/vendor/fonts-1/" + u.slice(4, -1))));
   w.close();

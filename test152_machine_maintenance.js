@@ -142,7 +142,7 @@ function dsb(records) {
   tasks = (await call({ action: "listMaintenanceTasks", machineId: m1 })).body.tasks;
   ok("30 run minutes later the 30-minute oiling is due; needles 1,000 of 2,500 stitches", tasks.find(t => t.id === tOil).status === "due" && tasks.find(t => t.id === tNeedles).usedStitches === 1000 && tasks.find(t => t.id === tNeedles).status === "ok");
   const ml = (await call({ action: "listMachines" })).body.machines.find(m => m.id === m1);
-  ok("listMachines has the tasks and what's due (for Run Order)", ml.maintenance.length === 2 && ml.maintenanceDue.length === 1 && ml.maintenanceDue[0].name === "Oil the rotary hook");
+  ok("listMachines has the tasks and what's due (for Run order)", ml.maintenance.length === 2 && ml.maintenanceDue.length === 1 && ml.maintenanceDue[0].name === "Oil the rotary hook");
 
   const before = machine(m1);
   const a2 = await order("a");
@@ -333,9 +333,9 @@ function dsb(records) {
   ok("...for the machine in the address", doc.getElementById("mntMachine").value === String(m2) && ![...app.querySelectorAll(".mnt-log")].some(r => /Replaced the hook/.test(r.textContent)));
   ok("the page is in the Production menu and open to workers", w.eval("ADMIN_NAV_GROUPS").find(g => g.label === "Production").items.some(i => i[0] === "maintenance") && pageLowest("#maintenance/3") === "production");
 
-  // Run Order's warning and the abort box.
+  // Run order's warning and the abort box.
   const warn = w.runMaintWarnHtml_({ id: 4, maintenanceDue: [{ name: "Oil the rotary hook", status: "due" }, { name: "Clean <lint>", status: "soon" }] });
-  ok("Run Order warns about maintenance due on the proposed machine (escaped)", /⚠ Oil the rotary hook due/.test(warn) && /Clean &lt;lint&gt; due soon/.test(warn) && /#maintenance\/4/.test(warn)
+  ok("Run order warns about maintenance due on the proposed machine (escaped)", /⚠ Oil the rotary hook due/.test(warn) && /Clean &lt;lint&gt; due soon/.test(warn) && /#maintenance\/4/.test(warn)
     && w.runMaintWarnHtml_({ maintenanceDue: [] }) === "");
   const a7 = await timedRun("a", m1, 3);
   w.eval("window._roCtx = { abortReasons: [] }; window.refreshRunOrder_ = async () => {};");

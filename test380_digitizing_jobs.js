@@ -585,23 +585,33 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== The order window's Digitizing… button ===");
   {
     const o = Object.assign({}, w._ordersCache.acme.find(x => x.orderId === "O-1"), { paid: true });
-    const cell = (role, perms) => { if (perms) signInWith(perms); else asRole(role); const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "acme" }, o); return t.querySelector('[data-admin-action="showOrderDigitizing_"]'); };
+    // What the order offers (orderActionList_ — the row's ⋯ menu is drawn from it): the pieces the Action cell used to
+    // stack, as the role signed in now gets them. The cell itself (adminActionCell) is one primary action and a ⋯.
+    const actionsHtml = (x) => w.orderActionList_({ orgId: "acme" }, x, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+    const cell = (role, perms) => { if (perms) signInWith(perms); else asRole(role); const t = d.createElement("div"); t.innerHTML = actionsHtml(o); return t.querySelector('[data-admin-action="showOrderDigitizing_"]'); };
     const btn = cell("admin");
-    ok("an order's Action cell has a Digitizing… button for the order (data-org, data-order), with its title", !!btn && btn.textContent === "Digitizing…" && btn.dataset.org === "acme" && btn.dataset.order === "O-1" && /outside digitizer/.test(btn.title));
+    ok("an order's actions have a Digitizing… button for the order (data-org, data-order), with its title", !!btn && btn.textContent === "Digitizing…" && btn.dataset.org === "acme" && btn.dataset.order === "O-1" && /outside digitizer/.test(btn.title));
     ok("…Admin, Manager, Back office and Production (read) all get it", ["manager", "staff", "production"].every(r => { const b = cell(r); return !!b && b.textContent === "Digitizing…"; }));
     ok("…a role with no access to Outside digitizing gets none", cell(null, withLevels("admin", { "production.digitizing": "none" })) === null);
     {
       const unpaid = Object.assign({}, o, { paid: false, paidForWork: false, payOnDelivery: false });
       const find = (html, a) => { const t = d.createElement("div"); t.innerHTML = html; return t.querySelector('[data-admin-action="' + a + '"]'); };
       asRole("admin");
-      const ucell = w.adminActionCell({ orgId: "acme" }, unpaid);
+      const ucell = actionsHtml(unpaid);
       const ub = find(ucell, "showOrderDigitizing_");
       ok("an order that isn't paid or cleared for work still has Digitizing… (it is often sent out before payment), with its data and title", !!ub && ub.textContent === "Digitizing…" && ub.dataset.org === "acme" && ub.dataset.order === "O-1" && /outside digitizer/.test(ub.title) && !!find(ucell, "markOrderPaid"));
-      ok("…on an unpaid order Back office and Production (read) get it too, and a role with no access to Outside digitizing gets none", ["manager", "staff", "production"].every(r => { asRole(r); return !!find(w.adminActionCell({ orgId: "acme" }, unpaid), "showOrderDigitizing_"); }) &&
-        (signInWith(withLevels("admin", { "production.digitizing": "none" })), find(w.adminActionCell({ orgId: "acme" }, unpaid), "showOrderDigitizing_") === null));
+      ok("…on an unpaid order Back office and Production (read) get it too, and a role with no access to Outside digitizing gets none", ["manager", "staff", "production"].every(r => { asRole(r); return !!find(actionsHtml(unpaid), "showOrderDigitizing_"); }) &&
+        (signInWith(withLevels("admin", { "production.digitizing": "none" })), find(actionsHtml(unpaid), "showOrderDigitizing_") === null));
       asRole("admin");
     }
-    ok("the button is on the paid orders' Action cell, which is where Dates… and the stage menu are too (an unpaid order's cell offers payment first)", !!btn && !!(() => { const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "acme" }, o); return t.querySelector('[data-admin-action="showOrderDates_"]'); })());
+    ok("the button is among the paid order's actions, which is where Dates… and the steps are too (an unpaid order offers payment first)", !!btn && !!(() => { const t = d.createElement("div"); t.innerHTML = actionsHtml(o); return t.querySelector('[data-admin-action="showOrderDates_"]'); })());
+    {
+      const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "acme" }, o);
+      const pt = d.createElement("div"); pt.innerHTML = w.adminActionCell({ orgId: "acme" }, Object.assign({}, o, { paid: false, paidForWork: false, payOnDelivery: false }));
+      ok("the row's Action cell itself is one primary action and a ⋯ (Digitizing… is on the ⋯ menu, not in the cell); an unpaid order's primary is Mark as paid",
+        t.querySelectorAll(".oa-primary").length === 1 && t.querySelectorAll(".oa-more").length === 1 && !t.querySelector('[data-admin-action="showOrderDigitizing_"]') &&
+        t.querySelector(".oa-more").dataset.order === "O-1" && pt.querySelectorAll(".oa-primary").length === 1 && pt.querySelector(".oa-primary").dataset.adminAction === "markOrderPaid" && !!pt.querySelector(".oa-more"));
+    }
     ok("the button's action is one the page knows (admin.js's action list names showOrderDigitizing_)", typeof w.showOrderDigitizing_ === "function" && /showOrderDigitizing_\(\)\{ showOrderDigitizing_\(this\.dataset\.org,this\.dataset\.order\); \}/.test(adminJs));
   }
 

@@ -37,8 +37,8 @@
   function discountLabel(d) {
     if (!d || d.mode === "none") return "";
     if (d.mode === "shared") return d.label || "";
-    if (d.kind === "amount") return "$" + Number(d.amount || 0).toFixed(2) + " off";
-    return String(Number(d.percent || 0)) + "% off" + (Number(d.maxDiscount) > 0 ? ", up to $" + Number(d.maxDiscount).toFixed(2) : "");
+    if (d.kind === "amount") return adminMoney_(d.amount) + " off";
+    return String(Number(d.percent || 0)) + "% off" + (Number(d.maxDiscount) > 0 ? ", up to " + adminMoney_(d.maxDiscount) : "");
   }
   function discountText(c) {
     const d = c.discount || {};
@@ -152,7 +152,7 @@
             ${c.status === "scheduled" && canEdit() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpUnschedule">Unschedule and edit</button>` : ""}
             ${(c.status === "scheduled" || c.status === "sending") && canSend() ? `<button type="button" class="admin-btn admin-btn-danger" id="cmpCancel">${c.status === "sending" ? "Stop sending" : "Cancel"}</button>` : ""}
             ${canEdit() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpCopy">Copy to a new campaign</button>` : ""}
-            ${!c.startedAt && canSend() && c.status !== "sending" ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpDelete">Delete</button>` : ""}
+            ${!c.startedAt && canSend() && c.status !== "sending" ? `<button type="button" class="admin-btn admin-btn-danger" id="cmpDelete">Delete</button>` : ""}
           </div>
           <h3 class="dc-h">The email</h3>
           <div class="cmp-canvas-wrap"><div class="cmp-canvas" id="cmpPreview"></div></div>
@@ -482,7 +482,7 @@
         + F("Describe it (for screen readers)", `<input type="text" data-k="alt" maxlength="200" value="${esc(b.alt)}">`) + F("Links to (optional)", `<input type="url" data-k="url" value="${esc(b.url)}" placeholder="https://…">`);
       else if (b.t === "spacer") h += F("Height", `<input type="range" data-k="h" min="0" max="40" step="2" value="${esc(b.h == null ? 24 : b.h)}">`);
       if (b.t !== "spacer") h += F("Space around it", `<input type="range" data-k="pad" min="0" max="40" step="2" value="${esc(b.pad == null ? 14 : b.pad)}">`);
-      h += `<button type="button" class="admin-btn admin-btn-secondary cmp-remove" data-remove>Remove block</button>`;
+      h += `<button type="button" class="admin-btn admin-btn-danger admin-btn-sm cmp-remove" data-remove>Remove block</button>`;
       p.innerHTML = h;
       p.oninput = (e) => {
         const k = e.target.dataset && e.target.dataset.k;
@@ -539,7 +539,7 @@
           if (!ps.length) { box.textContent = "This shop has no products to show."; return; }
           box.innerHTML = ps.map((p, i) => {
             const prices = p.flatPrice != null ? [p.flatPrice] : Object.values(p.sizePricing || {}).map(Number).filter(n => n > 0);
-            const price = prices.length ? "$" + Math.min(...prices).toFixed(2) + (prices.length > 1 && Math.max(...prices) > Math.min(...prices) ? "+" : "") : "";
+            const price = prices.length ? adminMoney_(Math.min(...prices)) + (prices.length > 1 && Math.max(...prices) > Math.min(...prices) ? "+" : "") : "";
             const img0 = Array.isArray(p.images) && p.images[0] ? (typeof p.images[0] === "string" ? p.images[0] : (p.images[0].url || "")) : "";
             p._item = { name: p.name, price, image: img0, url: "" };
             return `<label class="cmp-pitem"><input type="checkbox" data-pi="${i}"${picked.has(p.name) ? " checked" : ""}> ${esc(p.name)} <span class="cmp-small">${esc(price)}</span></label>`;

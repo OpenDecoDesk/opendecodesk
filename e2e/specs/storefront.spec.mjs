@@ -2,7 +2,7 @@
 // (check, Venmo, Zelle) with pickup or a delivery fee, the confirmation; a shop that isn't open and an address
 // with no shop; the invoice page a customer opens from the admin's Send invoice link; and the design approval
 // page. The shop and its products are made with the owner's API; everything tested is done through the pages.
-import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -217,7 +217,7 @@ test("invoice: the owner sends it from Orders, the customer opens the link, choo
   expect(order.total).toBe("20.00");
 
   await openOrders(admin);
-  await orderRow(admin, order.orderId).getByRole("button", { name: "Send invoice…" }).click();
+  await orderAction(admin, orderRow(admin, order.orderId), "Send invoice…");   // on the order's ⋯ menu
   const modal = admin.locator(".admin-modal");
   await expect(modal.getByRole("heading", { name: "Send invoice" })).toBeVisible();
   await expect(modal.locator("#siEmail")).toHaveValue("ivy@example.test");

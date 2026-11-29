@@ -4,7 +4,7 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 
 // Barudan .dsb machine files (2026-10), everywhere a Tajima .dst works: accepted as a design version's machine
 // file (server and upload window), read in the browser for needle stops and the thread map, previewed on the
-// Designs screen / Edit colors / Run Order cards. A .dsb is the same 512-byte header as a .dst, then 3-byte
+// Designs screen / Edit colors / Run order cards. A .dsb is the same 512-byte header as a .dst, then 3-byte
 // records: control byte (0x40 = Y negative, 0x20 = X negative; LOW 5 BITS 0 stitch, 1 jump, 7 trim, 8 stop,
 // 9–23 needle change = low − 8, 24 end — written 0xE7…0xF8 or, by some software, 0x87…0x98), then Y, then X.
 // Checked against 14 real .dsb files in the shop's archive: those with a
@@ -76,7 +76,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("picking a thread recolors that stop in the preview", draws.includes("#ffffff"));
 
   console.log("\n=== Every screen that previews a DST takes a DSB ===");
-  ok("the Designs screen, Edit colors and Run Order read every stitch file through the shared reader", !/parseDst_\(await/.test(adminJs) && (adminJs.match(/parseStitchFile_\(/g) || []).length >= 5 &&
+  ok("the Designs screen, Edit colors and Run order read every stitch file through the shared reader", !/parseDst_\(await/.test(adminJs) && (adminJs.match(/parseStitchFile_\(/g) || []).length >= 5 &&
     /canPreviewStitch_\(step\.machineFileName/.test(adminJs) && !/machineFileExt \|\| ""\)\.toLowerCase\(\) [!=]== "dst"/.test(adminJs));
 
   console.log(`\n${fail ? "FAIL" : "PASS"} — ${pass} passed, ${fail} failed`);

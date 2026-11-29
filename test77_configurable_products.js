@@ -118,7 +118,7 @@ const near = (a, b) => Math.abs(a - b) < 0.005;
   r = await call({ action: "getTransferQueue" });
   ok("gone from the queue after made", !r.body.ready.some(c => c.itemId === itemId) && !r.body.waiting.some(c => c.itemId === itemId));
 
-  console.log("\n=== Embroidery option on a configurable line → embroidery Run Order queue ===");
+  console.log("\n=== Embroidery option on a configurable line → embroidery Run order queue ===");
   // A design with a machine file + hoop, an embroidery graphic pointing at it, a configurable product
   // offering it at Front. An order with that pick should show in getProductionQueue as a hooping;
   // a transfer-only configurable line should NOT (it belongs on Run Transfer Sheets).
@@ -139,17 +139,17 @@ const near = (a, b) => Math.abs(a - b) < 0.005;
   d1._raw.run("UPDATE orders SET blankReceivedAt='2026-07-06T00:00:00Z', designApprovedAt='2026-07-06T00:00:00Z', digitizingCompleteAt='2026-07-06T00:00:00Z' WHERE orderId='EMB1'");
   const queue = await lib.getProductionQueue(d1);
   const embJob = queue.find(j => j.orderId === "EMB1");
-  ok("configurable embroidery line appears in the Run Order queue", !!embJob);
+  ok("configurable embroidery line appears in the Run order queue", !!embJob);
   ok("its hooping is the chosen option's design (Crest, left chest, with a machine file)",
     embJob && embJob.steps.length === 1 && embJob.steps[0].designId === designId && embJob.steps[0].machineFileKey === "d/c.dst" && !embJob.steps[0].blocked);
   // A fresh transfer-only configurable order (rag), paid + blank received + not made: it's ready to
-  // run but has no embroidery hooping, so it must be excluded from the embroidery Run Order queue.
+  // run but has no embroidery hooping, so it must be excluded from the embroidery Run order queue.
   const tPriced = await price({ garmentColor: "Navy", locations: { front: { graphicId: gLock, ink: "White" } } });
   await lib.insertOrder(d1, { orderId: "TRANS1", orgId: "colonnade", customerName: "T", contact: "t@x.com", placedAt: "2026-07-05T00:00:00Z" },
     [{ productId: "rag", name: "Raglan", type: "shirt", size: "L", qty: 1, unitPrice: tPriced.unitPrice, config: tPriced.config }]);
   await lib.setOrderPaid(d1, "TRANS1", null, "paid");
   d1._raw.run("UPDATE orders SET blankReceivedAt='2026-07-06T00:00:00Z' WHERE orderId='TRANS1'");
-  ok("a transfer-only configurable line is NOT in the embroidery Run Order queue", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "TRANS1"));
+  ok("a transfer-only configurable line is NOT in the embroidery Run order queue", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "TRANS1"));
 
   console.log("\n=== Edit a configurable line's picks (editOrder reprices + rewrites the snapshot) ===");
   const p3 = await price({ garmentColor: "Navy", locations: { front: { graphicId: gLock, ink: "White" } } });
@@ -172,8 +172,8 @@ const near = (a, b) => Math.abs(a - b) < 0.005;
 
   console.log("\n=== admin.js + storefront wiring ===");
   const a = read("public/admin.js");
-  ok("admin nav + routes: Transfers, Run Order, Graphics",
-    /\["transfers", "Transfers"\]/.test(a) && /\["runorder", "Run Order"\]/.test(a) && /raw === "transfers"/.test(a) &&
+  ok("admin nav + routes: Transfers, Run order, Graphics",
+    /\["transfers", "Transfers"\]/.test(a) && /\["runorder", "Run order"\]/.test(a) && /raw === "transfers"/.test(a) &&
     /raw === "runtransfer"/.test(a) && /graphicsMatch/.test(a) && /location\.hash='#graphics\/'/.test(a));
   ok("admin screens exist", /async function renderTransfers/.test(a) && /async function renderGraphics/.test(a) &&
     /async function renderRunTransfer/.test(a) && /function showReceiveTransferModal_/.test(a) && /function loadProductConfigSection/.test(a) && /function loadOrgTierBox_/.test(a));

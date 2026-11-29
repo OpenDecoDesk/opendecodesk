@@ -6,7 +6,7 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 // Multiple hoopings per piece (migrations/0032): designs with several hoops (on their own / with a
 // typed-in name), products with several designs (run order, one MAIN), a pick list mapped option →
 // design (always its own hooping), typed-in personalization combined with the main design or its
-// own hooping (needs an order-specific design uploaded), and Run Order tracking each hooping's start
+// own hooping (needs an order-specific design uploaded), and Run order tracking each hooping's start
 // and finish separately until the piece is made. Real migrations + db.js + orders.js on sql.js.
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
@@ -175,7 +175,7 @@ const migrationsUpTo = (upTo) => fs.readdirSync(__dirname + "/migrations").filte
       job.steps[1].hoopIds.join() === String(flat) && job.steps[1].machineFileName === "SAMWISE.DST");
     await call(Object.assign({}, shirtBody, { personalizationMode: "combined" }));
 
-    console.log("\n=== Run Order: each hooping started and finished on its own ===");
+    console.log("\n=== Run order: each hooping started and finished on its own ===");
     const m1 = await lib.saveMachine(d1, { name: "M1", needleCount: 12, hoopIds: [capFrame, flat] });
     const m2 = await lib.saveMachine(d1, { name: "M2", needleCount: 15, hoopIds: [flat] });
     const start = (b) => call(Object.assign({ action: "startRun", org: "prime", orderId: "CAP-COACH", itemId: capCoach }, b));
@@ -319,11 +319,13 @@ const migrationsUpTo = (upTo) => fs.readdirSync(__dirname + "/migrations").filte
     const bc = w.document.querySelector(".run-job-card");
     console.log("a hooping waiting on its order design says so, offers the upload and can't start:",
       /Upload the order-specific design for "FRODO"/.test(bc.textContent) && !!bc.querySelector(".run-upload-item-design-btn") && !bc.querySelector(".run-start-btn"));
-    const opts = (o) => { const el = w.document.createElement("div"); el.innerHTML = w.adminActionCell({ orgId: "prime", name: "PRIME" }, o); return [...el.querySelectorAll("select option")]; };
+    // The order's step items (the Orders list's ⋯ menu and the board's card menu), from orderActionList_.
+    const opts = (o) => w.orderActionList_({ orgId: "prime", name: "PRIME" }, o, false).filter(a => a && a.act === "setOrderStage_");
     const waitingOrder = { orderId: "G", items: [{ name: "Shirt", cancelDate: "" }], paid: true, needsDigitizing: true, needsDesignApproval: true, orderDesignsMissing: 1 };
     const os = opts(waitingOrder);
     console.log("the stage menu greys out Digitizing until the upload, saying why:",
-      os.some(x => x.disabled && /digitizing complete — upload the order design first/i.test(x.textContent)) && !os.some(x => x.value === "digitizingComplete"));
+      os.some(x => !x.enabled && x.data.stage === "digitizingComplete" && /digitizing complete/i.test(x.label) && /upload the order design first/i.test(x.why)) &&
+      !os.some(x => x.enabled && x.data.stage === "digitizingComplete"));
     console.log("the Digitizing / Design approved columns flag the missing upload:",
       /Order design<br>not uploaded/.test(w.fulfillmentBadge("", waitingOrder, "designApproved")) && /Order design<br>not uploaded/.test(w.fulfillmentBadge("", waitingOrder, "digitizingComplete")));
     await w.renderDesigns(app, "prime", 5);

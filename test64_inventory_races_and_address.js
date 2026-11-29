@@ -4,7 +4,7 @@ const { createD1 } = require("./testlib/d1-shim.js");
 
 // Inventory races and ship-to addresses:
 //   * Inventory writes are atomic and race-safe: two requests making the same line at the same
-//     moment (double-click, two tabs, Run Order + Orders) consume its blanks ONCE; a double
+//     moment (double-click, two tabs, Run order + Orders) consume its blanks ONCE; a double
 //     "Finish" on a run makes one piece; concurrent receives of one size end with the right stock
 //     and weighted-average cost; a write-off's movement and stock change land together.
 //   * Ship-to addresses are whitelisted and the state must agree with the ZIP (it decides

@@ -162,9 +162,11 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   {
     const refreshed = [];
     aw.refreshOrderRows_ = async (o, ids) => { refreshed.push(o + ":" + ids.join()); };
-    appEl().innerHTML = `<div id="cellBox">${aw.adminActionCell(org, pu1)}</div>`;
+    // The order's actions (orderActionList_, which the row's ⋯ menu is drawn from: the pieces the Action cell used to
+    // stack), put in the page so a click goes through its own button handling.
+    appEl().innerHTML = `<div id="cellBox">${aw.orderActionList_(org, pu1, true).filter(a => a && a.cell === "action").map(a => a.html).join("")}</div>`;
     const btn = appEl().querySelector('[data-admin-action="resendPickupEmail_"]');
-    ok("(the ready order's row has 'Send the pickup email again')", !!btn && btn.dataset.order === "PU-1");
+    ok("(the ready order's actions have 'Send the pickup email again')", !!btn && btn.dataset.order === "PU-1");
     global.__mails.length = 0; sent.length = 0; toasts.length = 0;
     btn.click();
     const asked = await answer(true);
@@ -186,8 +188,8 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     aw.refreshOrderRows_ = async () => {};
   }
   {
-    const opts = (o) => { const dv = ad.createElement("div"); dv.innerHTML = aw.adminActionCell(org, o);
-      return [...dv.querySelectorAll('select[data-admin-change="pickFulfillmentStage_"] option')].map(x => x.value + "=" + x.textContent.trim()); };
+    // The steps an order offers: its setOrderStage_ items (the row's ⋯ menu's steps, which the old stage dropdown offered).
+    const opts = (o) => aw.orderActionList_(org, o, false).filter(a => a && a.act === "setOrderStage_").map(a => a.data.stage + "=" + a.label);
     ok("an order filled from stock: the made step reads 'Pulled from stock'", opts(Object.assign({}, pu3, { allFromStock: true })).includes("manufactured=Pulled from stock"));
     ok("…an ordinary order's made step doesn't", opts(pu3).some(x => /^manufactured=/.test(x)) && !opts(pu3).includes("manufactured=Pulled from stock"));
   }
@@ -322,9 +324,9 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
       ad.querySelectorAll("#srOwnEquip tr").length === 0 && ad.querySelectorAll("#srHomeCosts tr").length === 0 && $("srHomeTotal").value === "" &&
       ad.querySelector('input[name="srHomeMethod"][value="actual"]').checked && !$("srHomeTax").checked);
     const shared = [...ad.querySelectorAll("#srHomeShared tr")].map(tr => [...tr.cells].map(c => text(c)));
-    ok("shared home expenses as the server may send them: a category's other name and cents; an amount that isn't a number as $0.00; no category at all",
+    ok("shared home expenses as the server may send them: a category's other name and cents; an amount that isn't a number as $0.00; no category at all; the date written as the admin writes dates",
       shared.length === 3 && shared[0][1] === "Shared home costs" && shared[0][2] === "$123.45" && shared[0][0] === "" &&
-      shared[1][0] === "2026-10-01" && shared[1][1] === "WaterUtilities" && shared[1][2] === "$0.00" &&
+      shared[1][0] === "10/1/2026" && shared[1][1] === "WaterUtilities" && shared[1][2] === "$0.00" &&
       shared[2][1] === "Gas" && shared[2][2] === "$0.00");
     ok("…and none at all without a home in the answer", JSON.stringify(aw.eval("srSharedOf_(null)")) === "[]");
 

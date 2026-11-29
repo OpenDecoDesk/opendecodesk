@@ -10,7 +10,8 @@ const { createD1 } = require("./testlib/d1-shim.js");
 // admin page (jsdom) against the real orders.js / db.js on sql.js:
 //   orderCustomerId_ / orderCustomerNameHtml_ — a linked order's customer name is a link to the customer's page, in
 //     the table and in the phone cards, for a role that may open Customers; plain text otherwise;
-//   adminActionCell's "Link to a customer…" / "Unlink customer" — who is offered them, and on which orders;
+//   orderActionList_'s "Link to a customer…" / "Unlink customer" (on the row's ⋯ menu; adminActionCell draws one primary
+//     action and the ⋯) — who is offered them, and on which orders;
 //   linkOrderCustomer_ / pickCustomerModal_ / wireCustomerSearch_ / customerLine_ — the dialog: what the search starts
 //     on, typing, the keyboard, pick, Link, Cancel, Escape;
 //   unlinkOrderCustomer_ / setOrderCustomer_ — the question ("Unlink"), the database, the row redrawn, a refusal shown;
@@ -143,7 +144,18 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   // Where the order's customer name is: the table's Customer cell, or the card's heading.
   const nameBox = (id) => cardOf(id) ? cardOf(id).querySelector(".oc-name") : (rowsOf(id)[0] ? rowsOf(id)[0].children[[...d.querySelectorAll("#adminPanel thead th")].findIndex(th => th.textContent === "Customer")] : null);
   const nameLink = (id) => nameBox(id) && nameBox(id).querySelector("a");
-  const inOrder = (id, sel) => cardOf(id) ? cardOf(id).querySelector(sel) : (rowsOf(id).map(tr => tr.querySelector(sel)).find(Boolean) || null);
+  // The row's Action cell holds one primary action and a ⋯ menu; the rest of what the order offers comes from
+  // orderActionList_. An order drawn on the page has its actions (the old cell's pieces, as the page's role sees them now)
+  // put in a scratch box in the document, so its buttons are the page's own markup and a click runs the page's handler.
+  const scratch = () => d.getElementById("t309Actions") || d.body.appendChild(Object.assign(d.createElement("div"), { id: "t309Actions" }));
+  const inOrder = (id, sel) => {
+    if (!cardOf(id) && !rowsOf(id).length) return null;
+    const o = cached(id);
+    if (!o) return null;
+    const box = scratch();
+    box.innerHTML = w.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+    return box.querySelector(sel);
+  };
   const linkBtn = (id) => inOrder(id, '[data-admin-action="linkOrderCustomer_"]');
   const unlinkBtn = (id) => inOrder(id, '[data-admin-action="unlinkOrderCustomer_"]');
   const cached = (id) => (w._ordersCache.acme || []).find(o => o.orderId === id);
@@ -187,7 +199,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   await drawOrders(500);
   ok("…and for a role that may not open Customers every card's name is plain text", !!cardOf("L1") && !d.querySelector("#adminPanel a.order-customer-link") && text(nameBox("L1")) === "Pat <Example>");
 
-  console.log("\n=== Who is offered \"Link to a customer…\" and \"Unlink customer\" (adminActionCell) ===");
+  console.log("\n=== Who is offered \"Link to a customer…\" and \"Unlink customer\" (orderActionList_, adminActionCell) ===");
   signIn("admin");
   await drawOrders();
   ok("an order that isn't linked offers \"Link to a customer…\", and not Unlink", !!linkBtn("U1") && linkBtn("U1").textContent === "Link to a customer…" && !unlinkBtn("U1") &&
@@ -203,11 +215,18 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   signIn("production");
   await drawOrders();
   ok("Production (Customers at read only) is offered neither, on any order", rowsOf("U1").length > 0 && rowsOf("L1").length > 0 &&
+    !linkBtn("U1") && !unlinkBtn("U1") && !linkBtn("L1") && !unlinkBtn("L1") &&
     !d.querySelector('#adminPanel [data-admin-action="linkOrderCustomer_"], #adminPanel [data-admin-action="unlinkOrderCustomer_"]'));
   signIn("admin");
+  await drawOrders();
+  const u1Cell = rowsOf("U1").map(tr => tr.querySelector("td[data-action-td]")).find(Boolean);
+  ok("the row's Action cell itself is one primary action and a ⋯ for the rest (Link is on its menu, not in the cell)",
+    !!u1Cell && u1Cell.querySelectorAll(".oa-cell").length === 1 && u1Cell.querySelectorAll(".oa-primary").length === 1 && u1Cell.querySelectorAll(".oa-more").length === 1 &&
+    u1Cell.querySelector(".oa-more").dataset.adminAction === "openOrderMenu_" && u1Cell.querySelector(".oa-more").getAttribute("aria-label") === "Actions for order U1" &&
+    !u1Cell.querySelector('[data-admin-action="linkOrderCustomer_"], [data-admin-action="unlinkOrderCustomer_"]'));
   await drawOrders(500);
-  ok("on a phone the card has the same buttons: Link on an unlinked order, Unlink on a linked one, neither on a voided or cancelled one",
-    !!linkBtn("U1") && linkBtn("U1").closest(".oc-actions") && !unlinkBtn("U1") && !!unlinkBtn("L1") && !linkBtn("L1") &&
+  ok("on a phone the card offers the same: Link on an unlinked order, Unlink on a linked one, neither on a voided or cancelled one, and its actions are a primary and ⋯",
+    !!linkBtn("U1") && !!cardOf("U1").querySelector(".oc-actions .oa-more") && !unlinkBtn("U1") && !!unlinkBtn("L1") && !linkBtn("L1") &&
     !!cardOf("V2") && !linkBtn("V2") && !unlinkBtn("V1") && !!cardOf("C2") && !linkBtn("C2") && !unlinkBtn("C1"));
 
   console.log("\n=== Link to a customer… : the window (linkOrderCustomer_, pickCustomerModal_) ===");

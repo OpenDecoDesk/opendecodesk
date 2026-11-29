@@ -4,7 +4,7 @@
 //     priced refuses the whole edit before anything is written.
 //   * Users: a role that can do more than yours is neither given nor are its users changed (admin-users.js).
 //   * The send agent: putting a file onto a machine needs Run Edit or Machine files Edit, not Read (agent.js).
-//   * costs.view: the order lists leave out cost of goods and processor fees; Run Order's blanks leave out costs.
+//   * costs.view: the order lists leave out cost of goods and processor fees; Run order's blanks leave out costs.
 //   * Blanks: Edit can't change stock or average cost from the blank form; merging blanks is Full.
 //   * Local sale: Paid needs Payments, Delivered needs the late steps.
 //   * The Dates window: each step's date needs the half of the steps it is in (review #89).
@@ -91,7 +91,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
   ok("…and for an admin every role is", (r.body.roles || []).every(x => x.withinMine === true));
   ok("an admin still gives any role", (await A.users({ action: "setRole", id: viewer.id, role: bookKey }, admin)).status === 200);
 
-  console.log("=== costs.view: the order lists and Run Order's blanks ===");
+  console.log("=== costs.view: the order lists and Run order's blanks ===");
   const lineOf = (body) => ((body.orders || []).find(o => o.orderId === "TST-1001") || { items: [] });
   r = await A.orders({ action: "getOrders", org: "shop1" }, prod);
   let o = lineOf(r.body);
@@ -114,7 +114,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
     INSERT INTO blank_sizes (blankId, color, size, purchasePriceCents, quantity, vendorPriceCents) VALUES (7, 'Navy', 'M', 500, 10, 450);`);
   r = await A.orders({ action: "getBlanks" }, prod);
   const sizeOf = (body) => (((body.blanks || []).find(b => b.id === 7) || { sizes: [] }).sizes[0]) || {};
-  ok("Run Order's blanks for Production carry stock but no average cost or vendor price",
+  ok("Run order's blanks for Production carry stock but no average cost or vendor price",
     r.status === 200 && sizeOf(r.body).quantity === 10 && !("purchasePrice" in sizeOf(r.body)) && !("vendorPrice" in sizeOf(r.body)) &&
     (r.body.blanks.find(b => b.id === 7).colors[0].sizes[0].purchasePrice === undefined));
   r = await A.orders({ action: "getBlanks" }, staff);

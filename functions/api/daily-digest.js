@@ -88,7 +88,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   // Poll blank (garment) shipments with the remaining budget (migrations/0039): stores scan history
   // + updates each shipment's status, which the "Blanks ordered, not yet received" section then
   // shows live. A delivered one queues an owner notice (so it rides the roll-up); never auto-receives.
-  // First, orders placed with a supplier from Blanks to Order (migrations/0072): its shipment notices turn into
+  // First, orders placed with a supplier from Blanks to order (migrations/0072): its shipment notices turn into
   // blank shipments (one supplier call per order, from the same budget, at most 10), so the Shippo check below
   // follows them the same morning.
   // (A failed check spent an unknown share: whatever it may have used, nothing is left for the others.)

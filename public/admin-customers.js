@@ -169,7 +169,7 @@
     let hash = "customers/" + id;
     adminSetHash(hash);
     document.title = adminTitle_("Customer");
-    const crumbs = (label) => ({ crumbs: [{ label: "Customers", hash: "customers" }, { label }] });
+    const crumbs = (label) => ({ crumbs: [{ label: "Customers", hash: "customers" }, { label }], srOnly: true });   // the page shows its own name and ‹ back link
     app.innerHTML = `${adminPageHead_("Customer", crumbs("Customer"))}
       <div class="admin-panel cust-page" id="custPage" style="--org-accent:var(--accent);">${backLink()}<div class="cust-note">Loading…</div></div>`;
     let d;

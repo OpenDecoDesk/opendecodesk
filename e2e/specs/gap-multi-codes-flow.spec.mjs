@@ -22,7 +22,7 @@
 // It changes Global settings → Discount codes for the whole install, so it runs alone (ALONE in
 // e2e/playwright.config.mjs), and puts the rule back as it found it at the end of every test. Every test makes its own
 // shop (each code is for that shop only), customers, orders and codes, with this run's tag in every code.
-import { test, expect, openAdmin, toast, uniq, slug, shopUrl, waitIdle, confirmDialog, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, slug, shopUrl, waitIdle, confirmDialog, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 const TAG = uniq("mc").split(" ")[1].toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -116,7 +116,7 @@ const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).
 async function paymentsWindow(page, shop, orderId) {
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
-  await orderRow(page, orderId).locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, orderRow(page, orderId).locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toBeVisible();
   return pm;

@@ -165,7 +165,10 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
   w.location.hash = "#orders/club";
   await wait(() => !!q(`#app tr[data-order="${oPaid}"]`), 1500); await idle();
   ok("the Orders page lists the seeded orders", !!q(`#app tr[data-order="${oA}"]`));
-  const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = w.adminActionCell({ orgId: "club", name: "Example Club" }, o); return h; };
+  // What an order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to
+  // stack — the cell itself (adminActionCell) is now one primary action and a ⋯.
+  const actionsHtml = (org, o) => w.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+  const cellOf = (o) => { const h = d.createElement("div"); h.innerHTML = actionsHtml({ orgId: "club", name: "Example Club" }, o); return h; };
   const base = w._ordersCache.club.find(o => o.orderId === oA), paidBase = w._ordersCache.club.find(o => o.orderId === oPaid);
   ok("a paid order's actions, for a role that may read invoices: the invoice cell (its receipt PDF button)", paidBase.paid === true && !!cellOf(paidBase).querySelector('[data-admin-action="downloadOrderPdf_"]'));
   signInWith(withLevels("admin", { "orders.invoices": "none" }));

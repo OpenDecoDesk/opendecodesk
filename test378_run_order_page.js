@@ -1,6 +1,6 @@
 process.env.TZ = "UTC";
 // The one Run order page (public/admin.js renderRunOrder) in jsdom, with the real orders.js / db.js on sql.js behind fetch:
-//   the menu (one Run Order button on the desktop row and in the phone sheet), #runtransfer opening it with DTF on;
+//   the menu (one Run order button on the desktop row and in the phone sheet), #runtransfer opening it with DTF on;
 //   the type buttons (All and each enabled type with counts, a switched-off type that still has cards marked, none for a
 //   hidden one) and Order by (Due date, Order date, Customer / shop, Type, Blank with its headings), both remembered in
 //   localStorage (odd_runorder_type, odd_runorder_sort), and still working when the browser keeps nothing;
@@ -154,21 +154,21 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   signIn(admin);
   types(ALL);
 
-  console.log("=== The menu: one Run Order, on the desktop row and in the phone sheet ===");
+  console.log("=== The menu: one Run order, on the desktop row and in the phone sheet ===");
   w.renderAdminNav();
   const navBtns = (root) => [...root.querySelectorAll("button")].map(b => text(b));
-  ok("the desktop menu row has exactly one Run Order button", navBtns(q("#adminNav .admin-nav-row")).filter(t => t === "Run Order").length === 1 && qa('#adminNav .admin-nav-row > button[data-h="runorder"]').length === 1);
-  ok("the phone sheet has exactly one Run Order button, in its top list", qa('#adminNav .admin-nav-sheet-top button[data-h="runorder"]').length === 1 && navBtns(q("#adminNav .admin-nav-sheet-top")).filter(t => t === "Run Order").length === 1);
+  ok("the desktop menu row has exactly one Run order button", navBtns(q("#adminNav .admin-nav-row")).filter(t => t === "Run order").length === 1 && qa('#adminNav .admin-nav-row > button[data-h="runorder"]').length === 1);
+  ok("the phone sheet has exactly one Run order button, in its top list", qa('#adminNav .admin-nav-sheet-top button[data-h="runorder"]').length === 1 && navBtns(q("#adminNav .admin-nav-sheet-top")).filter(t => t === "Run order").length === 1);
   ok("there is no Run Transfer Sheets button anywhere in the menu or the sheet", !/Run Transfer Sheets/.test(text(q("#adminNav"))) && !q('#adminNav [data-h="runtransfer"]'));
   signIn(custom({ "transfer.queue": "read" }));
   w.renderAdminNav();
-  ok("a role with only the transfer queue still gets the one Run Order button (row and sheet)", qa('#adminNav [data-h="runorder"]').length === 2 && !q('#adminNav [data-h="runtransfer"]'));
+  ok("a role with only the transfer queue still gets the one Run order button (row and sheet)", qa('#adminNav [data-h="runorder"]').length === 2 && !q('#adminNav [data-h="runtransfer"]'));
   signIn(custom({ "run.queue": "read", "run.runs": "edit" }));
   w.renderAdminNav();
   ok("a role with only the production queue gets it too", qa('#adminNav [data-h="runorder"]').length === 2);
   signIn(custom({ "home.counts": "read" }));
   w.renderAdminNav();
-  ok("a role with neither queue gets no Run Order button, and the page is not one it can open", qa('#adminNav [data-h="runorder"]').length === 0 && w.adminCanOpen_("runorder") === false && w.adminCanOpen_("runtransfer") === false);
+  ok("a role with neither queue gets no Run order button, and the page is not one it can open", qa('#adminNav [data-h="runorder"]').length === 0 && w.adminCanOpen_("runorder") === false && w.adminCanOpen_("runtransfer") === false);
   signIn(custom({ "transfer.queue": "read" }));
   ok("#runtransfer is open to a transfer-queue role, and #runorder too", w.adminCanOpen_("runtransfer") === true && w.adminCanOpen_("runorder") === true);
   signIn(admin);
@@ -181,7 +181,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("the DTF button is the one that is on", onFilter() === "dtf");
   ok("only DTF cards are listed", same(cards(), ["T1/dtf", "T3/dtf", "T2/dtf"]));
   ok("the choice is remembered as DTF", w.localStorage.getItem("odd_runorder_type") === "dtf");
-  ok("the page is titled Run Order", /Run Order/.test(d.title) && /Run Order/.test(text(q("#app h1, #app .admin-page-head, #app"))));
+  ok("the page is titled Run order", /Run order/.test(d.title) && /Run order/.test(text(q("#app h1, #app .admin-page-head, #app"))));
   ok("renderRunTransfer is the same page with the DTF filter", await (async () => { prefs("all", "due"); await w.renderRunTransfer(app); return onFilter() === "dtf" && !!q("#roBody") && !!q("#roBar"); })());
 
   console.log("\n=== The filter buttons ===");

@@ -164,7 +164,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("…and a product with no design of its own is a warning about making it, not selling it",
     (await (async () => { const nd = ((await lib.getCatalogIssues(d1)).orgs.acme.products || {}); return Object.values(nd).flat().filter(x => x.code === "noDesign").every(x => x.level === "warn" && /not to sell it/.test(x.text)); })()));
   const plan = lib.planHoopings_({ hoopNames: {}, designs: {}, itemDesigns: {}, itemDesignsAt: {} }, { itemId: 1, configurable: true, config: { locations: [{ location: "loc" + lc, label: "Left chest", kind: "embroidery", designId: null, graphicName: "Plain crest", graphicId: bareG }] } });
-  ok("an order for it shows on Run Order as blocked until a stitch file is linked (it used to be dropped silently)",
+  ok("an order for it shows on Run order as blocked until a stitch file is linked (it used to be dropped silently)",
     plan.length === 1 && /No stitch file linked to “Plain crest”/.test(plan[0].blocked));
 
   console.log("\n=== Adding blanks from the wizard ===");

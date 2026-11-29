@@ -82,7 +82,7 @@ function open(forced, answers) {
   ok("a setup key the server no longer takes is said in the window's own line", /setup key/.test(p.$("tfa-error").textContent) && p.$("tfa-password-error").textContent === "");
   await p.w.submit2FAActivate();
   ok("with the right password and code: the recovery codes, then the panel shows two-step on", p.seen.codes && p.seen.codes.length === 1 && p.seen.panel === true && p.seen.stepDone === null &&
-    p.seen.toasts.join() === "Two-factor authentication is now active.");
+    p.seen.toasts.join() === "Two-step sign-in is on.");
   ok("the password was sent each time, exactly as typed", p.activates().length === 4 && p.activates().slice(1).every(b => b.current === "the right password"));
 
   console.log("\n=== The step owed at sign-in: no password box ===");

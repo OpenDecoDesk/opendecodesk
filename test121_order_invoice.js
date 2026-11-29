@@ -395,7 +395,10 @@ const plain = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace(/&am
   let cell = aw.invoiceCell_(org, await fresh(A1));
   console.log("an unpaid order has a 'Send invoice…' button:", /Send invoice…/.test(cell) && !/Invoice sent/.test(cell));
   console.log("a paid order doesn't:", !/invoice/i.test(aw.invoiceCell_(org, await fresh(paidSale))));
-  console.log("the button is in every order's action cell:", /Send invoice…/.test(aw.adminActionCell(org, await fresh(A1))));
+  // The Action cell shows one primary and a ⋯; Send invoice… is among the order's actions (orderActionList_, which the
+  // ⋯ menu draws), where the stacked cell had it.
+  console.log("the button is among every order's actions (the row's ⋯ menu):",
+    aw.orderActionList_(org, await fresh(A1), true).some(a => a && a.cell === "action" && /Send invoice…/.test(a.html) && a.act));
   aw._ordersCache = { club: [await fresh(A1)] };
   try { aw.showSendInvoiceModal("club", A1); } catch (e) { console.error("showSendInvoiceModal threw:", e); }
   console.log("the window is pre-filled with the customer's email and offers the delivery choice:", adoc.getElementById("siEmail").value === (await fresh(A1)).contact && adoc.getElementById("siDelivery").checked === true);

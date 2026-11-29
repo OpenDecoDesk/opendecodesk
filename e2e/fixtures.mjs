@@ -176,6 +176,33 @@ export async function navTo(page, menu, item) {
 // The toast the app shows after most actions.
 export const toast = (page) => page.locator("#toastRegion");
 
+// ---- An order's actions on the Orders list (admin.js adminActionCell) -------------------------------------------
+// A row (or a phone card) shows the order's state, ONE primary action (Mark as paid, Complete, or its next step) and a ⋯
+// button that opens the board's order menu (admin-board-moves.js openListMenu) with everything else. `scope` is the row,
+// its Action cell or the card.
+export const orderMenu = (page) => page.locator(".bd-menu").last();
+export async function openOrderMenu(page, scope) {
+  await scope.locator(".oa-more").first().click();
+  await expect(orderMenu(page)).toBeVisible();
+  return orderMenu(page);
+}
+// The menu item `name` (a string or RegExp) of the order's ⋯ menu, opened from `scope`; a submenu item when `under` is
+// given (the item that opens it, e.g. "💰 Payments" or "Cancel a line").
+export async function orderMenuItem(page, scope, name, under) {
+  const m = await openOrderMenu(page, scope);
+  if (under) {
+    await m.getByRole("menuitem", { name: under, exact: typeof under === "string" }).click();
+    return orderMenu(page).getByRole("menuitem", { name, exact: typeof name === "string" });
+  }
+  return m.getByRole("menuitem", { name, exact: typeof name === "string" });
+}
+// Runs the order's action `name`: the row's primary button when that's the one, else the ⋯ menu's item.
+export async function orderAction(page, scope, name, under) {
+  const primary = scope.locator(".oa-primary").filter({ hasText: name });
+  if (!under && await primary.count()) { await primary.first().click(); return; }
+  await (await orderMenuItem(page, scope, name, under)).click();
+}
+
 // The app's own confirm window: click its button.
 export async function confirmDialog(page, buttonName) {
   const dlg = page.getByRole("dialog").last();

@@ -73,7 +73,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
       [{ productId: "cap", name: "Cap", type: "cap", size: "OSFA", qty: 1, unitPrice: 25, personalized: true, persName: "COACH" }]);
     d1._raw.run("UPDATE orders SET paid=1, blankReceivedAt='2026-09-03' WHERE orderId='L2-1'");
     const job = (await lib.getProductionQueue(d1)).find(j => j.orderId === "L2-1");
-    console.log("Run Order runs the shared closure design for the other shop's order:",
+    console.log("Run order runs the shared closure design for the other shop's order:",
       !!(job && job.steps.length === 2 && job.steps[1].designName === "Closure COACH" && job.steps[1].machineFileName === "COACH.DST"));
 
     console.log("\n=== One design, edited once ===");

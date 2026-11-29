@@ -396,16 +396,18 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     let [pu1, pu2, pu3, sh1] = await byId(["PU-1", "PU-2", "PU-3", "SH-1"]);
     ok("(the three without an address are pickup orders, paid; the fourth ships)", pu1.pickup === true && pu3.pickup === true && sh1.pickup === false && pu1.paid === true && sh1.paid === true);
     const org = { orgId: "club", name: "Example Club" };
-    const cell = (o) => { const d = ad.createElement("div"); d.innerHTML = aw.adminActionCell(org, o); return d; };
+    // What an order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to
+    // stack, and the steps (setOrderStage_ items — the menu's step items, which the old stage dropdown offered).
+    const cell = (o) => { const d = ad.createElement("div"); d.innerHTML = aw.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join(""); return d; };
+    const steps = (o) => aw.orderActionList_(org, o, false).filter(a => a && a.act === "setOrderStage_");
     // The later steps' choices (the early ones — digitizing, design — come and go with the order's needs).
-    const stageOpts = (o) => [...cell(o).querySelectorAll('select[data-admin-change="pickFulfillmentStage_"] option')].filter(x => ["", "qaPacked", "readyForPickup", "shipped", "delivered"].includes(x.value))
-      .map(x => x.value + "=" + x.textContent.trim());
-    ok("a pickup order after QA: the stage menu offers Ready for pickup and Picked up, never Shipped", JSON.stringify(stageOpts(pu1)) === JSON.stringify(["=— Stage —", "readyForPickup=Ready for pickup", "delivered=Picked up"]));
-    ok("an order that ships, after QA: Shipped and Delivered, no Ready for pickup", JSON.stringify(stageOpts(sh1)) === JSON.stringify(["=— Stage —", "shipped=shipped", "delivered=delivered"]));
-    ok("a pickup order not QA'd yet: QA and packed only, no Ready for pickup", JSON.stringify(stageOpts(pu3)) === JSON.stringify(["=— Stage —", "qaPacked=QA and packed"]));
+    const stageOpts = (o) => steps(o).filter(a => ["qaPacked", "readyForPickup", "shipped", "delivered"].includes(a.data.stage)).map(a => a.data.stage + "=" + a.label + (a.enabled ? "" : " (off)"));
+    ok("a pickup order after QA: the steps offered are Ready for pickup and Picked up, never Shipped", JSON.stringify(stageOpts(pu1)) === JSON.stringify(["readyForPickup=Mark ready for pickup", "delivered=Mark picked up"]));
+    ok("an order that ships, after QA: Shipped and Delivered, no Ready for pickup", JSON.stringify(stageOpts(sh1)) === JSON.stringify(["shipped=Mark shipped", "delivered=Mark delivered"]));
+    ok("a pickup order not QA'd yet: QA and packed only, no Ready for pickup", JSON.stringify(stageOpts(pu3)) === JSON.stringify(["qaPacked=Mark QA and packed"]));
     ok("not ready yet: no 'Send the pickup email again'", !cell(pu1).querySelector('[data-admin-action="resendPickupEmail_"]'));
     aw.eval(roles.asRole("production"));
-    ok("Production (made → packed → out) gets Ready for pickup too", stageOpts(pu1).includes("readyForPickup=Ready for pickup") && roles.may("production", "setFulfillmentStage"));
+    ok("Production (made → packed → out) gets Ready for pickup too", stageOpts(pu1).includes("readyForPickup=Mark ready for pickup") && roles.may("production", "setFulfillmentStage"));
     aw.eval(roles.asRole("admin"));
 
     // The orders page itself.
@@ -414,19 +416,26 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     ok("the bulk bar has '→ Ready for pickup', between QA & packed and Shipped, saying it's for pickup orders and emails them",
       !!bulkBtn && bulkBtn.textContent.trim() === "→ Ready for pickup" && /Pickup orders only/.test(bulkBtn.title) &&
       bulkBtn.previousElementSibling.dataset.stage === "qaPacked" && bulkBtn.nextElementSibling.dataset.stage === "shipped");
+    const pageOrder = (id) => ((aw._ordersCache || {}).club || []).find(x => x.orderId === id);
     ok("the page's own order rows have the pickup choices (from the orders the server sent)",
-      [...ad.querySelectorAll('tr[data-order="PU-1"] select[data-admin-change="pickFulfillmentStage_"] option')].some(o => o.value === "readyForPickup"));
+      !!ad.querySelector('tr[data-order="PU-1"]') && !!pageOrder("PU-1") && steps(pageOrder("PU-1")).some(a => a.data.stage === "readyForPickup" && a.enabled));
+    { const td = ad.querySelector('tr[data-order="PU-1"] td[data-action-td]');
+      ok("…and the row itself shows one primary action and a ⋯ for the rest, no stage dropdown", !!td && td.querySelectorAll(".oa-primary").length === 1 && td.querySelectorAll(".oa-more").length === 1 &&
+        td.querySelector(".oa-more").dataset.order === "PU-1" && !td.querySelector("select")); }
 
-    // Mark ready, from the row's menu.
+    // Mark ready, from the row's menu: its Mark ready for pickup item (the order's setOrderStage_ markup, put in the
+    // document so the click goes through the page's own dispatcher, as the menu's items do).
     const asked = []; let answer = new Date(NOW).toISOString();
     aw.askWhen_ = async (m) => { asked.push(m); return answer; };
     const refreshed = [];
     const realRefresh = aw.refreshOrderRows_;
     aw.refreshOrderRows_ = async (o, ids) => { refreshed.push(ids.join()); return realRefresh(o, ids); };
     global.__mails.length = 0; toasts.length = 0; sent.length = 0;
-    const sel = ad.querySelector('tr[data-order="PU-1"] select[data-admin-change="pickFulfillmentStage_"]');
-    sel.value = "readyForPickup"; fire(sel, "change");
+    const stepHost = ad.createElement("div"); ad.body.append(stepHost);
+    stepHost.innerHTML = steps(pageOrder("PU-1")).find(a => a.data.stage === "readyForPickup").html;
+    stepHost.querySelector('[data-admin-action="setOrderStage_"][data-stage="readyForPickup"]').click();
     await wait(() => sent.some(b => b.action === "setFulfillmentStage")); await pause(100);
+    stepHost.remove();
     ok("it asks when, saying the customer gets the pickup email unless it's switched off", asked[0] === "Mark order PU-1 as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off in Global settings → Customer emails).");
     ok("…sends the stage with that time", lastSent("setFulfillmentStage").stage === "readyForPickup" && lastSent("setFulfillmentStage").at === new Date(NOW).toISOString());
     ok("…says 'Marked ready for pickup.'", toasts.some(x => x.m === "Marked ready for pickup." && !x.bad));
@@ -438,7 +447,7 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     const del = ad.querySelector('tr[data-order="PU-1"] td[data-stage-td="deliveredAt"]');
     ok("the Delivered cell reads 'Ready for pickup 11/16/2026' until it's picked up", !!del && del.textContent.trim() === "Ready for pickup 11/16/2026" && /not picked up yet/.test(del.querySelector("span").title));
     let resend = cell(pu1).querySelector('[data-admin-action="resendPickupEmail_"]');
-    ok("'Send the pickup email again' is on the row now, saying when it was last sent", !!resend && resend.textContent === "Send the pickup email again" &&
+    ok("'Send the pickup email again' is among the order's actions now, saying when it was last sent", !!resend && resend.textContent === "Send the pickup email again" &&
       /^Last sent /.test(resend.title) && resend.dataset.need === "orders.invoices:edit");
     ok("…'Not sent yet' when no email went", /Not sent yet/.test(cell(Object.assign({}, pu1, { readyEmailAt: null })).querySelector('[data-admin-action="resendPickupEmail_"]').title));
     ok("…none once picked up, voided, a test, or with no email on this install", !cell(Object.assign({}, pu1, { deliveredAt: t })).querySelector('[data-admin-action="resendPickupEmail_"]') &&
@@ -450,7 +459,7 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     aw.eval(roles.asRole("staff"));
     ok("…Back office has it", !!cell(pu1).querySelector('[data-admin-action="resendPickupEmail_"]') && roles.may("staff", "resendEmail"));
     aw.eval(roles.asRole("admin"));
-    ok("ready: the menu now offers only Picked up", JSON.stringify(stageOpts(pu1)) === JSON.stringify(["=— Stage —", "delivered=Picked up"]));
+    ok("ready: the steps now offer only Picked up", JSON.stringify(stageOpts(pu1)) === JSON.stringify(["delivered=Mark picked up"]));
 
     // Send it again.
     const confirms = []; let yes = false;

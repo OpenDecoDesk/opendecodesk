@@ -220,7 +220,7 @@ test("Start an order for… a vendor with no free shipping builds a list without
   await page.getByRole("combobox", { name: "Vendor to start an order for" }).selectOption(vendor);
   await page.locator("#btoStartBtn").click();
   const dlg = fsWindow(page, vendor);
-  await expect(dlg).toContainText(`${vendor} has no free shipping set — set it on Blanks to Order (Set free shipping…), or use this window to build an order list.`);
+  await expect(dlg).toContainText(`${vendor} has no free shipping set — set it on Blanks to order (Set free shipping…), or use this window to build an order list.`);
   // The vendor's restock is the starting point; the tally has no goal to measure against.
   await expect(dlg.locator("#fsLines tbody tr")).toHaveCount(1);
   await expect(dlg.locator("#fsLines")).toContainText(blank);

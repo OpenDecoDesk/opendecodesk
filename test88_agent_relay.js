@@ -152,7 +152,7 @@ const browser = (op, body, o) => call(op, body, { agent: false, ...(o || {}) });
   console.log("Machines-only read role can't read a file off a machine (403):", await asA(machinesOnly, READ) === 403);
   console.log("…nor list a machine's files (403):", await asA(machinesOnly, LIST) === 403);
   console.log("a run-only role can't read a file off a machine (403):", await asA(runOnly, READ) === 403);
-  console.log("…but still lists a machine's files (Run Order's Resend label):", await asA(runOnly, LIST) === 200);
+  console.log("…but still lists a machine's files (Run order's Resend label):", await asA(runOnly, LIST) === 200);
   console.log("Machine files read lists and reads:", await asA(filesRead, LIST) === 200 && await asA(filesRead, READ) === 200);
   console.log("…but can't delete a machine's file (403):", await asA(filesRead, { type: "delete", machineIp: "192.168.1.60", fileName: "A.001" }) === 403);
   console.log("the built-in Production role lists and reads:", await asA(R.DEFAULT_ROLES.production, LIST) === 200 && await asA(R.DEFAULT_ROLES.production, READ) === 200);

@@ -289,7 +289,7 @@
     adminSetHash(hash);
     document.title = adminTitle_("Quote");
     decoAsked = null;   // the settings may have changed since the last quote was opened
-    const crumbs = (label) => ({ crumbs: [{ label: "Quotes", hash: "quotes" }, { label }] });
+    const crumbs = (label) => ({ crumbs: [{ label: "Quotes", hash: "quotes" }, { label }], srOnly: true });   // the page shows its own name and ‹ back link
     app.innerHTML = `${adminPageHead_("Quote", crumbs("Quote"))}
       <div class="admin-panel cust-page qt-page" id="qtPage" style="--org-accent:var(--accent);">${backLink()}<div class="cust-note">Loading…</div></div>`;
     let d;
@@ -420,7 +420,7 @@
         <td class="cust-num">${adminMoneyOr_(it.lineTotal)}</td>
         ${editable ? `<td class="qt-line-acts">
           <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" data-qt-edit="${i}" aria-label="Change ${escapeHtml(what)}">Change</button>
-          <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" data-qt-remove="${i}" aria-label="Remove ${escapeHtml(what)}">Remove</button></td>` : ""}
+          <button type="button" class="admin-btn admin-btn-danger admin-btn-sm" data-qt-remove="${i}" aria-label="Remove ${escapeHtml(what)}">Remove</button></td>` : ""}
       </tr>`;
     }
     function paintLines() {

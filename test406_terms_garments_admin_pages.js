@@ -349,7 +349,10 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     w.workCleared_(get(oOk)) === true && w.workCleared_(get(oCheck)) === false && w.workCleared_(get(oNoPo)) === false && w.workCleared_({ net30: true, poNumber: " ", poAcceptedAt: "t" }) === false);
   ok("an accepted PO lets a delivered order be completed while it's still owed; a PO to check doesn't",
     w.canCompleteOrder(Object.assign({}, get(oOk), { deliveredAt: "t" })) === true && w.canCompleteOrder(Object.assign({}, get(oCheck), { deliveredAt: "t" })) === false);
-  const cellOf = (o, org = ORG) => { const h = d.createElement("div"); h.innerHTML = w.adminActionCell(org, o); return h; };
+  // What an order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to
+  // stack — the cell itself (adminActionCell) is now one primary action and a ⋯.
+  const actionsHtml = (org, o) => w.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+  const cellOf = (o, org = ORG) => { const h = d.createElement("div"); h.innerHTML = actionsHtml(org, o); return h; };
   const btn = (h, action) => h.querySelector(`[data-admin-action="${action}"]`);
   ok("no PO yet: Net 30… (titled “This order's Net 30 terms…”), no Accept PO", !!btn(cellOf(get(oNoPo)), "showOrderTerms_") && !btn(cellOf(get(oNoPo)), "acceptOrderPoRow_") &&
     btn(cellOf(get(oNoPo)), "showOrderTerms_").title === "This order's Net 30 terms: its PO, days and due date" && btn(cellOf(get(oNoPo)), "showOrderTerms_").dataset.need === "orders.terms:edit");

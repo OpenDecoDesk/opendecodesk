@@ -8,7 +8,7 @@
 //                                               part's quantity-1 price
 //   Media Content 1.1.0 getMediaContent (Image) → each part's / color's image URLs and their view
 //   Inventory 2.0.0 getInventoryLevels         → each part's quantity available (all warehouses)
-//   Purchase Order 1.0.0 sendPO                → places an order for blank parts (Blanks to Order)
+//   Purchase Order 1.0.0 sendPO                → places an order for blank parts (Blanks to order)
 //   Order Shipment Notification 1.0.0          → the tracking numbers of an order placed here
 // fetchVendorProduct() returns the same vendor-product shape as a vendor's download file (db.js
 // cleanVendorProduct_), so it goes through the same review window (planVendorBlanks / applyVendorBlanks).

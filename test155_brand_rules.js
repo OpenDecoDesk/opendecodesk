@@ -150,10 +150,10 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   ok("…and can't be done twice", (await call({ action: "revokeBrandApproval", id: approvals[0].id, note: "again" })).status === 409);
   for (const a of (await call({ action: "listBrandApprovals", org: "acme" })).body.approvals.filter(a => !a.revokedAt)) await call({ action: "revokeBrandApproval", id: a.id, note: "reset" });
 
-  console.log("\n=== Blanks to Order and Order from SanMar ===");
+  console.log("\n=== Blanks to order and Order from SanMar ===");
   const bto = await lib.getBlanksToOrder(d1);
   const ctRow = bto.suppliers[0].rows.find(x => x.blankId === ct);
-  ok("Blanks to Order rows carry the brand rule and each product's approval", ctRow.brandRule.brand === "Carhartt" && ctRow.brandRule.threshold === 100 && ctRow.approvals["acme|hood"] === false && ctRow.approvals["acme|plain"] === false);
+  ok("Blanks to order rows carry the brand rule and each product's approval", ctRow.brandRule.brand === "Carhartt" && ctRow.brandRule.threshold === 100 && ctRow.approvals["acme|hood"] === false && ctRow.approvals["acme|plain"] === false);
   r = await call({ action: "saveVendorConnection", companyCode: "SanMar", name: "SanMar", endpoints: URLS, credentials: { id: "u", password: "p" } });
   const cid = r.body.id;
   await call({ action: "linkVendorConnectionBlanks", id: cid, blankIds: [ct, tee] });
@@ -233,7 +233,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   const pills = w.brandReviewPills_({ brandReview: [{ brand: "Carhartt", style: "CT104", blank: "Hoodie", pieces: 120, threshold: 100, approved: false }, { brand: "Nike", style: "NKX", blank: "Polo", pieces: 200, threshold: 100, approved: true }] });
   ok("the Orders pill: ⚠ Supplier review for an unapproved style, ✓ approved for an approved one", /⚠ Supplier review: Carhartt CT104 ×120/.test(pills) && /✓ Nike approved/.test(pills) && !/SanMar/.test(pills));
   const note = w.brandApprovalNeededHtml_([{ blankId: 1, blank: "Hoodie", sku: "CT104", toOrder: 120, brandRule: { brand: "Carhartt", threshold: 100 }, approvals: { "acme|hood": false } }]);
-  ok("Blanks to Order: a style over its large quantity without approval is named under the table", /Needs the supplier's logo approval before ordering: Carhartt CT104 ×120/.test(note) &&
+  ok("Blanks to order: a style over its large quantity without approval is named under the table", /Needs the supplier's logo approval before ordering: Carhartt CT104 ×120/.test(note) &&
     w.brandApprovalNeededHtml_([{ blankId: 1, blank: "H", sku: "CT104", toOrder: 120, brandRule: { brand: "Carhartt", threshold: 100 }, approvals: { "acme|hood": null } }]) === "");
   const box = d.createElement("div"); box.id = "prodFormBrandApprovals"; d.body.appendChild(box);
   await w.loadBrandApprovalBox_("acme", { productId: "hood" }, ["Carhartt"]);

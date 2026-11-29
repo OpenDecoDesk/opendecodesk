@@ -317,8 +317,8 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
       io.asked.filter(q => ["stripe", "shippo", "turnstile", "access", "domains", "agent"].includes(q.id)).every(q => /\[y\/N\]/.test(q.question)) && /Enter to skip/.test(io.asked.find(q => q.id === "email").question));
     ok("Access, answered with Enter, was skipped and set nothing", !("ACCESS_AUD" in t.vars) && !result.chosen.includes("access"));
     ok("the business name and owner email were sent as one statement", st.sql.length === 1 && st.sql[0].includes('"name":"Thread & Needle"') && st.sql[0].includes('"ownerEmail":"owner@myshop.com"'));
-    ok("the to-do list covers signing in, 2FA, the setup status, the sending domain, the Stripe webhook address and its events, and the first shop",
-      /Open https:\/\/admin\.myshop\.com and sign in/.test(text) && /Security \(2FA\)/.test(text) && /Setup status/.test(text) && /Verify myshop\.com as a sending domain/.test(text) &&
+    ok("the to-do list covers signing in, two-step sign-in, the setup status, the sending domain, the Stripe webhook address and its events, and the first shop",
+      /Open https:\/\/admin\.myshop\.com and sign in/.test(text) && /Settings → Two-step sign-in/.test(text) && /Setup status/.test(text) && /Verify myshop\.com as a sending domain/.test(text) &&
       text.includes("https://admin.myshop.com/api/stripe-webhook") && S.STRIPE_WEBHOOK_EVENTS.every(ev => text.includes(ev)) && /paste its signing secret/.test(text) && /Create your first shop/.test(text) && /attached automatically/.test(text));
     ok("…and doesn't nag about the images bucket, which was given", !/Make the images bucket/.test(text));
     ok("…and says which payload format Stripe's webhook needs", /If it asks for a payload format, choose Snapshot/.test(text));

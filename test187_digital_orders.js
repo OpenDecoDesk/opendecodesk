@@ -7,9 +7,10 @@ const { ADMIN_ORIGIN, shopOrigin } = require("./testlib/hosts.js");
 //     off; checkout refuses one with no file still in a cart; its product lists the problem (getCatalogIssues).
 //   * an order of only downloads has no stages: received → paid → completed. The server refuses every make / pack /
 //     ship stage for it (stagePrereqError) and completes it once paid, with nothing delivered (whyNotCompletable_);
-//     it isn't in the run backlog, and a download line isn't on Run Order.
+//     it isn't in the run backlog, and a download line isn't on Run order.
 //   * Orders: no stage list, Set shipping or Rush on a downloads-only order; Mark completed once it's paid; and
-//     Resend downloads on any paid order with downloads (adminActionCell).
+//     Resend downloads on any paid order with downloads (orderActionList_, which the row's ⋯ menu draws; the row's
+//     Action cell, adminActionCell, shows the state, one primary and the ⋯).
 // Real db.js / orders.js / catalog.js on sql.js; the admin's order cell run from public/admin.js.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
@@ -38,11 +39,12 @@ const adminSrc = read("public/admin.js");
 const cut = (start, end) => { const i = adminSrc.indexOf(start); if (i < 0) throw new Error("not found: " + start); return adminSrc.slice(i, adminSrc.indexOf(end, i) + end.length); };
 const ui = new Function(
   "const escapeHtml = (s) => String(s == null ? '' : s).replace(/[&<>\"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n" +
-  "const featureOn_ = () => true, adminCan_ = () => true, adminDesktopNoEmail_ = () => false, invoiceCellParts_ = () => [], window = {};\n" +
+  "const featureOn_ = () => true, adminCan_ = () => true, adminPermOk_ = () => true, adminDesktopNoEmail_ = () => false, invoiceCellParts_ = () => [], window = {};\n" +
+  "const trackingCellParts_ = () => [], ownGarmentLineHtml_ = () => '', cancelCell = () => '', refundCell = () => '';\n" +
   cut("function workCleared_(o){", "\n") + cut("function podRule_(orgId){", "\n") + cut("const FULFILLMENT_STAGES = [", "\n];\n") + cut("const FULFILLMENT_LATE_ = ", ";\n") + cut("const FULFILLMENT_FIELD = ", ";\n") +
   cut("function canCompleteOrder(o){", "\n}\n") + cut("function adminActionCell(org, o){", "\n}\n") + cut("function orderActionList_(org, o, cellOnly){", "\n}\n") +
   cut("const DASH_STATUSES_ = [", "\n];\n") + cut("function dashOrderStatus_(o){", "\n}\n") +
-  "return { adminActionCell, canCompleteOrder, dashOrderStatus_ };")();
+  "return { adminActionCell, orderActionList_, canCompleteOrder, dashOrderStatus_ };")();
 
 let pass = 0, fail = 0;
 const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
@@ -123,20 +125,33 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("it can't be completed before it's delivered", r.body.updated === 0 && /not delivered yet/.test(JSON.stringify(r.body.skipped)));
   const backlog = (await lib.getPaidUnrunOrders(d1)).find(x => x.orderId === "M-1");
   ok("in the run backlog with the cap only", !!backlog && backlog.items.map(i => i.name).join() === "Club Cap");
-  ok("Run Order has no line for the download", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "M-1" && /Rose/.test(j.itemName || "")));
+  ok("Run order has no line for the download", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "M-1" && /Rose/.test(j.itemName || "")));
 
   console.log("\n=== The order's buttons ===");
   const org = { orgId: "acme" };
   const base = { orderId: "X-1", items: [{ name: "Rose design" }], paid: true, paidForWork: true, balanceDue: 0, contact: "pat@cust.test" };
-  let cell = ui.adminActionCell(org, { ...base, digitalOnly: true, hasDigital: true, hasDownloads: true });
-  ok("downloads only, paid: no stage list, just Mark completed", /Downloads only/.test(cell) && !/<select/.test(cell) && /Mark completed/.test(cell));
+  // What the order offers: the pieces the stacked Action cell drew (now on the row's ⋯ menu) and its step items (the
+  // stage list's choices, now menu items); and the cell itself, its state notes, one primary and the ⋯.
+  const acts = (o) => ui.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+  const steps = (o) => ui.orderActionList_(org, o, false).filter(a => a && a.act === "setOrderStage_");
+  const primaryOf = (o) => (/<button[^>]*\boa-primary\b[^>]*>/.exec(ui.adminActionCell(org, o)) || [""])[0];
+  let ord = { ...base, digitalOnly: true, hasDigital: true, hasDownloads: true };
+  let cell = acts(ord);
+  ok("downloads only, paid: no stage list, just Mark completed", /Downloads only/.test(cell) && !/<select/.test(cell) && !steps(ord).length && /Mark completed/.test(cell));
+  ok("…its row says Downloads only, with Mark completed as the one primary and a ⋯", /Downloads only/.test(ui.adminActionCell(org, ord)) &&
+    /data-admin-action="completeOrdersAsk_"/.test(primaryOf(ord)) && /class="[^"]*\boa-more\b[^"]*"[^>]*data-admin-action="openOrderMenu_"/.test(ui.adminActionCell(org, ord)));
   ok("…Resend downloads", /data-admin-action="resendDownloadsNow_"/.test(cell) && />Resend downloads</.test(cell));
   ok("…and no Set shipping or Rush", !/Set shipping|Edit shipping/.test(cell) && !/Rush/.test(cell));
-  cell = ui.adminActionCell(org, { ...base, paid: false, paidForWork: false, balanceDue: 12, digitalOnly: true, hasDigital: true });
+  ord = { ...base, paid: false, paidForWork: false, balanceDue: 12, digitalOnly: true, hasDigital: true };
+  cell = acts(ord);
   ok("downloads only, unpaid: Mark as paid, no Resend downloads yet, no Rush", /Mark as paid/.test(cell) && !/>Resend downloads</.test(cell) && !/Rush/.test(cell));
-  cell = ui.adminActionCell(org, { ...base, digitalOnly: false, hasDigital: true, needsBlanks: false, needsDigitizing: false, needsDesignApproval: false });
-  ok("a mixed order, paid: its stages, Set shipping and Rush, plus Resend downloads", /<select/.test(cell) && /Set shipping/.test(cell) && /Rush/.test(cell) && />Resend downloads</.test(cell) && !/Mark completed/.test(cell));
-  cell = ui.adminActionCell(org, { ...base, needsBlanks: false, needsDigitizing: false, needsDesignApproval: false });
+  ok("…with Mark as paid as the row's primary", /data-admin-action="markOrderPaid"/.test(primaryOf(ord)));
+  ord = { ...base, digitalOnly: false, hasDigital: true, needsBlanks: false, needsDigitizing: false, needsDesignApproval: false };
+  cell = acts(ord);
+  ok("a mixed order, paid: its stages, Set shipping and Rush, plus Resend downloads", steps(ord).some(a => a.enabled) && /Set shipping/.test(cell) && /Rush/.test(cell) && />Resend downloads</.test(cell) && !/Mark completed/.test(cell));
+  ok("…with its first step as the row's primary", /data-admin-action="setOrderStage_"/.test(primaryOf(ord)) &&
+    primaryOf(ord).includes('data-stage="' + steps(ord).find(a => a.enabled).data.stage + '"'));
+  cell = acts({ ...base, needsBlanks: false, needsDigitizing: false, needsDesignApproval: false });
   ok("an order with no downloads has no Resend downloads", !/Resend downloads/.test(cell) && !/Downloads…/.test(cell));
   ok("Mark completed: delivered and paid, or downloads only and paid", ui.canCompleteOrder({ ...base, digitalOnly: true }) && !ui.canCompleteOrder({ ...base }) &&
     ui.canCompleteOrder({ ...base, deliveredAt: "2026-11-15" }) && !ui.canCompleteOrder({ ...base, digitalOnly: true, paid: false }));

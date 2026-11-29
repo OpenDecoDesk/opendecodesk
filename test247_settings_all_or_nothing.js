@@ -168,7 +168,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     const s = { features: { production: false }, machine: { showDeleteButton: false } };
     const before = snapshot();
     const r = await call({ action: "saveGlobalSettingsAll", settings: s });
-    ok("switching Production off while saving its Machine Files setting is refused, and Production stays on", r.status === 403 && r.body.section === "Machine settings" && r.body.feature === "production" &&
+    ok("switching Production off while saving its Machine files setting is refused, and Production stays on", r.status === 403 && r.body.section === "Machine settings" && r.body.feature === "production" &&
       snapshot() === before && (await api.lib.getFeatures(d1)).production === true);
     await call({ action: "updateFeatures", features: { production: false } });
     const r2 = await call({ action: "saveGlobalSettingsAll", settings: { features: { production: true }, machine: { showDeleteButton: false } } });

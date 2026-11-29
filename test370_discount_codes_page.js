@@ -170,7 +170,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     ok("…and without Customers either, Sales ends with Gift cards and Leads still starts with Discount codes", !row.includes("customers") && dropHashes("Leads")[0] === "discounts" && row[row.indexOf("discounts") - 1] === "giftcards"); }
   { const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));
     signInWith(Object.assign({}, nothing, { "discounts.codes": "read", "run.queue": "read" }));
-    ok("a role whose first page is Discount codes lands on it, ahead of Run Order", w.adminFirstPage_() === "discounts"); }
+    ok("a role whose first page is Discount codes lands on it, ahead of Run order", w.adminFirstPage_() === "discounts"); }
   asRoles("admin");
   features({ discounts: false }); w.renderAdminNav();
   ok("with the Discount codes feature turned off there is no button, even for an admin", !hashes(rowButtons()).includes("discounts") && hashes(rowButtons()).includes("quotes") && w.adminCanOpen_("discounts") === false);

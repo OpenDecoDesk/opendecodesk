@@ -1,5 +1,5 @@
 // Production: threads (and their spools), the searchable thread picker, hoops, decoration locations, machines
-// and their needle threads, abort reasons, a design with an uploaded stitch file, and a job on Run Order
+// and their needle threads, abort reasons, a design with an uploaded stitch file, and a job on Run order
 // from start to done. Every name is unique to the run; other specs share the install.
 import { test, expect, openAdmin, toast, uniq, slug } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
@@ -188,7 +188,7 @@ test("a maintenance task is set on the machine and logged as done", async ({ pag
   await expect(page.locator("#app")).toContainText("Checked by the end-to-end suite");
 });
 
-test("an abort reason is added for Run Order", async ({ page }) => {
+test("an abort reason is added for Run order", async ({ page }) => {
   await openAdmin(page, "abortreasons");
   await page.getByRole("button", { name: "+ New reason" }).click();
   const dlg = page.getByRole("dialog", { name: "New reason" });
@@ -231,7 +231,7 @@ test("a design gets a stitch file: its needle stops are read and threaded with t
   await expect(detail.locator("#dsgThreadMap")).toContainText(THREADS[0].code);
 });
 
-test("a paid order's piece is run on Run Order, start to done", async ({ page, api, as }) => {
+test("a paid order's piece is run on Run order, start to done", async ({ page, api, as }) => {
   // A cap that needs no blank, ordered and paid, digitized and approved: ready to run.
   const shop = await makeShop(api, { prefix: "runq", products: [{ name: "Run Cap", price: 18, type: "cap", idPrefix: "cap", extra: { noBlankNeeded: true } }] });
   const customer = await as(null);   // a shopper: not signed in

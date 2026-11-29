@@ -6,7 +6,7 @@
 //   * The upload endpoint: every refusal, and a good upload's key and row.
 //   * Placing an order: required uploads, someone else's / expired uploads, the add-on, the line's copy
 //     of its options, the customer's file on the order; configurable products' "Custom" choice.
-//   * Making it: approval and digitizing for stitched designs, the Run Order hooping waiting for the
+//   * Making it: approval and digitizing for stitched designs, the Run order hooping waiting for the
 //     stitch file, Run Transfer Sheets and the gang sheet for transfers, an old database.
 //   * The admin: local sale, Edit items, Update from catalog, the catalog check, the catalog the shop
 //     page gets, the product setting and its audit, the daily clean-up, the Files window's rules.
@@ -254,7 +254,7 @@ const bucket = () => { const m = new Map(); const o = { m, deletes: 0, put: asyn
   ["A1", "A2", "A3", "A3G", "A4", "A5"].forEach(ready);
   let jobs = await lib.getProductionQueue(d1);
   const job = (id) => jobs.filter(j => j.orderId === id);
-  ok("Run Order: the custom spot is a hooping that waits for the stitch file", job("A2").length === 1 && job("A2")[0].steps.length === 1 && job("A2")[0].steps[0].kind === "itemDesign" &&
+  ok("Run order: the custom spot is a hooping that waits for the stitch file", job("A2").length === 1 && job("A2")[0].steps.length === 1 && job("A2")[0].steps[0].kind === "itemDesign" &&
     job("A2")[0].steps[0].designName === "Customer design" && /Upload the digitized stitch file/.test(job("A2")[0].steps[0].blocked));
   ok("…next to the graphic's own hooping on a line that has both", job("A3G").length === 1 && job("A3G")[0].steps.length === 1 && job("A3G")[0].steps[0].kind === "itemDesign");
   const hatSteps = () => job("A3")[0].steps;
@@ -274,7 +274,7 @@ const bucket = () => { const m = new Map(); const o = { m, deletes: 0, put: asyn
   const poloJob = job("A5").find(j => j.itemSize === "L"), poloPlain = job("A5").find(j => j.itemSize === "M");
   ok("an ordinary line's design is replaced by one Customer design hooping on the main design's hoops", poloJob && poloJob.steps.length === 1 && poloJob.steps[0].designName === "Customer design" &&
     JSON.stringify(poloJob.steps[0].hoopIds) === JSON.stringify([hoop]) && !!poloJob.steps[0].blocked && poloPlain.steps[0].designId === design);
-  ok("printed lines aren't on Run Order", job("A1").length === 0 && job("A4").length === 0);
+  ok("printed lines aren't on Run order", job("A1").length === 0 && job("A4").length === 0);
   await lib.addOrderItemDesign(d1, capItem.sheetRow, { machineFileKey: "order-files/9/aaaa.dst", machineFileName: "CAP.DST", machineFileExt: "dst", threadColors: [{ needle: 1, threadId: 1 }] });
   jobs = await lib.getProductionQueue(d1);
   ok("once the stitch file is uploaded the hooping can run (a design with no location counts for a line's only spot)", job("A2")[0].steps[0].blocked === "" && job("A2")[0].steps[0].machineFileKey === "order-files/9/aaaa.dst");

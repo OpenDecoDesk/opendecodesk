@@ -6,7 +6,7 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 
 // "No blank needed" (products.noBlankNeeded, migrations/0057): a product made with no blank at all —
 // a patch is twill and thread, which are shop supplies. Its order lines skip the blank steps, don't
-// hold up Run Order, stay off the shopping list, and the catalog check doesn't ask for a blank link.
+// hold up Run order, stay off the shopping list, and the catalog check doesn't ask for a blank link.
 // Real SQL (sql.js), real db.js + orders.js admin API, and the admin screens in jsdom.
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
@@ -111,7 +111,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   const waiting = await lib.getOrdersAwaitingBlanks(d1);
   console.log("'Waiting on blanks' lists only the polo line:", waiting.length === 1 && waiting[0].orderId === "MIXED1" && waiting[0].items.length === 1 && waiting[0].items[0].name === "Polo");
 
-  console.log("\n=== Run Order ===");
+  console.log("\n=== Run order ===");
   let queue = await lib.getProductionQueue(d1);
   const jobs = (oid) => queue.filter(j => j.orderId === oid);
   console.log("a paid patch-only order is ready to run with no blank received:", jobs("PATCH1").length === 1 && jobs("PATCH1")[0].noBlankNeeded === true && jobs("PATCH1")[0].blank === null);
@@ -124,7 +124,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   const unrun = await lib.getPaidUnrunOrders(d1);
   console.log("the run backlog knows which orders need no blanks:", unrun.find(x => x.orderId === "PATCH1").needsBlanks === false && unrun.find(x => x.orderId === "POLO1").needsBlanks === true);
 
-  console.log("\n=== Blanks to Order ===");
+  console.log("\n=== Blanks to order ===");
   const shop = await lib.getBlanksToOrder(d1);
   const allRows = shop.suppliers.flatMap(s => s.rows);
   console.log("the polo is on the shopping list:", allRows.some(x => x.blank === "ST650" && x.needed === 1));
@@ -186,13 +186,14 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
     ["blankOrdered", "blankShipped", "blankReceived"].every(s => /Not needed/.test(w.fulfillmentBadge("", fresh, s))));
   const polo1 = await lib.getOrderById(d1, "POLO1");
   console.log("...and stay a dash for an ordinary order:", !/Not needed/.test(w.fulfillmentBadge("", polo1, "blankOrdered")));
-  const stages = (ord) => { const d = doc.createElement("div"); d.innerHTML = w.adminActionCell(org, ord); return [...d.querySelectorAll("select option")].map(x => x.value).filter(Boolean); };
+  // The steps the order's menu offers now (the Orders list's ⋯ and the board's card menu), from orderActionList_.
+  const stages = (ord) => w.orderActionList_(org, ord, false).filter(a => a && a.act === "setOrderStage_" && a.enabled).map(a => a.data.stage);
   console.log("its stage menu offers Mark manufactured and none of the blank steps:", stages(fresh).includes("manufactured") && !stages(fresh).some(x => /^blank/.test(x)));
   console.log("an ordinary paid order is still offered Mark blank ordered, not Mark manufactured:", stages(polo1).includes("blankOrdered") && !stages(polo1).includes("manufactured"));
   const mixed = await lib.getOrderById(d1, "MIXED1");
   console.log("the lines offered for a blank step leave out the patch:", w.blankItemsOf_([mixed]).length === 1 && /Polo/.test(w.blankItemsOf_([mixed])[0].label));
 
-  console.log("\n=== Admin: Run Order ===");
+  console.log("\n=== Admin: Run order ===");
   await lib.saveMachine(d1, { name: "Machine 1", needleCount: 15, hoopIds: [hoop] });
   await w.renderRunOrder(app);
   await settle(() => app.querySelector(".run-job-card"));

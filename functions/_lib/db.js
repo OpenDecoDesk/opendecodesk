@@ -1708,7 +1708,7 @@ export async function getProductVersions(db, orgId, productId) {
   } catch (e) { if (/no such column/i.test(String(e && e.message))) return []; throw e; }
 }
 // The name an order line gets: the product's, plus its version's label when it is one of a pair —
-// "Club Tee (Long sleeve)" — so every screen that shows a line (receipts, packing, Run Order) says which.
+// "Club Tee (Long sleeve)" — so every screen that shows a line (receipts, packing, Run order) says which.
 export function productLineName(row, productId) {
   const name = (row && row.name) || productId || "";
   return row && row.versionGroup && row.versionLabel ? `${name} (${row.versionLabel})` : name;
@@ -1735,7 +1735,7 @@ const noBlankLineSql_ = (alias) => `(${GIFT_CARD_LINE_SQL_(alias)} OR EXISTS (SE
 //
 // A line filled from the shop's finished stock (order_items.fromStock, migrations/0060) skips the blank
 // steps too — its blanks were used when the stock was made — so it counts here as well: nothing to buy,
-// set aside or receive for it. (Run Order and the transfer queue leave it out on top: fromStockLine_.)
+// set aside or receive for it. (Run order and the transfer queue leave it out on top: fromStockLine_.)
 // A customer's own garment (order_items.customerOwned, migrations/0121) needs no blank either — nothing to buy, no blank
 // stock, no blank cost — but production waits for its garments to be checked in instead (ownGarmentSql_.waiting).
 const _hasNoBlankColumn = new WeakSet();
@@ -2316,7 +2316,7 @@ export async function brandContext_(db, lines) {
 }
 // For each order: the ruled-brand styles (blanks) it has a LARGE number of — [{brand, style, blank, blankId, pieces,
 // threshold, approved, products: [productId]}] — from its active lines (qty), matched to blanks the same way
-// Blanks to Order matches them (shop + product + garment color + size). Approved = every product it's on has an
+// Blanks to order matches them (shop + product + garment color + size). Approved = every product it's on has an
 // approval for the brand that covers the pieces. `lines` = raw order_items rows (orderId, orgId, productId, size,
 // configJson, qty, cancelDate).
 export function brandReviewsForLines_(ctx, lines) {
@@ -2380,7 +2380,7 @@ export async function getBrandApproval(db, id) {
 // ---- Catalog health check ---------------------------------------------------------------------
 // What's missing in the catalog that will bite later — for the ⚠ markers on Manage catalog (next to
 // each shop's Products / Designs buttons), on each product and each design. Each issue is
-// {code, text, level}: "error" = Run Order / ordering can't work right; "warn" = worth fixing
+// {code, text, level}: "error" = Run order / ordering can't work right; "warn" = worth fixing
 // (e.g. sizes not linked to a blank, so stock and COGS aren't tracked). Products are checked when
 // visible, or hidden but still on an open order. Returns
 // {orgs: {orgId: {products: {productId: [issues]}, designs: {designId: [issues]}, productCount,
@@ -2475,7 +2475,7 @@ export async function getCatalogIssues(db, orgId = null) {
     // A configurable product whose designs are the options offered at its spots (graphics) needs no design of its own.
     const offersOptions = Number(p.configurable) && (tryParse_(p.locationsJson, []) || []).some(l => l && Array.isArray(l.graphicIds) && l.graphicIds.length);
     if (features.production && !used.length && !Number(p.noDesignNeeded) && !p.customDesign && !offersOptions)
-      list.push({ code: "noDesign", level: "warn", text: "No stitch file (design) linked yet — needed to make it on Run Order, not to sell it (tick “No embroidery design needed” if it's DTF)" });
+      list.push({ code: "noDesign", level: "warn", text: "No stitch file (design) linked yet — needed to make it on Run order, not to sell it (tick “No embroidery design needed” if it's DTF)" });
     // An embroidery graphic offered as an option with no stitch file linked: fine to sell, but it can't be made until linked.
     // (Only with the Production feature on, like noDesign.)
     if (features.production && Number(p.configurable)) {
@@ -2593,12 +2593,12 @@ export function settingConflicts_(p, ctx) {
       const g = ctx.graphicById[Number(m.graphicId)];
       if (g && Number(g.designId) && ctx.used.length && !ctx.used.includes(Number(g.designId)))
         out.push({ code: "mockupNotStitched", level: "warn", section: "mockupGraphics",
-          text: `${gName(m.graphicId)} is shown on the mockups and the shop page, but its design “${ctx.designName(Number(g.designId))}” isn't under Designs, so Run Order won't stitch it` });
+          text: `${gName(m.graphicId)} is shown on the mockups and the shop page, but its design “${ctx.designName(Number(g.designId))}” isn't under Designs, so Run order won't stitch it` });
     }
   }
   if (stitching && Number(p.noDesignNeeded) && (ctx.used.length || locs.some(l => l.graphicIds.some(id => (ctx.graphicById[Number(id)] || {}).kind === "embroidery"))))
     out.push({ code: "noDesignButDesigns", level: "warn", section: "flags",
-      text: "“No embroidery design needed” is ticked, but it has " + (ctx.used.length ? "designs" : "embroidery graphic options") + " — Run Order still stitches them; untick it or remove them" });
+      text: "“No embroidery design needed” is ticked, but it has " + (ctx.used.length ? "designs" : "embroidery graphic options") + " — Run order still stitches them; untick it or remove them" });
   if (Number(p.noBlankNeeded) && ctx.linkedSizes.length)
     out.push({ code: "noBlankButLinked", level: "warn", section: "blankLinks",
       text: "“No blank needed” is ticked, but sizes are still linked to a blank — making it still uses those blanks; untick it or remove the links" });
@@ -4867,7 +4867,7 @@ export async function deleteAdminSession(db, tokenHash) {
   await db.prepare("DELETE FROM admin_sessions WHERE tokenHash = ?").bind(tokenHash).run();
 }
 
-// Machine Files screen options — kept as their own key (admin-only, not part of the storefront
+// Machine files screen options — kept as their own key (admin-only, not part of the storefront
 // catalog that getGlobalSettings feeds). Currently just whether the per-file Delete button shows.
 // Deleting over the machine protocol is firmware-disabled today (opcode cf24 exists but always
 // refuses — see the machine agent's PROTOCOL.md §6), so the button is HIDDEN by default; this lets the
@@ -4923,7 +4923,7 @@ export const FEATURES = [
   { key: "storefront", label: "Storefront",
     description: "Customers can browse shops and place orders online. Off: every shop address and the main address show a short “online ordering isn't available” page, and the site is back office only — orders are entered in the admin, and payment links and design proofs you send still work." },
   { key: "production", label: "Run order and production",
-    description: "The Run order and Run times for every decoration type, and for embroidery the threads, hoops, designs and their stitch files, machines and Machine Files. Off: orders are still moved through their stages by hand on the Orders page, and no digitizing step or design is asked for." },
+    description: "The Run order and Run times for every decoration type, and for embroidery the threads, hoops, designs and their stitch files, machines and Machine files. Off: orders are still moved through their stages by hand on the Orders page, and no digitizing step or design is asked for." },
   { key: "bookkeeping", label: "Bookkeeping",
     description: "Expenses and receipts, Accounts & money, Reconcile, and Periods & Export (closing months, the accountant export). Off: payments on orders, the Revenue and Sales Tax reports and Stripe fees stay; months closed earlier stay locked." },
   { key: "shipping", label: "Shipping",
@@ -5700,7 +5700,7 @@ function parseBlank_(row, sizeRows, colorRows, needleTypeNames) {
     sku:         row.sku         || "",
     color:       row.color       || "",
     notes:       row.notes       || "",
-    // The needle TYPE this garment wants (migrations/0044) — Run Order pairs it with the size
+    // The needle TYPE this garment wants (migrations/0044) — Run order pairs it with the size
     // that follows the thread weight. null / "" = not set.
     needleTypeId,
     needleType:  (needleTypeId != null && needleTypeNames && needleTypeNames[needleTypeId]) || "",
@@ -6526,7 +6526,7 @@ export async function recordSupplierShipments(db, order, shipments) {
   return added;
 }
 // The order was cancelled with the supplier (migrations/0073): recorded with when and why, its PO number taken off
-// the order lines still carrying it that haven't shipped or arrived (they're back on Blanks to Order), and the
+// the order lines still carrying it that haven't shipped or arrived (they're back on Blanks to order), and the
 // shipment checks stop. Placed or no-answer orders only. Returns {order, unmarked} or {error}.
 export async function cancelSupplierOrder(db, id, { note = "" } = {}) {
   const o = await getSupplierOrder(db, id);
@@ -6820,10 +6820,10 @@ export async function deleteThreadInventory(db, id) {
 }
 
 // ---- Needle settings (migrations/0044) — global ----------------------------------
-// The needle Run Order recommends has two halves: its SIZE follows the thread (needle_sizes maps a
+// The needle Run order recommends has two halves: its SIZE follows the thread (needle_sizes maps a
 // thread weight to a needle size, e.g. 40 -> 75/11) and its TYPE follows the garment (needle_types,
 // picked per blank as blanks.needleTypeId). Both lists are edited from Threads -> Needle settings.
-// The two list readers return [] on a database that doesn't have the tables yet, so Run Order and
+// The two list readers return [] on a database that doesn't have the tables yet, so Run order and
 // Blanks keep working if the code is deployed a moment before the migration.
 const missingNeedleTables_ = (e) => /no such (table|column)/i.test(String(e && e.message));
 
@@ -7427,7 +7427,7 @@ async function machineHoopsAndNeedles_(db, machineId) {
 }
 
 // Each machine carries its maintenance tasks with their status (migrations/0071) and `maintenanceDue` — the tasks
-// due or due soon, for the Run Order warning.
+// due or due soon, for the Run order warning.
 export async function listMachines(db) {
   const { results } = await db.prepare("SELECT * FROM machines ORDER BY name").all();
   let tasks = [];
@@ -7573,7 +7573,7 @@ function parseQueueRow_(r) {
 // skips approval: for those orders Mark manufactured needs digitizing done instead. A personalized
 // line with no matching product (a custom local-sale line) counts as free-form. One SQL expression
 // over an order row aliased `o`, shared by the order loaders (→ order.needsDesignApproval), the
-// server's stage checks (stagePrereqError) and the Run Order queue.
+// server's stage checks (stagePrereqError) and the Run order queue.
 const FREE_FORM_TEXT_SQL_ = `EXISTS (SELECT 1 FROM order_items ax
     LEFT JOIN products px ON px.orgId = ax.orgId AND px.productId = ax.productId
     WHERE ax.orderId = o.orderId AND ax.cancelDate IS NULL AND ax.personalized = 1
@@ -7689,7 +7689,7 @@ export async function getProductionQueue(db) {
     const cfgItem = ctx && ctx.items[job.itemId];
     const steps = ctx ? planHoopings_(ctx, cfgItem) : [legacyStep_(job.design)];
     // A configurable line with no embroidery hoopings is transfer-only — it belongs on Run Transfer
-    // Sheets, not the embroidery Run Order queue, so drop it here.
+    // Sheets, not the embroidery Run order queue, so drop it here.
     if (cfgItem && cfgItem.configurable && cfgItem.config && !steps.length) continue;
     // The same for a plain product that needs no embroidery but has a transfer (its reorder QR).
     if (cfgItem && lineTransfers_(cfgItem).length && !lineIsEmbroidered_(cfgItem, steps)) continue;
@@ -7832,7 +7832,7 @@ function planHoopings_(ctx, it) {
   // hoopings IN ADDITION to the product's own designs, which are stitched on every piece whatever the
   // customer picks (2026-10 — they used to be ignored once anything was picked). Transfer options go to
   // Run Transfer Sheets, not here. A line with nothing to stitch gets [] (transfer-only — kept out of
-  // the embroidery Run Order queue).
+  // the embroidery Run order queue).
   const itemDesign = ctx.itemDesigns[it.itemId] || null;
   // The customer's own design, stitched (migrations/0054): the shop digitizes each location's image into
   // its own order design (order_item_designs at that location, migrations/0055), so each of those
@@ -7926,7 +7926,7 @@ function planHoopings_(ctx, it) {
   return steps.map((st, i) => Object.assign(st, { stepNo: i + 1 }));
 }
 
-// What Run Order will do for one product, worked out by planHoopings_ itself on made-up order lines (2026-10):
+// What Run order will do for one product, worked out by planHoopings_ itself on made-up order lines (2026-10):
 //   always:   the hoopings every piece gets (its own designs; personalization combined with the main one is shown
 //             under personalization instead),
 //   picks:    per offered location, each graphic → the hooping it adds (or "printed" for a transfer),
@@ -8008,7 +8008,7 @@ async function itemHoopings_(db, itemId) {
   catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return null; throw e; }
 }
 
-// Run Order's "Waiting on blanks": real orders whose blanks were ordered but haven't arrived yet
+// Run order's "Waiting on blanks": real orders whose blanks were ordered but haven't arrived yet
 // (not manufactured, completed, voided or fully cancelled), oldest blank order first.
 // Orders with at least one active line whose blank is ordered but not yet received (migrations/0039
 // made this per-item). Each returned order carries only its still-awaiting lines + its shipments.
@@ -8519,7 +8519,7 @@ export async function setBlankCounts(db, rows, { note, at } = {}) {
 // ATOMIC + RACE-SAFE: everything is one db.batch() (one transaction), and every statement in it is
 // conditioned on the line's manufacturedQty still being `fromQty` — the value the caller read. The
 // claim (manufacturedQty = toQty) runs LAST. Batches run one at a time, so if two requests (a
-// double-click, two tabs, Run Order + Orders) read the same fromQty, the second batch finds the
+// double-click, two tabs, Run order + Orders) read the same fromQty, the second batch finds the
 // count already moved and every statement in it matches nothing: no second consume, no stock or
 // COGS change. Returns { claimed, consumed }: claimed=false means someone else got there first.
 async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
@@ -8610,7 +8610,7 @@ async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
 // fully made. Idempotent — a line with nothing remaining is skipped, and a line another request is
 // finishing at the same moment is consumed by exactly one of them. A line finished here uses its
 // transfers too (migrations/0036), so marking an order Manufactured from the Orders screen books the
-// same stock and cost as finishing it on Run Order.
+// same stock and cost as finishing it on Run order.
 // The garment color an order line consumes stock in: a configurable line's chosen
 // config.garmentColor, else '' (a classic single-color product). Used to resolve the color-aware
 // product_blank_links row (migrations/0037).
@@ -8631,7 +8631,7 @@ export async function consumeBlanksForOrder(db, orderId, at = null) {
     const qty = Math.max(1, Number(it.qty) || 1);
     const made = Math.max(0, Number(it.manufacturedQty) || 0);
     if (made >= qty) continue;
-    // The line this call finishes also uses its transfers, in the same batch, as its last piece on Run Order does
+    // The line this call finishes also uses its transfers, in the same batch, as its last piece on Run order does
     // (makeItemPieces_). A line that was already fully made is skipped above and left as it is ("Use transfers for
     // past orders" repairs those).
     const r = await makeItemPieces_(db, { ...it, color: itemColor_(it) }, made, qty, at);
@@ -8649,7 +8649,7 @@ function lineTransferIds_(row) {
 // Mark ONE physical piece of a line item manufactured: consume one blank for it and bump its
 // manufacturedQty. When every active line of the order has reached its qty, stamp the order-level
 // orders.manufacturedAt (the "fully made" signal the rest of the app keys off). Per-piece is how
-// the Run Order screen lets qty>1 lines be split across machines and finished independently.
+// the Run order screen lets qty>1 lines be split across machines and finished independently.
 // If a concurrent request claims the same piece first, this re-reads and makes the NEXT piece
 // (both clicks meant "one more piece done"), or reports the line complete if none are left.
 // `at`: when it was really made (the admin's chosen time, 2026-10) — dates the order, its blank use and transfer use.
@@ -8696,7 +8696,7 @@ export async function pullStockLines(db, orderId, at = null) {
 // while any active line still has pieces left. Idempotent — never moves an existing timestamp.
 async function maybeCompleteManufacture_(db, orderId, at = null) {
   // Lines filled from finished stock (migrations/0060) aren't run: once every MADE line is done, they're
-  // pulled from stock here, so an order mixing both completes when its last piece is made on Run Order.
+  // pulled from stock here, so an order mixing both completes when its last piece is made on Run order.
   const fs = await hasFromStockColumn_(db);
   const row = await db.prepare(
     `SELECT COUNT(*) AS remaining FROM order_items
@@ -8742,7 +8742,7 @@ export async function deleteAbortReason(db, id) {
   await db.prepare("DELETE FROM run_abort_reasons WHERE id=?").bind(Number(id)).run();
 }
 
-// The running runs right now, for the Run Order screen: which piece is in progress and which
+// The running runs right now, for the Run order screen: which piece is in progress and which
 // machines are therefore busy. Newest first.
 export async function listActiveRuns(db) {
   const { results } = await db.prepare(
@@ -8883,7 +8883,7 @@ export async function markHoopingDone(db, args) {
 }
 
 // ---- Issues noted when a timed run is finished (migrations/0046) --------------------------------
-// The fixed list the Run Order prompt offers, in the order shown. Each can happen more than once in
+// The fixed list the Run order prompt offers, in the order shown. Each can happen more than once in
 // a run, so each carries a count. "other" comes with a free-text note.
 export const RUN_ISSUE_KINDS = [
   { key: "threadBreak", label: "Thread break" },
@@ -9971,7 +9971,7 @@ function transferMovementStmt_(db, m, guard = null) {
 
 // Writing a transfer's stock and average cost from its history (a void, a restore, an edited sheet, a voided make).
 // The count is worked out inside the statement from the live movements, never set to a figure read earlier, so a use
-// recorded meanwhile (Run Order finishing a line) can't be overwritten. The average has to be replayed in JS, so the
+// recorded meanwhile (Run order finishing a line) can't be overwritten. The average has to be replayed in JS, so the
 // batch that writes it is guarded on the history being as it was read: one value per transfer — how many live
 // movements, the highest id and the sum of ids — leaving out the movements the write itself changes (`skip`, an SQL
 // condition on `m` with its binds, written so a NULL column never counts as a match). Anything added, voided or
@@ -10478,7 +10478,7 @@ export async function getTransferCogs(db, dateFrom, dateTo, { basis } = {}) {
 
 // ---- Graphics / selectable options catalog + tier prices (migrations/0036) ----
 // A graphic is a customer-selectable option in a configurable product's per-location menu — either
-// an embroidery design (→ designs, feeds the Run Order hooping flow) or a transfer-sheet graphic
+// an embroidery design (→ designs, feeds the Run order hooping flow) or a transfer-sheet graphic
 // (→ a transfer inventory item, feeds Run Transfer Sheets). Its tier sets the add-on price from the
 // org's per-org tier prices (NULL tier = $0/included).
 
@@ -10674,9 +10674,9 @@ function resolveReorderQr_(productReorderQr, orgDefault) {
 // plain product can carry too, migrations/0048), on real/paid/active orders.
 // "ready" = blank received AND transfers in hand (transfersInHand_: used, marked, or covered by stock);
 // "waiting" = missing either.
-// Two kinds of line (`hasEmbroidery`, from the same hooping plan Run Order uses):
+// Two kinds of line (`hasEmbroidery`, from the same hooping plan Run order uses):
 //   * transfer-only — listed until it's made; "Mark made" here makes the line.
-//   * also embroidered — it's on Run Order too. Finishing the embroidery there makes the piece; it
+//   * also embroidered — it's on Run order too. Finishing the embroidery there makes the piece; it
 //     stays listed HERE until its transfers are marked applied (transfersAppliedAt), even after the
 //     embroidery is done, until the order ships. `embroideryDone` says where the other half is.
 export async function getTransferQueue(db) {
@@ -10708,7 +10708,7 @@ export async function getTransferQueue(db) {
     const cfg = tryParse_(r.configJson, null);
     // DTF only (migrations/0118): a screen print, vinyl, DTG or sublimation pick is on the run order's other cards.
     const transfers = cfg ? (cfg.locations || []).filter(l => l.kind === "transfer" && locationDecoration_(l) === "dtf") : [];
-    if (transfers.length) rows.push({ r, cfg, transfers });   // embroidery-only lines belong to Run Order alone
+    if (transfers.length) rows.push({ r, cfg, transfers });   // embroidery-only lines belong to Run order alone
   }
   const embroidered = await linesWithEmbroidery_(db, rows.map(x => Number(x.r.itemId)));
   const live = rows.filter(({ r }) => {
@@ -10797,7 +10797,7 @@ async function transfersInHand_(db, rows) {
   return out;
 }
 
-// Which of these line items have embroidery to run (at least one hooping in Run Order's plan).
+// Which of these line items have embroidery to run (at least one hooping in Run order's plan).
 async function linesWithEmbroidery_(db, itemIds) {
   const out = new Set();
   if (!itemIds.length) return out;
@@ -10814,7 +10814,7 @@ export async function setTransferReceived(db, itemId, on, at = null) {
 }
 
 // A line that is also embroidered: record that its transfers were pressed (it then leaves Run
-// Transfer Sheets). Doesn't make the piece — finishing the embroidery on Run Order does that, and
+// Transfer Sheets). Doesn't make the piece — finishing the embroidery on Run order does that, and
 // that's also when the transfers' stock is used (its last piece, makeItemPieces_). `on` false undoes it.
 export async function setTransfersApplied(db, orderId, itemId, on = true, at = null) {
   const item = await db.prepare("SELECT id, cancelDate FROM order_items WHERE id=? AND orderId=?").bind(Number(itemId), orderId).first();
@@ -10850,7 +10850,7 @@ export async function getGangSheet(db) {
 
 // Run Transfer Sheets "Mark made": mark the whole line manufactured — which consumes the linked
 // blank per piece AND the line's transfer applications once (makeItemPieces_ uses them in the batch that
-// claims the last piece, so embroidery Run Order and Run Transfer Sheets both consume transfers exactly
+// claims the last piece, so embroidery Run order and Run Transfer Sheets both consume transfers exactly
 // once). Idempotent once the line is fully made.
 export async function makeTransferLine(db, orderId, itemId, at = null) {
   const item = await db.prepare(
@@ -11432,7 +11432,7 @@ export async function deleteBlankLink(db, orgId, productId, a, b) {
   ).bind(orgId, productId, productColor, productSize).run();
 }
 
-// ---- Blanks to order (admin → Inventory → Blanks to Order) --------------------------------------
+// ---- Blanks to order (admin → Inventory → Blanks to order) --------------------------------------
 // What to buy from each supplier to make every open order: each order line that still has pieces
 // to make is resolved to its blank (the same product_blank_links row that marking it manufactured
 // uses — org + product + the line's garment color + size) and added up per blank / color / size.
@@ -11540,7 +11540,7 @@ export async function getBlanksToOrder(db, { includeUnpaid = false } = {}) {
   return { suppliers, unlinked, onOrderPieces, unpaidPieces, unpaidOrders: unpaidOrders.size, includeUnpaid: !!includeUnpaid, generatedAt: new Date().toISOString() };
 }
 
-// How far a Blanks to Order row is below its reorder point once its waiting orders are filled from stock: keep −
+// How far a Blanks to order row is below its reorder point once its waiting orders are filled from stock: keep −
 // (free stock left + restock already on order). The most a row can need — the screen recomputes it for its options.
 function reorderShortfall_(row) {
   const left = Math.max(0, (Number(row.onHand) || 0) - (Number(row.reserved) || 0) - (Number(row.needed) || 0)) + (Number(row.restockOnOrder) || 0);
@@ -11811,7 +11811,7 @@ export async function cancelRestockOrder(db, id) {
 // Blanks SET ASIDE for orders: {"<blankId>|<color>|<size>": pieces} — what's still to make on active
 // lines whose blanks are in (received, or taken with Use from stock) on real, open orders. They're still
 // on the shelf (stock comes out when the pieces are made, makeItemPieces_ / consumeBlanksForOrder), but
-// promised: Blanks to Order's `reserved`, the stock coverage below and the Blanks screen all use this.
+// promised: Blanks to order's `reserved`, the stock coverage below and the Blanks screen all use this.
 // `blankIds`: only those blanks are wanted (the shop page's stock), so only lines of products linked to one of them,
 // and only those links, are read — every shop's lines still count, since a blank is shared stock.
 export async function getBlankReservations(db, { blankIds } = {}) {
@@ -11845,7 +11845,7 @@ export async function getBlankReservations(db, { blankIds } = {}) {
 // An order's blanks can come off the shelf instead of from a supplier. A line WAITING on its blank (not
 // ordered, not received, pieces left to make) is covered when the stock on hand of the blank / color /
 // size it's linked to, less what's already spoken for — pieces still to make on lines whose blanks are
-// in (Blanks to Order's `reserved`) — is enough. Orders are served in the order given (`orderIds`, e.g.
+// in (Blanks to order's `reserved`) — is enough. Orders are served in the order given (`orderIds`, e.g.
 // soonest due first) and only whole orders take stock, so two orders are never both told the same caps
 // are theirs. Returns {orderId: {covered, lines: [{itemId, name, qty, blank, color, size, free}],
 // unlinked}} for the given orders that have a waiting line. Read-only.
@@ -11895,9 +11895,9 @@ export async function getBlankStockCoverage(db, orderIds) {
   return out;
 }
 
-// Orders → stage "Blanks from stock" / Run Order → "Use from stock": the order's waiting lines are
+// Orders → stage "Blanks from stock" / Run order → "Use from stock": the order's waiting lines are
 // marked ordered AND received now, from "In stock", when the stock on hand covers every one of them
-// (getBlankStockCoverage, this order served first). The blanks are then spoken for — Blanks to Order
+// (getBlankStockCoverage, this order served first). The blanks are then spoken for — Blanks to order
 // stops offering them to other orders — and are used up from stock when the order is made, exactly
 // as blanks bought for it would be. Nothing is written when something is short or not linked to a
 // blank (a userFacing error says what). Returns {lines}.
@@ -19105,7 +19105,7 @@ export async function updateOrderPlacedAt(db, orderId, placedAt) {
 }
 
 // The optional due date (migrations/0038) — a 'YYYY-MM-DD' string, or null/'' to clear it.
-// Prioritizes the Run Order and Run Transfer Sheets queues (soonest first, undated last).
+// Prioritizes the Run order and Run Transfer Sheets queues (soonest first, undated last).
 export async function setOrderDueDate(db, orderId, dueDate) {
   const d = dueDate && /^\d{4}-\d{2}-\d{2}$/.test(String(dueDate)) ? String(dueDate) : null;
   await db.prepare("UPDATE orders SET dueDate = ? WHERE orderId = ?").bind(d, orderId).run();
@@ -20101,8 +20101,9 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
   const open = owed.map(r => ({ orderId: r.orderId, orgId: r.orgId, totalCents: toCents(r.owedTotal), receivedCents: paidBy[r.orderId] || 0 }))
     .filter(r => r.totalCents - r.receivedCents > 0);
   const info = {};
-  for (let i = 0; i < open.length; i += 200) {
-    const ids = open.slice(i, i + 200).map(r => r.orderId);
+  // 90 ids a query: D1 refuses more than 100 bound values in one statement (test266).
+  for (let i = 0; i < open.length; i += 90) {
+    const ids = open.slice(i, i + 90).map(r => r.orderId);
     const { results } = await db.prepare(
       `SELECT o.orderId, o.placedAt, o.customerName, COALESCE(g.name, o.orgId) AS shop FROM orders o LEFT JOIN orgs g ON g.orgId = o.orgId
        WHERE o.orderId IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();

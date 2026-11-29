@@ -101,7 +101,7 @@ function countQueries(d1) {
   ok("saving a location moves locations", await moved("locations", () => call({ action: "saveLocation", location: { name: "Left chest" } })));
   ok("saving a machine moves machines", await moved("machines", () => call({ action: "saveMachine", machine: { name: "Machine 1", needleCount: 12 } })));
   const machineId = d1.q("SELECT id FROM machines")[0].id, hoopId = d1.q("SELECT id FROM hoops")[0].id;
-  ok("putting a hoop on a machine (Run Order) moves machines", await moved("machines", () => call({ action: "setMachineHoop", machineId, hoopId })));
+  ok("putting a hoop on a machine (Run order) moves machines", await moved("machines", () => call({ action: "setMachineHoop", machineId, hoopId })));
   ok("stock used up outside any list action (raw SQL, as the Manufactured step does) moves blanks", await moved("blanks", async () => d1.q("UPDATE blank_sizes SET quantity = quantity - 1")));
   ok("a new shop written straight to the table moves orgs", await moved("orgs", async () => d1.q("INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('rec','rec','Rec League','t','t')")));
   ok("…and a change to one list leaves the others alone", await (async () => { const h = version("hoops"); d1.q("UPDATE threads SET name = 'Crimson'"); return version("hoops") === h; })());

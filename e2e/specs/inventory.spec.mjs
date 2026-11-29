@@ -160,7 +160,7 @@ test("a transfer sheet is received into stock and counted", async ({ page }) => 
 });
 
 // Saving an edited sheet is refused when the transfer's stock changed while the server was working it out (a line
-// finished on Run Order at that moment): nothing is saved, the window says so and stays open, and saving again works.
+// finished on Run order at that moment): nothing is saved, the window says so and stays open, and saving again works.
 // The race itself can't be timed from a browser, so the first save's answer is the server's refusal, served here
 // (test347 makes the real one); the second goes to the server.
 test("an edited sheet refused because stock changed says so, and saving again saves it", async ({ page, api }) => {

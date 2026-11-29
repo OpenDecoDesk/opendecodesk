@@ -209,14 +209,14 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
   await wait(() => actions().includes("getOrdersByIds")); await idle();
   ok("Cancel item: that line is cancelled with its reason, the customer emailed", sent[0].action === "cancelLineItem" && sent[0].sheetRow === Number(teeLine.sheetRow) &&
     sent[0].reason === "Ordered twice" && !!sent[0].at && !!itemsOf("CAN1")[1].cancelDate && !itemsOf("CAN1")[0].cancelDate && globalThis.__cancelEmails.join() === "CAN1:1");
-  ok("…\"Item canceled. Customer notified by email.\", and only CAN1 is asked for again", /^Item canceled\. Customer notified by email\.$/.test(lastToast().m) &&
+  ok("…\"Item cancelled. Customer notified by email.\", and only CAN1 is asked for again", /^Item cancelled\. Customer notified by email\.$/.test(lastToast().m) &&
     JSON.stringify(actions()) === '["cancelLineItem","getOrdersByIds"]' && JSON.stringify(sent[1].orderIds) === '["CAN1"]' && listReads() === 0);
   ok("…its row shows the line cancelled", !!cached("CAN1").items.find(it => it.sheetRow === teeLine.sheetRow).cancelDate);
   reset();
   acting = w.cancelLineItem("acme", teeLine.sheetRow, "Club tee (M)", 18);
   await answerConfirm(true, "");
   await acting;
-  ok("cancelling it again: \"already canceled — nothing changed and no email was sent\"", /already canceled — nothing changed and no email was sent/.test(lastToast().m) && globalThis.__cancelEmails.length === 1);
+  ok("cancelling it again: \"already cancelled — nothing changed and no email was sent\"", /already cancelled — nothing changed and no email was sent/.test(lastToast().m) && globalThis.__cancelEmails.length === 1);
 
   reset();
   acting = w.setLineItemRefund("acme", teeLine.sheetRow, 18, "Venmo");

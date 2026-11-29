@@ -14,7 +14,7 @@ const roles = require("./testlib/roles");
 //   2. The menu is built from orderActionList_: for every order state and built-in role, the same actions (and data) as
 //      the Orders list offers that role, each a data-admin-action button the dispatcher runs — nothing the role can't use.
 //   3. Grouped (Move to, Steps, Payment, Shipping, Documents & emails, Order, Close out, Danger last), separators between.
-//   4. Disabled items stay, with their reason; a step item runs through the board's moves, not the list's dropdown.
+//   4. Disabled items stay, with their reason; a step item runs through the board's moves, not the list's setOrderStage_.
 //   5. Move to ▸: the columns it can go to, then a separator and those it can't with why; "Nowhere from here".
 //   6. Keyboard: Shift+F10 and the menu key open it on the first usable item; arrows, Home, End, → into a submenu, ← and
 //      Escape back out of it, Escape / Tab close it and focus goes back to the card. Right-click opens it at the pointer,
@@ -23,8 +23,11 @@ const roles = require("./testlib/roles");
 //   8. Open in Run order (Ready to run / In production, run.queue read and the production feature on) opens the Run
 //      order on that one order. Print job ticket prints that order's ticket. Payments ▸ opens the window on one part.
 //      The lines (Cancel a line ▸, Record a refund ▸, Check in garments…), Send design proof…, Add tracking…, Copy order #.
-//   9. The Orders list after the refactor: its Action cell, tracking and invoice cells are byte for byte what they were
-//      before phase 12 (a frozen copy below), for every order and role; the only change is the money rule.
+//   9. The Orders list after the refactor: its tracking and invoice cells are byte for byte what they were before phase 12
+//      (a frozen copy below), and the actions its stacked Action cell offered are all still there (orderActionList_'s
+//      cell pieces, byte for byte, and each on the row's ⋯ menu), for every order and role. The Action cell itself is now
+//      the order's state notes, one primary (Mark as paid, else Mark completed, else the next step) and a ⋯ that opens
+//      the board's menu in list mode. The only other change is the money rule.
 
 const ROOT = __dirname;
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
@@ -351,13 +354,19 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
     as(role);
     await go("#orders/acme");
     await waitFor(() => d.querySelector('tr[data-order="NEW1"]') && d.querySelector('tr[data-order="CAN1"]'));
-    // What the Orders list offers this role on each order: its buttons (those not hidden from the role) and its stage dropdown.
+    // What the Orders list offers this role on each order: the row's own buttons (those not hidden from the role) outside
+    // its Action cell, and the actions the stacked Action cell drew (now behind the row's ⋯: orderActionList_'s "action"
+    // pieces, drawn in a scratch box) and the steps its stage dropdown offered (now the setOrderStage_ items).
     const listOf = {};
     for (const id of IDS) {
       const trs = [...d.querySelectorAll(`tr[data-order="${id}"]`)];
-      const btns = trs.flatMap(tr => [...tr.querySelectorAll("[data-admin-action]")]).filter(b => !b.hasAttribute("data-perm-off") && !b.disabled);
-      const sel = trs.map(tr => tr.querySelector('select[data-admin-change="pickFulfillmentStage_"]')).find(Boolean);
-      listOf[id] = { sigs: btns.map(b => sig(b.dataset.adminAction, b.dataset)), stages: sel ? [...sel.options].filter(o => o.value).map(o => o.value) : [] };
+      const lo = ((w._ordersCache || {}).acme || []).find(x => x && x.orderId === id);
+      const scratch = d.createElement("div");
+      scratch.innerHTML = lo ? w.orderActionList_(ORG, lo, true).filter(a => a && a.cell === "action").map(a => a.html).join("") : "";
+      const rowBtns = trs.flatMap(tr => [...tr.querySelectorAll("[data-admin-action]")]).filter(b => !b.closest("td[data-action-td]") && !b.hasAttribute("data-perm-off") && !b.disabled);
+      const cellBtns = [...scratch.querySelectorAll("[data-admin-action]")].filter(b => (!b.dataset.need || w.adminPermOk_(b.dataset.need)) && !b.disabled);
+      const stages = lo ? w.orderActionList_(ORG, lo, false).filter(a => a && a.act === "setOrderStage_" && a.enabled && (!a.need || w.adminPermOk_(a.need))).map(a => a.data.stage) : null;
+      listOf[id] = { sigs: rowBtns.concat(cellBtns).map(b => sig(b.dataset.adminAction, b.dataset)), stages: stages || ["(not in the list)"] };
     }
     await go("#orders/board");
     await waitFor(() => card("NEW1") && card("CAN1"));
@@ -372,7 +381,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
       const listedSigs = listed.filter(a => a.act !== "setOrderStage_").map(a => sig(a.act, a.data));
       for (const s of menuSigs) if (!listedSigs.includes(s) && !/^showPaymentsModal\(section=/.test(s)) extra.push(id + " " + s);
       for (const s of listedSigs) if (!menuSigs.includes(s) && !/^setOrderStage_/.test(s)) fromList.push(id + " " + s);
-      // The steps: one item for each stage the list's dropdown offers, in its order, each run by the moves (no data-admin-action).
+      // The steps: one item for each step the list offers, in its order, each run by the moves (no data-admin-action).
       const stepIt = all.filter(x => x.fn && listed.some(a => a.act === "setOrderStage_" && a.label === x.label));
       const want = listed.filter(a => a.act === "setOrderStage_" && a.enabled).map(a => a.data.stage);
       if (want.join(",") !== listOf[id].stages.join(",") || stepIt.length !== want.length) steps.push(id + ": " + want.join(",") + " / list " + listOf[id].stages.join(","));
@@ -381,7 +390,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
     ok(`${role}: every button the Orders list shows on these orders is on the menu, with the same data (${bad.slice(0, 3).join("; ") || "all"})`, bad.length === 0);
     ok(`${role}: every menu action is one of orderActionList_'s for the order, allowed for the role (${extra.slice(0, 3).join("; ") || "none other"})`, extra.length === 0);
     ok(`${role}: and none of orderActionList_'s allowed actions is left off (${fromList.slice(0, 3).join("; ") || "none"})`, fromList.length === 0);
-    ok(`${role}: one step item per stage in the list's dropdown, in its order, run by the board's moves (${steps.slice(0, 2).join("; ") || "same"})`, steps.length === 0);
+    ok(`${role}: one step item per step the list offers, in its order, run by the board's moves (${steps.slice(0, 2).join("; ") || "same"})`, steps.length === 0);
     ok(`${role}: nothing the role can't use (${perm.slice(0, 3).join("; ") || "none"})`, perm.length === 0);
   }
   as("staff");
@@ -752,7 +761,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   await waitFor(() => d.querySelector('#adminPanel tr[data-order="NEW1"]'), 4000);
   ok("Open in Orders list opens the shop's Orders list on that order", /^#orders\/acme/.test(w.location.hash) && !!d.querySelector('#adminPanel tr[data-order="NEW1"]'));
 
-  console.log("\n=== 9. The Orders list after the refactor: the same cells as before phase 12, but for the money rule ===");
+  console.log("\n=== 9. The Orders list after the refactor: the same actions as before phase 12, behind one primary and a ⋯ ===");
   w.eval("(" + frozenCells.toString() + ")()");
   // Every order of the list, as each role is sent it, and variants for the states the fixtures don't reach.
   const variants = (o) => [o,
@@ -776,18 +785,89 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
       const got = (await call({ action: "getOrders", org })).body.orders || [];
       got.forEach(o => list.push([{ orgId: org, name: org }, o]));
     }
-    let n = 0; const diff = [];
+    let n = 0; const diff = [], lost = [], shape = [], prim = [], moreBad = [];
+    const usableBtn = (b) => (!b.dataset.need || w.adminPermOk_(b.dataset.need)) && !b.disabled;
+    const NOTE = /^(Cancelled|Not paid|Pay on delivery|All stages ✓|Downloads only|Completed .+)$/;
     for (const [org, o0] of list) for (const o of variants(o0)) {
       n++;
-      const pairs = [["Action cell", w.adminActionCell(org, o), w.frozenActionCell_(org, o)], ["tracking cell", w.trackingCell(org, o), w.frozenTrackingCell_(org, o)], ["invoice cell", w.invoiceCell_(org, o), w.frozenInvoiceCell_(org, o)]];
-      for (const [name, now, was] of pairs) if (now !== was) diff.push(o.orderId + " " + name);
+      // What the stacked cell offered: orderActionList_'s cell pieces, still exactly the frozen cell's markup.
+      const cellPieces = w.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+      const was = w.frozenActionCell_(org, o);
+      const pairs = [["Action cell's actions", cellPieces, was], ["tracking cell", w.trackingCell(org, o), w.frozenTrackingCell_(org, o)], ["invoice cell", w.invoiceCell_(org, o), w.frozenInvoiceCell_(org, o)]];
+      for (const [name, now, then] of pairs) if (now !== then) diff.push(o.orderId + " " + name);
+      // Each button the frozen cell drew for the role, and each step its dropdown offered, is on the row's ⋯ menu.
+      const old = d.createElement("div"); old.innerHTML = was;
+      const oldBtns = [...old.querySelectorAll("button[data-admin-action]")].filter(usableBtn);
+      const sel = old.querySelector('select[data-admin-change="pickFulfillmentStage_"]');
+      const oldStages = sel ? [...sel.options].filter(x => x.value && !x.disabled).map(x => x.value) : [];
+      const menuSigs = flat(BM().menuItems(org.orgId, o.orderId, null, o, { list: true })).filter(x => x.act).map(x => sig(x.act, x.data));
+      const oldSigs = oldBtns.map(b => sig(b.dataset.adminAction, b.dataset)).concat(oldStages.map(st => sig("setOrderStage_", { stage: st })));
+      for (const sg of oldSigs) if (!menuSigs.includes(sg)) lost.push(o.orderId + " " + sg);
+      // The cell now: the frozen cell's state notes, then one box with at most one primary and the ⋯ — nothing else.
+      const now = d.createElement("div"); now.innerHTML = w.adminActionCell(org, o);
+      const box = now.querySelector(":scope > .oa-cell");
+      const notesNow = [...now.children].filter(el => el !== box).map(el => el.outerHTML).join("");
+      const notesWas = [...old.children].filter(el => !/^(BUTTON|SELECT)$/.test(el.tagName) && NOTE.test(el.textContent.trim())).map(el => el.outerHTML).join("");
+      const primaries = box ? [...box.querySelectorAll(".oa-primary")] : [];
+      const more = box ? box.querySelector(":scope > .oa-more") : null;
+      if (!box || now.lastElementChild !== box || notesNow !== notesWas || primaries.length > 1 || now.querySelector("select") ||
+        (box && box.children.length !== primaries.length + (more ? 1 : 0))) shape.push(o.orderId);
+      // The primary, read off the frozen cell: Mark as paid while it waits for payment, else Mark completed, else the
+      // first step its dropdown offered — never on a completed order, and on one already shipped, picked up or delivered
+      // only Mark delivered (it is past the make steps, as the board and Home count it); none when none of these is there.
+      const oldPaid = oldBtns.find(b => b.dataset.adminAction === "markOrderPaid"), oldDone = oldBtns.find(b => b.dataset.adminAction === "completeOrdersAsk_");
+      const out = o.shippedAt || o.deliveredAt || o.readyForPickupAt;
+      const nextStep = o.completedAt ? "" : oldStages.find(st => !out || st === "delivered") || "";
+      const want = oldPaid ? "markOrderPaid" : oldDone ? "completeOrdersAsk_" : nextStep ? "setOrderStage_(stage=" + nextStep + ")" : "";
+      const p = primaries[0];
+      const got = !p ? "" : p.dataset.adminAction === "setOrderStage_" ? "setOrderStage_(stage=" + p.dataset.stage + ")" : p.dataset.adminAction;
+      if (got !== want || (p && (p.dataset.org !== org.orgId || p.dataset.order !== o.orderId))) prim.push(o.orderId + " " + (got || "none") + " / " + (want || "none"));
+      // The ⋯ is there whenever the menu has an action besides the primary (the tracking cell's own buttons aside), and
+      // names the order.
+      const trackSigs = [...(() => { const t = d.createElement("div"); t.innerHTML = w.trackingCell(org, o); return t.querySelectorAll("[data-admin-action]"); })()].map(b => sig(b.dataset.adminAction, b.dataset));
+      const pSig = p ? sig(p.dataset.adminAction, p.dataset) : null;
+      const others = menuSigs.filter(sg => sg !== pSig && !trackSigs.includes(sg));
+      if (!!more !== (others.length > 0) || (more && (more.dataset.adminAction !== "openOrderMenu_" || more.dataset.order !== o.orderId || more.getAttribute("aria-label") !== "Actions for order " + o.orderId)))
+        moreBad.push(o.orderId + (more ? " ⋯" : " no ⋯") + " / " + others.slice(0, 2).join(","));
     }
-    ok(`${role}: the Action, tracking and invoice cells are what they were before, for ${n} orders (${diff.slice(0, 3).join("; ") || "all the same"})`, n >= 100 && diff.length === 0);
-    // The Action cell is orderActionList_(…, true) drawn piece by piece: its actions are the list's "action" pieces.
-    const mism = list.filter(([org, o]) => { const html = w.adminActionCell(org, o); const acts = (html.match(/data-admin-action="([^"]+)"/g) || []).map(x => x.slice(19, -1));
-      return acts.join(",") !== w.orderActionList_(org, o, true).filter(a => a.act).map(a => a.act).join(","); });
-    ok(`${role}: the Action cell's buttons are orderActionList_'s cell pieces, in order`, mism.length === 0);
+    ok(`${role}: the actions the Action cell offered, and the tracking and invoice cells, are what they were before, for ${n} orders (${diff.slice(0, 3).join("; ") || "all the same"})`, n >= 100 && diff.length === 0);
+    ok(`${role}: every button the old Action cell showed, and every step of its dropdown, is on the row's ⋯ menu (${lost.slice(0, 3).join("; ") || "all"})`, lost.length === 0);
+    ok(`${role}: the Action cell is the old cell's state notes, then one primary at most and the ⋯ (${shape.slice(0, 3).join("; ") || "all"})`, shape.length === 0);
+    ok(`${role}: its primary is Mark as paid, else Mark completed, else the next step (${prim.slice(0, 3).join("; ") || "all"})`, prim.length === 0);
+    ok(`${role}: the ⋯ is there when the menu has more to do, labelled with the order (${moreBad.slice(0, 3).join("; ") || "all"})`, moreBad.length === 0);
   }
+  // The row's ⋯ on the Orders list opens the board's menu in list mode, under it; its items run through the dispatcher.
+  as("admin");
+  await go("#orders/acme");
+  await waitFor(() => d.querySelector('tr[data-order="RUN1"] td[data-action-td] .oa-more'));
+  const rowMore = (id) => d.querySelector(`tr[data-order="${id}"] td[data-action-td] .oa-more`);
+  const listFo = (id) => (w._ordersCache.acme || []).find(x => x.orderId === id);
+  await escape();
+  rowMore("NEW1").click();
+  await waitFor(() => menu(), 3000);
+  m = menu();
+  const wantLabels = BM().menuItems("acme", "NEW1", null, listFo("NEW1"), { list: true }).map(x => x.sep ? "—" : x.label).join(" | ");
+  ok("a row's ⋯ opens the order's menu: the list-mode items, " + (m ? itemsOf(m).map(labelOf).join(" | ") : "none"),
+    !!m && itemsOf(m).map(labelOf).join(" | ") === wantLabels && m.getAttribute("aria-label") === "Order NEW1" && rowMore("NEW1").getAttribute("aria-expanded") === "true");
+  ok("…with no Move to, Undo, Open in Run order or Open in Orders list", !!m && !itemsOf(m).some(b => /^(Move to|Undo|Open in Run order|Open in Orders list)/.test(labelOf(b))));
+  ok("…the row's primary is on it too (Mark as paid)", !!m && !!m.querySelector('[data-admin-action="markOrderPaid"]') && !!d.querySelector('tr[data-order="NEW1"] td[data-action-td] .oa-primary[data-admin-action="markOrderPaid"]'));
+  rowMore("NEW1").click();
+  await pause(30);
+  ok("…a second press on ⋯ closes it, the ⋯ keeps the focus", !d.querySelector(".bd-menu") && rowMore("NEW1").getAttribute("aria-expanded") === "false" && d.activeElement === rowMore("NEW1"));
+  // A step on the list's menu is a setOrderStage_ item: the dispatcher runs setFulfillmentStage with its step.
+  const stageCalls2 = [];
+  const realStage2 = w.setFulfillmentStage;
+  w.setFulfillmentStage = (orgId, orderId, stage) => { stageCalls2.push([orgId, orderId, stage].join(" ")); };
+  rowMore("RUN1").click();
+  await waitFor(() => menu(), 3000);
+  m = menu();
+  const stepBtn = m && [...m.querySelectorAll('[data-admin-action="setOrderStage_"]')].find(b => b.dataset.stage === "manufactured");
+  if (stepBtn) stepBtn.click();
+  await pause(30);
+  w.setFulfillmentStage = realStage2;
+  ok("…a step on it (Mark manufactured) runs setFulfillmentStage with that step, and the menu closes, focus back on ⋯",
+    stageCalls2.join() === "acme RUN1 manufactured" && !d.querySelector(".bd-menu") && d.activeElement === rowMore("RUN1"));
+
   // The money rule: with orders.payments Read the list draws as before; without it, only the line totals and balance due
   // say "—" (and the totals line and Payment totals go).
   as("admin");

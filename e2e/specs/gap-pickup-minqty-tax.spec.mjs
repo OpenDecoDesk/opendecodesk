@@ -27,7 +27,7 @@
 // only this file uses: home IN at 6.75%, OH at 5.25%, MI not collected.
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { test, expect, openAdmin, toast, uniq, shopUrl, waitIdle, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, shopUrl, waitIdle, apiContext, callApi, orderAction, openOrderMenu, orderMenu, orderMenuItem } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 import { LOG_FILE } from "../lib/install.mjs";
 
@@ -69,8 +69,31 @@ const ordersPage = async (page, orgId) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-const stageSelect = (page, orderId) => actionCell(page, orderId).locator("select");
-const stageOptions = async (page, orderId) => (await stageSelect(page, orderId).locator("option").allTextContents()).map(s => s.trim());
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// The fulfillment steps, as items of the order's ⋯ menu ("Mark ready for pickup", "Mark picked up", "Mark shipped", …).
+const STEP = /^(Mark (blank|digitizing|design|manufactured|QA|ready|shipped|delivered|picked)|Use blanks|Pulled from stock)/;
+// The steps the order's ⋯ menu offers, in order (opened, read and closed again).
+const stageOptions = async (page, orderId) => {
+  const m = await openOrderMenu(page, actionCell(page, orderId));
+  const names = (await m.getByRole("menuitem", { name: STEP }).allTextContents()).map(s => s.trim());
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+  return names;
+};
 const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
@@ -154,15 +177,15 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   });
 
   await ordersPage(page, D.pick.orgId);
-  // The pickup order's list: Ready for pickup and Picked up, never shipped. The delivered order's: shipped and delivered.
-  expect(await stageOptions(page, p.orderId)).toEqual(["— Stage —", "Ready for pickup", "Picked up"]);
-  expect(await stageOptions(page, d.orderId)).toEqual(["— Stage —", "shipped", "delivered"]);
-  await expect(actionCell(page, p.orderId).getByRole("button", { name: "Send the pickup email again" })).toHaveCount(0);
+  // The pickup order's steps: Ready for pickup and Picked up, never shipped. The delivered order's: shipped and delivered.
+  expect(await stageOptions(page, p.orderId)).toEqual(["Mark ready for pickup", "Mark picked up"]);
+  expect(await stageOptions(page, d.orderId)).toEqual(["Mark shipped", "Mark delivered"]);
+  await expectNoAction(page, actionCell(page, p.orderId), "Send the pickup email again");
 
   // Mark it ready: the question says the customer gets the email.
   const before = emailsLogged(PICKUP_SUBJECT(p.orderId));
   expect(before).toBe(0);
-  await stageSelect(page, p.orderId).selectOption({ label: "Ready for pickup" });
+  await orderAction(page, actionCell(page, p.orderId), "Mark ready for pickup");
   await expect(page.locator(".confirm-modal")).toHaveAttribute("data-message", `Mark order ${p.orderId} as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off in Global settings → Customer emails).`);
   const sent = answerOf(page, "setFulfillmentStage");
   await confirmOk(page);
@@ -172,11 +195,12 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   await expect(stageCell(page, p.orderId, "deliveredAt")).toContainText(/^Ready for pickup \d{1,2}\/\d{1,2}\/\d{4}$/);
   // The email went out once (logged as not sent: this install has no provider), to the customer.
   await expect.poll(() => emailsLogged(PICKUP_SUBJECT(p.orderId)), { timeout: 15_000 }).toBe(1);
-  // The list now: Picked up only; and the resend button.
-  expect(await stageOptions(page, p.orderId)).toEqual(["— Stage —", "Picked up"]);
-  const resend = actionCell(page, p.orderId).getByRole("button", { name: "Send the pickup email again" });
+  // The steps now: Picked up only; and the resend on the ⋯ menu.
+  expect(await stageOptions(page, p.orderId)).toEqual(["Mark picked up"]);
+  const resend = await orderMenuItem(page, actionCell(page, p.orderId), "Send the pickup email again");
   await expect(resend).toBeVisible();
   await expect(resend).toHaveAttribute("title", "Not sent yet");   // no provider: readyEmailAt is never stamped
+  await page.keyboard.press("Escape");
   const o = await orderOf(api, D.pick.orgId, p.orderId);
   expect(o.readyForPickupAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   expect(o.readyEmailAt || null).toBeNull();
@@ -188,7 +212,7 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   expect(emailsLogged(PICKUP_SUBJECT(p.orderId))).toBe(1);
 
   // Send the pickup email again: it asks, the server tries (and says it couldn't, with no provider), and logs it.
-  await resend.click();
+  await orderAction(page, actionCell(page, p.orderId), "Send the pickup email again");
   await expect(page.locator(".confirm-modal")).toHaveAttribute("data-message", `Send the “ready for pickup” email for ${p.orderId} to the customer again?`);
   const again = answerOf(page, "resendEmail");
   await confirmOk(page);
@@ -205,7 +229,7 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   });
 
   // Picked up: asked as such; then the page offers to complete it (paid in full).
-  await stageSelect(page, p.orderId).selectOption({ label: "Picked up" });
+  await orderAction(page, actionCell(page, p.orderId), "Mark picked up");
   await expect(page.locator(".confirm-modal")).toHaveAttribute("data-message", `Mark order ${p.orderId} as picked up?`);
   await confirmOk(page);
   await expect(page.locator(".confirm-modal")).toContainText("as completed?");
@@ -215,7 +239,7 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   await expect(orderRow(page, p.orderId).locator("td[data-completed-td]")).toContainText(/\d/);
   await expect(stageCell(page, p.orderId, "deliveredAt")).toContainText(/\d/);
   await expect(stageCell(page, p.orderId, "deliveredAt")).not.toContainText("Ready for pickup");
-  await expect(actionCell(page, p.orderId).getByRole("button", { name: "Send the pickup email again" })).toHaveCount(0);
+  await expectNoAction(page, actionCell(page, p.orderId), "Send the pickup email again");
   const done = await orderOf(api, D.pick.orgId, p.orderId);
   expect(done.deliveredAt).toBeTruthy();
   expect(done.completedAt).toBeTruthy();
@@ -251,10 +275,10 @@ test("Ready for pickup in bulk: only the pickup orders are marked (and emailed);
   // Production (orders.stepsLate) may mark one ready, from its own page.
   const prod = await as("production");
   await ordersPage(prod, D.pick.orgId);
-  await stageSelect(prod, q.orderId).selectOption({ label: "Ready for pickup" });
+  await orderAction(prod, actionCell(prod, q.orderId), "Mark ready for pickup");
   await confirmOk(prod);
   await expect(stageCell(prod, q.orderId, "deliveredAt")).toContainText(/^Ready for pickup \d{1,2}\/\d{1,2}\/\d{4}$/);
-  await expect(actionCell(prod, q.orderId).getByRole("button", { name: "Send the pickup email again" })).toHaveCount(0);
+  await expectNoAction(prod, actionCell(prod, q.orderId), "Send the pickup email again");
   await expect.poll(() => emailsLogged(PICKUP_SUBJECT(q.orderId)), { timeout: 15_000 }).toBe(1);
 });
 
@@ -286,14 +310,14 @@ test("The “Ready for pickup” email switched off in Global settings: marking 
   await asApi("staff", async (s) => { expect((await s("updateEmailSettings", { emailSettings: { readyForPickup: true } })).status).toBe(403); });
 
   await ordersPage(page, D.pick.orgId);
-  await stageSelect(page, p.orderId).selectOption({ label: "Ready for pickup" });
+  await orderAction(page, actionCell(page, p.orderId), "Mark ready for pickup");
   await confirmOk(page);
   await expect(stageCell(page, p.orderId, "deliveredAt")).toContainText(/^Ready for pickup \d{1,2}\/\d{1,2}\/\d{4}$/);
   // Give the server's after-the-answer work time to run: nothing is logged for it.
   await page.waitForTimeout(3000);
   expect(emailsLogged(PICKUP_SUBJECT(p.orderId))).toBe(0);
   // The resend sends even with the switch off.
-  await actionCell(page, p.orderId).getByRole("button", { name: "Send the pickup email again" }).click();
+  await orderAction(page, actionCell(page, p.orderId), "Send the pickup email again");
   await confirmOk(page);
   await expect(toast(page)).toContainText("Could not send the pickup email");
   expect(emailsLogged(PICKUP_SUBJECT(p.orderId))).toBe(1);

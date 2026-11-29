@@ -13,7 +13,7 @@
 //   - Both switched off: no clock, no pages, refused actions; a piece made then uses no supplies and records no time.
 // It changes install-wide settings (the features, the time zone, the usage rules, a user's rate), so it is in ALONE
 // (e2e/playwright.config.mjs) and puts every one back in afterAll, voiding the time it recorded.
-import { test, expect, openAdmin, navTo, toast, confirmDialog, callApi, apiContext, uniq, waitIdle, readCredentials } from "../fixtures.mjs";
+import { test, expect, openAdmin, navTo, toast, confirmDialog, callApi, apiContext, uniq, waitIdle, readCredentials, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 import fs from "node:fs";
 
@@ -43,7 +43,7 @@ async function paymentsOf(page, orgId, orderId, placedAt) {
   await page.evaluate(([o, i, d]) => openOrderFromDashboard_(o, i, d), [orgId, orderId, placedAt]);
   const row = page.locator(`tr[data-order="${orderId}"]`).first();
   await expect(row).toBeVisible();
-  await row.locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   await expect(page.locator("#pmContent")).toContainText("Amount due");
   return page.locator("#pmContent #pmProfit");
 }

@@ -5,7 +5,7 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 
 // Partial refresh (2026-10): after an action the admin screens update in place instead of rebuilding the page —
-// the filters, scroll, ticked rows and open sections stay, and what changed is highlighted. Run Order: a machine
+// the filters, scroll, ticked rows and open sections stay, and what changed is highlighted. Run order: a machine
 // pick redraws only that card; Start / Mark done refill the cards without a page rebuild. Orders: every action's
 // refresh keeps the filter bar and the ticked orders (and the bulk bar). Products: show / hide refills the table
 // in place; saving a product returns to the list with it highlighted. Communications: Refresh refills in place.
@@ -67,7 +67,7 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   const app = d.getElementById("app");
   const org = { orgId: "acme", name: "Acme" };
 
-  console.log("=== Run Order: a machine pick redraws one card; actions refill in place ===");
+  console.log("=== Run order: a machine pick redraws one card; actions refill in place ===");
   await w.renderRunOrder(app);
   await wait(() => d.querySelectorAll(".run-job-card").length === 2);
   const cards = [...d.querySelectorAll(".run-job-card")], roBody = d.getElementById("roBody");

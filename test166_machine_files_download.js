@@ -4,7 +4,7 @@ const { autoConfirm } = require("./testlib/confirm.js");
 const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 const { JSDOM, ResourceLoader } = require("jsdom");
 
-// Machine Files → Download (2026-10): copy files off an embroidery machine through the send agent's /read (or the
+// Machine files → Download (2026-10): copy files off an embroidery machine through the send agent's /read (or the
 // relay's read job, from a phone). One file saves as <base>.DSB, several as one .zip; a file that can't be read is
 // named; an agent from before /read says to update it. The real admin page in jsdom; the admin API, the loopback
 // agent and the relay are stubbed.

@@ -1,5 +1,5 @@
 // Sign-in and roles (the second code review's fix-first round):
-//   - Turning two-step sign-in on (Settings → Security) asks for the current password again: someone at a signed-in
+//   - Turning two-step sign-in on (Settings → Two-step sign-in) asks for the current password again: someone at a signed-in
 //     computer left alone can't enrol their own phone. A wrong password is said beside the box and turns nothing
 //     on; the right one, with a code from the app, does. The server also takes only a setup key it issued itself.
 //   - The account list (listAccounts) carries balances only for a role with Accounts and money. Back office gets
@@ -11,7 +11,7 @@
 // payment or stock is recorded.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, openAdmin, signInThroughPage, callApi, apiContext, freshIp, slug, uniq, toast } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, signInThroughPage, callApi, apiContext, freshIp, slug, uniq, toast, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { freshTotp } from "../lib/totp.mjs";
 
@@ -86,7 +86,7 @@ test("Security: turning two-step sign-in on asks for the current password — a 
     await signInThroughPage(page, u);
     await expect(page.getByRole("navigation", { name: "Admin" })).toBeVisible();
     await openAdmin(page, "security");
-    await page.getByRole("button", { name: "Set up 2FA" }).click();
+    await page.getByRole("button", { name: "Set up two-step sign-in" }).click();
     const secretEl = page.locator("#tfa-secret-display");
     await expect(secretEl).toBeVisible();
     const secret = (await secretEl.textContent()).replace(/\s/g, "");
@@ -104,14 +104,14 @@ test("Security: turning two-step sign-in on asks for the current password — a 
     let sent = 0;
     page.on("request", (req) => { if (req.url().endsWith("/api/admin-2fa") && /"activate"/.test(req.postData() || "")) sent++; });
     await page.locator("#tfa-verify-code").fill((await freshTotp(secret)).code);
-    await page.getByRole("button", { name: "Activate 2FA" }).click();
+    await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
     await expect(passwordError).toHaveText("Enter your current password.");
     expect(sent).toBe(0);
 
     // A wrong password with a right code: refused with a message beside the box, which is marked and focused.
     await password.fill("not-" + u.password);
     await page.locator("#tfa-verify-code").fill((await freshTotp(secret)).code);
-    await page.getByRole("button", { name: "Activate 2FA" }).click();
+    await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
     await expect(passwordError).toHaveText("The current password is not right.");
     await expect(passwordError).toBeVisible();
     await expect(password).toHaveAttribute("aria-invalid", "true");
@@ -137,8 +137,8 @@ test("Security: turning two-step sign-in on asks for the current password — a 
     await password.fill(u.password);
     const { code, step } = await freshTotp(secret);
     await page.locator("#tfa-verify-code").fill(code);
-    await page.getByRole("button", { name: "Activate 2FA" }).click();
-    await expect(toast(page)).toContainText("Two-factor authentication is now active.");
+    await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+    await expect(toast(page)).toContainText("Two-step sign-in is on.");
     const codes = (await page.locator("#tfa-codes").textContent()).split("\n").map(s => s.trim()).filter(Boolean);
     expect(codes.length).toBe(10);
     await page.locator("#tfa-codes-done").click();
@@ -179,7 +179,7 @@ test("Back office: the payment window lists the accounts by name, and the accoun
   const page = await as("staff");
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
-  await page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText(/Amount due\s*\$15\.00/);
   const picker = pm.locator("#pmAccount");

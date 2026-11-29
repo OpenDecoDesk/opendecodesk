@@ -4,7 +4,7 @@ const { adminAs } = require("./testlib/roles");
 const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 
 // Marking a whole order Manufactured uses its transfers (2026-11). A line takes its transfers out of stock, and adds
-// their cost to its cost of goods, when it is fully made — but only Run Order's last piece did that
+// their cost to its cost of goods, when it is fully made — but only Run order's last piece did that
 // (markItemPieceManufactured). The Orders screen's Manufactured stage, one order or many (setFulfillmentStage →
 // consumeBlanksForOrder), used the blanks and finished stock only, leaving transfer stock overstated and the line's
 // cost short until someone ran "Use transfers for past orders". Now a line that call finishes uses its transfers
@@ -88,12 +88,12 @@ const near = (a, b) => Math.abs(a - b) < 0.005;
   console.log("\n=== Lines the call doesn't finish are left alone ===");
   let items = await order("M3", [raglan(2, front)]);
   await lib.markItemPieceManufactured(d1, "M3", items[0].id);
-  ok("one of two pieces made on Run Order: no transfer used yet", await onHand(tA) === 95 && uses("M3").length === 0);
+  ok("one of two pieces made on Run order: no transfer used yet", await onHand(tA) === 95 && uses("M3").length === 0);
   await lib.setFulfillmentStage(d1, "M3", "manufactured");
   ok("…Manufactured finishes the line and uses its transfers once (95 → 93)", await onHand(tA) === 93 && uses("M3").length === 1 && near((await line("M3")).cogs, 14));
   items = await order("M4", [raglan(1, front)]);
   await lib.markItemPieceManufactured(d1, "M4", items[0].id);
-  ok("a line finished on Run Order used its transfer there (93 → 92)", await onHand(tA) === 92 && uses("M4").length === 1);
+  ok("a line finished on Run order used its transfer there (93 → 92)", await onHand(tA) === 92 && uses("M4").length === 1);
   await lib.setFulfillmentStage(d1, "M4", "manufactured");
   ok("…and Manufactured doesn't use it a second time", await onHand(tA) === 92 && uses("M4").length === 1 && near((await line("M4")).cogs, 7));
   items = await order("M5", [raglan(2, front)]);

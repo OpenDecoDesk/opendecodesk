@@ -17,7 +17,7 @@
 //     stored hours off;
 //   - a stored time would be shown as the browser's day, and a plain stored date (a due date) read as UTC midnight
 //     would move back a day west of UTC.
-import { test, expect, openAdmin, waitIdle, toast, uniq, readCredentials, signInThroughPage, ADMIN } from "../fixtures.mjs";
+import { test, expect, openAdmin, waitIdle, toast, uniq, readCredentials, signInThroughPage, ADMIN, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- the calendar ----------------------------------------------------------------------------------------
@@ -65,6 +65,21 @@ async function pinClock(page, zone) {
 // ---- the Orders page ---------------------------------------------------------------------------------------
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
 const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
 const ordersPage = async (page, shop) => {
   await openAdmin(page, "orders/" + shop.orgId);
@@ -118,7 +133,7 @@ async function expectBusinessToday(page, today, shop) {
   await expect(page.locator("#taxTo")).toHaveValue(today);
 }
 
-// Run Order's "Paid, not yet run" list: the order's due-date chip.
+// Run order's "Paid, not yet run" list: the order's due-date chip.
 async function expectDueChip(page, orderId, text) {
   await openAdmin(page, "runorder");
   const row = page.locator("tr", { has: page.getByRole("link", { name: orderId, exact: true }) });
@@ -239,12 +254,10 @@ test.describe("from a browser a day behind (Los Angeles)", () => {
     await expect(orderRow(page, id).locator("td[data-due-td]")).toContainText(mdy(today));
 
     // Steps recorded at a typed time land at that time on the business's clock.
-    await actionCell(page, id).getByRole("button", { name: "Mark as paid" }).click();
+    await orderAction(page, actionCell(page, id), "Mark as paid");
     await confirmAt(page, yesterday + "T00:40");
-    await expect(actionCell(page, id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
-    const stage = actionCell(page, id).locator("select");
-    await expect(stage.locator("option", { hasText: /^digitizing complete$/ })).toHaveCount(1);
-    await stage.selectOption({ label: "digitizing complete" });
+    await expectNoAction(page, actionCell(page, id), "Mark as paid");
+    await orderAction(page, actionCell(page, id), "Mark digitizing complete");
     await confirmAt(page, yesterday + "T00:50");
     await expect(stageCell(page, id, "digitizingCompleteAt")).toContainText(mdy(yesterday));
     o = await serverOrder(api, shop, id);
@@ -260,7 +273,7 @@ test.describe("from a browser a day behind (Los Angeles)", () => {
     await setRange(page, today, today);
     await expect(orderRow(page, id)).toHaveCount(0);
 
-    // Due today on Run Order's list, not "due in 1 day" (the browser's day is yesterday).
+    // Due today on Run order's list, not "due in 1 day" (the browser's day is yesterday).
     await expectDueChip(page, id, `⏱ Due ${today} · due today`);
   });
 

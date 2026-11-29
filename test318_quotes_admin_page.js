@@ -191,7 +191,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…and it is back when the feature is on again", hashes(rowButtons()).includes("quotes"));
   { const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));
     signInWith(Object.assign({}, nothing, { "quotes.estimates": "read", "run.queue": "read" }));
-    ok("a role whose first page is Quotes lands on Quotes, ahead of Run Order", w.adminFirstPage_() === "quotes"); }
+    ok("a role whose first page is Quotes lands on Quotes, ahead of Run order", w.adminFirstPage_() === "quotes"); }
   asRoles("admin");
 
   console.log("\n=== The #quotes route and the page's script (ensureQuotesPage_) ===");

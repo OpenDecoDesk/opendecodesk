@@ -6,8 +6,8 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 
 // Reorder points (migrations/0074) and "Get me to free shipping" (2026-10). A blank size can say "keep at least N"
-// free; Blanks to Order tops it back up. Each vendor (by the blank's Vendor name, connected or not) can ship free over
-// a dollar amount or at a piece count; Blanks to Order shows how far each vendor's order is from it, and "Get me to
+// free; Blanks to order tops it back up. Each vendor (by the blank's Vendor name, connected or not) can ship free over
+// a dollar amount or at a piece count; Blanks to order shows how far each vendor's order is from it, and "Get me to
 // free shipping" suggests restock and best sellers, lets you add any blank on file (or, for a connected vendor, a style
 // looked up live), then copies the list, records it as ordered by hand, or continues to a Purchase Order. Real db.js +
 // orders.js on sql.js with every migration; the admin page in jsdom; the supplier's SOAP mocked.
@@ -88,7 +88,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   ok("merging blanks moves reorder points over — the larger wins, a size only the other had comes too", (await sizeOf(tee, "Navy", "L")).reorderPoint === 9 && (await sizeOf(tee, "Navy", "XL")).reorderPoint === 2);
   await upd([{ color: "Navy", sizes: sizes([["S", 4, 2], ["M", 4, 2], ["L", 4.4, 2, 6], ["XL", 4, 0, ""]]) }]);
 
-  console.log("\n=== Blanks to Order: restock rows, restock on order ===");
+  console.log("\n=== Blanks to order: restock rows, restock on order ===");
   let bto = await lib.getBlanksToOrder(d1);
   let row = bto.suppliers.flatMap(s => s.rows).find(x => x.blankId === tee && x.size === "L");
   ok("a size below its reorder point is listed with no order waiting on it", row && row.needed === 0 && row.reorderPoint === 6 && row.restockOnOrder === 0 && row.onHand === 2);
@@ -109,7 +109,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   row = bto.suppliers.flatMap(s => s.rows).find(x => x.blankId === tee && x.size === "L");
   ok("…until a purchase of that blank / color / size is recorded after it", row.restockOnOrder === 0);
   r = await call({ action: "getBlanksToOrder" });
-  ok("Blanks to Order lists restock orders and each vendor's free shipping (SanMar's default $200), and every vendor on a blank", r.status === 200 && r.body.restockOrders.some(o => o.id === rso && o.reference === "WEB-1" && !o.waiting) &&
+  ok("Blanks to order lists restock orders and each vendor's free shipping (SanMar's default $200), and every vendor on a blank", r.status === 200 && r.body.restockOrders.some(o => o.id === rso && o.reference === "WEB-1" && !o.waiting) &&
     r.body.suppliers.find(s => s.vendor === "SanMar").freeShipping.overCents === 20000 && r.body.vendors.some(v => v.vendor === "SanMar"));
   r = await call({ action: "recordRestockOrder", vendor: "SanMar", lines: [{ blankId: tee, color: "Navy", size: "M", qty: 2 }] });
   const rso2 = r.body.id;
@@ -197,7 +197,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   ok("progress wording", w.freeShipProgress_({ overCents: 20000 }, 18340, 3).label === "$16.60 to go" && w.freeShipProgress_({ minQty: 25 }, 0, 21).label === "4 pieces to go" &&
     w.freeShipProgress_({ overCents: 20000 }, 20000, 1).met && w.freeShipText_({ overCents: 20000, minQty: 25 }) === "at $200 or at 25 pieces");
 
-  // Blanks to Order.
+  // Blanks to order.
   const app = d.getElementById("app");
   await w.renderBlanksToOrder(app);
   await wait(() => d.querySelector('.bto-supplier[data-supplier="SanMar"]'));

@@ -66,7 +66,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("the made line leaves the queue", !card("SOON"));
   ok("the other line still waits (1 free, needs 2)", !isReady("LATE") && card("LATE").transferShort[0].free === 1);
 
-  // A line whose transfers were already used (an embroidered line made on Run Order, still listed until its
+  // A line whose transfers were already used (an embroidered line made on Run order, still listed until its
   // transfers are marked applied) is in hand and holds no stock.
   d1._raw.run(`INSERT INTO transfer_movements (transferId, transferName, qtyDelta, unitCostCents, kind, orderId, itemId, occurredAt, createdAt)
                VALUES (${qr}, 'Club QR DTF', -2, 0, 'consume', 'LATE', ${itemOf("LATE")}, '2026-10-10', '2026-10-10')`);
@@ -103,8 +103,8 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const dbSrc = read("functions/_lib/db.js");
   const body = (name) => dbSrc.slice(dbSrc.indexOf("async function " + name + "("), dbSrc.indexOf("\n}\n", dbSrc.indexOf("async function " + name + "(")));
   const DONE_RE = /o\.completedAt IS NULL AND o\.shippedAt IS NULL AND o\.deliveredAt IS NULL/;
-  ok("Run Order leaves out shipped / delivered / completed orders", DONE_RE.test(body("getProductionQueue")));
-  ok("blank reservations, stock coverage and Blanks to Order do too",
+  ok("Run order leaves out shipped / delivered / completed orders", DONE_RE.test(body("getProductionQueue")));
+  ok("blank reservations, stock coverage and Blanks to order do too",
     ["getBlankReservations", "getBlankStockCoverage", "getBlanksToOrder"].every(f => DONE_RE.test(body(f))));
 
   // The card's note on the Run Transfer Sheets screen.

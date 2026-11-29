@@ -50,7 +50,7 @@ test("the setup passphrase opens Finish setting up, which checks the new passwor
   const dialog = page.getByRole("dialog", { name: "Sign in" });
   await dialog.getByLabel("Password").fill(passphrase());
   await dialog.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByRole("heading", { name: "Finish setting up", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Finish setting up", level: 1 })).toBeVisible();
   // No menu while a step is owed.
   await expect(page.getByRole("navigation", { name: "Admin" })).toHaveCount(0);
 
@@ -61,7 +61,7 @@ test("the setup passphrase opens Finish setting up, which checks the new passwor
   await page.getByRole("button", { name: "Save" }).click();
   // The browser itself refuses a password under 12 characters (the field's minlength), so nothing is sent.
   expect(await page.locator("#acctNext").evaluate(e => e.validity.tooShort)).toBe(true);
-  await expect(page.getByRole("heading", { name: "Finish setting up", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Finish setting up", level: 1 })).toBeVisible();
 
   const password = strongPassword();
   await page.getByLabel("Password (at least 12 characters)").fill(password);
@@ -156,7 +156,7 @@ test("each new user must replace the temporary password at the first sign-in", a
     const page = await context.newPage();
     await page.goto(ADMIN + "/");
     await signInThroughPage(page, { email: u.email, password: u.temporary });
-    await expect(page.getByRole("heading", { name: "Choose your password", level: 2 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Choose your password", level: 1 })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Admin" })).toHaveCount(0);
     const password = strongPassword();
     await page.getByLabel("The temporary password you were given").fill(u.temporary);
@@ -178,7 +178,7 @@ test("one user turns on two-step sign-in with an authenticator code", async ({ b
   const context = await browser.newContext({ storageState: stateFile("twostep"), extraHTTPHeaders: { "CF-Connecting-IP": "10.250.9.1" } });
   const page = await context.newPage();
   await page.goto(ADMIN + "/#security");
-  await page.getByRole("button", { name: "Set up 2FA" }).click();
+  await page.getByRole("button", { name: "Set up two-step sign-in" }).click();
   const secretEl = page.locator("#tfa-secret-display");
   await expect(secretEl).toBeVisible();
   const secret = (await secretEl.textContent()).replace(/\s/g, "");
@@ -187,12 +187,12 @@ test("one user turns on two-step sign-in with an authenticator code", async ({ b
   await page.getByLabel("Current password").fill(readCredentials().users.twostep.password);
   // A wrong code is refused.
   await page.locator("#tfa-verify-code").fill("000000");
-  await page.getByRole("button", { name: "Activate 2FA" }).click();
+  await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
   await expect(page.locator("#tfa-error")).not.toBeEmpty();
   const { code, step } = await freshTotp(secret);
   await page.locator("#tfa-verify-code").fill(code);
-  await page.getByRole("button", { name: "Activate 2FA" }).click();
-  await expect(toast(page)).toContainText("Two-factor authentication is now active.");
+  await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+  await expect(toast(page)).toContainText("Two-step sign-in is on.");
   const codes = (await page.locator("#tfa-codes").textContent()).split("\n").map(s => s.trim()).filter(Boolean);
   expect(codes.length).toBeGreaterThanOrEqual(5);
   await page.locator("#tfa-codes-done").click();

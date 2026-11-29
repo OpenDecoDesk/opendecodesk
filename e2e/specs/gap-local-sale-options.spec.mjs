@@ -15,7 +15,7 @@
 //
 // Each test makes its own shop, location, graphics and products through the owner's API; the sale is made through
 // the page.
-import { test, expect, openAdmin, leaveAdmin, toast, uniq, ADMIN } from "../fixtures.mjs";
+import { test, expect, openAdmin, leaveAdmin, toast, uniq, ADMIN, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // A shop with a $20 tee where the customer picks Navy or Heather (Heather $24) and, at Left chest, Crest (a $3
@@ -146,7 +146,7 @@ test("Edit items: + Add item sells a product with choices too, at the color's pr
 
   if (page.url().startsWith(ADMIN)) await leaveAdmin(page);
   await openAdmin(page, "orders/" + shop.orgId);
-  await page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]").getByRole("button", { name: "Edit items" }).click();
+  await orderAction(page, page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]"), "Edit items");
   const rows = page.locator("#editOrderRows");
   await expect(rows).toBeVisible();
   await page.getByRole("button", { name: "+ Add item" }).click();

@@ -989,7 +989,7 @@ const NO_MONTH_ACTIONS = new Set([
   "getDiscountRules", "getGiftCardSettings", "getOrderForReorder",   // (…and a read made at Edit: it starts a Local sale)
   // Email campaigns (migrations/0117): marketing email is no sale; a code a campaign makes is booked where it is used.
   "saveCampaign", "copyCampaign", "deleteCampaign", "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut",
-  // Run Order and transfer sheets
+  // Run order and transfer sheets
   "startRun", "completeRun", "abortRun", "markManufacturedOnMachine", "setTransferReceived", "setTransfersApplied",
   // Decoration types (migrations/0118): the type list and its prices apply from now on; Start only notes that work began;
   // outside digitizing's records are no sale (its expense, when one is recorded, is in periodGuard's rules); the price
@@ -1054,7 +1054,7 @@ const COST_FIELDS_ = {
   vendorPlan: (k) => /^(price|current|map|mapCurrent)$/.test(k),                         // a vendor file's plan, per size
   vendorProducts: (k) => /^(prices|maps)$/.test(k),                                      // products fetched from a vendor
   colorGroups: (k) => /^(costs|sizePricing|flatPrice)$/.test(k),                         // color groups priced on blank cost
-  blankOrder: (k) => /^(price|vendorPrice|vendorPriceAt|purchasePrice|cost)(Cents)?$/.test(k),   // Blanks to Order, free shipping
+  blankOrder: (k) => /^(price|vendorPrice|vendorPriceAt|purchasePrice|cost)(Cents)?$/.test(k),   // Blanks to order, free shipping
   // A blank or transfer stock movement: its cost, and the vendor invoice it was received on (a receipt shows the prices).
   // The "(landed cost incl. $X …)" part of its note goes too (movementCostsFor_).
   movements: (k) => /^(cost|avgCost|value|unitCost)(Cents)?$/.test(k) || /^receipt(Key|Name)$/.test(k),
@@ -1375,7 +1375,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // An order's payments as a payment action sends them back (add, refund, void, a date or account change): the same
   // rule as orderCostsFor_ — without costs.view, no processor fee on any of them.
   const paymentsFor_ = (payments) => !Array.isArray(payments) || seesPricing_() ? payments : payments.map(({ fee, ...p }) => p);
-  // Blanks for any screen (the Blanks list, Run Order, the blanks step): without costs.view or Edit on Blanks, no average
+  // Blanks for any screen (the Blanks list, Run order, the blanks step): without costs.view or Edit on Blanks, no average
   // cost, vendor price or MAP — Read on Blanks is stock and details only (owner's decision, 2026-11-23), the same rule as
   // stripCosts_ below. Whoever receives, counts or prices blanks (Edit) still sees them.
   const blankCostsFor_ = (blanks) => stripCosts_(blanks, "inventory.blanks", "blanks");
@@ -2304,7 +2304,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         subtotal: 0, discounts: 0, shipping: 0, rushFees: 0, effectiveTotal: 0, received: 0, balance: 0 };
     }
 
+    // Schedule C line 1 for the tax packet, on the same sale date as this report and its cost of goods: goods less
+    // discounts and the sales tax in them, plus shipping and rush fees charged less their tax (db.js orderAmounts).
+    let receiptsCents = 0;
     for (const row of rows) {
+      receiptsCents += (Number(row.netSalesCents) || 0) + (Number(row.shippingCents) || 0) + (Number(row.rushNetCents) || 0);
       const orgId = row.orgId;
       if (!byOrg[orgId]) {
         byOrg[orgId] = { orgId, name: orgId, orderCount: 0,
@@ -2340,6 +2344,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return acc;
     }, { orderCount: 0, subtotal: 0, discounts: 0, shipping: 0, rushFees: 0, effectiveTotal: 0, received: 0, balance: 0 });
 
+    total.grossReceipts = Math.round(receiptsCents) / 100;
     return jsonResponse({ status: "ok", orgs, total, dateFrom, dateTo, saleDate });
   }
 
@@ -5854,7 +5859,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "ok", timestamp: at });
   }
 
-  // Orders → stage "Use blanks from stock" / Run Order → "Use from stock": the order's waiting lines take
+  // Orders → stage "Use blanks from stock" / Run order → "Use from stock": the order's waiting lines take
   // their blanks from stock on hand (marked ordered + received now, "In stock") — refused, with what's
   // short, unless the stock covers all of them (useBlanksFromStock in db.js).
   if (body.action === "useBlanksFromStock") {
@@ -7359,7 +7364,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", ...(seesPricing_() ? { pricing: all.settings } : {}), belowTarget: below });
     }
     // The analysis of one product (productId, optionally with the form's unsaved `draft`), one shop (org) or every shop.
-    // What Run Order will do for a product (the product form's box), from planHoopings_ on made-up lines.
+    // What Run order will do for a product (the product form's box), from planHoopings_ on made-up lines.
     if (body.action === "previewProductHoopings") {
       if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing shop or product" }, 400);
       const preview = await planProductPreview(env.DB, String(body.org), String(body.productId));
@@ -7923,7 +7928,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok" });
     }
 
-    // Inventory → Blanks to Order: what to buy from each supplier for the open orders (read-only).
+    // Inventory → Blanks to order: what to buy from each supplier for the open orders (read-only).
     if (body.action === "getBlanksToOrder") {
       const [report, shipping, restockOrders] = await Promise.all([getBlanksToOrder(env.DB, { includeUnpaid: !!body.includeUnpaid }), getVendorShipping(env.DB), listRestockOrders(env.DB)]);
       // Each supplier's free shipping (from the vendor list), and every vendor for blanks on the list (Start an order for…).
@@ -7933,7 +7938,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         sup.vendorId = v ? v.id : null;
       }
       const vendors = shipping.filter(v => v.forBlanks && !v.hidden).map(v => ({ id: v.id, vendor: v.name, freeShipping: v.freeShipping }));
-      // Its prices and costs: costs.view, or Edit on Blanks to Order (recording a restock order works from them).
+      // Its prices and costs: costs.view, or Edit on Blanks to order (recording a restock order works from them).
       return jsonResponse(stripCosts_({ status: "ok", ...report, vendors, restockOrders }, "inventory.blankorder", "blankOrder"));
     }
     // "Get me to free shipping" (2026-10): the vendor's blanks and their use, its threshold, and whether it can be
@@ -8153,7 +8158,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const okUrl = (u) => !u || (/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:\d{2,5})?\/[^\s"'<>`]*$/i.test(String(u)) && String(u).length <= 300);
       const ep = body.endpoints && typeof body.endpoints === "object" ? body.endpoints : {};
       // Product Data and Pricing are required; Media, Inventory, Purchase Order and Order Shipment Notification optional
-      // (the last three are what ordering from Blanks to Order uses — migrations/0072).
+      // (the last three are what ordering from Blanks to order uses — migrations/0072).
       const EP_KEYS = ["product", "ppc", "media", "inv", "po", "osn"];
       const vers = ep.versions && typeof ep.versions === "object" ? ep.versions : null;
       const endpoints = { environment: ep.environment === "test" ? "test" : "production", versions: {} };
@@ -8473,7 +8478,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           return jsonResponse({ status: "error", code: "needsApproval", message: "The supplier's logo approval isn't on file for " +
             brandCheck.needsApproval.map(n => `${n.brand} ${n.style} ×${n.pieces} (${n.missing.map(m => m.name).join(", ")})`).join("; ") +
             ". Add the approval on the product, or override with a reason.", brandCheck }, 409);
-        // The order lines it's for: only lines that are still waiting on exactly these blanks (Blanks to Order's
+        // The order lines it's for: only lines that are still waiting on exactly these blanks (Blanks to order's
         // rows, unpaid ones included since they can be bought on purpose) — whatever ids the browser sent.
         const want = new Set((Array.isArray(body.itemIds) ? body.itemIds : []).slice(0, 5000).map(Number).filter(Boolean));
         const keys = new Set(plan.lines.map(l => l.blankId + "\u0001" + l.color + "\u0001" + l.size));
@@ -8730,7 +8735,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!String(g.name || "").trim()) return jsonResponse({ status: "error", message: "Name is required" }, 400);
       for (const u of [g.imageUrl, g.thumbUrl]) if (u && !cleanImageUrl(u)) return jsonResponse({ status: "error", message: "Invalid image URL" }, 400);
       // An embroidery graphic can exist before its design (stitch file) — it's the picture shoppers pick; the design is
-      // linked when it's digitized (Run Order and the catalog check say what's missing until then).
+      // linked when it's digitized (Run order and the catalog check say what's missing until then).
       // A shop edits its own graphics and any global one (migrations/0078) — one edit updates it for every shop.
       const cur = g.id ? await getGraphic(env.DB, Number(g.id)) : null;
       if (g.id && (!cur || (cur.orgId !== body.org && !cur.isGlobal))) return jsonResponse({ status: "error", message: "Graphic not found" }, 404);
@@ -9068,7 +9073,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (when) { const bad = stageTimeError(await getOrderById(env.DB, String(body.orderId)), "manufactured", when.at); if (bad) return jsonResponse({ status: "error", message: bad + "." }, 409); }
       { const locked = await periodGuard(body); if (locked) return locked; }
       let res;
-      // A line that's also embroidered isn't MADE from here — Run Order makes it when its embroidery is
+      // A line that's also embroidered isn't MADE from here — Run order makes it when its embroidery is
       // finished. From here only its transfers are marked applied (migrations/0048).
       if (await lineHasEmbroidery(env.DB, Number(body.itemId))) {
         try { await setTransfersApplied(env.DB, body.orderId, Number(body.itemId), true, when ? when.at : null); }
@@ -10748,7 +10753,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if ((d || null) !== (order.dueDate || null)) dueChange = d || null;
     }
     if (!Object.keys(changes).length && dueChange === undefined) return jsonResponse({ status: "ok", order: orderCostsFor_([order])[0], changed: 0 });
-    if (changes.manufacturedAt && !order.manufacturedAt) return jsonResponse({ status: "error", message: "Manufactured is set by marking the order made (stage menu or Run Order), not here." }, 400);
+    if (changes.manufacturedAt && !order.manufacturedAt) return jsonResponse({ status: "error", message: "Manufactured is set by marking the order made (stage menu or Run order), not here." }, 400);
     // Ready for pickup (migrations/0123) is set from the stage menu, which checks it's a pickup order and sends the email.
     if (changes.readyForPickupAt && !order.readyForPickupAt) return jsonResponse({ status: "error", message: "Ready for pickup is set by marking the order ready (stage menu), not here." }, 400);
     const merged = { ...order, ...changes };

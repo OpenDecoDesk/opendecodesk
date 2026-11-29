@@ -1,7 +1,7 @@
 const fs = require("fs");
 const { createD1 } = require("./testlib/d1-shim.js");
 
-// Has restock on order arrived? (2026-11, review round 2.) The Blanks and Blanks to Order screens ask, for the restock
+// Has restock on order arrived? (2026-11, review round 2.) The Blanks and Blanks to order screens ask, for the restock
 // ordered in the last 45 days, whether a purchase of that blank / color / size was recorded after the order
 // (db.js restockOnOrder_): purchases still in force recorded since then. inventory_movements gets a row for every made
 // line, and nothing indexed createdAt, so that read went through the whole table every time. migrations/0112 adds a

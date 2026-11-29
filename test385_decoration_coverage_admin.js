@@ -317,11 +317,13 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
 
   console.log("\n=== A role that can't see invoices, who lands where, the bulk due date ===");
   w.eval(roles.asRole("admin", { name: "Tester", email: "tester@example.test" }) + ' adminPerms = Object.assign({}, adminPerms, { "orders.invoices": "none" });');
-  const cell = d.createElement("div"); cell.innerHTML = w.adminActionCell({ orgId: "club" }, { orderId: "O-1", items: [{ id: 1, name: "Example Cap", qty: 1 }], paid: true, balanceDue: 0 });
-  ok("an orders row without invoice access has its other buttons and none of the invoice's", !!cell.querySelector('[data-admin-action="showOrderDates_"]') && !cell.querySelector('[data-admin-action="downloadOrderPdf_"]'));
+  // What the order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to stack.
+  const actionsHtml = (o) => w.orderActionList_({ orgId: "club" }, o, true).filter(x => x && x.cell === "action").map(x => x.html).join("");
+  const cell = d.createElement("div"); cell.innerHTML = actionsHtml({ orderId: "O-1", items: [{ id: 1, name: "Example Cap", qty: 1 }], paid: true, balanceDue: 0 });
+  ok("an order's actions without invoice access have its other buttons and none of the invoice's", !!cell.querySelector('[data-admin-action="showOrderDates_"]') && !cell.querySelector('[data-admin-action="downloadOrderPdf_"]'));
   asRoles("admin");
-  const cell2 = d.createElement("div"); cell2.innerHTML = w.adminActionCell({ orgId: "club" }, { orderId: "O-1", items: [{ id: 1, name: "Example Cap", qty: 1 }], paid: true, balanceDue: 0 });
-  ok("…while the admin's row has the invoice's PDF button", !!cell2.querySelector('[data-admin-action="downloadOrderPdf_"]'));
+  const cell2 = d.createElement("div"); cell2.innerHTML = actionsHtml({ orderId: "O-1", items: [{ id: 1, name: "Example Cap", qty: 1 }], paid: true, balanceDue: 0 });
+  ok("…while the admin's actions have the invoice's PDF button", !!cell2.querySelector('[data-admin-action="downloadOrderPdf_"]'));
   ok("someone whose role opens the first page on the list lands on Home", w.adminFirstPage_() === "home");
   w.eval(roles.asRole("admin") + ' adminPerms = {}; adminMe = { role: "none" };');
   const lands = w.adminFirstPage_();

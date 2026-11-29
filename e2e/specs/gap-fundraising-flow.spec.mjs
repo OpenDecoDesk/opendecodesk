@@ -18,7 +18,7 @@
 // filtered to that shop, so other specs running beside this one never change what is checked. Dates come from the
 // page itself (the business's today), so nothing depends on this computer's clock or time zone. No install-wide
 // setting is changed: Bookkeeping is on and the sale date is "shipped" on a fresh install.
-import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 import fs from "node:fs";
 
@@ -90,6 +90,21 @@ const ordersPage = async (page) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
 const pillOf = (page, orderId) => orderRow(page, orderId).locator(".fundraiser-pill");
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
@@ -278,12 +293,12 @@ test("a storefront order and a local sale with a custom line, marked paid: each 
   await expect(pillOf(page, webOrder.orderId)).toHaveText(raises("5.50"));
   await expect(pillOf(page, webOrder.orderId)).toHaveAttribute("title", "Inside the order's price: what it raises for the shop's fundraiser (Reports → Fundraising)");
   // Mark as paid, through the page.
-  await actionCell(page, webOrder.orderId).getByRole("button", { name: "Mark as paid" }).click();
+  await orderAction(page, actionCell(page, webOrder.orderId), "Mark as paid");
   await confirmOk(page);
-  await expect(actionCell(page, webOrder.orderId).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
+  await expectNoAction(page, actionCell(page, webOrder.orderId), "Mark as paid");
   await expect(pillOf(page, webOrder.orderId)).toHaveText(raises("5.50"));
   // 💰 Payments says it too, inside the price.
-  await actionCell(page, webOrder.orderId).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, webOrder.orderId), "💰 Payments…", "💰 Payments");
   const pmLine = page.locator("#pmContent tr.pm-fundraiser");
   await expect(pmLine).toHaveText(/^Raises \$5\.50 for .+ \(inside the price\)$/);
   await expect(pmLine.locator("td")).toHaveAttribute("title", "Inside the price: the customer pays the same");
@@ -324,7 +339,7 @@ test("a storefront order and a local sale with a custom line, marked paid: each 
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
   await expect(pillOf(page, webOrder.orderId)).toHaveText("Raises $5.50 for " + LABEL);
   await expect(pillOf(page, localOrder.orderId)).toHaveText("Raises $2.00 for " + LABEL);
-  await actionCell(page, webOrder.orderId).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, webOrder.orderId), "💰 Payments…", "💰 Payments");
   await expect(page.locator("#pmContent tr.pm-fundraiser")).toHaveText("Raises $5.50 for " + LABEL + " (inside the price)");
   await page.locator("#pmCloseBottom").click();
 });
@@ -566,9 +581,9 @@ test("switching to $2 per piece: shown, then not shown on the shop; earlier orde
   expect(laterOrder.total).toBe("55.00");
   await ordersPage(page);
   await expect(pillOf(page, laterOrder.orderId)).toHaveText(raises("6.00"));
-  await actionCell(page, laterOrder.orderId).getByRole("button", { name: "Mark as paid" }).click();
+  await orderAction(page, actionCell(page, laterOrder.orderId), "Mark as paid");
   await confirmOk(page);
-  await expect(actionCell(page, laterOrder.orderId).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
+  await expectNoAction(page, actionCell(page, laterOrder.orderId), "Mark as paid");
   await deliver(api, laterOrder.orderId);
 
   await report.open(page);

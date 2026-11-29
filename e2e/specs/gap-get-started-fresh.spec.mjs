@@ -149,7 +149,7 @@ test("a fresh install: the seeded answer is cleared, Finish setting up, and the 
   const dialog = page.getByRole("dialog", { name: "Sign in" });
   await dialog.getByLabel("Password").fill(passphrase());
   await dialog.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByRole("heading", { name: "Finish setting up", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Finish setting up", level: 1 })).toBeVisible();
   await page.getByLabel("Your name").fill(OWNER.name);
   await page.getByLabel("Email (you sign in with it)").fill(OWNER.email);
   await page.getByLabel("Password (at least 12 characters)").fill(OWNER.password);

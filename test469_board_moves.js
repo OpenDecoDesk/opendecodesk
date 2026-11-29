@@ -582,6 +582,11 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   await pause(50);
   ok("…the live region says where it went", await live() === "Order MADE1: QA'd and packed. Undo is on the order's menu for 15 minutes.");
   if (undoBox()) undoBox().querySelector(".bd-undo-x").click();
+  const sel = w.getSelection(), rg = d.createRange();
+  rg.selectNodeContents(card("MADE2")); sel.removeAllRanges(); sel.addRange(rg);
+  ptr("pointerdown", card("MADE2"), 100, 100);
+  ok("a press on a card lets go of text selected in it (else the browser drags the text, not the card)", sel.rangeCount === 0 || sel.isCollapsed);
+  ptr("pointerup", d, 100, 100);
 
   ptr("pointerdown", card("MADE2"), 100, 100, { type: "touch", id: 7 });
   ptr("pointermove", d, 100, 140, { type: "touch", id: 7 });

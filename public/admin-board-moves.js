@@ -549,6 +549,9 @@
     if (!row || CLOSED.includes(row.step) && row.step !== "completed") return;
     ensureFull(row.orgId, row.orderId, row.fingerprint).catch(() => { /* asked again on the drop */ });
     const touch = e.pointerType === "touch";
+    // Text selected in the card (often a few letters left by the last drag's press) would be dragged by the browser
+    // itself instead (its dragstart cancels the pointer): a press on the card lets go of it first.
+    if (!touch) unselectIn(card);
     const phone = typeof adminIsMobile_ === "function" && adminIsMobile_();
     const d = drag = { card, id: e.pointerId, touch, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, armed: !touch, started: false, canDrag: !(touch && phone), ghost: null };
     if (touch) {
@@ -562,6 +565,10 @@
     document.addEventListener("pointermove", onMove, true);
     document.addEventListener("pointerup", onUp, true);
     document.addEventListener("pointercancel", onCancel, true);
+  }
+  function unselectIn(el) {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed && sel.getRangeAt(0).intersectsNode(el)) sel.removeAllRanges();
   }
   function onMove(e) {
     const d = drag;
@@ -630,6 +637,7 @@
     document.removeEventListener("pointerup", onUp, true);
     document.removeEventListener("pointercancel", onCancel, true);
     if (d.ghost) d.ghost.remove();
+    if (started) unselectIn(d.card);   // what the press selected before the drag began
     document.body.classList.remove("bd-drag-on");
     drag = null;
     if (started) putDown();

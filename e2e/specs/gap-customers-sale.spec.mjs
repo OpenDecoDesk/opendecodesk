@@ -754,7 +754,7 @@ test("a voided order, and one whose every line is cancelled, offer neither Link 
 
   // Cancel the only line of two of them.
   for (const id of [linkedCancel, looseCancel]) {
-    await orderRow(page, id).getByRole("button", { name: "Cancel", exact: true }).click();
+    await orderAction(page, actionCell(page, id), /^Cancel \d+ × /, "Cancel a line");   // its only line, from the ⋯ menu
     await page.locator(".confirm-modal #cmOk").click();
     await expect(toast(page)).toContainText("Item cancelled.");
     await expect(orderRow(page, id)).toHaveCount(0);

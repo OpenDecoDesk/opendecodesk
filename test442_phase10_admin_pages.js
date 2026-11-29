@@ -16,7 +16,7 @@ const roles = require("./testlib/roles");
 //   3. Global settings: the other states' sales tax rows (add, remove, what Save sends, hidden outside the US) and the
 //      customer email switches (Ready for pickup, Shipped) with the Ready for pickup preview.
 //   4. The orders page's stage buttons: Ready for pickup on pickup orders after QA, Picked up, the pickup email again,
-//      the bulk button, the Delivered cell, the card and the Dates window.
+//      the bulk button, the row's Key dates and Next, the card and the Dates window.
 //   5. The Shop rate page: equipment added here, people and pay (annual ↔ hourly both ways), the home office panel
 //      (method, home costs, shared home expenses, the tax packet tick and its note).
 //   6. Expense categories: the Shared home tick, its tag on Expenses and in the category choices.
@@ -444,8 +444,13 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     ok("a moment later the row is read again, showing when the email went", refreshed.includes("PU-1"));
     [pu1] = await byId(["PU-1"]);
     ok("(the order is ready for pickup, the email time stamped)", !!pu1.readyForPickupAt && !!pu1.readyEmailAt);
-    const del = ad.querySelector('tr[data-order="PU-1"] td[data-stage-td="deliveredAt"]');
-    ok("the Delivered cell reads 'Ready for pickup 11/16/2026' until it's picked up", !!del && del.textContent.trim() === "Ready for pickup 11/16/2026" && /not picked up yet/.test(del.querySelector("span").title));
+    // The row's Key dates: one line per step reached (its label, then its date); a step not reached has no line.
+    const dateLine = (scope, field) => { const v = scope && scope.querySelector(`td.ot-dates [data-stage-td="${field}"]`); return v ? v.closest(".ot-date") : null; };
+    const dateLabel = (line) => line ? line.querySelector(".ot-date-k").textContent.trim() : "";
+    const puRow = ad.querySelector('tr[data-order="PU-1"]');
+    ok("the Key dates read 'Ready for pickup 11/16/2026' until it's picked up (no Picked up line yet), and Next is 'Pickup'", !!dateLine(puRow, "readyForPickupAt") &&
+      dateLabel(dateLine(puRow, "readyForPickupAt")) === "Ready for pickup" && puRow.querySelector('td.ot-dates [data-stage-td="readyForPickupAt"]').textContent.trim() === "11/16/2026" &&
+      !dateLine(puRow, "deliveredAt") && puRow.querySelector("td.ot-next .ot-next-step").textContent.trim() === "Pickup");
     let resend = cell(pu1).querySelector('[data-admin-action="resendPickupEmail_"]');
     ok("'Send the pickup email again' is among the order's actions now, saying when it was last sent", !!resend && resend.textContent === "Send the pickup email again" &&
       /^Last sent /.test(resend.title) && resend.dataset.need === "orders.invoices:edit");
@@ -505,8 +510,11 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
 
     [pu1, pu2, pu3, sh1] = await byId(["PU-1", "PU-2", "PU-3", "SH-1"]);
     const rowsOf = (o) => { const tb = ad.createElement("tbody"); tb.innerHTML = aw.orderRowsHtml_([o], () => org, () => null, false); return tb; };
-    ok("picked up: the Delivered cell is the date again, not 'Ready for pickup'", rowsOf(pu1).querySelector('td[data-stage-td="deliveredAt"]').textContent.trim() === "11/16/2026");
-    ok("an order not ready: the Delivered cell is a plain dash", !/Ready for pickup/.test(rowsOf(sh1).querySelector('td[data-stage-td="deliveredAt"]').textContent));
+    ok("picked up: the Key dates have a 'Picked up 11/16/2026' line (after Ready for pickup), and Next no longer says 'Pickup'", (() => { const r = rowsOf(pu1), l = dateLine(r, "deliveredAt");
+      return !!l && dateLabel(l) === "Picked up" && r.querySelector('td.ot-dates [data-stage-td="deliveredAt"]').textContent.trim() === "11/16/2026" && !!dateLine(r, "readyForPickupAt") &&
+        r.querySelector("td.ot-next .ot-next-step").textContent.trim() !== "Pickup"; })());
+    ok("an order not ready: no Ready for pickup line and no Delivered line in its Key dates", (() => { const r = rowsOf(sh1);
+      return !!r.querySelector("td.ot-dates") && !dateLine(r, "readyForPickupAt") && !dateLine(r, "deliveredAt") && !/Ready for pickup/.test(r.querySelector("td.ot-dates").textContent); })());
     const card = (o) => { const d = ad.createElement("div"); d.innerHTML = aw.orderCardHtml_(o, org, null, false); return [...d.querySelectorAll("dt")].map(x => x.textContent); };
     ok("the phone card of a pickup order lists Ready for pickup and Picked up (no Delivered)", card(pu2).includes("Ready for pickup") && card(pu2).includes("Picked up") && !card(pu2).includes("Delivered"));
     ok("…of an order that ships: Shipped and Delivered, no Ready for pickup", card(sh1).includes("Delivered") && card(sh1).includes("Shipped") && !card(sh1).includes("Ready for pickup") && !card(sh1).includes("Picked up"));

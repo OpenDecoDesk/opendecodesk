@@ -80,7 +80,7 @@ const expectNoAction = async (page, scope, name) => {
   await page.keyboard.press("Escape");
   await expect(orderMenu(page)).toHaveCount(0);
 };
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 const ordersPage = async (page, shop) => {
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
@@ -206,8 +206,8 @@ test.describe("from a browser a day ahead (Auckland)", () => {
     // (a plain day) is shown as written.
     await ordersPage(page, shop);
     await expect(orderRow(page, order.orderId)).toBeVisible();
-    await expect(orderRow(page, order.orderId).locator("td[data-date-td]")).toContainText(mdy(today));
-    await expect(orderRow(page, order.orderId).locator("td[data-due-td]")).toContainText(mdy(today));
+    await expect(orderRow(page, order.orderId).locator("[data-date-td]")).toContainText(mdy(today));
+    await expect(orderRow(page, order.orderId).locator("[data-due-td]")).toContainText(mdy(today));
     // Due today, not "1 day overdue" (the browser's day is tomorrow).
     await expectDueChip(page, order.orderId, `⏱ Due ${today} · due today`);
   });
@@ -236,7 +236,7 @@ test.describe("from a browser a day behind (Los Angeles)", () => {
 
     // The Dates window shows the order's time on the business's clock (UTC: the stored time's own wall-clock)…
     const placed = (await serverOrder(api, shop, id)).placedAt;
-    await orderRow(page, id).locator("td[data-date-td]").getByRole("button").click();
+    await orderRow(page, id).getByRole("button", { name: "Edit order date" }).click();
     const placedBox = page.locator('.od-input[data-col="placedAt"]');
     await expect(placedBox).toHaveValue(sameMoment(placed).slice(0, 16));
     // …and reads a typed time on it: 00:30 yesterday is 00:30 UTC — early on the UTC day, still the day before
@@ -250,8 +250,8 @@ test.describe("from a browser a day behind (Los Angeles)", () => {
     expect(sameMoment(o.placedAt)).toBe(yesterday + "T00:30:00.000Z");
     expect(o.dueDate).toBe(today);
     // The order date is shown as the business's day it fell on, and the due date as written (not the day before).
-    await expect(orderRow(page, id).locator("td[data-date-td]")).toContainText(mdy(yesterday));
-    await expect(orderRow(page, id).locator("td[data-due-td]")).toContainText(mdy(today));
+    await expect(orderRow(page, id).locator("[data-date-td]")).toContainText(mdy(yesterday));
+    await expect(orderRow(page, id).locator("[data-due-td]")).toContainText(mdy(today));
 
     // Steps recorded at a typed time land at that time on the business's clock.
     await orderAction(page, actionCell(page, id), "Mark as paid");

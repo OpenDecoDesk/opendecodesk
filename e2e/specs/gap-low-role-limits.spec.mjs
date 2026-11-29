@@ -173,7 +173,7 @@ test("Dates window: a role with only the early steps can't change when an order 
     await signInThroughPage(ep, early);
     await expect(ep.getByRole("navigation", { name: "Admin" })).toBeVisible();
     await openAdmin(ep, "orders/" + shop.orgId);
-    await ep.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "✎" }).first().click();   // the ✎ by the order date opens the Dates window
+    await ep.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "Edit order date" }).click();   // the ✎ by the order date opens the Dates window
     await expect(ep.locator('.od-input[data-col="blankOrderedAt"]')).toBeEnabled();
     await expect(ep.locator('.od-input[data-col="shippedAt"]')).toBeDisabled();
     await expect(ep.locator('.od-clear[data-col="shippedAt"]')).toHaveCount(0);
@@ -183,7 +183,7 @@ test("Dates window: a role with only the early steps can't change when an order 
 
     // The owner's window: every step can change.
     await openAdmin(page, "orders/" + shop.orgId);
-    await page.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "✎" }).first().click();   // the ✎ by the order date opens the Dates window
+    await page.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "Edit order date" }).click();   // the ✎ by the order date opens the Dates window
     await expect(page.locator('.od-input[data-col="shippedAt"]')).toBeEnabled();
     await expect(page.locator('.od-input[data-col="blankOrderedAt"]')).toBeEnabled();
   } finally {

@@ -265,8 +265,10 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   // ==============================================================================================================
   { const o = copy(get(oNoPo)); delete o.paymentMethod;
     const t = d.createElement("table"); t.innerHTML = "<tbody>" + w.orderRowsHtml_([o], () => ORG, () => null, false) + "</tbody>";
-    const cell = t.querySelector("td[data-paid-td]").previousElementSibling;
-    ok("an order with no payment method: “—” in its Payment cell, then its Net 30 tag", /^—\s*Net 30 — PO needed$/.test(text(cell)) && !!cell.querySelector(".n30-tag")); }
+    // The row's Money cell: the paid line (paid or not, then how it's paid when there's a way), then the terms tag.
+    const cell = t.querySelector("td.ot-money"), paidLine = cell.querySelector("[data-paid-td]").parentElement;
+    ok("an order with no payment method: its paid line is the paid label alone (no stray “·”, no “undefined”), then its Net 30 tag",
+      text(paidLine) === w.paidLabel_(o) && text(paidLine) === "Unpaid · Net 30" && text(cell.querySelector(".n30-tag")) === "Net 30 — PO needed" && !/undefined|null/.test(text(cell))); }
   { const card = (o) => { const h = d.createElement("div"); h.innerHTML = w.orderCardHtml_(o, ORG, null, false); return h; };
     const paidSpan = (h) => h.querySelector(".oc-amt .oc-dim span");
     const paidO = Object.assign(copy(get(oPlain)), { paid: true });

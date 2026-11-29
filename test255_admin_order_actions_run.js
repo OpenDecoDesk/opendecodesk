@@ -381,14 +381,20 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
   d1._raw.run("INSERT INTO blank_tracking_events (shipmentId, status, statusDetail, location, occurredAt, recordedAt) VALUES (?, 'TRANSIT', 'Departed facility', 'Louisville, KY', ?, ?), (?, 'DELIVERED', 'Delivered', 'Springfield, IL', ?, ?)",
     [sid, hoursAgo(30), hoursAgo(29), sid, hoursAgo(2), hoursAgo(1)]);
   await w.refreshOrderRows_("acme", ["BLK1"]);
-  await wait(() => d.querySelector(`[data-admin-action="showShipmentHistoryModal_"][data-sid="${sid}"]`));
-  d.querySelector(`[data-admin-action="showShipmentHistoryModal_"][data-sid="${sid}"]`).click();
+  const histSel = `[data-admin-action="showShipmentHistoryModal_"][data-sid="${sid}"]`;
+  ok("BLK1's row on the Orders table offers the shipment's View history", await wait(() => row("BLK1") && row("BLK1").querySelector(histSel), 100));
+  // The same order's phone card (the same data, drawn by orderCardHtml_) in a scratch box, so the window is tried either way.
+  const histBox = d.createElement("div"); d.getElementById("adminPanel").appendChild(histBox);
+  histBox.innerHTML = w.orderCardHtml_(cached("BLK1"), { orgId: "acme", name: "Acme" }, null, false);
+  ok("…its phone card offers it", !!histBox.querySelector(histSel));
+  (row("BLK1") && row("BLK1").querySelector(histSel) || histBox.querySelector(histSel)).click();
   await wait(() => d.querySelector(".shClose"));
   const hist = d.querySelector(".shClose").closest(".admin-pass-box").textContent;
   ok("View history shows the shipment's carrier scans, newest place names and all", /Tracking history/.test(hist) && /1ZBLANK0009/.test(hist) && /Departed facility/.test(hist) &&
     /Louisville, KY/.test(hist) && /Springfield, IL/.test(hist));
   d.querySelector(".shClose2").click();
   ok("…Close closes it", !d.querySelector(".shClose"));
+  histBox.remove();
   toasts.length = 0;
   w.showShipmentHistoryModal_(424242);
   ok("a shipment the page doesn't have: \"No tracking history is available…\"", /No tracking history is available/.test(lastToast().m) && !d.querySelector(".shClose"));

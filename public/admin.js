@@ -5634,8 +5634,11 @@ function adminActionCell(org, o){
     || list.find(a => usable(a) && a.act === "completeOrdersAsk_")
     // The next step — not for an order already completed, nor a make step on one already shipped, picked up or delivered
     // (it is past them, as the board and Home count it, even with none recorded); Mark delivered still is.
-    || (o.completedAt ? null : list.find(a => usable(a) && a.act === "setOrderStage_" &&
-      (!(o.shippedAt || o.deliveredAt || o.readyForPickupAt) || a.data.stage === "delivered")));
+    || (o.completedAt ? null : (() => {
+      const steps = list.filter(a => usable(a) && a.act === "setOrderStage_" && (!(o.shippedAt || o.deliveredAt || o.readyForPickupAt) || a.data.stage === "delivered"));
+      // Blank shipped is a step a vendor's shipment may skip: with Blank received there too, that is the next one (as "Next" says).
+      return steps.find(a => a.data.stage !== "blankShipped") || steps[0];
+    })());
   // The primary as a button of its own markup, without the stacked layout's margins and inline colours.
   const primaryHtml = !primary ? "" : primary.html
     .replace(/\sstyle="[^"]*"/, "")
@@ -7032,59 +7035,125 @@ function orderOfLine_(itemId, orgId){
 // Builds the <tbody> rows. getOrg(o) → the order's org {orgId,name}; getVerif(o) → its verification
 // record; showShop prepends a Shop column. Identical row markup to the single-shop view, so the
 // in-place cell updates (applyOrderUpdate's data-*-td selectors) keep working in the merged view.
+// The Orders table (2026-11): one row per order, eight columns — the tick, the order (customer, number, shop and its
+// pills), its items, the money, its key dates, shipping, what's next, and its actions (adminActionCell: one primary
+// and the board's ⋯ menu). Each line's own Cancel / Record refund are on the ⋯ menu; a line shows its cancelled or
+// refunded badge. An in-place change redraws the whole row (refreshOrderCard_), as a phone card is.
 function orderRowsHtml_(shownOrders, getOrg, getVerif, showShop){
-  return shownOrders.flatMap(o => {
+  return shownOrders.map(o => {
     const org = getOrg(o), verif = getVerif(o);
-    return o.items.map((it, idx) => {
-      const canceled = !!it.cancelDate;
-      const rowClass = canceled ? ' class="item-canceled"' : "";
-      const cancelCol = cancelCell(it, o, org.orgId);
-      const refundCol = refundCell(it, o, org.orgId);
-      return `
-      <tr data-order="${escapeHtml(o.orderId)}"${rowClass}>
-        ${idx === 0 && showShop ? `<td rowspan="${o.items.length}" style="font-size:12px;color:var(--ink-soft);white-space:nowrap;">${escapeHtml(org.name || org.orgId)}</td>` : ""}
-        ${idx === 0 ? `<td rowspan="${o.items.length}" data-action-td>${adminActionCell(org, o)}</td>` : ""}
-        ${idx === 0 ? `<td rowspan="${o.items.length}" style="text-align:center;vertical-align:middle;padding:4px;">
-          ${o.items.some(it => !it.cancelDate) ? `<input type="checkbox" class="order-select" data-order="${escapeHtml(o.orderId)}" data-org="${escapeHtml(org.orgId)}" data-keep-check="ord:${escapeHtml(org.orgId)}|${escapeHtml(o.orderId)}" data-admin-change="updateBulkBar" aria-label="Select order ${escapeHtml(o.orderId)}">` : ""}
-        </td>` : ""}
-        <td data-date-td data-order="${escapeHtml(o.orderId)}" style="white-space:nowrap;">${adminDate_(o.placedAt)} <button type="button" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.details:edit" data-admin-action="editOrderDate" style="font-size:11px;padding:1px 5px;margin-left:2px;cursor:pointer;border:1px solid #ccc;border-radius:3px;background:var(--surface,#fff);color:var(--ink-soft,#666);" title="Edit date">✎</button></td>
-        <td data-due-td data-order="${escapeHtml(o.orderId)}" style="white-space:nowrap;">${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "<span style='color:var(--ink-soft,#999);'>—</span>"} <button type="button" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.details:edit" data-admin-action="editOrderDueDate" style="font-size:11px;padding:1px 5px;margin-left:2px;cursor:pointer;border:1px solid #ccc;border-radius:3px;background:var(--surface,#fff);color:var(--ink-soft,#666);" title="Set due date">✎</button></td>
-        <td>${orderCustomerNameHtml_(o)}${o.voidedAt ? ` <span title="${escapeHtml(o.voidReason || "")}" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#fee2e2;color:#b03a2e;">VOID</span>` : ""}${o.isTest ? ` <span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#e0e7ff;color:#3730a3;">TEST</span>` : ""}${importedPill_(o)}${brandReviewPills_(o)}${catalogDriftPill_(o)}${rushPill_(o)}${orderEstimatePill_(o)}${orderFundraiserPill_(o, org.orgId)}</td>
-        <td>${escapeHtml(o.orderId)}</td>
-        <td>${escapeHtml(it.name)}${ownGarmentLineHtml_(o, it, org.orgId)}</td>
-        <td>${itemHasSize_(it) ? escapeHtml(it.size) : "OSFA"}</td>
-        <td>${it.qty}</td>
-        <td>${lineDetail_(it) ? escapeHtml(lineDetail_(it)) : "—"}</td>
-        <td>${!orderMoneyOk_() ? "—" : canceled ? `<s>${adminMoney_(Number(it.lineTotal))}</s>` : `${adminMoney_(Number(it.lineTotal))}`}</td>
-        <td>${cancelCol}</td>
-        <td>${refundCol}</td>
-        ${idx === 0 ? `
-          <td rowspan="${o.items.length}">${escapeHtml(o.paymentMethod || "—")}${o.net30 ? `<br>${net30Tag_(o)}` : ""}</td>
-          <td rowspan="${o.items.length}" data-paid-td>${paidLabel_(o)}</td>
-          <td rowspan="${o.items.length}" data-discount-td style="text-align:right;white-space:nowrap;">${o.discountAmount > 0 ? `<span style="color:#166534;">−${adminMoney_(Number(o.discountAmount))}</span>${orderDiscountNote_(o) ? `<br><span style="font-size:11px;color:var(--ink-soft);">${escapeHtml(orderDiscountNote_(o))}</span>` : ""}` : "—"}</td>
-          <td rowspan="${o.items.length}" data-balance-td style="text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue > 0.005 && orderMoneyOk_() ? "#b03a2e" : "var(--ink-soft)"};">${!orderMoneyOk_() ? "—" : o.balanceDue > 0.005 ? `${adminMoney_(Number(o.balanceDue))}` : o.amountReceived > 0 ? "Settled" : "—"}</td>
-          <td rowspan="${o.items.length}">${emailBadge(o.receivedEmailAt)}</td>
-          <td rowspan="${o.items.length}">${emailBadge(o.confirmedEmailAt)}</td>
-          <td rowspan="${o.items.length}" data-stage-td="blankOrderedAt">${fulfillmentBadge(o.blankOrderedAt, o, "blankOrdered")}</td>
-          <td rowspan="${o.items.length}" data-stage-td="blankShippedAt">${fulfillmentBadge(o.blankShippedAt, o, "blankShipped")}</td>
-          <td rowspan="${o.items.length}" data-stage-td="blankReceivedAt">${fulfillmentBadge(o.blankReceivedAt, o, "blankReceived")}</td>
-          <td rowspan="${o.items.length}" data-stage-td="manufacturedAt">${fulfillmentBadge(o.manufacturedAt)}</td>
-          <td rowspan="${o.items.length}" data-stage-td="digitizingCompleteAt">${fulfillmentBadge(o.digitizingCompleteAt, o, "digitizingComplete")}</td>
-          ${verifSentCell(verif, o.items.length)}
-          ${changeRequestCell(verif, o.items.length, org)}
-          <td rowspan="${o.items.length}" data-stage-td="designApprovedAt">${fulfillmentBadge(o.designApprovedAt, o, "designApproved")}</td>
-          <td rowspan="${o.items.length}" data-stage-td="qaPackedAt">${fulfillmentBadge(o.qaPackedAt)}</td>
-          <td rowspan="${o.items.length}" data-stage-td="shippedAt">${fulfillmentBadge(o.shippedAt, o, "shipped")}</td>
-          <td rowspan="${o.items.length}" data-stage-td="deliveredAt">${!o.deliveredAt && o.readyForPickupAt ? `<span class="mono" style="font-size:11px;" title="Ready for pickup — not picked up yet">Ready for pickup ${fulfillmentBadge(o.readyForPickupAt)}</span>` : fulfillmentBadge(o.deliveredAt)}</td>
-          <td rowspan="${o.items.length}" data-completed-td>${o.completedAt ? `<span class="mono" style="font-size:12px;">✓ ${escapeHtml(adminDate_(o.completedAt))}</span>` : `<span style="color:var(--ink-soft)">—</span>`}</td>
-          <td rowspan="${o.items.length}">${shippingMethodCell(o)}</td>
-          <td rowspan="${o.items.length}" data-tracking-td>${trackingCell(org, o)}</td>
-        ` : ""}
+    const ids = `data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}"`;
+    const active = o.items.filter(it => !it.cancelDate);
+    return `
+      <tr data-order="${escapeHtml(o.orderId)}" data-org="${escapeHtml(org.orgId)}" data-shop="${showShop ? 1 : 0}"${active.length ? "" : ' class="item-canceled"'}>
+        <td class="ot-tick">${active.length ? `<input type="checkbox" class="order-select" ${ids} data-keep-check="ord:${escapeHtml(org.orgId)}|${escapeHtml(o.orderId)}" data-admin-change="updateBulkBar" aria-label="Select order ${escapeHtml(o.orderId)}">` : ""}</td>
+        <td class="ot-order">
+          <div class="ot-name">${orderCustomerNameHtml_(o)}${o.voidedAt ? ` <span class="oc-tag oc-tag-void" title="${escapeHtml(o.voidReason || "")}">VOID</span>` : ""}${o.isTest ? ` <span class="oc-tag oc-tag-test">TEST</span>` : ""}</div>
+          <div class="ot-dim mono">${escapeHtml(o.orderId)}</div>
+          ${showShop ? `<div class="ot-dim">${escapeHtml(org.name || org.orgId)}</div>` : ""}
+          ${importedPill_(o)}${brandReviewPills_(o)}${catalogDriftPill_(o)}${rushPill_(o)}${orderEstimatePill_(o)}${orderFundraiserPill_(o, org.orgId)}
+        </td>
+        <td class="ot-items">${orderItemsHtml_(o, org)}</td>
+        <td class="ot-money" data-balance-td>${orderMoneyHtml_(o)}</td>
+        <td class="ot-dates" data-completed-td>${orderKeyDatesHtml_(o, org, verif)}</td>
+        <td class="ot-ship">${o.shippingMethod || o.shippingCost ? `<div>${shippingMethodCell(o)}</div>` : ""}<div data-tracking-td>${trackingCell(org, o)}</div></td>
+        <td class="ot-next">${orderNextHtml_(o, verif)}</td>
+        <td class="ot-action" data-action-td>${adminActionCell(org, o)}</td>
       </tr>`;
-    });
   }).join("");
 }
-const ORDERS_TABLE_HEADERS_ = `<th>Action</th><th><input type="checkbox" id="selectAllOrders" data-admin-change="toggleSelectAllOrders" title="Select all" aria-label="Select all orders"></th><th>Date</th><th>Due</th><th>Customer</th><th>Order #</th><th>Item</th><th>Size</th><th>Qty</th><th>Personalization</th><th>Line Total</th><th>Cancel</th><th>Refund</th><th>Payment</th><th>Paid</th><th>Discount</th><th>Balance Due</th><th>Order email</th><th>Payment email</th><th>Blank Ordered</th><th>Blank Shipped</th><th>Blank Received</th><th>Manufactured</th><th>Digitizing</th><th>Verif. Sent</th><th>Change Req.</th><th>Design Approved</th><th>QA &amp; Packed</th><th>Shipped</th><th>Delivered</th><th>Completed</th><th>Shipping</th><th>Tracking</th>`;
+const ORDERS_TABLE_HEADERS_ = `<th class="ot-tick"><input type="checkbox" id="selectAllOrders" data-admin-change="toggleSelectAllOrders" title="Select all" aria-label="Select all orders"></th><th>Order</th><th>Items</th><th>Money</th><th>Key dates</th><th>Shipping</th><th>Next</th><th>Action</th>`;
+
+// One order's lines: "2 × Club Tee · L · “Sam”" and the line total; a cancelled line struck through with its date, a
+// refunded one with its refund.
+function orderItemsHtml_(o, org){
+  return `<ul class="ot-lines">${o.items.map(it => {
+    const canceled = !!it.cancelDate;
+    const refund = refundCell(it, o, org.orgId);
+    const detail = lineDetail_(it);
+    return `<li class="${canceled ? "ot-line-cancelled" : ""}">
+      <span class="ot-line-what">${it.qty} × ${escapeHtml(it.name)} <span class="ot-dim">· ${itemHasSize_(it) ? escapeHtml(it.size) : "OSFA"}</span>${detail ? ` <span class="ot-dim">· ${escapeHtml(detail)}</span>` : ""}${ownGarmentLineHtml_(o, it, org.orgId)}</span>
+      <span class="ot-num">${!orderMoneyOk_() ? "" : canceled ? `<s>${adminMoney_(Number(it.lineTotal))}</s>` : adminMoney_(Number(it.lineTotal))}</span>
+      ${canceled ? `<div class="ot-line-note">${cancelCell(it, o, org.orgId)}</div>` : ""}${refund && !/data-admin-action=/.test(refund) ? `<div class="ot-line-note">${refund}</div>` : ""}
+    </li>`;
+  }).join("")}</ul>`;
+}
+
+// The money: what it comes to, paid or not and how, a discount, and what's still owed. A role without money
+// (orderMoneyOk_) still sees whether it's paid, how, and its Net 30 tag — as on the phone card — but no amount.
+function orderMoneyHtml_(o){
+  const due = Number(o.balanceDue) || 0;
+  const paidLine = `<div class="ot-dim"><span data-paid-td style="color:${o.paid ? "#166534" : o.payOnDelivery ? "#b45309" : "#b03a2e"};font-weight:600;">${paidLabel_(o)}</span>${o.paymentMethod && !(o.net30 && /^net\s*30$/i.test(o.paymentMethod)) ? " · " + escapeHtml(o.paymentMethod) : ""}</div>
+    ${o.net30 ? `<div>${net30Tag_(o)}</div>` : ""}`;
+  if(!orderMoneyOk_()) return paidLine;
+  return `<div class="ot-total">${adminMoney_(orderActiveTotal_(o))}</div>
+    ${paidLine}
+    ${o.discountAmount > 0 ? `<div class="ot-dim" data-discount-td>Discount <span style="color:#166534;">−${adminMoney_(Number(o.discountAmount))}</span>${orderDiscountNote_(o) ? ` ${escapeHtml(orderDiscountNote_(o))}` : ""}</div>` : ""}
+    ${due > 0.005 ? `<div class="ot-due">${adminMoney_(due)} due</div>` : o.amountReceived > 0 ? `<div class="ot-dim">Settled</div>` : ""}`;
+}
+
+// Key dates: when it was placed and is due (each with ✎), the emails sent, and every step done so far, in the order the
+// work happens. Steps not reached yet are left out; "Next" says what comes.
+function orderKeyDatesHtml_(o, org, verif){
+  const ids = `data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}"`;
+  const edit = (act, title) => `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="${act}" title="${title}" aria-label="${title}">✎</button>`;
+  const shipped = o.shippedAt || o.deliveredAt;
+  const late = o.dueDate && !shipped && !o.completedAt && adminDay_(o.dueDate) < localToday_();
+  const row = (label, value, cls) => `<div class="ot-date${cls ? " " + cls : ""}"><span class="ot-date-k">${escapeHtml(label)}</span><span>${value}</span></div>`;
+  const out = [
+    row("Placed", `<span data-date-td>${escapeHtml(adminDate_(o.placedAt))}</span> ${edit("editOrderDate", "Edit order date")}`),
+    row("Due", `<span data-due-td>${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "—"}</span> ${edit("editOrderDueDate", "Set due date")}`, late ? "ot-late" : ""),
+  ];
+  if(o.receivedEmailAt) out.push(row("Order email", escapeHtml(adminDate_(o.receivedEmailAt))));
+  if(o.confirmedEmailAt) out.push(row("Payment email", escapeHtml(adminDate_(o.confirmedEmailAt))));
+  if(verif && verif.sentAt) out.push(row("Proof sent", escapeHtml(adminDate_(verif.sentAt)) + (verif.status === "revision" ? ` <span style="color:#b45309;">⚠ changes asked${verif.respondedAt ? " " + escapeHtml(adminDate_(verif.respondedAt)) : ""}</span>` : "")));
+  // Each step as the step badge writes it (fulfillmentBadge: the date, and for blanks the vendor, its order number, the
+  // estimated delivery and each shipment with its tracking and View history). A step not reached is left out unless its
+  // badge has something to say — part of the blanks ordered or shipped, a shipment on its way, a label bought but not
+  // scanned, an order design still to upload, or From stock; "Not needed" stays out.
+  for(const [field, label, stage] of ORDER_CARD_STAGES_){
+    const badge = fulfillmentBadge(o[field], o, stage);
+    if(!o[field] && (/^<span style='color:var\(--dim\)'>—<\/span>$/.test(badge) || />Not needed</.test(badge))) continue;
+    out.push(row(field === "deliveredAt" && o.pickup ? "Picked up" : field === "manufacturedAt" && o.allFromStock ? "Pulled from stock" : label, `<span data-stage-td="${field}">${badge}</span>`));
+  }
+  if(o.completedAt) out.push(row("Completed", `<span class="mono">✓ ${escapeHtml(adminDate_(o.completedAt))}</span>`));
+  return `<div class="ot-dates-grid">${out.join("")}</div>`;
+}
+
+// What's next for an order, in words: the step it waits on (Order blanks, Run order, QA & pack, Ship…), from the same
+// rules as its step actions (FULFILLMENT_STAGES) — up to two when they go on side by side (blanks and digitizing), and
+// what holds it (payment, a PO, the order design, the customer's proof).
+const ORDER_NEXT_WORDS_ = { blankOrdered: "Order blanks", blankReceived: "Receive blanks", digitizingComplete: "Digitizing",
+  designApproved: "Design approval", manufactured: "Run order", qaPacked: "QA & pack", readyForPickup: "Ready for pickup",
+  shipped: "Ship", delivered: "Deliver" };
+function orderNextHtml_(o, verif){
+  const say = (text, hint, cls) => `<div class="ot-next-step${cls ? " " + cls : ""}">${escapeHtml(text)}</div>${hint ? `<div class="ot-dim">${escapeHtml(hint)}</div>` : ""}`;
+  if(o.voidedAt) return say("Voided", "", "ot-next-done");
+  if(!(o.items || []).some(it => !it.cancelDate)) return say("Cancelled", "", "ot-next-done");
+  if(o.completedAt) return say("Done", "", "ot-next-done");
+  const owes = Number(o.balanceDue) > 0.005;
+  if(!workCleared_(o)){
+    if(o.net30) return say("Payment terms", net30Status_(o) === "PO to check" ? "Accept the customer's PO" : "Waiting for a PO");
+    return say("Payment", o.receivedEmailAt ? "Waiting for the customer to pay" : "Not paid yet");
+  }
+  if(o.digitalOnly) return say(owes ? "Payment" : "Complete", owes ? "" : "Paid and its downloads have gone out");
+  const out = !!(o.shippedAt || o.deliveredAt || o.readyForPickupAt);
+  const open = FULFILLMENT_STAGES.filter(s => (s.prereqMet ? s.prereqMet(o) : s.prereqCheck(o[s.prereqField])) && (!s.prereq2 || s.prereq2(o)) && !o[FULFILLMENT_FIELD[s.stage]])
+    .map(s => s.stage).filter(st => ORDER_NEXT_WORDS_[st] && (!out || st === "delivered"));
+  // Ordered blanks wait on arriving: Receive blanks, not Order blanks again; a pickup order is picked up, not delivered.
+  const steps = open.filter(st => !(st === "blankOrdered" && o.blankOrderedAt) && !(st === "shipped" && o.pickup));
+  if(!steps.length){
+    if(o.deliveredAt) return say(owes ? "Payment" : "Complete", owes ? "Delivered — balance still due" : "Delivered and paid");
+    return say("—", "");
+  }
+  const word = (st) => st === "delivered" && o.pickup ? "Pickup" : st === "manufactured" && o.allFromStock ? "Pull from stock" : ORDER_NEXT_WORDS_[st];
+  const waitsUpload = steps.some(st => (st === "digitizingComplete" || st === "designApproved") && Number(o.orderDesignsMissing) > 0);
+  const hint = waitsUpload ? "Upload the order design"
+    : steps[0] === "designApproved" && verif && verif.sentAt && verif.status !== "revision" ? "Proof sent — waiting on the customer"
+    : steps[0] === "designApproved" && verif && verif.status === "revision" ? "The customer asked for changes"
+    : steps[0] === "blankReceived" && o.blankShippedAt ? "Shipped by the vendor" : "";
+  return say(steps.slice(0, 2).map(word).join(" · "), hint);
+}
 
 // ---- Orders on a phone: one card per order instead of the 31-column table ----------------------
 // Chosen when the page renders (adminIsMobile_); crossing the breakpoint re-renders the view. A card
@@ -7194,23 +7263,25 @@ function ordersListHtml_(shown, getOrg, getVerif, showShop){
       <div class="order-cards">${shown.map(o => orderCardHtml_(o, getOrg(o), getVerif(o), showShop)).join("")}</div>`;
   }
   return `<div class="admin-table-wrap orders-table-wrap">
-      <table class="admin-table"><thead><tr>${showShop ? "<th>Shop</th>" : ""}${ORDERS_TABLE_HEADERS_}</tr></thead>
+      <table class="admin-table orders-table"><thead><tr>${ORDERS_TABLE_HEADERS_}</tr></thead>
       <tbody>${orderRowsHtml_(shown, getOrg, getVerif, showShop)}</tbody></table>
     </div>`;
 }
 
-// Rebuilds one order's card from the cache after an in-place change. false = no card on screen
-// (the table layout is showing), so the caller patches table cells as before.
+// Rebuilds one order's card — or its table row, one row per order — from the cache after an in-place change.
+// false = neither is on screen.
 function refreshOrderCard_(orgId, orderId){
-  const card = [...document.querySelectorAll(".order-card")].find(c => c.dataset.orderCard === orderId && c.dataset.org === orgId);
+  const card = [...document.querySelectorAll(".order-card")].find(c => c.dataset.orderCard === orderId && c.dataset.org === orgId)
+    || [...document.querySelectorAll(".orders-table tbody > tr[data-order]")].find(r => r.dataset.order === orderId && r.dataset.org === orgId);
   if(!card) return false;
   const o = ((window._ordersCache || {})[orgId] || []).find(x => x.orderId === orderId);
   if(!o) return false;
   const org = o._org || (adminOrgs || []).find(x => x.orgId === orgId) || { orgId, name: orgId };
   const verif = ((window._verifCache || {})[orgId] || {})[orderId];
   const wasChecked = !!card.querySelector(".order-select:checked");
-  const holder = document.createElement("div");
-  holder.innerHTML = orderCardHtml_(o, org, verif, card.dataset.shop === "1");
+  const row = card.tagName === "TR";
+  const holder = document.createElement(row ? "tbody" : "div");
+  holder.innerHTML = row ? orderRowsHtml_([o], () => org, () => verif, card.dataset.shop === "1") : orderCardHtml_(o, org, verif, card.dataset.shop === "1");
   const fresh = holder.firstElementChild;
   const cb = fresh.querySelector(".order-select");
   if(cb && wasChecked) cb.checked = true;
@@ -8327,7 +8398,8 @@ function updateOrderCache(orgId, orderId, updated) {
 }
 
 function updateOrderTableRow(orgId, orderId, updated) {
-  refreshOrderCard_(orgId, orderId); // phone layout: the card is rebuilt whole
+  // The order's row (or phone card) is drawn again whole from the cache, which holds `updated` by now.
+  if (refreshOrderCard_(orgId, orderId)) { if (window._refreshOrderFinancials) window._refreshOrderFinancials(); return; }
   // Re-render action cell and the new financial cells for this order's rows in the table
   const actionTd = document.querySelector(`td[data-action-td] button[data-order="${CSS.escape(orderId)}"]`);
   if (actionTd) {

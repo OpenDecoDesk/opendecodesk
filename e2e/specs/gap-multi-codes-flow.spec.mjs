@@ -271,7 +271,7 @@ test("More than one code, through Global settings: 10% and 15% add up to 25%, an
       shippingCost: 5, shippingDiscount: 5, shippingCharged: 0, effectiveTotal: 70, balanceDue: 70 });
     // The Orders page and its Payments window.
     const pm = await paymentsWindow(page, shop, order.orderId);
-    await expect(orderRow(page, order.orderId).locator("td[data-discount-td]")).toHaveText(`−$30.00Codes ${p15}, ${a5}, ${p10}, ${fs}`);
+    await expect(orderRow(page, order.orderId).locator("[data-discount-td]")).toHaveText(`Discount −$30.00 Codes ${p15}, ${a5}, ${p10}, ${fs}`);
     await expect(pm).toContainText(`Free shipping (code ${fs})−$5.00`);   // phase 10: only the code that made shipping free
     await expect(pm).toContainText(/Amount due\s*\$70\.00/);
     await expect(pm.locator(".pm-code-chip")).toHaveCount(4);
@@ -390,7 +390,7 @@ test("The order page: Add code changes the totals, a second code is refused whil
     await expect(pm.locator(".pm-code-chip")).toHaveText([p10 + "×"]);
     await expect(pm.locator("label[for=pmCodeInput]")).toHaveText("Add another code");
     await expect(pm.locator(".pm-code-note")).toHaveText("This order has a discount code; take the code off before setting a discount by hand.");
-    await expect(orderRow(page, orderId).locator("td[data-discount-td]")).toHaveText(`−$4.00Code ${p10}`);
+    await expect(orderRow(page, orderId).locator("[data-discount-td]")).toHaveText(`Discount −$4.00 Code ${p10}`);
 
     // One code at a time: the second is refused.
     await page.locator("#pmCodeInput").fill(p15);

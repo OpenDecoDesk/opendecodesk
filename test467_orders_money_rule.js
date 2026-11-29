@@ -13,7 +13,7 @@ const roles = require("./testlib/roles");
 //   amounts (ORDER_MONEY_FIELDS_) nor its lines' (LINE_MONEY_FIELDS_), but keep the work (items, qty, dates, steps, flags,
 //   the shipping rate) and add `owes` (still owed, yes or no). Costs (cost of goods, processor fees) follow costs.view
 //   on their own. A role with Payments Read gets every amount and no `owes`.
-//   Browser (public/admin.js): without Payments Read the Orders list's Line Total, Discount and Balance Due read "—",
+//   Browser (public/admin.js): without Payments Read the Orders list's line totals are left blank and its Money cell has no total, discount or balance due,
 //   the summary counts orders only, Payment totals is left out, the phone card has no prices, total or balance due, the
 //   rush pill and the Net 30 tag judge "late" by `owes`, Home's lists show "—", and Copy as spreadsheet text leaves the
 //   amounts blank — never $NaN or a made-up $0.
@@ -295,9 +295,14 @@ const costsIn = (o) => ["processorFees"].filter(k => k in o).concat((o.items || 
   ok("the page's clock and zone: it is Nov 30 in the business (Dec 1 in UTC)", w.localToday_() === "2026-11-30" && new w.Date().toISOString() === "2026-12-01T05:30:00.000Z");
 
   console.log("\n=== 5. The Orders list, role by role ===");
+  // One row per order (2026-11): each line's total in the Items cell (.ot-num), the order's money in the Money cell
+  // (data-balance-td: total, the Paid label data-paid-td, the Net 30 tag, the discount data-discount-td, "$X due" .ot-due).
   const row = (id) => d.querySelector(`tr[data-order="${id}"]`);
-  const colOf = (label) => [...d.querySelectorAll("#app table thead th")].findIndex(th => text(th) === label);
-  const cellOf = (id, label) => { const i = colOf(label); const tr = row(id); return tr && i >= 0 ? text(tr.children[i]) : null; };
+  const lineTotals = (id) => row(id) ? [...row(id).querySelectorAll(".ot-items .ot-lines > li")].map(li => text(li.querySelector(".ot-num"))) : [];
+  const moneyCell = (id) => row(id) ? row(id).querySelector("td.ot-money") : null;
+  const paidOf = (id) => text(row(id) && row(id).querySelector("[data-paid-td]"));
+  // Each line's Cancel is on the order's ⋯ menu (orderActionList_, a "line" piece): what the menu's button carries.
+  const cancelItems = (role) => cached[role].flatMap(o => w.orderActionList_({ orgId: "club", name: "Example Club" }, o, false)).filter(a => a && a.act === "cancelLineItem");
   const cached = {};
   for (const role of ["production", "floorlead", "staff", "bookkeeper", "manager", "admin"]) {
     asPage(role);
@@ -311,27 +316,27 @@ const costsIn = (o) => ["processorFees"].filter(k => k in o).concat((o.items || 
     ok(`${who}: nothing on it reads NaN (text or markup)`, !/NaN/.test(text(app)) && !/NaN/.test(app.innerHTML));
     const bar = text(d.getElementById("ordSummaryBar"));
     if (pays) {
-      ok(`${who}: Line Total $60.00 on the rush order`, cellOf("RUSH1", "Line Total") === "$60.00");
-      ok(`${who}: its Discount −$5.00 and its Balance Due in dollars`, /−\$5\.00/.test(cellOf("RUSH1", "Discount")) && /^\$\d+\.\d\d$/.test(cellOf("RUSH1", "Balance Due")));
+      ok(`${who}: line total $60.00 on the rush order (${lineTotals("RUSH1").join(", ")})`, lineTotals("RUSH1").join() === "$60.00");
+      ok(`${who}: its Money cell has the discount −$5.00 and the balance due in dollars (${text(moneyCell("RUSH1"))})`,
+        /−\$5\.00/.test(text(moneyCell("RUSH1").querySelector("[data-discount-td]"))) && /^\$\d+\.\d\d due$/.test(text(moneyCell("RUSH1").querySelector(".ot-due"))));
       ok(`${who}: the summary adds up the active total and balance due (${bar})`, /active total/.test(bar) && /balance due/.test(bar) && /\$/.test(bar));
       ok(`${who}: Payment totals are shown`, /Payment totals/.test(text(app)));
       ok(`${who}: the refunded line shows its $20.00 refund`, /^\$20\.00/.test(text(d.querySelector('tr[data-order="CXL1"] .refund-badge'))));
     } else {
-      // An order's second line has no cells of the rowspan columns: its Line Total sits that many places further left.
-      const cx = [...d.querySelectorAll('tr[data-order="CXL1"]')], i = colOf("Line Total");
-      const visorLine = cx[1] ? text(cx[1].children[i - [...cx[0].children].slice(0, i).filter(td => td.rowSpan > 1).length]) : null;
-      ok(`${who}: Line Total reads — on every line (the second line of a two-line order too)`, cellOf("RUSH1", "Line Total") === "—" && cellOf("PAID1", "Line Total") === "—" &&
-        cellOf("CXL1", "Line Total") === "—" && visorLine === "—");
-      ok(`${who}: no cell anywhere in the list is a dollar amount`, [...d.querySelectorAll("tr[data-order] > td")].every(td => !/^\$[\d.,]+$/.test(text(td))));
-      ok(`${who}: Discount and Balance Due read —`, cellOf("RUSH1", "Discount") === "—" && cellOf("RUSH1", "Balance Due") === "—");
+      ok(`${who}: no line total on any line, the cancelled second line of a two-line order too (${lineTotals("CXL1").map(x => x || "blank").join(", ")})`,
+        [...d.querySelectorAll("tr[data-order] .ot-items .ot-lines > li")].length > 0 && [...d.querySelectorAll("tr[data-order] .ot-items .ot-lines > li")].every(li => text(li.querySelector(".ot-num")) === "") &&
+        lineTotals("CXL1").length === 2);
+      ok(`${who}: no dollar amount anywhere in the list but the shipping rate`, [...d.querySelectorAll("tr[data-order] > td:not(.ot-ship)")].every(td => !/\$\s*[\d.,]/.test(text(td))));
+      ok(`${who}: no total, discount or balance due in the Money cell (${text(moneyCell("RUSH1"))})`, !!moneyCell("RUSH1") && !moneyCell("RUSH1").querySelector(".ot-total, [data-discount-td], .ot-due") &&
+        !/\$|Settled|due/.test(text(moneyCell("RUSH1"))));
       ok(`${who}: the summary counts orders only (${bar})`, /^\d+ orders?$/.test(bar));
       ok(`${who}: no Payment totals`, !/Payment totals/.test(text(app)));
       ok(`${who}: the refunded line reads "Refunded" and its date, with no amount (${text(d.querySelector('tr[data-order="CXL1"] .refund-badge'))})`,
         /^Refunded ?11\/19\/2026$/.test(text(d.querySelector('tr[data-order="CXL1"] .refund-badge'))));
-      ok(`${who}: the Cancel buttons carry no line total (data-total empty, never NaN)`, [...d.querySelectorAll('[data-admin-action="cancelLineItem"]')].length > 0 &&
-        [...d.querySelectorAll('[data-admin-action="cancelLineItem"]')].every(b => b.dataset.total === ""));
+      ok(`${who}: the Cancel items (on the ⋯ menu) carry no line total (data-total empty, never NaN)`, cancelItems(role).length > 0 && cancelItems(role).every(a => a.data.total === ""));
     }
-    ok(`${who}: the Paid label still shows`, cellOf("PAID1", "Paid") === "Paid" && cellOf("RUSH1", "Paid") === "Unpaid");
+    ok(`${who}: no line's Cancel button in the row itself (it is on the ⋯ menu)`, !d.querySelector('tr[data-order] [data-admin-action="cancelLineItem"]'));
+    ok(`${who}: the Paid label still shows (${paidOf("PAID1") || "none"}, ${paidOf("RUSH1") || "none"})`, paidOf("PAID1") === "Paid" && paidOf("RUSH1") === "Unpaid");
     ok(`${who}: the shipping rate still shows ($8.99, Ground)`, /Ground \$8\.99/.test(text(row("RUSH1"))));
     const pill = text(row("RUSH1").querySelector(".rush-pill"));
     ok(`${who}: the rush pill says the pay-by date passed with money owed (${pill})`, /PAY-BY PASSED/.test(pill) && !!row("RUSH1").querySelector(".rush-pill-late"));
@@ -350,17 +355,27 @@ const costsIn = (o) => ["processorFees"].filter(k => k in o).concat((o.items || 
     const bar = text(d.getElementById("ordSummaryBar")) || text(d.querySelector("#app .admin-summary"));
     if (PAYS[role]) ok(`Admin, All shops: the summary adds up the active total and balance due (${bar})`, /active total/.test(bar) && /balance due/.test(bar));
     else ok(`Production, All shops: the summary counts orders and shops only (${bar})`, /orders? across 2 shops$/.test(bar) && !/\$/.test(bar));
-    ok(`${ROLE_NAMES[role]}, All shops: the district's order ${PAYS[role] ? "shows its Line Total" : "reads — for its Line Total and Balance Due"}`,
-      PAYS[role] ? cellOf("N30A", "Line Total") === "$60.00" : cellOf("N30A", "Line Total") === "—" && cellOf("N30A", "Balance Due") === "—");
+    ok(`${ROLE_NAMES[role]}, All shops: the district's order ${PAYS[role] ? "shows its line total and balance due" : "has no line total and no balance due"} (${lineTotals("N30A").join(", ") || "blank"}; ${text(moneyCell("N30A"))})`,
+      PAYS[role] ? lineTotals("N30A").join() === "$60.00" && /^\$60\.00 due$/.test(text(moneyCell("N30A").querySelector(".ot-due")))
+        : lineTotals("N30A").join() === "" && !!moneyCell("N30A") && !/\$/.test(text(moneyCell("N30A"))) && !moneyCell("N30A").querySelector(".ot-due"));
   }
 
   console.log("\n=== 6. Cancel an item: the window names the price only to a role that sees it ===");
+  // From the row's ⋯: Cancel a line ▸, then the line's Cancel item.
   const cancelText = async (role) => {
     asPage(role);
     w.eval("window._ordersCache = {};");
     await go("#orders/club");
     await waitFor(() => row("RUSH1"));
-    const b = row("RUSH1").querySelector('[data-admin-action="cancelLineItem"]');
+    const more = row("RUSH1").querySelector("td[data-action-td] .oa-more");
+    if (!more) return "no ⋯";
+    more.click();
+    await waitFor(() => d.querySelector(".bd-menu"));
+    const subBtn = [...d.querySelectorAll(".bd-menu [data-bd-sub]")].find(b => /^Cancel a line/.test(text(b)));
+    if (!subBtn) { d.querySelectorAll(".bd-menu").forEach(m => m.remove()); return "no Cancel a line"; }
+    subBtn.click();
+    await waitFor(() => d.querySelector('.bd-menu[data-parent-index] [data-admin-action="cancelLineItem"]'));
+    const b = d.querySelector('.bd-menu[data-parent-index] [data-admin-action="cancelLineItem"]');
     if (!b) return "no button";
     b.click();
     await waitFor(() => d.querySelector(".cm-text"));
@@ -373,7 +388,7 @@ const costsIn = (o) => ["processorFees"].filter(k => k in o).concat((o.items || 
   ok(`Floor lead (custom), who may cancel items but not see payments: "${t}"`, t === "Cap. This can't be undone.");
   t = await cancelText("admin");
   ok(`Admin: "${t}"`, t === "Cap ($60.00). This can't be undone.");
-  ok("…and Keep it cancelled nothing", !d.querySelector(".cm-text") && !!row("RUSH1").querySelector('[data-admin-action="cancelLineItem"]'));
+  ok("…and Keep it cancelled nothing", !d.querySelector(".cm-text") && !row("RUSH1").querySelector(".ot-line-cancelled") && !row("RUSH1").classList.contains("item-canceled"));
 
   console.log("\n=== 7. A phone's order card ===");
   const org = { orgId: "club", name: "Example Club" };
@@ -404,9 +419,10 @@ const costsIn = (o) => ["processorFees"].filter(k => k in o).concat((o.items || 
     await waitFor(() => row("RUSH1"));
     const fresh = (await call({ action: "getOrdersByIds", org: "club", orderIds: ["RUSH1"] })).body.orders[0];
     w.updateOrderTableRow("club", "RUSH1", fresh);
-    const bal = text(row("RUSH1").querySelector("[data-balance-td]")), disc = text(row("RUSH1").querySelector("[data-discount-td]"));
-    if (PAYS[role]) ok(`Admin: the redrawn row's balance due and discount in dollars (${bal}, ${disc})`, /^\$\d+\.\d\d$/.test(bal) && disc === "−$5.00");
-    else ok(`Production: the redrawn row's balance due and discount read — (${bal}, ${disc})`, bal === "—" && disc === "—");
+    const cell = row("RUSH1").querySelector("[data-balance-td]");
+    const bal = text(cell && cell.querySelector(".ot-due")), disc = text(cell && cell.querySelector("[data-discount-td]"));
+    if (PAYS[role]) ok(`Admin: the redrawn row's balance due and discount in dollars (${bal}, ${disc})`, /^\$\d+\.\d\d due$/.test(bal) && /^Discount −\$5\.00/.test(disc));
+    else ok(`Production: the redrawn row's Money cell has no balance due, discount or other amount (${text(cell)})`, !!cell && bal === "" && disc === "" && !/\$/.test(text(cell)));
   }
 
   console.log("\n=== 9. Home's order lists ===");

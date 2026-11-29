@@ -202,7 +202,11 @@ async function boot(width){
     ({ w, app, tick } = await boot(1280));
     w.renderAdminOrders(app, { orgId: "prime", name: "Example League" });
     await tick(80);
-    console.log("the Orders table with every column, no cards:", app.querySelectorAll(".orders-table-wrap thead th").length === 33 && !app.querySelector(".order-card"));
+    // One row per order (2026-11), eight columns: the tick, Order, Items, Money, Key dates, Shipping, Next, Action.
+    const heads = [...app.querySelectorAll(".orders-table-wrap thead th")].map(th => th.textContent.trim());
+    const ids = [...app.querySelectorAll(".orders-table-wrap tbody tr[data-order]")].map(tr => tr.dataset.order);
+    console.log("the Orders table with every column, one row per order, no cards:", heads.join("|") === "|Order|Items|Money|Key dates|Shipping|Next|Action" &&
+      ids.length === 2 && new Set(ids).size === ids.length && !app.querySelector(".order-card"));
   } catch (e) {
     console.log("test69 crashed:", false);
     console.error(e);

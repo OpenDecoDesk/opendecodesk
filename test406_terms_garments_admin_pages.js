@@ -11,7 +11,7 @@ const { JSDOM, ResourceLoader, VirtualConsole } = require("jsdom");
 // public/admin-customers.js), run in jsdom with the real orders.js / db.js on sql.js behind fetch (migrations/0121):
 //   Global settings: the Net 30 (with a PO) payment tick, the Net 30 terms section (default days, Terms start), and the
 //   Features row Customer-supplied garments with its waiver line;
-//   an order: its Net 30 tag on the Orders list and card, the Paid cell, Net 30… and Accept PO by role, the Net 30
+//   an order: its Net 30 tag on the Orders list and card, the paid label, Net 30… and Accept PO by role, the Net 30
 //   window (tick, days, PO, Accept PO, due date, its own refusals, taking an order off terms);
 //   the Local sale: Net 30 with a PO and days, and the Customer's own garment tick (only with the feature on);
 //   Edit items: the same tick, sent only when changed;
@@ -295,7 +295,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     !!orderRow(oOk).poAcceptedAt && !orderRow(oCheck).poAcceptedAt && orderRow(oNoPo).termsDays === 45 && orderRow(o3160).termsDays === 30 && !orderRow(oPlain).net30);
 
   // ==============================================================================================================
-  console.log("\n=== An order's Net 30 tag, Paid cell and buttons ===");
+  console.log("\n=== An order's Net 30 tag, paid label and buttons ===");
   // ==============================================================================================================
   const reload = async (org = "club") => { w._ordersCache = w._ordersCache || {}; const r = await must({ action: "getOrders", org, dateFrom: "2026-01-01", dateTo: "2026-12-31" }); w._ordersCache[org] = r.orders; (w._ordersNet30 = w._ordersNet30 || {})[org] = r.net30; return r; };
   w._ordersFilter = { from: "2026-07-01", to: "2026-12-31" };
@@ -338,8 +338,11 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     w._ordersNet30.club = keep; }
   ok("an order not on terms has no tag", w.net30Tag_(get(oPlain)) === "" && w.net30Status_(get(oPlain)) === "" && w.net30Status_(null) === "");
   ok("a status the server didn't send is worked out from the fields", w.net30Status_({ net30: true }) === "PO needed" && w.net30Status_({ net30: true, poNumber: "1" }) === "PO to check" && w.net30Status_({ net30: true, poNumber: "1", poAcceptedAt: "t" }) === "accepted");
-  ok("the row's Payment cell shows the method and the tag", /^Net 30\s*Net 30 — PO to check$/.test(text(rowOf(oCheck).querySelector("td[rowspan] + td[data-paid-td]") ? rowOf(oCheck).querySelector("td[data-paid-td]").previousElementSibling : null)));
-  ok("the Paid cell: “Unpaid · Net 30”; a plain unpaid order “Unpaid”", text(rowOf(oCheck).querySelector("td[data-paid-td]")) === "Unpaid · Net 30" && text(rowOf(oPlain).querySelector("td[data-paid-td]")) === "Unpaid" &&
+  // The row's Money cell: the paid line (paid or not, then how — “… · Net 30”, “… · Cash”), and the terms tag under it.
+  const paidLine = (oid) => { const el = rowOf(oid).querySelector("td.ot-money [data-paid-td]"); return el ? el.parentElement : null; };
+  ok("the row's Money cell shows the method and the tag", / · Net 30$/.test(text(paidLine(oCheck))) && text(rowOf(oCheck).querySelector("td.ot-money .n30-tag")) === "Net 30 — PO to check" &&
+    text(paidLine(oPlain)) === "Unpaid · Cash" && !rowOf(oPlain).querySelector("td.ot-money .n30-tag"));
+  ok("the paid label: “Unpaid · Net 30”; a plain unpaid order “Unpaid”", text(rowOf(oCheck).querySelector("td.ot-money [data-paid-td]")) === "Unpaid · Net 30" && text(rowOf(oPlain).querySelector("td.ot-money [data-paid-td]")) === "Unpaid" &&
     w.paidLabel_({ paid: true, net30: true }) === "Paid" && w.paidLabel_({ payOnDelivery: true, net30: true }) === "Unpaid · on delivery");
   { const h = d.createElement("div"); h.innerHTML = w.orderCardHtml_(get(oOk), ORG, null, false);
     ok("an order's card (phone) carries the same tag", text(h.querySelector(".oc-amt .n30-tag")) === "PO 1003 · due Jan 1");
@@ -666,7 +669,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     !ownLine(ownO(), ownIt()).querySelector("button") && !!ownLine(ownO(), Object.assign({}, ownIt(), { ownReceivedAt: "t" })).querySelector("button"));
   asRoles("admin");
   { const h = d.createElement("table"); h.innerHTML = "<tbody>" + w.orderRowsHtml_([ownO()], () => ORG, () => null, false) + "</tbody>";
-    ok("the Orders row shows it beside the item's name", /Club Mug Customer's garments Check in garments…/.test(text(h))); }
+    ok("the Orders row shows it beside the item's name", /Club Mug · OSFA Customer's garments Check in garments…/.test(text(h.querySelector(".ot-items .ot-line-what")))); }
   { const h = d.createElement("div"); h.innerHTML = w.orderCardHtml_(ownO(), ORG, null, false);
     ok("…and so does its card", /Customer's garments/.test(text(h.querySelector(".oc-item-main"))) && !!h.querySelector('.oc-item-main [data-admin-action="showGarmentCheckinFor_"]')); }
 

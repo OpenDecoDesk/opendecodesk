@@ -817,7 +817,8 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
       // only Mark delivered (it is past the make steps, as the board and Home count it); none when none of these is there.
       const oldPaid = oldBtns.find(b => b.dataset.adminAction === "markOrderPaid"), oldDone = oldBtns.find(b => b.dataset.adminAction === "completeOrdersAsk_");
       const out = o.shippedAt || o.deliveredAt || o.readyForPickupAt;
-      const nextStep = o.completedAt ? "" : oldStages.find(st => !out || st === "delivered") || "";
+      const stepsOk = o.completedAt ? [] : oldStages.filter(st => !out || st === "delivered");
+      const nextStep = stepsOk.find(st => st !== "blankShipped") || stepsOk[0] || "";   // Blank shipped may be skipped
       const want = oldPaid ? "markOrderPaid" : oldDone ? "completeOrdersAsk_" : nextStep ? "setOrderStage_(stage=" + nextStep + ")" : "";
       const p = primaries[0];
       const got = !p ? "" : p.dataset.adminAction === "setOrderStage_" ? "setOrderStage_(stage=" + p.dataset.stage + ")" : p.dataset.adminAction;
@@ -868,8 +869,9 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   ok("…a step on it (Mark manufactured) runs setFulfillmentStage with that step, and the menu closes, focus back on ⋯",
     stageCalls2.join() === "acme RUN1 manufactured" && !d.querySelector(".bd-menu") && d.activeElement === rowMore("RUN1"));
 
-  // The money rule: with orders.payments Read the list draws as before; without it, only the line totals and balance due
-  // say "—" (and the totals line and Payment totals go).
+  // The money rule: with orders.payments Read the list draws as before; without it, each line's total is left blank and
+  // the Money cell holds no amount (and the totals line and Payment totals go). The rest of every row is the same; the
+  // Money cell keeps what isn't money — the Paid label (Paid · Unpaid · on delivery · Net 30).
   as("admin");
   const acmeOrders = (await call({ action: "getOrders", org: "acme" })).body.orders;
   const rowsWith = w.orderRowsHtml_(acmeOrders, () => ORG, () => null, false);
@@ -878,11 +880,16 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   const rowsWithout = w.orderRowsHtml_(acmeOrders, () => ORG, () => null, false);
   const sumWithout = w.ordersMoneySummary_(acmeOrders), breakWithout = w.renderOrderBreakdown(acmeOrders, [], []);
   w.orderMoneyOk_ = realMoney;
-  const expectWithout = rowsWith
-    .replace(/<td>(<s>)?\$\d+\.\d\d(<\/s>)?<\/td>/g, "<td>—</td>")
-    .replace(/(data-balance-td style="text-align:right;white-space:nowrap;font-weight:600;color:)#b03a2e(;">)\$\d+\.\d\d/g, "$1var(--ink-soft)$2—")
-    .replace(/(data-balance-td style="[^"]*">)Settled/g, "$1—");
-  ok("the Orders list rows without Payments Read: exactly the rows with it, but each line total and balance due reads —", rowsWithout === expectWithout && rowsWith !== rowsWithout && /\$60\.00/.test(rowsWith));
+  const MONEY_TD = /(<td class="ot-money" data-balance-td>)[\s\S]*?(<\/td>)/g;
+  const unpriced = (h) => h.replace(/(<span class="ot-num">)[\s\S]*?(<\/span>)/g, "$1$2").replace(MONEY_TD, "$1$2");
+  const tb = (h) => { const x = d.createElement("tbody"); x.innerHTML = h; return x; };
+  const tWith = tb(rowsWith), tWithout = tb(rowsWithout);
+  const paidLabels = (t) => [...t.querySelectorAll("tr[data-order]")].map(tr => text(tr.querySelector("td.ot-money [data-paid-td]")) || "none").join(",");
+  ok("the Orders list rows without Payments Read: exactly the rows with it, but each line total and the Money cell's amounts are gone",
+    unpriced(rowsWithout) === unpriced(rowsWith) && rowsWith !== rowsWithout && /\$60\.00/.test(rowsWith) &&
+    [...tWithout.querySelectorAll(".ot-num")].every(n => text(n) === "") && [...tWithout.querySelectorAll("td.ot-money")].every(td => !/\$\s*\d|Settled|due/.test(text(td))) &&
+    !tWithout.querySelector(".ot-total, .ot-due, [data-discount-td]"));
+  ok("…the Money cell still says Paid / Unpaid (" + paidLabels(tWithout) + " / with Payments: " + paidLabels(tWith) + ")", paidLabels(tWithout) === paidLabels(tWith) && !/none/.test(paidLabels(tWith)));
   ok("the totals line: \" · $X active total · $Y balance due\" with it, nothing without", /active total .*balance due/.test(w.ordersMoneySummary_(acmeOrders)) && sumWithout === "");
   ok("Payment totals: shown with it, not without", /Payment totals/.test(w.renderOrderBreakdown(acmeOrders, [], [])) && !/Payment totals/.test(breakWithout));
   ok("the money rule is orders.payments Read: admin yes, Back office yes, Production no",

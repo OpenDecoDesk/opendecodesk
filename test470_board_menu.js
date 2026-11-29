@@ -787,7 +787,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
     }
     let n = 0; const diff = [], lost = [], shape = [], prim = [], moreBad = [];
     const usableBtn = (b) => (!b.dataset.need || w.adminPermOk_(b.dataset.need)) && !b.disabled;
-    const NOTE = /^(Cancelled|Not paid|Pay on delivery|All stages ✓|Downloads only|Completed .+)$/;
+    const NOTE = /^(Cancelled|Not paid|Pay on delivery|All stages ✓|Downloads only|Completed .+|Invoice sent[\s\S]*)$/;
     for (const [org, o0] of list) for (const o of variants(o0)) {
       n++;
       // What the stacked cell offered: orderActionList_'s cell pieces, still exactly the frozen cell's markup.

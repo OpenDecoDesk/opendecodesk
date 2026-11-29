@@ -397,11 +397,11 @@ test("Local sale: 5,000 pieces on one line take the deepest break, and the order
   await expect(note).toBeVisible();
   // 5,000: the deepest.
   await form.locator("#lsQty").fill("5000");
-  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82500.00");
+  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82,500.00");
   await expect(note).toHaveText("Quantity breaks count every piece of a product in this sale. They're worked out again from the shop's published prices when the sale is recorded.");
   // More than 5,000 is worked out as 5,000 (the box itself allows no more than 5,000).
   await form.locator("#lsQty").fill("6000");
-  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82500.00");
+  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82,500.00");
   // Back under the break: the note goes.
   await form.locator("#lsQty").fill("2");
   await expect(preview).toHaveText("$20.00 × 2 = $40.00");
@@ -424,7 +424,7 @@ test("Local sale: 5,000 pieces on one line take the deepest break, and the order
   const rows = orderRows(page, order.orderId);
   await expect(rows).toHaveCount(1);
   await expect(rows.locator("td").filter({ hasText: /^5000$/ })).toHaveCount(1);
-  await expect(rows).toContainText("$82500.00");
+  await expect(rows).toContainText("$82,500.00");
 });
 
 test("Local sale: two lines of a product reach its break together, a line at a typed price counts but keeps its price", async ({ page, api }) => {

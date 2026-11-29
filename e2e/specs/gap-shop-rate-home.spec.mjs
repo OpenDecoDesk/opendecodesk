@@ -483,7 +483,7 @@ test("A shared home category: left out of the running costs and counted only thr
   expect(v.home.shared.map(x => [x.date, x.description, x.category, x.amount, x.business])).toEqual([["2023-12-31", D.inDesc, D.home.name, 400, 100]]);
   const shared = page.locator("#srHomeShared tr");
   await expect(shared).toHaveCount(1);
-  await expect(shared.locator("td")).toHaveText(["2023-12-31", D.inDesc + D.home.name, "$400.00", "$100.00"]);
+  await expect(shared.locator("td")).toHaveText(["12/31/2023", D.inDesc + D.home.name, "$400.00", "$100.00"]);
   await expect(page.locator("#srHomeShared")).not.toContainText(D.afterDesc);
   await expect(page.locator("#srHomeShared")).not.toContainText(D.beforeDesc);
   await expect(fixedLines(page.locator("#srHomeResult"))).resolves.toEqual(["The home's costs $19,200.00 a year", "Shared home expenses $400.00", "Together $19,600.00",

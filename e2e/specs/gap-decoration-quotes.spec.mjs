@@ -447,7 +447,7 @@ test("Outside digitizing from the order window: recorded with its cost booked as
   await expect(erow).toContainText("Digitizing: " + name);
   await expect(erow).toContainText("Digitizing");
   await expect(erow).toContainText("$45.00");
-  await expect(erow).toContainText(today);
+  await expect(erow).toContainText((([y, m, d]) => `${+m}/${+d}/${y}`)(today.split("-")));   // the date as the admin writes it (11/29/2026)
 
   // Changing the record: its cost is the expense's now, and there is no second expense to book.
   win = await openDigitizing(page, shop, orderId);

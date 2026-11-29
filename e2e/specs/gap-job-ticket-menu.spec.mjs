@@ -4,7 +4,8 @@
 //     holding only the ticket (never the page, which is left as it is): the ticket's header
 //     (shop, order, customer, placed and due in the business's zone, the order's barcode) and each line (product, sizes,
 //     decorations with design name, stitches and threads or ink, the line's barcode "<orderId>/<itemId>", the four boxes),
-//     no money, and the frame gone after printing. The barcodes are decoded here as Code 128 (set B, checksum, stop).
+//     no money, and the frame gone after printing. Print job tickets on the bulk bar for ticked orders (a downloads-only
+//     one left out), several per page (no forced break, none split) and one per page, the choice remembered. The barcodes are decoded here as Code 128 (set B, checksum, stop).
 //   - The Run order: the Scan box (Enter and the Scan button), "/" to reach it, a scanner's fast keystrokes anywhere on the
 //     page (a slow typist's are not a scan), an order id or "<orderId>/<itemId>" (that line's card marked), any case,
 //     Show all, an unknown or malformed scan, an order with nothing on the Run order opened on Orders; Open order and
@@ -345,6 +346,77 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   r = await tryApi(await apiContext("production"), "getJobTicket", { orderId: S.paid, org: S.shop.orgId });
   expect(r.status).toBe(200);
   expect(r.data.ticket.orderId).toBe(S.paid);
+});
+
+test("Print job tickets on the Orders page: three ticked (one downloads only), several per page, then one per page", async ({ page }) => {
+  await stubPrint(page);
+  // The unpaid order shown as downloads only (the server's list, changed on its way): nothing to make, so left out.
+  await page.route("**/api/orders", async (route) => {
+    if ((route.request().postDataJSON() || {}).action !== "getOrders") return route.fallback();
+    const res = await route.fetch();
+    const json = await res.json();
+    for (const o of json.orders || []) if (o.orderId === S.unpaid) o.digitalOnly = true;
+    return route.fulfill({ response: res, json });
+  });
+  const asked = [];
+  page.on("request", (r) => { if (r.url().endsWith("/api/orders") && (r.postDataJSON() || {}).action === "getJobTicket") asked.push(r.postDataJSON().orderId); });
+  await ordersPage(page, S.shop, "2026-02-01");
+  const btn = page.locator("#bulkTicketsBtn");
+  await expect(page.locator("#bulkBar")).toBeHidden();
+  for (const id of [S.paid, S.other, S.unpaid]) await orderRow(page, id).locator(".order-select").check();
+  await expect(page.locator("#bulkBar")).toBeVisible();
+  await expect(btn).toHaveText("Print job tickets (2)");
+  await expect(btn).toBeEnabled();
+  await btn.click();
+  const dlg = page.getByRole("dialog", { name: "Print job tickets — 2 orders" });
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText("1 order has nothing to make and is left out.");
+  await expect(dlg.getByRole("radio", { name: "One ticket per page" })).toBeChecked();   // the first time
+  await dlg.getByRole("radio", { name: /Several per page/ }).check();
+  await dlg.getByRole("button", { name: "Print" }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(() => printed(page)).toBe(1);
+  expect(asked.sort()).toEqual([S.paid, S.other].sort());
+  // One frame with both tickets, barcodes and all, several to a page.
+  const [p0] = await framePrints(page);
+  expect(p0.title).toBe("Job tickets — 2 orders");
+  expect(p0.bodyClass).toBe("print-doc jt-print jt-compact");
+  expect(p0.children).toEqual(["article.jt-ticket", "article.jt-ticket"]);
+  expect(p0.pageHasPrintout).toBe(false);
+  const tickets = frameBody(page).locator("article.jt-ticket");
+  await expect(tickets.locator(".jt-title")).toHaveText([new RegExp("order " + S.paid + "|order " + S.other), new RegExp("order " + S.paid + "|order " + S.other)]);
+  const codes = await frameBody(page).locator(".jt-head .jt-code svg.jt-barcode").count();
+  expect(codes).toBe(2);
+  expect([await decodeBarcode(tickets.nth(0).locator(".jt-head .jt-code svg.jt-barcode")), await decodeBarcode(tickets.nth(1).locator(".jt-head .jt-code svg.jt-barcode"))].sort()).toEqual([S.paid, S.other].sort());
+  // On paper: no page break forced between them, and neither split across two pages.
+  await page.emulateMedia({ media: "print" });
+  const breaks = () => frameBody(page).evaluate(b => [...b.querySelectorAll("article.jt-ticket")].map(a => { const c = getComputedStyle(a); return [c.breakAfter, c.breakInside]; }));
+  expect(await breaks()).toEqual([["auto", "avoid"], ["auto", "avoid"]]);
+  await page.emulateMedia({ media: "screen" });
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
+
+  // Again: Several per page is picked already; One ticket per page this time puts a page break after each but the last.
+  await btn.click();
+  await expect(dlg.getByRole("radio", { name: /Several per page/ })).toBeChecked();
+  await dlg.getByRole("radio", { name: "One ticket per page" }).check();
+  await dlg.getByRole("button", { name: "Print" }).click();
+  await expect.poll(() => printed(page)).toBe(2);
+  const p1 = (await framePrints(page))[1];
+  expect(p1.bodyClass).toBe("print-doc jt-print");
+  expect(p1.children).toEqual(["article.jt-ticket", "article.jt-ticket"]);
+  await page.emulateMedia({ media: "print" });
+  expect((await breaks()).map(x => x[0])).toEqual(["page", "auto"]);
+  await page.emulateMedia({ media: "screen" });
+  await frameAfterprint(page);
+  await expect(printFrame(page)).toHaveCount(0);
+  expect(await page.evaluate(() => window.__pagePrinted)).toBe(0);
+  // Only the downloads-only order ticked: nothing to print, the button off.
+  for (const id of [S.paid, S.other]) await orderRow(page, id).locator(".order-select").uncheck();
+  await expect(btn).toHaveText("Print job tickets (0)");
+  await expect(btn).toBeDisabled();
+  await expect(btn).toHaveAttribute("title", "None of the ticked orders has anything to make (downloads only)");
+  await page.unroute("**/api/orders");
 });
 
 test("Dates… on an unpaid order: the window opens and saves its due date; Production has no Dates… and the server refuses it", async ({ page, api, as }) => {

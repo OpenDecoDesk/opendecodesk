@@ -641,7 +641,9 @@
   // order again before anything is done).
   function drop(a, colKey) {
     const t = a.targets ? a.targets[colKey] : null;
-    if (t && !t.ok) { if (!t.here) { showToast(t.why || "It can't go there.", true); B().announce(t.why || "It can't go there."); } return; }
+    // Why it can't go there is information, not an error: a toast that fades (an error toast stays until closed and
+    // could sit over the cards).
+    if (t && !t.ok) { if (!t.here) { showToast(t.why || "It can't go there."); B().announce(t.why || "It can't go there."); } return; }
     doMove(a.orgId, a.orderId, colKey, { how: a.how });
   }
 

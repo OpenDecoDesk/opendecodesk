@@ -175,14 +175,13 @@
       } catch (ex) { err.textContent = ex.message || "Couldn't undo the check-in."; if (b && b.isConnected) b.disabled = false; }
     };
 
-    // The slip: what the form shows now (saved or not), printed on its own — everything else on the page is hidden
-    // while it prints (admin.css body.og-printing).
+    // The slip: what the form shows now (saved or not), printed on its own from a hidden frame holding only
+    // the slip (admin.js printInFrame_, admin.css .print-doc.og-print), never the page itself.
     $("#ogPrint").onclick = () => {
       const rows = read();
       const withWaiver = !!(waiver && $("#ogWaiver").checked);
       const shop = typeof bizName_ === "function" ? bizName_() : "";
       const slip = document.createElement("div");
-      slip.id = "ogSlipPrint";
       slip.className = "og-slip";
       slip.innerHTML = `
         <div class="og-slip-h">${escapeHtml(shop)}${shop ? " — " : ""}Garment check-in</div>
@@ -196,15 +195,7 @@
           <tbody>${rows.map(r => `<tr><td>${escapeHtml(r.size)}</td><td>${escapeHtml(r.expectedRaw)}</td><td>${escapeHtml(r.receivedRaw)}</td><td>${escapeHtml(CONDITIONS[r.condition] || r.condition)}</td><td>${escapeHtml(r.note)}</td></tr>`).join("")}</tbody></table>
         ${withWaiver ? `<p class="og-slip-waiver">${escapeHtml(waiver)}</p>` : ""}
         <div class="og-slip-sign"><span>Customer signature</span><span>Date</span></div>`;
-      document.body.appendChild(slip);
-      document.body.classList.add("og-printing");
-      let done = false;
-      const tidy = () => { if (done) return; done = true; document.body.classList.remove("og-printing"); slip.remove(); window.removeEventListener("afterprint", tidy); };
-      window.addEventListener("afterprint", tidy);
-      try { window.print(); } catch (e) { /* no printer: the slip is still tidied away */ }
-      // A browser that never says the printing ended still gets the page back.
-      setTimeout(tidy, 60000);
-      if (typeof window.onafterprint === "undefined") tidy();
+      return printInFrame_("Garment check-in — order " + orderId, "og-print", slip.outerHTML);
     };
   }
 

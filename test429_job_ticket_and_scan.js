@@ -9,6 +9,10 @@ process.env.TZ = "UTC";
 //                                customer's own garments, personalization, its own barcode, the four tick boxes), no money;
 //                                printed from a hidden frame of its own (never the page; the frame goes after printing)
 //   Print job ticket             on an order's Action cell and every Run order card, loading admin-jobticket.js once
+//   Print job tickets (N)        on the Orders page's bulk bar (orders.details read): counts the ticked orders with
+//                                something to make, off with its reason; One ticket per page or Several per page (kept in
+//                                this browser), read 4 at a time with "Reading k of N…", one frame, jt-compact; an
+//                                unreadable ticket named and nothing printed; at most 100
 //   the Run order's scan         the Scan box and button, "/" to reach it, the page-wide fast-key buffer (ignored in a text
 //                                box, with a modifier, under a window, off the page, too slow or too short); an order or
 //                                order/line filters to its cards with "Showing order X · Show all"; not on the Run order →
@@ -458,6 +462,118 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     await w2.printJobTicket_("club", "CLUB-1001");
     ok("the next Print tries the file again and prints", ticketScriptLoads === loadsBefore + 2 && typeof w2.showJobTicket_ === "function" && p.length === 1);
     dom2.window.close();
+  }
+
+  // ==== 3b. Print job tickets for the ticked orders ================================================================
+  console.log("\n=== Print job tickets on the Orders page's bulk bar ===");
+  {
+    signIn(admin);
+    const fp = stubFramePrint(w), prints = fp.prints;
+    const frameDone = () => { const f = frames(w)[0]; if (f) f.contentWindow.dispatchEvent(new f.contentWindow.Event("afterprint")); };
+    // The orders were placed in January 2026: the list's dates widened to the whole year (not the last 30 days).
+    w._ordersFilter = Object.assign(w._ordersFilter || {}, { from: "2026-01-01", to: "2026-12-31" }); w._ordersFilterAuto_ = {};
+    const drawOrders = async () => { app.innerHTML = ""; await w.renderAdminOrders(app, { orgId: "club", name: "Example Club" }); await wait(() => !!q("#bulkBar")); await idle(); };
+    await drawOrders();
+    const btn = () => q("#bulkTicketsBtn");
+    const box = (id) => q(`.order-select[data-order="${id}"]`);
+    const tickOnly = (ids) => { qa(".order-select").forEach(c => { c.checked = ids.includes(c.dataset.order); }); const c = box(ids[0]) || qa(".order-select")[0]; c.dispatchEvent(new w.Event("change", { bubbles: true })); };
+    ok("the Orders page lists the club's orders with their tick boxes", !!box("CLUB-1001") && !!box("CLUB-1002") && !!box("CLUB-1009"));
+    ok("the bulk bar has Print job tickets (orders.details read), nothing ticked: (0), off, saying why", !!btn() && btn().dataset.need === "orders.details:read" && text(btn()) === "Print job tickets (0)" &&
+      btn().disabled && btn().title === "Tick the orders whose job tickets to print");
+    const cached = (id) => w._ordersCache.club.find(o => o.orderId === id);
+    cached("CLUB-1009").digitalOnly = true;   // downloads only: nothing to make
+    tickOnly(["CLUB-1001", "CLUB-1002", "CLUB-1009"]);
+    ok("three ticked, one of them downloads only: “Print job tickets (2)”, on", text(btn()) === "Print job tickets (2)" && !btn().disabled && /2 ticked orders/.test(btn().title) && q("#bulkBar").style.display !== "none");
+    tickOnly(["CLUB-1009"]);
+    ok("only the downloads-only order ticked: (0), off, saying none has anything to make", text(btn()) === "Print job tickets (0)" && btn().disabled && btn().title === "None of the ticked orders has anything to make (downloads only)");
+    toasts.length = 0;
+    await w.printJobTicketsSelected_();
+    ok("…and asked anyway, it says so and opens nothing", toasts.some(t => t.m === "None of the ticked orders has anything to make." && t.err) && !q(".jt-choose"));
+    tickOnly([]);
+    toasts.length = 0;
+    await w.printJobTicketsSelected_();
+    ok("nothing ticked: “No orders selected.”", toasts.some(t => t.m === "No orders selected." && t.err) && !q(".jt-choose"));
+    // By role: the button follows orders.details read.
+    signIn(custom({ "orders.details": "read" })); await drawOrders();
+    ok("a role with order details at read only has the button", !!btn() && !btn().hasAttribute("data-perm-off"));
+    signIn(custom({ "orders.payments": "edit" })); await drawOrders();
+    ok("a role without order details has no Print job tickets", !btn());
+    signIn(admin); await drawOrders();
+    w._ordersCache.club.find(o => o.orderId === "CLUB-1009").digitalOnly = true;
+
+    // The choice: one ticket a page or several, kept in this browser.
+    try { w.localStorage.removeItem("odd_jobticket_layout"); } catch (e) { /* none */ }
+    tickOnly(["CLUB-1001", "CLUB-1002", "CLUB-1009"]);
+    sent.length = 0;
+    btn().click();
+    await wait(() => !!q(".jt-choose"));
+    const win = () => q(".jt-choose");
+    const radio = (v) => win().querySelector(`input[name="jtLayout"][value="${v}"]`);
+    ok("Print job tickets opens a window: “Print job tickets — 2 orders”, as a dialog", !!win() && text(win().querySelector("[data-dialog-title]")) === "Print job tickets — 2 orders" && win().getAttribute("role") === "dialog");
+    ok("…saying the downloads-only order is left out", text(win().querySelector(".jt-choose-skip")) === "1 order has nothing to make and is left out.");
+    ok("…One ticket per page or Several per page, one per page picked the first time", !!radio("one") && !!radio("several") && radio("one").checked && !radio("several").checked &&
+      /One ticket per page/.test(text(win())) && /Several per page/.test(text(win())));
+    radio("several").checked = true;
+    win().querySelector(".admin-pass-submit").click();
+    await wait(() => prints.length === 1); await idle();
+    const p0 = prints[0] || { html: "" };
+    ok("Several per page: each ticket read (not the downloads-only order), the window gone", same(of("getJobTicket").map(b => [b.orderId, b.org]).sort(), [["CLUB-1001", "club"], ["CLUB-1002", "club"]]) && !q(".jt-choose"));
+    const pageOrder = qa(".order-select").map(c => c.dataset.order).filter(id => id === "CLUB-1001" || id === "CLUB-1002");
+    ok("…all printed in one frame, two tickets in the list's order, barcodes kept, body.jt-compact", frames(w).length === 1 && p0.bodyClass === "print-doc jt-print jt-compact" && p0.title === "Job tickets — 2 orders" &&
+      same((p0.html.match(/<div class="jt-title">[^<]*/g) || []).map(x => x.replace(/.*>/, "").trim()), pageOrder.map(id => "Job ticket — order " + id)) && (p0.html.match(/class="jt-barcode"/g) || []).length >= 4 && p0.pageHasPrintout === false);
+    let kept = null; try { kept = w.localStorage.getItem("odd_jobticket_layout"); } catch (e) { /* none */ }
+    ok("…and the choice is kept in this browser", kept === "several");
+    const css = read("public/admin.css");
+    ok("admin.css: several per page forces no page break and never splits a ticket; one per page breaks after each",
+      /\.print-doc\.jt-compact \.jt-ticket\{page-break-after:auto; break-after:auto; break-inside:avoid; page-break-inside:avoid;/.test(css) && /\.print-doc \.jt-ticket\{page-break-after:always; break-after:page;\}/.test(css));
+    frameDone();
+    btn().click();
+    await wait(() => !!q(".jt-choose"));
+    ok("next time Several per page is picked already", radio("several").checked && !radio("one").checked);
+    radio("one").checked = true;
+    win().querySelector(".admin-pass-submit").click();
+    await wait(() => prints.length === 2); await idle();
+    ok("One ticket per page: one frame, a page each (no jt-compact), and that choice kept", prints[1].bodyClass === "print-doc jt-print" && (prints[1].html.match(/<article class="jt-ticket"/g) || []).length === 2 &&
+      (() => { try { return w.localStorage.getItem("odd_jobticket_layout") === "one"; } catch (e) { return true; } })());
+    frameDone();
+
+    // A big batch: read 4 at a time, saying how far it has got.
+    const realApi = w.adminApi_;
+    let live = 0, most = 0;
+    const statuses = [];
+    w.adminApi_ = async (b) => { live++; most = Math.max(most, live); statuses.push(text(q(".jt-choose-status"))); await pause(5); try { return await realApi(b); } finally { live--; } };
+    const many = Array.from({ length: 10 }, (_, i) => ({ orgId: "club", orderId: i % 2 ? "CLUB-1002" : "CLUB-1001" }));
+    const pBig = w.printJobTicketsChoose_(many, 0);
+    await wait(() => !!q(".jt-choose"));
+    ok("a window for 10 says nothing is left out", !q(".jt-choose-skip") && text(q(".jt-choose [data-dialog-title]")) === "Print job tickets — 10 orders");
+    q(".jt-choose .admin-pass-submit").click();
+    const bigFrame = await pBig;
+    w.adminApi_ = realApi;
+    ok("10 tickets: read at most 4 at a time, all 10 printed in one frame, in order", most === 4 && prints.length === 3 && (prints[2].html.match(/<article class="jt-ticket"/g) || []).length === 10 && bigFrame && bigFrame.tagName === "IFRAME" &&
+      /CLUB-1001[\s\S]*CLUB-1002[\s\S]*CLUB-1001/.test(prints[2].html));
+    ok("…saying “Reading 0 of 10…”, then how many are read", statuses[0] === "Reading 0 of 10…" && statuses.some(s => /^Reading [1-9] of 10…$/.test(s)));
+    frameDone();
+
+    // A ticket that can't be read: the order named, nothing printed, the window stays to try again or cancel.
+    const pBad = w.printJobTicketsChoose_([{ orgId: "club", orderId: "CLUB-1001" }, { orgId: "club", orderId: "CLUB-9999" }], 0);
+    await wait(() => !!q(".jt-choose"));
+    q(".jt-choose .admin-pass-submit").click();
+    await wait(() => text(q(".jt-choose-err")) !== ""); await idle();
+    ok("one ticket that can't be read: the window names the order and prints nothing", text(q(".jt-choose-err")) === "Couldn't read the job ticket for order CLUB-9999: Order not found. Nothing was printed." &&
+      prints.length === 3 && !frames(w).length && !q(".jt-choose .admin-pass-submit").disabled && text(q(".jt-choose-status")) === "");
+    q(".jt-choose .admin-pass-cancel").click();
+    ok("…Cancel closes it, nothing printed", (await pBad) === null && !q(".jt-choose") && prints.length === 3);
+
+    // At most 100 at a time.
+    tickOnly(["CLUB-1001"]);
+    const extra = Array.from({ length: 100 }, (_, i) => { const c = d.createElement("input"); c.type = "checkbox"; c.className = "order-select"; c.dataset.org = "club"; c.dataset.order = "X-" + i; c.checked = true; c.hidden = true; q("#adminPanel").appendChild(c); return c; });
+    toasts.length = 0; sent.length = 0;
+    await w.printJobTicketsSelected_();
+    ok("101 to print: “Up to 100 job tickets can be printed at a time — 101 are ticked. …”, nothing read or opened", toasts.some(t => t.m === "Up to 100 job tickets can be printed at a time — 101 are ticked. Untick some and print the rest after." && t.err) &&
+      !of("getJobTicket").length && !q(".jt-choose"));
+    extra.forEach(c => c.remove());
+    ok("in all of it the page itself was never printed and never held a ticket", prints.every(p => p.pageHasPrintout === false && !/print/.test(p.pageClass)));
+    fp.restore();
   }
 
   // ==== 4. The Run order: cards, links, scanning ==================================================================

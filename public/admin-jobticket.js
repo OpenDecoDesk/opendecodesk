@@ -8,9 +8,10 @@
 // Code 128 set B covers every printable ASCII character, so any order id (letters, digits and dashes) fits.
 //
 // A classic script like admin.js and admin-garments.js, so it uses admin.js's own helpers as they are (adminApi_,
-// adminDate_, bizName_, decorationLabel_) and storefront.js's (escapeHtml, showToast). It adds three globals:
-// code128Svg(text, opts) (pure; also used by tests), code128Values_(text) (the symbol values, for tests) and
-// showJobTicket_(orgId, orderId) (orderId may be a list: one page per order). Printing is admin.js's printInFrame_: a
+// adminDate_, bizName_, decorationLabel_) and storefront.js's (escapeHtml, showToast). It adds these globals:
+// code128Svg(text, opts) (pure; also used by tests), code128Values_(text) (the symbol values, for tests),
+// showJobTicket_(orgId, orderId) (orderId may be a list: one page per order), and printJobTicketsChoose_(entries, skipped)
+// for the Orders page's Print job tickets (one or several tickets a page). Printing is admin.js's printInFrame_: a
 // hidden frame holding only the tickets (and admin.css, body.print-doc.jt-print) is printed, never the page itself.
 (function () {
   "use strict";
@@ -178,9 +179,99 @@
 
   // Prints the tickets on their own: a hidden frame with only the tickets in it (admin.js printInFrame_), never the
   // page, so the Orders list around the button can't end up on the paper. Resolves to the frame once it has printed.
-  function printTickets(tickets) {
+  // layout "several": several tickets on a page (body.jt-compact: no page break between them, none split across two
+  // pages unless it is taller than a page); otherwise one ticket a page.
+  function printTickets(tickets, layout) {
     const title = "Job ticket" + (tickets.length === 1 ? " — order " + tickets[0].orderId : "s — " + tickets.length + " orders");
-    return printInFrame_(title, "jt-print", tickets.map(ticketHtml).join(""));
+    return printInFrame_(title, layout === "several" ? "jt-print jt-compact" : "jt-print", tickets.map(ticketHtml).join(""));
+  }
+
+  // Print job tickets on the Orders page's bulk bar (admin.js printJobTicketsSelected_). entries: [{ orgId, orderId }]
+  // (each order read under its own shop); skipped: how many ticked orders were left out (nothing to make).
+  // The window asks One ticket per page or Several per page (the choice kept in this browser and picked again next
+  // time), then reads the tickets 4 at a time, saying how far it has got, and prints them all in one frame. A ticket that
+  // can't be read stops it: the window names that order and nothing is printed (Print tries again).
+  const LAYOUT_KEY = "odd_jobticket_layout";
+  let layoutMem = null;
+  function savedLayout() {
+    let v = layoutMem;
+    try { const k = localStorage.getItem(LAYOUT_KEY); if (k != null) v = k; } catch (e) { /* private window: this visit only */ }
+    return v === "several" ? "several" : "one";
+  }
+  function saveLayout(v) {
+    layoutMem = v;
+    try { localStorage.setItem(LAYOUT_KEY, v); } catch (e) { /* private window: this visit only */ }
+  }
+  async function readTickets(entries, onProgress) {
+    const out = new Array(entries.length);
+    let next = 0, done = 0, failed = null;
+    const worker = async () => {
+      while (!failed && next < entries.length) {
+        const i = next++, e = entries[i];
+        let t = null, why = "";
+        try { const r = await adminApi_({ action: "getJobTicket", orderId: e.orderId, org: e.orgId }); t = (r && r.ticket) || r; }
+        catch (ex) { why = (ex && ex.message) || ""; }
+        if (!t || !t.orderId) { if (!failed) failed = { orderId: e.orderId, why }; return; }
+        out[i] = t;
+        done++;
+        if (onProgress) onProgress(done, entries.length);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, entries.length) }, worker));
+    if (failed) throw new Error("Couldn't read the job ticket for order " + failed.orderId + (failed.why ? ": " + failed.why.replace(/\.$/, "") : "") + ". Nothing was printed.");
+    return out;
+  }
+  function printJobTicketsChoose_(entries, skipped) {
+    entries = (entries || []).filter(e => e && e.orgId && e.orderId);
+    if (!entries.length) return Promise.resolve(null);
+    const n = entries.length, layout = savedLayout();
+    return new Promise(resolve => {
+      const ov = document.createElement("div");
+      ov.className = "admin-pass-overlay";
+      ov.innerHTML = `
+        <form class="admin-pass-box jt-choose" style="max-width:400px;">
+          <label data-dialog-title style="font-weight:600;font-size:15px;margin-bottom:6px;display:block;">Print job tickets — ${n} order${n === 1 ? "" : "s"}</label>
+          ${skipped ? `<div class="jt-choose-skip" style="font-size:13px;margin-bottom:10px;">${skipped} order${skipped === 1 ? " has" : "s have"} nothing to make and ${skipped === 1 ? "is" : "are"} left out.</div>` : ""}
+          <fieldset style="border:none;padding:0;margin:0 0 12px;">
+            <legend style="font-size:13px;margin-bottom:6px;">On paper</legend>
+            <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px;"><input type="radio" name="jtLayout" value="one"${layout === "one" ? " checked" : ""}> One ticket per page</label>
+            <label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="jtLayout" value="several"${layout === "several" ? " checked" : ""}> Several per page (no ticket split across pages)</label>
+          </fieldset>
+          <div class="jt-choose-status" role="status" aria-live="polite" style="font-size:13px;min-height:1.2em;margin-bottom:8px;"></div>
+          <div class="jt-choose-err" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:8px;"></div>
+          <div class="admin-pass-actions">
+            <button type="button" class="admin-pass-cancel">Cancel</button>
+            <button type="submit" class="admin-pass-submit">Print</button>
+          </div>
+        </form>`;
+      document.body.appendChild(ov);
+      const form = ov.querySelector("form"), status = ov.querySelector(".jt-choose-status"), err = ov.querySelector(".jt-choose-err");
+      const go = ov.querySelector(".admin-pass-submit");
+      let working = false, closed = false;
+      const shut = () => { if (closed) return false; closed = true; ov.remove(); return true; };
+      const close = (v) => { if (shut()) resolve(v); };
+      ov.querySelector(".admin-pass-cancel").addEventListener("click", () => close(null));
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        if (working) return;
+        const pick = (form.querySelector('input[name="jtLayout"]:checked') || {}).value === "several" ? "several" : "one";
+        saveLayout(pick);
+        working = true; go.disabled = true; err.textContent = "";
+        status.textContent = n > 4 ? "Reading 0 of " + n + "…" : "Reading…";
+        try {
+          const tickets = await readTickets(entries, (k, all) => { if (all > 4) status.textContent = "Reading " + k + " of " + all + "…"; });
+          if (closed) return;
+          shut();
+          resolve(await printTickets(tickets, pick));
+        } catch (ex) {
+          if (closed) return;
+          status.textContent = "";
+          err.textContent = (ex && ex.message) || "Couldn't print the job tickets.";
+          working = false; go.disabled = false;
+        }
+      });
+      if (typeof dialogize_ === "function") dialogize_(ov, { onEscape: () => close(null), focus: form.querySelector('input[name="jtLayout"]:checked') });
+    });
   }
 
   // One order or a list of them (same shop): each read with getJobTicket, then all printed together, a page each.
@@ -208,4 +299,5 @@
   window.code128Values_ = code128Values_;
   window.jobTicketHtml_ = ticketHtml;
   window.showJobTicket_ = showJobTicket_;
+  window.printJobTicketsChoose_ = printJobTicketsChoose_;
 })();

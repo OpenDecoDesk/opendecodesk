@@ -19295,6 +19295,9 @@ export const HOME_STAGES = ["new", "paid", "blanks", "run", "qa", "ship"];
 export function homeOrderStage(o){
   if (!workCleared(o)) return "new";   // pay on delivery (migrations/0105) and Net 30 with an accepted PO (0121) go on like a paid one
   if (o.digitalOnly) return "ship";   // downloads only: nothing to make; paid → deliver the files and complete it
+  // Shipped or delivered is past every make step, even with none recorded (an order imported from a store as already
+  // fulfilled has only its paid and shipped dates): nothing is left to make, as the Run order and Blanks to order say.
+  if (o.shippedAt || o.deliveredAt) return "";
   if (designPending_(o)) return "paid";
   const blanks = o.needsBlanks !== false;
   if (blanks && !o.blankOrderedAt) return "paid";
@@ -19340,6 +19343,8 @@ export function orderStep(o) {
     return po === "PO needed" ? "poNeeded" : po === "PO to check" ? "poToCheck" : "unpaid";
   }
   if (o.digitalOnly) return "digitalOpen";
+  // Shipped or delivered is past every make step, even with none recorded (an order imported as already fulfilled).
+  if (o.shippedAt || o.deliveredAt) return o.deliveredAt ? "deliveredOpen" : "shipped";
   const design = designPending_(o);
   if (design === "digitizing") return "digitizing";
   if (design === "approval") return o.proofStatus === "revision" ? "proofChanges" : o.proofStatus === "pending" ? "proofOut" : "proofToSend";

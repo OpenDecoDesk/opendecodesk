@@ -5627,8 +5627,9 @@ const FULFILLMENT_FIELD = { blankOrdered:"blankOrderedAt", blankShipped:"blankSh
 function adminActionCell(org, o){
   const list = orderActionList_(org, o, false).filter(Boolean);
   const usable = (a) => a.act && a.enabled && (!a.need || adminPermOk_(a.need));
-  // What the order's state is: Cancelled, Not paid, Pay on delivery, All stages ✓, Downloads only, Completed <date>.
-  const notes = list.filter(a => a.group === "status" && !a.act && a.html && !/<select/.test(a.html)).map(a => a.html);
+  // What the order's state is: Cancelled, Not paid, Pay on delivery, All stages ✓, Downloads only, Completed <date>, and
+  // the invoice's (sent · opened · delivery chosen) — every piece of the cell that is a note, not an action.
+  const notes = list.filter(a => a.cell === "action" && !a.act && a.html && !/<select/.test(a.html)).map(a => a.html);
   const primary = list.find(a => usable(a) && a.act === "markOrderPaid")
     || list.find(a => usable(a) && a.act === "completeOrdersAsk_")
     // The next step — not for an order already completed, nor a make step on one already shipped, picked up or delivered

@@ -10,8 +10,8 @@
 // A classic script like admin.js and admin-garments.js, so it uses admin.js's own helpers as they are (adminApi_,
 // adminDate_, bizName_, decorationLabel_) and storefront.js's (escapeHtml, showToast). It adds three globals:
 // code128Svg(text, opts) (pure; also used by tests), code128Values_(text) (the symbol values, for tests) and
-// showJobTicket_(orgId, orderId) (orderId may be a list: one page per order). Printing is the in-page pattern of the
-// garment slip: a print block added to the page, body.jt-printing (admin.css hides everything else), window.print().
+// showJobTicket_(orgId, orderId) (orderId may be a list: one page per order). Printing is admin.js's printInFrame_: a
+// hidden frame holding only the tickets (and admin.css, body.print-doc.jt-print) is printed, never the page itself.
 (function () {
   "use strict";
 
@@ -176,23 +176,11 @@
     </article>`;
   }
 
-  // Prints the tickets in the page (the garment slip's pattern): everything else is hidden while it prints.
+  // Prints the tickets on their own: a hidden frame with only the tickets in it (admin.js printInFrame_), never the
+  // page, so the Orders list around the button can't end up on the paper. Resolves to the frame once it has printed.
   function printTickets(tickets) {
-    const old = document.getElementById("jtPrint"); if (old) old.remove();
-    const block = document.createElement("div");
-    block.id = "jtPrint";
-    block.className = "jt-print";
-    block.innerHTML = tickets.map(ticketHtml).join("");
-    document.body.appendChild(block);
-    document.body.classList.add("jt-printing");
-    let done = false;
-    const tidy = () => { if (done) return; done = true; document.body.classList.remove("jt-printing"); block.remove(); window.removeEventListener("afterprint", tidy); };
-    window.addEventListener("afterprint", tidy);
-    try { window.print(); } catch (e) { /* no printer: the block is still tidied away */ }
-    // A browser that never says the printing ended still gets the page back.
-    setTimeout(tidy, 60000);
-    if (typeof window.onafterprint === "undefined") tidy();
-    return block;
+    const title = "Job ticket" + (tickets.length === 1 ? " — order " + tickets[0].orderId : "s — " + tickets.length + " orders");
+    return printInFrame_(title, "jt-print", tickets.map(ticketHtml).join(""));
   }
 
   // One order or a list of them (same shop): each read with getJobTicket, then all printed together, a page each.

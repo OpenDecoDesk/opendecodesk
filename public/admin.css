@@ -874,19 +874,16 @@
 .og-sum{font-size:13px; font-weight:600; margin:8px 0 2px;}
 .og-waiver{font-size:12px; color:var(--ink-soft,#555); font-style:italic; margin:-4px 0 6px 26px;}
 .og-actions{flex-wrap:wrap; margin-top:6px;}
-.og-slip{display:none;}
-@media print{
-  body.og-printing > *:not(#ogSlipPrint){display:none !important;}
-  body.og-printing #ogSlipPrint{display:block; color:#000; background:#fff; font:12pt/1.4 system-ui, sans-serif; padding:0;}
-  .og-slip-h{font-size:16pt; font-weight:700; margin:0 0 10pt;}
-  .og-slip table{border-collapse:collapse; width:100%; margin:0 0 12pt;}
-  .og-slip th, .og-slip td{border:1px solid #999; padding:4pt 6pt; text-align:left; vertical-align:top;}
-  .og-slip-facts th{width:25%; background:#f2f2f2;}
-  .og-slip-counts thead th{background:#f2f2f2;}
-  .og-slip-waiver{font-size:10pt; margin:10pt 0;}
-  .og-slip-sign{display:flex; gap:40pt; margin-top:28pt;}
-  .og-slip-sign span{flex:1; border-top:1px solid #000; padding-top:3pt; font-size:10pt;}
-}
+/* The slip is printed from its own hidden frame (admin.js printInFrame_): body.print-doc.og-print holds only it. */
+.print-doc.og-print{font:12pt/1.4 system-ui, sans-serif;}
+.print-doc .og-slip-h{font-size:16pt; font-weight:700; margin:0 0 10pt;}
+.print-doc .og-slip table{border-collapse:collapse; width:100%; margin:0 0 12pt;}
+.print-doc .og-slip th, .print-doc .og-slip td{border:1px solid #999; padding:4pt 6pt; text-align:left; vertical-align:top;}
+.print-doc .og-slip-facts th{width:25%; background:#f2f2f2;}
+.print-doc .og-slip-counts thead th{background:#f2f2f2;}
+.print-doc .og-slip-waiver{font-size:10pt; margin:10pt 0;}
+.print-doc .og-slip-sign{display:flex; gap:40pt; margin-top:28pt;}
+.print-doc .og-slip-sign span{flex:1; border-top:1px solid #000; padding-top:3pt; font-size:10pt;}
 .cust-tag-net30{background:#e0e7ff; color:#3730a3;}
 
 /* ---- Reports → Sales by…, Profit per job and Gift card liability (phase 8, public/admin-salesreports.js), and the
@@ -939,32 +936,32 @@
   .ro-scan{margin-left:0;}
   .ro-scan input{flex:1; width:auto; min-height:40px;}
 }
-.jt-print{display:none;}
-@media print{
-  body.jt-printing > *:not(#jtPrint){display:none !important;}
-  body.jt-printing #jtPrint{display:block; color:#000; background:#fff; font:11pt/1.35 system-ui, sans-serif;}
-  .jt-ticket{page-break-after:always; break-after:page;}
-  .jt-ticket:last-child{page-break-after:auto; break-after:auto;}
-  .jt-head{display:flex; justify-content:space-between; gap:16pt; border-bottom:2px solid #000; padding-bottom:8pt; margin-bottom:10pt;}
-  .jt-shop{font-size:10pt; text-transform:uppercase; letter-spacing:.05em;}
-  .jt-title{font-size:16pt; font-weight:700; margin:2pt 0 6pt;}
-  .jt-rush{border:2px solid #000; padding:0 5pt; font-size:13pt; letter-spacing:.08em;}
-  .jt-facts th{text-align:left; padding:1pt 10pt 1pt 0; font-weight:600;}
-  .jt-facts td{padding:1pt 0;}
-  .jt-code svg{display:block; max-width:100%; height:auto;}
-  .jt-line{border:1px solid #000; padding:7pt; margin:0 0 9pt; break-inside:avoid; page-break-inside:avoid;}
-  .jt-line-head{display:flex; justify-content:space-between; gap:12pt; margin-bottom:5pt;}
-  .jt-line-title{font-size:12.5pt; font-weight:700;}
-  .jt-flag{font-weight:700; border:1px dashed #000; padding:2pt 5pt; margin:3pt 0; display:inline-block;}
-  .jt-muted{color:#444;}
-  .jt-sizes, .jt-decos{border-collapse:collapse; width:100%; margin:4pt 0;}
-  .jt-sizes th, .jt-sizes td, .jt-decos th, .jt-decos td{border:1px solid #000; padding:2pt 5pt; text-align:left; vertical-align:top; font-size:10pt;}
-  .jt-sizes th, .jt-decos th{background:#eee;}
-  .jt-checks{display:flex; gap:18pt; margin-top:6pt; font-size:11pt;}
-  .jt-check{display:inline-flex; align-items:center; gap:5pt;}
-  .jt-box{display:inline-block; width:11pt; height:11pt; border:1.5px solid #000;}
-  .jt-nobarcode{font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12pt; border:1px solid #000; padding:4pt;}
-}
+/* Job tickets are printed from their own hidden frame (admin.js printInFrame_): body.print-doc.jt-print holds only the
+   tickets, a page each. The frame itself is never seen on the page. */
+.print-frame{position:fixed; right:0; bottom:0; width:0; height:0; border:0;}
+.print-doc{margin:0; color:#000; background:#fff;}
+.print-doc.jt-print{font:11pt/1.35 system-ui, sans-serif;}
+.print-doc .jt-ticket{page-break-after:always; break-after:page;}
+.print-doc .jt-ticket:last-child{page-break-after:auto; break-after:auto;}
+.print-doc .jt-head{display:flex; justify-content:space-between; gap:16pt; border-bottom:2px solid #000; padding-bottom:8pt; margin-bottom:10pt;}
+.print-doc .jt-shop{font-size:10pt; text-transform:uppercase; letter-spacing:.05em;}
+.print-doc .jt-title{font-size:16pt; font-weight:700; margin:2pt 0 6pt;}
+.print-doc .jt-rush{border:2px solid #000; padding:0 5pt; font-size:13pt; letter-spacing:.08em;}
+.print-doc .jt-facts th{text-align:left; padding:1pt 10pt 1pt 0; font-weight:600;}
+.print-doc .jt-facts td{padding:1pt 0;}
+.print-doc .jt-code svg{display:block; max-width:100%; height:auto;}
+.print-doc .jt-line{border:1px solid #000; padding:7pt; margin:0 0 9pt; break-inside:avoid; page-break-inside:avoid;}
+.print-doc .jt-line-head{display:flex; justify-content:space-between; gap:12pt; margin-bottom:5pt;}
+.print-doc .jt-line-title{font-size:12.5pt; font-weight:700;}
+.print-doc .jt-flag{font-weight:700; border:1px dashed #000; padding:2pt 5pt; margin:3pt 0; display:inline-block;}
+.print-doc .jt-muted{color:#444;}
+.print-doc .jt-sizes, .print-doc .jt-decos{border-collapse:collapse; width:100%; margin:4pt 0;}
+.print-doc .jt-sizes th, .print-doc .jt-sizes td, .print-doc .jt-decos th, .print-doc .jt-decos td{border:1px solid #000; padding:2pt 5pt; text-align:left; vertical-align:top; font-size:10pt;}
+.print-doc .jt-sizes th, .print-doc .jt-decos th{background:#eee;}
+.print-doc .jt-checks{display:flex; gap:18pt; margin-top:6pt; font-size:11pt;}
+.print-doc .jt-check{display:inline-flex; align-items:center; gap:5pt;}
+.print-doc .jt-box{display:inline-block; width:11pt; height:11pt; border:1.5px solid #000;}
+.print-doc .jt-nobarcode{font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12pt; border:1px solid #000; padding:4pt;}
 /* Phase 9 (migrations/0122): the shop floor — the Capacity calendar (admin-capacity.js), Supplies (admin-supplies.js),
    Timesheets (admin-timeclock.js) and the menu bar's Clock in button (admin.js drawNavClock_). */
 .admin-nav-clock{margin-left:auto; display:inline-flex;}

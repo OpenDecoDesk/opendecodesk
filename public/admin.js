@@ -9199,6 +9199,45 @@ function ensureQuickBooksPage_(){
   });
   return _quickBooksPagePromise;
 }
+// Prints a printout on its own (the job ticket, the garment check-in slip): a hidden same-origin frame holding only
+// that printout and admin.css is printed, never the page, so nothing else on the page can reach the paper. The frame's
+// body gets bodyClass (admin.css styles the printout under body.print-doc: .jt-print, .og-print). It prints once its
+// stylesheet has loaded (or failed, or after 3 seconds), and the frame goes on its afterprint (or after a minute, or at
+// once in a browser with no afterprint). Printing again takes away a frame still waiting. Resolves to the frame once
+// its print() has been called. The page itself is never changed but for the frame.
+function printInFrame_(title, bodyClass, html){
+  document.querySelectorAll("iframe.print-frame").forEach(f => f.remove());
+  const frame = document.createElement("iframe");
+  frame.className = "print-frame";
+  frame.title = "Print";
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  document.body.appendChild(frame);
+  const fw = frame.contentWindow, fd = fw.document;
+  const css = new URL("/admin.css", document.baseURI).href;
+  fd.open();
+  fd.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><link rel="stylesheet" href="${escapeHtml(css)}"></head>` +
+    `<body class="print-doc ${escapeHtml(bodyClass || "")}">${html}</body></html>`);
+  fd.close();
+  return new Promise(resolve => {
+    let printed = false, done = false, late = null, slow = null;
+    const tidy = () => { if (done) return; done = true; clearTimeout(late); frame.remove(); };
+    const go = () => {
+      if (printed) return;
+      printed = true; clearTimeout(slow);
+      if (done || !frame.isConnected) return resolve(frame);
+      try { fw.addEventListener("afterprint", tidy); } catch (e) { /* frame gone */ }
+      try { fw.focus(); fw.print(); } catch (e) { /* no printer: the frame is still tidied away */ }
+      // A browser that never says the printing ended still loses the frame.
+      if (!done) late = setTimeout(tidy, 60000);
+      if (typeof fw.onafterprint === "undefined") tidy();
+      resolve(frame);
+    };
+    const link = fd.querySelector("link[rel=stylesheet]");
+    if (link) { link.addEventListener("load", go); link.addEventListener("error", go); }
+    slow = setTimeout(go, link ? 3000 : 0);
+  });
+}
 // The Check in garments window (customer-supplied garments, migrations/0121) is public/admin-garments.js, loaded the first
 // time it is opened: it defines showGarmentCheckin_(orderId, item, ctx).
 let _garmentsUiPromise = null;

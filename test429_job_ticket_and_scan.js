@@ -7,7 +7,7 @@ process.env.TZ = "UTC";
 //   the job ticket               the order's header (shop, order barcode, customer, placed, due, RUSH, notes), each line
 //                                (product, colour, sizes, decorations with designs, stitches, thread colours or ink, the
 //                                customer's own garments, personalization, its own barcode, the four tick boxes), no money;
-//                                printed in the page (body.jt-printing, window.print, tidied after printing)
+//                                printed from a hidden frame of its own (never the page; the frame goes after printing)
 //   Print job ticket             on an order's Action cell and every Run order card, loading admin-jobticket.js once
 //   the Run order's scan         the Scan box and button, "/" to reach it, the page-wide fast-key buffer (ignored in a text
 //                                box, with a modifier, under a window, off the page, too slow or too short); an order or
@@ -24,6 +24,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok, counts } = require("./testlib/check");
 const { autoConfirm } = require("./testlib/confirm.js");
+const { stubFramePrint, frames } = require("./testlib/frame-print.js");
 const { JSDOM, ResourceLoader, VirtualConsole } = require("jsdom");
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
@@ -322,64 +323,84 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
 
   console.log("\n=== Printing ===");
   {
-    const prints = [];
-    w.print = () => prints.push(d.body.classList.contains("jt-printing") && !!q("#jtPrint"));
+    // Printed from a hidden frame of its own (admin.js printInFrame_), never the page: the Orders list around the button
+    // can't reach the paper however the browser handles the page's print rules.
+    const fp = stubFramePrint(w);
+    const prints = fp.prints;
+    const afterprint = () => { const f = frames(w)[0]; if (f) f.contentWindow.dispatchEvent(new f.contentWindow.Event("afterprint")); };
+    let mainPrints = 0;
+    w.print = () => { mainPrints++; };
     toasts.length = 0; sent.length = 0;
-    const block = await w.showJobTicket_("club", "CLUB-1001");
+    const frame = await w.showJobTicket_("club", "CLUB-1001");
     ok("Print job ticket asks getJobTicket for that order of that shop", same(of("getJobTicket").map(b => [b.orderId, b.org]), [["CLUB-1001", "club"]]));
-    ok("the ticket is put in the page (#jtPrint) and body.jt-printing is on while window.print runs", same(prints, [true]) && block && block.id === "jtPrint" && block.className === "jt-print" && block.querySelectorAll(".jt-ticket").length === 1);
-    ok("the print style hides the rest of the page and breaks pages between orders", /body\.jt-printing > \*:not\(#jtPrint\)\{display:none !important;\}/.test(read("public/admin.css")) && /\.jt-ticket\{page-break-after:always; break-after:page;\}/.test(read("public/admin.css")));
-    ok("…until the printing ends", d.body.classList.contains("jt-printing") && !!q("#jtPrint"));
+    const p0 = prints[0] || {};
+    ok("the ticket is printed from its own frame: one print, of the frame, never of the page", prints.length === 1 && mainPrints === 0 && frame && frame.tagName === "IFRAME" && p0.frame === frame);
+    ok("the frame is hidden and out of the way (print-frame, aria-hidden, not tabbable, titled Print)", frame.className === "print-frame" && frame.getAttribute("aria-hidden") === "true" && frame.tabIndex === -1 && frame.title === "Print" &&
+      /\.print-frame\{position:fixed; right:0; bottom:0; width:0; height:0; border:0;\}/.test(read("public/admin.css")));
+    const fdoc = new JSDOM(`<body>${p0.html || ""}</body>`).window.document;
+    ok("the frame holds only the ticket: one .jt-ticket article and nothing else", fdoc.body.children.length === 1 && fdoc.body.children[0].matches("article.jt-ticket") && /CLUB-1001/.test(fdoc.querySelector(".jt-title").textContent));
+    ok("…titled for the order, body.print-doc.jt-print, admin.css its only stylesheet, no inline script or style", p0.title === "Job ticket — order CLUB-1001" && p0.bodyClass === "print-doc jt-print" &&
+      same(p0.links, ["https://admin.example.com/admin.css"]) && p0.scripts === 0 && p0.styles === 0);
+    ok("the page is never changed while it prints: no class on its body, no ticket in it", !/print/.test(p0.pageClass) && p0.pageHasPrintout === false && !q(".jt-ticket") && !q("#jtPrint") && !d.body.classList.contains("jt-printing"));
+    ok("admin.css styles the ticket inside the frame (page breaks between orders) and has no rule hiding the page", /\.print-doc \.jt-ticket\{page-break-after:always; break-after:page;\}/.test(read("public/admin.css")) &&
+      !/jt-printing|og-printing|#jtPrint|#ogSlipPrint/.test(read("public/admin.css")));
+    ok("…the frame stays until the printing ends", frames(w).length === 1 && frame.isConnected);
     w.dispatchEvent(new w.Event("afterprint"));
-    ok("afterprint takes the ticket out and gives the page back", !d.body.classList.contains("jt-printing") && !q("#jtPrint"));
+    ok("…the page's own afterprint doesn't touch it", frame.isConnected);
+    afterprint();
+    ok("the frame's afterprint takes the frame away", !frame.isConnected && frames(w).length === 0);
     sent.length = 0;
     await w.showJobTicket_("club", ["CLUB-1001", "CLUB-1002", ""]);
-    ok("a list of orders: each read, printed together, one article (page) each", same(of("getJobTicket").map(b => b.orderId), ["CLUB-1001", "CLUB-1002"]) && qa("#jtPrint .jt-ticket").length === 2 && prints.length === 2);
-    const block2 = q("#jtPrint");
+    const p1 = prints[1] || {};
+    ok("a list of orders: each read, printed together in one frame, one article (page) each", same(of("getJobTicket").map(b => b.orderId), ["CLUB-1001", "CLUB-1002"]) && (p1.html.match(/<article class="jt-ticket"/g) || []).length === 2 && prints.length === 2 && p1.title === "Job tickets — 2 orders");
+    const frame2 = frames(w)[0];
     await w.showJobTicket_("club", "CLUB-1002");
-    ok("printing again replaces the old block (only one #jtPrint)", qa("#jtPrint").length === 1 && q("#jtPrint") !== block2);
-    w.dispatchEvent(new w.Event("afterprint"));
+    ok("printing again replaces the old frame (only one print frame)", frames(w).length === 1 && frames(w)[0] !== frame2 && !frame2.isConnected);
+    afterprint();
     sent.length = 0;
     ok("nothing to print (no order, an empty list) asks nothing", (await w.showJobTicket_("club", "")) === null && (await w.showJobTicket_("club", [])) === null && sent.length === 0);
     sent.length = 0;
-    const p1 = w.showJobTicket_("club", "CLUB-1001"), p2 = w.showJobTicket_("club", "CLUB-1002");
-    const [a1, a2] = await Promise.all([p1, p2]);
+    const pa = w.showJobTicket_("club", "CLUB-1001"), pb = w.showJobTicket_("club", "CLUB-1002");
+    const [a1, a2] = await Promise.all([pa, pb]);
     ok("a second Print while one is reading is ignored", a1 && a2 === null && of("getJobTicket").length === 1);
-    w.dispatchEvent(new w.Event("afterprint"));
+    afterprint();
     toasts.length = 0;
-    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !q("#jtPrint") && toasts.some(t => t.m === "Order not found" && t.err));
+    const before = prints.length;
+    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !frames(w).length && prints.length === before && toasts.some(t => t.m === "Order not found" && t.err));
     scripted.push({ action: "getJobTicket", body: { status: "ok" } });
     toasts.length = 0;
     await w.showJobTicket_("club", "CLUB-1001");
-    ok("an answer with no ticket: 'Couldn't read the job ticket for order CLUB-1001.'", toasts.some(t => t.m === "Couldn't read the job ticket for order CLUB-1001." && t.err) && !q("#jtPrint"));
+    ok("an answer with no ticket: 'Couldn't read the job ticket for order CLUB-1001.'", toasts.some(t => t.m === "Couldn't read the job ticket for order CLUB-1001." && t.err) && !frames(w).length);
     scripted.push({ action: "getJobTicket", body: { status: "ok", ticket: { orderId: "CLUB-1001", lines: [] } } });
-    w.print = () => { throw new Error("no printer"); };
+    fp.onPrint = () => { throw new Error("no printer"); };
     await w.showJobTicket_("club", "CLUB-1001");
-    ok("a ticket sent flat (not under ticket) still prints, and a browser with no printer doesn't break it", !!q("#jtPrint .jt-ticket"));
-    w.dispatchEvent(new w.Event("afterprint"));
+    ok("a ticket sent flat (not under ticket) still prints, and a browser with no printer doesn't break it", /class="jt-ticket"/.test(prints[prints.length - 1].html) && frames(w).length === 1);
+    afterprint();
+    ok("…and its frame still goes", !frames(w).length);
+    fp.onPrint = null;
     const timers = [];
     const realST = w.setTimeout;
     w.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return 0; };
-    w.print = () => {};
     await w.showJobTicket_("club", "CLUB-1001");
     w.setTimeout = realST;
     const late = timers.find(t => t.ms === 60000);
-    ok("a browser that never says printing ended gets the page back after a minute", !!late && !!q("#jtPrint") && (late.fn(), !q("#jtPrint") && !d.body.classList.contains("jt-printing")));
-    w.dispatchEvent(new w.Event("afterprint"));
-    ok("…and a later afterprint does nothing more", !q("#jtPrint"));
-    const desc = Object.getOwnPropertyDescriptor(w, "onafterprint");
-    Object.defineProperty(w, "onafterprint", { configurable: true, value: undefined, writable: true });
-    const printed = [];
-    w.print = () => printed.push(!!q("#jtPrint"));
+    ok("a browser that never says printing ended loses the frame after a minute", !!late && frames(w).length === 1 && (late.fn(), !frames(w).length));
+    afterprint();
+    ok("…and a later afterprint does nothing more", !frames(w).length);
+    let printed = [];
+    fp.onPrint = (fw) => { printed.push(true); Object.defineProperty(fw, "onafterprint", { configurable: true, value: undefined, writable: true }); };
     await w.showJobTicket_("club", "CLUB-1001");
-    if (desc) Object.defineProperty(w, "onafterprint", desc); else delete w.onafterprint;
-    ok("a browser with no afterprint event at all prints, then tidies at once", same(printed, [true]) && !q("#jtPrint") && !d.body.classList.contains("jt-printing"));
-    w.print = () => {};
+    fp.onPrint = null;
+    ok("a browser with no afterprint event at all prints, then takes the frame away at once", same(printed, [true]) && !frames(w).length);
+    const st = timers.find(t => t.ms === 3000);
+    ok("the frame prints once its stylesheet has loaded, with a 3-second fallback for one that never says", !!st);
     w.eval("window._toastWas = showToast; showToast = undefined;");
     let threw = false;
     try { await w.showJobTicket_("club", "CLUB-9999"); } catch (e) { threw = true; }
     w.eval("showToast = window._toastWas;");
-    ok("with no toast to show, a failure is quiet", !threw && !q("#jtPrint"));
+    ok("with no toast to show, a failure is quiet", !threw && !frames(w).length);
+    ok("in all of it the page itself was never printed", mainPrints === 0);
+    fp.restore();
   }
 
   // ==== 3. Print job ticket buttons ===============================================================================
@@ -432,8 +453,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     ok("a job ticket file that won't load: 'Couldn't load the job ticket', shown as an error", t2.some(t => t.m === "Couldn't load the job ticket" && t.err) && typeof w2.showJobTicket_ !== "function");
     ok("…and its script tag is taken away", !w2.document.querySelector('script[src="/admin-jobticket.js"]'));
     ticketScriptFails = false;
-    const p = [];
-    w2.print = () => p.push(1);
+    const p = stubFramePrint(w2).prints;
     w2.adminApi_ = async () => ({ ticket: { orderId: "CLUB-1001", lines: [] } });
     await w2.printJobTicket_("club", "CLUB-1001");
     ok("the next Print tries the file again and prints", ticketScriptLoads === loadsBefore + 2 && typeof w2.showJobTicket_ === "function" && p.length === 1);

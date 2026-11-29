@@ -155,7 +155,7 @@ const moneyKeys = (v, re) => [...keysDeep(v)].filter(k => re.test(k));
 
   console.log("\n=== The pages show a dash where the amount was left out ===");
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
-  const soHtml = new Function("escapeHtml", "adminDay_", cut("const SUPPLIER_ORDER_STATUS_", "// Receive order, filled in from a placed supplier order") + "\nreturn supplierOrdersHtml_;")(esc, (s) => String(s || "").slice(0, 10));
+  const soHtml = new Function("escapeHtml", "adminDay_", "adminDate_", cut("function adminMoney_(n){", "// A stored date for display.") + cut("const SUPPLIER_ORDER_STATUS_", "// Receive order, filled in from a placed supplier order") + "\nreturn supplierOrdersHtml_;")(esc, (s) => String(s || "").slice(0, 10), (s) => String(s || "").slice(0, 10));
   const stripped = soHtml(S.orders.orders), full = soHtml(A.orders.orders);
   const totals = (html) => [...html.matchAll(/<td style="[^"]*text-align:right;">([^<]*)<\/td>/g)].map(m => m[1]);
   ok("Supplier orders list: the Total column is — for each order, never $0.00 or NaN", totals(stripped).join() === "—,—" && !/\$|NaN|undefined/.test(stripped));

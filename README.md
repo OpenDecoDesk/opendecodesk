@@ -236,7 +236,7 @@ README deliberately doesn't repeat numbers that change.
 
 ## Talking to embroidery machines
 
-Sending designs to a machine, listing its files, copying files off it (Machine Files → Download, saved as
+Sending designs to a machine, listing its files, copying files off it (Machine files → Download, saved as
 .DSB, several as a .zip) and finding machines on the network are done by a small
 program that runs on a computer in the shop: the
 [OpenDecoDesk Machine Agent](https://github.com/OpenDecoDesk/opendecodesk-machine-agent) (the send-agent).
@@ -262,7 +262,7 @@ switches from plain answers about how the shop works ([docs/operations.md](docs/
   and Publish, a shop's "ready" box and custom-domain setup keep working for when it is turned back on.
 - **Run order and production** — the Run order (and its Start / Mark made on every type of work, not
   only embroidery), and embroidery production: Threads (and needle settings), Hoops, Designs and their
-  stitch files, Machines, Machine maintenance, Machine Files, digitizing records, Abort reasons, the Run Times report and the send-agent relay.
+  stitch files, Machines, Machine maintenance, Machine files, digitizing records, Abort reasons, the Run times report and the send-agent relay.
   Off: orders are still moved through their stages by hand on the Orders page — including Mark
   manufactured, which uses up the blanks — no digitizing step or order-design upload is asked for, and the
   catalog health check stops flagging missing designs, hoops and stitch files.

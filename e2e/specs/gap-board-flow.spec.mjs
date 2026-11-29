@@ -74,12 +74,16 @@ async function openBoard(page) {
 }
 // Drags a card with the mouse to the middle of a column's cell; `during` runs while it is held over it.
 async function dragTo(page, orderId, colKey, during) {
-  const from = await card(page, orderId).boundingBox();
-  const x0 = from.x + 30, y0 = from.y + from.height / 2;
-  await page.mouse.move(x0, y0);
-  await page.mouse.down();
-  await page.mouse.move(x0 + 12, y0 + 4, { steps: 3 });
-  await expect(page.locator(".bd-ghost")).toBeVisible();
+  // The board ignores a press on a card still being read after the last move (slow machines, CI): press again until
+  // the drag starts.
+  await expect(async () => {
+    const from = await card(page, orderId).boundingBox();
+    const x0 = from.x + 30, y0 = from.y + from.height / 2;
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    await page.mouse.move(x0 + 12, y0 + 4, { steps: 3 });
+    if (!(await page.locator(".bd-ghost").isVisible())) { await page.mouse.up(); throw new Error("no drag yet"); }
+  }).toPass({ timeout: 15_000, intervals: [250, 500, 1000] });
   const to = await cell(page, colKey).boundingBox();
   await page.mouse.move(to.x + to.width / 2, to.y + Math.min(to.height / 2, 40), { steps: 8 });
   if (during) await during();

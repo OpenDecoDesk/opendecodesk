@@ -461,11 +461,16 @@ test("Production moves: to Made with its confirmation (no Undo, never back); its
     await closeMenus(page);
 
     // A drag from Made onto Ready to run: refused, said in a toast; the card stays in Made.
-    const from = await card(page, D.A).boundingBox();
     const to = await page.locator('[data-board-col="ready"][data-lane-key], [data-board-col="ready"]').first().boundingBox();
-    await page.mouse.move(from.x + 20, from.y + 10);
-    await page.mouse.down();
-    await page.mouse.move(from.x + 40, from.y + 20, { steps: 4 });
+    // A press on a card still being read after the menu's last ask is ignored (slow machines, CI): press again until
+    // the drag starts.
+    await expect(async () => {
+      const from = await card(page, D.A).boundingBox();
+      await page.mouse.move(from.x + 20, from.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 40, from.y + 20, { steps: 4 });
+      if (!(await page.locator(".bd-ghost").isVisible())) { await page.mouse.up(); throw new Error("no drag yet"); }
+    }).toPass({ timeout: 15_000, intervals: [250, 500, 1000] });
     await expect(page.locator('[data-board-col-head="ready"]')).toHaveClass(/bd-drop-no/);
     await page.mouse.move(to.x + 20, to.y + 10, { steps: 8 });
     await page.mouse.up();

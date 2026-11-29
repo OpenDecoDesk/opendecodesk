@@ -68,6 +68,7 @@ const ADMIN_ACTIONS_ = {
   showOrderDates_(){ showOrderDates_(this.dataset.org,this.dataset.order); },
   showOrderDigitizing_(){ showOrderDigitizing_(this.dataset.org,this.dataset.order); },
   printJobTicket_(){ printJobTicket_(this.dataset.org,this.dataset.order); },
+  printJobTicketsSelected_(){ printJobTicketsSelected_(); },
   openRunOrderCard_(event){ if (event && event.preventDefault) event.preventDefault(); openOrderFromDashboard_(this.dataset.org, this.dataset.order, this.dataset.placed || ""); },
   completeOrders(){ completeOrders(this.dataset.org, [this.dataset.order], false); },
   completeOrdersAsk_(){ completeOrdersAsk_(this.dataset.org, [this.dataset.order]); },
@@ -3855,10 +3856,44 @@ function updateBulkBar(orgId){
     selectAll.indeterminate = checked.length > 0 && checked.length < all.length;
     selectAll.checked = all.length > 0 && checked.length === all.length;
   }
+  bulkTicketsButton_(checked);
   if(checked.length === 0){ bar.style.display = "none"; return; }
   bar.style.display = "";
   const countEl = document.getElementById("bulkBarCount");
   if(countEl) countEl.textContent = checked.length + " order" + (checked.length === 1 ? "" : "s") + " selected";
+}
+// The bulk bar's Print job tickets (phase 9): the ticked orders that have something to make (not downloads only, the
+// rule that leaves the per-order Print job ticket off), counted on the button; off, with the reason, when none has.
+const BULK_TICKETS_MAX_ = 100;
+function ticketSelection_(checked){
+  const caches = window._ordersCache || {};
+  const print = [], skipped = [];
+  (checked || Array.from(document.querySelectorAll(".order-select:checked"))).forEach(c => {
+    const orgId = c.dataset.org, orderId = c.dataset.order;
+    if(!orgId || !orderId) return;
+    const o = (caches[orgId] || []).find(x => x && x.orderId === orderId);
+    (o && o.digitalOnly ? skipped : print).push({ orgId, orderId });
+  });
+  return { print, skipped };
+}
+function bulkTicketsButton_(checked){
+  const b = document.getElementById("bulkTicketsBtn");
+  if(!b) return;
+  const { print } = ticketSelection_(checked);
+  b.textContent = "Print job tickets (" + print.length + ")";
+  b.disabled = print.length === 0;
+  b.title = !checked.length ? "Tick the orders whose job tickets to print"
+    : !print.length ? "None of the ticked orders has anything to make (downloads only)"
+    : "Print the job tickets of the " + (print.length === 1 ? "ticked order" : print.length + " ticked orders") + " that have something to make";
+}
+// Print job tickets: the ticked orders' tickets in one printout, after the one-or-several-per-page choice
+// (admin-jobticket.js printJobTicketsChoose_). At most BULK_TICKETS_MAX_ at a time.
+async function printJobTicketsSelected_(){
+  const { print, skipped } = ticketSelection_();
+  if(!print.length){ showToast(skipped.length ? "None of the ticked orders has anything to make." : "No orders selected.", true); return; }
+  if(print.length > BULK_TICKETS_MAX_){ showToast("Up to " + BULK_TICKETS_MAX_ + " job tickets can be printed at a time — " + print.length + " are ticked. Untick some and print the rest after.", true); return; }
+  try { await ensureJobTicketUi_(); } catch (e) { showToast(e.message || "Couldn't load the job ticket", true); return; }
+  return window.printJobTicketsChoose_(print, skipped.length);
 }
 
 function clearBulkSelection(){
@@ -7318,6 +7353,7 @@ function drawShopOrders_(org){
         ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="readyForPickup" data-admin-action="bulkSetFulfillmentStage" title="Pickup orders only: emails each customer that their order is ready">→ Ready for pickup</button>` : ""}
         ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="shipped" data-admin-action="bulkSetFulfillmentStage">→ Shipped</button>` : ""}
         ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="delivered" data-admin-action="bulkSetFulfillmentStage">→ Delivered</button>` : ""}
+        ${adminCan_("orders.details", "read") ? `<button class="admin-btn" id="bulkTicketsBtn" data-need="orders.details:read" data-admin-action="printJobTicketsSelected_" disabled title="Tick the orders whose job tickets to print">Print job tickets (0)</button>` : ""}
         ${adminCan_("orders.details", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkSetDueDate">⏱ Set due date</button>` : ""}
         ${adminCan_("orders.shipping", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.shipping:edit" data-admin-action="bulkAddTracking">→ Add tracking</button>` : ""}
         ${adminCan_("orders.details", "edit") ? adminFeatureOn_("designVerification") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkSendDesignVerification">✉ Send verification</button>` : "" : ""}

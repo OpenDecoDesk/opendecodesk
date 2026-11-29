@@ -661,6 +661,15 @@ product and colour, the sizes and how many of each, the decorations by location 
 count and thread colours when they are known — "customer's own garment" for contract work, any
 personalization, a barcode for that line, and boxes to tick by hand: Blanks, Decorated, QA, Packed.
 
+**Many tickets at once.** On the Orders page, tick the orders (or Select all) and click **Print job
+tickets (N)** in the bar that appears; N counts the ticked orders that have something to make, and orders
+that are downloads only are left out (the window says how many). Choose **One ticket per page** or
+**Several per page** — several per page puts the tickets one after another with no ticket split across two
+pages, to save paper — and click Print. The choice is remembered in that browser for next time. Up to 100
+tickets print at a time; a big batch shows "Reading 12 of 40…" while the tickets are read. If one order's
+ticket can't be read, the window names that order and nothing is printed, so you can untick it and try
+again. Each ticket (and the garment check-in slip) prints on its own, never the page behind it.
+
 **The barcodes** are Code 128 with the text printed under them: the order number (`A1B2C3`) for the order,
 and the order number, a slash and the line (`A1B2C3/2`) for a line.
 

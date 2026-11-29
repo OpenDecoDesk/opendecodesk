@@ -962,6 +962,14 @@
 .print-doc .jt-check{display:inline-flex; align-items:center; gap:5pt;}
 .print-doc .jt-box{display:inline-block; width:11pt; height:11pt; border:1.5px solid #000;}
 .print-doc .jt-nobarcode{font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12pt; border:1px solid #000; padding:4pt;}
+/* Several per page (Print job tickets on the Orders page): one ticket after another with no page break forced between
+   them, a ticket never split across two pages (one taller than a page still flows on), a dashed line between them. */
+.print-doc.jt-compact{font-size:10pt;}
+.print-doc.jt-compact .jt-ticket{page-break-after:auto; break-after:auto; break-inside:avoid; page-break-inside:avoid; padding-bottom:8pt; margin-bottom:10pt; border-bottom:1px dashed #000;}
+.print-doc.jt-compact .jt-ticket:last-child{border-bottom:none; margin-bottom:0;}
+.print-doc.jt-compact .jt-head{padding-bottom:5pt; margin-bottom:6pt;}
+.print-doc.jt-compact .jt-title{font-size:13pt; margin:1pt 0 3pt;}
+.print-doc.jt-compact .jt-line{padding:5pt; margin:0 0 6pt;}
 /* Phase 9 (migrations/0122): the shop floor — the Capacity calendar (admin-capacity.js), Supplies (admin-supplies.js),
    Timesheets (admin-timeclock.js) and the menu bar's Clock in button (admin.js drawNavClock_). */
 .admin-nav-clock{margin-left:auto; display:inline-flex;}

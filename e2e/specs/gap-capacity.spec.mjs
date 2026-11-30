@@ -446,6 +446,9 @@ test("A shop's Show the soonest ship date: none before the tick; then the cart's
   await expect(page).toHaveURL(/#catalog$/);
   expect((await api("listOrgsAdmin")).orgs.find(o => o.orgId === D.shop.orgId).showShipEstimate).toBe(true);
   const row = page.locator("tr", { hasText: D.shop.orgId });
+  // The server's state first: Manage catalog draws the row from the page's old "✓ Published" until it has asked, so
+  // "✓ Published" after the click could otherwise be seen before the publish has happened.
+  await expect(row).toContainText("Unpublished changes");
   await row.getByRole("button", { name: "Publish" }).click();
   await expect(page.locator("tr", { hasText: D.shop.orgId })).toContainText("✓ Published");
 

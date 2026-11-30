@@ -133,6 +133,73 @@ const tick = (ms) => new Promise(r => setTimeout(r, ms || 5));
     ok("(a guarded shared window asks the same question)", !!question() && /^Discard changes\?/.test(question().dataset.message));
     question().querySelector("#cmOk").click(); await tick(20); }
 
+  console.log("\n=== The smaller pickers and managers ===");
+  // Each window that holds typed work passes guard: true (the call's options, before the next window's call).
+  for (const t of ['inventoryModal_(existing ? "Edit " + escapeHtml(existing.name) : "Connect a vendor"', 'inventoryModal_("Payments &amp; discount — "',
+    'inventoryModal_("Payment doesn\'t cover the full balance"', 'inventoryModal_("Copy products from another shop"', 'inventoryModal_("Finished stock — "',
+    'inventoryModal_(`Get me to free shipping — ', 'inventoryModal_(`Order from ', 'inventoryModal_("Record this statement line"', 'inventoryModal_("Import expenses from CSV"',
+    'inventoryModal_("Expense categories"', 'inventoryModal_("Import from PDF"', 'inventoryModal_("Spool sizes"', 'inventoryModal_("Needle settings"',
+    'inventoryModal_(escapeHtml(title), `<div id="tiBody"', 'inventoryModal_("Import thread chart — "', 'inventoryModal_(mode === "update" ? "Update blanks from vendor files"',
+    'inventoryModal_("Review vendor blanks"', 'inventoryModal_(`Maintenance tasks — '])
+    ok(t.replace("inventoryModal_(", "").slice(0, 60) + " … passes guard: true", guarded(t));
+  // Their Cancel / Close / Done ask too: each goes through the window's dismiss (what ✕ does), not straight to close.
+  for (const [what, re] of [["Payments & discount: Close", /#pmCloseBottom"\)\.onclick = dismiss;/], ["Balance question: Cancel — go back", /#balCancel"\)\.onclick = dismiss;/],
+    ["Copy products: Cancel", /#cpCancel"\)\.onclick = dismiss;/], ["Finished stock: Done", /#fsClose"\)\.onclick = dismiss;/], ["Statement line: Cancel", /#rccCancel"\)\.onclick = dismiss;/],
+    ["Import expenses: Cancel", /#eiCancel"\)\.onclick = dismiss;/], ["Import from PDF: Cancel", /#piCancel"\)\.onclick = cancel \|\| close;/], ["Spool sizes: Done", /#ssClose"\)\.onclick = dismiss;/],
+    ["Needle settings: Done", /#ndClose"\)\.onclick = dismiss;/], ["Thread inventory: Done", /#tiClose"\)\.onclick = dismiss;/], ["Thread chart import: Cancel", /#thiCancel"\)\.onclick = dismiss;/],
+    ["Vendor files: Cancel", /#vfCancel"\)\.onclick = dismiss;/], ["Review vendor blanks: Cancel", /#vbCancel"\)\.onclick = dismiss;/], ["Maintenance tasks: Done", /#mtClose"\)\.onclick = dismiss;/]])
+    ok(what + " asks too", re.test(adminJs));
+  // Search boxes never count as work: the pickers' and the managers' searches are data-no-dirty.
+  ok("searches don't count: vendor directory, free-shipping item search, vendor files' style search",
+    /id="vcQ" data-no-dirty/.test(adminJs) && /id="fsQ" data-no-dirty/.test(adminJs) && /id="vfSearch" data-no-dirty/.test(adminJs));
+  ok("rows that save as they change (needle sizes / types, thread inventory) don't count either",
+    /class="ndSizeEdit" data-no-dirty/.test(adminJs) && /class="ndTypeEdit" data-no-dirty/.test(adminJs) && /class="tiSize" data-no-dirty/.test(adminJs) && /class="tiQty" data-no-dirty/.test(adminJs));
+  { const win = w.inventoryModal_("A picker", `<input type="search" id="pq" data-no-dirty><input id="pf">`, 400, { guard: true });
+    type(win.ov.querySelector("#pq"), "tee"); esc(); await tick(20);
+    ok("a guarded window: typing only in a data-no-dirty search closes without asking", !question() && !win.ov.isConnected); }
+  { const win = w.inventoryModal_("A manager", `<input id="pf"><button type="button" id="pdone">Done</button>`, 400, { guard: true });
+    win.ov.querySelector("#pdone").onclick = win.dismiss;
+    type(win.ov.querySelector("#pf"), "Small");
+    win.ov.querySelector("#pdone").click(); await tick(20);
+    ok("…a Done wired to dismiss asks once something was typed", !!question() && /^Discard changes\?/.test(question().dataset.message) && win.ov.isConnected);
+    question().querySelector("#cmCancel").click(); await tick(20);
+    win.markClean();
+    win.ov.querySelector("#pdone").click(); await tick(20);
+    ok("…and after markClean (saved, redrawn) it closes without asking", !question() && !win.ov.isConnected); }
+  { const win = w.inventoryModal_("Lines", `<div>no fields</div>`, 400, { guard: true });
+    win.markDirty(); esc(); await tick(20);
+    ok("…markDirty (a line added with a button) makes Escape ask", !!question() && win.ov.isConnected);
+    question().querySelector("#cmOk").click(); await tick(20);
+    ok("…Discard closes it", !win.ov.isConnected); }
+  { const { ov: m } = w.inventoryModal_("Pick one", `<input type="search" id="pk">`, 400);
+    type(m.querySelector("#pk"), "abc");
+    ok("a pure picker has ✕", !!m.querySelector("[data-modal-close]"));
+    esc(); await tick(20);
+    ok("…and Escape closes it without asking, search typed or not", !question() && !m.isConnected); }
+
+  console.log("\n=== Spool sizes (a manager that saves as it goes) ===");
+  answers.listSpoolSizes = { status: "ok", spoolSizes: [{ id: 1, description: "King spool", meters: 5000 }] };
+  answers.saveSpoolSize = { status: "ok", spoolSizes: [{ id: 1, description: "King spool", meters: 5000 }, { id: 2, description: "Cone", meters: 1000 }] };
+  let spoolDone = 0;
+  w.showSpoolSizesModal_(() => { spoolDone++; });
+  await wait(() => d.getElementById("ssDesc"));
+  { const m = d.getElementById("ssDesc").closest(".admin-modal");
+    d.getElementById("ssClose").click(); await tick(20);
+    ok("Done with nothing typed closes at once (and refreshes the page behind)", !question() && !m.isConnected && spoolDone === 1); }
+  w.showSpoolSizesModal_(() => { spoolDone++; });
+  await wait(() => d.getElementById("ssDesc"));
+  { const m = d.getElementById("ssDesc").closest(".admin-modal");
+    type(d.getElementById("ssDesc"), "Cone");
+    d.getElementById("ssClose").click(); await tick(20);
+    ok("a size typed but not added: Done asks “Discard changes?”", !!question() && /^Discard changes\?/.test(question().dataset.message) && m.isConnected);
+    question().querySelector("#cmCancel").click(); await tick(20);
+    ok("…Keep editing keeps what was typed", m.isConnected && d.getElementById("ssDesc").value === "Cone");
+    type(d.getElementById("ssMeters"), "1000");
+    d.getElementById("ssAdd").click();
+    await wait(() => sent.some(b => b.action === "saveSpoolSize") && /Cone/.test(m.textContent)); await tick(20);
+    esc(); await tick(20);
+    ok("…once added (the list redrawn from the answer), Escape closes without asking", !question() && !m.isConnected && spoolDone === 2); }
+
   console.log("\n=== Leaving an edit page with unsaved changes asks first ===");
   const app = d.getElementById("app");
   await w.renderPackageSizes(app);

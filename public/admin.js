@@ -26433,16 +26433,18 @@ async function renderThreadCatalog(app){
     <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">A shared thread-color catalog, used across every shop — one place designs (and, soon, machines) point at for what a color actually is.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
-        <input type="search" id="thrSearch" placeholder="Search brand, code, name…" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
         <button type="button" class="admin-btn" id="thrNewBtn" data-need="production.threads:edit">+ New thread</button>
         <button type="button" class="admin-btn admin-btn-secondary" id="thrImportBtn" data-need="production.threads:edit">Import chart file…</button>
         <button type="button" class="admin-btn" id="thrSpoolBtn" data-need="production.threads:edit" title="Manage the shared list of spool sizes (description + length in metres)">Manage spool sizes…</button>
         <button type="button" class="admin-btn" id="thrNeedleBtn" data-need="production.threads:edit" title="The needle Run order recommends: needle size by thread weight, and the needle types a blank can pick">Needle settings…</button>
         <input type="file" id="thrImportFile" style="display:none;">
       </div>
+      <div class="list-search-bar">${listSearchHtml_("thrQ", "Brand, type, weight, code or name", "")}</div>
+      ${listSearchCountHtml_("thrQ")}
       <div id="thrBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      ${listSearchEmptyHtml_("thrQ")}
     </div>`;
-  let threads = [], spoolSizes = [];
+  let threads = [], spoolSizes = [], q = "";
   const swatch = (hex) => `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #0002;vertical-align:middle;margin-right:6px;background:#${escapeHtml(hex || "ccc")};"></span>`;
   // Short per-thread stock summary, e.g. "4 spools" (total across all its inventory items).
   const invSummary = (t) => {
@@ -26452,12 +26454,15 @@ async function renderThreadCatalog(app){
     return `${total} spool${total === 1 ? "" : "s"} <span style="color:var(--ink-soft);">· ${items.length} size${items.length === 1 ? "" : "s"}</span>`;
   };
   function draw(){
-    const q = (document.getElementById("thrSearch").value || "").toLowerCase().trim();
     const filtered = !q ? threads : threads.filter(t => threadMatches_(t, q));   // the same search as every thread picker
     const groups = new Map();
     filtered.forEach(t => { const k = t.brand || "(no brand)"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
     const body = document.getElementById("thrBody");
-    if (!filtered.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">${q ? "Nothing matches." : "No threads yet."}</div>`; return; }
+    listSearchSetCount_("thrQ", filtered.length, threads.length, q, "thread");
+    const empty = document.getElementById("thrQEmpty");
+    if (empty) empty.hidden = filtered.length > 0 || !threads.length;
+    if (!threads.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No threads yet.</div>`; return; }
+    if (!filtered.length) { body.innerHTML = ""; return; }
     body.innerHTML = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([brand, rows]) => `
       <h3 class="admin-h3">${escapeHtml(brand)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${rows.length})</span></h3>
       <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:8px;">
@@ -26486,7 +26491,7 @@ async function renderThreadCatalog(app){
     }
     catch (e) { document.getElementById("thrBody").innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; }
   }
-  document.getElementById("thrSearch").addEventListener("input", draw);
+  listSearchWire_(document.getElementById("thrQ"), (v) => { q = v; draw(); });
   document.getElementById("thrNewBtn").onclick = () => showThreadFormModal_(null, load);
   document.getElementById("thrSpoolBtn").onclick = () => showSpoolSizesModal_(() => load());
   document.getElementById("thrNeedleBtn").onclick = () => showNeedleSettingsModal_(threads);
@@ -28075,15 +28080,31 @@ async function renderAbortReasons(app){
     <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">The reasons offered when a run is aborted on the Run order screen. "Machine problem" is the default selection. Sort order sets the dropdown order.</div>
       <div style="margin-bottom:14px;"><button type="button" class="admin-btn" id="arNewBtn" data-need="production.abortreasons:edit">+ New reason</button></div>
+      <div class="list-search-bar">${listSearchHtml_("abrQ", "Reason", "")}</div>
+      ${listSearchCountHtml_("abrQ")}
       <div id="arBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      ${listSearchEmptyHtml_("abrQ")}
     </div>`;
-  let reasons = [];
+  let reasons = [], q = "";
+  // The Search box: hides the reasons that don't match, in place (and the table when none do).
+  function filter(){
+    const items = [...document.querySelectorAll("#arBody tr[data-reason-row]")].map(tr => {
+      const r = reasons.find(x => String(x.id) === tr.dataset.reasonRow) || {};
+      return { el: tr, fields: [r.label] };
+    });
+    const n = listSearchApply_(items, q);
+    listSearchSetCount_("abrQ", n, items.length, q, "reason");
+    const empty = document.getElementById("abrQEmpty");
+    if (empty) empty.hidden = n > 0 || !items.length;
+    const table = document.querySelector("#arBody table");
+    if (table) table.hidden = !n && !!items.length;
+  }
   function draw(){
     const body = document.getElementById("arBody");
-    if (!reasons.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No reasons yet.</div>`; return; }
+    if (!reasons.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No reasons yet.</div>`; filter(); return; }
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Reason</th><th style="padding:5px 6px;">Sort</th><th style="padding:5px 6px;"></th></tr></thead>
-      <tbody>${reasons.map(r => `<tr style="border-bottom:1px solid #eee;">
+      <tbody>${reasons.map(r => `<tr style="border-bottom:1px solid #eee;" data-reason-row="${r.id}">
         <td style="padding:5px 6px;font-weight:600;">${escapeHtml(r.label)}</td>
         <td style="padding:5px 6px;color:#666;">${r.sortOrder}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
@@ -28091,12 +28112,14 @@ async function renderAbortReasons(app){
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-rid="${r.id}" data-need="production.abortreasons:full" data-admin-action="abortReasonDelete_">Delete</button>
         </td>
       </tr>`).join("")}</tbody></table>`;
+    filter();
   }
   async function load(){
     try { reasons = (await runOrderApi_({ action: "listAbortReasons" })).reasons || []; draw(); }
     catch (e) { document.getElementById("arBody").innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; }
   }
   document.getElementById("arNewBtn").onclick = () => showAbortReasonFormModal_(null, load);
+  listSearchWire_(document.getElementById("abrQ"), (v) => { q = v; filter(); });
   window.abortReasonEdit_ = (idStr) => { const r = reasons.find(x => x.id === Number(idStr)); if (r) showAbortReasonFormModal_(r, load); };
   window.abortReasonDelete_ = async (idStr) => {
     const r = reasons.find(x => x.id === Number(idStr)); if (!r) return;
@@ -28365,13 +28388,30 @@ async function mountVendorManager_(box, onChange){
     <div style="font-size:13px;color:#555;margin-bottom:12px;line-height:1.45;">Every vendor box picks from this list — blanks, receipts, transfer sheets, expenses, blank orders. <b>For blanks</b> puts a vendor in the blank pickers and Blanks to order, with its <b>free shipping</b>. Renaming a vendor renames it on every record. A vendor that's on records can't be deleted — hide it instead, so it's no longer offered.</div>
     ${canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;"><button type="button" class="admin-btn" data-vd-new>+ New vendor</button>
       <label style="font-size:13px;display:inline-flex;gap:6px;align-items:center;"><input type="checkbox" data-vd-showhidden> Show hidden vendors</label></div>` : ""}
-    <div data-vd-body style="max-height:60vh;overflow-y:auto;color:var(--ink-soft);font-size:14px;">Loading…</div>`;
+    <div class="list-search-bar">${listSearchHtml_("vdQ", "Vendor name or what it's on", "")}</div>
+    ${listSearchCountHtml_("vdQ")}
+    <div data-vd-body style="max-height:60vh;overflow-y:auto;color:var(--ink-soft);font-size:14px;">Loading…</div>
+    ${listSearchEmptyHtml_("vdQ")}`;
   const body = box.querySelector("[data-vd-body]");
-  let list = [], showHidden = false;
+  let list = [], showHidden = false, q = "";
   const usedText = (v) => Object.entries(v.used || {}).map(([k, n]) => `${n} ${k}`).join(", ");
+  // The Search box: hides the vendors that don't match, in place (and the table when none do).
+  const filter = () => {
+    const items = [...body.querySelectorAll("tr[data-vendor-row]")].map(tr => {
+      const v = list.find(x => String(x.id) === tr.dataset.vendorRow) || {};
+      return { el: tr, fields: [v.name, usedText(v), v.hidden ? "hidden" : "", v.forDigitizing ? "digitizes designs" : "", v.forBlanks ? "blanks" : ""] };
+    });
+    const n = listSearchApply_(items, q);
+    listSearchSetCount_("vdQ", n, items.length, q, "vendor");
+    const empty = box.querySelector("#vdQEmpty");
+    if (empty) empty.hidden = n > 0 || !items.length;
+    const table = body.querySelector("table");
+    if (table) table.hidden = !n && !!items.length;
+  };
+  listSearchWire_(box.querySelector("#vdQ"), (v) => { q = v; filter(); });
   const draw = () => {
     const rows = list.filter(v => showHidden || !v.hidden);
-    if (!rows.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:12px 0;">No vendors yet.</div>`; return; }
+    if (!rows.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:12px 0;">No vendors yet.</div>`; filter(); return; }
     const td = "padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top;";
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${td}">Vendor</th><th style="${td}">For blanks</th><th style="${td}">Free shipping</th><th style="${td}">On records</th><th style="${td}"></th></tr></thead>
@@ -28385,6 +28425,7 @@ async function mountVendorManager_(box, onChange){
           <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-vd-hide="${v.id}">${v.hidden ? "Show" : "Hide"}</button>
           ${v.usedTotal ? "" : `<button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-vd-del="${v.id}">Delete</button>`}` : ""}</td>
       </tr>`).join("")}</tbody></table>`;
+    filter();
   };
   const apply = (vendors, saved) => {
     list = vendors || [];
@@ -28831,15 +28872,31 @@ async function renderTransfers(app){
         <button type="button" class="admin-btn" id="trReceiveBtn" data-need="inventory.transfers:edit">Receive sheet</button>
         <button type="button" class="admin-btn admin-btn-secondary" id="trCountBtn" data-need="inventory.transfers:edit" title="Check the transfers on hand against what's on record, and settle each difference">Count stock…</button>
       </div>
+      <div class="list-search-bar">${listSearchHtml_("trQ", "Name or description", "")}</div>
+      ${listSearchCountHtml_("trQ")}
       <div id="trBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      ${listSearchEmptyHtml_("trQ")}
     </div>`;
-  let transfers = [];
+  let transfers = [], q = "";
+  // The Search box: hides the transfers that don't match, in place (and the table when none do).
+  function filter(){
+    const items = [...document.querySelectorAll("#trBody tr[data-transfer-row]")].map(tr => {
+      const t = transfers.find(x => String(x.id) === tr.dataset.transferRow) || {};
+      return { el: tr, fields: [t.name, t.description] };
+    });
+    const n = listSearchApply_(items, q);
+    listSearchSetCount_("trQ", n, items.length, q, "transfer");
+    const empty = document.getElementById("trQEmpty");
+    if (empty) empty.hidden = n > 0 || !items.length;
+    const table = document.querySelector("#trBody table");
+    if (table) table.hidden = !n && !!items.length;
+  }
   function draw(){
     const body = document.getElementById("trBody");
-    if (!transfers.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No transfers yet.</div>`; return; }
+    if (!transfers.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No transfers yet.</div>`; filter(); return; }
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Name</th><th style="padding:5px 6px;">On hand</th><th style="padding:5px 6px;">Avg cost</th><th style="padding:5px 6px;"></th></tr></thead>
-      <tbody>${transfers.map(t => `<tr style="border-bottom:1px solid #eee;">
+      <tbody>${transfers.map(t => `<tr style="border-bottom:1px solid #eee;" data-transfer-row="${t.id}">
         <td style="padding:5px 6px;font-weight:600;">${escapeHtml(t.name)}${t.description ? `<br><span style="font-size:11px;color:#777;">${escapeHtml(t.description)}</span>` : ""}</td>
         <td style="padding:5px 6px;">${t.quantity}</td>
         <td style="padding:5px 6px;">${t.purchasePrice == null ? "—" : adminMoney_(Number(t.purchasePrice))}</td>
@@ -28849,9 +28906,11 @@ async function renderTransfers(app){
           <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="inventory.transfers:full" data-admin-action="transferWriteOff_">Write off</button>
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="inventory.transfers:full" data-admin-action="transferDelete_">Delete</button>
         </td></tr>`).join("")}</tbody></table>`;
+    filter();
   }
   async function load(){ try { transfers = (await hoopApi_({ action: "listTransfers" })).transfers || []; draw(); }
     catch (e) { document.getElementById("trBody").innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; } }
+  listSearchWire_(document.getElementById("trQ"), (v) => { q = v; filter(); });
   window._transfersCache = () => transfers;
   document.getElementById("trNewBtn").onclick = () => showTransferFormModal_(null, load);
   document.getElementById("trReceiveBtn").onclick = () => showReceiveTransferModal_(transfers, load);

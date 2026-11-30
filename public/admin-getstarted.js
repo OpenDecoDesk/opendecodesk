@@ -403,8 +403,8 @@
       title: "Here's what you'll use",
       help: "This is how your menus will look. Nothing changes until you apply it at the end.",
       html: `<div><strong>What you make:</strong> ${esc(sum.types.join(", ") || "none ticked")}</div>
-        <h3 style="font-size:16px;margin:8px 0 4px;">Turned on</h3><ul class="gs-sum">${sum.on.map(l => li("✓", "on", l)).join("")}</ul>
-        <h3 style="font-size:16px;margin:8px 0 4px;">Turned off</h3><ul class="gs-sum">${sum.off.length ? sum.off.map(l => li("○", "off", l)).join("") : "<li>Nothing</li>"}</ul>
+        <h3 class="admin-h3">Turned on</h3><ul class="gs-sum">${sum.on.map(l => li("✓", "on", l)).join("")}</ul>
+        <h3 class="admin-h3">Turned off</h3><ul class="gs-sum">${sum.off.length ? sum.off.map(l => li("○", "off", l)).join("") : "<li>Nothing</li>"}</ul>
         <p class="wiz-note">${esc(M().OFF_NOTE)}</p>`,
     };
   }
@@ -655,7 +655,7 @@
           ${types.map(t => `<tr data-tm="${t}"><td>${esc(M().typeLabel(t))}</td><td><input class="wiz-input wiz-short" data-tm-setup type="number" min="0" max="600" step="1" value="${esc(obj(tm[t]).setup)}" aria-label="${esc(M().typeLabel(t))} set-up minutes"></td>
             <td><input class="wiz-input wiz-short" data-tm-piece type="number" min="0" max="120" step="0.1" value="${esc(obj(tm[t]).perPiece)}" aria-label="${esc(M().typeLabel(t))} minutes per piece"></td></tr>`).join("")}</tbody></table>
           <fieldset class="gs-fs"><legend style="font-size:15px;">Days you ship</legend><div class="wiz-chips">${DAYS.map(([k, l]) => `<label class="wiz-chip"><input type="checkbox" name="gsShipDay" value="${k}"${ship.includes(k) ? " checked" : ""}> ${l}</label>`).join("")}</div></fieldset>
-          <h3 style="font-size:16px;margin:6px 0 0;">Usual hours for each person and machine</h3>
+          <h3 class="admin-h3">Usual hours for each person and machine</h3>
           ${L.capacityResources.length ? `<div class="wiz-note">On the calendar now: ${esc(L.capacityResources.map(r => r.name).join(", "))}.</div>` : ""}
           <div id="gsRes" style="display:flex;flex-direction:column;gap:8px;">${res.map(rrow).join("")}</div>
           <div><button type="button" class="admin-btn admin-btn-secondary" id="gsResAdd">+ Add a person or machine</button></div>`,
@@ -1106,7 +1106,7 @@
           const d = await adminApi_({ action: "getSetupStatus" });
           const items = (d.items || []).filter(i => !i.ready && i.level !== "optional");
           if (!box.isConnected) return;
-          box.innerHTML = items.length ? `<h3 style="font-size:16px;margin:6px 0;">Still to do</h3>` + setupStatusHtml_(items).replace(/<h2[^>]*>Setup status<\/h2>/, "") : `<div class="wiz-note">Everything required is set up.</div>`;
+          box.innerHTML = items.length ? `<h3 class="admin-h3 admin-h-flush">Still to do</h3>` + setupStatusHtml_(items).replace(/<h2[^>]*>Setup status<\/h2>/, "") : `<div class="wiz-note">Everything required is set up.</div>`;
         } catch (e) { if (box.isConnected) box.innerHTML = ""; }
       },
     };

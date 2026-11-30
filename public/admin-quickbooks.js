@@ -97,7 +97,7 @@
         <div class="cust-note" id="qbHowTo"></div>
         <div class="cust-note"><strong>Make a backup of your company file first.</strong> An import can't be undone in one step: export each range of dates once.</div>
 
-        <h3 class="cust-h" style="margin-top:22px;">Account mapping</h3>
+        <h3 class="admin-h3">Account mapping</h3>
         <div class="cust-note">The QuickBooks account each kind of money goes to. Type each name exactly as it is in your QuickBooks chart of accounts (a sub-account as <span class="mono">Parent:Child</span>).${canEdit ? "" : " You can see the mapping; changing it needs Edit on QuickBooks export."}</div>
         <form id="qbMap" data-need-form="${FN}:edit" novalidate><div class="cust-note">Loading…</div></form>
       </div>`;
@@ -197,11 +197,11 @@
       const cats = categories.map(c => field("data-qb-cat", String(c.id), c.name, (s.expenseAccounts || {})[String(c.id)] || c.name, c.name)).join("");
       const radios = (name, value, opts) => opts.map(o => `<label style="display:flex;gap:6px;align-items:center;font-size:14px;"><input type="radio" name="${name}" value="${o[0]}"${value === o[0] ? " checked" : ""}> ${escapeHtml(o[1])}</label>`).join("");
       $("#qbMap").innerHTML = `
-        <h4 class="cust-h" style="font-size:13px;margin:8px 0 0;">Accounts</h4>
+        <h4 class="admin-h3">Accounts</h4>
         <div style="${grid}">${ACCOUNTS.map(a => field("data-qb-acc", a[0], a[1], acc[a[0]] || a[2], a[2])).join("")}</div>
-        <h4 class="cust-h" style="font-size:13px;margin:8px 0 0;">Bank and card accounts</h4>
+        <h4 class="admin-h3">Bank and card accounts</h4>
         ${banks ? `<div style="${grid}">${banks}</div>` : `<div class="cust-note">No accounts set up yet (Finance → Accounts).</div>`}
-        <h4 class="cust-h" style="font-size:13px;margin:8px 0 0;">Expense categories</h4>
+        <h4 class="admin-h3">Expense categories</h4>
         ${cats ? `<div style="${grid}">${cats}</div>` : `<div class="cust-note">No expense categories yet.</div>`}
         <div style="display:flex;gap:28px;flex-wrap:wrap;margin:6px 0 14px;">
           <fieldset style="border:0;padding:0;margin:0;"><legend class="cust-field" style="padding:0;margin-bottom:4px;">Sales go in as</legend>

@@ -383,7 +383,7 @@ test("Save & email payment link without card payments set up saves the shipping 
   await dlg.getByLabel(/^Address line 1/).fill("5 Example Way");
   const sent = await actionsDuring(page, async () => {
     await send.click();
-    await expect(toast(page)).toContainText("Shipping saved, but couldn't create the payment link: Stripe not configured");
+    await expect(toast(page)).toContainText("Shipping saved, but couldn't create the payment link: Stripe isn't set up");
   });
   expect(sent).toEqual(["setShippingInfo", "createShippingPaymentLink"]);
   await expect(dlg).toHaveCount(0);

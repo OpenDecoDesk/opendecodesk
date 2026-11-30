@@ -233,7 +233,7 @@ test("getOrdersByIds answers only the named shop's orders, and refuses more than
   expect(hundred.orders.map(o => o.orderId)).toEqual([idA]);
   const tooMany = await api("getOrdersByIds", { org: shopA.orgId, orderIds: ids(101) }, { allowError: true, withStatus: true });
   expect(tooMany.status).toBe(400);
-  expect(tooMany.data.message).toMatch(/max 100/);
+  expect(tooMany.data.message).toMatch(/up to 100\b/);
   // The same id twice counts once.
   const repeated = await api("getOrdersByIds", { org: shopA.orgId, orderIds: [...ids(100), idA] });
   expect(repeated.orders.map(o => o.orderId)).toEqual([idA]);

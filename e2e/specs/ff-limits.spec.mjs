@@ -152,7 +152,7 @@ test("Count stock: 120 differing rows are all corrected by Correct all remaining
   // More than 100 rows straight to the server (not something the window sends) are refused, and nothing changes.
   const tooMany = await api("countBlankStock", { rows: Array.from({ length: 101 }, () => ({ blankId: ids[0], color: "Navy", size: "N01", counted: 9, onHand: 1 })) }, { allowError: true, withStatus: true });
   expect(tooMany.status).toBe(400);
-  expect(tooMany.data.message).toBe("Too many rows at once (max 100)");
+  expect(tooMany.data.message).toBe("That's too many rows at once. Send up to 100.");
   expect((await mine()).flatMap(b => b.sizes).reduce((n, z) => n + Number(z.quantity), 0)).toBe(total);
   await cd.getByRole("button", { name: "Close" }).last().click();
 });

@@ -357,7 +357,7 @@ test("a refused tax exemption saves nothing else of the form", async ({ page, ap
   await field(page, "Description").fill("Changed together with a refused exemption.");
   await field(page, "Exemption certificate #").fill("");
   await save(page);
-  await expect(formError(page)).toHaveText("A tax-exempt org needs its exemption certificate number");
+  await expect(formError(page)).toHaveText("A tax-exempt shop needs its exemption certificate number.");
   await expect(page).toHaveURL(/\/edit$/);
   expect((await orgOf(api, shop.orgId)).desc).toBe("A shop made by the end-to-end suite.");
 });

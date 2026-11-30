@@ -346,7 +346,7 @@ test("The price helpers follow Global settings: no By stitches with stitch prici
   expect(await api("priceDecoration", { type: "screenprint", params: { colors: 2, locations: 1, reorder: true } })).toMatchObject({ unitCents: 300, setupCents: 1000 });
   const bad = await api("priceDecoration", { type: "stencil", params: {} }, { allowError: true, withStatus: true });
   expect(bad.status).toBe(400);
-  expect(bad.data.message).toBe("Unknown decoration type: stencil");
+  expect(bad.data.message).toBe("That isn't a decoration type: stencil");
 });
 
 // ---- orders with digitizing ------------------------------------------------------------------------------------
@@ -491,15 +491,15 @@ test("Outside digitizing from the order window: recorded with its cost booked as
   // What the server checks that the window can't.
   const day = { orderId, vendor, sentAt: today, name: "Check " + tag };
   const tries = [
-    [{ ...day, name: " " }, 400, "Say what was sent (its name)"],
-    [{ ...day, name: "x".repeat(201) }, 400, "The name is up to 200 characters"],
-    [{ ...day, sentAt: "2026-02-31" }, 400, "Enter the day it was sent (YYYY-MM-DD)"],
-    [{ ...day, returnedAt: "soon" }, 400, "Enter the day it came back (YYYY-MM-DD) or leave it empty"],
-    [{ ...day, sentAt: "2026-03-10", returnedAt: "2026-03-09" }, 400, "It can't come back before it was sent"],
-    [{ ...day, costCents: 1.5 }, 400, "The cost is whole cents from $0 to $1,000,000"],
-    [{ ...day, costCents: -1 }, 400, "The cost is whole cents from $0 to $1,000,000"],
-    [{ ...day, costCents: 100000001 }, 400, "The cost is whole cents from $0 to $1,000,000"],
-    [{ ...day, orderId: "NOPE-0000" }, 404, "Order not found"],
+    [{ ...day, name: " " }, 400, "Say what was sent (its name)."],
+    [{ ...day, name: "x".repeat(201) }, 400, "The name is up to 200 characters."],
+    [{ ...day, sentAt: "2026-02-31" }, 400, "Enter the day it was sent, like 2026-12-31."],
+    [{ ...day, returnedAt: "soon" }, 400, "Enter the day it came back, like 2026-12-31, or leave it empty."],
+    [{ ...day, sentAt: "2026-03-10", returnedAt: "2026-03-09" }, 400, "It can't come back before it was sent."],
+    [{ ...day, costCents: 1.5 }, 400, "The cost is whole cents from $0 to $1,000,000."],
+    [{ ...day, costCents: -1 }, 400, "The cost is whole cents from $0 to $1,000,000."],
+    [{ ...day, costCents: 100000001 }, 400, "The cost is whole cents from $0 to $1,000,000."],
+    [{ ...day, orderId: "NOPE-0000" }, 404, "That order wasn't found."],
   ];
   for (const [job, status, message] of tries) {
     const r = await api("saveDigitizingJob", { job }, { allowError: true, withStatus: true });
@@ -566,9 +566,9 @@ test("Digitizing by role: Back office records (no expense, no delete), Productio
     expect(upd.status).toBe("ok");
     // The server also checks what the window can't: a day that isn't a day, an order that isn't one.
     const badDay = await callApi(staffCtx, "saveDigitizingJob", { job: { ...base, name, sentAt: "2026-02-31" } }, { allowError: true, withStatus: true });
-    expect(badDay).toMatchObject({ status: 400, data: { message: "Enter the day it was sent (YYYY-MM-DD)" } });
+    expect(badDay).toMatchObject({ status: 400, data: { message: "Enter the day it was sent, like 2026-12-31." } });
     const noOrder = await callApi(staffCtx, "saveDigitizingJob", { job: { ...base, name, orderId: "NOPE-0000" } }, { allowError: true, withStatus: true });
-    expect(noOrder).toMatchObject({ status: 404, data: { message: "Order not found" } });
+    expect(noOrder).toMatchObject({ status: 404, data: { message: "That order wasn't found." } });
     const noVendor = await callApi(staffCtx, "saveDigitizingJob", { job: { ...base, name, vendor: "Nobody Listed " + slug("n") } }, { allowError: true, withStatus: true });
     expect(noVendor.status).toBe(400);
   } finally { await staffCtx.dispose(); }

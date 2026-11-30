@@ -617,7 +617,7 @@ test("Presets, the parts ticks, a bad range, an empty range, and the load, summa
 test("The server refuses bad dates, a range over three years, a bad format or part, and a bad name", async ({ api }) => {
   const call = (action, body) => api(action, body, { allowError: true, withStatus: true });
   const err = (status, message) => ({ status, data: { status: "error", message } });
-  expect(await call("getQuickBooksExport", { dateFrom: "05/10/2023", dateTo: TO })).toEqual(err(400, "Invalid date range — expected YYYY-MM-DD"));
+  expect(await call("getQuickBooksExport", { dateFrom: "05/10/2023", dateTo: TO })).toEqual(err(400, "The dates must be like 2026-12-31."));
   expect(await call("getQuickBooksExport", { dateFrom: TO, dateTo: FROM })).toEqual(err(400, "The start date is after the end date."));
   expect(await call("getQuickBooksExport", { dateFrom: "2023-01-01", dateTo: "2026-01-01" })).toEqual(err(400, "Pick at most three years."));
   expect((await call("getQuickBooksExport", { dateFrom: "2023-01-01", dateTo: "2025-12-31", summaryOnly: true })).status).toBe(200);

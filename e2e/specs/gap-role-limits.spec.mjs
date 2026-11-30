@@ -146,7 +146,7 @@ test("Back office can't remove or refund a line through editOrder, and no edit m
   // …and a line that can't be priced (a product that doesn't exist) stops the whole edit, the Tee's change too.
   r = await api("editOrder", { orderId: id, updates: [teeUpdate(3)], additions: [{ productId: "no-such-product-e2e", size: "", qty: 1, personalized: false }] }, { allowError: true, withStatus: true });
   expect(r.status).toBe(400);
-  expect(r.data.message).toMatch(/not available/i);
+  expect(r.data.message).toMatch(/isn't available/i);
   // Both orders are as they were.
   expect(await orderState(api, shop, id)).toEqual(before);
   expect(await orderState(api, shop, other.orderId)).toEqual(otherBefore);

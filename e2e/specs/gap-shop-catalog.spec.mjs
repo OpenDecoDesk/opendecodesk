@@ -68,7 +68,7 @@ test("the root domain serves no shop, whatever ?org= names", async ({ request })
   // The same answer for any ?org= (so shop ids can't be probed): no shop, and nothing of B in it.
   expect(res.status).toBe(200);
   expect(res.body.status).toBe("error");
-  expect(res.body.message).toBe("Unknown org");
+  expect(res.body.message).toBe("That shop wasn't found.");
   expect(res.body.catalog).toBeUndefined();
   for (const leak of [B.name, B.products[0].name, B.products[0].productId]) expect(res.text).not.toContain(leak);
   const none = await catalogAt(request, ROOT, "no-such-shop-" + Date.now().toString(36));

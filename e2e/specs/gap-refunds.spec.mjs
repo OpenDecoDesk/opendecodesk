@@ -141,7 +141,7 @@ test("Edit items: a paid line taken off with a cash refund puts one refund in Pa
   // $40 back by cash is more than the $35 the order holds: refused, and nothing is written.
   await setRemovedRefund(capRow, 40, "cash");
   await page.locator("#editOrderSave").click();
-  await expect(toast(page)).toContainText("Couldn't edit the order: Refunds can't exceed the $35.00 kept on this order");
+  await expect(toast(page)).toContainText("Couldn't edit the order: Refunds can't be more than the $35.00 kept on this order.");
   const sentEdit = sent.find(s => s.action === "editOrder");
   expect(sentEdit.body.removals).toEqual([expect.objectContaining({ refundAmount: 40, refundMethod: "cash" })]);
   let o = await getOrder(api, shop, id);
@@ -315,7 +315,7 @@ test("a cancelled line's Record refund by check goes into Payments once; by card
   // A non-card refund is capped at what the order still holds ($30): refused, nothing recorded.
   const tooMuch = await api("setLineItemRefund", { org: shop.orgId, sheetRow: scarf.sheetRow, refundAmount: 100, method: "cash" }, { allowError: true, withStatus: true });
   expect(tooMuch.status).toBe(400);
-  expect(tooMuch.data.message).toContain("Refund can't exceed the $30.00 kept on this order");
+  expect(tooMuch.data.message).toContain("The refund can't be more than the $30.00 kept on this order.");
   expect(await ledgerRefunds(api, shop, id)).toHaveLength(1);
   // Cancelling the cancelled Cap again changes nothing — one at a time or in a bulk cancel — and keeps its date.
   const again = await api("cancelLineItem", { org: shop.orgId, sheetRow: cap.sheetRow, reason: "again" });
@@ -355,7 +355,7 @@ test("💰 Payments → Record refund from an account closed meanwhile is refuse
   await api("saveAccount", { account: { id: made.id, name, type: "checking", openingDate: "2020-01-01", active: false } });
   await pm.locator("#pmSaveRefund").click();
   await page.locator(".confirm-modal #cmOk").click();
-  await expect(page.locator("#pmError")).toHaveText("Choose an active account");
+  await expect(page.locator("#pmError")).toHaveText("Choose an active account.");
   await page.waitForTimeout(1000);   // an audit entry written after the answer would be there by now
   expect(await refundAudits()).toHaveLength(0);
   expect(await ledgerRefunds(api, shop, id)).toHaveLength(0);
@@ -412,10 +412,10 @@ test("💰 Payments → Record refund raced by another refund of the same money 
   await page.unroute(/\/api\/orders(\?|$)/);
 
   // Every round: one of the two went in; the other was refused — 409 once both had passed the first check, or the
-  // plain "can't exceed" when one was already in by then.
+  // plain "can't be more than" when one was already in by then.
   for (const [mine, mineMsg, other, otherMsg] of rounds) {
     expect([mine, other].filter(s => s === 200)).toHaveLength(1);
-    for (const [s, m] of [[mine, mineMsg], [other, otherMsg]]) if (s !== 200) expect(s === 409 ? m === TAKEN : s === 400 && /can't exceed/.test(m)).toBe(true);
+    for (const [s, m] of [[mine, mineMsg], [other, otherMsg]]) if (s !== 200) expect(s === 409 ? m === TAKEN : s === 400 && /can't be more than/.test(m)).toBe(true);
   }
   // One refund of $35 per round, the order never below nothing, and each refund audited once.
   const refunds = await ledgerRefunds(api, shop, id);

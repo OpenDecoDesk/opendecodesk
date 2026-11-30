@@ -338,7 +338,7 @@ test("How supplies are used: the rules are checked, saved and listed; a product'
     const all = (await api("listSupplyUsage")).usage.map(u => ({ supplyId: u.supplyId, decorationType: u.decorationType, productId: u.productId, perPiece: u.perPiece, per1000Stitches: u.per1000Stitches }));
     expect(await tryApi(ctx, "saveSupplyUsage", { rows: all.concat([{ supplyId: S.supplyId, decorationType: "dtf", perPiece: 0, per1000Stitches: 1 }]) }))
       .toMatchObject({ status: 400, data: { message: `Rule ${all.length + 1}: only embroidery has stitches — use per piece.` } });
-    expect(await tryApi(ctx, "saveSupplyUsage", { rows: "all" })).toMatchObject({ status: 400, data: { message: "rows must be a list" } });
+    expect(await tryApi(ctx, "saveSupplyUsage", { rows: "all" })).toMatchObject({ status: 400, data: { message: "The rows must be a list." } });
   } finally { await ctx.dispose(); }
 });
 

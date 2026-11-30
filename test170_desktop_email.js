@@ -131,7 +131,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); };
   ok("both first ask the server whether the person signed in may change Global settings (their role, with the window's own session)",
     /ipcMain\.handle\("odd:check-email"[\s\S]{0,200}if \(!\(await signedInMayEditSettings\(\)\)\) return NOT_YOURS;/.test(mainSrc) &&
     /ipcMain\.handle\("odd:apply-settings"[\s\S]{0,200}if \(!\(await signedInMayEditSettings\(\)\)\) return NOT_YOURS;/.test(mainSrc) &&
-    /path: "\/api\/admin-users"/.test(mainSrc) && /permissions\["settings\.global"\]/.test(mainSrc) && /\(level === "edit" \|\| level === "full"\)/.test(mainSrc));
+    /postToServer\("\/api\/admin-users", \{ action: "me" \}, cookies\)/.test(mainSrc) && /permissions\["settings\.global"\]/.test(mainSrc) && /\(level === "edit" \|\| level === "full"\)/.test(mainSrc));
   ok("…and the saved mailbox password is only tried on the server it was saved for", /savedSmtpPassword\(dataDir, crypt\(\), clean\)/.test(mainSrc) && /savedSmtpPassword\(dataDir, crypt\(\), mail\.settings\)/.test(mainSrc) &&
     !/savedSmtpPassword\(dataDir, crypt\(\)\)/.test(mainSrc));
   ok("the developer tools are there only when the program is run from the source, not in the installed program", /devTools: !app\.isPackaged/.test(mainSrc) &&

@@ -27,4 +27,16 @@ contextBridge.exposeInMainWorld("oddDesktop", {
   // The backup reminder: { createdAt, lastBackupAt } (ISO times or null), and File → Back up….
   backupStatus: () => ipcRenderer.invoke("odd:backup-status"),
   backUp: () => ipcRenderer.invoke("odd:back-up"),
+  // Open without a password on this computer (no login). autoSignIn: signs the window in as the admin who
+  // turned it on (the program keeps their password; the page never sees it) — { status: "ok", user, pending,
+  // expires, timeZone } or null. autoSignInStatus: { on, email }. setAutoSignIn({ email, password }): turn it on
+  // as that admin — { ok, message }. clearAutoSignIn(newPassword): turn it off, with the password to sign in
+  // with from now on — { ok, message, signInAgain }.
+  autoSignIn: () => ipcRenderer.invoke("odd:auto-sign-in"),
+  autoSignInStatus: () => ipcRenderer.invoke("odd:auto-sign-in-status"),
+  setAutoSignIn: (creds) => ipcRenderer.invoke("odd:set-auto-sign-in", creds),
+  clearAutoSignIn: (next) => ipcRenderer.invoke("odd:clear-auto-sign-in", next),
+  // The sign-in screen → Back up and wipe all data…: a whole backup first (required), then everything is
+  // removed and the program starts as new. { ok }.
+  backupAndWipe: () => ipcRenderer.invoke("odd:backup-and-wipe"),
 });

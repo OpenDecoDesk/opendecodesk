@@ -368,7 +368,11 @@ async function copyOldR2_(Miniflare, paths, store, dataDir, log) {
 function resetSignIn(dataDir, { protect, unprotect } = {}) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   const next = { ...(secrets || makeSecrets()), PROXY_ADMIN_PASSPHRASE: newSecret() };
-  saveConfig(dataDir, { ...cfg, signInResetAt: new Date().toISOString() }, next, { protect });
+  // No-login ends too: its password no longer works, and the account is set up again.
+  delete next.AUTO_SIGNIN_PASSWORD;
+  const nextCfg = { ...cfg, signInResetAt: new Date().toISOString() };
+  delete nextCfg.autoSignInEmail;
+  saveConfig(dataDir, nextCfg, next, { protect });
 }
 
 // File → Restore a backup… finished (main.js): kept, like a reset, for the next start to write down. Only while
@@ -419,11 +423,42 @@ function setShippoKey(dataDir, key, { protect, unprotect } = {}) {
   saveConfig(dataDir, cfg, next, { protect });
 }
 
-// The secrets the Worker gets: all but the mailbox password, which only mailer.js uses.
+// The secrets the Worker gets: all but the mailbox password, which only mailer.js uses, and the no-login password,
+// which only main.js uses (setAutoSignIn).
 function withoutMailbox_(secrets) {
   const out = { ...secrets };
   delete out.SMTP_PASSWORD;
+  delete out.AUTO_SIGNIN_PASSWORD;
   return out;
+}
+
+// "Open without a password on this computer" (Global settings, and the first setup): the admin's email in
+// desktop.json and their password with the secrets (encrypted where the system has a keychain). main.js signs the
+// window in with them when it opens (odd:auto-sign-in), through the normal sign-in, so a changed password, a
+// disabled account or two-step sign-in simply ends it and the sign-in screen shows. Never given to the page or the
+// Worker. null turns it off. Safe while the server runs: the server never reads these.
+function setAutoSignIn(dataDir, creds, { protect, unprotect } = {}) {
+  const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+  if (!secrets) throw new Error("The saved secrets couldn't be read, so the setting can't be saved with them.");
+  const nextCfg = { ...cfg }, nextSecrets = { ...secrets };
+  if (creds && creds.email && creds.password) { nextCfg.autoSignInEmail = String(creds.email).trim().toLowerCase(); nextSecrets.AUTO_SIGNIN_PASSWORD = String(creds.password); }
+  else { delete nextCfg.autoSignInEmail; delete nextSecrets.AUTO_SIGNIN_PASSWORD; }
+  saveConfig(dataDir, nextCfg, nextSecrets, { protect });
+}
+// { email, password } when it's on and readable, else null.
+function autoSignIn(dataDir, { unprotect } = {}) {
+  const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+  return cfg.autoSignInEmail && secrets && secrets.AUTO_SIGNIN_PASSWORD ? { email: cfg.autoSignInEmail, password: secrets.AUTO_SIGNIN_PASSWORD } : null;
+}
+
+// Back up and wipe all data (the sign-in screen, main.js): after a whole backup was made elsewhere, everything this
+// program keeps is removed — the database and stored files (state/), the copies kept before updates and restores
+// (backups/), and desktop.json (the secrets: every password, the Shippo key, the mailbox, no-login). The next start
+// is a first start. The log stays (it holds no passwords or keys, and says what happened). Only while stopped.
+function wipeData(dataDir, { rm = fs.rmSync } = {}) {
+  for (const p of [path.join(dataDir, "state"), path.join(dataDir, "backups"), path.join(dataDir, "desktop.json"), path.join(dataDir, "desktop.json.tmp")]) {
+    rm(p, { recursive: true, force: true });
+  }
 }
 
 // The saved mailbox password goes only to the server it was saved for, as the same username: another
@@ -549,7 +584,7 @@ function restoreState(dataDir, from, { cp = fs.cpSync, rename = renameFolder } =
   return { aside };
 }
 
-module.exports = { startServer, adminHasUsablePassword, withNewSecrets, copyState, restoreState, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { startServer, adminHasUsablePassword, withNewSecrets, copyState, restoreState, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

@@ -1020,6 +1020,7 @@ function promptAdminPassphrase(opts){
           <p style="margin:6px 0 0;">The only admin? Give the site a new setup password: in the Cloudflare dashboard open <strong>Workers &amp; Pages</strong> → this site's Worker → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, and change <strong>PROXY_ADMIN_PASSPHRASE</strong> to something new, 12 characters or more (installed from a terminal? run <code>npm run setup -- --new-passphrase</code> instead). Then sign in here with the email empty and that new setup password, and set your email and password again.</p>
           <p style="margin:6px 0 0;">This signs everyone out and every user needs a new password. Shops, orders and settings are kept.</p>
         </details>
+        ${adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.backupAndWipe === "function" ? `<p style="font-size:12px;margin:8px 0 0;"><button type="button" class="admin-btn-link admin-pass-wipe" style="background:none;border:0;padding:0;color:#b03a2e;text-decoration:underline;cursor:pointer;font-size:12px;">Back up and wipe all data…</button></p>` : ""}
         <div class="admin-pass-actions">
           <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Submit</button>
@@ -1038,6 +1039,15 @@ function promptAdminPassphrase(opts){
     // form submit handles both button click and Enter key in one place
     form.addEventListener("submit", (e) => { e.preventDefault(); finish(input.value); });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(""));
+    // The desktop program only: a whole backup to a folder the owner chooses, then everything on this computer
+    // is removed and the program starts as new (desktop/main.js backUpAndWipe — it asks, and nothing is wiped
+    // unless the backup was made). The program reloads this page itself once it's done.
+    const wipeBtn = overlay.querySelector(".admin-pass-wipe");
+    if(wipeBtn) wipeBtn.addEventListener("click", async () => {
+      wipeBtn.disabled = true;
+      try{ await window.oddDesktop.backupAndWipe(); }catch(e){}
+      wipeBtn.disabled = false;
+    });
     // click outside does not close — use Cancel or Submit
     overlayWindow_(overlay, { label: opts.heading || "Sign in", onDismiss: () => finish("") });
     (emailInput.value ? input : emailInput).focus();
@@ -1620,6 +1630,22 @@ async function adminLoginOnce_(){
   // 1. Valid stored session — use it without prompting
   const stored = loadStoredSession();
   if(stored){ adminPending = stored.pending || null; adminMe = stored.user || null; setAdminTimeZone_(stored.timeZone); return stored.token; }
+
+  // 1b. The desktop program with "Open without a password on this computer" on: it signs the window in as the
+  // admin who turned it on (desktop/main.js — the password and the session token never reach this page).
+  // null when it's off, or the sign-in didn't go through (the password changed, two-step sign-in on): the prompt shows.
+  if(adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.autoSignIn === "function"){
+    let auto = null;
+    try{ auto = await window.oddDesktop.autoSignIn(); }catch(e){ auto = null; }
+    if(auto && auto.status === "ok" && auto.session === "cookie"){
+      adminPending = auto.pending || null;
+      adminMe = auto.user || null;
+      setAdminTimeZone_(auto.timeZone);
+      rememberAdminEmail_((auto.user && auto.user.email) || "");
+      saveAdminSession("cookie", auto.expires);
+      return "cookie";
+    }
+  }
 
   // 2. Sign-in prompt — except the desktop program's very first start, which signs in with the
   // passphrase it made itself (desktop/preload.js) and goes straight to "Finish setting up".
@@ -13391,6 +13417,74 @@ function capacitySettingsCollect_(){
   if(!shipDays.length) return { error: "tick at least one day you ship." };
   return { value: { chunkMinutes: chunk, typeMinutes, defaultPeopleMinutes: people, defaultStitchesPerMinute: spm, blankLeadDays: lead, shipDays, planWeeks: weeks } };
 }
+// Global settings, the desktop program only: "Sign-in on this computer" — No login required on or off (desktop/main.js
+// keeps the admin's password and signs the window in with it each time the program opens). Admins only.
+async function drawDesktopSignInBox_(){
+  const box = document.getElementById("desktopSignInBox");
+  if(!box || !adminDesktopNoLogin_() || typeof window.oddDesktop.autoSignInStatus !== "function") return;
+  if(adminMe && adminMe.role && adminMe.role !== "admin") return;
+  let st = null;
+  try{ st = await window.oddDesktop.autoSignInStatus(); }catch(e){ st = null; }
+  if(!st) return;
+  const mine = !!(adminMe && adminMe.email && st.email && adminMe.email.toLowerCase() === st.email);
+  box.innerHTML = `<div class="admin-panel" style="--org-accent:var(--accent);">
+    <h2 class="admin-h2" id="gs-desktopSignIn">Sign-in on this computer</h2>
+    ${st.on ? `
+      <p class="admin-note">No login required: the program opens signed in as <strong>${escapeHtml(st.email)}</strong>. Anyone who can use this computer can open it.</p>
+      <form class="admin-form" id="dsiOffForm" style="max-width:440px;">
+        ${mine ? `<p class="admin-note">To require a password again, choose the password you'll sign in with from now on.</p>
+        <label for="dsiNext">New password (at least ${ADMIN_MIN_PASSWORD_} characters)</label>
+        <input type="password" id="dsiNext" autocomplete="new-password" minlength="${ADMIN_MIN_PASSWORD_}" required style="width:100%;margin:4px 0 12px;" />
+        <label for="dsiAgain">New password again</label>
+        <input type="password" id="dsiAgain" autocomplete="new-password" required style="width:100%;margin-top:4px;" />` : ""}
+        <div id="dsiError" role="alert" class="admin-error" style="margin-top:8px;"></div>
+        <div class="admin-actions" style="margin-top:10px;"><button class="admin-btn" type="submit">Require a password</button></div>
+      </form>` : `
+      <p class="admin-note">Each time the program opens, you sign in with your email and password.</p>
+      <form class="admin-form" id="dsiOnForm" style="max-width:440px;">
+        <p class="admin-note">No login required: open the program signed in as you, without a password. Anyone who can use this computer can open it. Two-step sign-in has to be off.</p>
+        <label for="dsiPassword">Your current password</label>
+        <input type="password" id="dsiPassword" autocomplete="current-password" required style="width:100%;margin:4px 0 12px;" />
+        <div id="dsiError" role="alert" class="admin-error" style="margin-top:8px;"></div>
+        <div class="admin-actions" style="margin-top:10px;"><button class="admin-btn" type="submit">Turn on No login required</button></div>
+      </form>`}
+  </div>`;
+  const say = (m) => { const e = document.getElementById("dsiError"); if(e) e.textContent = m; };
+  const onForm = document.getElementById("dsiOnForm"), offForm = document.getElementById("dsiOffForm");
+  if(onForm) onForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = onForm.querySelector("button[type=submit]"); if(btn) btn.disabled = true;
+    let r = null;
+    try{ r = await window.oddDesktop.setAutoSignIn({ email: (adminMe && adminMe.email) || rememberedAdminEmail_(), password: document.getElementById("dsiPassword").value }); }catch(e){ r = null; }
+    if(btn) btn.disabled = false;
+    if(!r || !r.ok) return say((r && r.message) || "Couldn't turn it on.");
+    showToast("No login required is on: the program opens without a password.");
+    drawDesktopSignInBox_();
+  });
+  if(offForm) offForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    let next = "";
+    if(mine){
+      next = document.getElementById("dsiNext").value;
+      if(next.length < ADMIN_MIN_PASSWORD_) return say("Choose a password of at least " + ADMIN_MIN_PASSWORD_ + " characters.");
+      if(next !== document.getElementById("dsiAgain").value) return say("The two passwords don't match.");
+    }
+    const btn = offForm.querySelector("button[type=submit]"); if(btn) btn.disabled = true;
+    let r = null;
+    try{ r = await window.oddDesktop.clearAutoSignIn(next); }catch(e){ r = null; }
+    if(btn) btn.disabled = false;
+    if(!r || !r.ok) return say((r && r.message) || "Couldn't turn it off.");
+    if(r.signInAgain){
+      // The password changed, which signs this user out everywhere: sign in with the new one.
+      adminSignOut();
+      showToast("A password is required again. Sign in with your email and new password.");
+      return;
+    }
+    showToast("A password is required again.");
+    drawDesktopSignInBox_();
+  });
+}
+
 async function renderGlobalSettings(app){
   adminSetHash("settings");
   document.title = adminTitle_("Global settings");
@@ -13403,10 +13497,12 @@ async function renderGlobalSettings(app){
     <div id="gsSettingsBox"></div>
     <div id="domainSetupBox"></div>
     <div id="setupStatusBox"></div>
+    <div id="desktopSignInBox"></div>
     <div class="admin-panel" style="--org-accent:var(--accent);" id="adminPanel">
       <div class="admin-summary">Loading&hellip;</div>
     </div>
   `;
+  drawDesktopSignInBox_();
   drawGetStartedBox_("gsSettingsBox", "settings");   // phase 11: the setup questions' banner, one-time card and "Run again"
   loadDomainSetup_();
   loadSetupStatus_();
@@ -14284,19 +14380,41 @@ async function renderAccountSetup(app){
         <input type="text" id="acctName" maxlength="80" autocomplete="name" required value="${escapeHtml(u.name || "")}" style="width:100%;margin:4px 0 12px;" />
         <label for="acctEmail">Email (you sign in with it)</label>
         <input type="email" id="acctEmail" maxlength="200" autocomplete="username" required value="${escapeHtml(u.email || "")}" style="width:100%;margin:4px 0 12px;" />
-        ${needPassword ? `
+        ${needPassword && adminDesktopNoLogin_() ? `
+        <label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 12px;font-weight:400;">
+          <input type="checkbox" id="acctNoLogin" style="margin-top:3px;" />
+          <span><strong>No login required</strong> — open the program without a password on this computer. Anyone who can use this computer can open it. You can require a password later in Global settings.</span>
+        </label>` : ""}
+        ${needPassword ? `<div id="acctPasswordFields">
         <label for="acctNext">Password (at least ${ADMIN_MIN_PASSWORD_} characters)</label>
         <input type="password" id="acctNext" autocomplete="new-password" minlength="${ADMIN_MIN_PASSWORD_}" required style="width:100%;margin:4px 0 12px;" />
         <label for="acctAgain">Password again</label>
-        <input type="password" id="acctAgain" autocomplete="new-password" required style="width:100%;margin-top:4px;" />` : ""}
+        <input type="password" id="acctAgain" autocomplete="new-password" required style="width:100%;margin-top:4px;" /></div>` : ""}
         <div id="acctError" role="alert" class="admin-error" style="margin-top:8px;"></div>
         <div class="admin-actions" style="margin-top:14px;">
           <button class="admin-btn" type="submit" id="acctSubmit">Save</button>
           <button class="admin-btn admin-btn-secondary" type="button" data-admin-action="adminSignOut">Sign out</button>
         </div>
       </form>`;
+  const noLogin = document.getElementById("acctNoLogin");
+  if(noLogin) noLogin.addEventListener("change", () => {
+    const fields = document.getElementById("acctPasswordFields");
+    if(fields) fields.style.display = noLogin.checked ? "none" : "";
+    ["acctNext", "acctAgain"].forEach((id) => { const e = document.getElementById(id); if(e) e.required = !noLogin.checked; });
+  });
   const first = document.getElementById("acctName");
   if(first) first.focus();
+}
+
+// The desktop program's "No login required" (desktop/main.js): offered when the program can keep a password for the admin.
+function adminDesktopNoLogin_(){
+  return adminDesktop_() && !!window.oddDesktop && typeof window.oddDesktop.setAutoSignIn === "function";
+}
+// A password nobody types: the one the program keeps when "No login required" is chosen at setup.
+function adminRandomPassword_(){
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => abc[b % abc.length]).join("");
 }
 
 async function submitAccountSetup(ev){
@@ -14305,11 +14423,13 @@ async function submitAccountSetup(ev){
   const form = document.getElementById("acctForm"), errEl = document.getElementById("acctError"), btn = document.getElementById("acctSubmit");
   const say = (m) => { if(errEl) errEl.textContent = m; };
   const needPassword = !!form && form.dataset.needPassword === "1";
-  const name = val("acctName").trim(), email = val("acctEmail").trim(), next = val("acctNext");
+  const noLoginBox = document.getElementById("acctNoLogin");
+  const noLogin = needPassword && !!noLoginBox && noLoginBox.checked && adminDesktopNoLogin_();
+  const name = val("acctName").trim(), email = val("acctEmail").trim(), next = noLogin ? adminRandomPassword_() : val("acctNext");
   say("");
   if(!name) return say("Give your name.");
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return say("Give the email address you will sign in with.");
-  if(needPassword){
+  if(needPassword && !noLogin){
     if(next.length < ADMIN_MIN_PASSWORD_) return say("Choose a password of at least " + ADMIN_MIN_PASSWORD_ + " characters.");
     if(next !== val("acctAgain")) return say("The two passwords don't match.");
   }
@@ -14328,6 +14448,25 @@ async function submitAccountSetup(ev){
     return say((data && data.message) || "Couldn't save.");
   }
   rememberAdminEmail_(email);
+  if(data.signInAgain && noLogin){
+    // No login required: the program keeps the password just set and signs in with it (desktop/main.js), from now on
+    // each time it opens. The old session already ended; forget it here, then open the program as the new account.
+    try{ await fetch("/api/admin-session", { method: "DELETE" }); }catch(e){}
+    try{ localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY); }catch(e){}
+    let r = null;
+    try{ r = await window.oddDesktop.setAutoSignIn({ email, password: next }); }catch(e){ r = null; }
+    if(!r || !r.ok){
+      // Nobody knows this password: show it, so the owner can still sign in (and turn it on later from Global settings).
+      if(form) form.innerHTML = `<p class="admin-note">Your account is saved, but the program couldn't keep your password${r && r.message ? " (" + escapeHtml(r.message) + ")" : ""}. Sign in with your email and this password, then change it under Settings → Change password:</p>
+        <p><code style="user-select:all;font-size:14px;">${escapeHtml(next)}</code></p>
+        <div class="admin-actions"><button class="admin-btn" type="button" data-admin-action="adminSignOut">Sign in</button></div>`;
+      adminKey = null; adminPending = null; adminMe = null;
+      return;
+    }
+    adminKey = null; adminPending = null; adminMe = null;
+    location.reload();
+    return;
+  }
   if(data.signInAgain){
     // A password was set: the server signed this user out everywhere; sign in with it.
     adminSignOut();

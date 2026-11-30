@@ -455,7 +455,7 @@ test("bulk: ✉ Send verification for 22 orders goes as two requests, and the to
       items: [{ productId: shop.products[0].productId, qty: 1 }] });
   }
   expect(await api("sendDesignVerification", { org: shop.orgId, orderIds: Array.from({ length: 21 }, (_, i) => "NOPE-" + i), message: "x" },
-    { allowError: true, withStatus: true })).toMatchObject({ status: 400, data: { message: "Too many orders at once (max 20)" } });
+    { allowError: true, withStatus: true })).toMatchObject({ status: 400, data: { message: "That's too many orders at once. Pick up to 20." } });
   const sent = [];
   page.on("request", (req) => {
     if (req.method() !== "POST" || !/\/api\/orders(\?|$)/.test(req.url())) return;

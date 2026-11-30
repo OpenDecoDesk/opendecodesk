@@ -754,7 +754,7 @@ test("A role with Profit per job but without costs.view is refused \"You can't s
 test("The server refuses bad dates, groups, sorts, shops and orders", async ({ api }) => {
   const bad = (action, body) => api(action, body, { allowError: true, withStatus: true });
   for (const action of ["getSalesReport", "getProfitReport", "getGiftCardLiability"]) {
-    expect(await bad(action, { dateFrom: "2021-3-1", dateTo: TO })).toEqual({ status: 400, data: { status: "error", message: "Invalid date range — expected YYYY-MM-DD" } });
+    expect(await bad(action, { dateFrom: "2021-3-1", dateTo: TO })).toEqual({ status: 400, data: { status: "error", message: "The dates must be like 2026-12-31." } });
     expect(await bad(action, { dateFrom: TO, dateTo: FROM })).toEqual({ status: 400, data: { status: "error", message: "The start date is after the end date." } });
     expect(await bad(action, { dateFrom: "2021-03-01", dateTo: "2024-03-01" })).toEqual({ status: 400, data: { status: "error", message: "Pick at most three years." } });
     expect((await bad(action, { dateFrom: "2021-03-01", dateTo: "2024-02-29" })).status).toBe(200);
@@ -764,13 +764,13 @@ test("The server refuses bad dates, groups, sorts, shops and orders", async ({ a
   expect(await bad("getProfitReport", { dateFrom: FROM, dateTo: TO, sort: "loss" })).toEqual({ status: 400, data: { status: "error", message: "Sort by margin, profit, revenue or date." } });
   expect((await bad("getProfitReport", { dateFrom: FROM, dateTo: TO, sort: "" })).data.sort).toBe("margin");
   for (const action of ["getSalesReport", "getProfitReport"]) {
-    expect(await bad(action, { dateFrom: FROM, dateTo: TO, orgId: "no-such-shop-" + TAG })).toEqual({ status: 404, data: { status: "error", message: "Unknown shop" } });
+    expect(await bad(action, { dateFrom: FROM, dateTo: TO, orgId: "no-such-shop-" + TAG })).toEqual({ status: 404, data: { status: "error", message: "That shop wasn't found." } });
     // `org` works as the shop too.
     expect((await bad(action, { dateFrom: FROM, dateTo: TO, org: D.s2.orgId })).data.orgId).toBe(D.s2.orgId);
   }
-  expect(await bad("getOrderProfit", { orderId: "not an id!" })).toEqual({ status: 400, data: { status: "error", message: "Invalid order ID" } });
-  expect(await bad("getOrderProfit", { orderId: "NOPE-" + TAG.toUpperCase() })).toEqual({ status: 404, data: { status: "error", message: "Order not found" } });
-  expect(await bad("getOrderProfit", { orderId: D.o.o1, org: D.s2.orgId })).toEqual({ status: 404, data: { status: "error", message: "Order not found" } });
+  expect(await bad("getOrderProfit", { orderId: "not an id!" })).toEqual({ status: 400, data: { status: "error", message: "That isn't an order number." } });
+  expect(await bad("getOrderProfit", { orderId: "NOPE-" + TAG.toUpperCase() })).toEqual({ status: 404, data: { status: "error", message: "That order wasn't found." } });
+  expect(await bad("getOrderProfit", { orderId: D.o.o1, org: D.s2.orgId })).toEqual({ status: 404, data: { status: "error", message: "That order wasn't found." } });
   const p = (await api("getOrderProfit", { orderId: D.o.o3, org: D.s2.orgId })).profit;
   expect(p).toEqual({ orderId: D.o.o3, revenueCents: 11800, revenue: { goodsCents: 11000, shippingCents: 800, rushCents: 0 },
     costs: { blanksCents: 0, transfersCents: 0, decorationCents: 300, suppliesCents: 300, digitizingCents: 0, cardFeesCents: 0, postageCents: 0, laborCents: 0 },

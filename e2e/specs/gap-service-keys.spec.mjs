@@ -164,13 +164,13 @@ test("The server: each service's state without a key, and saveServiceKey / remov
 
     // An unknown service is refused before the password is checked.
     let r = await tryApi(c, "saveServiceKey", { service: "paypal", password: "" });
-    expect(r.status).toBe(400); expect(r.data).toMatchObject({ status: "error", message: "Unknown service." });
+    expect(r.status).toBe(400); expect(r.data).toMatchObject({ status: "error", message: "That service isn't recognized." });
     r = await tryApi(c, "removeServiceKey", { service: "", password: pw });
-    expect(r.status).toBe(400); expect(r.data.message).toBe("Unknown service.");
+    expect(r.status).toBe(400); expect(r.data.message).toBe("That service isn't recognized.");
     // A wrong password: 401 wrong_password, and the session goes on.
     r = await tryApi(c, "saveServiceKey", { service: "stripe", serviceKey: FAKE, password: pw + "x" });
     expect(r.status).toBe(401);
-    expect(r.data).toMatchObject({ status: "error", code: "wrong_password", message: "The current password is not right." });
+    expect(r.data).toMatchObject({ status: "error", code: "wrong_password", message: "The current password isn't right." });
     r = await tryApi(c, "removeServiceKey", { service: "mailboxKey", password: "" });
     expect(r.status, "Remove asks the password before anything else").toBe(401);
     expect(r.data.code).toBe("wrong_password");

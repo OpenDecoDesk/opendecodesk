@@ -334,7 +334,7 @@ test("the owner issues a card on the Gift cards page (number shown once), spends
   const voidedPay = (await orderOf(api, shop, jacketId)).payments.find(p => p.giftCardId && p.voidedAt);
   const again = await api("voidPayment", { paymentId: voidedPay.id, orderId: jacketId, reason: "again" }, { allowError: true, withStatus: true });
   expect(again.status).toBe(400);
-  expect(again.data.message).toBe("That entry is already voided");
+  expect(again.data.message).toBe("That entry is already voided.");
   after = await cardOf(api, ans.card.id);
   expect(after.card.balance).toBe(30);
   expect(after.ledger.filter(l => l.kind === "refund")).toHaveLength(1);

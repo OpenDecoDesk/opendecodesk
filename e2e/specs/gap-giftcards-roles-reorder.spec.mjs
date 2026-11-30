@@ -259,7 +259,7 @@ test("Manager: Gift cards right after Discount codes; issues a card, shows its n
     refused(await tryApi(ctx, "voidGiftCard", b.voidGiftCard), "voiding it again", "This gift card is already voided.", 409);
     refused(await tryApi(ctx, "adjustGiftCard", b.adjustGiftCard), "adjusting a void card", "This gift card was voided.", 409);
     refused(await tryApi(ctx, "resendGiftCard", b.resendGiftCard), "resending a void card", "This gift card was voided.", 409);
-    refused(await tryApi(ctx, "getGiftCard", { id: 999999999 }), "an unknown card", "Gift card not found", 404);
+    refused(await tryApi(ctx, "getGiftCard", { id: 999999999 }), "an unknown card", "That gift card wasn't found.", 404);
     r = await tryApi(ctx, "issueGiftCard", { ...b.issueGiftCard, recipientName: uniq("Pat Example"), note: "Made by a manager" });
     ok200(r, "issueGiftCard");
     expect(r.data.card.createdBy).toBe(user("manager").email);
@@ -513,9 +513,9 @@ test("Reorder at the server: Back office reads an order to reorder it, Read only
   expect(openLines(await orderOf(api, shop, was))).toEqual([["Sample Tee", 1]]);
 
   // The owner: what isn't an order, isn't one, or is another shop's.
-  refused(await api("getOrderForReorder", { orderId: "" }, { allowError: true, withStatus: true }), "no order id", "Invalid order ID", 400);
-  refused(await api("getOrderForReorder", { orderId: "NO-SUCH-" + slug("x").toUpperCase() }, { allowError: true, withStatus: true }), "an unknown order", "Order not found", 404);
-  refused(await api("getOrderForReorder", { orderId: was, org: other.orgId }, { allowError: true, withStatus: true }), "another shop's order", "Order not found", 404);
+  refused(await api("getOrderForReorder", { orderId: "" }, { allowError: true, withStatus: true }), "no order id", "That isn't an order number.", 400);
+  refused(await api("getOrderForReorder", { orderId: "NO-SUCH-" + slug("x").toUpperCase() }, { allowError: true, withStatus: true }), "an unknown order", "That order wasn't found.", 404);
+  refused(await api("getOrderForReorder", { orderId: was, org: other.orgId }, { allowError: true, withStatus: true }), "another shop's order", "That order wasn't found.", 404);
   // A sale that says it reorders another shop's order, or something that isn't an order number, is refused and not made.
   const tag = uniq("Never Made");
   for (const reorderOf of [was, "not an order!", "NO-SUCH-" + slug("y").toUpperCase()]) {

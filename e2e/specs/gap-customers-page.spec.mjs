@@ -818,9 +818,9 @@ test("Archive that the server refuses says why and leaves the page as it was", a
   const id = await makeCustomer(api, { name: "Pat " + t });
   await openCustomer(page, id);
   await page.route("**/api/orders", (route) => isAction(route.request(), "setCustomerArchived")
-    ? route.fulfill({ status: 400, json: { status: "error", message: "Couldn't change the customer. Try again." } }) : route.fallback());
+    ? route.fulfill({ status: 400, json: { status: "error", message: "The customer wasn't changed. Try again." } }) : route.fallback());
   await page.locator("#custPage .cust-actions").getByRole("button", { name: "Archive" }).click();
-  await expect(toast(page)).toContainText("Couldn't change the customer. Try again.");
+  await expect(toast(page)).toContainText("The customer wasn't changed. Try again.");
   await expect(page.locator("#custPage .cust-actions").getByRole("button", { name: "Archive" })).toBeVisible();
   expect((await getCustomer(api, id)).archived).toBe(false);
 });
@@ -848,7 +848,7 @@ test("a customer's own address: #customers/<id> opens it and survives a reload; 
   const unknown = 900000000 + Math.floor(Math.random() * 90000000);
   expect((await api("getCustomer", { id: unknown }, { allowError: true, withStatus: true })).status).toBe(404);
   await openAdmin(page, "customers/" + unknown);
-  await expect(page.locator("#custPage").getByRole("alert")).toHaveText("Customer not found");
+  await expect(page.locator("#custPage").getByRole("alert")).toHaveText("That customer wasn't found.");
   await expect(page.locator("#custForm")).toHaveCount(0);
   await expect(page).toHaveTitle(/ — Customer \(Admin\)$/);
   await page.locator("#custPage").getByRole("link", { name: "‹ Customers" }).click();

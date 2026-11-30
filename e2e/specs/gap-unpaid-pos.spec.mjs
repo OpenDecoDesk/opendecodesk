@@ -491,10 +491,10 @@ test("A failed load shows its error; a slower, older answer never replaces a new
   await page.route("**/api/orders", async (route) => {
     const body = JSON.parse(route.request().postData() || "{}");
     if (body.action !== "getUnpaidPoReport") return route.continue();
-    await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }) });
+    await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ status: "error", message: "Enter a date like 2026-12-31." }) });
   });
   await report(page).getByLabel("As of").fill("2025-06-29");
-  await expect(report(page).locator("#arBody [role=alert]")).toHaveText("Invalid date — expected YYYY-MM-DD");
+  await expect(report(page).locator("#arBody [role=alert]")).toHaveText("Enter a date like 2026-12-31.");
   await expect(report(page).locator("#arTotals")).toBeEmpty();
   await expect(report(page).locator("#arGroups")).toBeEmpty();
   await expect(report(page).locator("#arCsv")).toBeDisabled();
@@ -503,7 +503,7 @@ test("A failed load shows its error; a slower, older answer never replaces a new
 
 test("The server refuses a bad day, customer or shop", async ({ api }) => {
   let r = await api("getUnpaidPoReport", { asOf: "30/06/2025" }, { allowError: true, withStatus: true });
-  expect(r).toEqual({ status: 400, data: { status: "error", message: "Invalid date — expected YYYY-MM-DD" } });
+  expect(r).toEqual({ status: 400, data: { status: "error", message: "Enter a date like 2026-12-31." } });
   r = await api("getUnpaidPoReport", { asOf: AS_OF, customerId: "x" }, { allowError: true, withStatus: true });
   expect(r).toEqual({ status: 400, data: { status: "error", message: "That customer isn't valid. Pick one from the list." } });
   r = await api("getUnpaidPoReport", { asOf: AS_OF, orgId: slug("nosuchshop") }, { allowError: true, withStatus: true });

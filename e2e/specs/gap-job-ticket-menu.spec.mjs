@@ -333,9 +333,9 @@ test("Print job ticket on an order's row: the header, each line with its decorat
 
   // A ticket that can't be read says so, and nothing prints.
   await page.route("**/api/orders", (route) => (route.request().postDataJSON() || {}).action === "getJobTicket"
-    ? route.fulfill({ status: 404, json: { status: "error", message: "Order not found" } }) : route.fallback());
+    ? route.fulfill({ status: 404, json: { status: "error", message: "That order wasn't found." } }) : route.fallback());
   await orderAction(page, actionCell(page, S.paid), "Print job ticket");
-  await expect(toast(page)).toContainText("Order not found");
+  await expect(toast(page)).toContainText("That order wasn't found.");
   await expect(printFrame(page)).toHaveCount(0);
   expect(await printed(page)).toBe(3);
   expect(await page.evaluate(() => window.__pagePrinted)).toBe(0);
@@ -343,9 +343,9 @@ test("Print job ticket on an order's row: the header, each line with its decorat
 
   // The server: the wrong shop or a bad id is refused, and Production may read a ticket.
   let r = await tryApi(await apiContext("owner"), "getJobTicket", { orderId: S.paid, org: "no-such-shop" });
-  expect(r).toMatchObject({ status: 404, data: { status: "error", message: "Order not found" } });
+  expect(r).toMatchObject({ status: 404, data: { status: "error", message: "That order wasn't found." } });
   r = await tryApi(await apiContext("owner"), "getJobTicket", { orderId: "bad id!", org: S.shop.orgId });
-  expect(r).toMatchObject({ status: 400, data: { status: "error", message: "Invalid order ID" } });
+  expect(r).toMatchObject({ status: 400, data: { status: "error", message: "That isn't an order number." } });
   r = await tryApi(await apiContext("production"), "getJobTicket", { orderId: S.paid, org: S.shop.orgId });
   expect(r.status).toBe(200);
   expect(r.data.ticket.orderId).toBe(S.paid);

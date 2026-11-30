@@ -978,9 +978,9 @@ test("the server on an order's customer: Customers at Edit also needs Orders to 
   r = await owner("setOrderCustomer", { org: shop.orgId, orderId: loose, customerId: "abc" });
   expect([r.status, r.data.message]).toEqual([400, "That customer isn't valid. Pick one from the list."]);
   r = await owner("setOrderCustomer", { org: shop.orgId, orderId: loose, customerId: 987654321 });
-  expect([r.status, r.data.message]).toEqual([404, "Customer not found"]);
+  expect([r.status, r.data.message]).toEqual([404, "That customer wasn't found."]);
   r = await owner("setOrderCustomer", { org: shop.orgId, orderId: "", customerId: c.id });
-  expect([r.status, r.data.message]).toEqual([400, "Invalid order ID"]);
+  expect([r.status, r.data.message]).toEqual([400, "That isn't an order number."]);
   expect((await orderOf(api, shop, loose)).customerId).toBeNull();
   // An archived customer can still be given an order.
   await api("setCustomerArchived", { id: c.id, archived: true });

@@ -467,7 +467,7 @@ test("Record payout…: its checks, a refusal from the server, then a payout fro
   let ans = answerOf(page, "recordFundraiserPayout");
   await dlg.getByRole("button", { name: "Save payout" }).click();
   expect((await ans).status()).toBe(400);
-  await expect(err).toHaveText("The date can't be in the future");
+  await expect(err).toHaveText("The date can't be in the future.");
   await expect(dlg.getByRole("button", { name: "Save payout" })).toBeEnabled();
   // Cancel closes it with nothing recorded.
   await dlg.getByRole("button", { name: "Cancel" }).click();

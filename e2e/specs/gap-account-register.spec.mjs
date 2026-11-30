@@ -309,7 +309,7 @@ test("a refund is linked to the purchase it refunds; one over what's left of it 
   // …and refused by the server, which records nothing.
   await ok.click();
   await expect(dlg).toHaveCount(0);
-  const refusal = "That purchase was $25.00 and $7.00 is already refunded — a $20.00 refund is more than what's left";
+  const refusal = "That purchase was $25.00 and $7.00 is already refunded — a $20.00 refund is more than what's left.";
   await expect(page.locator("#rcErr")).toHaveText(refusal);
   await expect(toast(page)).toContainText(refusal);
   await expect(unmatchedHeading(page)).toHaveText("On the statement, not in the books — 1");

@@ -347,7 +347,7 @@ test.describe("your own sign-in email", () => {
       // A wrong one: the server's answer by the field, still signed in, nothing changed.
       await current.fill("not my password at all");
       await page.locator("#userSubmit").click();
-      await expect(page.locator("#userCurrentError")).toHaveText("The current password is not right.");
+      await expect(page.locator("#userCurrentError")).toHaveText("The current password isn't right.");
       await expect(menu(page)).toBeVisible();
       expect((await userByEmail(api, D.email)).id).toBe(D.id);
       // The right one: saved.

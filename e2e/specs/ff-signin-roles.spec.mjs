@@ -112,7 +112,7 @@ test("Security: turning two-step sign-in on asks for the current password — a 
     await password.fill("not-" + u.password);
     await page.locator("#tfa-verify-code").fill((await freshTotp(secret)).code);
     await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
-    await expect(passwordError).toHaveText("The current password is not right.");
+    await expect(passwordError).toHaveText("The current password isn't right.");
     await expect(passwordError).toBeVisible();
     await expect(password).toHaveAttribute("aria-invalid", "true");
     await expect(password).toBeFocused();

@@ -417,7 +417,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "setTransferReceived", status: 409, body: { status: "error", message: "That month is closed" } });
   btn(card("T2", "dtf"), ".rtRecv").click();
   await wait(() => of("setTransferReceived").length === 1); await lastIdle();
-  ok("a refused Mark transfer received shows the reason and leaves the card waiting", toasts.some(t => t.m === "That month is closed" && t.err) && !!btn(card("T2", "dtf"), ".rtRecv") && of("getRunQueue").length === 1);
+  ok("a refused Mark transfer received shows the reason and leaves the card waiting", toasts.some(t => t.m === "Couldn't mark the transfer received: That month is closed" && t.err) && !!btn(card("T2", "dtf"), ".rtRecv") && of("getRunQueue").length === 1);
   sent.length = 0; toasts.length = 0; asked.length = 0;
   btn(card("T2", "dtf"), ".rtRecv").click();
   await wait(() => of("setTransferReceived").length === 1); await lastIdle();
@@ -429,7 +429,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "setTransfersApplied", status: 400, body: { status: "error", message: "Line item not found" } });
   btn(card("T3", "dtf"), ".rtApply").click();
   await wait(() => of("setTransfersApplied").length === 1); await lastIdle();
-  ok("a refused Mark transfers applied shows the reason and leaves the card", toasts.some(t => t.m === "Line item not found" && t.err) && !!card("T3", "dtf") && of("getRunQueue").length === 0);
+  ok("a refused Mark transfers applied shows the reason and leaves the card", toasts.some(t => t.m === "Couldn't mark the transfers applied: Line item not found" && t.err) && !!card("T3", "dtf") && of("getRunQueue").length === 0);
   sent.length = 0; toasts.length = 0; asked.length = 0;
   btn(card("T3", "dtf"), ".rtApply").click();
   await wait(() => of("setTransfersApplied").length === 1); await lastIdle();
@@ -440,7 +440,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "makeTransferLine", status: 409, body: { status: "error", message: "That month is closed" } });
   btn(card("T1", "dtf"), ".rtMake").click();
   await wait(() => of("makeTransferLine").length === 1); await lastIdle();
-  ok("a refusal from the server is shown as an error and the card stays", asked[0] === "Mark this line made? Consumes the blank and the transfer applications." && toasts.some(t => t.m === "That month is closed" && t.err) && !!card("T1", "dtf") && of("getRunQueue").length === 0);
+  ok("a refusal from the server is shown as an error and the card stays", asked[0] === "Mark this line made? Consumes the blank and the transfer applications." && toasts.some(t => t.m === "Couldn't mark the line made: That month is closed" && t.err) && !!card("T1", "dtf") && of("getRunQueue").length === 0);
   sent.length = 0; toasts.length = 0;
   btn(card("T1", "dtf"), ".rtMake").click();
   await wait(() => of("makeTransferLine").length === 1); await lastIdle();
@@ -467,7 +467,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const startBtn = btn(card("S1", "screenprint"), ".roDecStart");
   startBtn.click();
   await wait(() => of("setDecorationStarted").length === 1); await lastIdle();
-  ok("a refused Start shows the reason, leaves the button usable and does not refresh", toasts.some(t => t.m === "Line item not found" && t.err) && startBtn.disabled === false && of("getRunQueue").length === 0 && !!card("S1", "screenprint"));
+  ok("a refused Start shows the reason, leaves the button usable and does not refresh", toasts.some(t => t.m === "Couldn't start it: Line item not found" && t.err) && startBtn.disabled === false && of("getRunQueue").length === 0 && !!card("S1", "screenprint"));
   sent.length = 0; toasts.length = 0; asked.length = 0;
   answer = false;
   btn(card("S1", "screenprint"), ".roDecMake").click();
@@ -488,7 +488,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "makeDecoratedLine", status: 409, body: { status: "error", message: "That month is closed" } });
   btn(card("M1", "sublimation"), ".roDecMake").click();
   await wait(() => of("makeDecoratedLine").length === 1); await lastIdle();
-  ok("a refused Mark made shows the reason and leaves the card", toasts.some(t => t.m === "That month is closed" && t.err) && !!card("M1", "sublimation") && of("getRunQueue").length === 0);
+  ok("a refused Mark made shows the reason and leaves the card", toasts.some(t => t.m === "Couldn't mark the line made: That month is closed" && t.err) && !!card("M1", "sublimation") && of("getRunQueue").length === 0);
   sent.length = 0; toasts.length = 0;
   btn(card("V1", "vinyl"), ".roDecUndo").click();
   await wait(() => of("setDecorationStarted").length === 1); await lastIdle();
@@ -501,7 +501,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   q(".admin-modal [data-modal-close]").click();
   scripted.push({ action: "getGangSheet", status: 500, body: { status: "error", message: "Gang sheet is unavailable" } });
   q("#rtGang").click();
-  ok("a failure to read it is shown as an error and no window opens", await wait(() => toasts.some(t => t.m === "Gang sheet is unavailable" && t.err)) && !q(".admin-modal"));
+  ok("a failure to read it is shown as an error and no window opens", await wait(() => toasts.some(t => t.m === "Couldn't load the gang sheet: Gang sheet is unavailable" && t.err)) && !q(".admin-modal"));
 
   console.log("\n=== The pictures on a card ===");
   const holder = d.createElement("div");

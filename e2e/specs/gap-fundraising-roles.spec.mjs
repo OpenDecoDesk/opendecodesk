@@ -100,7 +100,7 @@ async function expectShopRow(row, { paidOut, owed }) {
   await expect(cells.nth(5)).toHaveText(paidOut);
   await expect(cells.nth(6)).toHaveText(owed);
 }
-// What a role that may look but not pay sees: the report, its order, Export CSV, no Record payout and the note.
+// What a role that may look but not pay sees: the report, its order, Download CSV, no Record payout and the note.
 async function expectReportWithoutPayout(page, shop) {
   const row = await openReport(page, shop);
   await expectShopRow(row, { paidOut: "—", owed: "$2.00" });
@@ -109,7 +109,7 @@ async function expectReportWithoutPayout(page, shop) {
   await expect(page.getByRole("button", { name: "Record payout…" })).toHaveCount(0);
   await expect(page.locator("#frResults")).toContainText(NEEDS_EXPENSES);
   await expect(page.locator("#frOrders tbody tr", { hasText: shop.order.orderId })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Export CSV" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download CSV" })).toBeVisible();
   await expect(page.locator("#frPayouts")).toContainText("No payouts in this range.");
 }
 
@@ -249,7 +249,7 @@ test("Read only: reads the report and exports it, sees the shop's Fundraiser gre
     expect(await reportItems(vp)).toContain("fundraising");
     await expectReportWithoutPayout(vp, shop);
     const download = vp.waitForEvent("download");
-    await vp.getByRole("button", { name: "Export CSV" }).click();
+    await vp.getByRole("button", { name: "Download CSV" }).click();
     expect((await download).suggestedFilename()).toBe(`fundraising-${shop.orgId}-${yearStart()}-to-${utcToday()}.csv`);
 
     // The shop form opens to read: the Fundraiser section shows what is set, every field greyed out, no Save.

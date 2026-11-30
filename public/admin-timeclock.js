@@ -45,7 +45,7 @@
           <label class="cust-field"><span>Person</span><select id="tsUser"><option value="">Everyone</option></select></label>
           <button type="button" class="admin-btn admin-btn-secondary" id="tsThisWeek" data-perm-keep>This week</button>
           <button type="button" class="admin-btn admin-btn-secondary" id="tsLastWeek" data-perm-keep>Last week</button>
-          <button type="button" class="admin-btn admin-btn-secondary" id="tsCsv" data-perm-keep disabled>Export CSV</button>
+          <button type="button" class="admin-btn admin-btn-secondary" id="tsCsv" data-perm-keep disabled>Download CSV</button>
         </form>
         <div class="gc-totals" id="tsTotals" aria-live="polite"></div>
         <h3 class="cust-h">By person and day</h3>

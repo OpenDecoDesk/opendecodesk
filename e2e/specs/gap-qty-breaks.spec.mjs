@@ -273,6 +273,8 @@ test("the shop shows the break table after Publish, and the cart's prices drop a
 
   // Publish, from Manage catalog's row for the shop.
   await openAdmin(page, "catalog");
+  // Manage catalog draws its shops 50 at a time (by ID): the Search box finds this one among however many there are.
+  await page.getByRole("searchbox", { name: "Search" }).fill(shop.orgId);
   const row = page.locator("main tr", { hasText: shop.orgId });
   await expect(row).toContainText("Unpublished changes");
   await row.getByRole("button", { name: "Publish" }).click();

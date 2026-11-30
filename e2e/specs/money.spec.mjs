@@ -25,7 +25,7 @@ test("Home shows a new order under New, and under Paid once it is paid", async (
   expect(order.total).toBe("20.00");
 
   await freshAdmin(page, "home");
-  await expect(page.getByRole("heading", { name: "Dashboard", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
   // The step cards link to each step's list.
   await page.getByRole("link", { name: /^New \d+ Waiting for payment/ }).click();
   await expect(page).toHaveURL(/#home\/new$/);

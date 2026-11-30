@@ -620,7 +620,7 @@
       const k = b.dataset.bdMenu; closeMenu();
       if (k === "open") openOrder(orgId, orderId);
       else if (k === "run") openInRunOrder(orgId, orderId);
-      else if (k === "copy") { try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId), () => showToast("Couldn't copy.", true)); } catch (er) { showToast("Couldn't copy.", true); } if (card.isConnected) card.focus(); }
+      else if (k === "copy") { try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId + "."), () => showToast("Couldn't copy.", true)); } catch (er) { showToast("Couldn't copy.", true); } if (card.isConnected) card.focus(); }
     });
     m.addEventListener("keydown", (e) => {
       const i = btns.indexOf(document.activeElement);
@@ -778,7 +778,7 @@
       S.view = pickView(keep);
       drawViewSelect(); drawFilters(); draw();
       await loadAll();
-    } })).catch(e => showToast((e && e.message) || "Couldn't load the board views", true));
+    } })).catch(e => showToast((e && e.message) || "Couldn't load the board views.", true));
   }
   function hashFor(view) { return PAGE + (view && !view.local && (view.key || view.id) && !view.isDefault ? "/" + encodeURIComponent(view.key || view.id) : ""); }
   async function switchView(want) {

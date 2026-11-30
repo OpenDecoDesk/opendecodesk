@@ -480,7 +480,7 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     ok("…logged as 'Pickup email sent again'", audits("order.pickup_email_resent").length === 1 && aw.eval('AUDIT_ACTION_LABELS["order.pickup_email_resent"]') === "Pickup email sent again");
     toasts.length = 0;
     await aw.resendPickupEmail_("club", "PU-2"); await pause(50);
-    ok("an order not marked ready: the server refuses and the page says why", toasts.some(x => x.bad && x.m === "Could not send the pickup email: Mark the order Ready for pickup first."));
+    ok("an order not marked ready: the server refuses and the page says why", toasts.some(x => x.bad && x.m === "Couldn't send the pickup email: Mark the order Ready for pickup first."));
 
     // The switch off: marking ready sends nothing.
     global.__mails.length = 0;

@@ -217,9 +217,9 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     /const costs = adminSeesBlankCosts_\(\);/.test(hist) && /\$\{costs \? `<th[^`]*>Unit cost<\/th>` : ""\}/.test(hist) && /adminMoneyOr_\(m\.unitCost\)/.test(hist) && !/Number\(m\.unitCost\)\.toFixed/.test(hist));
   const bto = cut("async function renderBlanksToOrder", "function freeShipHeaderHtml_");
   ok("Blanks to order: Price, Cost, totals and free-shipping progress only for costs.view or Edit there",
-    /const costs = adminCan_\("costs\.view"\) \|\| adminCan_\("inventory\.blankorder", "edit"\);/.test(bto) && /\$\{costs \? `<th style="\$\{th\}\$\{num\}">Price<\/th>/.test(bto) &&
+    /const costs = adminCan_\("costs\.view"\) \|\| adminCan_\("inventory\.blankorder", "edit"\);/.test(bto) && /\$\{costs \? `<th class="admin-th" style="\$\{num\}">Price<\/th>/.test(bto) &&
     /\$\{s\.vendor && costs \? freeShipHeaderHtml_\(s, si\) : ""\}/.test(bto) && /\$\{costs \? `<strong>Total \$\{money\(t\.grandCost\)\}<\/strong>` : ""\}/.test(bto));
-  ok("the product form's 'Suggest from blank prices' only for whoever is sent blank costs", /\$\{adminSeesBlankCosts_\(\) \? `<button type="button" class="admin-btn" id="cgSuggest"/.test(adminJs) &&
+  ok("the product form's 'Suggest from blank prices' only for whoever is sent blank costs", /\$\{adminSeesBlankCosts_\(\) \? `<button type="button" class="admin-btn admin-btn-secondary" id="cgSuggest"/.test(adminJs) &&
     /if \(suggestBtn\) suggestBtn\.onclick/.test(adminJs));
 
   // ---- 4. The Blanks toolbar: what leads only to changes is Edit's ----------------------------------------------------

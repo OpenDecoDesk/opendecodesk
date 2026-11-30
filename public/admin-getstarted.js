@@ -505,7 +505,7 @@
             <label class="wiz-field" for="gsTaxMode">Your prices<select class="wiz-input" id="gsTaxMode"><option value="inclusive"${t.taxMode !== "exclusive" ? " selected" : ""}>include sales tax</option><option value="exclusive"${t.taxMode === "exclusive" ? " selected" : ""}>have sales tax added on top</option></select></label>
             ${us ? `<div><strong style="font-size:14px;">Do you collect in other states?</strong> <span class="wiz-note">Add each state and its rate.</span>
               <div id="gsTaxStates">${t.states.map(row).join("")}</div>
-              <button type="button" class="admin-btn admin-btn-secondary" id="gsTaxAdd">＋ Add a state</button></div>` : ""}
+              <button type="button" class="admin-btn admin-btn-secondary" id="gsTaxAdd">+ Add a state</button></div>` : ""}
           </div>`,
         collect() {
           const sel = document.querySelector('input[name="gsTaxCollect"]:checked');
@@ -601,7 +601,7 @@
       return {
         html: `${L.machines.length ? `<div><strong style="font-size:14px;">Your machines now:</strong> ${esc(L.machines.map(m => m.name).join(", "))}</div>` : `<div class="wiz-note">You have no machines yet.</div>`}
           <div id="gsMachines">${rows.map(row).join("")}</div>
-          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsMachineAdd">＋ Add a machine</button></div>
+          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsMachineAdd">+ Add a machine</button></div>
           <p class="wiz-note" style="margin:0;">Machines are added when you apply. Needles, hoops and the rest are on the <a href="#machines" target="_blank" rel="noopener">Machines</a> page.</p>`,
         collect() {
           // Heads left empty is 1; anything typed (0 included) is kept as typed, for check() to refuse.
@@ -658,7 +658,7 @@
           <h3 style="font-size:16px;margin:6px 0 0;">Usual hours for each person and machine</h3>
           ${L.capacityResources.length ? `<div class="wiz-note">On the calendar now: ${esc(L.capacityResources.map(r => r.name).join(", "))}.</div>` : ""}
           <div id="gsRes" style="display:flex;flex-direction:column;gap:8px;">${res.map(rrow).join("")}</div>
-          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsResAdd">＋ Add a person or machine</button></div>`,
+          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsResAdd">+ Add a person or machine</button></div>`,
         collect() {
           const typeMinutes = {};
           document.querySelectorAll("[data-tm]").forEach(r => { typeMinutes[r.dataset.tm] = { setup: Number(r.querySelector("[data-tm-setup]").value) || 0, perPiece: Number(r.querySelector("[data-tm-piece]").value) || 0 }; });

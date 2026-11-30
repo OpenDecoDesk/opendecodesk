@@ -41,7 +41,7 @@ refused — delete the old record in the Cloudflare dashboard first.
 
 ## Adding a shop
 
-In the admin: **Manage catalog → ＋ New shop setup** (managers). A guided setup asks one question per
+In the admin: **Manage catalog → + New shop setup** (managers). A guided setup asks one question per
 screen, with the steps down the side, and saves as it goes, so you can stop and resume (**Resume shop
 setup**):
 
@@ -49,7 +49,7 @@ setup**):
    payment, an order deadline and the shop's look. The web address is one word of lowercase letters
    and numbers; `www`, `api`, `images`, `mail`, `admin`, `all` and your own admin subdomain can't be
    used, nor one another shop has.
-2. **Products:** pick blanks (or ＋ Enter a blank), then for each product its colors, decoration,
+2. **Products:** pick blanks (or + Enter a blank), then for each product its colors, decoration,
    designs, sizes and prices, and name and details.
 3. **Check everything**, then **Go live** — the shop is ready and published.
 

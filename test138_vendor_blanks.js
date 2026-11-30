@@ -227,7 +227,7 @@ const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
   d.getElementById("vbApply").click();
   ok("clicking Create / apply swaps the review for a progress view at once — the button is gone, so it can't be clicked twice",
     !!d.getElementById("vbWork") && !d.getElementById("vbApply") && !!d.getElementById("vbBarFill") && /Saving 2 styles/.test(d.getElementById("vbWork").textContent));
-  ok("…the ✕ is hidden while it works", d.querySelector("[data-modal-close]").style.visibility === "hidden");
+  ok("…the ✕ is hidden while it works", d.querySelector(".admin-modal [data-modal-close]").style.visibility === "hidden");
   d.getElementById("vbStep").dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   ok("…and Escape doesn't close it", !!d.getElementById("vbWork"));
   const seenSteps = new Set([d.getElementById("vbStep").textContent]);
@@ -399,11 +399,11 @@ const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
   d.getElementById("vbApply").click();
   for (let i = 0; i < 300 && !d.getElementById("vbBack"); i++) await new Promise(res => setTimeout(res, 10));
   ok("a failed save stops with the server's message and says nothing was saved", /Server down/.test(d.getElementById("vbWork").textContent) && /Nothing was saved/.test(d.getElementById("vbWork").textContent) &&
-    d.querySelector("[data-modal-close]").style.visibility === "");
+    d.querySelector(".admin-modal [data-modal-close]").style.visibility === "");
   d.getElementById("vbBack").click();
   ok("…Back to review brings the review back to try again", !!d.querySelector(".vb-card") && !!d.getElementById("vbApply") && !d.getElementById("vbApply").disabled);
   w.__failApply = false;
-  for (let i = 0; i < 50 && d.querySelector("[data-modal-close]"); i++) { d.querySelector("[data-modal-close]").click(); }
+  for (let i = 0; i < 50 && d.querySelector(".admin-modal [data-modal-close]"); i++) { d.querySelector(".admin-modal [data-modal-close]").click(); }
 
   console.log("\n=== The review window: a tick never redraws; select-all; downloads without a folder ===");
   w._blanksAll = JSON.parse(JSON.stringify(await lib.getAllBlanks(d1)));

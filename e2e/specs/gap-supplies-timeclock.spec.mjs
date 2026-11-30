@@ -128,7 +128,7 @@ test("Inventory → Supplies: a new supply, Receive at a cost (the average follo
   await expect(page.locator("#supUsage")).not.toContainText("Loading…");
 
   // New supply: a name is needed; then it starts at zero, at or under its reorder level (Low).
-  await page.getByRole("button", { name: "＋ New supply" }).click();
+  await page.getByRole("button", { name: "+ New supply" }).click();
   let dlg = dialog(page, "New supply");
   await expect(dlg).toContainText("Start it at zero");
   await dlg.getByRole("button", { name: "Add supply" }).click();
@@ -250,7 +250,7 @@ test("Inventory → Supplies: a new supply, Receive at a cost (the average follo
 
   // A second supply, renamed and then no longer used: hidden unless asked for, kept with its (empty) history.
   const other = uniq("Example bobbins"), renamed = other.replace("Example", "Prewound");
-  await page.getByRole("button", { name: "＋ New supply" }).click();
+  await page.getByRole("button", { name: "+ New supply" }).click();
   dlg = dialog(page, "New supply");
   await dlg.getByLabel("Name").fill(other);
   await dlg.getByLabel("Kind").selectOption({ label: "Bobbins" });
@@ -289,7 +289,7 @@ test("How supplies are used: the rules are checked, saved and listed; a product'
   await expect(save).toBeDisabled();
 
   // Rule 1: the backing, embroidery, any product, half a yard a piece.
-  await box.getByRole("button", { name: "＋ Add a rule" }).click();
+  await box.getByRole("button", { name: "+ Add a rule" }).click();
   let r = box.locator("tbody tr").nth(before);
   await r.locator('select[data-f="supplyId"]').selectOption({ label: S.supply + " (yard)" });
   await r.locator('select[data-f="decorationType"]').selectOption({ label: "Embroidery" });
@@ -297,7 +297,7 @@ test("How supplies are used: the rules are checked, saved and listed; a product'
   await r.locator('input[data-f="perPiece"]').fill("0.5");
   await expect(save).toBeEnabled();
   // Rule 2: the same backing, any type, only the heavy cap — 1.25 a piece.
-  await box.getByRole("button", { name: "＋ Add a rule" }).click();
+  await box.getByRole("button", { name: "+ Add a rule" }).click();
   r = box.locator("tbody tr").nth(before + 1);
   await r.locator('select[data-f="supplyId"]').selectOption({ label: S.supply + " (yard)" });
   await r.locator('input[data-f="productId"]').fill(S.capB.productId);
@@ -309,7 +309,7 @@ test("How supplies are used: the rules are checked, saved and listed; a product'
   await expect(box.locator("#supUErr")).toHaveText(`Rule ${before + 2}: amounts are numbers of 0 or more (up to 3 decimals).`);
   // A third rule the same as the first: the server refuses it, nothing is saved.
   await r.locator('input[data-f="perPiece"]').fill("1.25");
-  await box.getByRole("button", { name: "＋ Add a rule" }).click();
+  await box.getByRole("button", { name: "+ Add a rule" }).click();
   r = box.locator("tbody tr").nth(before + 2);
   await r.locator('select[data-f="supplyId"]').selectOption({ label: S.supply + " (yard)" });
   await r.locator('select[data-f="decorationType"]').selectOption({ label: "Embroidery" });
@@ -602,7 +602,7 @@ test("Settings → Timesheets: the entries fixed to a Chicago evening, the day's
   // CSV: the sheet and the entries.
   const files = [];
   page.on("download", (dl) => files.push(dl));
-  await tsPage.getByRole("button", { name: "Export CSV" }).click();
+  await tsPage.getByRole("button", { name: "Download CSV" }).click();
   await expect.poll(() => files.length).toBe(2);
   const byName = Object.fromEntries(await Promise.all(files.map(async f => [f.suggestedFilename(), fs.readFileSync(await f.path(), "utf8")])));
   expect(Object.keys(byName).sort()).toEqual([`timesheet-${DAY}-to-${DAY}-entries.csv`, `timesheet-${DAY}-to-${DAY}.csv`]);

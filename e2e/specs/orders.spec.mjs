@@ -1,5 +1,5 @@
 // Admin → Orders: a shop's orders list, its order windows, fulfillment stages, payments, editing, Local sale,
-// bulk actions, filters (the Orders page has no search box: shop, date range and the Include boxes are its filters),
+// bulk actions, filters (shop, date range, the Include boxes, and a Search box over the orders loaded),
 // invoice PDF, void, the no-Shippo state — and what the Production and Read only roles may do there.
 // Every test makes its own shop (makeShop) and its own orders on that shop's page (placeOrder), and only
 // ever looks at that shop's orders: other specs place orders on the same install at the same time.
@@ -477,9 +477,10 @@ test("bulk: ✉ Send verification for 22 orders goes as two requests, and the to
   expect((await api("listDesignVerifications", { org: shop.orgId })).verifications).toHaveLength(22);
 });
 
-test("filters: the date range, Include cancelled and All shops decide which orders show", async ({ page, api }) => {
+test("filters: the date range, Include cancelled, Search and All shops decide which orders show", async ({ page, api }) => {
   const shop = await makeShop(api, { prefix: "flt", products: [{ name: "Sample Tee", price: 20 }] });
-  const keep = await placeOrder(page, shop, { customer: uniq("Kim Kept") });
+  const keepName = uniq("Kim Kept");
+  const keep = await placeOrder(page, shop, { customer: keepName });
   const gone = await placeOrder(page, shop, { customer: uniq("Gil Gone") });
   // Cancel the second order's only line: the whole order counts as cancelled.
   await ordersPage(page, shop);
@@ -504,10 +505,33 @@ test("filters: the date range, Include cancelled and All shops decide which orde
   await page.getByRole("textbox", { name: "To" }).dispatchEvent("change");
   await expect(orderRow(page, keep.orderId)).toBeVisible();
 
-  // All shops: the same order, among every shop's.
+  // Search: filters the orders loaded (customer, order #, email or item), together with the include boxes, and says
+  // how many of them match; nothing matching says so.
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await expect(search).toHaveAttribute("aria-describedby", "ordQCount");
+  await page.getByRole("checkbox", { name: "Include cancelled" }).check();
+  await expect(orderRow(page, gone.orderId)).toBeVisible();
+  await search.fill(keepName);
+  await expect(orderRow(page, gone.orderId)).toHaveCount(0);
+  await expect(orderRow(page, keep.orderId)).toBeVisible();
+  await expect(page.locator("#ordQCount")).toHaveText(/^1 of \d+ shown$/);
+  await search.fill(gone.orderId);
+  await expect(orderRow(page, gone.orderId)).toBeVisible();
+  await expect(orderRow(page, keep.orderId)).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Include cancelled" }).uncheck();
+  await expect(page.locator("#adminPanel")).toContainText("Nothing matches.");
+  await search.fill("");
+  await expect(orderRow(page, keep.orderId)).toBeVisible();
+  await expect(page.locator("#ordQCount")).not.toContainText("shown");
+
+  // All shops: the same order, among every shop's — and the search works there too.
   await page.getByRole("combobox", { name: "Shop" }).selectOption({ label: "All shops" });
   await expect(page).toHaveURL(/#orders\/all$/);
   await expect(page.locator(`[data-order="${keep.orderId}"]`).first()).toBeVisible();
+  await search.fill(keep.orderId);
+  await expect(page.locator("#adminPanel tr[data-order]")).toHaveCount(1);
+  await expect(page.locator(`[data-order="${keep.orderId}"]`).first()).toBeVisible();
+  await search.fill("");
 });
 
 // ---- what other roles may do here ------------------------------------------------------------------------
@@ -523,7 +547,7 @@ test("Production sees a shop's orders but no payment, edit or void buttons, and 
   await ordersPage(prod, shop);
   await expect(orderRow(prod, id)).toBeVisible();
   const cell = actionCell(prod, id);
-  await expect(cell).toContainText("Not paid");
+  await expect(cell).toContainText("Unpaid");
   await expect(cell.locator(".oa-primary")).toHaveCount(0);
   const pmenu = await openOrderMenu(prod, cell);
   for (const name of ["Mark as paid", "Edit items", "💰 Payments", "💰 Payments…", "Void…", "+ Rush…", "Cancel a line"]) await expect(pmenu.getByRole("menuitem", { name, exact: true })).toHaveCount(0);
@@ -601,8 +625,8 @@ test("Void… needs a reason and the user's own password again, then keeps the o
   await ordersPage(page, shop);
   await orderAction(page, actionCell(page, id), "Void…");
   await expect(page.getByText("⚠ Void this order?")).toBeVisible();
-  await page.locator("#delReason").fill("Duplicate order from the e2e suite");
-  await page.locator("#delConfirm").click();
+  await page.locator("#cmReason").fill("Duplicate order from the e2e suite");
+  await page.locator("#cmOk").click();
   const who = page.getByRole("dialog", { name: "Confirm it's you to void " + id });
   await expect(who).toBeVisible();
   const owner = user("owner");
@@ -632,7 +656,7 @@ test("Ship on a paid order with an address says plainly that carrier shipping is
   const ship = orderRow(page, id).locator("[data-tracking-td]").getByRole("button", { name: "Ship" });
   await expect(ship).toBeVisible();
   await ship.click();
-  await expect(toast(page)).toContainText("Could not fetch rates: Shipping not configured");
+  await expect(toast(page)).toContainText("Couldn't fetch rates: Shipping not configured");
   // Nothing was bought: the button is back, and no tracking number appeared.
   await expect(orderRow(page, id).locator("[data-tracking-td]").getByRole("button", { name: "Ship" })).toBeEnabled();
   await expect(stageCell(page, id, "shippedAt")).toHaveCount(0);   // not shipped: no Shipped row in its Key dates

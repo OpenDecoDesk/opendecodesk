@@ -475,7 +475,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
 
   console.log("\n=== The per-order table ===");
   const orderRows = () => qa("#frOrders tbody tr");
-  ok("headed “Orders (4)”, with Export CSV", /^Orders \(4\)$/.test(text(q("#frResults h3"))) && text(q("#frResults button[data-admin-action='fundraisingExportCsv_']")) === "Export CSV");
+  ok("headed “Orders (4)”, with Download CSV", /^Orders \(4\)$/.test(text(q("#frResults h2"))) && text(q("#frResults button[data-admin-action='fundraisingExportCsv_']")) === "Download CSV");
   ok("columns: Date, Order #, Shop, Customer, Pieces, Sales, Raised", same(qa("#frOrders thead th").map(th => th.textContent), ["Date", "Order #", "Shop", "Customer", "Pieces", "Sales", "Raised"]));
   const rowIds = () => orderRows().map(tr => text(tr.children[1]));
   ok("one row an order, in the server's order: the paid ones sold in 2024 (not the unpaid one, not last year's)",
@@ -511,7 +511,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await generate(null, null, "plain");
   ok("a shop with nothing to show: the empty table says how to set one up, with no totals row", text(shopRows()[0]) === "No shop has a fundraiser, and none raised or paid out anything in this range. Set one up on a shop's Edit page (Manage catalog → the shop → Edit)." &&
     shopRows()[0].children[0].getAttribute("colspan") === "8" && !q("#frShops tfoot"));
-  ok("…“Orders (0)”, no Export CSV, and the orders table says none raised anything", /^Orders \(0\)$/.test(text(q("#frResults h3"))) && !q("#frResults button[data-admin-action='fundraisingExportCsv_']") &&
+  ok("…“Orders (0)”, no Export CSV, and the orders table says none raised anything", /^Orders \(0\)$/.test(text(q("#frResults h2"))) && !q("#frResults button[data-admin-action='fundraisingExportCsv_']") &&
     text(orderRows()[0]) === "No paid order raised anything in this range." && orderRows()[0].children[0].getAttribute("colspan") === "7");
   ok("…and “No payouts in this range.”", /Payouts to the group \(0\)/.test(results().textContent) && text(payRows()[0]) === "No payouts in this range.");
   reset();
@@ -665,7 +665,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("a refusal with no message: “The payout wasn't saved.”", pErr() === "The payout wasn't saved.");
   scripted.push({ action: "recordFundraiserPayout", throws: "offline" });
   reset(); await save();
-  ok("the server out of reach: “Could not reach the server.”", pErr() === "Could not reach the server." && m.querySelector("#frpSave").disabled === false);
+  ok("the server out of reach: “Couldn't reach the server.”", pErr() === "Couldn't reach the server." && m.querySelector("#frpSave").disabled === false);
   { // The session ended and nobody signed in again.
     const login = w.adminLogin; w.adminLogin = async () => null; w.eval('adminKey = "";');
     reset(); await save();
@@ -732,7 +732,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "listAccounts", status: 500, body: { status: "error", message: "Accounts <down>" } });
   reset();
   await w.showFundraiserPayoutModal_("club");
-  ok("the accounts can't be had: their message, and no window", lastToast().m === "Accounts <down>" && lastToast().err && !modal());
+  ok("the accounts can't be had: their message, and no window", lastToast().m === "Couldn't load your accounts: Accounts <down>" && lastToast().err && !modal());
   d1._raw.run("UPDATE accounts SET active = 0");
   w.eval("_accountsCache = null;");
   reset();

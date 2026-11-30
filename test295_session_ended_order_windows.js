@@ -83,7 +83,7 @@ const EXPIRED = "Session expired — please log in again.";
   d.getElementById("cmOk").click();
   let asked = await signIn();
   ok("Cancel item: an ended session opens the sign-in box, with the window still open behind it and the reason in it", asked && !!confirmWin() &&
-    d.getElementById("cmReason").value === "Ordered twice — same as the one before" && toasts.every(t => !/Cancel failed/.test(t)));
+    d.getElementById("cmReason").value === "Ordered twice — same as the one before" && toasts.every(t => !/Couldn't cancel the item/.test(t)));
   await acting; await tick();
   let sent = sentOf("cancelLineItem");
   ok("…after signing in, the same cancel is sent again, unchanged", sent.length === 2 && same(sent[0], sent[1]) && sent[1].sheetRow === 41 && sent[1].reason === "Ordered twice — same as the one before" && !!sent[1].at);
@@ -111,7 +111,7 @@ const EXPIRED = "Session expired — please log in again.";
   d.getElementById("cmReason").value = "Out of stock";
   d.getElementById("cmOk").click();
   await wait(() => (d.getElementById("cmSubmitErr") || {}).textContent);
-  ok("Cancel item, any other refusal: shown in the window, which stays open with the reason", !!confirmWin() && d.getElementById("cmSubmitErr").textContent === "Cancel failed: That month is closed." &&
+  ok("Cancel item, any other refusal: shown in the window, which stays open with the reason", !!confirmWin() && d.getElementById("cmSubmitErr").textContent === "Couldn't cancel the item: That month is closed." &&
     d.getElementById("cmSubmitErr").style.display !== "none" && d.getElementById("cmReason").value === "Out of stock" && !signInBox());
   d.getElementById("cmCancel").click();
   await acting;
@@ -136,12 +136,12 @@ const EXPIRED = "Session expired — please log in again.";
   await wait(confirmWin);
   d.getElementById("cmOk").click();
   asked = await signIn();
-  ok("Mark as paid: an ended session opens the sign-in box, with the window still open behind it", asked && !!confirmWin() && toasts.every(t => !/Could not mark as paid/.test(t)));
+  ok("Mark as paid: an ended session opens the sign-in box, with the window still open behind it", asked && !!confirmWin() && toasts.every(t => !/Couldn't mark as paid/.test(t)));
   await acting; await tick();
   sent = sentOf("markPaidManual");
   ok("…after signing in, the same request is sent again with the same key, so the payment is booked once", sent.length === 2 && same(sent[0], sent[1]) && /^[0-9a-f]{32}$/.test(sent[1].requestId) &&
     sent[1].orderId === "ORD-7" && !!sent[1].at);
-  ok("…and the window closes as done", !confirmWin() && !toasts.some(t => /Could not/.test(t)));
+  ok("…and the window closes as done", !confirmWin() && !toasts.some(t => /Couldn't/.test(t)));
 
   signedIn(); reset(); expire.markPaidManual = 1;
   acting = w.markOrderPaid("acme", "ORD-8");
@@ -165,7 +165,7 @@ const EXPIRED = "Session expired — please log in again.";
   d.getElementById("cmOk").click();
   await wait(() => (d.getElementById("cmSubmitErr") || {}).textContent);
   ok("Mark as paid, any other refusal: shown in the window, which stays open (and nobody is signed out)", !!confirmWin() &&
-    d.getElementById("cmSubmitErr").textContent === "Could not mark as paid: Your role can't do this. Ask an admin." && !signInBox() && w.eval("adminKey") === "cookie");
+    d.getElementById("cmSubmitErr").textContent === "Couldn't mark as paid: Your role can't do this. Ask an admin." && !signInBox() && w.eval("adminKey") === "cookie");
   d.getElementById("cmCancel").click();
   await acting;
   ok("…a second order can be marked while nothing is on its way (the double-click guard was let go)", await (async () => { reset(); const again = w.markOrderPaid("acme", "ORD-9");
@@ -193,7 +193,7 @@ const EXPIRED = "Session expired — please log in again.";
   record();
   asked = await signIn();
   ok("Local sale: an ended session opens the sign-in box, with the window still open behind it and everything typed in it", asked && !!form() && d.getElementById("lsName").value === "Walk-in Pat" &&
-    d.getElementById("lsQty").value === "3" && toasts.every(t => !/Could not record/.test(t)));
+    d.getElementById("lsQty").value === "3" && toasts.every(t => !/Couldn't record/.test(t)));
   await acting; await tick();
   sent = sentOf("createLocalSale");
   ok("…after signing in, the same sale is sent again with the same key, so one order is made", sent.length === 2 && same(sent[0], sent[1]) && /^[0-9a-f]{32}$/.test(sent[1].requestId) &&
@@ -221,8 +221,8 @@ const EXPIRED = "Session expired — please log in again.";
   refuse = { action: "createLocalSale", status: 400, message: "That month is closed." };
   record();
   await wait(saleErr);
-  ok("Local sale, any other refusal: shown in the window, which stays open with what was typed", !!form() && saleErr() === "Could not record local sale: That month is closed." &&
-    d.getElementById("lsName").value === "Walk-in Lee" && !signInBox() && !toasts.some(t => /Could not record/.test(t)));
+  ok("Local sale, any other refusal: shown in the window, which stays open with what was typed", !!form() && saleErr() === "Couldn't record local sale: That month is closed." &&
+    d.getElementById("lsName").value === "Walk-in Lee" && !signInBox() && !toasts.some(t => /Couldn't record/.test(t)));
   record();
   await acting; await tick();
   sent = sentOf("createLocalSale");
@@ -238,7 +238,7 @@ const EXPIRED = "Session expired — please log in again.";
   drop = 2;
   record();
   await wait(saleErr);
-  ok("…and when the server can't be reached at all, the window stays open saying so", !!form() && saleErr() === "Could not reach the server." && d.getElementById("lsName").value === "Walk-in Kim");
+  ok("…and when the server can't be reached at all, the window stays open saying so", !!form() && saleErr() === "Couldn't reach the server." && d.getElementById("lsName").value === "Walk-in Kim");
   form().querySelector(".admin-pass-cancel").click();
   await acting;
 

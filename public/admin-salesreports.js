@@ -66,7 +66,7 @@
         ${withShop ? `<label class="cust-field"><span>Shop</span><select class="sr-org"><option value="">All shops</option>${shops.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === view.org ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}</select></label>` : ""}
         ${extra || ""}
         <button type="submit" class="admin-btn">Show</button>
-        <button type="button" class="admin-btn admin-btn-secondary sr-csv" data-perm-keep disabled>Export CSV</button>
+        <button type="button" class="admin-btn admin-btn-secondary sr-csv" data-perm-keep disabled>Download CSV</button>
       </form>
       <div class="sr-presets" role="group" aria-label="Quick ranges">${presets(kind).map(([label, f, t]) =>
         `<button type="button" class="sr-preset${view.from === f && view.to === t ? " on" : ""}" data-sr-from="${f}" data-sr-to="${t}">${escapeHtml(label)}</button>`).join("")}</div>`;

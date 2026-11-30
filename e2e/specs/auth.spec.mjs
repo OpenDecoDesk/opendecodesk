@@ -353,7 +353,8 @@ test.describe("users and roles", () => {
 
     await openAdmin(page, "users");
     const row = () => page.locator("#usersTable tr", { hasText: u.email });
-    await row().getByRole("button", { name: "Disable" }).click();
+    // (exact: the user's name is a button too — "Dee Disabled …" opens their Edit form.)
+    await row().getByRole("button", { name: "Disable", exact: true }).click();
     await confirmDialog(page);
     await expect(toast(page)).toContainText("Disabled.");
     await expect(row()).toContainText("Disabled");
@@ -365,7 +366,7 @@ test.describe("users and roles", () => {
     await signInThroughPage(theirPage, u);
     await expect(toast(theirPage).last()).toContainText("That email and password don't match.");
 
-    await row().getByRole("button", { name: "Enable" }).click();
+    await row().getByRole("button", { name: "Enable", exact: true }).click();
     await expect(toast(page)).toContainText("Enabled.");
     await tryAgain(theirPage);
     await signInThroughPage(theirPage, u);
@@ -403,7 +404,7 @@ test("Roles and permissions: + Add role adds a role (it answered 'No such role.'
   await page.goto(ADMIN + "/#users");
   await expect(page.locator("#usersTable")).toBeVisible();
   await page.getByRole("tab", { name: "Roles and permissions" }).click();
-  await page.getByRole("button", { name: "＋ Add role" }).click();
+  await page.getByRole("button", { name: "+ Add role" }).click();
   await page.getByLabel("Name").fill(roleName);
   await page.getByLabel(/^Rank/).fill("10");
   // A new role starts from Production's permissions: switch every menu off, then on again — switching a

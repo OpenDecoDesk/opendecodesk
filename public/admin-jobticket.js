@@ -240,7 +240,7 @@
           <div class="jt-choose-status" role="status" aria-live="polite" style="font-size:13px;min-height:1.2em;margin-bottom:8px;"></div>
           <div class="jt-choose-err" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:8px;"></div>
           <div class="admin-pass-actions">
-            <button type="button" class="admin-pass-cancel">Cancel</button>
+            <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
             <button type="submit" class="admin-pass-submit">Print</button>
           </div>
         </form>`;
@@ -270,7 +270,10 @@
           working = false; go.disabled = false;
         }
       });
-      if (typeof dialogize_ === "function") dialogize_(ov, { onEscape: () => close(null), focus: form.querySelector('input[name="jtLayout"]:checked') });
+      // ✕ and Escape close it, like every other window (admin.js overlayWindow_).
+      const focus = form.querySelector('input[name="jtLayout"]:checked');
+      if (typeof overlayWindow_ === "function") overlayWindow_(ov, { onDismiss: () => close(null), focus });
+      else if (typeof dialogize_ === "function") dialogize_(ov, { onEscape: () => close(null), focus });
     });
   }
 
@@ -290,7 +293,9 @@
       }
       return printTickets(tickets);
     } catch (e) {
-      if (typeof showToast === "function") showToast((e && e.message) || "Couldn't print the job ticket.", true);
+      // The ticket's own "Couldn't read the job ticket for order …." already says what failed; the server's words don't.
+      const m = (e && e.message) || "unknown error";
+      if (typeof showToast === "function") showToast(/^Couldn't /.test(m) ? m : "Couldn't print the job ticket: " + m, true);
       return null;
     } finally { busy = false; }
   }

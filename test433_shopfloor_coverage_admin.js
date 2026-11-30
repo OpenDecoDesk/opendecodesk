@@ -336,7 +336,7 @@ const TODAY = "2026-01-15";
     w.adminApi_ = async () => { throw new Error(""); };
     reset(); const r = await w.showJobTicket_("club", "CLUB-1001");
     w.adminApi_ = realApi;
-    ok("a ticket that fails with no message: “Couldn't print the job ticket.”, nothing printed", r === null && lastToast().m === "Couldn't print the job ticket." && lastToast().err && !frames(w).length); }
+    ok("a ticket that fails with no message: “Couldn't print the job ticket: unknown error”, nothing printed", r === null && lastToast().m === "Couldn't print the job ticket: unknown error" && lastToast().err && !frames(w).length); }
 
   // ==============================================================================================================
   console.log("\n=== The Run order ===");
@@ -527,10 +527,10 @@ const TODAY = "2026-01-15";
   ok("a canceled campaign opens where it stands, at #campaigns/8, with Copy and Delete", hashNow() === "campaigns/8" && /Example School District fall/.test(text(q("#cmpStatus h2"))) && !!q("#cmpCopy") && !!q("#cmpDelete"));
   scripted = [{ action: "copyCampaign", status: 500, body: { status: "error", message: "Copies are resting." } }];
   reset(); click(q("#cmpCopy")); await wait(() => toasts.length > 0); await idle();
-  ok("Copy refused by the server: its message, and the page stays at #campaigns/8", lastToast().m === "Copies are resting." && lastToast().err && hashNow() === "campaigns/8" && !!q("#cmpStatus"));
+  ok("Copy refused by the server: its message, and the page stays at #campaigns/8", lastToast().m === "Couldn't copy the campaign: Copies are resting." && lastToast().err && hashNow() === "campaigns/8" && !!q("#cmpStatus"));
   scripted = [{ action: "deleteCampaign", status: 500, body: { status: "error", message: "Deleting is resting." } }];
   reset(); click(q("#cmpDelete")); await wait(() => toasts.length > 0); await idle();
-  ok("Delete refused by the server (after the question): its message, and the page stays at #campaigns/8", confirms.length === 1 && lastToast().m === "Deleting is resting." && lastToast().err && hashNow() === "campaigns/8");
+  ok("Delete refused by the server (after the question): its message, and the page stays at #campaigns/8", confirms.length === 1 && lastToast().m === "Couldn't delete the campaign: Deleting is resting." && lastToast().err && hashNow() === "campaigns/8");
   answers.copyCampaign = () => ({ body: { status: "ok", campaign: { id: 9 } } });
   reset(); click(q("#cmpCopy")); await wait(() => !!q("#cmpEd")); await idle();
   ok("Copy to a new campaign: “Copied. It's a new draft.”, and the copy opens in the editor at #campaigns/9",

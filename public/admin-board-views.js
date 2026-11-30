@@ -215,7 +215,7 @@
           ${st.draft && st.draft.id == null ? `<button type="button" class="bv-item on" aria-selected="true">${esc(st.draft.name || "New view")}</button>` : ""}
         </div>
         <div class="bv-list-btns">
-          <button type="button" class="admin-btn admin-btn-secondary" data-bv="new">＋ New</button>
+          <button type="button" class="admin-btn admin-btn-secondary" data-bv="new">+ New</button>
           <button type="button" class="admin-btn admin-btn-secondary" data-bv="copy" ${st.draft ? "" : "disabled"}>Copy</button>
           ${canFull && st.draft && st.draft.id != null && !st.draft.builtIn ? `<button type="button" class="admin-btn admin-btn-danger" data-bv="delete">Delete</button>` : ""}
         </div>`;
@@ -275,7 +275,7 @@
         </div>
         <h4 class="bv-h">Columns <span class="bv-muted">— an order goes in the first column that matches it</span></h4>
         <div class="bv-cols">${def.columns.map((c, i) => columnHtml(c, i, def.columns.length)).join("")}</div>
-        <button type="button" class="admin-btn admin-btn-secondary" data-bv="add" ${def.columns.length >= MAX_COLUMNS ? "disabled" : ""}>＋ Add column</button>
+        <button type="button" class="admin-btn admin-btn-secondary" data-bv="add" ${def.columns.length >= MAX_COLUMNS ? "disabled" : ""}>+ Add column</button>
         <h4 class="bv-h">On each card</h4>
         <div class="bv-wrap">${CARD_FIELDS.map(([k, l, money]) => `<label class="bv-chk"><input type="checkbox" data-bv="card" value="${k}" ${def.cardFields.includes(k) ? "checked" : ""} /> ${esc(l)}${money ? ` <span class="bv-muted">(only for roles that see payments)</span>` : ""}</label>`).join("")}</div>
         <h4 class="bv-h">Starts filtered to</h4>
@@ -309,7 +309,7 @@
       const d = st.draft;
       root.innerHTML = `<div class="bv-wrapper">
         <div class="bv-side">${listHtml()}</div>
-        <div class="bv-main">${!d ? `<div class="admin-empty">No views yet. Press ＋ New.</div>` : `
+        <div class="bv-main">${!d ? `<div class="admin-empty">No views yet. Press + New.</div>` : `
           ${canFull ? `<div class="bv-tabs" role="tablist">
             <button type="button" role="tab" class="admin-btn${st.tab === "view" ? "" : " admin-btn-secondary"}" aria-selected="${st.tab === "view"}" data-bv="tab" data-tab="view">View</button>
             <button type="button" role="tab" class="admin-btn${st.tab === "roles" ? "" : " admin-btn-secondary"}" aria-selected="${st.tab === "roles"}" data-bv="tab" data-tab="roles">Roles</button></div>` : ""}
@@ -439,13 +439,13 @@
     async function run(call, msg, keepId) {
       st.busy = true;
       try { await call(); st.dirty = false; showToast(msg); await load(keepId); draw(); if (opts.onChange) opts.onChange(st.views); }
-      catch (e) { showToast(e.message || "Couldn't do that.", true); }
+      catch (e) { showToast("Couldn't do that: " + ((e && e.message) || "unknown error"), true); }
       finally { st.busy = false; }
     }
     async function save() {
       const d = st.draft, err = draftError(d);
       if (err) { showToast(err, true); drawPreview(); return; }
-      // New columns (＋ Add column, a new view's first) get a key from their name, unlike any other column's; columns that
+      // New columns (+ Add column, a new view's first) get a key from their name, unlike any other column's; columns that
       // had one keep it (people's folded columns are kept by key). The draft keeps its own until the save is through.
       const def = copy(d.def);
       const kept = new Set(def.columns.filter(c => !c._new && c.key).map(c => c.key)), keys = new Set();
@@ -463,7 +463,7 @@
         const id = (r.view && r.view.id) != null ? r.view.id : (r.viewId != null ? r.viewId : d.id);
         st.dirty = false; showToast(d.id == null ? "View added." : "View saved.");
         await load(id); draw(); if (opts.onChange) opts.onChange(st.views);
-      } catch (e) { showToast(e.message || "Couldn't save the view.", true); }
+      } catch (e) { showToast("Couldn't save the view: " + ((e && e.message) || "unknown error"), true); }
       finally { st.busy = false; }
     }
     async function saveRoles() {

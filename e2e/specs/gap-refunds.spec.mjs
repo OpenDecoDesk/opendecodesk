@@ -141,7 +141,7 @@ test("Edit items: a paid line taken off with a cash refund puts one refund in Pa
   // $40 back by cash is more than the $35 the order holds: refused, and nothing is written.
   await setRemovedRefund(capRow, 40, "cash");
   await page.locator("#editOrderSave").click();
-  await expect(toast(page)).toContainText("Edit failed: Refunds can't exceed the $35.00 kept on this order");
+  await expect(toast(page)).toContainText("Couldn't edit the order: Refunds can't exceed the $35.00 kept on this order");
   const sentEdit = sent.find(s => s.action === "editOrder");
   expect(sentEdit.body.removals).toEqual([expect.objectContaining({ refundAmount: 40, refundMethod: "cash" })]);
   let o = await getOrder(api, shop, id);

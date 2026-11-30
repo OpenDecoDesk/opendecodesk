@@ -186,7 +186,7 @@ const KEY = (c) => "receipts/2026/" + c.repeat(32) + ".pdf";
   ok("newest first", trs.length > 5 && trs.map(t => Date.parse(t.children[0].textContent)).every((d, i, a) => i === 0 || a[i - 1] >= d));   // dates as the admin writes them (11/29/2026)
   ok("a summary line shows the start, in, out and end", /started at/.test($("avSummary").textContent) && /ended at/.test($("avSummary").textContent) && /transactions/.test($("avSummary").textContent));
   const viewBtns = list.querySelectorAll(".av-view"), addBtns = list.querySelectorAll(".av-add");
-  ok("every row has a receipt button: View where there is a receipt, ＋ Receipt where there isn't", trs.every(t => t.querySelector(".av-view") || t.querySelector(".av-add")) && viewBtns.length > 0 && [...addBtns].some(b => /Receipt/.test(b.textContent)));
+  ok("every row has a receipt button: View where there is a receipt, + Receipt where there isn't", trs.every(t => t.querySelector(".av-view") || t.querySelector(".av-add")) && viewBtns.length > 0 && [...addBtns].some(b => /Receipt/.test(b.textContent)));
   let opened = ""; w.eval("expViewReceipt_ = (k) => { window.__opened = k; };");
   viewBtns[0].click();
   ok("View opens the receipt the way an expense's does", /^receipts\/2026\//.test(w.__opened || ""));
@@ -196,7 +196,7 @@ const KEY = (c) => "receipts/2026/" + c.repeat(32) + ".pdf";
   const target = [...list.querySelectorAll("tbody tr")].find(t => /Digitizing/.test(t.children[2].textContent));
   let clicked = 0; $("avFile").click = () => { clicked++; };
   target.querySelector(".av-add").click();
-  ok("＋ Receipt opens the file picker", clicked === 1);
+  ok("+ Receipt opens the file picker", clicked === 1);
   const file = new w.File(["x"], "digitizing.pdf", { type: "application/pdf" });
   Object.defineProperty($("avFile"), "files", { value: [file], configurable: true });
   list.scrollTop = 40;

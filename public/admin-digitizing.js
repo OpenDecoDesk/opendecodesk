@@ -190,7 +190,7 @@
             await adminApi_({ action: "deleteDigitizingJob", id: j.id });
             showToast("Digitizing record deleted.");
             if (alive()) load();
-          } catch (ex) { showToast(ex.message || "Couldn't delete the record.", true); }
+          } catch (ex) { showToast("Couldn't delete the record: " + ((ex && ex.message) || "unknown error"), true); }
         }
       });
     }

@@ -67,9 +67,9 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   await w.usersShowTab_("roles");
   await wait(() => d.querySelector(".role-chips"));
   const btn = (label) => [...d.querySelectorAll("#adminPanel button")].find(b => b.textContent.trim() === label);
-  ok("(the Roles tab is drawn, with + Add role)", !!btn("＋ Add role") && d.querySelectorAll(".role-chip").length >= 4);
+  ok("(the Roles tab is drawn, with + Add role)", !!btn("+ Add role") && d.querySelectorAll(".role-chip").length >= 4);
 
-  btn("＋ Add role").click();
+  btn("+ Add role").click();
   await wait(() => btn("Add role"));
   const name = d.getElementById("roleName");
   name.value = "Weekend packers"; name.dispatchEvent(new w.Event("input", { bubbles: true }));

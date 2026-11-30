@@ -86,6 +86,7 @@ const ADMIN_ACTIONS_ = {
   onOrdersDateChange(){ onOrdersDateChange(); },
   ordersIncludeCompleted_(){ ordersSetInclude('completed', this.checked); },
   ordersIncludeCancelled_(){ ordersSetInclude('cancelled', this.checked); },
+  ordersSearchInput_(){ ordersSearchTyped_(this.value); },
   rerenderOrdersView(){ rerenderOrdersView(); },
   createLocalSale(){ createLocalSale(this.dataset.org); },
   reorderOrder_(){ adminReorderOrder_(this.dataset.org, this.dataset.order); },
@@ -599,8 +600,8 @@ async function adminSignOutEverywhere(){
   try{
     const res = await fetch("/api/admin-session?all=1", { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
-    if(!res.ok || data.status === "error"){ showToast((data && data.message) || "Could not sign out everywhere.", true); return; }
-  }catch(e){ showToast("Could not reach the server.", true); return; }
+    if(!res.ok || data.status === "error"){ showToast("Couldn't sign out everywhere: " + ((data && data.message) || "unknown error"), true); return; }
+  }catch(e){ showToast("Couldn't reach the server.", true); return; }
   showToast("Signed out everywhere.");
   adminSignOut();
 }
@@ -1006,7 +1007,7 @@ function promptAdminPassphrase(opts){
           <p style="margin:6px 0 0;">This signs everyone out and every user needs a new password. Shops, orders and settings are kept.</p>
         </details>
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Submit</button>
         </div>
       </form>
@@ -1024,7 +1025,7 @@ function promptAdminPassphrase(opts){
     form.addEventListener("submit", (e) => { e.preventDefault(); finish(input.value); });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(""));
     // click outside does not close — use Cancel or Submit
-    dialogize_(overlay, { label: opts.heading || "Sign in", onEscape: () => finish("") });
+    overlayWindow_(overlay, { label: opts.heading || "Sign in", onDismiss: () => finish("") });
     (emailInput.value ? input : emailInput).focus();
   });
 }
@@ -1049,7 +1050,7 @@ function showTrackingModal(title, { required = false, submitLabel = "Save tracki
         <div class="tracking-err" style="color:#c0392b;font-size:13px;margin-bottom:8px;display:none;"></div>
         ${when ? `<div style="margin-bottom:10px;">${whenFieldHtml_("trackWhen", "When did it ship?")}</div>` : ""}
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">${escapeHtml(submitLabel)}</button>
         </div>
       </form>
@@ -1067,8 +1068,8 @@ function showTrackingModal(title, { required = false, submitLabel = "Save tracki
     });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(undefined));
     // click outside does not close — use Cancel or Submit
-    // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { finish(undefined); } });
+    // ✕ / Escape close it while it is the window on top (asking first once something was typed); Tab stays inside it.
+    overlayWindow_(overlay, { guard: true, onDismiss: () => { finish(undefined); } });
     input.focus();
   });
 }
@@ -1093,9 +1094,9 @@ function showBlankOrderModal(title){
                style="width:100%;padding:8px 10px;border:1px solid var(--border,#ccc);border-radius:5px;font-size:14px;margin-bottom:6px;box-sizing:border-box;background:var(--surface,#fff);color:var(--ink,#111);">
         <div style="margin-bottom:10px;">${whenFieldHtml_("blankOrderWhen", "When were they ordered?")}</div>
 
-        <div id="blankOrderFormErr" style="color:#c0392b;font-size:13px;margin-bottom:8px;display:none;"></div>
+        <div id="blankOrderFormErr" role="alert" style="color:#c0392b;font-size:13px;margin-bottom:8px;display:none;"></div>
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Mark blank ordered</button>
         </div>
       </form>
@@ -1127,7 +1128,7 @@ function showBlankOrderModal(title){
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(null));
     // click outside does not close — use Cancel or Submit
     // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { finish(null); } });
+    overlayWindow_(overlay, { guard: true, onDismiss: () => { finish(null); } });
     vendorSelect.focus();
   });
 }
@@ -1237,7 +1238,7 @@ function showBlankReceiveModal(title, orders){
         <div id="brTable">${buildTable(mode)}</div>
 
         <div class="admin-pass-actions">
-          <button id="brCancel" type="button" class="admin-pass-cancel">Cancel</button>
+          <button id="brCancel" type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button id="brConfirm" type="button" class="admin-pass-submit">Mark blanks received</button>
         </div>
       </div>
@@ -1322,8 +1323,8 @@ function showBlankReceiveModal(title, orders){
     });
     overlay.querySelector("#brCancel").addEventListener("click", () => finish(null));
     // click outside does not close — use Cancel or Submit
-    // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { finish(null); } });
+    // ✕ / Escape close it while it is the window on top (asking first once something was changed); Tab stays inside it.
+    overlayWindow_(overlay, { guard: true, onDismiss: () => { finish(null); } });
   });
 }
 
@@ -1379,7 +1380,7 @@ function showBlankShippedModal(title, orders){
           <button type="button" class="bsRm admin-btn admin-btn-danger" style="padding:4px 8px;">Remove</button>
         </div>
         <div style="font-size:11px;color:#666;margin-bottom:3px;">Line items in this shipment:</div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px 12px;">${items.map(it => `<label style="font-size:12px;font-weight:400;display:flex;gap:4px;align-items:center;"><input type="checkbox" class="bsItem" data-order="${escapeHtml(it.orderId)}" data-item="${it.itemId}" ${(checkedSet ? checkedSet.has(Number(it.itemId)) : checkAll) ? "checked" : ""}> ${escapeHtml(it.label)}</label>`).join("") || `<em style="color:#888;">No line items.</em>`}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px 12px;">${items.map(it => `<label style="font-size:12px;font-weight:400;display:flex;gap:4px;align-items:center;"><input type="checkbox" class="bsItem" data-order="${escapeHtml(it.orderId)}" data-item="${it.itemId}" ${(checkedSet ? checkedSet.has(Number(it.itemId)) : checkAll) ? "checked" : ""}> ${escapeHtml(it.label)}</label>`).join("") || `<em style="color:var(--ink-soft);">No line items.</em>`}</div>
       </div>`;
     };
     const ov = document.createElement("div"); ov.className = "admin-pass-overlay";
@@ -1388,8 +1389,8 @@ function showBlankShippedModal(title, orders){
         <div style="font-size:12px;color:#666;margin-bottom:10px;">Add a tracking number for each vendor shipment and tick the line items it covers. Existing tracking numbers are shown below — edit them in place, or Remove one to delete it.</div>
         <div id="bsBlocks"></div>
         <button type="button" id="bsAdd" class="admin-btn" style="padding:4px 12px;">+ Add tracking number</button>
-        <div id="bsErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin:8px 0;"></div>
-        <div class="admin-pass-actions"><button type="button" class="admin-pass-cancel">Cancel</button><button type="button" id="bsSave" class="admin-pass-submit">Save shipments</button></div>
+        <div id="bsErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin:8px 0;"></div>
+        <div class="admin-pass-actions"><button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button><button type="button" id="bsSave" class="admin-pass-submit">Save shipments</button></div>
       </div>`;
     document.body.appendChild(ov);
     const blocks = ov.querySelector("#bsBlocks");
@@ -1424,8 +1425,10 @@ function showBlankShippedModal(title, orders){
       if(!add.length && !update.length && !removedIds.length){ err.textContent = "Add a tracking number and tick the items it covers."; return; }
       finish({ add, update, remove: removedIds });
     };
-    // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(ov, { onEscape: () => { finish(null); } });
+    // ✕ / Escape close it while it is the window on top (asking first once something was changed); Tab stays inside it.
+    const win = overlayWindow_(ov, { guard: true, onDismiss: () => { finish(null); } });
+    // A shipment added or removed with its button is a change too.
+    ov.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#bsAdd, .bsRm")) win.markDirty(); });
   });
 }
 
@@ -1439,24 +1442,24 @@ async function blankShippedFlow_(orgId, orders){
   try{
     for(const id of (res.remove || [])){
       const { r, d } = await post({ action: "deleteBlankShipment", id });
-      if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Could not remove a shipment: " + ((d && d.message) || "error"), true); return; }
+      if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't remove a shipment: " + ((d && d.message) || "error"), true); return; }
     }
     for(const s of (res.update || [])){
       const { r, d } = await post({ action: "updateBlankShipment", id: s.id, orderId: (s.items[0] && s.items[0].orderId) || "",
         carrier: s.carrier, trackingNumber: s.trackingNumber, shippedAt: s.shippedAt, itemIds: s.itemIds });
-      if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Could not update a shipment: " + ((d && d.message) || "error"), true); return; }
+      if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't update a shipment: " + ((d && d.message) || "error"), true); return; }
     }
     for(const s of (res.add || [])){
       const { r, d } = await post({ action: "addBlankShipment", orderId: (s.items[0] && s.items[0].orderId) || "",
         carrier: s.carrier, trackingNumber: s.trackingNumber, shippedAt: s.shippedAt, itemIds: s.itemIds });
-      if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Shipment failed: " + ((d && d.message) || "error"), true); return; }
+      if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't save a shipment: " + ((d && d.message) || "error"), true); return; }
     }
     const changed = (res.add || []).length + (res.update || []).length + (res.remove || []).length;
     showToast("Blank shipment" + (changed === 1 ? "" : "s") + " saved.");
     // Only the orders in the window (and any a shipment's lines belong to) are drawn again.
     const ids = orders.map(o => o.orderId).concat([...(res.add || []), ...(res.update || [])].flatMap(s => (s.items || []).map(x => x.orderId)));
     refreshOrderRows_(orgId, ids);
-  }catch(e){ showToast("Could not reach the server.", true); }
+  }catch(e){ showToast("Couldn't reach the server.", true); }
 }
 
 // ---- The bot check at sign-in (review #1) ----
@@ -1488,14 +1491,14 @@ function adminTurnstileCheck_(siteKey, message){
         <p style="font-size:13px;margin:4px 0 12px;color:#666;">${escapeHtml(message || "Complete the check to go on.")}</p>
         <div class="admin-ts-box" style="min-height:70px;"></div>
         <div class="admin-ts-err" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
-        <div class="admin-pass-actions"><button type="button" class="admin-pass-cancel">Cancel</button></div>
+        <div class="admin-pass-actions"><button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button></div>
       </div>`;
     document.body.appendChild(overlay);
     let done = false;
     const finish = (value) => { if(done) return; done = true; overlay.remove(); resolve(value); };
     const err = (text) => { overlay.querySelector(".admin-ts-err").textContent = text; };
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(""));
-    dialogize_(overlay, { onEscape: () => finish("") });
+    overlayWindow_(overlay, { onDismiss: () => finish("") });
     adminLoadTurnstile_().then(ts => ts.render(overlay.querySelector(".admin-ts-box"), {
       sitekey: siteKey,
       callback: (token) => finish(token),
@@ -1530,7 +1533,7 @@ function promptTOTPCode(){
         <input type="text" id="adminTOTPInput" autocomplete="one-time-code"
                maxlength="12" autocapitalize="off" spellcheck="false" />
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="button" class="admin-pass-submit">Verify</button>
         </div>
       </div>
@@ -1544,7 +1547,7 @@ function promptTOTPCode(){
     input.addEventListener("keydown", (e) => {
       if(e.key === "Enter"){ e.preventDefault(); finish(input.value.trim()); }
     });
-    dialogize_(overlay, { onEscape: () => finish(""), focus: input });
+    overlayWindow_(overlay, { onDismiss: () => finish(""), focus: input });
   });
 }
 
@@ -1574,7 +1577,7 @@ async function adminConfirmIdentity_(heading){
         if(!code) return false;
         data = await post({ email, key, totpCode: code });
       }
-    }catch(e){ showToast("Could not reach the server.", true); return false; }
+    }catch(e){ showToast("Couldn't reach the server.", true); return false; }
     if(data && data.status === "ok" && data.verified) return true;
     if(data && data.code === "cancelled") return false;
     if(data && data.code === "no_session"){
@@ -1650,7 +1653,7 @@ async function adminLoginOnce_(){
     return "";
   }
 
-  showToast(data && data.message === "Unauthorized" ? "That email and password don't match." : ((data && data.message) || "Sign-in failed."), true);
+  showToast(data && data.message === "Unauthorized" ? "That email and password don't match." : ((data && data.message) || "Couldn't sign in."), true);
   return "";
 }
 
@@ -1689,7 +1692,7 @@ async function fetchOrders(orgId, retried){
     return rows;
   }catch(e){
     console.error("Admin orders fetch threw an exception:", e);
-    return {error: "Could not reach the server."};
+    return {error: "Couldn't reach the server."};
   }
 }
 
@@ -1769,7 +1772,7 @@ async function loadAdminOrgList(){
       if(data && data.code === "setup_required"){ adminPending = data.pending || "account"; updateStoredSession_(); renderPendingStep_(document.getElementById("app")); return; }
       clearAdminAuth(); // not signed in any more — clear so it re-prompts next time
       panel.innerHTML = `
-        <div class="admin-empty">${(data && data.message === "Unauthorized") ? "Not signed in." : escapeHtml((data && data.message) || "Could not load shops.")}</div>
+        <div class="admin-empty">${(data && data.message === "Unauthorized") ? "Not signed in." : escapeHtml((data && data.message) || "Couldn't load shops.")}</div>
         <div class="admin-actions"><button class="admin-btn" data-admin-action="loadAdminOrgList">Try again</button></div>
       `;
       return;
@@ -1795,7 +1798,7 @@ async function loadAdminOrgList(){
     adminRoute();
   }catch(e){
     panel.innerHTML = `
-      <div class="admin-empty">Could not reach the server.</div>
+      <div class="admin-empty">Couldn't reach the server.</div>
       <div class="admin-actions"><button class="admin-btn" data-admin-action="loadAdminOrgList">Try again</button></div>
     `;
   }
@@ -1897,11 +1900,11 @@ async function loadOpenOrdersDashboard_(){
     const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ action: "getOpenOrders", key: adminKey }) });
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-    if (!r.ok || d.status === "error") { el.textContent = (d && d.message) || "Could not load open orders."; return; }
+    if (!r.ok || d.status === "error") { el.textContent = (d && d.message) || "Couldn't load open orders."; return; }
     window._dashOrders = d.orders || [];
     window._dashMore = d.more ? (d.orders || []).length : 0;
     drawOpenOrdersDashboard_();
-  } catch (e) { el.textContent = "Could not reach the server."; }
+  } catch (e) { el.textContent = "Couldn't reach the server."; }
 }
 
 // A Home order row's order number: a real button, so the row opens from the keyboard (Tab, then Enter or Space) and
@@ -1925,7 +1928,6 @@ function drawOpenOrdersDashboard_(){
   all.forEach(o => { byShop[o.orgName] = (byShop[o.orgName] || 0) + 1; });
 
   const chip = (key, text, n) => `<button type="button" class="admin-btn dash-chip" data-status="${key}" style="font-size:12px;padding:4px 10px;${filter === key ? "background:#111;color:#fff;border-color:#111;" : ""}">${escapeHtml(text)} (${n})</button>`;
-  const th = "padding:7px 10px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;white-space:nowrap;";
   const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const sub = "color:#666;font-size:12px;";
   const now = Date.now();
@@ -1951,8 +1953,8 @@ function drawOpenOrdersDashboard_(){
   el.innerHTML = `
     <div style="margin-bottom:10px;"><strong>${all.length}</strong> open order${all.length === 1 ? "" : "s"} &middot; ${orderMoneyOk_() ? `<strong style="color:${totalDue > 0.005 ? "#b03a2e" : "inherit"};">${money(totalDue)}</strong> balance due &middot; ` : ""}${Object.entries(byShop).map(([n, c]) => `${escapeHtml(n)}: ${c}`).join(" &middot; ")}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">${chip("", "All", all.length)}${DASH_STATUSES_.filter(([k]) => counts[k]).map(([k, t]) => chip(k, t, counts[k])).join("")}</div>
-    <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Placed</th><th style="${th}">Order</th><th style="${th}">Shop</th><th style="${th}">Customer</th><th style="${th}">Items</th><th style="${th}text-align:right;">Total</th><th style="${th}text-align:right;">Balance due</th><th style="${th}">Status</th></tr></thead>
+    <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Placed</th><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th><th class="admin-th" style="text-align:right;">Total</th><th class="admin-th" style="text-align:right;">Balance due</th><th class="admin-th">Status</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div style="${sub}margin-top:6px;">Oldest first${window._dashMore ? ` — only the oldest ${window._dashMore} open orders were loaded` : ""}. Click an order to open it in its shop's orders list.</div>`;
   el.querySelectorAll(".dash-chip").forEach(b => b.onclick = () => { window._dashFilter = b.dataset.status; drawOpenOrdersDashboard_(); });
@@ -1969,6 +1971,8 @@ async function openOrderFromDashboard_(orgId, orderId, placedAt){
   const day = t && !isNaN(t) ? localDay_(t) : "";
   if (day && f.from && day < f.from) f.from = day;
   if (day && f.to && day > f.to) f.to = day;
+  // A search typed on the Orders list could hide it: cleared.
+  if (window._orderView && window._orderView.q) { window._orderView.q = ""; const q = document.getElementById("ordQ"); if (q) q.value = ""; }
   window._ordersFocus = orderId;   // drawn even when it's past the first lot of rows (ordersRenderSlice_)
   selectAdminOrg(orgId);
   for (let i = 0; i < 80; i++) {
@@ -2045,8 +2049,7 @@ async function renderHome(app){
     ${adminPageHead_("Home")}
     <div id="gsHomeBox" style="max-width:980px;margin:0 auto;"></div>
     <div class="admin-panel home-dash" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;">
-        <h2 style="font-size:20px;margin:0;">Dashboard</h2>
+      <div style="display:flex;justify-content:flex-end;align-items:baseline;flex-wrap:wrap;gap:8px;">
         <span style="display:flex;align-items:center;gap:10px;">
           <span style="font-size:13px;color:var(--ink-soft,#666);">All shops · ${escapeHtml(adminDate_(today, { weekday: "short", month: "short", day: "numeric", year: "numeric" }))}</span>
           <button type="button" class="home-cog" id="homeCog" aria-label="Choose what Home shows" title="Choose what Home shows">⚙</button>
@@ -2059,7 +2062,7 @@ async function renderHome(app){
       ${shown.includes("orders") ? `<div data-home-block="orders">
       <h3 class="home-h">Orders</h3>
       <div id="homeStages" class="home-tiles">${HOME_STAGES_.map(s => homeTileHtml_(s)).join("")}</div>
-      <div id="homeStagesNote" class="home-note"></div></div>` : ""}
+      <div id="homeStagesNote" role="status" class="home-note"></div></div>` : ""}
       ${shown.some(k => k !== "orders") ? `<div id="homeMoney"></div>` : ""}
     </div>`;
   document.getElementById("homeCog").onclick = () => homeLayoutModal_(app);
@@ -2079,7 +2082,7 @@ function homeLayoutModal_(app){
     <div id="homeLayoutRows">${rows}</div>
     ${account ? `<div class="home-note">Kept on your account, so it's the same in any browser you sign in from.</div>`
       : `<div class="home-note">Saved in this browser only — sign in with a user account to keep it everywhere.</div>`}
-    <div id="homeLayoutErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+    <div id="homeLayoutErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap;">
       <button type="button" class="admin-btn admin-btn-secondary" id="homeLayoutAll">Show all</button>
       <span style="display:flex;gap:8px;">
@@ -2350,7 +2353,7 @@ function drawHomeMoney_(d){
     ${on("sales") ? `<div data-home-block="sales">
     <h3 class="home-h">Product sales</h3>
     <div style="overflow-x:auto;border:1px solid var(--border,#ddd);border-radius:8px;">
-      <table class="home-table">
+      <table class="home-table stack-mobile">
         <thead><tr><th></th><th>Revenue</th><th>COGS</th><th>Net income</th><th>Margin</th></tr></thead>
         <tbody>${row("Year to date", y)}${row("Month to date", m)}</tbody>
       </table>
@@ -2391,7 +2394,7 @@ async function renderHomeStage(app, key){
   const work = st.work && adminCanOpen_(st.work[0]) ? `<a class="admin-btn" href="#${st.work[0]}">Open ${escapeHtml(st.work[1])} →</a>` : "";
   app.innerHTML = `
     ${adminPageHead_(st.label, { crumbs: [{ label: "Home", hash: "home" }, { label: st.label }] })}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
         <div><a href="#home" style="font-size:13px;">← Home</a><h2 style="font-size:20px;margin:4px 0 0;">${escapeHtml(st.label)} <span id="homeStageCount" style="color:var(--ink-soft,#666);font-weight:400;"></span></h2>
           <div style="font-size:13px;color:var(--ink-soft,#666);">${escapeHtml(st.hint)} · all shops, oldest first</div></div>
@@ -2409,7 +2412,6 @@ async function renderHomeStage(app, key){
   document.getElementById("homeStageCount").textContent = "(" + total + ")";
   if (!orders.length) { el.innerHTML = `<div style="color:#555;">No orders are waiting on this step.</div>`; return; }
   const money = adminMoney_;
-  const th = "padding:7px 10px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;white-space:nowrap;";
   const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const sub = "color:#666;font-size:12px;";
   const now = Date.now();
@@ -2429,8 +2431,8 @@ async function renderHomeStage(app, key){
       <td style="${td}text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue == null ? "var(--ink-soft)" : due > 0.005 ? "#b03a2e" : "#15803d"};">${o.balanceDue == null ? (o.paid ? "Paid" : "—") : due > 0.005 ? money(due) : "Paid"}</td>
     </tr>`;
   }).join("");
-  el.innerHTML = `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Placed</th><th style="${th}">Order</th><th style="${th}">Shop</th><th style="${th}">Customer</th><th style="${th}">Items</th><th style="${th}text-align:right;">Total</th><th style="${th}text-align:right;">Balance due</th></tr></thead>
+  el.innerHTML = `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Placed</th><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th><th class="admin-th" style="text-align:right;">Total</th><th class="admin-th" style="text-align:right;">Balance due</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div style="${sub}margin-top:6px;">${data.more ? `Showing the oldest ${orders.length} of ${total}. ` : ""}Click an order to open it in its shop's orders list.</div>`;
   el.querySelectorAll(".dash-row").forEach(tr => tr.onclick = () => openOrderFromDashboard_(tr.dataset.org, tr.dataset.order, tr.dataset.placed));
@@ -2770,7 +2772,7 @@ async function productDecorationHelper_(){
         <label style="flex:0 0 120px;">Locations <input type="number" id="prodDecoLocs" min="1" max="12" step="1" value="1"></label>
         ${sp ? `<label class="checkbox-row" style="flex:0 0 auto;"><input type="checkbox" id="prodDecoReorder"> A reorder (screens exist)</label>` : ""}
       </div>
-      <div id="prodDecoResult" class="admin-note" style="margin-top:6px;"></div></div>`);
+      <div id="prodDecoResult" role="status" class="admin-note" style="margin-top:6px;"></div></div>`);
   }
   host.innerHTML = parts.join("");
   if (!parts.length) return;
@@ -2885,7 +2887,7 @@ function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey }){
     ? `<label><span>Shippo key ${G_REQ_}</span>
               <input type="password" id="gShippoKey" maxlength="200" autocomplete="off" spellcheck="false" placeholder="${keySet ? "A key is saved — paste a new one to replace it" : "shippo_live_… or shippo_test_…"}" style="max-width:360px;">
             </label>
-            <div class="admin-note" id="gShippoStatus" style="margin:-4px 0 12px;">${keySet ? `✓ A key is saved (never shown). ` : ""}From your Shippo account: Settings → API. Labels are paid to Shippo. Carrier rates, labels and tracking need the internet.
+            <div class="admin-note" id="gShippoStatus" role="status" style="margin:-4px 0 12px;">${keySet ? `✓ A key is saved (never shown). ` : ""}From your Shippo account: Settings → API. Labels are paid to Shippo. Carrier rates, labels and tracking need the internet.
               ${keySet ? `<button type="button" class="admin-btn admin-btn-danger admin-btn-sm" id="gShippoRemove" style="margin-left:6px;">Remove key</button>` : ""}</div>`
     : `<div style="margin-bottom:12px;"><strong>Shippo key</strong> ${G_REQ_} — ${cloudKey ? `✓ set (the <code>SHIPPO_API_KEY</code> secret)` : `<span style="color:#b03a2e;">not set</span>: add the <code>SHIPPO_API_KEY</code> secret (docs/configuration.md)`}</div>`;
   return `${gRequiredNote_("Shipping")}
@@ -2918,7 +2920,7 @@ function gEmailPanelHtml_(saved, { web = false } = {}){
   const pre = presetOf(saved), v = saved || { host: pre.host, port: pre.port, security: pre.security, user: "", from: "" };
   return `${gRequiredNote_("Email", false)}
             <div class="admin-note" style="margin-bottom:10px;">They go out from your mailbox's address, as if you had sent them, and copies land in its Sent folder with Gmail, iCloud and most others. Microsoft 365 and Outlook.com mailboxes aren't supported yet.</div>
-            <div id="gEmailStatus" style="font-size:14px;margin-bottom:10px;">${saved ? (saved.on ? `${web ? "Sending" : "Email is on: sending"} from <strong>${escapeHtml(saved.from)}</strong> through ${escapeHtml(saved.host)}.` : `A mailbox is saved (${escapeHtml(saved.from)}), not in use while ${web ? "a hosted service is chosen" : "Email is off"}.`) : "No mailbox yet."}</div>
+            <div id="gEmailStatus" role="status" style="font-size:14px;margin-bottom:10px;">${saved ? (saved.on ? `${web ? "Sending" : "Email is on: sending"} from <strong>${escapeHtml(saved.from)}</strong> through ${escapeHtml(saved.host)}.` : `A mailbox is saved (${escapeHtml(saved.from)}), not in use while ${web ? "a hosted service is chosen" : "Email is off"}.`) : "No mailbox yet."}</div>
             <label style="max-width:360px;"><span>Your mailbox ${G_REQ_}</span><select id="gEmailPreset">${DESKTOP_MAIL_PRESETS.map(p => `<option value="${p.id}"${p.id === pre.id ? " selected" : ""}>${escapeHtml(p.label)}</option>`).join("")}</select></label>
             <div id="gEmailPresetNote" class="admin-note" style="margin:-4px 0 10px;max-width:520px;">${escapeHtml(pre.note)}</div>
             <label style="max-width:360px;"><span>Email address ${G_REQ_}</span><input type="email" id="gEmailFrom" maxlength="200" autocomplete="off" spellcheck="false" value="${escapeHtml(v.from || "")}" placeholder="you@example.com"></label>
@@ -2931,8 +2933,8 @@ function gEmailPanelHtml_(saved, { web = false } = {}){
                 <label style="flex:1 1 200px;">Username <span style="font-weight:400;color:#666;">(if not the email address)</span><input type="text" id="gEmailUser" maxlength="200" spellcheck="false" autocomplete="off" value="${escapeHtml(saved && saved.user !== saved.from ? saved.user : "")}"></label>
               </div>
             </details>
-            ${web ? `<div style="margin-bottom:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="gEmailCheck" style="padding:3px 10px;font-size:12px;">Check the mailbox</button> <span id="gEmailCheckResult" style="font-size:13px;"></span></div>` : ""}
-            ${saved && saved.on ? `<div><button type="button" class="admin-btn admin-btn-secondary" id="gEmailTest" style="padding:3px 10px;font-size:12px;">Send a test email</button> <span id="gEmailTestResult" style="font-size:13px;"></span></div>` : `<div class="admin-note">Save signs in to the mailbox first; nothing is saved if it can't.</div>`}`;
+            ${web ? `<div style="margin-bottom:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="gEmailCheck" style="padding:3px 10px;font-size:12px;">Check the mailbox</button> <span id="gEmailCheckResult" role="status" style="font-size:13px;"></span></div>` : ""}
+            ${saved && saved.on ? `<div><button type="button" class="admin-btn admin-btn-secondary" id="gEmailTest" style="padding:3px 10px;font-size:12px;">Send a test email</button> <span id="gEmailTestResult" role="status" style="font-size:13px;"></span></div>` : `<div class="admin-note">Save signs in to the mailbox first; nothing is saved if it can't.</div>`}`;
 }
 // Customer-supplied garments (migrations/0121): the waiver line printed on a garment check-in slip. `waiver` is what is
 // saved (null when the server didn't say: the usual sentence is offered, and sent only once it's changed).
@@ -3161,7 +3163,7 @@ function renderDesktopOff_(app, hash){
     </div>
     <div class="admin-panel" style="--org-accent:var(--accent);" id="desktopOffPanel">
       <div class="admin-empty">Communications is about email. Turn on <a href="#settings">Email under Global settings → Features</a> to send order emails, invoices and the morning roll-up.</div>
-      <div class="admin-actions" style="margin-top:14px;"><button class="admin-btn" data-admin-action="goOrders_">Back to Orders</button></div>
+      <div class="admin-actions" style="margin-top:14px;"><button class="admin-btn admin-btn-secondary" data-admin-action="goOrders_">Back to Orders</button></div>
     </div>`;
 }
 // Which menu item (permissions.js) a page belongs to: the first part of its hash, but a shop's settings,
@@ -3279,7 +3281,7 @@ function renderFeatureOff_(app, feature, hash){
         Nothing was deleted: everything comes back as it was when it's turned on again.</div>
       <div class="admin-actions" style="margin-top:14px;">
         ${adminCanOpen_("settings") ? `<button class="admin-btn" data-admin-action="goSettings_">Open Global settings</button>` : ""}
-        <button class="admin-btn" data-admin-action="goOrders_">Back to Orders</button>
+        <button class="admin-btn admin-btn-secondary" data-admin-action="goOrders_">Back to Orders</button>
       </div>
     </div>`;
 }
@@ -3333,7 +3335,7 @@ function adminMenuHtml_(label, itemsHtml, opts){
   opts = opts || {};
   // opts.need: what the menu needs (data-need, like any tagged control) — hidden whole for a role without it.
   return `<div class="admin-menu${opts.dots ? " admin-menu-dots" : ""}"${opts.id ? ` id="${escapeHtml(opts.id)}"` : ""}${opts.need ? ` data-need="${escapeHtml(opts.need)}"` : ""}${opts.hidden ? ' style="display:none;"' : ""}>`
-    + `<button type="button" class="admin-btn" style="${opts.btnStyle || ""}" aria-haspopup="menu" aria-expanded="false"${opts.title ? ` title="${escapeHtml(opts.title)}"` : ""}${opts.ariaLabel ? ` aria-label="${escapeHtml(opts.ariaLabel)}"` : ""} data-admin-action="toggleAdminMenu_" data-admin-keydown="adminMenuKey_">${label}</button>`
+    + `<button type="button" class="admin-btn admin-btn-secondary" style="${opts.btnStyle || ""}" aria-haspopup="menu" aria-expanded="false"${opts.title ? ` title="${escapeHtml(opts.title)}"` : ""}${opts.ariaLabel ? ` aria-label="${escapeHtml(opts.ariaLabel)}"` : ""} data-admin-action="toggleAdminMenu_" data-admin-keydown="adminMenuKey_">${label}</button>`
     + `<div class="admin-menu-list" role="menu" data-admin-keydown="adminMenuKey_">${itemsHtml}</div></div>`;
 }
 // One item: `attrs` is its id / data-admin-action / data- / title attributes, already escaped by the caller.
@@ -3690,7 +3692,7 @@ async function shopBarLive_(orgId, ready){
     const reg = (window._adminOrgRegistry || []).find(o => o.orgId === orgId); if (reg) reg.ready = ready;
     if (typeof _wiz !== "undefined" && _wiz && _wiz.orgId === orgId && _wiz.org) _wiz.org.ready = ready;
     showToast(ready ? `${name} is open for orders.` : `${name} now shows “Coming soon”.`);
-  } catch (e) { showToast(e.message || "Couldn't change it.", true); }
+  } catch (e) { showToast("Couldn't change it: " + ((e && e.message) || "unknown error"), true); }
   drawShopBar_();
 }
 function drawShopBar_(){
@@ -3729,7 +3731,7 @@ async function shopBarPublish_(orgId){
     takePublishState_(r.publishState);
     showToast(`Published — shoppers see ${name} as it is now.`);
     if (typeof drawPublishStates_ === "function") drawPublishStates_();
-  } catch (e) { showToast(e.message || "Could not publish.", true); }
+  } catch (e) { showToast("Couldn't publish: " + ((e && e.message) || "unknown error"), true); }
   await loadShopBarData_(true, orgId);
   drawShopBar_();
 }
@@ -3739,51 +3741,52 @@ async function shopBarPublish_(orgId){
 async function shopBarDiscard_(orgId){
   const name = ((adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId;
   let plan;
-  try { plan = (await hoopApi_({ action: "previewDiscardShopChanges", org: orgId })).plan; } catch (e) { showToast(e.message, true); return; }
+  try { plan = (await hoopApi_({ action: "previewDiscardShopChanges", org: orgId })).plan; } catch (e) { showToast("Couldn't check what discarding would change: " + e.message, true); return; }
   if (!plan.anything) { showToast("Nothing to discard — the shop is as it was published."); return; }
   const when = plan.publishedAt ? adminDateTime_(plan.publishedAt) : "";
-  const li = (x) => `<li>${x}</li>`;
-  const fields = (f) => f.length ? ` <span style="color:#666;">(${escapeHtml(f.slice(0, 6).join(", "))}${f.length > 6 ? ` +${f.length - 6}` : ""})</span>` : "";
+  // The shared question window (confirmModal_): one line per thing that changes, as plain text.
+  const fields = (f) => f.length ? ` (${f.slice(0, 6).join(", ")}${f.length > 6 ? ` +${f.length - 6}` : ""})` : "";
   const parts = [];
-  if (plan.shopChanged) parts.push(li(`<b>Shop settings</b> go back${fields(plan.shopFields)}`));
-  plan.restore.forEach(r => parts.push(li(`<b>${escapeHtml(r.name)}</b> goes back as published${fields(r.fields)}`)));
-  plan.missing.forEach(r => parts.push(li(`<b>${escapeHtml(r.name)}</b> is put back`)));
-  plan.added.forEach(a => parts.push(li(a.history ? `<b>${escapeHtml(a.name)}</b> was added since — it's already on an order, so it's <b>hidden</b>, not deleted`
-    : `<b>${escapeHtml(a.name)}</b> was added since and is <b>deleted</b> (with its blank links, designs and mockups)`)));
-  const { ov, close } = inventoryModal_(`Discard unpublished changes — ${escapeHtml(name)}`, `
-    <div style="font-size:13px;line-height:1.5;">
-      <p style="margin:0 0 8px;">Puts the shop back the way it was last published${when ? ` (${escapeHtml(when)})` : ""} — what shoppers see now. This can't be undone.</p>
-      <ul class="discard-list" style="margin:0 0 8px 18px;padding:0;">${parts.join("")}</ul>
-      <p style="margin:0;color:#666;font-size:12px;">Graphics, transfers, decoration locations, blank links, designs and option prices aren't part of a publish (they're always live), so they're left as they are.</p>
-    </div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
-      <button type="button" class="admin-btn admin-btn-secondary" id="dcKeep">Keep my changes</button>
-      <button type="button" class="admin-btn admin-btn-danger admin-btn-danger-solid" id="dcGo">Discard changes</button></div>`, 640);
-  ov.querySelector("#dcKeep").onclick = close;
-  ov.querySelector("#dcGo").onclick = async () => {
-    const btn = ov.querySelector("#dcGo"); btn.disabled = true;
-    try {
-      const r = await hoopApi_({ action: "discardShopChanges", org: orgId });
-      close();
-      takePublishState_(r.publishState);
-      showToast(`${name} is back to its published version` + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + ".");
-      window._prodFormDirty = false;
-      const gone = r.deleted.find(d => location.hash.includes("/products/" + encodeURIComponent(d.productId)));
-      if (gone) location.hash = "#catalog/orgs/" + encodeURIComponent(orgId) + "/products"; else adminRoute();
-    } catch (e) { btn.disabled = false; showToast(e.message, true); }
-  };
+  if (plan.shopChanged) parts.push(`Shop settings go back${fields(plan.shopFields)}`);
+  plan.restore.forEach(r => parts.push(`${r.name} goes back as published${fields(r.fields)}`));
+  plan.missing.forEach(r => parts.push(`${r.name} is put back`));
+  plan.added.forEach(a => parts.push(a.history ? `${a.name} was added since — it's already on an order, so it's hidden, not deleted`
+    : `${a.name} was added since and is deleted (with its blank links, designs and mockups)`));
+  const title = `Discard unpublished changes — ${name}`;
+  const text = `Puts the shop back the way it was last published${when ? ` (${when})` : ""} — what shoppers see now. This can't be undone.\n\n`
+    + parts.map(x => "• " + x).join("\n")
+    + "\n\nGraphics, transfers, decoration locations, blank links, designs and option prices aren't part of a publish (they're always live), so they're left as they are.";
+  let r = null;
+  const a = await confirmModal_({ title, text, message: title + "\n\n" + text, confirmLabel: "Discard changes", cancelLabel: "Keep my changes", danger: true,
+    submit: async () => { try { r = await hoopApi_({ action: "discardShopChanges", org: orgId }); return ""; } catch (e) { return e.message || "Something went wrong."; } } });
+  if (!a.ok || !r) return;
+  takePublishState_(r.publishState);
+  showToast(`${name} is back to its published version` + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + ".");
+  window._prodFormDirty = false;
+  const gone = r.deleted.find(d => location.hash.includes("/products/" + encodeURIComponent(d.productId)));
+  if (gone) location.hash = "#catalog/orgs/" + encodeURIComponent(orgId) + "/products"; else adminRoute();
 }
 
 // The orders screen hides completed orders (delivered + paid in full, then closed out) and
 // cancelled orders (voided, or every item cancelled) unless their "Include …" box is ticked;
 // every total, count and export follows what's in the view.
-window._orderView = window._orderView || { includeCompleted: false, includeCancelled: false };
+window._orderView = window._orderView || { includeCompleted: false, includeCancelled: false, q: "" };
 function isCancelledOrder_(o){
   return !!o.voidedAt || !(o.items || []).some(it => !it.cancelDate);
 }
+// The include boxes, then the list's Search box (_orderView.q: customer, order #, email or phone, item name, shop).
 function orderViewFilter_(orders){
+  return ordersSearchFilter_(orderIncludeFilter_(orders));
+}
+function orderIncludeFilter_(orders){
   return orders.filter(o => (window._orderView.includeCompleted || !o.completedAt) &&
     (window._orderView.includeCancelled || !isCancelledOrder_(o)));
+}
+function ordersSearchFilter_(orders){
+  const terms = listSearchTerms_(window._orderView.q);
+  if (!terms.length) return orders;
+  return orders.filter(o => listSearchHit_(terms, [o.orderId, o.customerName, o.contact, o.email, o.customerEmail, o.company,
+    (o.items || []).map(it => it.name), o._org && o._org.name]));
 }
 // Delivered, paid in full, not voided, something still active, not already completed. Downloads only (digital
 // products, migrations/0086): nothing is delivered, so paid in full is enough.
@@ -3798,7 +3801,7 @@ async function completeOrders(orgId, orderIds, completed, at){
   if(!adminKey) return false;
   const r = await postOrdersInGroups_({ action: "setOrderCompleted", org: orgId, completed, ...(at ? { at } : {}) }, orderIds, BULK_ORDERS_GROUP_);
   if(!r.done){
-    showToast(r.unreachable ? r.error : "Could not update: " + r.error, true);
+    showToast(r.unreachable ? r.error : "Couldn't update: " + r.error, true);
     return false;
   }
   const updated = r.replies.reduce((n, d) => n + (Number(d.updated) || 0), 0);
@@ -3930,7 +3933,7 @@ async function postOrdersInGroups_(payload, orderIds, size, field = "orderIds", 
       res = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ ...payload, [field]: ids, key: adminKey }) });
       data = await res.json().catch(() => null);
-    }catch(e){ return { replies, done, error: "Could not reach the server.", unreachable: true }; }
+    }catch(e){ return { replies, done, error: "Couldn't reach the server.", unreachable: true }; }
     if(!res.ok || !data || data.status === "error"){
       // Signed out only when the server says so (401, or "Unauthorized"), never because a role was refused.
       if(!adminSessionEnded_(res)) adminSessionEnded_(data);
@@ -3986,7 +3989,7 @@ async function bulkSetFulfillmentStage(orgId, stage){
     // In groups of BULK_STAGE_GROUP_ (the server's limit for one request); a group that fails stops the rest.
     const r = await postOrdersInGroups_({action: "bulkSetFulfillmentStage", org: orgId, stage, ...extraFields}, orderIds, BULK_STAGE_GROUP_);
     if(!r.done){
-      showToast(r.unreachable ? r.error : "Bulk update failed: " + r.error, true);
+      showToast(r.unreachable ? r.error : "Couldn't update the orders: " + r.error, true);
       return;
     }
     const data = { updated: 0, skipped: 0, errors: [] };
@@ -4030,7 +4033,7 @@ async function bulkSetFulfillmentStage(orgId, stage){
       if(stage === "delivered") await offerToComplete(orgId, orderIds.filter(id => !errorIds.has(id)), extraFields.at);
     }
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
@@ -4072,7 +4075,7 @@ async function bulkCancelLineItems(orgId){
   const cancelled = results.filter(x => !x.alreadyCancelled).length;
   const lateCancels = results.filter(x => x.lateCancel).length;
   if(r.error && !r.done){
-    showToast(r.unreachable ? r.error : "Bulk cancel failed: " + r.error, true);
+    showToast(r.unreachable ? r.error : "Couldn't cancel the orders: " + r.error, true);
     return;
   }
   let msg = "Cancelled " + cancelled + " item" + (cancelled === 1 ? "" : "s") + ".";
@@ -4103,11 +4106,11 @@ function showDesignVerifModal(){
               </label>
               <span id="dvImg${i}Status" style="font-size:11px;color:#555;min-width:60px;"></span>
             </div>`).join("")}
-          <div id="dvError" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:4px;"></div>
+          <div id="dvError" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:4px;"></div>
           <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
             <button type="button" id="dvCancel" class="admin-btn admin-btn-secondary">Cancel</button>
             <button type="button" id="dvSend" class="admin-btn">Send</button>
-          </div>`, 540, { onClose: () => resolve(null) });
+          </div>`, 540, { guard: true, onClose: () => resolve(null) });
     const cancel = () => { close(); resolve(null); };
     ov.querySelector("#dvCancel").onclick = cancel;
     ov.querySelector("#dvSend").onclick = function(){
@@ -4203,10 +4206,10 @@ async function saveBoxPresets(presets){
       body: JSON.stringify({action: "setBoxPresets", key: adminKey, presets})
     });
     const d = await res.json().catch(() => ({ status: "error", message: "Server error (" + res.status + ")" }));
-    if(!res.ok || d.status === "error") return (d && d.message) || "Could not save.";
+    if(!res.ok || d.status === "error") return (d && d.message) || "Couldn't save.";
     _boxPresetsCache = presets;
     return "";
-  }catch(e){ return "Could not reach the server."; }
+  }catch(e){ return "Couldn't reach the server."; }
 }
 
 // Catalog → Package sizes (#packages): a regular admin page, like the other menu pages.
@@ -4240,18 +4243,18 @@ async function showVendorLog_(conn){
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px;margin-bottom:8px;">
       <label style="display:inline-flex;gap:5px;align-items:center;"><input type="checkbox" id="vlErrors"> Errors only</label>
       <select id="vlAction" aria-label="Action" style="font-size:13px;padding:4px 6px;"><option value="">Every action</option></select>
-      <button type="button" class="admin-btn" id="vlRefresh" style="padding:3px 10px;font-size:12px;">Refresh</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="vlRefresh" style="padding:3px 10px;font-size:12px;">Refresh</button>
     </div>
     <div id="vlList" style="border:1px solid #ddd;border-radius:6px;max-height:34vh;overflow:auto;"><div class="admin-summary" style="padding:10px;">Loading&hellip;</div></div>
     <div style="margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="vlMore" style="display:none;">Older…</button></div>
     <div id="vlDetail" style="margin-top:10px;"></div>`, 1100);
   const $ = (id) => ov.querySelector("#" + id);
   let entries = [], more = false, open = null;
-  const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;position:sticky;top:0;", td = "padding:5px 8px;border-top:1px solid #eee;font-size:12px;vertical-align:top;";
+  const td = "padding:5px 8px;border-top:1px solid #eee;font-size:12px;vertical-align:top;";
   const drawList = () => {
-    $("vlList").innerHTML = entries.length ? `<table style="width:100%;border-collapse:collapse;"><thead><tr><th style="${th}">Time</th><th style="${th}">Action</th><th style="${th}">About</th><th style="${th}">Result</th>
-      <th style="${th}text-align:right;">Took</th><th style="${th}text-align:right;">Sent / received</th><th style="${th}">From</th></tr></thead><tbody>
-      ${entries.map(e => `<tr class="vl-row" data-id="${e.id}" style="cursor:pointer;${open === e.id ? "background:#eff6ff;" : ""}">
+    $("vlList").innerHTML = entries.length ? `<table class="stack-mobile" style="width:100%;border-collapse:collapse;"><thead><tr><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Time</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Action</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">About</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Result</th>
+      <th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Took</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Sent / received</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">From</th></tr></thead><tbody>
+      ${entries.map(e => `<tr class="vl-row" data-id="${e.id}" tabindex="0" title="Open this call's details"${open === e.id ? ' aria-current="true"' : ""} style="cursor:pointer;${open === e.id ? "background:#eff6ff;" : ""}">
         <td style="${td}white-space:nowrap;">${escapeHtml(vendorLogTime_(e.at))}</td><td style="${td}font-family:'IBM Plex Mono',monospace;">${escapeHtml(e.action)}</td>
         <td style="${td}">${escapeHtml(e.subject || "")}</td>
         <td style="${td}color:${e.ok ? "#166534" : "#b03a2e"};">${e.ok ? "✓ " + (e.httpStatus || "") : "✗ " + escapeHtml([e.httpStatus, e.error].filter(Boolean).join(" — "))}</td>
@@ -4259,7 +4262,11 @@ async function showVendorLog_(conn){
         <td style="${td}color:#666;">${escapeHtml(e.context || "")}</td></tr>`).join("")}</tbody></table>`
       : `<div class="admin-empty" style="padding:12px;">No calls logged${$("vlErrors").checked || $("vlAction").value ? " that match" : " yet"}.</div>`;
     $("vlMore").style.display = more ? "" : "none";
-    $("vlList").querySelectorAll(".vl-row").forEach(tr => tr.onclick = () => showEntry(Number(tr.dataset.id)));
+    // A row opens its call's details with a click, or from the keyboard (Tab to it, Enter or Space).
+    $("vlList").querySelectorAll(".vl-row").forEach(tr => {
+      tr.onclick = () => showEntry(Number(tr.dataset.id));
+      tr.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showEntry(Number(tr.dataset.id)); } };
+    });
   };
   const load = async (append) => {
     try {
@@ -4304,7 +4311,7 @@ async function renderVendorIntegrations(app){
   document.title = adminTitle_("Vendor integrations");
   app.innerHTML = `
     ${adminPageHead_("Vendor integrations")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1000px;margin:8px auto 60px;" id="vcPage"></div>`;
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);" id="vcPage"></div>`;
   await mountVendorConnections_(document.getElementById("vcPage"));
 }
 // The vendors and "+ Connect a vendor", drawn into `root`: the Vendor integrations page, and the
@@ -4313,7 +4320,7 @@ async function mountVendorConnections_(root){
   root.innerHTML = `
       <div style="font-size:13px;color:#666;margin-bottom:12px;line-height:1.5;">Connect vendors through <b>PromoStandards</b>, the industry's shared web services (S&amp;S, SanMar, OTTO Cap and ~1,900 others). A connected vendor's prices, colors, sizes, descriptions and images come in live — reviewed before anything changes — instead of from a downloaded file.</div>
       <div style="margin-bottom:12px;"><button data-need="settings.vendors:edit" type="button" class="admin-btn" id="vcConnect">+ Connect a vendor</button></div>
-      <div id="vcBody" style="color:#888;font-size:14px;">Loading…</div>`;
+      <div id="vcBody" style="color:var(--ink-soft);font-size:14px;">Loading…</div>`;
   if (!adminKey) { adminKey = (await adminLogin()) || ""; if (!adminKey) return; }
   const draw = async () => {
     const body = document.getElementById("vcBody"); if (!body) return;
@@ -4325,7 +4332,7 @@ async function mountVendorConnections_(root){
       ((r.connections || []).length ? (r.connections || []).map(c => `<div class="vc-card" data-id="${c.id}" style="border:1px solid var(--card-line,#ddd);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <b style="font-size:15px;">${escapeHtml(c.name)}</b> <span style="font-size:12px;color:#666;">${escapeHtml(c.companyCode)}${c.endpoints.environment === "test" ? " · TEST services" : ""}${c.endpoints.po ? " · can place orders" : ""}</span>
-          <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:${c.status === "ok" ? "#dcfce7" : c.status === "error" ? "#fee2e2" : "#f3f4f6"};color:${c.status === "ok" ? "#166534" : c.status === "error" ? "#991b1b" : "#555"};">${c.status === "ok" ? "CONNECTED" : c.status === "error" ? "PROBLEM" : "NOT TESTED"}</span>
+          <span class="pill ${c.status === "ok" ? "pill-ok" : c.status === "error" ? "pill-bad" : "pill-off"}">${c.status === "ok" ? "CONNECTED" : c.status === "error" ? "PROBLEM" : "NOT TESTED"}</span>
           ${c.hasCredentials ? "" : `<span style="font-size:11px;color:#b45309;">no login saved</span>`}
         </div>
         <div style="font-size:12px;color:#555;margin-top:4px;">${c.blankCount} blank${c.blankCount === 1 ? "" : "s"} linked · last test ${escapeHtml(day(c.lastTestedAt))} · last refresh ${escapeHtml(day(c.lastRefreshAt))}${c.lastError ? ` · <span style="color:#b03a2e;">${escapeHtml(c.lastError)}</span>` : ""}</div>
@@ -4335,7 +4342,7 @@ async function mountVendorConnections_(root){
           <button type="button" class="admin-btn vcLog" data-id="${c.id}" style="padding:3px 10px;font-size:12px;" title="Every call to ${escapeHtml(c.name)}'s web services, with the full request and response">Logs…</button>
           <button data-need="settings.vendors:edit" type="button" class="admin-btn vcEdit" data-id="${c.id}" style="padding:3px 10px;font-size:12px;">Edit…</button>
           <button data-need="settings.vendors:full" type="button" class="admin-btn vcDel admin-btn-danger" data-id="${c.id}" style="padding:3px 10px;font-size:12px;">Disconnect</button>
-        </div></div>`).join("") : `<div style="color:#888;">No vendors connected yet.</div>`);
+        </div></div>`).join("") : `<div style="color:var(--ink-soft);">No vendors connected yet.</div>`);
     const byId = (id) => (r.connections || []).find(c => c.id === Number(id));
     body.querySelectorAll(".vcTest").forEach(b => b.onclick = () => showVendorTest_(byId(b.dataset.id), draw));
     body.querySelectorAll(".vcLink").forEach(b => b.onclick = () => showVendorLinkBlanks_(byId(b.dataset.id), draw));
@@ -4343,7 +4350,7 @@ async function mountVendorConnections_(root){
     body.querySelectorAll(".vcLog").forEach(b => b.onclick = () => showVendorLog_(byId(b.dataset.id)));
     body.querySelectorAll(".vcDel").forEach(b => b.onclick = async () => {
       if (!await askConfirm_(`Disconnect ${byId(b.dataset.id).name}? Its saved login is deleted and its blanks are unlinked (the blanks themselves stay).`)) return;
-      try { await hoopApi_({ action: "deleteVendorConnection", id: Number(b.dataset.id) }); showToast("Disconnected."); draw(); } catch (e) { showToast(e.message, true); }
+      try { await hoopApi_({ action: "deleteVendorConnection", id: Number(b.dataset.id) }); showToast("Disconnected."); draw(); } catch (e) { showToast("Couldn't disconnect the vendor: " + e.message, true); }
     });
   };
   document.getElementById("vcConnect").onclick = () => showVendorConnect_(null, {}, draw);
@@ -4364,7 +4371,7 @@ function showVendorConnect_(existing, labels, onDone){
       const box = step.querySelector("#vcResults"); box.textContent = "Searching…";
       try {
         const r = await hoopApi_({ action: "vendorDirectorySearch", q: step.querySelector("#vcQ").value });
-        box.innerHTML = r.companies.length ? r.companies.map(c => `<button type="button" class="vcPick" data-code="${escapeHtml(c.code)}" data-name="${escapeHtml(c.name)}" style="display:block;width:100%;text-align:left;padding:6px 8px;margin-bottom:4px;border:1px solid #e5e7eb;border-radius:5px;background:#fff;cursor:pointer;"><b>${escapeHtml(c.name)}</b> <span style="color:#888;">${escapeHtml(c.code)}</span></button>`).join("") : `<div style="color:#888;">No supplier matches.</div>`;
+        box.innerHTML = r.companies.length ? r.companies.map(c => `<button type="button" class="vcPick" data-code="${escapeHtml(c.code)}" data-name="${escapeHtml(c.name)}" style="display:block;width:100%;text-align:left;padding:6px 8px;margin-bottom:4px;border:1px solid #e5e7eb;border-radius:5px;background:#fff;cursor:pointer;"><b>${escapeHtml(c.name)}</b> <span style="color:var(--ink-soft);">${escapeHtml(c.code)}</span></button>`).join("") : `<div style="color:var(--ink-soft);">No supplier matches.</div>`;
         box.querySelectorAll(".vcPick").forEach(b => b.onclick = () => { company = { code: b.dataset.code, name: b.dataset.name }; showServices(); });
       } catch (e) { box.textContent = e.message; }
     };
@@ -4382,7 +4389,7 @@ function showVendorConnect_(existing, labels, onDone){
     // placing the order, its tracking numbers. Ordering also has to be turned on by the supplier for the account.
     const USE = { media: "images", inv: "stock check when ordering", po: "placing orders", osn: "tracking numbers of orders" };
     const row = (key, need) => { const e = endpoints[key]; if (!e) return ""; const url = existing && existing.endpoints[key] ? existing.endpoints[key] : pickUrl(e, env);
-      return `<tr><td style="padding:4px 6px;font-weight:600;">${escapeHtml(e.name)} <span style="font-weight:400;color:#888;">${escapeHtml(e.wanted)}</span>${need ? "" : ` <span style="font-weight:400;color:#888;">(${USE[key] || "optional"})</span>`}</td>
+      return `<tr><td style="padding:4px 6px;font-weight:600;">${escapeHtml(e.name)} <span style="font-weight:400;color:var(--ink-soft);">${escapeHtml(e.wanted)}</span>${need ? "" : ` <span style="font-weight:400;color:var(--ink-soft);">(${USE[key] || "optional"})</span>`}</td>
         <td style="padding:4px 6px;">${e.pick ? "" : `<span style="color:${need ? "#b03a2e" : "#b45309"};">not offered${e.options.length ? " in this version" : ""}</span><br>`}<input class="vcUrl" data-key="${key}" value="${escapeHtml(url)}" placeholder="https://…" style="width:100%;box-sizing:border-box;padding:4px 6px;font-size:12px;border:1px solid #ccc;border-radius:4px;"></td></tr>`; };
     step.innerHTML = `<div style="margin-bottom:6px;"><b>${escapeHtml(company.name)}</b> (${escapeHtml(company.code)}) — the services this site uses. Filled in from the directory; change one only if the vendor tells you to.</div>
       <table style="width:100%;border-collapse:collapse;font-size:13px;">${row("product", true)}${row("ppc", true)}${row("media", false)}${row("inv", false)}${row("po", false)}${row("osn", false)}</table>
@@ -4397,10 +4404,10 @@ function showVendorConnect_(existing, labels, onDone){
       ${lab && lab.help ? `<div style="font-size:12px;color:#555;margin-top:4px;">${escapeHtml(lab.help)}</div>` : ""}
       <details style="margin-top:8px;font-size:12px;"><summary>Advanced</summary>
         <label style="display:block;margin-top:6px;">Name shown here <input id="vcName" value="${escapeHtml(existing ? existing.name : company.name)}" style="padding:4px 6px;border:1px solid #ccc;border-radius:4px;"></label>
-        <label style="display:block;margin-top:6px;">The vendor's product ID for a style <input id="vcPidFmt" value="${escapeHtml(existing && existing.overrides.productIdFormat || "")}" placeholder="{style}" style="padding:4px 6px;border:1px solid #ccc;border-radius:4px;"> <span style="color:#888;">— blank = your SKU as-is; e.g. {brand} {style}</span></label>
+        <label style="display:block;margin-top:6px;">The vendor's product ID for a style <input id="vcPidFmt" value="${escapeHtml(existing && existing.overrides.productIdFormat || "")}" placeholder="{style}" style="padding:4px 6px;border:1px solid #ccc;border-radius:4px;"> <span style="color:var(--ink-soft);">— blank = your SKU as-is; e.g. {brand} {style}</span></label>
         <label style="display:block;margin-top:6px;">FOB point <input id="vcFob" value="${escapeHtml(existing && existing.overrides.fobId || "")}" placeholder="automatic" style="padding:4px 6px;border:1px solid #ccc;border-radius:4px;"></label>
       </details>
-      <div id="vcErr" style="color:#b03a2e;min-height:18px;margin-top:8px;"></div>
+      <div id="vcErr" role="alert" style="color:#b03a2e;min-height:18px;margin-top:8px;"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;">${existing ? "" : `<button class="admin-btn admin-btn-secondary" type="button" id="vcBack">Back</button>`}<button type="button" class="admin-btn" id="vcSave">${existing ? "Save" : "Connect"}</button></div>`;
     const testEnv = step.querySelector("#vcTestEnv");
     testEnv.onchange = () => step.querySelectorAll(".vcUrl").forEach(inp => { inp.value = pickUrl(endpoints[inp.dataset.key], testEnv.checked ? "test" : "production") || inp.value; });
@@ -4435,7 +4442,7 @@ function showVendorTest_(conn, onDone){
         <datalist id="vtList">${mine.map(b => `<option value="${escapeHtml(b.sku)}">${escapeHtml(b.name)}</option>`).join("")}</datalist>
         <button type="button" class="admin-btn" id="vtGo">Look it up</button></div>
       <div id="vtOut" style="margin-top:10px;"></div>
-      <div style="display:flex;justify-content:flex-end;margin-top:10px;"><button type="button" class="admin-btn" id="vtClose">Close</button></div></div>`, 760);
+      <div style="display:flex;justify-content:flex-end;margin-top:10px;"><button type="button" class="admin-btn admin-btn-secondary" id="vtClose">Close</button></div></div>`, 760);
   ov.querySelector("#vtClose").onclick = () => { close(); if (onDone) onDone(); };
   if (mine[0]) ov.querySelector("#vtStyle").value = mine[0].sku;
   ov.querySelector("#vtGo").onclick = async () => {
@@ -4447,7 +4454,7 @@ function showVendorTest_(conn, onDone){
       const colors = p.colors || [], imgs = colors.reduce((n, c) => n + (c.images || []).length, 0);
       const firstColor = colors[0] ? colors[0].color : "*", pr = (p.prices[firstColor] || p.prices["*"] || {});
       out.innerHTML = `<div style="color:#15803d;font-weight:600;margin-bottom:4px;">✓ ${escapeHtml(conn.name)} answered.</div>
-        <div><b>${escapeHtml(p.name || style)}</b> ${escapeHtml(p.brand || "")} <span style="color:#888;">(vendor product ID ${escapeHtml(p.productId)})</span></div>
+        <div><b>${escapeHtml(p.name || style)}</b> ${escapeHtml(p.brand || "")} <span style="color:var(--ink-soft);">(vendor product ID ${escapeHtml(p.productId)})</span></div>
         <div style="color:#555;">${colors.length} colors · sizes ${escapeHtml((p.sizes || []).join(", "))} · ${imgs} images</div>
         <div style="color:#555;">${escapeHtml(firstColor)}: ${Object.entries(pr).map(([z, v]) => escapeHtml(z) + " " + adminMoney_(v)).join(" · ") || "no prices"}</div>
         ${onFile ? `<div style="margin-top:6px;">On file: <b>${escapeHtml(onFile.name)}</b> — ${(onFile.colors || []).length} colors; vendor price ${escapeHtml(((onFile.sizes || []).find(z => z.vendorPrice != null) || {}).vendorPrice != null ? adminMoney_(Number((onFile.sizes || []).find(z => z.vendorPrice != null).vendorPrice)) + " (" + (onFile.sizes || []).find(z => z.vendorPrice != null).size + ")" : "not entered")}</div>` : ""}`;
@@ -4461,14 +4468,14 @@ function showVendorLinkBlanks_(conn, onDone){
   const all = (window._blanksAll || []).filter(b => !b.archivedAt || b.vendorConnectionId === conn.id);
   const ticked = (b) => b.vendorConnectionId === conn.id || (b.vendorConnectionId == null && sameVendorName_(b.vendor, conn.name));
   const { ov, close } = inventoryModal_("Blanks from " + escapeHtml(conn.name), `<div style="font-size:13px;color:#555;margin-bottom:8px;">Tick the blanks this vendor supplies. Their SKU is used as the vendor's style #.</div>
-    <div style="max-height:50vh;overflow:auto;border:1px solid #eee;border-radius:6px;">${all.map(b => `<label style="display:flex;gap:8px;align-items:center;padding:4px 8px;font-size:13px;border-bottom:1px solid #f3f3f3;"><input type="checkbox" class="vlb" value="${b.id}"${ticked(b) ? " checked" : ""}> <b>${escapeHtml(b.sku || "(no SKU)")}</b> ${escapeHtml(b.name)} <span style="color:#888;">${escapeHtml(b.vendor || "")}</span></label>`).join("") || `<div style="padding:8px;color:#888;">No blanks yet.</div>`}</div>
+    <div style="max-height:50vh;overflow:auto;border:1px solid #eee;border-radius:6px;">${all.map(b => `<label style="display:flex;gap:8px;align-items:center;padding:4px 8px;font-size:13px;border-bottom:1px solid #f3f3f3;"><input type="checkbox" class="vlb" value="${b.id}"${ticked(b) ? " checked" : ""}> <b>${escapeHtml(b.sku || "(no SKU)")}</b> ${escapeHtml(b.name)} <span style="color:var(--ink-soft);">${escapeHtml(b.vendor || "")}</span></label>`).join("") || `<div style="padding:8px;color:var(--ink-soft);">No blanks yet.</div>`}</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"><button class="admin-btn admin-btn-secondary" type="button" id="vlbCancel">Cancel</button><button type="button" class="admin-btn" id="vlbSave">Save</button></div>`, 680);
   ov.querySelector("#vlbCancel").onclick = close;
   ov.querySelector("#vlbSave").onclick = async () => {
     try {
       const r = await hoopApi_({ action: "linkVendorConnectionBlanks", id: conn.id, blankIds: [...ov.querySelectorAll(".vlb:checked")].map(x => Number(x.value)) });
       close(); showToast(`${r.linked} blank${r.linked === 1 ? "" : "s"} linked to ${conn.name}.`); if (onDone) onDone();
-    } catch (e) { showToast(e.message, true); }
+    } catch (e) { showToast("Couldn't link the blanks: " + e.message, true); }
   };
   if (!(window._blanksAll || []).length) hoopApi_({ action: "getBlanks" }).then(r => { window._blanksAll = r.blanks || []; if (!window._blanksAll.length) return; close(); showVendorLinkBlanks_(conn, onDone); }, () => {});
 }
@@ -4495,10 +4502,10 @@ async function fetchFromVendors_(jobs, opts){
 }
 async function refreshBlanksFromVendors_(blankIds, onDone){
   let conns = window._vendorConnections;
-  if (!conns) { try { conns = (await hoopApi_({ action: "listVendorConnections" })).connections || []; } catch (e) { showToast(e.message, true); return; } }
+  if (!conns) { try { conns = (await hoopApi_({ action: "listVendorConnections" })).connections || []; } catch (e) { showToast("Couldn't load the vendor connections: " + e.message, true); return; } }
   const blanks = (window._blanksAll || []).filter(b => b.vendorConnectionId && b.sku && (blankIds ? blankIds.includes(b.id) : !b.archivedAt));   // "all": not the archived (migrations/0104)
   if (!blanks.length) { showToast(conns.length ? "No blanks are linked to a connected vendor yet — Settings → Vendor integrations → Link blanks." : "No vendor is connected yet — Settings → Vendor integrations."); return; }
-  const { ov, close } = inventoryModal_("Refreshing from vendors", `<div id="rfStatus" style="font-size:13px;color:#555;">Starting…</div>`, 520);
+  const { ov, close } = inventoryModal_("Refreshing from vendors", `<div id="rfStatus" role="status" style="font-size:13px;color:#555;">Starting…</div>`, 520);
   const res = await fetchFromVendors_(blanks.map(b => ({ connectionId: b.vendorConnectionId, style: b.sku, brand: b.brand })), { onProgress: (t) => { const el = ov.querySelector("#rfStatus"); if (el) el.textContent = t; } });
   close();
   if (res.problems.length) showToast(`${res.problems.length} style${res.problems.length === 1 ? "" : "s"} couldn't be fetched: ${res.problems.slice(0, 3).join("; ")}`);
@@ -4506,7 +4513,7 @@ async function refreshBlanksFromVendors_(blankIds, onDone){
 }
 async function showVendorStyleLookup_(onDone){
   let conns = [];
-  try { conns = ((await hoopApi_({ action: "listVendorConnections" })).connections || []).filter(c => c.hasCredentials); } catch (e) { showToast(e.message, true); return; }
+  try { conns = ((await hoopApi_({ action: "listVendorConnections" })).connections || []).filter(c => c.hasCredentials); } catch (e) { showToast("Couldn't load the vendor connections: " + e.message, true); return; }
   if (!conns.length) { showToast("No vendor is connected yet — Settings → Vendor integrations."); return; }
   const { ov, close } = inventoryModal_("New blank from a connected vendor", `<div style="font-size:13px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -4514,7 +4521,7 @@ async function showVendorStyleLookup_(onDone){
         <input id="vsStyles" placeholder="Style #s, e.g. K540, ST650" style="flex:1;min-width:220px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;">
         <button type="button" class="admin-btn" id="vsGo">Look up</button></div>
       <div style="font-size:12px;color:#666;margin-top:6px;">PromoStandards looks products up by the vendor's style number (no name search). Everything — description, colors, sizes, your prices and images — comes back for review.</div>
-      <div id="vsStatus" style="margin-top:8px;color:#555;min-height:18px;"></div></div>`, 640);
+      <div id="vsStatus" role="status" style="margin-top:8px;color:#555;min-height:18px;"></div></div>`, 640);
   ov.querySelector("#vsGo").onclick = async () => {
     const styles = ov.querySelector("#vsStyles").value.split(/[,\s]+/).map(x => x.trim()).filter(Boolean).slice(0, 30);
     if (!styles.length) return;
@@ -4556,7 +4563,7 @@ async function renderOrphanImages(app){
   document.title = adminTitle_("Orphaned images");
   app.innerHTML = `
     ${adminPageHead_("Orphaned images")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1000px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:12px;">Files in the image store that nothing points to any more — a photo replaced or taken off a product, blank, shop or graphic, a duplicate removed from a blank, an upload whose form was never saved. Orders' pictures count as in use. Files uploaded in the last 24 hours are left out (a form may still be open). Download them first if you want a copy; removing them from storage can't be undone.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;"><button type="button" class="admin-btn" id="orScan">Scan the image store</button></div>
       <div id="orBody"></div>
@@ -4581,7 +4588,7 @@ async function renderOrphanImages(app){
     try { await scanNow(); } finally { scanning = false; }
   };
   const scanNow = async () => {
-    const wait = (text) => { body.innerHTML = `<div style="color:#888;" id="orProgress">Scanning the image store and the database…${text ? ` (${escapeHtml(text)})` : ""}</div>`; };
+    const wait = (text) => { body.innerHTML = `<div style="color:var(--ink-soft);" id="orProgress">Scanning the image store and the database…${text ? ` (${escapeHtml(text)})` : ""}</div>`; };
     wait("");
     let d;
     const last = scanId;   // the scan this page is done with: the server clears what it kept of it
@@ -4599,13 +4606,13 @@ async function renderOrphanImages(app){
         <label style="font-size:13px;"><input type="checkbox" id="orAll" checked> Select all</label>
         <button type="button" class="admin-btn" id="orZip">Download selected (.zip)</button>
         <button data-need="settings.orphans:full" type="button" class="admin-btn admin-btn-danger admin-btn-danger-solid" id="orDelete" >Remove selected from storage</button>
-        <span id="orStatus" style="font-size:12px;color:#555;"></span></div>
+        <span id="orStatus" role="status" style="font-size:12px;color:#555;"></span></div>
       <div style="max-height:60vh;overflow:auto;border:1px solid #e5e7eb;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead><tr style="background:#f5f5f5;text-align:left;"><th style="padding:5px 8px;"></th><th style="padding:5px 8px;"></th><th style="padding:5px 8px;">File</th><th style="padding:5px 8px;text-align:right;">Size</th><th style="padding:5px 8px;">Uploaded</th></tr></thead>
         <tbody>${rows.map(o => { const t = thumbOf.get(o.key); return `<tr style="border-top:1px solid #f0f0f0;">
           <td style="padding:4px 8px;"><input type="checkbox" class="orPick" checked data-key="${escapeHtml(o.key)}" data-thumb="${escapeHtml(t ? t.key : "")}"></td>
           <td style="padding:4px 8px;">${o.url ? `<a href="${escapeHtml(o.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(t && t.url ? t.url : o.url)}" alt="" loading="lazy" style="width:44px;height:44px;object-fit:cover;border-radius:3px;border:1px solid #ddd;"></a>` : ""}</td>
-          <td style="padding:4px 8px;font-family:monospace;word-break:break-all;">${escapeHtml(o.key)}${t ? ` <span style="color:#888;font-family:inherit;">+ thumbnail</span>` : ""}</td>
+          <td style="padding:4px 8px;font-family:monospace;word-break:break-all;">${escapeHtml(o.key)}${t ? ` <span style="color:var(--ink-soft);font-family:inherit;">+ thumbnail</span>` : ""}</td>
           <td style="padding:4px 8px;text-align:right;white-space:nowrap;">${kb(o.size + (t ? t.size : 0))}</td>
           <td style="padding:4px 8px;white-space:nowrap;color:#666;">${o.uploaded ? escapeHtml(adminDate_(o.uploaded)) : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
     const status = document.getElementById("orStatus");
@@ -4652,9 +4659,9 @@ async function renderPackageSizes(app){
   document.title = adminTitle_("Package sizes");
   app.innerHTML = `
     ${adminPageHead_("Package sizes")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:960px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">Used in the Edit Shipping and Ship Label box dropdowns across all shops. The capacity columns auto-select the smallest box that fits when Edit Shipping opens; leave them blank for unlimited.</div>
-      <div id="pkgBody" style="color:#888;font-size:14px;">Loading…</div>
+      <div id="pkgBody" style="color:var(--ink-soft);font-size:14px;">Loading…</div>
     </div>`;
   if(!adminKey){ adminKey = (await adminLogin()) || ""; if(!adminKey) return; }
   await fetchBoxPresets();
@@ -4678,16 +4685,16 @@ async function renderPackageSizes(app){
       <td style="padding:4px 0;text-align:right;"><button data-need="catalog.packages:edit" type="button" class="admin-btn admin-btn-danger" data-admin-action="removeRow_" style="padding:2px 8px;font-size:11px;" title="Remove this size">Remove</button></td>
     </tr>`;
   }
-  const th = (t, left) => `<th style="text-align:${left ? "left" : "center"};padding:5px 6px;">${t}</th>`;
+  const th = (t, left) => `<th scope="col" style="text-align:${left ? "left" : "center"};padding:5px 6px;">${t}</th>`;
   body.style.color = "";
   body.innerHTML = `
     <div style="overflow-x:auto;">
-      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
         <thead><tr style="background:#f3f4f6;">${th("Name", true)}${th("L (in)")}${th("W (in)")}${th("H (in)")}${th("Packing $")}${th("Box oz")}${th("Max shirts")}${th("Max caps")}${th("Max sweatshirts")}${th("Max oz")}<th></th></tr></thead>
         <tbody id="pkgPresetsBody">${presets.map(rowHtml).join("")}</tbody>
       </table>
     </div>
-    <div id="pkgError" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>
+    <div id="pkgError" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>
     <div class="admin-actions" style="display:flex;gap:8px;margin-top:10px;">
       <button data-need="catalog.packages:edit" type="button" class="admin-btn" id="pkgAddRow">+ Add size</button>
       <span style="flex:1"></span>
@@ -4695,6 +4702,8 @@ async function renderPackageSizes(app){
       <button data-need="catalog.packages:edit" type="button" class="admin-btn" id="pkgSave">Save</button>
     </div>`;
 
+  // Typed but not saved: leaving the page asks first (the leave guard, watchPageDirty_).
+  watchPageDirty_(body, "#pkgAddRow, [data-admin-action=removeRow_]");
   body.querySelector("#pkgAddRow").onclick = () => {
     const tr = document.createElement("tbody");
     tr.innerHTML = rowHtml({ name:"", length:"", width:"", height:"", packingCost:"", boxWeightOz:null, maxShirts:null, maxCaps:null, maxSweatshirts:null, maxWeightOz:null });
@@ -4736,6 +4745,7 @@ async function renderPackageSizes(app){
     btn.textContent = "Saving…";
     const err = await saveBoxPresets(result);
     if(err){ errEl.textContent = "Not saved: " + err; btn.disabled = false; btn.textContent = "Save"; return; }
+    window._prodFormDirty = false;   // saved: leaving no longer asks
     showToast("Package sizes saved.");
     keepView_(() => renderPackageSizes(app));
   };
@@ -4967,7 +4977,7 @@ async function showShippingModal(order){
 
     async function fetchRates(){
       const d = getFormData();
-      if(!adminIsUS_()){ document.getElementById("shipError").textContent = "Carrier rates work from US ZIP codes only (Global settings → Region). Type the shipping method and cost by hand."; return; }
+      if(!adminIsUS_()){ document.getElementById("shipError").textContent = "Carrier rates work from US ZIP codes only (Global settings → Region). Type the shipping method and cost by hand."; rateDirty = false; updateSaveButtons(); return; }
       if(!/^\d{5}$/.test(d.zip)){ document.getElementById("shipError").textContent = "Enter a valid 5-digit ZIP first."; return; }
       if(!d.weight){ document.getElementById("shipError").textContent = "Enter the package weight (oz) first."; return; }
       const box = getBoxDimensions();
@@ -4997,10 +5007,15 @@ async function showShippingModal(order){
           updateSaveButtons();
           refreshEmailBody();
         } else {
-          renderRates(null, data.message || "Could not get rates.");
+          // The server answered that it can't quote (no carrier set up, shipping switched off, a region without carrier
+          // rates): there is no rate for Save to wait for, so the weight and box save on their own and the charge stays
+          // as it is (as Production's save does). Only a request that never got an answer keeps Save waiting.
+          renderRates(null, data.message || "Couldn't get rates.");
+          rateDirty = false;
+          updateSaveButtons();
         }
       }catch(e){
-        renderRates(null, "Could not reach shipping service.");
+        renderRates(null, "Couldn't reach the shipping service.");
       }finally{
         btn.disabled = false; btn.textContent = "Get rates";
       }
@@ -5178,12 +5193,12 @@ async function showShippingModal(order){
         <div id="shipPreviewSection"></div>
         <div id="shipRatesSection"></div>
         ${emailSectionHtml}
-        <div id="shipError" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;margin-bottom:4px;"></div>
+        <div id="shipError" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;margin-bottom:4px;"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap;">
           <button id="shipCancel" style="padding:8px 16px;background:#e5e7eb;color:#1a1a1a;border:none;border-radius:5px;cursor:pointer;font-size:14px;">Cancel</button>
           <button id="shipSave" style="padding:8px 16px;background:#374151;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:14px;">Save</button>
           <button id="shipSendPayment" data-need="orders.payments:edit" style="display:${selectedRate?"inline-block":"none"};padding:8px 16px;background:#1d4ed8;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:14px;font-weight:600;">Save &amp; email payment link</button>
-        </div>`, 520, { onClose: () => resolve(null) });
+        </div>`, 520, { guard: true, onClose: () => resolve(null) });
     const cancel = () => { close(); resolve(null); };
     document.getElementById("getRatesBtn").onclick = fetchRates;
     document.getElementById("shipCancel").onclick = cancel;
@@ -5232,7 +5247,7 @@ async function setShippingInfo(orgId, orderId){
       })
     });
     const data = await res.json();
-    if(!res.ok || data.status === "error"){ showToast("Error: " + ((data && data.message) || "Unknown"), true); return; }
+    if(!res.ok || data.status === "error"){ showToast("Couldn't save the shipping information: " + ((data && data.message) || "unknown error"), true); return; }
     // Update local cache
     const o = cache.find(x => x.orderId === orderId);
     if(o){
@@ -5263,7 +5278,7 @@ async function setShippingInfo(orgId, orderId){
         });
         const pd = await pr.json();
         if(!pr.ok || pd.status === "error"){
-          showToast("Shipping saved, but payment link failed: " + ((pd && pd.message) || "Unknown"), true);
+          showToast("Shipping saved, but couldn't create the payment link: " + ((pd && pd.message) || "Unknown"), true);
         } else {
           const sent = pd.emailSent ? "Email sent to customer." : "Email could not be sent.";
           showToast(`Shipping saved. ${sent}${pd.url ? " Link: " + pd.url : ""}`);
@@ -5311,7 +5326,7 @@ async function bulkAddTracking(orgId, ids){
     const data = await res.json();
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(data);
-      showToast("Tracking update failed: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't update the tracking: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     let msg = "Tracking saved for " + (data.updated || 0) + " order" + ((data.updated || 0) === 1 ? "" : "s");
@@ -5320,7 +5335,7 @@ async function bulkAddTracking(orgId, ids){
     showToast(msg + ".");
     refreshOrderRows_(orgId, orderIds);
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 // One order's Add tracking… (the board's menu): the same flow, for just this order.
@@ -5339,9 +5354,9 @@ async function bulkSetDueDate(orgId){
         <label style="font-weight:600;font-size:15px;margin-bottom:6px;display:block;">Due date — ${orderIds.length} order${orderIds.length === 1 ? "" : "s"}</label>
         <div style="font-size:12px;color:var(--ink-soft,#666);margin-bottom:12px;">Optional. soonest-due orders run first on the Run order. Clear removes the due date from the selected orders.</div>
         <input type="date" id="bulkDueInput" style="width:100%;padding:8px 10px;border:1px solid var(--border,#ccc);border-radius:5px;font-size:14px;margin-bottom:14px;box-sizing:border-box;background:var(--surface,#fff);color:var(--ink,#111);">
-        <div id="bulkDueErr" style="color:#b03a2e;font-size:13px;margin-bottom:8px;display:none;"></div>
-        <div class="admin-pass-actions" style="justify-content:space-between;">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+        <div id="bulkDueErr" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:8px;display:none;"></div>
+        <div class="admin-pass-actions">
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <span><button type="button" id="bulkDueClear" style="padding:8px 12px;margin-right:6px;border:1px solid #ccc;border-radius:5px;background:var(--surface,#fff);cursor:pointer;">Clear</button><button type="submit" class="admin-pass-submit">Save</button></span>
         </div>
       </form>`;
@@ -5351,13 +5366,13 @@ async function bulkSetDueDate(orgId){
     ov.querySelector(".admin-pass-cancel").addEventListener("click", () => close(null));
     ov.querySelector("#bulkDueClear").addEventListener("click", () => close({ dueDate: "" }));
     ov.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); if(!input.value){ errEl.textContent = "Pick a date, or use Clear."; errEl.style.display = ""; return; } close({ dueDate: input.value }); });
-    dialogize_(ov, { onEscape: () => close(null), focus: input });
+    overlayWindow_(ov, { guard: true, onDismiss: () => close(null), focus: input });
   });
   if(!result) return;
   if(!adminKey) adminKey = (await adminLogin()) || "";
   if(!adminKey) return;
   const r = await postOrdersInGroups_({ action: "bulkSetDueDate", org: orgId, dueDate: result.dueDate }, orderIds, BULK_ORDERS_GROUP_);
-  if(!r.done){ showToast(r.unreachable ? r.error : "Could not set due date: " + r.error, true); return; }
+  if(!r.done){ showToast(r.unreachable ? r.error : "Couldn't set due date: " + r.error, true); return; }
   const updated = r.replies.reduce((n, d) => n + (Number(d.updated) || 0), 0);
   showToast((result.dueDate ? "Due date set for " : "Due date cleared on ") + updated + " order" + (updated === 1 ? "" : "s") + "." + (r.error ? bulkStoppedNote_(r, orderIds.length) : ""), !!r.error);
   // The page knows the new date: those orders' rows are drawn with it, no reload (only the groups that went through).
@@ -5385,8 +5400,8 @@ async function cancelLineItem(orgId, sheetRow, itemName, lineTotal){
     submit: async (a) => {
       let r;
       try{ r = await adminSave_({action:"cancelLineItem", org:orgId, sheetRow:Number(sheetRow), reason: a.reason || "", at: a.at}); }
-      catch(e){ return "Could not reach the server."; }
-      if(!r.ok) return r.signedOut ? "Nothing was cancelled: your session ended. Press Cancel item again and sign in." : "Cancel failed: " + (r.data.message || "unknown error");
+      catch(e){ return "Couldn't reach the server."; }
+      if(!r.ok) return r.signedOut ? "Nothing was cancelled: your session ended. Press Cancel item again and sign in." : "Couldn't cancel the item: " + (r.data.message || "unknown error");
       data = r.data;
       return "";
     } });
@@ -5431,7 +5446,7 @@ async function setLineItemRefund(orgId, sheetRow, defaultAmount, paymentMethod){
       <input type="number" id="lrAmount" min="0" step="0.01" value="${Number(defaultAmount).toFixed(2)}" style="font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;width:140px;">
       ${whenFieldHtml_("lrWhen", "When was it refunded?")}
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;"><button type="button" class="admin-btn admin-btn-secondary" id="lrCancel">Cancel</button><button type="button" class="admin-btn" id="lrOk">${defaultMethod === "card" ? "Note refund on line" : "Record refund"}</button></div>`, 460,
-      { onClose: () => resolve(null) });
+      { guard: true, onClose: () => resolve(null) });
     const methodEl = ov.querySelector("#lrMethod");
     methodEl.onchange = () => {
       ov.querySelector("#lrNote").textContent = note(methodEl.value);
@@ -5458,7 +5473,7 @@ async function setLineItemRefund(orgId, sheetRow, defaultAmount, paymentMethod){
     const data = await res.json();
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(data);
-      showToast("Refund record failed: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't record the refund: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     showToast(data.ledger ? "Refund of " + adminMoney_(amount) + " recorded — it's in 💰 Payments."
@@ -5466,7 +5481,7 @@ async function setLineItemRefund(orgId, sheetRow, defaultAmount, paymentMethod){
       : "Refund noted on the line.");
     refreshLineRows_(orgId, sheetRow);
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
@@ -5541,7 +5556,7 @@ async function showOrderTerms_(orgId, orderId){
         <button type="button" class="admin-btn admin-btn-secondary" id="n30Cancel">Cancel</button>
         <button type="submit" class="admin-btn" id="n30Save">Save</button>
       </div>` : `<div class="cust-note">Changing an order's terms needs Net 30 terms on orders (Users → Roles and permissions).</div>
-      <div class="cust-dialog-actions"><button type="button" class="admin-btn" id="n30Cancel">Close</button></div>`}
+      <div class="cust-dialog-actions"><button type="button" class="admin-btn admin-btn-secondary" id="n30Cancel">Close</button></div>`}
     </form>`, 520, { guard: canEdit });
   const $ = (s) => ov.querySelector(s);
   $("#n30Cancel").onclick = () => $("[data-modal-close]").click();
@@ -5627,7 +5642,7 @@ const FULFILLMENT_FIELD = { blankOrdered:"blankOrderedAt", blankShipped:"blankSh
 function adminActionCell(org, o){
   const list = orderActionList_(org, o, false).filter(Boolean);
   const usable = (a) => a.act && a.enabled && (!a.need || adminPermOk_(a.need));
-  // What the order's state is: Cancelled, Not paid, Pay on delivery, All stages ✓, Downloads only, Completed <date>, and
+  // What the order's state is: Cancelled, Unpaid, Pay on delivery, All stages ✓, Downloads only, Completed <date>, and
   // the invoice's (sent · opened · delivery chosen) — every piece of the cell that is a note, not an action.
   const notes = list.filter(a => a.cell === "action" && !a.act && a.html && !/<select/.test(a.html)).map(a => a.html);
   const primary = list.find(a => usable(a) && a.act === "markOrderPaid")
@@ -5758,7 +5773,7 @@ function orderActionList_(org, o, cellOnly){
   // Paid for everything but a rush fee (migrations/0082) counts as paid for the work: the stages go on — and so does
   // an order set to pay on delivery (migrations/0105).
   if(!workCleared_(o)){
-    return list([A(can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Not paid</span>`, can("orders.payments", "edit") ? "payment" : "status"),
+    return list([A(can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Unpaid</span>`, can("orders.payments", "edit") ? "payment" : "status"),
       A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"),
       A(adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
       ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
@@ -5874,7 +5889,7 @@ async function showDownloadsModal_(orgId, orderId){
         <button data-need="orders.downloads:edit" type="button" class="admin-btn" data-dl="resendDownloads">Resend link</button>
         <button data-need="orders.downloads:edit" type="button" class="admin-btn admin-btn-secondary" data-dl="resetDownloads">Reset downloads</button>
         <button data-need="orders.downloads:full" type="button" class="admin-btn admin-btn-danger" data-dl="revokeDownloads">Revoke</button></div>` : ""}
-      <div class="admin-error" style="margin-top:6px;">${escapeHtml(msg || "")}</div>`;
+      <div class="admin-error" role="alert" style="margin-top:6px;">${escapeHtml(msg || "")}</div>`;
     body.querySelectorAll("[data-dl]").forEach(b => b.onclick = async () => {
       const act = b.dataset.dl;
       const ask = act === "resendDownloads" ? "Email the customer a new download link (and the files, if they fit)?\n\nThe old link stops working."
@@ -5889,7 +5904,7 @@ async function showDownloadsModal_(orgId, orderId){
     });
   };
   try { draw(await hoopApi_({ action: "getOrderDownloads", orderId, org: orgId })); }
-  catch (e) { body.innerHTML = `<div class="admin-error">${escapeHtml(e.message)}</div>`; }
+  catch (e) { body.innerHTML = `<div class="admin-error" role="alert">${escapeHtml(e.message)}</div>`; }
 }
 function showRushFeeModal_(orgId, orderId){
   const caches = window._ordersCache || {};
@@ -5903,13 +5918,13 @@ function showRushFeeModal_(orgId, orderId){
     <div id="rfBody">
       <label style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:6px;cursor:pointer;"><input type="radio" name="rfKind" value="amount" ${o.rushFeePending ? "" : "checked"}> Fee $ <input type="number" id="rfAmount" min="0" max="1000" step="0.01" value="${escapeHtml(fee)}" style="${inp}width:110px;"></label>
       <label style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:10px;cursor:pointer;"><input type="radio" name="rfKind" value="pending" ${o.rushFeePending ? "checked" : ""}> Fee to follow — not worked out yet</label>
-      <label style="font-size:13px;display:block;margin-bottom:10px;">Due date <input type="date" id="rfDue" value="${escapeHtml(o.dueDate || "")}" style="${inp}"> <span style="color:#888;font-size:12px;">(puts it first on the run screens)</span></label>
+      <label style="font-size:13px;display:block;margin-bottom:10px;">Due date <input type="date" id="rfDue" value="${escapeHtml(o.dueDate || "")}" style="${inp}"> <span style="color:var(--ink-soft);font-size:12px;">(puts it first on the run screens)</span></label>
       <label style="font-size:13px;display:block;margin-bottom:2px;">Full payment received by <input type="date" id="rfPayBy" value="${escapeHtml(o.rushPayBy || "")}" style="${inp}"> <button type="button" class="admin-btn admin-btn-secondary" id="rfPayByClear" style="padding:3px 8px;font-size:12px;">Clear</button></label>
       <div id="rfPayByNote" style="font-size:12px;color:#666;margin:0 0 10px;">The invoice, its email and the order emails tell the customer that unless full payment arrives by this date, the rush date can't be guaranteed. Leave it empty for no payment deadline.</div>
       <label style="font-size:13px;display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="rfInvoice"> Email the customer an invoice afterwards</label>
     </div>
-    <div id="rfErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="rfCancel">Cancel</button><button type="button" class="admin-btn" id="rfSave">Save</button></div>`, 480);
+    <div id="rfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="rfCancel">Cancel</button><button type="button" class="admin-btn" id="rfSave">Save</button></div>`, 480, { guard: true });
   const on = ov.querySelector("#rfOn"), body = ov.querySelector("#rfBody");
   const show = () => { body.style.opacity = on.checked ? "" : ".45"; body.querySelectorAll("input, button").forEach(i => { if(i.id !== "rfDue") i.disabled = !on.checked; }); };
   on.onchange = show; show();
@@ -5992,7 +6007,7 @@ async function downloadOrderPdf_(orgId, orderId){
     const d = await hoopApi_({ action: "getOrderPdf", org: orgId, orderId });
     savePdfFile_(d.file);
     showToast("Downloaded " + (d.file.filename || "the PDF") + ".");
-  } catch (e) { showToast((e && e.message) || "Couldn't make the PDF.", true); }
+  } catch (e) { showToast("Couldn't make the PDF: " + ((e && e.message) || "unknown error"), true); }
 }
 
 // Orders → Save invoice PDF… (desktop): the server makes the invoice page, the program makes it a
@@ -6004,10 +6019,10 @@ async function saveInvoicePdf_(orgId, orderId){
     const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "getInvoiceDocument", org: orgId, orderId, key: adminKey }) });
     const data = await res.json();
-    if (!res.ok || data.status === "error") { showToast((data && data.message) || "Couldn't make the invoice.", true); return; }
+    if (!res.ok || data.status === "error") { showToast("Couldn't make the invoice: " + ((data && data.message) || "unknown error"), true); return; }
     const r = await window.oddDesktop.saveInvoicePdf(data.document);
     if (r && r.ok) showToast("Saved " + String(r.path || "").split(/[\\/]/).pop() + ".");
-    else if (r && !r.canceled) showToast(r.message || "Couldn't save the PDF.", true);
+    else if (r && !r.canceled) showToast("Couldn't save the PDF: " + ((r && r.message) || "unknown error"), true);
   } catch (e) { showToast("Couldn't save the PDF.", true); }
 }
 
@@ -6030,12 +6045,12 @@ function showSendInvoiceModal(orgId, orderId){
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Note to the customer <span style="font-weight:400;color:#666;">(optional)</span><br><textarea id="siMessage" rows="3" maxlength="3000" style="${inp}font-family:inherit;resize:vertical;"></textarea></label>
     <label style="font-size:13px;display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer;${adminDesktop_() ? "display:none;" : ""}"><input type="checkbox" id="siDelivery"${adminDesktop_() ? "" : " checked"} style="margin-top:3px;">
       <span>Let the customer choose how they'll get it <span style="color:#666;">— this shop's delivery &amp; pickup options, with shipping rates for their address. Their choice updates the order.</span></span></label>
-    <div id="siErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+    <div id="siErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div id="siDone" hidden style="border:1px solid #86efac;background:#f0fdf4;border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:10px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="siCancel">Cancel</button>
       <button type="button" id="siSend" class="admin-btn">Send invoice</button>
-    </div>`, 520);
+    </div>`, 520, { guard: true });
   ov.querySelector("#siCancel").onclick = close;
   ov.querySelector("#siSend").onclick = async () => {
     const err = ov.querySelector("#siErr"), btn = ov.querySelector("#siSend");
@@ -6070,14 +6085,14 @@ async function sendInvoice_(orgId, orderId, { email, message, allowDelivery }){
     const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "sendInvoice", org: orgId, orderId, email, message, allowDelivery, key: adminKey }) });
     const data = await res.json();
-    if (!res.ok || data.status === "error") return { ok: false, message: (data && data.message) || "Could not send the invoice." };
+    if (!res.ok || data.status === "error") return { ok: false, message: (data && data.message) || "Couldn't send the invoice." };
     // The invoice is out. Redrawing its row is a nicety — a problem there must never read as a failed send.
     try {
       const org = (adminOrgs || []).find(x => x.orgId === orgId);
       if (org) applyOrderUpdate(orgId, orderId, Object.assign({ invoice: data.invoice }, email ? { contact: data.sentTo } : {}), org);
     } catch (e) { console.error("Invoice sent, but its row couldn't be redrawn:", e); }
     return { ok: true, url: data.url, emailSent: !!data.emailSent, sentTo: data.sentTo };
-  } catch (e) { return { ok: false, message: "Could not reach the server." }; }
+  } catch (e) { return { ok: false, message: "Couldn't reach the server." }; }
 }
 
 async function deleteTransaction(orgId, orderId){
@@ -6101,58 +6116,31 @@ async function deleteTransaction(orgId, orderId){
     const data = await res.json();
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(res);
-      showToast("Could not void order: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't void order: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     showToast("Order " + orderId + " voided — kept on record, excluded from reports.");
     // Voided now, with this reason: it leaves the list unless "Include cancelled" is ticked. No reload.
     patchKnownOrders_(orgId, [orderId], o => { o.voidedAt = new Date().toISOString(); o.voidReason = reason; });
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
+// Void an order: the shared question window (confirmModal_), with the order's summary and a reason it can't go
+// without. Resolves the reason, or false when it was left.
 function showDeleteConfirmModal(orderId, order){
-  return new Promise((resolve) => {
-    const itemLines = order ? order.items.map(it =>
-      `<li>${escapeHtml(it.name)}${it.size && it.size !== "OSFA" ? " (" + escapeHtml(it.size) + ")" : ""} × ${it.qty} — ${adminMoney_(Number(it.lineTotal))}</li>`
-    ).join("") : "";
-    const summary = order ? `
-      <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:5px;padding:10px 14px;margin:10px 0;font-size:13px;">
-        <div><strong>${escapeHtml(order.customerName || "—")}</strong>${order.contact ? " · " + escapeHtml(order.contact) : ""}</div>
-        <ul style="margin:6px 0 0;padding-left:18px;">${itemLines}</ul>
-        <div style="margin-top:6px;font-weight:600;">Total: ${adminMoney_(Number(order.total))}</div>
-      </div>` : "";
-
-    const overlay = document.createElement("div");
-    overlay.className = "admin-pass-overlay";
-    overlay.innerHTML = `
-      <div class="admin-pass-box" style="max-width:420px;">
-        <div style="font-weight:700;font-size:16px;color:#b03a2e;margin-bottom:10px;">⚠ Void this order?</div>
-        <p style="margin:0 0 4px;font-size:14px;">Order <strong>${escapeHtml(orderId)}</strong> will be marked <strong>void</strong>: it stays on record (for your books and the audit log) but is excluded from every sales, tax and revenue report. If a payment is on it: void it under 💰 Payments if it was a mistake, or record the refund if the customer really paid.</p>
-        ${summary}
-        <label style="display:block;font-size:13px;margin:10px 0 4px;">Reason (required)
-          <input type="text" id="delReason" maxlength="300" placeholder="e.g. Duplicate order" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
-        </label>
-        <p style="font-size:13px;color:var(--ink-soft,#666);margin:6px 0 16px;">Next you'll type your password again to confirm. You stay signed in either way.</p>
-        <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel" id="delCancel">Cancel</button>
-          <button class="admin-btn-danger admin-btn-danger-solid" type="button" id="delConfirm" style="border-radius:5px;padding:8px 18px;font-size:14px;font-weight:600;cursor:pointer;">Void order</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(overlay);
-
-    const finish = (result) => { document.body.removeChild(overlay); resolve(result); };
-    overlay.querySelector("#delConfirm").addEventListener("click", () => {
-      const reason = overlay.querySelector("#delReason").value.trim();
-      if(!reason){ overlay.querySelector("#delReason").focus(); overlay.querySelector("#delReason").style.borderColor = "#b03a2e"; return; }
-      finish(reason);
-    });
-    overlay.querySelector("#delCancel").addEventListener("click", () => finish(false));
-    // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { finish(false); } });
-  });
+  const lines = order ? (order.items || []).map(it =>
+    "• " + (it.name || "") + (it.size && it.size !== "OSFA" ? " (" + it.size + ")" : "") + " × " + it.qty + " — " + adminMoney_(Number(it.lineTotal))) : [];
+  const summary = order ? "\n\n" + (order.customerName || "—") + (order.contact ? " · " + order.contact : "") + "\n" + lines.join("\n") + (lines.length ? "\n" : "")
+    + "Total: " + adminMoney_(Number(order.total)) : "";
+  return confirmModal_({
+    title: "⚠ Void this order?",
+    text: "Order " + orderId + " will be marked void: it stays on record (for your books and the audit log) but is excluded from every sales, tax and revenue report. If a payment is on it: void it under 💰 Payments if it was a mistake, or record the refund if the customer really paid."
+      + summary + "\n\nNext you'll type your password again to confirm. You stay signed in either way.",
+    reason: "required", reasonLabel: "Reason (required)", reasonPlaceholder: "e.g. Duplicate order", reasonMaxLength: 300,
+    confirmLabel: "Void order", cancelLabel: "Cancel", danger: true,
+  }).then(a => a.ok ? a.reason : false);
 }
 
 // Shows whether (and when) an email was actually sent — dateStr is a
@@ -6168,7 +6156,7 @@ function verifSentCell(verif, rowspan){
   const d = adminShortDate_(verif.sentAt);
   const statusLabel = verif.status === "approved" ? `<br><span style="font-size:11px;color:#15803d">✓ Approved</span>`
     : verif.status === "revision" ? `<br><span style="font-size:11px;color:#b45309">⚠ Changes</span>`
-    : `<br><span style="font-size:11px;color:var(--dim)">${adminDesktop_() ? "Awaiting reply" : "Pending"}</span>`;
+    : `<br><span style="font-size:11px;color:var(--ink-soft)">${adminDesktop_() ? "Awaiting reply" : "Pending"}</span>`;
   return `<td rowspan="${rowspan}">${d}${statusLabel}</td>`;
 }
 
@@ -6310,11 +6298,11 @@ async function reprintLabel(orgId, orderId){
     const d = await res.json();
     if(!res.ok || d.status === "error"){
       adminSessionEnded_(d);
-      showToast("Could not open the label: " + ((d && d.message) || "unknown error"), true);
+      showToast("Couldn't open the label: " + ((d && d.message) || "unknown error"), true);
       return;
     }
     if(!window.open(d.labelUrl, "_blank", "noopener")) showToast("Your browser blocked the pop-up — allow pop-ups for this site and click Label again.", true);
-  }catch(e){ showToast("Could not reach the server.", true); }
+  }catch(e){ showToast("Couldn't reach the server.", true); }
 }
 
 // Fetches live Shippo rates for an order, shows a rate-picker modal, then
@@ -6336,14 +6324,14 @@ async function shipOrder(orgId, orderId){
     });
     ratesData = await res.json();
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
     if(btn){ btn.disabled = false; btn.textContent = "Ship"; }
     return;
   }
 
   if(!ratesData || ratesData.status === "error"){
     adminSessionEnded_(ratesData);
-    showToast("Could not fetch rates: " + ((ratesData && ratesData.message) || "unknown error"), true);
+    showToast("Couldn't fetch rates: " + ((ratesData && ratesData.message) || "unknown error"), true);
     if(btn){ btn.disabled = false; btn.textContent = "Ship"; }
     return;
   }
@@ -6442,7 +6430,7 @@ async function shipOrder(orgId, orderId){
   }
 
   function buildRateOptions(rateList){
-    if(!rateList || !rateList.length) return `<div style="font-size:13px;color:#888;padding:8px 0;">No rates returned for these dimensions.</div>`;
+    if(!rateList || !rateList.length) return `<div style="font-size:13px;color:var(--ink-soft);padding:8px 0;">No rates returned for these dimensions.</div>`;
     return rateList.map((r, i) => {
       const days = r.estimatedDays ? ` \xb7 ${r.estimatedDays} day${r.estimatedDays===1?"":"s"}` : "";
       const isSel = storedMethod && (r.provider + " " + r.service).trim() === storedMethod;
@@ -6498,10 +6486,10 @@ async function shipOrder(orgId, orderId){
       </div>
       <div id="labelRatesSection" style="margin-bottom:10px;">${buildRateOptions(currentRates)}</div>
       <div id="labelDirtyHint" style="color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:4px;font-size:12px;padding:6px 10px;margin-bottom:6px;display:none;"></div>
-      <div id="labelRatesError" style="color:#b03a2e;font-size:13px;min-height:16px;margin-bottom:6px;"></div>
-      <p style="font-size:12px;color:#888;margin:0 0 12px 0;">Purchasing will charge your Shippo account.</p>
+      <div id="labelRatesError" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-bottom:6px;"></div>
+      <p style="font-size:12px;color:var(--ink-soft);margin:0 0 12px 0;">Purchasing will charge your Shippo account.</p>
       <div class="admin-pass-actions">
-        <button type="button" class="admin-pass-cancel">Cancel</button>
+        <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
         <button type="submit" class="admin-pass-submit">Purchase label</button>
       </div>
     </form>`;
@@ -6548,7 +6536,7 @@ async function shipOrder(orgId, orderId){
     overlay.querySelector("#labelRatesError").textContent = "";
     this.disabled = true; this.textContent = "Loading…";
     const ratesSection = overlay.querySelector("#labelRatesSection");
-    ratesSection.innerHTML = `<div style="font-size:13px;color:#888;padding:8px 0;">Loading rates…</div>`;
+    ratesSection.innerHTML = `<div style="font-size:13px;color:var(--ink-soft);padding:8px 0;">Loading rates…</div>`;
     try{
       const res = await fetch("/api/shippo-label", {
         method:"POST", headers:{"Content-Type":"application/json"},
@@ -6565,7 +6553,7 @@ async function shipOrder(orgId, orderId){
         ratesSection.innerHTML = `<div style="font-size:13px;color:#b03a2e;padding:8px 0;">${escapeHtml(data.message || "No rates returned for these dimensions.")}</div>`;
       }
     }catch(e){
-      ratesSection.innerHTML = `<div style="font-size:13px;color:#b03a2e;padding:8px 0;">Could not reach server.</div>`;
+      ratesSection.innerHTML = `<div style="font-size:13px;color:#b03a2e;padding:8px 0;">Couldn't reach the server.</div>`;
     }finally{
       this.disabled = false; this.textContent = "Refresh rates";
     }
@@ -6588,7 +6576,8 @@ async function shipOrder(orgId, orderId){
     });
     // click outside does not close — use Cancel or Submit
     // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { document.body.removeChild(overlay); resolve(null); } });
+    // ✕ / Escape close it while it is the window on top (asking first once something was changed); Tab stays inside it.
+    overlayWindow_(overlay, { guard: true, onDismiss: () => { document.body.removeChild(overlay); resolve(null); } });
   });
 
   if(!selectedRate){
@@ -6645,7 +6634,7 @@ async function shipOrder(orgId, orderId){
 
   if(!purchaseData || purchaseData.status === "error"){
     adminSessionEnded_(purchaseData);
-    showToast("Label purchase failed: " + ((purchaseData && purchaseData.message) || "unknown error"), true);
+    showToast("Couldn't buy the label: " + ((purchaseData && purchaseData.message) || "unknown error"), true);
     if(btn){ btn.disabled = false; btn.textContent = "Ship"; }
     return;
   }
@@ -6706,6 +6695,56 @@ function refundCell(it, o, orgId){
   }
   return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-amount="${Number(it.lineTotal).toFixed(2)}" data-pay="${escapeHtml(o.paymentMethod||"")}" data-need="orders.payments:full" data-admin-action="setLineItemRefund">Record refund</button>`;
 }
+
+// ---- Finding things in a long list (2026-11) ----------------------------------------------------------------
+// A list a page loads whole (Orders, a shop's Products, Manage catalog's shops, Users, Expenses) gets a Search box
+// that filters what's already loaded, in the browser — the Customers page's markup (.cust-field.cust-search), with
+// the count line under it named by aria-describedby. Every word typed must appear somewhere in the row's fields.
+const LIST_SEARCH_WAIT_MS_ = 200;
+// attrs: more attributes for the input (e.g. data-admin-input).
+function listSearchHtml_(id, placeholder, value, attrs){
+  return `<label class="cust-field cust-search list-search"><span>Search</span>
+    <input type="search" id="${id}" ${attrs || ""} autocomplete="off" maxlength="200" placeholder="${escapeHtml(placeholder || "")}" value="${escapeHtml(value || "")}" aria-describedby="${id}Count"></label>`;
+}
+function listSearchCountHtml_(id){ return `<div class="cust-count list-search-count" id="${id}Count" role="status" aria-live="polite"></div>`; }
+function listSearchTerms_(q){ return String(q || "").toLowerCase().split(/\s+/).filter(Boolean); }
+// Does a row with these fields (strings, numbers, arrays of them) match every word of the search?
+function listSearchHit_(terms, fields){
+  if (!terms || !terms.length) return true;
+  const hay = [].concat(...(fields || []).map(f => Array.isArray(f) ? f : [f])).map(f => f == null ? "" : String(f)).join("\n").toLowerCase();
+  return terms.every(t => hay.includes(t));
+}
+// The count line: "N of M shown" while a search narrows the list, else how many there are ("" for none).
+function listSearchCountText_(shown, total, q, one, many){
+  if (String(q || "").trim()) return `${shown} of ${total} shown`;
+  return total ? `${total} ${total === 1 ? one : (many || one + "s")}` : "";
+}
+function listSearchSetCount_(id, shown, total, q, one, many){
+  const el = document.getElementById(id + "Count");
+  if (el) el.textContent = listSearchCountText_(shown, total, q, one, many);
+}
+// Calls fn(the trimmed text) once typing in the box pauses.
+function listSearchWire_(input, fn){
+  if (!input) return;
+  let timer = null;
+  input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => fn(input.value.trim()), LIST_SEARCH_WAIT_MS_); });
+}
+// Hides the rows (and anything else in `items`) that don't match, in place: the rows' buttons, badges and order stay as
+// drawn. items: [{ el, fields }]. Returns how many are shown.
+function listSearchApply_(items, q){
+  const terms = listSearchTerms_(q);
+  let n = 0;
+  for (const it of items) { const on = listSearchHit_(terms, it.fields); if (on) n++; if (it.el) it.el.hidden = !on; }
+  return n;
+}
+// A record's name as a button that opens the same editor as the row's Edit button (attrs: Edit's data-* that pick the
+// record and the action). Plain text for a role that may not edit (need: Edit's data-need), so the name never vanishes.
+function listNameBtnHtml_(nameHtml, attrs, need, title){
+  if (need && !adminPermOk_(need)) return nameHtml;
+  return `<button type="button" class="list-name-link" ${attrs} title="${escapeHtml(title || "Edit")}">${nameHtml}</button>`;
+}
+// The "Nothing matches." line under a list a search emptied.
+function listSearchEmptyHtml_(id){ return `<div class="cust-note list-search-empty" id="${id}Empty" hidden>Nothing matches.</div>`; }
 
 // ---- Unified Orders page: one screen, filter by shop + date range ----------------------------
 // The header "Orders" button and #orders route land here. A shop dropdown (All shops by default),
@@ -6794,14 +6833,15 @@ function ordersFilterBar_(selectedOrgId){
       <label style="${lbl}">Shop<br><select id="ordFilterOrg" data-admin-change="onOrdersOrgChange" style="${inp}min-width:150px;">${opts}</select></label>
       <label style="${lbl}">From<br><input type="date" id="ordFilterFrom" value="${escapeHtml(f.from || "")}" data-admin-change="onOrdersDateChange" style="${inp}"></label>
       <label style="${lbl}">To<br><input type="date" id="ordFilterTo" value="${escapeHtml(f.to || "")}" data-admin-change="onOrdersDateChange" style="${inp}"></label>
+      <div class="orders-search">${listSearchHtml_("ordQ", "Customer, order #, email or item", window._orderView.q || "", 'data-admin-input="ordersSearchInput_"')}${listSearchCountHtml_("ordQ")}</div>
       <div style="display:flex;gap:4px 18px;flex-wrap:wrap;padding-bottom:6px;">
         <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ordIncludeCompleted" ${window._orderView.includeCompleted ? "checked" : ""} data-admin-change="ordersIncludeCompleted_"> Include completed</label>
         <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ordIncludeCancelled" ${window._orderView.includeCancelled ? "checked" : ""} data-admin-change="ordersIncludeCancelled_"> Include cancelled</label>
       </div>
-      <button class="admin-btn" data-admin-action="rerenderOrdersView">Refresh</button>
+      <button class="admin-btn admin-btn-secondary" data-admin-action="rerenderOrdersView">Refresh</button>
       ${selectedOrgId ? `<button class="admin-btn" data-org="${escapeHtml(selectedOrgId)}" data-need="orders.details:edit" data-admin-action="createLocalSale">+ Local sale</button>
-        ${adminCan_("orders.import", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(selectedOrgId)}" data-need="orders.import:edit" data-admin-action="pickOrderImportFile_" title="Orders from Etsy, Shopify or a sheet">Import orders…</button>` : ""}
-        ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(selectedOrgId)}" data-need="catalog.shops:edit" data-admin-action="createTestTransaction">Create test transaction</button>` : ""}` : ""}
+        ${adminCan_("orders.import", "edit") ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(selectedOrgId)}" data-need="orders.import:edit" data-admin-action="pickOrderImportFile_" title="Orders from Etsy, Shopify or a sheet">Import orders…</button>` : ""}
+        ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(selectedOrgId)}" data-need="catalog.shops:edit" data-admin-action="createTestTransaction">Create test transaction</button>` : ""}` : ""}
     </div>`;
 }
 function onOrdersOrgChange(v){
@@ -6815,6 +6855,23 @@ function onOrdersDateChange(){
   window._ordersFilter = { from: from ? from.value : "", to: to ? to.value : "" };
   window._ordersRenderLimit = ORDERS_RENDER_STEP_;
   rerenderOrdersView();
+}
+// The Search box (ordersSearchFilter_) filters the orders already loaded, like the include boxes: once typing pauses
+// the list is redrawn from them from its first lot (Show more adds the next).
+function ordersSearchTyped_(v){
+  clearTimeout(window._ordersQTimer_);
+  window._ordersQTimer_ = setTimeout(() => {
+    const q = String(v || "").trim();
+    if (q === (window._orderView.q || "")) return;
+    window._orderView.q = q;
+    window._ordersRenderLimit = ORDERS_RENDER_STEP_;
+    redrawOrdersView_();
+  }, LIST_SEARCH_WAIT_MS_);
+}
+// The count line under the Search box: how many of the orders the dates and include boxes let through match it.
+function ordersSearchCount_(inView){
+  const base = orderIncludeFilter_(inView);
+  listSearchSetCount_("ordQ", ordersSearchFilter_(base).length, base.length, window._orderView.q, "order");
 }
 // The include boxes only filter the orders already loaded: redrawn from them, no reload.
 function ordersSetInclude(which, on){
@@ -6961,7 +7018,8 @@ function patchOrderRows_(orgId, fresh){
   // What the list should show now, the same way it was drawn (drawShopOrders_ / drawAllShopsOrders_).
   let all = cache;
   if(v.all){ all = []; v.orgIds.forEach(id => { all = all.concat((window._ordersCache || {})[id] || []); }); all.sort((a, b) => new Date(b.placedAt) - new Date(a.placedAt)); }
-  const shown = orderViewFilter_(ordersDateFilter_(all));
+  const inView = ordersDateFilter_(all), shown = orderViewFilter_(inView);
+  ordersSearchCount_(inView);
   if(!shown.length) return false;   // the list empties: its "No orders match" note is drawn by the full redraw
   const toDraw = ordersRenderSlice_(shown);
   const capNote = panel.querySelector(".orders-cap-note"), capHtml = ordersCapNote_(toDraw.length, shown.length, !v.all);
@@ -7136,7 +7194,7 @@ function orderNextHtml_(o, verif){
   const owes = Number(o.balanceDue) > 0.005;
   if(!workCleared_(o)){
     if(o.net30) return say("Payment terms", net30Status_(o) === "PO to check" ? "Accept the customer's PO" : "Waiting for a PO");
-    return say("Payment", o.receivedEmailAt ? "Waiting for the customer to pay" : "Not paid yet");
+    return say("Payment", o.receivedEmailAt ? "Waiting for the customer to pay" : "Unpaid");
   }
   if(o.digitalOnly) return say(owes ? "Payment" : "Complete", owes ? "" : "Paid and its downloads have gone out");
   const out = !!(o.shippedAt || o.deliveredAt || o.readyForPickupAt);
@@ -7314,7 +7372,7 @@ async function renderOrdersPage(app, opts){
       body: JSON.stringify({ action:"getOrdersAllShops", key:adminKey,
         dateFrom: (window._ordersFilter || {}).from || "", dateTo: (window._ordersFilter || {}).to || "" }) });
     const data = await res.json().catch(() => ({ status:"error" }));
-    if(!res.ok || data.status !== "ok"){ panel.innerHTML = `<div class="admin-empty">${adminSessionEnded_(res) ? SESSION_ENDED_ : "Could not load orders."}</div>`; return; }
+    if(!res.ok || data.status !== "ok"){ panel.innerHTML = `<div class="admin-empty">${adminSessionEnded_(res) ? SESSION_ENDED_ : "Couldn't load orders."}</div>`; return; }
     window._ordersCache = window._ordersCache || {};
     window._verifCache = window._verifCache || {};
     const verifByOrder = {};
@@ -7335,7 +7393,7 @@ async function renderOrdersPage(app, opts){
     // more: the server's one limit over every shop cut the list (getOrdersAllShops).
     window._ordersShown_ = { all: true, orgIds: (data.shops || []).map(x => x.orgId), verifByOrder, more: data.more ? (Number(data.max) || 0) : 0 };
     drawAllShopsOrders_();
-  }catch(e){ panel.innerHTML = `<div class="admin-empty">Could not load orders.</div>`; }
+  }catch(e){ panel.innerHTML = `<div class="admin-empty">Couldn't load orders.</div>`; }
 }
 // Draws the All-shops list from the orders loaded for it (renderOrdersPage).
 function drawAllShopsOrders_(){
@@ -7344,8 +7402,10 @@ function drawAllShopsOrders_(){
   let merged = [];
   v.orgIds.forEach(id => { merged = merged.concat((window._ordersCache || {})[id] || []); });
   merged.sort((a, b) => new Date(b.placedAt) - new Date(a.placedAt));
-  const shown = orderViewFilter_(ordersDateFilter_(merged));
+  const inView = ordersDateFilter_(merged), shown = orderViewFilter_(inView);
+  ordersSearchCount_(inView);
   if(!merged.length){ panel.innerHTML = `<div class="admin-empty">No orders yet.</div>`; return; }
+  if(!shown.length && window._orderView.q && orderIncludeFilter_(inView).length){ panel.innerHTML = `<div class="admin-empty list-search-empty">Nothing matches. Clear the search, or widen the date range.</div>`; return; }
   if(!shown.length){ panel.innerHTML = `<div class="admin-empty">No orders match the current filter. Widen the date range or tick "Include completed/cancelled".</div>`; return; }
   // Render cap: the table isn't virtualized, so only the newest few hundred are drawn (ordersRenderSlice_); the
   // totals above still cover every matching order.
@@ -7440,7 +7500,12 @@ function drawShopOrders_(org){
   if(!v || v.orgId !== org.orgId || !panel) return;
   const { verifMap, blankLinks, blanks } = v;
   const orders = (window._ordersCache || {})[org.orgId] || [];
-    const shownOrders = orderViewFilter_(ordersDateFilter_(orders));
+    const inView = ordersDateFilter_(orders), shownOrders = orderViewFilter_(inView);
+    ordersSearchCount_(inView);
+    if(shownOrders.length === 0 && window._orderView.q && orderIncludeFilter_(inView).length){
+      panel.innerHTML = `<div class="admin-empty list-search-empty">Nothing matches. Clear the search, or widen the date range.</div>`;
+      return;
+    }
     if(shownOrders.length === 0){
       panel.innerHTML = `<div class="admin-empty">No orders match the current filter for ${escapeHtml(org.name)}. Widen the date range, or tick "Include completed/cancelled" above.</div>`;
       return;
@@ -7471,16 +7536,16 @@ function drawShopOrders_(org){
         ${adminCan_("orders.details", "edit") ? adminFeatureOn_("designVerification") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkSendDesignVerification">✉ Send verification</button>` : "" : ""}
         ${adminCan_("orders.details", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkEditCustomerInfo">✎ Edit customer info</button>` : ""}
         ${adminCan_("orders.details", "full") ? `<button class="admin-btn admin-btn-danger admin-btn-danger-solid" style="color:#fff;" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:full" data-admin-action="bulkCancelLineItems">→ Cancel selected</button>` : ""}
-        <button class="admin-btn" data-admin-action="clearBulkSelection">Clear</button>
+        <button class="admin-btn admin-btn-secondary" data-admin-action="clearBulkSelection">Clear</button>
       </div>
       ${ordersCapNote_(toDraw.length, shownOrders.length, true)}
       ${ordersListHtml_(toDraw, () => org, (o) => verifMap[o.orderId], false)}
       <div class="admin-actions">
-        <button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-admin-action="exportCsv">Copy as spreadsheet text</button>
-        <button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderPackingLabels">Packing labels</button>
-        <button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderBrandedLabels">Branded labels</button>
-        ${shownOrders.some(o => o.shippingAddress && o.shippingAddress.line1) ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderMailingLabels">Mailing labels</button>` : ""}
-        ${adminDesktop_() && adminFeatureOn_("shipping") ? `<button class="admin-btn" id="ordCheckTracking" data-org="${escapeHtml(org.orgId)}" data-need="orders.stepsLate:edit" data-admin-action="ordersCheckTracking_" title="Look up every shipped order's tracking now (it's also checked every two hours while the program is open)">Check tracking now</button>` : ""}
+        <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="exportCsv">Copy as spreadsheet text</button>
+        <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderPackingLabels">Packing labels</button>
+        <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderBrandedLabels">Branded labels</button>
+        ${shownOrders.some(o => o.shippingAddress && o.shippingAddress.line1) ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderMailingLabels">Mailing labels</button>` : ""}
+        ${adminDesktop_() && adminFeatureOn_("shipping") ? `<button class="admin-btn admin-btn-secondary" id="ordCheckTracking" data-org="${escapeHtml(org.orgId)}" data-need="orders.stepsLate:edit" data-admin-action="ordersCheckTracking_" title="Look up every shipped order's tracking now (it's also checked every two hours while the program is open)">Check tracking now</button>` : ""}
       </div>
       <textarea class="export-box" id="exportBox" style="display:none;"></textarea>
       <div id="ordBreakdownSection">${renderOrderBreakdown(shownOrders, blankLinks, blanks)}</div>
@@ -7649,8 +7714,8 @@ async function markOrderPaidOnce_(orgId, orderId){
     modal: { submit: async (a) => {
       let r;
       try{ r = await adminSave_({ ...mark, at: a.at }); }
-      catch(e){ return "Could not reach the server."; }
-      if(!r.ok) return r.signedOut ? "Nothing was recorded: your session ended. Press Mark again and sign in." : "Could not mark as paid: " + (r.data.message || "unknown error");
+      catch(e){ return "Couldn't reach the server."; }
+      if(!r.ok) return r.signedOut ? "Nothing was recorded: your session ended. Press Mark again and sign in." : "Couldn't mark as paid: " + (r.data.message || "unknown error");
       data = r.data;
       return "";
     } } });
@@ -7744,7 +7809,7 @@ async function setFulfillmentStage(orgId, orderId, stage, opts){
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(res);
       if(res.status === 409 && data && data.code === "already_done" && opts && typeof opts.onAlreadyDone === "function"){ opts.onAlreadyDone(data.message || ""); return; }
-      showToast("Could not update stage: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't update stage: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     const orgObj = (adminOrgs || []).find(x => x.orgId === orgId);
@@ -7774,7 +7839,7 @@ async function setFulfillmentStage(orgId, orderId, stage, opts){
       if(stage === "delivered") await offerToComplete(orgId, [orderId], extraFields.at);
     }
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
@@ -7892,7 +7957,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           <td style="padding:4px 8px;color:var(--ink-soft,#666);font-size:12px;">${escapeHtml(p.note)}</td>
           <td style="padding:4px 8px;">${p.voidedAt
             ? `<span title="${escapeHtml(p.voidReason || "")}" style="font-size:11px;color:#b03a2e;font-weight:600;">void</span>`
-            : p.fromStripe ? `<span title="Refund it in Stripe instead" style="font-size:11px;color:#888;">Stripe</span>`
+            : p.fromStripe ? `<span title="Refund it in Stripe instead" style="font-size:11px;color:var(--ink-soft);">Stripe</span>`
             : `${isGiftPay(p) && Number(p.amount) > 0 ? `<button type="button" style="padding:2px 7px;border-radius:4px;cursor:pointer;font-size:11px;margin-right:4px;" data-pay-id="${p.id}" data-amount="${Number(p.amount).toFixed(2)}" data-need="orders.payments:full" data-admin-action="pmRefundToGiftCard" title="Put money from this payment back on the gift card">Back to card…</button>` : ""}<button class="admin-btn-danger" type="button" style="padding:2px 7px;border-radius:4px;cursor:pointer;font-size:11px;" data-pay-id="${p.id}" data-need="orders.payments:full" data-admin-action="pmDeletePayment" title="Void an entry made by mistake${isGiftPay(p) ? " (the money goes back on the gift card)" : ""}">Void</button>`}</td>
         </tr>`).join("");
 
@@ -8040,7 +8105,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           </div>` : ""}
         </div>
 
-        <div id="pmError" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;"></div>
+        <div id="pmError" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;"></div>
       `;
       ov.querySelector(".pm-inner").prepend(content);
       pmLoadProfit_(content.querySelector("#pmProfit"), orderId);
@@ -8104,7 +8169,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           const r = await fetch("/api/orders", {method:"POST",headers:{"Content-Type":"application/json"},
             body: JSON.stringify({action:"voidPayment", key:adminKey, paymentId:Number(idStr), orderId, reason})});
           const d = await r.json();
-          if (!r.ok || d.status === "error") { showToast("Void failed: " + ((d&&d.message)||"Unknown"), true); return; }
+          if (!r.ok || d.status === "error") { showToast("Couldn't void it: " + ((d&&d.message)||"Unknown"), true); return; }
           const updated = Object.assign({}, order, paidOf_(d), {
             payments: d.payments || order.payments,
             amountReceived: d.amountReceived, balanceDue: d.balanceDue,
@@ -8244,7 +8309,7 @@ async function showPaymentsModal(orgId, orderId, section) {
                 accountId: Number((ov.querySelector("#pmAccount") || {}).value) || undefined,
                 note: noteEl.value.trim(), discountRemainder: !!discountRemainder, discountNote: discountNote || ""})});
             const d = await r.json();
-            if (!r.ok || d.status === "error") { ov.querySelector("#pmError").textContent = (d&&d.message)||"Save failed."; return; }
+            if (!r.ok || d.status === "error") { ov.querySelector("#pmError").textContent = (d&&d.message)||"Couldn't save."; return; }
             const updated = Object.assign({}, order, paidOf_(d), {
               payments: d.payments, amountReceived: d.amountReceived, balanceDue: d.balanceDue,
               // The server's figures (db.js orderAmounts) — order.total is the price when placed, and
@@ -8291,7 +8356,7 @@ async function showPaymentsModal(orgId, orderId, section) {
               accountId: Number((ov.querySelector("#pmRefundAccount") || {}).value) || undefined,
               note: ov.querySelector("#pmRefundNote").value.trim() || "Refund"})});
           const d = await r.json();
-          if (!r.ok || d.status === "error") { errEl.textContent = (d && d.message) || "Refund failed."; return; }
+          if (!r.ok || d.status === "error") { errEl.textContent = (d && d.message) || "Couldn't refund it."; return; }
           const updated = Object.assign({}, order, paidOf_(d), { payments: d.payments, amountReceived: d.amountReceived,
             refundedAmount: d.refundedAmount, netReceived: d.netReceived, balanceDue: d.balanceDue });
           updateOrderCache(orgId, orderId, updated);
@@ -8313,7 +8378,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           const r = await fetch("/api/orders", {method:"POST",headers:{"Content-Type":"application/json"},
             body: JSON.stringify({action:"setDiscount", key:adminKey, orderId, amount, note})});
           const d = await r.json();
-          if (!r.ok || d.status === "error") { errEl.textContent = (d&&d.message)||"Save failed."; return; }
+          if (!r.ok || d.status === "error") { errEl.textContent = (d&&d.message)||"Couldn't save."; return; }
           const updated = Object.assign({}, order, paidOf_(d), {
             discountAmount: d.discountAmount, discountNote: d.discountNote,
             effectiveTotal: d.effectiveTotal, balanceDue: d.balanceDue,
@@ -8445,19 +8510,19 @@ async function showOrderDates_(orgId, orderId){
     const v = o[col] || "", halfOk = stepHalfOk(col), fixed = col === "placedAt" || (col === "manufacturedAt" && !v) || (col === "readyForPickupAt" && !v) || !halfOk;
     const off = col === "manufacturedAt" && !v ? "disabled title=\"Set by marking the order made\"" : col === "readyForPickupAt" && !v ? "disabled title=\"Set by marking the order ready for pickup\"" : !halfOk ? "disabled title=\"Your role can't change this step\"" : "";
     return `<tr data-date-row="${col}"><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;white-space:nowrap;">${escapeHtml(label)}</td>
-      <td style="padding:5px 0;"><input type="datetime-local" class="od-input" data-col="${col}" value="${escapeHtml(v ? localDateTime_(v) : "")}" data-shown="${escapeHtml(v ? localDateTime_(v) : "")}"
+      <td style="padding:5px 0;"><input type="datetime-local" class="od-input" data-col="${col}" aria-label="${escapeHtml(label)}" value="${escapeHtml(v ? localDateTime_(v) : "")}" data-shown="${escapeHtml(v ? localDateTime_(v) : "")}"
         max="${localDateTime_(Date.now() + 60000)}" ${off} style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
-        ${fixed ? "" : `<button type="button" class="od-clear" data-col="${col}" title="Clear — not done" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button>`}</td></tr>`;
+        ${fixed ? "" : `<button type="button" class="od-clear" data-col="${col}" title="Clear — not done" aria-label="Clear ${escapeHtml(label)} — not done" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button>`}</td></tr>`;
   };
   const { ov, close } = inventoryModal_(`Dates — ${escapeHtml(orderId)}`, `
     <div style="font-size:12px;color:#666;margin-bottom:8px;">When each step happened, in your time. Change any of them (empty = not done yet). Dates have to stay in order, and the order date and Manufactured can't move into or out of a closed month.</div>
     <table style="border-collapse:collapse;">${ORDER_DATE_ROWS_.filter(([c]) => c !== "readyForPickupAt" || o.readyForPickupAt).map(([c, l]) => row(c, c === "deliveredAt" && o.pickup ? "Picked up" : l)).join("")}
-      <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Due</td><td style="padding:5px 0;"><input type="date" class="od-due" value="${escapeHtml(o.dueDate || "")}" style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
-        <button type="button" class="od-due-clear" title="No due date" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button></td></tr>
-      <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Paid</td><td style="padding:5px 0;font-size:13px;color:#555;">${o.paidAt ? escapeHtml(adminDateTime_(o.paidAt)) : "—"} <span style="font-size:12px;color:#888;">(each payment's own date — Payments…)</span></td></tr>
+      <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Due</td><td style="padding:5px 0;"><input type="date" class="od-due" aria-label="Due" value="${escapeHtml(o.dueDate || "")}" style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
+        <button type="button" class="od-due-clear" title="No due date" aria-label="Clear the due date" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button></td></tr>
+      <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Paid</td><td style="padding:5px 0;font-size:13px;color:#555;">${o.paidAt ? escapeHtml(adminDateTime_(o.paidAt)) : "—"} <span style="font-size:12px;color:var(--ink-soft);">(each payment's own date — Payments…)</span></td></tr>
     </table>
-    <div id="odErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="odCancel">Cancel</button><button data-need="orders.details:edit" type="button" class="admin-btn" id="odSave">Save</button></div>`, 520);
+    <div id="odErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="odCancel">Cancel</button><button data-need="orders.details:edit" type="button" class="admin-btn" id="odSave">Save</button></div>`, 520, { guard: true });
   ov.querySelectorAll(".od-clear").forEach(b => b.onclick = () => { ov.querySelector(`.od-input[data-col="${b.dataset.col}"]`).value = ""; });
   ov.querySelector(".od-due-clear").onclick = () => { ov.querySelector(".od-due").value = ""; };
   ov.querySelector("#odCancel").onclick = close;
@@ -8509,19 +8574,19 @@ async function resendEmail(orgId, orderId){
     const data = await res.json();
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(res);
-      showToast("Could not resend email: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't resend email: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     showToast(data.resent === "confirmed" ? "“Payment received” email sent." : "“Order received” email sent.", false);
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 // "Send the pickup email again" (migrations/0123): the "ready for pickup" email, sent even when its switch is off.
 async function resendPickupEmail_(orgId, orderId){
   if(!await askConfirm_("Send the “ready for pickup” email for " + orderId + " to the customer again?")) return;
   try{ await adminApi_({ action: "resendEmail", which: "readyForPickup", org: orgId, orderId }); }
-  catch(e){ showToast("Could not send the pickup email: " + ((e && e.message) || "unknown error"), true); return; }
+  catch(e){ showToast("Couldn't send the pickup email: " + ((e && e.message) || "unknown error"), true); return; }
   showToast("“Ready for pickup” email sent.", false);
   await refreshOrderRows_(orgId, [orderId]);
 }
@@ -8544,7 +8609,7 @@ async function bulkEditCustomerInfo(orgId){
   if(!updates) return;
 
   const r = await postOrdersInGroups_({action:"updateCustomerInfo", org:orgId, ...updates}, orderIds, BULK_ORDERS_GROUP_);
-  if(!r.done){ showToast(r.unreachable ? r.error : "Could not update customer info: " + r.error, true); return; }
+  if(!r.done){ showToast(r.unreachable ? r.error : "Couldn't update customer info: " + r.error, true); return; }
   showToast("Customer info updated for " + r.done + " order" + (r.done === 1 ? "" : "s") + "." + (r.error ? bulkStoppedNote_(r, orderIds.length) : ""), !!r.error);
   // The page knows what was saved (as db.js updateOrderCustomerInfo writes it): those rows are drawn with it, no reload.
   const cut = (v, n) => v == null ? "" : String(v).slice(0, n);
@@ -8612,9 +8677,9 @@ function showEditCustomerModal(orders){
         <input type="text" id="ecAddress" maxlength="300" placeholder="Street address"
                value="${escapeHtml(initAddress)}" ${reqAddress ? "required" : ""}
                style="${IS}">
-        <div id="ecErr" style="color:#b03a2e;font-size:13px;margin-bottom:8px;display:none;"></div>
+        <div id="ecErr" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:8px;display:none;"></div>
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Save</button>
         </div>
       </form>
@@ -8664,8 +8729,8 @@ function showEditCustomerModal(orders){
 
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(null));
     // click outside does not close — use Cancel or Submit
-    // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { finish(null); } });
+    // ✕ / Escape close it while it is the window on top (asking first once something was typed); Tab stays inside it.
+    overlayWindow_(overlay, { guard: true, onDismiss: () => { finish(null); } });
 
     overlay.querySelector("#ecName").focus();
   });
@@ -8915,7 +8980,7 @@ async function dcShowCode_(c, onChanged){
       if (!got) { showToast("That code is gone — it may have been deleted.", true); if (onChanged) onChanged(); return; }
       code = got;
       uses = Array.isArray(got.uses) ? got.uses : Array.isArray(d.uses) ? d.uses : [];
-    } catch (e) { showToast(e.message, true); return; }
+    } catch (e) { showToast("Couldn't load the code: " + e.message, true); return; }
   }
   const isNew = !code;
   const used = isNew ? 0 : Number(code.used) || 0;
@@ -9544,7 +9609,7 @@ function wireCustomerSearch_(root, id, onPick){
     found = (Array.isArray(d.customers) ? d.customers : []).slice(0, CUSTOMER_SEARCH_MAX_);
     const total = Number(d.total) || found.length;
     list.innerHTML = found.map((c, i) => `<button type="button" data-i="${i}" style="display:block;width:100%;text-align:left;padding:7px 10px;border:none;border-bottom:1px solid var(--border,#eee);background:none;color:var(--ink,#111);font-size:13px;cursor:pointer;">
-        <strong>${escapeHtml(c.name || c.company || "Customer " + c.id)}</strong>${c.taxExempt ? ` <span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#dcfce7;color:#166534;">Exempt</span>` : ""}${c.archived ? ` <span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#eee;color:#555;">Archived</span>` : ""}
+        <strong>${escapeHtml(c.name || c.company || "Customer " + c.id)}</strong>${c.taxExempt ? ` <span class="pill pill-ok">Exempt</span>` : ""}${c.archived ? ` <span class="pill pill-off">Archived</span>` : ""}
         <span style="display:block;font-size:12px;color:var(--ink-soft,#666);">${escapeHtml([c.name ? c.company : "", c.email, c.phone].map(x => String(x || "").trim()).filter(Boolean).join(" · "))}</span>
       </button>`).join("");
     list.style.display = found.length ? "" : "none";
@@ -9583,7 +9648,7 @@ function pickCustomerModal_(opts){
         <div id="pcPicked" role="status" style="display:none;font-size:13px;margin-bottom:10px;padding:8px 10px;border:1px solid #bae6fd;border-radius:5px;background:#f0f9ff;"></div>
         <div id="pcErr" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:8px;display:none;"></div>
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit" disabled>${escapeHtml(opts.confirmLabel || "Link")}</button>
         </div>
       </form>`;
@@ -9606,7 +9671,7 @@ function pickCustomerModal_(opts){
     });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(null));
     // click outside does not close — use Cancel or Link. Escape closes it while it is the window on top.
-    dialogize_(overlay, { onEscape: () => { finish(null); } });
+    overlayWindow_(overlay, { onDismiss: () => { finish(null); } });
     const input = overlay.querySelector("#pcSearch");
     input.focus();
     // Starts on the name the order already has, which is usually who is being looked for.
@@ -9654,7 +9719,7 @@ function askSaleShop_(text){
           ${shops.map(s => `<option value="${escapeHtml(s.orgId)}"${s.orgId === last ? " selected" : ""}>${escapeHtml(s.name || s.orgId)}</option>`).join("")}
         </select>
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Continue</button>
         </div>
       </form>`;
@@ -9662,7 +9727,7 @@ function askSaleShop_(text){
     const finish = (result) => { document.body.removeChild(overlay); resolve(result); };
     overlay.querySelector("#saleShopForm").addEventListener("submit", (e) => { e.preventDefault(); finish(overlay.querySelector("#saleShopPick").value || null); });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(null));
-    dialogize_(overlay, { onEscape: () => { finish(null); } });
+    overlayWindow_(overlay, { onDismiss: () => { finish(null); } });
     overlay.querySelector("#saleShopPick").focus();
   });
 }
@@ -9758,13 +9823,13 @@ async function createLocalSaleOnce_(orgId, opts){
     ]);
     const [pData, bData] = await Promise.all([pRes.json(), bRes.json().then(d => listCacheTake_(blanksAsked, d))]);
     if(!pRes.ok || pData.status === "error"){
-      showToast("Could not load products: " + ((pData && pData.message) || "unknown error"), true);
+      showToast("Couldn't load products: " + ((pData && pData.message) || "unknown error"), true);
       return;
     }
     products = pData.products || [];
     blanks   = (bData.blanks || []);
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
     return;
   }
 
@@ -9773,7 +9838,7 @@ async function createLocalSaleOnce_(orgId, opts){
   let graphics = [], tiersCents = {};
   if(products.some(p => p.configurable)){
     try{ const g = await hoopApi_({ action: "listGraphics", org: orgId }); graphics = g.graphics || []; tiersCents = g.tiersCents || {}; }
-    catch(e){ showToast("Could not load the shop's graphics: " + ((e && e.message) || "unknown error"), true); }
+    catch(e){ showToast("Couldn't load the shop's graphics: " + ((e && e.message) || "unknown error"), true); }
   }
   // A reorder (migrations/0120): the old order's items, from the server (what it needs to fill the form again).
   let reorder = null;
@@ -9807,8 +9872,8 @@ async function createLocalSaleOnce_(orgId, opts){
     let r;
     // A dropped connection is tried once more with the same key: the sale may have been recorded already.
     try { try { r = await send(); } catch (_) { r = await send(); } }
-    catch (e) { return "Could not reach the server."; }
-    if(!r.ok) return r.signedOut ? "Nothing was recorded: your session ended. Press Record sale again and sign in." : "Could not record local sale: " + (r.data.message || "unknown error");
+    catch (e) { return "Couldn't reach the server."; }
+    if(!r.ok) return r.signedOut ? "Nothing was recorded: your session ended. Press Record sale again and sign in." : "Couldn't record local sale: " + (r.data.message || "unknown error");
     data = r.data;
     return "";
   } });
@@ -9831,7 +9896,7 @@ async function createLocalSaleOnce_(orgId, opts){
     if (typeof opts.onRecorded === "function") opts.onRecorded(data);
     else refreshOrderRows_(orgId, [data.orderId]);
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
@@ -10082,9 +10147,9 @@ function showLocalSaleModal(products, blanks, opts = {}){
           </label>
         </div>
 
-        <div id="lsErr" style="color:#b03a2e;font-size:13px;margin-bottom:8px;display:none;"></div>
+        <div id="lsErr" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:8px;display:none;"></div>
         <div class="admin-pass-actions">
-          <button type="button" class="admin-pass-cancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Record sale</button>
         </div>
       </form>
@@ -10895,8 +10960,11 @@ function showLocalSaleModal(products, blanks, opts = {}){
 
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(null));
     // click outside does not close — use Cancel or Submit
-    // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { finish(null); } });
+    // ✕ / Escape close it while it is the window on top (asking first once something was typed; never while it is
+    // sending); Tab stays inside it.
+    const win = overlayWindow_(overlay, { guard: true, canClose: () => !sending, onDismiss: () => { finish(null); } });
+    // A line added or taken off with its button is a change too.
+    overlay.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#lsAddLine, .ls-line-remove")) win.markDirty(); });
 
     overlay.querySelector("#lsProduct").focus();
   });
@@ -10920,12 +10988,12 @@ async function createTestTransaction(orgId){
     const data = await res.json();
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(res);
-      showToast("Could not create test transaction: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't create test transaction: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     window.open(data.checkoutUrl, "_blank");
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
@@ -11048,7 +11116,7 @@ function renderPackingLabels(orgId, selectedIds){
   function printLabelsPopup(){
     const html = buildLabels();
     const pw = window.open("", "_blank", "width=900,height=700");
-    if(!pw){ showToast("Allow popups to print labels", true); return; }
+    if(!pw){ showToast("Allow pop-ups to print labels.", true); return; }
     pw.document.write(`<!DOCTYPE html><html><head>
 <meta charset="utf-8">
 <link rel="stylesheet" href="${location.origin}/vendor/fonts-1/fonts.css">
@@ -11077,7 +11145,7 @@ body{margin:0;padding:0;background:#fff;color:#000;}
       <label><input type="checkbox" id="lblFilterUndelivered" checked data-admin-change="redrawPackingLabels_"> Undelivered only</label>
       <label style="white-space:nowrap;">Start at label: <input type="number" id="lblStartAt" min="1" max="${LABELS_PER_SHEET}" value="1" style="width:52px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-admin-input="redrawPackingLabels_"></label>
       <button class="admin-btn" data-admin-action="printLabelsPopup">Print</button>
-      <button class="admin-btn" data-org="${escapeHtml(orgId)}" data-admin-action="refreshAdminOrders">&larr; Back</button>
+      <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="refreshAdminOrders">&larr; Back</button>
     </div>
     <div id="labelArea">${buildLabels()}</div>
   `;
@@ -11126,7 +11194,7 @@ function showLabelFontSettings(current){
         </tr>`;
       }).join('');
     }
-    const { ov, close } = inventoryModal_("Label font settings", `<div id="lfsBody"></div>`, 380, { onClose: () => resolve(null) });
+    const { ov, close } = inventoryModal_("Label font settings", `<div id="lfsBody"></div>`, 380, { guard: true, onClose: () => resolve(null) });
     const body = ov.querySelector("#lfsBody");
     function renderModal(vals){
       body.innerHTML = `
@@ -11265,7 +11333,7 @@ function renderBrandedLabels(orgId, selectedIds){
     const fs = _labelFontSettings;
     const html = buildLabels();
     const pw = window.open("", "_blank", "width=500,height=800");
-    if(!pw){ showToast("Allow popups to print labels", true); return; }
+    if(!pw){ showToast("Allow pop-ups to print labels.", true); return; }
     pw.document.write(`<!DOCTYPE html><html><head>
 <meta charset="utf-8">
 <link rel="stylesheet" href="${location.origin}/vendor/fonts-1/fonts.css">
@@ -11308,9 +11376,9 @@ body{margin:0;padding:0;background:#fff;color:#000;}
       <label><input type="checkbox" id="blblFilterUndelivered" checked data-admin-change="redrawBrandedLabels_"> Undelivered only</label>
       <label><input type="checkbox" id="blblPerShirt" data-admin-change="redrawBrandedLabels_"> One label per shirt</label>
       <label style="white-space:nowrap;">Start at label: <input type="number" id="blblStartAt" min="1" max="${LABELS_PER_SHEET}" value="1" style="width:52px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-admin-input="redrawBrandedLabels_"></label>
-      <button class="admin-btn" data-admin-action="openBrandedFontSettings">Font settings</button>
+      <button class="admin-btn admin-btn-secondary" data-admin-action="openBrandedFontSettings">Font settings</button>
       <button class="admin-btn" data-admin-action="printBrandedPopup">Print</button>
-      <button class="admin-btn" data-org="${escapeHtml(orgId)}" data-admin-action="refreshAdminOrders">&larr; Back</button>
+      <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="refreshAdminOrders">&larr; Back</button>
     </div>
     <div id="blblArea">${buildLabels()}</div>
   `;
@@ -11369,7 +11437,7 @@ body{margin:0;padding:0;background:#fff;color:#000;}
   function printMailingPopup(){
     const html = buildLabels();
     const pw = window.open("", "_blank", "width=900,height=700");
-    if(!pw){ showToast("Allow popups to print labels", true); return; }
+    if(!pw){ showToast("Allow pop-ups to print labels.", true); return; }
     pw.document.write(`<!DOCTYPE html><html><head>
 <meta charset="utf-8">
 <link rel="stylesheet" href="${location.origin}/vendor/fonts-1/fonts.css">
@@ -11385,7 +11453,7 @@ body{margin:0;padding:0;background:#fff;color:#000;}
       ${selNote}
       <label style="white-space:nowrap;">Start at label: <input type="number" id="mailStartAt" min="1" max="${LABELS_PER_SHEET}" value="1" style="width:52px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-admin-input="redrawMailingLabels_"></label>
       <button class="admin-btn" data-admin-action="printMailingPopup">Print</button>
-      <button class="admin-btn" data-org="${escapeHtml(orgId)}" data-admin-action="refreshAdminOrders">&larr; Back</button>
+      <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="refreshAdminOrders">&larr; Back</button>
     </div>
     <div id="labelArea">${buildLabels()}</div>
   `;
@@ -11434,12 +11502,12 @@ function resizeImageFile(file, maxDim){
     // The CSP allows img-src data: but not blob:, so createObjectURL would
     // be blocked before img.onload ever fires.
     const reader = new FileReader();
-    reader.onerror = function(){ reject(new Error("Could not read image")); };
+    reader.onerror = function(){ reject(new Error("Couldn't read image")); };
     reader.onload = function(e){
       const img = new Image();
       img.onload = function(){
         let w = img.naturalWidth, h = img.naturalHeight;
-        if(!w || !h){ reject(new Error("Could not read image")); return; }
+        if(!w || !h){ reject(new Error("Couldn't read image")); return; }
         if(w <= maxDim && h <= maxDim){ resolve(file); return; }
         const scale = Math.min(maxDim / w, maxDim / h);
         w = Math.round(w * scale); h = Math.round(h * scale);
@@ -11448,10 +11516,10 @@ function resizeImageFile(file, maxDim){
         canvas.getContext("2d").drawImage(img, 0, 0, w, h);
         const type = (file.type === "image/png" || file.type === "image/webp") ? file.type : "image/jpeg";
         canvas.toBlob(function(blob){
-          blob ? resolve(blob) : reject(new Error("Could not process image"));
+          blob ? resolve(blob) : reject(new Error("Couldn't process image"));
         }, type, 0.85);
       };
-      img.onerror = function(){ reject(new Error("Could not decode image")); };
+      img.onerror = function(){ reject(new Error("Couldn't decode image")); };
       img.src = e.target.result; // data: URL — already allowed by the CSP
     };
     reader.readAsDataURL(file);
@@ -11549,7 +11617,7 @@ async function handleImageUpload(inputEl){
     }
     setStatus("Uploaded ✓");
   }catch(e){
-    setStatus("Upload failed: " + e.message);
+    setStatus("Couldn't upload it: " + e.message);
   }
   inputEl.value = ""; // reset so re-picking the same file still fires change
 }
@@ -11584,7 +11652,7 @@ async function renderAdminOrgList(app){
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(res);
       document.getElementById("adminPanel").innerHTML = `
-        <div class="admin-empty">${escapeHtml((data && data.message) || "Could not load shops.")}</div>
+        <div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load shops.")}</div>
         <div class="admin-actions"><button class="admin-btn" data-admin-action="renderAdminOrgList">Try again</button></div>
       `;
       return;
@@ -11593,7 +11661,7 @@ async function renderAdminOrgList(app){
     if(typeof data.globalNet30 === "boolean") window._adminGlobalNet30 = data.globalNet30;   // the shop form's Net 30 tick (globalNet30On_)
     renderAdminOrgListTable(data.orgs);
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Could not reach the server.</div>`;
+    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
   }
 }
 
@@ -11609,14 +11677,13 @@ async function fetchPricing_(params){
   const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(Object.assign({ action: "analyzePricing", key: adminKey }, params || {})) });
   const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Could not run the price analysis.");
+  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Couldn't run the price analysis.");
   return d;
 }
 const pricingMoney_ = (v) => adminMoneyOr_(v);
 // One product's costs table: a row per price (size / color group), a column per cost, then income and $/hr.
 function pricingTableHtml_(a, settings){
   if (!a || !a.rows.length) return `<div class="admin-note">No prices to analyse yet.</div>`;
-  const th = "padding:4px 8px;text-align:right;font-size:11px;font-weight:700;color:#555;border-bottom:1px solid #ddd;white-space:nowrap;";
   const td = "padding:4px 8px;text-align:right;font-size:12px;border-bottom:1px solid #f0f0f0;white-space:nowrap;font-variant-numeric:tabular-nums;";
   const low = (r, k) => r.flags.includes(k) ? "color:#b03a2e;font-weight:700;" : k === "map" && r.flags.includes("mapRule") ? "color:#b45309;font-weight:700;" : "";
   const blankCell = (r) => r.blank == null ? `<span style="color:#b45309;" title="No blank linked to this size, or the blank has no vendor price or cost yet">?</span>`
@@ -11628,15 +11695,15 @@ function pricingTableHtml_(a, settings){
   const hasDeco = a.rows.some(r => Number(r.decoration) > 0) || Number(a.decorationCost) > 0;
   const decoName = a.decorationLabel || decorationLabel_(a.decoration) || "Decoration";
   return `<div style="overflow-x:auto;"><table class="pricing-table" style="border-collapse:collapse;width:100%;">
-    <thead><tr><th style="${th}text-align:left;">${hasGroups ? "Colors · size" : "Size"}</th><th style="${th}">Price</th>${hasMap ? `<th style="${th}" title="The blank's minimum advertised price — the price can't be below it">MAP</th>` : ""}<th style="${th}">Blank</th><th style="${th}" title="Card processing at ${settings.cardPct}% + ${adminMoney_(Number(settings.cardFixed))}, as if paid by card">Card</th>
-      <th style="${th}" title="${settings && settings.taxMode === "exclusive" ? "Sales tax is added on top of your prices, so it costs you nothing (the card fee above is on the price plus tax)" : "Sales tax backed out of the price (in-state)"}">Tax</th><th style="${th}" title="Linked transfers (reorder QR, printed transfers) + this product's own DTF / transfer cost">DTF</th>${hasDeco ? `<th style="${th}" title="What ${escapeHtml(decoName)} costs you per piece (Global settings → Decoration types)">${escapeHtml(decoName)}</th>` : ""}<th style="${th}">Supplies</th>${hasOverhead ? `<th style="${th}" title="Run time × the overhead per hour from Finance → Shop rate">Overhead</th>` : ""}
-      <th style="${th}">Costs</th><th style="${th}">Income</th><th style="${th}">$/hr</th></tr></thead>
+    <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">${hasGroups ? "Colors · size" : "Size"}</th><th class="admin-th admin-th-r">Price</th>${hasMap ? `<th class="admin-th admin-th-r" title="The blank's minimum advertised price — the price can't be below it">MAP</th>` : ""}<th class="admin-th admin-th-r">Blank</th><th class="admin-th admin-th-r" title="Card processing at ${settings.cardPct}% + ${adminMoney_(Number(settings.cardFixed))}, as if paid by card">Card</th>
+      <th class="admin-th admin-th-r" title="${settings && settings.taxMode === "exclusive" ? "Sales tax is added on top of your prices, so it costs you nothing (the card fee above is on the price plus tax)" : "Sales tax backed out of the price (in-state)"}">Tax</th><th class="admin-th admin-th-r" title="Linked transfers (reorder QR, printed transfers) + this product's own DTF / transfer cost">DTF</th>${hasDeco ? `<th class="admin-th admin-th-r" title="What ${escapeHtml(decoName)} costs you per piece (Global settings → Decoration types)">${escapeHtml(decoName)}</th>` : ""}<th class="admin-th admin-th-r">Supplies</th>${hasOverhead ? `<th class="admin-th admin-th-r" title="Run time × the overhead per hour from Finance → Shop rate">Overhead</th>` : ""}
+      <th class="admin-th admin-th-r">Costs</th><th class="admin-th admin-th-r">Income</th><th class="admin-th admin-th-r">$/hr</th></tr></thead>
     <tbody>${a.rows.map(r => `<tr class="pricing-row${r.flags.length ? " pricing-flagged" : ""}">
       <td style="${td}text-align:left;">${escapeHtml([r.group, r.size].filter(Boolean).join(" · ") || "One price")}</td>
       <td style="${td}${low(r, "map")}">${pricingMoney_(r.price)}</td>${hasMap ? `<td style="${td}color:#6b21a8;" title="${escapeHtml(r.mapOf || "")}">${r.map == null ? "—" : pricingMoney_(r.map)}</td>` : ""}<td style="${td}">${blankCell(r)}</td><td style="${td}">${pricingMoney_(r.card)}</td>
-      <td style="${td}">${pricingMoney_(r.tax)}</td><td style="${td}">${pricingMoney_(r.transfer)}</td>${hasDeco ? `<td style="${td}">${r.decoration ? pricingMoney_(r.decoration) : `<span style="color:#888;" title="No cost is set for this type yet">—</span>`}</td>` : ""}<td style="${td}">${pricingMoney_(r.supplies)}</td>${hasOverhead ? `<td style="${td}">${r.overhead ? pricingMoney_(r.overhead) : `<span style="color:#888;" title="No run time typed: no overhead charged">—</span>`}</td>` : ""}
+      <td style="${td}">${pricingMoney_(r.tax)}</td><td style="${td}">${pricingMoney_(r.transfer)}</td>${hasDeco ? `<td style="${td}">${r.decoration ? pricingMoney_(r.decoration) : `<span style="color:var(--ink-soft);" title="No cost is set for this type yet">—</span>`}</td>` : ""}<td style="${td}">${pricingMoney_(r.supplies)}</td>${hasOverhead ? `<td style="${td}">${r.overhead ? pricingMoney_(r.overhead) : `<span style="color:var(--ink-soft);" title="No run time typed: no overhead charged">—</span>`}</td>` : ""}
       <td style="${td}">${pricingMoney_(r.costs)}</td><td style="${td}${low(r, "income")}">${pricingMoney_(r.income)}</td>
-      <td style="${td}${low(r, "hourly")}">${r.hourly == null ? `<span style="color:#888;" title="Type a run time to see the hourly rate">—</span>` : pricingMoney_(r.hourly) + "/hr"}</td></tr>`).join("")}</tbody></table></div>
+      <td style="${td}${low(r, "hourly")}">${r.hourly == null ? `<span style="color:var(--ink-soft);" title="Type a run time to see the hourly rate">—</span>` : pricingMoney_(r.hourly) + "/hr"}</td></tr>`).join("")}</tbody></table></div>
     ${a.rows.some(r => r.blankSource === "average") ? `<div class="admin-note" style="margin-top:2px;">* average cost — no vendor price entered for that blank size.</div>` : ""}
     ${a.addOns && a.addOns.length ? `<div style="font-size:12px;margin-top:6px;"><b>Graphic add-ons</b> (each location's least profitable offered graphic, after card fee, tax and the transfer):
       ${a.addOns.map(x => `<div>${escapeHtml(x.location)}: ${escapeHtml(x.graphic)} — add-on ${pricingMoney_(x.price)}${x.transfer ? ", transfer " + pricingMoney_(x.transfer) : ""} → <b style="${x.income < 0 ? "color:#b03a2e;" : ""}">${pricingMoney_(x.income)}</b></div>`).join("")}</div>` : ""}`;
@@ -11681,7 +11748,7 @@ async function showPriceAnalysis_(params, opts){
   body.innerHTML = `<div style="font-size:12px;color:#555;margin-bottom:10px;line-height:1.5;">Costs per item: blank (vendor price, else average cost) + card ${st.cardPct}% + ${adminMoney_(Number(st.cardFixed))} + ${st.taxMode === "exclusive" ? `no sales tax (it's added on top of your prices; the card fee includes it)` : `sales tax ${st.taxRateBps / 100}% (taxable products)`} + DTF / transfers + shop supplies ${adminMoney_(Number(st.supplies))} (unless the product sets its own).
       ${escapeHtml(overheadNote)}${targets ? `Targets: <b>${escapeHtml(targets)}</b>. ` : `No targets set — add them in Global settings → Pricing to flag items. `}${list.length > 1 ? `<b style="color:${below ? "#b03a2e" : "#166534"};">${below} of ${list.length} product${list.length === 1 ? "" : "s"} below target.</b>` : ""}</div>
     ${list.map(a => `<details class="pa-product" ${list.length === 1 || a.belowTarget || a.belowMap ? "open" : ""} style="border:1px solid ${a.belowTarget || a.belowMap ? "#fca5a5" : "#e5e7eb"};border-radius:6px;padding:6px 10px;margin-bottom:8px;">
-      <summary style="cursor:pointer;font-size:13px;"><b>${escapeHtml(a.name)}</b>${params && params.org ? "" : ` <span style="color:#666;">(${escapeHtml(orgName(a.orgId))})</span>`}${a.visible ? "" : ` <span style="color:#888;">· hidden</span>`} — ${pricingLineHtml_(a)}
+      <summary style="cursor:pointer;font-size:13px;"><b>${escapeHtml(a.name)}</b>${params && params.org ? "" : ` <span style="color:#666;">(${escapeHtml(orgName(a.orgId))})</span>`}${a.visible ? "" : ` <span style="color:var(--ink-soft);">· hidden</span>`} — ${pricingLineHtml_(a)}
         ${a.runMinutes != null ? `<span style="color:#666;"> · run ${a.runMinutes} min</span>` : ""}${a.avgRunMinutes != null ? `<span style="color:#666;"> · avg ${a.avgRunMinutes} min (${a.avgRunPieces} piece${a.avgRunPieces === 1 ? "" : "s"})</span>` : ""}
         <a href="#catalog/orgs/${encodeURIComponent(a.orgId)}/products/${encodeURIComponent(a.productId)}/edit" class="pa-edit" style="margin-left:8px;font-size:12px;">Edit</a></summary>
       ${(a.mapProblems || []).length || a.problems.length ? `<div style="color:#b03a2e;font-size:12px;margin:4px 0;">${[...(a.mapProblems || []), ...a.problems].map(escapeHtml).join("<br>")}</div>` : ""}
@@ -11741,64 +11808,112 @@ function issueListHtml_(list){
     `<li style="color:${x.level === "error" ? "#b03a2e" : "#b45309"};">${escapeHtml(x.text)}</li>`).join("")}</ul>`;
 }
 
-function renderAdminOrgListTable(orgs){
-  const panel = document.getElementById("adminPanel");
-  const rows = orgs.map(o => `
-    <tr>
+// Manage catalog's shops (2026-11): a Search box over the loaded shops (name, ID, address), and the first
+// ORG_LIST_STEP_ drawn with "Show more" for the next lot — hundreds of shops each with a row of buttons stalled the
+// page. What's fetched after the table shows (publish state, unfinished setups, ⚠ markers) is kept in _orgListView_
+// and put back on every redraw.
+const ORG_LIST_STEP_ = 50;
+let _orgListView_ = { orgs: [], q: "", limit: ORG_LIST_STEP_, wizards: null, issues: null };
+function orgListRowHtml_(o){
+  const canEdit = adminCanOpen_("catalog/orgs/" + o.orgId + "/edit");
+  return `
+    <tr data-org-row="${escapeHtml(o.orgId)}">
       <td data-label="Shop ID">${escapeHtml(o.orgId)}</td>
       <td data-label="Address">${escapeHtml(o.subdomain)}</td>
-      <td data-label="Name" class="stack-title">${escapeHtml(o.name)}</td>
+      <td data-label="Name" class="stack-title">${canEdit ? `<button type="button" class="list-name-link" data-org="${escapeHtml(o.orgId)}" data-admin-action="goShopEdit_" title="Edit this shop">${escapeHtml(o.name)}</button>` : escapeHtml(o.name)}</td>
       <td data-label="Status">${o.ready ? "Live" : "Coming soon"}<div data-publish-state="${escapeHtml(o.orgId)}" style="font-size:12px;margin-top:2px;"></div><div data-shop-issues="${escapeHtml(o.orgId)}" style="font-size:12px;margin-top:2px;color:#92400e;"></div></td>
       <td class="stack-actions">
-        ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(o.orgId)}" data-admin-action="goWizard_" title="The setup steps for this shop — picks up where it was left">Shop setup<span data-wizard-state="${escapeHtml(o.orgId)}"></span></button>
-        ${adminDesktop_() ? "" : `<button class="admin-btn" data-org="${escapeHtml(o.orgId)}" data-need="catalog.shops:edit" data-admin-action="publishCatalog" title="Shoppers see this shop's current products and settings">Publish</button>
+        ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(o.orgId)}" data-admin-action="goWizard_" title="The setup steps for this shop — picks up where it was left">Shop setup<span data-wizard-state="${escapeHtml(o.orgId)}"></span></button>
+        ${adminDesktop_() ? "" : `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(o.orgId)}" data-need="catalog.shops:edit" data-admin-action="publishCatalog" title="Shoppers see this shop's current products and settings">Publish</button>
         <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(o.orgId)}" data-admin-action="previewShop_" title="Open the shop page as it will look after Publish">Preview</button>`}` : ""}
-        ${adminCanOpen_("catalog/orgs/" + o.orgId + "/edit") ? `<button class="admin-btn" data-org="${escapeHtml(o.orgId)}" data-admin-action="goShopEdit_">Edit</button>` : ""}
+        ${canEdit ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(o.orgId)}" data-admin-action="goShopEdit_">Edit</button>` : ""}
         <button class="admin-btn" data-org="${escapeHtml(o.orgId)}" data-issues="products" data-admin-action="goShopProducts_" style="margin-top:4px;">Products</button>
-        ${adminFeatureOn_("production") ? `<button class="admin-btn" data-org="${escapeHtml(o.orgId)}" data-issues="designs" data-admin-action="goShopDesigns_" style="margin-top:4px;">Designs</button>` : ""}
-        <button class="admin-btn" data-org="${escapeHtml(o.orgId)}" data-admin-action="goShopGraphics_" style="margin-top:4px;">Graphics</button>
+        ${adminFeatureOn_("production") ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(o.orgId)}" data-issues="designs" data-admin-action="goShopDesigns_" style="margin-top:4px;">Designs</button>` : ""}
+        <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(o.orgId)}" data-admin-action="goShopGraphics_" style="margin-top:4px;">Graphics</button>
       </td>
-    </tr>
-  `).join("");
+    </tr>`;
+}
+function renderAdminOrgListTable(orgs){
+  const panel = document.getElementById("adminPanel");
+  _orgListView_ = { orgs: orgs || [], q: "", limit: ORG_LIST_STEP_, wizards: null, issues: null };
   panel.innerHTML = `
     <div class="admin-actions" style="margin:6px 0 10px 0;">
-      ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn wiz-start-btn" data-admin-action="goWizardNew_">＋ New shop setup</button>
-      ${adminDesktop_() ? "" : `<button class="admin-btn" data-need="catalog.shops:edit" data-admin-action="publishAllShops_" title="Publish every shop's current products and settings">Publish all shops</button>`}
-      <button class="admin-btn" id="catalogPriceBtn" data-admin-action="showPriceAnalysis_" title="What each item costs and leaves in every shop, and which are below your targets">Price analysis</button>` : ""}
+      ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn wiz-start-btn" data-admin-action="goWizardNew_">+ New shop setup</button>
+      ${adminDesktop_() ? "" : `<button class="admin-btn admin-btn-secondary" data-need="catalog.shops:edit" data-admin-action="publishAllShops_" title="Publish every shop's current products and settings">Publish all shops</button>`}
+      <button class="admin-btn admin-btn-secondary" id="catalogPriceBtn" data-admin-action="showPriceAnalysis_" title="What each item costs and leaves in every shop, and which are below your targets">Price analysis</button>` : ""}
     </div>
-    <div id="publishStatus" class="admin-note"></div>
-    <div id="catalogIssueNote" class="admin-note"></div>
+    <div id="publishStatus" role="status" class="admin-note"></div>
+    <div id="catalogIssueNote" role="status" class="admin-note"></div>
     <h2>Shops</h2>
     ${orgs.length === 0 ? '<div class="admin-empty">No shops yet.</div>' : `
-      <div class="admin-table-wrap">
-        <table class="admin-table stack-mobile">
+      <div class="cust-bar">${listSearchHtml_("orgQ", "Shop name, ID or address", "")}</div>
+      ${listSearchCountHtml_("orgQ")}
+      <div class="admin-table-wrap" id="orgListWrap">
+        <table class="admin-table stack-mobile" id="orgListTable">
           <thead><tr><th>Shop ID</th><th>Address</th><th>Name</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>${rows}</tbody>
+          <tbody id="orgListBody"></tbody>
         </table>
       </div>
+      ${listSearchEmptyHtml_("orgQ")}
+      <div class="cust-pager" id="orgListMore"></div>
     `}
   `;
+  drawOrgListRows_();
+  listSearchWire_(document.getElementById("orgQ"), (q) => { _orgListView_.q = q; _orgListView_.limit = ORG_LIST_STEP_; drawOrgListRows_(); });
   loadPublishStates_();
   // Shops whose setup isn't finished say so on their Shop setup button.
-  hoopApi_({ action: "listShopWizards" }).then(r => (r.wizards || []).forEach(x => { if (x.done) return;
-    document.querySelectorAll(`[data-wizard-state="${attrSel_(x.orgId)}"]`).forEach(el => { el.textContent = " — resume"; }); })).catch(() => {});
+  hoopApi_({ action: "listShopWizards" }).then(r => { _orgListView_.wizards = r.wizards || []; decorateOrgListRows_(); }).catch(() => {});
   // ⚠ markers: what's missing per shop (fetched after the table shows, so it never slows it down).
   fetchCatalogIssues_().then(issues => {
     if (!issues) return;
+    _orgListView_.issues = issues;
+    decorateOrgListRows_();
     let shops = 0;
-    panel.querySelectorAll("button[data-issues]").forEach(btn => {
-      const o = issues.orgs[btn.dataset.org]; if (!o) return;
-      const kind = btn.dataset.issues;
-      const n = kind === "products" ? o.productCount : o.designCount;
-      const lists = Object.values(kind === "products" ? o.products : o.designs);
-      if (n) btn.insertAdjacentHTML("beforeend", issueBadge_(n, lists, `${n} ${kind === "products" ? "product" : "design"}${n === 1 ? "" : "s"} with something missing`));
-    });
     for (const o of Object.values(issues.orgs)) if (o.productCount || o.designCount) shops++;
-    // The shop as a whole (no visible products).
-    panel.querySelectorAll("[data-shop-issues]").forEach(el => { const o = issues.orgs[el.dataset.shopIssues]; el.innerHTML = o && o.shop && o.shop.length ? o.shop.map(x => "⚠ " + escapeHtml(x.text)).join("<br>") : ""; });
     const note = document.getElementById("catalogIssueNote");
     if (note) note.innerHTML = shops ? `⚠ marks a shop's products or designs with something missing (red: Run order or ordering can't work right; amber: worth fixing). Open them to see what.` : "";
   });
+}
+// The shops that match the search, the first _orgListView_.limit of them, then "Show N more".
+function drawOrgListRows_(){
+  const body = document.getElementById("orgListBody");
+  if (!body) return;
+  const v = _orgListView_, terms = listSearchTerms_(v.q);
+  const hits = v.orgs.filter(o => listSearchHit_(terms, [o.name, o.orgId, o.subdomain]));
+  // The shop last worked on (back from its Edit page or setup) is always drawn, in its place, even past the first lot
+  // — like an order opened from Home on the Orders list.
+  const last = window._adminLastShop;
+  const drawn = hits.filter((o, i) => i < v.limit || o.orgId === last);
+  body.innerHTML = drawn.map(orgListRowHtml_).join("");
+  const table = document.getElementById("orgListWrap"), empty = document.getElementById("orgQEmpty"), more = document.getElementById("orgListMore");
+  if (table) table.hidden = !hits.length;
+  if (empty) empty.hidden = !!hits.length;
+  listSearchSetCount_("orgQ", hits.length, v.orgs.length, v.q, "shop");
+  if (more) more.innerHTML = hits.length > drawn.length
+    ? `<span class="cust-note" style="margin:0;align-self:center;">Showing ${drawn.length} of ${hits.length}</span><button type="button" class="admin-btn admin-btn-secondary" id="orgListMoreBtn">Show ${Math.min(ORG_LIST_STEP_, hits.length - drawn.length)} more</button>` : "";
+  const btn = document.getElementById("orgListMoreBtn");
+  if (btn) btn.onclick = () => { _orgListView_.limit += ORG_LIST_STEP_; keepView_(() => drawOrgListRows_()); };
+  drawPublishStates_();
+  decorateOrgListRows_();
+}
+// Puts what came after the table (unfinished setups, ⚠ markers) on the rows drawn now.
+function decorateOrgListRows_(){
+  const v = _orgListView_, panel = document.getElementById("orgListBody");
+  if (!panel) return;
+  (v.wizards || []).forEach(x => { if (x.done) return;
+    panel.querySelectorAll(`[data-wizard-state="${attrSel_(x.orgId)}"]`).forEach(el => { el.textContent = " — resume"; }); });
+  const issues = v.issues;
+  if (!issues) return;
+  panel.querySelectorAll("button[data-issues]").forEach(btn => {
+    if (btn.querySelector(".cat-issue-badge")) return;
+    const o = issues.orgs[btn.dataset.org]; if (!o) return;
+    const kind = btn.dataset.issues;
+    const n = kind === "products" ? o.productCount : o.designCount;
+    const lists = Object.values(kind === "products" ? o.products : o.designs);
+    if (n) btn.insertAdjacentHTML("beforeend", issueBadge_(n, lists, `${n} ${kind === "products" ? "product" : "design"}${n === 1 ? "" : "s"} with something missing`));
+  });
+  // The shop as a whole (no visible products).
+  panel.querySelectorAll("[data-shop-issues]").forEach(el => { const o = issues.orgs[el.dataset.shopIssues]; el.innerHTML = o && o.shop && o.shop.length ? o.shop.map(x => "⚠ " + escapeHtml(x.text)).join("<br>") : ""; });
 }
 
 // Publish (migrations/0076): one shop (orgId) or every shop (no orgId). The shop's current products and settings
@@ -11824,7 +11939,7 @@ async function publishCatalog(orgId){
       });
       const data = await res.json();
       if(!res.ok || data.status === "error"){
-        if(statusEl) statusEl.textContent = stopped("Could not publish: " + ((data && data.message) || "unknown error") + ".");
+        if(statusEl) statusEl.textContent = stopped("Couldn't publish: " + ((data && data.message) || "unknown error") + ".");
         drawPublishStates_();
         return;
       }
@@ -11834,7 +11949,7 @@ async function publishCatalog(orgId){
     if(statusEl) statusEl.textContent = orgId ? "Published — shoppers see these changes now." : `Published all ${done} shops — shoppers see the changes now.`;
     drawPublishStates_();
   }catch(e){
-    if(statusEl) statusEl.textContent = stopped("Could not reach the server.");
+    if(statusEl) statusEl.textContent = stopped("Couldn't reach the server.");
     drawPublishStates_();
   }
 }
@@ -11872,7 +11987,7 @@ async function previewShop_(orgId){
   try {
     const r = await hoopApi_({ action: "getPreviewLink", org: orgId });
     if (tab) tab.location = r.url; else window.location.href = r.url;
-  } catch (e) { if (tab) tab.close(); showToast(e.message || "Couldn't open the preview", true); }
+  } catch (e) { if (tab) tab.close(); showToast("Couldn't open the preview: " + ((e && e.message) || "unknown error"), true); }
 }
 
 // Global settings → Setup status (admin): which keys and settings this install has — never a value — each with
@@ -12155,7 +12270,11 @@ function wizDraw_(){
   root.querySelectorAll(".wiz-step").forEach(b => b.onclick = () => go(b.dataset.step));
   root.querySelector(".wiz-rail-pick").onchange = (e) => go(e.target.value);
   const back = root.querySelector("#wizBack"); if (back) back.onclick = () => go(steps[idx - 1].id);
-  const exit = root.querySelector("#wizExit"); if (exit) exit.onclick = async () => { await wizSaveState_(); showToast("Saved — Shop setup on the shop's row picks up here."); location.hash = "#catalog"; };
+  // The screen's own fields: typed but not saved (Save & continue), leaving the wizard asks first (watchPageDirty_).
+  // The blank search isn't something to save.
+  const searchBox = root.querySelector("#wizBlankSearch"); if (searchBox) searchBox.setAttribute("data-no-dirty", "");
+  watchPageDirty_(root.querySelector(".wiz-screen"));
+  const exit = root.querySelector("#wizExit"); if (exit) exit.onclick = async () => { await wizSaveState_(); window._prodFormDirty = false; showToast("Saved — Shop setup on the shop's row picks up here."); location.hash = "#catalog"; };
   const next = root.querySelector("#wizNext");
   if (next) next.onclick = async () => {
     const err = root.querySelector("#wizErr"); err.textContent = "";
@@ -12393,7 +12512,7 @@ async function showQuickBlank_(onDone){
         <button type="button" class="admin-btn admin-btn-secondary" id="qbMore" title="The full blank form — vendor prices, stock, photos, brand and style #">More options&hellip;</button>
         <span><button type="button" class="admin-btn admin-btn-secondary" id="qbCancel">Cancel</button> <button type="button" class="admin-btn" id="qbOk">OK</button></span>
       </div>
-    </div>`, 620);
+    </div>`, 620, { guard: true });
   const $ = (id) => ov.querySelector(id);
   $("#qbAddColor").onclick = () => {
     const v = $("#qbOther").value.trim(); if (!v) return;
@@ -12643,7 +12762,7 @@ function wizDesignsScreen_(p, i, markDone, rebuildIfSaved, nextStep){
           const file = inp.files && inp.files[0]; if (!file) return;
           const lbl = inp.closest("label"); if (lbl) lbl.classList.add("busy");
           try { const id = await wizAddGraphicImage_(inp.dataset.addImg, file, p.decoration); showToast("Graphic added."); await placeNew(id, inp.dataset.for, inp.dataset.loc); }
-          catch (e) { showToast(e.message || "Couldn't add that image.", true); if (lbl) lbl.classList.remove("busy"); }
+          catch (e) { showToast("Couldn't add that image: " + ((e && e.message) || "unknown error"), true); if (lbl) lbl.classList.remove("busy"); }
         });
         box.querySelectorAll("[data-wiz-new-graphic]").forEach(b => b.onclick = async () => {
           const kind = b.dataset.wizNewGraphic, slot = b.dataset.for, loc = b.dataset.loc;
@@ -12739,7 +12858,7 @@ function wizMockupsScreen_(p, markDone, nextStep){
                 if (result) await hoopApi_({ action: "setProductGraphicImage", org, mockup: { productId: p.productId, locationId, graphicId, garmentColor: color, imageUrl: result.imageUrl, thumbUrl: result.thumbUrl || "", placement: result.placement || {} } });
                 else await hoopApi_({ action: "deleteProductGraphicImage", org, mockup: { productId: p.productId, locationId, graphicId, garmentColor: color } });
                 showToast(result ? "Mockup saved." : "Mockup removed.");
-              } catch (e) { showToast(e.message, true); }
+              } catch (e) { showToast("Couldn't save the mockup: " + e.message, true); }
               await load(); draw();
             } });
         });
@@ -13055,7 +13174,7 @@ async function loadSetupStatus_(){
     <summary style="cursor:pointer;font-weight:600;">Setup status — ${missing.length ? `${missing.length} thing${missing.length === 1 ? "" : "s"} to set up` : "everything required is set up"}</summary>
     <table style="width:100%;border-collapse:collapse;margin-top:6px;">${items.map(i => `<tr class="setup-item" style="border-top:1px solid #f0f0f0;">
       <td style="padding:4px 6px;white-space:nowrap;">${i.ready ? "✓" : i.level === "required" ? "✗" : "○"}</td>
-      <td style="padding:4px 6px;"><b>${escapeHtml(i.label)}</b> <span style="color:#888;font-size:11px;">${escapeHtml(i.level)}</span>${i.note ? `<div style="color:#666;">${escapeHtml(i.note)}</div>` : ""}</td>
+      <td style="padding:4px 6px;"><b>${escapeHtml(i.label)}</b> <span style="color:var(--ink-soft);font-size:11px;">${escapeHtml(i.level)}</span>${i.note ? `<div style="color:#666;">${escapeHtml(i.note)}</div>` : ""}</td>
       <td style="padding:4px 6px;color:#555;">${escapeHtml(i.affects || "")}</td></tr>`).join("")}</table></details>`;
 }
 // ---- Rush fee rule editor (migrations/0082), used by Global settings and a shop's settings ----
@@ -13221,7 +13340,7 @@ async function renderGlobalSettings(app){
     });
     const data = await res.json();
     if(!res.ok || data.status === "error"){
-      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Could not load global settings.")}</div>`;
+      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load global settings.")}</div>`;
       return;
     }
     const pay = (data.globalSettings && data.globalSettings.enabledPayments) || {};
@@ -13519,12 +13638,12 @@ async function renderGlobalSettings(app){
           </label>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <label style="flex:0 0 220px;">Target effective hourly rate ($/hr)
-            <input type="number" id="gPriceTargetHourly" min="0" step="0.01" value="${pv(pricing.targetHourly)}" placeholder="${pricing.shopRate ? `${Number(pricing.shopRate.target).toFixed(2)} from Shop rate` : "optional"}">
+          <label style="flex:0 0 220px;">Target effective hourly rate ($/hr) (optional)
+            <input type="number" id="gPriceTargetHourly" min="0" step="0.01" value="${pv(pricing.targetHourly)}" placeholder="${pricing.shopRate ? `${Number(pricing.shopRate.target).toFixed(2)} from Shop rate` : ""}">
             ${pricing.shopRate ? `<span class="admin-note" id="gPriceShopRateNote" style="display:block;font-weight:400;">Blank = <b>${adminMoney_(Number(pricing.shopRate.target))}/hr after overhead</b> from <a href="#shoprate">Finance → Shop rate</a> (${adminMoney_(Number(pricing.shopRate.rate))}/hr). Type a figure to use your own instead.</span>` : ""}
           </label>
-          <label style="flex:0 0 220px;">Target income per item ($)
-            <input type="number" id="gPriceTargetIncome" min="0" step="0.01" value="${pv(pricing.targetIncome)}" placeholder="optional">
+          <label style="flex:0 0 220px;">Target income per item ($) (optional)
+            <input type="number" id="gPriceTargetIncome" min="0" step="0.01" value="${pv(pricing.targetIncome)}">
           </label>
         </div>` : ""}
 
@@ -13536,11 +13655,11 @@ async function renderGlobalSettings(app){
 
         </div>
 
-        <div id="globalSettingsError" class="admin-error"></div>
+        <div id="globalSettingsError" role="alert" class="admin-error"></div>
         <div class="admin-actions" style="margin-top:16px;">
           <button class="admin-btn" data-admin-action="submitGlobalSettings">Save global settings</button>
-          ${adminDesktop_() ? "" : `<button class="admin-btn" type="button" data-need="settings.global:edit" data-admin-action="backfillStripeFees" title="Look up Stripe's processing fee and charge date for card payments (safe to run again)">Sync Stripe fees &amp; dates</button>`}
-          <button class="admin-btn" type="button" id="gDiscardChanges" data-admin-action="discardGlobalSettings_">Discard changes</button>
+          ${adminDesktop_() ? "" : `<button class="admin-btn admin-btn-secondary" type="button" data-need="settings.global:edit" data-admin-action="backfillStripeFees" title="Look up Stripe's processing fee and charge date for card payments (safe to run again)">Sync Stripe fees &amp; dates</button>`}
+          <button class="admin-btn admin-btn-secondary" type="button" id="gDiscardChanges" data-admin-action="discardGlobalSettings_">Discard changes</button>
         </div>
       </div>
     `;
@@ -13557,7 +13676,7 @@ async function renderGlobalSettings(app){
         panel.addEventListener("input", dirty); panel.addEventListener("change", dirty); } }
     try { if (sessionStorage.getItem("oddSettingsSaved")) { sessionStorage.removeItem("oddSettingsSaved"); showToast("Global settings saved."); } } catch (e) {}
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Could not reach the server.</div>`;
+    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
   }
 }
 // One-time maintenance: records Stripe's fee on past card payments that
@@ -13614,7 +13733,7 @@ async function backfillStripeFees(btn){
     const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ action: "backfillStripeFees", key: adminKey }) });
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ") — try again." }));
-    if(!r.ok || d.status === "error"){ showToast((d && d.message) || "Backfill failed.", true); return; }
+    if(!r.ok || d.status === "error"){ showToast("Couldn't look up the fees: " + ((d && d.message) || "unknown error"), true); return; }
     const total = (d.results || []).reduce((s, x) => s + x.fee, 0);
     const nf = (d.notFound && d.notFound.length) ? `Couldn't match in Stripe: ${d.notFound.join(", ")}` : "";
     const parts = [];
@@ -13626,7 +13745,7 @@ async function backfillStripeFees(btn){
     else if(nf) showToast(nf + (more ? "." + more : ""), true);
     else if(more) showToast("Stripe sync: nothing to change so far." + more, false);
     else showToast("Everything already matches Stripe.", false);
-  }catch(e){ showToast("Could not reach the server.", true); }
+  }catch(e){ showToast("Couldn't reach the server.", true); }
   finally{ btn.disabled = false; btn.textContent = label; }
 }
 
@@ -13670,7 +13789,7 @@ function emailSendingBoxHtml_(sending, admin){
       <div class="admin-note g-email-via-desc" style="margin:-2px 0 10px 26px;">Gmail, iCloud, Fastmail, Zoho or your web host's mail, over SMTP — the same setup as the desktop version. Emails go out from that mailbox's address. Nothing to verify; mailboxes have daily limits (Gmail about 500).</div>
     </div>
     <div class="g-feat-panel" id="gEmailMailboxPanel"${own ? "" : " hidden"} style="margin-left:26px;">
-      ${sending.credentialsReady ? "" : `<div class="admin-error" style="margin-bottom:10px;">Set the <code>VENDOR_CREDENTIALS_KEY</code> variable (a long random string, encrypted) in Cloudflare first: the mailbox's password is stored encrypted with it.</div>`}
+      ${sending.credentialsReady ? "" : `<div class="admin-error" role="alert" style="margin-bottom:10px;">Set the <code>VENDOR_CREDENTIALS_KEY</code> variable (a long random string, encrypted) in Cloudflare first: the mailbox's password is stored encrypted with it.</div>`}
       ${gEmailPanelHtml_(emailWebSaved_(m), { web: true })}
     </div>`;
 }
@@ -13706,11 +13825,11 @@ function showEmailPreview_(opts = {}){
     <pre id="epText" style="display:none;white-space:pre-wrap;font-size:13px;max-height:56vh;overflow:auto;border:1px solid #ddd;border-radius:6px;padding:12px;background:#fafafa;margin:0;"></pre>
     <div id="epPdf" style="display:none;max-height:56vh;overflow:auto;border:1px solid #ddd;border-radius:6px;background:#e5e7eb;padding:10px;text-align:center;"></div>
     <div id="epAttach" style="font-size:13px;color:#555;margin-top:8px;"></div>
-    <div id="epErr" style="color:#b03a2e;font-size:13px;margin-top:6px;"></div>
+    <div id="epErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:6px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;">
       ${adminCan_("settings.global", "edit") ? `<button type="button" class="admin-btn admin-btn-secondary" id="epSend">Send me this sample</button>` : ""}
       <button type="button" class="admin-btn admin-btn-secondary" id="epDownload">Download PDF</button>
-      <button type="button" class="admin-btn" id="epClose">Close</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="epClose">Close</button>
     </div>`, 900);
   const $ = (id) => ov.querySelector("#" + id);
   const pick = () => ({ kind: $("epKind").value, example: $("epExample").value, method: $("epMethod").value });
@@ -13789,7 +13908,7 @@ function setupStatusHtml_(items){
         <div class="admin-note" style="margin-bottom:10px;">${need
           ? `<strong>${need} thing${need === 1 ? "" : "s"} still need${need === 1 ? "s" : ""} setting up.</strong> ${adminDesktop_() ? "Each is on this page." : "Things set on the server (keys, buckets, the domain) are changed with <code>npm run setup</code> or in the Cloudflare dashboard — see docs/configuration.md; the rest are on this page."}`
           : adminDesktop_() ? "Everything is set up." : "Everything this site needs is set up. Optional services that aren't in use are listed as off."} Only whether each thing is set is shown here — never a key or password.</div>
-        <div id="gSetupStatus" data-need="${need}" style="border:1px solid var(--line, #ddd);border-radius:6px;margin-bottom:26px;">${sorted.map(i => { const [sym, word, color] = mark(i); return `
+        <div id="gSetupStatus" role="status" data-need="${need}" style="border:1px solid var(--line, #ddd);border-radius:6px;margin-bottom:26px;">${sorted.map(i => { const [sym, word, color] = mark(i); return `
           <div class="setup-row" data-key="${escapeHtml(i.key)}" data-ready="${i.ready ? "1" : "0"}" data-level="${escapeHtml(i.level)}" style="display:flex;gap:10px;padding:8px 10px;border-top:1px solid var(--line, #eee);align-items:flex-start;">
             <span aria-hidden="true" style="color:${color};font-weight:700;width:14px;text-align:center;">${sym}</span>
             <div style="flex:1;min-width:0;"><strong>${escapeHtml(i.label)}</strong> <span style="color:${color};font-size:12px;font-weight:600;">${word}</span>
@@ -13934,7 +14053,7 @@ async function submitGlobalSettings(){
     if(!ok){
       const nothing = programSaved ? "The program's settings are saved; nothing else was. " : "Nothing was saved. ";
       if(signedOut){ say(nothing + data.message); return; }
-      const why = (data.section ? data.section + ": " : "") + String(data.message || "Could not save.").replace(/\.$/, "");
+      const why = (data.section ? data.section + ": " : "") + String(data.message || "Couldn't save.").replace(/\.$/, "");
       say(nothing + why + ". Fix it and save again.");
       return;
     }
@@ -13959,7 +14078,7 @@ async function submitGlobalSettings(){
     if(mailboxChange){
       try{ await hoopApi_({ action: "updateEmailSettings", mailbox: mailboxChange }); }
       catch(e){
-        say("Everything else is saved (and live). Not saved: how email is sent — " + String(e.message || "Could not save.").replace(/\.$/, "") + ". Fix it and save again.");
+        say("Everything else is saved (and live). Not saved: how email is sent — " + String(e.message || "Couldn't save.").replace(/\.$/, "") + ". Fix it and save again.");
         if(mailboxChange.via === "mailbox") outlinePass();
         return;
       }
@@ -14073,8 +14192,8 @@ async function renderAccountSetup(app){
     const res = await fetch("/api/admin-password", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "status", key: adminKey}) });
     data = await res.json();
     if(res.status === 401){ adminSignOut(); return; }
-    if(!res.ok || data.status !== "ok"){ panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Could not load your account.")}</div>`; return; }
-  }catch(e){ panel.innerHTML = `<div class="admin-empty">Could not reach the server.</div>`; return; }
+    if(!res.ok || data.status !== "ok"){ panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load your account.")}</div>`; return; }
+  }catch(e){ panel.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`; return; }
   const u = data.user || {}, needPassword = !data.hasPassword;
   panel.innerHTML = `
       <form class="admin-form" id="acctForm" data-need-password="${needPassword ? "1" : "0"}" data-admin-submit="submitAccountSetup" style="max-width:440px;">
@@ -14093,10 +14212,10 @@ async function renderAccountSetup(app){
         <input type="password" id="acctNext" autocomplete="new-password" minlength="${ADMIN_MIN_PASSWORD_}" required style="width:100%;margin:4px 0 12px;" />
         <label for="acctAgain">Password again</label>
         <input type="password" id="acctAgain" autocomplete="new-password" required style="width:100%;margin-top:4px;" />` : ""}
-        <div id="acctError" class="admin-error" style="margin-top:8px;"></div>
+        <div id="acctError" role="alert" class="admin-error" style="margin-top:8px;"></div>
         <div class="admin-actions" style="margin-top:14px;">
           <button class="admin-btn" type="submit" id="acctSubmit">Save</button>
-          <button class="admin-btn" type="button" data-admin-action="adminSignOut">Sign out</button>
+          <button class="admin-btn admin-btn-secondary" type="button" data-admin-action="adminSignOut">Sign out</button>
         </div>
       </form>`;
   const first = document.getElementById("acctName");
@@ -14125,11 +14244,11 @@ async function submitAccountSetup(ev){
     data = await res.json();
   }catch(e){
     if(btn) btn.disabled = false;
-    return say("Could not reach the server.");
+    return say("Couldn't reach the server.");
   }
   if(!res.ok || !data || data.status !== "ok"){
     if(btn) btn.disabled = false;
-    return say((data && data.message) || "Could not save.");
+    return say((data && data.message) || "Couldn't save.");
   }
   rememberAdminEmail_(email);
   if(data.signInAgain){
@@ -14167,10 +14286,10 @@ function renderChangePassword(app, forced){
         <label for="pwAgain">New password again</label>
         <input type="password" id="pwAgain" autocomplete="new-password" required style="width:100%;margin-top:4px;" />
         <p class="admin-note" style="margin-top:10px;">Forgotten it? An admin can reset it under Settings → Users. If you are the only admin, ${adminDesktop_() ? "choose Help → Locked out? Reset sign-in in the program's menu: you then set up your account again (and everyone's password is reset)." : "run <code>npm run setup -- --new-passphrase</code> on the computer you installed from: it prints a passphrase that gets you back in (and resets everyone's password)."}</p>
-        <div id="pwError" class="admin-error" style="margin-top:8px;"></div>
+        <div id="pwError" role="alert" class="admin-error" style="margin-top:8px;"></div>
         <div class="admin-actions" style="margin-top:14px;">
           <button class="admin-btn" type="submit" id="pwSubmit">${forced ? "Set password" : "Change password"}</button>
-          ${forced ? `<button class="admin-btn" type="button" data-admin-action="adminSignOut">Sign out</button>` : ""}
+          ${forced ? `<button class="admin-btn admin-btn-secondary" type="button" data-admin-action="adminSignOut">Sign out</button>` : ""}
         </div>
       </form>
     </div>
@@ -14197,11 +14316,11 @@ async function submitChangePassword(ev){
     data = await res.json();
   }catch(e){
     if(btn) btn.disabled = false;
-    return say("Could not reach the server.");
+    return say("Couldn't reach the server.");
   }
   if(!res.ok || !data || data.status !== "ok"){
     if(btn) btn.disabled = false;
-    return say((data && data.message) || "Could not change the password.");
+    return say((data && data.message) || "Couldn't change the password.");
   }
   // The server has signed this user out everywhere and cleared the cookie; sign in again.
   adminSignOut();
@@ -14236,11 +14355,11 @@ async function render2FASetup(app, forced){
     });
     data = await res.json();
     if(!res.ok || data.status === "error"){
-      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Could not load security status.")}</div>`;
+      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load security status.")}</div>`;
       return;
     }
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Could not reach the server.</div>`;
+    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
     return;
   }
 
@@ -14259,7 +14378,7 @@ function render2FAPanel(enabled){
           <strong style="color:var(--org-accent);">Active</strong> — your account is protected by an authenticator app.
           Every sign-in needs your password plus a 6-digit code.
         </p>
-        <h3 style="margin:0 0 8px;">Recovery codes</h3>
+        <h3 class="admin-h3 admin-h-flush">Recovery codes</h3>
         <p class="admin-note" style="margin-bottom:12px;">A recovery code signs you in once if you lose your phone. You have <strong id="tfa-codes-left">${_tfa.codesLeft}</strong> left. Making new ones replaces the old ones.</p>
         <label for="tfa-codes-code">Current authentication code</label>
         <input type="text" id="tfa-codes-code" inputmode="numeric" maxlength="12"
@@ -14269,7 +14388,7 @@ function render2FAPanel(enabled){
         </div>
         ${_tfa.required ? `
         <p class="admin-note" id="tfa-required-note">Two-step sign-in is required here, so it can't be switched off. To move it to a new phone, ask an admin to reset it (Settings → Users); you then set it up again at your next sign-in.</p>` : `
-        <h3 style="margin:0 0 8px;">Turn off two-step sign-in</h3>
+        <h3 class="admin-h3 admin-h-flush">Turn off two-step sign-in</h3>
         <p class="admin-note" style="margin-bottom:12px;">Enter your current authenticator code to confirm you still have access before turning it off.</p>
         <label for="tfa-disable-code">Current authentication code</label>
         <input type="text" id="tfa-disable-code" inputmode="numeric" maxlength="12"
@@ -14277,7 +14396,7 @@ function render2FAPanel(enabled){
         <div class="admin-actions" style="margin-top:14px;">
           <button class="admin-btn" data-admin-action="submit2FADisable">Turn off two-step sign-in</button>
         </div>`}
-        <div id="tfa-error" class="admin-error" style="margin-top:8px;"></div>
+        <div id="tfa-error" class="admin-error" role="alert" style="margin-top:8px;"></div>
       </div>
     `;
   }else{
@@ -14290,7 +14409,7 @@ function render2FAPanel(enabled){
         </p>
         <div class="admin-actions" style="margin-bottom:20px;">
           <button class="admin-btn" data-admin-action="start2FASetup">Set up two-step sign-in</button>
-          ${_tfa.forced ? `<button class="admin-btn" type="button" data-admin-action="adminSignOut">Sign out</button>` : ""}
+          ${_tfa.forced ? `<button class="admin-btn admin-btn-secondary" type="button" data-admin-action="adminSignOut">Sign out</button>` : ""}
         </div>
         <div id="tfa-setup-area"></div>
       </div>
@@ -14312,7 +14431,7 @@ function render2FACodes_(codes, then){
         They are shown only now. Write them down or print them, and keep them somewhere other than that phone.</p>
       <pre id="tfa-codes" style="font-size:16px;letter-spacing:.08em;background:#f5f5f5;padding:12px 16px;border-radius:6px;border:1px solid #ddd;user-select:all;display:inline-block;margin:0 0 14px;">${codes.map(escapeHtml).join("\n")}</pre>
       <div class="admin-actions">
-        <button class="admin-btn" type="button" data-admin-action="copy2FACodes">Copy</button>
+        <button class="admin-btn admin-btn-secondary" type="button" data-admin-action="copy2FACodes">Copy</button>
         <button class="admin-btn" type="button" id="tfa-codes-done" data-admin-action="finish2FACodes">I have saved them</button>
       </div>
     </div>`;
@@ -14322,7 +14441,7 @@ function copy2FACodes(){
   if(!el) return;
   navigator.clipboard.writeText(el.textContent.trim()).then(
     () => showToast("Codes copied.", false),
-    () => showToast("Copy failed — select the codes and copy manually.", true)
+    () => showToast("Couldn't copy — select the codes and copy them by hand.", true)
   );
 }
 function finish2FACodes(){ const then = _tfaAfterCodes; _tfaAfterCodes = null; if(then) then(); }
@@ -14337,11 +14456,11 @@ async function submit2FANewCodes(){
     const res = await fetch("/api/admin-2fa", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"newRecoveryCodes", key:adminKey, code}) });
     data = await res.json();
     if(!res.ok || data.status === "error" || !Array.isArray(data.recoveryCodes)){
-      if(errEl) errEl.textContent = (data && data.message) || "Could not make new codes.";
+      if(errEl) errEl.textContent = (data && data.message) || "Couldn't make new codes.";
       return;
     }
   }catch(e){
-    if(errEl) errEl.textContent = "Could not reach the server.";
+    if(errEl) errEl.textContent = "Couldn't reach the server.";
     return;
   }
   _tfa.codesLeft = data.recoveryCodes.length;
@@ -14360,11 +14479,11 @@ async function start2FASetup(){
     });
     data = await res.json();
     if(!res.ok || data.status === "error" || !data.secret){
-      if(area) area.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Could not generate a key.")}</div>`;
+      if(area) area.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't generate a key.")}</div>`;
       return;
     }
   }catch(e){
-    if(area) area.innerHTML = `<div class="admin-empty">Could not reach the server.</div>`;
+    if(area) area.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
     return;
   }
 
@@ -14376,7 +14495,7 @@ async function start2FASetup(){
 
   if(area) area.innerHTML = `
     <hr style="margin:0 0 18px;border:none;border-top:1px solid #e0e0e0;">
-    <h3 style="margin:0 0 10px;">Add to your authenticator app</h3>
+    <h3 class="admin-h3 admin-h-flush">Add to your authenticator app</h3>
     <div id="tfa-qr-container" style="text-align:center;margin-bottom:4px;min-height:48px;"></div>
     <ol class="admin-note" style="padding-left:20px;line-height:1.7;">
       <li>Open <strong>Google Authenticator</strong> (or any TOTP app) on your phone.</li>
@@ -14407,7 +14526,7 @@ async function start2FASetup(){
       </div>
     </div>
     <div id="tfa-error" class="admin-error" role="alert" style="margin-top:8px;"></div>
-    <div class="admin-note" style="margin-top:14px;color:#888;">The key is only shown once — if you close this page before activating, click "Set up two-step sign-in" again to get a new one.</div>
+    <div class="admin-note" style="margin-top:14px;color:var(--ink-soft);">The key is only shown once — if you close this page before activating, click "Set up two-step sign-in" again to get a new one.</div>
   `;
 
   // Render QR code into its container (container is now in the DOM)
@@ -14420,11 +14539,11 @@ async function start2FASetup(){
       canvas.setAttribute('aria-label', 'QR code for authenticator app setup');
       container.appendChild(canvas);
     }else{
-      container.innerHTML = '<p class="admin-note" style="color:#888;">QR code unavailable — use the setup key below.</p>';
+      container.innerHTML = '<p class="admin-note" style="color:var(--ink-soft);">QR code unavailable — use the setup key below.</p>';
     }
   }).catch(() => {
     const container = document.getElementById('tfa-qr-container');
-    if(container) container.innerHTML = '<p class="admin-note" style="color:#888;">QR code unavailable — use the setup key below.</p>';
+    if(container) container.innerHTML = '<p class="admin-note" style="color:var(--ink-soft);">QR code unavailable — use the setup key below.</p>';
   });
 }
 
@@ -14433,7 +14552,7 @@ function copy2FAKey(){
   if(!el) return;
   navigator.clipboard.writeText(el.textContent.trim()).then(
     () => showToast("Key copied.", false),
-    () => showToast("Copy failed — select the key and copy manually.", true)
+    () => showToast("Couldn't copy — select the key and copy it by hand.", true)
   );
 }
 
@@ -14465,13 +14584,13 @@ async function submit2FAActivate(){
     });
     data = await res.json();
     if(!res.ok || data.status === "error"){
-      const message = (data && data.message) || "Activation failed.";
+      const message = (data && data.message) || "Couldn't turn on two-step sign-in.";
       if(pwEl && data && (data.code === "wrong_password" || data.code === "password_required")) pwWrong(message);
       else if(errEl) errEl.textContent = message;
       return;
     }
   }catch(e){
-    if(errEl) errEl.textContent = "Could not reach the server.";
+    if(errEl) errEl.textContent = "Couldn't reach the server.";
     return;
   }
 
@@ -14502,7 +14621,7 @@ async function submit2FADisable(){
       return;
     }
   }catch(e){
-    if(errEl) errEl.textContent = "Could not reach the server.";
+    if(errEl) errEl.textContent = "Couldn't reach the server.";
     return;
   }
 
@@ -14516,14 +14635,15 @@ async function submit2FADisable(){
 // role to see or change any of it; never zero active admins; nobody changes their own role; you only
 // change a user, or a role, ranked below your own; Admin is locked; a user is disabled, never deleted.
 let _usersList = [], _usersMe = null, _usersTab = "users", _rolesData = null, _roleDraft = null;
+let _usersQ_ = "";   // the Users list's Search box, kept while the list is redrawn
 async function usersCall_(body){
   try{
     const res = await fetch("/api/admin-users", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(Object.assign({key: adminKey}, body)) });
     const data = await res.json();
     if(res.status === 401){ adminSignOut(); return null; }
-    if(!res.ok || data.status !== "ok"){ showToast((data && data.message) || "Could not do that.", true); return null; }
+    if(!res.ok || data.status !== "ok"){ showToast((data && data.message) || "Couldn't do that.", true); return null; }
     return data;
-  }catch(e){ showToast("Could not reach the server.", true); return null; }
+  }catch(e){ showToast("Couldn't reach the server.", true); return null; }
 }
 async function renderUsers(app){
   adminSetHash("users");
@@ -14554,7 +14674,7 @@ async function loadUsers_(){
   if(!panel) return;
   if(_usersTab === "roles") return loadRoles_();
   const [data, roles] = await Promise.all([usersCall_({action: "list"}), usersCall_({action: "listRoles"})]);
-  if(!data){ panel.innerHTML = `<div class="admin-empty">Could not load users.</div>`; return; }
+  if(!data){ panel.innerHTML = `<div class="admin-empty">Couldn't load users.</div>`; return; }
   if(roles) _rolesData = roles;
   _usersList = data.users || []; _usersMe = data.me;
   const myRank = (_rolesData && _rolesData.myRank) || 0, iAmAdmin = !!(_rolesData && _rolesData.myRole === "admin");
@@ -14563,7 +14683,7 @@ async function loadUsers_(){
   const beyondMine = (key) => { const r = _rolesData && (_rolesData.roles || []).find(x => x.key === key); return !!r && r.withinMine === false; };
   // The roles you may give: those ranked below yours (an admin may also make an admin), and no more than yours.
   const givable = ((_rolesData && _rolesData.roles) || []).filter(r => (r.rank < myRank || (iAmAdmin && r.key === "admin")) && r.withinMine !== false);
-  const when = (iso) => { if(!iso) return "never"; const d = adminWhen_(iso); return isNaN(d) ? "" : adminDateTime_(d); };
+  const when = (iso) => { if(!iso) return "never"; const d = adminWhen_(iso); return isNaN(d) ? "" : adminDateTime_(d, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }); };
   const roleOptions = (sel) => givable.map(r => `<option value="${escapeHtml(r.key)}" ${r.key === sel ? "selected" : ""}>${escapeHtml(r.name)}</option>`).join("");
   const canEdit = adminCan_("settings.users", "edit");
   const row = (u) => {
@@ -14573,8 +14693,10 @@ async function loadUsers_(){
     const notes = [];
     if(!u.passwordUsable) notes.push("password needs a reset");
     else if(u.mustChangePassword) notes.push("has a temporary password");
+    // The name opens the same form as Edit, where Edit is offered.
+    const editable = canEdit && (!locked || mine);
     return `<tr data-user="${u.id}" style="${off ? "opacity:.55;" : ""}">
-      <td style="padding:8px 10px;"><strong>${escapeHtml(u.name || "(no name yet)")}</strong>${mine ? " <span class=\"admin-note\">(you)</span>" : ""}<div class="admin-note">${escapeHtml(u.email || "(no email yet)")}</div>
+      <td style="padding:8px 10px;">${editable ? `<button type="button" class="list-name-link" data-uid="${u.id}" data-admin-action="usersEdit_" title="Edit this user">${escapeHtml(u.name || "(no name yet)")}</button>` : `<strong>${escapeHtml(u.name || "(no name yet)")}</strong>`}${mine ? " <span class=\"admin-note\">(you)</span>" : ""}<div class="admin-note">${escapeHtml(u.email || "(no email yet)")}</div>
         ${notes.length ? `<div class="admin-note" style="color:#b9770e;font-weight:600;">${escapeHtml(notes.join("; "))}</div>` : ""}</td>
       <td style="padding:8px 10px;">${locked ? escapeHtml(roleNameOf_(u.role))
         : `<select class="user-role" aria-label="Role of ${escapeHtml(u.name || u.email || "this user")}" data-uid="${u.id}" data-admin-change="usersSetRole_" ${off ? "disabled" : ""}>${roleOptions(u.role)}</select>`}</td>
@@ -14582,11 +14704,11 @@ async function loadUsers_(){
       <td style="padding:8px 10px;">${u.has2fa ? "On" : "Off"}</td>
       <td style="padding:8px 10px;white-space:nowrap;">${escapeHtml(when(u.lastLoginAt))}</td>
       <td style="padding:8px 10px;white-space:nowrap;">
-        ${locked && !mine ? `<span class="admin-note">${canEdit && rankOf(u.role) < myRank ? "Their role can do more than yours" : "Ranked at or above you"}</span>`: !canEdit ? "" : `<button class="admin-btn admin-btn-sm" data-uid="${u.id}" data-admin-action="usersEdit_">Edit</button>`}
+        ${locked && !mine ? `<span class="admin-note">${canEdit && rankOf(u.role) < myRank ? "Their role can do more than yours" : "Ranked at or above you"}</span>`: !canEdit ? "" : `<button class="admin-btn admin-btn-secondary admin-btn-sm" data-uid="${u.id}" data-admin-action="usersEdit_">Edit</button>`}
         ${locked ? "" : `
-        <button class="admin-btn admin-btn-sm" data-uid="${u.id}" data-admin-action="usersResetPassword_">Reset password</button>
-        ${u.has2fa ? `<button class="admin-btn admin-btn-sm" data-uid="${u.id}" data-admin-action="usersReset2fa_">Reset two-step</button>` : ""}
-        <button class="admin-btn admin-btn-sm" data-uid="${u.id}" data-status="${off ? "active" : "disabled"}" data-admin-action="usersSetStatus_">${off ? "Enable" : "Disable"}</button>`}
+        <button class="admin-btn admin-btn-secondary admin-btn-sm" data-uid="${u.id}" data-admin-action="usersResetPassword_">Reset password</button>
+        ${u.has2fa ? `<button class="admin-btn admin-btn-secondary admin-btn-sm" data-uid="${u.id}" data-admin-action="usersReset2fa_">Reset two-step</button>` : ""}
+        <button class="admin-btn ${off ? "admin-btn-secondary" : "admin-btn-danger"} admin-btn-sm" data-uid="${u.id}" data-status="${off ? "active" : "disabled"}" data-admin-action="usersSetStatus_">${off ? "Enable" : "Disable"}</button>`}
       </td></tr>`;
   };
   panel.innerHTML = `
@@ -14594,10 +14716,13 @@ async function loadUsers_(){
     <div class="admin-note" style="margin-bottom:12px;">What each role sees and may do is set under <a href="#" data-admin-action="usersShowRoles_">Roles and permissions</a>.
       You can only change someone whose role ranks below yours, and only give a role ranked below yours. Nobody changes their own role.
       A user is disabled, never deleted, so the audit log keeps their name.</div>
+    <div class="list-search-bar">${listSearchHtml_("usersQ", "Name, email or role", _usersQ_)}</div>
+    ${listSearchCountHtml_("usersQ")}
     <div style="overflow-x:auto;"><table class="stack-mobile" id="usersTable" style="border-collapse:collapse;width:100%;font-size:14px;">
       <thead><tr style="text-align:left;border-bottom:2px solid var(--line,#ddd);">
         <th style="padding:6px 10px;">Name</th><th style="padding:6px 10px;">Role</th><th style="padding:6px 10px;">Status</th><th style="padding:6px 10px;">Two-step</th><th style="padding:6px 10px;">Last sign-in</th><th style="padding:6px 10px;"></th></tr></thead>
       <tbody>${_usersList.map(row).join("")}</tbody></table></div>
+    ${listSearchEmptyHtml_("usersQ")}
 
     ${!canEdit ? "" : `<form class="admin-form" id="userForm" data-admin-submit="usersSave_" style="max-width:520px;margin-top:26px;">
       <h2 id="userFormTitle" style="margin-bottom:10px;">Add a user</h2>
@@ -14608,7 +14733,7 @@ async function loadUsers_(){
       <input type="email" id="userEmail" maxlength="200" required style="width:100%;margin:4px 0 12px;" data-admin-input="usersEmailInput_" />
       <div id="userCurrentWrap" style="display:none;"><label for="userCurrent">Your current password (needed to change the email you sign in with)</label>
         <input type="password" id="userCurrent" autocomplete="current-password" style="width:100%;margin:4px 0 4px;" />
-        <div id="userCurrentError" class="admin-error" style="margin-bottom:8px;"></div></div>
+        <div id="userCurrentError" role="alert" class="admin-error" style="margin-bottom:8px;"></div></div>
       ${usersRateShown_() ? `<div id="userRateWrap" style="display:none;"><label for="userRate">Hourly rate ($)</label>
         <input type="text" id="userRate" inputmode="decimal" maxlength="9" placeholder="e.g. 18.50" style="width:160px;display:block;margin:4px 0 4px;" />
         <div class="admin-note" style="margin-bottom:12px;">Their job time on the Run order × this rate is the labor in Profit per job (while the Time clock is on). A change counts from now on; time already recorded keeps the rate it had. Blank: no rate.</div></div>` : ""}
@@ -14617,7 +14742,7 @@ async function loadUsers_(){
       <div class="admin-note" id="userFormNote">They get a temporary password, shown to you once, and must choose their own at their first sign-in.</div>
       <div class="admin-actions" style="margin-top:12px;">
         <button class="admin-btn" type="submit" id="userSubmit">Add user</button>
-        <button class="admin-btn" type="button" id="userCancel" style="display:none;" data-admin-action="usersAdd_">Cancel</button>
+        <button class="admin-btn admin-btn-secondary" type="button" id="userCancel" style="display:none;" data-admin-action="usersAdd_">Cancel</button>
       </div>
     </form>`}
 
@@ -14629,6 +14754,20 @@ async function loadUsers_(){
           <span class="admin-note" style="display:block;">Nobody is signed out. At their next sign-in, anyone without an authenticator app must set one up before anything else opens. Turn your own on first (Settings → Two-step sign-in).</span></span>
       </label>
     </div>`}`;
+  // The Search box: hides the users that don't match (name, email, role, status), in place.
+  const filter = (q) => {
+    _usersQ_ = q;
+    const items = [...panel.querySelectorAll("#usersTable tr[data-user]")].map(tr => {
+      const u = _usersList.find(x => String(x.id) === tr.dataset.user) || {};
+      return { el: tr, fields: [u.name, u.email, roleNameOf_(u.role), u.status === "disabled" ? "Disabled" : "Active"] };
+    });
+    const n = listSearchApply_(items, q);
+    listSearchSetCount_("usersQ", n, items.length, q, "user");
+    const empty = document.getElementById("usersQEmpty");
+    if (empty) empty.hidden = n > 0;
+  };
+  filter(_usersQ_);
+  listSearchWire_(document.getElementById("usersQ"), filter);
 }
 
 // ---- Roles and permissions ----
@@ -14640,7 +14779,7 @@ async function loadRoles_(){
   const panel = document.getElementById("adminPanel");
   if(!panel) return;
   const data = await usersCall_({action: "listRoles"});
-  if(!data){ panel.innerHTML = usersTabsHtml_() + `<div class="admin-empty">Could not load roles.</div>`; return; }
+  if(!data){ panel.innerHTML = usersTabsHtml_() + `<div class="admin-empty">Couldn't load roles.</div>`; return; }
   _rolesData = data;
   const keep = _roleDraft && (data.roles || []).find(r => r.key === _roleDraft.key);
   if(keep) roleSelect_(keep.key, true);
@@ -14703,8 +14842,8 @@ function renderRolesTab_(){
     ${usersTabsHtml_()}
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
       <h2 style="margin:0;flex:1;">Roles and permissions</h2>
-      ${adminCan_("settings.users", "edit") && myRank > 1 ? `<button type="button" class="admin-btn" data-admin-action="roleNew_">＋ Add role</button>
-      <button type="button" class="admin-btn" ${draft && draft.key && !draft.locked ? "" : "disabled"} data-admin-action="roleCopy_">Copy role</button>` : ""}
+      ${adminCan_("settings.users", "edit") && myRank > 1 ? `<button type="button" class="admin-btn" data-admin-action="roleNew_">+ Add role</button>
+      <button type="button" class="admin-btn admin-btn-secondary" ${draft && draft.key && !draft.locked ? "" : "disabled"} data-admin-action="roleCopy_">Copy role</button>` : ""}
     </div>
     <div class="admin-note" style="margin-bottom:12px;"><strong>Read</strong> can open and look. <strong>Edit</strong> can add and change. <strong>Full</strong> is Edit plus delete, void, refund and write off.
       A menu or item switched off is hidden, and the server refuses everything in it. Your own password and two-step sign-in are always there.</div>
@@ -14722,7 +14861,7 @@ function renderRolesTab_(){
       ${(d.areas || []).map(menuHtml).join("")}
       ${!editable ? "" : `<div class="admin-actions" style="margin-top:12px;">
         <button type="button" class="admin-btn" data-admin-action="roleSave_">${draft.key ? "Save role" : "Add role"}</button>
-        ${draft.key ? `<button type="button" class="admin-btn" data-admin-action="roleUndoChanges_">Undo changes</button>` : `<button type="button" class="admin-btn" data-admin-action="loadRoles_">Cancel</button>`}
+        ${draft.key ? `<button type="button" class="admin-btn admin-btn-secondary" data-admin-action="roleUndoChanges_">Undo changes</button>` : `<button type="button" class="admin-btn admin-btn-secondary" data-admin-action="loadRoles_">Cancel</button>`}
         ${draft.key && !draft.builtIn && adminCan_("settings.users", "full") ? `<button type="button" class="admin-btn admin-btn-danger" data-need="settings.users:full" data-admin-action="roleDelete_" ${draft.userCount ? `title="Give its users another role first"` : ""}>Delete role</button>` : ""}
       </div>`}
     </div>`}`;
@@ -14736,7 +14875,7 @@ function ensureBoardViewsEditor_(){
     const sc = document.createElement("script");
     sc.src = "/admin-board-views.js";
     sc.onload = () => resolve();
-    sc.onerror = () => { _boardViewsEditorPromise = null; sc.remove(); reject(new Error("Couldn't load the board views")); };
+    sc.onerror = () => { _boardViewsEditorPromise = null; sc.remove(); reject(new Error("Couldn't load the board views.")); };
     document.head.appendChild(sc);
   });
   return _boardViewsEditorPromise;
@@ -14744,7 +14883,7 @@ function ensureBoardViewsEditor_(){
 // Users → Roles → Board views…: the views window on that role's default view, at its Roles part.
 async function openBoardViewsFor_(roleKey){
   try { await ensureBoardViewsEditor_(); window.openBoardViewsEditor({ roleKey: roleKey || "" }); }
-  catch (e) { showToast(e.message || "Couldn't load the board views", true); }
+  catch (e) { showToast(e.message || "Couldn't load the board views.", true); }   // the script's own words say so already
 }
 // Switching an item on starts its functions at Read (as far as your own role goes); off hides them all.
 function roleSetItem_(item, on){
@@ -14847,10 +14986,10 @@ async function usersSave_(ev){
       res = await fetch("/api/admin-users", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({key: adminKey, action: "update", id: Number(id), name, email, current, ...rateBody}) });
       data = await res.json();
-    }catch(e){ return say("Could not reach the server."); }
+    }catch(e){ return say("Couldn't reach the server."); }
     if(!res.ok || !data || data.status !== "ok"){
       if(res.status === 401 && !(data && data.code === "wrong_password")){ adminSignOut(); return; }
-      return say((data && data.message) || "Could not save.");
+      return say((data && data.message) || "Couldn't save.");
     }
     showToast("Saved. Sign in with the new email from now on.");
     await loadUsers_();
@@ -14914,10 +15053,14 @@ function showTemporaryPassword_(user, password){
       </div>
     </div>`;
   document.body.appendChild(overlay);
-  overlay.querySelector("#tempCopy").addEventListener("click", () => navigator.clipboard.writeText(password || "").then(() => showToast("Copied."), () => showToast("Copy failed — select it and copy manually.", true)));
-  overlay.querySelector("#tempDone").addEventListener("click", () => document.body.removeChild(overlay));
-  // No Escape here: the password is shown only once, so only Done closes it.
-  dialogize_(overlay, { focus: overlay.querySelector("#tempCopy") });
+  let copied = false;
+  overlay.querySelector("#tempCopy").addEventListener("click", () => navigator.clipboard.writeText(password || "").then(() => { copied = true; showToast("Copied."); }, () => showToast("Couldn't copy — select it and copy it by hand.", true)));
+  const shut = () => { if (overlay.parentNode) document.body.removeChild(overlay); };
+  overlay.querySelector("#tempDone").addEventListener("click", shut);
+  // ✕ and Escape close it like any window — but the password is shown only once, so until it has been copied they
+  // ask first (Done is the plain answer).
+  overlayWindow_(overlay, { focus: overlay.querySelector("#tempCopy"), onDismiss: shut,
+    ask: () => copied ? Promise.resolve(true) : askConfirm_("Close without copying the password?\n\nIt's shown only this once. Copy it first unless you've already given it to them.", { confirmLabel: "Close", cancelLabel: "Keep it open", danger: true }) });
 }
 
 // ---- Org management ----
@@ -14927,6 +15070,7 @@ function renderCreateOrgForm(app){
 }
 
 async function renderEditOrgForm(app, orgId){
+  adminNoteShop_(orgId);   // back on Manage catalog, this shop's row is drawn whatever the list's first lot holds
   let org = (window._adminOrgRegistry || []).find(o => o.orgId === orgId);
   if(!org){
     // Registry not loaded yet (e.g. a stale/direct call) — fetch fresh.
@@ -15174,8 +15318,8 @@ function drawOrgDeliveryList_(){
         <td style="${cell}">${what}</td>
         <td style="${cell}">${fee}</td>
         <td style="${cell}text-align:right;white-space:nowrap;">
-          <button type="button" class="admin-btn" data-dlv-up="${i}" style="${btn}" ${i === 0 ? "disabled" : ""} aria-label="Move up" title="Move up">↑</button>
-          <button type="button" class="admin-btn" data-dlv-down="${i}" style="${btn}" ${i === list.length - 1 ? "disabled" : ""} aria-label="Move down" title="Move down">↓</button>
+          <button type="button" class="admin-btn admin-btn-secondary" data-dlv-up="${i}" style="${btn}" ${i === 0 ? "disabled" : ""} aria-label="Move up" title="Move up">↑</button>
+          <button type="button" class="admin-btn admin-btn-secondary" data-dlv-down="${i}" style="${btn}" ${i === list.length - 1 ? "disabled" : ""} aria-label="Move down" title="Move down">↓</button>
           <button type="button" class="admin-btn admin-btn-danger" data-dlv-del="${i}" style="${btn}">Remove</button>
         </td></tr>`;
   }).join("");
@@ -15185,11 +15329,11 @@ function drawOrgDeliveryList_(){
       <tbody>${rows || `<tr><td colspan="3" style="${cell}color:#b03a2e;">No options yet — add at least one before saving.</td></tr>`}</tbody>
     </table>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-      ${has("pickup") ? "" : `<button type="button" class="admin-btn" data-dlv-add="pickup" style="${btn}">+ Local pickup</button>`}
-      ${has("shipping") ? "" : !adminFeatureOn_("shipping") ? `<button type="button" class="admin-btn" data-dlv-add="shipping" style="${btn}" disabled title="Shipping is turned off (Global settings → Features)">+ Shipping</button>`
-        : (adminIsUS_() ? `<button type="button" class="admin-btn" data-dlv-add="shipping" style="${btn}">+ Shipping</button>`
-        : `<button type="button" class="admin-btn" data-dlv-add="shipping" style="${btn}" disabled title="Carrier rates need a US ZIP">+ Shipping</button>`)}
-      <button type="button" class="admin-btn" data-dlv-add="custom" style="${btn}">+ Custom option</button>
+      ${has("pickup") ? "" : `<button type="button" class="admin-btn admin-btn-secondary" data-dlv-add="pickup" style="${btn}">+ Local pickup</button>`}
+      ${has("shipping") ? "" : !adminFeatureOn_("shipping") ? `<button type="button" class="admin-btn admin-btn-secondary" data-dlv-add="shipping" style="${btn}" disabled title="Shipping is turned off (Global settings → Features)">+ Shipping</button>`
+        : (adminIsUS_() ? `<button type="button" class="admin-btn admin-btn-secondary" data-dlv-add="shipping" style="${btn}">+ Shipping</button>`
+        : `<button type="button" class="admin-btn admin-btn-secondary" data-dlv-add="shipping" style="${btn}" disabled title="Carrier rates need a US ZIP">+ Shipping</button>`)}
+      <button type="button" class="admin-btn admin-btn-secondary" data-dlv-add="custom" style="${btn}">+ Custom option</button>
     </div>
     ${!adminFeatureOn_("shipping") ? `<div class="admin-note" id="orgDeliveryFeatureNote" style="margin-top:6px;">Carrier shipping is turned off (<a href="#settings">Global settings → Features → Shipping</a>${adminDesktop_() ? ", which needs a Shippo key under Carrier shipping there" : ""})${has("shipping") ? ", so the Shipping option above isn't offered to customers" : ""}. For delivery, add a custom option with a flat fee.</div>` : ""}
     ${!adminIsUS_() ? `<div class="admin-note" id="orgDeliveryRegionNote" style="margin-top:6px;">Carrier shipping (rates by ZIP) is only available when the country in Global settings → Region is US. For delivery, add a custom option with a flat fee.</div>`
@@ -15284,19 +15428,19 @@ function renderOrgForm(app, org){
           <input type="checkbox" id="orgFormReady" ${org && org.ready ? "checked" : ""}>
           Ready (live storefront, not "coming soon")
         </label>
-        <h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Delivery &amp; pickup</h3>
+        <h3 class="admin-h3">Delivery &amp; pickup</h3>
         <div class="admin-note" style="margin-bottom:6px;">What customers can choose at checkout, in this order. The first one that isn't shipping is preselected. At least one is required.</div>
         <div id="orgFormDelivery"></div>
 
-        <h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Reorder QR code &amp; option prices</h3>
+        <h3 class="admin-h3">Reorder QR code &amp; option prices</h3>
         ${isEdit ? `<div id="orgTierBox" data-org="${escapeHtml(org.orgId)}" style="margin:0 0 12px;padding:10px 12px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;font-size:13px;">Loading&hellip;</div>`
           : `<div class="admin-note">Create the shop first — then come back to Edit to pick its reorder QR code and set its option prices.</div>`}
 
-        <h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Rush orders</h3>
+        <h3 class="admin-h3">Rush orders</h3>
         <div class="admin-note" style="margin-bottom:6px;">Whether customers can ask for their order to be rushed, and for what fee. <span id="orgRushDefault"></span></div>
         <div id="orgFormRush"></div>
 
-        <h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Sales tax</h3>
+        <h3 class="admin-h3">Sales tax</h3>
         <label class="checkbox-row">
           <input type="checkbox" id="orgFormTaxExempt" ${org && org.taxExempt ? "checked" : ""}>
           Tax-exempt purchaser (no sales tax recorded on this shop's orders)
@@ -15308,14 +15452,14 @@ function renderOrgForm(app, org){
           <input type="date" id="orgFormTaxExpires" value="${escapeHtml(org ? (org.taxExemptExpires || "") : "")}">
         </label>
         ${org && org.taxExempt && org.taxExemptExpires && org.taxExemptExpires < localToday_()
-          ? `<div class="admin-error" style="display:block;">This shop's exemption certificate expired on ${escapeHtml(org.taxExemptExpires)}. Get a current one before its next order.</div>` : ""}
+          ? `<div class="admin-error" role="alert" style="display:block;">This shop's exemption certificate expired on ${escapeHtml(org.taxExemptExpires)}. Get a current one before its next order.</div>` : ""}
         <div class="admin-note">Keep a copy of the certificate on file. Changing this affects new orders only.</div>
 
-        <h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Fundraiser</h3>
+        <h3 class="admin-h3">Fundraiser</h3>
         <div class="admin-note" style="margin-bottom:6px;">Part of each sale goes back to the group this shop raises money for (Reports → Fundraising adds it up). Inside your prices: customers pay the same. Changes apply to new orders.</div>
         <div id="orgFormFundraiser"></div>
 
-        <h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Payment methods</h3>
+        <h3 class="admin-h3">Payment methods</h3>
         <div class="admin-note" style="margin-bottom:10px;">These can only restrict — not expand — what's enabled globally. A method disabled globally won't appear here even if checked.</div>
         <label class="checkbox-row"><input type="checkbox" id="orgFormPayCard" ${payChecked("card")}> Credit / Debit Card</label>
         <label class="checkbox-row"><input type="checkbox" id="orgFormPayVenmo" ${payChecked("venmo")}> Venmo</label>
@@ -15327,7 +15471,7 @@ function renderOrgForm(app, org){
         <div class="admin-note" style="margin-top:6px;">Only where Global settings → Payment methods allows payment on delivery: this shop can turn it off or limit it to the Local sale window on Orders, not turn it on when it's off there.</div>
         ${globalNet30On_() ? `<label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="orgFormPayNet30" ${orgPay.net30 !== false ? "checked" : ""}> Net 30 (with a PO)</label>
         <div class="admin-note" style="margin-top:6px;">Global settings → Payment methods has Net 30 on: untick to keep this shop's customers off invoice terms (orders here can't go on Net 30).</div>` : ""}
-        ${adminFeatureOn_("scheduling") ? `<h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Ship date</h3>
+        ${adminFeatureOn_("scheduling") ? `<h3 class="admin-h3">Ship date</h3>
         <label class="checkbox-row"><input type="checkbox" id="orgFormShipEstimate" ${org && org.showShipEstimate ? "checked" : ""}> Show the soonest ship date in the cart</label>
         <div class="admin-note" style="margin-top:6px;">Worked out from the capacity calendar (Production → Capacity calendar): the work already booked, the cart's items, and blanks still to order. Shown with “This is an estimate — you'll get a firmer date once we accept your order.” It never stops a checkout.</div>` : ""}
         ${orgAccessSectionHtml_(org)}
@@ -15357,10 +15501,10 @@ function renderOrgForm(app, org){
           <input type="text" id="orgFormImgDetail" value="${escapeHtml(images.detail)}" placeholder="https://... or images/foo.png">
           ${imageUploadControl("orgFormImgDetail", org ? org.orgId : "new")}
         </label>
-        <div id="orgFormError" class="admin-error"></div>
+        <div id="orgFormError" role="alert" class="admin-error"></div>
         <div class="admin-actions">
           <button class="admin-btn" data-edit="${isEdit ? "1" : "0"}" data-admin-action="submitOrgForm">${isEdit ? "Save changes" : "Create shop"}</button>
-          <button class="admin-btn" data-admin-action="goCatalog_">Cancel</button>
+          <button class="admin-btn admin-btn-secondary" data-admin-action="goCatalog_">Cancel</button>
         </div>
       </div>
     </div>
@@ -15397,7 +15541,7 @@ function renderOrgForm(app, org){
 function orgAccessSectionHtml_(org){
   const set = !!(org && org.accessCodeSet);
   const when = set && org.accessCodeSetAt ? adminDate_(org.accessCodeSetAt, { month: "short", day: "numeric" }) : "";
-  return `<h3 style="margin:18px 0 6px; font-size:14px; font-family:'IBM Plex Mono',monospace; text-transform:uppercase; letter-spacing:.06em; font-weight:600;">Access code</h3>
+  return `<h3 class="admin-h3">Access code</h3>
         <label class="checkbox-row"><input type="checkbox" id="orgFormAccessOn" ${set ? "checked" : ""} aria-controls="orgFormAccessBox"> Require an access code to see this shop</label>
         <div class="admin-note" style="margin-top:4px;">Visitors type the code once to see the shop's products and prices; it's remembered on their device for 30 days. Changing or removing the code asks everyone for it again. Customers' invoice, quote and proof links keep working without it.</div>
         <div id="orgFormAccessBox" data-set="${set ? "1" : "0"}" style="margin:8px 0 4px 26px;${set ? "" : "display:none;"}">
@@ -15487,7 +15631,7 @@ async function loadOrgTierBox_(orgId){
     </div>
     <div style="display:flex;gap:10px;align-items:center;margin-top:10px;">
       <button type="button" class="admin-btn" id="otpSave" style="padding:5px 14px;">Save reorder QR &amp; prices</button>
-      <span id="otpStatus" style="font-size:12px;color:#666;">These two save here, separately from the form's Save button below.</span>
+      <span id="otpStatus" role="status" style="font-size:12px;color:#666;">These two save here, separately from the form's Save button below.</span>
     </div>`;
   box.querySelector("#otpSave").onclick = async () => {
     const st = box.querySelector("#otpStatus"); st.textContent = "Saving…";
@@ -15523,7 +15667,7 @@ async function loadOrgDomainBox_(orgId, action){
     const data = await res.json().catch(() => ({ status: "error", message: "Server error (" + res.status + ")" }));
     if (!res.ok || data.status === "error") { box.textContent = (data && data.message) || "Couldn't check the custom domain."; return; }
     d = data.domain;
-  } catch (e) { box.textContent = "Could not reach the server."; return; }
+  } catch (e) { box.textContent = "Couldn't reach the server."; return; }
   const ok = d && d.configured && !d.error && d.status === "active";
   const bad = d && d.configured && (d.error || d.status === "error" || d.status === "blocked" || d.validation === "error");
   const canSetUp = d && d.configured && (!d.exists || bad || d.error);
@@ -15532,7 +15676,7 @@ async function loadOrgDomainBox_(orgId, action){
   box.innerHTML = `<strong>Custom domain:</strong> ${escapeHtml(orgDomainText_(d, subEl && subEl.value.trim()))}
     ${d && d.configured ? `<div style="margin-top:6px;display:flex;gap:6px;">
       ${canSetUp ? `<button type="button" class="admin-btn" style="font-size:12px;padding:3px 10px;" data-org="${escapeHtml(orgId)}" data-admin-action="orgDomainSetup_">${d.exists ? "Retry setup" : "Set up domain"}</button>` : ""}
-      <button data-perm-keep type="button" class="admin-btn" style="font-size:12px;padding:3px 10px;" data-org="${escapeHtml(orgId)}" data-admin-action="orgDomainCheck_">Check again</button>
+      <button data-perm-keep type="button" class="admin-btn admin-btn-secondary" style="font-size:12px;padding:3px 10px;" data-org="${escapeHtml(orgId)}" data-admin-action="orgDomainCheck_">Check again</button>
     </div>` : ""}`;
 }
 
@@ -15661,7 +15805,7 @@ async function submitOrgForm(isEdit){
     }
     location.hash = "#catalog";
   }catch(e){
-    errEl.textContent = "Could not reach the server.";
+    errEl.textContent = "Couldn't reach the server.";
   }
 }
 
@@ -15669,7 +15813,7 @@ async function submitOrgForm(isEdit){
 // doesn't have) — shared by Copy from another shop and New shop → Also copy its products.
 function copiedProductsHtml_(copied){
   return `<div style="max-height:52vh;overflow-y:auto;font-size:13px;">${(copied || []).map(c => `
-    <div style="border-top:1px solid #eee;padding:6px 0;"><strong>${escapeHtml(c.name)}</strong> <span style="color:#888;">${escapeHtml(c.productId)}</span>
+    <div style="border-top:1px solid #eee;padding:6px 0;"><strong>${escapeHtml(c.name)}</strong> <span style="color:var(--ink-soft);">${escapeHtml(c.productId)}</span>
       <span style="color:#666;"> · ${c.blankLinks} blank link${c.blankLinks === 1 ? "" : "s"} · ${c.images} photo${c.images === 1 ? "" : "s"}</span>
       ${(c.notes || []).length ? `<ul style="margin:3px 0 0 18px;padding:0;color:#92400e;">${c.notes.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}</div>`).join("")}</div>`;
 }
@@ -15697,7 +15841,7 @@ async function renderProductList(app, orgId, opts){
     });
     const data = await res.json();
     if(!res.ok || data.status === "error"){
-      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Could not load products.")}</div>`;
+      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load products.")}</div>`;
       return;
     }
     window._adminProductRegistry = window._adminProductRegistry || {};
@@ -15713,7 +15857,7 @@ async function renderProductList(app, orgId, opts){
       flashRows_([`tr[data-product-row="${attrSel_(back.productId)}"]`]);
     }
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Could not reach the server.</div>`;
+    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
   }
 }
 
@@ -15774,20 +15918,21 @@ function renderProductListTable(orgId, products){
     <tr data-product-row="${escapeHtml(p.productId)}"${p.visible ? "" : ' style="opacity:.6;"'}${k ? ' class="prod-version-row"' : ""}>
       <td data-label="Order" style="white-space:nowrap;">${k ? "" : `${arrow(p, -1, !productCanMove_(list, i, -1))} ${arrow(p, 1, !productCanMove_(list, i, 1))}`}</td>
       <td data-label="ID">${escapeHtml(p.productId)}</td>
-      <td data-label="Name" class="stack-title">${k ? `<span style="color:var(--ink-soft);">↳ </span>` : ""}${escapeHtml(p.name)}${p.versionGroup && p.versionLabel ? ` <span class="prod-version-label" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· ${escapeHtml(p.versionLabel)}</span>` : ""}<span class="prod-issue-badge" data-product="${escapeHtml(p.productId)}"></span>
+      <td data-label="Name" class="stack-title">${k ? `<span style="color:var(--ink-soft);">↳ </span>` : ""}<button type="button" class="list-name-link" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_" title="Edit this product">${escapeHtml(p.name)}</button>${p.versionGroup && p.versionLabel ? ` <span class="prod-version-label" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· ${escapeHtml(p.versionLabel)}</span>` : ""}<span class="prod-issue-badge" data-product="${escapeHtml(p.productId)}"></span>
         <div class="prod-issues" data-product="${escapeHtml(p.productId)}" style="font-weight:400;"></div>
         <div class="prod-ready" data-product="${escapeHtml(p.productId)}" style="font-weight:400;font-size:12px;color:#1e40af;"></div>
         <div class="prod-pricing" data-product="${escapeHtml(p.productId)}" style="font-weight:400;font-size:12px;"></div></td>
       <td data-label="Price">${productPriceSummary(p)}</td>
       <td data-label="Visibility">${p.visible ? "Visible" : "Hidden"}</td>
       <td class="stack-actions">
-        <button class="admin-btn" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_">Edit</button>
-        <button class="admin-btn" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-visible="${p.visible ? "0" : "1"}" data-need="catalog.products:edit" data-admin-action="toggleProductVisible" style="margin-top:4px;">${p.visible ? "Hide" : "Show"}</button>
-        ${`<button class="admin-btn" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-product-name="${escapeHtml(p.name)}" data-pricing-mode="${escapeHtml(p.pricingMode || "sized")}" data-size-pricing="${escapeHtml(JSON.stringify(p.sizePricing || {}))}" data-need="inventory.blanks:read" data-admin-action="showStockModal" style="margin-top:4px;" title="Finished stock: pieces already decorated for this shop">Stock</button>`}
+        <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_">Edit</button>
+        <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-visible="${p.visible ? "0" : "1"}" data-need="catalog.products:edit" data-admin-action="toggleProductVisible" style="margin-top:4px;">${p.visible ? "Hide" : "Show"}</button>
+        ${`<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-product-name="${escapeHtml(p.name)}" data-pricing-mode="${escapeHtml(p.pricingMode || "sized")}" data-size-pricing="${escapeHtml(JSON.stringify(p.sizePricing || {}))}" data-need="inventory.blanks:read" data-admin-action="showStockModal" style="margin-top:4px;" title="Finished stock: pieces already decorated for this shop">Stock</button>`}
       </td>
     </tr>`;
   // One table per category, with the same column widths so the sections line up.
   const sections = groups.map(g => `
+      <section class="prod-cat-section" data-category="${escapeHtml(g.key)}">
       <h3 class="prod-cat-heading" data-category="${escapeHtml(g.key)}" style="margin:18px 0 6px;font-size:15px;">${escapeHtml(g.label)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${g.products.length})</span></h3>
       <div class="admin-table-wrap" style="max-height:none;">
         <table class="admin-table stack-mobile prod-cat-table" data-category="${escapeHtml(g.key)}" style="table-layout:fixed;width:100%;">
@@ -15795,25 +15940,49 @@ function renderProductListTable(orgId, products){
           <thead><tr><th>Order</th><th>ID</th><th>Name</th><th>Price</th><th>Visibility</th><th>Actions</th></tr></thead>
           <tbody>${g.units.map((u, i) => u.members.map((p, k) => row(p, i, g.units, k)).join("")).join("")}</tbody>
         </table>
-      </div>`).join("");
+      </div>
+      </section>`).join("");
+  // The Search box (2026-11) hides the products that don't match, in place — the ↑ ↓ and the badges stay as drawn —
+  // and a section with none left. It's kept while the list is redrawn (a move, Hide / Show, an import).
+  const pq = window._productListQ_ && window._productListQ_.orgId === orgId ? window._productListQ_.q : "";
   panel.innerHTML = `
     <div class="admin-actions" style="margin:6px 0 10px 0;">
-      <button data-need="catalog.products:edit" class="admin-btn" data-org="${escapeHtml(orgId)}" data-admin-action="goWizardProducts_" title="Pick blanks and turn them into products, one question at a time">＋ Add products from blanks</button>
+      <button data-need="catalog.products:edit" class="admin-btn" data-org="${escapeHtml(orgId)}" data-admin-action="goWizardProducts_" title="Pick blanks and turn them into products, one question at a time">+ Add products from blanks</button>
       <button data-need="catalog.products:edit" class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="goProductNew_">+ New product (full form)</button>
-      <button data-need="catalog.products:edit" class="admin-btn" id="prodImportCsvBtn" title="Add or update many products at once from a spreadsheet saved as CSV">Import CSV&hellip;</button>
-      <button class="admin-btn" id="prodCopyBtn" title="Copy products — with their prices, sizes, colors and blank links — from another shop">Copy from another shop&hellip;</button>
-      ${adminCan_("costs.view", "read") ? `<button class="admin-btn" id="prodListPriceBtn" title="What each item costs and leaves, and which are below your targets">Price analysis</button>` : ""}
+      <button data-need="catalog.products:edit" class="admin-btn admin-btn-secondary" id="prodImportCsvBtn" title="Add or update many products at once from a spreadsheet saved as CSV">Import CSV&hellip;</button>
+      <button class="admin-btn admin-btn-secondary" id="prodCopyBtn" title="Copy products — with their prices, sizes, colors and blank links — from another shop">Copy from another shop&hellip;</button>
+      ${adminCan_("costs.view", "read") ? `<button class="admin-btn admin-btn-secondary" id="prodListPriceBtn" title="What each item costs and leaves, and which are below your targets">Price analysis</button>` : ""}
       <input type="file" id="prodImportCsvFile" accept=".csv,text/csv" style="display:none;">
       ${adminCan_("catalog.shops", "read") && !adminDesktop_() ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="previewShop_" title="Open the shop page as it will look after Publish">Preview</button>` : ""}
     </div>
     <div data-publish-state="${escapeHtml(orgId)}" class="admin-note"></div>
-    <div id="publishStatus" class="admin-note"></div>
+    <div id="publishStatus" role="status" class="admin-note"></div>
     <h2>Products</h2>
     ${products.length === 0 ? '<div class="admin-empty">No products yet.</div>' : `
       <div class="admin-note" style="margin-bottom:4px;">${adminDesktop_() ? "Listed" : "Listed the way the shop's page shows them:"} a section per category, then the products in this order. Use &uarr; &darr; to rearrange a section; the sections' own order and headings are in Product categories ${manageCategoriesBtn_(`data-org="${escapeHtml(orgId)}" data-after="productListCategoriesChanged_"`)} ${adminDesktop_() ? "Hidden products are listed last in their section." : "Hidden products aren't shown to customers, and are listed last in their section."}</div>
+      <div class="list-search-bar">${listSearchHtml_("prodQ", "Name, ID or category", pq)}</div>
+      ${listSearchCountHtml_("prodQ")}
       ${sections}
+      ${listSearchEmptyHtml_("prodQ")}
     `}
   `;
+  if (products.length) {
+    const byId = new Map(products.map(p => [p.productId, p]));
+    const filter = (q) => {
+      window._productListQ_ = { orgId, q };
+      const items = [...panel.querySelectorAll("tr[data-product-row]")].map(tr => {
+        const p = byId.get(tr.dataset.productRow) || {};
+        return { el: tr, fields: [p.name, p.productId, p.versionLabel, p.sub, categoryPlural_(p.type), categorySingular_(p.type)] };
+      });
+      const n = listSearchApply_(items, q);
+      panel.querySelectorAll(".prod-cat-section").forEach(sec => { sec.hidden = !sec.querySelector("tr[data-product-row]:not([hidden])"); });
+      listSearchSetCount_("prodQ", n, items.length, q, "product");
+      const empty = document.getElementById("prodQEmpty");
+      if (empty) empty.hidden = n > 0;
+    };
+    filter(pq);
+    listSearchWire_(document.getElementById("prodQ"), filter);
+  }
   loadPublishStates_();
   panel.querySelector("#prodCopyBtn").onclick = () => showCopyProductsModal_(orgId);
   { const btn = panel.querySelector("#prodImportCsvBtn"), fileEl = panel.querySelector("#prodImportCsvFile");
@@ -15919,7 +16088,7 @@ async function showCopyProductsModal_(orgId, onDone){
           <tr data-from="${escapeHtml(p.productId)}" data-group="${escapeHtml(u.group)}" style="border-top:1px solid ${k ? "#f3f4f6" : "#e5e5e5"};">
             <td style="padding:5px 6px;vertical-align:top;"><input type="checkbox" class="cpPick" aria-label="Copy ${escapeHtml(p.name)}"></td>
             <td style="padding:5px 6px;vertical-align:top;">${k ? '<span style="color:#999;">↳ </span>' : ""}${escapeHtml(p.name)}${u.group && p.versionLabel ? ` <span style="color:#777;">· ${escapeHtml(p.versionLabel)}</span>` : ""}
-              <div style="font-size:11px;color:#888;">${escapeHtml(p.productId)}${p.visible ? "" : " · hidden"}${u.group && !k ? " · versions copy together" : ""}</div></td>
+              <div style="font-size:11px;color:var(--ink-soft);">${escapeHtml(p.productId)}${p.visible ? "" : " · hidden"}${u.group && !k ? " · versions copy together" : ""}</div></td>
             <td style="padding:5px 6px;vertical-align:top;"><input class="cpId" maxlength="40" value="${escapeHtml(copyProductIdFor_(p.productId, used))}" style="${inp}" aria-label="Product ID for the copy of ${escapeHtml(p.name)}">
               <div class="cpProblem" style="color:#b03a2e;font-size:11px;"></div></td>
             <td style="padding:5px 6px;vertical-align:top;"><input class="cpName" maxlength="120" value="${escapeHtml(p.name)}" style="${inp}" aria-label="Name"></td>
@@ -16001,7 +16170,7 @@ async function moveProduct_(orgId, productId, dir){
       || [...document.querySelectorAll(".prod-move")].find(b => b.dataset.product === productId && !b.disabled);
     if (again) again.focus();
   } catch (e) {
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
     document.querySelectorAll(".prod-move").forEach(b => { b.disabled = b.style.opacity !== ""; });
   }
 }
@@ -16016,12 +16185,12 @@ async function toggleProductVisible(orgId, productId, newVisible){
     });
     const data = await res.json();
     if(!res.ok || data.status === "error"){
-      showToast("Could not update visibility: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't update visibility: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     await refreshProductList_(orgId);
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
@@ -16070,7 +16239,7 @@ function stockNewComboHtml_(f) {
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
       <input type="number" min="1" step="1" id="fsNewQty" placeholder="Qty" style="width:64px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-align:right;" aria-label="How many made">
       <button type="button" class="admin-btn" id="fsNewMake" style="padding:3px 8px;font-size:12px;">Make for stock</button>
-      <span style="color:#999;">or</span>
+      <span style="color:var(--ink-soft);">or</span>
       <input type="number" min="0" step="1" id="fsNewCount" placeholder="Count" style="width:64px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-align:right;" aria-label="Counted on hand" data-need-form="inventory.blanks:full">
       <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="fsNewCorrect" data-need="inventory.blanks:full">Enter count</button>
     </div></div>`;
@@ -16142,10 +16311,10 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
   const { ov, close } = inventoryModal_("Finished stock — " + escapeHtml(productName || productId), `
     <div style="font-size:12px;color:#666;margin-bottom:10px;">Pieces already decorated for this shop, ready to sell. <b>Make for stock</b> takes the blanks out of blank inventory — and the transfers each piece carries (printed transfers, the reorder QR, a picked transfer graphic) out of transfer stock — at their cost;
       an order for a stocked size is filled from here automatically (no blanks or making steps), and the pieces are <b>set aside</b> until the order is made.</div>
-    <div id="fsBody" style="color:#888;font-size:13px;">Loading…</div>
+    <div id="fsBody" style="color:var(--ink-soft);font-size:13px;">Loading…</div>
     <div id="fsErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
-    <h3 style="font-size:14px;margin:12px 0 6px;">History</h3>
-    <div id="fsHistory" style="max-height:30vh;overflow-y:auto;font-size:12px;color:#888;">Loading…</div>
+    <h3 class="admin-h3">History</h3>
+    <div id="fsHistory" style="max-height:30vh;overflow-y:auto;font-size:12px;color:var(--ink-soft);">Loading…</div>
     <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button type="button" class="admin-btn" id="fsClose">Done</button></div>`, 900);
   // Closing after a change refreshes the Products list behind it in place (its stock / ready lines).
   let loads = 0;
@@ -16221,7 +16390,7 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
         <td style="padding:3px 6px;${num}">${m.qtyDelta > 0 ? "+" : ""}${m.qtyDelta}</td>
         <td style="padding:3px 6px;${num}">${money(m.unitCost)}</td>
         <td style="padding:3px 6px;text-align:right;">${canVoid && !m.voidedAt && ["opening", "make", "adjust"].includes(m.kind) ? `<button type="button" class="admin-btn fsVoid admin-btn-danger" data-id="${m.id}" style="padding:1px 6px;font-size:11px;">Void</button>` : ""}</td>
-      </tr>`).join("")}</table>` : `<div style="color:#888;">No changes yet.</div>`;
+      </tr>`).join("")}</table>` : `<div style="color:var(--ink-soft);">No changes yet.</div>`;
     ov.querySelectorAll(".fsVoid").forEach(btn => btn.onclick = async () => {
       const ans = await confirmModal_({ title: "Void this entry?", text: "It stays in history (struck through) but stops counting toward stock or cost — voiding a Made for stock entry puts its blanks back too.",
         reason: "required", defaultReason: "Duplicate entry", confirmLabel: "Void", danger: true });
@@ -16340,7 +16509,7 @@ function renderProductForm(app, orgId, product){
             <label class="pick-row prod-mode-choice"><input type="radio" name="prodMode" value="colors"> <span><b>A color</b><br><span class="prod-mode-sub">The customer picks the garment color; every piece gets the same decoration.</span></span></label>
             <label class="pick-row prod-mode-choice"><input type="radio" name="prodMode" value="options"> <span><b>A color and a graphic</b><br><span class="prod-mode-sub">The customer picks the color and a graphic at one or more decoration locations — added to whatever every piece gets.</span></span></label>
           </div>
-          <div id="prodRunPreview" class="prod-run-preview"><em style="color:#888;font-size:13px;">Working out what Run order will do&hellip;</em></div>
+          <div id="prodRunPreview" class="prod-run-preview"><em style="color:var(--ink-soft);font-size:13px;">Working out what Run order will do&hellip;</em></div>
         </section>
         ` : ""}
         ${featureOn_("digital") ? digitalProductCardHtml_(product, isEdit) : ""}
@@ -16350,13 +16519,13 @@ function renderProductForm(app, orgId, product){
         ${isEdit ? `
           <div id="productCfgHead"></div>
           <div style="font-size:13px;font-weight:700;margin:12px 0 6px;">Blank links <span style="font-weight:400;color:#666;font-size:12px;">(each product size &rarr; a blank size, for stock and cost)</span></div>
-          <div id="blankLinksSection"><em style="color:#888;font-size:13px;">Loading blank links&hellip;</em></div>` : `<div class="admin-note">Link blanks once the product is created.</div>`}
+          <div id="blankLinksSection"><em style="color:var(--ink-soft);font-size:13px;">Loading blank links&hellip;</em></div>` : `<div class="admin-note">Link blanks once the product is created.</div>`}
         <label class="checkbox-row">
           <input type="checkbox" id="prodFormNoBlank" ${product && product.noBlankNeeded ? "checked" : ""}>
           No blank needed (e.g. a patch) — it's made from shop supplies, so nothing is ordered, received or counted for it
         </label>
         <div class="admin-note" style="margin-top:-6px;">Orders for it skip the blank-ordered / received steps and go straight to Run order once paid and the design is ready. Record its materials (patch twill, thread) under Expenses as supplies.</div>
-        <label>Weight per item (oz) — optional; leave blank to use the blank's weight
+        <label>Weight per item (oz) (optional) — leave blank to use the blank's weight
           <input type="number" min="0" step="0.1" id="prodFormWeight" value="${product && product.weightOz != null ? product.weightOz : ""}" placeholder="${product && product.blankWeightOz ? `blank: ${product.blankWeightOz} oz` : "e.g. 12"}">
           <span style="font-size:12px;color:#666;font-weight:400;">${product && product.blankWeightOz ? `Its blank weighs ${escapeHtml(blankWeightText_(product))} — shipping uses that unless a weight is typed here.` : "Shipping uses the linked blank's weight (Inventory → Blanks → Edit → Weight). Type one here only to override it, or when the product has no blank."}</span>
         </label>
@@ -16367,7 +16536,7 @@ function renderProductForm(app, orgId, product){
         ${isEdit ? `
           <div class="prod-sub-head" id="productDesignsBlock"${adminFeatureOn_("production") ? "" : ' style="display:none;"'}>Stitched on every piece (designs)</div>
           <div class="admin-note" style="margin-top:0;${adminFeatureOn_("production") ? "" : "display:none;"}">Each design is its own hooping, run in this order (e.g. Front, then Back). On a product where the customer picks a graphic, these are stitched <b>as well as</b> the pick. The Main design is the one a typed-in name is combined with.</div>
-          <div id="productDesignSection"><em style="color:#888;font-size:13px;">Loading&hellip;</em></div>
+          <div id="productDesignSection"><em style="color:var(--ink-soft);font-size:13px;">Loading&hellip;</em></div>
           <div class="prod-slot" data-slot="cfgFixedWrap"></div>
           <div class="prod-slot prod-slot-emb" data-slot="cfgEmbWrap"></div>
           <div class="prod-emb-options-note admin-note">Usually not needed when the customer picks a graphic — their picks already show on the mockups.</div>
@@ -16381,7 +16550,7 @@ function renderProductForm(app, orgId, product){
         <section class="prod-card" id="prodCardOptions" data-card="prodCardOptions">
           <div class="prod-card-head"><h3>The customer's pick</h3><span class="prod-card-flag"></span></div>
           <div class="prod-card-note">Which <a href="#graphics/${escapeHtml(orgId)}">graphics</a> the customer can pick at each decoration location. Each pick adds its own hooping (embroidery) or transfer. Saved with Save changes.</div>
-          <div id="productConfigSection"><em style="color:#888;font-size:13px;">Loading&hellip;</em></div>
+          <div id="productConfigSection"><em style="color:var(--ink-soft);font-size:13px;">Loading&hellip;</em></div>
         </section>
         ` : ""}
         <section class="prod-card" id="prodCardCustom" data-card="prodCardCustom">
@@ -16410,7 +16579,7 @@ function renderProductForm(app, orgId, product){
         <label>Personalization options (one per line — leave blank for free-form text input)
           <textarea id="prodFormPersOptions" placeholder="e.g.&#10;COACH&#10;CAPTAIN&#10;VOLUNTEER" data-admin-input="drawProductPersSetup_">${escapeHtml((product && product.personalizationOptions && product.personalizationOptions.length ? product.personalizationOptions : []).join("\n"))}</textarea>
         </label>
-        <div id="prodFormPersSetup" style="font-size:13px;"><em style="color:#888;">Loading personalization setup&hellip;</em></div>
+        <div id="prodFormPersSetup" style="font-size:13px;"><em style="color:var(--ink-soft);">Loading personalization setup&hellip;</em></div>
         </section>
         <section class="prod-card" id="prodCardPrices" data-card="prodCardPrices">
           <div class="prod-card-head"><h3>Prices &amp; costs</h3><span class="prod-card-flag"></span></div>
@@ -16448,7 +16617,7 @@ function renderProductForm(app, orgId, product){
           <label>Shop supplies per item ($, optional — blank uses the Global settings default)
             <input type="number" min="0" max="1000" step="0.01" id="prodFormSuppliesCost" style="max-width:220px;" value="${product && product.suppliesCost != null ? product.suppliesCost : ""}" placeholder="default">
           </label>
-          ${isEdit && adminCan_("costs.view", "read") ? `<div id="pricingTable" style="margin-top:6px;font-size:13px;color:#888;">Working out costs&hellip;</div>
+          ${isEdit && adminCan_("costs.view", "read") ? `<div id="pricingTable" style="margin-top:6px;font-size:13px;color:var(--ink-soft);">Working out costs&hellip;</div>
           <div class="admin-note" style="margin-top:4px;">Follows the prices as you type; blank links count as saved.</div>
           ${adminCan_("costs.view", "read") ? `<button data-perm-keep type="button" class="admin-btn" id="prodPriceAnalysisBtn" style="margin-top:6px;">Price analysis</button>` : ""}`
             : isEdit ? `<div class="admin-note">A manager sees what each item costs and leaves here.</div>`
@@ -16465,9 +16634,9 @@ function renderProductForm(app, orgId, product){
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
             <label class="admin-btn" style="display:inline-block;cursor:pointer;margin:0;color:var(--org-accent-ink,#fff);">Upload images&hellip;<input type="file" id="prodImgUpload" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" data-org="${escapeHtml(orgId)}" aria-label="Upload product images" style="display:none;"></label>
             <input type="text" id="prodImgUrl" placeholder="or paste an https:// image URL or site path" aria-label="Image URL to add" style="flex:1;min-width:220px;margin:0;">
-            <button type="button" class="admin-btn" id="prodImgAddUrl">Add</button>
+            <button type="button" class="admin-btn admin-btn-secondary" id="prodImgAddUrl">Add</button>
           </div>
-          <div id="prodImgStatus" class="admin-note" style="min-height:16px;margin-top:4px;"></div>
+          <div id="prodImgStatus" role="status" class="admin-note" style="min-height:16px;margin-top:4px;"></div>
           <textarea id="prodFormImages" aria-hidden="true" tabindex="-1" style="display:none;">${escapeHtml((product && product.images ? product.images : []).join("\n"))}</textarea>
           <div id="prodBlankImages" style="margin-top:10px;"></div>
         </div>
@@ -16477,10 +16646,10 @@ function renderProductForm(app, orgId, product){
         </label>
         <div id="prodCopyFromBlank"></div>
         </section>
-        <div id="prodFormError" class="admin-error"></div>
+        <div id="prodFormError" role="alert" class="admin-error"></div>
         <div class="admin-actions">
           <button class="admin-btn" data-org="${escapeHtml(orgId)}" data-edit="${isEdit ? "1" : "0"}" data-admin-action="submitProductForm">${isEdit ? "Save changes" : "Create product"}</button>
-          <button class="admin-btn" data-org="${escapeHtml(orgId)}" data-admin-action="goShopProducts_">Cancel</button>
+          <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(orgId)}" data-admin-action="goShopProducts_">Cancel</button>
         </div>
       </div>
     </div>
@@ -16533,7 +16702,7 @@ function renderProductForm(app, orgId, product){
             if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Couldn't save that");
             list = list.filter(x => x.code !== "blankPriceChanged"); draw();
             showToast("Prices confirmed against the current blank prices.");
-          } catch (e) { btn.disabled = false; showToast(e.message, true); }
+          } catch (e) { btn.disabled = false; showToast("Couldn't confirm the prices: " + e.message, true); }
         };
       };
       draw();
@@ -16726,22 +16895,22 @@ function drawProductDesignRows_(){
     ${ctx.rows.length ? ctx.rows.map((r, i) => {
       const d = ctx.designs.find(x => x.id === Number(r.designId));
       return `<div class="product-design-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #eee;">
-        <span style="color:#888;width:18px;">${i + 1}.</span>
-        <select class="pd-design" data-i="${i}" style="${sel}flex:1;min-width:160px;">
+        <span style="color:var(--ink-soft);width:18px;">${i + 1}.</span>
+        <select class="pd-design" data-i="${i}" aria-label="Design ${i + 1}" style="${sel}flex:1;min-width:160px;">
           <option value="">— Pick a design —</option>
           ${ctx.designs.map(x => `<option value="${x.id}" ${x.id === Number(r.designId) ? "selected" : ""}>${escapeHtml(x.name)}${x.isGlobal ? " 🌐" : ""}</option>`).join("")}
         </select>
-        <input class="pd-placement" data-i="${i}" value="${escapeHtml(r.placement || "")}" placeholder="Placement, e.g. Front" style="${sel}width:130px;">
+        <input class="pd-placement" data-i="${i}" aria-label="Placement of design ${i + 1}" value="${escapeHtml(r.placement || "")}" placeholder="Placement, e.g. Front" style="${sel}width:130px;">
         <label style="display:flex;align-items:center;gap:4px;font-size:12px;"><input type="radio" name="pdMain" class="pd-main" data-i="${i}" ${r.isMain ? "checked" : ""}> Main</label>
-        <button type="button" class="pd-up admin-btn admin-btn-sm" data-i="${i}" ${i === 0 ? "disabled" : ""} title="Run earlier">↑</button>
-        <button type="button" class="pd-down admin-btn admin-btn-sm" data-i="${i}" ${i === ctx.rows.length - 1 ? "disabled" : ""} title="Run later">↓</button>
-        <button type="button" class="pd-remove admin-btn admin-btn-sm admin-btn-danger" data-i="${i}" >✕</button>
+        <button type="button" class="pd-up admin-btn admin-btn-sm" data-i="${i}" ${i === 0 ? "disabled" : ""} title="Run earlier" aria-label="Run design ${i + 1} earlier">↑</button>
+        <button type="button" class="pd-down admin-btn admin-btn-sm" data-i="${i}" ${i === ctx.rows.length - 1 ? "disabled" : ""} title="Run later" aria-label="Run design ${i + 1} later">↓</button>
+        <button type="button" class="pd-remove admin-btn admin-btn-sm admin-btn-danger" data-i="${i}" title="Remove" aria-label="Remove design ${i + 1}">✕</button>
         ${d ? `<div style="flex-basis:100%;font-size:12px;color:#666;padding-left:24px;">Hoops: ${escapeHtml(hoopNames(requiredHoopIds_(d)))}${(d.personalizationHoopIds || []).length ? ` · with a typed-in name: ${escapeHtml(hoopNames(d.personalizationHoopIds))}` : ""}${d.stabilizer ? ` · ${escapeHtml(d.stabilizer)}` : ""}</div>` : ""}
       </div>`;
-    }).join("") : `<div style="color:#888;font-size:13px;">No designs linked yet.</div>`}
+    }).join("") : `<div style="color:var(--ink-soft);font-size:13px;">No designs linked yet.</div>`}
     <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
       <button type="button" class="admin-btn" id="pdAdd">+ Add design</button>
-      <button type="button" class="admin-btn" data-admin-action="goProductDesigns_">Manage designs&hellip;</button>
+      <button type="button" class="admin-btn admin-btn-secondary" data-admin-action="goProductDesigns_">Manage designs&hellip;</button>
     </div>`;
   const rerow = () => drawProductDesignRows_();
   el.querySelectorAll(".pd-design").forEach(x => x.onchange = () => { ctx.rows[x.dataset.i].designId = Number(x.value) || null; rerow(); });
@@ -16975,7 +17144,7 @@ function initProductImagesField_(orgId, images){
     let done = 0, failed = 0;
     for (const f of files) {
       status(`Uploading ${done + failed + 1} of ${files.length}…`);
-      try { add(await uploadImage(f, orgId)); done++; } catch (e) { failed++; status((e && e.message) || "Upload failed.", true); }
+      try { add(await uploadImage(f, orgId)); done++; } catch (e) { failed++; status((e && e.message) || "Couldn't upload it.", true); }
     }
     if (files.length) status(failed ? `${done} uploaded, ${failed} failed.` : `${done} image${done === 1 ? "" : "s"} added — Save changes to keep ${done === 1 ? "it" : "them"}.`, failed > 0);
   };
@@ -17029,7 +17198,7 @@ function drawProductImages_(){
           <button type="button" data-act="right" data-i="${i}" ${i === l.length - 1 ? "disabled" : ""} title="Move later" aria-label="Move image ${i + 1} later" style="${arrow}">▶</button>
         </div>
       </div>`).join("")
-    : `<div style="font-size:13px;color:#888;">No product images yet${document.getElementById("prodBlankImages") && document.getElementById("prodBlankImages").dataset.has === "1" ? " — the storefront shows the blank's photos below" : ""}.</div>`;
+    : `<div style="font-size:13px;color:var(--ink-soft);">No product images yet${document.getElementById("prodBlankImages") && document.getElementById("prodBlankImages").dataset.has === "1" ? " — the storefront shows the blank's photos below" : ""}.</div>`;
 }
 // The linked blank's photos, per product color — for reference: same tiles, no buttons. Uses the
 // blanks and links the Blank links section already loaded (first blank color with photos wins per
@@ -17064,7 +17233,7 @@ function drawProductBlankImages_(product, blanks, links){
   } else {
     box.innerHTML = head + `<div class="admin-note" style="margin:0 0 6px;">Shown after the product's images, for the color the customer picks. Change them on the blank (Inventory → Blanks → Edit); they can't be reordered here.</div>` +
       [...byColor].map(([color, v]) => `<div style="margin-bottom:8px;">
-        <div style="font-size:12px;font-weight:600;margin-bottom:3px;">${escapeHtml(color || "All colors")} <span style="font-weight:400;color:#888;">— ${escapeHtml(v.blank)}</span></div>
+        <div style="font-size:12px;font-weight:600;margin-bottom:3px;">${escapeHtml(color || "All colors")} <span style="font-weight:400;color:var(--ink-soft);">— ${escapeHtml(v.blank)}</span></div>
         <div data-blank-color="${escapeHtml(color)}" style="display:flex;flex-wrap:wrap;gap:12px;">${v.urls.map((u, i) => `<img src="${escapeHtml(thumbUrl(u))}" alt="${escapeHtml(color || "Blank")} photo ${i + 1}" style="${PROD_IMG_TILE_}opacity:.9;">`).join("")}</div></div>`).join("");
   }
   drawProductImages_();   // the empty-list hint depends on whether the blank has photos
@@ -17123,7 +17292,7 @@ async function showAddVersionModal_(orgId, productId){
     <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">New version's product ID<input id="avId" maxlength="40" value="${escapeHtml(suggestedId)}" style="${inp}"></label>
     <div style="font-size:12px;color:#777;margin-bottom:12px;">Lowercase letters, numbers and hyphens. Can't be changed later.</div>
     <div id="avErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn admin-btn-secondary" id="avCancel">Cancel</button><button type="button" class="admin-btn" id="avSave">Add version</button></div>`, 480);
+    <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn admin-btn-secondary" id="avCancel">Cancel</button><button type="button" class="admin-btn" id="avSave">Add version</button></div>`, 480, { guard: true });
   ov.querySelector("#avCancel").onclick = close;
   ov.querySelector("#avSave").onclick = async () => {
     const btn = ov.querySelector("#avSave"), err = ov.querySelector("#avErr");
@@ -17142,12 +17311,12 @@ async function copyVersionSettings_(orgId, productId, fromId){
   const from = others.find(x => x.productId === fromId) || {};
   if (!await askConfirm_(`Copy the name, subtitle, features, personalization, customer's-design setting, graphics at each location and designs from ${from.versionLabel || fromId} onto this version? Its prices, sizes, blanks, colors, photos and overlays stay as they are. Unsaved changes on this page are lost.`)) return;
   try { await designApi_({ action: "copyProductVersionSettings", org: orgId, productId, fromProductId: fromId }); showToast("Settings copied."); await reopenProduct_(orgId, productId); }
-  catch (e) { showToast(e.message, true); }
+  catch (e) { showToast("Couldn't copy the settings: " + e.message, true); }
 }
 async function separateVersion_(orgId, productId){
   if (!await askConfirm_("Separate this from its other version? Both stay as they are, but the shop page shows them as two separate cards.")) return;
   try { await designApi_({ action: "separateProductVersion", org: orgId, productId }); showToast("Separated."); await reopenProduct_(orgId, productId); }
-  catch (e) { showToast(e.message, true); }
+  catch (e) { showToast("Couldn't separate the versions: " + e.message, true); }
 }
 
 // ---- Product form: the Decoration type (Global settings → Decoration types) -----------------------------
@@ -17301,7 +17470,7 @@ async function submitProductForm(orgId, isEdit){
     }
     location.hash = "#catalog/orgs/" + encodeURIComponent(orgId) + "/products";
   }catch(e){
-    errEl.textContent = "Could not reach the server.";
+    errEl.textContent = "Couldn't reach the server.";
   }
 }
 
@@ -17435,7 +17604,7 @@ function loadColorGroupsSection_(orgId, product){
     const zs = flat() ? [""] : sizes();
     const inGroup = new Map(); groups.forEach((g, i) => g.colors.forEach(col => inGroup.set(col, i)));
     const head = zs.map(z => `<th style="padding:3px 6px;font-size:11px;">${z === "" ? "Price" : escapeHtml(z)}</th>`).join("");
-    const costHint = (col, z) => costs && costs[col] && costs[col][z || "OSFA"] != null ? `<div style="font-size:10px;color:#888;">blank ${adminMoney_(Number(costs[col][z || "OSFA"]))}</div>` : "";
+    const costHint = (col, z) => costs && costs[col] && costs[col][z || "OSFA"] != null ? `<div style="font-size:10px;color:var(--ink-soft);">blank ${adminMoney_(Number(costs[col][z || "OSFA"]))}</div>` : "";
     el.innerHTML = `<div style="font-family:'IBM Plex Mono',monospace;font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;">Color price groups</div>
       <div class="admin-note" style="margin:0 0 6px;">For colors whose blank costs more or less. A color in a group is priced by its group; every other color takes the prices above (Standard).</div>
       <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:12px;">
@@ -17449,7 +17618,7 @@ function loadColorGroupsSection_(orgId, product){
       </table></div>
       <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="admin-btn" id="cgAdd" style="padding:3px 10px;font-size:12px;">+ Add group</button>
-        ${adminSeesBlankCosts_() ? `<button type="button" class="admin-btn" id="cgSuggest" style="padding:3px 10px;font-size:12px;" title="Group the colors whose blanks cost the same, keeping Standard's margin">Suggest from blank prices</button>` : ""}
+        ${adminSeesBlankCosts_() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cgSuggest" style="padding:3px 10px;font-size:12px;" title="Group the colors whose blanks cost the same, keeping Standard's margin">Suggest from blank prices</button>` : ""}
         <span id="cgNote" style="font-size:12px;color:#555;">${note || ""}</span></div>`;
     el.querySelector("#cgAdd").onclick = () => { sync(); groups.push({ label: "", colors: [], sizePricing: Object.fromEntries(sizes().map(z => [z, stdPrice(z) === "" ? "" : Number(stdPrice(z))])), flatPrice: flat() ? Number(stdPrice("")) || null : null }); draw(); };
     el.querySelectorAll(".cgRemove").forEach(b => b.onclick = () => { sync(); groups.splice(Number(b.dataset.i), 1); draw(); });
@@ -17599,7 +17768,7 @@ async function loadProductConfigSection(orgId, product){
     // A blank is optional: without one the colors are typed in, and stock and cost of goods aren't
     // tracked (the catalog check says so).
     box.innerHTML = `
-      <div style="font-weight:600;font-size:13px;margin-bottom:3px;">1. Blanks this product is made on <span style="font-weight:400;color:#666;font-size:12px;">— optional; without one, stock and cost of goods aren't tracked</span></div>
+      <div style="font-weight:600;font-size:13px;margin-bottom:3px;">1. Blanks this product is made on <span style="font-weight:400;color:#666;font-size:12px;">(optional) — without one, stock and cost of goods aren't tracked</span></div>
       ${blanksAll.length ? `<input type="search" id="cfgBlankFilter" placeholder="Search blanks…" value="${escapeHtml(blankFilter)}" style="font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;width:100%;max-width:320px;margin-bottom:4px;">
       <div id="cfgBlankList" style="max-height:170px;overflow:auto;border:1px solid #eee;border-radius:6px;padding:6px 8px;"></div>`
         : `<div class="admin-note" style="margin:0;">No blanks in the catalog yet (<a href="#inventory">Inventory → Blanks</a>). Type the colors below instead.</div>`}
@@ -17630,8 +17799,8 @@ async function loadProductConfigSection(orgId, product){
     const list = blanksAll.filter(b => selBlankIds.includes(b.id) || ((!otherType(b) || f) && (!f || text(b).includes(f))))
       .sort((a, b) => (selBlankIds.includes(b.id) - selBlankIds.includes(a.id)) || blankLabel_(a).localeCompare(blankLabel_(b)));
     box.innerHTML = list.map(b => { const n = blankColorNames_(b).length;
-      return `<label class="pick-row" style="font-size:13px;font-weight:400;display:flex;gap:6px;align-items:center;padding:2px 0;"><input type="checkbox" class="cfgBlank" value="${b.id}" ${selBlankIds.includes(b.id) ? "checked" : ""}> ${escapeHtml(blankLabel_(b))} <span style="color:#888;font-size:12px;">${escapeHtml([b.brand, b.sku].filter(Boolean).join(" "))}${n ? " · " + n + " color" + (n === 1 ? "" : "s") : " · no colors set"}</span>${otherType(b) ? ` <span class="cfg-other-type" title="Filed under another type than this product" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#fef3c7;color:#92400e;">${escapeHtml(categorySingular_(b.productType)).toUpperCase()}</span>` : ""}</label>`; }).join("")
-      || `<em style="color:#888;font-size:13px;">No ${escapeHtml(product.type || "")} blanks match${f ? " that search" : ""}.</em>`;
+      return `<label class="pick-row" style="font-size:13px;font-weight:400;display:flex;gap:6px;align-items:center;padding:2px 0;"><input type="checkbox" class="cfgBlank" value="${b.id}" ${selBlankIds.includes(b.id) ? "checked" : ""}> ${escapeHtml(blankLabel_(b))} <span style="color:var(--ink-soft);font-size:12px;">${escapeHtml([b.brand, b.sku].filter(Boolean).join(" "))}${n ? " · " + n + " color" + (n === 1 ? "" : "s") : " · no colors set"}</span>${otherType(b) ? ` <span class="pill pill-warn cfg-other-type" title="Filed under another type than this product">${escapeHtml(categorySingular_(b.productType)).toUpperCase()}</span>` : ""}</label>`; }).join("")
+      || `<em style="color:var(--ink-soft);font-size:13px;">No ${escapeHtml(product.type || "")} blanks match${f ? " that search" : ""}.</em>`;
     box.querySelectorAll(".cfgBlank").forEach(cb => cb.onchange = () => {
       const id = Number(cb.value);
       if (cb.checked) { if (!selBlankIds.includes(id)) selBlankIds.push(id); }
@@ -17669,11 +17838,11 @@ async function loadProductConfigSection(orgId, product){
         <ol style="list-style:none;margin:0;padding:0;max-width:440px;max-height:280px;overflow:auto;border:1px solid #eee;border-radius:6px;">${colors.map((c, i) => `
           <li class="cfgColorRow" data-color="${escapeHtml(c)}" style="display:flex;align-items:center;gap:6px;padding:3px 8px;font-size:13px;${i ? "border-top:1px solid #f1f1f1;" : ""}">
             <span style="white-space:nowrap;">${move(c, i, -1, i === 0)} ${move(c, i, 1, i === colors.length - 1)}</span>
-            <span style="color:#999;font-size:11px;min-width:18px;text-align:right;">${i + 1}</span>
+            <span style="color:var(--ink-soft);font-size:11px;min-width:18px;text-align:right;">${i + 1}</span>
             <span style="flex:1;">${escapeHtml(c)}</span>
-            ${i ? move(c, i, "first", false) : `<span style="font-size:11px;color:#999;">shown first</span>`}
+            ${i ? move(c, i, "first", false) : `<span style="font-size:11px;color:var(--ink-soft);">shown first</span>`}
           </li>`).join("")}</ol></div>`;
-    box.innerHTML = `<div style="margin-bottom:4px;font-size:12px;"><button type="button" class="admin-btn" id="cfgColorAll" style="padding:1px 8px;font-size:11px;">Select all</button> <button type="button" class="admin-btn" id="cfgColorNone" style="padding:1px 8px;font-size:11px;">Clear</button> <span id="cfgColorCount" style="color:#666;margin-left:6px;">${colors.length} of ${agg.length + extra.length} offered</span></div>
+    box.innerHTML = `<div style="margin-bottom:4px;font-size:12px;"><button type="button" class="admin-btn" id="cfgColorAll" style="padding:1px 8px;font-size:11px;">Select all</button> <button type="button" class="admin-btn admin-btn-secondary" id="cfgColorNone" style="padding:1px 8px;font-size:11px;">Clear</button> <span id="cfgColorCount" style="color:#666;margin-left:6px;">${colors.length} of ${agg.length + extra.length} offered</span></div>
       <div style="display:flex;flex-wrap:wrap;gap:3px 14px;">${agg.map(x => item(x.color, several && x.blanks.length < selBlankIds.length ? x.blanks.join(", ") : "")).join("")}${extra.map(c => item(c, selBlankIds.length ? "not a color of the ticked blanks" : "typed in", !!selBlankIds.length)).join("")}</div>${orderHtml}`;
     box.querySelectorAll(".cfgColor").forEach(cb => cb.onchange = () => {
       const c = cb.dataset.color, tidy = inBlankOrder_();
@@ -17726,7 +17895,7 @@ async function loadProductConfigSection(orgId, product){
             <label class="cfgLocCustomWrap" style="font-size:11px;display:${customDesignOn() ? "block" : "none"};margin-bottom:6px;">Customer's own design here — add-on per piece (blank = the product's add-on)<br>
               <input type="number" class="cfgLocCustomPrice" min="0" max="1000" step="0.01" value="${escapeHtml(String(locCustomPrice(loc)))}" placeholder="product's" style="${inp}width:120px;"></label>
             <div style="font-size:11px;color:#666;">Options offered here:</div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;">${graphics.map(g => `<label class="pick-row" style="font-size:13px;font-weight:400;display:flex;gap:4px;align-items:center;"><input type="checkbox" class="cfgLocGraphic" value="${g.id}" ${(loc.graphicIds || []).map(Number).includes(g.id) ? "checked" : ""}> ${g.isGlobal ? "🌐 " : ""}${escapeHtml(g.name)}</label>`).join("") || `<em style="color:#888;">No graphics yet — add some on the Graphics screen.</em>`}</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">${graphics.map(g => `<label class="pick-row" style="font-size:13px;font-weight:400;display:flex;gap:4px;align-items:center;"><input type="checkbox" class="cfgLocGraphic" value="${g.id}" ${(loc.graphicIds || []).map(Number).includes(g.id) ? "checked" : ""}> ${g.isGlobal ? "🌐 " : ""}${escapeHtml(g.name)}</label>`).join("") || `<em style="color:var(--ink-soft);">No graphics yet — add some on the Graphics screen.</em>`}</div>
           </div>`).join("")}</div>
         <button type="button" class="admin-btn" id="cfgAddLoc" style="padding:2px 10px;">+ Add decoration location</button>
         ${locationList.length ? "" : `<div style="font-size:11px;color:#b45309;margin-top:4px;">No decoration locations yet — add them with Manage&hellip;</div>`}
@@ -17988,7 +18157,7 @@ function overlayProxiedSrc_(url){
   return u;
 }
 function overlayLoadImage_(src){
-  return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error("Could not load image")); img.src = src; });
+  return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error("Couldn't load image")); img.src = src; });
 }
 
 // Flatten a graphic onto a base photo at the base photo's natural resolution → PNG blob.
@@ -18000,7 +18169,7 @@ async function overlayComposite_(baseImg, gfxImg, place){
   const gw = place.wPct * out.width, gh = gw * (gfxImg.height / gfxImg.width);
   octx.drawImage(gfxImg, place.xPct * out.width - gw / 2, place.yPct * out.height - gh / 2, gw, gh);
   const blob = await new Promise((res) => out.toBlob(res, "image/png"));
-  if (!blob) throw new Error("Could not render the image");
+  if (!blob) throw new Error("Couldn't render the image");
   return blob;
 }
 
@@ -18042,14 +18211,14 @@ async function showOverlayEditorModal_(opts){
         : `<div style="font-size:11px;color:#777;margin-top:6px;">No other mockups yet — once there are, you can copy from one or apply this to all.</div>`}
         ${opts.onBlock ? `<label style="display:block;font-size:12px;margin-top:12px;padding:8px;border:1px solid #fca5a5;border-radius:6px;background:#fef2f2;"><input type="checkbox" id="ovBlock" ${opts.blocked ? "checked" : ""}> <b>Don't offer ${escapeHtml(opts.comboLabel || "this combination")}</b>
           <span style="display:block;color:#777;font-size:11px;margin-top:2px;">Customers who pick this color won't see this graphic on this product. No mockup is needed.</span></label>` : ""}
-        <div id="ovErr" style="color:#b03a2e;font-size:12px;min-height:16px;margin-top:8px;"></div>
+        <div id="ovErr" role="alert" style="color:#b03a2e;font-size:12px;min-height:16px;margin-top:8px;"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">
           ${opts.hasExisting ? `<button class="admin-btn-danger" type="button" id="ovRemove" style="padding:6px 14px;border-radius:5px;cursor:pointer;margin-right:auto;">Remove mockup</button>` : ""}
           <button class="admin-btn admin-btn-secondary" type="button" id="ovCancel">Cancel</button>
           <button type="button" id="ovSave" class="admin-btn">Save mockup</button>
         </div>
       </div>
-    </div>`, 1600);
+    </div>`, 1600, { guard: true });
   // Make the window nearly the whole screen (inventoryModal_ gives it a fixed width and 90vh cap).
   const box = ov.firstElementChild; box.style.width = "97vw"; box.style.maxWidth = "97vw"; box.style.maxHeight = "96vh"; box.style.padding = "14px 18px";
 
@@ -18079,8 +18248,8 @@ async function showOverlayEditorModal_(opts){
     else { ctx.fillStyle = "#eee"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = "#999"; ctx.font = "13px system-ui"; ctx.textAlign = "center"; ctx.fillText("Pick or upload a base photo", canvas.width / 2, canvas.height / 2); }
     if (gfxImg) { const g = gfxRect(); ctx.drawImage(gfxImg, g.x, g.y, g.w, g.h); ctx.strokeStyle = "#1d4ed8"; ctx.setLineDash([4, 3]); ctx.strokeRect(g.x, g.y, g.w, g.h); ctx.setLineDash([]); }
   };
-  const setBase = async (url) => { baseUrl = url; errEl.textContent = ""; if (!url) { baseImg = null; redraw(); return; } try { baseImg = await overlayLoadImage_(overlayProxiedSrc_(url)); } catch (e) { baseImg = null; errEl.textContent = "Could not load the base photo (it must be an image from this site's store)."; } redraw(); };
-  const setGfx  = async (url) => { gfxUrl = url; if (!url) { gfxImg = null; redraw(); return; } try { gfxImg = await overlayLoadImage_(overlayProxiedSrc_(url)); } catch (e) { gfxImg = null; errEl.textContent = "Could not load the graphic image."; } redraw(); };
+  const setBase = async (url) => { baseUrl = url; errEl.textContent = ""; if (!url) { baseImg = null; redraw(); return; } try { baseImg = await overlayLoadImage_(overlayProxiedSrc_(url)); } catch (e) { baseImg = null; errEl.textContent = "Couldn't load the base photo (it must be an image from this site's store)."; } redraw(); };
+  const setGfx  = async (url) => { gfxUrl = url; if (!url) { gfxImg = null; redraw(); return; } try { gfxImg = await overlayLoadImage_(overlayProxiedSrc_(url)); } catch (e) { gfxImg = null; errEl.textContent = "Couldn't load the graphic image."; } redraw(); };
 
   await setBase(baseUrl);
   await setGfx(gfxUrl);
@@ -18112,7 +18281,7 @@ async function showOverlayEditorModal_(opts){
   };
   const readFileToDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
   ov.querySelector("#ovBaseUp").onchange = async (e) => { const f = e.target.files && e.target.files[0];
-    if (f) { try { await setBase(await readFileToDataUrl(await heicToJpeg_(f))); } catch (err) { showToast(err.message, true); } } };
+    if (f) { try { await setBase(await readFileToDataUrl(await heicToJpeg_(f))); } catch (err) { showToast("Couldn't read that image: " + err.message, true); } } };
   ov.querySelector("#ovGfxUp").onchange  = async (e) => { const f = e.target.files && e.target.files[0]; if (f) await setGfx(await readFileToDataUrl(f)); };
 
   // Drag the graphic to reposition (pointer events; coords in canvas space).
@@ -18143,7 +18312,7 @@ async function showOverlayEditorModal_(opts){
       const keepUrl = (u) => (u && !/^data:/i.test(u)) ? u : "";
       const applyAll = others.length && ov.querySelector("#ovApplyAll") && ov.querySelector("#ovApplyAll").checked ? { size: ov.querySelector("#ovCopySize").checked, pos: ov.querySelector("#ovCopyPos").checked } : null;
       opts.onSave({ imageUrl: url, thumbUrl: "", placement: { baseUrl: keepUrl(baseUrl), graphicUrl: keepUrl(gfxUrl), xPct: place.xPct, yPct: place.yPct, wPct: place.wPct }, applyAll: (applyAll && (applyAll.size || applyAll.pos)) ? applyAll : null });
-    } catch (e) { btn.disabled = false; btn.textContent = "Save mockup"; errEl.textContent = (e && e.message) || "Save failed."; }
+    } catch (e) { btn.disabled = false; btn.textContent = "Save mockup"; errEl.textContent = (e && e.message) || "Couldn't save."; }
   };
 }
 
@@ -18193,7 +18362,7 @@ function digitalProductCardHtml_(product, isEdit){
               <label style="font-size:13px;">Email the link<br>${tri("prodDigEmail", "email")}</label>
               <label style="font-size:13px;">Attach the files<br>${tri("prodDigAttach", "attach")}</label>
             </div>
-            ${isEdit ? `<div style="font-size:13px;font-weight:700;margin:10px 0 6px;">Files</div><div id="digitalFilesSection"><em style="color:#888;font-size:13px;">Loading files&hellip;</em></div>`
+            ${isEdit ? `<div style="font-size:13px;font-weight:700;margin:10px 0 6px;">Files</div><div id="digitalFilesSection"><em style="color:var(--ink-soft);font-size:13px;">Loading files&hellip;</em></div>`
               : `<div class="admin-note">Add the files once the product is created. It isn't shown in the shop until it has at least one.</div>`}
           </div>
         </section>`;
@@ -18225,7 +18394,7 @@ async function loadDigitalFiles_(orgId, product){
         <input type="file" id="digFileInput" style="font-size:12px;"><button type="button" class="admin-btn admin-btn-secondary" id="digUpload" data-need="catalog.productFiles:edit" style="padding:3px 10px;font-size:12px;">Upload</button>
         ${featureOn_("production") ? `<select id="digDesign" style="font-size:12px;max-width:220px;"><option value="">Add from the Designs library…</option></select>` : ""}
       </div><div class="admin-note">Embroidery files in any format, PDFs and zip files, up to 20 MB each.</div>` : `<div class="admin-note">Tick “Digital product” and save, then add the files.</div>`}
-      <div id="digErr" class="admin-error">${escapeHtml(msg || "")}</div>`;
+      <div id="digErr" role="alert" class="admin-error">${escapeHtml(msg || "")}</div>`;
     section.querySelectorAll(".dig-del").forEach(b => b.onclick = async () => {
       if (!(await askConfirm_("Remove this file from the product?\n\nOrders already paid keep their downloads.", { confirmLabel: "Remove" }))) return;
       try { draw((await hoopApi_({ action: "deleteProductFile", org: orgId, productId: product.productId, fileId: Number(b.dataset.id) })).files || []); }
@@ -18256,7 +18425,7 @@ async function loadDigitalFiles_(orgId, product){
     }
   };
   try { draw((await hoopApi_({ action: "listProductFiles", org: orgId, productId: product.productId })).files || []); }
-  catch (e) { section.innerHTML = `<div class="admin-error">${escapeHtml(e.message)}</div>`; }
+  catch (e) { section.innerHTML = `<div class="admin-error" role="alert">${escapeHtml(e.message)}</div>`; }
 }
 
 async function loadBlankLinksSection(orgId, product) {
@@ -18315,11 +18484,11 @@ async function loadBlankLinksSection(orgId, product) {
     };
 
     if (!allBlanks.length) {
-      section.innerHTML = `<em style="color:#888;font-size:13px;">No blanks in the catalog yet. A blank is optional — link one (<a href="#inventory" style="color:var(--accent)">Inventory → Blanks</a>) to track stock and cost of goods.</em>`;
+      section.innerHTML = `<em style="color:var(--ink-soft);font-size:13px;">No blanks in the catalog yet. A blank is optional — link one (<a href="#inventory" style="color:var(--accent)">Inventory → Blanks</a>) to track stock and cost of goods.</em>`;
       return;
     }
     if (!blanks.length) {
-      section.innerHTML = `<em style="color:#888;font-size:13px;">No blanks of type <strong>${escapeHtml(product.type)}</strong> in the catalog yet. A blank is optional — link one (<a href="#inventory" style="color:var(--accent)">Inventory → Blanks</a>) to track stock and cost of goods.</em>`;
+      section.innerHTML = `<em style="color:var(--ink-soft);font-size:13px;">No blanks of type <strong>${escapeHtml(product.type)}</strong> in the catalog yet. A blank is optional — link one (<a href="#inventory" style="color:var(--accent)">Inventory → Blanks</a>) to track stock and cost of goods.</em>`;
       return;
     }
 
@@ -18349,10 +18518,13 @@ async function loadBlankLinksSection(orgId, product) {
       }
       return null;
     };
-    // The blanks offered in a row's dropdown: the ticked ones when there are any (plus whatever the
-    // row already has), otherwise every blank of the product's type (and any already linked).
+    // The blanks offered in a row's dropdown: for a product the customer picks a color on, the ones ticked under
+    // Blanks & colors when there are any (plus whatever the row already has); otherwise every blank of the product's
+    // type (and any already linked). A product without colors has no Blanks & colors list to tick a blank in, so its
+    // rows always offer every blank of its type — or a linked size could never be moved to another blank.
     const rowBlanks = (cur) => {
-      const list = preferBlankIds.length ? preferBlankIds.map(findBlank).filter(Boolean) : blanks.slice();
+      const ticked = productColors.some(pc => pc) ? preferBlankIds : [];
+      const list = ticked.length ? ticked.map(findBlank).filter(Boolean) : blanks.slice();
       const b = cur ? findBlank(cur) : null;
       if (b && !list.includes(b)) list.push(b);
       return list;
@@ -18528,7 +18700,7 @@ async function loadBlankLinksSection(orgId, product) {
       }
     } };
   } catch(e) {
-    section.innerHTML = `<em style="color:#b03a2e;font-size:13px;">Could not load blank links.</em>`;
+    section.innerHTML = `<em style="color:#b03a2e;font-size:13px;">Couldn't load blank links.</em>`;
   }
 }
 
@@ -18551,7 +18723,7 @@ async function renderRevenueReport(app) {
 
   app.innerHTML = `
     ${adminPageHead_("Revenue report")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <form id="revFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:20px;">
         <div>
           <label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">From</label>
@@ -18588,25 +18760,24 @@ async function renderRevenueReport(app) {
 
   // Cash basis: what actually came in / went back out, by the date it moved.
   function renderCashTable(d) {
-    const th = "padding:9px 14px;text-align:right;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
     const td = "padding:10px 14px;text-align:right;border-bottom:1px solid #ddd;color:#111;background:#fff;";
     const ft = "padding:10px 14px;text-align:right;background:#f0f0f0;color:#111;font-weight:700;border-top:2px solid #aaa;";
     const LABEL = { card: "Card (Stripe)", venmo: "Venmo", zelle: "Zelle", check: "Check", cash: "Cash", other: "Other" };
     const t = d.total;
     return `
       <div style="font-size:13px;color:#555;margin-bottom:10px;">Money received and refunded between ${escapeHtml(adminDate_(d.dateFrom))} and ${escapeHtml(adminDate_(d.dateTo))}, by the date it moved. Voided entries and test orders excluded.</div>
-      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:16px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-        <thead><tr><th style="${th}text-align:left;">Shop</th><th style="${th}">Payments</th><th style="${th}">Received</th><th style="${th}">Refunded</th><th style="${th}">Stripe fees</th><th style="${th}">Net received</th></tr></thead>
+      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:16px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+        <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Shop</th><th class="admin-th admin-th-r">Payments</th><th class="admin-th admin-th-r">Received</th><th class="admin-th admin-th-r">Refunded</th><th class="admin-th admin-th-r">Stripe fees</th><th class="admin-th admin-th-r">Net received</th></tr></thead>
         <tbody>${d.orgs.map(o => `<tr><td style="${td}text-align:left;font-weight:600;">${escapeHtml(o.name)}</td><td style="${td}">${o.payments}</td><td style="${td}">${fmt(o.received)}</td><td style="${td}">${o.refunded > 0 ? "−" + fmt(o.refunded) : "—"}</td><td style="${td}">${o.fees > 0 ? fmt(o.fees) : "—"}</td><td style="${td}font-weight:600;">${fmt(o.net)}</td></tr>`).join("")
-          || `<tr><td colspan="6" style="${td}text-align:left;color:#888;">No money moved in this period.</td></tr>`}</tbody>
+          || `<tr><td colspan="6" style="${td}text-align:left;color:var(--ink-soft);">No money moved in this period.</td></tr>`}</tbody>
         <tfoot><tr><td style="${ft}text-align:left;" colspan="2">Total</td><td style="${ft}">${fmt(t.received)}</td><td style="${ft}">${t.refunded > 0 ? "−" + fmt(t.refunded) : "—"}</td><td style="${ft}">${fmt(t.fees)}</td><td style="${ft}">${fmt(t.net)}</td></tr></tfoot>
       </table></div>
-      <h3 style="margin:0 0 8px;font-size:15px;">By payment method</h3>
-      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-        <thead><tr><th style="${th}text-align:left;">Method</th><th style="${th}">Received</th><th style="${th}">Refunded</th><th style="${th}">Net</th></tr></thead>
+      <h3 class="admin-h3 admin-h-flush">By payment method</h3>
+      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+        <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Method</th><th class="admin-th admin-th-r">Received</th><th class="admin-th admin-th-r">Refunded</th><th class="admin-th admin-th-r">Net</th></tr></thead>
         <tbody>${d.methods.map(m => `<tr><td style="${td}text-align:left;">${escapeHtml(LABEL[m.method] || m.method)}</td><td style="${td}">${fmt(m.received)}</td><td style="${td}">${m.refunded > 0 ? "−" + fmt(m.refunded) : "—"}</td><td style="${td}">${fmt(m.net)}</td></tr>`).join("")}</tbody>
       </table></div>
-      ${d.otherIncome && (d.otherIncome.service || d.otherIncome.other || d.otherIncome.interest) ? `<h3 style="margin:18px 0 8px;font-size:15px;">Other income (Accounts &amp; money)</h3>
+      ${d.otherIncome && (d.otherIncome.service || d.otherIncome.other || d.otherIncome.interest) ? `<h3 class="admin-h3">Other income (Accounts &amp; money)</h3>
       <div style="font-size:14px;">Services (Schedule C line 1): <strong>${fmt(d.otherIncome.service)}</strong> · Other business income (line 6): <strong>${fmt(d.otherIncome.other)}</strong> · Interest (Schedule B): <strong>${fmt(d.otherIncome.interest)}</strong></div>` : ""}
       ${d.testCardCharges > 0 ? `<div style="font-size:13px;color:#555;margin-top:10px;">Also charged on Stripe but excluded above: <strong>${fmt(d.testCardCharges)}</strong> in test transactions. They appear on the Stripe 1099-K, so include them when reconciling it.</div>` : ""}`;
   }
@@ -18615,26 +18786,24 @@ async function renderRevenueReport(app) {
     const { orgs, total, dateFrom, dateTo } = data;
     const cell  = "padding:10px 14px;text-align:right;border-bottom:1px solid #ddd;color:#111;background:#fff;";
     const cellL = "padding:10px 14px;text-align:left;border-bottom:1px solid #ddd;color:#111;background:#fff;";
-    const th    = "padding:9px 14px;text-align:right;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;white-space:nowrap;border-bottom:2px solid #ccc;";
-    const thL   = "padding:9px 14px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
     const foot  = "padding:10px 14px;text-align:right;background:#f0f0f0;color:#111;font-weight:700;border-top:2px solid #aaa;";
     const footL = "padding:10px 14px;text-align:left;background:#f0f0f0;color:#111;font-weight:700;border-top:2px solid #aaa;font-size:15px;";
     const dLabel = `${adminDate_(dateFrom)} – ${adminDate_(dateTo)}`;
     return `
       <div style="font-size:13px;color:#555;margin-bottom:10px;">${dLabel} · ${escapeHtml(saleDateNote_(data.saleDate))}</div>
       <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;">
-        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+        <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
           <thead>
             <tr>
-              <th style="${thL}">Shop</th>
-              <th style="${th}">Orders</th>
-              <th style="${th}">Subtotal</th>
-              <th style="${th}">Discounts</th>
-              <th style="${th}">Shipping</th>
-              <th style="${th}">Rush fees</th>
-              <th style="${th}">Total</th>
-              <th style="${th}" title="Money received for these orders, less anything refunded">Received (net of refunds)</th>
-              <th style="${th}">Balance Due</th>
+              <th class="admin-th">Shop</th>
+              <th class="admin-th admin-th-r">Orders</th>
+              <th class="admin-th admin-th-r">Subtotal</th>
+              <th class="admin-th admin-th-r">Discounts</th>
+              <th class="admin-th admin-th-r">Shipping</th>
+              <th class="admin-th admin-th-r">Rush fees</th>
+              <th class="admin-th admin-th-r">Total</th>
+              <th class="admin-th admin-th-r" title="Money received for these orders, less anything refunded">Received (net of refunds)</th>
+              <th class="admin-th admin-th-r">Balance Due</th>
             </tr>
           </thead>
           <tbody>
@@ -18671,7 +18840,7 @@ async function renderRevenueReport(app) {
   async function loadReport() {
     const resultsEl = document.getElementById("revResults");
     if (!resultsEl) return;
-    resultsEl.innerHTML = `<div style="color:#888;font-size:14px;padding:20px 0;">Loading…</div>`;
+    resultsEl.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
 
     if (!adminKey) adminKey = (await adminLogin()) || "";
     if (!adminKey) return;
@@ -18707,7 +18876,7 @@ async function renderRevenueReport(app) {
 // refund takes its share back — on the same sale date as the Revenue report. Each line's amount was worked out when
 // it was priced, so changing a fundraiser never rewrites what earlier orders raised. A payout is an expense in the
 // built-in "Fundraiser payouts" category tied to the shop (Bookkeeping), so it is in Expenses and the books as well.
-// The last report drawn, for Export CSV and Record payout… (they use what is on the screen, not a new request).
+// The last report drawn, for Download CSV and Record payout… (they use what is on the screen, not a new request).
 let _fundraising = null, _fundraisingSeq = 0;
 async function renderFundraisingReport(app){
   adminSetHash("fundraising");
@@ -18721,7 +18890,7 @@ async function renderFundraisingReport(app){
   const shops = (adminOrgs || []).slice().sort((a, b) => String(a.name || a.orgId).localeCompare(String(b.name || b.orgId)));
   app.innerHTML = `
     ${adminPageHead_("Fundraising")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <form id="frFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:14px;">
         <div><label style="${lbl}" for="frFrom">From</label><input type="date" id="frFrom" value="${y}-01-01" style="${inp}"></div>
         <div><label style="${lbl}" for="frTo">To</label><input type="date" id="frTo" value="${reportToDay_()}" style="${inp}"></div>
@@ -18746,9 +18915,9 @@ async function frLoad_(){
   if (!el) return;
   const dateFrom = document.getElementById("frFrom").value, dateTo = document.getElementById("frTo").value;
   const org = document.getElementById("frOrg").value;
-  if (!dateFrom || !dateTo) { el.innerHTML = `<div class="admin-error" style="display:block;">Choose both dates.</div>`; return; }
-  if (dateFrom > dateTo) { el.innerHTML = `<div class="admin-error" style="display:block;">The From date is after the To date.</div>`; return; }
-  el.innerHTML = `<div style="color:#888;font-size:14px;padding:20px 0;">Loading…</div>`;
+  if (!dateFrom || !dateTo) { el.innerHTML = `<div class="admin-error" role="alert" style="display:block;">Choose both dates.</div>`; return; }
+  if (dateFrom > dateTo) { el.innerHTML = `<div class="admin-error" role="alert" style="display:block;">The From date is after the To date.</div>`; return; }
+  el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
   // A newer Generate (another range or shop picked meanwhile) wins over an answer still on its way.
   const seq = ++_fundraisingSeq;
   const ask = Object.assign({ dateFrom, dateTo }, org ? { org } : {});
@@ -18759,7 +18928,7 @@ async function frLoad_(){
       adminApi_(Object.assign({ action: "listFundraiserPayouts" }, ask)).then(r => (r && r.payouts) || [], () => null)]);
   } catch (e) {
     if (seq !== _fundraisingSeq) return;
-    el.innerHTML = `<div class="admin-error" style="display:block;">${escapeHtml(e.message || "Couldn't load the report.")}</div>`;
+    el.innerHTML = `<div class="admin-error" role="alert" style="display:block;">${escapeHtml(e.message || "Couldn't load the report.")}</div>`;
     return;
   }
   if (seq !== _fundraisingSeq || !document.getElementById("frResults")) return;
@@ -18777,8 +18946,6 @@ function frCanPay_(){ return adminFeatureOn_("bookkeeping") && adminCan_("financ
 
 function frReportHtml_(r){
   const fmt = adminMoney_, dash = (n) => Number(n) ? fmt(n) : "—";
-  const th = "padding:9px 12px;text-align:right;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;white-space:nowrap;border-bottom:2px solid #ccc;";
-  const thL = th.replace("text-align:right", "text-align:left");
   const td = "padding:9px 12px;text-align:right;border-bottom:1px solid #ddd;color:#111;background:#fff;";
   const tdL = td.replace("text-align:right", "text-align:left");
   const ft = "padding:9px 12px;text-align:right;background:#f0f0f0;color:#111;font-weight:700;border-top:2px solid #aaa;";
@@ -18787,14 +18954,14 @@ function frReportHtml_(r){
   const asOf = r.owedAsOf || r.dateTo;
   const modeText = (s) => s.mode === "percent" ? "a percent of each sale" : s.mode === "perPiece" ? "an amount per piece" : "no fundraiser now";
   const shopRows = shops.map(s => `<tr>
-      <td style="${tdL}"><strong>${escapeHtml(s.name || s.orgId)}</strong>${s.label ? `<br><span style="font-size:12px;color:#555;">Supports ${escapeHtml(s.label)} · ${escapeHtml(modeText(s))}</span>` : `<br><span style="font-size:12px;color:#888;">${escapeHtml(modeText(s))}</span>`}</td>
+      <td style="${tdL}"><strong>${escapeHtml(s.name || s.orgId)}</strong>${s.label ? `<br><span style="font-size:12px;color:#555;">Supports ${escapeHtml(s.label)} · ${escapeHtml(modeText(s))}</span>` : `<br><span style="font-size:12px;color:var(--ink-soft);">${escapeHtml(modeText(s))}</span>`}</td>
       <td style="${td}">${Number(s.orders) || "—"}</td>
       <td style="${td}">${Number(s.pieces) || "—"}</td>
       <td style="${td}">${dash(s.sales)}</td>
       <td style="${td}font-weight:600;">${dash(s.raised)}</td>
       <td style="${td}">${dash(s.paidOut)}</td>
       <td style="${td}font-weight:600;color:${Number(s.owed) > 0.005 ? "#b45309" : Number(s.owed) < -0.005 ? "#b03a2e" : "#111"};">${Number(s.owed) ? fmt(s.owed) : "—"}</td>
-      ${pay ? `<td style="${td}"><button type="button" class="admin-btn" data-org="${escapeHtml(s.orgId)}" data-need="finance.expenses:edit" data-admin-action="fundraisingPayout_" style="padding:3px 10px;font-size:12px;white-space:nowrap;">Record payout…</button></td>` : ""}
+      ${pay ? `<td style="${td}"><button type="button" class="admin-btn admin-btn-secondary" data-org="${escapeHtml(s.orgId)}" data-need="finance.expenses:edit" data-admin-action="fundraisingPayout_" style="padding:3px 10px;font-size:12px;white-space:nowrap;">Record payout…</button></td>` : ""}
     </tr>`).join("");
   const orderRows = orders.map(o => `<tr>
       <td style="${tdL}white-space:nowrap;">${escapeHtml(adminDate_(o.placedAt))}</td>
@@ -18817,25 +18984,25 @@ function frReportHtml_(r){
   return `
     <div style="font-size:13px;color:#555;margin-bottom:10px;">${escapeHtml(adminDate_(r.dateFrom))} – ${escapeHtml(adminDate_(r.dateTo))}${r.saleDate ? " · " + escapeHtml(saleDateNote_(r.saleDate)) : ""}. Still owed is everything raised less everything paid out up to ${escapeHtml(adminDate_(asOf))}, not only in this range.</div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:22px;"><table class="stack-mobile" id="frShops" style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${thL}">Shop</th><th style="${th}">Orders</th><th style="${th}">Pieces</th><th style="${th}" title="What these orders' items sold for, before tax">Sales</th><th style="${th}">Raised</th><th style="${th}" title="Payouts dated in this range">Paid out</th><th style="${th}" title="Raised less paid out, up to the To date">Still owed</th>${pay ? `<th style="${th}"></th>` : ""}</tr></thead>
-      <tbody>${shopRows || `<tr><td colspan="${pay ? 8 : 7}" style="${tdL}color:#888;">No shop has a fundraiser, and none raised or paid out anything in this range. Set one up on a shop's Edit page (Manage catalog → the shop → Edit).</td></tr>`}</tbody>
+      <thead><tr><th class="admin-th">Shop</th><th class="admin-th admin-th-r">Orders</th><th class="admin-th admin-th-r">Pieces</th><th class="admin-th admin-th-r" title="What these orders' items sold for, before tax">Sales</th><th class="admin-th admin-th-r">Raised</th><th class="admin-th admin-th-r" title="Payouts dated in this range">Paid out</th><th class="admin-th admin-th-r" title="Raised less paid out, up to the To date">Still owed</th>${pay ? `<th class="admin-th admin-th-r"></th>` : ""}</tr></thead>
+      <tbody>${shopRows || `<tr><td colspan="${pay ? 8 : 7}" style="${tdL}color:var(--ink-soft);">No shop has a fundraiser, and none raised or paid out anything in this range. Set one up on a shop's Edit page (Manage catalog → the shop → Edit).</td></tr>`}</tbody>
       ${shops.length ? `<tfoot><tr><td style="${ft}text-align:left;">Total</td><td style="${ft}">${Number(t.orders) || 0}</td><td style="${ft}">${Number(t.pieces) || 0}</td><td style="${ft}">${fmt(t.sales)}</td><td style="${ft}">${fmt(t.raised)}</td><td style="${ft}">${fmt(t.paidOut)}</td><td style="${ft}">${fmt(t.owed)}</td>${pay ? `<td style="${ft}"></td>` : ""}</tr></tfoot>` : ""}
     </table></div>
     ${!pay && shops.some(s => Number(s.owed) > 0.005) ? `<div class="admin-note" style="margin:-12px 0 18px;">${adminFeatureOn_("bookkeeping") ? "Recording a payout needs Edit on Expenses (Users → Roles and permissions)." : "To record a payout to the group, turn on Bookkeeping (Global settings → Features): a payout is an expense, paid from one of your accounts."}</div>` : ""}
 
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-      <h3 style="margin:0;font-size:15px;">Orders (${orders.length})</h3>
-      ${orders.length ? `<button type="button" class="admin-btn" data-perm-keep data-admin-action="fundraisingExportCsv_" style="padding:4px 12px;font-size:12px;">Export CSV</button>` : ""}
+      <h2 class="admin-h2 admin-h-row">Orders (${orders.length})</h2>
+      ${orders.length ? `<button type="button" class="admin-btn admin-btn-secondary" data-perm-keep data-admin-action="fundraisingExportCsv_" style="padding:4px 12px;font-size:12px;">Download CSV</button>` : ""}
     </div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:22px;"><table class="stack-mobile" id="frOrders" style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${thL}">Date</th><th style="${thL}">Order #</th><th style="${thL}">Shop</th><th style="${thL}">Customer</th><th style="${th}">Pieces</th><th style="${th}">Sales</th><th style="${th}">Raised</th></tr></thead>
-      <tbody>${orderRows || `<tr><td colspan="7" style="${tdL}color:#888;">No paid order raised anything in this range.</td></tr>`}</tbody>
+      <thead><tr><th class="admin-th">Date</th><th class="admin-th">Order #</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th admin-th-r">Pieces</th><th class="admin-th admin-th-r">Sales</th><th class="admin-th admin-th-r">Raised</th></tr></thead>
+      <tbody>${orderRows || `<tr><td colspan="7" style="${tdL}color:var(--ink-soft);">No paid order raised anything in this range.</td></tr>`}</tbody>
     </table></div>
 
-    ${payouts ? `<h3 style="margin:0 0 8px;font-size:15px;">Payouts to the group (${payouts.length})</h3>
+    ${payouts ? `<h2 class="admin-h2 admin-h-flush">Payouts to the group (${payouts.length})</h2>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" id="frPayouts" style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${thL}">Date</th><th style="${thL}">Shop</th><th style="${th}">Amount</th><th style="${thL}">Paid from</th><th style="${thL}">Note</th></tr></thead>
-      <tbody>${payoutRows || `<tr><td colspan="5" style="${tdL}color:#888;">No payouts in this range.</td></tr>`}</tbody>
+      <thead><tr><th class="admin-th">Date</th><th class="admin-th">Shop</th><th class="admin-th admin-th-r">Amount</th><th class="admin-th">Paid from</th><th class="admin-th">Note</th></tr></thead>
+      <tbody>${payoutRows || `<tr><td colspan="5" style="${tdL}color:var(--ink-soft);">No payouts in this range.</td></tr>`}</tbody>
     </table></div>
     <div style="font-size:12px;color:#777;margin-top:6px;">Each payout is an expense in the Fundraiser payouts category${adminCanOpen_("expenses") ? ` — change or void one under <a href="#expenses">Finance → Expenses</a>` : ""}.</div>` : ""}`;
 }
@@ -18860,7 +19027,7 @@ async function showFundraiserPayoutModal_(orgId){
   if (!frCanPay_()) { showToast("Your role can't record expenses, or Bookkeeping is off.", true); return; }
   let accounts = [];
   try { accounts = ((await loadAccounts_()).accounts || []).filter(a => a.active); }
-  catch (e) { showToast(e.message || "Couldn't load your accounts.", true); return; }
+  catch (e) { showToast("Couldn't load your accounts: " + ((e && e.message) || "unknown error"), true); return; }
   if (!accounts.length) { showToast("Add an account first (Finance → Accounts & money): a payout is paid from one.", true); return; }
   let last = ""; try { last = localStorage.getItem("oddExpPaidFrom") || ""; } catch (_) {}
   const pick = accounts.some(a => String(a.id) === last) ? last : (accounts.length === 1 ? String(accounts[0].id) : "");
@@ -18876,7 +19043,7 @@ async function showFundraiserPayoutModal_(orgId){
     </div>
     <label style="${lbl}" for="frpNote">Note (optional)</label>
     <input id="frpNote" type="text" maxlength="200" placeholder="e.g. Check 1042, spring season" style="${inp}width:100%;">
-    <div id="frpErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="frpErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="frpCancel">Cancel</button><button type="button" class="admin-btn" id="frpSave" data-need="finance.expenses:edit">Save payout</button></div>`, 500, { guard: true });
   ov.querySelector("#frpCancel").onclick = close;
   ov.querySelector("#frpSave").onclick = async () => {
@@ -18890,7 +19057,7 @@ async function showFundraiserPayoutModal_(orgId){
     try {
       const { ok, signedOut, data } = await adminSave_({ action: "recordFundraiserPayout", org: orgId, amount: Number(amount.toFixed(2)), date, accountId: Number(accountId), note });
       if (!ok) { err.textContent = (signedOut ? "Nothing was saved. " : "") + (data.message || "The payout wasn't saved."); btn.disabled = false; btn.textContent = "Save payout"; return; }
-    } catch (e) { err.textContent = "Could not reach the server."; btn.disabled = false; btn.textContent = "Save payout"; return; }
+    } catch (e) { err.textContent = "Couldn't reach the server."; btn.disabled = false; btn.textContent = "Save payout"; return; }
     try { localStorage.setItem("oddExpPaidFrom", accountId); } catch (_) {}
     close();
     showToast(`Payout of ${adminMoney_(amount)} recorded${shop.label ? " for " + shop.label : ""}.`);
@@ -19077,7 +19244,7 @@ async function renderSalesTaxReport(app) {
   const q = (n) => [y + "-" + ["01","04","07","10"][n] + "-01", y + "-" + ["03-31","06-30","09-30","12-31"][n]];
   app.innerHTML = `
     ${adminPageHead_("Sales tax report")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <form id="taxFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:20px;">
         <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">From</label>
           <input type="date" id="taxFrom" value="${y}-01-01" style="font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;"></div>
@@ -19096,13 +19263,11 @@ async function renderSalesTaxReport(app) {
   const monthLabel = (m) => adminDate_(m, { month: "short", year: "numeric" });
   const cell = "padding:9px 12px;text-align:right;border-bottom:1px solid #ddd;color:#111;background:#fff;";
   const cellL = "padding:9px 12px;text-align:left;border-bottom:1px solid #ddd;color:#111;background:#fff;";
-  const th = "padding:9px 12px;text-align:right;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;white-space:nowrap;border-bottom:2px solid #ccc;";
-  const thL = th.replace("text-align:right", "text-align:left");
   const foot = "padding:10px 12px;text-align:right;background:#f0f0f0;color:#111;font-weight:700;border-top:2px solid #aaa;";
 
   async function load(){
     const el = document.getElementById("taxResults");
-    el.innerHTML = `<div style="color:#888;font-size:14px;padding:20px 0;">Loading…</div>`;
+    el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
     if (!adminKey) adminKey = (await adminLogin()) || "";
     if (!adminKey) return;
     try{
@@ -19123,13 +19288,13 @@ async function renderSalesTaxReport(app) {
           ${[["Total due", t.netTaxDue], ["Sales tax collected", t.taxCollected], ["Tax refunded", t.taxRefunded], ["Use tax on purchases", t.useTax], ["Taxable sales (excl. tax)", d.taxReturn.total.taxableSales], ["Gross sales (excl. tax)", d.taxReturn.total.grossSales]]
             .map(([k, v]) => `<div style="border:1px solid #ddd;border-radius:6px;padding:10px 14px;min-width:170px;background:#fff;"><div style="font-size:12px;color:#555;">${k}</div><div style="font-size:20px;font-weight:700;color:#111;">${fmt(v)}</div></div>`).join("")}
         </div>
-        <h3 style="margin:4px 0 8px;font-size:15px;">${escapeHtml(d.jurisdiction)} sales &amp; use tax return</h3>
+        <h3 class="admin-h3 admin-h-flush">${escapeHtml(d.jurisdiction)} sales &amp; use tax return</h3>
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:20px;">
-          <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
             <thead><tr>
-              <th style="${thL}">Month</th><th style="${th}">Gross sales</th><th style="${th}">Exempt shops</th><th style="${th}">Out of state</th>
-              <th style="${th}">Non-taxable</th><th style="${th}">Taxable sales</th><th style="${th}">Tax collected</th><th style="${th}">Tax refunded</th>
-              <th style="${th}">Use tax</th><th style="${th}">Total due</th>
+              <th class="admin-th">Month</th><th class="admin-th admin-th-r">Gross sales</th><th class="admin-th admin-th-r">Exempt shops</th><th class="admin-th admin-th-r">Out of state</th>
+              <th class="admin-th admin-th-r">Non-taxable</th><th class="admin-th admin-th-r">Taxable sales</th><th class="admin-th admin-th-r">Tax collected</th><th class="admin-th admin-th-r">Tax refunded</th>
+              <th class="admin-th admin-th-r">Use tax</th><th class="admin-th admin-th-r">Total due</th>
             </tr></thead>
             <tbody>${d.taxReturn.months.length ? d.taxReturn.months.map(m => `<tr>
               <td style="${cellL}">${escapeHtml(monthLabel(m.month))}</td><td style="${cell}">${fmt(m.grossSales)}</td>
@@ -19137,7 +19302,7 @@ async function renderSalesTaxReport(app) {
               <td style="${cell}">${m.nonTaxableSales ? fmt(m.nonTaxableSales) : "—"}</td><td style="${cell}">${fmt(m.taxableSales)}</td>
               <td style="${cell}">${fmt(m.taxCollected)}</td><td style="${cell}">${m.taxRefunded ? "−" + fmt(m.taxRefunded) : "—"}</td>
               <td style="${cell}">${m.useTax ? fmt(m.useTax) : "—"}</td><td style="${cell}font-weight:700;">${fmt(m.totalDue)}</td>
-            </tr>`).join("") : `<tr><td colspan="10" style="${cellL}color:#888;">Nothing in this period.</td></tr>`}</tbody>
+            </tr>`).join("") : `<tr><td colspan="10" style="${cellL}color:var(--ink-soft);">Nothing in this period.</td></tr>`}</tbody>
             <tfoot><tr>${(m => `<td style="${foot}text-align:left;">Total</td><td style="${foot}">${fmt(m.grossSales)}</td><td style="${foot}">${fmt(m.exemptSales)}</td>
               <td style="${foot}">${fmt(m.interstateSales)}</td><td style="${foot}">${fmt(m.nonTaxableSales)}</td><td style="${foot}">${fmt(m.taxableSales)}</td>
               <td style="${foot}">${fmt(m.taxCollected)}</td><td style="${foot}">${m.taxRefunded ? "−" + fmt(m.taxRefunded) : "—"}</td><td style="${foot}">${fmt(m.useTax)}</td>
@@ -19145,8 +19310,8 @@ async function renderSalesTaxReport(app) {
           </table>
         </div>
         ${d.taxReturn.useTaxItems.length ? `<details style="margin-bottom:20px;"><summary style="cursor:pointer;font-size:14px;font-weight:600;">Use tax: ${d.taxReturn.useTaxItems.length} purchase${d.taxReturn.useTaxItems.length === 1 ? "" : "s"} with no sales tax charged</summary>
-          <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-            <thead><tr><th style="${thL}">Date</th><th style="${thL}">Purchase</th><th style="${thL}">Category</th><th style="${th}">Amount</th><th style="${th}">Use tax</th></tr></thead>
+          <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+            <thead><tr><th class="admin-th">Date</th><th class="admin-th">Purchase</th><th class="admin-th">Category</th><th class="admin-th admin-th-r">Amount</th><th class="admin-th admin-th-r">Use tax</th></tr></thead>
             <tbody>${d.taxReturn.useTaxItems.map(u => `<tr><td style="${cellL}">${escapeHtml(adminDate_(u.date))}</td><td style="${cellL}">${escapeHtml(u.description)}${u.vendor ? " — " + escapeHtml(u.vendor) : ""}</td><td style="${cellL}">${escapeHtml(u.category)}</td><td style="${cell}">${fmt(u.amount)}</td><td style="${cell}">${fmt(u.useTax)}</td></tr>`).join("")}</tbody>
           </table></div></details>` : ""}
         ${(() => {
@@ -19156,11 +19321,11 @@ async function renderSalesTaxReport(app) {
           const rets = Array.isArray(d.taxReturn.returns) ? d.taxReturn.returns : [];
           if (rets.length < 2) return "";
           const pct = (r) => r.ratePct == null ? "not on file" : escapeHtml(String(r.ratePct)) + "%";
-          return `<h3 style="margin:4px 0 8px;font-size:15px;">Returns by state</h3>
+          return `<h3 class="admin-h3 admin-h-flush">Returns by state</h3>
           <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:14px;">
-            <table class="taxStateReturns" style="width:100%;border-collapse:collapse;font-size:14px;">
-              <thead><tr><th style="${thL}">State</th><th style="${th}">Rate</th><th style="${th}">Taxable sales</th><th style="${th}">Tax collected</th>
-                <th style="${th}">Tax refunded</th><th style="${th}">Use tax</th><th style="${th}">Total due</th><th style="${th}">CSV</th></tr></thead>
+            <table class="taxStateReturns stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+              <thead><tr><th class="admin-th">State</th><th class="admin-th admin-th-r">Rate</th><th class="admin-th admin-th-r">Taxable sales</th><th class="admin-th admin-th-r">Tax collected</th>
+                <th class="admin-th admin-th-r">Tax refunded</th><th class="admin-th admin-th-r">Use tax</th><th class="admin-th admin-th-r">Total due</th><th class="admin-th admin-th-r">CSV</th></tr></thead>
               <tbody>${rets.map((r, n) => `<tr data-state="${escapeHtml(r.state)}"><td style="${cellL}">${escapeHtml(r.state || "Home")}${r.home ? " (home)" : ""}</td><td style="${cell}">${pct(r)}</td>
                 <td style="${cell}">${fmt(r.total.taxableSales)}</td><td style="${cell}">${fmt(r.total.taxCollected)}</td>
                 <td style="${cell}">${r.total.taxRefunded ? "−" + fmt(r.total.taxRefunded) : "—"}</td><td style="${cell}">${r.total.useTax ? fmt(r.total.useTax) : "—"}</td>
@@ -19168,29 +19333,29 @@ async function renderSalesTaxReport(app) {
                 <td style="${cell}"><button type="button" class="taxReturnCsv admin-btn" data-n="${n}" style="padding:3px 8px;font-size:12px;">Download</button></td></tr>`).join("")}</tbody>
             </table>
           </div>
-          ${rets.filter(r => !r.home).map(r => `<h3 style="margin:4px 0 8px;font-size:15px;">${escapeHtml(r.state)} sales tax return (${pct(r)})</h3>
+          ${rets.filter(r => !r.home).map(r => `<h3 class="admin-h3 admin-h-flush">${escapeHtml(r.state)} sales tax return (${pct(r)})</h3>
           <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:20px;">
-            <table class="taxStateReturn" data-state="${escapeHtml(r.state)}" style="width:100%;border-collapse:collapse;font-size:14px;">
-              <thead><tr><th style="${thL}">Month</th><th style="${th}">Gross sales</th><th style="${th}">Exempt shops</th><th style="${th}">Non-taxable</th>
-                <th style="${th}">Taxable sales</th><th style="${th}">Tax collected</th><th style="${th}">Tax refunded</th><th style="${th}">Total due</th></tr></thead>
+            <table class="taxStateReturn stack-mobile" data-state="${escapeHtml(r.state)}" style="width:100%;border-collapse:collapse;font-size:14px;">
+              <thead><tr><th class="admin-th">Month</th><th class="admin-th admin-th-r">Gross sales</th><th class="admin-th admin-th-r">Exempt shops</th><th class="admin-th admin-th-r">Non-taxable</th>
+                <th class="admin-th admin-th-r">Taxable sales</th><th class="admin-th admin-th-r">Tax collected</th><th class="admin-th admin-th-r">Tax refunded</th><th class="admin-th admin-th-r">Total due</th></tr></thead>
               <tbody>${r.months.length ? r.months.map(m => `<tr><td style="${cellL}">${escapeHtml(monthLabel(m.month))}</td><td style="${cell}">${fmt(m.grossSales)}</td>
                 <td style="${cell}">${m.exemptSales ? fmt(m.exemptSales) : "—"}</td><td style="${cell}">${m.nonTaxableSales ? fmt(m.nonTaxableSales) : "—"}</td>
                 <td style="${cell}">${fmt(m.taxableSales)}</td><td style="${cell}">${fmt(m.taxCollected)}</td>
                 <td style="${cell}">${m.taxRefunded ? "−" + fmt(m.taxRefunded) : "—"}</td><td style="${cell}font-weight:700;">${fmt(m.totalDue)}</td></tr>`).join("")
-                : `<tr><td colspan="8" style="${cellL}color:#888;">No sales shipped to ${escapeHtml(r.state)} in this period.</td></tr>`}</tbody>
+                : `<tr><td colspan="8" style="${cellL}color:var(--ink-soft);">No sales shipped to ${escapeHtml(r.state)} in this period.</td></tr>`}</tbody>
               <tfoot><tr><td style="${foot}text-align:left;">Total</td><td style="${foot}">${fmt(r.total.grossSales)}</td><td style="${foot}">${fmt(r.total.exemptSales)}</td>
                 <td style="${foot}">${fmt(r.total.nonTaxableSales)}</td><td style="${foot}">${fmt(r.total.taxableSales)}</td><td style="${foot}">${fmt(r.total.taxCollected)}</td>
                 <td style="${foot}">${r.total.taxRefunded ? "−" + fmt(r.total.taxRefunded) : "—"}</td><td style="${foot}">${fmt(r.total.totalDue)}</td></tr></tfoot>
             </table>
           </div>`).join("")}`;
         })()}
-        <h3 style="margin:4px 0 8px;font-size:15px;">Detail by ship-to state</h3>
+        <h3 class="admin-h3 admin-h-flush">Detail by ship-to state</h3>
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;">
-          <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
             <thead><tr>
-              <th style="${thL}">Month</th><th style="${thL}">Ship-to</th><th style="${thL}">Status</th>
-              <th style="${th}">Orders</th><th style="${th}">Gross (incl. tax)</th><th style="${th}">Tax</th>
-              <th style="${th}">Net sales</th><th style="${th}">Shipping (untaxed)</th><th style="${th}">Rush fees</th>
+              <th class="admin-th">Month</th><th class="admin-th">Ship-to</th><th class="admin-th">Status</th>
+              <th class="admin-th admin-th-r">Orders</th><th class="admin-th admin-th-r">Gross (incl. tax)</th><th class="admin-th admin-th-r">Tax</th>
+              <th class="admin-th admin-th-r">Net sales</th><th class="admin-th admin-th-r">Shipping (untaxed)</th><th class="admin-th admin-th-r">Rush fees</th>
             </tr></thead>
             <tbody>
               ${d.rows.length ? d.rows.map(r => `<tr>
@@ -19203,7 +19368,7 @@ async function renderSalesTaxReport(app) {
                 <td style="${cell}">${fmt(r.netSales)}</td>
                 <td style="${cell}">${r.shipping > 0 ? fmt(r.shipping) : "—"}</td>
                 <td style="${cell}" title="${r.rushTax > 0 ? "Includes " + adminMoney_(r.rushTax) + " sales tax" : "Not taxed"}">${r.rushFees > 0 ? fmt(r.rushFees) : "—"}</td>
-              </tr>`).join("") : `<tr><td colspan="9" style="${cellL}color:#888;">No orders in this period.</td></tr>`}
+              </tr>`).join("") : `<tr><td colspan="9" style="${cellL}color:var(--ink-soft);">No orders in this period.</td></tr>`}
             </tbody>
             <tfoot><tr>
               <td style="${foot}text-align:left;" colspan="3">Total</td>
@@ -19213,10 +19378,10 @@ async function renderSalesTaxReport(app) {
           </table>
         </div>
         ${(d.refunds || []).length ? `
-        <h3 style="margin:20px 0 8px;font-size:15px;">Refunds &amp; lost disputes (by month refunded)</h3>
+        <h3 class="admin-h3">Refunds &amp; lost disputes (by month refunded)</h3>
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;">
-          <table style="width:100%;border-collapse:collapse;font-size:14px;">
-            <thead><tr><th style="${thL}">Month</th><th style="${th}">Refunds</th><th style="${th}">Amount refunded</th><th style="${th}">Tax refunded</th></tr></thead>
+          <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+            <thead><tr><th class="admin-th">Month</th><th class="admin-th admin-th-r">Refunds</th><th class="admin-th admin-th-r">Amount refunded</th><th class="admin-th admin-th-r">Tax refunded</th></tr></thead>
             <tbody>${d.refunds.map(r => `<tr><td style="${cellL}">${escapeHtml(monthLabel(r.month))}</td><td style="${cell}">${r.refunds}</td><td style="${cell}">${fmt(r.refunded)}</td><td style="${cell}">${fmt(r.taxRefunded)}</td></tr>`).join("")}</tbody>
           </table>
         </div>` : ""}`;
@@ -19417,7 +19582,7 @@ function inventoryModal_(title, bodyHtml, width, opts){
     if (asking || !ov.isConnected || (opts.canClose && !opts.canClose())) return;
     if (opts.guard && dirty) {
       asking = true;
-      const leave = await askConfirm_("Discard changes?\n\nWhat you typed in this window hasn't been saved.", { confirmLabel: "Discard", cancelLabel: "Keep editing", danger: true });
+      const leave = await askDiscardWindow_();
       asking = false;
       if (!leave || !ov.isConnected) return;
     }
@@ -19431,6 +19596,50 @@ function inventoryModal_(title, bodyHtml, width, opts){
   release = dialogize_(ov, { onEscape: dismiss });
   return { ov, close };
 }
+// The question a form window asks before ✕ or Escape throws away what was typed in it. Resolves true to discard.
+function askDiscardWindow_(){
+  return askConfirm_("Discard changes?\n\nWhat you typed in this window hasn't been saved.", { confirmLabel: "Discard", cancelLabel: "Keep editing", danger: true });
+}
+// The older hand-built windows (.admin-pass-overlay: tracking, blank order / receive / shipped, edit customer, local
+// sale, edit items…) behave like inventoryModal_'s: a ✕ in the corner, Escape closes, and with opts.guard, once
+// something in the window has been changed, ✕ or Escape asks "Discard changes?" first. Cancel stays the window's own
+// answer and closes without asking. Call it in place of dialogize_, once the window is on the page.
+// opts: onDismiss (what ✕ / Escape do — the window's own cancel), guard, ask (an async question of its own in place
+// of the discard one: resolves true to close), canClose (false while it is sending), label / focus (as dialogize_).
+// Returns { dismiss, markDirty, release }: markDirty for a change made with a button (a line added or removed).
+function overlayWindow_(ov, opts){
+  opts = opts || {};
+  const box = ov.firstElementChild || ov;
+  let dirty = false, asking = false;
+  const dismiss = async () => {
+    if (asking || !ov.isConnected || (opts.canClose && !opts.canClose())) return;
+    const ask = opts.ask ? opts.ask : (opts.guard && dirty ? askDiscardWindow_ : null);
+    if (ask) {
+      asking = true;
+      let leave = false;
+      try { leave = await ask(); } finally { asking = false; }
+      if (!leave || !ov.isConnected) return;
+    }
+    if (opts.onDismiss) opts.onDismiss();
+  };
+  if (opts.guard) { const mark = (e) => { if (!(e.target && e.target.closest && e.target.closest("[data-no-dirty]"))) dirty = true; }; ov.addEventListener("input", mark); ov.addEventListener("change", mark); }
+  let x = box.querySelector("[data-modal-close]");
+  if (!x) {
+    x = document.createElement("button");
+    x.type = "button";
+    x.className = "admin-pass-x";
+    x.setAttribute("data-modal-close", "");
+    x.setAttribute("aria-label", "Close");
+    x.title = "Close";
+    x.textContent = "✕";
+    // Floated into the top corner: the title's words run beside it, never under it.
+    x.style.cssText = "float:right;background:none;border:none;font-size:20px;line-height:1;cursor:pointer;color:var(--ink-soft,#666);padding:0 2px;margin:-12px -12px 4px 8px;";
+    box.insertBefore(x, box.firstChild);
+  }
+  x.onclick = (e) => { e.preventDefault(); dismiss(); };
+  const release = dialogize_(ov, { label: opts.label, focus: opts.focus, onEscape: dismiss });
+  return { dismiss, markDirty: () => { dirty = true; }, release };
+}
 
 // Tables marked .stack-mobile become one card per row on a phone (index.html CSS), each cell labelled by its
 // data-label. A cell without one gets its column's heading here, so a list only needs the class.
@@ -19440,7 +19649,7 @@ function stackLabels_(root){
     let labelled = heads.length;
     if (!labelled) { const first = t.querySelector("tr"); if (first && first.querySelector("th")) labelled = (heads.push(...[...first.children].map(c => c.tagName === "TH" ? c.textContent.trim() : "")), heads.length); }
     if (!heads.length) return;
-    t.querySelectorAll("tbody tr").forEach(tr => {
+    t.querySelectorAll("tbody tr, tfoot tr").forEach(tr => {
       if ([...tr.children].some(td => td.colSpan > 1)) return;   // a full-width note row: no labels
       [...tr.children].forEach((td, i) => { if (td.tagName === "TD" && !td.hasAttribute("data-label") && heads[i]) td.setAttribute("data-label", heads[i]); });
     });
@@ -19459,9 +19668,48 @@ function linkLabels_(root){
     l.htmlFor = f.id;
   });
 }
+// A field in a table row (Shop rate's amounts, an expense import's description, an account's opening balance…) has
+// no <label>: a screen reader heard only "edit text". Each one without a name gets aria-label = its column's
+// heading + the row's name ("Amount — Rent"), as admin-quotes.js names its Remove buttons. A list's headings also get
+// scope="col". Fields that already have a name (aria-label, aria-labelledby, a <label>) are left alone.
+const fieldHasName_ = (f) => (f.getAttribute("aria-label") || "").trim() || f.hasAttribute("aria-labelledby") || f.closest("label")
+  || (f.id && [...(f.labels || [])].length);
+const cellText_ = (c) => { const k = c.cloneNode(true); k.querySelectorAll("input, select, textarea, button, script, style").forEach(x => x.remove()); return k.textContent.replace(/\s+/g, " ").trim(); };
+const fieldValueText_ = (f) => f.tagName === "SELECT" ? ((f.options[f.selectedIndex] || {}).text || "") : (f.type === "checkbox" || f.type === "radio") ? "" : (f.value || f.placeholder || "");
+function tableHeads_(t){
+  const row = t.querySelector("thead tr") || (() => { const r = t.querySelector("tr"); return r && r.querySelector("th") && !r.querySelector("td") ? r : null; })();
+  const heads = [];
+  if (row) [...row.children].forEach(c => { const txt = c.getAttribute("aria-label") || cellText_(c); for (let i = 0; i < (c.colSpan || 1); i++) heads.push(txt); });
+  return heads;
+}
+function nameTableFields_(root){
+  (root || document).querySelectorAll("thead th:not([scope])").forEach(th => th.setAttribute("scope", "col"));
+  (root || document).querySelectorAll("table").forEach(t => {
+    const fields = [...t.querySelectorAll("tbody input, tbody select, tbody textarea, tfoot input, tfoot select")].filter(f => f.closest("table") === t && f.type !== "hidden" && f.type !== "button" && f.type !== "submit" && !fieldHasName_(f));
+    if (!fields.length) return;
+    const heads = tableHeads_(t);
+    fields.forEach(f => {
+      const cell = f.closest("td, th"), tr = cell && cell.parentElement;
+      if (!tr) return;
+      let col = 0; for (const c of tr.children) { if (c === cell) break; col += c.colSpan || 1; }
+      const colName = cell.getAttribute("data-label") || heads[col] || cellText_(cell) || f.getAttribute("placeholder") || f.getAttribute("title") || (f.type === "checkbox" ? "Select" : "");
+      // The row's name: the first cell before it with words in it (not just a date or an amount), else a name typed
+      // in the row's first text field, else the first such cell after it.
+      const words = (c) => { const w = cellText_(c); return w && !/^[\d$€£.,:%\s/-]+$/.test(w) ? w : ""; };
+      const cells = [...tr.children], at = cells.indexOf(cell);
+      let rowName = "";
+      for (const c of cells.slice(0, at)) if ((rowName = words(c))) break;
+      if (!rowName) { const first = tr.querySelector("input[type=text], input:not([type]), textarea") || tr.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select"); if (first && first !== f) rowName = fieldValueText_(first); }
+      if (!rowName) for (const c of cells.slice(at + 1)) if ((rowName = words(c))) break;
+      if (rowName.length > 60) rowName = rowName.slice(0, 57) + "…";
+      const label = [colName, rowName].filter(Boolean).join(" — ");
+      if (label) f.setAttribute("aria-label", label);
+    });
+  });
+}
 if (typeof MutationObserver !== "undefined" && !window._stackLabelsObserver) {
   let queued = false;
-  window._stackLabelsObserver = new MutationObserver(() => { if (queued) return; queued = true; setTimeout(() => { queued = false; stackLabels_(document); linkLabels_(document); }, 0); });
+  window._stackLabelsObserver = new MutationObserver(() => { if (queued) return; queued = true; setTimeout(() => { queued = false; stackLabels_(document); linkLabels_(document); nameTableFields_(document); }, 0); });
   window._stackLabelsObserver.observe(document.body, { childList: true, subtree: true });
 }
 
@@ -19647,7 +19895,7 @@ function confirmModal_(o){
       <input type="text" id="cmInput" autocomplete="off" ${inp.inputMode ? `inputmode="${escapeHtml(inp.inputMode)}"` : ""} placeholder="${escapeHtml(inp.placeholder || "")}" value="${escapeHtml(inp.value == null ? "" : String(inp.value))}" style="width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;">
       <div id="cmInputErr" role="alert" style="color:#b03a2e;font-size:12px;min-height:14px;margin-top:3px;"></div>` : "";
     const box = whenBox + inputBox + (o.reason ? `<label for="cmReason" style="display:block;font-size:13px;font-weight:600;margin:12px 0 4px;">${escapeHtml(o.reasonLabel || (o.reason === "required" ? "Reason" : "Reason (optional)"))}</label>
-      <textarea id="cmReason" rows="3" style="width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;">${escapeHtml(o.defaultReason || "")}</textarea>` : "");
+      <textarea id="cmReason" rows="3"${o.reasonPlaceholder ? ` placeholder="${escapeHtml(o.reasonPlaceholder)}"` : ""}${o.reasonMaxLength ? ` maxlength="${Number(o.reasonMaxLength)}"` : ""} style="width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;">${escapeHtml(o.defaultReason || "")}</textarea>` : "");
     const { ov, close } = inventoryModal_(escapeHtml(o.title || "Are you sure?"), `<div class="cm-text" style="font-size:14px;line-height:1.5;white-space:pre-line;">${escapeHtml(o.text || "")}</div>${box}
       ${o.submit ? `<div id="cmSubmitErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:12px;display:none;"></div>` : ""}
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
@@ -19786,7 +20034,6 @@ async function showBlankCatchUp_(onDone, filter){
       <div style="font-size:12px;color:#777;margin-top:8px;">Lines that aren't linked to a blank aren't listed — link them under Manage catalog → Products.</div>`;
     return;
   }
-  const th = "padding:5px 8px;background:#f0f0f0;color:#333;font-size:11px;font-weight:700;border-bottom:2px solid #ccc;text-align:left;";
   const td = "padding:5px 8px;border-bottom:1px solid #e5e5e5;font-size:12px;vertical-align:top;";
   const rows = d.lines.map(l => `<tr>
       <td style="${td}"><input type="checkbox" data-cu="${l.itemId}" ${l.locked ? "disabled" : "checked"}></td>
@@ -19802,10 +20049,10 @@ async function showBlankCatchUp_(onDone, filter){
     <div style="font-size:13px;color:#333;margin-bottom:10px;">These order lines are already made (or shipped/delivered) and linked to a blank, but never took blanks out of stock. Applying dated each use on the day the order was made, at the blank's average cost <em>on that day</em> (so backdated receipts count), and replaces any estimated cost.</div>
     <div id="cuSum" style="font-size:13px;font-weight:600;margin-bottom:8px;"></div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
-      <thead><tr><th style="${th}"><input type="checkbox" id="cuAll" checked></th><th style="${th}">Made</th><th style="${th}">Order</th><th style="${th}">Item</th><th style="${th}">Blank</th><th style="${th}text-align:right;">Unit cost</th><th style="${th}text-align:right;">Cost</th><th style="${th}">Notes</th></tr></thead>
+      <thead><tr><th class="admin-th"><input type="checkbox" id="cuAll" checked></th><th class="admin-th">Made</th><th class="admin-th">Order</th><th class="admin-th">Item</th><th class="admin-th">Blank</th><th class="admin-th" style="text-align:right;">Unit cost</th><th class="admin-th" style="text-align:right;">Cost</th><th class="admin-th">Notes</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     ${d.shortLines ? `<div style="margin-top:10px;padding:8px 12px;border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:12px;color:#78350f;">${d.shortLines} line${d.shortLines === 1 ? "" : "s"} would take more blanks than were in stock on that day — stock goes negative (see Notes) until you enter the missing receipts. If you already counted stock by hand AFTER those orders, applying them would count the same blanks twice; untick those lines.</div>` : ""}
-    <div id="cuErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="cuErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
       <button type="button" class="admin-btn admin-btn-secondary" id="cuCancel">Cancel</button>
       <button type="button" class="admin-btn" id="cuApply">Apply to ticked lines</button></div>`;
@@ -19857,7 +20104,6 @@ async function showTransferCatchUp_(onDone, filter){
     body.innerHTML = `<div style="font-size:14px;color:#333;">Nothing to catch up. Every made order line that uses a transfer has taken it out of stock.</div>`;
     return;
   }
-  const th = "padding:5px 8px;background:#f0f0f0;color:#333;font-size:11px;font-weight:700;border-bottom:2px solid #ccc;text-align:left;";
   const td = "padding:5px 8px;border-bottom:1px solid #e5e5e5;font-size:12px;vertical-align:top;";
   const shops = [...new Set(d.lines.map(l => l.orgId))];
   const shopName = (s) => (d.lines.find(l => l.orgId === s) || {}).orgName || s;
@@ -19880,12 +20126,12 @@ async function showTransferCatchUp_(onDone, filter){
       `<label style="cursor:pointer;white-space:nowrap;"><input type="checkbox" data-tcu-tid="${tid}"> ${escapeHtml(name)}</label>`).join("")}</div>` : ""}
     <div id="tcuSum" style="font-size:13px;font-weight:600;margin-bottom:8px;"></div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
-      <thead><tr><th style="${th}"><input type="checkbox" id="tcuAll" title="Tick or untick every transfer"></th><th style="${th}">Made</th><th style="${th}">Order</th><th style="${th}">Item</th><th style="${th}">Transfers</th><th style="${th}text-align:right;">Cost</th><th style="${th}">Notes</th></tr></thead>
+      <thead><tr><th class="admin-th"><input type="checkbox" id="tcuAll" title="Tick or untick every transfer"></th><th class="admin-th">Made</th><th class="admin-th">Order</th><th class="admin-th">Item</th><th class="admin-th">Transfers</th><th class="admin-th" style="text-align:right;">Cost</th><th class="admin-th">Notes</th></tr></thead>
       <tbody>${shops.map(s => `<tr><td colspan="7" style="${td}background:#fafafa;font-weight:700;"><label style="cursor:pointer;"><input type="checkbox" data-tcu-shop="${escapeHtml(s)}"> ${escapeHtml(shopName(s))}</label></td></tr>` +
         d.lines.filter(l => l.orgId === s).map(row).join("")).join("")}</tbody></table></div>
     <div id="tcuShort" style="display:none;margin-top:10px;padding:8px 12px;border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:12px;color:#78350f;"></div>
     <div style="margin-top:10px;font-size:12px;color:#666;">A use dated in the past changes how many were on hand when later sheets came in, so later uses whose average moved are re-costed too (except in a closed month, and pieces made for stock).${d.recostLines && !filter ? ` With every transfer ticked that's ${d.recostLines} order line${d.recostLines === 1 ? "" : "s"}${d.recostTotal == null ? "" : `, ${d.recostTotal >= 0 ? "+" : "−"}${fmt(Math.abs(d.recostTotal))}`}.` : ""}</div>
-    <div id="tcuErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="tcuErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
       <button type="button" class="admin-btn admin-btn-secondary" id="tcuCancel">Cancel</button>
       <button type="button" class="admin-btn" id="tcuApply">Apply ticked transfers</button></div>`;
@@ -19954,11 +20200,11 @@ function showWriteOffModal_(blank, onDone){
     <label style="display:block;font-size:12px;font-weight:600;margin-bottom:10px;">Reason<br>
       <select id="woReason" style="${inp}">${Object.entries(WRITEOFF_REASONS_).map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join("")}</select></label>
     <label id="woOtherWrap" style="display:none;font-size:12px;font-weight:600;margin-bottom:10px;">Details<br><input type="text" id="woOther" maxlength="300" style="${inp}width:100%;box-sizing:border-box;"></label>
-    <div id="woError" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="woError" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="woCancel">Cancel</button>
       <button class="admin-btn-danger admin-btn-danger-solid" type="button" id="woSave" style="padding:6px 14px;border-radius:5px;cursor:pointer;font-weight:600;">Write off</button>
-    </div>` : `<div style="color:#777;font-size:13px;">Nothing in stock for this blank right now.</div>`}`);
+    </div>` : `<div style="color:#777;font-size:13px;">Nothing in stock for this blank right now.</div>`}`, undefined, { guard: true });
   if (!sizes.length) return;
   ov.querySelector("#woCancel").onclick = close;
   ov.querySelector("#woReason").addEventListener("change", (e) => { ov.querySelector("#woOtherWrap").style.display = e.target.value === "other" ? "" : "none"; });
@@ -19972,9 +20218,9 @@ function showWriteOffModal_(blank, onDone){
         body: JSON.stringify({ action: "writeOffBlanks", key: adminKey, blankId: blank.id, color: sel.color || "", size: sel.size,
           qty: parseInt(ov.querySelector("#woQty").value, 10) || 0, note, reason: WRITEOFF_REASON_KEYS_[reasonKey] || "other", occurredAt: ov.querySelector("#woDate").value }) });
       const d = await r.json();
-      if (!r.ok || d.status === "error") { err.textContent = (d && d.message) || "Could not write off stock."; return; }
+      if (!r.ok || d.status === "error") { err.textContent = (d && d.message) || "Couldn't write off stock."; return; }
       close(); showToast("Written off.", false); onDone && onDone();
-    } catch (e) { err.textContent = "Could not reach the server."; }
+    } catch (e) { err.textContent = "Couldn't reach the server."; }
   };
 }
 
@@ -20002,7 +20248,7 @@ function showStockCount_(kind, onDone){
       <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly"> Only rows with a difference</label>
     </div>
     <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><div style="padding:12px;color:#777;font-size:13px;">Loading…</div></div>
-    <div id="scErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;white-space:pre-line;"></div>
+    <div id="scErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;white-space:pre-line;"></div>
     <div style="display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-top:6px;">
       <span id="scSum" style="font-size:13px;color:#555;"></span>
       <span style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -20087,14 +20333,13 @@ function showStockCount_(kind, onDone){
     const list = shownRows(), box = ov.querySelector("#scTable");
     if (!rows.length) { box.innerHTML = `<div style="padding:12px;color:#777;font-size:13px;">No ${noun}s on file yet.</div>`; summary(); return; }
     if (!list.length) { box.innerHTML = `<div style="padding:12px;color:#777;font-size:13px;">Nothing matches.</div>`; summary(); return; }
-    const th = "padding:6px 8px;background:#f3f4f6;font-size:12px;font-weight:700;text-align:left;border-bottom:1px solid #ddd;position:sticky;top:0;z-index:1;";
     let body = "", group = null;
     for (const r of list) {
       if (isB && r.group !== group) { group = r.group; body += `<tr><td colspan="5" style="${td}background:#fafafa;font-weight:700;">${escapeHtml(group)}</td></tr>`; }
       body += rowHtml(r);
     }
     box.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;">
-      <thead><tr><th style="${th}">${isB ? "Color / size" : "Transfer"}</th><th style="${th}text-align:right;">In system</th><th style="${th}text-align:right;">Counted</th><th style="${th}text-align:right;">Difference</th><th style="${th}"></th></tr></thead>
+      <thead><tr><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);">${isB ? "Color / size" : "Transfer"}</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);text-align:right;">In system</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);text-align:right;">Counted</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);text-align:right;">Difference</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);"></th></tr></thead>
       <tbody>${body}</tbody></table>`;
     adminApplyPerms_(box);
     summary();
@@ -20164,9 +20409,9 @@ function showStockCount_(kind, onDone){
         <select id="scwReason" style="${inp}">${Object.entries(WRITEOFF_REASONS_).map(([k, v]) => `<option value="${k}"${k === "lost" ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select>
         <label for="scwNote" style="display:block;font-size:13px;font-weight:600;margin:12px 0 4px;">Details (optional)</label>
         <input type="text" id="scwNote" maxlength="200" style="${inp}width:100%;box-sizing:border-box;">
-        <div id="scwErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+        <div id="scwErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;"><button type="button" class="admin-btn admin-btn-secondary" id="scwCancel">Cancel</button><button type="button" class="admin-btn admin-btn-danger admin-btn-danger-solid" id="scwOk">Write off</button></div>`, 440,
-        { onClose: () => resolve(null) });
+        { guard: true, onClose: () => resolve(null) });
       w.querySelector("#scwCancel").onclick = () => { wc(); resolve(null); };
       w.querySelector("#scwOk").onclick = () => {
         const qty = parseInt(w.querySelector("#scwQty").value, 10);
@@ -20409,7 +20654,7 @@ function parseInvoiceMetadata_(lines){
 function parseVendorOrderPdf_(items){
   const lines = groupTextRows_(items, 4);
   const header = findHeaderColumns_(lines);
-  if (!header) return { vendor: "", vendorRef: "", receivedAt: "", extraCost: 0, groups: [], error: "Could not find a line-item table in this PDF." };
+  if (!header) return { vendor: "", vendorRef: "", receivedAt: "", extraCost: 0, groups: [], error: "Couldn't find a line-item table in this PDF." };
   const meta = parseInvoiceMetadata_(lines);
   const pages = [...new Set(items.map(i => i.page || 1))].sort((a, b) => a - b);
   const headerPage = header.headerLine.page, headerY = header.headerLine.y;
@@ -20525,7 +20770,7 @@ async function showPdfImportModal_(file, onDone){
   try {
     items = await extractPdfItems_(file);
     blanks = (await mnApi_({ action: "getBlanks" })).blanks || [];
-  } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message || "Could not read that PDF.")}</div>`; return; }
+  } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message || "Couldn't read that PDF.")}</div>`; return; }
   const showError = (message) => {
     body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(message)}</div>
       <div style="font-size:12px;color:#777;margin-top:6px;">A scanned (non-text) PDF can't be read — enter the order by hand with Receive order instead.</div>`;
@@ -20592,7 +20837,7 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, onDone, show
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
       <thead><tr style="background:#f0f0f0;font-size:12px;text-align:left;"><th style="padding:5px 6px;"><input type="checkbox" id="piAll" checked></th><th style="padding:5px 6px;">Item</th><th style="padding:5px 6px;">Sizes</th><th style="padding:5px 6px;">Blank</th><th style="padding:5px 6px;">Category ${manageCategoriesBtn_('data-select=".pi-type"')}</th></tr></thead>
       <tbody>${rowsHtml}</tbody></table></div>
-    <div id="piErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="piErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
       <button type="button" class="admin-btn admin-btn-secondary" id="piCancel">Cancel</button>
       <button type="button" class="admin-btn" id="piNext">Next: review &amp; save…</button></div>`;
@@ -20664,7 +20909,7 @@ function pdfLinePlace_(blank, color, size){
 // the admin still sees and can edit every field before Save writes anything.
 async function showReceiveOrderModal(onDone, prefill){
   let blanks = [], cats = [];
-  try { blanks = (await mnApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast(e.message, true); return; }
+  try { blanks = (await mnApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; }
   const books = adminFeatureOn_("bookkeeping");   // off: no paid-from, receipt or R&D / personal parts
   if (books) { try { cats = (await mnApi_({ action: "listExpenseCategories" })).categories || []; } catch (_) {} }
   if (!blanks.length) { showToast("Add a blank first (+ New blank).", true); return; }
@@ -20679,8 +20924,8 @@ async function showReceiveOrderModal(onDone, prefill){
     <div id="roForm"></div>
     <label style="display:block;font-size:12px;font-weight:600;margin:8px 0 2px;">Receipt (optional) — the vendor's invoice, kept so it can be pulled back up at tax time
       <input type="file" id="roReceipt" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf" style="display:block;font-size:12px;margin-top:3px;"></label>
-    <div id="roReceiptNote" style="font-size:12px;color:#555;margin-bottom:6px;"></div>
-    <div id="roError" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+    <div id="roReceiptNote" role="status" style="font-size:12px;color:#555;margin-bottom:6px;"></div>
+    <div id="roError" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="roCancel">Cancel</button>
       <button type="button" id="roSave" class="admin-btn" style="padding:6px 14px;">Record order</button>
@@ -20736,7 +20981,7 @@ async function showBlankHistoryModal(blank, onDone){
         body: JSON.stringify({ action: "getBlankMovements", key: adminKey, blankId: blank.id }) });
       const d = await r.json();
       const body = ov.querySelector("#histBody");
-      if (!r.ok || d.status === "error") { body.textContent = (d && d.message) || "Could not load history."; return; }
+      if (!r.ok || d.status === "error") { body.textContent = (d && d.message) || "Couldn't load history."; return; }
       const costs = adminSeesBlankCosts_();   // Read on Blanks alone: no Unit cost column or Receipt button (the server sends neither)
       body.innerHTML = d.movements.length ? `<table style="border-collapse:collapse;width:100%;font-size:12px;color:#1a1a1a;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:4px 6px;">Date</th><th style="padding:4px 6px;">Color / size</th><th style="padding:4px 6px;">Type</th><th style="padding:4px 6px;text-align:right;">Qty</th>${costs ? `<th style="padding:4px 6px;text-align:right;">Unit cost</th>` : ""}<th style="padding:4px 6px;">Details</th><th style="padding:4px 6px;"></th></tr></thead>
@@ -20751,7 +20996,7 @@ async function showBlankHistoryModal(blank, onDone){
             ${m.voidedAt ? `<div style="color:#b03a2e;">Voided${m.voidReason ? ": " + escapeHtml(m.voidReason) : ""}</div>` : ""}</td>
           <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${!m.voidedAt && VOIDABLE.has(m.kind) ? `<button type="button" class="admin-btn admin-btn-danger" style="padding:2px 6px;font-size:11px;" data-mid="${m.id}" data-need="inventory.blanks:full" data-admin-action="voidBlankMovement_">Void</button>` : ""}${m.voidedAt && VOIDABLE.has(m.kind) ? `<button type="button" class="admin-btn" style="padding:2px 6px;font-size:11px;text-decoration:none;background:#dcfce7;color:#166534;border:1px solid #86efac;" data-mid="${m.id}" data-need="inventory.blanks:edit" title="Make this entry count toward stock and cost again" data-admin-action="restoreBlankMovement_">Undo void</button>` : ""}</td>
         </tr>`; }).join("")}</tbody></table>` : "No movements yet.";
-    } catch (e) { ov.querySelector("#histBody").textContent = "Could not reach the server."; }
+    } catch (e) { ov.querySelector("#histBody").textContent = "Couldn't reach the server."; }
   }
   window.voidBlankMovement_ = async (idStr) => {
     const ans = await confirmModal_({ title: "Void this entry?", text: "It stays in history (struck through) but stops counting toward stock or cost.",
@@ -20762,7 +21007,7 @@ async function showBlankHistoryModal(blank, onDone){
       const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ action: "voidInventoryMovement", key: adminKey, movementId: Number(idStr), reason }) });
       const d = await r.json();
-      if (!r.ok || d.status === "error") { showToast("Void failed: " + ((d && d.message) || "Unknown"), true); return; }
+      if (!r.ok || d.status === "error") { showToast("Couldn't void it: " + ((d && d.message) || "Unknown"), true); return; }
       window._blanksCache = d.blanks || window._blanksCache;
       showToast("Entry voided.");
       await load();
@@ -20817,10 +21062,10 @@ function restockCellHtml_(r){
   const key = escapeHtml(blankRestockKey_(r));
   const why = `Below its reorder point: ${r.suggestedRestock} tops it back up to ${r.reorderPoint} free${r.restockOnOrder ? ` (${r.restockOnOrder} already on order)` : ""}`;
   const st = "background:none;border:none;cursor:pointer;font-size:12px;padding:0 2px;";
-  if (!r.restock) return `<div class="bto-restock" style="font-size:11px;font-weight:400;color:#888;white-space:nowrap;" title="${escapeHtml(why)}">restock left out (keep ${r.reorderPoint})
+  if (!r.restock) return `<div class="bto-restock" style="font-size:11px;font-weight:400;color:var(--ink-soft);white-space:nowrap;" title="${escapeHtml(why)}">restock left out (keep ${r.reorderPoint})
     <button type="button" class="bto-rs-reset" data-key="${key}" style="${st}color:#2563eb;">Add back</button></div>`;
   return `<div class="bto-restock" style="font-size:11px;font-weight:400;color:#92400e;white-space:nowrap;" title="${escapeHtml(why)}">+<input type="number" class="bto-rs-qty" data-key="${key}" min="0" max="5000" step="1" value="${r.restock}" aria-label="Restock to order" style="width:46px;font-size:11px;padding:1px 3px;text-align:right;"> restock (keep ${r.reorderPoint})
-    ${r.restockEdited ? `<button type="button" class="bto-rs-reset" data-key="${key}" title="Back to the suggested ${r.suggestedRestock}" style="${st}color:#2563eb;">↺</button>` : ""}<button type="button" class="bto-rs-skip admin-btn-danger" data-key="${key}" title="Leave the restock out of this order" style="${st}">✕</button></div>`;
+    ${r.restockEdited ? `<button type="button" class="bto-rs-reset" data-key="${key}" title="Back to the suggested ${r.suggestedRestock}" style="${st}color:#2563eb;">↺</button>` : ""}<button type="button" class="bto-rs-skip admin-btn-danger" data-key="${key}" title="Leave the restock out of this order" aria-label="Leave the restock out of this order" style="${st}">✕</button></div>`;
 }
 // Suppliers → rows worth showing (something to order), in blank / color / size order, with totals.
 function blanksToOrderTotals_(report, useStock, includeRestock = true, edits = null){
@@ -20852,15 +21097,15 @@ async function renderBlanksToOrder(app){
   view.restockEdits = view.restockEdits || {};
   app.innerHTML = `
     ${adminPageHead_("Blanks to order")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1180px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:12px;">What to buy from each supplier to make every open order, across all shops: the blank, color and size each order line is linked to, at the blank's current price.
         Lines whose blanks are already ordered or received aren't listed.</div>
       <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-bottom:14px;font-size:13px;">
         <label><input type="checkbox" id="btoStock" ${view.useStock ? "checked" : ""}> Use stock on hand first</label>
         <label><input type="checkbox" id="btoUnpaid" ${view.includeUnpaid ? "checked" : ""}> Include unpaid orders</label>
         <label title="Sizes below their reorder point (Keep on the blank form) are topped back up"><input type="checkbox" id="btoRestock" ${view.includeRestock ? "checked" : ""}> Include restock (reorder points)</label>
-        <button type="button" class="admin-btn" id="btoRefresh" style="padding:5px 12px;">Refresh</button>
-        <span style="display:inline-flex;gap:6px;align-items:center;margin-left:auto;"><select id="btoStartVendor" aria-label="Vendor to start an order for" style="font-size:13px;padding:5px 6px;"><option value="">Start an order for…</option></select>
+        <button type="button" class="admin-btn admin-btn-secondary" id="btoRefresh" style="padding:5px 12px;">Refresh</button>
+        <span style="display:inline-flex;flex-wrap:wrap;max-width:100%;gap:6px;align-items:center;margin-left:auto;"><select id="btoStartVendor" aria-label="Vendor to start an order for" style="font-size:13px;padding:5px 6px;"><option value="">Start an order for…</option></select>
           <button type="button" class="admin-btn" id="btoStartBtn" data-need="inventory.blankorder:edit" style="padding:5px 12px;" title="Build an order for a vendor from scratch — restock and best sellers, up to its free shipping">Get me to free shipping</button></span>
       </div>
       <div id="btoBody"><div class="admin-summary">Loading&hellip;</div></div>
@@ -20879,9 +21124,9 @@ async function renderBlanksToOrder(app){
     // Prices and costs come only to costs.view or Edit here (orders.js getBlanksToOrder): without them the list is what to
     // order and how many — no Price / Cost columns, totals or free-shipping progress worked out from prices that aren't there.
     const costs = adminCan_("costs.view") || adminCan_("inventory.blankorder", "edit");
-    const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;", td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
+    const td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
     const num = "text-align:right;white-space:nowrap;";
-    const stockCols = view.useStock ? `<th style="${th}${num}">Needed</th><th style="${th}${num}">On hand</th>` : "";
+    const stockCols = view.useStock ? `<th class="admin-th" style="${num}">Needed</th><th class="admin-th" style="${num}">On hand</th>` : "";
     const notes = [
       report.unpaidPieces ? `${report.unpaidPieces} piece${report.unpaidPieces === 1 ? "" : "s"} on ${report.unpaidOrders} unpaid order${report.unpaidOrders === 1 ? "" : "s"} ${report.unpaidPieces === 1 ? "is" : "are"} left out — tick “Include unpaid orders” to add ${report.unpaidPieces === 1 ? "it" : "them"}.` : "",
       report.onOrderPieces ? `${report.onOrderPieces} piece${report.onOrderPieces === 1 ? " is" : "s are"} already on a supplier order and not listed.` : "",
@@ -20890,7 +21135,7 @@ async function renderBlanksToOrder(app){
     const supplierHtml = t.suppliers.map((s, si) => `
       <div class="bto-supplier" data-supplier="${escapeHtml(s.vendor)}" style="margin-bottom:22px;">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
-          <h2 style="margin:0;font-size:17px;">${escapeHtml(s.vendor || "No vendor set")}</h2>
+          <h2 class="admin-h2 admin-h-row">${escapeHtml(s.vendor || "No vendor set")}</h2>
           ${s.vendor && costs ? freeShipHeaderHtml_(s, si) : ""}
           <span style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;">${orderableRows_(s).length ? `<button type="button" class="admin-btn bto-order" data-need="inventory.supplierOrders:edit" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Check the supplier's stock and place the order through its web service">Order from ${escapeHtml(s.vendor || "supplier")}…</button>` : ""}
           <button type="button" class="admin-btn bto-copy" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Copy this supplier's list to paste into a spreadsheet or their order form">Copy list</button></span>
@@ -20898,13 +21143,13 @@ async function renderBlanksToOrder(app){
         ${s.vendor ? "" : `<div style="font-size:12px;color:#92400e;margin-bottom:4px;">These blanks have no vendor — set it on the blank (Inventory → Blanks → Edit) to group them by vendor.</div>`}
         ${supplierNotOrderableHtml_(s, supplier)}
         ${brandApprovalNeededHtml_(s.rows)}
-        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
-          <thead><tr><th style="${th}">Blank</th><th style="${th}">Brand</th><th style="${th}">SKU</th><th style="${th}">Color</th><th style="${th}">Size</th>${stockCols}
-            <th style="${th}${num}">To order</th>${costs ? `<th style="${th}${num}">Price</th><th style="${th}${num}">Cost</th>` : ""}</tr></thead>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;">
+          <thead><tr><th class="admin-th">Blank</th><th class="admin-th">Brand</th><th class="admin-th">SKU</th><th class="admin-th">Color</th><th class="admin-th">Size</th>${stockCols}
+            <th class="admin-th" style="${num}">To order</th>${costs ? `<th class="admin-th" style="${num}">Price</th><th class="admin-th" style="${num}">Cost</th>` : ""}</tr></thead>
           <tbody>${s.shown.map(r => `<tr${r.toOrder ? "" : ` class="bto-restock-out" style="opacity:.55;"`}>
-            <td style="${td}">${escapeHtml(r.blank)}${r.brandRule ? ` <span class="bto-brand" title="${escapeHtml(r.brandRule.note || "")}" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#fef3c7;color:#92400e;white-space:nowrap;">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
+            <td style="${td}">${escapeHtml(r.blank)}${r.brandRule ? ` <span class="pill pill-warn bto-brand" title="${escapeHtml(r.brandRule.note || "")}">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
             <td style="${td}">${escapeHtml(r.color || "—")}</td><td style="${td}">${escapeHtml(r.size || "—")}</td>
-            ${view.useStock ? `<td style="${td}${num}">${r.needed}</td><td style="${td}${num}" title="${r.reserved ? r.onHand + " on hand, " + r.reserved + " of them for orders whose blanks are already in" : ""}">${r.free}${r.reserved ? `<span style="color:#888;"> of ${r.onHand}</span>` : ""}</td>` : ""}
+            ${view.useStock ? `<td style="${td}${num}">${r.needed}</td><td style="${td}${num}" title="${r.reserved ? r.onHand + " on hand, " + r.reserved + " of them for orders whose blanks are already in" : ""}">${r.free}${r.reserved ? `<span style="color:var(--ink-soft);"> of ${r.onHand}</span>` : ""}</td>` : ""}
             <td style="${td}${num}font-weight:700;">${r.toOrder}${restockCellHtml_(r)}</td>
             ${costs ? `<td style="${td}${num}">${Number(r.price) > 0 ? money(r.price) : `<span style="color:#b03a2e;" title="This size has no cost on the blank">no price</span>`}</td>
             <td style="${td}${num}">${money(r.cost)}</td>` : ""}</tr>`).join("")}</tbody>
@@ -20956,7 +21201,7 @@ async function renderBlanksToOrder(app){
       if (!await askConfirm_("Cancel this restock order? Its blanks will be suggested again.")) return;
       b.disabled = true;
       try { await hoopApi_({ action: "cancelRestockOrder", id: Number(b.dataset.id) }); showToast("Restock order cancelled."); load(); }
-      catch (e) { b.disabled = false; showToast(e.message || "Couldn't cancel it", true); }
+      catch (e) { b.disabled = false; showToast("Couldn't cancel it: " + ((e && e.message) || "unknown error"), true); }
     });
     wireSupplierOrders_(body, supplier, load);
     body.querySelectorAll(".bto-copy").forEach(b => b.onclick = async () => {
@@ -20983,7 +21228,7 @@ async function renderBlanksToOrder(app){
       if (pick) { const was = pick.value; pick.innerHTML = `<option value="">Start an order for…</option>` + (r.vendors || []).map(v => `<option value="${escapeHtml(v.vendor)}">${escapeHtml(v.vendor)}${v.freeShipping ? " — free " + escapeHtml(freeShipText_(v.freeShipping)) : ""}</option>`).join(""); pick.value = was; }
       draw();
     }
-    catch (e) { body.innerHTML = `<div class="admin-empty">${escapeHtml(e.message || "Could not load the report.")}</div>`; }
+    catch (e) { body.innerHTML = `<div class="admin-empty">${escapeHtml(e.message || "Couldn't load the report.")}</div>`; }
   };
   document.getElementById("btoStock").onchange = (e) => { view.useStock = e.target.checked; draw(); };
   document.getElementById("btoUnpaid").onchange = (e) => { view.includeUnpaid = e.target.checked; load(); };
@@ -21034,7 +21279,7 @@ function restockOrdersHtml_(list){
   const td = "padding:5px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
   return `<div id="btoRestockOrders" style="margin-top:22px;"><h2 style="margin:0 0 4px;font-size:16px;">Restock ordered by hand</h2>
     <div style="font-size:12px;color:#666;margin-bottom:6px;">Recorded from “Get me to free shipping”, so these blanks aren't suggested again while they're on their way. A line stops counting once that blank is received (or after 45 days).</div>
-    <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>
+    <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;"><tbody>
     ${list.map(o => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(o.createdAt))}</td><td style="${td}">${escapeHtml(o.vendor)}${o.reference ? ` · <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(o.reference)}</span>` : ""}</td>
       <td style="${td}">${o.lines.length} line${o.lines.length === 1 ? "" : "s"}, ${o.pieces} piece${o.pieces === 1 ? "" : "s"}${o.waiting ? "" : ` <span style="color:#166534;">· received</span>`}</td>
       <td style="${td}text-align:right;"><button type="button" class="admin-btn bto-rso-cancel admin-btn-danger" data-need="inventory.blankorder:full" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Cancel</button></td></tr>`).join("")}
@@ -21114,7 +21359,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     <div style="font-size:13px;color:#555;margin-bottom:10px;">${fs ? `${escapeHtml(vendor)} ships free ${escapeHtml(freeShipText_(fs))}.` : `${escapeHtml(vendor)} has no free shipping set — set it on Blanks to order (Set free shipping…), or use this window to build an order list.`}
       Suggestions: sizes below their reorder point first, then your best sellers from this vendor against what's free. Change any quantity or untick a line.</div>
     <div id="fsLines" style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;max-height:44vh;overflow-y:auto;"></div>
-    <div id="fsNote" style="font-size:12px;color:#92400e;margin-top:6px;"></div>
+    <div id="fsNote" role="status" style="font-size:12px;color:#92400e;margin-top:6px;"></div>
     <div style="border:1px solid #e5e7eb;border-radius:6px;padding:10px;margin-top:10px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;">
         <strong style="font-size:13px;">+ Add item</strong>
@@ -21140,9 +21385,9 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     $("fsTally").innerHTML = `Order ${escapeHtml(goal)}${pr ? (pr.met ? ` — <span style="color:#166534;">Free shipping ✓</span>` : ` — <span style="color:#92400e;">${escapeHtml(pr.label)}</span>`) : ""}`;
   };
   const drawLines = () => {
-    const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;position:sticky;top:0;", td = "padding:5px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
-    $("fsLines").innerHTML = lines.length ? `<table style="width:100%;border-collapse:collapse;"><thead><tr><th style="${th}"></th><th style="${th}">Blank</th><th style="${th}">SKU</th><th style="${th}">Color</th><th style="${th}">Size</th>
-      <th style="${th}text-align:right;">Qty</th><th style="${th}text-align:right;">Price</th><th style="${th}text-align:right;">Total</th><th style="${th}">Why</th></tr></thead><tbody>
+    const td = "padding:5px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
+    $("fsLines").innerHTML = lines.length ? `<table style="width:100%;border-collapse:collapse;"><thead><tr><th class="admin-th" style="position:sticky;top:0;background:var(--surface);"></th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Blank</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">SKU</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Color</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Size</th>
+      <th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Qty</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Price</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Total</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Why</th></tr></thead><tbody>
       ${lines.map(l => `<tr data-fs-line="${l.id}" style="${l.on ? "" : "opacity:.5;"}">
         <td style="${td}">${l.kind === "base" ? "" : `<input type="checkbox" class="fs-on" data-id="${l.id}" ${l.on ? "checked" : ""} aria-label="Include">`}</td>
         <td style="${td}">${escapeHtml(l.blank)}${l.newBlank ? ` <span style="font-size:11px;background:#dbeafe;color:#1e40af;padding:1px 5px;border-radius:3px;">New blank</span>` : ""}</td>
@@ -21150,7 +21395,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
         <td style="${td}text-align:right;">${l.kind === "base" ? l.qty : `<input type="number" class="fs-qty" data-id="${l.id}" min="1" max="5000" step="1" value="${l.qty}" style="width:64px;text-align:right;" ${l.on ? "" : "disabled"}>`}</td>
         <td style="${td}text-align:right;">${l.price ? money(l.price) : `<span style="color:#b03a2e;">no price</span>`}</td>
         <td style="${td}text-align:right;" data-fs-total>${money(l.price * l.qty)}</td>
-        <td style="${td}font-size:12px;color:#555;">${l.kind === "base" ? `<span style="color:#888;">Already in the order</span>${l.reason ? " · " + escapeHtml(l.reason) : ""}` : escapeHtml(l.reason || "")}</td></tr>`).join("")}</tbody></table>`
+        <td style="${td}font-size:12px;color:#555;">${l.kind === "base" ? `<span style="color:var(--ink-soft);">Already in the order</span>${l.reason ? " · " + escapeHtml(l.reason) : ""}` : escapeHtml(l.reason || "")}</td></tr>`).join("")}</tbody></table>`
       : `<div class="admin-empty" style="padding:14px;">Nothing yet — add items below.</div>`;
     // A tick or a quantity updates that row and the tally — no redraw, so the list doesn't jump.
     $("fsLines").querySelectorAll(".fs-on").forEach(cb => cb.onchange = () => {
@@ -21181,7 +21426,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     drawLines(); drawTally();
     const row = $("fsLines").querySelector(`[data-fs-line="${have ? have.id : n - 1}"]`); if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
   };
-  const foundRow = (c, i, other) => `<tr><td style="padding:4px 6px;font-size:13px;">${escapeHtml(c.blank)}${other ? ` <span style="font-size:11px;color:#888;">(${escapeHtml(c.vendor || "no vendor")})</span>` : ""}</td>
+  const foundRow = (c, i, other) => `<tr><td style="padding:4px 6px;font-size:13px;">${escapeHtml(c.blank)}${other ? ` <span style="font-size:11px;color:var(--ink-soft);">(${escapeHtml(c.vendor || "no vendor")})</span>` : ""}</td>
     <td style="padding:4px 6px;font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(c.sku || "")}</td><td style="padding:4px 6px;font-size:13px;">${escapeHtml(c.color || "—")}</td><td style="padding:4px 6px;font-size:13px;">${escapeHtml(c.size || "—")}</td>
     <td style="padding:4px 6px;font-size:13px;text-align:right;">${Number(c.price) > 0 ? money(c.price) : "—"}</td>
     <td style="padding:4px 6px;font-size:12px;color:#666;text-align:right;">${c.onHand != null ? `${c.onHand} on hand` : ""}</td>
@@ -21206,7 +21451,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     }
     found = found.slice(0, 40);
     $("fsFound").innerHTML = found.length ? `<div style="max-height:200px;overflow-y:auto;"><table style="width:100%;border-collapse:collapse;"><tbody>${found.map((c, i) => foundRow(c, i, other)).join("")}</tbody></table></div>`
-      : `<div style="font-size:12px;color:#888;">No blank on file matches${connIds.length ? ` — try Look up on ${escapeHtml(vendor)} for a style # that isn't a blank yet` : ""}.</div>`;
+      : `<div style="font-size:12px;color:var(--ink-soft);">No blank on file matches${connIds.length ? ` — try Look up on ${escapeHtml(vendor)} for a style # that isn't a blank yet` : ""}.</div>`;
     $("fsFound").querySelectorAll(".fs-add").forEach(b => b.onclick = () => {
       const c = found[Number(b.dataset.i)], q2 = Math.floor(Number($("fsFound").querySelector(`.fs-add-qty[data-i="${b.dataset.i}"]`).value)) || 1;
       addLine(c, Math.max(1, Math.min(5000, q2)));
@@ -21233,7 +21478,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
         <input type="number" id="fsLkQty" min="1" max="5000" value="1" style="width:60px;text-align:right;" aria-label="Quantity">
         <span id="fsLkPrice" style="color:#555;"></span>
         <button type="button" class="admin-btn" id="fsLkAdd" style="padding:3px 10px;font-size:12px;">Add</button></div>
-      <div style="font-size:12px;color:#888;margin-top:4px;">It becomes a blank (that color, linked to ${escapeHtml(vendor)}) when you continue.</div>`;
+      <div style="font-size:12px;color:var(--ink-soft);margin-top:4px;">It becomes a blank (that color, linked to ${escapeHtml(vendor)}) when you continue.</div>`;
     const showPrice = () => { const v = priceFor($("fsLkColor").value, $("fsLkSize").value); $("fsLkPrice").textContent = v ? money(v) : "no price"; };
     $("fsLkColor").onchange = showPrice; $("fsLkSize").onchange = showPrice; showPrice();
     $("fsLkAdd").onclick = () => {
@@ -21292,7 +21537,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
       await hoopApi_({ action: "recordRestockOrder", vendor, reference: ref, lines: lines_ });
       showToast(`Recorded — ${lines_.reduce((k, l) => k + l.qty, 0)} pieces of restock on order from ${vendor}.`);
       close(); ctx.onDone && ctx.onDone();
-    } catch (e) { showToast(e.message || "Couldn't record it", true); }
+    } catch (e) { showToast("Couldn't record it: " + ((e && e.message) || "unknown error"), true); }
   };
   // Continue to order: a vendor whose blanks link to a connection that takes orders (admin).
   const orderBtn = $("fsOrder");
@@ -21302,7 +21547,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     orderBtn.onclick = async () => {
       if (!on().length) { showToast("Nothing ticked.", true); return; }
       orderBtn.disabled = true;
-      try { await makeNewBlanks(); } catch (e) { orderBtn.disabled = false; showToast(e.message, true); return; }
+      try { await makeNewBlanks(); } catch (e) { orderBtn.disabled = false; showToast("Couldn't make the new blanks: " + e.message, true); return; }
       const rows = on().map(l => l.kind === "base" ? { ...l.r } : { blankId: l.blankId, blank: l.blank, sku: l.sku, color: l.color, size: l.size, needed: 0, reserved: 0, onHand: 0,
         price: l.price, vendorPrice: l.price, vendorConnectionId: l.vendorConnectionId || connIds[0], orders: [], items: [], toOrder: l.qty, restock: l.qty });
       close();
@@ -21319,15 +21564,15 @@ function catalogDriftPill_(o){
   const d = o.catalogDrift || [];
   if (!d.length) return "";
   const tip = d.map(x => `${x.name || "A line"}: ${x.problems.join("; ")}`).join("\n") + "\n\nFix: Edit items → Update from catalog (or pick the graphic on the line).";
-  return ` <span class="catalog-drift" title="${escapeHtml(tip)}" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;white-space:nowrap;">⚠ Check line${d.length === 1 ? "" : "s"} — doesn't match catalog</span>`;
+  return ` <span class="pill pill-warn catalog-drift" title="${escapeHtml(tip)}" style="border:1px solid #f59e0b;">⚠ Check line${d.length === 1 ? "" : "s"} — doesn't match catalog</span>`;
 }
 
 // ---- Brand rules (migrations/0075): restricted brands and the supplier's logo approvals ----
 // An order's large quantities of a restricted brand (order.brandReview, from the loaders): a pill per style.
 function brandReviewPills_(o){
   return (o.brandReview || []).map(b => b.approved
-    ? ` <span title="The supplier's logo approval is on file for ${escapeHtml(b.brand)}" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#f3f4f6;color:#555;white-space:nowrap;">✓ ${escapeHtml(b.brand)} approved</span>`
-    : ` <span class="brand-review" title="${b.pieces} pieces of ${escapeHtml(b.blank)} — ${escapeHtml(b.brand)} needs the supplier's logo approval for ${b.threshold}+ (add it on the product)" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#fee2e2;color:#b03a2e;white-space:nowrap;">⚠ Supplier review: ${escapeHtml(b.brand)} ${escapeHtml(b.style)} ×${b.pieces}</span>`).join("");
+    ? ` <span class="pill pill-off" title="The supplier's logo approval is on file for ${escapeHtml(b.brand)}">✓ ${escapeHtml(b.brand)} approved</span>`
+    : ` <span class="pill pill-bad brand-review" title="${b.pieces} pieces of ${escapeHtml(b.blank)} — ${escapeHtml(b.brand)} needs the supplier's logo approval for ${b.threshold}+ (add it on the product)">⚠ Supplier review: ${escapeHtml(b.brand)} ${escapeHtml(b.style)} ×${b.pieces}</span>`).join("");
 }
 // Under a supplier's table on Blanks to order: styles whose to-order pieces reach their brand's large quantity
 // without an approval for every product they're for.
@@ -21353,9 +21598,9 @@ async function loadBrandApprovalBox_(orgId, product, brands){
   const draw = () => {
     box.innerHTML = `<div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 12px;margin-top:8px;background:#fff;color:#111;font-size:13px;">
       <b>Supplier logo approval</b> <span style="color:#666;">(${brands.map(escapeHtml).join(", ")})</span>
-      ${approvals.length ? `<ul style="margin:6px 0 0 18px;">${approvals.map(a => `<li class="ba-item"><span style="${a.revokedAt ? "color:#888;text-decoration:line-through;" : ""}">${escapeHtml(a.brand)} — approved ${escapeHtml(adminDate_(a.approvedOn))}${a.maxQty != null ? `, up to ${a.maxQty}` : ", any quantity"}${a.note ? ` · ${escapeHtml(a.note)}` : ""}</span>
+      ${approvals.length ? `<ul style="margin:6px 0 0 18px;">${approvals.map(a => `<li class="ba-item"><span style="${a.revokedAt ? "color:var(--ink-soft);text-decoration:line-through;" : ""}">${escapeHtml(a.brand)} — approved ${escapeHtml(adminDate_(a.approvedOn))}${a.maxQty != null ? `, up to ${a.maxQty}` : ", any quantity"}${a.note ? ` · ${escapeHtml(a.note)}` : ""}</span>
         <button type="button" class="admin-btn ba-view" data-key="${escapeHtml(a.fileKey)}" style="padding:1px 7px;font-size:11px;">📎 View</button>
-        ${a.revokedAt ? `<span style="color:#888;"> revoked ${escapeHtml(adminDate_(a.revokedAt))}${a.revokeNote ? ": " + escapeHtml(a.revokeNote) : ""}</span>` : canEdit ? `<button type="button" class="admin-btn ba-revoke admin-btn-danger" data-need="catalog.brandApprovals:full" data-id="${a.id}" style="padding:1px 7px;font-size:11px;">Revoke…</button>` : ""}</li>`).join("")}</ul>`
+        ${a.revokedAt ? `<span style="color:var(--ink-soft);"> revoked ${escapeHtml(adminDate_(a.revokedAt))}${a.revokeNote ? ": " + escapeHtml(a.revokeNote) : ""}</span>` : canEdit ? `<button type="button" class="admin-btn ba-revoke admin-btn-danger" data-need="catalog.brandApprovals:full" data-id="${a.id}" style="padding:1px 7px;font-size:11px;">Revoke…</button>` : ""}</li>`).join("")}</ul>`
         : `<div style="color:#b03a2e;margin-top:4px;">None on file — a large order of this product can't be ordered from the supplier here until it's added (verify the logo with the supplier).</div>`}
       ${canEdit ? `<button type="button" class="admin-btn" id="baAdd" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ Add approval…</button>` : ""}</div>`;
     box.querySelectorAll(".ba-view").forEach(b => b.onclick = () => expViewReceipt_(b.dataset.key));
@@ -21364,7 +21609,7 @@ async function loadBrandApprovalBox_(orgId, product, brands){
       if (!ans.ok) return;
       const note = ans.reason;
       try { await hoopApi_({ action: "revokeBrandApproval", id: Number(b.dataset.id), note }); approvals = await load(); draw(); showToast("Approval revoked."); }
-      catch (e) { showToast(e.message, true); }
+      catch (e) { showToast("Couldn't revoke the approval: " + e.message, true); }
     });
     const add = box.querySelector("#baAdd");
     if (add) add.onclick = () => showBrandApprovalModal_(orgId, product, brands, async () => { approvals = await load(); draw(); });
@@ -21379,12 +21624,12 @@ async function showBrandApprovalModal_(orgId, product, brands, onDone){
     <label style="display:block;margin-bottom:8px;">Brand <select id="baBrand">${brands.map(b => `<option>${escapeHtml(b)}</option>`).join("")}</select></label>
     <label style="display:block;margin-bottom:8px;">The supplier's approval (required — a PDF of the email, or a picture of it)<br><input type="file" id="baFile" accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>
     <label style="display:block;margin-bottom:8px;">Approved on <input type="date" id="baDate" value="${today}" max="${today}"></label>
-    <label style="display:block;margin-bottom:8px;">Approved up to <input type="number" id="baMax" min="1" step="1" style="width:90px;"> pieces <span style="color:#888;">(blank = any quantity)</span></label>
+    <label style="display:block;margin-bottom:8px;">Approved up to <input type="number" id="baMax" min="1" step="1" style="width:90px;"> pieces <span style="color:var(--ink-soft);">(blank = any quantity)</span></label>
     <label style="display:block;margin-bottom:8px;">Note <input id="baNote" maxlength="500" style="width:100%;box-sizing:border-box;" placeholder="e.g. which supplier, who there, which logo"></label>
     ${others.length ? `<details style="margin-bottom:8px;"><summary>Same logo on other products of this shop? (${others.length})</summary>
       <div style="max-height:160px;overflow:auto;margin-top:4px;">${others.map(p => `<label class="pick-row" style="display:block;"><input type="checkbox" class="baOther" value="${escapeHtml(p.productId)}"> ${escapeHtml(p.name)}</label>`).join("")}</div></details>` : ""}
-    <div id="baErr" style="color:#b03a2e;min-height:18px;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="baCancel">Cancel</button><button type="button" class="admin-btn" id="baSave">Save approval</button></div></div>`, 560);
+    <div id="baErr" role="alert" style="color:#b03a2e;min-height:18px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="baCancel">Cancel</button><button type="button" class="admin-btn" id="baSave">Save approval</button></div></div>`, 560, { guard: true });
   ov.querySelector("#baCancel").onclick = close;
   ov.querySelector("#baSave").onclick = async () => {
     const err = ov.querySelector("#baErr"), btn = ov.querySelector("#baSave");
@@ -21467,8 +21712,8 @@ async function showPriceImpact_(rules, opts){
       if (changes) (a > r.before ? up++ : down++);
       if (only && !changes) continue;
       if (r.blank !== last) { last = r.blank; html += `<tr class="pi-blank"><th colspan="${canApply ? 7 : 6}" style="text-align:left;padding:8px 6px 3px;background:#f8fafc;">${escapeHtml(r.blank)}${r.brand ? ` <span style="color:#666;font-weight:400;">· ${escapeHtml(r.brand)}</span>` : ""}</th></tr>`; }
-      html += `<tr class="pi-row">${canApply ? `<td style="padding:3px 6px;width:22px;">${changes ? `<input type="checkbox" class="pi-pick" data-k="${escapeHtml(keyOf(r))}"${unticked.has(keyOf(r)) ? "" : " checked"} aria-label="Apply this price">` : ""}</td>` : ""}<td style="padding:3px 6px;">${escapeHtml(r.shop)}</td><td style="padding:3px 6px;">${escapeHtml(r.product)}</td><td style="padding:3px 6px;">${escapeHtml(r.what)} <span style="color:#888;font-size:11px;">MAP ${money(r.map)}</span></td>
-        <td class="pi-before" style="padding:3px 6px;text-align:right;">${money(r.before)}</td><td class="pi-after" style="padding:3px 6px;text-align:right;${changes ? `font-weight:700;color:${a > r.before ? "#166534" : "#b03a2e"};` : ""}">${money(a)}</td><td class="pi-change" style="padding:3px 6px;text-align:right;${changes ? `color:${a > r.before ? "#166534" : "#b03a2e"};` : "color:#888;"}">${a == null ? "—" : changes ? (a > r.before ? "+" : "−") + adminMoney_(Math.abs(a - r.before)) : "$0.00"}</td></tr>`;
+      html += `<tr class="pi-row">${canApply ? `<td style="padding:3px 6px;width:22px;">${changes ? `<input type="checkbox" class="pi-pick" data-k="${escapeHtml(keyOf(r))}"${unticked.has(keyOf(r)) ? "" : " checked"} aria-label="Apply this price">` : ""}</td>` : ""}<td style="padding:3px 6px;">${escapeHtml(r.shop)}</td><td style="padding:3px 6px;">${escapeHtml(r.product)}</td><td style="padding:3px 6px;">${escapeHtml(r.what)} <span style="color:var(--ink-soft);font-size:11px;">MAP ${money(r.map)}</span></td>
+        <td class="pi-before" style="padding:3px 6px;text-align:right;">${money(r.before)}</td><td class="pi-after" style="padding:3px 6px;text-align:right;${changes ? `font-weight:700;color:${a > r.before ? "#166534" : "#b03a2e"};` : ""}">${money(a)}</td><td class="pi-change" style="padding:3px 6px;text-align:right;${changes ? `color:${a > r.before ? "#166534" : "#b03a2e"};` : "color:var(--ink-soft);"}">${a == null ? "—" : changes ? (a > r.before ? "+" : "−") + adminMoney_(Math.abs(a - r.before)) : "$0.00"}</td></tr>`;
     }
     body.querySelector("#piSummary").textContent = rows.length ? `${rows.length} price${rows.length === 1 ? "" : "s"} on blanks with a MAP: ${up} would go up, ${down} would go down.` : "";
     const apply = body.querySelector("#piApply");
@@ -21485,7 +21730,7 @@ async function showPriceImpact_(rules, opts){
       <div style="font-size:12px;color:#666;margin-bottom:6px;">Change the rule here to see the effect — After is MAP + the rule (a brand's own rule, else the general one). Prices aren't changed by this window.</div>
       <label class="pi-gen" style="display:block;margin-bottom:6px;">General: MAP + ${unitPick_("piGen", edit.priceRule, "")}</label>
       ${brands.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px 18px;">${brands.map(b => `<label class="pi-brand" data-brand="${escapeHtml(b)}" style="white-space:nowrap;">${escapeHtml(b)}: MAP + ${unitPick_("", brandRule(b) || { add: null }, "")}</label>`).join("")}</div>
-        <div style="font-size:11px;color:#888;margin-top:4px;">A brand left blank uses the general rule.</div>` : ""}
+        <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">A brand left blank uses the general rule.</div>` : ""}
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
       <span id="piSummary" style="font-size:12px;color:#555;"></span>
@@ -21495,9 +21740,9 @@ async function showPriceImpact_(rules, opts){
     <div style="max-height:52vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:12px;">
       <thead><tr style="position:sticky;top:0;background:#f0f0f0;">${canApply ? `<th style="padding:5px 6px;"><input type="checkbox" id="piAll" checked aria-label="Tick every price that would change"></th>` : ""}<th style="text-align:left;padding:5px 6px;">Shop</th><th style="text-align:left;padding:5px 6px;">Product</th><th style="text-align:left;padding:5px 6px;">Size</th><th style="text-align:right;padding:5px 6px;">Before</th><th style="text-align:right;padding:5px 6px;">After</th><th style="text-align:right;padding:5px 6px;">Change</th></tr></thead>
       <tbody id="piTable"></tbody></table></div>
-    ${noMap ? `<div style="font-size:11px;color:#888;margin-top:4px;">${noMap} price${noMap === 1 ? "" : "s"} on blanks with no MAP aren't listed — the rule doesn't apply to them.</div>` : ""}
+    ${noMap ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">${noMap} price${noMap === 1 ? "" : "s"} on blanks with no MAP aren't listed — the rule doesn't apply to them.</div>` : ""}
     <div id="piDone" style="font-size:12px;margin-top:8px;"></div>
-    ${canApply ? `<div id="piRuleNote" style="font-size:12px;color:#555;margin-top:6px;"></div>` : ""}
+    ${canApply ? `<div id="piRuleNote" role="status" style="font-size:12px;color:#555;margin-top:6px;"></div>` : ""}
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap;">
       <button type="button" class="admin-btn admin-btn-secondary" id="piClose">Close</button>
       ${opts.canEdit ? `<button type="button" class="admin-btn admin-btn-secondary" id="piSave">Save this rule</button>` : ""}
@@ -21546,10 +21791,10 @@ async function showPriceImpact_(rules, opts){
       body.querySelectorAll(".pi-publish").forEach(b => b.onclick = async () => {
         b.disabled = true;
         try { const pr = await hoopApi_({ action: "publish", org: b.dataset.org }); takePublishState_(pr.publishState); b.textContent = `✓ ${shopName(b.dataset.org)} published`; }
-        catch (e) { b.disabled = false; showToast(e.message, true); }
+        catch (e) { b.disabled = false; showToast("Couldn't publish: " + e.message, true); }
       });
       if (typeof drawPublishStates_ === "function") try { drawPublishStates_(); } catch (e) {}
-    } catch (e) { showToast(e.message, true); drawTable(); }
+    } catch (e) { showToast("Couldn't apply the prices: " + e.message, true); drawTable(); }
   };
   body.querySelector("#piClose").onclick = close;
   const save = body.querySelector("#piSave");
@@ -21558,7 +21803,7 @@ async function showPriceImpact_(rules, opts){
     try {
       const savedNow = await saveChangedRules_();
       showToast("Price rule saved."); close(); if (opts.onSaved) opts.onSaved(savedNow);
-    } catch (e) { save.disabled = false; showToast(e.message, true); }
+    } catch (e) { save.disabled = false; showToast("Couldn't save the price rule: " + e.message, true); }
   };
   drawTable();
 }
@@ -21574,7 +21819,7 @@ async function renderBrandRules(app){
   adminSetHash("brandrules");
   document.title = adminTitle_("Brand rules");
   app.innerHTML = `${adminPageHead_("Brand rules")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1040px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:12px;">Your price rule over MAP, and the brands suppliers restrict — <b>verify each with the supplier you buy it from</b>. Most can only be sold decorated, and a large order needs the supplier's logo approval. A product linked to one of these blanks is flagged; an order — or an order placed with a supplier from Blanks to order — with a <b>large</b> number of one style needs the supplier's logo approval on the product. Ordering from the supplier here is blocked until it's on file; an admin can override that, with a reason.</div>
       <div id="brBody">Loading…</div></div>`;
   const body = document.getElementById("brBody");
@@ -21612,7 +21857,7 @@ async function renderBrandRules(app){
           <td data-label="Note" style="padding:4px;"><input class="br-note" value="${escapeHtml(b.note || "")}" style="width:100%;min-width:180px;" ${dis}></td>
           <td style="padding:4px;">${canEdit ? `<button type="button" class="admin-btn br-del admin-btn-danger" data-i="${i}" style="padding:2px 8px;font-size:12px;">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
       ${canEdit ? `<div style="display:flex;gap:8px;margin-top:12px;"><button type="button" class="admin-btn admin-btn-secondary" id="brAdd">+ Add brand</button><button type="button" class="admin-btn" id="brSave">Save</button></div>` : `<div style="color:#666;margin-top:10px;font-size:12px;">Only an admin can change these.</div>`}`;
-    body.querySelector("#brImpact").onclick = () => showPriceImpact_(canEdit ? read() : rules, { canEdit, onSaved: (saved) => { rules = saved; draw(); } });
+    body.querySelector("#brImpact").onclick = () => showPriceImpact_(canEdit ? read() : rules, { canEdit, onSaved: (saved) => { rules = saved; draw(); window._prodFormDirty = false; } });
     if (!canEdit) return;
     const read = () => ({ largeQty: Number(body.querySelector("#brQty").value), concerns: body.querySelector("#brConcerns").value.split("\n").map(x => x.trim()).filter(Boolean),
       brands: [...body.querySelectorAll(".br-row")].map(tr => ({ brand: tr.querySelector(".br-brand").value.trim(), largeQty: tr.querySelector(".br-qty").value === "" ? null : Number(tr.querySelector(".br-qty").value),
@@ -21625,11 +21870,14 @@ async function renderBrandRules(app){
     body.querySelector("#brAdd").onclick = () => { rules = read(); rules.brands.push({ brand: "", largeQty: null, mustDecorate: true, largeNeedsApproval: true, exceptCategories: [], note: "" }); draw(); };
     body.querySelector("#brSave").onclick = async () => {
       const btn = body.querySelector("#brSave"); btn.disabled = true;
-      try { rules = (await hoopApi_({ action: "updateBrandRules", rules: read() })).rules; draw(); showToast("Brand rules saved."); }
-      catch (e) { btn.disabled = false; showToast(e.message, true); }
+      try { rules = (await hoopApi_({ action: "updateBrandRules", rules: read() })).rules; draw(); window._prodFormDirty = false; showToast("Brand rules saved."); }
+      catch (e) { btn.disabled = false; showToast("Couldn't save the brand rules: " + e.message, true); }
     };
   };
   draw();
+  // Typed but not saved: leaving the page asks first (the leave guard, watchPageDirty_). Save clears it; a brand added
+  // or removed (redrawn from what was typed) is a change too.
+  if (canEdit) watchPageDirty_(body, "#brAdd, #brPAdd, .br-del, .br-pdel");
 }
 
 // ---- Ordering blanks from a supplier (migrations/0072) — admin only, the server refuses anyone else ----
@@ -21662,20 +21910,20 @@ function supplierNotOrderableHtml_(block, ctx){
 const SUPPLIER_ORDER_STATUS_ = { sending: "Sending…", placed: "Placed", failed: "Refused", unknown: "No answer — check the supplier's site" };
 // The "Orders placed with suppliers" list under Blanks to order.
 function supplierOrdersHtml_(orders){
-  const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;", td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
+  const td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
   const rows = (orders || []).map(o => {
     const pieces = (o.lines || []).reduce((n, l) => n + (Number(l.qty) || 0), 0);
     const ships = (o.shipments || []).map(s => `${escapeHtml(s.carrier)} ${escapeHtml(s.trackingNumber)}${s.deliveredAt ? " · delivered" : s.status ? " · " + escapeHtml(s.status.toLowerCase().replace(/_/g, " ")) : ""}`).join("<br>");
     const color = o.cancelledAt ? "#555" : o.status === "placed" ? "#166534" : o.status === "sending" ? "#555" : "#b03a2e";
     const statusText = o.cancelledAt ? `Cancelled at the supplier ${adminDate_(o.cancelledAt)}` : (SUPPLIER_ORDER_STATUS_[o.status] || o.status);
     return `<tr class="so-row" data-id="${o.id}">
-      <td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(o.poNumber)}${o.environment === "test" ? ` <span style="font-size:10px;background:#fef3c7;color:#92400e;padding:1px 5px;border-radius:3px;">TEST</span>` : ""}</td>
+      <td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(o.poNumber)}${o.environment === "test" ? ` <span class="pill pill-warn">TEST</span>` : ""}</td>
       <td style="${td}">${escapeHtml(adminDate_(o.placedAt || o.createdAt))}</td>
       <td style="${td}">${escapeHtml(o.vendor)}</td>
       <td style="${td}">${(o.lines || []).length} line${(o.lines || []).length === 1 ? "" : "s"} · ${pieces} pc</td>
       <td style="${td}text-align:right;">${o.total == null ? "—" : adminMoney_(Number(o.total))}</td>
       <td style="${td}color:${color};">${escapeHtml(statusText)}${o.cancelledAt && o.cancelNote ? `<div style="font-size:11px;color:#555;">${escapeHtml(o.cancelNote)}</div>` : ""}${o.error && !o.cancelledAt ? `<div style="font-size:11px;color:#7f1d1d;">${escapeHtml(o.error)}</div>` : ""}</td>
-      <td style="${td}font-size:12px;">${ships || (o.status === "placed" && !o.cancelledAt ? `<span style="color:#888;">none yet</span>` : "")}</td>
+      <td style="${td}font-size:12px;">${ships || (o.status === "placed" && !o.cancelledAt ? `<span style="color:var(--ink-soft);">none yet</span>` : "")}</td>
       <td style="${td}white-space:nowrap;">
         ${o.status === "placed" && !o.cancelledAt ? `<button data-need="inventory.supplierOrders:edit" type="button" class="admin-btn so-check" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Check shipments</button>
           <button data-need="inventory.blanks:edit" type="button" class="admin-btn so-receive" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Receive…</button>` : ""}
@@ -21685,12 +21933,12 @@ function supplierOrdersHtml_(orders){
   }).join("");
   return `<div id="btoSupplierOrders" style="margin-top:26px;">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
-      <h2 style="margin:0;font-size:17px;">Orders placed with suppliers</h2>
+      <h2 class="admin-h2 admin-h-row">Orders placed with suppliers</h2>
       ${(orders || []).some(o => o.status === "placed") ? `<button data-need="inventory.supplierOrders:edit" type="button" class="admin-btn so-check-all" style="padding:3px 10px;font-size:12px;">Check all for shipments</button>` : ""}
     </div>
     <div style="font-size:12px;color:#666;margin-bottom:6px;">Placed from this screen. Tracking numbers the supplier reports are added to the blank shipments each morning (or with Check shipments), and followed to delivery.</div>
-    ${rows ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
-      <thead><tr><th style="${th}">PO</th><th style="${th}">Date</th><th style="${th}">Supplier</th><th style="${th}">Lines</th><th style="${th}text-align:right;">Total</th><th style="${th}">Status</th><th style="${th}">Shipments</th><th style="${th}"></th></tr></thead>
+    ${rows ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;">
+      <thead><tr><th class="admin-th">PO</th><th class="admin-th">Date</th><th class="admin-th">Supplier</th><th class="admin-th">Lines</th><th class="admin-th" style="text-align:right;">Total</th><th class="admin-th">Status</th><th class="admin-th">Shipments</th><th class="admin-th"></th></tr></thead>
       <tbody>${rows}</tbody></table></div>` : `<div class="admin-empty">No orders placed from here yet.</div>`}
   </div>`;
 }
@@ -21713,7 +21961,7 @@ function wireSupplierOrders_(root, ctx, reload){
       const errs = (r.errors || []).map(e => `${e.poNumber}: ${e.message}`);
       showToast(r.added ? `Found ${r.added} new shipment${r.added === 1 ? "" : "s"}.` : errs.length ? "Couldn't check: " + errs[0] : "No new shipments yet.", !!errs.length && !r.added);
       reload();
-    } catch (e) { btn.disabled = false; showToast(e.message || "Couldn't check", true); }
+    } catch (e) { btn.disabled = false; showToast("Couldn't check: " + ((e && e.message) || "unknown error"), true); }
   };
   root.querySelectorAll(".so-check").forEach(b => b.onclick = () => check(b, b.dataset.id));
   const all = root.querySelector(".so-check-all");
@@ -21732,7 +21980,7 @@ function wireSupplierOrders_(root, ctx, reload){
       const r = await hoopApi_({ action: "cancelSupplierOrder", id: o.id, note });
       showToast(`Order ${o.poNumber} marked cancelled — ${r.unmarked} order line${r.unmarked === 1 ? "" : "s"} back on the list.`);
       reload();
-    } catch (e) { b.disabled = false; showToast(e.message || "Couldn't mark it cancelled", true); }
+    } catch (e) { b.disabled = false; showToast("Couldn't mark it cancelled: " + ((e && e.message) || "unknown error"), true); }
   });
   root.querySelectorAll(".so-retry").forEach(b => b.onclick = async () => {
     const o = find(b.dataset.id);
@@ -21775,7 +22023,7 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
       <div id="soShipTo" style="font-size:12px;color:#555;flex:1;min-width:200px;"></div>
     </div>
     <div id="soBrand" style="font-size:13px;margin-top:10px;"></div>
-    <div id="soMsg" style="font-size:13px;margin-top:10px;"></div>
+    <div id="soMsg" role="status" style="font-size:13px;margin-top:10px;"></div>
     <div id="soFree" style="font-size:13px;margin-top:8px;"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
       <strong id="soTotal"></strong>
@@ -21800,10 +22048,10 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
       + (plan && plan.orderHelp ? `<div style="font-size:12px;color:#555;margin-top:4px;">${escapeHtml(plan.orderHelp)}</div>` : "");
   };
   const drawLines = () => {
-    const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;position:sticky;top:0;", td = "padding:5px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
+    const td = "padding:5px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
     const byKey = new Map(((plan && plan.lines) || []).map(p => [keyOf(p), p]));
-    $("soLines").innerHTML = `<table style="width:100%;border-collapse:collapse;"><thead><tr><th style="${th}"></th><th style="${th}">Blank</th><th style="${th}">Style</th><th style="${th}">Color</th><th style="${th}">Size</th>
-      <th style="${th}text-align:right;">Qty</th><th style="${th}text-align:right;">In stock</th><th style="${th}text-align:right;">Price</th><th style="${th}text-align:right;">Cost</th><th style="${th}">Notes</th></tr></thead><tbody>
+    $("soLines").innerHTML = `<table style="width:100%;border-collapse:collapse;"><thead><tr><th class="admin-th" style="position:sticky;top:0;background:var(--surface);"></th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Blank</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Style</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Color</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Size</th>
+      <th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Qty</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">In stock</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Price</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);text-align:right;">Cost</th><th class="admin-th" style="position:sticky;top:0;background:var(--surface);">Notes</th></tr></thead><tbody>
       ${lines.map(l => {
         const p = stale ? null : byKey.get(keyOf({ blankId: l.r.blankId, color: l.r.color || "", size: l.r.size || "" }));
         const unit = p ? p.unitCents : Math.round((Number(l.r.vendorPrice != null ? l.r.vendorPrice : l.r.price) || 0) * 100);
@@ -21907,7 +22155,7 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
     for (const l of lines) { const p = planFor(l); if (l.on && p && (p.problemKind === "part" || p.problemKind === "blank")) { l.on = false; unticked++; } }
     if (!$("soPo").value) $("soPo").value = plan.poNumber || "";
     const a = plan.shipTo || {};
-    $("soShipTo").innerHTML = `Ships to <strong>${escapeHtml(a.company || "")}</strong>, ${escapeHtml([a.street1, a.city, a.state, a.zip].filter(Boolean).join(", "))} <span style="color:#888;">(Global settings → Ship-from address)</span>`;
+    $("soShipTo").innerHTML = `Ships to <strong>${escapeHtml(a.company || "")}</strong>, ${escapeHtml([a.street1, a.city, a.state, a.zip].filter(Boolean).join(", "))} <span style="color:var(--ink-soft);">(Global settings → Ship-from address)</span>`;
     drawLines(); drawFoot();
   };
   const place = async () => {
@@ -21941,7 +22189,7 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
       ov.querySelector("div").innerHTML = `<h3 style="margin:0 0 10px;font-size:16px;color:#b03a2e;">Order ${escapeHtml(r.d.order.poNumber)} ${r.d.code === "unknown" ? "— no answer" : "was refused"}</h3>
         <p style="font-size:13px;">${escapeHtml(r.d.message || "")}</p>
         <p style="font-size:12px;color:#666;">It's listed under “Orders placed with suppliers”, with Send again. Nothing was marked ordered.</p>
-        <div style="text-align:right;"><button type="button" class="admin-btn" id="soDone">Close</button></div>`;
+        <div style="text-align:right;"><button type="button" class="admin-btn admin-btn-secondary" id="soDone">Close</button></div>`;
       ov.querySelector("#soDone").onclick = () => { close(); onDone && onDone(); };
       return;
     }
@@ -21962,7 +22210,7 @@ async function renderInventoryReport(app){
   const y = adminYear_();
   app.innerHTML = `
     ${adminPageHead_("Inventory & COGS")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <form id="cogsFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:20px;">
         <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">From</label><input type="date" id="cogsFrom" value="${y}-01-01" style="font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;"></div>
         <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">To</label><input type="date" id="cogsTo" value="${reportToDay_()}" style="font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;"></div>
@@ -21979,14 +22227,13 @@ async function renderInventoryReport(app){
   const fmt = adminMoney_;
   const monthLabel = (m) => adminDate_(m, { month: "short", year: "numeric" });
   const card = (k, v, sub) => `<div style="border:1px solid #ddd;border-radius:6px;padding:10px 14px;min-width:170px;background:#fff;"><div style="font-size:12px;color:#555;">${k}</div><div style="font-size:20px;font-weight:700;color:#111;">${v}</div>${sub ? `<div style="font-size:11px;color:#777;">${sub}</div>` : ""}</div>`;
-  const th = "padding:8px 10px;text-align:right;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
   const td = "padding:8px 10px;text-align:right;border-bottom:1px solid #ddd;color:#111;background:#fff;";
   async function load(){
     const el = document.getElementById("cogsResults");
     // A reload keeps the current results on screen (dimmed) instead of swapping them for "Loading…", so the page
     // doesn't jump back to the top; the first load shows "Loading…".
     if (el.children.length) el.style.opacity = ".5";
-    else el.innerHTML = `<div style="color:#888;font-size:14px;padding:20px 0;">Loading…</div>`;
+    else el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
     if (!adminKey) adminKey = (await adminLogin()) || "";
     if (!adminKey) return;
     try {
@@ -22000,19 +22247,19 @@ async function renderInventoryReport(app){
       const unitsVal = (x) => x ? `${fmt(x.value)} <span style="color:#777;font-size:12px;">· ${x.units} units</span>` : "—";
       const orgName = (id) => ((adminOrgs || []).find(o => o.orgId === id) || {}).name || id;
       const line = (label, v, opts = {}) => `<tr${opts.sub ? ' class="cogs-sub"' : ""}><td style="${td}text-align:left;${opts.sub ? "padding-left:28px;color:#555;font-size:13px;" : ""}${opts.bold ? "font-weight:700;" : ""}">${label}</td><td style="${td}${opts.bold ? "font-weight:700;" : ""}${opts.sub ? "color:#555;font-size:13px;" : ""}">${v}</td></tr>`;
-      const stockTable = (title, rows, cls) => `<h3 style="margin:18px 0 8px;font-size:15px;">${title}</h3>
-        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="${cls}" style="width:100%;border-collapse:collapse;font-size:13px;">
-          <thead><tr><th style="${th}text-align:left;">Blank</th><th style="${th}text-align:left;">Color</th><th style="${th}text-align:left;">Size</th><th style="${th}">On hand</th><th style="${th}">Avg cost</th><th style="${th}">Value</th></tr></thead>
-          <tbody>${rows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name)}</td><td style="${td}text-align:left;">${escapeHtml(r.color || "—")}</td><td style="${td}text-align:left;">${escapeHtml(r.size || "—")}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="6" style="${td}text-align:left;color:#888;">None.</td></tr>`}</tbody>
+      const stockTable = (title, rows, cls) => `<h2 class="admin-h2">${title}</h2>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="${cls} stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Blank</th><th class="admin-th admin-th-r" style="text-align:left;">Color</th><th class="admin-th admin-th-r" style="text-align:left;">Size</th><th class="admin-th admin-th-r">On hand</th><th class="admin-th admin-th-r">Avg cost</th><th class="admin-th admin-th-r">Value</th></tr></thead>
+          <tbody>${rows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name)}</td><td style="${td}text-align:left;">${escapeHtml(r.color || "—")}</td><td style="${td}text-align:left;">${escapeHtml(r.size || "—")}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="6" style="${td}text-align:left;color:var(--ink-soft);">Nothing in stock.</td></tr>`}</tbody>
         </table></div>`;
       const finishedRows = (d.finished && d.finished.ending && d.finished.ending.rows) || [];
       const checkOff = rf && Math.abs(rf.check) >= 0.05;
       el.innerHTML = `
         <div class="cogs-basis" style="font-size:13px;color:#555;margin-bottom:6px;">COGS: ${escapeHtml(saleDateNote_(d.saleDate))} (Global settings → Bookkeeping), the same as their revenue.</div>
         <div style="font-size:13px;color:#555;margin-bottom:10px;">At weighted-average cost. Blanks come out of stock when pieces are made (or decorated for stock); finished stock leaves when an order is made. Stock history starts when inventory tracking was switched on; costs for orders made before then are estimates from their linked blanks.</div>
-        ${g ? `<h3 style="margin:0 0 8px;font-size:15px;">Inventory by group</h3>
-        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:16px;"><table class="cogs-groups" style="width:100%;border-collapse:collapse;font-size:14px;">
-          <thead><tr><th style="${th}text-align:left;">Group</th><th style="${th}">Beginning</th><th style="${th}">Ending</th></tr></thead>
+        ${g ? `<h2 class="admin-h2 admin-h-flush">Inventory by group</h2>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:16px;"><table class="cogs-groups stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+          <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Group</th><th class="admin-th admin-th-r">Beginning</th><th class="admin-th admin-th-r">Ending</th></tr></thead>
           <tbody>
             <tr><td style="${td}text-align:left;">Blanks for sale</td><td style="${td}">${unitsVal(g.forSale.beginning)}</td><td style="${td}">${unitsVal(g.forSale.ending)}</td></tr>
             <tr><td style="${td}text-align:left;">Blanks for testing / shop use <div style="font-size:11px;color:#777;">Could still be sold — marked on the blank (Blanks → Edit)</div></td><td style="${td}">${unitsVal(g.testing.beginning)}</td><td style="${td}">${unitsVal(g.testing.ending)}</td></tr>
@@ -22020,7 +22267,7 @@ async function renderInventoryReport(app){
             ${d.notYetSold && (d.notYetSold.beginning || d.notYetSold.ending) ? `<tr class="cogs-not-sold"><td style="${td}text-align:left;">${d.saleDate === "placed" ? "Counted as sold, not made yet" : "Made, not yet shipped"} <div style="font-size:11px;color:#777;">${d.saleDate === "placed" ? "Orders placed, whose blanks aren't used yet — their cost is already in COGS" : "Blanks and finished stock used on orders that haven't shipped or been delivered — their cost moves to COGS when they do"} (Global settings → Bookkeeping)</div></td><td style="${td}">${fmt(d.notYetSold.beginning)}</td><td style="${td}">${fmt(d.notYetSold.ending)}</td></tr>` : ""}
             <tr><td style="${td}text-align:left;font-weight:700;">All inventory</td><td style="${td}font-weight:700;">${fmt(rf ? rf.beginning : d.beginning.value)}</td><td style="${td}font-weight:700;">${fmt(rf ? rf.ending : d.ending.value)}</td></tr>
           </tbody></table></div>` : ""}
-        <h3 style="margin:0 0 8px;font-size:15px;">Roll-forward <span style="font-weight:400;color:#777;font-size:12px;">(Schedule C Part III)</span></h3>
+        <h2 class="admin-h2 admin-h-flush">Roll-forward <span style="font-weight:400;color:#777;font-size:12px;">(Schedule C Part III)</span></h2>
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:6px;max-width:560px;"><table class="cogs-rollforward" style="width:100%;border-collapse:collapse;font-size:14px;"><tbody>
           ${line("Beginning inventory", fmt(rf ? rf.beginning : d.beginning.value), { bold: true })}
           ${line("+ Purchases", fmt(t.purchases))}
@@ -22040,10 +22287,10 @@ async function renderInventoryReport(app){
         ${rf ? `<div class="cogs-check" style="font-size:12px;margin-bottom:16px;color:${checkOff ? "#b03a2e" : "#166534"};">${checkOff
           ? `Doesn't add up by ${fmt(rf.check)} — usually stock that went below zero (made or written off before its receipt was entered) or an order whose blanks were never taken out. ${t.estimatedPart > 0 ? "Estimated costs are left out of this check (they never left recorded stock). " : ""}`
           : `Adds up${t.estimatedPart > 0 ? " (estimated costs are left out — they never left recorded stock)" : ""}.`}</div>` : ""}
-        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:18px;"><table class="cogs-months" style="width:100%;border-collapse:collapse;font-size:13px;">
-          <thead><tr><th style="${th}text-align:left;">Month</th><th style="${th}">Units used</th><th style="${th}">COGS</th><th style="${th}">…from finished stock</th><th style="${th}">…estimated</th><th style="${th}">Purchases</th><th style="${th}">Blanks → finished</th><th style="${th}">Write-offs: testing</th><th style="${th}">Write-offs: other</th></tr></thead>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:18px;"><table class="cogs-months stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Month</th><th class="admin-th admin-th-r">Units used</th><th class="admin-th admin-th-r">COGS</th><th class="admin-th admin-th-r">…from finished stock</th><th class="admin-th admin-th-r">…estimated</th><th class="admin-th admin-th-r">Purchases</th><th class="admin-th admin-th-r">Blanks → finished</th><th class="admin-th admin-th-r">Write-offs: testing</th><th class="admin-th admin-th-r">Write-offs: other</th></tr></thead>
           <tbody>${d.cogs.rows.length ? d.cogs.rows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(monthLabel(r.month))}</td><td style="${td}">${r.unitsUsed}</td><td style="${td}font-weight:600;">${fmt(r.cogs)}</td><td style="${td}">${r.cogsFinished > 0 ? fmt(r.cogsFinished) : "—"}</td><td style="${td}">${r.estimatedPart > 0 ? fmt(r.estimatedPart) : "—"}</td><td style="${td}">${r.purchases > 0 ? fmt(r.purchases) : "—"}</td><td style="${td}">${r.toFinished > 0 ? fmt(r.toFinished) : "—"}</td><td style="${td}">${r.writeoffsTesting > 0 ? fmt(r.writeoffsTesting) : "—"}</td><td style="${td}">${(r.writeoffs - (r.writeoffsTesting || 0)) > 0.004 ? fmt(r.writeoffs - (r.writeoffsTesting || 0)) : "—"}</td></tr>`).join("")
-            : `<tr><td colspan="9" style="${td}text-align:left;color:#888;">No inventory activity in this period.</td></tr>`}</tbody>
+            : `<tr><td colspan="9" style="${td}text-align:left;color:var(--ink-soft);">No inventory activity in this period.</td></tr>`}</tbody>
         </table></div>
         ${(d.taxedResale || []).length ? `<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:10px 14px;font-size:13px;color:#78350f;margin-bottom:18px;">
           <strong>Sales tax was paid on ${d.taxedResale.length} blank purchase${d.taxedResale.length === 1 ? "" : "s"}</strong> — blanks you resell should be bought tax-free with a resale certificate. Give the vendor your certificate and ask about a refund:
@@ -22052,12 +22299,12 @@ async function renderInventoryReport(app){
         <div style="font-size:13px;color:#555;margin:18px 0 0;">Ending inventory — ${escapeHtml(adminDate_(d.dateTo))}</div>
         ${stockTable("Blanks for sale", d.ending.rows.filter(r => !r.forTesting), "cogs-end-sale")}
         ${stockTable("Blanks for testing / shop use", d.ending.rows.filter(r => r.forTesting), "cogs-end-testing")}
-        <h3 style="margin:18px 0 8px;font-size:15px;">Finished stock</h3>
-        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="cogs-end-finished" style="width:100%;border-collapse:collapse;font-size:13px;">
-          <thead><tr><th style="${th}text-align:left;">Product</th><th style="${th}text-align:left;">Shop</th><th style="${th}text-align:left;">Size</th><th style="${th}">On hand</th><th style="${th}">Avg cost</th><th style="${th}">Value</th></tr></thead>
-          <tbody>${finishedRows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name || r.productId)}</td><td style="${td}text-align:left;">${escapeHtml(orgName(r.orgId))}</td><td style="${td}text-align:left;">${escapeHtml(r.size || "—")}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="6" style="${td}text-align:left;color:#888;">None.</td></tr>`}</tbody>
+        <h2 class="admin-h2">Finished stock</h2>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="cogs-end-finished stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Product</th><th class="admin-th admin-th-r" style="text-align:left;">Shop</th><th class="admin-th admin-th-r" style="text-align:left;">Size</th><th class="admin-th admin-th-r">On hand</th><th class="admin-th admin-th-r">Avg cost</th><th class="admin-th admin-th-r">Value</th></tr></thead>
+          <tbody>${finishedRows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name || r.productId)}</td><td style="${td}text-align:left;">${escapeHtml(orgName(r.orgId))}</td><td style="${td}text-align:left;">${escapeHtml(r.size || "—")}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="6" style="${td}text-align:left;color:var(--ink-soft);">Nothing in stock.</td></tr>`}</tbody>
         </table></div>
-        ${d.transfers ? `<h3 style="margin:22px 0 8px;font-size:15px;">Transfer sheets</h3>
+        ${d.transfers ? `<h2 class="admin-h2">Transfer sheets</h2>
         <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
           ${card("Beginning", fmt(d.transfers.beginning.value), d.transfers.beginning.units + " on hand")}
           ${card("+ Purchases", fmt(d.transfers.totals.purchases))}
@@ -22066,9 +22313,9 @@ async function renderInventoryReport(app){
           ${(d.transfers.totals.toFinished || 0) > 0 ? card("− Into finished stock", fmt(d.transfers.totals.toFinished)) : ""}
           ${card("Ending", fmt(d.transfers.ending.value), d.transfers.ending.units + " on hand")}
         </div>
-        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
-          <thead><tr><th style="${th}text-align:left;">Transfer</th><th style="${th}">On hand</th><th style="${th}">Avg cost</th><th style="${th}">Value</th></tr></thead>
-          <tbody>${d.transfers.ending.rows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name)}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="4" style="${td}text-align:left;color:#888;">No transfer stock.</td></tr>`}</tbody>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Transfer</th><th class="admin-th admin-th-r">On hand</th><th class="admin-th admin-th-r">Avg cost</th><th class="admin-th admin-th-r">Value</th></tr></thead>
+          <tbody>${d.transfers.ending.rows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name)}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="4" style="${td}text-align:left;color:var(--ink-soft);">No transfer stock.</td></tr>`}</tbody>
         </table></div>` : ""}`;
     } catch (e) { el.innerHTML = `<div style="color:#b03a2e;padding:20px 0;">Network error.</div>`; }
     finally { el.style.opacity = ""; }
@@ -22095,7 +22342,7 @@ async function loadAccounts_(force){
   if (!adminKey) adminKey = (await adminLogin()) || "";
   const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ action: "listAccounts", key: adminKey }) });
   const d = await r.json().catch(() => ({ status: "error" }));
-  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Could not load accounts");
+  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Couldn't load accounts");
   _accountsCache = d;
   return d;
 }
@@ -22119,11 +22366,11 @@ async function renderMoney(app){
   const lbl = "display:block;font-size:12px;font-weight:600;margin-bottom:3px;";
   app.innerHTML = `
     ${adminPageHead_("Accounts & money")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1040px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px;">
         <div><label style="${lbl}" for="mnYear">Year</label><select id="mnYear" style="${inp}">${[y, y - 1, y - 2].map(v => `<option>${v}</option>`).join("")}</select></div>
       </div>
-      <div id="mnBody" style="font-size:14px;color:#888;">Loading…</div>
+      <div id="mnBody" style="font-size:14px;color:var(--ink-soft);">Loading…</div>
     </div>`;
   document.getElementById("mnYear").onchange = () => mnLoad_();
   await mnLoad_();
@@ -22144,14 +22391,13 @@ async function mnLoad_(){
   const fmt = adminMoney_;
   const inp = "font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
   const lbl = "display:block;font-size:12px;font-weight:600;margin-bottom:3px;";
-  const th = "padding:7px 10px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
   const td = "padding:7px 10px;border-bottom:1px solid #e5e7eb;vertical-align:middle;color:#111;background:#fff;";
   const today = localToday_();
   const s = d.summary;
   const del = (kind, id) => `<button type="button" data-need="finance.money:full" data-kind="${kind}" data-id="${id}" class="mn-del admin-btn-danger" style="padding:2px 8px;font-size:12px;border-radius:4px;cursor:pointer;">Delete</button>`;
-  const table = (heads, rows, empty) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr>${heads.map(h => `<th style="${th}${/Amount|Balance/.test(h) ? "text-align:right;" : ""}">${h}</th>`).join("")}</tr></thead>
-      <tbody>${rows.length ? rows.join("") : `<tr><td colspan="${heads.length}" style="${td}color:#888;">${empty}</td></tr>`}</tbody></table></div>`;
+  const table = (heads, rows, empty) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr>${heads.map(h => `<th scope="col" class="admin-th" style="${/Amount|Balance/.test(h) ? "text-align:right;" : ""}">${h}</th>`).join("")}</tr></thead>
+      <tbody>${rows.length ? rows.join("") : `<tr><td colspan="${heads.length}" style="${td}color:var(--ink-soft);">${empty}</td></tr>`}</tbody></table></div>`;
 
   // Blanks & transfers bought this year (listStockPurchases): inventory, not expenses — each becomes cost
   // of goods sold as it's used. One row per receive, with its receipt. A blank purchase is voided where it was
@@ -22159,7 +22405,7 @@ async function mnLoad_(){
   const stock = d.stockPurchases || [];
   const stockTotal = (k) => stock.filter(x => !k || x.kind === k).reduce((t, x) => t + Number(x.total || 0), 0);
   const stockSection = `
-    <h2 style="font-size:17px;margin:0 0 6px;">Blanks &amp; transfers bought</h2>
+    <h2 class="admin-h2 admin-h-flush">Blanks &amp; transfers bought</h2>
     <p style="font-size:13px;color:#555;margin:0 0 8px;">Stock bought for orders — garment blanks and transfer sheets. It isn't an expense: it's inventory, and becomes cost of goods sold as it's used (see <a href="#cogs">Inventory &amp; COGS</a>). Amounts include shipping spread into the cost; an R&amp;D or personal part of the same order is listed under Expenses or Owner draws. If the wrong account was chosen, <strong>Change account…</strong> fixes the whole receipt at once (every blank on it, plus its R&amp;D expense and personal draw). <strong>Edit sheet…</strong> corrects what was on a transfer sheet — its items, counts and % of the sheet, which set each transfer's per-item price — and re-costs the orders that used them. To void a blank purchase, use the history on <a href="#inventory">Blanks</a>.</p>
     ${stock.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 8px;">
       <div role="group" aria-label="Show" style="display:inline-flex;border:1px solid #ccc;border-radius:6px;overflow:hidden;">${[["", "All"], ["blanks", "Blanks"], ["transfers", "Transfer sheets"]].map(([k, l]) =>
@@ -22171,7 +22417,7 @@ async function mnLoad_(){
         <td style="${td}">${escapeHtml(x.vendor || "—")}${x.vendorRef ? `<div style="font-size:12px;color:#666;">#${escapeHtml(x.vendorRef)}</div>` : ""}${x.vendorChargedTax ? `<div style="font-size:11px;color:#b45309;">sales tax charged</div>` : ""}</td>
         <td style="${td}">${x.paidPersonally ? "Personal funds" : x.accountId ? escapeHtml(x.accountName || name(x.accountId)) : `<span style="color:#b45309;">not set</span>`}</td>
         <td style="${td}text-align:right;white-space:nowrap;">${fmt(x.total)}</td>
-        <td style="${td}">${x.receiptKey ? `<button type="button" class="admin-btn" style="padding:3px 8px;font-size:12px;" title="${escapeHtml(x.receiptName || "Receipt")}" data-key="${escapeHtml(x.receiptKey)}" data-admin-action="expViewReceipt_">📎 Receipt</button>` : `<span style="font-size:12px;color:#999;">no receipt</span>`}
+        <td style="${td}">${x.receiptKey ? `<button type="button" class="admin-btn" style="padding:3px 8px;font-size:12px;" title="${escapeHtml(x.receiptName || "Receipt")}" data-key="${escapeHtml(x.receiptKey)}" data-admin-action="expViewReceipt_">📎 Receipt</button>` : `<span style="font-size:12px;color:var(--ink-soft);">no receipt</span>`}
           <div style="margin-top:4px;"><button type="button" class="admin-btn mn-stock-acct" data-need="finance.money:edit" style="padding:3px 8px;font-size:12px;" data-kind="${escapeHtml(x.kind)}" data-id="${Number(x.ids[0])}">Change account…</button></div>
           ${x.kind === "transfers" ? `<div style="margin-top:4px;"><button type="button" class="admin-btn mn-stock-sheet" data-need="inventory.transfers:full" style="padding:3px 8px;font-size:12px;" data-id="${Number(x.ids[0])}">Edit sheet…</button></div>` : ""}</td></tr>`),
       "No blanks or transfers bought in " + escapeHtml(yr) + ".")}</div>`;
@@ -22179,7 +22425,7 @@ async function mnLoad_(){
   el.style.color = "var(--ink,#111)";
   el.innerHTML = `
     ${s.unassigned ? `<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:13px;color:#78350f;">${s.unassigned} payment/expense/stock purchase${s.unassigned === 1 ? " has" : "s have"} no account yet — edit ${s.unassigned === 1 ? "it" : "them"} and choose where the money went, or the balances below won't match your statements.</div>` : ""}
-    <h2 style="font-size:17px;margin:0 0 6px;">Accounts</h2>
+    <h2 class="admin-h2 admin-h-flush">Accounts</h2>
     <p style="font-size:13px;color:#555;margin:0 0 8px;">Set each account's balance on its opening date once (from that day's statement); the balance shown is computed from everything recorded since. A credit card shows what's owed as a negative balance.</p>
     ${table(["Name", "Type", "Opening date", "Opening balance", "Balance today", "Active", ""], accounts.map(a => `<tr data-acc="${a.id}">
         <td style="${td}"><input data-f="name" value="${escapeHtml(a.name)}" maxlength="60" style="${inp}width:170px;"></td>
@@ -22202,7 +22448,7 @@ async function mnLoad_(){
       <span style="font-size:12px;color:#666;">Payouts are recorded automatically once <code>payout.paid</code> is ticked on your Stripe webhook.</span>
     </div>
 
-    <h2 style="font-size:17px;margin:0 0 8px;">${escapeHtml(document.getElementById("mnYear").value)} summary</h2>
+    <h2 class="admin-h2 admin-h-flush">${escapeHtml(document.getElementById("mnYear").value)} summary</h2>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:24px;">
       ${[["Services income (line 1)", s.otherIncome.service], ["Other income (line 6)", s.otherIncome.other], ["Interest (Schedule B)", s.otherIncome.interest],
          ["Owner put in", s.owner.totalIn, s.owner.paidPersonally ? `incl. ${fmt(s.owner.paidPersonally)} of expenses and stock paid personally` : ""], ["Owner took out", s.owner.draws]]
@@ -22211,7 +22457,7 @@ async function mnLoad_(){
 
     ${stockSection}
 
-    <h2 style="font-size:17px;margin:0 0 6px;">Other income</h2>
+    <h2 class="admin-h2 admin-h-flush">Other income</h2>
     <p style="font-size:13px;color:#555;margin:0 0 8px;">Money earned outside storefront orders. Goods you sell in person belong in <strong>Local sale</strong> (so sales tax applies); use this for services (e.g. digitizing for others), other business income, and bank interest.</p>
     <div class="mn-form" data-need="finance.money:edit" data-kind="income" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px;">
       <div><label style="${lbl}">Date</label><input data-f="date" type="date" max="${today}" value="${today}" style="${inp}"></div>
@@ -22225,7 +22471,7 @@ async function mnLoad_(){
     ${table(["Date", "Description", "Type", "Into", "Amount", ""], d.income.map(i => `<tr><td style="${td}">${escapeHtml(adminDate_(i.date))}</td><td style="${td}">${escapeHtml(i.description)}${i.reference ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(i.reference)}</span>` : ""}</td>
       <td style="${td}">${escapeHtml(incomeTypes[i.type] || i.type)}</td><td style="${td}">${escapeHtml(name(i.accountId))}</td><td style="${td}text-align:right;">${fmt(i.amount)}</td><td style="${td}">${del("income", i.id)}</td></tr>`), "None this year.")}
 
-    <h2 style="font-size:17px;margin:24px 0 6px;">Owner contributions &amp; draws</h2>
+    <h2 class="admin-h2">Owner contributions &amp; draws</h2>
     <p style="font-size:13px;color:#555;margin:0 0 8px;">Money you put into the business or take out for yourself — not income or expenses, but your CPA needs them. Expenses marked “Personal funds” count as money put in automatically.</p>
     <div class="mn-form" data-need="finance.money:edit" data-kind="owner" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px;">
       <div><label style="${lbl}">Date</label><input data-f="date" type="date" max="${today}" value="${today}" style="${inp}"></div>
@@ -22238,7 +22484,7 @@ async function mnLoad_(){
     ${table(["Date", "Type", "Account", "Note", "Amount", ""], d.owner.map(o => `<tr><td style="${td}">${escapeHtml(adminDate_(o.date))}</td><td style="${td}">${o.kind === "contribution" ? "Put in" : "Took out"}</td>
       <td style="${td}">${escapeHtml(name(o.accountId))}</td><td style="${td}">${escapeHtml(o.note)}</td><td style="${td}text-align:right;">${fmt(o.amount)}</td><td style="${td}">${del("owner", o.id)}</td></tr>`), "None this year.")}
 
-    <h2 style="font-size:17px;margin:24px 0 6px;">Transfers between accounts</h2>
+    <h2 class="admin-h2">Transfers between accounts</h2>
     <p style="font-size:13px;color:#555;margin:0 0 8px;">Venmo to the bank, depositing cash, paying the credit card. Stripe payouts appear here automatically.</p>
     <div class="mn-form" data-need="finance.money:edit" data-kind="transfer" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px;">
       <div><label style="${lbl}">Date</label><input data-f="date" type="date" max="${today}" value="${today}" style="${inp}"></div>
@@ -22251,7 +22497,7 @@ async function mnLoad_(){
     ${table(["Date", "From", "To", "Note", "Amount", ""], d.transfers.map(t => `<tr><td style="${td}">${escapeHtml(adminDate_(t.date))}</td><td style="${td}">${escapeHtml(name(t.fromAccountId))}</td>
       <td style="${td}">${escapeHtml(name(t.toAccountId))}</td><td style="${td}">${escapeHtml(t.note)}${t.externalRef ? ` <span style="font-size:11px;color:#666;">(automatic)</span>` : ""}</td>
       <td style="${td}text-align:right;">${fmt(t.amount)}</td><td style="${td}">${t.externalRef ? "" : del("transfer", t.id)}</td></tr>`), "None this year.")}
-    <div id="mnErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;"></div>`;
+    <div id="mnErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;"></div>`;
 
   const err = el.querySelector("#mnErr");
   el.querySelectorAll(".mn-acc-save").forEach(b => b.onclick = async () => {
@@ -22320,7 +22566,7 @@ async function mnChangeReceiptAccount_(kind, movementId){
     </ul>
     ${r.via === "match" ? `<div style="font-size:12px;color:#92400e;margin-bottom:8px;">This receipt was recorded before records were linked, so these were found by matching the date, vendor, invoice and account. Check the list above is the whole receipt.</div>` : ""}
     <label style="font-size:12px;font-weight:600;">Paid from<br><select id="rcaAccount" style="font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;min-width:240px;">${accountOptions_(acc.accounts, current, { personal: true, blank: !current })}</select></label>
-    <div id="rcaProblem" style="font-size:13px;color:#b03a2e;margin:8px 0;min-height:18px;"></div>
+    <div id="rcaProblem" role="alert" style="font-size:13px;color:#b03a2e;margin:8px 0;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="rcaCancel">Cancel</button>
       <button type="button" id="rcaSave" class="admin-pass-submit" style="padding:6px 14px;font-size:13px;" disabled>Move whole receipt</button>
@@ -22407,11 +22653,13 @@ async function renderShopRate(app){
   adminSetHash("shoprate");
   document.title = adminTitle_("Shop rate");
   app.innerHTML = `${adminPageHead_("Shop rate")}
-    <div class="admin-panel" id="srPanel" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;"><div class="admin-summary">Loading&hellip;</div></div>`;
+    <div class="admin-panel panel-read" id="srPanel" style="--org-accent:var(--accent);"><div class="admin-summary">Loading&hellip;</div></div>`;
   let d;
-  try { d = await hoopApi_({ action: "getShopRate" }); } catch (e) { document.getElementById("srPanel").innerHTML = `<div class="admin-error">${escapeHtml(e.message)}</div>`; return; }
+  try { d = await hoopApi_({ action: "getShopRate" }); } catch (e) { document.getElementById("srPanel").innerHTML = `<div class="admin-error" role="alert">${escapeHtml(e.message)}</div>`; return; }
   window._sr = { input: d.input || {}, view: d.shopRate };
   shopRateDraw_();
+  // Typed but not saved: leaving the page asks first (the leave guard, watchPageDirty_). Save shop rate clears it.
+  watchPageDirty_(document.getElementById("srPanel"), "#srAddExtra, #srAddEquip, #srAddPerson, #srAddHomeCost, .sr-xdel, .sr-edel, .sr-pdel, .sr-hdel");
 }
 // The page's choices, read from its fields: what getShopRate / saveShopRate take.
 function shopRateChoices_(){
@@ -22465,7 +22713,7 @@ function shopRateDraw_(){
   const td = "padding:4px 6px;font-size:13px;border-bottom:1px solid #f0f0f0;";
   const year = adminYear_();
   const periods = [["last12", "Last 12 months"], [String(year), String(year)], [String(year - 1), String(year - 1)], [String(year - 2), String(year - 2)]];
-  const sec = (t) => `<h3 style="margin:20px 0 6px;font-size:15px;">${t}</h3>`;
+  const sec = (t) => `<h2 class="admin-h2">${t}</h2>`;
   panel.innerHTML = `
     <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-end;">
       <div class="admin-note" style="max-width:600px;margin:0;">What an hour of production costs to run, from your expenses. Change any figure: your number is kept (✎) and the expense total stays beside it. Saved, it's used by price analysis.</div>
@@ -22473,12 +22721,12 @@ function shopRateDraw_(){
         <span style="font-weight:400;color:#666;">${escapeHtml(v.period.from)} – ${escapeHtml(v.period.to)}</span></label>
     </div>
     ${sec("Running costs (a year)")}
-    <div class="sr-scroll"><table style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Count</th><th style="${th}">Category</th><th style="${th}text-align:right;">From expenses</th><th style="${th}">Use</th><th style="${th}text-align:right;">Counted</th></tr></thead>
+    <div class="sr-scroll"><table class="stack-mobile" style="border-collapse:collapse;width:100%;"><thead><tr><th class="admin-th">Count</th><th class="admin-th">Category</th><th class="admin-th" style="text-align:right;">From expenses</th><th class="admin-th">Use</th><th class="admin-th" style="text-align:right;">Counted</th></tr></thead>
       <tbody id="srRunning">${v.running.filter(c => c.categoryId != null).map(c => `<tr data-cat="${c.categoryId}">
         <td style="${td}"><input type="checkbox" class="sr-inc"${c.excluded ? "" : " checked"} aria-label="Count ${escapeHtml(c.name)}"></td>
         <td style="${td}">${escapeHtml(c.name)}${c.excludedByDefault ? `<div style="font-size:11px;color:#666;">Already in each product's "shop supplies" cost — left out unless you tick it.</div>` : ""}</td>
         <td style="${td}text-align:right;">${srMoney_(c.fromExpenses)}</td>
-        <td style="${td}"><input type="number" class="sr-amt" min="0" step="0.01" value="${c.overridden ? c.amount : c.fromExpenses}" style="${inp}width:110px;"${c.excluded ? " disabled" : ""}>${c.overridden ? ` <span title="Your figure — the expenses say ${srMoney_(c.fromExpenses)}">✎</span>` : ""}</td>
+        <td style="${td}"><input type="number" class="sr-amt" aria-label="Amount a year — ${escapeHtml(c.name)}" min="0" step="0.01" value="${c.overridden ? c.amount : c.fromExpenses}" style="${inp}width:110px;"${c.excluded ? " disabled" : ""}>${c.overridden ? ` <span title="Your figure — the expenses say ${srMoney_(c.fromExpenses)}">✎</span>` : ""}</td>
         <td style="${td}text-align:right;" class="sr-counted">${c.excluded ? "—" : srMoney_(c.amount)}</td></tr>`).join("") || `<tr><td colspan="5" style="${td}color:#666;">No expenses in this period.</td></tr>`}</tbody></table></div>
     <div id="srRunningFixed">${shopRateFixedLinesHtml_(v)}</div>
     <div id="srExtras" style="margin-top:6px;">${(v.extras.length ? v.extras : []).map(x => shopRateExtraHtml_(x, inp)).join("")}</div>
@@ -22486,13 +22734,13 @@ function shopRateDraw_(){
     <div style="text-align:right;font-size:13px;margin-top:6px;">Running costs <b id="srRunningTotal">${srMoney_(v.running_total)}</b></div>
     ${sec("Equipment, spread over its life")}
     <h4 class="sr-sub">From capital expenses</h4>
-    <div class="sr-scroll"><table style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Item</th><th style="${th}">Bought</th><th style="${th}text-align:right;">Cost</th><th style="${th}">Life (years)</th><th style="${th}text-align:right;">A year</th></tr></thead>
+    <div class="sr-scroll"><table class="stack-mobile" style="border-collapse:collapse;width:100%;"><thead><tr><th class="admin-th">Item</th><th class="admin-th">Bought</th><th class="admin-th" style="text-align:right;">Cost</th><th class="admin-th">Life (years)</th><th class="admin-th" style="text-align:right;">A year</th></tr></thead>
       <tbody id="srEquipment">${v.equipment.filter(e => e.expenseId != null).map(e => `<tr data-exp="${e.expenseId}"><td style="${td}">${escapeHtml(e.description)}</td><td style="${td}">${escapeHtml(adminDate_(e.date))}</td>
         <td style="${td}text-align:right;">${srMoney_(e.cost)}</td><td style="${td}"><input type="number" class="sr-life" min="1" max="50" step="1" value="${e.life}" style="${inp}width:70px;">${e.lifeOverridden ? ` <span title="Your figure — ${e.defaultLife} years from the expense's depreciation choice">✎</span>` : ""}</td>
         <td style="${td}text-align:right;" class="sr-peryear">${srMoney_(e.perYear)}</td></tr>`).join("") || `<tr><td colspan="5" style="${td}color:#666;">No equipment expenses still within their life.</td></tr>`}</tbody></table></div>
     <div class="admin-note" style="margin-top:4px;">Expenses in capital categories (equipment, tools). The life starts from the depreciation choice on the expense (MACRS 5 or 7 years; 5 otherwise). Equipment counts every year until its life is used up, also when bought before the period.</div>
     <h4 class="sr-sub">Added here</h4>
-    <div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Item</th><th style="${th}text-align:right;">Cost ($)</th><th style="${th}">In service since</th><th style="${th}">Years</th><th style="${th}">Already in expenses</th><th style="${th}text-align:right;">A year</th><th style="${th}"></th></tr></thead>
+    <div class="sr-scroll"><table class="sr-table stack-mobile" style="border-collapse:collapse;width:100%;"><thead><tr><th class="admin-th">Item</th><th class="admin-th" style="text-align:right;">Cost ($)</th><th class="admin-th">In service since</th><th class="admin-th">Years</th><th class="admin-th">Already in expenses</th><th class="admin-th" style="text-align:right;">A year</th><th class="admin-th"></th></tr></thead>
       <tbody id="srOwnEquip">${(Array.isArray(i.equipment) ? i.equipment : []).map(e => shopRateOwnEquipHtml_(e, inp, td)).join("")}</tbody></table></div>
     <button type="button" class="admin-btn admin-btn-secondary" id="srAddEquip" data-need="finance.shoprate:edit" style="padding:3px 10px;font-size:12px;margin-top:4px;">+ Add equipment</button>
     <div class="admin-note" style="margin-top:4px;">Machines and tools you didn't enter as expenses (bought before you used this app, or a gift), spread evenly over the years you expect to use them. Tick <i>Already in expenses</i> for an item that's also an expense above: it's listed but not counted twice.</div>
@@ -22508,14 +22756,14 @@ function shopRateDraw_(){
     <div class="admin-note" style="margin-top:4px;">Timed on Run order over the same period: <b>${v.timedHours}</b> hours (machine time actually recorded).</div>
     ${sec("People and pay (optional)")}
     <div class="admin-note" style="margin-top:0;">What each person should earn. Type the yearly pay or the hourly pay: the other follows, from that person's production hours (blank hours = the shop's hours above). Everyone's pay together is the pay in the rate.</div>
-    <div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Name</th>${Array.isArray(v.users) && v.users.length ? `<th style="${th}">User</th>` : ""}<th style="${th}">A year ($)</th><th style="${th}">An hour ($)</th><th style="${th}">Hours a week</th><th style="${th}">Weeks a year</th><th style="${th}"></th></tr></thead>
+    <div class="sr-scroll"><table class="sr-table stack-mobile" style="border-collapse:collapse;width:100%;"><thead><tr><th class="admin-th">Name</th>${Array.isArray(v.users) && v.users.length ? `<th class="admin-th">User</th>` : ""}<th class="admin-th">A year ($)</th><th class="admin-th">An hour ($)</th><th class="admin-th">Hours a week</th><th class="admin-th">Weeks a year</th><th class="admin-th"></th></tr></thead>
       <tbody id="srPeople">${shopRatePeopleOf_(i).map(p => shopRatePersonHtml_(p, v, inp, td)).join("")}</tbody></table></div>
     <button type="button" class="admin-btn admin-btn-secondary" id="srAddPerson" data-need="finance.shoprate:edit" style="padding:3px 10px;font-size:12px;margin-top:4px;">+ Add a person</button>
     ${sec("Profit (optional)")}
     <label style="font-size:13px;">Profit on top (%)<br><input type="number" id="srProfit" min="0" max="500" step="1" value="${i.profitPct || ""}" placeholder="0" style="${inp}width:90px;"></label>
     ${sec("Shop rate")}
-    <div id="srResult">${shopRateResultHtml_(v)}</div>
-    <div id="srError" class="admin-error"></div>
+    <div id="srResult" role="status">${shopRateResultHtml_(v)}</div>
+    <div id="srError" role="alert" class="admin-error"></div>
     <div class="admin-actions" style="margin-top:14px;align-items:center;">
       <button type="button" class="admin-btn" id="srSave" data-need="finance.shoprate:edit">Save shop rate</button>
       <span id="srSaved" style="font-size:12px;color:#666;">${v.saved ? `Saved ${escapeHtml(adminDate_(v.saved.savedAt))}: ${srMoney_(v.saved.rate)}/hour` : "Not saved yet: price analysis doesn't use it."}</span>
@@ -22606,7 +22854,7 @@ function shopRateHomeHtml_(v, i, inp, th, td){
     <div class="admin-note">Ask your tax preparer which method suits you.</div>
     <div id="srHomeActual"${simple ? ' class="sr-dim"' : ""}>
       <h4 class="sr-sub">The home's costs</h4>
-      <div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><thead><tr><th style="${th}">Kind</th><th style="${th}">What</th><th style="${th}">Amount ($)</th><th style="${th}">Per</th><th style="${th}"></th></tr></thead>
+      <div class="sr-scroll"><table class="sr-table stack-mobile" style="border-collapse:collapse;width:100%;"><thead><tr><th class="admin-th">Kind</th><th class="admin-th">What</th><th class="admin-th">Amount ($)</th><th class="admin-th">Per</th><th class="admin-th"></th></tr></thead>
         <tbody id="srHomeCosts">${(Array.isArray(h.costs) ? h.costs : []).map(c => shopRateHomeCostHtml_(c, inp, td)).join("")}</tbody></table></div>
       <button type="button" class="admin-btn admin-btn-secondary" id="srAddHomeCost" data-need="finance.shoprate:edit" style="padding:3px 10px;font-size:12px;margin-top:4px;">+ Add a home cost</button>
       <div class="admin-note" style="margin-top:4px;">A mortgage counts as the whole payment, the same as rent. Utilities used only by the business (its own phone line, say) aren't shared: record them in Expenses as usual.</div>
@@ -22655,7 +22903,7 @@ function shopRateHomeUpdate_(v){
   $("srHomeActual").classList.toggle("sr-dim", c.method === "simplified");
   $("srHomeTaxNote").hidden = $("srHomeTax").checked;
   const shared = srSharedOf_(v);
-  $("srHomeShared").innerHTML = shared.length ? `<div class="sr-scroll"><table class="sr-table" style="border-collapse:collapse;width:100%;"><tbody>${shared.map(x => `<tr>
+  $("srHomeShared").innerHTML = shared.length ? `<div class="sr-scroll"><table class="sr-table stack-mobile" style="border-collapse:collapse;width:100%;"><tbody>${shared.map(x => `<tr>
       <td style="${SR_TD_}">${escapeHtml(adminDate_(x.date))}</td><td style="${SR_TD_}">${escapeHtml(x.description)}<div class="sr-muted">${escapeHtml(x.category)}</div></td>
       <td style="${SR_TD_}text-align:right;">${srMoney_(x.amount)}</td><td style="${SR_TD_}text-align:right;" title="The business share">${m(x.amount * 100 * c.share)}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="sr-muted" style="font-size:13px;">None in this period.</div>`;
@@ -22746,6 +22994,7 @@ function shopRateWire_(){
       const d = await hoopApi_({ action: "saveShopRate", shopRate: shopRateChoices_() });
       window._sr = { input: d.input || {}, view: d.shopRate };
       shopRateDraw_();
+      window._prodFormDirty = false;   // saved: leaving no longer asks
       showToast(`Shop rate saved: ${srMoney_(d.shopRate.rate)}/hour.` + (d.belowTarget && d.belowTarget.length ? ` ${d.belowTarget.length} product${d.belowTarget.length === 1 ? " is" : "s are"} now below it — Price analysis shows which.` : ""), !!(d.belowTarget && d.belowTarget.length));
     } catch (e) { err.textContent = e.message; }
   };
@@ -22778,7 +23027,7 @@ async function renderAccountViewer(app){
   const fromDefault = localToday_(-31);   // today + the 31 days before = 32 days
   app.innerHTML = `
     ${adminPageHead_("Account viewer")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1080px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px;">
         <label style="font-size:12px;font-weight:600;">Account<br><select id="avAccount" style="${inp}min-width:190px;"></select></label>
         <label style="font-size:12px;font-weight:600;">From<br><input id="avFrom" type="date" value="${fromDefault}" max="${today}" style="${inp}"></label>
@@ -22787,7 +23036,7 @@ async function renderAccountViewer(app){
         <span id="avHint" style="font-size:12px;color:#b45309;"></span>
       </div>
       <div id="avSummary" style="font-size:13px;color:#444;margin-bottom:8px;"></div>
-      <div id="avList" style="max-height:62vh;overflow-y:auto;overflow-x:auto;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;font-size:14px;"><div style="padding:14px;color:#888;">Loading…</div></div>
+      <div id="avList" style="max-height:62vh;overflow-y:auto;overflow-x:auto;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;font-size:14px;"><div style="padding:14px;color:var(--ink-soft);">Loading…</div></div>
       <input id="avFile" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf" hidden>
     </div>`;
   let acc;
@@ -22812,7 +23061,7 @@ async function avSearch_(again){
   const av = window._av || (window._av = { last: null, target: null });
   const q = again && av.last ? av.last : { accountId: Number(document.getElementById("avAccount").value),
     dateFrom: document.getElementById("avFrom").value, dateTo: document.getElementById("avTo").value };
-  if (!q.accountId) { list.innerHTML = `<div style="padding:14px;color:#888;">No accounts yet.</div>`; return; }
+  if (!q.accountId) { list.innerHTML = `<div style="padding:14px;color:var(--ink-soft);">No accounts yet.</div>`; return; }
   if (!q.dateFrom || !q.dateTo || q.dateFrom > q.dateTo) { showToast("Choose a start date on or before the end date.", true); return; }
   const keepScroll = again ? list.scrollTop : 0;
   let d;
@@ -22822,11 +23071,10 @@ async function avSearch_(again){
   document.getElementById("avHint").textContent = "";
   const fmt = adminMoney_;
   sum.innerHTML = `<strong>${escapeHtml(d.account.name)}</strong> · ${escapeHtml(d.dateFrom)} to ${escapeHtml(d.dateTo)} · started at ${fmt(d.startBalance)} · in ${fmt(d.totalIn)} · out ${fmt(d.totalOut)} · ended at <strong>${fmt(d.endBalance)}</strong> · ${d.count} transaction${d.count === 1 ? "" : "s"}${d.truncated ? " (showing the newest 3,000)" : ""}`;
-  const th = "padding:6px 9px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;position:sticky;top:0;z-index:1;";
   const td = "padding:6px 9px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const btn = "padding:2px 8px;font-size:12px;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer;";
-  list.innerHTML = d.rows.length ? `<table style="width:100%;border-collapse:collapse;">
-      <thead><tr><th style="${th}">Date</th><th style="${th}">Category</th><th style="${th}">Description</th><th style="${th}text-align:right;">Amount</th><th style="${th}text-align:right;">Balance</th><th style="${th}">Receipt</th></tr></thead>
+  list.innerHTML = d.rows.length ? `<table class="stack-mobile" style="width:100%;border-collapse:collapse;">
+      <thead><tr><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);">Date</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);">Category</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);">Description</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);text-align:right;">Amount</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);text-align:right;">Balance</th><th class="admin-th" style="position:sticky;top:0;z-index:1;background:var(--surface);">Receipt</th></tr></thead>
       <tbody>${d.rows.map(r => `<tr>
         <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(r.date))}</td>
         <td style="${td}white-space:nowrap;">${escapeHtml(r.category)}</td>
@@ -22835,8 +23083,8 @@ async function avSearch_(again){
         <td style="${td}text-align:right;white-space:nowrap;font-weight:600;">${fmt(r.balance)}</td>
         <td style="${td}white-space:nowrap;">${r.receiptKey
           ? `<button type="button" class="av-view" style="${btn}" title="${escapeHtml(r.receiptName || "Receipt")}" data-key="${escapeHtml(r.receiptKey)}">📎 View</button> <button type="button" class="av-add" data-need="finance.money:edit|finance.expenses:edit|orders.payments:edit" style="${btn}color:#555;" data-src="${escapeHtml(r.src)}" data-id="${r.srcId}" title="Replace this receipt">Replace</button>`
-          : `<button type="button" class="av-add" data-need="finance.money:edit|finance.expenses:edit|orders.payments:edit" style="${btn}" data-src="${escapeHtml(r.src)}" data-id="${r.srcId}">＋ Receipt</button>`}</td>
-      </tr>`).join("")}</tbody></table>` : `<div style="padding:14px;color:#888;">No transactions in this range.</div>`;
+          : `<button type="button" class="av-add" data-need="finance.money:edit|finance.expenses:edit|orders.payments:edit" style="${btn}" data-src="${escapeHtml(r.src)}" data-id="${r.srcId}">+ Receipt</button>`}</td>
+      </tr>`).join("")}</tbody></table>` : `<div style="padding:14px;color:var(--ink-soft);">No transactions in this range.</div>`;
   list.scrollTop = keepScroll;
   list.querySelectorAll(".av-view").forEach(b => b.onclick = () => expViewReceipt_(b.dataset.key));
   list.querySelectorAll(".av-add").forEach(b => b.onclick = () => {
@@ -22856,7 +23104,7 @@ function receiptLineHtml_(label, parts, fmt){
       <span>${escapeHtml(p.description || p.label || "")}</span><span style="white-space:nowrap;">${fmt(p.amount)}</span></div>`).join("")}</div></details>`;
 }
 
-// The file picked for "＋ Receipt" / "Replace": upload it, attach it to the row's record, refresh the list in place.
+// The file picked for "+ Receipt" / "Replace": upload it, attach it to the row's record, refresh the list in place.
 async function avUploadPicked_(){
   const f = document.getElementById("avFile"), file = f && f.files && f.files[0], target = window._av && window._av.target;
   if (!file || !target) return;
@@ -22866,7 +23114,7 @@ async function avUploadPicked_(){
     const res = await mnApi_({ action: "setRecordReceipt", src: target.src, srcId: target.srcId, receiptKey: up.key, receiptName: up.name });
     showToast(res.records > 1 ? `Receipt saved on all ${res.records} records of that purchase.` : "Receipt saved.");
     await avSearch_(true);
-  } catch (e) { showToast(e.message, true); }
+  } catch (e) { showToast("Couldn't save the receipt: " + e.message, true); }
   finally { f.value = ""; window._av.target = null; }
 }
 
@@ -22877,13 +23125,13 @@ async function renderReconcile(app){
   const lastMonth = addMonths_(localToday_(), -1);
   app.innerHTML = `
     ${adminPageHead_("Reconcile")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1080px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px;">
         <label style="font-size:12px;font-weight:600;">Account<br><select id="rcAccount" style="${inp}min-width:170px;"></select></label>
         <label style="font-size:12px;font-weight:600;">Month<br><input id="rcMonth" type="month" value="${lastMonth}" style="${inp}"></label>
       </div>
       <p style="font-size:13px;color:#555;margin:0 0 14px;">Each month: import the statement CSV for an account, fix anything unmatched (usually a missing expense), then enter the statement's ending balance and mark the month reconciled. Import every statement from the account's opening date so the balances line up.</p>
-      <div id="rcBody" style="font-size:14px;color:#888;">Loading…</div>
+      <div id="rcBody" style="font-size:14px;color:var(--ink-soft);">Loading…</div>
     </div>`;
   let acc;
   try { acc = await loadAccounts_(true); } catch (e) { document.getElementById("rcBody").textContent = e.message; return; }
@@ -22903,7 +23151,6 @@ async function rcLoad_(data){
   const fmt = adminMoney_;
   const isCard = d.account.type === "credit_card";
   const inp = "font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
-  const th = "padding:6px 9px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
   const td = "padding:6px 9px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const btn = (cls, id, label, extra = "") => `<button type="button" data-need="finance.reconcile:edit" class="${cls}" data-id="${id}" style="padding:2px 8px;font-size:12px;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer;${extra}">${label}</button>`;
   const unmatched = d.lines.filter(l => l.status === "unmatched" || l.status === "broken");
@@ -22913,7 +23160,7 @@ async function rcLoad_(data){
   el.innerHTML = `
     <div style="border:1px solid #ddd;border-radius:8px;padding:12px 14px;margin-bottom:18px;background:var(--surface,#fff);">
       <div style="font-weight:700;margin-bottom:6px;">Import statement CSV — ${escapeHtml(d.account.name)}</div>
-      <input type="file" id="rcFile" data-need-form="finance.reconcile:edit" accept=".csv,text/csv" style="font-size:13px;" ${locked ? "disabled" : ""}>
+      <input type="file" id="rcFile" aria-label="Statement CSV file" data-need-form="finance.reconcile:edit" accept=".csv,text/csv" style="font-size:13px;" ${locked ? "disabled" : ""}>
       <div id="rcMap" style="margin-top:10px;"></div>
     </div>
 
@@ -22928,35 +23175,35 @@ async function rcLoad_(data){
             <button type="button" id="rcReopen" data-need="finance.reconcile:full" class="admin-btn" style="padding:4px 10px;font-size:12px;">Reopen month</button>`
           : `<button type="button" id="rcReconcile" data-need="finance.reconcile:full" class="admin-pass-submit" style="padding:6px 14px;font-size:13px;">Mark reconciled</button>`}
       </div>
-      <div id="rcErr" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:6px;"></div>
+      <div id="rcErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:6px;"></div>
     </div>
 
-    <h3 style="font-size:15px;margin:0 0 6px;">On the statement, not in the books — ${unmatched.length}</h3>
-    ${unmatched.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:18px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Date</th><th style="${th}">Description</th><th style="${th}text-align:right;">Amount</th><th style="${th}"></th></tr></thead>
+    <h3 class="admin-h3 admin-h-flush">On the statement, not in the books — ${unmatched.length}</h3>
+    ${unmatched.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:18px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Date</th><th class="admin-th">Description</th><th class="admin-th" style="text-align:right;">Amount</th><th class="admin-th"></th></tr></thead>
       <tbody>${unmatched.map(l => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(l.date))}</td>
         <td style="${td}">${escapeHtml(l.description)}${l.status === "broken" ? `<br><span style="font-size:12px;color:#b45309;">Its matched entry was voided or deleted — match it again</span>` : ""}</td>
         <td style="${td}text-align:right;white-space:nowrap;color:${l.amount < 0 ? "#b03a2e" : "#15803d"};">${fmt(l.amount)}</td>
         <td style="${td}white-space:nowrap;text-align:right;">${locked ? "" : btn("rc-match", l.id, "Match…") + " " + btn("rc-create", l.id, "Create…") + " " + btn("rc-ignore", l.id, "Ignore")}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div style="color:#888;margin-bottom:18px;">${d.lines.length ? "Everything on this statement is matched. ✓" : "No statement lines for this month yet — import the CSV above."}</div>`}
+      : `<div style="color:var(--ink-soft);margin-bottom:18px;">${d.lines.length ? "Everything on this statement is matched. ✓" : "No statement lines for this month yet — import the CSV above."}</div>`}
 
-    <h3 style="font-size:15px;margin:0 0 6px;">In the books, not on this statement — ${d.unmatchedBook.length}</h3>
+    <h3 class="admin-h3 admin-h-flush">In the books, not on this statement — ${d.unmatchedBook.length}</h3>
     <p style="font-size:12px;color:#666;margin:0 0 6px;">Not cleared yet (e.g. a check not deposited), dated wrong, or put in the wrong account.</p>
-    ${d.unmatchedBook.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:10px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Date</th><th style="${th}">Entry</th><th style="${th}text-align:right;">Amount</th></tr></thead>
-      <tbody>${d.unmatchedBook.map(m => `<tr><td style="${td}">${escapeHtml(adminDate_(m.date))}</td><td style="${td}">${receiptLineHtml_(m.label, m.parts, fmt)}</td><td style="${td}text-align:right;">${fmt(m.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<div style="color:#888;margin-bottom:10px;">None.</div>`}
+    ${d.unmatchedBook.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:10px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Date</th><th class="admin-th">Entry</th><th class="admin-th" style="text-align:right;">Amount</th></tr></thead>
+      <tbody>${d.unmatchedBook.map(m => `<tr><td style="${td}">${escapeHtml(adminDate_(m.date))}</td><td style="${td}">${receiptLineHtml_(m.label, m.parts, fmt)}</td><td style="${td}text-align:right;">${fmt(m.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<div style="color:var(--ink-soft);margin-bottom:10px;">None.</div>`}
     ${d.unclearedEarlier.length ? `<details data-keep-open="rc-uncleared" style="margin-bottom:18px;"><summary style="cursor:pointer;font-size:13px;">${d.unclearedEarlier.length} earlier entr${d.unclearedEarlier.length === 1 ? "y" : "ies"} still not on any statement (${fmt(d.unclearedEarlier.reduce((a, m) => a + m.amount, 0))})</summary>
       <ul style="font-size:13px;margin:6px 0 0 18px;">${d.unclearedEarlier.map(m => `<li>${escapeHtml(adminDate_(m.date))} — ${m.parts && m.parts.length > 1 ? receiptLineHtml_(m.label + " — " + fmt(m.amount), m.parts, fmt) : escapeHtml(m.label) + " — " + fmt(m.amount)}</li>`).join("")}</ul></details>` : ""}
 
     <details data-keep-open="rc-matched" style="margin-bottom:8px;"><summary style="cursor:pointer;font-size:14px;font-weight:600;">Matched — ${matched.length}</summary>
-      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <tbody>${matched.map(l => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(l.date))}</td><td style="${td}">${escapeHtml(l.description)}<br><span style="color:#666;">↔ ${l.matched.map(m => m.parts && m.parts.length > 1 ? receiptLineHtml_(m.label + " " + fmt(m.amount), m.parts, fmt) : escapeHtml(m.label) + " " + fmt(m.amount)).join(" + ")}</span></td>
-        <td style="${td}text-align:right;">${fmt(l.amount)}</td><td style="${td}text-align:right;">${locked ? "" : btn("rc-unmatch", l.id, "Unmatch")}</td></tr>`).join("") || `<tr><td style="${td}color:#888;">None.</td></tr>`}</tbody></table></div></details>
+        <td style="${td}text-align:right;">${fmt(l.amount)}</td><td style="${td}text-align:right;">${locked ? "" : btn("rc-unmatch", l.id, "Unmatch")}</td></tr>`).join("") || `<tr><td style="${td}color:var(--ink-soft);">No matched lines yet.</td></tr>`}</tbody></table></div></details>
     ${ignored.length ? `<details data-keep-open="rc-ignored"><summary style="cursor:pointer;font-size:14px;font-weight:600;">Ignored — ${ignored.length}</summary>
       <ul style="font-size:13px;margin:6px 0 0 18px;">${ignored.map(l => `<li>${escapeHtml(adminDate_(l.date))} — ${escapeHtml(l.description)} — ${fmt(l.amount)} <span style="color:#666;">(${escapeHtml(l.ignoreReason)})</span> ${locked ? "" : btn("rc-unignore", l.id, "Undo")}</li>`).join("")}</ul></details>` : ""}`;
 
   const err = el.querySelector("#rcErr");
-  const act = async (body) => { err.textContent = ""; try { const r = await mnApi_(body); await keepView_(() => rcLoad_(r.lines ? r : undefined)); return r; } catch (e) { err.textContent = e.message; showToast(e.message, true); } };
+  const act = async (body) => { err.textContent = ""; try { const r = await mnApi_(body); await keepView_(() => rcLoad_(r.lines ? r : undefined)); return r; } catch (e) { err.textContent = e.message; showToast("Couldn't update the reconciliation: " + e.message, true); } };
   const diffEl = el.querySelector("#rcDiff"), balEl = el.querySelector("#rcStmtBal");
   const showDiff = () => {
     const v = parseFloat(balEl.value);
@@ -22989,7 +23236,7 @@ function rcMatchModal_(d, line, act){
     <div style="font-size:12px;color:#555;margin-bottom:8px;">Tick the recorded entries this line is (several if it's a combined deposit). They must add up to the line's amount.</div>
     <div style="max-height:320px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;">${near.length ? near.map(m => `<label style="display:flex;gap:8px;padding:5px 8px;border-bottom:1px solid #f0f0f0;font-size:13px;align-items:center;">
       <input type="checkbox" value="${escapeHtml((m.keys || [m.key]).join(","))}" data-amt="${m.amount}"><span style="width:84px;">${escapeHtml(adminDate_(m.date))}</span><span style="flex:1;">${receiptLineHtml_(m.label, m.parts, fmt)}</span><span>${fmt(m.amount)}</span></label>`).join("")
-      : `<div style="padding:10px;color:#888;font-size:13px;">No unmatched entries in this account around this date — use Create… instead.</div>`}</div>
+      : `<div style="padding:10px;color:var(--ink-soft);font-size:13px;">No unmatched entries in this account around this date — use Create… instead.</div>`}</div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
       <span id="rcmSum" style="font-size:13px;">Selected: $0.00</span>
       <span><button class="admin-btn admin-btn-secondary" type="button" id="rcmCancel">Cancel</button>
@@ -23164,7 +23411,7 @@ function rcRefundForm_(el, { cats, line, onChange }){
     <label style="${lbl}">Which purchase is this a refund of? <span style="font-weight:400;color:#666;">(links it and copies its category)</span><br>
       <select id="rfOrig" style="${inp}width:100%;"><option value="">Loading purchases…</option></select></label>
     <label style="${lbl}">Category<br><select id="rfCat" style="${inp}"><option value="">Choose…</option>${cats.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></label>
-    <div id="rfNote" style="font-size:12px;color:#555;margin-bottom:6px;"></div>`;
+    <div id="rfNote" role="status" style="font-size:12px;color:#555;margin-bottom:6px;"></div>`;
   const origEl = el.querySelector("#rfOrig"), catEl = el.querySelector("#rfCat"), noteEl = el.querySelector("#rfNote");
   let list = [];
   const changed = () => {
@@ -23274,14 +23521,14 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
   };
   const paint = () => {
     const shown = pays;
-    listEl.innerHTML = shown.length ? `<div id="vmEmpty" style="display:none;padding:10px;color:#888;"></div><table style="border-collapse:collapse;width:100%;">${shown.map(p => `<tr data-method="${escapeHtml(p.method)}" style="border-bottom:1px solid #f0f0f0;">
+    listEl.innerHTML = shown.length ? `<div id="vmEmpty" style="display:none;padding:10px;color:var(--ink-soft);"></div><table style="border-collapse:collapse;width:100%;">${shown.map(p => `<tr data-method="${escapeHtml(p.method)}" style="border-bottom:1px solid #f0f0f0;">
         <td style="padding:4px 8px;width:24px;"><input type="checkbox" data-pid="${p.id}"></td>
         <td style="padding:4px 4px;white-space:nowrap;">${escapeHtml(adminDate_(p.receivedAt))}</td>
-        <td style="padding:4px 8px;"><span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:#e0e7ff;color:#3730a3;">${escapeHtml((METHOD[p.method] || p.method).toUpperCase())}</span> ${escapeHtml(p.orderId)}
+        <td style="padding:4px 8px;"><span class="pill pill-info">${escapeHtml((METHOD[p.method] || p.method).toUpperCase())}</span> ${escapeHtml(p.orderId)}
           <div style="font-size:11px;color:#777;">${escapeHtml(p.customerName)} · in ${escapeHtml(p.accountName)}${p.direct ? " (matched whole)" : ""}</div></td>
         <td style="padding:4px 8px;font-size:12px;color:#555;">${p.cashedOut > 0 ? `${$(Math.round(p.remaining * 100))} left of ${$(Math.round(p.amount * 100))}<div style="font-size:11px;color:#777;">${$(Math.round(p.cashedOut * 100))} already deposited</div>` : `${$(Math.round(p.amount * 100))}`}</td>
         <td style="padding:4px 8px;text-align:right;white-space:nowrap;">covers $<input type="number" min="0.01" step="0.01" max="${p.remaining.toFixed(2)}" data-cov="${p.id}" disabled style="${inp}width:84px;"></td></tr>`).join("")}</table>`
-      : `<div style="padding:10px;color:#888;">No Venmo, cash or check payments waiting to be deposited. (Record an order's payment first, under Orders → Payments.)</div>`;
+      : `<div style="padding:10px;color:var(--ink-soft);">No Venmo, cash or check payments waiting to be deposited. (Record an order's payment first, under Orders → Payments.)</div>`;
     shown.forEach(p => { box(p).onchange = () => { tickRow(p, box(p).checked); recalc(); }; cov(p).oninput = recalc; });
     applyFilter(); recalc();
   };
@@ -23345,7 +23592,7 @@ async function rcCreateModal_(d, line, act){
       : k === "expense_refund" ? `<div id="rccRefundForm"></div>`
       : k === "deposit" ? `<div id="rccVenmoForm"></div>`
       : k === "blanks" ? (blanks.length ? `<div id="rccBlankForm"></div>`
-        : `<div style="font-size:13px;color:#888;">No blanks set up yet — add them under Blanks first.</div>`) : "";
+        : `<div style="font-size:13px;color:var(--ink-soft);">No blanks set up yet — add them under Blanks first.</div>`) : "";
     const gate = (ok) => { const b = ov.querySelector("#rccOk"); if(b){ b.disabled = !ok; b.style.opacity = ok ? "" : ".5"; } };
     if (k === "expense_refund") {
       refundForm = rcRefundForm_(ov.querySelector("#rccRefundForm"), { cats, line, onChange: gate });
@@ -23422,7 +23669,7 @@ function rcImportPreview_(d, file){
           const r = await mnApi_({ action: "importStatement", accountId: d.account.id, lines, mapping: saveMap });
           showToast(`Imported ${r.inserted} new line${r.inserted === 1 ? "" : "s"}${r.duplicates ? ` (${r.duplicates} already imported)` : ""}; ${r.matched} matched automatically.`);
           _accountsCache = null; await keepView_(() => rcLoad_());
-        } catch (e) { showToast(e.message, true); }
+        } catch (e) { showToast("Couldn't import the statement: " + e.message, true); }
       };
     };
     draw();
@@ -23464,18 +23711,18 @@ async function renderExpenses(app){
   const lbl = "display:block;font-size:12px;font-weight:600;margin-bottom:3px;";
   app.innerHTML = `
     ${adminPageHead_("Expenses")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1040px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div id="expForm" data-need="finance.expenses:edit" style="border:1px solid #ddd;border-radius:8px;padding:14px 16px;margin-bottom:22px;background:var(--surface,#fff);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
           <div id="expFormTitle" style="font-size:15px;font-weight:700;">Add expense</div>
-          <button type="button" class="admin-btn" id="expImportBtn" data-need="finance.expenses:edit" style="padding:4px 12px;font-size:12px;" title="Import expenses from a card/bank statement or spreadsheet CSV">Import CSV</button>
+          <button type="button" class="admin-btn admin-btn-secondary" id="expImportBtn" data-need="finance.expenses:edit" style="padding:4px 12px;font-size:12px;" title="Import expenses from a card/bank statement or spreadsheet CSV">Import CSV</button>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
           <div><label style="${lbl}" for="expDate" id="expDateLbl">Date</label><input id="expDate" type="date" max="${localToday_()}" value="${localToday_()}" style="${inp}"></div>
           <div style="flex:2;min-width:200px;"><label style="${lbl}" for="expDesc">Description</label><input id="expDesc" type="text" maxlength="300" placeholder="e.g. Embroidery machine" style="${inp}width:100%;"></div>
           <div><label style="${lbl}" for="expCat">Category</label>
             <div style="display:flex;gap:4px;"><select id="expCat" style="${inp}max-width:260px;"></select>
-              ${adminCan_("finance.expenses", "edit") ? `<button type="button" class="admin-btn" id="expCatManage" title="Manage categories" aria-label="Manage categories" style="padding:4px 9px;font-size:14px;">⚙</button>` : ""}</div></div>
+              ${adminCan_("finance.expenses", "edit") ? `<button type="button" class="admin-btn admin-btn-secondary" id="expCatManage" title="Manage categories" aria-label="Manage categories" style="padding:4px 9px;font-size:14px;">⚙</button>` : ""}</div></div>
           <div><label style="${lbl}" for="expAmount">Amount ($)</label><input id="expAmount" type="number" min="0.01" step="0.01" placeholder="0.00" style="${inp}width:110px;">
             <label id="expRefundWrap" style="display:flex;gap:4px;align-items:center;font-size:11px;color:#555;margin-top:3px;" title="Money back for an earlier purchase (a returned item, a reversed fee). It reduces this category instead of counting as income."><input type="checkbox" id="expRefund"> This is a refund</label></div>
         </div>
@@ -23507,8 +23754,8 @@ async function renderExpenses(app){
         </div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:12px;">
           <button type="button" class="admin-pass-submit" id="expSave" style="padding:7px 18px;font-size:13px;">Save expense</button>
-          <button type="button" class="admin-btn" id="expCancel" style="display:none;font-size:13px;">Cancel edit</button>
-          <span id="expFormErr" style="color:#b03a2e;font-size:13px;"></span>
+          <button type="button" class="admin-btn admin-btn-secondary" id="expCancel" style="display:none;font-size:13px;">Cancel edit</button>
+          <span id="expFormErr" role="alert" style="color:#b03a2e;font-size:13px;"></span>
         </div>
         <div style="font-size:12px;color:#777;margin-top:10px;">Don't enter Stripe fees, Shippo postage, or blanks and transfer sheets bought through Receive — those are already recorded automatically. Blanks and transfer sheets are stock, not expenses: review them, and correct a transfer sheet's items and per-item prices, under <a href="#money">Accounts &amp; money → Blanks &amp; transfers bought</a>.</div>
       </div>
@@ -23518,9 +23765,12 @@ async function renderExpenses(app){
         <div><label style="${lbl}" for="expYear">Year</label><select id="expYear" style="${inp}">${[y, y - 1, y - 2].map(v => `<option value="${v}">${v}</option>`).join("")}</select></div>
         <div><label style="${lbl}" for="expMonth">Month</label><select id="expMonth" style="${inp}"><option value="">All months</option>${
           Array.from({ length: 12 }, (_, i) => `<option value="${String(i + 1).padStart(2, "0")}">${new Date(2000, i, 1).toLocaleString("en-US", { month: "long" })}</option>`).join("")}</select></div>
+        <div class="list-search-bar" style="margin:0;flex:1 1 240px;">${listSearchHtml_("expQ", "Description, vendor, category or amount", _exp.q || "")}</div>
       </div>
       <div id="expSummary"></div>
-      <div id="expList" style="font-size:14px;color:#888;">Loading…</div>
+      ${listSearchCountHtml_("expQ")}
+      <div id="expList" style="font-size:14px;color:var(--ink-soft);">Loading…</div>
+      ${listSearchEmptyHtml_("expQ")}
     </div>`;
 
   { const m = document.getElementById("expCatManage"); if (m) m.onclick = showExpenseCategoriesModal_; }
@@ -23531,6 +23781,7 @@ async function renderExpenses(app){
   document.getElementById("expCancel").onclick = () => expResetForm_();
   document.getElementById("expYear").onchange = expLoad_;
   document.getElementById("expMonth").onchange = expLoad_;
+  listSearchWire_(document.getElementById("expQ"), (q) => { _exp.q = q; expFilter_(); });
   try {
     const d = await expApi_({ action: "listExpenseCategories" });
     _exp.categories = d.categories; _exp.lines = d.scheduleCLines; _exp.methods = d.depreciationMethods;
@@ -23633,9 +23884,9 @@ async function expViewReceipt_(key){
     const r = await fetch("/api/receipt", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Key": adminKey || "" },
       body: JSON.stringify({ key }) });
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-    if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Could not open receipt");
+    if (!r.ok || d.status === "error") throw new Error((d && d.message) || "unknown error");
     if (w) { w.opener = null; w.location.href = d.url; } else location.href = d.url;
-  } catch (e) { if (w) w.close(); showToast(e.message, true); }
+  } catch (e) { if (w) w.close(); showToast("Couldn't open the receipt: " + e.message, true); }
 }
 
 async function expSave_(){
@@ -23707,7 +23958,7 @@ function expShortDate_(ymd){
 function expRecurringTag_(ruleId){
   const r = (_exp.recurring || []).find(x => x.id === Number(ruleId));
   const title = r ? `Recorded automatically from “${r.description}”, ${r.frequencyLabel.toLowerCase()}. Editing it changes only this expense.` : "Recorded automatically from a recurring expense. Editing it changes only this expense.";
-  return `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:#e0e7ff;color:#3730a3;margin-right:5px;" title="${escapeHtml(title)}">🔁 RECURRING</span>`;
+  return `<span class="pill pill-info" style="margin-right:5px;" title="${escapeHtml(title)}">🔁 RECURRING</span>`;
 }
 // The Recurring expenses section (migrations/0085): the live ones by next date, then the ones that ended, dimmed.
 function expDrawRecurring_(){
@@ -23715,7 +23966,6 @@ function expDrawRecurring_(){
   if (!el) return;
   const list = _exp.recurring || [];
   if (!list.length) { el.innerHTML = ""; return; }
-  const th = "padding:7px 10px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
   const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const live = list.filter(r => !r.ended).length;
   const paid = (r) => r.paidPersonally ? "Personal funds" : (r.accountName || "—");
@@ -23723,7 +23973,7 @@ function expDrawRecurring_(){
     <summary style="cursor:pointer;font-size:15px;font-weight:700;">🔁 Recurring expenses — ${live} active${list.length > live ? `, ${list.length - live} ended` : ""}</summary>
     <div style="font-size:12px;color:#555;margin:6px 0 8px;">Each is recorded automatically on the day it comes due. Editing one changes the ones still to come; what's already recorded stays as it is (edit those in the list below).</div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Description</th><th style="${th}text-align:right;">Amount</th><th style="${th}">Category</th><th style="${th}">Repeats</th><th style="${th}">Paid from</th><th style="${th}">Next</th><th style="${th}">Ends</th><th style="${th}">Recorded</th><th style="${th}"></th></tr></thead>
+      <thead><tr><th class="admin-th">Description</th><th class="admin-th" style="text-align:right;">Amount</th><th class="admin-th">Category</th><th class="admin-th">Repeats</th><th class="admin-th">Paid from</th><th class="admin-th">Next</th><th class="admin-th">Ends</th><th class="admin-th">Recorded</th><th class="admin-th"></th></tr></thead>
       <tbody>${list.map(r => `<tr data-recurring-row="${r.id}" style="${r.ended ? "opacity:.55;" : ""}">
         <td style="${td}">${escapeHtml(r.description)}${r.vendor ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(r.vendor)}</span>` : ""}</td>
         <td style="${td}text-align:right;white-space:nowrap;">${expMoney_(r.amount)}</td>
@@ -23761,9 +24011,9 @@ function expEditRecurring_(id){
     </div>
     <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-top:10px;"><input type="checkbox" id="erVendorTax" ${r.vendorChargedTax ? "checked" : ""}> Sales tax is charged by the vendor</label>
     <div style="font-size:12px;color:#555;margin-top:8px;">${locked ? `${r.recordedCount} already recorded — those stay as they are; the changes apply from the next one. The first date can't change now (stop this one and add a new one instead).` : "Nothing has been recorded from this yet."}</div>
-    <div id="erErr" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>
+    <div id="erErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-      <button type="button" class="admin-btn" id="erCancel">Cancel</button>
+      <button type="button" class="admin-btn admin-btn-secondary" id="erCancel">Cancel</button>
       <button type="button" class="admin-pass-submit" id="erSave" style="padding:7px 18px;font-size:13px;">Save changes</button>
     </div>`, 720, { guard: true });
   ov.querySelector("#erCancel").onclick = close;
@@ -23796,20 +24046,20 @@ async function expStopRecurring_(id){
   const r = (_exp.recurring || []).find(x => x.id === Number(id));
   if (!r || !await askConfirm_(`Stop “${r.description}”? Nothing more is recorded from today on. The ${r.recordedCount === 1 ? "expense" : "expenses"} already recorded stay.`)) return;
   try { const d = await expApi_({ action: "stopRecurringExpense", id: r.id }); _exp.recurring = d.recurring || []; showToast("Recurring expense stopped."); await expRefresh_(); }
-  catch (e) { showToast(e.message, true); }
+  catch (e) { showToast("Couldn't stop the recurring expense: " + e.message, true); }
 }
 async function expDeleteRecurring_(id){
   const r = (_exp.recurring || []).find(x => x.id === Number(id));
   if (!r || !await askConfirm_(`Delete the recurring expense “${r.description}”? Nothing more is recorded from it. ${r.recordedCount ? `The ${r.recordedCount} already recorded stay in your expenses (delete those one by one if they shouldn't count).` : ""}`)) return;
   try { const d = await expApi_({ action: "deleteRecurringExpense", id: r.id }); _exp.recurring = d.recurring || []; showToast("Recurring expense deleted."); await expRefresh_(); }
-  catch (e) { showToast(e.message, true); }
+  catch (e) { showToast("Couldn't delete the recurring expense: " + e.message, true); }
 }
 
 async function expDelete_(id){
   const x = (_exp.list || []).find(e => e.id === Number(id));
   if (!x || !await askConfirm_(`Delete "${x.description}" (${expMoney_(x.amount)})? It's removed from all totals (kept in the audit log).`)) return;
   try { await expApi_({ action: "deleteExpense", expenseId: x.id }); showToast("Expense deleted."); if (_exp.editing === x.id) expResetForm_(); await expRefresh_(); }
-  catch (e) { showToast(e.message, true); }
+  catch (e) { showToast("Couldn't delete the expense: " + e.message, true); }
 }
 
 // After an expense is saved / deleted / imported: reload in place — the list's scroll and the open sections stay —
@@ -23834,7 +24084,6 @@ async function expLoad_(){
   _exp.list = d.expenses;
   if (Array.isArray(d.recurring)) { _exp.recurring = d.recurring; expDrawRecurring_(); }
   const s = d.summary;
-  const th = "padding:7px 10px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
   const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const card = (label, v, note) => `<div style="flex:1;min-width:150px;border:1px solid #ddd;border-radius:6px;padding:10px 12px;background:var(--surface,#fff);">
       <div style="font-size:12px;color:#666;">${label}</div><div style="font-size:20px;font-weight:700;">${expMoney_(v)}</div>${note ? `<div style="font-size:11px;color:#777;">${note}</div>` : ""}</div>`;
@@ -23846,31 +24095,48 @@ async function expLoad_(){
       ${card("Not deductible", s.totals.nonDeductible)}
     </div>
     ${s.byLine.length ? `<details data-keep-open="exp-lines" style="margin-bottom:14px;"><summary style="cursor:pointer;font-size:14px;font-weight:600;">By Schedule C line</summary>
-      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-        <thead><tr><th style="${th}">Line</th><th style="${th}">Description</th><th style="${th}text-align:right;">Spent</th><th style="${th}text-align:right;">Deductible</th></tr></thead>
+      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+        <thead><tr><th class="admin-th">Line</th><th class="admin-th">Description</th><th class="admin-th" style="text-align:right;">Spent</th><th class="admin-th" style="text-align:right;">Deductible</th></tr></thead>
         <tbody>${s.byLine.map(l => `<tr><td style="${td}">${escapeHtml(l.line)}</td><td style="${td}">${escapeHtml(l.label)}</td><td style="${td}text-align:right;">${expMoney_(l.amount)}</td><td style="${td}text-align:right;font-weight:600;">${expMoney_(l.deductible)}</td></tr>`).join("")}</tbody>
       </table></div></details>` : ""}
     ${s.assets.length ? `<details data-keep-open="exp-assets" style="margin-bottom:14px;"><summary style="cursor:pointer;font-size:14px;font-weight:600;">Capital equipment (Form 4562)</summary>
-      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-        <thead><tr><th style="${th}">Placed in service</th><th style="${th}">Asset</th><th style="${th}text-align:right;">Cost</th><th style="${th}text-align:right;">Business use</th><th style="${th}text-align:right;">Business basis</th><th style="${th}">Method</th></tr></thead>
+      <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-top:8px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+        <thead><tr><th class="admin-th">Placed in service</th><th class="admin-th">Asset</th><th class="admin-th" style="text-align:right;">Cost</th><th class="admin-th" style="text-align:right;">Business use</th><th class="admin-th" style="text-align:right;">Business basis</th><th class="admin-th">Method</th></tr></thead>
         <tbody>${s.assets.map(a => `<tr><td style="${td}">${escapeHtml(a.placedInService)}</td><td style="${td}">${escapeHtml(a.description)}${a.vendor ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(a.vendor)}</span>` : ""}</td><td style="${td}text-align:right;">${expMoney_(a.cost)}</td><td style="${td}text-align:right;">${a.businessUsePct}%</td><td style="${td}text-align:right;">${expMoney_(a.businessBasis)}</td><td style="${td}">${escapeHtml(a.method)}</td></tr>`).join("")}</tbody>
       </table></div></details>` : ""}`;
   listEl.style.color = "var(--ink,#111)";
+  const canEditExp = adminCan_("finance.expenses", "edit");
   listEl.innerHTML = d.expenses.length ? `<div data-keep-scroll="expenses" style="overflow:auto;max-height:60vh;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Date</th><th style="${th}">Description</th><th style="${th}">Category</th><th style="${th}text-align:right;">Amount</th><th style="${th}text-align:right;">Deductible</th><th style="${th}"></th></tr></thead>
+      <thead><tr><th class="admin-th">Date</th><th class="admin-th">Description</th><th class="admin-th">Category</th><th class="admin-th" style="text-align:right;">Amount</th><th class="admin-th" style="text-align:right;">Deductible</th><th class="admin-th"></th></tr></thead>
       <tbody>${d.expenses.map(x => `<tr data-expense-row="${x.id}">
         <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(x.date))}</td>
-        <td style="${td}">${x.isRefund ? `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:#dcfce7;color:#166534;margin-right:5px;" title="Money back for an earlier purchase — reduces this category">REFUND</span>` : ""}${x.recurringId ? expRecurringTag_(x.recurringId) : ""}${escapeHtml(x.description)}${x.vendor ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(x.vendor)}</span>` : ""}${x.businessUsePct < 100 ? `<br><span style="font-size:12px;color:#666;">${x.businessUsePct}% business use</span>` : ""}${x.useTaxDue ? `<br><span style="font-size:12px;color:#b45309;font-weight:600;">Use tax due — no sales tax charged</span>` : ""}<br><span style="font-size:12px;color:${x.paidPersonally || x.accountId ? "#666" : "#b45309"};">${x.paidPersonally ? "Paid personally" : x.accountId ? "Paid from " + escapeHtml(((_exp.accounts || []).find(a => a.id === x.accountId) || {}).name || "account") : "Paid from: not set"}</span></td>
+        <td style="${td}">${x.isRefund ? `<span class="pill pill-ok" style="margin-right:5px;" title="Money back for an earlier purchase — reduces this category">REFUND</span>` : ""}${x.recurringId ? expRecurringTag_(x.recurringId) : ""}${canEditExp ? `<button type="button" class="list-name-link" data-id="${x.id}" data-admin-action="expEdit_" title="Edit this expense">${escapeHtml(x.description)}</button>` : escapeHtml(x.description)}${x.vendor ? `<br><span style="font-size:12px;color:#666;">${escapeHtml(x.vendor)}</span>` : ""}${x.businessUsePct < 100 ? `<br><span style="font-size:12px;color:#666;">${x.businessUsePct}% business use</span>` : ""}${x.useTaxDue ? `<br><span style="font-size:12px;color:#b45309;font-weight:600;">Use tax due — no sales tax charged</span>` : ""}<br><span style="font-size:12px;color:${x.paidPersonally || x.accountId ? "#666" : "#b45309"};">${x.paidPersonally ? "Paid personally" : x.accountId ? "Paid from " + escapeHtml(((_exp.accounts || []).find(a => a.id === x.accountId) || {}).name || "account") : "Paid from: not set"}</span></td>
         <td style="${td}">${escapeHtml(x.category)}${expSharedHome_(x) ? ` <span class="exp-tag-shared" title="A shared home cost: counted only in the Shop rate's home office share, not in its running costs">Shared home</span>` : ""}<br><span style="font-size:12px;color:#666;">${escapeHtml(EXP_TYPE_LABEL[x.deductionType] || "")}${x.scheduleCLine ? " · line " + escapeHtml(x.scheduleCLine) : ""}${x.deductionType === "depreciation" && x.depMethod ? " · " + escapeHtml(_exp.methods[x.depMethod] || "") : ""}</span></td>
         <td style="${td}text-align:right;white-space:nowrap;">${expMoney_(x.amount)}</td>
         <td style="${td}text-align:right;white-space:nowrap;">${x.deductionType === "deductible" ? expMoney_(x.deductible) : x.deductionType === "depreciation" ? `<span style="font-size:12px;color:#666;">capital</span>` : "—"}</td>
         <td style="${td}white-space:nowrap;text-align:right;">
           ${x.receiptKey ? `<button type="button" class="admin-btn" style="padding:3px 8px;font-size:12px;" title="${escapeHtml(x.receiptName || "Receipt")}" data-key="${escapeHtml(x.receiptKey)}" data-admin-action="expViewReceipt_">📎 Receipt</button>` : ""}
-          <button type="button" class="admin-btn" style="padding:3px 8px;font-size:12px;" data-id="${x.id}" data-need="finance.expenses:edit" data-admin-action="expEdit_">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:3px 8px;font-size:12px;" data-id="${x.id}" data-need="finance.expenses:edit" data-admin-action="expEdit_">Edit</button>
           <button class="admin-btn-danger" type="button" style="padding:3px 8px;font-size:12px;border-radius:4px;cursor:pointer;" data-id="${x.id}" data-need="finance.expenses:full" data-admin-action="expDelete_">Delete</button>
         </td></tr>`).join("")}</tbody></table></div>${d.expenses.some(expSharedHome_) ? `
       <div class="admin-note" style="margin-top:6px;"><span class="exp-tag-shared">Shared home</span> expenses are shared home costs (less than 100% business use). The Shop rate leaves them out of its running costs and counts only the business share, in its <a href="#shoprate">home office</a> section.</div>` : ""}`
-    : `<div style="color:#888;">No expenses recorded for this period.</div>`;
+    : `<div style="color:var(--ink-soft);">No expenses recorded for this period.</div>`;
+  expFilter_();
+}
+// The Search box over the period's expenses: hides the rows that don't match, in place (the totals above stay the
+// whole period's).
+function expFilter_(){
+  const list = _exp.list || [];
+  const items = [...document.querySelectorAll("#expList tr[data-expense-row]")].map(tr => {
+    const x = list.find(e => String(e.id) === tr.dataset.expenseRow) || {};
+    return { el: tr, fields: [x.description, x.vendor, x.category, x.date, adminDate_(x.date), x.amount != null ? Math.abs(Number(x.amount)).toFixed(2) : "", x.amount != null ? expMoney_(x.amount) : ""] };
+  });
+  const n = listSearchApply_(items, _exp.q);
+  listSearchSetCount_("expQ", n, items.length, _exp.q, "expense");
+  const empty = document.getElementById("expQEmpty");
+  if (empty) empty.hidden = n > 0 || !items.length;
+  const wrap = document.querySelector("#expList [data-keep-scroll]");
+  if (wrap) wrap.hidden = !n && !!items.length;
 }
 // A shared home cost's expense (its category has sharedHome): tagged on the list.
 function expSharedHome_(x){
@@ -23896,7 +24162,7 @@ function showExpenseImportModal_(){
     </div>
     <div style="font-size:12px;color:#555;margin-bottom:8px;">Tip: import a card or bank statement here, then reconcile the same statement later — its lines will match these expenses automatically. Card payments and refunds (money in) are skipped.</div>
     <div id="eiMap"></div><div id="eiReview"></div>
-    <div id="eiErr" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>`, 980);
+    <div id="eiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>`, 980);
   const err = ov.querySelector("#eiErr");
   const fileEl = ov.querySelector("#eiFile"), paidEl = ov.querySelector("#eiPaidFrom");
   let header = [], body = [], mp = null;
@@ -23944,7 +24210,7 @@ function showExpenseImportModal_(){
       rows.push({ date: lines[0].date, description: lines[0].description, amount: Math.round(-lines[0].amount * 100) / 100,
         vendor: mp.vendor >= 0 ? String(r[mp.vendor] || "").trim() : "", categoryName: mp.category >= 0 ? String(r[mp.category] || "").trim() : "" });
     });
-    if (!rows.length) { reviewEl.innerHTML = `<div style="font-size:13px;color:#888;margin-top:8px;">No money-out rows to import.</div>`; return; }
+    if (!rows.length) { reviewEl.innerHTML = `<div style="font-size:13px;color:var(--ink-soft);margin-top:8px;">No money-out rows to import.</div>`; return; }
     let pv;
     try { pv = await expApi_({ action: "previewExpenseImport", rows: rows.map(r => ({ date: r.date, description: r.description || "x", amount: r.amount })) }); }
     catch (e) { err.textContent = e.message; return; }
@@ -23959,15 +24225,15 @@ function showExpenseImportModal_(){
     const catOpts = (sel) => `<option value="">Choose…</option>` + _exp.categories.map(c => `<option value="${c.id}"${String(c.id) === String(sel) ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("");
     const td = "padding:4px 6px;border-bottom:1px solid #eee;vertical-align:middle;";
     reviewEl.innerHTML = `
-      <div style="max-height:360px;overflow:auto;border:1px solid #ddd;border-radius:6px;margin-top:10px;"><table style="width:100%;border-collapse:collapse;font-size:12px;">
+      <div style="max-height:360px;overflow:auto;border:1px solid #ddd;border-radius:6px;margin-top:10px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead><tr style="background:#f3f4f6;text-align:left;"><th style="${td}"><input type="checkbox" id="eiAll" checked title="Tick all / none"></th><th style="${td}">Date</th><th style="${td}">Description</th><th style="${td}">Vendor</th><th style="${td}text-align:right;">Amount</th><th style="${td}">Category</th><th style="${td}"></th></tr></thead>
         <tbody>${rows.map((r, i) => `<tr data-i="${i}">
-          <td style="${td}"><input type="checkbox" class="ei-on" ${r.duplicate ? "" : "checked"}></td>
+          <td style="${td}"><input type="checkbox" class="ei-on" aria-label="Import ${escapeHtml(r.description || adminDate_(r.date))}" ${r.duplicate ? "" : "checked"}></td>
           <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(r.date))}</td>
-          <td style="${td}"><input class="ei-desc" value="${escapeHtml(r.description)}" maxlength="300" style="${inp}width:100%;min-width:180px;"></td>
-          <td style="${td}"><select class="ei-vendor" style="${inp}max-width:130px;">${vendorOptionsHtml_(r.vendor, { placeholder: "— none —" })}</select></td>
+          <td style="${td}"><input class="ei-desc" aria-label="Description — ${escapeHtml(adminDate_(r.date))} ${escapeHtml(adminMoney_(r.amount))}" value="${escapeHtml(r.description)}" maxlength="300" style="${inp}width:100%;min-width:180px;"></td>
+          <td style="${td}"><select class="ei-vendor" aria-label="Vendor — ${escapeHtml(r.description || adminDate_(r.date))}" style="${inp}max-width:130px;">${vendorOptionsHtml_(r.vendor, { placeholder: "— none —" })}</select></td>
           <td style="${td}text-align:right;white-space:nowrap;">${adminMoney_(r.amount)}</td>
-          <td style="${td}"><select class="ei-cat" style="${inp}max-width:190px;">${catOpts(r.categoryId)}</select></td>
+          <td style="${td}"><select class="ei-cat" aria-label="Category — ${escapeHtml(r.description || adminDate_(r.date))}" style="${inp}max-width:190px;">${catOpts(r.categoryId)}</select></td>
           <td style="${td}font-size:11px;color:#b45309;">${[r.duplicate ? "Looks already recorded" : "", r.vendorNotListed ? `“${escapeHtml(r.vendorNotListed)}” isn't in the vendor list — add it with Manage vendors, or pick one` : ""].filter(Boolean).join("<br>")}</td></tr>`).join("")}</tbody></table></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
         <span id="eiCount" style="font-size:13px;"></span>
@@ -24037,11 +24303,11 @@ function showExpenseCategoriesModal_(){
       </td></tr>`;
   const { ov } = inventoryModal_("Expense categories", `
     <div style="font-size:12px;color:#555;margin-bottom:10px;"><strong>Deductible</strong>: ordinary expenses (Schedule C Part II). <strong>Depreciation</strong>: capital equipment such as machines (Form 4562). <strong>None</strong>: not deductible. Deductible % is for items only partly deductible — business meals are 50%. <strong>Use tax</strong>: goods you buy and use (equipment, supplies) — use tax is owed when the seller didn't charge sales tax. <strong>Capital</strong>: equipment and other purchases that last — Home keeps them out of operating profit. It doesn't change the tax side: a small machine deducted now under the de minimis rule is Deductible and Capital; Depreciation categories are always Capital. <strong>Shared home</strong>: a shared home cost (less than 100% business use), such as the home's electric bill when you work from home — it's left out of the Shop rate's running costs and counts only in its home office share (the business part of the home). A category can only be deleted when no expense uses it.</div>
-    <div style="overflow-x:auto;"><table style="border-collapse:collapse;width:100%;font-size:13px;">
+    <div style="overflow-x:auto;"><table class="stack-mobile" style="border-collapse:collapse;width:100%;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 4px;">Name</th><th style="padding:5px 4px;">Deduction</th><th style="padding:5px 4px;">Sched. C line</th><th style="padding:5px 4px;">Ded. %</th><th style="padding:5px 4px;" title="Use tax applies when no sales tax was charged">Use tax</th><th style="padding:5px 4px;" title="Purchases that last: kept out of Home's operating profit">Capital</th><th style="padding:5px 4px;" title="Shared home cost (less than 100% business use)">Shared home</th><th style="padding:5px 4px;"># used</th><th></th></tr></thead>
       <tbody id="expCatRows">${_exp.categories.map(row).join("")}${row(null)}</tbody>
     </table></div>
-    <div id="expCatErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>`, 900);
+    <div id="expCatErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>`, 900);
   const redraw = (cats) => {
     _exp.categories = cats;
     ov.querySelector("#expCatRows").innerHTML = cats.map(row).join("") + row(null);
@@ -24090,12 +24356,12 @@ const COMMS_PROVIDER_ = { resend: "Resend", "cloudflare-binding": "Cloudflare Em
 async function commsSendTest_(){
   const to = (document.getElementById("commsTestTo").value || "").trim();
   const btn = document.getElementById("commsTestBtn"), out = document.getElementById("commsTestResult");
-  btn.disabled = true; out.innerHTML = `<span style="color:#888;">Sending…</span>`;
+  btn.disabled = true; out.innerHTML = `<span style="color:var(--ink-soft);">Sending…</span>`;
   try {
     const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "sendTestEmail", key: adminKey, to }) });
     const d = await res.json().catch(() => ({ status: "error", message: "Server error (" + res.status + ")" }));
-    if (!res.ok || d.status !== "ok") { out.innerHTML = `<span style="color:#b03a2e;">${escapeHtml((d && d.message) || "Could not send.")}</span>`; return; }
+    if (!res.ok || d.status !== "ok") { out.innerHTML = `<span style="color:#b03a2e;">${escapeHtml((d && d.message) || "Couldn't send.")}</span>`; return; }
     const r = d.report, row = (k, v) => v === "" || v == null ? "" : `<tr><td style="padding:3px 10px 3px 0;color:#666;white-space:nowrap;vertical-align:top;">${k}</td><td style="padding:3px 0;word-break:break-word;">${v}</td></tr>`;
     const key = r.key ? `set, ${Number(r.key.length)} characters${r.key.looksLikeResend ? ", starts with re_" : ", <b>doesn't start with re_</b>"}${r.key.spaceInside ? ", <b>has a space or line break inside</b>" : r.key.paddedEnds ? ", <b>extra space or line break at the end</b>" : ""}` : "";
     const sent = r.ok ? `<div style="color:#15803d;font-weight:700;margin-bottom:6px;">✓ Accepted by ${escapeHtml(COMMS_PROVIDER_[r.provider] || r.provider)}</div>`
@@ -24111,7 +24377,7 @@ async function commsSendTest_(){
       ${row("Message", r.providerMessage ? `<code style="font-size:12px;">${escapeHtml(r.providerMessage)}</code>` : "")}
       ${row("Email id", r.providerId ? `<code style="font-size:12px;">${escapeHtml(r.providerId)}</code>` : "")}
     </table>` + ((r.hints || []).length ? `<ul style="margin:8px 0 0;padding-left:18px;color:#333;">${r.hints.map(h => `<li style="margin:3px 0;">${escapeHtml(h)}</li>`).join("")}</ul>` : "");
-  } catch (e) { out.innerHTML = `<span style="color:#b03a2e;">Could not reach the server.</span>`; }
+  } catch (e) { out.innerHTML = `<span style="color:#b03a2e;">Couldn't reach the server.</span>`; }
   finally { btn.disabled = false; }
 }
 
@@ -24124,7 +24390,7 @@ async function commsClearIssues_(btn){
     const d = await adminApi_({ action: "clearSystemIssues" });
     showToast(d.cleared ? `Cleared ${d.cleared} problem${d.cleared === 1 ? "" : "s"}.` : "The list was already empty.", false);
     await refreshComms_();
-  }catch(e){ showToast(e.message || "Could not clear the list.", true); btn.disabled = false; }
+  }catch(e){ showToast("Couldn't clear the list: " + ((e && e.message) || "unknown error"), true); btn.disabled = false; }
 }
 
 // ---- Communications: what the next 6 AM roll-up email will contain ------------
@@ -24135,20 +24401,20 @@ async function renderCommunications(app, opts){
   document.title = adminTitle_("Communications");
   if (!(opts && opts.soft && document.getElementById("commsBody"))) app.innerHTML = `
     ${adminPageHead_("Communications")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:960px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="display:flex;gap:8px;margin-bottom:16px;">
-        <button class="admin-btn" style="font-size:13px;padding:6px 14px;" data-admin-action="refreshComms_">Refresh</button>
+        <button class="admin-btn admin-btn-secondary" style="font-size:13px;padding:6px 14px;" data-admin-action="refreshComms_">Refresh</button>
       </div>
       ${adminCan_("settings.global", "edit") ? `<details id="commsTest" style="margin:0 0 18px;border:1px solid #ddd;border-radius:6px;padding:10px 14px;background:#fafafa;">
         <summary style="cursor:pointer;font-weight:700;font-size:14px;">✉️ Send a test email</summary>
         <div style="font-size:13px;color:#555;margin:8px 0;">Sends one short message the same way order emails go, and shows what the email service answered — for finding out why emails aren't arriving.</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input id="commsTestTo" type="email" placeholder="you@example.com" value="${escapeHtml((adminMe && adminMe.email) || "")}" style="flex:1 1 220px;min-width:0;padding:6px 8px;font-size:14px;border:1px solid #ccc;border-radius:4px;">
+          <input id="commsTestTo" type="email" aria-label="Send the test email to" placeholder="you@example.com" value="${escapeHtml((adminMe && adminMe.email) || "")}" style="flex:1 1 220px;min-width:0;padding:6px 8px;font-size:14px;border:1px solid #ccc;border-radius:4px;">
           <button id="commsTestBtn" class="admin-btn" style="font-size:13px;padding:6px 14px;" data-admin-action="commsSendTest_">Send test</button>
         </div>
-        <div id="commsTestResult" style="margin-top:10px;font-size:13px;"></div>
+        <div id="commsTestResult" role="status" style="margin-top:10px;font-size:13px;"></div>
       </details>` : ""}
-      <div id="commsBody" style="font-size:14px;color:#888;">Loading…</div>
+      <div id="commsBody" style="font-size:14px;color:var(--ink-soft);">Loading…</div>
     </div>`;
   if (!adminKey) adminKey = (await adminLogin()) || "";
   if (!adminKey) return;
@@ -24158,12 +24424,11 @@ async function renderCommunications(app, opts){
     const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ action: "getPendingCommunications", key: adminKey }) });
     d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-    if (!r.ok || d.status === "error") { el.textContent = (d && d.message) || "Could not load."; return; }
-  } catch (e) { el.textContent = "Could not reach the server."; return; }
+    if (!r.ok || d.status === "error") { el.textContent = (d && d.message) || "Couldn't load."; return; }
+  } catch (e) { el.textContent = "Couldn't reach the server."; return; }
 
   const fmt = adminMoney_;
   const when = (iso) => iso ? adminDateTime_(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-  const th = "padding:7px 10px;text-align:left;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;border-bottom:2px solid #ccc;";
   const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const sub = "color:#666;font-size:12px;";
   const KIND = { payment: "Payment", refund: "Refund", dispute: "Dispute", design: "Design response", delivered: "Delivered", picked_up: "Picked up", quote: "Quote", gift_card: "Gift card", po: "PO" };
@@ -24190,8 +24455,8 @@ async function renderCommunications(app, opts){
     : run.reason === "email not set up" ? "no email was sent, because email isn't set up (Global settings → Setup status)."
     : "nothing new, so no email was sent."}</div>`;
 
-  const noticeTable = (rows) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">When</th><th style="${th}">Type</th><th style="${th}">Order</th><th style="${th}">Details</th></tr></thead>
+  const noticeTable = (rows) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">When</th><th class="admin-th">Type</th><th class="admin-th">Order</th><th class="admin-th">Details</th></tr></thead>
       <tbody>${rows.map(x => `<tr>
         <td style="${td}white-space:nowrap;${sub}">${escapeHtml(when(x.createdAt))}</td>
         <td style="${td}white-space:nowrap;">${escapeHtml(KIND[x.kind] || x.kind)}</td>
@@ -24201,8 +24466,8 @@ async function renderCommunications(app, opts){
       </tr>`).join("")}</tbody></table></div>`;
 
   const itemLine = (it) => `${it.qty}× ${it.name}${it.size ? ` (${it.size})` : ""}${it.personalized ? ` [${it.persName}]` : ""}${it.cancelled ? " — cancelled" : ""}`;
-  const ordersHtml = d.orders.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Order</th><th style="${th}">Shop</th><th style="${th}">Customer</th><th style="${th}">Items</th><th style="${th}">Payment</th><th style="${th}text-align:right;">Total</th></tr></thead>
+  const ordersHtml = d.orders.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th><th class="admin-th">Payment</th><th class="admin-th" style="text-align:right;">Total</th></tr></thead>
       <tbody>${d.orders.map(o => `<tr>
         <td style="${td}white-space:nowrap;">${escapeHtml(o.orderId)}<br><span style="${sub}">${escapeHtml(when(o.placedAt))}</span></td>
         <td style="${td}">${escapeHtml(o.orgName)}</td>
@@ -24210,39 +24475,39 @@ async function renderCommunications(app, opts){
         <td style="${td}font-size:13px;">${o.items.map(it => escapeHtml(itemLine(it))).join("<br>")}</td>
         <td style="${td}white-space:nowrap;">${escapeHtml(o.paymentMethod || "")}<br><span style="font-size:12px;color:${o.paid ? "#15803d" : "#b45309"};">${o.paid ? "Paid" : "Unpaid"}</span></td>
         <td style="${td}text-align:right;white-space:nowrap;">${fmt(o.total)}</td>
-      </tr>`).join("")}</tbody></table></div>${d.moreOrders ? `<div style="margin-top:6px;font-size:13px;color:#555;">…and ${Number(d.moreOrders)} more order${Number(d.moreOrders) === 1 ? "" : "s"} — see <a href="#orders">Orders</a>. A roll-up lists 200 at most; the rest are in the next one.</div>` : ""}` : `<div style="color:#888;">No new orders.</div>`;
+      </tr>`).join("")}</tbody></table></div>${d.moreOrders ? `<div style="margin-top:6px;font-size:13px;color:#555;">…and ${Number(d.moreOrders)} more order${Number(d.moreOrders) === 1 ? "" : "s"} — see <a href="#orders">Orders</a>. A roll-up lists 200 at most; the rest are in the next one.</div>` : ""}` : `<div style="color:var(--ink-soft);">No new orders.</div>`;
 
-  const inTransitHtml = inTransit.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Order</th><th style="${th}">Shop</th><th style="${th}">Customer</th><th style="${th}">Carrier / tracking</th><th style="${th}">Shipped</th><th style="${th}">Status</th></tr></thead>
+  const inTransitHtml = inTransit.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Carrier / tracking</th><th class="admin-th">Shipped</th><th class="admin-th">Status</th></tr></thead>
       <tbody>${inTransit.map(x => `<tr>
         <td style="${td}white-space:nowrap;">${escapeHtml(x.orderId)}</td><td style="${td}">${escapeHtml(x.orgName)}</td><td style="${td}">${escapeHtml(x.customerName)}</td>
         <td style="${td}font-family:monospace;font-size:12px;">${escapeHtml(x.carrier)} ${escapeHtml(x.tracking)}</td>
         <td style="${td}white-space:nowrap;${sub}">${escapeHtml(when(x.shippedAt))}</td>
         <td style="${td}">${escapeHtml(x.status || "")}${x.statusDate ? `<br><span style="${sub}">${escapeHtml(adminDate_(x.statusDate))}</span>` : ""}${x.statusDetail ? `<br><span style="color:#666;font-size:11px;">${escapeHtml(x.statusDetail)}</span>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>`
-    : `<div style="color:#888;">Nothing is waiting on a delivery (shipped orders need a tracking number to be checked).</div>`;
+    : `<div style="color:var(--ink-soft);">Nothing is waiting on a delivery (shipped orders need a tracking number to be checked).</div>`;
 
   // Labels the carrier hasn't scanned yet.
-  const shipRows = (rows, statusCell) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Order</th><th style="${th}">Shop</th><th style="${th}">Customer</th><th style="${th}">Carrier / tracking</th><th style="${th}">Status</th></tr></thead>
+  const shipRows = (rows, statusCell) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Carrier / tracking</th><th class="admin-th">Status</th></tr></thead>
       <tbody>${rows.map(x => `<tr>
         <td style="${td}white-space:nowrap;">${escapeHtml(x.orderId)}</td><td style="${td}">${escapeHtml(x.orgName)}</td><td style="${td}">${escapeHtml(x.customerName)}</td>
         <td style="${td}font-family:monospace;font-size:12px;">${escapeHtml(x.carrier)} ${escapeHtml(x.tracking)}</td>
         <td style="${td}">${statusCell(x)}</td></tr>`).join("")}</tbody></table></div>`;
-  const pickedUpHtml = pickedUp.length ? `<h2 style="font-size:17px;margin:22px 0 8px;">📮 Picked up by the carrier — ${pickedUp.length}</h2>
+  const pickedUpHtml = pickedUp.length ? `<h2 class="admin-h2">📮 Picked up by the carrier — ${pickedUp.length}</h2>
     <div style="font-size:13px;color:#555;margin:0 0 8px;">The tracking check found a carrier scan, so these are now marked shipped (dated by the first scan) and each customer was emailed their tracking.</div>
     ${noticeTable(pickedUp)}` : "";
-  const awaitingHtml = `<h2 style="font-size:17px;margin:22px 0 8px;">🏷 Label created — not shipped yet${awaitingPickup.length ? ` — ${awaitingPickup.length}` : ""}</h2>
+  const awaitingHtml = `<h2 class="admin-h2">🏷 Label created — not shipped yet${awaitingPickup.length ? ` — ${awaitingPickup.length}` : ""}</h2>
     <div style="font-size:13px;color:#555;margin:0 0 8px;">These have a label, but the carrier hasn't scanned them yet. Each is marked shipped automatically (and the customer emailed) once tracking shows a scan — or mark it shipped yourself on the orders screen.</div>
     ${awaitingPickup.length ? shipRows(awaitingPickup, x => `${escapeHtml(x.status || "Awaiting scan")}${x.labelAtLabel ? `<br><span style="${sub}">label ${escapeHtml(x.labelAtLabel)}</span>` : ""}`)
-      : `<div style="color:#888;">None — every labeled order has been picked up.</div>`}`;
+      : `<div style="color:var(--ink-soft);">None — every labeled order has been picked up.</div>`}`;
 
   // Blanks (garments) ordered from a vendor, not yet received — with each shipment's live carrier
   // status (migrations/0039), mirroring the customer "shipped — waiting on delivery" section.
   const dayShort = (s) => s ? adminShortDate_(s) : "";   // a time on the business's calendar, a plain day as written
   const todayStr = localToday_();
-  const blanksHtml = awaitingBlanks.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th style="${th}">Order</th><th style="${th}">Shop</th><th style="${th}">Customer</th><th style="${th}">Vendor / ordered</th><th style="${th}">Items</th><th style="${th}">Shipments / status</th></tr></thead>
+  const blanksHtml = awaitingBlanks.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Vendor / ordered</th><th class="admin-th">Items</th><th class="admin-th">Shipments / status</th></tr></thead>
       <tbody>${awaitingBlanks.map(o => {
         const late = o.blankEstDelivery && String(o.blankEstDelivery).slice(0, 10) < todayStr;
         const vendor = [o.blankVendor, o.blankVendorOrderId].filter(Boolean).map(escapeHtml).join(" · ");
@@ -24254,7 +24519,7 @@ async function renderCommunications(app, opts){
           <td style="${td}font-size:13px;">${(o.items || []).map(it => `${it.qty} × ${escapeHtml(it.name)}${itemHasSize_(it) ? " · " + escapeHtml(it.size) : ""}${it.shipped ? ` <span style="color:#b45309;font-size:12px;">· shipped</span>` : ""}`).join("<br>")}</td>
           <td style="${td}font-size:13px;">${(o.shipments || []).length ? o.shipments.map(blankShipmentLine_).join("") : `<span style="${sub}">No tracking yet</span>`}</td>
         </tr>`; }).join("")}</tbody></table></div>`
-    : `<div style="color:#888;">No blank orders are waiting on a vendor shipment.</div>`;
+    : `<div style="color:var(--ink-soft);">No blank orders are waiting on a vendor shipment.</div>`;
 
   el.style.color = "var(--ink,#111)";
   el.innerHTML = `
@@ -24268,43 +24533,43 @@ async function renderCommunications(app, opts){
       <div style="font-size:12px;color:#555;margin-top:4px;">Reported in the next roll-up (5 or more send one even with no orders), then cleared.</div></div>` : ""}
     ${(d.issues || []).length ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fffbeb;">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px;"><h2 style="margin:0;color:#92400e;font-size:16px;">⚠️ Problems since the last roll-up</h2>
-        <button id="commsClearIssuesBtn" class="admin-btn" style="font-size:12px;padding:4px 10px;" data-need="settings.comms:edit" data-admin-action="commsClearIssues_">Clear</button></div>
+        <button id="commsClearIssuesBtn" class="admin-btn admin-btn-secondary" style="font-size:12px;padding:4px 10px;" data-need="settings.comms:edit" data-admin-action="commsClearIssues_">Clear</button></div>
       <ul id="commsIssues" style="margin:0;padding-left:18px;font-size:14px;">${d.issues.map(x => `<li><strong>${escapeHtml(x.label)}: ${Number(x.count)}</strong>
         <span style="${sub}">(${escapeHtml(when(x.first))}${x.count > 1 ? " – " + escapeHtml(when(x.last)) : ""})</span>
         ${(x.samples || []).length ? `<br><span style="${sub}">e.g. ${x.samples.map(t => escapeHtml(t)).join(" · ")}</span>` : ""}</li>`).join("")}</ul>
       <div style="font-size:12px;color:#555;margin-top:4px;">Reported in the next roll-up (it's sent even with nothing else new), then cleared. Details are in ${adminDesktop_() ? "the program's log (Help → Open the log)" : "the Cloudflare logs"}.</div></div>` : ""}
     ${urgent.length ? `<div style="border:2px solid #b91c1c;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fef2f2;">
       <h2 style="margin:0 0 8px;color:#b91c1c;font-size:16px;">⚠️ Needs attention</h2>${noticeTable(urgent)}</div>` : ""}
-    <h2 style="font-size:17px;margin:0 0 8px;">New orders${d.orders.length ? ` — ${d.orders.length}, ${fmt(total)}` : ""}</h2>
+    <h2 class="admin-h2 admin-h-flush">New orders${d.orders.length ? ` — ${d.orders.length}, ${fmt(total)}` : ""}</h2>
     ${ordersHtml}
-    <h2 style="font-size:17px;margin:22px 0 8px;">📦 Delivered${delivered.length ? ` — ${delivered.length}` : ""}</h2>
+    <h2 class="admin-h2">📦 Delivered${delivered.length ? ` — ${delivered.length}` : ""}</h2>
     <div style="font-size:13px;color:#555;margin:0 0 8px;">Found by the daily tracking check: each is already marked delivered. Mark them completed on the orders screen once paid in full.</div>
-    ${delivered.length ? noticeTable(delivered) : `<div style="color:#888;">None yet.</div>`}
-    <h2 style="font-size:17px;margin:22px 0 8px;">Payments, refunds &amp; customer responses${activity.length ? ` — ${activity.length}` : ""}</h2>
-    ${activity.length ? noticeTable(activity) : `<div style="color:#888;">None.</div>`}
+    ${delivered.length ? noticeTable(delivered) : `<div style="color:var(--ink-soft);">Nothing in this period.</div>`}
+    <h2 class="admin-h2">Payments, refunds &amp; customer responses${activity.length ? ` — ${activity.length}` : ""}</h2>
+    ${activity.length ? noticeTable(activity) : `<div style="color:var(--ink-soft);">Nothing in this period.</div>`}
     ${pickedUpHtml}
     ${awaitingHtml}
-    ${(d.maintenanceDue || []).length ? `<h2 style="font-size:17px;margin:22px 0 8px;" id="commsMaint">🔧 Machine maintenance due — ${d.maintenanceDue.length}</h2>
+    ${(d.maintenanceDue || []).length ? `<h2 class="admin-h2" id="commsMaint">🔧 Machine maintenance due — ${d.maintenanceDue.length}</h2>
       <div style="font-size:13px;color:#555;margin:0 0 8px;">Listed in the next roll-up. Mark it done on <a href="#maintenance">Machine maintenance</a>.</div>
       <ul style="margin:0;padding-left:18px;font-size:14px;">${d.maintenanceDue.map(t => `<li><b>${escapeHtml(t.machineName)}</b> — ${escapeHtml(t.name)} <span style="color:#666;">· ${escapeHtml(maintProgressText_(t))}</span></li>`).join("")}</ul>` : ""}
-    ${(d.recurringRecorded || []).length ? `<h2 style="font-size:17px;margin:22px 0 8px;" id="commsRecurring">🔁 Recurring expenses recorded — ${d.recurringRecorded.length}</h2>
+    ${(d.recurringRecorded || []).length ? `<h2 class="admin-h2" id="commsRecurring">🔁 Recurring expenses recorded — ${d.recurringRecorded.length}</h2>
       <div style="font-size:13px;color:#555;margin:0 0 8px;">Recorded automatically on the day they came due; listed in the next roll-up. Change one on <a href="#expenses">Expenses</a>.</div>
       <ul style="margin:0;padding-left:18px;font-size:14px;">${d.recurringRecorded.map(x => `<li>${escapeHtml(adminDate_(x.date))} — <b>${escapeHtml(x.description)}</b> ${escapeHtml(expMoney_(x.amount))} <span style="color:#666;">· ${escapeHtml([x.frequency, x.paidFrom].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>` : ""}
     <div style="display:flex;align-items:center;gap:8px;margin:22px 0 8px;flex-wrap:wrap;">
-      <h2 style="font-size:17px;margin:0;">👕 Blanks in transit from the vendor${awaitingBlanks.length ? ` — ${awaitingBlanks.length}` : ""}</h2>
+      <h2 class="admin-h2 admin-h-row">👕 Blanks in transit from the vendor${awaitingBlanks.length ? ` — ${awaitingBlanks.length}` : ""}</h2>
       ${adminFeatureOn_("shipping") ? `<button class="admin-btn" style="font-size:12px;padding:4px 10px;" data-need="orders.stepsEarly:edit" data-admin-action="checkBlankShipmentsNow">Check now</button>` : ""}</div>
     <div style="font-size:13px;color:#555;margin:0 0 8px;">Each shipment's carrier status is polled in the daily roll-up; Check now refreshes it on demand. Delivered shipments queue a reminder — mark the blanks received on the orders screen once you've counted them.</div>
     ${blanksHtml}
-    <h2 style="font-size:17px;margin:22px 0 8px;">🚚 Shipped — waiting on delivery${inTransit.length ? ` — ${inTransit.length}` : ""}</h2>
+    <h2 class="admin-h2">🚚 Shipped — waiting on delivery${inTransit.length ? ` — ${inTransit.length}` : ""}</h2>
     <div style="font-size:13px;color:#555;margin:0 0 8px;">Tracking checked live above. Delivered orders are marked delivered and appear under Delivered.
-      <button class="admin-btn" id="checkDeliveriesBtn" style="font-size:12px;padding:4px 10px;margin-left:8px;" data-admin-action="refreshComms_">Refresh</button></div>
+      <button class="admin-btn admin-btn-secondary" id="checkDeliveriesBtn" style="font-size:12px;padding:4px 10px;margin-left:8px;" data-admin-action="refreshComms_">Refresh</button></div>
     ${inTransitHtml}
     ${priceReminderHtml_(d.priceReminder)}`;
 }
 
 // "Refresh all from connected vendors": the reminder's blanks, fetched live into the review window.
 async function refreshPriceReminderFromVendors_(){
-  if (!window._blanksAll || !window._blanksAll.length) { try { window._blanksAll = (await hoopApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast(e.message, true); return; } }
+  if (!window._blanksAll || !window._blanksAll.length) { try { window._blanksAll = (await hoopApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; } }
   const ids = [...document.querySelectorAll(".price-check-blank")].map(el => Number(el.dataset.id)).filter(Boolean);
   await refreshBlanksFromVendors_(ids.length ? ids : null, () => refreshComms_());
 }
@@ -24316,7 +24581,7 @@ function priceReminderHtml_(pr) {
   const when = !blanks.length && !products.length ? "Nothing to check right now."
     : pr.due ? "In the next roll-up." : `Next in the roll-up on ${escapeHtml(day(pr.nextDueAt))}.`;
   const money = (v) => adminMoneyOr_(v, "not entered");
-  return `<h2 style="font-size:17px;margin:22px 0 8px;">💲 Blank prices to check${blanks.length + products.length ? ` — ${blanks.length} blank${blanks.length === 1 ? "" : "s"}, ${products.length} product${products.length === 1 ? "" : "s"} to re-price` : ""}</h2>
+  return `<h2 class="admin-h2">💲 Blank prices to check${blanks.length + products.length ? ` — ${blanks.length} blank${blanks.length === 1 ? "" : "s"}, ${products.length} product${products.length === 1 ? "" : "s"} to re-price` : ""}</h2>
     <div style="font-size:13px;color:#555;margin:0 0 8px;">Every 30 days the roll-up lists blanks used by products on sale whose vendor prices haven't been checked in 30 days, and products priced on blank prices that have since changed. ${when}${pr.lastSentAt ? ` Last sent ${escapeHtml(day(pr.lastSentAt))}.` : ""}
       ${blanks.length ? `<button type="button" class="admin-btn" style="font-size:12px;padding:3px 10px;margin-left:6px;" data-need="inventory.blanks:edit" data-admin-action="refreshPriceReminderFromVendors_">Refresh all from connected vendors</button>` : ""}</div>
     ${blanks.length ? `<div style="font-size:13px;margin-bottom:8px;">${blanks.map(b => `<div class="price-check-blank" data-id="${b.id}" style="padding:3px 0;"><b>${escapeHtml(b.name)}</b> <span style="color:#666;">${escapeHtml(b.vendor || "")} · ${escapeHtml(b.checkedAt ? "checked " + day(b.checkedAt) : "never checked")} · ${Number(b.sizesWithPrice) || 0}/${Number(b.sizes) || 0} sizes priced · used by ${escapeHtml((b.products || []).map(p => p.name + " (" + (p.orgName || p.orgId) + ")").join(", "))}</span></div>`).join("")}
@@ -24334,14 +24599,14 @@ async function ordersCheckTracking_(btn){
     const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ action: "checkDeliveries", key: adminKey }) });
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-    if(!r.ok || d.status === "error"){ showToast((d && d.message) || "Tracking check failed.", true); return; }
+    if(!r.ok || d.status === "error"){ showToast("Couldn't check the tracking: " + ((d && d.message) || "unknown error"), true); return; }
     const n = d.delivered.length, p = (d.pickedUp || []).length;
     const parts = [p ? `${p} picked up by the carrier — marked shipped` : "", n ? `${n} delivered — marked delivered` : ""].filter(Boolean);
     showToast(parts.length ? parts.join("; ") + "."
       : `Checked ${d.checked} order${d.checked === 1 ? "" : "s"} — nothing picked up or delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : ""), false);
     const org = (adminOrgs || []).find(o => o.orgId === btn.dataset.org);
     if((p || n) && org) refreshOrdersInPlace_(org);
-  }catch(e){ showToast("Could not reach the server.", true); }
+  }catch(e){ showToast("Couldn't reach the server.", true); }
   finally{ btn.disabled = false; btn.textContent = was; }
 }
 
@@ -24351,14 +24616,14 @@ async function checkDeliveriesNow(btn){
     const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ action: "checkDeliveries", key: adminKey }) });
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-    if(!r.ok || d.status === "error"){ showToast((d && d.message) || "Delivery check failed.", true); btn.disabled = false; btn.textContent = "Check now"; return; }
+    if(!r.ok || d.status === "error"){ showToast("Couldn't check the deliveries: " + ((d && d.message) || "unknown error"), true); btn.disabled = false; btn.textContent = "Check now"; return; }
     const n = d.delivered.length, p = (d.pickedUp || []).length;
     const parts = [p ? `${p} picked up by the carrier — marked shipped, customer emailed` : "",
       n ? `${n} delivered — marked delivered and queued for the next roll-up` : ""].filter(Boolean);
     showToast(parts.length ? parts.join("; ") + "."
                 : `Checked ${d.checked} order${d.checked === 1 ? "" : "s"} — nothing picked up or delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : ""), false);
     await refreshComms_();
-  }catch(e){ showToast("Could not reach the server.", true); btn.disabled = false; btn.textContent = "Check now"; }
+  }catch(e){ showToast("Couldn't reach the server.", true); btn.disabled = false; btn.textContent = "Check now"; }
 }
 
 // Polls every active blank (vendor) shipment via the carrier now (migrations/0039), the same check
@@ -24371,12 +24636,12 @@ async function checkBlankShipmentsNow(btn){
     const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ action: "checkBlankShipments", key: adminKey }) });
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-    if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast((d && d.message) || "Blank shipment check failed.", true); btn.disabled = false; btn.textContent = "Check now"; return; }
+    if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't check the blank shipments: " + ((d && d.message) || "unknown error"), true); btn.disabled = false; btn.textContent = "Check now"; return; }
     const n = (d.delivered || []).length;
     showToast(n ? `${n} blank shipment${n === 1 ? "" : "s"} delivered — queued as a reminder to mark received.`
                 : `Checked ${d.checked} shipment${d.checked === 1 ? "" : "s"} — none delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : ""), false);
     await refreshComms_();
-  }catch(e){ showToast("Could not reach the server.", true); btn.disabled = false; btn.textContent = "Check now"; }
+  }catch(e){ showToast("Couldn't reach the server.", true); btn.disabled = false; btn.textContent = "Check now"; }
 }
 
 // ---- Periods & accountant export (migrations/0010) ----------------------------
@@ -24822,7 +25087,7 @@ async function renderTaxPacket(app){
   const desktopPdf = typeof window !== "undefined" && window.oddDesktop && typeof window.oddDesktop.saveReportPdf === "function";
   app.innerHTML = `
     ${adminPageHead_("Tax packet")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1000px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <p style="font-size:13px;color:#555;margin:0 0 12px;">One printable document for your accountant: expenses with their proposed Schedule C lines, the sales &amp; use tax return figures, revenue, cost of goods sold and, for a first year, the decisions to make. Tick what to include, then print it (or save it as a PDF from the print window).</p>
       <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
         <label style="font-size:12px;font-weight:600;">From<br><input type="date" id="tpFrom" value="${y}-01-01" style="${inp}"></label>
@@ -24843,8 +25108,8 @@ async function renderTaxPacket(app){
       </fieldset>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="admin-pass-submit" id="tpPrint" style="padding:6px 16px;font-size:13px;" disabled>Print / Save as PDF</button>
-        ${desktopPdf ? `<button type="button" class="admin-btn" id="tpSave" disabled>Save PDF…</button>` : ""}
-        <span id="tpStatus" style="font-size:13px;color:#555;">Loading…</span>
+        ${desktopPdf ? `<button type="button" class="admin-btn" id="tpSave" disabled>Download PDF</button>` : ""}
+        <span id="tpStatus" role="status" style="font-size:13px;color:#555;">Loading…</span>
       </div>
       <iframe id="tpPreview" title="Tax packet preview" sandbox="" style="width:100%;height:900px;border:1px solid #ccc;border-radius:6px;margin-top:12px;background:#fff;"></iframe>
     </div>`;
@@ -24890,7 +25155,7 @@ async function renderTaxPacket(app){
     if (!data) return;
     const r = await window.oddDesktop.saveReportPdf({ filename: "Tax packet " + data.dateFrom + " to " + data.dateTo + ".pdf", html: html(), pageSize: "Letter" });
     if (r && r.ok) showToast("Saved " + String(r.path || "").split(/[\\/]/).pop() + ".");
-    else if (r && !r.canceled) showToast(r.message || "Couldn't save the PDF.", true);
+    else if (r && !r.canceled) showToast("Couldn't save the PDF: " + ((r && r.message) || "unknown error"), true);
   };
   load();
 }
@@ -24903,16 +25168,16 @@ async function renderBooks(app){
   const inp = "font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;";
   app.innerHTML = `
     ${adminPageHead_("Periods & export")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
-      <h2 style="font-size:17px;margin:0 0 6px;">Closed months</h2>
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
+      <h2 class="admin-h2 admin-h-flush">Closed months</h2>
       <p style="font-size:13px;color:#555;margin:0 0 10px;">Close a month once its sales tax return is filed (or the books for it are done). Changes that would alter a closed month's numbers — payments, refunds, discounts, item edits, voids, date changes — are refused until it's reopened. Stripe events still record (dated in the current month).</p>
       <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px;">
         <label style="font-size:12px;font-weight:600;">Month<br><input type="month" id="closeMonth" value="${lastMonth}" style="${inp}"></label>
         <button type="button" class="admin-pass-submit" id="closeMonthBtn" data-need="reports.books:edit" style="padding:6px 16px;font-size:13px;">Close month</button>
       </div>
-      <div id="periodsList" style="margin-bottom:28px;font-size:14px;color:#888;">Loading…</div>
+      <div id="periodsList" style="margin-bottom:28px;font-size:14px;color:var(--ink-soft);">Loading…</div>
 
-      <h2 style="font-size:17px;margin:0 0 6px;">Accountant export</h2>
+      <h2 class="admin-h2 admin-h-flush">Accountant export</h2>
       <p style="font-size:13px;color:#555;margin:0 0 10px;">CSV files for your accountant. Sales are by the date the order was placed; payments, refunds, fees and postage by the date the money moved. Void and test rows are included but marked, so everything reconciles to Stripe and the bank.</p>
       <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
         <label style="font-size:12px;font-weight:600;">From<br><input type="date" id="expFrom" value="${y - 1}-01-01" style="${inp}"></label>
@@ -24932,7 +25197,7 @@ async function renderBooks(app){
         <button type="button" class="admin-btn" data-exp="reconciliations">Reconciliations</button>
         <button type="button" class="admin-btn" data-exp="inventoryGroups" title="Blanks for sale, blanks for testing / shop use, finished stock and transfer sheets — beginning and ending value">Inventory by group</button>
       </div>
-      <div id="expStatus" style="font-size:13px;color:#555;margin-top:10px;min-height:18px;"></div>
+      <div id="expStatus" role="status" style="font-size:13px;color:#555;margin-top:10px;min-height:18px;"></div>
     </div>`;
 
   const post = async (body) => {
@@ -24945,15 +25210,15 @@ async function renderBooks(app){
   const monthName = (m) => adminDate_(m, { month: "long", year: "numeric" });
   const renderPeriods = (periods) => {
     const el = document.getElementById("periodsList");
-    el.innerHTML = periods.length ? `<table style="border-collapse:collapse;font-size:14px;color:var(--ink,#111);">${periods.map(p => `<tr>
+    el.innerHTML = periods.length ? `<table class="stack-mobile" style="border-collapse:collapse;font-size:14px;color:var(--ink,#111);">${periods.map(p => `<tr>
       <td style="padding:5px 12px 5px 0;font-weight:600;">${escapeHtml(monthName(p.month))}</td>
       <td style="padding:5px 12px;color:#777;font-size:12px;">closed ${escapeHtml(adminDate_(p.closedAt))}${p.closedBy ? " by " + escapeHtml(p.closedBy) : ""}</td>
       <td style="padding:5px 0;"><button type="button" class="admin-btn" style="padding:3px 10px;font-size:12px;" data-reopen="${escapeHtml(p.month)}" data-need="reports.books:full">Reopen</button></td></tr>`).join("")}</table>`
-      : `<span style="color:#888;">No months closed yet.</span>`;
+      : `<span style="color:var(--ink-soft);">No months closed yet.</span>`;
     el.querySelectorAll("[data-reopen]").forEach(b => b.onclick = async () => {
       if (!await askConfirm_("Reopen " + monthName(b.dataset.reopen) + "? Its numbers can change again until it's closed.")) return;
       try { renderPeriods((await post({ action: "reopenPeriod", month: b.dataset.reopen })).periods); showToast("Month reopened.", false); }
-      catch (e) { showToast(e.message, true); }
+      catch (e) { showToast("Couldn't reopen the month: " + e.message, true); }
     });
   };
   try { renderPeriods((await post({ action: "listClosedPeriods" })).periods); }
@@ -24963,7 +25228,7 @@ async function renderBooks(app){
     if (!month) return;
     if (!await askConfirm_("Close " + monthName(month) + "? Changes to its numbers will be refused until you reopen it.")) return;
     try { renderPeriods((await post({ action: "closePeriod", month })).periods); showToast(monthName(month) + " closed.", false); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't close the month: " + e.message, true); }
   };
 
   document.querySelectorAll(".expQuick").forEach(b => b.onclick = () => {
@@ -25019,7 +25284,7 @@ async function renderAuditLog(app) {
 
   app.innerHTML = `
     ${adminPageHead_("Audit log")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1100px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <form id="auditFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:16px;">
         <div>
           <label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">Shop</label>
@@ -25067,7 +25332,7 @@ async function renderAuditLog(app) {
       </form>
 
       <div id="auditResults" style="overflow:auto;max-height:64vh;border:1px solid var(--card-line);border-radius:4px;">
-        <div style="color:#888;font-size:14px;padding:20px 0;">Loading…</div>
+        <div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>
       </div>
     </div>
   `;
@@ -25105,7 +25370,7 @@ async function renderAuditLog(app) {
   async function loadAudit(more = false) {
     const resultsEl = document.getElementById("auditResults");
     if (!resultsEl) return;
-    if (!more) resultsEl.innerHTML = `<div style="color:#888;font-size:14px;padding:20px 0;">Loading…</div>`;
+    if (!more) resultsEl.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
 
     if (!adminKey) adminKey = (await adminLogin()) || "";
     if (!adminKey) return;
@@ -25146,12 +25411,12 @@ async function renderAuditLog(app) {
         return;
       }
       if (!entries.length) {
-        resultsEl.innerHTML = `<div style="color:#888;font-size:14px;padding:20px 0;">No entries found for these filters.</div>`;
+        resultsEl.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">No entries found for these filters.</div>`;
         return;
       }
       auditShown = entries.slice();
       resultsEl.innerHTML = `
-        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
           <thead>
             <tr style="background:var(--surface-alt,#f6f6f6);text-align:left;">
               <th style="padding:8px 10px;border-bottom:2px solid #ddd;white-space:nowrap;">Date / Time</th>
@@ -25165,7 +25430,7 @@ async function renderAuditLog(app) {
             ${entries.map(auditRowHtml_).join("")}
           </tbody>
         </table>
-        <div id="auditFooter" style="font-size:12px;color:#888;margin:8px 10px;"></div>
+        <div id="auditFooter" style="font-size:12px;color:var(--ink-soft);margin:8px 10px;"></div>
       `;
       auditFooter_(!!d.more);
     } catch (err) {
@@ -25244,7 +25509,7 @@ async function renderAdminBlanks(app) {
   // vendor, taking photos off, making thumbnails), so like New blank, Receive order and Count stock they're Edit's.
   app.innerHTML = `
     ${adminPageHead_("Blanks")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1180px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">The blank garments and caps you stock, shared by every shop — stock and average cost per size, and every receipt, use and write-off in each blank's History.
         Blanks come out of stock when the pieces are made; <b>set aside</b> are already promised to orders whose blanks are in (received, or Use from stock).</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
@@ -25254,7 +25519,7 @@ async function renderAdminBlanks(app) {
           <option value="onsale">On a product for sale</option><option value="unlinked">Not linked to any product</option><option value="low">Below reorder point</option></select>
         <label style="font-size:13px;display:inline-flex;gap:4px;align-items:center;" title="Archived blanks are retired: off this list, product linking and vendor matching. Their stock and history stay."><input type="checkbox" id="blankShowArchived"${blanksView_().archived ? " checked" : ""}> Show archived</label>
         <button type="button" class="admin-btn" id="blankAddBtn" data-need="inventory.blanks:edit">+ New blank</button>
-        <button type="button" class="admin-btn" id="blankOrderBtn" data-need="inventory.blanks:edit" title="Record a whole vendor order: several blanks, shipping, R&amp;D and personal items">Receive order</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="blankOrderBtn" data-need="inventory.blanks:edit" title="Record a whole vendor order: several blanks, shipping, R&amp;D and personal items">Receive order</button>
         ${adminMenuHtml_("Import", [
           adminMenuItem_('id="blankImportPdfBtn" title="Read a vendor invoice or order confirmation PDF and pre-fill Receive order from it — Import from PDF"', "Vendor invoice (PDF)&hellip;"),
           adminMenuItem_('id="blankVendorNewBtn" title="Bring in complete blanks from a vendor\'s product file — colors, sizes, prices per color, description, and images from the vendor\'s image download"', "Vendor product file — new blanks&hellip;"),
@@ -25269,7 +25534,7 @@ async function renderAdminBlanks(app) {
           adminMenuItem_('id="blankDupPhotosBtn" title="Find the same photo more than once on a blank\'s color, and take the extra copies off"', "Find duplicate photos&hellip;"),
           adminMenuItem_('id="blankRepairThumbsBtn" title="Make the small preview copy for blank photos that don\'t have one (photos downloaded from a vendor before this was fixed)"', "Repair photo thumbnails&hellip;"),
         ].join(""), { need: "inventory.blanks:edit" })}
-        <button type="button" class="admin-btn" id="blankCountBtn" data-need="inventory.blanks:edit" title="Check the blanks on the shelf against what's on record, and settle each difference">Count stock…</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="blankCountBtn" data-need="inventory.blanks:edit" title="Check the blanks on the shelf against what's on record, and settle each difference">Count stock…</button>
         <input type="file" id="blankImportPdfFile" accept="application/pdf" style="display:none;">
         <input type="file" id="blankImportCsvFile" accept=".csv,text/csv" style="display:none;">
       </div>
@@ -25469,7 +25734,7 @@ async function findDuplicateBlankPhotos_(onDone){
           <img src="${escapeHtml(thumbUrl(p.url))}" alt="" style="width:64px;height:64px;object-fit:cover;border:2px solid ${isDup(p) ? "#fca5a5" : "#bbf7d0"};border-radius:4px;">
           <span><input type="checkbox" class="dpPick" data-blank="${blank.id}" data-color="${escapeHtml(w.color)}" data-index="${p.i}" data-url="${escapeHtml(p.url)}"${isDup(p) ? " checked" : ""}> ${isDup(p) ? "remove" : "keep"}</span>
           <span${p.cross ? ` class="dp-cross" title="${escapeHtml("The same photo is on " + p.cross.join(", ") + " — a picture of the whole style, not this color's")}"` : ""}>${p.of >= 0 ? `#${p.of + 1}: ${escapeHtml(p.why)}` : p.cross ? `on ${p.cross.length} colors` : `#${p.i + 1}`}</span></label>`).join("")}</div></div>`).join("")}</div>`).join("")}</div>
-    <div id="dpErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+    <div id="dpErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
       <button class="admin-btn admin-btn-secondary" type="button" id="dpCancel">Cancel</button>
       <button type="button" id="dpRemove" class="admin-btn admin-btn-danger" data-need="inventory.blanks:edit">Remove duplicates (${dupCount})</button></div>`;
@@ -25479,6 +25744,11 @@ async function findDuplicateBlankPhotos_(onDone){
   ov.querySelector("#dpCancel").onclick = close;
   removeBtn.onclick = async () => {
     const picks = [...ov.querySelectorAll(".dpPick:checked")];
+    if (!picks.length) return;
+    // Taking photos off a blank can't be taken back here, so it asks first, saying how many.
+    const nBlanks = new Set(picks.map(cb => cb.dataset.blank)).size;
+    if (!await askConfirm_(`Remove ${picks.length} duplicate photo${picks.length === 1 ? "" : "s"}?\n\nThey come off ${nBlanks === 1 ? "the blank" : nBlanks + " blanks"}, and this can't be undone. (Their files stay in storage until Settings → Orphaned images clears them.)`, { confirmLabel: "Remove", danger: true })) return;
+    if (!ov.isConnected) return;
     const perBlank = new Map();
     for (const cb of picks) {
       const m = perBlank.get(cb.dataset.blank) || perBlank.set(cb.dataset.blank, new Map()).get(cb.dataset.blank);
@@ -25523,7 +25793,7 @@ async function loadBlanksPanel(app) {
     });
     const data = listCacheTake_(asked, await res.json());
     if (!res.ok || data.status === "error") {
-      panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Could not load blanks.")}</div>`;
+      panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load blanks.")}</div>`;
       return;
     }
     window._blanksAll = data.blanks || [];
@@ -25533,7 +25803,7 @@ async function loadBlanksPanel(app) {
     window._blanksLow = data.lowStock || {};   // "<blankId>|<color>|<size>" → {keep, free, onOrder}: below its reorder point (migrations/0074)
     drawBlanks_(app);
   } catch(e) {
-    panel.innerHTML = `<div class="admin-empty">Could not reach the server.</div>`;
+    panel.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
   }
 }
 
@@ -25600,7 +25870,7 @@ function renderBlanksTable(panel, app, blanks, query) {
     let sectionValue = 0;
     let sectionStock = 0;
 
-    html += `<h3 style="margin:18px 0 8px;font-size:14px;font-weight:700;color:var(--ink-soft);">${escapeHtml(label)}</h3>`;
+    html += `<h2 class="admin-h2">${escapeHtml(label)}</h2>`;
     html += `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:4px;">
       <thead><tr style="background:var(--card-line);text-align:left;">
         <th style="padding:6px 10px;">Name</th>
@@ -25644,13 +25914,13 @@ function renderBlanksTable(panel, app, blanks, query) {
       if (b.forTesting) { testingValue += totalValue; testingStock += totalStock; }
       html += `
         <tr data-blank-row="${b.id}" style="border-bottom:1px solid var(--card-line);">
-          <td style="padding:8px 10px;font-weight:600;vertical-align:top;">${escapeHtml(b.name || "—")}${b.forTesting ? ` <span class="blank-testing-badge" title="For testing / shop use — still inventory (it could be sold), reported as its own group" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#ede9fe;color:#5b21b6;vertical-align:middle;">TESTING</span>` : ""}${b.archivedAt ? ` <span class="blank-archived-badge" title="Archived ${escapeHtml(adminDate_(b.archivedAt))}: off product linking and vendor matching; its stock and history stay" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#e5e7eb;color:#374151;vertical-align:middle;">ARCHIVED</span>` : ""}${b.needleType ? `<div style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">Needle: ${escapeHtml(b.needleType)}</div>` : ""}${blankUsesHtml_(b)}${costs && (window._blanksPriceCheck || []).includes(b.id) ? `<div class="blank-price-check" title="Used by products on sale — check the vendor's prices (Edit → enter any change, or Prices are current)" style="font-weight:400;font-size:11px;color:#b45309;margin-top:2px;">💲 ${escapeHtml(blankPricesCheckedLabel_(b))}</div>` : ""}</td>
+          <td style="padding:8px 10px;font-weight:600;vertical-align:top;">${escapeHtml(b.name || "—")}${b.forTesting ? ` <span class="pill pill-info blank-testing-badge" title="For testing / shop use — still inventory (it could be sold), reported as its own group">TESTING</span>` : ""}${b.archivedAt ? ` <span class="pill pill-off blank-archived-badge" title="Archived ${escapeHtml(adminDate_(b.archivedAt))}: off product linking and vendor matching; its stock and history stay">ARCHIVED</span>` : ""}${b.needleType ? `<div style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">Needle: ${escapeHtml(b.needleType)}</div>` : ""}${blankUsesHtml_(b)}${costs && (window._blanksPriceCheck || []).includes(b.id) ? `<div class="blank-price-check" title="Used by products on sale — check the vendor's prices (Edit → enter any change, or Prices are current)" style="font-weight:400;font-size:11px;color:#b45309;margin-top:2px;">💲 ${escapeHtml(blankPricesCheckedLabel_(b))}</div>` : ""}</td>
           <td style="padding:8px 10px;color:var(--ink-soft);vertical-align:top;">${escapeHtml(b.vendor)}</td>
           <td style="padding:8px 10px;font-family:monospace;font-size:12px;vertical-align:top;">${escapeHtml(b.brand)}${b.sku ? " / " + escapeHtml(b.sku) : ""}</td>
           <td style="padding:8px 10px;vertical-align:top;">${colorBlocks}<div style="font-size:11px;color:var(--ink-soft);margin-top:3px;">${totalStock} units${totalHeld ? ` · ${totalHeld} set aside` : ""}${costs ? ` · ${adminMoney_(totalValue)} value` : ""}</div></td>
           <td style="padding:8px 10px;white-space:nowrap;vertical-align:top;">
-            <button class="admin-btn" style="padding:3px 10px;font-size:12px;" data-blank-id="${b.id}" data-need="inventory.blanks:edit" data-admin-action="blankEdit">Edit</button>
-            <button class="admin-btn" style="padding:3px 10px;font-size:12px;margin-left:4px;" data-blank-id="${b.id}" data-admin-action="blankHistory" title="Every stock movement for this blank">History</button>
+            <button class="admin-btn admin-btn-secondary" style="padding:3px 10px;font-size:12px;" data-blank-id="${b.id}" data-need="inventory.blanks:edit" data-admin-action="blankEdit">Edit</button>
+            <button class="admin-btn admin-btn-secondary" style="padding:3px 10px;font-size:12px;margin-left:4px;" data-blank-id="${b.id}" data-admin-action="blankHistory" title="Every stock movement for this blank">History</button>
             <span data-need="inventory.blanks:edit">${adminMenuHtml_("⋯", [
               adminMenuItem_(`data-blank-id="${b.id}" data-need="inventory.blanks:full" data-admin-action="blankWriteOff" title="Damaged, lost, or used for testing/samples/shop scrap"`, "Write off&hellip;"),
               adminMenuItem_(`data-blank-id="${b.id}" data-need="inventory.blanks:full" data-admin-action="blankMerge" title="Fold other blanks (old per-color rows) into this one"`, "Merge&hellip;"),
@@ -25715,7 +25985,7 @@ function renderBlanksTable(panel, app, blanks, query) {
       if (Array.isArray(r.blanks)) window._blanksAll = r.blanks;
       showToast(archived ? "Blank archived. Show archived lists it again." : "Blank back in use.");
       await keepView_(async () => drawBlanks_(app));
-    } catch (e) { showToast(e.message, true); }
+    } catch (e) { showToast((archived ? "Couldn't archive the blank: " : "Couldn't put the blank back in use: ") + e.message, true); }
   };
   window.blankArchive = (idStr) => setArchived(idStr, true);
   window.blankUnarchive = (idStr) => setArchived(idStr, false);
@@ -25727,7 +25997,7 @@ function renderBlanksTable(panel, app, blanks, query) {
         body: JSON.stringify({action:"deleteBlank", key:adminKey, id: Number(idStr)})
       });
       const d = await r.json();
-      if (!r.ok || d.status === "error") { showToast("Delete failed: " + ((d && d.message)||"Unknown"), true); return; }
+      if (!r.ok || d.status === "error") { showToast("Couldn't delete it: " + ((d && d.message)||"Unknown"), true); return; }
       showToast("Blank deleted.");
       await keepView_(() => loadBlanksPanel(app));
     } catch(e) { showToast("Network error.", true); }
@@ -25738,11 +26008,11 @@ function renderBlanksTable(panel, app, blanks, query) {
 // (hidden ones listed after, muted), or NOT LINKED when no product uses it at all.
 function blankUsesHtml_(b) {
   const list = (window._blankProducts || {})[b.id] || [];
-  if (!list.length) return `<div><span class="blank-unlinked-badge" title="No product is linked to this blank, so selling it never takes it out of stock" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#f3f4f6;color:#6b7280;">NOT LINKED TO ANY PRODUCT</span></div>`;
+  if (!list.length) return `<div><span class="pill pill-off blank-unlinked-badge" title="No product is linked to this blank, so selling it never takes it out of stock">NOT LINKED TO ANY PRODUCT</span></div>`;
   const link = (p) => `<a class="blank-product-link" href="#catalog/orgs/${encodeURIComponent(p.orgId)}/products/${encodeURIComponent(p.productId)}/edit" title="${escapeHtml(p.orgName + (p.sizes.length ? " — sizes " + p.sizes.join(", ") : ""))}" style="${p.visible ? "" : "color:var(--ink-soft);"}">${escapeHtml(p.name)}</a> <span style="color:var(--ink-soft);">(${escapeHtml(p.orgName)}${p.visible ? "" : ", hidden"})</span>`;
   const onSale = list.filter(p => p.visible), hidden = list.filter(p => !p.visible);
   return `<div style="font-weight:400;font-size:11px;margin-top:3px;line-height:1.5;">
-    ${onSale.length ? `<span class="blank-onsale-badge" title="Used by ${onSale.length} product${onSale.length === 1 ? "" : "s"} for sale" style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:3px;background:#dcfce7;color:#166534;">ON SALE</span>`
+    ${onSale.length ? `<span class="pill pill-ok blank-onsale-badge" title="Used by ${onSale.length} product${onSale.length === 1 ? "" : "s"} for sale">ON SALE</span>`
       : `<span class="blank-hidden-only" style="color:var(--ink-soft);">Only on hidden products:</span>`}
     ${[...onSale, ...hidden].map(link).join("<br>")}</div>`;
 }
@@ -25767,11 +26037,11 @@ function blankPricesCheckedLabel_(b) {
 
 async function showBlankPriceHistory_(blank) {
   const { ov, close } = inventoryModal_("Vendor price history — " + escapeHtml(blank.name || "blank"), `<div id="bphBody" style="font-size:13px;color:#666;">Loading…</div>
-    <div style="display:flex;justify-content:flex-end;margin-top:10px;"><button type="button" id="bphClose" class="admin-btn">Close</button></div>`, 620);
+    <div style="display:flex;justify-content:flex-end;margin-top:10px;"><button type="button" id="bphClose" class="admin-btn admin-btn-secondary">Close</button></div>`, 620);
   ov.querySelector("#bphClose").onclick = close;
   try {
     const r = await hoopApi_({ action: "getBlankVendorPriceHistory", blankId: blank.id });
-    const money = (v) => adminMoneyOr_(v, `<span style="color:#999;">not entered</span>`);
+    const money = (v) => adminMoneyOr_(v, `<span style="color:var(--ink-soft);">not entered</span>`);
     ov.querySelector("#bphBody").innerHTML = (r.history || []).length
       ? `<div style="max-height:56vh;overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
           <thead><tr style="text-align:left;background:#f5f5f5;"><th style="padding:4px 6px;">When</th><th style="padding:4px 6px;">Color</th><th style="padding:4px 6px;">Size</th><th style="padding:4px 6px;">From</th><th style="padding:4px 6px;">To</th><th style="padding:4px 6px;">By</th></tr></thead>
@@ -25780,7 +26050,7 @@ async function showBlankPriceHistory_(blank) {
             <td style="padding:4px 6px;">${escapeHtml(h.color || "—")}</td><td style="padding:4px 6px;">${escapeHtml(h.size)}</td>
             <td style="padding:4px 6px;">${money(h.previous)}</td><td style="padding:4px 6px;font-weight:600;">${money(h.price)}</td>
             <td style="padding:4px 6px;color:#666;">${escapeHtml([h.note, h.actor].filter(Boolean).join(" · "))}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div style="color:#888;">No vendor prices entered yet.</div>`;
+      : `<div style="color:var(--ink-soft);">No vendor prices entered yet.</div>`;
   } catch (e) { ov.querySelector("#bphBody").textContent = e.message; }
 }
 
@@ -25868,13 +26138,13 @@ async function showBlankModal(blank, onSave) {
           <td style="padding:3px 5px;font-size:13px;white-space:nowrap;" data-avg-cell>${avgCell(s)}</td>
           <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.quantity != null ? s.quantity : ""}" placeholder="0" style="width:64px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="quantity"${isNew ? "" : ' data-need-form="inventory.blanks:full"'}></td>
           <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.reorderPoint != null ? s.reorderPoint : ""}" placeholder="—" aria-label="Keep at least" title="Reorder point: keep at least this many free for new orders — Blanks to order suggests a restock when it drops below" style="width:56px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="reorderPoint"></td>
-          <td style="padding:3px 5px;"><button class="admin-btn-danger" type="button" data-ci="${ci}" data-size-rm="${si}"${s.existing && Number(s.baseQuantity) > 0 ? ' data-need="inventory.blanks:full"' : ""} style="padding:3px 8px;border-radius:4px;cursor:pointer;font-size:12px;">✕</button></td>
+          <td style="padding:3px 5px;"><button class="admin-btn-danger" type="button" data-ci="${ci}" data-size-rm="${si}" title="Remove this size" aria-label="Remove size ${escapeHtml(s.size || "")}"${s.existing && Number(s.baseQuantity) > 0 ? ' data-need="inventory.blanks:full"' : ""} style="padding:3px 8px;border-radius:4px;cursor:pointer;font-size:12px;">✕</button></td>
         </tr>`).join("");
       const imgs = c.images.map((img, ii) => `
         <span style="position:relative;display:inline-block;margin:0 8px 8px 0;vertical-align:top;text-align:center;">
           <span style="position:relative;display:block;">
             <img src="${escapeHtml(thumbUrl(img.url))}" alt="" style="width:46px;height:46px;object-fit:cover;border:1px solid #ddd;border-radius:4px;">
-            <button class="admin-btn-danger admin-btn-danger-solid" type="button" data-ci="${ci}" data-img-rm="${ii}" title="Remove" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;line-height:16px;padding:0;border-radius:50%;cursor:pointer;font-size:11px;">✕</button>
+            <button class="admin-btn-danger admin-btn-danger-solid" type="button" data-ci="${ci}" data-img-rm="${ii}" title="Remove" aria-label="Remove this photo" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;line-height:16px;padding:0;border-radius:50%;cursor:pointer;font-size:11px;">✕</button>
           </span>
           <select data-ci="${ci}" data-img-loc="${ii}" title="Tag this image with a decoration location" style="margin-top:3px;width:58px;font-size:10px;padding:1px;border:1px solid #ccc;border-radius:3px;">${locOptions(img.locationId)}</select>
         </span>`).join("");
@@ -25887,7 +26157,7 @@ async function showBlankModal(blank, onSave) {
             <button class="admin-btn-danger" type="button" data-color-rm="${ci}"${c.sizes.some(s => s.existing && Number(s.baseQuantity) > 0) ? ' data-need="inventory.blanks:full"' : ""} style="padding:6px 10px;border-radius:4px;cursor:pointer;font-size:12px;">Remove color</button>
           </div>
           <div style="margin-bottom:8px;">
-            <div style="font-size:12px;color:#666;margin-bottom:4px;">Images <span style="color:#999;">(shown on products in this color; tag each with its decoration location)</span> ${manageLocationsBtn_('data-after="blankFormLocationsChanged_"')}</div>
+            <div style="font-size:12px;color:#666;margin-bottom:4px;">Images <span style="color:var(--ink-soft);">(shown on products in this color; tag each with its decoration location)</span> ${manageLocationsBtn_('data-after="blankFormLocationsChanged_"')}</div>
             <div>${imgs}<label style="display:inline-block;padding:5px 10px;background:#e5e7eb;border-radius:4px;cursor:pointer;font-size:12px;">+ Add image<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" data-img-add="${ci}" style="display:none;"></label> <span data-img-status="${ci}" style="font-size:12px;color:#666;"></span></div>
           </div>
           <table style="border-collapse:collapse;width:100%;font-size:13px;">
@@ -25925,7 +26195,7 @@ async function showBlankModal(blank, onSave) {
               <option value="">— Not set —</option>
               ${needleTypes.map(t => `<option value="${t.id}"${Number(f.needleTypeId) === t.id ? " selected" : ""}>${escapeHtml(t.name)}</option>`).join("")}
             </select>
-            ${needleTypes.length ? "" : `<div style="font-size:11px;color:#888;margin-top:3px;">Add needle types under Threads &rarr; Needle settings.</div>`}
+            ${needleTypes.length ? "" : `<div style="font-size:11px;color:var(--ink-soft);margin-top:3px;">Add needle types under Threads &rarr; Needle settings.</div>`}
           </div>
           <div><label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Notes</label>${inp(f.notes, "Optional", "blkNotes")}</div>
           <div style="grid-column:1/-1;"><label for="blkDescription" style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Description <span style="font-weight:400;color:#666;">(from the vendor — products using this blank can copy it)</span></label>
@@ -25945,7 +26215,7 @@ async function showBlankModal(blank, onSave) {
         </div>`}
         <div id="blkColors"></div>
         <button type="button" id="blkAddColor" style="padding:5px 12px;background:#dbeafe;border:1px solid #93c5fd;border-radius:4px;cursor:pointer;font-size:13px;">+ Add color</button>
-        <div id="blkErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin:10px 0 8px;"></div>
+        <div id="blkErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin:10px 0 8px;"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
           <button id="blkCancel" style="padding:8px 16px;background:#e5e7eb;color:#1a1a1a;border:none;border-radius:5px;cursor:pointer;font-size:14px;">Cancel</button>
           <button id="blkSaveBtn" style="padding:8px 16px;background:#1d4ed8;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:14px;font-weight:600;">${isNew ? "Create blank" : "Save changes"}</button>
@@ -25960,7 +26230,7 @@ async function showBlankModal(blank, onSave) {
           f.pricesCheckedAt = r.pricesCheckedAt; blank.pricesCheckedAt = r.pricesCheckedAt;
           const el = ov.querySelector("#blkCheckedAt"); el.textContent = blankPricesCheckedLabel_(f); el.style.color = "#555";
           showToast("Marked the prices as checked today.");
-        } catch (e) { showToast(e.message, true); }
+        } catch (e) { showToast("Couldn't mark the prices as checked: " + e.message, true); }
       };
       ov.querySelector("#blkPriceHist").onclick = () => showBlankPriceHistory_(blank);
       ov.querySelector("#blkRecompute").onclick = async () => {
@@ -25972,9 +26242,9 @@ async function showBlankModal(blank, onSave) {
           const avg = new Map(((fresh && fresh.sizes) || []).map(z => [(z.color || "") + "|" + z.size, z.purchasePrice]));
           colors.forEach(c => c.sizes.forEach(z => { const k = (c.color || "") + "|" + z.size; if (z.existing && avg.has(k)) { z.purchasePrice = avg.get(k); z.basePurchasePrice = avg.get(k); } }));
           drawColors();
-          showToast("Average cost re-worked: " + r.changed.map(x => `${x.color ? x.color + " " : ""}${x.size} ${adminMoney_(Number(x.from))} → ${adminMoney_(Number(x.to))}`).join(", "));
+          showToast("Average cost re-worked: " + r.changed.map(x => `${x.color ? x.color + " " : ""}${x.size} ${adminMoney_(Number(x.from))} → ${adminMoney_(Number(x.to))}`).join(", ") + ".");
           window._blanksCache = r.blanks || window._blanksCache;
-        } catch (e) { showToast(e.message, true); }
+        } catch (e) { showToast("Couldn't re-work the average cost: " + e.message, true); }
       };
     }
 
@@ -26019,7 +26289,7 @@ async function showBlankModal(blank, onSave) {
       const status = ov.querySelector(`[data-img-status="${ci}"]`);
       if (status) status.textContent = "Uploading…";
       try { syncFromDom(); const url = await uploadImage(file, "blanks"); colors[ci].images.push({ url, locationId: null }); drawColors(); }
-      catch (err) { if (status) status.textContent = (err && err.message) || "Upload failed"; }
+      catch (err) { if (status) status.textContent = (err && err.message) || "Couldn't upload it."; }
     });
 
     ov.querySelector("#blkCancel").onclick = () => { close(); resolve(null); };
@@ -26063,14 +26333,14 @@ async function showBlankModal(blank, onSave) {
         const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const d = await r.json();
         if (!r.ok || d.status === "error") {
-          errEl.textContent = (d && d.message) || "Save failed.";
+          errEl.textContent = (d && d.message) || "Couldn't save.";
           btn.disabled = false; btn.textContent = isNew ? "Create blank" : "Save changes";
           return;
         }
         close();
         resolve(true);
         // Products priced on the old vendor prices (migrations/0062) — they're flagged on Manage catalog.
-        if (d.repricing && d.repricing.length) showToast(`Vendor prices saved. ${d.repricing.length} product${d.repricing.length === 1 ? " was" : "s were"} priced on the old prices — re-price ${d.repricing.length === 1 ? "it" : "them"} (flagged ⚠ on Manage catalog): ` + d.repricing.map(p => p.name).join(", "));
+        if (d.repricing && d.repricing.length) showToast(`Vendor prices saved. ${d.repricing.length} product${d.repricing.length === 1 ? " was" : "s were"} priced on the old prices — re-price ${d.repricing.length === 1 ? "it" : "them"} (flagged ⚠ on Manage catalog): ` + d.repricing.map(p => p.name).join(", ") + ".");
         // …and the price analysis of the products using it (migrations/0067): any now below a target.
         if (d.belowTarget && d.belowTarget.length) setTimeout(() => belowTargetToast_(d.belowTarget, "With the new blank cost, "), d.repricing && d.repricing.length ? 2500 : 0);
         if (onSave) onSave();
@@ -26091,9 +26361,9 @@ function showMergeBlanksModal_(target, onDone) {
     ? `<div style="font-size:13px;color:#555;margin-bottom:8px;">Fold these blanks into <strong>${escapeHtml(target.name || target.brand || "#" + target.id)}</strong> — their colors, stock history and product links move over, then they're deleted.</div>
        <div style="max-height:46vh;overflow:auto;border:1px solid #eee;border-radius:6px;padding:8px;">${all.map(b => `
          <label style="display:flex;gap:8px;align-items:center;padding:3px 0;font-size:13px;"><input type="checkbox" class="mrgSrc" value="${b.id}"> ${escapeHtml(label(b))}</label>`).join("")}</div>`
-    : `<div style="color:#888;">No other blanks to merge in.</div>`;
+    : `<div style="color:var(--ink-soft);">No other blanks to merge in.</div>`;
   const { ov, close } = inventoryModal_("Merge blanks into " + escapeHtml(target.name || "this blank"), `${body}
-    <div id="mrgErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="mrgErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;"><button class="admin-btn admin-btn-secondary" type="button" id="mrgCancel">Cancel</button><button type="button" id="mrgSave" class="admin-btn">Merge</button></div>`, 560);
   ov.querySelector("#mrgCancel").onclick = close;
   ov.querySelector("#mrgSave").onclick = async () => {
@@ -26147,17 +26417,17 @@ async function renderThreadCatalog(app){
   document.title = adminTitle_("Threads");
   app.innerHTML = `
     ${adminPageHead_("Threads")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:980px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">A shared thread-color catalog, used across every shop — one place designs (and, soon, machines) point at for what a color actually is.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
         <input type="search" id="thrSearch" placeholder="Search brand, code, name…" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
         <button type="button" class="admin-btn" id="thrNewBtn" data-need="production.threads:edit">+ New thread</button>
-        <button type="button" class="admin-btn" id="thrImportBtn" data-need="production.threads:edit">Import chart file…</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="thrImportBtn" data-need="production.threads:edit">Import chart file…</button>
         <button type="button" class="admin-btn" id="thrSpoolBtn" data-need="production.threads:edit" title="Manage the shared list of spool sizes (description + length in metres)">Manage spool sizes…</button>
         <button type="button" class="admin-btn" id="thrNeedleBtn" data-need="production.threads:edit" title="The needle Run order recommends: needle size by thread weight, and the needle types a blank can pick">Needle settings…</button>
         <input type="file" id="thrImportFile" style="display:none;">
       </div>
-      <div id="thrBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      <div id="thrBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
     </div>`;
   let threads = [], spoolSizes = [];
   const swatch = (hex) => `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #0002;vertical-align:middle;margin-right:6px;background:#${escapeHtml(hex || "ccc")};"></span>`;
@@ -26166,7 +26436,7 @@ async function renderThreadCatalog(app){
     const items = t.inventory || [];
     if (!items.length) return `<span style="color:#bbb;">—</span>`;
     const total = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-    return `${total} spool${total === 1 ? "" : "s"} <span style="color:#999;">· ${items.length} size${items.length === 1 ? "" : "s"}</span>`;
+    return `${total} spool${total === 1 ? "" : "s"} <span style="color:var(--ink-soft);">· ${items.length} size${items.length === 1 ? "" : "s"}</span>`;
   };
   function draw(){
     const q = (document.getElementById("thrSearch").value || "").toLowerCase().trim();
@@ -26174,9 +26444,9 @@ async function renderThreadCatalog(app){
     const groups = new Map();
     filtered.forEach(t => { const k = t.brand || "(no brand)"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
     const body = document.getElementById("thrBody");
-    if (!filtered.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No threads yet.</div>`; return; }
+    if (!filtered.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">${q ? "Nothing matches." : "No threads yet."}</div>`; return; }
     body.innerHTML = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([brand, rows]) => `
-      <h3 style="font-size:15px;margin:18px 0 6px;">${escapeHtml(brand)} <span style="font-weight:400;color:#888;font-size:12px;">(${rows.length})</span></h3>
+      <h3 class="admin-h3">${escapeHtml(brand)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${rows.length})</span></h3>
       <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:8px;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:4px 6px;">Color</th><th style="padding:4px 6px;">Type</th><th style="padding:4px 6px;">Weight</th><th style="padding:4px 6px;">Code</th><th style="padding:4px 6px;">Name</th><th style="padding:4px 6px;">In stock</th><th style="padding:4px 6px;"></th></tr></thead>
         <tbody>${rows.sort((a, b) => (a.type + a.weight + a.code).localeCompare(b.type + b.weight + b.code)).map(t => `<tr style="border-bottom:1px solid #eee;">
@@ -26188,7 +26458,7 @@ async function renderThreadCatalog(app){
           <td style="padding:4px 6px;font-size:12px;">${invSummary(t)}</td>
           <td style="padding:4px 6px;text-align:right;white-space:nowrap;">
             <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="production.threads:edit" data-admin-action="threadInventory_">Inventory</button>
-            <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-tid="${t.id}" data-need="production.threads:edit" data-admin-action="threadEdit_">Edit</button>
+            <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-tid="${t.id}" data-need="production.threads:edit" data-admin-action="threadEdit_">Edit</button>
             <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-tid="${t.id}" data-need="production.threads:full" data-admin-action="threadDelete_">Delete</button>
           </td>
         </tr>`).join("")}</tbody>
@@ -26213,7 +26483,7 @@ async function renderThreadCatalog(app){
     const t = threads.find(x => x.id === Number(idStr)); if (!t) return;
     if (!await askConfirm_(`Delete ${t.brand} ${t.code} — ${t.name}?`)) return;
     try { await threadApi_({ action: "deleteThread", id: t.id }); showToast("Thread deleted."); await load(); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't delete the thread: " + e.message, true); }
   };
   document.getElementById("thrImportBtn").onclick = () => document.getElementById("thrImportFile").click();
   document.getElementById("thrImportFile").onchange = async (e) => {
@@ -26239,7 +26509,7 @@ function showThreadFormModal_(thread, onDone){
       <label style="font-size:12px;font-weight:600;">Color<br><input id="thfColor" type="color" value="#${/^[0-9a-f]{6}$/i.test(f.colorHex) ? f.colorHex : "cccccc"}" style="${inp}padding:2px;height:34px;"></label>
       <label style="font-size:12px;font-weight:600;">Notes<br><input id="thfNotes" value="${escapeHtml(f.notes || "")}" style="${inp}"></label>
     </div>
-    <div id="thfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="thfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="thfCancel">Cancel</button>
       <button type="button" id="thfSave" class="admin-btn">${isNew ? "Create thread" : "Save changes"}</button>
@@ -26274,13 +26544,13 @@ async function showSpoolSizesModal_(onDone){
           <td style="padding:4px 6px;">${escapeHtml(s.description)}</td>
           <td style="padding:4px 6px;">${s.meters} M</td>
           <td style="padding:4px 6px;text-align:right;"><button type="button" class="admin-btn ssDel admin-btn-danger" data-need="production.threads:full" data-id="${s.id}" style="padding:2px 8px;font-size:11px;">Delete</button></td>
-        </tr>`).join("")}</tbody></table>` : `<div style="color:#888;padding:8px 0;">No spool sizes yet.</div>`}
+        </tr>`).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);padding:8px 0;">No spool sizes yet.</div>`}
       <div style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;border-top:1px solid #eee;padding-top:10px;">
         <label style="font-size:12px;font-weight:600;flex:1;min-width:160px;">Description<br><input id="ssDesc" placeholder="e.g. King spool" style="${inp}width:100%;"></label>
         <label style="font-size:12px;font-weight:600;width:110px;">Length (M)<br><input id="ssMeters" type="number" min="0" step="1" placeholder="1000" style="${inp}width:100%;"></label>
         <button type="button" class="admin-btn" id="ssAdd">Add</button>
       </div>
-      <div id="ssErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+      <div id="ssErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
       <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="ssClose">Done</button></div>`;
     body.querySelector("#ssClose").onclick = () => { close(); onDone && onDone(); };
     body.querySelector("#ssAdd").onclick = async () => {
@@ -26294,7 +26564,7 @@ async function showSpoolSizesModal_(onDone){
     body.querySelectorAll(".ssDel").forEach(btn => btn.onclick = async () => {
       if (!await askConfirm_("Delete this spool size?")) return;
       try { const r = await threadApi_({ action: "deleteSpoolSize", id: Number(btn.dataset.id) }); sizes = r.spoolSizes || []; render(); }
-      catch (e) { showToast(e.message, true); }
+      catch (e) { showToast("Couldn't delete the spool size: " + e.message, true); }
     });
   };
   try { sizes = (await threadApi_({ action: "listSpoolSizes" })).spoolSizes || []; render(); }
@@ -26387,7 +26657,7 @@ async function showNeedleSettingsModal_(threads){
           <td style="${th}">${escapeHtml(z.weight)} wt</td>
           <td style="${th}"><input class="ndSizeEdit" data-weight="${escapeHtml(z.weight)}" data-was="${escapeHtml(z.needleSize)}" value="${escapeHtml(z.needleSize)}" aria-label="Needle size for ${escapeHtml(z.weight)} wt" style="${inp}width:110px;"></td>
           <td style="${th}text-align:right;"><button type="button" class="admin-btn ndSizeDel admin-btn-danger" data-need="production.threads:full" data-weight="${escapeHtml(z.weight)}" style="padding:2px 8px;font-size:11px;">Delete</button></td>
-        </tr>`).join("")}</tbody></table>` : `<div style="color:#888;padding:4px 0 10px;">No needle sizes yet.</div>`}
+        </tr>`).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);padding:4px 0 10px;">No needle sizes yet.</div>`}
       ${unset.length ? `<div style="font-size:12px;color:#b45309;margin-bottom:8px;">Threads in your catalog with no needle size yet: ${unset.map(w => `<button type="button" class="ndUnset" data-weight="${escapeHtml(w)}" title="Fill this weight in below" style="border:1px solid #f59e0b;background:#fffbeb;color:#92400e;border-radius:999px;padding:1px 9px;font-size:12px;cursor:pointer;margin-left:4px;">${escapeHtml(w)} wt</button>`).join("")}</div>` : ""}
       <div style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;">
         <label style="font-size:12px;font-weight:600;width:130px;">Thread weight<br><input id="ndWeight" placeholder="e.g. 40" style="${inp}width:100%;"></label>
@@ -26402,14 +26672,14 @@ async function showNeedleSettingsModal_(threads){
           <td style="${th}"><input class="ndTypeEdit" data-id="${t.id}" data-was="${escapeHtml(t.name)}" value="${escapeHtml(t.name)}" aria-label="Needle type name" style="${inp}width:180px;"></td>
           <td style="${th}color:#666;">${t.blankCount ? `${t.blankCount} blank${t.blankCount === 1 ? "" : "s"}` : `<span style="color:#bbb;">—</span>`}</td>
           <td style="${th}text-align:right;"><button type="button" class="admin-btn ndTypeDel admin-btn-danger" data-need="production.threads:full" data-id="${t.id}" style="padding:2px 8px;font-size:11px;">Delete</button></td>
-        </tr>`).join("")}</tbody></table>` : `<div style="color:#888;padding:4px 0 10px;">No needle types yet.</div>`}
+        </tr>`).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);padding:4px 0 10px;">No needle types yet.</div>`}
       <div style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;">
         <label style="font-size:12px;font-weight:600;width:266px;">New type<br><input id="ndTypeName" placeholder="e.g. Ballpoint" style="${inp}width:100%;"></label>
         <button type="button" class="admin-btn" id="ndTypeAdd">Add</button>
       </div>
       <div style="font-size:12px;color:#666;margin-top:8px;">Each blank picks its needle type on Blanks &rarr; Edit.</div>
 
-      <div id="ndErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;">${escapeHtml(errText || "")}</div>
+      <div id="ndErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;">${escapeHtml(errText || "")}</div>
       <div style="display:flex;justify-content:flex-end;margin-top:4px;"><button class="admin-btn admin-btn-secondary" type="button" id="ndClose">Done</button></div>`;
 
     // Every change goes through here: save, then redraw from the answer; a refusal redraws with the reason.
@@ -26473,13 +26743,13 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
           <td style="padding:4px 6px;"><select class="tiSize" data-id="${it.id}" style="${inp}min-width:180px;">${sizeOptions(it.spoolSizeId)}</select></td>
           <td style="padding:4px 6px;"><input class="tiQty" data-id="${it.id}" type="number" min="0" step="1" value="${Number(it.quantity) || 0}" style="${inp}width:90px;"></td>
           <td style="padding:4px 6px;text-align:right;"><button type="button" class="admin-btn tiDel admin-btn-danger" data-need="production.threads:full" data-id="${it.id}" style="padding:2px 8px;font-size:11px;">Remove</button></td>
-        </tr>`).join("")}</tbody></table>` : `<div style="color:#888;padding:8px 0;">No inventory items yet.</div>`}
+        </tr>`).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);padding:8px 0;">No inventory items yet.</div>`}
       <div style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;border-top:1px solid #eee;padding-top:10px;">
         <label style="font-size:12px;font-weight:600;flex:1;min-width:180px;">Add spool size<br><select id="tiNewSize" style="${inp}width:100%;">${sizeOptions(null)}</select></label>
         <label style="font-size:12px;font-weight:600;width:100px;">Qty<br><input id="tiNewQty" type="number" min="0" step="1" value="1" style="${inp}width:100%;"></label>
         <button type="button" class="admin-btn" id="tiAdd" ${sizes.length ? "" : "disabled"}>Add</button>
       </div>
-      <div id="tiErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+      <div id="tiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
       <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="tiClose">Done</button></div>`;
     body.querySelector("#tiClose").onclick = close;
     body.querySelector("#tiAdd").onclick = async () => {
@@ -26493,13 +26763,13 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
     body.querySelectorAll(".tiDel").forEach(btn => btn.onclick = async () => {
       if (!(await askConfirm_("Remove this spool size from the thread's inventory?\n\nIts count on hand goes with it."))) return;
       try { const r = await threadApi_({ action: "deleteThreadInventory", id: Number(btn.dataset.id) }); refreshItems(r.threads); render(); onDone && onDone(); }
-      catch (e) { showToast(e.message, true); }
+      catch (e) { showToast("Couldn't remove the spool size: " + e.message, true); }
     });
     const saveRow = async (id) => {
       const spoolSizeId = body.querySelector(`.tiSize[data-id="${id}"]`).value;
       const quantity = body.querySelector(`.tiQty[data-id="${id}"]`).value;
       try { const r = await threadApi_({ action: "saveThreadInventory", item: { id, spoolSizeId, quantity } }); refreshItems(r.threads); onDone && onDone(); }
-      catch (e) { showToast(e.message, true); }
+      catch (e) { showToast("Couldn't save the thread inventory: " + e.message, true); }
     };
     body.querySelectorAll(".tiSize").forEach(sel => sel.onchange = () => saveRow(Number(sel.dataset.id)));
     body.querySelectorAll(".tiQty").forEach(q => q.onchange = () => saveRow(Number(q.dataset.id)));
@@ -26514,7 +26784,7 @@ async function showThreadImportModal_(file, onDone){
   const body = ov.querySelector("#thiBody");
   let parsed;
   try { parsed = parseHatchChart_(await file.arrayBuffer()); }
-  catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message || "Could not read that file.")}</div>`; return; }
+  catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message || "Couldn't read that file.")}</div>`; return; }
   if (!parsed.rows.length) {
     body.innerHTML = `<div style="color:#b03a2e;">No thread rows recognized in this file.</div>
       ${parsed.errors.length ? `<div style="font-size:12px;color:#777;margin-top:6px;">${parsed.errors.length} unreadable line(s).</div>` : ""}`;
@@ -26536,7 +26806,7 @@ async function showThreadImportModal_(file, onDone){
     <div style="overflow-x:auto;max-height:50vh;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
       <thead style="position:sticky;top:0;"><tr style="background:#f0f0f0;font-size:11px;text-align:left;"><th style="padding:4px;"><input type="checkbox" id="thiAll" checked></th><th style="padding:4px;">Color</th><th style="padding:4px;">Brand</th><th style="padding:4px;">Type</th><th style="padding:4px;">Weight</th><th style="padding:4px;">Code</th><th style="padding:4px;">Name</th></tr></thead>
       <tbody>${rowsHtml}</tbody></table></div>
-    <div id="thiErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="thiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
       <button type="button" class="admin-btn admin-btn-secondary" id="thiCancel">Cancel</button>
       <button type="button" class="admin-btn" id="thiGo">Import ticked rows</button></div>`;
@@ -26931,7 +27201,7 @@ async function showVendorFileImport_(mode, onDone){
       <input type="file" id="vfFile" multiple accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Vendor files">
       <label style="font-size:13px;display:inline-flex;gap:6px;align-items:center;">Vendor ${vendorPickerHtml_("vfVendor", "", { blanks: true, style: "padding:5px 7px;border:1px solid #ccc;border-radius:4px;width:170px;" })}</label>
     </div>
-    <div id="vfStatus" style="font-size:13px;color:#555;margin:10px 0;min-height:18px;"></div>
+    <div id="vfStatus" role="status" style="font-size:13px;color:#555;margin:10px 0;min-height:18px;"></div>
     <div id="vfStyles"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="admin-btn admin-btn-secondary" type="button" id="vfCancel">Cancel</button><button type="button" id="vfNext" class="admin-btn" disabled>Review…</button></div>`, 780);
   ov.querySelector("#vfCancel").onclick = close;
@@ -26958,8 +27228,8 @@ async function showVendorFileImport_(mode, onDone){
     const shown = matching().slice(0, 200), listEl = ov.querySelector("#vfList");
     listEl.innerHTML = shown.map(p => `
         <label style="display:flex;gap:8px;align-items:center;padding:4px 8px;font-size:13px;border-bottom:1px solid #f3f3f3;"><input type="checkbox" class="vfPick" value="${escapeHtml(p.key)}"${picked.has(p.key) ? " checked" : ""}>
-          <b>${escapeHtml(p.style)}</b> ${escapeHtml(p.name || "")} <span style="color:#888;">${escapeHtml(p.brand || "")} · ${p.colors.size} color${p.colors.size === 1 ? "" : "s"}</span>
-          ${onFile(p) ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#dbeafe;color:#1e40af;">ON FILE</span>` : ""}${aliasOf.has(p.key) ? `<span title="A blank of yours has this style's item # ${escapeHtml(aliasOf.get(p.key).code)} as its SKU" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#dbeafe;color:#1e40af;">ON FILE (item # ${escapeHtml(aliasOf.get(p.key).code)})</span>` : ""}</label>`).join("") || `<div style="padding:8px;color:#888;">No styles match.</div>`;
+          <b>${escapeHtml(p.style)}</b> ${escapeHtml(p.name || "")} <span style="color:var(--ink-soft);">${escapeHtml(p.brand || "")} · ${p.colors.size} color${p.colors.size === 1 ? "" : "s"}</span>
+          ${onFile(p) ? `<span class="pill pill-info">ON FILE</span>` : ""}${aliasOf.has(p.key) ? `<span class="pill pill-info" title="A blank of yours has this style's item # ${escapeHtml(aliasOf.get(p.key).code)} as its SKU">ON FILE (item # ${escapeHtml(aliasOf.get(p.key).code)})</span>` : ""}</label>`).join("") || `<div style="padding:8px;color:var(--ink-soft);">No styles match.</div>`;
     updateCounts();
   };
   const drawStyles = () => {
@@ -27098,7 +27368,7 @@ async function showVendorBlankReview_(products, opts){
   // Always matched, even with no folder: then every vendor image is "missing" and can be downloaded from the vendor.
   useFolder(opts.files || []);
   const money = (v) => adminMoneyOr_(v);
-  const priceLine = (c) => c.prices.map(z => z.change ? `<span title="was ${money(z.current)}">${escapeHtml(z.size)} <s style="color:#999;">${money(z.current)}</s> <b>${money(z.price)}</b></span>`
+  const priceLine = (c) => c.prices.map(z => z.change ? `<span title="was ${money(z.current)}">${escapeHtml(z.size)} <s style="color:var(--ink-soft);">${money(z.current)}</s> <b>${money(z.price)}</b></span>`
     : `<span style="color:${z.onBlank || !c.onBlank ? "#555" : "#15803d"};">${escapeHtml(z.size)} ${money(z.price)}${c.onBlank && !z.onBlank ? " (new size)" : ""}</span>`).join(" · ");
   // The vendor's minimum advertised price from the file (migrations/0070), when it gives one — a product's price can't
   // go below it. Changes from what the blank has are marked.
@@ -27106,7 +27376,7 @@ async function showVendorBlankReview_(products, opts){
     const rows = c.prices.filter(z => z.map !== undefined && (z.map != null || z.mapCurrent != null));
     if (!rows.length) return "";
     return `<div class="vb-map" style="font-size:11px;color:#6b21a8;" title="The vendor's minimum advertised price — your price for a linked size can't be below it">MAP: ${rows.map(z => z.mapChange
-      ? `${escapeHtml(z.size)} <s style="color:#999;">${z.mapCurrent == null ? "none" : money(z.mapCurrent)}</s> <b>${z.map == null ? "none" : money(z.map)}</b>`
+      ? `${escapeHtml(z.size)} <s style="color:var(--ink-soft);">${z.mapCurrent == null ? "none" : money(z.mapCurrent)}</s> <b>${z.map == null ? "none" : money(z.map)}</b>`
       : `${escapeHtml(z.size)} ${z.map == null ? "none" : money(z.map)}`).join(" · ")}</div>`;
   };
   // The vendor images of a color not found in the folder — what "download from the vendor" fetches. Swatches (color
@@ -27127,7 +27397,7 @@ async function showVendorBlankReview_(products, opts){
     }).join("");
     const miss = missingFor(p, c);
     const dl = miss.length ? `<label style="font-size:11px;color:#b45309;"><input type="checkbox" class="vbDl" data-key="${escapeHtml(p.key)}" data-color="${escapeHtml(c.vendorColor)}"${st.download[c.vendorColor] ? " checked" : ""}> download ${miss.length} from the vendor${files.length ? " (not in the folder)" : ""}</label>` : "";
-    return local || dl ? `<div style="margin-top:4px;">${local}${dl}</div>` : (files.length ? `<div style="font-size:11px;color:#999;margin-top:2px;">No image found in the folder</div>` : "");
+    return local || dl ? `<div style="margin-top:4px;">${local}${dl}</div>` : (files.length ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">No image found in the folder</div>` : "");
   };
   const colorList = (p) => {
     const st = state[p.key], create = p.action === "create";
@@ -27137,10 +27407,10 @@ async function showVendorBlankReview_(products, opts){
           <span style="width:16px;height:16px;border-radius:3px;border:1px solid #ccc;flex:none;margin-top:2px;background:${/^#[0-9a-f]{6}$/i.test(c.hex) ? c.hex : "#fff"};"></span>
           <div style="flex:1;min-width:0;">
             ${c.onBlank ? `<b>${escapeHtml(c.color)}</b> <span class="vb-photo-count" style="font-size:11px;color:${c.imagesNow ? "#666" : "#b45309"};">${c.imagesNow ? c.imagesNow + " photo" + (c.imagesNow === 1 ? "" : "s") + " now" : "no photos yet"}${st.replaceImages && c.imagesNow ? " — replaced if you tick new ones" : ""}</span>` : `<label><input type="checkbox" class="vbColor" data-key="${escapeHtml(p.key)}" value="${escapeHtml(c.vendorColor)}"${st.colors.has(c.vendorColor) ? " checked" : ""}> <b>${escapeHtml(c.vendorColor)}</b> <span style="font-size:10px;color:#15803d;">${create ? "" : "NEW COLOR"}</span></label>`}
-            ${c.differs ? ` <span title="Priced differently from most colors of this style" style="font-size:10px;font-weight:700;padding:0 4px;border-radius:3px;background:#fef3c7;color:#92400e;">DIFFERENT PRICE</span>` : ""}
+            ${c.differs ? ` <span class="pill pill-warn" title="Priced differently from most colors of this style">DIFFERENT PRICE</span>` : ""}
             <div style="font-size:12px;color:#555;">${priceLine(c)}</div>${mapLine(c)}
             ${thumbs(p, c)}
-          </div></div>`).join("") || `<div style="color:#888;font-size:12px;">${cq ? "No colors match." : `No colors in the file for this style${create ? " — a new blank needs at least one (add a color column)" : ""}.`}</div>`;
+          </div></div>`).join("") || `<div style="color:var(--ink-soft);font-size:12px;">${cq ? "No colors match." : `No colors in the file for this style${create ? " — a new blank needs at least one (add a color column)" : ""}.`}</div>`;
   };
   const cardStyle = (st) => `border:1px solid ${st.include ? "#cbd5e1" : "#eee"};border-radius:8px;padding:10px 12px;margin-bottom:12px;${st.include ? "" : "opacity:.55;"}`;
   const card = (p) => {
@@ -27149,7 +27419,7 @@ async function showVendorBlankReview_(products, opts){
     return `<div class="vb-card" data-key="${escapeHtml(p.key)}" style="${cardStyle(st)}">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <label style="font-weight:700;font-size:14px;"><input type="checkbox" class="vbInclude" data-key="${escapeHtml(p.key)}"${st.include ? " checked" : ""}> ${escapeHtml(p.style)}</label>
-        <span style="font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 6px;border-radius:3px;background:${create ? "#dcfce7" : "#dbeafe"};color:${create ? "#166534" : "#1e40af"};">${create ? "NEW BLANK" : "UPDATE"}</span>
+        <span class="pill ${create ? "pill-ok" : "pill-info"}">${create ? "NEW BLANK" : "UPDATE"}</span>
         ${create ? "" : (p.candidates.length > 1 ? `<select class="vbBlank" data-key="${escapeHtml(p.key)}" style="font-size:12px;">${p.candidates.map(b => `<option value="${b.id}"${b.id === st.blankId ? " selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(b.vendor)})</option>`).join("")}</select>` : `<span style="font-size:13px;">${escapeHtml(p.blankName)}</span>`)}
         <span style="font-size:12px;color:#666;">${escapeHtml(p.vendor)}${p.brand ? " · " + escapeHtml(p.brand) : ""}</span>
         ${p.otherVendors.length ? `<span style="font-size:11px;color:#b45309;">Also on file from ${escapeHtml(p.otherVendors.map(b => b.vendor || "no vendor").join(", "))} — kept separate</span>` : ""}
@@ -27226,7 +27496,7 @@ async function showVendorBlankReview_(products, opts){
         ${anyMissing ? `<label><input type="checkbox" id="vbDlAll"> <b>Download every image ${files.length ? "missing from the folder" : ""} from the vendor</b></label>` : ""}
       </div>` : ""}
       ${plans.map(card).join("")}
-      <div id="vbErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+      <div id="vbErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;">
         <button class="admin-btn admin-btn-secondary" type="button" id="vbCancel">Cancel</button>
         <button type="button" id="vbApply" class="admin-btn"${n ? "" : " disabled"}>Create / apply (${n})</button></div>`;
@@ -27258,7 +27528,7 @@ async function showVendorBlankReview_(products, opts){
         const r = await hoopApi_({ action: "previewVendorBlanks", products: [productOf(key)], aliases: opts.aliases || {}, blankIds: { [key]: st.blankId } });
         const fresh = (r.plans || [])[0];
         if (fresh) { const i = plans.findIndex(x => x.key === key); plans[i] = fresh; st.images = {}; }
-      } catch (err) { showToast(err.message, true); }
+      } catch (err) { showToast("Couldn't re-plan against that blank: " + err.message, true); }
       redrawCard(key);
     }
   };
@@ -27398,7 +27668,7 @@ async function showVendorBlankReview_(products, opts){
       body.querySelector("#vbEnd").innerHTML = `<div style="color:#b03a2e;font-size:13px;margin-bottom:10px;">${escapeHtml(e.message)} ${saved
           ? `${saved} of ${chosen.length} styles were saved before this — close this window and open it again from Blanks to finish the rest.`
           : "Nothing was saved."}</div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">${saved ? `<button type="button" id="vbClose" class="admin-btn">Close</button>` : `<button type="button" id="vbBack" class="admin-btn">Back to review</button>`}</div>`;
+        <div style="display:flex;gap:8px;justify-content:flex-end;">${saved ? `<button type="button" id="vbClose" class="admin-btn admin-btn-secondary">Close</button>` : `<button type="button" id="vbBack" class="admin-btn">Back to review</button>`}</div>`;
       if (saved) { body.querySelector("#vbClose").onclick = close; if (opts.onDone) opts.onDone(results); }
       else body.querySelector("#vbBack").onclick = draw;
       return;
@@ -27449,7 +27719,7 @@ async function showCsvImportModal_(cfg){
     body.querySelector("#csvImpClose").onclick = close; };
   let parsed;
   try { parsed = csvToObjects_(await cfg.file.text()); }
-  catch (e) { fail("Could not read that file."); return; }
+  catch (e) { fail("Couldn't read that file."); return; }
   if (!parsed.rows.length) { fail("That file has no rows under its header line. Save the sheet as CSV (comma separated) and try again."); return; }
   // cfg.prepare(parsed) → {rows, headers} or {error}: turns the file's rows into what's sent (orders: one per order).
   if (cfg.prepare) { const p = cfg.prepare(parsed); if (p.error) { fail(p.error); return; } parsed = { headers: p.headers, rows: p.rows }; }
@@ -27493,7 +27763,7 @@ async function showCsvImportModal_(cfg){
   const td = "padding:5px 6px;vertical-align:top;border-top:1px solid #eee;";
   const rowsHtml = plan.results.map((r, i) => `<tr${r.problems.length ? ` style="background:#fff7f7;"` : ""}>
       <td style="${td}"><input type="checkbox" class="csv-on" data-i="${i}" ${r.problems.length ? "disabled" : "checked"} aria-label="Import row ${r.row}"></td>
-      <td style="${td}color:#888;">${r.row}</td>
+      <td style="${td}color:var(--ink-soft);">${r.row}</td>
       <td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;white-space:nowrap;">${escapeHtml(r.style || r.sku || "")}</td>
       <td style="${td}">${escapeHtml(r.name || "")}</td>
       <td style="${td}white-space:nowrap;">${badge(r)}</td>
@@ -27515,7 +27785,7 @@ async function showCsvImportModal_(cfg){
         <th style="padding:5px 6px;">Name</th><th style="padding:5px 6px;"></th><th style="padding:5px 6px;">What will happen</th></tr></thead>
       <tbody>${rowsHtml}</tbody></table></div>
     <details style="font-size:12px;color:#555;margin-top:8px;"><summary style="cursor:pointer;">Which columns are read?</summary><div style="margin-top:4px;line-height:1.5;">${cfg.columnsHelp}</div></details>
-    <div id="csvImpErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="csvImpErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
       <button type="button" class="admin-btn admin-btn-secondary" id="csvImpCancel">Cancel</button>
       <button type="button" class="admin-btn" id="csvImpGo"></button></div>`;
@@ -27672,7 +27942,7 @@ const ORDER_IMPORT_SOURCE_ = { etsy: "Etsy", shopify: "Shopify", csv: "a sheet" 
 function importedPill_(o){
   if (!o || !o.source) return "";
   const store = { etsy: "Etsy", shopify: "Shopify" }[o.source] || "Imported";
-  return ` <span title="Imported from ${escapeHtml(store === "Imported" ? "a sheet" : store)}" style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#f3f4f6;color:#374151;">${escapeHtml(store)}${o.externalOrderId ? " " + escapeHtml(o.externalOrderId) : ""}</span>`;
+  return ` <span class="pill pill-off" title="Imported from ${escapeHtml(store === "Imported" ? "a sheet" : store)}">${escapeHtml(store)}${o.externalOrderId ? " " + escapeHtml(o.externalOrderId) : ""}</span>`;
 }
 function showOrderCsvImportModal_(orgId, file, onDone){
   let format = "";
@@ -27715,24 +27985,24 @@ async function renderHoopCatalog(app){
   document.title = adminTitle_("Hoops");
   app.innerHTML = `
     ${adminPageHead_("Hoops")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:820px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">A shared hoop list — designs (and, soon, machines) reference these instead of each typing a hoop name/size by hand. Tick "Cap frame" for cap hoops specifically — that's the one hoop change the Run screen will treat as categorically the most disruptive, not just "a different size."</div>
       <div style="margin-bottom:14px;"><button type="button" class="admin-btn" id="hpNewBtn" data-need="production.hoops:edit">+ New hoop</button></div>
-      <div id="hpBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      <div id="hpBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
     </div>`;
   let hoops = [];
   function draw(){
     const body = document.getElementById("hpBody");
-    if (!hoops.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No hoops yet.</div>`; return; }
+    if (!hoops.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No hoops yet.</div>`; return; }
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Name</th><th style="padding:5px 6px;">Size</th><th style="padding:5px 6px;">Cap frame</th><th style="padding:5px 6px;">Notes</th><th style="padding:5px 6px;"></th></tr></thead>
       <tbody>${hoops.map(h => `<tr style="border-bottom:1px solid #eee;">
-        <td style="padding:5px 6px;font-weight:600;">${escapeHtml(h.name)}</td>
+        <td style="padding:5px 6px;font-weight:600;">${listNameBtnHtml_(escapeHtml(h.name), `data-hid="${h.id}" data-admin-action="hoopEdit_"`, "production.hoops:edit", "Edit this hoop")}</td>
         <td style="padding:5px 6px;">${h.widthMm && h.heightMm ? `${h.widthMm} × ${h.heightMm} mm` : "—"}</td>
         <td style="padding:5px 6px;">${h.isCapFrame ? "✓ Cap frame" : "—"}</td>
         <td style="padding:5px 6px;color:#666;">${escapeHtml(h.notes)}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-hid="${h.id}" data-need="production.hoops:edit" data-admin-action="hoopEdit_">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-hid="${h.id}" data-need="production.hoops:edit" data-admin-action="hoopEdit_">Edit</button>
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-hid="${h.id}" data-need="production.hoops:full" data-admin-action="hoopDelete_">Delete</button>
         </td>
       </tr>`).join("")}</tbody></table>`;
@@ -27747,7 +28017,7 @@ async function renderHoopCatalog(app){
     const h = hoops.find(x => x.id === Number(idStr)); if (!h) return;
     if (!await askConfirm_(`Delete "${h.name}"?`)) return;
     try { await hoopApi_({ action: "deleteHoop", id: h.id }); showToast("Hoop deleted."); await load(); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't delete the hoop: " + e.message, true); }
   };
   await load();
 }
@@ -27764,7 +28034,7 @@ function showHoopFormModal_(hoop, onDone){
       <label style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;grid-column:1/-1;"><input type="checkbox" id="hpfCap" ${f.isCapFrame ? "checked" : ""}> Cap frame</label>
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;">Notes<br><input id="hpfNotes" value="${escapeHtml(f.notes || "")}" style="${inp}"></label>
     </div>
-    <div id="hpfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="hpfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="hpfCancel">Cancel</button>
       <button type="button" id="hpfSave" class="admin-btn">${isNew ? "Create hoop" : "Save changes"}</button>
@@ -27789,22 +28059,22 @@ async function renderAbortReasons(app){
   document.title = adminTitle_("Abort reasons");
   app.innerHTML = `
     ${adminPageHead_("Abort reasons")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:640px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">The reasons offered when a run is aborted on the Run order screen. "Machine problem" is the default selection. Sort order sets the dropdown order.</div>
       <div style="margin-bottom:14px;"><button type="button" class="admin-btn" id="arNewBtn" data-need="production.abortreasons:edit">+ New reason</button></div>
-      <div id="arBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      <div id="arBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
     </div>`;
   let reasons = [];
   function draw(){
     const body = document.getElementById("arBody");
-    if (!reasons.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No reasons yet.</div>`; return; }
+    if (!reasons.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No reasons yet.</div>`; return; }
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Reason</th><th style="padding:5px 6px;">Sort</th><th style="padding:5px 6px;"></th></tr></thead>
       <tbody>${reasons.map(r => `<tr style="border-bottom:1px solid #eee;">
         <td style="padding:5px 6px;font-weight:600;">${escapeHtml(r.label)}</td>
         <td style="padding:5px 6px;color:#666;">${r.sortOrder}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-rid="${r.id}" data-need="production.abortreasons:edit" data-admin-action="abortReasonEdit_">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-rid="${r.id}" data-need="production.abortreasons:edit" data-admin-action="abortReasonEdit_">Edit</button>
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-rid="${r.id}" data-need="production.abortreasons:full" data-admin-action="abortReasonDelete_">Delete</button>
         </td>
       </tr>`).join("")}</tbody></table>`;
@@ -27819,7 +28089,7 @@ async function renderAbortReasons(app){
     const r = reasons.find(x => x.id === Number(idStr)); if (!r) return;
     if (!await askConfirm_(`Delete "${r.label}"? Past aborted runs keep this reason in their history.`)) return;
     try { await runOrderApi_({ action: "deleteAbortReason", id: r.id }); showToast("Reason deleted."); await load(); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't delete the reason: " + e.message, true); }
   };
   await load();
 }
@@ -27833,11 +28103,11 @@ function showAbortReasonFormModal_(reason, onDone){
       <label style="font-size:12px;font-weight:600;">Reason<br><input id="arfLabel" value="${escapeHtml(f.label)}" placeholder="e.g. Thread break" style="${inp}"></label>
       <label style="font-size:12px;font-weight:600;">Sort<br><input id="arfSort" type="number" value="${f.sortOrder || 0}" style="${inp};width:80px;"></label>
     </div>
-    <div id="arfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="arfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="arfCancel">Cancel</button>
       <button type="button" id="arfSave" class="admin-btn">${isNew ? "Create reason" : "Save changes"}</button>
-    </div>`, 420);
+    </div>`, 420, { guard: true });
   ov.querySelector("#arfCancel").onclick = close;
   ov.querySelector("#arfSave").onclick = async () => {
     const err = ov.querySelector("#arfErr");
@@ -27869,17 +28139,17 @@ async function mountLocationManager_(box, onChange){
   box.innerHTML = `
     <div style="font-size:13px;color:#666;margin-bottom:14px;">Where a design goes on a garment (Left chest, Back, Right sleeve…), shared by every shop — used by a product's printed or embroidered designs, its design options, and to tag a blank's color photos. Sort order sets how they appear in pickers.</div>
     <div style="margin-bottom:14px;"><button type="button" class="admin-btn" data-loc-new data-need="catalog.locations:edit">+ New decoration location</button></div>
-    <div data-loc-body style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>`;
+    <div data-loc-body style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>`;
   const body = box.querySelector("[data-loc-body]");
   function draw(){
-    if (!_locationsCache.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No decoration locations yet.</div>`; return; }
+    if (!_locationsCache.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No decoration locations yet.</div>`; return; }
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Decoration location</th><th style="padding:5px 6px;">Sort</th><th style="padding:5px 6px;"></th></tr></thead>
       <tbody>${_locationsCache.map(l => `<tr style="border-bottom:1px solid #eee;">
-        <td style="padding:5px 6px;font-weight:600;">${escapeHtml(l.name)}${l.notes ? `<div style="font-weight:400;color:#777;font-size:12px;">${escapeHtml(l.notes)}</div>` : ""}</td>
+        <td style="padding:5px 6px;font-weight:600;">${listNameBtnHtml_(escapeHtml(l.name), `data-loc-edit="${l.id}"`, "catalog.locations:edit", "Edit this location")}${l.notes ? `<div style="font-weight:400;color:#777;font-size:12px;">${escapeHtml(l.notes)}</div>` : ""}</td>
         <td style="padding:5px 6px;color:#666;">${l.sortOrder}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-loc-edit="${l.id}" data-need="catalog.locations:edit">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-loc-edit="${l.id}" data-need="catalog.locations:edit">Edit</button>
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-loc-del="${l.id}" data-need="catalog.locations:full">Delete</button>
         </td>
       </tr>`).join("")}</tbody></table>`;
@@ -27896,7 +28166,7 @@ async function mountLocationManager_(box, onChange){
       const l = _locationsCache.find(x => x.id === Number(t.dataset.locDel)); if (!l) return;
       if (!await askConfirm_(`Delete the decoration location "${l.name}"?`)) return;
       try { await hoopApi_({ action: "deleteLocation", id: l.id }); showToast("Decoration location deleted."); await load(); }
-      catch (err) { showToast(err.message, true); }  // the server refuses while it's still used
+      catch (err) { showToast("Couldn't delete the decoration location: " + err.message, true); }  // the server refuses while it's still used
     }
   });
   await load();
@@ -27920,11 +28190,11 @@ function showLocationFormModal_(location, onDone){
       <label style="font-size:12px;font-weight:600;">Sort<br><input id="locfSort" type="number" value="${f.sortOrder || 0}" style="${inp};width:80px;"></label>
     </div>
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Notes (optional)<br><input id="locfNotes" value="${escapeHtml(f.notes || "")}" style="${inp}"></label>
-    <div id="locfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="locfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="locfCancel">Cancel</button>
       <button type="button" id="locfSave" class="admin-btn">${isNew ? "Create" : "Save changes"}</button>
-    </div>`, 440);
+    </div>`, 440, { guard: true });
   ov.querySelector("#locfCancel").onclick = close;
   ov.querySelector("#locfSave").onclick = async () => {
     const err = ov.querySelector("#locfErr");
@@ -27954,23 +28224,23 @@ async function mountCategoryManager_(box, onChange){
   box.innerHTML = `
     <div style="font-size:13px;color:#666;margin-bottom:14px;">What a product or a blank can be filed under, shared by every shop. Each shop's page lists its products in sections, one per category it uses, in this order. Whether a product has sizes is set on the product itself (priced by size, or one flat price) — not by its category.</div>
     <div style="margin-bottom:14px;"><button type="button" class="admin-btn" data-pc-new data-need="catalog.categories:edit">+ New category</button></div>
-    <div data-pc-body style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>`;
+    <div data-pc-body style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>`;
   const body = box.querySelector("[data-pc-body]");
   let cats = [];
   const usedBy = (c) => [c.productCount ? `${c.productCount} product${c.productCount === 1 ? "" : "s"}` : "", c.blankCount ? `${c.blankCount} blank${c.blankCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
   function draw(){
-    if (!cats.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No categories yet.</div>`; return; }
+    if (!cats.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No categories yet.</div>`; return; }
     const td = "padding:6px 6px;";
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${td}">Category</th><th style="${td}">Storefront heading</th><th style="${td}">Packs like</th><th style="${td}">Used by</th><th style="${td}">Order</th><th style="${td}"></th></tr></thead>
       <tbody>${cats.map(c => `<tr style="border-bottom:1px solid #eee;">
-        <td class="stack-title" style="${td}font-weight:600;">${escapeHtml(c.name)}</td>
+        <td class="stack-title" style="${td}font-weight:600;">${listNameBtnHtml_(escapeHtml(c.name), `data-pc-edit="${escapeHtml(c.key)}"`, "catalog.categories:edit", "Edit this category")}</td>
         <td data-label="Storefront heading" style="${td}">${escapeHtml(c.plural)}</td>
         <td data-label="Packs like" style="${td}color:#555;">${escapeHtml(PACK_AS_LABELS_[c.packAs] || c.packAs)}</td>
         <td data-label="Used by" style="${td}color:#666;">${usedBy(c) || `<span style="color:#bbb;">—</span>`}</td>
         <td data-label="Order" style="${td}color:#666;">${c.sortOrder}</td>
         <td class="stack-actions" style="${td}text-align:right;white-space:nowrap;">
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-pc-edit="${escapeHtml(c.key)}" data-need="catalog.categories:edit">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-pc-edit="${escapeHtml(c.key)}" data-need="catalog.categories:edit">Edit</button>
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-pc-del="${escapeHtml(c.key)}" data-need="catalog.categories:full">Delete</button>
         </td>
       </tr>`).join("")}</tbody></table>`;
@@ -27984,7 +28254,7 @@ async function mountCategoryManager_(box, onChange){
       const c = cats.find(x => x.key === t.dataset.pcDel); if (!c) return;
       if (!await askConfirm_(`Delete the category "${c.name}"?`)) return;
       try { apply((await hoopApi_({ action: "deleteProductCategory", categoryKey: c.key })).categories); showToast("Category deleted."); }
-      catch (err) { showToast(err.message, true); }   // the server refuses while a product or blank uses it
+      catch (err) { showToast("Couldn't delete the category: " + err.message, true); }   // the server refuses while a product or blank uses it
     }
   });
   try { apply((await hoopApi_({ action: "listProductCategories" })).categories); }
@@ -28082,23 +28352,23 @@ async function mountVendorManager_(box, onChange){
     <div style="font-size:13px;color:#555;margin-bottom:12px;line-height:1.45;">Every vendor box picks from this list — blanks, receipts, transfer sheets, expenses, blank orders. <b>For blanks</b> puts a vendor in the blank pickers and Blanks to order, with its <b>free shipping</b>. Renaming a vendor renames it on every record. A vendor that's on records can't be deleted — hide it instead, so it's no longer offered.</div>
     ${canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;"><button type="button" class="admin-btn" data-vd-new>+ New vendor</button>
       <label style="font-size:13px;display:inline-flex;gap:6px;align-items:center;"><input type="checkbox" data-vd-showhidden> Show hidden vendors</label></div>` : ""}
-    <div data-vd-body style="max-height:60vh;overflow-y:auto;color:#888;font-size:14px;">Loading…</div>`;
+    <div data-vd-body style="max-height:60vh;overflow-y:auto;color:var(--ink-soft);font-size:14px;">Loading…</div>`;
   const body = box.querySelector("[data-vd-body]");
   let list = [], showHidden = false;
   const usedText = (v) => Object.entries(v.used || {}).map(([k, n]) => `${n} ${k}`).join(", ");
   const draw = () => {
     const rows = list.filter(v => showHidden || !v.hidden);
-    if (!rows.length) { body.innerHTML = `<div style="color:#888;padding:12px 0;">No vendors yet.</div>`; return; }
+    if (!rows.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:12px 0;">No vendors yet.</div>`; return; }
     const td = "padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top;";
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${td}">Vendor</th><th style="${td}">For blanks</th><th style="${td}">Free shipping</th><th style="${td}">On records</th><th style="${td}"></th></tr></thead>
       <tbody>${rows.map(v => `<tr data-vendor-row="${v.id}"${v.hidden ? ' style="opacity:.6;"' : ""}>
-        <td class="stack-title" style="${td}font-weight:600;">${escapeHtml(v.name)}${v.hidden ? ` <span style="font-weight:400;color:#888;">(hidden)</span>` : ""}${v.forDigitizing ? ` <span style="font-weight:400;color:#666;font-size:11px;">· digitizes designs</span>` : ""}</td>
-        <td data-label="For blanks" style="${td}">${v.forBlanks ? "✓ Yes" : `<span style="color:#999;">No</span>`}</td>
+        <td class="stack-title" style="${td}font-weight:600;">${escapeHtml(v.name)}${v.hidden ? ` <span style="font-weight:400;color:var(--ink-soft);">(hidden)</span>` : ""}${v.forDigitizing ? ` <span style="font-weight:400;color:#666;font-size:11px;">· digitizes designs</span>` : ""}</td>
+        <td data-label="For blanks" style="${td}">${v.forBlanks ? "✓ Yes" : `<span style="color:var(--ink-soft);">No</span>`}</td>
         <td data-label="Free shipping" style="${td}">${v.forBlanks || v.freeShipping || v.noFreeShipping ? escapeHtml(vendorFreeShipLabel_(v)) : `<span style="color:#bbb;">—</span>`}</td>
-        <td data-label="On records" style="${td}color:#666;">${escapeHtml(usedText(v)) || `<span style="color:#bbb;">none</span>`}</td>
+        <td data-label="On records" style="${td}color:#666;">${escapeHtml(usedText(v)) || `<span style="color:var(--ink-soft);">none</span>`}</td>
         <td class="stack-actions" style="${td}text-align:right;white-space:nowrap;">${canEdit ? `
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-vd-edit="${v.id}">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-vd-edit="${v.id}">Edit</button>
           <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-vd-hide="${v.id}">${v.hidden ? "Show" : "Hide"}</button>
           ${v.usedTotal ? "" : `<button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-vd-del="${v.id}">Delete</button>`}` : ""}</td>
       </tr>`).join("")}</tbody></table>`;
@@ -28118,12 +28388,12 @@ async function mountVendorManager_(box, onChange){
     else if (t.dataset.vdHide) {
       const v = byId(t.dataset.vdHide); if (!v) return;
       try { const r = await hoopApi_({ action: "saveVendor", vendor: { ...vendorFormValues_(v), hidden: !v.hidden } }); apply(r.vendors, r.vendor); showToast(v.hidden ? `${v.name} is offered again.` : `${v.name} is hidden — no longer offered, still on its records.`); }
-      catch (err) { showToast(err.message, true); }
+      catch (err) { showToast("Couldn't change the vendor: " + err.message, true); }
     } else if (t.dataset.vdDel) {
       const v = byId(t.dataset.vdDel); if (!v) return;
       if (!await askConfirm_(`Delete the vendor ${v.name}?`)) return;
       try { apply((await hoopApi_({ action: "deleteVendor", id: v.id })).vendors); showToast("Vendor deleted."); }
-      catch (err) { showToast(err.message, true); }   // the server refuses while a record names it
+      catch (err) { showToast("Couldn't delete the vendor: " + err.message, true); }   // the server refuses while a record names it
     }
   });
   try { apply((await hoopApi_({ action: "listVendors", withUse: true })).vendors); }
@@ -28159,11 +28429,11 @@ function showVendorFormModal_(vendor, onSaved){
     </fieldset>
     <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:6px;"><input type="checkbox" id="vfmHidden"${f.hidden ? " checked" : ""}> Hidden — no longer offered in the pickers (kept on its records)</label>
     ${isNew ? "" : `<div style="font-size:12px;color:#666;margin-bottom:6px;">Renaming changes the name on every blank, receipt, expense and order that names it.</div>`}
-    <div id="vfmErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="vfmErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="vfmCancel">Cancel</button>
       <button type="button" id="vfmSave" class="admin-btn">${isNew ? "Add vendor" : "Save changes"}</button>
-    </div>`, 500);
+    </div>`, 500, { guard: true });
   const none = ov.querySelector("#vfmNone");
   const sync = () => { ov.querySelector("#vfmOver").disabled = none.checked; ov.querySelector("#vfmQty").disabled = none.checked; };
   none.onchange = sync; sync();
@@ -28209,11 +28479,11 @@ function showCategoryFormModal_(category, onSaved){
       <label style="font-size:12px;font-weight:600;">Order on the shop's page<br><input id="pcfSort" type="number" step="1" value="${f.sortOrder === "" ? "" : Number(f.sortOrder) || 0}" placeholder="${isNew ? "last" : ""}" style="${inp}"></label>
     </div>
     <div style="font-size:12px;color:#666;margin-bottom:8px;">"Counts as" decides which limit in Catalog &rarr; Package sizes it uses up (Max shirts, Max sweatshirts, Max caps). With "Nothing", an order containing it gets no automatic shipping rate — the customer is told a quote will follow.</div>
-    <div id="pcfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="pcfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="pcfCancel">Cancel</button>
       <button type="button" id="pcfSave" class="admin-btn">${isNew ? "Create category" : "Save changes"}</button>
-    </div>`, 520);
+    </div>`, 520, { guard: true });
   ov.querySelector("#pcfCancel").onclick = close;
   ov.querySelector("#pcfSave").onclick = async () => {
     const err = ov.querySelector("#pcfErr");
@@ -28233,7 +28503,7 @@ async function renderRunReport(app){
   const y = adminYear_();
   app.innerHTML = `
     ${adminPageHead_("Run times")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1240px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <form id="rrFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:20px;">
         <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">From</label>
           <input type="date" id="rrFrom" value="${y}-01-01" style="font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;"></div>
@@ -28244,8 +28514,6 @@ async function renderRunReport(app){
       <div id="rrResults"></div>
     </div>`;
   const dur = (ms) => { if (ms == null) return "—"; const s = Math.round(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; return (h ? h + "h " : "") + (h || m ? m + "m " : "") + ss + "s"; };
-  const th = "padding:9px 12px;text-align:right;background:#f0f0f0;color:#333;font-size:12px;font-weight:700;white-space:nowrap;border-bottom:2px solid #ccc;";
-  const thL = th.replace("text-align:right", "text-align:left");
   const cell = "padding:8px 12px;text-align:right;border-bottom:1px solid #ddd;color:#111;background:#fff;";
   const cellL = cell.replace("text-align:right", "text-align:left");
   // One run log row. The log comes 500 runs at a time, newest first; Load older adds the next ones under it.
@@ -28283,17 +28551,17 @@ async function renderRunReport(app){
   }
   async function load(){
     const el = document.getElementById("rrResults");
-    el.innerHTML = `<div style="color:#888;font-size:14px;padding:20px 0;">Loading…</div>`;
+    el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
     try {
       const range = { from: document.getElementById("rrFrom").value, to: document.getElementById("rrTo").value };
       const r = await runOrderApi_({ action: "getRunReportByDesign", ...range });
       const rep = r.report || { designs: [], detail: [] };
-      if (!rep.designs.length && !rep.detail.length) { el.innerHTML = `<div style="color:#888;padding:20px 0;">No runs in this range.</div>`; return; }
+      if (!rep.designs.length && !rep.detail.length) { el.innerHTML = `<div style="color:var(--ink-soft);padding:20px 0;">No runs in this range.</div>`; return; }
       // Issues noted when each run was finished (migrations/0046): a column per kind, per design and per machine.
       const kinds = rep.issueKinds || RUN_ISSUE_KINDS_;
       const totals = rep.issueTotals || {};
-      const n0 = (v) => v ? `<b>${v}</b>` : `<span style="color:#bbb;">0</span>`;
-      const issueHead = kinds.map(k => `<th style="${th}" title="${escapeHtml(k.label)} — how many times, over these runs">${escapeHtml(RUN_ISSUE_SHORT_[k.key] || k.label)}</th>`).join("");
+      const n0 = (v) => v ? `<b>${v}</b>` : `<span style="color:var(--ink-soft);">0</span>`;
+      const issueHead = kinds.map(k => `<th class="admin-th admin-th-r" title="${escapeHtml(k.label)} — how many times, over these runs">${escapeHtml(RUN_ISSUE_SHORT_[k.key] || k.label)}</th>`).join("");
       const issueCells = (x) => kinds.map(k => `<td style="${cell}">${n0((x.issues || {})[k.key])}</td>`).join("");
       const anyIssues = kinds.some(k => totals[k.key]);
       const summary = `<div id="rrIssueSummary" style="font-size:13px;color:#444;margin:0 0 16px;">${anyIssues
@@ -28304,32 +28572,32 @@ async function renderRunReport(app){
       const st = (n) => n ? Number(n).toLocaleString() : `<span style="color:#bbb;">—</span>`;
       const stitchSummary = ss ? `<div id="rrStitchSummary" style="font-size:13px;color:#444;margin:-8px 0 16px;"><b>Stitches</b>: ${Number(ss.stitches || 0).toLocaleString()} on timed runs${ss.stitchesPerMin ? ` (${ss.stitchesPerMin.toLocaleString()} a minute on average)` : ""}${ss.untimedRuns ? ` · ${Number(ss.untimedStitches || 0).toLocaleString()} more on ${ss.untimedRuns} untimed run${ss.untimedRuns === 1 ? "" : "s"}` : ""}${ss.runsNoStitches ? ` · <span style="color:#92400e;">${ss.runsNoStitches} run${ss.runsNoStitches === 1 ? "" : "s"} with no stitch count (set it on the design)</span>` : ""}</div>` : "";
       const designBlocks = summary + stitchSummary + rep.designs.map(d => `
-        <div style="overflow-x:auto;margin-bottom:6px;"><table style="width:100%;border-collapse:collapse;">
-          <thead><tr><th style="${thL}">${escapeHtml(d.designName)}</th><th style="${th}">Completed</th><th style="${th}">Avg</th><th style="${th}">Total</th><th style="${th}">Aborted</th>${issueHead}<th style="${th}" title="Stitches over these runs">Stitches</th><th style="${th}" title="Average stitches per run">Avg stitches</th><th style="${th}" title="Stitches a minute of run time">Stitches/min</th></tr></thead>
+        <div style="overflow-x:auto;margin-bottom:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;">
+          <thead><tr><th class="admin-th">${escapeHtml(d.designName)}</th><th class="admin-th admin-th-r">Completed</th><th class="admin-th admin-th-r">Avg</th><th class="admin-th admin-th-r">Total</th><th class="admin-th admin-th-r">Aborted</th>${issueHead}<th class="admin-th admin-th-r" title="Stitches over these runs">Stitches</th><th class="admin-th admin-th-r" title="Average stitches per run">Avg stitches</th><th class="admin-th admin-th-r" title="Stitches a minute of run time">Stitches/min</th></tr></thead>
           <tbody>
             <tr><td style="${cellL};font-weight:700;">All machines</td><td style="${cell}">${d.runs}</td><td style="${cell}">${dur(d.avgMs)}</td><td style="${cell}">${dur(d.totalMs)}</td><td style="${cell}">${d.abortedCount}</td>${issueCells(d)}<td style="${cell}">${st(d.stitches)}</td><td style="${cell}">${st(d.avgStitches)}</td><td style="${cell}">${st(d.stitchesPerMin)}</td></tr>
             ${d.byMachine.map(m => `<tr><td style="${cellL};padding-left:28px;color:#555;">${escapeHtml(m.machineName)}</td><td style="${cell}">${m.runs}</td><td style="${cell}">${dur(m.avgMs)}</td><td style="${cell}">${dur(m.totalMs)}</td><td style="${cell}">—</td>${issueCells(m)}<td style="${cell}">${st(m.stitches)}</td><td style="${cell}">${st(m.avgStitches)}</td><td style="${cell}">${st(m.stitchesPerMin)}</td></tr>`).join("")}
           </tbody>
         </table></div>`).join("");
-      const detail = `<h3 style="margin:24px 0 8px;font-size:15px;">Run log</h3>
-        <table id="rrRunLog" style="width:100%;border-collapse:collapse;">
-          <thead><tr><th style="${thL}">Started</th><th style="${thL}">Design</th><th style="${thL}">Machine</th><th style="${thL}">Order</th><th style="${th}">Duration</th><th style="${th}">Stitches</th><th style="${thL}">Status</th><th style="${thL}">Issues</th></tr></thead>
+      const detail = `<h2 class="admin-h2">Run log</h2>
+        <table id="rrRunLog" class="stack-mobile" style="width:100%;border-collapse:collapse;">
+          <thead><tr><th class="admin-th">Started</th><th class="admin-th">Design</th><th class="admin-th">Machine</th><th class="admin-th">Order</th><th class="admin-th admin-th-r">Duration</th><th class="admin-th admin-th-r">Stitches</th><th class="admin-th">Status</th><th class="admin-th">Issues</th></tr></thead>
           <tbody>${rep.detail.map(x => logRow(x, kinds)).join("")}</tbody>
         </table>
         <div id="rrRunLogFooter" style="font-size:13px;color:#666;margin:8px 0 0;"></div>`;
       // The free-text details typed for "Other", newest first.
       const notes = rep.otherNotes || [];
-      const other = `<h3 style="margin:24px 0 8px;font-size:15px;">Other issue details</h3>` + (notes.length ? `
-        <div style="overflow-x:auto;"><table id="rrOtherNotes" style="width:100%;border-collapse:collapse;">
-          <thead><tr><th style="${thL}">Started</th><th style="${thL}">Design</th><th style="${thL}">Machine</th><th style="${thL}">Order</th><th style="${thL}">Details</th></tr></thead>
+      const other = `<h2 class="admin-h2">Other issue details</h2>` + (notes.length ? `
+        <div style="overflow-x:auto;"><table class="stack-mobile" id="rrOtherNotes" style="width:100%;border-collapse:collapse;">
+          <thead><tr><th class="admin-th">Started</th><th class="admin-th">Design</th><th class="admin-th">Machine</th><th class="admin-th">Order</th><th class="admin-th">Details</th></tr></thead>
           <tbody>${notes.map(x => `<tr>
             <td style="${cellL}white-space:nowrap;">${escapeHtml(x.startedAt ? adminDateTime_(x.startedAt) : "")}</td>
-            <td style="${cellL}">${escapeHtml(x.designName)}${x.stepLabel ? ` <span style="color:#888;">· ${escapeHtml(x.stepLabel)}</span>` : ""}</td>
+            <td style="${cellL}">${escapeHtml(x.designName)}${x.stepLabel ? ` <span style="color:var(--ink-soft);">· ${escapeHtml(x.stepLabel)}</span>` : ""}</td>
             <td style="${cellL}">${escapeHtml(x.machineName)}</td>
             <td style="${cellL}">${escapeHtml(x.orgName)} · ${escapeHtml(x.orderId)}</td>
             <td style="${cellL}">${x.count > 1 ? `<b>×${x.count}</b> ` : ""}${escapeHtml(x.note)}</td>
           </tr>`).join("")}</tbody>
-        </table></div>` : `<div id="rrOtherNotes" style="color:#888;font-size:13px;">No “Other” details were entered in this range.</div>`);
+        </table></div>` : `<div id="rrOtherNotes" style="color:var(--ink-soft);font-size:13px;">No “Other” details were entered in this range.</div>`);
       el.innerHTML = designBlocks + detail + other;
       logFooter(rep.detail, !!rep.detailMore, range, kinds);
     } catch (e) { el.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; }
@@ -28348,16 +28616,16 @@ async function renderGraphics(app, orgId){
   document.title = adminTitle_("Graphics");
   app.innerHTML = `
     ${adminPageHead_("Graphics", { crumbs: [{label:"Manage catalog", hash:"catalog"}, {label: ((window._adminOrgRegistry || adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId}, {label:"Graphics"}] })}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <h2 class="shop-page-h">Graphics — ${escapeHtml(((adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId)}</h2>
       <div style="font-size:13px;color:#666;margin-bottom:12px;">Selectable options for configurable products — an embroidery design or a transfer sheet (DTF / sublimation). The tier sets the add-on price (set on the shop: Manage catalog → the shop → Edit → Reorder QR code &amp; option prices); no tier = included.</div>
       <div style="margin-bottom:14px;"><button type="button" class="admin-btn" id="grNewBtn" data-need="catalog.graphics:edit">+ New graphic</button></div>
-      <div id="grBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      <div id="grBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
     </div>`;
   let graphics = [], designs = [], transfers = [], tiers = {}, allLocations = [], allColors = [];
   function draw(){
     const body = document.getElementById("grBody");
-    if (!graphics.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No graphics yet.</div>`; return; }
+    if (!graphics.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No graphics yet.</div>`; return; }
     // The shop's own graphics, then every global one (migrations/0078) in its own group.
     const groupRow = (label) => `<tr><td colspan="6" style="padding:10px 6px 4px;font-weight:700;font-size:12px;color:#374151;">${label}</td></tr>`;
     const ordered = graphics.filter(g => !g.isGlobal).concat(graphics.filter(g => g.isGlobal));
@@ -28367,12 +28635,12 @@ async function renderGraphics(app, orgId){
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;"></th><th style="padding:5px 6px;">Name</th><th style="padding:5px 6px;">Kind</th><th style="padding:5px 6px;">Tier</th><th style="padding:5px 6px;">Ink</th><th style="padding:5px 6px;"></th></tr></thead>
       <tbody>${ordered.map((g, i) => (i === firstGlobal ? groupRow("🌐 Global — every shop") : "") + `<tr style="border-bottom:1px solid #eee;">
         <td style="padding:5px 6px;">${g.thumbUrl || g.imageUrl ? `<img src="${escapeHtml(g.thumbUrl || g.imageUrl)}" alt="" style="width:34px;height:34px;object-fit:cover;border:1px solid #ddd;border-radius:4px;">` : ""}</td>
-        <td style="padding:5px 6px;font-weight:600;">${escapeHtml(g.name)}${g.visible ? "" : ` <span style="color:#b26a00;font-size:11px;">(hidden)</span>`}${g.isGlobal ? ` <span class="global-badge" title="Every shop can use it; changes apply everywhere">GLOBAL</span> <span style="font-weight:400;color:#666;font-size:11px;">home: ${escapeHtml(homeName(g.orgId))}</span>` : ""}</td>
+        <td style="padding:5px 6px;font-weight:600;">${listNameBtnHtml_(escapeHtml(g.name), `data-gid="${g.id}" data-admin-action="graphicEdit_"`, "catalog.graphics:edit", "Edit this graphic")}${g.visible ? "" : ` <span style="color:#b26a00;font-size:11px;">(hidden)</span>`}${g.isGlobal ? ` <span class="global-badge" title="Every shop can use it; changes apply everywhere">GLOBAL</span> <span style="font-weight:400;color:#666;font-size:11px;">home: ${escapeHtml(homeName(g.orgId))}</span>` : ""}</td>
         <td style="padding:5px 6px;">${graphicKindLabelHtml_(g)}</td>
         <td style="padding:5px 6px;">${g.tier ? TIER_LABEL_[g.tier] : "—"}</td>
         <td style="padding:5px 6px;color:#666;">${escapeHtml((g.inkColors || []).join(", "))}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-gid="${g.id}" data-need="catalog.graphics:edit" data-admin-action="graphicEdit_">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-gid="${g.id}" data-need="catalog.graphics:edit" data-admin-action="graphicEdit_">Edit</button>
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-gid="${g.id}" data-need="catalog.graphics:full" data-admin-action="graphicDelete_">Delete</button>
         </td></tr>`).join("")}</tbody></table>`;
   }
@@ -28409,7 +28677,7 @@ async function renderGraphics(app, orgId){
     const g = graphics.find(x => x.id === Number(idStr)); if (!g) return;
     if (!await askConfirm_(`Delete "${g.name}"?`)) return;
     try { await hoopApi_({ action: "deleteGraphic", id: g.id, org: orgId }); showToast("Graphic deleted."); await load(); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't delete the graphic: " + e.message, true); }
   };
   await load();
 }
@@ -28423,13 +28691,13 @@ function gfChecklist_(items, selected, cls){
   const sel = (selected || []).map(String);
   const known = new Set(items.map(i => String(i.value)));
   const all = items.concat(sel.filter(v => !known.has(v)).map(v => ({ value: v, label: v + " (unused)", unused: true })));
-  if (!all.length) return `<em style="font-weight:400;color:#888;font-size:12px;">None defined on a configurable product yet.</em>`;
+  if (!all.length) return `<em style="font-weight:400;color:var(--ink-soft);font-size:12px;">None defined on a configurable product yet.</em>`;
   return all.map(i => {
     const sub = i.unused ? `<span style="color:#b26a00;">used by no product</span>`
       : (i.prods && i.prods.length ? escapeHtml(i.prods.join(", ")) : "");
     return `<label style="font-size:12px;font-weight:400;display:flex;gap:6px;align-items:flex-start;padding:3px 0;">` +
       `<input type="checkbox" class="${cls}" value="${escapeHtml(String(i.value))}" ${sel.includes(String(i.value)) ? "checked" : ""} style="margin-top:2px;">` +
-      `<span>${escapeHtml(i.label)}${sub ? `<br><span style="color:#888;font-size:11px;">${sub}</span>` : ""}</span></label>`;
+      `<span>${escapeHtml(i.label)}${sub ? `<br><span style="color:var(--ink-soft);font-size:11px;">${sub}</span>` : ""}</span></label>`;
   }).join("");
 }
 // A graphic's type in the list: Embroidery, or the printed type it is made with (DTF unless it says otherwise); a type
@@ -28456,30 +28724,30 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;display:flex;align-items:flex-start;gap:6px;"><input type="checkbox" id="gfGlobal" ${f.isGlobal ? "checked" : ""} style="margin-top:2px;">
         <span>Global — every shop can use it <span style="font-weight:400;color:#666;">(kept in one place, like a global design; its design must be global too${f.isGlobal && f.orgId && f.orgId !== orgId ? ` · home shop: ${escapeHtml(((adminOrgs || []).find(o => o.orgId === f.orgId) || {}).name || f.orgId)} · changes apply to every shop` : ""})</span></span></label>
       <label style="font-size:12px;font-weight:600;" id="gfTransferWrap">Transfer item<br><select id="gfTransfer" style="${inp}"></select></label>
-      <label style="font-size:12px;font-weight:600;" id="gfDesignWrap">Design (stitch file) <span style="font-weight:400;color:#666;">— optional; link it once it's digitized</span><br><select id="gfDesign" style="${inp}"></select></label>
-      <div id="gfGlobalNote" style="grid-column:1/-1;font-size:12px;color:#92400e;"></div>
+      <label style="font-size:12px;font-weight:600;" id="gfDesignWrap">Design (stitch file) <span style="font-weight:400;color:#666;">(optional) — link it once it's digitized</span><br><select id="gfDesign" style="${inp}"></select></label>
+      <div id="gfGlobalNote" role="status" style="grid-column:1/-1;font-size:12px;color:#92400e;"></div>
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;" id="gfInkWrap">Ink colors (comma-separated)<br><input id="gfInk" value="${escapeHtml((f.inkColors || []).join(", "))}" placeholder="White, Old Gold, Navy" style="${inp}"></label>
       <div style="font-size:12px;font-weight:600;grid-column:1/-1;">Offered at these decoration locations
-        <div style="font-weight:400;color:#888;font-size:11px;margin-top:1px;">Leave all unchecked to offer it wherever a product offers this graphic. Checking some restricts it to those decoration locations across every product below.</div>
+        <div style="font-weight:400;color:var(--ink-soft);font-size:11px;margin-top:1px;">Leave all unchecked to offer it wherever a product offers this graphic. Checking some restricts it to those decoration locations across every product below.</div>
         <div id="gfLocs" style="margin-top:4px;">${gfChecklist_((ctx.allLocations || []).map(l => ({ value: l.key, label: l.label && l.label !== l.key ? l.label + " (" + l.key + ")" : l.key, prods: l.prods })), f.allowedLocations, "gfLocChk")}</div></div>
       <div style="font-size:12px;font-weight:600;grid-column:1/-1;">Allowed garment colors
-        <div style="font-weight:400;color:#888;font-size:11px;margin-top:1px;">Leave all unchecked for any color. Checking some restricts this graphic to those colors across every product below.</div>
+        <div style="font-weight:400;color:var(--ink-soft);font-size:11px;margin-top:1px;">Leave all unchecked for any color. Checking some restricts this graphic to those colors across every product below.</div>
         <div id="gfColors" style="margin-top:4px;">${gfChecklist_((ctx.allColors || []).map(c => ({ value: c.value, label: c.value, prods: c.prods })), f.allowedGarmentColors, "gfColorChk")}</div></div>
       <div style="grid-column:1/-1;">
         <label style="font-size:12px;font-weight:600;">Image</label>
         <div style="display:flex;gap:10px;align-items:center;margin-top:3px;">
           <img id="gfImg" src="${escapeHtml(f.thumbUrl || f.imageUrl || "")}" alt="" style="width:48px;height:48px;object-fit:cover;border:1px solid #ddd;border-radius:4px;${f.imageUrl ? "" : "display:none;"}">
           <input type="file" id="gfFile" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" style="font-size:12px;">
-          <span id="gfImgStatus" style="font-size:12px;color:#666;"></span>
+          <span id="gfImgStatus" role="status" style="font-size:12px;color:#666;"></span>
         </div>
       </div>
       <label style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;grid-column:1/-1;"><input type="checkbox" id="gfVisible" ${f.visible !== false ? "checked" : ""}> Visible</label>
     </div>
-    <div id="gfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="gfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="gfCancel">Cancel</button>
       <button type="button" id="gfSave" class="admin-btn">${isNew ? "Create" : "Save changes"}</button>
-    </div>`, 560);
+    </div>`, 560, { guard: true });
   let imageUrl = f.imageUrl || "", thumbUrlV = f.thumbUrl || "";
   const syncKind = () => {
     const emb = ov.querySelector("#gfKind").value === "embroidery";
@@ -28513,7 +28781,7 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
     const st = ov.querySelector("#gfImgStatus"); st.textContent = "Uploading…";
     try { imageUrl = await uploadImage(file, orgId); thumbUrlV = (typeof thumbUrl === "function" ? thumbUrl(imageUrl) : imageUrl);
       const img = ov.querySelector("#gfImg"); img.src = thumbUrlV || imageUrl; img.style.display = ""; st.textContent = "Uploaded"; }
-    catch (err) { st.textContent = err.message || "Upload failed"; }
+    catch (err) { st.textContent = err.message || "Couldn't upload it."; }
   };
   ov.querySelector("#gfCancel").onclick = close;
   ov.querySelector("#gfSave").onclick = async () => {
@@ -28543,19 +28811,19 @@ async function renderTransfers(app){
   document.title = adminTitle_("Transfers");
   app.innerHTML = `
     ${adminPageHead_("Transfers")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:12px;">Transfer-sheet inventory (DTF / sublimation). The portion of a sheet a job uses is consumed like a blank and flows into COGS.${decorationIsOn_("dtf") ? "" : `<br><strong>DTF is switched off</strong> in Global settings → Decoration types, so this page is out of the menu; any sheets still on hand are listed below and can be used up or written off.`}</div>
       <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
         <button type="button" class="admin-btn" id="trNewBtn" data-need="inventory.transfers:edit">+ New transfer</button>
         <button type="button" class="admin-btn" id="trReceiveBtn" data-need="inventory.transfers:edit">Receive sheet</button>
-        <button type="button" class="admin-btn" id="trCountBtn" data-need="inventory.transfers:edit" title="Check the transfers on hand against what's on record, and settle each difference">Count stock…</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="trCountBtn" data-need="inventory.transfers:edit" title="Check the transfers on hand against what's on record, and settle each difference">Count stock…</button>
       </div>
-      <div id="trBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
+      <div id="trBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading…</div>
     </div>`;
   let transfers = [];
   function draw(){
     const body = document.getElementById("trBody");
-    if (!transfers.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No transfers yet.</div>`; return; }
+    if (!transfers.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No transfers yet.</div>`; return; }
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Name</th><th style="padding:5px 6px;">On hand</th><th style="padding:5px 6px;">Avg cost</th><th style="padding:5px 6px;"></th></tr></thead>
       <tbody>${transfers.map(t => `<tr style="border-bottom:1px solid #eee;">
@@ -28563,8 +28831,8 @@ async function renderTransfers(app){
         <td style="padding:5px 6px;">${t.quantity}</td>
         <td style="padding:5px 6px;">${t.purchasePrice == null ? "—" : adminMoney_(Number(t.purchasePrice))}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="inventory.transfers:edit" data-admin-action="transferEdit_">Edit</button>
-          <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-admin-action="transferHistory_">History</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="inventory.transfers:edit" data-admin-action="transferEdit_">Edit</button>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-admin-action="transferHistory_">History</button>
           <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="inventory.transfers:full" data-admin-action="transferWriteOff_">Write off</button>
           <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;" data-tid="${t.id}" data-need="inventory.transfers:full" data-admin-action="transferDelete_">Delete</button>
         </td></tr>`).join("")}</tbody></table>`;
@@ -28587,7 +28855,7 @@ async function renderTransfers(app){
         <input type="text" id="twNote" maxlength="200" placeholder="Misprint, damaged…" style="font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;width:100%;box-sizing:border-box;">
         ${whenFieldHtml_("twWhen", "When?")}
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;"><button type="button" class="admin-btn admin-btn-secondary" id="twCancel">Cancel</button><button type="button" class="admin-btn" id="twOk">Write off</button></div>`, 440,
-        { onClose: () => resolve(null) });
+        { guard: true, onClose: () => resolve(null) });
       ov.querySelector("#twCancel").onclick = () => { close(); resolve(null); };
       ov.querySelector("#twOk").onclick = () => {
         const qty = parseInt(ov.querySelector("#twQty").value, 10);
@@ -28598,20 +28866,20 @@ async function renderTransfers(app){
     });
     if (!got) return;
     try { await hoopApi_({ action: "writeOffTransfers", transferId: t.id, qty: got.qty, note: got.note, occurredAt: got.at }); showToast("Written off."); await load(); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't write off the transfers: " + e.message, true); }
   };
   window.transferDelete_ = async (id) => {
     const t = transfers.find(x => x.id === Number(id)); if (!t) return;
     if (!await askConfirm_(`Delete "${t.name}"?`)) return;
     try { await hoopApi_({ action: "deleteTransfer", id: t.id }); showToast("Deleted."); await load(); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't delete the transfer: " + e.message, true); }
   };
   window.transferHistory_ = async (id) => {
     // Count stock opens this too, for a transfer this page may not have loaded yet (made in another tab): reload once.
     let t = transfers.find(x => x.id === Number(id));
     if (!t) { await load(); t = transfers.find(x => x.id === Number(id)); }
     if (!t) return;
-    let moves = []; try { moves = (await hoopApi_({ action: "getTransferMovements", transferId: t.id })).movements || []; } catch (e) { showToast(e.message, true); return; }
+    let moves = []; try { moves = (await hoopApi_({ action: "getTransferMovements", transferId: t.id })).movements || []; } catch (e) { showToast("Couldn't load the transfer's history: " + e.message, true); return; }
     // Where each entry came from: a purchase names its sheet (vendor, invoice, % of the sheet) with Open sheet to
     // review or correct it; a use names its order. A sheet that was edited shows its old entries voided "Sheet edited".
     const where = (m) => {
@@ -28632,7 +28900,7 @@ async function renderTransfers(app){
         <td style="padding:4px 6px;">${escapeHtml(adminDate_(m.occurredAt))}</td><td style="padding:4px 6px;">${escapeHtml(m.kind)}</td>
         <td style="padding:4px 6px;">${m.qtyDelta}</td><td style="padding:4px 6px;">${m.unitCost == null ? "—" : adminMoney_(Number(m.unitCost))}</td>
         <td style="padding:4px 6px;">${where(m)}</td>
-        <td style="padding:4px 6px;white-space:nowrap;">${!m.voidedAt && (["purchase", "adjust", "writeoff"].includes(m.kind) || (m.kind === "consume" && m.itemId && m.reason !== "finished")) ? `<button class="admin-btn admin-btn-danger admin-btn-sm" data-mid="${m.id}" data-need="inventory.transfers:full" data-admin-action="transferVoid_">Void</button>` : ""}${m.voidedAt && m.kind === "consume" ? `<span style="font-size:11px;color:#999;" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : ""))}">voided</span>` : ""}${m.voidedAt && ["purchase", "adjust", "writeoff"].includes(m.kind) && m.voidReason !== "Sheet edited" ? `<button class="admin-btn" style="padding:1px 6px;font-size:11px;background:#dcfce7;color:#166534;border:1px solid #86efac;" data-mid="${m.id}" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : "") + " — click to make this entry count again")}" data-need="inventory.transfers:edit" data-admin-action="transferRestore_">Undo void</button>` : ""}${m.voidedAt && m.voidReason === "Sheet edited" ? `<span style="font-size:11px;color:#999;">replaced by an edit</span>` : ""}</td>
+        <td style="padding:4px 6px;white-space:nowrap;">${!m.voidedAt && (["purchase", "adjust", "writeoff"].includes(m.kind) || (m.kind === "consume" && m.itemId && m.reason !== "finished")) ? `<button class="admin-btn admin-btn-danger admin-btn-sm" data-mid="${m.id}" data-need="inventory.transfers:full" data-admin-action="transferVoid_">Void</button>` : ""}${m.voidedAt && m.kind === "consume" ? `<span style="font-size:11px;color:var(--ink-soft);" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : ""))}">voided</span>` : ""}${m.voidedAt && ["purchase", "adjust", "writeoff"].includes(m.kind) && m.voidReason !== "Sheet edited" ? `<button class="admin-btn" style="padding:1px 6px;font-size:11px;background:#dcfce7;color:#166534;border:1px solid #86efac;" data-mid="${m.id}" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : "") + " — click to make this entry count again")}" data-need="inventory.transfers:edit" data-admin-action="transferRestore_">Undo void</button>` : ""}${m.voidedAt && m.voidReason === "Sheet edited" ? `<span style="font-size:11px;color:var(--ink-soft);">replaced by an edit</span>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>`, 820);
     window.transferOpenSheet_ = (mid) => { close(); openTransferSheet_(Number(mid), load); };
     window.transferOpenOrder_ = (org, order) => { close(); openOrderFromDashboard_(org, order); };
@@ -28646,7 +28914,7 @@ async function renderTransfers(app){
       if (!ans.ok) return;
       const reason = ans.reason;
       try { const r = await hoopApi_({ action: "voidTransferMovement", movementId: Number(mid), reason });
-        showToast(r.recosted ? `Voided — ${r.recosted} later use${r.recosted === 1 ? "" : "s"} re-costed.` : "Voided."); close(); await load(); } catch (e) { showToast(e.message, true); } };
+        showToast(r.recosted ? `Voided — ${r.recosted} later use${r.recosted === 1 ? "" : "s"} re-costed.` : "Voided."); close(); await load(); } catch (e) { showToast("Couldn't void it: " + e.message, true); } };
     // Undo a void: the entry counts toward stock and cost again. The server refuses in a closed month, or
     // when restoring a write-off would take stock below zero.
     window.transferRestore_ = async (mid) => {
@@ -28664,7 +28932,7 @@ function showTransferFormModal_(t, onDone){
     <label style="font-size:12px;font-weight:600;">Name<br><input id="tfName" value="${escapeHtml(f.name)}" style="${inp}"></label>
     <label style="font-size:12px;font-weight:600;display:block;margin-top:8px;">Description<br><input id="tfDesc" value="${escapeHtml(f.description || "")}" style="${inp}"></label>
     <label style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;margin-top:8px;"><input type="checkbox" id="tfVis" ${f.visible !== false ? "checked" : ""}> Visible</label>
-    <div id="tfErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+    <div id="tfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="admin-btn admin-btn-secondary" type="button" id="tfCancel">Cancel</button><button type="button" id="tfSave" class="admin-btn">${isNew ? "Create" : "Save"}</button></div>`, 440, { guard: true });
   ov.querySelector("#tfCancel").onclick = close;
   ov.querySelector("#tfSave").onclick = async () => {
@@ -28696,7 +28964,7 @@ async function openTransferSheet_(movementId, onDone){
   try {
     const [s, t] = await Promise.all([hoopApi_({ action: "getTransferSheet", movementId: Number(movementId) }), hoopApi_({ action: "listTransfers" })]);
     showTransferSheetModal_(t.transfers || [], onDone, s.sheet);
-  } catch (e) { showToast(e.message, true); }
+  } catch (e) { showToast("Couldn't open the sheet: " + e.message, true); }
 }
 
 // Receive a transfer sheet — or, with `existing` (getTransferSheet), correct one already received. Each row's
@@ -28715,7 +28983,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
     <td style="padding:3px 4px;"><input class="trPct" type="number" min="0" max="100" step="0.1" value="${r ? Number(r.pctOfSheet) : ""}" style="${inp}width:70px;"></td>
     <td style="padding:3px 4px;" class="trRowDollars">—</td>
     <td style="padding:3px 4px;" class="trRowPer">—</td>
-    <td style="padding:3px 4px;"><button type="button" class="admin-btn trRm admin-btn-danger" style="padding:1px 7px;">✕</button></td></tr>`;
+    <td style="padding:3px 4px;"><button type="button" class="admin-btn trRm admin-btn-danger" title="Remove" aria-label="Remove this transfer from the sheet" style="padding:1px 7px;">✕</button></td></tr>`;
   const today = localToday_();
   const lockNote = ed && (ed.matched || ed.reconciled)
     ? `<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:7px 10px;margin-bottom:10px;font-size:12px;color:#78350f;">${ed.matched ? "Part of this sheet is matched to a bank-statement line" : "This sheet's month is reconciled"}. You can change the rows (items, counts, % of sheet), but the total, date, paid-from and the written-off / personal amounts have to stay the same — ${ed.matched ? "unmatch it on Reconcile" : "reopen the month on Reconcile"} first to change those.</div>` : "";
@@ -28732,7 +29000,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
       <button type="button" class="admin-btn" id="trImport" style="padding:6px 10px;align-self:flex-end;">Import total from PDF…</button>
     </div>
     ${ed && ed.receiptKey ? `<div style="font-size:11px;color:#666;margin:-6px 0 6px;">Current receipt: <button type="button" class="admin-btn" style="padding:1px 6px;font-size:11px;" data-key="${escapeHtml(ed.receiptKey)}" data-admin-action="expViewReceipt_">📎 ${escapeHtml(ed.receiptName || "Receipt")}</button> — kept unless you choose another file.</div>` : ""}
-    <div id="trImportNote" style="font-size:11px;color:#666;min-height:14px;margin:-4px 0 8px;"></div>
+    <div id="trImportNote" role="status" style="font-size:11px;color:#666;min-height:14px;margin:-4px 0 8px;"></div>
     ${items.length ? `<table style="width:100%;border-collapse:collapse;font-size:12px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:4px;">Item</th><th style="padding:4px;">Count</th><th style="padding:4px;">% of sheet</th><th style="padding:4px;">$</th><th style="padding:4px;">per item</th><th></th></tr></thead>
       <tbody id="trRows">${ed ? ed.rows.map(rowHtml).join("") : rowHtml()}</tbody></table>
@@ -28754,7 +29022,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
         <div style="color:#555;margin-top:6px;">Written off is recorded as an expense in the category you pick. Personal use is an owner draw (not deductible); if the sheet was paid with personal funds, nothing is recorded for it.</div>
       </div>`
       : `<div style="color:#b03a2e;">Add a transfer item first (+ New transfer).</div>`}
-    <div id="trErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
+    <div id="trErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div id="trPreview"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="admin-btn admin-btn-secondary" type="button" id="trCancel">Cancel</button><button type="button" id="trSave" class="admin-btn">${ed ? "Preview changes" : "Receive"}</button></div>`, 760, { guard: true });
   loadAccounts_().then(d => { const cc = d.accounts.find(a => a.type === "credit_card" && a.active);
@@ -28852,7 +29120,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
         if (adminFeatureOn_("bookkeeping")) { try { const dt = new DataTransfer(); dt.items.add(file); ov.querySelector("#trReceipt").files = dt.files; } catch (e) {} }
         note.textContent = total > 0 ? `Found total ${adminMoney_(total)} in ${file.name} — confirm it's right. Saved as the receipt.`
           : `No total found in ${file.name}; enter the sheet total by hand. Saved as the receipt.`;
-      } catch (e) { note.textContent = e.message || "Could not read that PDF."; }
+      } catch (e) { note.textContent = e.message || "Couldn't read that PDF."; }
     };
     fi.click();
   };
@@ -29071,20 +29339,20 @@ function wireRunCards_(body){
   body.querySelectorAll(".rtRecv").forEach(b => b.onclick = async () => {
     const at = await askWhen_(`Mark the transfer for order ${b.dataset.order} received?`, { whenLabel: "When did it arrive?" }); if (!at) return;
     try { await hoopApi_(Object.assign({ action: "setTransferReceived", received: true, at }, arg_(b))); showToast("Transfer received."); await refreshRunOrder_(); }
-    catch (e) { showToast(e.message, true); } });
+    catch (e) { showToast("Couldn't mark the transfer received: " + e.message, true); } });
   body.querySelectorAll(".rtApply").forEach(b => b.onclick = async () => {
     const at = await askWhen_(`Mark the transfers on order ${b.dataset.order} applied?`, { whenLabel: "When were they applied?" }); if (!at) return;
     try { await hoopApi_(Object.assign({ action: "setTransfersApplied", applied: true, at }, arg_(b))); showToast("Transfers marked applied."); await refreshRunOrder_(); }
-    catch (e) { showToast(e.message, true); } });
+    catch (e) { showToast("Couldn't mark the transfers applied: " + e.message, true); } });
   body.querySelectorAll(".rtMake").forEach(b => b.onclick = async () => {
     const at = await askWhen_("Mark this line made? Consumes the blank and the transfer applications.", { whenLabel: "When was it made?" });
     if (!at) return;
     try { const r = await hoopApi_(Object.assign({ action: "makeTransferLine", at }, arg_(b))); showToast(r.orderComplete ? "Order complete." : "Marked made."); await refreshRunOrder_(); }
-    catch (e) { showToast(e.message, true); } });
+    catch (e) { showToast("Couldn't mark the line made: " + e.message, true); } });
   const startStop_ = (on) => async (ev) => {
     const b = ev.currentTarget; b.disabled = true;
     try { await hoopApi_(Object.assign({ action: "setDecorationStarted", on, at: new Date().toISOString() }, arg_(b))); showToast(on ? "Started." : "Start undone."); await refreshRunOrder_(); }
-    catch (e) { showToast(e.message, true); b.disabled = false; } };
+    catch (e) { showToast((on ? "Couldn't start it: " : "Couldn't undo the start: ") + e.message, true); b.disabled = false; } };
   body.querySelectorAll(".roDecStart").forEach(b => b.onclick = startStop_(true));
   body.querySelectorAll(".roDecUndo").forEach(b => b.onclick = startStop_(false));
   body.querySelectorAll(".roDecMake").forEach(b => b.onclick = async () => {
@@ -29092,17 +29360,17 @@ function wireRunCards_(body){
     const at = await askWhen_(also ? "Mark this decoration done? The piece is made when its embroidery is finished too." : "Mark this line made? Consumes the blanks.", { whenLabel: "When was it made?" });
     if (!at) return;
     try { const r = await hoopApi_(Object.assign({ action: "makeDecoratedLine", at }, arg_(b))); showToast(r.orderComplete ? "Order complete." : also ? "Marked done." : "Marked made."); await refreshRunOrder_(); }
-    catch (e) { showToast(e.message, true); } });
+    catch (e) { showToast((also ? "Couldn't mark it done: " : "Couldn't mark the line made: ") + e.message, true); } });
 }
 // The gang sheet: what still has to be printed (DTF), with its CSV.
 async function runGangSheet_(){
-  let rows = []; try { rows = (await hoopApi_({ action: "getGangSheet" })).rows || []; } catch (e) { showToast(e.message, true); return; }
+  let rows = []; try { rows = (await hoopApi_({ action: "getGangSheet" })).rows || []; } catch (e) { showToast("Couldn't load the gang sheet: " + e.message, true); return; }
   const gangNote = `<div style="font-size:12px;color:#666;margin-bottom:8px;">What still has to be printed — transfers already in stock, used or marked received are left out.</div>`;
   inventoryModal_("Gang sheet totals", rows.length ? gangNote + `<div style="margin-bottom:10px;"><button type="button" class="admin-btn" id="rtGangCsv">Download CSV</button></div>
     <div style="max-height:60vh;overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
     <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Graphic</th><th style="padding:5px 6px;">Ink</th><th style="padding:5px 6px;">Size</th><th style="padding:5px 6px;">Count</th></tr></thead>
     <tbody>${rows.map(r => `<tr style="border-bottom:1px solid #eee;"><td style="padding:5px 6px;">${escapeHtml(r.graphic)}</td><td style="padding:5px 6px;">${escapeHtml(r.ink)}</td><td style="padding:5px 6px;">${escapeHtml(r.size)}</td><td style="padding:5px 6px;font-weight:600;">${r.count}</td></tr>`).join("")}</tbody></table></div>`
-    : gangNote + `<div style="color:#888;">Nothing to print — every queued transfer is in stock or already in hand.</div>`, 520);
+    : gangNote + `<div style="color:var(--ink-soft);">Nothing to print — every queued transfer is in stock or already in hand.</div>`, 520);
   const csvBtn = document.getElementById("rtGangCsv");
   if (csvBtn) csvBtn.onclick = () => downloadCsv_(`odd-gang-sheet-${localToday_()}.csv`, rows,
     [["graphic", "Graphic"], ["ink", "Ink"], ["size", "Size"], ["count", "Count"]]);
@@ -29317,9 +29585,9 @@ function renderDstPreview_(canvas, parsed, colorFor){
 async function fetchDesignFileBytes_(key){
   const r = await fetch("/api/design", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Key": adminKey || "" }, body: JSON.stringify({ key }) });
   const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Could not fetch the file");
+  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Couldn't fetch the file");
   const fr = await fetch(d.url);
-  if (!fr.ok) throw new Error("Could not download the file (" + fr.status + ")");
+  if (!fr.ok) throw new Error("Couldn't download the file (" + fr.status + ")");
   return await fr.arrayBuffer();
 }
 
@@ -29462,11 +29730,11 @@ async function renderDesigns(app, orgId, openDesignId){
     <div class="admin-panel dsg-layout${openDesignId ? " dsg-has-open" : ""}" style="--org-accent:var(--accent);max-width:1000px;margin:8px auto 60px;">
       <div class="dsg-list-col">
         <button type="button" class="admin-btn" id="dsgNewBtn" data-need="catalog.designs:edit" style="width:100%;margin-bottom:10px;">+ New design</button>
-        <div id="dsgList" style="color:#888;font-size:13px;">Loading&hellip;</div>
+        <div id="dsgList" style="color:var(--ink-soft);font-size:13px;">Loading&hellip;</div>
       </div>
       <div class="dsg-detail-col">
         ${openDesignId ? `<button type="button" class="admin-btn dsg-back" data-org="${escapeHtml(orgId)}" data-admin-action="goShopDesigns_">&larr; All designs</button>` : ""}
-        <div id="dsgDetail" style="color:#888;font-size:13px;">${openDesignId ? "Loading&hellip;" : "Pick a design from the list, or create a new one."}</div>
+        <div id="dsgDetail" style="color:var(--ink-soft);font-size:13px;">${openDesignId ? "Loading&hellip;" : "Pick a design from the list, or create a new one."}</div>
       </div>
     </div>`;
   let designs = [], hoops = [], threads = [];
@@ -29490,7 +29758,7 @@ async function renderDesigns(app, orgId, openDesignId){
       <button type="button" data-did="${d.id}" data-org="${escapeHtml(orgId)}" data-admin-action="goDesign_"
         style="display:block;width:100%;text-align:left;padding:8px 10px;margin-bottom:4px;border:1px solid #ddd;border-radius:5px;background:${d.id === openDesignId ? "#eef3ee" : "#fff"};cursor:pointer;">${escapeHtml(d.name)}</button>`;
     const own = designs.filter(d => !d.isGlobal), global = designs.filter(d => d.isGlobal);
-    listEl.innerHTML = (own.length ? own.map(btn).join("") : `<div style="color:#888;">No designs for this shop yet.</div>`) +
+    listEl.innerHTML = (own.length ? own.map(btn).join("") : `<div style="color:var(--ink-soft);">No designs for this shop yet.</div>`) +
       (global.length ? `<div class="dsg-global-head" style="font-size:11px;font-weight:700;color:#666;text-transform:uppercase;letter-spacing:.05em;margin:14px 0 6px;">🌐 Global — every shop</div>${global.map(btn).join("")}` : "");
     markDesignIssues_();
   };
@@ -29546,7 +29814,7 @@ async function loadDesignDetail_(designId){
   el.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
       <div>
-        <h2 style="margin:0 0 4px;">${escapeHtml(design.name)}${design.isGlobal ? ` <span title="Every shop can use this design" style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:#e0e7ff;color:#3730a3;vertical-align:middle;">🌐 GLOBAL</span>` : ""}</h2>
+        <h2 style="margin:0 0 4px;">${escapeHtml(design.name)}${design.isGlobal ? ` <span class="pill pill-info" title="Every shop can use this design">🌐 GLOBAL</span>` : ""}</h2>
         <div id="dsgDetailIssues" data-did="${design.id}"></div>
         ${design.isGlobal ? `<div style="font-size:12px;color:#666;margin-bottom:4px;">Shared by every shop${design.orgId !== orgId ? ` · home shop ${escapeHtml(orgNameOf_(design.orgId))}` : ""} — changes here apply everywhere it's used.</div>` : ""}
         <div style="font-size:13px;color:#666;">Stabilizer: ${escapeHtml(design.stabilizer || "—")} &nbsp;·&nbsp; Hoops: ${escapeHtml(hoopList_(requiredHoopIds_(design)))}</div>
@@ -29554,33 +29822,33 @@ async function loadDesignDetail_(designId){
         ${design.notes ? `<div style="font-size:13px;color:#666;margin-top:4px;">${escapeHtml(design.notes)}</div>` : ""}
       </div>
       <div style="display:flex;gap:6px;">
-        <button type="button" class="admin-btn" data-need="catalog.designs:edit" data-org="${escapeHtml(orgId)}" data-did="${Number(design.id)}" data-admin-action="editDesign_">Edit</button>
+        <button type="button" class="admin-btn admin-btn-secondary" data-need="catalog.designs:edit" data-org="${escapeHtml(orgId)}" data-did="${Number(design.id)}" data-admin-action="editDesign_">Edit</button>
         <button type="button" class="admin-btn admin-btn-danger" data-need="catalog.designs:full" data-org="${escapeHtml(orgId)}" data-did="${Number(design.id)}" data-admin-action="deleteDesign_">Delete</button>
       </div>
     </div>
     ${versions.length && canPreviewStitch_(versions[0].machineFileExt) ? `
     <div style="margin-top:14px;">
       <canvas id="dsgDetailCanvas" width="320" height="320" style="width:320px;max-width:100%;height:320px;background:#faf9f6;border:1px solid #ddd;border-radius:6px;display:block;"></canvas>
-      <div id="dsgDetailCanvasInfo" style="font-size:12px;color:#888;margin-top:4px;">Rendering current version&hellip;</div>
+      <div id="dsgDetailCanvasInfo" style="font-size:12px;color:var(--ink-soft);margin-top:4px;">Rendering current version&hellip;</div>
     </div>` : ""}
     <div style="margin-top:18px;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <h3 style="margin:0;">Versions</h3>
+        <h3 class="admin-h3 admin-h-row">Versions</h3>
         <button type="button" class="admin-btn" data-need="catalog.designs:edit" data-did="${design.id}" data-admin-action="uploadDesignVersion_">+ Upload version</button>
       </div>
       ${versions.length ? `<table class="stack-mobile dsg-versions" style="width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Uploaded</th><th style="padding:5px 6px;">Design file</th><th style="padding:5px 6px;">Machine file</th><th style="padding:5px 6px;">Threads</th><th style="padding:5px 6px;">Stitches</th><th style="padding:5px 6px;">Notes</th></tr></thead>
         <tbody>${versions.map((v, i) => `<tr style="border-bottom:1px solid #eee;${i === 0 ? "font-weight:600;" : ""}">
           <td data-label="Uploaded" style="padding:5px 6px;">${escapeHtml(adminDate_(v.uploadedAt))}${i === 0 ? ' <span style="font-weight:400;color:#2c6b2f;">(current)</span>' : ""}</td>
-          <td data-label="Design file" style="padding:5px 6px;">${v.designFileKey ? `${escapeHtml(v.designFileName)} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-key="${escapeHtml(v.designFileKey)}" data-admin-action="downloadDesignFile_">Download</button>` : '<span style="color:#888;font-weight:400;">—</span>'}</td>
+          <td data-label="Design file" style="padding:5px 6px;">${v.designFileKey ? `${escapeHtml(v.designFileName)} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-key="${escapeHtml(v.designFileKey)}" data-admin-action="downloadDesignFile_">Download</button>` : '<span style="color:var(--ink-soft);font-weight:400;">—</span>'}</td>
           <td data-label="Machine file" style="padding:5px 6px;">${escapeHtml(v.machineFileName)} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-key="${escapeHtml(v.machineFileKey)}" data-admin-action="downloadDesignFile_">Download</button></td>
           <td data-label="Threads" style="padding:5px 6px;">${v.threadColors.length ? v.threadColors.map(tc => threadSwatch_(tc.threadId)).join("") + v.threadColors.length + " needle" + (v.threadColors.length === 1 ? "" : "s") : "—"} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-need="catalog.designs:edit" data-vid="${v.id}" data-admin-action="editVersionColors_">Edit colors</button></td>
-          <td data-label="Stitches" style="padding:5px 6px;">${v.stitchCount != null ? Number(v.stitchCount).toLocaleString() : '<span style="color:#888;font-weight:400;">not known</span>'} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-vid="${v.id}" data-did="${design.id}" data-cur="${v.stitchCount == null ? "" : v.stitchCount}" data-need="catalog.designs:edit" data-admin-action="setVersionStitches_">Set</button></td>
+          <td data-label="Stitches" style="padding:5px 6px;">${v.stitchCount != null ? Number(v.stitchCount).toLocaleString() : '<span style="color:var(--ink-soft);font-weight:400;">not known</span>'} <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-vid="${v.id}" data-did="${design.id}" data-cur="${v.stitchCount == null ? "" : v.stitchCount}" data-need="catalog.designs:edit" data-admin-action="setVersionStitches_">Set</button></td>
           <td data-label="Notes" style="padding:5px 6px;color:#666;">${escapeHtml(v.notes)}</td>
         </tr>`).join("")}</tbody></table>
       ${versions[0].threadColors.length || canPreviewStitch_(versions[0].machineFileExt) ? `<div id="dsgThreadMap" style="margin-top:10px;font-size:13px;">${versions[0].threadColors.length ? `<b>Current thread map</b> (needle order):<br>
         ${versions[0].threadColors.slice().sort((a, b) => a.needle - b.needle).map((tc, i) => `${Number(tc.needle) || i + 1}. ${threadSwatch_(tc.threadId)}${escapeHtml(threadName_(tc.threadId))}`).join("<br>")}` : ""}
-      </div>` : ""}` : `<div style="color:#888;margin-top:8px;">No versions uploaded yet.</div>`}
+      </div>` : ""}` : `<div style="color:var(--ink-soft);margin-top:8px;">No versions uploaded yet.</div>`}
     </div>`;
   // Render the current version's design onto the detail canvas, coloured by its thread map (else the file's own
   // colors), and show next to the thread map what the file itself says for each stop.
@@ -29604,7 +29872,7 @@ async function loadDesignDetail_(designId){
           const n = Math.max(rows.length, parsed.needleStops);
           map.innerHTML = `<b>Current thread map</b> (needle order):` + Array.from({ length: n }, (_, i) => {
             const tid = rows[i] && rows[i].threadId;
-            return `<div>${i + 1}. ${tid ? threadSwatch_(tid) + escapeHtml(threadName_(tid)) : `<span style="color:#888;">no thread picked</span>`}</div>` +
+            return `<div>${i + 1}. ${tid ? threadSwatch_(tid) + escapeHtml(threadName_(tid)) : `<span style="color:var(--ink-soft);">no thread picked</span>`}</div>` +
               fileColorNoteHtml_(fcs[i], rows[i], i, threads, threadsById, "dsgDetailSuggest").replace(/<button[\s\S]*?<\/button>/g, "").replace(/ · <span style="color:#666;">Closest:<\/span> ?/, "");
           }).join("");
         }
@@ -29625,7 +29893,7 @@ async function setVersionStitches_(btn){
   try {
     await designApi_({ action: "setDesignVersionStitches", versionId: Number(btn.dataset.vid), stitchCount: v });
     showToast("Stitch count saved."); loadDesignDetail_(Number(btn.dataset.did));
-  } catch (e) { showToast(e.message, true); }
+  } catch (e) { showToast("Couldn't save the stitch count: " + e.message, true); }
 }
 
 async function deleteDesign_(id, orgId){
@@ -29637,7 +29905,7 @@ async function deleteDesign_(id, orgId){
     const list = ((window._dsgCtx && window._dsgCtx.designs) || []).filter(d => !d.isGlobal || d.orgId === orgId);
     const i = list.findIndex(d => d.id === id), next = list[i + 1] || list[i - 1];
     location.hash = "#designs/" + encodeURIComponent(orgId) + (next && next.id !== id ? "/" + next.id : "");
-  } catch (e) { showToast(e.message, true); }
+  } catch (e) { showToast("Couldn't delete the design: " + e.message, true); }
 }
 
 function orgNameOf_(orgId){
@@ -29653,22 +29921,22 @@ function showDesignFormModal_(orgId, design, hoops, onDone){
   const own = new Set(requiredHoopIds_(f)), pers = new Set((f.personalizationHoopIds || []).map(Number));
   const hoopBoxes = (cls, chosen) => hoops.length ? hoops.map(h => `<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400;margin:2px 0;">
       <input type="checkbox" class="${cls}" value="${h.id}" ${chosen.has(h.id) ? "checked" : ""}> ${escapeHtml(h.name)}${h.isCapFrame ? " (cap frame)" : ""}</label>`).join("")
-    : `<div style="color:#888;font-size:12px;">No hoops yet — add them under Production → Hoops.</div>`;
+    : `<div style="color:var(--ink-soft);font-size:12px;">No hoops yet — add them under Production → Hoops.</div>`;
   const { ov, close } = inventoryModal_(isNew ? "New design" : "Edit design", `
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Name<br><input id="dsgfName" value="${escapeHtml(f.name)}" style="${inp}"></label>
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Stabilizer<br><input id="dsgfStabilizer" value="${escapeHtml(f.stabilizer)}" placeholder="e.g. medium-weight cutaway" style="${inp}"></label>
     <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;">
       <div style="flex:1;min-width:170px;"><div style="font-size:12px;font-weight:600;">Hoops — design on its own</div>
-        <div style="font-size:11px;color:#888;margin-bottom:4px;">Any of these works; Run order picks the cheapest change.</div>${hoopBoxes("dsgfHoopOwn", own)}</div>
+        <div style="font-size:11px;color:var(--ink-soft);margin-bottom:4px;">Any of these works; Run order picks the cheapest change.</div>${hoopBoxes("dsgfHoopOwn", own)}</div>
       <div style="flex:1;min-width:170px;"><div style="font-size:12px;font-weight:600;">Hoops — with a typed-in name</div>
-        <div style="font-size:11px;color:#888;margin-bottom:4px;">When the name is stitched in the same hooping (e.g. logo + name in a 7.7" x 12.5"). Empty = same as on its own.</div>${hoopBoxes("dsgfHoopPers", pers)}</div>
+        <div style="font-size:11px;color:var(--ink-soft);margin-bottom:4px;">When the name is stitched in the same hooping (e.g. logo + name in a 7.7" x 12.5"). Empty = same as on its own.</div>${hoopBoxes("dsgfHoopPers", pers)}</div>
     </div>
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Notes<br><textarea id="dsgfNotes" style="${inp}min-height:60px;">${escapeHtml(f.notes)}</textarea></label>
     <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;margin-bottom:10px;">
       <input type="checkbox" id="dsgfGlobal" ${f.isGlobal ? "checked" : ""} style="margin-top:2px;">
-      <span><b>Global</b> — every shop can use this design (e.g. a set of closure designs every shop shares). One design, one set of files: an edit here updates it for every shop.${f.isGlobal && f.orgId && f.orgId !== orgId ? `<br><span style="color:#888;">Home shop: ${escapeHtml(orgNameOf_(f.orgId))}</span>` : ""}</span>
+      <span><b>Global</b> — every shop can use this design (e.g. a set of closure designs every shop shares). One design, one set of files: an edit here updates it for every shop.${f.isGlobal && f.orgId && f.orgId !== orgId ? `<br><span style="color:var(--ink-soft);">Home shop: ${escapeHtml(orgNameOf_(f.orgId))}</span>` : ""}</span>
     </label>
-    <div id="dsgfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="dsgfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="dsgfCancel">Cancel</button>
       <button type="button" id="dsgfSave" class="admin-btn">${isNew ? "Create design" : "Save changes"}</button>
@@ -29694,7 +29962,7 @@ function showDesignFormModal_(orgId, design, hoops, onDone){
 async function signedDesignUrl_(key){
   const r = await fetch("/api/design", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Key": adminKey || "" }, body: JSON.stringify({ key }) });
   const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
-  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "Could not open file");
+  if (!r.ok || d.status === "error") throw new Error((d && d.message) || "unknown error");
   return d.url;
 }
 async function downloadDesignFile_(key){
@@ -29702,7 +29970,7 @@ async function downloadDesignFile_(key){
   try {
     const url = await signedDesignUrl_(key);
     if (w) { w.opener = null; w.location.href = url; } else location.href = url;
-  } catch (e) { if (w) w.close(); showToast(e.message, true); }
+  } catch (e) { if (w) w.close(); showToast("Couldn't open the file: " + e.message, true); }
 }
 // Fills every <img data-design-key> under `root` with its signed link (the customer's own design).
 function fillDesignThumbs_(root){
@@ -29812,7 +30080,7 @@ function fileColorNoteHtml_(fc, row, i, threads, threadsById, cls){
       if (m.nearest.length && !(t)) parts.push(`<span style="color:#666;">Closest:</span> ` + m.nearest.map(n =>
         `<button type="button" class="${cls}" data-i="${i}" data-tid="${n.id}" title="Pick ${escapeHtml(threadShortLabel_(n))}" style="font-size:11px;padding:1px 6px;margin:1px 2px;">${colorChip_(n.colorHex)} ${escapeHtml(n.brand)} ${escapeHtml(n.code)}</button>`).join(""));
     } else if (t && m.thread.id !== t.id && String(t.colorHex || "").toLowerCase() !== String(fc.hex || "").toLowerCase()) {
-      parts.push(`<span style="color:#888;">(a different thread is picked)</span>`);
+      parts.push(`<span style="color:var(--ink-soft);">(a different thread is picked)</span>`);
     }
   }
   if (t && threadStockKept_(threads) && threadOnHand_(t) <= 0) parts.push(`<span class="dsg-flag-nostock" style="color:#b45309;font-weight:600;">⚠ None on hand</span>`);
@@ -29904,18 +30172,18 @@ function showDesignVersionUploadModal_(designId, onDone, opts){
       </div>
       <div style="flex:1;min-width:230px;">
         <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Thread color map (needle order)</div>
-        <div style="font-size:11px;color:#888;margin-bottom:8px;">Pick a thread per needle stop — the preview recolors live. When the file names its threads, the matching catalog threads are picked for you; you can still change any of them.</div>
+        <div style="font-size:11px;color:var(--ink-soft);margin-bottom:8px;">Pick a thread per needle stop — the preview recolors live. When the file names its threads, the matching catalog threads are picked for you; you can still change any of them.</div>
         <div id="dsgvThreadRows" style="max-height:320px;overflow:auto;"></div>
         <button type="button" id="dsgvAddThread" class="admin-btn" style="font-size:11px;padding:3px 8px;margin-top:6px;">+ Add thread</button>
         ${designId && !itemId ? `<button type="button" id="dsgvCopyPrev" class="admin-btn" style="font-size:11px;padding:3px 8px;margin-top:6px;" disabled title="Looking for a previous version…">Copy threads from previous version</button>
-        <div id="dsgvCopyNote" style="font-size:12px;margin-top:6px;"></div>` : ""}
+        <div id="dsgvCopyNote" role="status" style="font-size:12px;margin-top:6px;"></div>` : ""}
       </div>
     </div>
-    <div id="dsgvErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="dsgvErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="dsgvCancel">Cancel</button>
       <button type="button" id="dsgvSave" class="admin-btn">Upload</button>
-    </div>`, 820);
+    </div>`, 820, { guard: true });
   const canvas = ov.querySelector("#dsgvCanvas");
   const fileColors = () => (parsed && parsed.fileColors) || [];
   const renderPreview = () => { if (parsed) renderDstPreview_(canvas, parsed, dstColorForNeedle_(rows, threadsById, fileColors())); };
@@ -29935,9 +30203,9 @@ function showDesignVersionUploadModal_(designId, onDone, opts){
     ov.querySelector("#dsgvThreadRows").innerHTML = rows.map((r, i) => `
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
         <span style="display:inline-block;width:12px;height:12px;border-radius:2px;border:1px solid #999;background:${colorOf(i)};"></span>
-        <span style="font-size:12px;color:#888;width:20px;">${i + 1}.</span>
+        <span style="font-size:12px;color:var(--ink-soft);width:20px;">${i + 1}.</span>
         <select data-i="${i}" class="dsgvThreadSelect" style="flex:1;font-size:13px;padding:4px 6px;">${threadOptions(r.threadId)}</select>
-        <button type="button" data-i="${i}" class="dsgvRemoveRow" style="font-size:11px;padding:2px 8px;">✕</button>
+        <button type="button" data-i="${i}" class="dsgvRemoveRow" title="Remove" aria-label="Remove thread ${i + 1}" style="font-size:11px;padding:2px 8px;">✕</button>
       </div>${fileColorNoteHtml_(fileColors()[i], r, i, threads, threadsById, "dsgvSuggest")}`).join("");
     ov.querySelectorAll(".dsgvThreadSelect").forEach(sel => { sel.onchange = () => { rows[Number(sel.dataset.i)].threadId = Number(sel.value) || ""; drawRows(); renderPreview(); }; threadPicker_(sel, threads); });
     ov.querySelectorAll(".dsgvSuggest").forEach(btn => btn.onclick = () => { rows[Number(btn.dataset.i)].threadId = Number(btn.dataset.tid); drawRows(); renderPreview(); });
@@ -29978,7 +30246,7 @@ function showDesignVersionUploadModal_(designId, onDone, opts){
     rows = res.rows; copiedFrom = prevVersion.id;
     const note = ov.querySelector("#dsgvCopyNote");
     if (note) note.innerHTML = copyThreadMapNoteHtml_(res, threadsById) +
-      (neededStops ? "" : `<br><span style="color:#888;">Choose the machine file to check its stops against these.</span>`);
+      (neededStops ? "" : `<br><span style="color:var(--ink-soft);">Choose the machine file to check its stops against these.</span>`);
   };
   const copyBtn = ov.querySelector("#dsgvCopyPrev");
   if (copyBtn) {
@@ -30040,19 +30308,19 @@ function showEditVersionColorsModal_(version, onDone){
       <div style="flex:0 0 340px;max-width:100%;">
         <canvas id="dsgcCanvas" width="340" height="340" style="width:340px;max-width:100%;height:340px;background:#faf9f6;border:1px solid #ddd;border-radius:6px;display:block;"></canvas>
         <div id="dsgcInfo" style="font-size:12px;color:#666;margin-top:6px;min-height:16px;">Loading preview…</div>
-        <div style="font-size:12px;color:#888;margin-top:8px;">${escapeHtml(version.machineFileName || "")}</div>
+        <div style="font-size:12px;color:var(--ink-soft);margin-top:8px;">${escapeHtml(version.machineFileName || "")}</div>
       </div>
       <div style="flex:1;min-width:230px;">
         <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Thread color map (needle order)</div>
-        <div style="font-size:11px;color:#888;margin-bottom:8px;">Only the colors change — the design and machine files are untouched. The preview recolors live.</div>
+        <div style="font-size:11px;color:var(--ink-soft);margin-bottom:8px;">Only the colors change — the design and machine files are untouched. The preview recolors live.</div>
         <div id="dsgcThreadRows" style="max-height:340px;overflow:auto;"></div>
       </div>
     </div>
-    <div id="dsgcErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="dsgcErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="dsgcCancel">Cancel</button>
       <button type="button" id="dsgcSave" class="admin-btn">Save colors</button>
-    </div>`, 820);
+    </div>`, 820, { guard: true });
   const canvas = ov.querySelector("#dsgcCanvas");
   const fileColors = () => (parsed && parsed.fileColors) || [];
   const renderPreview = () => { if (parsed) renderDstPreview_(canvas, parsed, dstColorForNeedle_(rows, threadsById, fileColors())); };
@@ -30061,7 +30329,7 @@ function showEditVersionColorsModal_(version, onDone){
     ov.querySelector("#dsgcThreadRows").innerHTML = rows.map((r, i) => `
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
         <span style="display:inline-block;width:12px;height:12px;border-radius:2px;border:1px solid #999;background:${colorOf(i)};"></span>
-        <span style="font-size:12px;color:#888;width:20px;">${i + 1}.</span>
+        <span style="font-size:12px;color:var(--ink-soft);width:20px;">${i + 1}.</span>
         <select data-i="${i}" class="dsgcThreadSelect" style="flex:1;font-size:13px;padding:4px 6px;">${threadOptions(r.threadId)}</select>
       </div>${fileColorNoteHtml_(fileColors()[i], r, i, threads, threadsById, "dsgcSuggest")}`).join("");
     ov.querySelectorAll(".dsgcThreadSelect").forEach(sel => { sel.onchange = () => { rows[Number(sel.dataset.i)].threadId = Number(sel.value) || ""; drawRows(); renderPreview(); }; threadPicker_(sel, threads); });
@@ -30110,15 +30378,15 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
   const customSlots = slots.filter(x => x.location).length;
   const { ov, close } = inventoryModal_(`Files — ${escapeHtml(itemLabel)}`, `
     <div id="oifDesignWrap"${adminFeatureOn_("production") ? "" : ' style="display:none;"'}>
-    <div style="font-size:12px;font-weight:700;margin-bottom:4px;">Order design <span style="font-weight:400;color:#888;">(the digitized design — what the machine runs for this line)</span></div>
-    <div id="oifDesign" style="font-size:13px;color:#888;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #eee;">Loading&hellip;</div>
+    <div style="font-size:12px;font-weight:700;margin-bottom:4px;">Order design <span style="font-weight:400;color:var(--ink-soft);">(the digitized design — what the machine runs for this line)</span></div>
+    <div id="oifDesign" style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #eee;">Loading&hellip;</div>
     </div>
     <div style="font-size:12px;font-weight:700;margin-bottom:4px;">Other files</div>
-    <div id="oifBody" style="font-size:13px;color:#888;">Loading&hellip;</div>
+    <div id="oifBody" style="font-size:13px;color:var(--ink-soft);">Loading&hellip;</div>
     <label style="font-size:12px;font-weight:600;display:block;margin:12px 0 4px;">Add a file (image or embroidery file)<br>
       <input type="file" id="oifFile" style="font-size:13px;">
     </label>
-    <div id="oifErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="oifErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="oifClose">Close</button>
       <button type="button" id="oifUpload" class="admin-btn" data-need="orders.details:edit|catalog.designs:edit">Upload</button>
@@ -30131,20 +30399,20 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #eee;">
         <span style="display:flex;align-items:center;gap:8px;min-width:0;">
           ${f.uploadedBy === "customer" && isImageExt_(f.fileExt) ? `<img data-design-key="${escapeHtml(f.fileKey)}" alt="The customer's design" style="width:64px;height:64px;object-fit:contain;border:1px solid #ddd;border-radius:4px;background:#fff;flex:none;">` : ""}
-          <span style="overflow-wrap:anywhere;">${escapeHtml(f.fileName)} <span style="color:#999;">(${f.uploadedBy === "customer" ? "the customer's design" : escapeHtml(f.uploadedBy)})</span></span>
+          <span style="overflow-wrap:anywhere;">${escapeHtml(f.fileName)} <span style="color:var(--ink-soft);">(${f.uploadedBy === "customer" ? "the customer's design" : escapeHtml(f.uploadedBy)})</span></span>
         </span>
         <span style="flex:none;">
           <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-key="${escapeHtml(f.fileKey)}">Download</button>
           ${f.uploadedBy === "customer" ? "" : `<button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:14px;" data-need="orders.details:full" data-fid="${f.id}" data-fname="${escapeHtml(f.fileName)}">Delete</button>`}
         </span>
-      </div>`).join("") : `<div style="color:#888;">No files uploaded yet.</div>`;
+      </div>`).join("") : `<div style="color:var(--ink-soft);">No files uploaded yet.</div>`;
     fillDesignThumbs_(body);
     body.querySelectorAll("button[data-key]").forEach(btn => btn.onclick = () => downloadDesignFile_(btn.dataset.key));
     body.querySelectorAll("button[data-fid]").forEach(btn => btn.onclick = async () => {
       // Like every other file and record delete: asked first (the file is gone for good; Download sits right beside it).
       if (!(await askConfirm_(`Delete this file from the order line?\n\n${btn.dataset.fname || "The file"} is removed for good — download it first if you might need it.`))) return;
       try { await designApi_({ action: "deleteOrderItemFile", id: Number(btn.dataset.fid) }); await load(); }
-      catch (e) { showToast(e.message, true); }
+      catch (e) { showToast("Couldn't delete the file: " + e.message, true); }
     });
     onCountChange && onCountChange(files.length);
   };
@@ -30169,7 +30437,7 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
       el.querySelectorAll(".oifDesignUp").forEach(b => b.onclick = async () => {
         const slot = slots[Number(b.dataset.i)];
         let threads = [];
-        try { threads = (await threadApi_({ action: "listThreads" })).threads || []; } catch (e) { showToast(e.message, true); return; }
+        try { threads = (await threadApi_({ action: "listThreads" })).threads || []; } catch (e) { showToast("Couldn't load the threads: " + e.message, true); return; }
         // Redraw the order's rows behind the window too — Digitizing / Design approved may now be allowed.
         showDesignVersionUploadModal_(null, () => { loadDesign(); if (/^#orders/.test(location.hash)) { const at = orderOfLine_(itemId); if (at) refreshOrderRows_(at.orgId, [at.orderId]); else rerenderOrdersView(); } },
           { itemId, threads, location: slot.location, title: "Order design — " + itemLabel + (slot.label ? " · " + slot.label : "") });
@@ -30210,14 +30478,14 @@ async function renderMachines(app){
   document.title = adminTitle_("Machines");
   app.innerHTML = `
     ${adminPageHead_("Machines")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:14px;">Each machine's current hoop and per-needle thread reflect what's physically loaded on it right now. Run order updates the hoop when a run uses another one; correct either here by hand after a manual change. <b>The hoop and needle boxes save as soon as you change them.</b></div>
       <div style="margin-bottom:14px;"><button type="button" class="admin-btn" id="mchNewBtn" data-need="production.machines:edit">+ New machine</button>
         <button type="button" class="admin-btn" id="mchScanBtn" data-need="production.machines:edit" style="margin-left:8px;">Scan for machines&hellip;</button>
         <button type="button" class="admin-btn" id="mchStitchesBtn" data-need="catalog.designs:edit" style="margin-left:8px;" title="Reads the stitch count of every design file (DST / DSB) that doesn't have one yet">Read design stitch counts</button>
         <a href="#maintenance" style="margin-left:10px;font-size:13px;">Maintenance log &rarr;</a>
       </div>
-      <div id="mchBody" style="color:#888;font-size:14px;max-height:65vh;overflow-y:auto;">Loading&hellip;</div>
+      <div id="mchBody" style="color:var(--ink-soft);font-size:14px;max-height:65vh;overflow-y:auto;">Loading&hellip;</div>
     </div>`;
   if (!adminKey) adminKey = (await adminLogin()) || ""; // resolve once before firing these in parallel
   let machines = [], hoops = [], threads = [];
@@ -30230,20 +30498,20 @@ async function renderMachines(app){
   const threadOptions_ = (selected) => `<option value="">—</option>` + threads.map(t => `<option value="${t.id}" ${t.id === selected ? "selected" : ""}>${escapeHtml(threadLabel_(t.id))}</option>`).join("");
   const draw = () => {
     const body = document.getElementById("mchBody");
-    if (!machines.length) { body.innerHTML = `<div style="color:#888;padding:16px 0;">No machines yet.</div>`; return; }
+    if (!machines.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:16px 0;">No machines yet.</div>`; return; }
     body.innerHTML = machines.map(m => {
       const supportedHoops = hoops.filter(h => m.hoopIds.includes(h.id));
       return `
       <div style="border:1px solid #ddd;border-radius:8px;padding:14px;margin-bottom:14px;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;">
           <div>
-            <div style="font-weight:700;font-size:15px;">${escapeHtml(m.name)}</div>
+            <div style="font-weight:700;font-size:15px;">${listNameBtnHtml_(escapeHtml(m.name), `data-mid="${m.id}" data-admin-action="machineEdit_"`, "production.machines:edit", "Edit this machine")}</div>
             <div style="font-size:12px;color:#666;margin-top:2px;">${m.needleCount} needles &nbsp;·&nbsp; IP: ${escapeHtml(m.ipAddress || "—")} &nbsp;·&nbsp; EMB dir: ${escapeHtml(m.embDir)}</div>
             <div style="font-size:12px;color:#666;margin-top:2px;">MAC: ${escapeHtml(m.macAddress || "— not scanned —")} &nbsp;·&nbsp; ${machineVerifiedLabel_(m)}</div>
             ${m.notes ? `<div style="font-size:12px;color:#666;margin-top:2px;">${escapeHtml(m.notes)}</div>` : ""}
           </div>
           <div style="white-space:nowrap;">
-            <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-mid="${m.id}" data-need="production.machines:edit" data-admin-action="machineEdit_">Edit</button>
+            <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-mid="${m.id}" data-need="production.machines:edit" data-admin-action="machineEdit_">Edit</button>
             <button type="button" class="admin-btn admin-btn-danger" style="padding:2px 8px;font-size:11px;margin-left:4px;" data-mid="${m.id}" data-need="production.machines:full" data-admin-action="machineDelete_">Delete</button>
           </div>
         </div>
@@ -30251,19 +30519,19 @@ async function renderMachines(app){
           <b>Supported hoops:</b> ${supportedHoops.length ? escapeHtml(supportedHoops.map(h => h.name).join(", ")) : "— none set —"}
         </div>
         <div style="margin-top:6px;font-size:13px;display:flex;align-items:center;gap:6px;">
-          <b>Current hoop:</b> <span style="font-size:12px;color:#888;">(saves as you change it)</span>
-          <select data-mid="${m.id}" class="mchHoopSelect" data-need-form="production.machines:edit" style="font-size:13px;padding:3px 6px;">
+          <b>Current hoop:</b> <span style="font-size:12px;color:var(--ink-soft);">(saves as you change it)</span>
+          <select data-mid="${m.id}" class="mchHoopSelect" data-need-form="production.machines:edit" aria-label="Current hoop — ${escapeHtml(m.name || "")}" style="font-size:13px;padding:3px 6px;">
             <option value="">— None —</option>
             ${hoops.map(h => `<option value="${h.id}" ${h.id === m.currentHoopId ? "selected" : ""}>${escapeHtml(h.name)}${h.isCapFrame ? " (cap frame)" : ""}</option>`).join("")}
           </select>
         </div>
         ${machineCounterHtml_(m)}
         <div style="margin-top:10px;">
-          <b style="font-size:13px;">Needles</b> <span style="font-size:12px;color:#888;">— saves as you change it</span>
+          <b style="font-size:13px;">Needles</b> <span style="font-size:12px;color:var(--ink-soft);">— saves as you change it</span>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;margin-top:6px;">
             ${Array.from({ length: m.needleCount }, (_, i) => i + 1).map(n => `
               <div style="display:flex;align-items:center;gap:4px;font-size:12px;">
-                <span style="color:#888;width:20px;">${n}.</span>
+                <span style="color:var(--ink-soft);width:20px;">${n}.</span>
                 <select data-mid="${m.id}" data-needle="${n}" class="mchNeedleSelect" data-need-form="production.machines:edit" style="flex:1;font-size:12px;padding:2px 4px;">${threadOptions_(m.needles[n])}</select>
               </div>`).join("")}
           </div>
@@ -30301,7 +30569,7 @@ async function renderMachines(app){
     const m = machines.find(x => x.id === Number(idStr)); if (!m) return;
     if (!await askConfirm_(`Delete "${m.name}"? This also clears its supported hoops and needle state.`)) return;
     try { await machineApi_({ action: "deleteMachine", id: m.id }); showToast("Machine deleted."); await load(); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't delete the machine: " + e.message, true); }
   };
   draw();
 }
@@ -30319,8 +30587,8 @@ function maintProgressText_(t){
   return parts.join(" · ");
 }
 function maintChipHtml_(t){
-  const look = { due: ["#fee2e2", "#b03a2e", "Due"], soon: ["#fef3c7", "#92400e", "Due soon"], ok: ["#dcfce7", "#166534", "OK"], off: ["#f3f4f6", "#666", "Off"] }[t.status] || ["#f3f4f6", "#666", ""];
-  return `<span class="maint-chip maint-${t.status}" style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:700;background:${look[0]};color:${look[1]};">${look[2]}</span>`;
+  const look = { due: ["bad", "Due"], soon: ["warn", "Due soon"], ok: ["ok", "OK"], off: ["off", "Off"] }[t.status] || ["off", ""];
+  return `<span class="pill pill-${look[0]} maint-chip maint-${t.status}">${look[1]}</span>`;
 }
 function machineCounterHtml_(m){
   const tasks = m.maintenance || [];
@@ -30328,7 +30596,7 @@ function machineCounterHtml_(m){
     <div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;">
       <span><b>Stitch counter:</b> <span class="mch-stitches">${(Number(m.stitchCount) || 0).toLocaleString()}</span></span>
       <span><b>Run time:</b> ${fmtHours_(m.runSeconds)}</span>
-      <span style="color:#888;font-size:12px;">${m.counterUpdatedAt ? "updated " + escapeHtml(adminDate_(m.counterUpdatedAt)) : "no reading entered yet"}</span>
+      <span style="color:var(--ink-soft);font-size:12px;">${m.counterUpdatedAt ? "updated " + escapeHtml(adminDate_(m.counterUpdatedAt)) : "no reading entered yet"}</span>
       <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-mid="${m.id}" data-need="production.machines:edit" data-admin-action="machineReading_">Enter machine reading&hellip;</button>
     </div>
     <div style="margin-top:8px;"><b>Maintenance</b>
@@ -30338,7 +30606,7 @@ function machineCounterHtml_(m){
     ${tasks.length ? `<div style="margin-top:4px;">${tasks.map(t => `<div class="mch-task" style="display:flex;align-items:center;gap:8px;padding:3px 0;${t.active ? "" : "opacity:.6;"}">
         ${maintChipHtml_(t)} <span style="flex:1;">${escapeHtml(t.name)} <span style="color:#666;font-size:12px;">· ${escapeHtml(maintProgressText_(t))}</span></span>
         <button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;" data-mid="${m.id}" data-tid="${t.id}" data-need="production.maintenanceLog:edit" data-admin-action="machineTaskDone_">Done</button></div>`).join("")}</div>`
-      : `<div style="color:#888;font-size:12px;margin-top:4px;">No maintenance tasks yet — Tasks&hellip; adds them (e.g. oil the rotary hook every 4 run hours).</div>`}
+      : `<div style="color:var(--ink-soft);font-size:12px;margin-top:4px;">No maintenance tasks yet — Tasks&hellip; adds them (e.g. oil the rotary hook every 4 run hours).</div>`}
   </div>`;
 }
 
@@ -30347,11 +30615,11 @@ function showMachineReadingModal_(m, onDone){
     <div style="font-size:13px;color:#555;margin-bottom:10px;">Type the stitch count shown on the machine. From now on every run adds its design's stitches, so this only needs entering again to correct it (e.g. after the machine's counter is reset).</div>
     <label style="display:block;font-size:13px;font-weight:600;">Stitch counter on the machine
       <input type="text" inputmode="numeric" id="mrStitches" value="${Number(m.stitchCount) || 0}" style="display:block;width:100%;box-sizing:border-box;padding:6px;margin-top:4px;"></label>
-    <label style="display:block;font-size:13px;font-weight:600;margin-top:10px;">Run hours <span style="font-weight:400;color:#888;">(optional — if the machine shows them)</span>
+    <label style="display:block;font-size:13px;font-weight:600;margin-top:10px;">Run hours <span style="font-weight:400;color:var(--ink-soft);">(optional — if the machine shows them)</span>
       <input type="number" min="0" step="0.1" id="mrHours" value="${Math.round((Number(m.runSeconds) || 0) / 360) / 10}" style="display:block;width:100%;box-sizing:border-box;padding:6px;margin-top:4px;"></label>
     <label style="display:block;font-size:13px;font-weight:600;margin-top:10px;">Note <input type="text" id="mrNote" placeholder="Reading entered" style="display:block;width:100%;box-sizing:border-box;padding:6px;margin-top:4px;"></label>
-    <div id="mrErr" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
-    <div style="margin-top:14px;text-align:right;"><button type="button" class="admin-btn" id="mrCancel" style="background:#e5e7eb;color:#111;">Cancel</button> <button type="button" class="admin-btn" id="mrSave">Save reading</button></div>`, 420);
+    <div id="mrErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
+    <div style="margin-top:14px;text-align:right;"><button type="button" class="admin-btn admin-btn-secondary" id="mrCancel">Cancel</button> <button type="button" class="admin-btn" id="mrSave">Save reading</button></div>`, 420, { guard: true });
   ov.querySelector("#mrCancel").onclick = close;
   ov.querySelector("#mrSave").onclick = async () => {
     const hours = ov.querySelector("#mrHours").value.trim(), oldHours = Math.round((Number(m.runSeconds) || 0) / 360) / 10;
@@ -30383,14 +30651,14 @@ function showMaintenanceTasksModal_(m, machines, onDone){
         <input type="text" inputmode="numeric" id="mtStitches" placeholder="Every … stitches" style="padding:6px;">
       </div>
       <div style="margin-top:6px;"><button type="button" class="admin-btn" id="mtAdd">+ Add task</button></div>
-      <div style="margin-top:10px;font-size:13px;"><b>Common tasks</b> <span style="color:#888;">— tick to add, then edit the numbers to the machine's manual</span>
+      <div style="margin-top:10px;font-size:13px;"><b>Common tasks</b> <span style="color:var(--ink-soft);">— tick to add, then edit the numbers to the machine's manual</span>
         <div id="mtCommon" style="margin-top:4px;"></div>
         <button type="button" class="admin-btn" id="mtAddCommon" style="margin-top:4px;padding:2px 10px;font-size:12px;">Add ticked</button></div>
       ${machines.filter(x => x.id !== m.id && (x.maintenance || []).length).length ? `<div style="margin-top:10px;font-size:13px;"><b>Copy from</b>
         <select id="mtCopyFrom" style="padding:4px;">${machines.filter(x => x.id !== m.id && (x.maintenance || []).length).map(x => `<option value="${x.id}">${escapeHtml(x.name)} (${x.maintenance.length})</option>`).join("")}</select>
         <button type="button" class="admin-btn" id="mtCopy" style="padding:2px 10px;font-size:12px;">Copy tasks</button></div>` : ""}
     </div>
-    <div id="mtErr" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
+    <div id="mtErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
     <div style="margin-top:12px;text-align:right;"><button type="button" class="admin-btn" id="mtClose">Done</button></div>`, 640);
   ov.querySelector("#mtClose").onclick = close;
   const err = (msg) => { ov.querySelector("#mtErr").textContent = msg || ""; };
@@ -30399,7 +30667,7 @@ function showMaintenanceTasksModal_(m, machines, onDone){
   const save = async (task) => { err(); const d = await machineApi_({ action: "saveMaintenanceTask", task }); fromList(d); return d; };
   const draw = () => {
     const names = new Set(tasks.map(t => t.name.toLowerCase()));
-    ov.querySelector("#mtCommon").innerHTML = MAINT_COMMON_TASKS_.filter(c => !names.has(c.name.toLowerCase())).map((c, i) => `<label class="pick-row" style="display:block;font-weight:400;"><input type="checkbox" class="mtCommonTick" data-i="${MAINT_COMMON_TASKS_.indexOf(c)}"> ${escapeHtml(c.name)} — every ${c.everyHours ? c.everyHours + " run h" : (c.everyStitches).toLocaleString() + " stitches"}</label>`).join("") || `<span style="color:#888;">All added.</span>`;
+    ov.querySelector("#mtCommon").innerHTML = MAINT_COMMON_TASKS_.filter(c => !names.has(c.name.toLowerCase())).map((c, i) => `<label class="pick-row" style="display:block;font-weight:400;"><input type="checkbox" class="mtCommonTick" data-i="${MAINT_COMMON_TASKS_.indexOf(c)}"> ${escapeHtml(c.name)} — every ${c.everyHours ? c.everyHours + " run h" : (c.everyStitches).toLocaleString() + " stitches"}</label>`).join("") || `<span style="color:var(--ink-soft);">All added.</span>`;
     ov.querySelector("#mtList").innerHTML = tasks.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;" class="stack-mobile">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:4px;">Task</th><th style="padding:4px;">Every run h</th><th style="padding:4px;">Every stitches</th><th style="padding:4px;">On</th><th style="padding:4px;"></th></tr></thead>
       <tbody>${tasks.map(t => `<tr data-tid="${t.id}" style="border-bottom:1px solid #eee;">
@@ -30409,7 +30677,7 @@ function showMaintenanceTasksModal_(m, machines, onDone){
         <td data-label="On" style="padding:4px;"><input type="checkbox" class="mtE" data-f="active" ${t.active ? "checked" : ""}></td>
         <td style="padding:4px;white-space:nowrap;"><button type="button" class="admin-btn mtSave" style="padding:2px 8px;font-size:11px;">Save</button>
           <button type="button" class="admin-btn mtDel admin-btn-danger" data-need="production.maintenance:full" style="padding:2px 8px;font-size:11px;">Delete</button></td></tr>`).join("")}</tbody></table>`
-      : `<div style="color:#888;font-size:13px;">No tasks yet.</div>`;
+      : `<div style="color:var(--ink-soft);font-size:13px;">No tasks yet.</div>`;
     ov.querySelectorAll("#mtList tr[data-tid]").forEach(tr => {
       const t = tasks.find(x => x.id === Number(tr.dataset.tid));
       const val = (f) => tr.querySelector(`.mtE[data-f="${f}"]`);
@@ -30454,9 +30722,9 @@ function showMaintenanceDoneModal_(m, task, onDone){
       : `<label style="display:block;font-size:13px;font-weight:600;">What was done <input type="text" id="mdName" placeholder="e.g. Replaced the rotary hook" style="display:block;width:100%;box-sizing:border-box;padding:6px;margin-top:4px;"></label>`}
     <label style="display:block;font-size:13px;font-weight:600;margin-top:8px;">Date <input type="date" id="mdDate" value="${today}" max="${today}" style="display:block;padding:6px;margin-top:4px;"></label>
     <label style="display:block;font-size:13px;font-weight:600;margin-top:8px;">Note <input type="text" id="mdNote" style="display:block;width:100%;box-sizing:border-box;padding:6px;margin-top:4px;"></label>
-    <div style="font-size:12px;color:#888;margin-top:6px;">Logged with the counters now: ${(Number(m.stitchCount) || 0).toLocaleString()} stitches · ${fmtHours_(m.runSeconds)}.</div>
-    <div id="mdErr" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
-    <div style="margin-top:14px;text-align:right;"><button type="button" class="admin-btn" id="mdCancel" style="background:#e5e7eb;color:#111;">Cancel</button> <button type="button" class="admin-btn" id="mdSave">Save</button></div>`, 440);
+    <div style="font-size:12px;color:var(--ink-soft);margin-top:6px;">Logged with the counters now: ${(Number(m.stitchCount) || 0).toLocaleString()} stitches · ${fmtHours_(m.runSeconds)}.</div>
+    <div id="mdErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
+    <div style="margin-top:14px;text-align:right;"><button type="button" class="admin-btn admin-btn-secondary" id="mdCancel">Cancel</button> <button type="button" class="admin-btn" id="mdSave">Save</button></div>`, 440, { guard: true });
   ov.querySelector("#mdCancel").onclick = close;
   ov.querySelector("#mdSave").onclick = async () => {
     const date = ov.querySelector("#mdDate").value;
@@ -30477,7 +30745,7 @@ async function renderMaintenance(app, machineIdStr){
   const from = localToday_(-90);
   app.innerHTML = `
     ${adminPageHead_("Machine maintenance")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:960px;margin:8px auto 60px;">
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <div style="font-size:13px;color:#666;margin-bottom:12px;">Tasks are set per machine on <a href="#machines">Machines</a> (Tasks&hellip;). Run time and stitches come from Run order: every finished run adds its design's stitches; an untimed "Mark done" adds an estimated time (marked ≈).</div>
       <div id="mntDue" style="margin-bottom:16px;"></div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:10px;font-size:13px;">
@@ -30486,7 +30754,7 @@ async function renderMaintenance(app, machineIdStr){
         <label>To<br><input type="date" id="mntTo" value="${today}" style="padding:4px;"></label>
         <button type="button" class="admin-btn" id="mntGo">Show</button>
       </div>
-      <div id="mntBody" style="color:#888;">Loading&hellip;</div>
+      <div id="mntBody" style="color:var(--ink-soft);">Loading&hellip;</div>
     </div>`;
   let machines = [];
   try { machines = (await machineApi_({ action: "listMachines" })).machines || []; }
@@ -30495,7 +30763,7 @@ async function renderMaintenance(app, machineIdStr){
   sel.innerHTML += machines.map(m => `<option value="${m.id}" ${String(m.id) === machineIdStr ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("");
   const due = [];
   for (const m of machines) for (const t of m.maintenance || []) if (t.status === "due" || t.status === "soon") due.push({ m, t });
-  document.getElementById("mntDue").innerHTML = `<h3 style="margin:0 0 6px;font-size:15px;">Due now</h3>` + (due.length
+  document.getElementById("mntDue").innerHTML = `<h3 class="admin-h3 admin-h-flush">Due now</h3>` + (due.length
     ? due.sort((a, b) => b.t.pct - a.t.pct).map(({ m, t }) => `<div class="mnt-due" style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;">${maintChipHtml_(t)}
         <span style="flex:1;"><b>${escapeHtml(m.name)}</b> — ${escapeHtml(t.name)} <span style="color:#666;">· ${escapeHtml(maintProgressText_(t))}</span></span>
         <button type="button" class="admin-btn mntDone" style="padding:2px 8px;font-size:11px;" data-mid="${m.id}" data-tid="${t.id}" data-need="production.maintenanceLog:edit">Done</button></div>`).join("")
@@ -30526,17 +30794,17 @@ async function renderMaintenance(app, machineIdStr){
     const rows = [
       ...d.log.map(l => ({ at: l.doneAt, html: `<tr class="mnt-log" style="border-bottom:1px solid #eee;"><td data-label="Date" style="padding:4px;">${escapeHtml(day(l.doneAt))}</td><td data-label="Machine" style="padding:4px;">${escapeHtml(l.machineName)}</td>
         <td data-label="What" style="padding:4px;"><b>🔧 ${escapeHtml(l.taskName)}</b>${l.note ? `<div style="color:#666;">${escapeHtml(l.note)}</div>` : ""}</td>
-        <td data-label="Counters" style="padding:4px;color:#666;">${l.stitchCountAt.toLocaleString()} stitches · ${fmtHours_(l.runSecondsAt)}</td><td data-label="By" style="padding:4px;color:#888;">${escapeHtml(l.actor)}</td></tr>` })),
+        <td data-label="Counters" style="padding:4px;color:#666;">${l.stitchCountAt.toLocaleString()} stitches · ${fmtHours_(l.runSecondsAt)}</td><td data-label="By" style="padding:4px;color:var(--ink-soft);">${escapeHtml(l.actor)}</td></tr>` })),
       ...d.events.filter(e => e.kind === "reading").map(e => ({ at: e.at, html: `<tr class="mnt-reading" style="border-bottom:1px solid #eee;"><td data-label="Date" style="padding:4px;">${escapeHtml(day(e.at))}</td><td data-label="Machine" style="padding:4px;">${escapeHtml(e.machineName)}</td>
         <td data-label="What" style="padding:4px;">Reading: ${e.stitchTotalAfter.toLocaleString()} stitches (${e.stitchesDelta >= 0 ? "+" : ""}${e.stitchesDelta.toLocaleString()})${e.secondsDelta ? ` · ${fmtHours_(e.secondsTotalAfter)}` : ""}${e.note && e.note !== "Reading entered" ? `<div style="color:#666;">${escapeHtml(e.note)}</div>` : ""}</td>
-        <td data-label="Counters" style="padding:4px;color:#666;">${e.stitchTotalAfter.toLocaleString()} · ${fmtHours_(e.secondsTotalAfter)}</td><td data-label="By" style="padding:4px;color:#888;">${escapeHtml(e.actor)}</td></tr>` })),
+        <td data-label="Counters" style="padding:4px;color:#666;">${e.stitchTotalAfter.toLocaleString()} · ${fmtHours_(e.secondsTotalAfter)}</td><td data-label="By" style="padding:4px;color:var(--ink-soft);">${escapeHtml(e.actor)}</td></tr>` })),
       ...[...usage.values()].map(u => ({ at: u.at, html: `<tr class="mnt-usage" style="border-bottom:1px solid #eee;color:#555;"><td data-label="Date" style="padding:4px;">${escapeHtml(u.day)}</td><td data-label="Machine" style="padding:4px;">${escapeHtml(u.machineName)}</td>
         <td data-label="What" style="padding:4px;">${u.runs} run${u.runs === 1 ? "" : "s"}: +${u.stitches.toLocaleString()} stitches · +${u.estimated ? "≈" : ""}${fmtHours_(u.seconds)}${u.unknown ? ` <span style="color:#92400e;">(${u.unknown} with no stitch count)</span>` : ""}</td>
         <td data-label="Counters" style="padding:4px;"></td><td style="padding:4px;"></td></tr>` })),
     ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
     body.innerHTML = rows.length ? `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;color:#111;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:4px;">Date</th><th style="padding:4px;">Machine</th><th style="padding:4px;">What</th><th style="padding:4px;">Counters</th><th style="padding:4px;">By</th></tr></thead>
-      <tbody>${rows.map(r => r.html).join("")}</tbody></table>` : `<div style="color:#888;">Nothing in this range.</div>`;
+      <tbody>${rows.map(r => r.html).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);">Nothing in this period.</div>`;
   };
   document.getElementById("mntGo").onclick = load;
   sel.onchange = () => { adminSetHash("maintenance" + (sel.value ? "/" + sel.value : "")); load(); };
@@ -30554,7 +30822,7 @@ async function fillDesignStitchCounts_(){
     }
     showToast(filled ? `Read ${filled} design stitch count${filled === 1 ? "" : "s"}.` + (unreadable ? ` ${unreadable} couldn't be read — type them on the design.` : "")
       : unreadable ? `${unreadable} design file${unreadable === 1 ? "" : "s"} couldn't be read — type the count on the design.` : "Every DST / DSB design already has its stitch count.");
-  } catch (e) { showToast(e.message, true); }
+  } catch (e) { showToast("Couldn't read the stitch counts: " + e.message, true); }
 }
 
 function showMachineFormModal_(machine, hoops, onDone, prefill){
@@ -30567,18 +30835,18 @@ function showMachineFormModal_(machine, hoops, onDone, prefill){
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;">Name<br><input id="mchfName" value="${escapeHtml(f.name)}" placeholder="e.g. Machine 1" style="${inp}"></label>
       <label style="font-size:12px;font-weight:600;">Needle count<br><input id="mchfNeedles" type="number" min="1" step="1" value="${f.needleCount}" style="${inp}"></label>
       <label style="font-size:12px;font-weight:600;">MAC address<br><input id="mchfMac" value="${escapeHtml(f.macAddress || "")}" placeholder="e.g. AA:BB:CC:00:11:22" style="${inp}"></label>
-      <label style="font-size:12px;font-weight:600;">Stitches per minute <span style="font-weight:400;color:#888;">— optional</span><br><input id="mchfSpm" type="number" min="50" max="3000" step="1" value="${f.stitchesPerMinute == null ? "" : escapeHtml(String(f.stitchesPerMinute))}" placeholder="the Scheduling default" style="${inp}"></label>
+      <label style="font-size:12px;font-weight:600;">Stitches per minute <span style="font-weight:400;color:var(--ink-soft);">— optional</span><br><input id="mchfSpm" type="number" min="50" max="3000" step="1" value="${f.stitchesPerMinute == null ? "" : escapeHtml(String(f.stitchesPerMinute))}" placeholder="the Scheduling default" style="${inp}"></label>
       <label style="font-size:12px;font-weight:600;">Heads<br><input id="mchfHeads" type="number" min="1" max="50" step="1" value="${escapeHtml(String(f.heads || 1))}" style="${inp}"></label>
-      <div style="grid-column:1/-1;font-size:12px;color:#888;margin-top:-4px;">Used by the Capacity calendar: a design's machine time is its stitch count at this speed, with a multi-head machine sewing that many pieces at once.</div>
-      <label style="font-size:12px;font-weight:600;grid-column:1/-1;">IP address <span style="font-weight:400;color:#888;">— set automatically by "Scan for machines"</span><br><input id="mchfIp" value="${escapeHtml(f.ipAddress)}" readonly title="Populated by the scanner from this machine's MAC address" style="${roInp}"></label>
+      <div style="grid-column:1/-1;font-size:12px;color:var(--ink-soft);margin-top:-4px;">Used by the Capacity calendar: a design's machine time is its stitch count at this speed, with a multi-head machine sewing that many pieces at once.</div>
+      <label style="font-size:12px;font-weight:600;grid-column:1/-1;">IP address <span style="font-weight:400;color:var(--ink-soft);">— set automatically by "Scan for machines"</span><br><input id="mchfIp" value="${escapeHtml(f.ipAddress)}" readonly title="Populated by the scanner from this machine's MAC address" style="${roInp}"></label>
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;">EMB directory<br><input id="mchfEmbDir" value="${escapeHtml(f.embDir)}" style="${inp}"></label>
       <div style="grid-column:1/-1;">
         <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Supported hoops</div>
-        ${hoops.length ? hoops.map(h => `<label style="display:block;font-size:13px;margin-bottom:2px;"><input type="checkbox" class="mchfHoopCk" value="${h.id}" ${f.hoopIds.includes(h.id) ? "checked" : ""}> ${escapeHtml(h.name)}${h.isCapFrame ? " (cap frame)" : ""}</label>`).join("") : `<div style="color:#888;font-size:13px;">No hoops in the catalog yet.</div>`}
+        ${hoops.length ? hoops.map(h => `<label style="display:block;font-size:13px;margin-bottom:2px;"><input type="checkbox" class="mchfHoopCk" value="${h.id}" ${f.hoopIds.includes(h.id) ? "checked" : ""}> ${escapeHtml(h.name)}${h.isCapFrame ? " (cap frame)" : ""}</label>`).join("") : `<div style="color:var(--ink-soft);font-size:13px;">No hoops in the catalog yet.</div>`}
       </div>
       <label style="font-size:12px;font-weight:600;grid-column:1/-1;">Notes<br><input id="mchfNotes" value="${escapeHtml(f.notes)}" style="${inp}"></label>
     </div>
-    <div id="mchfErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="mchfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="mchfCancel">Cancel</button>
       <button type="button" id="mchfSave" class="admin-btn">${isNew ? "Create machine" : "Save changes"}</button>
@@ -30610,7 +30878,7 @@ function showMachineFormModal_(machine, hoops, onDone, prefill){
 // than typing an IP address by hand.
 async function showMachineScanModal_(hoops, onDone){
   const { ov, close } = inventoryModal_("Scan for machines", `
-    <div id="mchScanBody" style="font-size:13px;color:#888;min-height:60px;">Scanning the shop network&hellip; (a few seconds; up to a minute if the agent was idle)</div>
+    <div id="mchScanBody" style="font-size:13px;color:var(--ink-soft);min-height:60px;">Scanning the shop network&hellip; (a few seconds; up to a minute if the agent was idle)</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
       <button class="admin-btn admin-btn-secondary" type="button" id="mchScanClose">Close</button>
     </div>`, 480);
@@ -30627,7 +30895,7 @@ async function showMachineScanModal_(hoops, onDone){
     body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(notRunning ? "The machine agent isn't reachable — install or open the OpenDecoDesk Machine Agent on this computer." : e.message)}</div>`;
     return;
   }
-  if (!found.length) { body.innerHTML = `<div style="color:#888;">No machines answered. Make sure they're powered on and on the same network.</div>`; return; }
+  if (!found.length) { body.innerHTML = `<div style="color:var(--ink-soft);">No machines answered. Make sure they're powered on and on the same network.</div>`; return; }
   // Auto-match by MAC and refresh every already-known machine's IP + verifiedAt in one call, so a
   // machine that already has its MAC on file gets its (possibly-changed) IP updated without any
   // clicking — the scanner, not a human, keeps the IP current.
@@ -30678,7 +30946,7 @@ async function showMachineScanModal_(hoops, onDone){
       if (m.mac) await machineApi_({ action: "recordMachineDiscovery", discovered: [{ mac: m.mac, ip: m.ip }] });
       showToast(`${target.name} linked to MAC ${escapeHtml(m.mac || "?")} at ${escapeHtml(m.ip)}.`);
       close(); onDone && onDone();
-    } catch (e) { showToast(e.message, true); }
+    } catch (e) { showToast("Couldn't link the machine: " + e.message, true); }
   });
 }
 
@@ -30843,7 +31111,7 @@ async function sendDesignToMachine_(file, machine){
       const linkRes = await fetch("/api/design", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Key": adminKey || "" },
         body: JSON.stringify({ key: file.machineFileKey }) });
       const linkData = await linkRes.json().catch(() => ({ status: "error", message: "Server error (" + linkRes.status + ")" }));
-      if (!linkRes.ok || linkData.status === "error") throw new Error((linkData && linkData.message) || "Could not get a download link");
+      if (!linkRes.ok || linkData.status === "error") throw new Error((linkData && linkData.message) || "Couldn't get a download link");
       downloadUrl = location.origin + linkData.url;
     }
     const sendRes = await agentFetch_("/send", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -30874,7 +31142,7 @@ async function listMachineFiles_(machine){
   const r = await agentFetch_("/list", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ machineIp: machine.ipAddress, remoteDir: machine.embDir || "/EMB" }) });
   const d = await r.json().catch(() => ({ status: "error", message: "Send agent returned an error (" + r.status + ")" }));
-  if (!r.ok || d.status !== "ok") throw new Error((d && d.message) || "Could not list files");
+  if (!r.ok || d.status !== "ok") throw new Error((d && d.message) || "Couldn't list files");
   return d.files || [];
 }
 
@@ -30895,7 +31163,7 @@ async function readMachineFile_(machine, storedName){
     if (r.status === 404 || /unknown job type/i.test((d && d.message) || "")) {
       throw new Error("The machine agent on the shop computer is an older version — update it (download the latest OpenDecoDesk Machine Agent) to copy files off a machine.");
     }
-    throw new Error((d && d.message) || "Could not copy the file");
+    throw new Error((d && d.message) || "Couldn't copy the file");
   }
   const bin = atob(d.dataBase64 || "");
   const bytes = new Uint8Array(bin.length);
@@ -31051,7 +31319,7 @@ function blankShipmentLine_(s){
   const u = carrierTrackUrl_(s.carrier, s.trackingNumber), tn = escapeHtml(s.trackingNumber || "");
   const color = s.status === "DELIVERED" ? "#166534" : s.status === "RETURNED" || s.status === "FAILURE" ? "#b03a2e" : "#555";
   const status = blankStatusText_(s);
-  const when = s.statusDate ? ` <span style="color:#888;">· ${escapeHtml(shipEventWhen_(s.statusDate))}</span>` : "";
+  const when = s.statusDate ? ` <span style="color:var(--ink-soft);">· ${escapeHtml(shipEventWhen_(s.statusDate))}</span>` : "";
   let hist = "";
   if(s.id != null){
     (window._blankShipments = window._blankShipments || {})[s.id] = s;
@@ -31066,21 +31334,21 @@ function showShipmentHistoryModal_(id){
   if(!s){ showToast("No tracking history is available for this shipment yet.", true); return; }
   const events = (s.events || []);
   const rowsHtml = events.length ? events.map(e => {
-    const loc = e.location ? ` <span style="color:#888;">· ${escapeHtml(e.location)}</span>` : "";
+    const loc = e.location ? ` <span style="color:var(--ink-soft);">· ${escapeHtml(e.location)}</span>` : "";
     const sub = (e.statusDetail && e.statusDetail.toLowerCase() !== blankStatusLabel_(e.status).toLowerCase())
       ? `<div style="font-size:12px;color:#555;">${escapeHtml(blankStatusLabel_(e.status) || e.status || "")}</div>` : "";
     return `<tr>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;white-space:nowrap;color:#666;font-size:12px;vertical-align:top;">${escapeHtml(shipEventWhen_(e.occurredAt))}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;">${escapeHtml(e.statusDetail || blankStatusLabel_(e.status) || e.status || "")}${loc}${sub}</td>
     </tr>`; }).join("")
-    : `<tr><td colspan="2" style="padding:12px;color:#888;">No carrier scans recorded yet. Status is checked in the daily roll-up, or use “Check now” on the Communications page.</td></tr>`;
+    : `<tr><td colspan="2" style="padding:12px;color:var(--ink-soft);">No carrier scans recorded yet. Status is checked in the daily roll-up, or use “Check now” on the Communications page.</td></tr>`;
   const u = carrierTrackUrl_(s.carrier, s.trackingNumber);
   const ov = document.createElement("div"); ov.className = "admin-pass-overlay";
   ov.innerHTML = `<div class="admin-pass-box" style="max-width:560px;width:calc(100% - 32px);max-height:85vh;overflow-y:auto;">
       <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
         <div><div style="font-weight:700;font-size:16px;">Tracking history</div>
           <div style="font-size:13px;color:#555;margin-top:2px;">${escapeHtml(s.carrier || "")} ${u ? `<a href="${u}" target="_blank" rel="noopener">${escapeHtml(s.trackingNumber || "")}</a>` : escapeHtml(s.trackingNumber || "")}</div></div>
-        <button type="button" class="shClose admin-btn" style="padding:2px 8px;">✕</button>
+        <button type="button" class="shClose admin-btn" aria-label="Close" style="padding:2px 8px;">✕</button>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:12px;color:#111;background:#fff;"><tbody>${rowsHtml}</tbody></table>
       <div class="admin-pass-actions"><button type="button" class="shClose2 admin-pass-submit">Close</button></div>
@@ -31103,7 +31371,7 @@ async function useBlanksFromStock_(orgId, orderId){
     const what = (d.lines || []).map(l => `${l.qty} × ${l.blank}${l.color ? " " + l.color : ""}${l.size && l.size !== "OSFA" ? " " + l.size : ""}`).join(", ");
     showToast(`Blanks from stock: ${what}.`);
     return true;
-  } catch (e) { showToast(e.message, true); return false; }
+  } catch (e) { showToast("Couldn't take the blanks from stock: " + e.message, true); return false; }
 }
 async function paidUnrunUseStock_(btn){
   btn.disabled = true;
@@ -31182,10 +31450,10 @@ async function renderRunOrder(app, opts){
   document.title = adminTitle_("Run order");
   app.innerHTML = `
     ${adminPageHead_("Run order")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:1100px;margin:8px auto 60px;">
+    <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div id="roBar" class="ro-bar"></div>
-      <div id="roAgentStatus" style="font-size:12px;color:#888;margin-bottom:10px;">Checking send agent&hellip;</div>
-      <div id="roBody" data-keep-scroll="runorder" style="color:#888;font-size:15px;max-height:72vh;overflow-y:auto;">Loading&hellip;</div>
+      <div id="roAgentStatus" role="status" style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">Checking send agent&hellip;</div>
+      <div id="roBody" data-keep-scroll="runorder" style="color:var(--ink-soft);font-size:15px;max-height:72vh;overflow-y:auto;">Loading&hellip;</div>
     </div>`;
   }
   if (!soft) checkSendAgent_().then(ok => {
@@ -31293,9 +31561,9 @@ async function renderRunOrder(app, opts){
       const since = run.startedAt ? adminDateTime_(run.startedAt) : "";
       const hoopNow = run.hoopId && hoopsById[run.hoopId] ? ` · ${escapeHtml(hoopsById[run.hoopId].name)}` : "";
       machineBox = `<div style="text-align:right;min-width:180px;">
-          <label style="font-size:11px;font-weight:600;color:#888;display:block;">Machine</label>
+          <label style="font-size:11px;font-weight:600;color:var(--ink-soft);display:block;">Machine</label>
           <div style="font-size:13px;font-weight:700;color:#2c6b2f;">● Running on ${escapeHtml(run.machineName || (machine && machine.name) || "machine")}${hoopNow}</div>
-          <div style="font-size:11px;color:#888;">since ${escapeHtml(since)}</div>
+          <div style="font-size:11px;color:var(--ink-soft);">since ${escapeHtml(since)}</div>
         </div>`;
       actions = `
           <button type="button" class="run-complete-btn" data-need="run.runs:edit" data-runid="${run.runId}" ${ids}
@@ -31313,7 +31581,7 @@ async function renderRunOrder(app, opts){
       machine = machines.find(m => m.id === selectedId);
       const blocked = step.blocked || "";
       machineBox = `<div style="text-align:right;min-width:180px;">
-          <label style="font-size:11px;font-weight:600;color:#888;display:block;">Machine</label>
+          <label style="font-size:11px;font-weight:600;color:var(--ink-soft);display:block;">Machine</label>
           <select class="run-machine-select" data-pkey="${pkey}" style="font-size:13px;padding:5px 8px;min-height:36px;">
             ${eligible.length ? eligible.map(m => `<option value="${m.id}" ${m.id === selectedId ? "selected" : ""}>${m.id === proposedId ? "Propose: " : ""}${escapeHtml(m.name)}${minHoopCost_(m, step, hoopsById) >= HOOP_CHANGE_COST_CAP ? " (cap swap)" : ""}${(m.maintenanceDue || []).some(t => t.status === "due") ? " ⚠ maintenance due" : ""}</option>`).join("")
               : `<option value="">No free eligible machine</option>`}
@@ -31363,7 +31631,7 @@ async function renderRunOrder(app, opts){
             ${step.staleDesign ? `<div style="font-size:13px;font-weight:600;color:#92400e;background:#fef3c7;border:1px solid #f59e0b;border-radius:5px;padding:4px 8px;margin-top:4px;">⚠ ${escapeHtml(step.staleDesign)}</div>` : ""}
             <div style="font-size:13px;color:#666;margin-top:2px;">${escapeHtml(job.orgName)} · ${escapeHtml(job.customerName)}${pieceLabel} · ${escapeHtml(job.itemName)}${job.itemSize ? " (" + escapeHtml(job.itemSize) + ")" : ""}</div>
             ${dueBadge_(job.dueDate) ? `<div>${dueBadge_(job.dueDate)}</div>` : ""}
-            ${job.activeItemCount > 1 ? `<div style="font-size:12px;color:#888;margin-top:2px;">+${job.activeItemCount - 1} more item${job.activeItemCount - 1 === 1 ? "" : "s"} on this order</div>` : ""}
+            ${job.activeItemCount > 1 ? `<div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">+${job.activeItemCount - 1} more item${job.activeItemCount - 1 === 1 ? "" : "s"} on this order</div>` : ""}
             ${runCardLinks_(job)}
             <div style="font-size:13px;color:#666;margin-top:6px;">
               Stabilizer: ${escapeHtml(step.stabilizer || "—")} &nbsp;·&nbsp;
@@ -31383,7 +31651,7 @@ async function renderRunOrder(app, opts){
               const st = readiness[i];
               // A hooping that mixes thread weights needs different needle sizes on different needles: say which.
               const sz = needleRec.sizes.length > 1 && needleRec.perColor[i] && needleRec.perColor[i].size ? ` <span style="color:#666;">· ${escapeHtml(needleRec.perColor[i].size)} needle</span>` : "";
-              return `<div style="font-size:12px;"><span style="color:#999;">${tc.needle}.</span> ${threadSwatch_(tc.threadId)}${escapeHtml(threadLabel_(tc.threadId))}${sz} ${needleBadge_(st)}</div>`;
+              return `<div style="font-size:12px;"><span style="color:var(--ink-soft);">${tc.needle}.</span> ${threadSwatch_(tc.threadId)}${escapeHtml(threadLabel_(tc.threadId))}${sz} ${needleBadge_(st)}</div>`;
             }).join("")}
           </div>
         </div>` : ""}
@@ -31437,7 +31705,7 @@ async function renderRunOrder(app, opts){
       : e.type === "dtf" ? runDtfCardHtml_(e.src, e.ready, !typesOn.has("dtf"))
       : runOtherCardHtml_(e.src, e.ready, !typesOn.has(e.type));
     let list;
-    if (!shown.length) list = `<div class="ro-empty" style="color:#888;padding:16px 0;">${type === "all" ? "Nothing to run — every paid order with its blanks received and its design ready is already made." : `Nothing to run for ${escapeHtml(runTypeLabel_(type))}.`}</div>`;
+    if (!shown.length) list = `<div class="ro-empty" style="color:var(--ink-soft);padding:16px 0;">${type === "all" ? "Nothing to run — every paid order with its blanks received and its design ready is already made." : `Nothing to run for ${escapeHtml(runTypeLabel_(type))}.`}</div>`;
     else if (sort === "blank") {
       // Blank type → blank → size, as the embroidery list has always been grouped.
       const groups = {};
@@ -31663,7 +31931,7 @@ function wireRunOrderHandlers_(body, queue){
         hoopId: machine ? hoopForMachine_(machine, card.step, window._roCtx.hoopsById) : null });
       showToast(doneToast_(r, card));
       await rerender_();
-    } catch (e) { showToast(e.message, true); btn.disabled = false; btn.textContent = "Mark done (no timing)"; }
+    } catch (e) { showToast("Couldn't mark it done: " + e.message, true); btn.disabled = false; btn.textContent = "Mark done (no timing)"; }
   });
   // Start timing this hooping: locks the card's machine (and that machine for other cards).
   body.querySelectorAll(".run-start-btn").forEach(btn => btn.onclick = async () => {
@@ -31677,7 +31945,7 @@ function wireRunOrderHandlers_(body, queue){
         hoopId: hoopForMachine_(machine, card.step, window._roCtx.hoopsById) });
       showToast(`Started on ${machine.name}.`);
       await rerender_();
-    } catch (e) { showToast(e.message, true); btn.disabled = false; btn.textContent = "Start"; }
+    } catch (e) { showToast("Couldn't start it: " + e.message, true); btn.disabled = false; btn.textContent = "Start"; }
   });
   // Finish the running hooping: records its time; the piece moves to its next hooping (with the best
   // machine proposed) or, after the last one, is made (consumes a blank).
@@ -31722,7 +31990,7 @@ function runDurationText_(ms){
 // Nothing ticked = a clean run. Cancel leaves the job running. opts: {runId, orgId, orderId,
 // pressedAt (when the button was pressed — the run's end), doneLabel, onDone(result)}.
 async function showRunFinishModal_(opts){
-  const { ov, close } = inventoryModal_("Finish job", `<div id="rfBody" style="font-size:14px;color:#777;">Loading…</div>`, 560);
+  const { ov, close } = inventoryModal_("Finish job", `<div id="rfBody" style="font-size:14px;color:#777;">Loading…</div>`, 560, { guard: true });
   const body = ov.querySelector("#rfBody");
   let stats = null, kinds = RUN_ISSUE_KINDS_;
   try { const r = await runOrderApi_({ action: "getRunStats", runId: opts.runId }); stats = r.stats; if (r.issueKinds && r.issueKinds.length) kinds = r.issueKinds; }
@@ -31760,7 +32028,7 @@ async function showRunFinishModal_(opts){
         <textarea id="rfNote" rows="2" maxlength="500" style="width:100%;box-sizing:border-box;font-size:15px;padding:8px;border:1px solid #bbb;border-radius:8px;margin-top:3px;"></textarea></label>
     </div>
     <div id="rfFoot" style="position:sticky;bottom:-22px;background:#fff;margin:0 -22px -22px;padding:0 22px 22px;border-top:1px solid #eee;">
-    <div id="rfErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="rfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px;">
       <button class="admin-btn admin-btn-secondary" type="button" id="rfCancel" style="min-height:52px;">Cancel — still running</button>
       <button type="button" id="rfDone" style="min-height:52px;padding:12px 26px;font-size:16px;font-weight:700;border:none;border-radius:10px;background:var(--org-accent,#2c6b2f);color:#fff;cursor:pointer;">${escapeHtml(opts.doneLabel || "Mark done")}</button>
@@ -31823,13 +32091,13 @@ function showAbortModal_(runId, orgId, orderId){
     </div>
     <div style="margin-bottom:10px;">
       <label style="font-size:12px;font-weight:600;">Stitches run (optional)<br><input type="text" inputmode="numeric" id="abStitches" placeholder="From the machine's display" style="${inp}"></label>
-      <div style="font-size:11px;color:#888;margin-top:2px;">Added to the machine's stitch counter with the time it ran. Blank = none.</div>
+      <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">Added to the machine's stitch counter with the time it ran. Blank = none.</div>
     </div>
-    <div id="abErr" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="abErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="abCancel">Cancel</button>
       <button class="admin-btn-danger admin-btn-danger-solid" type="button" id="abDo" style="padding:6px 14px;border:1px solid #b03a2e;border-radius:5px;color:#fff;cursor:pointer;">Abort job</button>
-    </div>`, 420);
+    </div>`, 420, { guard: true });
   ov.querySelector("#abCancel").onclick = close;
   ov.querySelector("#abDo").onclick = async () => {
     const reasonId = ov.querySelector("#abReason").value;
@@ -31851,12 +32119,12 @@ async function renderMachineFiles(app){
   document.title = adminTitle_("Machine files");
   app.innerHTML = `
     ${adminPageHead_("Machine files")}
-    <div class="admin-panel" style="--org-accent:var(--accent);max-width:900px;margin:8px auto 60px;">
-      <div id="mfAgentStatus" style="font-size:12px;color:#888;margin-bottom:14px;">Checking send agent&hellip;</div>
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
+      <div id="mfAgentStatus" role="status" style="font-size:12px;color:var(--ink-soft);margin-bottom:14px;">Checking send agent&hellip;</div>
       <label style="font-size:12px;font-weight:600;display:block;margin-bottom:14px;max-width:360px;">Machine<br>
         <select id="mfMachineSelect" style="font-size:14px;padding:6px 8px;width:100%;"><option value="">Loading&hellip;</option></select>
       </label>
-      <div id="mfBody" style="color:#888;font-size:14px;"></div>
+      <div id="mfBody" style="color:var(--ink-soft);font-size:14px;"></div>
     </div>`;
   checkSendAgent_().then(ok => {
     const el = document.getElementById("mfAgentStatus");
@@ -31881,22 +32149,22 @@ async function drawMachineFilesBody_(){
   const body = document.getElementById("mfBody");
   const { machines, selectedMachineId } = window._mfCtx;
   const machine = machines.find(m => m.id === selectedMachineId);
-  if (!machine) { body.innerHTML = `<div style="color:#888;">Pick a machine to see its files.</div>`; return; }
+  if (!machine) { body.innerHTML = `<div style="color:var(--ink-soft);">Pick a machine to see its files.</div>`; return; }
   if (!machine.ipAddress) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(machine.name)} has no IP address set — add one in Machines first.</div>`; return; }
   body.innerHTML = `
     <div style="margin-bottom:24px;">
-      <h3 style="margin:0 0 8px;">Files on ${escapeHtml(machine.name)} (${escapeHtml(machine.embDir || "/EMB")})</h3>
-      <div id="mfFileList" style="color:#888;font-size:13px;">Loading&hellip;</div>
+      <h2 class="admin-h2 admin-h-flush">Files on ${escapeHtml(machine.name)} (${escapeHtml(machine.embDir || "/EMB")})</h2>
+      <div id="mfFileList" style="color:var(--ink-soft);font-size:13px;">Loading&hellip;</div>
     </div>
     <div>
-      <h3 style="margin:0 0 8px;">Send a design version</h3>
+      <h2 class="admin-h2 admin-h-flush">Send a design version</h2>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px;align-items:end;max-width:760px;">
         <label style="font-size:12px;font-weight:600;">Shop<br><select id="mfOrgSelect" style="font-size:13px;padding:5px 6px;width:100%;"><option value="">— pick a shop —</option></select></label>
         <label style="font-size:12px;font-weight:600;">Design<br><select id="mfDesignSelect" style="font-size:13px;padding:5px 6px;width:100%;" disabled><option value="">—</option></select></label>
         <label style="font-size:12px;font-weight:600;">Version<br><select id="mfVersionSelect" style="font-size:13px;padding:5px 6px;width:100%;" disabled><option value="">—</option></select></label>
         <button type="button" id="mfSendBtn" class="admin-btn" data-need="production.machinefiles:edit|run.runs:edit" disabled>Send to machine</button>
       </div>
-      <div id="mfSendErr" style="color:#b03a2e;font-size:13px;margin-top:6px;min-height:18px;"></div>
+      <div id="mfSendErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:6px;min-height:18px;"></div>
     </div>`;
   loadMachineFileList_(machine);
 
@@ -31975,7 +32243,7 @@ async function loadMachineFileList_(machine, opts){
   catch (e) { if (window._mfCtx) window._mfCtx.files = null; el.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
   if (window._mfCtx) window._mfCtx.files = files;
   if (typeof window._mfRelabelSend === "function") window._mfRelabelSend();
-  if (!files.length) { el.innerHTML = `<div style="color:#888;">No files in this directory.</div>`; return; }
+  if (!files.length) { el.innerHTML = `<div style="color:var(--ink-soft);">No files in this directory.</div>`; return; }
   const ck = name => `mf:${machine.id}|${name}`;
   // The Delete column only shows when the Global Settings "Show delete buttons on Machine files"
   // toggle is on (off by default — deleting is firmware-disabled today; see the send-agent's protocol notes).
@@ -31985,8 +32253,8 @@ async function loadMachineFileList_(machine, opts){
       <button type="button" class="admin-btn" id="mfDownloadAll">Download all (${files.length})</button>
       <span id="mfDownloadStatus" role="status" aria-live="polite" style="font-size:12px;color:#666;"></span>
     </div>
-    <div style="font-size:12px;color:#888;margin-bottom:6px;">Files come off the machine in its own format and are saved as <b>.DSB</b>; several at once come as one .zip.</div>
-    <div data-keep-scroll="machinefiles" style="max-height:55vh;overflow-y:auto;border:1px solid #eee;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
+    <div style="font-size:12px;color:var(--ink-soft);margin-bottom:6px;">Files come off the machine in its own format and are saved as <b>.DSB</b>; several at once come as one .zip.</div>
+    <div data-keep-scroll="machinefiles" style="max-height:55vh;overflow-y:auto;border:1px solid #eee;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;">
     <thead><tr style="text-align:left;background:#f3f4f6;position:sticky;top:0;"><th style="padding:5px 6px;width:28px;"><input type="checkbox" id="mfPickAll" aria-label="Select all files"></th><th style="padding:5px 6px;">Name</th><th style="padding:5px 6px;">Size</th><th style="padding:5px 6px;">Modified</th><th></th>${showDelete ? "<th></th>" : ""}</tr></thead>
     <tbody>${files.map(f => `<tr style="border-bottom:1px solid #eee;">
       <td style="padding:5px 6px;"><input type="checkbox" class="mfPick" data-name="${escapeHtml(f.name)}" data-keep-check="${escapeHtml(ck(f.name))}" aria-label="Select ${escapeHtml(f.name)}"></td>
@@ -32025,7 +32293,7 @@ async function loadMachineFileList_(machine, opts){
   if (showDelete) el.querySelectorAll(".mfDeleteBtn").forEach(btn => btn.onclick = async () => {
     if (!await askConfirm_(`Delete "${btn.dataset.name}" from ${machine.name}?`)) return;
     try { await deleteMachineFile_(machine, btn.dataset.name); showToast("File deleted."); await loadMachineFileList_(machine, { keep: true }); }
-    catch (e) { showToast(e.message, true); }
+    catch (e) { showToast("Couldn't delete the file: " + e.message, true); }
   });
 }
 
@@ -32083,19 +32351,19 @@ async function editOrder(orgId, orderId){
     const data = await res.json();
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(data);
-      showToast("Edit failed: " + ((data && data.message) || "unknown error"), true);
+      showToast("Couldn't edit the order: " + ((data && data.message) || "unknown error"), true);
       return;
     }
     let msg = "Order updated.";
     if(data.priceDiff > 0 && result.requestPayment){
-      msg = data.emailSent ? "Order updated. Payment link emailed to customer." : "Order updated. Payment link created but email failed.";
+      msg = data.emailSent ? "Order updated. Payment link emailed to customer." : "Order updated. Payment link created, but the email couldn't be sent.";
     } else if(data.priceDiff < 0){
       msg = "Order updated. Total decreased by " + adminMoney_(Math.abs(data.priceDiff)) + ".";
     }
     showToast(msg);
     refreshOrderRows_(orgId, [orderId]);
   }catch(e){
-    showToast("Could not reach the server.", true);
+    showToast("Couldn't reach the server.", true);
   }
 }
 
@@ -32109,7 +32377,7 @@ async function refreshOrderFromCatalog_(order){
   const org = order._org || (currentOrg && currentOrg.id) || order.orgId || "";
   let pre;
   try { pre = await hoopApi_({ action: "refreshOrderFromCatalog", org, orderId: order.orderId, preview: true }); }
-  catch(e){ showToast((e && e.message) || "Could not update the order", true); return false; }
+  catch(e){ showToast("Couldn't update the order: " + ((e && e.message) || "unknown error"), true); return false; }
   const lines = [...(pre.lines || []), ...(pre.optional || [])];
   if(!lines.length){ showToast("This order already matches the catalog — nothing to update."); return false; }
   const label = (l) => escapeHtml(l.name) + (l.size ? " (" + escapeHtml(l.size) + ")" : "");
@@ -32122,7 +32390,7 @@ async function refreshOrderFromCatalog_(order){
       <div style="font-weight:600;">${label(l)}</div>
       ${l.options.map(o => `<label style="display:block;cursor:pointer;margin-left:4px;"><input type="checkbox" data-rfc-line="${l.itemId}" data-rfc-key="${escapeHtml(o.key)}" data-rfc-text="${escapeHtml(o.text)}" ${o.on ? "checked" : ""}> ${escapeHtml(o.text)}</label>`).join("")}
       ${l.made ? `<div style="font-size:12px;color:#78350f;margin-top:2px;">Already made: this changes the order's record only. ${l.usedStock ? "The transfers it already took out of stock stay as they are." : "To take its transfers out of stock, use Use transfers for past orders (Inventory &amp; COGS) after this."}</div>` : ""}</div>`).join("")}</div>
-    <div id="rfcErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
+    <div id="rfcErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
       <button type="button" class="admin-btn admin-btn-secondary" id="rfcCancel">Cancel</button>
       <button type="button" class="admin-btn" id="rfcApply">Apply ticked changes</button></div>`;
@@ -32151,7 +32419,7 @@ async function refreshOrderFromCatalog_(order){
         close();
         if(typeof route !== "undefined" && route && typeof render === "function") render();
         resolve(n > 0);
-      } catch(e){ ov.querySelector("#rfcErr").textContent = (e && e.message) || "Could not update the order"; btn.disabled = false; }
+      } catch(e){ ov.querySelector("#rfcErr").textContent = (e && e.message) || "Couldn't update the order."; btn.disabled = false; }
     };
     refresh();
   });
@@ -32496,7 +32764,7 @@ function showEditOrderModal(order, products, ctx){
         ${(order.catalogDrift || []).length ? `<div class="edit-order-drift" style="font-size:13px;color:#92400e;background:#fef3c7;border:1px solid #f59e0b;border-radius:5px;padding:8px 10px;margin-bottom:12px;">⚠ ${order.catalogDrift.map(x => `<strong>${escapeHtml(x.name || "A line")}</strong>: ${x.problems.map(escapeHtml).join("; ")}`).join("<br>⚠ ")}<br>Pick the graphic on the line, or use <strong>Update from catalog…</strong> below.</div>` : ""}
         <div class="admin-pass-actions" style="flex-wrap:wrap;gap:8px;">
           <button type="button" id="editOrderRefresh" title="Re-read this order's graphics, Printed transfers and reorder QR from the catalog, choosing which changes to take (prices don't change)" style="padding:8px 12px;font-size:13px;border-radius:5px;border:1px solid var(--border,#ccc);cursor:pointer;background:var(--surface,#fff);color:var(--ink,#111);margin-right:auto;">Update from catalog…</button>
-          <button type="button" class="admin-pass-cancel" id="editOrderCancel">Cancel</button>
+          <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel" id="editOrderCancel">Cancel</button>
           <button type="button" id="editOrderSave" style="padding:8px 16px;font-size:14px;font-weight:600;border-radius:5px;border:none;cursor:pointer;background:#2563eb;color:#fff;">Save changes</button>
           <button type="button" id="editOrderPay" style="display:none;padding:8px 16px;font-size:14px;font-weight:600;border-radius:5px;border:none;cursor:pointer;background:#15803d;color:#fff;">Save &amp; request payment</button>
         </div>
@@ -32717,18 +32985,18 @@ function showEditOrderModal(order, products, ctx){
       resolve({ removals, updates, additions, requestPayment, emailBody });
     }
 
-    overlay.querySelector("#editOrderCancel").addEventListener("click", () => {
-      document.body.removeChild(overlay);
-      resolve(null);
-    });
+    const shut = () => { if (overlay.parentNode) document.body.removeChild(overlay); resolve(null); };
+    overlay.querySelector("#editOrderCancel").addEventListener("click", shut);
     overlay.querySelector("#editOrderRefresh").addEventListener("click", async () => {
       const done = await refreshOrderFromCatalog_(order);
       if(done){ document.body.removeChild(overlay); resolve(null); }
     });
     overlay.querySelector("#editOrderSave").addEventListener("click", () => finish(false));
     overlay.querySelector("#editOrderPay").addEventListener("click", () => finish(true));
-    // Escape closes it while it is the window on top (and only then); Tab stays inside it.
-    dialogize_(overlay, { onEscape: () => { document.body.removeChild(overlay); resolve(null); } });
+    // ✕ / Escape close it while it is the window on top (asking first once something was changed); Tab stays inside it.
+    const win = overlayWindow_(overlay, { guard: true, onDismiss: shut });
+    // A line added or removed with a button is a change too (Update from catalog… asks its own questions).
+    overlay.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("button"); if (b && (b.id === "editOrderAddRow" || tbody.contains(b))) win.markDirty(); });
   });
 }
 
@@ -32756,3 +33024,16 @@ window.addEventListener("hashchange", async function(){
   adminRoute();
 });
 window.addEventListener("beforeunload", function(e){ if (window._prodFormDirty) { e.preventDefault(); e.returnValue = ""; } });
+// The other edit pages with one Save — Shop rate, Package sizes, Brand rules and the shop setup wizard's screens — join
+// that leave guard: call it once the page's fields are drawn (it starts clean). A field typed in or changed, or a row
+// added / removed with a button matching `buttons` (a selector), marks the page changed; the page's Save clears it.
+// A field inside [data-no-dirty] (a search box) doesn't count.
+function watchPageDirty_(root, buttons){
+  window._prodFormDirty = false;
+  if (!root || root.__dirtyWatched) return;
+  root.__dirtyWatched = true;
+  const mark = (e) => { const t = e.target; if (t && t.closest && t.closest("[data-no-dirty]")) return; window._prodFormDirty = true; };
+  root.addEventListener("input", mark);
+  root.addEventListener("change", mark);
+  if (buttons) root.addEventListener("click", (e) => { if (e.target && e.target.closest && e.target.closest(buttons)) window._prodFormDirty = true; });
+}

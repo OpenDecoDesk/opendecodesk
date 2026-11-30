@@ -227,7 +227,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   w.showBlankModal({ id: practice, name: "Practice tee", productType: "shirt", forTesting: true, colors: [], sizes: [] }, () => {});
   await until(() => d.getElementById("blkForTesting"));
   ok("the blank form has the For testing / shop use box", d.getElementById("blkForTesting").checked === true);
-  d.querySelectorAll("[data-modal-close]").forEach(b => b.click());
+  d.querySelectorAll(".admin-modal [data-modal-close]").forEach(b => b.click());
   w.showStockModal("club", "tee", "Club Tee", "sized", { S: 20, M: 20 });
   await until(() => d.querySelector('#fsBody tr[data-size="M"]'));
   const mRow = () => d.querySelector('#fsBody tr[data-size="M"]');

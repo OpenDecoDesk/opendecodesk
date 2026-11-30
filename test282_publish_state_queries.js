@@ -238,7 +238,7 @@ async function makeDb() {
     sent.length = 0; failPublishAt = 2; publishes = 0;
     await w.publishCatalog();
     ok("a group that fails stops the rest, and the page says how many shops were published before it",
-      sent.filter(b => b.action === "publish").length === 2 && d.getElementById("publishStatus").textContent === "Could not publish: The database is busy. 10 of 23 shops were published before that; the others were not.");
+      sent.filter(b => b.action === "publish").length === 2 && d.getElementById("publishStatus").textContent === "Couldn't publish: The database is busy. 10 of 23 shops were published before that; the others were not.");
     ok("…the first group's rows read ✓ Published, the others still show their changes", /✓ Published/.test(d.querySelector('[data-publish-state="s00"]').textContent) &&
       /Unpublished changes/.test(d.querySelector('[data-publish-state="s12"]').textContent) && /Unpublished changes/.test(d.querySelector('[data-publish-state="s22"]').textContent));
   }

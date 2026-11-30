@@ -428,8 +428,8 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   ok("Machine A: linked to the machine Machine A, does Embroidery, 4 h on Friday", same(resCells(2).slice(0, 4), ["Machine A", "Machine", "Machine A", "Embroidery"]) && resCells(2)[8] === "4 h");
   ok("a machine with no types ticked is flagged “No types”", resCells(3)[3] === "No types" && !!resRows()[3].querySelector(".cust-tag-warn") && resCells(3)[9] === "5 h");
   ok("a type switched off still shows its label (Sublimation)", resCells(4)[3] === "Sublimation" && resCells(4)[4] === "1 h");
-  ok("each has Edit and Remove; the panel has “＋ Add a person” and “＋ Add a machine”, and the note says a day can be clicked",
-    resRows().every(r => !!r.querySelector("[data-cap-edit]") && !!r.querySelector("[data-cap-remove]")) && qa("[data-cap-add]").map(text).join("|") === "＋ Add a person|＋ Add a machine" &&
+  ok("each has Edit and Remove; the panel has “+ Add a person” and “+ Add a machine”, and the note says a day can be clicked",
+    resRows().every(r => !!r.querySelector("[data-cap-edit]") && !!r.querySelector("[data-cap-remove]")) && qa("[data-cap-add]").map(text).join("|") === "+ Add a person|+ Add a machine" &&
     /Click a day in the calendar above to change that one day/.test(text(capPage())));
   planNow = () => plan1({ resourceList: [{ id: 9, kind: "person", name: "From the plan", weekJson: '{"mon":"60"}', decorationTypes: "[]", active: 1 }] });
   await openCap();

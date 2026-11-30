@@ -431,10 +431,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   w.uploadImage = async () => { throw new Error("That file is too big"); };
   await designs({ decoration: "embroidery" }); reset();
   pickFile(wizHost.querySelector('[data-add-img="embroidery"]'), "Big.png"); await wait(() => toasts.length); await idle();
-  ok("an image that can't be added says why, and nothing is saved", toasts[0].m === "That file is too big" && toasts[0].err && of("saveGraphic").length === 0);
+  ok("an image that can't be added says why, and nothing is saved", toasts[0].m === "Couldn't add that image: That file is too big" && toasts[0].err && of("saveGraphic").length === 0);
   w.uploadImage = async () => { throw {}; };
   reset(); pickFile(wizHost.querySelector('[data-add-img="embroidery"]'), "Big.png"); await wait(() => toasts.length); await idle();
-  ok("…with no reason given, the plain words", toasts[0].m === "Couldn't add that image." && toasts[0].err);
+  ok("…with no reason given, the plain words", toasts[0].m === "Couldn't add that image: unknown error" && toasts[0].err);
   w.uploadImage = realUp;
 
   console.log("\n=== …the mockups list and the product that is built ===");

@@ -86,7 +86,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
   ok("'Manage Catalog' is 'Manage catalog' everywhere", !/Manage Catalog/.test(adminJs));
 
   console.log("\n=== 'Shop', not 'org' ===");
-  ok("the catalog's buttons, headings and columns say shop", /＋ New shop setup<\/button>/.test(adminJs) && /<h2>Shops<\/h2>/.test(adminJs) && /<th>Shop ID<\/th>/.test(adminJs) && !/\+ New Org\b/.test(adminJs) && !/>Org<\/th>|>Org<\/label>|>Org<br>/.test(adminJs));
+  ok("the catalog's buttons, headings and columns say shop", /\+ New shop setup<\/button>/.test(adminJs) && /<h2>Shops<\/h2>/.test(adminJs) && /<th>Shop ID<\/th>/.test(adminJs) && !/\+ New Org\b/.test(adminJs) && !/>Org<\/th>|>Org<\/label>|>Org<br>/.test(adminJs));
   ok("…and the shop form's own wording", /"Create shop"/.test(adminJs) && !/All orgs|pick an org|>[^<]*this org's|for this org\./.test(adminJs.split("\n").filter(l => !/^\s*\/\//.test(l)).join("\n")));
 
   console.log("\n=== Danger buttons ===");

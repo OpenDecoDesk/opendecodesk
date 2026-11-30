@@ -506,7 +506,7 @@ function render(){
       .then(() => adminRoute())
       .catch((err) => {
         console.error("Could not load admin.js:", err);
-        app.innerHTML = `<div class="admin-empty">Could not load the admin panel. Please refresh and try again.</div>`;
+        app.innerHTML = `<div class="admin-empty">Couldn't load the admin panel. Please refresh and try again.</div>`;
       });
     return;
   }

@@ -69,7 +69,7 @@ const items = JSON.parse(read("testlib/fixtures/pdf-order-items.json"));
 
   console.log("\n=== A PDF with no recognizable line-item table ===");
   const bad = w.parseVendorOrderPdf_([{ str: "Not an invoice", x: 10, y: 10, page: 1 }]);
-  console.log("returns a clear error and no groups, rather than guessing:", bad.groups.length === 0 && /Could not find/.test(bad.error));
+  console.log("returns a clear error and no groups, rather than guessing:", bad.groups.length === 0 && /Couldn't find/.test(bad.error));
 
   console.log("\n=== blankFieldsFromParsedGroup_: a starting name/brand/color for a new blank ===");
   const f1 = w.blankFieldsFromParsedGroup_({ description: "Richardson - Five-Panel Gramps Cap - 356", color: "Navy" });

@@ -175,10 +175,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   await search("Boosters");
   ok("…a customer with a company and no name is offered by the company, with its email under it", mlist().length === 1 && mlist()[0].querySelector("b").textContent === "Example Boosters" &&
     mlist()[0].querySelector("span").textContent === "pat.dup@example.com · 555-0110 · 0 orders");
-  { const pick = modal().querySelector("#custMergePick"), confirm = modal().querySelector("#custMergeConfirm"), list = modal().querySelector("#custMergeList");
+  { const pick = modal().querySelector("#custMergePick"), list = modal().querySelector("#custMergeList");
     list.click();
     await pause(30);
-    ok("a click in the results that isn't on a customer picks nothing: the question isn't asked and the results stay", confirm.hidden === true && pick.hidden === false && mlist().length === 1 &&
+    ok("a click in the results that isn't on a customer picks nothing: the question isn't asked and the results stay", !d.querySelector(".confirm-modal") && pick.hidden === false && mlist().length === 1 &&
       sent.filter(b => b.action === "mergeCustomers").length === 0); }
   { let release; const gate = new Promise(res => { release = res; });
     hook = (b) => b.action === "listCustomers" && b.q === "Sam" ? (hook = null, { gate, status: 500, body: { status: "error", message: "The search isn't available right now." } }) : null;

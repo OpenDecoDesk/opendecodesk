@@ -186,8 +186,8 @@ test("voiding one of two outstanding orders updates the outstanding count and th
   await markRow(page, keep);
 
   await orderAction(page, actionCell(page, gone), "Void…");
-  await page.locator("#delReason").fill("Entered twice by the e2e suite");
-  await page.locator("#delConfirm").click();
+  await page.locator("#cmReason").fill("Entered twice by the e2e suite");
+  await page.locator("#cmOk").click();
   const who = page.getByRole("dialog", { name: "Confirm it's you to void " + gone });
   const owner = user("owner");
   await who.getByLabel("Email").fill(owner.email);

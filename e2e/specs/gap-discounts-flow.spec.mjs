@@ -350,8 +350,8 @@ test("voiding an order gives its use back: Used drops, the window says Given bac
   // Void it on the Orders page (the owner confirms it's them).
   await ordersPage(page, shop);
   await orderAction(page, orderRow(page, order.orderId).locator("td[data-action-td]"), "Void…");
-  await page.locator("#delReason").fill("Example void " + TAG);
-  await page.locator("#delConfirm").click();
+  await page.locator("#cmReason").fill("Example void " + TAG);
+  await page.locator("#cmOk").click();
   const who = page.getByRole("dialog", { name: "Confirm it's you to void " + order.orderId });
   const owner = user("owner");
   await who.getByLabel("Email").fill(owner.email);

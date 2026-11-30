@@ -1,8 +1,8 @@
 // Orders → Board → ⚙ Views (phase 12, migrations/0124; public/admin-board-views.js, functions/api/orders.js
 // listBoardViews / saveBoardView / setBoardViewRoles / resetBoardView / deleteBoardView), in a real browser:
-//   - the owner makes a view through the window: ＋ New, the checks that stop a Save (no name, a column with no step, a
+//   - the owner makes a view through the window: + New, the checks that stop a Save (no name, a column with no step, a
 //     limit out of range) and the warnings that don't (steps on no column, a step an earlier column takes), two
-//     columns (＋ Add column, ▼ / ▲ to reorder), Rows by Shop, the Shops it starts filtered to, the counts of the
+//     columns (+ Add column, ▼ / ▲ to reorder), Rows by Shop, the Shops it starts filtered to, the counts of the
 //     loaded orders per column, "Add view"; the server keeps what was sent.
 //   - Roles: Back office is given the view as its default ("now: Back office" before), Save roles; the server moves
 //     Back office's default off its built-in view. Users → Roles → Back office → "Board views…" opens on that view's
@@ -187,7 +187,7 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   await expect(item(page, "Back office")).toContainText("Opens first for Back office");
   await expect(item(page, "Production")).toContainText("Opens first for Production");
 
-  // ＋ New: a draft named "New view" (selected, to type over) with one column and no step.
+  // + New: a draft named "New view" (selected, to type over) with one column and no step.
   await btn(page, "new").click();
   const name = win(page).locator('input[data-bv="name"]');
   await expect(name).toHaveValue("New view");
@@ -239,7 +239,7 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   // shops, not missing from its columns (they were counted as missing before the fix).
   await expect(preview(page).locator(".bv-warn", { hasText: "on this view right now" })).toHaveText("1 open order isn't on this view right now.");
 
-  // A second column: ＋ Add column puts the cursor on its name.
+  // A second column: + Add column puts the cursor on its name.
   await btn(page, "add").click();
   await expect(label(page, 1)).toHaveValue("New column");
   await expect(label(page, 1)).toBeFocused();

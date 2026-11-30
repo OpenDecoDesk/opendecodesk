@@ -179,7 +179,7 @@ const near = (a, b) => Math.abs(a - b) < 0.005;
     /async function renderRunTransfer/.test(a) && /function showReceiveTransferModal_/.test(a) && /function loadProductConfigSection/.test(a) && /function loadOrgTierBox_/.test(a));
   ok("admin wires the new actions", /action: "receiveTransferSheet"/.test(a) && /action: "makeTransferLine"/.test(a) &&
     /action: "setTransferReceived"/.test(a) && /action: "getGangSheet"/.test(a) && /action: "saveGraphic"/.test(a) && /action: "setTierPrices"/.test(a));
-  ok("Inventory & COGS shows a Transfer sheets section", /Transfer sheets<\/h3>/.test(a) && /d\.transfers/.test(a));
+  ok("Inventory & COGS shows a Transfer sheets section", /Transfer sheets<\/h2>/.test(a) && /d\.transfers/.test(a));
   ok("the gang sheet totals offer a CSV download", /id="rtGangCsv"/.test(a) &&
     /downloadCsv_\(`odd-gang-sheet-\$\{[^}]+\}\.csv`, rows,/.test(a));
   ok("Receive sheet can attach a stored receipt and import the total from a PDF",

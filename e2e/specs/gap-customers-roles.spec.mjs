@@ -141,9 +141,10 @@ test("Manager: adds a customer, sets the tax exemption, archives, restores and m
   // Archive, then Restore.
   await expect(mp.locator("#custNewSale")).toBeVisible();
   await expect(mp.locator("#custArchive")).toHaveText("Archive");
+  // Archiving can be undone (Restore), so it asks nothing.
   await mp.locator("#custArchive").click();
-  await confirmDialog(mp, "Archive");
   await expect(toast(mp)).toContainText("Customer archived.");
+  await expect(mp.locator(".confirm-modal")).toHaveCount(0);
   await expect(mp.locator("#custArchive")).toHaveText("Restore");
   expect((await stored(api, id)).archived).toBe(true);
   await mp.locator("#custArchive").click();
@@ -158,9 +159,11 @@ test("Manager: adds a customer, sets the tax exemption, archives, restores and m
   await mp.locator("#custMerge").click();
   await mp.locator("#custMergeQ").fill(keepName);
   await mp.locator("#custMergeList button", { hasText: keepName }).click();
-  await expect(mp.locator("#custMergeText")).toContainText(`Merge ${name} into ${keepName}?`);
-  await expect(mp.locator("#custMergeText")).toContainText(`0 orders will move to ${keepName}.`);
-  await mp.locator("#custMergeGo").click();
+  // The question is the shared confirm window, on top of the search.
+  const mergeQ = mp.locator(".confirm-modal");
+  await expect(mergeQ).toContainText(`Merge ${name} into ${keepName}?`);
+  await expect(mergeQ).toContainText(`0 orders will move to ${keepName}.`);
+  await confirmDialog(mp, "Merge");
   await expect(toast(mp)).toContainText("Merged. 0 orders moved.");
   await expect(mp).toHaveURL(new RegExp("#customers/" + keepId + "$"));
   await expect(mp.locator("#custName")).toHaveValue(keepName);
@@ -239,11 +242,10 @@ test("Back office: adds, changes, archives and restores a customer; the Tax exem
   expect(await stored(api, id)).toMatchObject({ name: exemptName, phone: "555-0102", notes: "Calls before pickup.",
     taxExempt: true, taxExemptCertificate: "EX-OWNER-1", taxExemptExpires: FAR });
 
-  // Archive (asked first), then Restore.
+  // Archive (nothing asked: Restore undoes it), then Restore.
   await sp.locator("#custArchive").click();
-  await expect(sp.getByRole("dialog").last()).toContainText(`Archive ${exemptName}?`);
-  await confirmDialog(sp, "Archive");
   await expect(toast(sp)).toContainText("Customer archived.");
+  await expect(sp.locator(".confirm-modal")).toHaveCount(0);
   await expect(sp.locator("#custArchive")).toHaveText("Restore");
   await expect(sp.locator("#custNewSale")).toHaveCount(0);
   await expect(sp.locator("#custMerge")).toBeHidden();

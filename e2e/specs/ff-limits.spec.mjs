@@ -221,11 +221,13 @@ test("the shop bar shows the right publish state for the shop on screen, among s
   // Manage catalog asks for every shop at once and shows each shop's own state.
   asked.length = 0;
   await openAdmin(page, "catalog");
-  const row = (shop) => page.getByRole("row", { name: new RegExp(shop.orgId) });
-  await expect(row(a)).toContainText("✓ Published");
-  await expect(row(b)).toContainText("✓ Published");
-  await expect(row(c)).toContainText("✓ Published");
-  await expect(row(fresh)).toContainText("Not published yet");
+  // Manage catalog draws its shops 50 at a time (by ID): each is found with the Search box, which filters the shops
+  // loaded — no new request.
+  const row = async (shop) => { await page.getByRole("searchbox", { name: "Search" }).fill(shop.orgId); return page.getByRole("row", { name: new RegExp(shop.orgId) }); };
+  await expect(await row(a)).toContainText("✓ Published");
+  await expect(await row(b)).toContainText("✓ Published");
+  await expect(await row(c)).toContainText("✓ Published");
+  await expect(await row(fresh)).toContainText("Not published yet");
   expect(asked.some(body => body.orgs === undefined), "one request for every shop").toBe(true);
   // The server's own word, shop by shop, agrees.
   const all = (await api("getPublishState")).publishState;

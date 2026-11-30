@@ -65,7 +65,7 @@
           <label class="cust-field ar-filter"><span>Shop</span><select id="arOrg"><option value="">All shops</option>${shops.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === view.org ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}</select></label>
           <label class="cust-field ar-filter ar-filter-wide"><span>Customer</span><select id="arCustomer"><option value="">All customers</option></select></label>
           <button type="button" class="admin-btn admin-btn-secondary" id="arToday">Today</button>
-          <button type="button" class="admin-btn admin-btn-secondary" id="arCsv" data-perm-keep disabled>Export CSV</button>
+          <button type="button" class="admin-btn admin-btn-secondary" id="arCsv" data-perm-keep disabled>Download CSV</button>
         </form>
         <div class="gc-totals" id="arTotals" aria-live="polite"></div>
         <div class="ar-groups" id="arGroups" role="group" aria-label="Show one group"></div>

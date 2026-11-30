@@ -249,7 +249,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("Resume opens where it was left, with every product and answer kept", /open/.test(q(".wiz-q").textContent) && d.querySelectorAll(".wiz-step.wiz-sub").length === 12);
   await w.renderShopWizard(d.getElementById("app"), "lakeside-club", { products: true });
   ok("“Add products from blanks” opens the same wizard at Which blanks?", /Which blanks/.test(q(".wiz-q").textContent));
-  ok("the Products page offers “Add products from blanks”", /data-admin-action="goWizardProducts_"[^>]*>＋ Add products from blanks/.test(adminJs) && /goWizardProducts_\(\)\{ location\.hash='#wizard\/'\+encodeURIComponent\(this\.dataset\.org\)\+'\/products'; \}/.test(adminJs));
+  ok("the Products page offers “Add products from blanks”", /data-admin-action="goWizardProducts_"[^>]*>\+ Add products from blanks/.test(adminJs) && /goWizardProducts_\(\)\{ location\.hash='#wizard\/'\+encodeURIComponent\(this\.dataset\.org\)\+'\/products'; \}/.test(adminJs));
   ok("a box shown only when its choice is ticked stays hidden until then (the flex rule doesn't override hidden)", /\.wiz-inline\[hidden\]\{display:none;\}/.test(storefrontPage()));
   // OpenDecoDesk: the wizard follows the Feature switches.
   w.eval(`siteFeatures = Object.assign({}, siteFeatures, { shipping: false });`);

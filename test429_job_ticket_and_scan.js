@@ -370,7 +370,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     afterprint();
     toasts.length = 0;
     const before = prints.length;
-    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !frames(w).length && prints.length === before && toasts.some(t => t.m === "Order not found" && t.err));
+    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !frames(w).length && prints.length === before && toasts.some(t => t.m === "Couldn't print the job ticket: Order not found" && t.err));
     scripted.push({ action: "getJobTicket", body: { status: "ok" } });
     toasts.length = 0;
     await w.showJobTicket_("club", "CLUB-1001");

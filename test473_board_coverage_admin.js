@@ -356,7 +356,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   await w.setFulfillmentStage("acme", "RUN1", "manufactured", { onAlreadyDone: (msg) => already.push(msg) });
   ok("…with words: they're passed on", already[1] === "Someone marked it made a moment ago.");
   await w.setFulfillmentStage("acme", "RUN1", "manufactured");
-  ok("…and without a handler (the Orders list): the error toast", /^Could not update stage: Someone marked it made/.test(lastToast()[0]) && lastToast()[1]);
+  ok("…and without a handler (the Orders list): the error toast", /^Couldn't update stage: Someone marked it made/.test(lastToast()[0]) && lastToast()[1]);
   hook = null;
   w.boardRefreshOrders_ = realRefresh;
 
@@ -411,7 +411,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   w.openBoardViewsEditor = () => { throw new Error(""); };
   toasts.length = 0;
   await w.openBoardViewsFor_("production");
-  ok("…when the window fails with no words of its own: \"Couldn't load the board views\"", lastToast()[0] === "Couldn't load the board views" && lastToast()[1] && !bvOv());
+  ok("…when the window fails with no words of its own: \"Couldn't load the board views.\"", lastToast()[0] === "Couldn't load the board views." && lastToast()[1] && !bvOv());
   w.openBoardViewsEditor = realOpen;
   const audit = (a, det) => w.auditDetailSummary(a, det);
   ok("audit: a step taken back shows the step", audit("order.fulfillment_stage_undone", { stage: "qaPacked" }) === "qaPacked" && audit("order.fulfillment_stage_undone", {}) === "");
@@ -432,7 +432,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   // The guards on the window's listeners: with no view to change, a box claiming to be the name changes nothing.
   hook = (b) => b.action === "listBoardViews" ? { status: 200, body: { status: "ok" } } : null;
   await open({});
-  ok("an answer with no list of views: \"No views yet. Press ＋ New.\"", /No views yet\. Press ＋ New\./.test(text(root())) && btn("copy").disabled);
+  ok("an answer with no list of views: \"No views yet. Press + New.\"", /No views yet\. Press \+ New\./.test(text(root())) && btn("copy").disabled);
   const stray = d.createElement("input"); stray.dataset.bv = "name"; root().appendChild(stray);
   const errs = []; const onErr = (e) => errs.push(e.message || String(e.error)); w.addEventListener("error", onErr);
   const before = pageErrors.length;

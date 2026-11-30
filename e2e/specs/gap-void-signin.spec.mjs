@@ -91,8 +91,8 @@ test("Void refuses another user's correct email and password, and Cancel keeps y
 
   await orderAction(page, actionCell(page, id), "Void…");
   await expect(page.getByText("⚠ Void this order?")).toBeVisible();
-  await page.locator("#delReason").fill("Gap test: not to be voided");
-  await page.locator("#delConfirm").click();
+  await page.locator("#cmReason").fill("Gap test: not to be voided");
+  await page.locator("#cmOk").click();
   const who = () => page.getByRole("dialog", { name: "Confirm it's you to void " + id });
   await expect(who()).toBeVisible();
 
@@ -168,7 +168,7 @@ test.describe("a session that ended elsewhere", () => {
     await signInThroughPage(page, u);
     await expect(signIn).toHaveCount(0);
     await expect(page).toHaveURL(/#home$/);
-    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
     await expect(page.locator("#homeUpdated")).toContainText("Data last updated");
     await expect(menu(page)).toBeVisible();
     s = await seen(page);

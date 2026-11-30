@@ -50,7 +50,7 @@
     ctx = ctx || {};
     return `<div class="dg-section" data-dg-root>
       <div class="dg-head" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 6px;">
-        <h3 class="cust-h" style="margin:0;">Outside digitizing</h3>
+        <h3 class="cust-h">Outside digitizing</h3>
         ${ctx.canEdit ? `<button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" data-dg-new>Send to digitizer…</button>` : ""}
       </div>
       <div data-dg-list><div class="cust-note">Loading…</div></div>

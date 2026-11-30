@@ -246,7 +246,7 @@ function world() {
   ok("Global settings → Your domain's heading is id=\"gs-domain\"", !!q("#domainSetupBox h2#gs-domain") && /Your domain/.test(q("#gs-domain").textContent));
   ok("…and #settings/domain scrolls to it once the box is drawn", scrolled === "gs-domain");
   const adminJs = read("public/admin.js");
-  ok("…the connected box's heading has the anchor too", /<h2 id="gs-domain" style="margin:0 0 8px;">Your domain is connected<\/h2>/.test(adminJs));
+  ok("…the connected box's heading has the anchor too", /<h2 id="gs-domain" class="admin-h2 admin-h-flush">Your domain is connected<\/h2>/.test(adminJs));
 
   console.log("\n=== 3. The production off message, one wording ===");
   const agentJs = read("functions/api/agent.js"), designJs = read("functions/api/design.js");

@@ -2649,7 +2649,7 @@ function decorationSettingsHtml_(info){
   };
   const rows = reg.map(t => gFeatureRowHtml_(t.key, { label: t.label || decorationLabel_(t.key), desc: escapeHtml(DECO_TYPE_TEXT_[t.key] || ""),
     checked: on.has(t.key), panel: panelFor(t.key), cls: "gDecoType" })).join("");
-  return `<h2 id="gs-decoration" style="margin:22px 0 6px;">Decoration types</h2>
+  return `<h2 id="gs-decoration" class="admin-h2">Decoration types</h2>
         <div class="admin-note" style="margin-bottom:10px;">Tick the kinds of work you do. The Run order, graphics, products, quotes and the shop pages show only these. Unticking one hides it from the pickers; nothing is deleted, and orders and graphics that already use it stay as they are (marked “switched off”). Prices are per piece unless they say otherwise.</div>
         <div id="gDecoration">${rows}</div>`;
 }
@@ -2992,7 +2992,7 @@ function globalFeaturesHtml_(c){
     rows.push(gFeatureRowHtml_("suppliers", { label: "Supplier connections", cls: "gProgramFeature", checked: !!c.suppliersOn, panel: gSuppliersPanelHtml_(!!c.suppliersOn),
       desc: "A supplier's live product data and prices (PromoStandards), ordering blanks from it from Blanks to order, and its shipment notices." }));
   }
-  return `<h2 id="gs-features" style="margin:22px 0 6px;">Features</h2>
+  return `<h2 id="gs-features" class="admin-h2">Features</h2>
         <div class="admin-note" style="margin-bottom:10px;">Tick what you use; each one opens to show what it needs. Turning one off hides its pages and stops its actions; nothing is deleted, and turning it back on brings everything back as it was. Stock of blanks and transfers, and cost of goods, are always on — making an order uses them.${c.desktop ? "" : `<br>
           <strong>Storefront</strong> is the one switch that hides nothing here: with it off, customers see an “online ordering isn't available” page on every shop address, and you keep entering orders, sending payment links and design proofs, and using Publish, a shop's “ready” box and its custom domain exactly as before (they only matter once it's back on).`}</div>
         <div id="gFeatures">${rows.join("")}</div>`;
@@ -7672,7 +7672,7 @@ function renderOrderBreakdown(orders, blankLinks, blanks){
     : "";
 
   return `
-    <h2 style="margin-top:32px;">Blank order summary</h2>
+    <h2 class="admin-h2">Blank order summary</h2>
     <p style="font-size:13px; color:var(--ink-soft); margin-bottom:12px;">
       <strong>To order</strong> = paid, blanks not yet ordered &nbsp;·&nbsp;
       <strong>Ordered</strong> = blanks already placed with supplier
@@ -7688,7 +7688,7 @@ function renderOrderBreakdown(orders, blankLinks, blanks){
         <tbody>${productRows}</tbody>
       </table>
     </div>
-    ${!orderMoneyOk_() ? "" : `<h2 style="margin-top:24px;">Payment totals</h2>
+    ${!orderMoneyOk_() ? "" : `<h2 class="admin-h2">Payment totals</h2>
     <table class="admin-table" style="max-width:420px;">
       <thead><tr><th></th><th style="text-align:right;">Orders</th><th style="text-align:right;">Amount</th></tr></thead>
       <tbody>
@@ -13127,7 +13127,7 @@ async function loadDomainSetup_(){
   const scrollHere = () => { const h = document.getElementById("gs-domain"); if (window._gScrollTo === "gs-domain" && h) { window._gScrollTo = null; if (h.scrollIntoView) h.scrollIntoView({ block: "start" }); } };
   if (d.hasDomain) { box.innerHTML = domainMovedHtml_(d.adminSubdomain + "." + d.rootDomain, null); scrollHere(); return; }
   box.innerHTML = `<div class="admin-form domain-setup" style="max-width:none;border:1px solid #fed7aa;border-radius:6px;padding:12px 14px;margin-bottom:14px;background:#fff;color:#111;">
-    <h2 id="gs-domain" style="margin:0 0 8px;">Your domain</h2>
+    <h2 id="gs-domain" class="admin-h2 admin-h-flush">Your domain</h2>
     <div class="admin-note" style="margin-bottom:10px;">This admin is on Cloudflare's own address for now. You can build shops and preview them, but they can take orders only once the site has its own domain: the admin moves to <b>${escapeHtml(d.adminSubdomain)}.</b><i>your domain</i>, and each shop gets <i>its name</i>.<i>your domain</i>.</div>
     <ol style="margin:0 0 10px 18px;padding:0;line-height:1.5;font-size:14px;">
       <li style="margin-bottom:8px;"><b>Put your domain on Cloudflare</b>, if it isn't already: in <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Cloudflare</a>, Domains → Add a domain. Cloudflare walks you through it; the last step is changing the domain's nameservers where you bought it. Wait until Cloudflare shows the domain as Active.</li>
@@ -13167,7 +13167,7 @@ function domainMovedHtml_(adminHost, shops){
   const url = "https://" + adminHost + "/";
   const failed = (shops || []).filter(x => !x.ok);
   return `<div class="admin-form domain-setup" style="max-width:none;border:1px solid #bbf7d0;border-radius:6px;padding:12px 14px;margin-bottom:14px;background:#fff;color:#111;">
-    <h2 id="gs-domain" style="margin:0 0 8px;">Your domain is connected</h2>
+    <h2 id="gs-domain" class="admin-h2 admin-h-flush">Your domain is connected</h2>
     <div style="font-size:14px;line-height:1.5;">The admin's address is now <a href="${escapeHtml(url)}"><b>${escapeHtml(adminHost)}</b></a>. Open it and sign in with the same email and password. Its security certificate can take a few minutes to arrive: if the page doesn't open yet, wait and try again.</div>
     <div class="admin-note" style="margin-top:6px;">Once you have signed in there, this address (workers.dev) is switched off.${(shops || []).length ? ` ${shops.length - failed.length} of ${shops.length} shop address${shops.length === 1 ? "" : "es"} set up.` : ""}</div>
     ${failed.length ? `<div class="wiz-warn" style="margin-top:8px;">${failed.map(x => `<div><b>${escapeHtml(x.hostname)}</b>: ${escapeHtml(x.error || "not set up")}</div>`).join("")}<div style="margin-top:4px;">Fix that in Cloudflare, then open the shop's settings and click Set up domain.</div></div>` : ""}
@@ -13272,7 +13272,7 @@ function capacitySettingsHtml_(c){
   const ship = Array.isArray(c.shipDays) ? c.shipDays : ["mon", "tue", "wed", "thu", "fri"];
   const types = decorationTypesOn_();
   window._gCapSaved = c;   // what was read: switched-off types' minutes are sent back as they were
-  return `<span id="gs-capacity"></span><h2 style="margin:22px 0 12px;" id="gCapSection">Scheduling</h2>
+  return `<span id="gs-capacity"></span><h2 class="admin-h2" id="gCapSection">Scheduling</h2>
         <div class="admin-note" style="margin-bottom:10px;">How the <a href="#capacity">Capacity calendar</a> works out each job's time, and the soonest ship date a shop can show in its cart. Every job is rounded <strong>up</strong> to whole chunks — people time and machine time separately.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label style="flex:0 0 160px;">Chunk size
@@ -13491,7 +13491,7 @@ async function renderGlobalSettings(app){
     document.getElementById("adminPanel").innerHTML = `
       <div class="admin-form">
         ${setupStatusHtml_(setupItems)}
-        <h2 id="gs-business" style="margin-bottom:12px;">Business profile</h2>
+        <h2 id="gs-business" class="admin-h2">Business profile</h2>
         <div class="admin-note" style="margin-bottom:14px;">${adminDesktop_()
           ? "Your business. The name appears on packing slips, labels, invoices and reports, and in the window title; the rest is printed where customers need it (how to pay, where to mail a check). Leave anything you don't use blank."
           : "Who runs this site. The name appears on the storefront, in every email, on labels and in the browser tab; the rest tells customers how to reach you and how to pay. Leave anything you don't use blank."}</div>
@@ -13518,7 +13518,7 @@ async function renderGlobalSettings(app){
 
         ${customerEmailsBoxHtml_(emailSettings, desktop ? null : emailSending)}
 
-        <h2 id="gs-locale" style="margin:22px 0 12px;">Region</h2>
+        <h2 id="gs-locale" class="admin-h2">Region</h2>
         <div class="admin-note" style="margin-bottom:14px;">Where the business is. ${adminDesktop_()
           ? "The time zone decides the dates and times on orders and reports"
           : "The time zone decides the hour the daily roll-up arrives and the dates and times printed in emails"}; the country decides how addresses are checked.</div>
@@ -13542,7 +13542,7 @@ async function renderGlobalSettings(app){
 
         ${decoInfo ? decorationSettingsHtml_(decoInfo) : ""}
 
-        <h2 id="gs-payments" style="margin:22px 0 12px;">Payment methods</h2>
+        <h2 id="gs-payments" class="admin-h2">Payment methods</h2>
         <div class="admin-note" style="margin-bottom:14px;">These are site-wide toggles. Disabling a method here removes it for <strong>all shops</strong>, even if that org has it enabled. Org-level settings can further restrict methods but cannot re-enable a globally disabled one.</div>
         <label class="checkbox-row"${adminDesktop_() ? ' style="display:none;"' : ""}><input type="checkbox" id="gPayCard" ${checked("card")}> Credit / Debit Card (requires Stripe)</label>
         <label class="checkbox-row"><input type="checkbox" id="gPayVenmo" ${checked("venmo")}> Venmo</label>
@@ -13556,7 +13556,7 @@ async function renderGlobalSettings(app){
         <label class="checkbox-row" style="margin-top:14px;"><input type="checkbox" id="gPayNet30" ${pay.net30 === true ? "checked" : ""}> Net 30 (with a PO)</label>
         <div class="admin-note" style="margin-top:6px;">The customer pays by invoice within the days set under Net 30 terms below. An order on Net 30 goes ahead — blanks, the run, delivery and completing it — once it has a PO: one typed by staff counts at once, one the customer types (at checkout or on the invoice page) waits for <strong>Accept PO</strong>. The money stays owed until it is paid, on Reports → Unpaid POs. Staff can put any order on Net 30 (<strong>Net 30…</strong> on the order, or the Local sale); at checkout it is offered only to customers whose record allows it (Customers → the customer → Allow Net 30).</div>
 
-        ${termsLoaded ? `<h2 id="gs-terms" style="margin:22px 0 12px;">Net 30 terms</h2>
+        ${termsLoaded ? `<h2 id="gs-terms" class="admin-h2">Net 30 terms</h2>
         <div class="admin-note" style="margin-bottom:10px;">When a Net 30 order falls due. A customer can have days of their own (Customers → the customer → Terms), and an order can too (Net 30… on the order); otherwise it's the default here. The due date is worked out when it's shown, so a change here moves the due dates of orders already on terms.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label style="flex:0 0 170px;">Default days to pay
@@ -13574,11 +13574,11 @@ async function renderGlobalSettings(app){
 
         ${capacitySettings ? capacitySettingsHtml_(capacitySettings) : ""}
 
-        ${discountRulesLoaded ? `<h2 id="gs-discountRules" style="margin:22px 0 12px;">Discount codes</h2>
+        ${discountRulesLoaded ? `<h2 id="gs-discountRules" class="admin-h2">Discount codes</h2>
         <label class="checkbox-row"><input type="checkbox" id="gDiscMultiple" ${discountRules.multiple ? "checked" : ""}> More than one discount code can be used on an order</label>
         <div class="admin-note" style="margin-top:6px;">Off: one code per order. On: percent codes add up (10% and 15% make 25%, never more than the whole price), then amount codes come off what is left; a free-shipping code makes shipping free. A gift card is a payment, not a discount, so it can be used with a code either way.</div>` : ""}
 
-        ${giftSettingsLoaded ? `<h2 id="gs-giftCards" style="margin:22px 0 12px;">Gift cards</h2>
+        ${giftSettingsLoaded ? `<h2 id="gs-giftCards" class="admin-h2">Gift cards</h2>
         <div class="admin-note" style="margin-bottom:10px;">You can always issue a gift card from the Gift cards page. A card's balance can be spent on any order, never expires and can't be cashed out. Whether cards can be spent is the Gift cards box under Payment methods.</div>
         <label class="checkbox-row"><input type="checkbox" id="gGiftSell" ${giftSettings.cardReady ? (giftSettings.sellOnline ? "checked" : "") : `disabled aria-describedby="gGiftSellNote"`}> Customers can buy gift cards on the shop (paid by card; the card is emailed once it is paid)</label>
         ${giftSettings.cardReady
@@ -13597,7 +13597,7 @@ async function renderGlobalSettings(app){
         </div>
         <div class="admin-note" style="margin-top:2px;">Shown as buttons on the shop, with a box for any other amount between the two figures.</div>` : ""}
 
-        <h2 id="gs-salesTax" style="margin:22px 0 12px;">Sales tax</h2>
+        <h2 id="gs-salesTax" class="admin-h2">Sales tax</h2>
         <div class="admin-note" style="margin-bottom:14px;">Leave the rate at 0 if you don't collect sales tax. Orders shipped to another state, tax-exempt shops and non-taxable products carry no tax; shipping is never taxed. Changing the rate, the state or how prices are shown affects <strong>new orders only</strong> — every order keeps what it was placed with.</div>
         <label>How prices are shown
           <select id="gTaxMode" style="max-width:420px;">
@@ -13623,7 +13623,7 @@ async function renderGlobalSettings(app){
         </div>
 
         <div id="gBooksExtra">
-        <h2 id="gs-accounting" style="margin:22px 0 12px;">Bookkeeping</h2>
+        <h2 id="gs-accounting" class="admin-h2">Bookkeeping</h2>
         <label>Count a sale — its revenue and its cost — when
           <select id="gSaleDate" style="max-width:420px;">
             <option value="shipped" ${accounting.saleDate === "placed" ? "" : "selected"}>it ships or is delivered (recommended)</option>
@@ -13637,7 +13637,7 @@ async function renderGlobalSettings(app){
         </div>
 
         <div id="gProductionExtra"${productionOn ? "" : ' style="display:none;"'}>
-        ${pricingLoaded ? `<h2 id="gs-pricing" style="margin:22px 0 12px;">Pricing</h2>
+        ${pricingLoaded ? `<h2 id="gs-pricing" class="admin-h2">Pricing</h2>
         <div class="admin-note" style="margin-bottom:14px;">What each product's Pricing panel takes off the price to show what an item leaves. Card processing is counted on every item as if paid by card (the worst case). The targets are optional — leave one blank to not be alerted on it. They're an <strong>or</strong>: an item that meets either one is fine (a $5 cap that makes $40/hr against a $10 / $40/hr pair isn't flagged; the hourly target counts only for products with a run time). An item that misses every target set is flagged on its product, on the Products list, in Price analysis and (once, when it slips) in the 6 AM email.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label style="flex:0 0 150px;">Card fee (%)
@@ -13660,7 +13660,7 @@ async function renderGlobalSettings(app){
           </label>
         </div>` : ""}
 
-        <h2 id="gs-rush" style="margin:22px 0 12px;">Rush orders</h2>
+        <h2 id="gs-rush" class="admin-h2">Rush orders</h2>
         <div class="admin-note" style="margin-bottom:14px;">What a customer pays to have an order rushed. Every shop uses this unless its own settings say otherwise (Shop settings → Rush orders). A <strong>fee to follow</strong> is for costs you can't know up front, like expedited shipping: the customer asks for rush, you work out the fee and set it on the order (Orders → Rush…), then send an invoice. The fee — known or to follow — can be changed on any order, and an unpaid rush fee never holds up production. Saving takes effect on every shop at once — no need to Publish.</div>
         <div id="gRushRule">${rushRuleFieldsHtml_("gRush", rush.rule, { allowOff: true })}</div>
         <label class="checkbox-row"><input type="checkbox" id="gRushTaxable" ${rush.taxable ? "checked" : ""}> Rush fee is taxable — it carries sales tax like the items (inside the fee when prices include tax, added to it when tax is added on top), except on tax-exempt and out-of-state orders</label>
@@ -13771,7 +13771,7 @@ async function backfillStripeFees(btn){
 // same code that sends them, from a made-up order using your Business profile, sales tax and payment methods.
 function customerEmailsBoxHtml_(settings, sending){
   const admin = adminCan_("settings.global", "edit");
-  return `${sending ? emailSendingBoxHtml_(sending, admin) : ""}<h2 id="gs-email" style="margin:22px 0 12px;">Customer emails</h2>
+  return `${sending ? emailSendingBoxHtml_(sending, admin) : ""}<h2 id="gs-email" class="admin-h2">Customer emails</h2>
     <div class="admin-note" style="margin-bottom:10px;">The “Order received” email goes out when an order is placed, with how to pay; the “Payment received” email when you record the payment. Both list the items priced before tax, the sales tax above the total, and your business details from above.</div>
     <label class="checkbox-row"><input type="checkbox" id="gEmailAttachPdf" ${settings && settings.attachPdf === false ? "" : "checked"} ${admin ? "" : "disabled"}> Attach a PDF to order emails — an invoice while something is owed, a receipt once paid</label>
     <label class="checkbox-row"><input type="checkbox" id="gEmailReadyForPickup" ${settings && settings.readyForPickup === false ? "" : "checked"} ${admin ? "" : "disabled"}> Send the “Ready for pickup” email</label>
@@ -13793,7 +13793,7 @@ function emailSendingBoxHtml_(sending, admin){
   const hostedNow = h.resend ? "Resend is set up (the <code>RESEND_API_KEY</code> secret) and is used." : h.cloudflare ? "Cloudflare Email Service is set up and is used."
     : `<span style="color:#b03a2e;">Neither is set up yet</span>: add the <code>RESEND_API_KEY</code> secret, or Cloudflare Email Service (docs/email.md).`;
   const radio = (v, label, on) => `<label class="checkbox-row"><input type="radio" name="gEmailVia" value="${v}"${on ? " checked" : ""}${admin ? "" : " disabled"}> <strong>${label}</strong></label>`;
-  return `<h2 style="margin:22px 0 6px;">Email</h2>
+  return `<h2 class="admin-h2">Email</h2>
     <div class="admin-note" style="margin-bottom:10px;">How order emails, invoices, design proofs and the morning roll-up are sent. One way at a time: a send that fails is reported on Communications, not tried another way.</div>
     <div id="gEmailVia">
       ${radio("hosted", "A hosted email service", !own)}
@@ -13917,7 +13917,7 @@ function setupStatusHtml_(items){
   const need = items.filter(i => !i.ready && i.level !== "optional").length;
   const mark = (i) => i.ready ? ["✓", "Ready", "#1e7a3c"] : i.level === "required" ? ["✗", "Not set up — required", "#b03a2e"]
     : i.level === "recommended" ? ["!", "Not set up", "#b9770e"] : ["–", "Not set up (optional)", "#777"];
-  return `<h2 style="margin-bottom:12px;">Setup status</h2>
+  return `<h2 class="admin-h2 admin-h-flush">Setup status</h2>
         <div class="admin-note" style="margin-bottom:10px;">${need
           ? `<strong>${need} thing${need === 1 ? "" : "s"} still need${need === 1 ? "s" : ""} setting up.</strong> ${adminDesktop_() ? "Each is on this page." : "Things set on the server (keys, buckets, the domain) are changed with <code>npm run setup</code> or in the Cloudflare dashboard — see docs/configuration.md; the rest are on this page."}`
           : adminDesktop_() ? "Everything is set up." : "Everything this site needs is set up. Optional services that aren't in use are listed as off."} Only whether each thing is set is shown here — never a key or password.</div>
@@ -14439,7 +14439,7 @@ function render2FACodes_(codes, then){
   _tfaAfterCodes = then;
   panel.innerHTML = `
     <div class="admin-form">
-      <h2 style="margin-bottom:8px;">Your recovery codes</h2>
+      <h2 class="admin-h2 admin-h-flush">Your recovery codes</h2>
       <p class="admin-note" style="margin-bottom:12px;">Two-step sign-in is on. Each of these codes signs you in <strong>once</strong> in place of the authenticator, for the day you lose your phone.
         They are shown only now. Write them down or print them, and keep them somewhere other than that phone.</p>
       <pre id="tfa-codes" style="font-size:16px;letter-spacing:.08em;background:#f5f5f5;padding:12px 16px;border-radius:6px;border:1px solid #ddd;user-select:all;display:inline-block;margin:0 0 14px;">${codes.map(escapeHtml).join("\n")}</pre>
@@ -14738,7 +14738,7 @@ async function loadUsers_(){
     ${listSearchEmptyHtml_("usersQ")}
 
     ${!canEdit ? "" : `<form class="admin-form" id="userForm" data-admin-submit="usersSave_" style="max-width:520px;margin-top:26px;">
-      <h2 id="userFormTitle" style="margin-bottom:10px;">Add a user</h2>
+      <h2 id="userFormTitle" class="admin-h2 admin-h-flush">Add a user</h2>
       <input type="hidden" id="userId" value="" />
       <label for="userName">Name</label>
       <input type="text" id="userName" maxlength="80" required style="width:100%;margin:4px 0 12px;" />
@@ -14760,7 +14760,7 @@ async function loadUsers_(){
     </form>`}
 
     ${!iAmAdmin ? "" : `<div class="admin-form" style="max-width:520px;margin-top:26px;">
-      <h2 style="margin-bottom:10px;">Two-step sign-in</h2>
+      <h2 class="admin-h2 admin-h-flush">Two-step sign-in</h2>
       <label style="display:flex;gap:8px;align-items:flex-start;">
         <input type="checkbox" id="require2fa" ${data.require2fa ? "checked" : ""} data-admin-change="usersSetRequire2fa_" style="margin-top:3px;" />
         <span><strong>Require two-step sign-in for everyone</strong>
@@ -14854,7 +14854,7 @@ function renderRolesTab_(){
   panel.innerHTML = `
     ${usersTabsHtml_()}
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
-      <h2 style="margin:0;flex:1;">Roles and permissions</h2>
+      <h2 class="admin-h2 admin-h-row" style="flex:1;">Roles and permissions</h2>
       ${adminCan_("settings.users", "edit") && myRank > 1 ? `<button type="button" class="admin-btn" data-admin-action="roleNew_">+ Add role</button>
       <button type="button" class="admin-btn admin-btn-secondary" ${draft && draft.key && !draft.locked ? "" : "disabled"} data-admin-action="roleCopy_">Copy role</button>` : ""}
     </div>
@@ -15946,7 +15946,7 @@ function renderProductListTable(orgId, products){
   // One table per category, with the same column widths so the sections line up.
   const sections = groups.map(g => `
       <section class="prod-cat-section" data-category="${escapeHtml(g.key)}">
-      <h3 class="prod-cat-heading" data-category="${escapeHtml(g.key)}" style="margin:18px 0 6px;font-size:15px;">${escapeHtml(g.label)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${g.products.length})</span></h3>
+      <h3 class="admin-h3 prod-cat-heading" data-category="${escapeHtml(g.key)}">${escapeHtml(g.label)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${g.products.length})</span></h3>
       <div class="admin-table-wrap" style="max-height:none;">
         <table class="admin-table stack-mobile prod-cat-table" data-category="${escapeHtml(g.key)}" style="table-layout:fixed;width:100%;">
           <colgroup><col style="width:92px"><col style="width:17%"><col><col style="width:15%"><col style="width:11%"><col style="width:150px"></colgroup>
@@ -21290,7 +21290,7 @@ function freeShipHeaderHtml_(s, si){
 function restockOrdersHtml_(list){
   if (!list || !list.length) return "";
   const td = "padding:5px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
-  return `<div id="btoRestockOrders" style="margin-top:22px;"><h2 style="margin:0 0 4px;font-size:16px;">Restock ordered by hand</h2>
+  return `<div id="btoRestockOrders" style="margin-top:22px;"><h2 class="admin-h2 admin-h-flush">Restock ordered by hand</h2>
     <div style="font-size:12px;color:#666;margin-bottom:6px;">Recorded from “Get me to free shipping”, so these blanks aren't suggested again while they're on their way. A line stops counting once that blank is received (or after 45 days).</div>
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;"><tbody>
     ${list.map(o => `<tr><td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(o.createdAt))}</td><td style="${td}">${escapeHtml(o.vendor)}${o.reference ? ` · <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(o.reference)}</span>` : ""}</td>
@@ -24540,19 +24540,19 @@ async function renderCommunications(app, opts){
     ${lastRunLine}
     <p style="margin:0 0 18px;color:#555;font-size:13px;">This is what the next roll-up email (${adminDesktop_() ? "the first check after 6 AM while the program is open" : "about 6 AM"}) will contain. ${d.orders.length || d.notices.length || pickedUp.length || (d.issues || []).length || (d.security && d.security.count >= 5) ? "" : "<strong>Nothing new — no email will be sent.</strong>"}</p>
     ${d.security && d.security.count ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fffbeb;">
-      <h2 style="margin:0 0 6px;color:#92400e;font-size:16px;">🔒 ${d.security.count} failed admin sign-in${d.security.count === 1 ? "" : "s"}</h2>
+      <h2 class="admin-h2 admin-h-flush" style="color:#92400e;">🔒 ${d.security.count} failed admin sign-in${d.security.count === 1 ? "" : "s"}</h2>
       <div style="font-size:14px;">${Number(d.security.passphrase || 0)} wrong password, ${Number(d.security.code || 0)} wrong two-step code · ${escapeHtml(when(d.security.first))} – ${escapeHtml(when(d.security.last))} · from ${escapeHtml((d.security.ips || []).join(", ") || "unknown")}</div>
       ${Number(d.security.code || 0) > 0 ? `<div style="font-size:13px;margin-top:4px;"><strong>A wrong two-step code means the password was right</strong> — change it if that wasn't you.</div>` : ""}
       <div style="font-size:12px;color:#555;margin-top:4px;">Reported in the next roll-up (5 or more send one even with no orders), then cleared.</div></div>` : ""}
     ${(d.issues || []).length ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fffbeb;">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px;"><h2 style="margin:0;color:#92400e;font-size:16px;">⚠️ Problems since the last roll-up</h2>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px;"><h2 class="admin-h2 admin-h-row" style="color:#92400e;">⚠️ Problems since the last roll-up</h2>
         <button id="commsClearIssuesBtn" class="admin-btn admin-btn-secondary" style="font-size:12px;padding:4px 10px;" data-need="settings.comms:edit" data-admin-action="commsClearIssues_">Clear</button></div>
       <ul id="commsIssues" style="margin:0;padding-left:18px;font-size:14px;">${d.issues.map(x => `<li><strong>${escapeHtml(x.label)}: ${Number(x.count)}</strong>
         <span style="${sub}">(${escapeHtml(when(x.first))}${x.count > 1 ? " – " + escapeHtml(when(x.last)) : ""})</span>
         ${(x.samples || []).length ? `<br><span style="${sub}">e.g. ${x.samples.map(t => escapeHtml(t)).join(" · ")}</span>` : ""}</li>`).join("")}</ul>
       <div style="font-size:12px;color:#555;margin-top:4px;">Reported in the next roll-up (it's sent even with nothing else new), then cleared. Details are in ${adminDesktop_() ? "the program's log (Help → Open the log)" : "the Cloudflare logs"}.</div></div>` : ""}
     ${urgent.length ? `<div style="border:2px solid #b91c1c;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fef2f2;">
-      <h2 style="margin:0 0 8px;color:#b91c1c;font-size:16px;">⚠️ Needs attention</h2>${noticeTable(urgent)}</div>` : ""}
+      <h2 class="admin-h2 admin-h-flush" style="color:#b91c1c;">⚠️ Needs attention</h2>${noticeTable(urgent)}</div>` : ""}
     <h2 class="admin-h2 admin-h-flush">New orders${d.orders.length ? ` — ${d.orders.length}, ${fmt(total)}` : ""}</h2>
     ${ordersHtml}
     <h2 class="admin-h2">📦 Delivered${delivered.length ? ` — ${delivered.length}` : ""}</h2>
@@ -26663,7 +26663,7 @@ async function showNeedleSettingsModal_(threads){
     body.innerHTML = `
       <div style="font-size:12px;color:#666;margin-bottom:14px;">Run order recommends a needle for every job: the <b>size</b> follows the thread&rsquo;s weight, and the <b>type</b> follows the blank being stitched.</div>
 
-      <h4 style="font-size:14px;margin:0 0 6px;">Needle size by thread weight</h4>
+      <h4 class="admin-h3 admin-h-flush">Needle size by thread weight</h4>
       ${sizes.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${th}">Thread weight</th><th style="${th}">Needle size</th><th></th></tr></thead>
         <tbody>${sizes.map(z => `<tr style="border-bottom:1px solid #eee;">
@@ -26678,7 +26678,7 @@ async function showNeedleSettingsModal_(threads){
         <button type="button" class="admin-btn" id="ndSizeAdd">Add</button>
       </div>
 
-      <h4 style="font-size:14px;margin:22px 0 6px;border-top:1px solid #eee;padding-top:16px;">Needle types</h4>
+      <h4 class="admin-h3" style="border-top:1px solid #eee;padding-top:16px;">Needle types</h4>
       ${types.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${th}">Type</th><th style="${th}">Used by</th><th></th></tr></thead>
         <tbody>${types.map(t => `<tr style="border-bottom:1px solid #eee;">
@@ -31412,7 +31412,7 @@ function waitingOnBlanksHtml_(orders){
       ${(o.shipments || []).length ? `<div style="margin-top:6px;font-size:12px;">${o.shipments.map(blankShipmentLine_).join("")}</div>` : ""}
     </div>`;
   }).join("");
-  return `<h3 style="margin:8px 0 8px;font-size:15px;color:#1a1a1a;">Waiting on blanks (${orders.length})</h3>
+  return `<h3 class="admin-h3">Waiting on blanks (${orders.length})</h3>
     <div class="ro-waiting" style="display:flex;flex-direction:column;gap:8px;">${cards}</div>`;
 }
 
@@ -31729,7 +31729,7 @@ async function renderRunOrder(app, opts){
       }
       list = Object.keys(groups).sort().map(typeKey => `
     <div style="margin-bottom:28px;">
-      <h2 style="font-size:18px;margin:0 0 10px;text-transform:capitalize;">${escapeHtml(typeKey)}</h2>
+      <h2 class="admin-h2 admin-h-flush">${escapeHtml(typeKey)}</h2>
       ${Object.values(groups[typeKey]).map(g => `
         <div style="margin-bottom:16px;">
           <div style="font-size:14px;font-weight:600;color:#555;margin-bottom:8px;">${escapeHtml(g.blankKey)} — ${escapeHtml(g.sizeKey)}</div>

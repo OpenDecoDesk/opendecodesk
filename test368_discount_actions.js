@@ -23,7 +23,7 @@ const refused = (r, status, message) => r.status === status && r.body && r.body.
 const SIX = ["listDiscountCodes", "getDiscountCode", "saveDiscountCode", "createDiscountCodes", "setDiscountCodeActive", "deleteDiscountCode"];
 const WRITES = ["saveDiscountCode", "createDiscountCodes", "setDiscountCodeActive", "deleteDiscountCode"];
 const ROLE = "Your role can't do this. Ask an admin.";
-const INVALID = "That code isn't valid.", NOT_FOUND = "Discount code not found", BAD_SHOP = "That shop isn't valid.", UNKNOWN_SHOP = "Unknown shop";
+const INVALID = "That code isn't valid.", NOT_FOUND = "That discount code wasn't found.", BAD_SHOP = "That shop isn't valid.", UNKNOWN_SHOP = "That shop wasn't found.";
 const NO_EMAILS = "Enter the email addresses, one per line.";
 const OFF = "Discount codes is turned off. Turn it on under Settings → Global settings → Features.";
 const LOCKED = "This code has been used — you can change its expiry, uses, note or switch it off.";

@@ -168,7 +168,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   ok("…on www. too, and an unknown shop address is unrecognized (404)", r.status === 403 && rUnknown.status === 404);
   r = await check({ code: "SAVE10", orgId: "beta", items: [{ productId: "mug", qty: 2 }] }, "http://localhost:8788");
   const rLocal = await check({ code: "SAVE10", items: [{ productId: "mug", qty: 2 }] }, "http://127.0.0.1:8788");
-  ok("on localhost (development) the request's shop is used, and with none it's \"Unknown org\"", r.status === 200 && r.body.discount === 2 && rLocal.status === 400 && rLocal.body.message === "Unknown org");
+  ok("on localhost (development) the request's shop is used, and with none it's \"Unknown org\"", r.status === 200 && r.body.discount === 2 && rLocal.status === 400 && rLocal.body.message === "That shop wasn't found.");
   d1._raw.exec("UPDATE orgs SET ready = 0 WHERE orgId = 'beta'");
   r = await check({ code: "SAVE10", items: [{ productId: "mug", qty: 1 }] }, shopOrigin("beta"));
   ok("a shop that isn't open for orders is refused (403)", r.status === 403 && r.body.message === "This shop is not currently accepting orders.");
@@ -203,8 +203,8 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   ok("a line that isn't an object or a quantity outside 1–50: the quantity sentence",
     await msg({ code: "SAVE10", items: [null] }) === "400 " + QTY_MESSAGE && await msg({ code: "SAVE10", items: [[]] }) === "400 " + QTY_MESSAGE &&
     await msg({ code: "SAVE10", items: [{ productId: "mug", qty: 51 }] }) === "400 " + QTY_MESSAGE && await msg({ code: "SAVE10", items: [{ productId: "mug", qty: 0 }] }) === "400 " + QTY_MESSAGE);
-  ok("a product that isn't named by text: \"Invalid items\"", await msg({ code: "SAVE10", items: [{ productId: 7, qty: 1 }] }) === "400 Invalid items" && await msg({ code: "SAVE10", items: [{ qty: 1 }] }) === "400 Invalid items");
-  ok("a product the shop doesn't sell: the pricing's own sentence", await msg({ code: "SAVE10", items: [{ productId: "ghost", qty: 1 }] }) === "400 Product not available: ghost");
+  ok("a product that isn't named by text: \"Invalid items\"", await msg({ code: "SAVE10", items: [{ productId: 7, qty: 1 }] }) === "400 Those items aren't valid." && await msg({ code: "SAVE10", items: [{ qty: 1 }] }) === "400 Those items aren't valid.");
+  ok("a product the shop doesn't sell: the pricing's own sentence", await msg({ code: "SAVE10", items: [{ productId: "ghost", qty: 1 }] }) === "400 Product ghost isn't available.");
   ok("a product that needs the customer's design, sent without one: \"Upload your design to order …\"",
     await msg({ code: "SAVE10", items: [{ productId: "logo", qty: 1 }] }) === "400 Upload your design to order Your Logo Tee.");
   ok("an upload id that isn't one: the design sentence", await msg({ code: "SAVE10", items: [{ productId: "logo", qty: 1, customUploadId: "../x" }] }) === "400 We couldn't find your uploaded design — please upload it again.");
@@ -271,7 +271,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   const errs0 = []; console.error = (...a) => errs0.push(a.join(" "));
   r = await pay(o.orderId, o.body.checkoutToken);
   console.error = realErr;
-  ok("…and there's nothing to charge by card (refused, no Stripe call)", r.status === 400 && r.body.message === "Could not verify order total." && stripeCalls.length === 1);
+  ok("…and there's nothing to charge by card (refused, no Stripe call)", r.status === 400 && r.body.message === "The order total couldn't be checked." && stripeCalls.length === 1);
 
   console.log("\n=== An order with a code: tax added on top ===");
   await S.setSalesTaxSettings(d1, { rateBps: 600, jurisdiction: "OH", taxMode: "exclusive" });

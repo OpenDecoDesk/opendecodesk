@@ -325,7 +325,7 @@ const PLACED = "2026-03-15T17:00:00.000Z";
   ok("an audit write that fails doesn't undo the removal (200, logged), and a db answer without its fields still answers", r.status === 200 && same(r.body.invoice.discountCodes, []) &&
     logged.some(l => /Invoice code removed, but recording it failed/.test(l)));
   r = await inv({ token: I.token, action: "removeCodes", code: "TEAM5" });
-  ok("an action by another name: 400 \"Unknown action\"", r.status === 400 && r.body.message === "Unknown action");
+  ok("an action by another name: 400 \"Unknown action\"", r.status === 400 && r.body.message === "That action isn't recognized.");
 
   // =================================================================================================================
   console.log("\n=== Receipts: email lines, an email and the PDF ===");

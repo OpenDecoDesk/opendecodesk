@@ -340,7 +340,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     recMovs.filter(m => m.kind === "purchase" && m.occurredAt.startsWith("2026-08-25"))
       .every(m => m.receiptKey === "receipts/2026/" + "a".repeat(32) + ".pdf" && m.receiptName === "SanMar invoice.pdf"));
   r = await ord({ receivedAt: "2026-08-26", accountId: 2, receiptKey: "not-a-real-key.pdf" });
-  console.log("a malformed receipt reference is refused:", r.status === 400 && /Invalid receipt reference/.test(r.body.message));
+  console.log("a malformed receipt reference is refused:", r.status === 400 && /That receipt isn't valid/.test(r.body.message));
   console.log("an order with no receipt leaves it blank:",
     (await call({ action: "getBlankMovements", blankId: 7 })).body.movements.find(m => m.occurredAt.startsWith("2026-09-14")).receiptKey === "");
 

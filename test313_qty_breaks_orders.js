@@ -140,7 +140,7 @@ const QTY_MESSAGE = "Each item's quantity must be a whole number from 1 to 50.";
   ok("101 lines are refused: \"A sale can have at most 100 lines.\", and no order is made", o.status === 400 && o.body.message === "A sale can have at most 100 lines." && orderCount() === before);
   o = await sale([]);
   const o2 = await sale(undefined);
-  ok("a sale with no lines, or no list of lines, is refused as \"Invalid items\"", o.status === 400 && o.body.message === "Invalid items" && o2.status === 400 && o2.body.message === "Invalid items" && orderCount() === before);
+  ok("a sale with no lines, or no list of lines, is refused as \"Invalid items\"", o.status === 400 && o.body.message === "Those items aren't valid." && o2.status === 400 && o2.body.message === "Those items aren't valid." && orderCount() === before);
   o = await sale([{ productId: "cap", qty: 5000 }]);
   ok("a line of 5,000 pieces is taken as it is, at the cap's break", o.status === 200 && (await lines(o.orderId))[0].qty === 5000 && await prices(o.orderId) === "cap:14");
   o = await sale([{ productId: "cap", qty: 5001 }]);

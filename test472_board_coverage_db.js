@@ -314,7 +314,7 @@ const NOT_READY = /Board views can't be saved yet: the database needs its latest
 
   console.log("\n=== orders.js undoFulfillmentStage: nothing named, blanks received, a step change with no detail ===");
   x = await call({ action: "undoFulfillmentStage" });
-  ok("Undo with no order and no step is refused: Invalid order ID (400)", x.status === 400 && x.body.message === "Invalid order ID");
+  ok("Undo with no order and no step is refused: Invalid order ID (400)", x.status === 400 && x.body.message === "That isn't an order number.");
   x = await call({ action: "undoFulfillmentStage", orderId: "BLK1", stage: "blankOrdered" });
   ok("blanks ordered can't be taken back once a live line's blanks are received", x.status === 409 && x.body.message === "Some of its blanks are received: take that back first (Dates…)." &&
     one(d1, "SELECT blankOrderedAt FROM orders WHERE orderId = 'BLK1'").blankOrderedAt);

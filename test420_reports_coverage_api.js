@@ -9,7 +9,7 @@ const roles = require("./testlib/roles");
 //     - a report whose db.js call refuses (an { error } answer, with or without its own status, or a userFacing throw)
 //       answers that message for Sales by…, Profit per job, an order's profit, gift card liability and the QuickBooks
 //       export;
-//     - an order's profit asked for under a shop it isn't in is "Order not found";
+//     - an order's profit asked for under a shop it isn't in is "That order wasn't found.";
 //     - an order's profit is still refused without costs.view even when sign-in let the request through;
 //     - the QuickBooks mapping page lists the app's accounts and categories even when a name, type or "active" is
 //       missing, and with neither table readable lists none;
@@ -145,9 +145,9 @@ globalThis.__roles420 = {
     let r = await call({ action: "getOrderProfit", orderId: "CLUB-1", org: "club" });
     ok("asked for under its own shop: the profit (revenue 40.00)", r.status === 200 && r.body.profit && r.body.profit.revenueCents === 4000);
     r = await call({ action: "getOrderProfit", orderId: "CLUB-1", org: "school" });
-    ok("asked for under another shop: 404 Order not found, and no profit", r.status === 404 && r.body.message === "Order not found" && !("profit" in r.body));
+    ok("asked for under another shop: 404 Order not found, and no profit", r.status === 404 && r.body.message === "That order wasn't found." && !("profit" in r.body));
     r = await call({ action: "getOrderProfit", orderId: "NONE-1", org: "club" });
-    ok("an order that doesn't exist, under a shop: 404 Order not found", r.status === 404 && r.body.message === "Order not found");
+    ok("an order that doesn't exist, under a shop: 404 Order not found", r.status === 404 && r.body.message === "That order wasn't found.");
     r = await call({ action: "getOrderProfit", orderId: "CLUB-1" });
     ok("with no shop given: the profit", r.status === 200 && r.body.profit.revenueCents === 4000);
   }

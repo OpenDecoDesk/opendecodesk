@@ -290,7 +290,7 @@ async function migratedDb(){
     let t0 = Date.now();
     res = await reprint();
     body = await res.json();
-    console.log("Shippo never answers a reprint lookup -> the same clear 502 after the time limit:", res.status === 502 && /Could not reach Shippo/.test(body.message) && Date.now() - t0 < 2000);
+    console.log("Shippo never answers a reprint lookup -> the same clear 502 after the time limit:", res.status === 502 && /Shippo couldn't be reached/.test(body.message) && Date.now() - t0 < 2000);
     t0 = Date.now();
     res = await ratesCall();
     body = await res.json();

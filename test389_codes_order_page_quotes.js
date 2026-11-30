@@ -231,16 +231,16 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== The request itself ===");
   {
     const n = d1.q("SELECT count(*) n FROM audit_log")[0].n;
-    ok("no order id: “Invalid order ID” (400)", refused(await call({ action: "applyOrderDiscountCode", code: "SAVE10" }), 400, "Invalid order ID"));
-    ok("an order id with characters an order id never has: “Invalid order ID” (400)", refused(await apply("CLUB 1003!", "SAVE10"), 400, "Invalid order ID"));
+    ok("no order id: “Invalid order ID” (400)", refused(await call({ action: "applyOrderDiscountCode", code: "SAVE10" }), 400, "That isn't an order number."));
+    ok("an order id with characters an order id never has: “Invalid order ID” (400)", refused(await apply("CLUB 1003!", "SAVE10"), 400, "That isn't an order number."));
     ok("no code: “Enter a code.” (400)", refused(await call({ action: "applyOrderDiscountCode", orderId: "CLUB-1003" }), 400, "Enter a code."));
     ok("a code that is only spaces: “Enter a code.” (400)", refused(await apply("CLUB-1003", "   "), 400, "Enter a code."));
     ok("a code that isn't text: “Enter a code.” (400)", refused(await apply("CLUB-1003", 10), 400, "Enter a code."));
     ok("a code longer than 64 characters: “Enter a code.” (400)", refused(await apply("CLUB-1003", "A".repeat(65)), 400, "Enter a code."));
-    ok("an order that doesn't exist: “Order not found” (404)", refused(await apply("CLUB-9999", "SAVE10"), 404, "Order not found"));
-    ok("an order of another shop than the one the page names: “Order not found” (404)", refused(await apply("CLUB-1003", "SAVE10", { org: "band" }), 404, "Order not found"));
+    ok("an order that doesn't exist: “Order not found” (404)", refused(await apply("CLUB-9999", "SAVE10"), 404, "That order wasn't found."));
+    ok("an order of another shop than the one the page names: “Order not found” (404)", refused(await apply("CLUB-1003", "SAVE10", { org: "band" }), 404, "That order wasn't found."));
     ok("the same for taking a code off: no code, and an unknown order", refused(await call({ action: "removeOrderDiscountCode", orderId: "CLUB-1003" }), 400, "Enter a code.") &&
-      refused(await remove("CLUB-9999", "SAVE10"), 404, "Order not found"));
+      refused(await remove("CLUB-9999", "SAVE10"), 404, "That order wasn't found."));
     ok("none of these wrote to the audit log", d1.q("SELECT count(*) n FROM audit_log")[0].n === n);
     ok("the shop the page names, when it is the order's, is fine", (await apply("CLUB-1003", "SAVE10", { org: "club" })).status === 200);
     await remove("CLUB-1003", "SAVE10");

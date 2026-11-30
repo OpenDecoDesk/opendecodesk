@@ -377,7 +377,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     ok("an as-of day with spaces around it is read", r.status === 200 && r.body.asOf === minus(AS_OF, 40) && !r.body.rows.some(x => x.orderId === "N-SOON"));
     for (const bad of ["2026-02-30", "12/15/2026", "yesterday", "2026-13-01"]) {
       r = await call({ action: "getUnpaidPoReport", asOf: bad });
-      ok(`an as-of day of "${bad}" is refused`, r.status === 400 && r.body.message === "Invalid date — expected YYYY-MM-DD");
+      ok(`an as-of day of "${bad}" is refused`, r.status === 400 && r.body.message === "Enter a date like 2026-12-31.");
     }
     seed(d1, { id: "S-2", org: "school", cust: 2, placedAt: placedLate(2), po: "PO-5002", accepted: true, items: [["tee", 400]] });
     r = await call({ action: "getUnpaidPoReport", asOf: AS_OF, org: "school" });
@@ -387,7 +387,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     r = await call({ action: "getUnpaidPoReport", asOf: AS_OF, orgId: "", org: "school" });
     ok("…a blank `orgId` falls back to `org`", r.body.orgId === "school");
     r = await call({ action: "getUnpaidPoReport", asOf: AS_OF, org: "nowhere" });
-    ok("a shop that doesn't exist is refused", r.status === 404 && r.body.message === "Unknown shop");
+    ok("a shop that doesn't exist is refused", r.status === 404 && r.body.message === "That shop wasn't found.");
     r = await call({ action: "getUnpaidPoReport", asOf: AS_OF, org: 42 });
     ok("a shop that isn't a name is refused", r.status === 400 && r.body.message === "That shop isn't valid.");
     r = await call({ action: "getUnpaidPoReport", asOf: AS_OF, org: "x".repeat(101) });

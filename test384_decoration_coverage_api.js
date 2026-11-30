@@ -87,9 +87,9 @@ function faulty(real) {
   r = await save({ id: gEmb2, name: "Stitch Mark 2", decoration: "vinyl" });
   ok("a printed type on an embroidered graphic (no kind sent) is not refused, it is just not kept as a printed type", r.status === 200 && r.body.status === "ok");
   r = await save({ id: gTr, name: "Print Mark", decoration: "embroidery" });
-  ok("'embroidery' on a printed graphic (no kind sent) is refused (400, Unknown decoration type) and keeps its type", r.status === 400 && r.body.message === "Unknown decoration type" && await typeOf(gTr) === "vinyl");
+  ok("'embroidery' on a printed graphic (no kind sent) is refused (400, Unknown decoration type) and keeps its type", r.status === 400 && r.body.message === "Pick a decoration type from the list." && await typeOf(gTr) === "vinyl");
   r = await save({ name: "Brand new mark", decoration: "embroidery" });
-  ok("'embroidery' on a new graphic with no kind is refused too (it is not an embroidered graphic)", r.status === 400 && r.body.message === "Unknown decoration type");
+  ok("'embroidery' on a new graphic with no kind is refused too (it is not an embroidered graphic)", r.status === 400 && r.body.message === "Pick a decoration type from the list.");
 
   console.log("\n=== Saving decoration types when the catalog version bump fails ===");
   const logged = [];
@@ -110,10 +110,10 @@ function faulty(real) {
     [{ productId: "tee", name: "Tee", type: "shirt", size: "L", qty: 2, unitPrice: 20, config: { garmentColor: "Navy", locations: [{ location: "front", label: "Front", kind: "transfer", decoration: "screenprint", graphicName: "Crest", ink: "Red" }] } }]);
   const itemId = Number(q("SELECT id FROM order_items WHERE orderId='O-1'")[0].id);
   r = await withFault(/UPDATE order_items SET decStartedAt/, new Error(""), { action: "setDecorationStarted", orderId: "O-1", itemId });
-  ok("Start says it could not update the line (400), not an empty message", r.status === 400 && r.body.status === "error" && r.body.message === "Could not update the line");
+  ok("Start says it could not update the line (400), not an empty message", r.status === 400 && r.body.status === "error" && r.body.message === "The line wasn't updated.");
   ok("…nothing was stamped and no audit row was written", q("SELECT decStartedAt s FROM order_items WHERE id=?", itemId)[0].s === null && auditRows("order.decoration_started").length === 0);
   r = await withFault(/UPDATE order_items/, new Error(""), { action: "makeDecoratedLine", orderId: "O-1", itemId });
-  ok("Mark made says it could not mark made (400), not an empty message", r.status === 400 && r.body.status === "error" && r.body.message === "Could not mark made");
+  ok("Mark made says it could not mark made (400), not an empty message", r.status === 400 && r.body.status === "error" && r.body.message === "It wasn't marked made.");
   ok("…and no audit row was written", auditRows("order.decoration_made").length === 0);
   r = await withFault(/UPDATE order_items SET decStartedAt/, new Error("The database is busy"), { action: "setDecorationStarted", orderId: "O-1", itemId });
   ok("a failure that has words shows them (400)", r.status === 400 && r.body.message === "The database is busy");
@@ -125,7 +125,7 @@ function faulty(real) {
   const longVendor = "v".repeat(121);
   d1._raw.exec(`INSERT INTO vendors (name, forDigitizing, createdAt, updatedAt) VALUES ('${longVendor}', 1, 't', 't');`);
   r = await call({ action: "saveDigitizingJob", job: Object.assign({}, job, { orderId: "O-1", vendor: longVendor }) });
-  ok("a vendor of 121 characters (on the list) is refused (400) with its sentence", r.status === 400 && r.body.message === "The vendor is up to 120 characters");
+  ok("a vendor of 121 characters (on the list) is refused (400) with its sentence", r.status === 400 && r.body.message === "The vendor is up to 120 characters.");
   ok("…and nothing was saved", q("SELECT * FROM digitizing_jobs").length === 0);
   r = await call({ action: "saveDigitizingJob", job: Object.assign({}, job, { estimateId: 4 }) });
   const quoteJob = r.body.id;
@@ -186,13 +186,13 @@ async function catalogPart() {
     let a = await get(ADMIN_ORIGIN);
     ok("with no business in the cached answer the admin address still answers, with an empty business", a.status === 200 && a.body.status === "admin" && same(a.body.business, {}));
     a = await get("https://nobody." + ROOT);
-    ok("…an unrecognized address answers 404 with an empty business", a.status === 404 && a.body.message === "Unrecognized host" && same(a.body.business, {}));
+    ok("…an unrecognized address answers 404 with an empty business", a.status === 404 && a.body.message === "This web address isn't a shop here." && same(a.body.business, {}));
     a = await get("https://" + ROOT);
-    ok("…the main address (no shop) answers Unknown org with an empty business", a.status === 200 && a.body.message === "Unknown org" && same(a.body.business, {}));
+    ok("…the main address (no shop) answers Unknown org with an empty business", a.status === 200 && a.body.message === "That shop wasn't found." && same(a.body.business, {}));
     globalThis.__ghost = true;
     freshCache();
     a = await get(shopOrigin("ghost"));
-    ok("…a shop address with no shop behind it answers 404 Unknown org with an empty business", a.status === 404 && a.body.message === "Unknown org" && same(a.body.business, {}));
+    ok("…a shop address with no shop behind it answers 404 Unknown org with an empty business", a.status === 404 && a.body.message === "That shop wasn't found." && same(a.body.business, {}));
     globalThis.__ghost = false;
     await L.setFeatures(d1, { storefront: false });
     freshCache();

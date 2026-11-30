@@ -391,7 +391,7 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
   const fail503 = callOn(failing(d1, /INSERT INTO audit_log/, "disk full"));
   const errs = console.error; console.error = () => {};
   r = await fail503({ action: "deleteBoardView", viewId: planId });
-  ok("if the audit log can't be written, nothing is deleted", r.status === 503 && r.body.message === "Could not write the audit log, so nothing was changed. Try again." &&
+  ok("if the audit log can't be written, nothing is deleted", r.status === 503 && r.body.message === "The audit log couldn't be written, so nothing was changed. Try again." &&
     !!one(d1, "SELECT 1 AS x FROM board_views WHERE id = ?", [planId]) && !!one(d1, "SELECT 1 AS x FROM board_view_roles WHERE viewId = ?", [planId]));
   r = await fail503({ action: "resetBoardView", viewId: ID.production });
   ok("…and nothing is reset", r.status === 503 && one(d1, "SELECT name FROM board_views WHERE id = ?", [ID.production]).name === "Our floor");

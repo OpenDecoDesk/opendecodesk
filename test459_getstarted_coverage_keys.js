@@ -55,7 +55,7 @@ const cfErr = (status, message) => [status, { success: false, errors: message ? 
   console.log("=== A service that can't be reached ===");
   let a = await tryIt(() => L.checkShippoKey(SH_KEY, { fetch: () => Promise.reject(undefined) }));
   ok("a connection that fails with nothing to say is told as: Couldn't reach Shippo, try again", a.e && a.e.userFacing === true && a.e.code === "unreachable" &&
-    a.e.message === "Couldn't reach Shippo. Try again in a minute.");
+    a.e.message === "Shippo couldn't be reached. Try again in a minute.");
   const own = Object.assign(new Error("Stripe is down for upkeep."), { userFacing: true, code: "down" });
   a = await tryIt(() => L.checkStripeKey(S_KEY, { fetch: () => Promise.reject(own) }));
   ok("a failure that already speaks to the owner is passed on as it is, not reworded", a.e === own && a.e.message === "Stripe is down for upkeep." && a.e.code === "down");
@@ -111,10 +111,10 @@ const cfErr = (status, message) => [status, { success: false, errors: message ? 
   console.log("\n=== Saving and removing with nothing asked ===");
   const s1 = await tryIt(() => L.saveServiceKeyValue(undefined, undefined, { fetch: st.fetch }));
   const s2 = await tryIt(() => L.saveServiceKeyValue({}, { key: S_KEY }, { fetch: st.fetch }));
-  ok("saving with no service named is refused as an unknown service, and nothing is called", [s1, s2].every(x => x.e && x.e.code === "unknown_service" && x.e.message === "Unknown service.") && st.calls.length === 0);
+  ok("saving with no service named is refused as an unknown service, and nothing is called", [s1, s2].every(x => x.e && x.e.code === "unknown_service" && x.e.message === "That service isn't recognized.") && st.calls.length === 0);
   const r1 = await tryIt(() => L.removeServiceKeyValue(undefined, undefined, { fetch: st.fetch }));
   const r2 = await tryIt(() => L.removeServiceKeyValue({ CF_API_TOKEN: CF_TOKEN }, {}, { fetch: st.fetch }));
-  ok("removing with no service named is refused as an unknown service, and nothing is called", [r1, r2].every(x => x.e && x.e.code === "unknown_service" && x.e.message === "Unknown service.") && st.calls.length === 0);
+  ok("removing with no service named is refused as an unknown service, and nothing is called", [r1, r2].every(x => x.e && x.e.code === "unknown_service" && x.e.message === "That service isn't recognized.") && st.calls.length === 0);
 
   console.log("\n=== Removing the Stripe key: its webhook ===");
   const stripeEnv = { CF_API_TOKEN: CF_TOKEN, CF_ACCOUNT_ID: "acct-1", CF_WORKER_NAME: "opendecodesk", STRIPE_SECRET_KEY: S_KEY, STRIPE_WEBHOOK_SECRET: "whsec_stub_1" };

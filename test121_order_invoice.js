@@ -145,7 +145,7 @@ const plain = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace(/&am
   r = await invPost({ token: T2, action: "setDelivery" });
   console.log("...and so is no choice at all:", r.status === 400);
   r = await invPost({ token: T2, action: "somethingElse" });
-  console.log("only setDelivery is accepted:", r.status === 400 && /Unknown action/.test(r.body.message));
+  console.log("only setDelivery is accepted:", r.status === 400 && /That action isn't recognized/.test(r.body.message));
 
   console.log("\n=== Shipping: only a signed carrier rate for this shop, these items and this ZIP ===");
   const items2 = [{ productId: "polo", qty: 2 }];

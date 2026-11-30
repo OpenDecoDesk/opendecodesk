@@ -301,11 +301,11 @@ const loc = (decoration, label, extra = {}) => ({ location: label.toLowerCase(),
   await lib.setDecorationStarted(d1, "ST1", line, true, "2026-10-07T00:00:00.000Z");
   ok("Start again moves the stamp to the new time", startedOf() === "2026-10-07T00:00:00.000Z");
   const throwsMsg = async (fn) => { try { await fn(); return ""; } catch (e) { return String(e && e.message); } };
-  ok("a line that doesn't exist is refused: Line item not found", await throwsMsg(() => lib.setDecorationStarted(d1, "ST1", 99999, true)) === "Line item not found");
-  ok("a line of another order is refused the same way", await throwsMsg(() => lib.setDecorationStarted(d1, "SP1", line, true)) === "Line item not found" && startedOf() === "2026-10-07T00:00:00.000Z");
+  ok("a line that doesn't exist is refused: Line item not found", await throwsMsg(() => lib.setDecorationStarted(d1, "ST1", 99999, true)) === "That line wasn't found.");
+  ok("a line of another order is refused the same way", await throwsMsg(() => lib.setDecorationStarted(d1, "SP1", line, true)) === "That line wasn't found." && startedOf() === "2026-10-07T00:00:00.000Z");
   q("UPDATE order_items SET cancelDate='2026-10-08' WHERE id=?", line);
-  ok("a cancelled line is refused: That line item is cancelled (and Undo is too)", await throwsMsg(() => lib.setDecorationStarted(d1, "ST1", line, true)) === "That line item is cancelled" &&
-    await throwsMsg(() => lib.setDecorationStarted(d1, "ST1", line, false)) === "That line item is cancelled" && startedOf() === "2026-10-07T00:00:00.000Z");
+  ok("a cancelled line is refused: That line item is cancelled (and Undo is too)", await throwsMsg(() => lib.setDecorationStarted(d1, "ST1", line, true)) === "That line item is cancelled." &&
+    await throwsMsg(() => lib.setDecorationStarted(d1, "ST1", line, false)) === "That line item is cancelled." && startedOf() === "2026-10-07T00:00:00.000Z");
 
   console.log("\n=== makeDecoratedLine ===");
   const onHand = () => Number(q("SELECT COALESCE(SUM(qtyDelta),0) s FROM inventory_movements WHERE blankId=?", blankId)[0].s);
@@ -349,9 +349,9 @@ const loc = (decoration, label, extra = {}) => ({ location: label.toLowerCase(),
   ok("…and stays gone when the embroidery is finished too", !(await cardOf("EM2")));
 
   const cancelled2 = await order("MK5", {}); q("UPDATE order_items SET cancelDate='2026-10-02' WHERE id=?", cancelled2);
-  ok("a line that doesn't exist is refused: Line item not found", await throwsMsg(() => lib.makeDecoratedLine(d1, "MK1", 99999)) === "Line item not found");
-  ok("a line of another order is refused the same way", await throwsMsg(() => lib.makeDecoratedLine(d1, "MK2", cancelled2)) === "Line item not found");
-  ok("a cancelled line is refused: That line item is cancelled, and nothing is made", await throwsMsg(() => lib.makeDecoratedLine(d1, "MK5", cancelled2)) === "That line item is cancelled" && rowOf(cancelled2).mq === 0 && rowOf(cancelled2).d === null);
+  ok("a line that doesn't exist is refused: Line item not found", await throwsMsg(() => lib.makeDecoratedLine(d1, "MK1", 99999)) === "That line wasn't found.");
+  ok("a line of another order is refused the same way", await throwsMsg(() => lib.makeDecoratedLine(d1, "MK2", cancelled2)) === "That line wasn't found.");
+  ok("a cancelled line is refused: That line item is cancelled, and nothing is made", await throwsMsg(() => lib.makeDecoratedLine(d1, "MK5", cancelled2)) === "That line item is cancelled." && rowOf(cancelled2).mq === 0 && rowOf(cancelled2).d === null);
 
   await endpoint();
 })().catch((e) => { console.error("the file stopped:", e && e.stack || e); process.exit(1); });
@@ -468,15 +468,15 @@ async function endpoint() {
   r = await sd({ on: false, at: "not a date" });
   ok("Undo ignores a time (nothing to date)", r.status === 200 && r.body.started === false);
   r = await sd({ orderId: "" });
-  ok("no orderId → 400 \"orderId and itemId required\"", r.status === 400 && r.body.message === "orderId and itemId required" && r.rows.length === 0);
+  ok("no orderId → 400 \"orderId and itemId required\"", r.status === 400 && r.body.message === "Pick an order and a line." && r.rows.length === 0);
   r = await sd({ itemId: 0 });
-  ok("no itemId → the same 400", r.status === 400 && r.body.message === "orderId and itemId required");
+  ok("no itemId → the same 400", r.status === 400 && r.body.message === "Pick an order and a line.");
   r = await sd({ itemId: 99999 });
-  ok("an unknown line → 400 \"Line item not found\", nothing logged", r.status === 400 && r.body.message === "Line item not found" && r.rows.length === 0);
+  ok("an unknown line → 400 \"Line item not found\", nothing logged", r.status === 400 && r.body.message === "That line wasn't found." && r.rows.length === 0);
   const cl = await put("CX", "tee", [loc("vinyl", "Front")]);
   d1.q("UPDATE order_items SET cancelDate='2026-10-02' WHERE id=?", cl);
   r = await sd({ orderId: "CX", itemId: cl });
-  ok("a cancelled line → 400 \"That line item is cancelled\"", r.status === 400 && r.body.message === "That line item is cancelled" && r.rows.length === 0);
+  ok("a cancelled line → 400 \"That line item is cancelled\"", r.status === 400 && r.body.message === "That line item is cancelled." && r.rows.length === 0);
   for (const [who, cookie] of [["Manager", manager], ["Back office", staff], ["Production", prod], ["a role with only Mark made at edit", neither]])
     ok(who + " may start a line (run.markMade at edit)", (await sd({}, cookie)).status === 200);
   r = await sd({}, viewer);
@@ -506,9 +506,9 @@ async function endpoint() {
   r = await mk({ orderId: "MK", itemId: l2 });
   ok("with no time given it is made now: a timestamp, and the audit row", r.status === 200 && r.body.orderComplete === true && /^\d{4}-/.test(d1.q("SELECT manufacturedAt m FROM orders WHERE orderId='MK'")[0].m));
   r = await mk({ orderId: "", itemId: l2 });
-  ok("no orderId → 400 \"orderId and itemId required\"", r.status === 400 && r.body.message === "orderId and itemId required" && r.rows.length === 0);
+  ok("no orderId → 400 \"orderId and itemId required\"", r.status === 400 && r.body.message === "Pick an order and a line." && r.rows.length === 0);
   r = await mk({ itemId: null });
-  ok("no itemId → the same 400", r.status === 400 && r.body.message === "orderId and itemId required");
+  ok("no itemId → the same 400", r.status === 400 && r.body.message === "Pick an order and a line.");
   r = await mk({ at: "not a date" });
   ok("an invalid time → 400 \"That date and time isn't valid.\"", r.status === 400 && r.body.message === "That date and time isn't valid.");
   const l3 = await put("MK2", "tee", [loc("dtg", "Front")], { sets: { blankReceivedAt: "2026-10-03T00:00:00Z" } });
@@ -521,9 +521,9 @@ async function endpoint() {
     Number(d1.q("SELECT manufacturedQty q FROM order_items WHERE id=?", l3)[0].q) === 0);
   d1.q("DELETE FROM closed_periods");
   r = await mk({ itemId: 99999 });
-  ok("an unknown line → 400 \"Line item not found\", nothing logged", r.status === 400 && r.body.message === "Line item not found" && r.rows.length === 0);
+  ok("an unknown line → 400 \"Line item not found\", nothing logged", r.status === 400 && r.body.message === "That line wasn't found." && r.rows.length === 0);
   r = await mk({ orderId: "CX", itemId: cl });
-  ok("a cancelled line → 400 \"That line item is cancelled\", nothing logged", r.status === 400 && r.body.message === "That line item is cancelled" && r.rows.length === 0);
+  ok("a cancelled line → 400 \"That line item is cancelled\", nothing logged", r.status === 400 && r.body.message === "That line item is cancelled." && r.rows.length === 0);
   for (const [who, cookie] of [["Manager", manager], ["Back office", staff], ["Production", prod]])
     ok(who + " may mark a line made", (await mk({ orderId: "MK2", itemId: l3 }, cookie)).status === 200);
   const l4 = await put("MK3", "tee", [loc("dtg", "Front")]);

@@ -118,7 +118,7 @@ if(!global.crypto.randomUUID) global.crypto.randomUUID = () => "11111111-2222-33
   res = await uploadHandler(ctx({key:"proxy-pass-for-tests", contentType:"image/png", body:validBuf("image/png",10),
     url:"https://admin.example.com/api/upload?org=x&thumbFor=../../etc/passwd"}, env));
   data = JSON.parse(await res.text());
-  console.log("Bad thumbFor → 400:", res.status === 400 && /Invalid/.test(data.message));
+  console.log("Bad thumbFor → 400:", res.status === 400 && /isn't valid/.test(data.message));
   console.log("Nothing written:", env.__puts.length === 0);
 
   console.log("\n=== Extension is derived from content type, not filename (jpeg → jpg); charset param on the header is tolerated ===");

@@ -192,7 +192,7 @@ const txt = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : null;
     // The shop can't be read once the code is right (a passing failure): the page is loaded again from the top.
     const q = await shopPage();
     let n = 0;
-    q.over = async (u) => (u.startsWith("/api/catalog") && ++n === 1) ? jsonReply(503, { status: "error", message: "Catalog temporarily unavailable" }) : null;
+    q.over = async (u) => (u.startsWith("/api/catalog") && ++n === 1) ? jsonReply(503, { status: "error", message: "The catalog isn't available right now. Try again in a minute." }) : null;
     q.submit("Lions 2026");
     await wait(() => q.navErrors > 0);
     ok("the right code but the shop can't be loaded just then: the page reloads (no half-open shop)", q.navErrors > 0 && !q.$("ticketPanel"));

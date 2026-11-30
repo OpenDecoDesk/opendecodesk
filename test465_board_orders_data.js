@@ -344,16 +344,16 @@ const newDb = async () => {
   ok("nobody signed in: refused, no orders", r.status === 403 && !r.body.orders);
   globalThis.__role = "admin";
   const refuse = async (body, status, message) => { const x = await call(Object.assign({ action: "getBoardOrders" }, body)); return x.status === status && x.body.message === message && !x.body.orders; };
-  ok("ids: an empty list is refused", await refuse({ ids: [] }, 400, "No order IDs"));
-  ok("ids: not a list is refused", await refuse({ ids: "RUN1" }, 400, "No order IDs"));
-  ok("ids: more than 100 at once is refused", await refuse({ ids: Array.from({ length: 101 }, (_, i) => "X" + i) }, 400, "Too many orders at once (max 100)"));
-  ok("ids: a malformed id is refused", await refuse({ ids: ["RUN1", "bad id"] }, 400, "Invalid order ID in list"));
-  ok("ids: a number is not an id", await refuse({ ids: [12] }, 400, "Invalid order ID in list"));
+  ok("ids: an empty list is refused", await refuse({ ids: [] }, 400, "Pick at least one order."));
+  ok("ids: not a list is refused", await refuse({ ids: "RUN1" }, 400, "Pick at least one order."));
+  ok("ids: more than 100 at once is refused", await refuse({ ids: Array.from({ length: 101 }, (_, i) => "X" + i) }, 400, "That's too many orders at once. Pick up to 100."));
+  ok("ids: a malformed id is refused", await refuse({ ids: ["RUN1", "bad id"] }, 400, "One of those isn't an order number."));
+  ok("ids: a number is not an id", await refuse({ ids: [12] }, 400, "One of those isn't an order number."));
   r = await call({ action: "getBoardOrders", ids: Array.from({ length: 100 }, (_, i) => i ? "X" + i : "DONEOUT") });
   ok("ids: 100 is fine, and a closed one comes", r.status === 200 && same(r.body.orders.map(o => o.orderId), ["DONEOUT"]));
-  ok("orgIds: not a list is refused", await refuse({ orgIds: "acme" }, 400, "Invalid shop in list"));
-  ok("orgIds: more than 200 is refused", await refuse({ orgIds: Array.from({ length: 201 }, (_, i) => "s" + i) }, 400, "Invalid shop in list"));
-  ok("orgIds: a malformed shop is refused", await refuse({ orgIds: ["acme", "a shop"] }, 400, "Invalid shop in list"));
+  ok("orgIds: not a list is refused", await refuse({ orgIds: "acme" }, 400, "One of those shops isn't valid."));
+  ok("orgIds: more than 200 is refused", await refuse({ orgIds: Array.from({ length: 201 }, (_, i) => "s" + i) }, 400, "One of those shops isn't valid."));
+  ok("orgIds: a malformed shop is refused", await refuse({ orgIds: ["acme", "a shop"] }, 400, "One of those shops isn't valid."));
   r = await call({ action: "getBoardOrders", orgIds: ["dist"] });
   ok("orgIds: one shop's cards, named", r.status === 200 && same(r.body.orders.map(o => o.orderId), ["DIST1"]) && r.body.orders[0].orgName === "Example School District");
   ok("a view the role doesn't have is refused", await refuse({ viewId: "no-such-view" }, 404, "That board view isn't one your role has."));
@@ -546,11 +546,11 @@ const newDb = async () => {
     ok(`${JSON.stringify(s)}: not a step that can be taken back here`, r.status === 400 && r.body.message === "That step can't be taken back here.");
   }
   r = await undo("bad id!", "qaPacked");
-  ok("a malformed order id is refused first", r.status === 400 && r.body.message === "Invalid order ID");
+  ok("a malformed order id is refused first", r.status === 400 && r.body.message === "That isn't an order number.");
   r = await undo("NOPE1", "qaPacked");
-  ok("an order that isn't there: not found", r.status === 404 && r.body.message === "Order not found");
+  ok("an order that isn't there: not found", r.status === 404 && r.body.message === "That order wasn't found.");
   r = await undo("U1", "qaPacked", { org: "dist" });
-  ok("another shop's order: not found", r.status === 404 && r.body.message === "Order not found");
+  ok("another shop's order: not found", r.status === 404 && r.body.message === "That order wasn't found.");
   r = await undo("VOIDIN", "qaPacked");
   ok("a voided order: refused", r.status === 409 && r.body.message === "This order is voided.");
   r = await undo("DONEIN", "delivered");
@@ -606,7 +606,7 @@ const newDb = async () => {
   await add("AU1", "acme", 20); ready("AU1", "manufacturedAt = ?1");
   await mark("AU1", "qaPacked");
   r = await call({ action: "undoFulfillmentStage", org: "acme", orderId: "AU1", stage: "qaPacked" }, wrap(d1, { fail: (sql) => /^INSERT INTO audit_log/.test(sql.trim()) }));
-  ok("the audit log can't be written: nothing is changed, try again", r.status === 503 && r.body.message === "Could not write the audit log, so nothing was changed. Try again." && !!col("AU1", "qaPackedAt"));
+  ok("the audit log can't be written: nothing is changed, try again", r.status === 503 && r.body.message === "The audit log couldn't be written, so nothing was changed. Try again." && !!col("AU1", "qaPackedAt"));
   const recent = await S.getRecentStageChanges(d1, "AU1", iso(NOW - 15 * MIN));
   ok("getRecentStageChanges: the order's step changes since then, newest first, with detail", recent.length === 1 && recent[0].action === "order.fulfillment_stage" &&
     recent[0].actor === "pat@example.com" && recent[0].detail.stage === "qaPacked" && typeof recent[0].id === "number");

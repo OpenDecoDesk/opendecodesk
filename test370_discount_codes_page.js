@@ -631,11 +631,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await wait(() => toasts.length > 0); await idle();
   ok("an answer without the code: “That code is gone — it may have been deleted.”, no window, the list asked for again",
     lastToast().m === "That code is gone — it may have been deleted." && lastToast().err && !win() && of("listDiscountCodes").length === 1);
-  scripted.push({ action: "getDiscountCode", status: 404, body: { status: "error", message: "Discount code not found" } });
+  scripted.push({ action: "getDiscountCode", status: 404, body: { status: "error", message: "That discount code wasn't found." } });
   reset();
   rowOf("OFFCODE").children[0].querySelector("a").dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
   await wait(() => toasts.length > 0); await idle();
-  ok("the server says it isn't there: its message, no window", lastToast().m === "Couldn't load the code: Discount code not found" && lastToast().err && !win() && of("listDiscountCodes").length === 0);
+  ok("the server says it isn't there: its message, no window", lastToast().m === "Couldn't load the code: That discount code wasn't found." && lastToast().err && !win() && of("listDiscountCodes").length === 0);
   scripted.push({ action: "getDiscountCode", body: { status: "ok", code: Object.assign({}, cOff, { used: 0, status: "off", label: "5% off", uses: undefined }), uses: [{ orderId: "OLD-SHAPE", orgId: null, amount: 1, usedAt: ago(1) }] } });
   rowOf("OFFCODE").children[0].querySelector("a").dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
   await wait(() => !!win()); await idle();

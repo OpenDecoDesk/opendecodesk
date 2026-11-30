@@ -72,7 +72,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   let r = await call({ action: "listLocations" });
   ok("listLocations action returns the catalog", r.status === 200 && Array.isArray(r.body.locations));
   r = await call({ action: "saveLocation", location: { name: "" } });
-  ok("name required", r.status === 400 && /required/i.test(r.body.message));
+  ok("name required", r.status === 400 && /Enter a name/i.test(r.body.message));
   r = await call({ action: "saveLocation", location: { name: "Yoke", sortOrder: 9 } });
   ok("valid location created via the API", r.status === 200 && !!r.body.id);
   const yokeId = r.body.id;

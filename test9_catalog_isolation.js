@@ -94,13 +94,13 @@ function makeContext(url){
   console.log("\n=== Unrecognized subdomain (e.g. wildcard DNS catch-all) is REFUSED, not treated as hub ===");
   const res5 = await onRequestGet(makeContext("https://randomguess.example.com/api/catalog?org=league-202"));
   const data5 = JSON.parse(await res5.text());
-  console.log("Refused with 'Unrecognized host', not silently given Second League's data:",
-    data5.status === "error" && data5.message === "Unrecognized host");
+  console.log("Refused with 'This web address isn\'t a shop here.', not silently given Second League's data:",
+    data5.status === "error" && data5.message === "This web address isn't a shop here.");
 
   console.log("\n=== .pages.dev preview domain is refused (it isn't one of the install's hosts) ===");
   const res6 = await onRequestGet(makeContext("https://my-project-abc123.pages.dev/api/catalog?org=club-404"));
   const data6 = JSON.parse(await res6.text());
-  console.log("Preview domain is refused as unrecognized host (not treated as root):", data6.status === "error" && data6.message === "Unrecognized host");
+  console.log("Preview domain is refused as unrecognized host (not treated as root):", data6.status === "error" && data6.message === "This web address isn't a shop here.");
 
   console.log("\n=== Admin subdomain has no storefront of its own — no org data, no client list leaked ===");
   const res7 = await onRequestGet(makeContext("https://admin.example.com/api/catalog"));
@@ -123,5 +123,5 @@ function makeContext(url){
   d9 = JSON.parse(await (await onRequestGet(withEnv("https://admin.stitches.test/api/catalog", { ROOT_DOMAIN: "stitches.test" }))).text());
   console.log("ROOT_DOMAIN moves the whole site to another domain:", d9.status === "admin");
   d9 = JSON.parse(await (await onRequestGet(withEnv("https://admin.example.com/api/catalog", { ROOT_DOMAIN: "www.Stitches.test" }))).text());
-  console.log("…and the old domain is then just an unrecognized host:", d9.status === "error" && d9.message === "Unrecognized host");
+  console.log("…and the old domain is then just an unrecognized host:", d9.status === "error" && d9.message === "This web address isn't a shop here.");
 })();

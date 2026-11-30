@@ -49,14 +49,14 @@ const NAMES = ["toString", "constructor", "valueOf", "hasOwnProperty", "isProtot
   ok("a listed size is priced from the product's own table", (await priced("tee", "M", 1)).unitPrice === 20);
   for (const size of [...NAMES, "__proto__"]) {
     const p = await priced("tee", size, 1);
-    ok(`"${size}" is not a size (it used to be free)`, !!p.error && /not available/.test(p.error) && p.unitPrice === undefined);
+    ok(`"${size}" is not a size (it used to be free)`, !!p.error && /isn't available/.test(p.error) && p.unitPrice === undefined);
   }
   ok("nor is a size that isn't text, or isn't there at all", !!(await priced("tee", ["M"], 1)).error && !!(await priced("tee", { toString: null }, 1)).error && !!(await priced("tee", 7, 1)).error && !!(await priced("tee", undefined, 1)).error);
   ok("a size is no longer than a size is, even where nothing lists the sizes (a flat-priced product)", (await priced("mug", "OSFA", 1)).unitPrice === 12 && (await priced("mug", "", 1)).unitPrice === 12 && !!(await priced("mug", "x".repeat(41), 1)).error);
   d1._raw.exec(`UPDATE products SET sizePricingCents = '{"M":2000,"L":"","XL":null,"S":0}' WHERE productId = 'tee'`);
   ok("a size listed with a blank price isn't sold for nothing; one priced $0 on purpose is", !!(await priced("tee", "L", 1)).error && !!(await priced("tee", "XL", 1)).error && (await priced("tee", "S", 1)).unitPrice === 0 && (await priced("tee", "M", 1)).unitPrice === 20);
   let r = await place("FREE-1", [{ productId: "tee", size: "toString", qty: 50 }]);
-  ok("an order of 50 \"toString\" tees is refused, and nothing is saved", r.status === 400 && /not available/.test(r.body.message) && !(await saved("FREE-1")));
+  ok("an order of 50 \"toString\" tees is refused, and nothing is saved", r.status === 400 && /isn't available/.test(r.body.message) && !(await saved("FREE-1")));
   r = await place("FREE-2", [{ productId: "tee", size: "M", qty: 1 }, { productId: "tee", size: "constructor", qty: 50 }]);
   ok("…also when it rides along with an honest line (which used to turn the order Paid)", r.status === 400 && !(await saved("FREE-2")));
   await lib.createProduct(d1, "shipper", { productId: "cfg", type: "shirt", name: "Build your own", pricingMode: "flat", flatPrice: 18, visible: true });
@@ -67,10 +67,10 @@ const NAMES = ["toString", "constructor", "valueOf", "hasOwnProperty", "isProtot
   console.log("\n=== An order id is just an id ===");
   for (const id of NAMES) {
     r = await place(id, [{ productId: "tee", size: "M", qty: 1 }]);
-    ok(`an order called "${id}" is refused`, r.status === 400 && r.body.message === "Invalid order ID");
+    ok(`an order called "${id}" is refused`, r.status === 400 && r.body.message === "That isn't an order number.");
   }
   r = await place(["ORD-1"], [{ productId: "tee", size: "M", qty: 1 }]);
-  ok("so is an id that isn't text", r.status === 400 && r.body.message === "Invalid order ID");
+  ok("so is an id that isn't text", r.status === 400 && r.body.message === "That isn't an order number.");
   ok("a lookup by id holds only what was put in it", !("constructor" in lib.byId_()) && lib.byId_().toString === undefined && Object.getPrototypeOf(lib.byId_()) === null);
   // Belt and braces: even with such a row in the database (put there directly), the lists still load.
   for (const id of ["constructor", "toString"]) {

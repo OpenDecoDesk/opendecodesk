@@ -19,7 +19,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const keys = (o) => Object.keys(o || {}).sort().join(",");
 const forbidden = (r) => r.status === 403 && r.body && r.body.status === "error" && r.body.code === "forbidden";
 const refused = (r, status, message) => r.status === status && r.body && r.body.status === "error" && r.body.message === message;
-const ROLE = "Your role can't do this. Ask an admin.", NOT_VALID = "That quote isn't valid.", NOT_FOUND = "Quote not found";
+const ROLE = "Your role can't do this. Ask an admin.", NOT_VALID = "That quote isn't valid.", NOT_FOUND = "That quote wasn't found.";
 const SEVEN = ["listEstimates", "getEstimate", "createEstimate", "saveEstimate", "sendEstimate", "convertEstimate", "cancelEstimate"];
 const ordersJs = read("functions/api/orders.js");
 
@@ -212,8 +212,8 @@ const ordersJs = read("functions/api/orders.js");
       refused(await call({ action: "createEstimate", org: "acme", customerId: 0 }, admin), 400, "Pick the customer the quote is for."));
     ok("an expiry date that isn't one: 400 \"The quote's expiry date isn't a valid date.\"", refused(await call({ action: "createEstimate", org: "acme", customerId: pat, expiresOn: "2027-02-31" }, admin), 400, "The quote's expiry date isn't a valid date.") &&
       refused(await call({ action: "createEstimate", org: "acme", customerId: pat, expiresOn: "soon" }, admin), 400, "The quote's expiry date isn't a valid date."));
-    ok("a shop that doesn't exist: 404 \"Shop not found\"", refused(await call({ action: "createEstimate", org: "nowhere", customerId: pat }, admin), 404, "Shop not found"));
-    ok("a customer who doesn't exist: 404 \"Customer not found\"", refused(await call({ action: "createEstimate", org: "acme", customerId: 987654 }, admin), 404, "Customer not found"));
+    ok("a shop that doesn't exist: 404 \"Shop not found\"", refused(await call({ action: "createEstimate", org: "nowhere", customerId: pat }, admin), 404, "That shop wasn't found."));
+    ok("a customer who doesn't exist: 404 \"Customer not found\"", refused(await call({ action: "createEstimate", org: "acme", customerId: 987654 }, admin), 404, "That customer wasn't found."));
     ok("a customer merged into another: 400 \"That customer was merged into another one. Open that one instead.\"",
       refused(await call({ action: "createEstimate", org: "acme", customerId: gone }, admin), 400, "That customer was merged into another one. Open that one instead."));
     ok("none of those made a quote or wrote to the audit log", estCount() === n && auditCount() === log);
@@ -320,9 +320,9 @@ const ordersJs = read("functions/api/orders.js");
       await no([{ kind: "fee", amount: 1 }], "Line 1: pick the kind of fee (setup, digitizing, art or other).") && await no([{ kind: "fee", feeKind: "toString", amount: 1 }], "Line 1: pick the kind of fee (setup, digitizing, art or other)."));
     ok("a fee with no amount or a negative one: \"Line 1: enter the fee's amount (0 or more).\"", await no([{ kind: "fee", feeKind: "setup" }], "Line 1: enter the fee's amount (0 or more).") &&
       await no([{ kind: "fee", feeKind: "setup", amount: -5 }], "Line 1: enter the fee's amount (0 or more).") && await no([{ kind: "fee", feeKind: "setup", amount: null }], "Line 1: enter the fee's amount (0 or more)."));
-    ok("a product the shop doesn't have, or has hidden: \"Line 1: Product not available: …\"", await no([{ kind: "product", productId: "nosuch", qty: 1 }], "Line 1: Product not available: nosuch") &&
-      await no([{ kind: "product", productId: "hidden", qty: 1 }], "Line 1: Product not available: hidden") && await no([{ kind: "product", productId: "tote", qty: 1 }], "Line 1: Product not available: tote"));
-    ok("a size the product doesn't list: \"Line 2: Size XL not available for cap\"", await no([{ kind: "custom", name: "ok", qty: 1, unitPrice: 1 }, { kind: "product", productId: "cap", size: "XL", qty: 1 }], "Line 2: Size XL not available for cap"));
+    ok("a product the shop doesn't have, or has hidden: \"Line 1: Product not available: …\"", await no([{ kind: "product", productId: "nosuch", qty: 1 }], "Line 1: Product nosuch isn't available.") &&
+      await no([{ kind: "product", productId: "hidden", qty: 1 }], "Line 1: Product hidden isn't available.") && await no([{ kind: "product", productId: "tote", qty: 1 }], "Line 1: Product tote isn't available."));
+    ok("a size the product doesn't list: \"Line 2: Size XL not available for cap\"", await no([{ kind: "custom", name: "ok", qty: 1, unitPrice: 1 }, { kind: "product", productId: "cap", size: "XL", qty: 1 }], "Line 2: Size XL isn't available for cap."));
     ok("an expiry date that isn't a date: \"The quote's expiry date isn't a valid date.\"", refused(await save(C, undefined, { expiresOn: "2026-13-01" }), 400, "The quote's expiry date isn't a valid date."));
     ok("none of those changed the quote's lines or wrote to the audit log", JSON.stringify(itemRows(C)) === kept && auditCount() === log);
     ok("a quote id that isn't one: 400 \"That quote isn't valid.\"", refused(await save("abc", []), 400, NOT_VALID) && refused(await save(0, []), 400, NOT_VALID) && refused(await save(undefined, []), 400, NOT_VALID));
@@ -396,8 +396,8 @@ const ordersJs = read("functions/api/orders.js");
     await save(E, [{ kind: "custom", name: "Banner", qty: 1, unitPrice: 50 }]);
     const sends = mails.length;
     ok("no address typed and none on the customer: 400 \"Enter the customer's email address to send the quote to\"",
-      refused(await call({ action: "sendEstimate", id: E }, staff), 400, "Enter the customer's email address to send the quote to") && estRow(E).status === "draft");
-    ok("…nor a typed address that isn't one", refused(await call({ action: "sendEstimate", id: E, email: "lee at example" }, staff), 400, "Enter the customer's email address to send the quote to") && mails.length === sends);
+      refused(await call({ action: "sendEstimate", id: E }, staff), 400, "Enter the customer's email address to send the quote to.") && estRow(E).status === "draft");
+    ok("…nor a typed address that isn't one", refused(await call({ action: "sendEstimate", id: E, email: "lee at example" }, staff), 400, "Enter the customer's email address to send the quote to.") && mails.length === sends);
     mailFails = true;
     r = await quietly(() => logged({ action: "sendEstimate", id: E, email: "lee@example.com" }, staff));
     mailFails = false;
@@ -561,7 +561,7 @@ const ordersJs = read("functions/api/orders.js");
     let r = await quietly(() => call({ action: "cancelEstimate", id: C }, admin));
     d1._raw.exec("DROP TRIGGER t316_no_audit");
     ok("when the audit row can't be written first: 503 \"Could not write the audit log, so nothing was changed. Try again.\" and the quote stays sent",
-      refused(r, 503, "Could not write the audit log, so nothing was changed. Try again.") && estRow(C).status === "sent");
+      refused(r, 503, "The audit log couldn't be written, so nothing was changed. Try again.") && estRow(C).status === "sent");
     r = await logged({ action: "cancelEstimate", id: C }, manager);
     ok("cancelled: { status: ok }, and estimate.cancelled records the status it had and its total", r.status === 200 && keys(r.body) === "status" && estRow(C).status === "cancelled" &&
       r.rows.length === 1 && same(r.rows[0].detail, { estimateId: C, number: estRow(C).number, customerId: pat, before: { status: "sent" }, total: 22 }));

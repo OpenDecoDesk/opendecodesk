@@ -81,7 +81,7 @@ const api = A.post;
     s0 = stock();
     const fin = await Promise.allSettled([lib.completeProductionRun(d1, runId), lib.completeProductionRun(d1, runId)]);
     console.log("one Finish succeeds, the other is told the job isn't running:",
-      fin.filter(x => x.status === "fulfilled").length === 1 && fin.some(x => x.status === "rejected" && /not running/.test(x.reason.message)));
+      fin.filter(x => x.status === "fulfilled").length === 1 && fin.some(x => x.status === "rejected" && /isn't running/.test(x.reason.message)));
     console.log("…so exactly one piece was made and one blank used:", line("R3").manufacturedQty === 1 && consumes("R3").length === 1 && stock() === s0 - 1);
 
     console.log("\n=== S1: concurrent receives of the same size ===");

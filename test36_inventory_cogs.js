@@ -156,7 +156,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     d1.q("SELECT count(*) n FROM audit_log WHERE action='inventory.written_off'")[0].n === 1 &&
     d1.q("SELECT note, occurredAt o FROM inventory_movements WHERE kind='writeoff' AND note LIKE 'Used for testing%'")[0].o.startsWith("2026-09-20"));
   r = await call({ action: "writeOffBlanks", blankId: 1, size: "M", qty: 999, note: "x" });
-  console.log("can't write off more than is on hand:", r.status === 400 && /Only \d+ on hand/.test(r.body.message));
+  console.log("can't write off more than is on hand:", r.status === 400 && /only \d+ on hand/.test(r.body.message));
   r = await call({ action: "writeOffBlanks", blankId: 1, size: "does-not-exist", qty: 1, note: "x" });
   console.log("an unknown size is refused:", r.status === 400 && /Choose a size/.test(r.body.message));
   r = await call({ action: "writeOffBlanks", blankId: 1, size: "M", qty: 1, note: "x", occurredAt: "2099-01-01" });

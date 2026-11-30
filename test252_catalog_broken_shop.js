@@ -5,7 +5,7 @@ const { shopOrigin } = require("./testlib/hosts.js");
 // A shop whose published copy can't be read fails alone (review #6, 14e446a; coverage report 59.7). The storefront
 // catalog is cached per shop (functions/_lib/catalogCache.js): the meta entry (shop addresses and settings) and one
 // entry per shop. When one shop's published snapshot is broken (a part missing, or a part that isn't JSON), only that
-// shop's page answers "Catalog temporarily unavailable" (503); every other shop's page, the meta entry and host
+// shop's page answers "The catalog isn't available right now. Try again in a minute." (503); every other shop's page, the meta entry and host
 // classification go on as before. A shop already built in this colo keeps being served from its last-known-good
 // copy when a later build of it fails. Real db.js, catalogCache.js and catalog.js on sql.js; the Cache API is a
 // stand-in. Invented shops only.
@@ -53,7 +53,7 @@ const builds = async (env, id) => { try { await L.getCatalogShop(env, id); retur
   d1.q("DELETE FROM catalog_snapshot_parts WHERE orgId='birch'");
   let birch = await page(env, "birch");
   ok("that shop's page says the catalog is unavailable for now (503), with nothing of the shop in it",
-    birch.status === 503 && birch.body.status === "error" && /temporarily unavailable/.test(birch.body.message) && !birch.body.catalog && !/Birch/.test(JSON.stringify(birch.body)));
+    birch.status === 503 && birch.body.status === "error" && /isn't available right now/.test(birch.body.message) && !birch.body.catalog && !/Birch/.test(JSON.stringify(birch.body)));
   const maple = await page(env, "maple"), cedar = await page(env, "cedar");
   ok("…the other shops' pages answer as usual, each with its own products", maple.status === 200 && maple.body.status === "ok" && names(maple) === "Maple Club cap,Maple Club tee" &&
     cedar.status === 200 && names(cedar) === "Cedar Band cap,Cedar Band tee");
@@ -74,7 +74,7 @@ const builds = async (env, id) => { try { await L.getCatalogShop(env, id); retur
   d1.q("UPDATE catalog_snapshot_parts SET json='{\"productId\":\"tee\"}' WHERE orgId='cedar' AND part=0");
   const cedarBad = await page(env, "cedar");
   birch = await page(env, "birch");
-  ok("a shop with an unreadable part: its page is the 503", cedarBad.status === 503 && /temporarily unavailable/.test(cedarBad.body.message));
+  ok("a shop with an unreadable part: its page is the 503", cedarBad.status === 503 && /isn't available right now/.test(cedarBad.body.message));
   ok("…the shop put right again answers with its products, and the third shop is untouched",
     birch.status === 200 && names(birch) === "Birch League cap,Birch League tee" && (await page(env, "maple")).status === 200);
   threw = await builds(env, "cedar");

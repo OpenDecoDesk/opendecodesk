@@ -355,14 +355,14 @@ const BOOM = "D1_ERROR: the network connection was lost";
     const cur = (await lib.buildGiftCardSettings(d1, null)).value;
     ok("no settings sent keeps them as they are", same(cur, { sellOnline: false, amounts: [2500, 5000, 10000], minCents: 500, maxCents: 50000 }));
     const msg = async (v) => { const e = await rejects(lib.buildGiftCardSettings(d1, v)); return e && e.userFacing ? e.message : null; };
-    ok("sell online must be yes or no", (await msg({ sellOnline: "yes" })) === "Say whether gift cards are sold online");
-    ok("the buttons need 1 to 6 amounts", (await msg({ amounts: [] })) === "Give 1 to 6 amounts for the gift card buttons"
-      && (await msg({ amounts: [500, 600, 700, 800, 900, 1000, 1100] })) === "Give 1 to 6 amounts for the gift card buttons" && (await msg({ amounts: "2500" })) === "Give 1 to 6 amounts for the gift card buttons");
-    ok("each amount is $1 to $10,000 in whole cents", (await msg({ amounts: [50] })) === "Each gift card amount must be between $1 and $10,000"
-      && (await msg({ amounts: [2500, 1000001] })) === "Each gift card amount must be between $1 and $10,000" && (await msg({ amounts: [250.5] })) === "Each gift card amount must be between $1 and $10,000");
-    ok("the smallest and largest are $1 to $10,000", (await msg({ minCents: 50 })) === "The smallest and largest gift card amount must be between $1 and $10,000"
-      && (await msg({ maxCents: 2000000 })) === "The smallest and largest gift card amount must be between $1 and $10,000");
-    ok("the smallest can't be more than the largest", (await msg({ minCents: 6000, maxCents: 5000 })) === "The smallest gift card amount can't be more than the largest");
+    ok("sell online must be yes or no", (await msg({ sellOnline: "yes" })) === "Say whether gift cards are sold online.");
+    ok("the buttons need 1 to 6 amounts", (await msg({ amounts: [] })) === "Give 1 to 6 amounts for the gift card buttons."
+      && (await msg({ amounts: [500, 600, 700, 800, 900, 1000, 1100] })) === "Give 1 to 6 amounts for the gift card buttons." && (await msg({ amounts: "2500" })) === "Give 1 to 6 amounts for the gift card buttons.");
+    ok("each amount is $1 to $10,000 in whole cents", (await msg({ amounts: [50] })) === "Each gift card amount must be between $1 and $10,000."
+      && (await msg({ amounts: [2500, 1000001] })) === "Each gift card amount must be between $1 and $10,000." && (await msg({ amounts: [250.5] })) === "Each gift card amount must be between $1 and $10,000.");
+    ok("the smallest and largest are $1 to $10,000", (await msg({ minCents: 50 })) === "The smallest and largest gift card amount must be between $1 and $10,000."
+      && (await msg({ maxCents: 2000000 })) === "The smallest and largest gift card amount must be between $1 and $10,000.");
+    ok("the smallest can't be more than the largest", (await msg({ minCents: 6000, maxCents: 5000 })) === "The smallest gift card amount can't be more than the largest.");
     ok("a good change is taken, repeats dropped", same((await lib.buildGiftCardSettings(d1, { amounts: [1000, 1000, 2000] })).value.amounts, [1000, 2000]));
   }
 

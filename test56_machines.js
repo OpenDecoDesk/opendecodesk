@@ -111,9 +111,9 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   let r = await call({ action: "listMachines" });
   console.log("listMachines action:", r.status === 200 && r.body.machines.length === 1);
   r = await call({ action: "saveMachine", machine: { name: "", needleCount: 10 } });
-  console.log("name required:", r.status === 400 && /required/.test(r.body.message));
+  console.log("name required:", r.status === 400 && /Enter a name/.test(r.body.message));
   r = await call({ action: "saveMachine", machine: { name: "Machine X", needleCount: 0 } });
-  console.log("needleCount must be positive:", r.status === 400 && /Needle count/.test(r.body.message));
+  console.log("needleCount must be positive:", r.status === 400 && /needle count/.test(r.body.message));
   r = await call({ action: "saveMachine", machine: { name: "Machine X", needleCount: 6, hoopIds: [roundHoopId] } });
   console.log("valid machine created via the API:", r.status === 200 && !!r.body.id);
   const machineXId = r.body.id;

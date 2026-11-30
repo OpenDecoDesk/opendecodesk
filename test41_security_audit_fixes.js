@@ -116,7 +116,7 @@ const httpSrc = strip(read("functions/_lib/http.js"));
   const lib = new Function(dbSrc + "\nreturn { priceItem };")();
   let userFacing = null;
   try { await lib.priceItem(d1, "prime", "nope", "", 1, false); } catch (err) { userFacing = err; }
-  console.log("'Product not available' is marked safe to show:", !!userFacing && userFacing.userFacing === true && /not available/.test(userFacing.message));
+  console.log("'Product not available' is marked safe to show:", !!userFacing && userFacing.userFacing === true && /isn't available/.test(userFacing.message));
   const ordersSrc = read("functions/api/orders.js");
   console.log("order submission returns e.message only for those, a generic message otherwise:",
     /e && e\.userFacing \? e\.message : "We couldn't price your order/.test(ordersSrc) && !/message: e\.message \|\| "Pricing error"/.test(ordersSrc));

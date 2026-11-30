@@ -52,12 +52,12 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const page = async (answer, url) => { const dom = new JSDOM(html, { runScripts: "dangerously", url, pretendToBeVisual: true,
     beforeParse(win){ win.fetch = async () => ({ ok: answer.status !== "error" || !answer._404, status: 200, json: async () => answer }); } });
     await new Promise(res => setTimeout(res, 150)); return dom.window; };
-  let w = await page({ status: "error", message: "Unknown org", business: pub }, "https://example.com/");
+  let w = await page({ status: "error", message: "That shop wasn't found.", business: pub }, "https://example.com/");
   const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
   ok("the generic page, header, footer and tab title use the business name and contact", /Northside Stitch Co\./.test(text(w.document.getElementById("app"))) && w.document.getElementById("brandName").textContent === "Northside Stitch Co." &&
     /Made to order\..*hello@northside\.test/.test(text(w.document.getElementById("siteFooter"))) && w.document.title === "Northside Stitch Co.");
   ok("the Venmo link is built from the profile", w.venmoPayLink({ orgId: "o", orderId: "A-1", total: 12 }).startsWith("https://venmo.com/u/NorthsideStitch?"));
-  w = await page({ status: "error", message: "Unknown org", business: {} }, "https://example.com/");
+  w = await page({ status: "error", message: "That shop wasn't found.", business: {} }, "https://example.com/");
   ok("with nothing set the page still reads sensibly, with no stray contact line or broken link", /Our shop/.test(text(w.document.getElementById("app"))) && text(w.document.getElementById("siteFooter")) === "" && w.venmoPayLink({ orgId: "o", orderId: "A-1", total: 12 }) === null);
   ok("no business name, address or email is written into the page source", /<title>Order shop<\/title>/.test(html) && !/[a-z0-9._%+-]+@(?!example\.)[a-z0-9-]+\.(com|net|org)\b/i.test(html));
 

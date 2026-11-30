@@ -185,7 +185,7 @@ async function runRecordTests() {
   console.log("\n=== Every run is recorded ===");
   let res = await mod.runDailyDigest({ ...MAIL_ENV, DB: d1 }, "scheduled");
   let rec = await mod.getDigestRun(d1);
-  console.log("a run whose email couldn't be sent is recorded as not completed, with the reason:", res.status === 502 && rec.ok === false && rec.sent === false && rec.trigger === "scheduled" && /could not be sent/i.test(rec.message));
+  console.log("a run whose email couldn't be sent is recorded as not completed, with the reason:", res.status === 502 && rec.ok === false && rec.sent === false && rec.trigger === "scheduled" && /wasn't sent/i.test(rec.message));
   mailOk = true;
   res = await mod.runDailyDigest({ ...MAIL_ENV, DB: d1 }, "scheduled");
   rec = await mod.getDigestRun(d1);

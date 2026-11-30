@@ -163,9 +163,9 @@ async function freshDb() {
   a = await getAnswer(ADMIN_ORIGIN);
   ok("the admin address's answer carries them too", a.body.status === "admin" && JSON.stringify(a.body.decorationTypes) === JSON.stringify(ALL));
   a = await getAnswer("https://" + ROOT);
-  ok("the main address's answer (no shop here) carries them", a.status === 200 && a.body.status === "error" && a.body.message === "Unknown org" && JSON.stringify(a.body.decorationTypes) === JSON.stringify(ALL));
+  ok("the main address's answer (no shop here) carries them", a.status === 200 && a.body.status === "error" && a.body.message === "That shop wasn't found." && JSON.stringify(a.body.decorationTypes) === JSON.stringify(ALL));
   a = await getAnswer("https://nobody." + ROOT);
-  ok("an unrecognized address's answer (404) carries them", a.status === 404 && a.body.message === "Unrecognized host" && JSON.stringify(a.body.decorationTypes) === JSON.stringify(ALL));
+  ok("an unrecognized address's answer (404) carries them", a.status === 404 && a.body.message === "This web address isn't a shop here." && JSON.stringify(a.body.decorationTypes) === JSON.stringify(ALL));
   await L.setFeatures(d1, { storefront: false }); freshCacheApi();
   a = await getAnswer();
   ok("a switched-off storefront's \"closed\" answer carries them", a.body.status === "closed" && JSON.stringify(a.body.decorationTypes) === JSON.stringify(ALL));
@@ -177,7 +177,7 @@ async function freshDb() {
   a = await getAnswer(ADMIN_ORIGIN);
   ok("…also from the admin address", a.body.status === "admin" && !("decorationTypes" in a.body));
   a = await getAnswer("https://" + ROOT);
-  ok("…and the main address", a.body.message === "Unknown org" && !("decorationTypes" in a.body));
+  ok("…and the main address", a.body.message === "That shop wasn't found." && !("decorationTypes" in a.body));
   a = await getAnswer("https://nobody." + ROOT);
   ok("…and an unrecognized address", a.status === 404 && !("decorationTypes" in a.body));
   await L.setFeatures(d1, { storefront: false }); freshCacheApi();
@@ -247,7 +247,7 @@ async function freshDb() {
     w.close();
   }
   { // an error answer with no list (an old meta entry)
-    const { w, state } = await openPage({ answer: { status: "error", message: "Unknown org" }, ready: "h1" });
+    const { w, state } = await openPage({ answer: { status: "error", message: "That shop wasn't found." }, ready: "h1" });
     ok("an error answer without a list leaves every type on", state() === null);
     w.close();
   }
@@ -260,7 +260,7 @@ async function freshDb() {
     const dom = new JSDOM(storefrontPage({ adminCss: false }), { runScripts: "dangerously", url: shopOrigin("club") + "/", pretendToBeVisual: true, virtualConsole: vc,
       beforeParse(win) {
         win.scrollTo = () => {};
-        win.fetch = async () => ({ ok: false, status: 503, json: async () => ({ status: "error", message: "Catalog temporarily unavailable", decorationTypes: ["sublimation"] }), text: async () => "{}", headers: { get: () => null } });
+        win.fetch = async () => ({ ok: false, status: 503, json: async () => ({ status: "error", message: "The catalog isn't available right now. Try again in a minute.", decorationTypes: ["sublimation"] }), text: async () => "{}", headers: { get: () => null } });
       } });
     await pause(200);
     ok("even a passing server error's body gives the list (the retry page still knows the types)", JSON.stringify(dom.window.eval("siteDecorations")) === JSON.stringify(["sublimation"]));
@@ -488,7 +488,7 @@ async function freshDb() {
     w.close();
   }
   {
-    const stub = { status: "error", message: "Unknown org", business: { name: "Example Club", tagline: "Our <b>own</b> words" }, country: "US", features: {} };
+    const stub = { status: "error", message: "That shop wasn't found.", business: { name: "Example Club", tagline: "Our <b>own</b> words" }, country: "US", features: {} };
     const { d, w } = await openPage({ answer: stub, host: "https://" + ROOT, ready: ".org-hero" });
     ok("a business's own tagline replaces the default, escaped", d.querySelector(".org-hero .desc").textContent === "Our <b>own</b> words" && !d.querySelector(".org-hero .desc b"));
     w.close();

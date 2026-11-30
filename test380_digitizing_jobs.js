@@ -61,9 +61,9 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== saveDigitizingJob: what is refused, and the sentence ===");
   {
     const cases = [
-      ["no name", { name: "" }, "Say what was sent (its name)"],
-      ["a name of only spaces", { name: "   " }, "Say what was sent (its name)"],
-      ["a name that is missing", { name: undefined }, "Say what was sent (its name)"],
+      ["no name", { name: "" }, "Say what was sent (its name)."],
+      ["a name of only spaces", { name: "   " }, "Say what was sent (its name)."],
+      ["a name that is missing", { name: undefined }, "Say what was sent (its name)."],
       ["a name over 200 characters", { name: "x".repeat(201) }, "What was sent can be at most 200 characters."],
       ["a vendor name over 120 characters", { vendor: "v".repeat(121) }, "The digitizer's name can be at most 120 characters."],
       ["a vendor that isn't on the list", { vendor: "Nobody Digitizing" }, "“Nobody Digitizing” isn't in the vendor list — add it with Manage… next to the digitizer."],
@@ -94,7 +94,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
       (await lib.saveDigitizingJob(d1, Object.assign({}, base, { vendor: "", name: "Unnamed vendor" }))).vendor === "");
     ok("a vendor that doesn't digitize (marked for blanks only) is still on the list, so it is accepted",
       (await lib.saveDigitizingJob(d1, Object.assign({}, base, { vendor: "Other Supplier", name: "Odd one" }))).vendor === "Other Supplier");
-    ok("a missing job (null) is refused as no name, not a crash", (await rej(null)).message === "Say what was sent (its name)");
+    ok("a missing job (null) is refused as no name, not a crash", (await rej(null)).message === "Say what was sent (its name).");
     d1._raw.run("DELETE FROM digitizing_jobs");
   }
 
@@ -328,13 +328,13 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== listDigitizingJobs: the request ===");
   {
     const bad = (b) => asAdmin(Object.assign({ action: "listDigitizingJobs" }, b));
-    ok("without orderId or estimateId: 400 “orderId or estimateId required”", refused(await bad({}), 400, "orderId or estimateId required") && refused(await bad({ orderId: "" , estimateId: "" }), 400, "orderId or estimateId required") && refused(await bad({ estimateId: null }), 400, "orderId or estimateId required"));
-    ok("an estimateId that isn't a whole number: 400 “estimateId must be a whole number”", refused(await bad({ estimateId: "x" }), 400, "estimateId must be a whole number") &&
-      refused(await bad({ estimateId: 0 }), 400, "estimateId must be a whole number") && refused(await bad({ estimateId: 1.5 }), 400, "estimateId must be a whole number"));
+    ok("without orderId or estimateId: 400 “orderId or estimateId required”", refused(await bad({}), 400, "Pick an order or a quote.") && refused(await bad({ orderId: "" , estimateId: "" }), 400, "Pick an order or a quote.") && refused(await bad({ estimateId: null }), 400, "Pick an order or a quote."));
+    ok("an estimateId that isn't a whole number: 400 “estimateId must be a whole number”", refused(await bad({ estimateId: "x" }), 400, "Pick a quote from the list.") &&
+      refused(await bad({ estimateId: 0 }), 400, "Pick a quote from the list.") && refused(await bad({ estimateId: 1.5 }), 400, "Pick a quote from the list."));
     const r = await bad({ orderId: "O-1" });
     ok("an order with none answers { status: ok, jobs: [] }", r.status === 200 && r.body.status === "ok" && same(r.body.jobs, []));
     ok("a quote with none (estimateId given as text) answers the same", same((await bad({ estimateId: "7" })).body.jobs, []));
-    ok("with both, the order wins", same((await bad({ orderId: "O-1", estimateId: "x" })).body, { status: "error", message: "estimateId must be a whole number" }));
+    ok("with both, the order wins", same((await bad({ orderId: "O-1", estimateId: "x" })).body, { status: "error", message: "Pick a quote from the list." }));
   }
 
   console.log("\n=== saveDigitizingJob: the request's refusals (400 / 404) ===");
@@ -343,23 +343,23 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   {
     const log = auditCount(), n = jobCount();
     const cases = [
-      ["no job", { action: "saveDigitizingJob" }, 400, "job required"],
-      ["a job that is a list", { action: "saveDigitizingJob", job: [1] }, 400, "job required"],
-      ["a job that is text", { action: "saveDigitizingJob", job: "x" }, 400, "job required"],
-      ["no name", job({ name: "   " }), 400, "Say what was sent (its name)"],
-      ["a name that isn't text", job({ name: 5 }), 400, "Say what was sent (its name)"],
-      ["a name over 200 characters", job({ name: "x".repeat(201) }), 400, "The name is up to 200 characters"],
-      ["no sent date", job({ sentAt: "" }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a sent date with a time", job({ sentAt: "2026-03-02T10:00:00Z" }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a sent date that isn't a day (2026-02-30)", job({ sentAt: "2026-02-30" }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a sent date that is a number", job({ sentAt: 20260302 }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a returned date that isn't a day", job({ returnedAt: "next week" }), 400, "Enter the day it came back (YYYY-MM-DD) or leave it empty"],
-      ["a returned date before it was sent", job({ returnedAt: "2026-03-01" }), 400, "It can't come back before it was sent"],
-      ["a negative cost", job({ costCents: -5 }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["a cost with a fraction", job({ costCents: 10.5 }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["a cost over $1,000,000", job({ costCents: 100000001 }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["a cost that isn't a number", job({ costCents: "lots" }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["an order that doesn't exist", job({ orderId: "O-404" }), 404, "Order not found"],
+      ["no job", { action: "saveDigitizingJob" }, 400, "Enter the job."],
+      ["a job that is a list", { action: "saveDigitizingJob", job: [1] }, 400, "Enter the job."],
+      ["a job that is text", { action: "saveDigitizingJob", job: "x" }, 400, "Enter the job."],
+      ["no name", job({ name: "   " }), 400, "Say what was sent (its name)."],
+      ["a name that isn't text", job({ name: 5 }), 400, "Say what was sent (its name)."],
+      ["a name over 200 characters", job({ name: "x".repeat(201) }), 400, "The name is up to 200 characters."],
+      ["no sent date", job({ sentAt: "" }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a sent date with a time", job({ sentAt: "2026-03-02T10:00:00Z" }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a sent date that isn't a day (2026-02-30)", job({ sentAt: "2026-02-30" }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a sent date that is a number", job({ sentAt: 20260302 }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a returned date that isn't a day", job({ returnedAt: "next week" }), 400, "Enter the day it came back, like 2026-12-31, or leave it empty."],
+      ["a returned date before it was sent", job({ returnedAt: "2026-03-01" }), 400, "It can't come back before it was sent."],
+      ["a negative cost", job({ costCents: -5 }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["a cost with a fraction", job({ costCents: 10.5 }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["a cost over $1,000,000", job({ costCents: 100000001 }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["a cost that isn't a number", job({ costCents: "lots" }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["an order that doesn't exist", job({ orderId: "O-404" }), 404, "That order wasn't found."],
       ["a vendor that isn't on the list", job({ vendor: "Nobody Digitizing" }), 400, "“Nobody Digitizing” isn't in the vendor list — add it with Manage… next to the vendor."],
       ["an order line that isn't an id (db.js's sentence)", job({ itemId: "abc" }), 400, "The order line isn't a valid id."],
       ["a changed record that isn't there", job({ id: 4242 }), 400, "That digitizing record no longer exists — reload and try again."],
@@ -465,8 +465,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     const mk = async (patch) => (await asAdmin(job(patch))).body.id;
     const log = auditCount();
     let r = await logged({ action: "deleteDigitizingJob" }, "admin");
-    ok("no id: 400 “id required”", refused(r, 400, "id required") && refused(await asAdmin({ action: "deleteDigitizingJob", id: "x" }), 400, "id required") && refused(await asAdmin({ action: "deleteDigitizingJob", id: 0 }), 400, "id required") &&
-      refused(await asAdmin({ action: "deleteDigitizingJob", id: 1.5 }), 400, "id required") && auditCount() === log);
+    ok("no id: 400 “id required”", refused(r, 400, "Pick a digitizing job.") && refused(await asAdmin({ action: "deleteDigitizingJob", id: "x" }), 400, "Pick a digitizing job.") && refused(await asAdmin({ action: "deleteDigitizingJob", id: 0 }), 400, "Pick a digitizing job.") &&
+      refused(await asAdmin({ action: "deleteDigitizingJob", id: 1.5 }), 400, "Pick a digitizing job.") && auditCount() === log);
     r = await logged({ action: "deleteDigitizingJob", id: 98765 }, "admin");
     ok("an id nobody has: 409 “That digitizing record no longer exists.”", refused(r, 409, "That digitizing record no longer exists.") && r.rows.length === 0);
     const plain = await mk({ name: "Delete me" });

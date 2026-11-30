@@ -98,7 +98,7 @@ const errOf = async (p) => { try { await p; return null; } catch (e) { return e;
   ok("the free plan's 10,000 neurons used up: says so, and when it resets", e && e.userFacing && /free AI allowance is used up/.test(e.message) && /00:00 UTC/.test(e.message));
   e = await errOf(ai.readInvoiceWithAi({ AI: fakeAi(new Error("socket hang up")) }, TEXT));
   console.error = quiet;
-  ok("any other failure reaching Workers AI: try again", e && e.userFacing && /Couldn't reach Cloudflare Workers AI/.test(e.message));
+  ok("any other failure reaching Workers AI: try again", e && e.userFacing && /Cloudflare Workers AI couldn't be reached/.test(e.message));
   e = await errOf(ai.readInvoiceWithAi({ AI: fakeAi({ response: "I'm sorry, I can't help with that." }) }, TEXT));
   ok("an answer that isn't the JSON asked for: couldn't read a table", e && e.userFacing && /couldn't read a line-item table/.test(e.message));
   let env2 = { AI: fakeAi({ response: clone(MODEL) }) };

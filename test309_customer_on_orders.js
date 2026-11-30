@@ -412,7 +412,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   d1._raw.run("PRAGMA foreign_keys = OFF"); d1._raw.run("UPDATE orders SET orderId = 'L2-MOVED' WHERE orderId = 'L2'");
   unlinkBtn("L2").click();
   await wait(() => toasts.length > 0);
-  ok("an order the server no longer has: its refusal is shown as a problem (\"Couldn't unlink the order: …\")", lastToast().m === "Couldn't unlink the order: Order not found" && lastToast().err);
+  ok("an order the server no longer has: its refusal is shown as a problem (\"Couldn't unlink the order: …\")", lastToast().m === "Couldn't unlink the order: That order wasn't found." && lastToast().err);
   ok("…and the row keeps its link and its Unlink button", !!unlinkBtn("L2") && !!nameLink("L2") && cached("L2").customerId === patId);
   d1._raw.run("UPDATE orders SET orderId = 'L2' WHERE orderId = 'L2-MOVED'"); d1._raw.run("PRAGMA foreign_keys = ON");
   ok("…nothing was changed in the database", custOf("L2") === patId);

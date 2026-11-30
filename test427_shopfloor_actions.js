@@ -214,17 +214,17 @@ async function freshDb(before) {
     sam = r.body.id;
     r = await admin({ action: "saveCapacityResource", resource: { id: sam, name: "Sam Example (part time)" } });
     ok("changing one keeps what isn't sent and answers the same id", r.status === 200 && r.body.id === sam && r.body.resources.find(x => x.id === sam).name === "Sam Example (part time)" && r.body.resources.find(x => x.id === sam).weekJson.mon === 60);
-    ok("no kind: refused", err(await admin({ action: "saveCapacityResource", resource: { name: "Nobody" } }), 400, "Choose a person or a machine"));
-    ok("no name: refused", err(await admin({ action: "saveCapacityResource", resource: { kind: "person", name: " " } }), 400, "A name is needed (up to 80 characters)"));
-    ok("an unknown decoration type: refused, naming it", err(await admin({ action: "saveCapacityResource", resource: { kind: "machine", name: "Machine A", decorationTypes: ["knitting"] } }), 400, "Unknown decoration type: knitting"));
-    ok("a weekday over 24 hours: refused, naming the day", err(await admin({ action: "saveCapacityResource", resource: { kind: "person", name: "Lee Example", weekJson: { tue: 1441 } } }), 400, "Tuesday: the time must be 0 to 24 hours"));
-    ok("one that isn't there: refused", err(await admin({ action: "saveCapacityResource", resource: { id: 999, kind: "person", name: "Ghost" } }), 400, "That person or machine isn't there any more"));
+    ok("no kind: refused", err(await admin({ action: "saveCapacityResource", resource: { name: "Nobody" } }), 400, "Choose a person or a machine."));
+    ok("no name: refused", err(await admin({ action: "saveCapacityResource", resource: { kind: "person", name: " " } }), 400, "Enter a name (up to 80 characters)."));
+    ok("an unknown decoration type: refused, naming it", err(await admin({ action: "saveCapacityResource", resource: { kind: "machine", name: "Machine A", decorationTypes: ["knitting"] } }), 400, "That isn't a decoration type: knitting"));
+    ok("a weekday over 24 hours: refused, naming the day", err(await admin({ action: "saveCapacityResource", resource: { kind: "person", name: "Lee Example", weekJson: { tue: 1441 } } }), 400, "Tuesday: the time must be 0 to 24 hours."));
+    ok("one that isn't there: refused", err(await admin({ action: "saveCapacityResource", resource: { id: 999, kind: "person", name: "Ghost" } }), 400, "That person or machine isn't there any more."));
     ok("a user that isn't there: refused", err(await admin({ action: "saveCapacityResource", resource: { kind: "person", name: "Ghost", userId: 99 } }), 400, "That user isn't there any more"));
     ok("nothing was added by the refusals", q1("SELECT count(*) AS n FROM capacity_resources").n === 3);
     r = await admin({ action: "listCapacityResources" });
     ok("listCapacityResources answers people first, then machines", r.status === 200 && same(r.body.resources.map(x => x.id), [pat, sam, press]));
-    ok("removing one needs its id", err(await admin({ action: "deleteCapacityResource", id: "x" }), 400, "id required") && err(await admin({ action: "deleteCapacityResource" }), 400, "id required"));
-    ok("removing one that isn't there: refused", err(await admin({ action: "deleteCapacityResource", id: 999 }), 400, "That person or machine isn't there any more"));
+    ok("removing one needs its id", err(await admin({ action: "deleteCapacityResource", id: "x" }), 400, "Pick a person or machine.") && err(await admin({ action: "deleteCapacityResource" }), 400, "Pick a person or machine."));
+    ok("removing one that isn't there: refused", err(await admin({ action: "deleteCapacityResource", id: 999 }), 400, "That person or machine isn't there any more."));
     r = await admin({ action: "deleteCapacityResource", id: sam });
     ok("removing one switches it off: gone from the list, still in the table, audited", r.status === 200 && !r.body.resources.some(x => x.id === sam) &&
       q1("SELECT active FROM capacity_resources WHERE id = ?", sam).active === 0 && same(lastAudit("capacity.resource_removed").d, { id: sam }));
@@ -232,13 +232,13 @@ async function freshDb(before) {
 
   console.log("\n=== Capacity: a day's exception ===");
   {
-    ok("needs the person or machine", err(await admin({ action: "setCapacityException", day: "2026-12-01", minutes: 60 }), 400, "resourceId required"));
+    ok("needs the person or machine", err(await admin({ action: "setCapacityException", day: "2026-12-01", minutes: 60 }), 400, "Pick a person or machine."));
     ok("needs a real day", err(await admin({ action: "setCapacityException", resourceId: pat, day: "2026-02-30", minutes: 60 }), 400, "Pick the day as YYYY-MM-DD.") &&
       err(await admin({ action: "setCapacityException", resourceId: pat, day: "2026-13-01", minutes: 60 }), 400, "Pick the day as YYYY-MM-DD."));
     ok("0 to 1,440 whole minutes", err(await admin({ action: "setCapacityException", resourceId: pat, day: "2026-12-01", minutes: 1441 }), 400, "A day's time is 0 to 1,440 minutes.") &&
       err(await admin({ action: "setCapacityException", resourceId: pat, day: "2026-12-01", minutes: 30.5 }), 400, "A day's time is 0 to 1,440 minutes.") &&
       err(await admin({ action: "setCapacityException", resourceId: pat, day: "2026-12-01", minutes: -1 }), 400, "A day's time is 0 to 1,440 minutes."));
-    ok("one that isn't there: refused", err(await admin({ action: "setCapacityException", resourceId: 999, day: "2026-12-01", minutes: 60 }), 400, "That person or machine isn't there any more"));
+    ok("one that isn't there: refused", err(await admin({ action: "setCapacityException", resourceId: 999, day: "2026-12-01", minutes: 60 }), 400, "That person or machine isn't there any more."));
     const long = "x".repeat(250);
     let r = await as("manager", { action: "setCapacityException", resourceId: pat, day: "2026-12-01", minutes: 120, note: "  Dentist " + long });
     ok("Manager sets Pat's Tuesday to 2 hours; the answer repeats it with the note trimmed to 200", r.status === 200 && r.body.resourceId === pat && r.body.day === "2026-12-01" && r.body.minutes === 120 && r.body.note.length === 200 && r.body.note.startsWith("Dentist"));
@@ -292,9 +292,9 @@ async function freshDb(before) {
     ok("…audited from the old to the new", a.d.from.chunkMinutes === 15 && a.d.to.chunkMinutes === 10);
     r = await admin({ action: "updateCapacitySettings", chunkMinutes: 20 });
     ok("the settings may come as the form's own fields", r.status === 200 && r.body.capacity.chunkMinutes === 20 && r.body.capacity.blankLeadDays === 3);
-    ok("a chunk of 12 minutes: refused, nothing saved", err(await admin({ action: "updateCapacitySettings", capacity: { chunkMinutes: 12 } }), 400, "A chunk must be 10, 15 or 20 minutes") &&
+    ok("a chunk of 12 minutes: refused, nothing saved", err(await admin({ action: "updateCapacitySettings", capacity: { chunkMinutes: 12 } }), 400, "A chunk must be 10, 15 or 20 minutes.") &&
       JSON.parse(q1("SELECT value FROM global_settings WHERE key = 'capacity'").value).chunkMinutes === 20);
-    ok("no ship day ticked: refused", err(await admin({ action: "updateCapacitySettings", capacity: { shipDays: [] } }), 400, "Tick at least one day you ship on"));
+    ok("no ship day ticked: refused", err(await admin({ action: "updateCapacitySettings", capacity: { shipDays: [] } }), 400, "Tick at least one day you ship on."));
     r = await admin({ action: "getCapacityPlan" });
     ok("the plan counts in the saved chunk (150 minutes = 8 chunks of 20)", r.body.chunkMinutes === 20 && r.body.jobs.find(j => j.id === "CLUB-1#11").peopleChunks === 8);
     ok("Manager (Global settings Read) can't change them", err(await as("manager", { action: "updateCapacitySettings", capacity: { chunkMinutes: 15 } }), 403));
@@ -304,7 +304,7 @@ async function freshDb(before) {
     ok("Admin saves the Scheduling section with the rest of Global settings", r.status === 200 && (await admin({ action: "getCapacitySettings" })).body.capacity.planWeeks === 4);
     ok("…audited as the section's own action is", lastAudit("settings.capacity_set").d.from.planWeeks === 6 && lastAudit("settings.capacity_set").d.to.planWeeks === 4 && lastAudit("settings.capacity_set").d.to.chunkMinutes === 15);
     r = await admin({ action: "saveGlobalSettingsAll", settings: { locale: { timeZone: "America/New_York", country: "US" }, capacity: { chunkMinutes: 25 } } });
-    ok("a bad Scheduling section refuses the whole save, naming 'Scheduling'", err(r, 400, "A chunk must be 10, 15 or 20 minutes") && r.body.section === "Scheduling");
+    ok("a bad Scheduling section refuses the whole save, naming 'Scheduling'", err(r, 400, "A chunk must be 10, 15 or 20 minutes.") && r.body.section === "Scheduling");
     ok("…and nothing else in it was saved", (await admin({ action: "getCapacitySettings" })).body.capacity.chunkMinutes === 15 && JSON.parse(q1("SELECT value FROM global_settings WHERE key = 'locale'").value).timeZone === "America/Chicago");
     ok("Manager can't save Global settings", (await as("manager", { action: "saveGlobalSettingsAll", settings: { capacity: { chunkMinutes: 10 } } })).status === 403);
     await admin({ action: "updateCapacitySettings", capacity: { chunkMinutes: 15, planWeeks: 6, blankLeadDays: 5 } });
@@ -338,7 +338,7 @@ async function freshDb(before) {
     ok("changing one that isn't there: refused", err(await admin({ action: "saveSupply", supply: { id: 999, name: "Ghost" } }), 400, "That supply isn't on file any more."));
 
     console.log("    receive, count, adjust");
-    ok("receiving needs the supply", err(await admin({ action: "receiveSupply", qty: 5 }), 400, "supplyId required"));
+    ok("receiving needs the supply", err(await admin({ action: "receiveSupply", qty: 5 }), 400, "Pick a supply."));
     ok("receiving needs more than 0", err(await admin({ action: "receiveSupply", supplyId: backing, qty: 0 }), 400, "Enter how many came in (more than 0).") &&
       err(await admin({ action: "receiveSupply", supplyId: backing, qty: "" }), 400, "Enter how many came in (more than 0)."));
     ok("a total cost below $0 or not in whole cents: refused", err(await admin({ action: "receiveSupply", supplyId: backing, qty: 5, totalCostCents: -1 }), 400, "The total cost must be $0 or more, in cents.") &&
@@ -372,15 +372,15 @@ async function freshDb(before) {
     const adjustId = q1("SELECT id FROM supply_movements ORDER BY id DESC LIMIT 1").id;
 
     console.log("    history and void");
-    ok("a supplyId or orderId that isn't one: refused", err(await admin({ action: "listSupplyMovements", supplyId: "x" }), 400, "supplyId must be a whole number") &&
-      err(await admin({ action: "listSupplyMovements", orderId: "no such id!" }), 400, "Invalid order ID"));
+    ok("a supplyId or orderId that isn't one: refused", err(await admin({ action: "listSupplyMovements", supplyId: "x" }), 400, "Pick a supply from the list.") &&
+      err(await admin({ action: "listSupplyMovements", orderId: "no such id!" }), 400, "That isn't an order number."));
     r = await admin({ action: "listSupplyMovements", supplyId: backing, limit: 2 });
     ok("a page of 2, newest first, and where the next page starts", r.status === 200 && r.body.movements.length === 2 && r.body.movements[0].id === adjustId && r.body.next === r.body.movements[1].id);
     const r2 = await admin({ action: "listSupplyMovements", supplyId: backing, before: r.body.next });
     ok("the next page has the rest and no further page", r2.body.movements.length === 3 && r2.body.next === null && r2.body.movements.every(m => m.id < r.body.next));
     ok("an order's movements (none yet) by orderId", same((await admin({ action: "listSupplyMovements", orderId: "CLUB-1" })).body.movements, []));
     ok("the limit is kept to 1–200", (await admin({ action: "listSupplyMovements", limit: 0 })).body.movements.length === 5 && (await admin({ action: "listSupplyMovements", limit: 1 })).body.movements.length === 1);
-    ok("voiding needs an id", err(await admin({ action: "voidSupplyMovement", id: 0 }), 400, "id required"));
+    ok("voiding needs an id", err(await admin({ action: "voidSupplyMovement", id: 0 }), 400, "Pick a stock entry."));
     ok("voiding one that isn't there: refused", err(await admin({ action: "voidSupplyMovement", id: 999 }), 400, "That movement isn't on file."));
     r = await as("staff", { action: "voidSupplyMovement", id: adjustId });
     ok("Back office voids the adjustment: the 2 come back, audited", r.status === 200 && r.body.supply.quantity === 37 && same(lastAudit("supply.movement_voided").d, { id: adjustId }) &&
@@ -388,7 +388,7 @@ async function freshDb(before) {
     ok("a second void is refused and changes nothing", err(await admin({ action: "voidSupplyMovement", id: adjustId }), 400, "That movement is already voided.") && q1("SELECT quantity FROM supplies WHERE id = ?", backing).quantity === 37);
 
     console.log("    how supplies are used");
-    ok("the rules must be a list", err(await admin({ action: "saveSupplyUsage", rows: { supplyId: backing } }), 400, "rows must be a list") && err(await admin({ action: "saveSupplyUsage" }), 400, "rows must be a list"));
+    ok("the rules must be a list", err(await admin({ action: "saveSupplyUsage", rows: { supplyId: backing } }), 400, "The rows must be a list.") && err(await admin({ action: "saveSupplyUsage" }), 400, "The rows must be a list."));
     ok("a rule naming no supply: refused, by its number", err(await admin({ action: "saveSupplyUsage", rows: [{ supplyId: 999, perPiece: 1 }] }), 400, "Rule 1: choose a supply."));
     r = await as("production", { action: "saveSupplyUsage", rows: [{ supplyId: backing, decorationType: "embroidery", perPiece: 0.25, per1000Stitches: 0.1 }, { supplyId: thread, productId: "tee", perPiece: 0 }] });
     ok("Production saves the rules; one using nothing is dropped", r.status === 200 && r.body.usage.length === 1 && r.body.usage[0].supplyName === "Cutaway backing" && r.body.usage[0].perPiece === 0.25);
@@ -451,7 +451,7 @@ async function freshDb(before) {
     ok("dates that aren't dates, or the last before the first: refused", err(await range({ from: "2026-11-31", to: "2026-12-01" }), 400, RANGE_MSG) &&
       err(await range({ from: "2026-12-01" }), 400, RANGE_MSG) && err(await range({ from: "2026-11-01", to: "2026-13-01" }), 400, RANGE_MSG) && err(await range({ from: "2026-12-02", to: "2026-12-01" }), 400, RANGE_MSG));
     ok("more than a year: refused; a year exactly is fine", err(await range({ from: "2025-01-01", to: "2026-01-03" }), 400, "Up to a year at a time.") && (await range({ from: "2025-01-01", to: "2026-01-02" })).status === 200);
-    ok("a person that isn't a number: refused", err(await range({ from: "2026-11-30", to: "2026-11-30", userId: "pat" }), 400, "userId must be a whole number"));
+    ok("a person that isn't a number: refused", err(await range({ from: "2026-11-30", to: "2026-11-30", userId: "pat" }), 400, "Pick a user from the list."));
     let r = await as("manager", { action: "getTimesheet", from: "2026-11-30", to: "2026-11-30", userId: 4 });
     ok("Production's 2½ hours on Monday, as one person's timesheet", r.status === 200 && r.body.timesheet.people.length === 1 && r.body.timesheet.people[0].shiftMinutes === 150 && r.body.timesheet.totals.shiftMinutes === 150);
     r = await as("manager", { action: "saveTimeEntry", entry: { userId: 4, kind: "job", orderId: "CLUB-1", itemId: 11, startedAt: "2026-11-30T14:30:00Z", endedAt: "2026-11-30T15:30:00Z", rateCents: 99999, note: "Missed scan" } });
@@ -472,7 +472,7 @@ async function freshDb(before) {
     ok("a role with Timesheets but without costs.view sees the minutes and not the money", r.status === 200 && r.body.timesheet.totals.jobMinutes === 90 && !hasKey(r.body, /^(rate|labor)Cents$/));
     ok("…nor in the entries, nor in a fix's answer", !(await costsIn("timekeeper", { action: "listTimeEntries", from: "2026-11-30", to: "2026-11-30" })) &&
       !(await costsIn("timekeeper", { action: "saveTimeEntry", entry: { id: jobId, startedAt: "2026-11-30T14:30:00Z", endedAt: "2026-11-30T16:00:00Z" } })));
-    ok("voiding needs an id", err(await as("manager", { action: "voidTimeEntry", id: "x" }), 400, "id required"));
+    ok("voiding needs an id", err(await as("manager", { action: "voidTimeEntry", id: "x" }), 400, "Pick a time entry."));
     r = await as("manager", { action: "voidTimeEntry", id: jobId });
     ok("Manager voids the entry, audited; a second void is refused", r.status === 200 && same(lastAudit("time.entry_voided").d, { id: jobId }) &&
       err(await as("manager", { action: "voidTimeEntry", id: jobId }), 400, "That entry isn't on file, or is already voided."));
@@ -639,9 +639,9 @@ async function freshDb(before) {
     const l2 = k.lines[1];
     ok("a classic product's line lists the product's own designs, with their placement", l2.decorations.length === 0 && l2.productDesigns.length === 1 && l2.productDesigns[0].name === "Club Crest");
     ok("no price, cost, total or payment anywhere in the ticket", !hasKey(r.body, /cents|price|cost|total|paid|payment/i) && !/1234|120000|12000/.test(JSON.stringify(r.body)));
-    ok("a ticket for the order in the wrong shop: not found", err(await admin({ action: "getJobTicket", orderId: "TIX-1", org: "school" }), 404, "Order not found"));
-    ok("one that isn't there: not found", err(await admin({ action: "getJobTicket", orderId: "TIX-404" }), 404, "Order not found"));
-    ok("an id that isn't one: refused", err(await admin({ action: "getJobTicket", orderId: "a b" }), 400, "Invalid order ID") && err(await admin({ action: "getJobTicket" }), 400, "Invalid order ID"));
+    ok("a ticket for the order in the wrong shop: not found", err(await admin({ action: "getJobTicket", orderId: "TIX-1", org: "school" }), 404, "That order wasn't found."));
+    ok("one that isn't there: not found", err(await admin({ action: "getJobTicket", orderId: "TIX-404" }), 404, "That order wasn't found."));
+    ok("an id that isn't one: refused", err(await admin({ action: "getJobTicket", orderId: "a b" }), 400, "That isn't an order number.") && err(await admin({ action: "getJobTicket" }), 400, "That isn't an order number."));
     ok("without the shop named it still finds the order", (await admin({ action: "getJobTicket", orderId: "TIX-1" })).body.ticket.orderId === "TIX-1");
     ok("every role reads tickets; signed out is refused", same(await statuses({ action: "getJobTicket", orderId: "TIX-1", org: "club" }), { admin: 200, manager: 200, staff: 200, production: 200, signedOut: 401 }));
   }

@@ -487,7 +487,7 @@ async function newDb(upTo) {
   section("saveCustomer: a customer that can't be changed");
   mark = auditId();
   r = await save({ id: 99999, name: "Nobody", taxExempt: true });
-  ok("an id that is no customer's: 404, nothing logged", r.status === 404 && r.body.message === "Customer not found" && auditSince(mark).length === 0);
+  ok("an id that is no customer's: 404, nothing logged", r.status === 404 && r.body.message === "That customer wasn't found." && auditSince(mark).length === 0);
   r = await save({ id: DUP, taxExempt: false });
   ok("a customer merged into another: refused (400), its row and the log untouched", r.status === 400 && /merged into another/.test(r.body.message) && cust(DUP).taxExempt === 1 && auditSince(mark).length === 0);
 

@@ -213,7 +213,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
       && !offered({ pickup: true, qaPackedAt: "" }) && !offered({ pickup: true, qaPackedAt: PACKED, deliveredAt: "2026-11-13T23:30:00.000Z" }));
 
     r = await call({ action: "setFulfillmentStage", org: "club", orderId: "RS-1" });
-    ok("a step with no stage named is refused (400)", r.status === 400 && r.body.message === "Missing org, orderId, or stage");
+    ok("a step with no stage named is refused (400)", r.status === 400 && r.body.message === "Pick a shop, an order and a stage.");
     ok("the stage has its own date column and comes after QA/packed in the list of an order's dates",
       L.ORDER_DATE_FIELDS.indexOf("readyForPickupAt") === L.ORDER_DATE_FIELDS.indexOf("qaPackedAt") + 1 && L.ORDER_DATE_FIELDS.indexOf("readyForPickupAt") < L.ORDER_DATE_FIELDS.indexOf("deliveredAt"));
     ok("a whole set of dates with Ready for pickup before QA and packed is out of order",
@@ -274,7 +274,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     ok("one time for all that doesn't fit an order skips it, saying why",
       r.body.updated === 0 && r.body.errors[0] === "RB-5: can't mark readyForPickup — Ready for pickup can't be before it was QA'd and packed (Nov 10, 2026, 11:30 PM)" && sentTo("RB-5").length === 0);
     r = await call({ action: "bulkSetFulfillmentStage", org: "club", stage: "readyToGo", orderIds: ["RB-5"] });
-    ok("an unknown stage is still refused (400)", r.status === 400 && r.body.message === "Invalid stage");
+    ok("an unknown stage is still refused (400)", r.status === 400 && r.body.message === "That isn't one of the order stages.");
   }
 
   console.log("=== 5. Who may ===");
@@ -408,7 +408,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     await place("RR-E", { contact: "call 555-0100" });
     sql("UPDATE orders SET readyForPickupAt='2026-11-12T00:00:00.000Z' WHERE orderId='RR-E'");
     r = await call({ action: "resendEmail", which: "readyForPickup", org: "club", orderId: "RR-E" });
-    ok("an order without an email address is refused (400)", r.status === 400 && r.body.message === "No valid email address on file for this order");
+    ok("an order without an email address is refused (400)", r.status === 400 && r.body.message === "This order has no valid email address on file.");
     const n = sentTo("RR-1").length;
     r = await call({ action: "resendEmail", org: "club", orderId: "RR-1" });
     ok("without which: readyForPickup, Resend still sends the order-received email (not the pickup one)",

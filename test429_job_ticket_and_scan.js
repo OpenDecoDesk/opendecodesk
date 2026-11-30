@@ -322,7 +322,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     const own = decoRows(h3).find(x => x[0] === "Side");
     ok("the line's own uploaded design is listed with its file and its threads by name (a thread no longer on the list is skipped)", !!own && own[2] === "pat7.dst" && own[4] === "1. Example 1801 Red" && t.lines[0].lineDesigns[0].threadColors[1].threadId === 999);
     const r2 = await call({ action: "getJobTicket", orderId: "CLUB-1002", org: "band" });
-    ok("a ticket asked for under the wrong shop is not found", r2.status === 404 && r2.body.message === "Order not found");
+    ok("a ticket asked for under the wrong shop is not found", r2.status === 404 && r2.body.message === "That order wasn't found.");
   }
 
   console.log("\n=== Printing ===");
@@ -370,7 +370,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     afterprint();
     toasts.length = 0;
     const before = prints.length;
-    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !frames(w).length && prints.length === before && toasts.some(t => t.m === "Couldn't print the job ticket: Order not found" && t.err));
+    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !frames(w).length && prints.length === before && toasts.some(t => t.m === "Couldn't print the job ticket: That order wasn't found." && t.err));
     scripted.push({ action: "getJobTicket", body: { status: "ok" } });
     toasts.length = 0;
     await w.showJobTicket_("club", "CLUB-1001");
@@ -566,7 +566,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     await wait(() => !!q(".jt-choose"));
     q(".jt-choose .admin-pass-submit").click();
     await wait(() => text(q(".jt-choose-err")) !== ""); await idle();
-    ok("one ticket that can't be read: the window names the order and prints nothing", text(q(".jt-choose-err")) === "Couldn't read the job ticket for order CLUB-9999: Order not found. Nothing was printed." &&
+    ok("one ticket that can't be read: the window names the order and prints nothing", text(q(".jt-choose-err")) === "Couldn't read the job ticket for order CLUB-9999: That order wasn't found. Nothing was printed." &&
       prints.length === 3 && !frames(w).length && !q(".jt-choose .admin-pass-submit").disabled && text(q(".jt-choose-status")) === "");
     q(".jt-choose .admin-pass-cancel").click();
     ok("…Cancel closes it, nothing printed", (await pBad) === null && !q(".jt-choose") && prints.length === 3);

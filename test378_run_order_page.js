@@ -426,10 +426,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…says so, and the page is refreshed in place (same box, no Loading…)", toasts.some(t => t.m === "Transfer received." && !t.err) && of("getRunQueue").length === 1 && q("#roBody") === body0 && !/Loading/.test(text(q("#roBody"))));
   ok("…the card is ready now, with Mark made, and no longer waiting", !!card("T2", "dtf") && !!btn(card("T2", "dtf"), ".rtMake") && !btn(card("T2", "dtf"), ".rtRecv") && !/Waiting on/.test(text(card("T2", "dtf"))) && d1.q("SELECT transferReceivedAt t FROM order_items WHERE orderId='T2'")[0].t !== null);
   sent.length = 0; toasts.length = 0; asked.length = 0;
-  scripted.push({ action: "setTransfersApplied", status: 400, body: { status: "error", message: "Line item not found" } });
+  scripted.push({ action: "setTransfersApplied", status: 400, body: { status: "error", message: "That line wasn't found." } });
   btn(card("T3", "dtf"), ".rtApply").click();
   await wait(() => of("setTransfersApplied").length === 1); await lastIdle();
-  ok("a refused Mark transfers applied shows the reason and leaves the card", toasts.some(t => t.m === "Couldn't mark the transfers applied: Line item not found" && t.err) && !!card("T3", "dtf") && of("getRunQueue").length === 0);
+  ok("a refused Mark transfers applied shows the reason and leaves the card", toasts.some(t => t.m === "Couldn't mark the transfers applied: That line wasn't found." && t.err) && !!card("T3", "dtf") && of("getRunQueue").length === 0);
   sent.length = 0; toasts.length = 0; asked.length = 0;
   btn(card("T3", "dtf"), ".rtApply").click();
   await wait(() => of("setTransfersApplied").length === 1); await lastIdle();
@@ -463,11 +463,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await wait(() => of("setDecorationStarted").length === 1); await lastIdle();
   ok("Undo takes the start back", of("setDecorationStarted")[0].on === false && toasts.some(t => t.m === "Start undone.") && !!btn(card("S1", "screenprint"), ".roDecStart") && !btn(card("S1", "screenprint"), ".ro-started") && d1.q("SELECT decStartedAt t FROM order_items WHERE orderId='S1'")[0].t === null);
   sent.length = 0; toasts.length = 0;
-  scripted.push({ action: "setDecorationStarted", status: 400, body: { status: "error", message: "Line item not found" } });
+  scripted.push({ action: "setDecorationStarted", status: 400, body: { status: "error", message: "That line wasn't found." } });
   const startBtn = btn(card("S1", "screenprint"), ".roDecStart");
   startBtn.click();
   await wait(() => of("setDecorationStarted").length === 1); await lastIdle();
-  ok("a refused Start shows the reason, leaves the button usable and does not refresh", toasts.some(t => t.m === "Couldn't start it: Line item not found" && t.err) && startBtn.disabled === false && of("getRunQueue").length === 0 && !!card("S1", "screenprint"));
+  ok("a refused Start shows the reason, leaves the button usable and does not refresh", toasts.some(t => t.m === "Couldn't start it: That line wasn't found." && t.err) && startBtn.disabled === false && of("getRunQueue").length === 0 && !!card("S1", "screenprint"));
   sent.length = 0; toasts.length = 0; asked.length = 0;
   answer = false;
   btn(card("S1", "screenprint"), ".roDecMake").click();

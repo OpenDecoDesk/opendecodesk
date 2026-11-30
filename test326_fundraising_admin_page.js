@@ -658,7 +658,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   m.querySelector("#frpAccount").value = "2"; m.querySelector("#frpDate").value = "2999-01-01";
   await save();
   ok("the server refuses (a date in the future): its message is shown, the window stays, nothing is recorded",
-    pErr() === "The date can't be in the future" && !!modal() && of("recordFundraiserPayout").length === 1 && d1.q("SELECT COUNT(*) AS n FROM expenses WHERE fundraiserOrgId = 'club'")[0].n === 1);
+    pErr() === "The date can't be in the future." && !!modal() && of("recordFundraiserPayout").length === 1 && d1.q("SELECT COUNT(*) AS n FROM expenses WHERE fundraiserOrgId = 'club'")[0].n === 1);
   ok("…and Save payout can be pressed again", m.querySelector("#frpSave").disabled === false && m.querySelector("#frpSave").textContent === "Save payout");
   scripted.push({ action: "recordFundraiserPayout", status: 500, body: { status: "error" } });
   reset(); await save();

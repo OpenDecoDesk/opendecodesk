@@ -279,7 +279,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("a count typed by hand is not written over by the design's", pm().querySelector('[data-qt-f="stitches"]').value === "5000");
   await closeModal();
   await openProduct();
-  scripted = { action: "getDesign", status: 404, body: { status: "error", message: "Design not found" } };
+  scripted = { action: "getDesign", status: 404, body: { status: "error", message: "That design wasn't found." } };
   reset(); choose("#qtProd", "patch"); click('[data-qt-deco="stitch"]'); await wait(() => of("getDesign").length === 1); await pause(30);
   ok("a design that can't be read gives an empty count, with no complaint", pm().querySelector('[data-qt-f="stitches"]').value === "" && !toasts.length && !note());
   choose("#qtProd", "mug"); choose("#qtProd", "patch"); await pause(30);

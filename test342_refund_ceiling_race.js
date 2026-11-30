@@ -74,7 +74,7 @@ const TAKEN = "Another refund was recorded first; reload the order to see it.";
   ok("the same Save sent twice at once (a double click): one refund, the other is its duplicate, not a 409",
     rs.every(r => r.status === 200) && rs.filter(r => r.body.duplicate === true).length === 1 && refunds("R-4").length === 1 && audits("R-4") === 1);
   const r5 = await call({ action: "recordRefund", orderId: "R-4", amount: 5, method: "venmo", requestId: "later-save-0008" });
-  ok("a later refund once the money is all given back is refused before anything is written (400, as before)", r5.status === 400 && /can't exceed/.test(r5.body.message) && refunds("R-4").length === 1);
+  ok("a later refund once the money is all given back is refused before anything is written (400, as before)", r5.status === 400 && /can't be more than/.test(r5.body.message) && refunds("R-4").length === 1);
 
   console.log("\n=== A cancelled line's Record refund, and both kinds together ===");
   await mk("L-1");

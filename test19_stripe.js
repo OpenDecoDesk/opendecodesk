@@ -364,7 +364,7 @@ function makeGsMock(calls){ return async (url, opts) => {
   const errData2 = JSON.parse(await co2e.text());
   console.log("Returns an error:", errData2.status === "error");
   console.log("Does NOT leak the raw session object/internal field to the client:", !errData2.message.includes("internal_debug_field"));
-  console.log("Uses a bounded, generic fallback message instead:", errData2.message.includes("Unknown Stripe error"));
+  console.log("Uses a bounded, generic fallback message instead:", errData2.message.includes("Stripe gave an error without details"));
 
   console.log("\n=== Stripe takes the request and never answers: given up on after the time limit (code review #103) ===");
   {
@@ -381,7 +381,7 @@ function makeGsMock(calls){ return async (url, opts) => {
     });
     const hungData = JSON.parse(await hung.text());
     console.log("Pay by card: the customer gets the usual 'couldn't reach Stripe' answer after the limit, not a page that never loads:",
-      asked === 1 && hungData.status === "error" && /Couldn't reach Stripe/.test(hungData.message) && Date.now() - t0 < 2000);
+      asked === 1 && hungData.status === "error" && /Stripe couldn't be reached/.test(hungData.message) && Date.now() - t0 < 2000);
     const read19 = (f) => fs.readFileSync(__dirname + "/" + f, "utf8");
     const copy = (src) => { const i = src.indexOf("function fetchWithTimeout("); return src.slice(i, src.indexOf("\n}\n", i) + 2); };
     const httpCopy = copy(read19("functions/_lib/http.js"));

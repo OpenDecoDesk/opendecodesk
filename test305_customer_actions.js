@@ -17,7 +17,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const keys = (o) => Object.keys(o || {}).sort().join(",");
 const forbidden = (r) => r.status === 403 && r.body && r.body.status === "error" && r.body.code === "forbidden";
 const refused = (r, status, message) => r.status === status && r.body && r.body.status === "error" && r.body.message === message;
-const NOT_VALID = "That customer isn't valid.", NOT_FOUND = "Customer not found", PICK = "That customer isn't valid. Pick one from the list.",
+const NOT_VALID = "That customer isn't valid.", NOT_FOUND = "That customer wasn't found.", PICK = "That customer isn't valid. Pick one from the list.",
   MERGED = "That customer was merged into another one. Open that one instead.", ROLE = "Your role can't do this. Ask an admin.",
   NOT_READY = "Customers aren't ready yet: the database is still being updated. Try again in a minute.";
 const SIX = ["listCustomers", "getCustomer", "saveCustomer", "setCustomerArchived", "mergeCustomers", "setOrderCustomer"];
@@ -428,12 +428,12 @@ const ordersJs = read("functions/api/orders.js");
     const log = auditCount();
     const badOrders = [];
     for (const v of [undefined, null, "", 12345, "O 2", "O-2!", "x".repeat(65), ["O-2"]]) badOrders.push(await call({ action: "setOrderCustomer", orderId: v, customerId: patId }, staff));
-    ok("no order number, or one that isn't an order number: 400 \"Invalid order ID\"", badOrders.every(x => refused(x, 400, "Invalid order ID")));
+    ok("no order number, or one that isn't an order number: 400 \"Invalid order ID\"", badOrders.every(x => refused(x, 400, "That isn't an order number.")));
     const badIds = [];
     for (const v of ["abc", 0, -1, 1.5, true, false, [patId], { id: patId }]) badIds.push(await call({ action: "setOrderCustomer", orderId: "O-2", customerId: v }, staff));
     ok("a customerId that isn't a whole number above zero: 400 \"That customer isn't valid. Pick one from the list.\"", badIds.every(x => refused(x, 400, PICK)) && orderRow("O-2").customerId === null);
-    ok("an order nobody placed: 404 \"Order not found\"", refused(await call({ action: "setOrderCustomer", orderId: "NO-SUCH", customerId: patId }, staff), 404, "Order not found") &&
-      refused(await call({ action: "setOrderCustomer", orderId: "NO-SUCH", customerId: null }, staff), 404, "Order not found"));
+    ok("an order nobody placed: 404 \"Order not found\"", refused(await call({ action: "setOrderCustomer", orderId: "NO-SUCH", customerId: patId }, staff), 404, "That order wasn't found.") &&
+      refused(await call({ action: "setOrderCustomer", orderId: "NO-SUCH", customerId: null }, staff), 404, "That order wasn't found."));
     ok("a customer nobody has: 404 \"Customer not found\"", refused(await call({ action: "setOrderCustomer", orderId: "O-2", customerId: 987654 }, staff), 404, NOT_FOUND) && orderRow("O-2").customerId === null);
     const mergedId = q("SELECT id FROM customers WHERE mergedIntoId IS NOT NULL")[0].id;
     ok("a customer that was merged into another: 400 saying to open that one", refused(await call({ action: "setOrderCustomer", orderId: "O-2", customerId: mergedId }, staff), 400, MERGED) && orderRow("O-2").customerId === null);

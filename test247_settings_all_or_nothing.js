@@ -239,7 +239,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     r = await call({ action: "updateSalesTaxSettings", ratePercent: 6, jurisdiction: "pa" });
     ok("updateSalesTaxSettings", r.status === 200 && r.body.salesTax.rateBps === 600 && r.body.salesTax.jurisdiction === "PA" && Array.isArray(r.body.belowTarget));
     r = await call({ action: "updateSalesTaxSettings", ratePercent: 6, jurisdiction: "Penn" });
-    ok("…and its refusal", r.status === 400 && r.body.message === "Jurisdiction must be a 2-letter state code");
+    ok("…and its refusal", r.status === 400 && r.body.message === "The state must be a 2-letter state code, like NY.");
     r = await call({ action: "updateAccountingSettings", saleDate: "shipped" });
     ok("updateAccountingSettings", r.status === 200 && (await L.getAccountingSettings(d1)).saleDate === "shipped");
     r = await call({ action: "updateAccountingSettings", saleDate: "never" });

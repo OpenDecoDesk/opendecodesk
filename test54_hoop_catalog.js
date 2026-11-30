@@ -46,7 +46,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   let r = await call({ action: "listHoops" });
   console.log("listHoops action:", r.status === 200 && r.body.hoops.length === 1);
   r = await call({ action: "saveHoop", hoop: { name: "" } });
-  console.log("name required:", r.status === 400 && /required/.test(r.body.message));
+  console.log("name required:", r.status === 400 && /Enter a name/.test(r.body.message));
   r = await call({ action: "saveHoop", hoop: { name: "6in Oval", widthMm: "150", heightMm: "90", isCapFrame: false, notes: "", sortOrder: 2 } });
   console.log("valid hoop created via the API:", r.status === 200 && !!r.body.id);
   const ovalId = r.body.id;

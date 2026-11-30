@@ -28,7 +28,7 @@ async function load(url, catalog){
 const reply = (status, body) => async () => ({ ok: status < 400, status, json: async () => body });
 
 (async () => {
-  let s = await load("https://shop.example.com/", reply(503, { status: "error", message: "Catalog temporarily unavailable" }));
+  let s = await load("https://shop.example.com/", reply(503, { status: "error", message: "The catalog isn't available right now. Try again in a minute." }));
   ok("a 503 from the catalog shows 'We couldn't load this page'", /We couldn't load this page/.test(s.text));
   ok("…not the 'link may be mistyped' page", !/mistyped|Looking for your organization/.test(s.text));
   const btn = s.d.getElementById("loadErrorRetry");
@@ -44,12 +44,12 @@ const reply = (status, body) => async () => ({ ok: status < 400, status, json: a
   s = await load("https://admin.example.com/", reply(500, {}));
   ok("on the admin address a passing error shows the retry page, not the public 'not found' page", /We couldn't load this page/.test(s.text) && !/mistyped/.test(s.text));
 
-  s = await load("https://nowhere.example.com/", reply(404, { status: "error", message: "Unrecognized host", business }));
+  s = await load("https://nowhere.example.com/", reply(404, { status: "error", message: "This web address isn't a shop here.", business }));
   ok("the server's real 'unknown host' (404) still shows the generic page", /Looking for your organization/.test(s.text) && !s.d.getElementById("loadErrorRetry"));
   ok("…with the business's name from that reply", /Pine Hollow Stitch Co/.test(s.text));
 
-  s = await load("https://nowhere.example.com/", reply(200, { status: "error", message: "Unknown org", business }));
-  ok("an 'Unknown org' answer still shows the generic page", /Looking for your organization/.test(s.text));
+  s = await load("https://nowhere.example.com/", reply(200, { status: "error", message: "That shop wasn't found.", business }));
+  ok("an 'That shop wasn\'t found.' answer still shows the generic page", /Looking for your organization/.test(s.text));
 
   s = await load("https://shop.example.com/?verify=tok999", reply(503, {}));
   ok("a design-approval link still opens its own page when the catalog is down", /invalid or has expired/.test(s.text) && !/We couldn't load this page/.test(s.text));

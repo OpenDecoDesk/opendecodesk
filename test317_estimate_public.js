@@ -125,10 +125,10 @@ const quietly = async (fn) => { console.error = (...a) => logged.push(a.map(Stri
     const wctx = () => ({ waitUntil: () => {}, passThroughOnException() {} });
     let r = await w.handleRequest(new Request("https://club.example.com/api/estimate?token=x"), {}, wctx());
     let b = await r.json();
-    ok("GET /api/estimate through the Worker reaches the handler (no database here: its own 500, \"Server misconfigured\")", r.status === 500 && b.message === "Server misconfigured");
+    ok("GET /api/estimate through the Worker reaches the handler (no database here: its own 500, \"Server misconfigured\")", r.status === 500 && b.message === "The server isn't set up correctly.");
     r = await w.handleRequest(new Request("https://club.example.com/api/estimate", { method: "POST", body: "{}" }), {}, wctx());
     b = await r.json();
-    ok("POST /api/estimate through the Worker reaches the POST handler the same way", r.status === 500 && b.message === "Server misconfigured");
+    ok("POST /api/estimate through the Worker reaches the POST handler the same way", r.status === 500 && b.message === "The server isn't set up correctly.");
     r = await w.handleRequest(new Request("https://club.example.com/api/estimate", { method: "PUT", body: "{}" }), {}, wctx());
     ok("any other method is 405", r.status === 405);
   }
@@ -249,13 +249,13 @@ const quietly = async (fn) => { console.error = (...a) => logged.push(a.map(Stri
   // ==============================================================================================================
   console.log("=== POST: requests refused before anything changes ===");
   r = await post("not json");
-  ok("a body that isn't JSON: 400 \"Invalid JSON\"", r.status === 400 && r.body.message === "Invalid JSON");
+  ok("a body that isn't JSON: 400 \"Invalid JSON\"", r.status === 400 && r.body.message === "The request couldn't be read.");
   ok("a bad token: 404 \"This quote link isn't valid.\"", bad(await post({ token: "nope", action: "accept" })));
   ok("no token: the same 404", bad(await post({ action: "accept" })));
   r = await post({ token: A.token, action: "decline" });
-  ok("an action other than accept or changes: 400 \"Unknown action\"", r.status === 400 && r.body.message === "Unknown action");
+  ok("an action other than accept or changes: 400 \"Unknown action\"", r.status === 400 && r.body.message === "That action isn't recognized.");
   r = await post({ token: A.token });
-  ok("no action: the same 400", r.status === 400 && r.body.message === "Unknown action");
+  ok("no action: the same 400", r.status === 400 && r.body.message === "That action isn't recognized.");
   r = await post({ token: A.token, action: "changes", note: "x".repeat(2001) });
   ok("a note over 2,000 characters: 400, in a plain sentence", r.status === 400 && r.body.message === "Please keep your message under 2,000 characters.");
   r = await post({ token: A.token, action: "accept", note: "y".repeat(2001) });

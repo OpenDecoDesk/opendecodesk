@@ -59,7 +59,7 @@ const notNearTheEndOf = async (windowSeconds, margin) => {
   ok("…none of which is a guess: nothing is counted", counted("rl:admin_auth:%") === 0 && counted("rl:admin_pw_user:%") === 0);
   const failuresBefore = A.d1.q("SELECT count(*) n FROM failed_admin_logins")[0].n;
   r = await send({ current: "not sam's password" });
-  ok("with a wrong password, a right code is refused", r.status === 401 && r.body.code === "wrong_password" && /current password is not right/.test(r.body.message) && off("sam@example.test"));
+  ok("with a wrong password, a right code is refused", r.status === 401 && r.body.code === "wrong_password" && /current password isn't right/.test(r.body.message) && off("sam@example.test"));
   ok("…and counted: against this address's failed sign-ins and this user's own budget", counted("rl:admin_auth:%") === 1 && counted("rl:admin_pw_user:user:" + A.user("sam@example.test").id + ":%") === 1);
   ok("…and recorded for the owner's security alert", A.d1.q("SELECT count(*) n FROM failed_admin_logins")[0].n === failuresBefore + 1);
   ok("another user's password is a wrong password", (await send({ current: QUINN_PW })).status === 401 && off("sam@example.test"));

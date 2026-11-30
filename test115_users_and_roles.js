@@ -316,8 +316,8 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   f = await acct({}, { ok: true, json: async () => ({ status: "ok", pending: "2fa" }) }, "0");
   ok("…an owner who kept their password is not signed out, sends no password, and goes on to whatever is next", f.out.signedOut === 0 && !("next" in f.calls[0][1]) && f.out.done === "2fa");
   const chg = (over, reply) => runForm("submitChangePassword", "// Settings → Two-step sign-in: your own two-step", Object.assign({ pwError: { textContent: "" }, pwSubmit: { disabled: false }, pwCurrent: "temp-pass-word", pwNext: "long enough pass", pwAgain: "long enough pass" }, over), reply);
-  f = await chg({}, { ok: false, json: async () => ({ status: "error", message: "The current password is not right." }) });
-  ok("changing a password: a refusal is shown and the user stays signed in", /not right/.test(f.els.pwError.textContent) && f.out.signedOut === 0 && f.els.pwSubmit.disabled === false);
+  f = await chg({}, { ok: false, json: async () => ({ status: "error", message: "The current password isn't right." }) });
+  ok("changing a password: a refusal is shown and the user stays signed in", /isn't right/.test(f.els.pwError.textContent) && f.out.signedOut === 0 && f.els.pwSubmit.disabled === false);
   f = await chg({}, { ok: true, json: async () => ({ status: "ok", signInAgain: true }) });
   ok("…success signs out, for a fresh sign-in with the new password", f.out.signedOut === 1 && /Sign in with the new one/.test(f.out.toast));
   // What a user can't use isn't shown at all: no menu entry, no link, no button.

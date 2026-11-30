@@ -641,9 +641,9 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
   ok("one item gone: “…doesn't sell it now: gone.” and “Reordered from <the order asked>”", /Left out because the shop doesn't sell it now: gone\./.test(text(form().querySelector("#lsReorderNote"))) && text(form().querySelector("#lsReorderNote")).startsWith(`Reordered from ${oNoRec}.`));
   await closeSale(done);
   reset();
-  scripted = [{ action: "getOrderForReorder", status: 404, body: { status: "error", message: "Order not found" } }];
+  scripted = [{ action: "getOrderForReorder", status: 404, body: { status: "error", message: "That order wasn't found." } }];
   await w.adminReorderOrder_("club", oNoRec); await idle();
-  ok("an order the server can't find: toast “Couldn't load that order to reorder it: Order not found”, no window", lastToast().m === "Couldn't load that order to reorder it: Order not found" && lastToast().err && !form());
+  ok("an order the server can't find: toast “Couldn't load that order to reorder it: Order not found”, no window", lastToast().m === "Couldn't load that order to reorder it: That order wasn't found." && lastToast().err && !form());
   scripted = [{ action: "getOrderForReorder", body: { status: "ok" } }];
   await w.adminReorderOrder_("club", oNoRec); await idle();
   ok("an answer with no lines: “…: Nothing to reorder.”", lastToast().m === "Couldn't load that order to reorder it: Nothing to reorder." && !form());

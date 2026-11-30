@@ -177,7 +177,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("nothing to change: \"Everything already matches Stripe.\"", lastToast().m === "Everything already matches Stripe.");
   reset();
   await w.backfillStripeFees(btn);
-  ok("the real server with no Stripe key: its message, as a problem, and the button back", actions().join() === "backfillStripeFees" && lastToast().m === "Couldn't look up the fees: Stripe not configured" && lastToast().err &&
+  ok("the real server with no Stripe key: its message, as a problem, and the button back", actions().join() === "backfillStripeFees" && lastToast().m === "Couldn't look up the fees: Stripe isn't set up." && lastToast().err &&
     !btn.disabled && btn.textContent === "Sync Stripe fees & dates");
 
   console.log("\n=== Home: open orders (drawOpenOrdersDashboard_) ===");
@@ -237,7 +237,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   autoConfirm(w, (msg) => /Set the stitch count\?/.test(msg) ? "800" : true);
   sb.dataset.vid = "999999";
   await w.setVersionStitches_(sb);
-  ok("a version that's gone: the server's message, as a problem", /not found/i.test(lastToast().m) && lastToast().err);
+  ok("a version that's gone: the server's message, as a problem", /wasn't found/i.test(lastToast().m) && lastToast().err);
   autoConfirm(w, () => true);
 
   console.log("\n=== A line's files (showOrderItemFilesModal_) ===");

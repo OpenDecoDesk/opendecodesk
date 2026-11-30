@@ -67,10 +67,10 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   console.log("listed in numeric weight order (30, 40, 60, 120 — not text order):", sizes.map(z => z.weight).join(",") === "30,40,60,120");
   let threw = "";
   try { await lib.saveNeedleSize(d1, { weight: "", needleSize: "75/11" }); } catch (e) { threw = e.message; }
-  console.log("a weight is required:", /weight is required/i.test(threw));
+  console.log("a weight is required:", /Enter the thread weight/i.test(threw));
   threw = "";
   try { await lib.saveNeedleSize(d1, { weight: "50", needleSize: " " }); } catch (e) { threw = e.message; }
-  console.log("a needle size is required:", /size is required/i.test(threw));
+  console.log("a needle size is required:", /Enter the needle size/i.test(threw));
   await lib.deleteNeedleSize(d1, "120 wt");
   await lib.deleteNeedleSize(d1, "30");
   await lib.saveNeedleSize(d1, { weight: "40", needleSize: "75/11" });
@@ -88,7 +88,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   console.log("a duplicate name is refused, whatever its case:", /already a needle type/i.test(threw) && (await lib.listNeedleTypes(d1)).length === 3);
   threw = "";
   try { await lib.saveNeedleType(d1, { name: "  " }); } catch (e) { threw = e.message; }
-  console.log("a name is required:", /name is required/i.test(threw));
+  console.log("a name is required:", /Enter the needle type's name/i.test(threw));
 
   console.log("\n=== Blanks carry a needle type ===");
   const teeId = (await lib.createBlank(d1, { name: "Gildan 5000", brand: "Gildan", productType: "shirt", needleTypeId: ballpoint,
@@ -123,7 +123,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   r = await call({ action: "saveNeedleSize", needleSize: { weight: "30", needleSize: "90/14" } });
   console.log("saveNeedleSize answers with the updated lists:", r.status === 200 && r.body.needleSizes.some(z => z.weight === "30" && z.needleSize === "90/14") && Array.isArray(r.body.needleTypes));
   r = await call({ action: "saveNeedleSize", needleSize: { weight: "30", needleSize: "" } });
-  console.log("a blank size is refused (400):", r.status === 400 && /size is required/i.test(r.body.message));
+  console.log("a blank size is refused (400):", r.status === 400 && /Enter the needle size/i.test(r.body.message));
   r = await call({ action: "deleteNeedleSize", weight: "30" });
   console.log("deleteNeedleSize removes it:", r.status === 200 && !r.body.needleSizes.some(z => z.weight === "30"));
   r = await call({ action: "saveNeedleType", needleType: { name: "Sharp" } });

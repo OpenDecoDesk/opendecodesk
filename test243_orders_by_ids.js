@@ -70,9 +70,9 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   r = await call({ action: "getOrdersByIds", org: "acme", orderIds: Array.from({ length: max }, (_, i) => i === 0 ? "A1" : "X" + i) });
   ok(`${max} ids (the most one request takes) are answered`, r.status === 200 && ids(r) === "A1" && r.body.max === max);
   r = await call({ action: "getOrdersByIds", org: "acme", orderIds: Array.from({ length: max + 1 }, (_, i) => "X" + i) });
-  ok(`${max + 1} ids are refused, saying the limit`, r.status === 400 && new RegExp("max " + max).test(r.body.message) && !r.body.orders);
+  ok(`${max + 1} ids are refused, saying the limit`, r.status === 400 && new RegExp("up to " + max + "\\b").test(r.body.message) && !r.body.orders);
   r = await call({ action: "getOrdersByIds", org: "acme", orderIds: ["A1", "bad id'"] });
-  ok("an id that isn't an order id is refused", r.status === 400 && /Invalid order ID/.test(r.body.message));
+  ok("an id that isn't an order id is refused", r.status === 400 && /isn't an order number/.test(r.body.message));
   r = await call({ action: "getOrdersByIds", org: "acme", orderIds: ["A1", 7] });
   ok("…so is one that isn't text", r.status === 400);
   r = await call({ action: "getOrdersByIds", org: "acme", orderIds: [] });

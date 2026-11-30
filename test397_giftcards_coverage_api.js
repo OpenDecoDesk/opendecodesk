@@ -376,12 +376,12 @@ const stmt = (first, all) => { const s = { bind: () => s, first: async () => (ty
     r = await withHooks({ revealGiftCardCode: async () => ({ code: gc.code }) }, () => admin({ action: "revealGiftCardCode", id: gc.id }));
     ok("Show, with the number read back as an object: the number in groups", r.status === 200 && r.body.code === gc.code.replace(/(.{4})(?=.)/g, "$1-"));
     r = await withHooks({ revealGiftCardCode: async () => null }, () => admin({ action: "revealGiftCardCode", id: gc.id }));
-    ok("…with no number to read: 404 \"Gift card not found\"", refused(r, 404, "Gift card not found"));
+    ok("…with no number to read: 404 \"Gift card not found\"", refused(r, 404, "That gift card wasn't found."));
     r = await withHooks({ revealGiftCardCode: async () => "--" }, () => admin({ action: "revealGiftCardCode", id: gc.id }));
     ok("…a stored number that isn't one is shown as it is", r.status === 200 && r.body.code === "--");
 
     r = await withHooks({ issueGiftCard: async () => null }, () => admin({ action: "issueGiftCard", amountCents: 1000 }));
-    ok("Issue with no answer from the database: 400 \"Couldn't make the gift card. Try again.\"", refused(r, 400, "Couldn't make the gift card. Try again."));
+    ok("Issue with no answer from the database: 400 \"Couldn't make the gift card. Try again.\"", refused(r, 400, "The gift card wasn't made. Try again."));
     r = await withHooks({ issueGiftCard: async (real, ...x) => { const m = await real(...x); delete m.code; return m; } }, () => admin({ action: "issueGiftCard", amountCents: 1000 }));
     ok("Issue whose number doesn't come back: the card, and an empty number (never \"undefined\")", r.status === 200 && r.body.card && r.body.code === "");
     globalThis.__actor397 = "";
@@ -409,7 +409,7 @@ const stmt = (first, all) => { const s = { bind: () => s, first: async () => (ty
     r = await withHooks({ revealGiftCardCode: async () => ({ code: sold.code }) }, () => admin({ action: "resendGiftCard", id: sold.id }));
     ok("…with the number read back as an object: sent", r.status === 200 && r.body.emailSent === true);
     r = await withHooks({ revealGiftCardCode: async () => "" }, () => admin({ action: "resendGiftCard", id: sold.id }));
-    ok("…with no number to read: 404 \"Gift card not found\"", refused(r, 404, "Gift card not found"));
+    ok("…with no number to read: 404 \"Gift card not found\"", refused(r, 404, "That gift card wasn't found."));
 
     ok("Adjust with no note: 400 \"Say why the balance is changing.\"", refused(await admin({ action: "adjustGiftCard", id: gc.id, deltaCents: 500 }), 400, "Say why the balance is changing."));
     r = await withHooks({ adjustGiftCard: async () => ({ ok: false, reason: "The card changed (test)." }) }, () => admin({ action: "adjustGiftCard", id: gc.id, deltaCents: 500, note: "Goodwill" }));
@@ -417,7 +417,7 @@ const stmt = (first, all) => { const s = { bind: () => s, first: async () => (ty
     r = await withHooks({ adjustGiftCard: async () => ({ ok: false, error: "Card store locked (test)" }) }, () => admin({ action: "adjustGiftCard", id: gc.id, deltaCents: 500, note: "Goodwill" }));
     const rAdjNone = await withHooks({ adjustGiftCard: async () => null }, () => admin({ action: "adjustGiftCard", id: gc.id, deltaCents: 500, note: "Goodwill" }));
     ok("…refused with an error: its reason; no answer: \"Couldn't change the balance. Try again.\"", refused(r, 409, "Card store locked (test)") &&
-      refused(rAdjNone, 409, "Couldn't change the balance. Try again.") && q1("SELECT balanceCents FROM gift_cards WHERE id = ?", gc.id).balanceCents === 4000);
+      refused(rAdjNone, 409, "The balance wasn't changed. Try again.") && q1("SELECT balanceCents FROM gift_cards WHERE id = ?", gc.id).balanceCents === 4000);
     let reads = 0;
     r = await withHooks({ getGiftCard: async (real, ...x) => (++reads === 2 ? null : real(...x)) }, () => admin({ action: "adjustGiftCard", id: gc.id, deltaCents: 500, note: "Goodwill" }));
     ok("Adjust whose card can't be read back afterwards: ok with nothing more, and the balance moved", r.status === 200 && same(r.body, { status: "ok" }) &&
@@ -427,7 +427,7 @@ const stmt = (first, all) => { const s = { bind: () => s, first: async () => (ty
     const rVoidErr = await withHooks({ voidGiftCard: async () => ({ error: "Card store locked (test)" }) }, () => admin({ action: "voidGiftCard", id: gc.id, note: "Lost" }));
     ok("Void refused by the database: 409 with its reason, given as a reason or as an error", refused(r, 409, "The card changed (test).") && refused(rVoidErr, 409, "Card store locked (test)"));
     r = await withHooks({ voidGiftCard: async () => null }, () => admin({ action: "voidGiftCard", id: gc.id, note: "Lost" }));
-    ok("Void with no answer: 409 \"Couldn't void the card. Try again.\" and the card stays active", refused(r, 409, "Couldn't void the card. Try again.") &&
+    ok("Void with no answer: 409 \"Couldn't void the card. Try again.\" and the card stays active", refused(r, 409, "The card wasn't voided. Try again.") &&
       q1("SELECT status FROM gift_cards WHERE id = ?", gc.id).status === "active");
 
     r = await admin({ action: "giftCardTotals", dateFrom: "0000-01-01", dateTo: "2099-12-31" });
@@ -453,11 +453,11 @@ const stmt = (first, all) => { const s = { bind: () => s, first: async () => (ty
     // Putting money back on a card.
     const gp = q1("SELECT id FROM order_payments WHERE orderId = 'ACME-8200' AND giftCardId IS NOT NULL AND voidedAt IS NULL");
     r = await withHooks({ getOrderPaymentById: async (real, ...x) => ({ ...(await real(...x)), orderId: "ACME-0404" }) }, () => admin({ action: "refundToGiftCard", paymentId: gp.id, amount: 1 }));
-    ok("refundToGiftCard for a payment whose order is gone: 404 \"Order not found\"", refused(r, 404, "Order not found"));
+    ok("refundToGiftCard for a payment whose order is gone: 404 \"Order not found\"", refused(r, 404, "That order wasn't found."));
     r = await withHooks({ refundToGiftCard: async () => ({ ok: false, error: "Card store locked (test)" }) }, () => admin({ action: "refundToGiftCard", paymentId: gp.id, amount: 1 }));
     const rNo = await withHooks({ refundToGiftCard: async () => null }, () => admin({ action: "refundToGiftCard", paymentId: gp.id, amount: 1 }));
     ok("…refused with an error: 409 and its reason; no answer: \"Couldn't put the money back on the card. Try again.\"", refused(r, 409, "Card store locked (test)") &&
-      refused(rNo, 409, "Couldn't put the money back on the card. Try again."));
+      refused(rNo, 409, "The money wasn't put back on the card. Try again."));
   }
 
   console.log("\n=== The two settings, and their Global settings sections ===");

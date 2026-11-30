@@ -122,7 +122,7 @@ const addMonths = (ymd, n) => { const [y, m] = ymd.split("-").map(Number); const
   console.log("a first date more than a year ahead:", await refuse({ startDate: addDays(today, 400) }, /year/));
   console.log("a Depreciation category:", await refuse({ categoryId: depreciation }, /Capital equipment/));
   console.log("a refund:", await refuse({ refund: true }, /refund/));
-  console.log("no amount / no description / no account:", !!(await refuse({ amount: 0 }, /Amount/) && await refuse({ description: " " }, /Description/) && await refuse({ accountId: 0 }, /account/)));
+  console.log("no amount / no description / no account:", !!(await refuse({ amount: 0 }, /amount/) && await refuse({ description: " " }, /description/) && await refuse({ accountId: 0 }, /account/)));
   console.log("a vendor that isn't on the vendor list:", await refuse({ vendor: "Nobody Inc" }, /list/));
   const lastMonth = addMonths(firstOfMonth, -1).slice(0, 7);
   await call({ action: "closePeriod", month: lastMonth });

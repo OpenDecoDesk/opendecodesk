@@ -161,7 +161,7 @@ const setRaw = (d1, key, value) => d1._raw.exec(`INSERT OR REPLACE INTO global_s
 
     T.me = olive;
     let r = await call({ action: "saveServiceKey", serviceKey: "shippo_test_key_for_stub_01", password: PW });
-    ok("no service named: 400 unknown service, nothing called", r.status === 400 && /Unknown service/.test(r.body.message) && nothingCalled());
+    ok("no service named: 400 unknown service, nothing called", r.status === 400 && /That service isn't recognized/.test(r.body.message) && nothingCalled());
 
     T.me = null;
     r = await call({ action: "saveServiceKey", service: "shippo", serviceKey: "shippo_test_key_for_stub_01", password: PW });
@@ -214,7 +214,7 @@ const setRaw = (d1, key, value) => d1._raw.exec(`INSERT OR REPLACE INTO global_s
     console.error = () => {};
     r = await call({ action: "saveServiceKey", service: "shippo", serviceKey: "shippo_test_key_for_stub_01", password: PW });
     console.error = errLog;
-    ok("an unexpected error: 502, a plain message, audited as unexpected", r.status === 502 && /Couldn't reach the service/.test(r.body.message) &&
+    ok("an unexpected error: 502, a plain message, audited as unexpected", r.status === 502 && /The service couldn't be reached/.test(r.body.message) &&
       audits(d1, "settings.service_key_failed").pop().code === "unexpected");
     T.saveThrows = null;
     const before = T.saveCalls.length;

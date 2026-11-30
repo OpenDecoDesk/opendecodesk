@@ -183,8 +183,8 @@ const row = (m) => KEYS.map(k => m[k]);
   for (const who of ["admin", "manager", "staff", "production", "nobody"]) codes.push((await api({ action: "getGiftCardLiability", dateFrom: "2026-01-01", dateTo: "2026-01-31" }, who)).status);
   ok("who may read it (the Gift cards permission at Read): Admin, Manager and Back office yes, Production and nobody 403", same(codes, [200, 200, 200, 403, 403]));
   for (const [b, msg] of [
-    [{ dateFrom: "2026-01-01" }, "Invalid date range — expected YYYY-MM-DD"],
-    [{ dateFrom: "01/01/2026", dateTo: "2026-01-31" }, "Invalid date range — expected YYYY-MM-DD"],
+    [{ dateFrom: "2026-01-01" }, "The dates must be like 2026-12-31."],
+    [{ dateFrom: "01/01/2026", dateTo: "2026-01-31" }, "The dates must be like 2026-12-31."],
     [{ dateFrom: "2026-02-01", dateTo: "2026-01-31" }, "The start date is after the end date."],
     [{ dateFrom: "2024-01-01", dateTo: "2027-01-01" }, "Pick at most three years."],
     [{ dateFrom: "2023-06-15", dateTo: "2026-06-15" }, "Pick at most three years."],

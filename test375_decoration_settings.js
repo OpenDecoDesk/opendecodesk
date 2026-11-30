@@ -75,10 +75,10 @@ const ROLES = {
   auditCosts: role("auditCosts", { "reports.audit": "read", "costs.view": "read" }),
 };
 const ALL_TYPES = ["embroidery", "dtf", "screenprint", "vinyl", "dtg", "sublimation"];
-const MSG_NONE = "Tick at least one decoration type";
+const MSG_NONE = "Tick at least one decoration type.";
 const MSG_ROLE = "Your role can't do this. Ask an admin.";
 const MSG_NOT_SAVED = "Nothing was saved: the database didn't take the change. Try again.";
-const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try again.";
+const MSG_AUDIT = "The audit log couldn't be written, so nothing was changed. Try again.";
 
 (async () => {
   const d1 = await freshDb();
@@ -163,13 +163,13 @@ const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try ag
       ok(`${what} is refused with "${MSG_NONE}", in words a person can be shown`, !!e && e.message === MSG_NONE && e.userFacing === true);
     }
     let e = await err(() => L.setDecorationTypes(t, ["dtf", "paint"]));
-    ok("an unknown type is refused by name: Unknown decoration type: paint", !!e && e.message === "Unknown decoration type: paint" && e.userFacing === true);
+    ok("an unknown type is refused by name: That isn't a decoration type: paint", !!e && e.message === "That isn't a decoration type: paint" && e.userFacing === true);
     e = await err(() => L.setDecorationTypes(t, ["x".repeat(80)]));
-    ok("…a long name is cut to 40 characters in the sentence", !!e && e.message === "Unknown decoration type: " + "x".repeat(40));
+    ok("…a long name is cut to 40 characters in the sentence", !!e && e.message === "That isn't a decoration type: " + "x".repeat(40));
     e = await err(() => L.setDecorationTypes(t, ["Embroidery"]));
-    ok("…keys are exact: capital letters aren't a type", !!e && e.message === "Unknown decoration type: Embroidery");
+    ok("…keys are exact: capital letters aren't a type", !!e && e.message === "That isn't a decoration type: Embroidery");
     e = await err(() => L.setDecorationTypes(t, ["dtf", 7]));
-    ok("…a number in the list isn't a type either", !!e && e.message === "Unknown decoration type: 7");
+    ok("…a number in the list isn't a type either", !!e && e.message === "That isn't a decoration type: 7");
     ok("none of those refusals saved anything or moved the catalog version", rowOf("decorationTypes") === undefined && rowOf("catalogVersion") === undefined);
     const v0 = version();
     const got = await L.setDecorationTypes(t, ["dtg", "embroidery", "dtg", "vinyl"]);
@@ -190,7 +190,7 @@ const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try ag
     const err = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
     for (const [what, arg] of [["null", null], ["a list", [1]], ["text", "dtf"], ["a number", 4]]) {
       const e = await err(() => L.setDecorationPricing(t, arg));
-      ok(`${what} is refused: The decoration prices aren't readable`, !!e && e.message === "The decoration prices aren't readable" && e.userFacing === true);
+      ok(`${what} is refused: The decoration prices aren't readable`, !!e && e.message === "The decoration prices aren't readable." && e.userFacing === true);
     }
     ok("…and nothing was saved", t.q("SELECT key FROM global_settings WHERE key IN ('decorationPricing','catalogVersion')").length === 0);
     const got = await L.setDecorationPricing(t, {
@@ -235,7 +235,7 @@ const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try ag
     ok("an empty type list is refused even when the prices are good", !!e && e.message === MSG_NONE && same(await L.getDecorationTypes(t), ["vinyl"]));
     e = null;
     try { await L.buildDecorationSettings(t, { types: ["dtf"], pricing: [] }); } catch (x) { e = x; }
-    ok("unreadable prices are refused even when the types are good", !!e && e.message === "The decoration prices aren't readable" && same(await L.getDecorationTypes(t), ["vinyl"]));
+    ok("unreadable prices are refused even when the types are good", !!e && e.message === "The decoration prices aren't readable." && same(await L.getDecorationTypes(t), ["vinyl"]));
   }
   function version_(db) { const r = db.q("SELECT value FROM global_settings WHERE key='catalogVersion'")[0]; return r ? Number(r.value) : 0; }
 
@@ -299,11 +299,11 @@ const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try ag
       ["types that aren't a list (text)", { types: "dtf" }, MSG_NONE],
       ["types that are null", { types: null }, MSG_NONE],
       ["types that are an object", { types: { dtf: true } }, MSG_NONE],
-      ["an unknown type", { types: ["dtf", "paint"] }, "Unknown decoration type: paint"],
-      ["an unknown type with a long name (cut to 40)", { types: ["y".repeat(90)] }, "Unknown decoration type: " + "y".repeat(40)],
-      ["a type written with a capital", { types: ["DTF"] }, "Unknown decoration type: DTF"],
-      ["a number as a type", { types: [3] }, "Unknown decoration type: 3"],
-      ["a good list with one bad one beside it", { types: ["embroidery", "dtg", "x"] }, "Unknown decoration type: x"],
+      ["an unknown type", { types: ["dtf", "paint"] }, "That isn't a decoration type: paint"],
+      ["an unknown type with a long name (cut to 40)", { types: ["y".repeat(90)] }, "That isn't a decoration type: " + "y".repeat(40)],
+      ["a type written with a capital", { types: ["DTF"] }, "That isn't a decoration type: DTF"],
+      ["a number as a type", { types: [3] }, "That isn't a decoration type: 3"],
+      ["a good list with one bad one beside it", { types: ["embroidery", "dtg", "x"] }, "That isn't a decoration type: x"],
       ["prices that are null", { pricing: null }, "That isn't a valid set of decoration prices."],
       ["prices that are a list", { pricing: [] }, "That isn't a valid set of decoration prices."],
       ["prices that are text", { pricing: "free" }, "That isn't a valid set of decoration prices."],
@@ -482,7 +482,7 @@ const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try ag
     }
     const cases = [
       ["an empty list of types", { types: [] }, MSG_NONE],
-      ["an unknown type", { types: ["paint"] }, "Unknown decoration type: paint"],
+      ["an unknown type", { types: ["paint"] }, "That isn't a decoration type: paint"],
       ["a bad price", { pricing: { dtf: { priceCents: -3 } } }, "DTF transfer: prices are whole cents from $0 to $1,000,000."],
       ["most colours 40", { pricing: { screenprint: { maxColors: 40 } } }, "Screen print: the most colours is a whole number from 1 to 12."],
       ["prices that are a list", { pricing: [] }, "That isn't a valid set of decoration prices."],
@@ -546,17 +546,17 @@ const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try ag
     r = await price("dtg", { locations: 1 });
     ok("a type switched off in Global settings is still priced from its saved prices (DTG: nothing set yet, so $0.00)", r.status === 200 && r.body.unitCents === 0);
     r = await price("paint", {});
-    ok("an unknown type is refused (400): Unknown decoration type: paint", refused(r, 400, "Unknown decoration type: paint"));
+    ok("an unknown type is refused (400): That isn't a decoration type: paint", refused(r, 400, "That isn't a decoration type: paint"));
     r = await price("q".repeat(70), {});
-    ok("…a long name is cut to 40 characters", refused(r, 400, "Unknown decoration type: " + "q".repeat(40)));
+    ok("…a long name is cut to 40 characters", refused(r, 400, "That isn't a decoration type: " + "q".repeat(40)));
     r = await price("", {});
-    ok("a missing type is refused: Unknown decoration type: (empty)", r.status === 400 && /^Unknown decoration type: $/.test(r.body.message));
+    ok("a missing type is refused: That isn't a decoration type: (empty)", r.status === 400 && /^That isn't a decoration type: $/.test(r.body.message));
     r = await price(undefined, {});
     ok("…also when left out altogether", r.status === 400 && r.body.status === "error");
     r = await price("dtf", []);
-    ok("params that are a list are refused: params must be an object", refused(r, 400, "params must be an object"));
+    ok("params that are a list are refused: params must be an object", refused(r, 400, "The parameters must be an object."));
     r = await price("dtf", "two");
-    ok("params that are text are refused the same way", refused(r, 400, "params must be an object"));
+    ok("params that are text are refused the same way", refused(r, 400, "The parameters must be an object."));
 
     // Prices follow a save with no Publish.
     await post({ action: "updateDecorationSettings", pricing: { dtf: { priceCents: 325 } } });
@@ -597,9 +597,9 @@ const MSG_AUDIT = "Could not write the audit log, so nothing was changed. Try ag
     let a = await catalog(ADMIN_ORIGIN + "/api/catalog");
     ok("the admin host's answer lists them (the admin pages read it from there)", a.body.status === "admin" && same(a.body.decorationTypes, ["embroidery", "dtf"]));
     let u = await catalog("https://elsewhere.invalid/api/catalog");
-    ok("an address that isn't ours (404, Unrecognized host) still says which types are on", u.status === 404 && u.body.message === "Unrecognized host" && same(u.body.decorationTypes, ["embroidery", "dtf"]));
+    ok("an address that isn't ours (404, Unrecognized host) still says which types are on", u.status === 404 && u.body.message === "This web address isn't a shop here." && same(u.body.decorationTypes, ["embroidery", "dtf"]));
     u = await catalog("https://" + ROOT + "/api/catalog");
-    ok("the root address (no shop: Unknown org) still says which types are on", u.status === 200 && u.body.message === "Unknown org" && same(u.body.decorationTypes, ["embroidery", "dtf"]));
+    ok("the root address (no shop: Unknown org) still says which types are on", u.status === 200 && u.body.message === "That shop wasn't found." && same(u.body.decorationTypes, ["embroidery", "dtf"]));
 
     const v0 = Number((cat.q("SELECT value FROM global_settings WHERE key='catalogVersion'")[0] || { value: 0 }).value);
     const r = await admin({ action: "updateDecorationSettings", types: ["embroidery", "screenprint", "sublimation"] });

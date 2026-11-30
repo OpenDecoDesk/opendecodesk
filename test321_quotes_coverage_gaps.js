@@ -284,7 +284,7 @@ const rejects = async (fn) => { try { await fn(); return null; } catch (e) { ret
   {
     r = await M.estimateApi.onRequestGet({ env: {}, request: { url: "https://club.example.com/api/estimate?token=x", headers: hdrs("198.51.100.9") } });
     const r2 = await M.estimateApi.onRequestPost({ env: {}, request: { url: "https://club.example.com/api/estimate", headers: hdrs("198.51.100.9"), json: async () => ({}) } });
-    ok("with no database, GET and POST answer 500 \"Server misconfigured\"", r.status === 500 && r2.status === 500 && JSON.parse(await r2.text()).message === "Server misconfigured");
+    ok("with no database, GET and POST answer 500 \"Server misconfigured\"", r.status === 500 && r2.status === 500 && JSON.parse(await r2.text()).message === "The server isn't set up correctly.");
 
     // A shop with no name or accent, a nameless customer, a quote with no expiry.
     d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, accent, createdAt, updatedAt, ready) VALUES ('plain', 'plain', '', '', 't', 't', 1);`);

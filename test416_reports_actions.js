@@ -223,8 +223,8 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
       const bad = [{}, { dateFrom: "2026-03-01" }, { dateTo: "2026-03-31" }, { dateFrom: "2026-3-1", dateTo: "2026-03-31" }, { dateFrom: "2026-02-30", dateTo: "2026-03-31" },
         { dateFrom: "2026-03-01", dateTo: "2026-03-31T00:00" }, { dateFrom: 20260301, dateTo: "2026-03-31" }];
       const refusals = await Promise.all(bad.map(ask));
-      ok(`${action}: missing, short, impossible (Feb 30) or timed dates are refused, "Invalid date range — expected YYYY-MM-DD"`,
-        refusals.every(r => r.status === 400 && r.body.status === "error" && r.body.message === "Invalid date range — expected YYYY-MM-DD"));
+      ok(`${action}: missing, short, impossible (Feb 30) or timed dates are refused, "The dates must be like 2026-12-31."`,
+        refusals.every(r => r.status === 400 && r.body.status === "error" && r.body.message === "The dates must be like 2026-12-31."));
       let r = await ask({ dateFrom: " 2026-03-01 ", dateTo: "2026-03-31 " });
       ok(`${action}: spaces around the days are trimmed`, r.status === 200 && r.body.dateFrom === "2026-03-01" && r.body.dateTo === "2026-03-31");
       r = await ask({ dateFrom: "2026-03-02", dateTo: "2026-03-01" });
@@ -273,13 +273,13 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
     r = await call({ action: "getSalesReport", ...MARCH, by: "shop", orgId: "", org: "club" });
     ok("an empty orgId falls back to org", r.status === 200 && r.body.orgId === "club");
     r = await call({ action: "getSalesReport", ...MARCH, orgId: "nowhere" });
-    ok("an unknown shop is refused, 404 \"Unknown shop\"", r.status === 404 && r.body.message === "Unknown shop");
+    ok("an unknown shop is refused, 404 \"Unknown shop\"", r.status === 404 && r.body.message === "That shop wasn't found.");
     r = await call({ action: "getSalesReport", ...MARCH, orgId: 5 });
     ok("a shop that isn't text is refused, \"That shop isn't valid.\"", r.status === 400 && r.body.message === "That shop isn't valid.");
     r = await call({ action: "getSalesReport", ...MARCH, by: "nope", orgId: "nowhere" });
     ok("the grouping is checked before the shop", r.status === 400 && r.body.message === "Group by customer, product, shop or decoration.");
     r = await call({ action: "getSalesReport", dateFrom: "x", dateTo: "y", by: "nope" });
-    ok("the dates are checked before the grouping", r.status === 400 && r.body.message === "Invalid date range — expected YYYY-MM-DD");
+    ok("the dates are checked before the grouping", r.status === 400 && r.body.message === "The dates must be like 2026-12-31.");
     r = await call({ action: "getSalesReport", ...MARCH }, "manager");
     ok("Manager gets the same report", r.status === 200 && same(r.body.totals, direct.totals));
   }
@@ -316,7 +316,7 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
     r = await call({ action: "getProfitReport", ...MARCH, org: "club" });
     ok("org works as well", r.status === 200 && r.body.orgId === "club" && same(r.body.rows.map(x => x.orderId), ["EDGE-1"]));
     r = await call({ action: "getProfitReport", ...MARCH, orgId: "nowhere" });
-    ok("an unknown shop is refused, 404", r.status === 404 && r.body.message === "Unknown shop");
+    ok("an unknown shop is refused, 404", r.status === 404 && r.body.message === "That shop wasn't found.");
     r = await call({ action: "getProfitReport", ...MARCH, org: ["club"] });
     ok("a shop that isn't text is refused", r.status === 400 && r.body.message === "That shop isn't valid.");
     r = await call({ action: "getProfitReport", ...MARCH, sort: "nope", orgId: "nowhere" });
@@ -337,10 +337,10 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
     ok("any order can be asked, whatever its date", r.status === 200 && r.body.profit.orderId === "EDGE-0");
     for (const bad of [undefined, "", "EDGE 1", "x".repeat(65), "EDGE-1;"]) {
       r = await call({ action: "getOrderProfit", orderId: bad });
-      ok(`an order number like ${JSON.stringify(bad === undefined ? "(none)" : bad.length > 20 ? "65 letters" : bad)} is refused, "Invalid order ID"`, r.status === 400 && r.body.message === "Invalid order ID");
+      ok(`an order number like ${JSON.stringify(bad === undefined ? "(none)" : bad.length > 20 ? "65 letters" : bad)} is refused, "That isn't an order number."`, r.status === 400 && r.body.message === "That isn't an order number.");
     }
     r = await call({ action: "getOrderProfit", orderId: "NO-SUCH-1" });
-    ok("an order that doesn't exist: 404 \"Order not found\"", r.status === 404 && r.body.message === "Order not found");
+    ok("an order that doesn't exist: 404 \"Order not found\"", r.status === 404 && r.body.message === "That order wasn't found.");
     r = await call({ action: "getOrderProfit", orderId: "EDGE-1", org: "club" });
     ok("asked from its own shop: answered", r.status === 200 && r.body.profit.orderId === "EDGE-1");
     r = await call({ action: "getOrderProfit", orderId: "EDGE-1" }, "manager");
@@ -503,7 +503,7 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
     r = await call({ action: "getQuickBooksExport", ...MARCH, format: "excel", parts: [] });
     ok("the format is checked before the parts", r.body.message === "Choose QuickBooks Online or QuickBooks Desktop.");
     r = await call({ action: "getQuickBooksExport", dateFrom: "x", dateTo: "y", format: "excel" });
-    ok("the dates are checked before the format", r.body.message === "Invalid date range — expected YYYY-MM-DD");
+    ok("the dates are checked before the format", r.body.message === "The dates must be like 2026-12-31.");
     const nAudit = audits(d1, "report.quickbooks_export").length;
     ok("refused exports write no audit row (the count didn't move through the refusals)", audits(d1, "report.quickbooks_export").length === nAudit);
 

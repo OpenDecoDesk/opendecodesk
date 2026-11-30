@@ -313,7 +313,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     r = await call({ action: "getSalesReport", ...MARCH, orgId: "", org: "club" });
     ok("…an empty orgId gives way to org", r.status === 200 && r.body.orgId === "club");
     r = await call({ action: "getSalesReport", ...MARCH, orgId: "nowhere" });
-    ok("a shop that doesn't exist", r.status === 404 && r.body.message === "Unknown shop");
+    ok("a shop that doesn't exist", r.status === 404 && r.body.message === "That shop wasn't found.");
     r = await call({ action: "getSalesReport", ...MARCH, orgId: 7 });
     ok("a shop that isn't a name", r.status === 400 && r.body.message === "That shop isn't valid.");
     r = await call({ action: "getSalesReport", ...MARCH, by: "colour" });
@@ -323,9 +323,9 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
       ok(`grouped by ${by}`, r.status === 200 && r.body.by === by && r.body.totals.netCents === 2000);
     }
     r = await call({ action: "getSalesReport", dateFrom: "2026-03-01", dateTo: "31/03/2026" });
-    ok("a day that isn't YYYY-MM-DD", r.status === 400 && r.body.message === "Invalid date range — expected YYYY-MM-DD");
+    ok("a day that isn't YYYY-MM-DD", r.status === 400 && r.body.message === "The dates must be like 2026-12-31.");
     r = await call({ action: "getSalesReport", dateTo: "2026-03-31" });
-    ok("no start day", r.status === 400 && r.body.message === "Invalid date range — expected YYYY-MM-DD");
+    ok("no start day", r.status === 400 && r.body.message === "The dates must be like 2026-12-31.");
     r = await call({ action: "getSalesReport", dateFrom: "2026-04-01", dateTo: "2026-03-31" });
     ok("the start after the end", r.status === 400 && r.body.message === "The start date is after the end date.");
     r = await call({ action: "getSalesReport", dateFrom: "2024-01-01", dateTo: "2026-12-31" });

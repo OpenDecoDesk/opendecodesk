@@ -176,7 +176,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…with no address stored, every address field is empty", ["custLine1", "custLine2", "custCity", "custState", "custZip"].every(id => q("#" + id).value === ""));
 
   reset();
-  ok("a number no customer has: the page says so instead of a form", await open(999999) && !q("#custForm") && q("#custPage .cust-err").textContent === "Customer not found");
+  ok("a number no customer has: the page says so instead of a form", await open(999999) && !q("#custForm") && q("#custPage .cust-err").textContent === "That customer wasn't found.");
   ok("…as an alert, with the way back to the list still there", q("#custPage .cust-err").getAttribute("role") === "alert" && q("#custPage a.backlink").getAttribute("href") === "#customers");
   ok("…and nothing but the one question was sent", sent.length === 1 && sent[0].action === "getCustomer" && sent[0].id === 999999);
 

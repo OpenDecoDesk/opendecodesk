@@ -1137,7 +1137,7 @@ export function cleanDeliveryOptions(list) {
       out.push(type === "pickup" ? { ...DELIVERY_PICKUP_ } : { ...DELIVERY_SHIPPING_ });
       continue;
     }
-    if (type !== "custom") return { error: "Unknown delivery option type." };
+    if (type !== "custom") return { error: "Pick a delivery option type from the list." };
     const label = String(raw.label == null ? "" : raw.label).replace(/\s+/g, " ").trim().slice(0, 60);
     if (!label) return { error: "Give each custom delivery option a name." };
     if (names.has(label.toLowerCase())) return { error: `Two delivery options are both named "${label}".` };
@@ -1579,7 +1579,7 @@ export async function setProductOrder(db, orgId, productIds) {
   const { results } = await db.prepare("SELECT productId, sortOrder FROM products WHERE orgId=?").bind(orgId).all();
   const have = new Map(results.map(r => [r.productId, Number(r.sortOrder) || 0]));
   if (ids.length !== have.size || new Set(ids).size !== ids.length || ids.some(id => !have.has(id))) {
-    throw new Error("The product list changed since this page was loaded — reload it and try again");
+    throw new Error("The product list changed since this page was loaded — reload it and try again.");
   }
   const stmts = [];
   ids.forEach((id, i) => {
@@ -2676,7 +2676,7 @@ export async function setProductDesigns(db, orgId, productId, list) {
     .map((x, i) => ({ designId: Number(x.designId), placement: String(x.placement || "").trim().slice(0, 60), isMain: !!x.isMain, sortOrder: i }));
   for (const r of rows) {
     const d = await db.prepare("SELECT * FROM designs WHERE id=?").bind(r.designId).first();
-    if (!d || (d.orgId !== orgId && !Number(d.isGlobal))) throw new Error("Design " + r.designId + " doesn't belong to this shop");
+    if (!d || (d.orgId !== orgId && !Number(d.isGlobal))) throw new Error("Design " + r.designId + " doesn't belong to this shop.");
   }
   if (rows.length && rows.filter(r => r.isMain).length !== 1) { rows.forEach(r => { r.isMain = false; }); rows[0].isMain = true; }
   const main = rows.find(r => r.isMain);
@@ -2864,7 +2864,7 @@ export async function priceItem(db, orgId, productId, size, qty, personalized, c
   const lk = opts && opts.lookups instanceof Map ? opts.lookups : null;
   const row = await publishedProductRow_(db, orgId, productId, lk);
 
-  if (!row || !row.visible) throw pricingError_(`Product not available: ${productId}`);
+  if (!row || !row.visible) throw pricingError_(`Product ${productId} isn't available.`);
 
   // The size is the customer's word, and it is stored on the line: text, and no longer than a size is.
   if (size != null && (typeof size !== "string" || size.length > 40)) throw pricingError_("That size isn't available.");
@@ -2879,7 +2879,7 @@ export async function priceItem(db, orgId, productId, size, qty, personalized, c
     const sp = tryParse_(row.sizePricingCents, {});
     const listed = sp && typeof sp === "object" && !Array.isArray(sp) && typeof size === "string" && Object.prototype.hasOwnProperty.call(sp, size);
     const cents = listed && (typeof sp[size] === "number" || (typeof sp[size] === "string" && sp[size].trim() !== "")) ? Number(sp[size]) : NaN;
-    if (!Number.isFinite(cents) || cents < 0) throw pricingError_(`Size ${String(size).slice(0, 40)} not available for ${productId}`);
+    if (!Number.isFinite(cents) || cents < 0) throw pricingError_(`Size ${String(size).slice(0, 40)} isn't available for ${productId}.`);
     unitPriceCents = cents;
   }
   // Color price groups (migrations/0064): a configurable line's garment color may be in a group with its own
@@ -3711,8 +3711,8 @@ async function reorderQrEntry_(db, orgId, productReorderQr, orgDefault, lk) {
 // without it every change that's on is applied. `apply` false = preview only.
 export async function refreshOrderLinesFromCatalog(db, orderId, apply = true, pick = null) {
   const order = await db.prepare("SELECT orderId, orgId, voidedAt, completedAt FROM orders WHERE orderId=?").bind(orderId).first();
-  if (!order) throw new Error("Order not found");
-  if (order.voidedAt) throw new Error("This order is voided");
+  if (!order) throw new Error("That order wasn't found.");
+  if (order.voidedAt) throw new Error("This order is voided.");
   const { results: items } = await db.prepare(
     `SELECT i.id, i.name, i.size, i.qty, i.productId, i.configJson, i.cancelDate, COALESCE(i.manufacturedQty,0) AS made,
             p.configurable, p.reorderQr, p.fixedTransfersJson, p.productId AS hasProduct,
@@ -4264,9 +4264,9 @@ export async function getShopWizard(db, orgId) {
   return tryParse_(await getSettingRaw(db, shopWizardKey_(orgId)), null);
 }
 export async function saveShopWizard(db, orgId, state) {
-  if (!state || typeof state !== "object" || Array.isArray(state)) throw Object.assign(new Error("Nothing to save"), { userFacing: true });
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw Object.assign(new Error("There's nothing to save."), { userFacing: true });
   const json = JSON.stringify(Object.assign({}, state, { updatedAt: new Date().toISOString() }));
-  if (json.length > SHOP_WIZARD_MAX_) throw Object.assign(new Error("The setup is too large to save"), { userFacing: true });
+  if (json.length > SHOP_WIZARD_MAX_) throw Object.assign(new Error("The setup is too large to save."), { userFacing: true });
   await setSettingRaw(db, shopWizardKey_(orgId), json);
   return JSON.parse(json);
 }
@@ -5005,8 +5005,8 @@ export async function getDecorationPricing(db) {
 }
 // What to store for a list of types: it must be an array of known keys with at least one (throws userFacing).
 function checkedDecorationTypes_(list) {
-  if (!Array.isArray(list) || !list.length) throw pricingError_("Tick at least one decoration type");
-  for (const k of list) if (!DECORATION_KEYS.includes(k)) throw pricingError_("Unknown decoration type: " + String(k).slice(0, 40));
+  if (!Array.isArray(list) || !list.length) throw pricingError_("Tick at least one decoration type.");
+  for (const k of list) if (!DECORATION_KEYS.includes(k)) throw pricingError_("That isn't a decoration type: " + String(k).slice(0, 40));
   return normalizeDecorationTypes(list);
 }
 // The build step (see writeSettingBuilds): `types` and / or `pricing`, whichever is passed; one left out keeps its
@@ -5016,7 +5016,7 @@ export async function buildDecorationSettings(db, { types, pricing } = {}) {
   const stmts = [], value = { types: await getDecorationTypes(db), pricing: await getDecorationPricing(db) };
   if (types !== undefined) value.types = checkedDecorationTypes_(types);
   if (pricing !== undefined) {
-    if (!pricing || typeof pricing !== "object" || Array.isArray(pricing)) throw pricingError_("The decoration prices aren't readable");
+    if (!pricing || typeof pricing !== "object" || Array.isArray(pricing)) throw pricingError_("The decoration prices aren't readable.");
     value.pricing = normalizeDecorationPricing(pricing);
   }
   const put = (key, v) => db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES (?, ?)").bind(key, JSON.stringify(v));
@@ -5200,13 +5200,13 @@ export async function buildBusinessProfile(db, p) {
   clean.venmo = clean.venmo.replace(/^@/, "");
   const bad = (m) => { const e = new Error(m); e.userFacing = true; return e; };
   for (const k of BUSINESS_EMAIL_FIELDS) if (clean[k] && !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(clean[k])) throw bad("That doesn't look like a valid email: " + clean[k]);
-  if (clean.venmo && !/^[A-Za-z0-9_-]+$/.test(clean.venmo)) throw bad("A Venmo username has only letters, numbers, - and _");
+  if (clean.venmo && !/^[A-Za-z0-9_-]+$/.test(clean.venmo)) throw bad("A Venmo username has only letters, numbers, - and _.");
   // A website is printed as a link on emails and receipts, so only a plain web address is kept.
   if (clean.website && !/^https?:\/\//i.test(clean.website)) clean.website = "https://" + clean.website;
   if (clean.website && !/^https?:\/\/[^\s<>"'()]+$/i.test(clean.website)) throw bad("That doesn't look like a web address: " + clean.website);
   // Starts the number of each purchase order placed with a supplier (migrations/0072): PO-20261021-1.
   clean.poPrefix = clean.poPrefix.toUpperCase();
-  if (clean.poPrefix && !/^[A-Z0-9]+$/.test(clean.poPrefix)) throw bad("A purchase order prefix has only letters and numbers");
+  if (clean.poPrefix && !/^[A-Z0-9]+$/.test(clean.poPrefix)) throw bad("A purchase order prefix has only letters and numbers.");
   return { value: clean, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('business', ?)").bind(JSON.stringify(clean))] };
 }
 
@@ -6530,7 +6530,7 @@ export async function recordSupplierShipments(db, order, shipments) {
 // shipment checks stop. Placed or no-answer orders only. Returns {order, unmarked} or {error}.
 export async function cancelSupplierOrder(db, id, { note = "" } = {}) {
   const o = await getSupplierOrder(db, id);
-  if (!o) return { error: "That supplier order wasn't found", code: 404 };
+  if (!o) return { error: "That supplier order wasn't found.", code: 404 };
   if (o.cancelledAt) return { error: `Order ${o.poNumber} is already marked cancelled.`, code: 409 };
   if (!["placed", "unknown"].includes(o.status)) return { error: `Order ${o.poNumber} was never placed, so there's nothing to cancel.`, code: 409 };
   const now = new Date().toISOString();
@@ -6798,7 +6798,7 @@ export async function saveSpoolSize(db, fields) {
 export async function deleteSpoolSize(db, id) {
   const n = Number(id);
   const used = await db.prepare("SELECT count(*) n FROM thread_inventory WHERE spoolSizeId=?").bind(n).first().catch(() => null);
-  if (used && Number(used.n) > 0) throw new Error("This spool size is used by thread inventory — remove those items first");
+  if (used && Number(used.n) > 0) throw new Error("This spool size is used by thread inventory — remove those items first.");
   await db.prepare("DELETE FROM spool_sizes WHERE id=?").bind(n).run();
 }
 
@@ -6846,8 +6846,8 @@ export async function listNeedleSizes(db) {
 export async function saveNeedleSize(db, fields) {
   const weight = normThreadWeight(fields && fields.weight);
   const needleSize = String((fields && fields.needleSize) || "").trim().slice(0, 20);
-  if (!weight) throw new Error("Thread weight is required");
-  if (!needleSize) throw new Error("Needle size is required");
+  if (!weight) throw new Error("Enter the thread weight.");
+  if (!needleSize) throw new Error("Enter the needle size.");
   const now = new Date().toISOString();
   await db.prepare(
     "INSERT INTO needle_sizes (weight, needleSize, createdAt, updatedAt) VALUES (?, ?, ?, ?) ON CONFLICT(weight) DO UPDATE SET needleSize=excluded.needleSize, updatedAt=excluded.updatedAt"
@@ -6871,7 +6871,7 @@ export async function listNeedleTypes(db) {
 
 export async function saveNeedleType(db, fields) {
   const name = String((fields && fields.name) || "").trim().slice(0, 60);
-  if (!name) throw new Error("Needle type name is required");
+  if (!name) throw new Error("Enter the needle type's name.");
   const now = new Date().toISOString();
   try {
     if (fields.id) {
@@ -6883,7 +6883,7 @@ export async function saveNeedleType(db, fields) {
       .bind(name, Number(next && next.n) || 1, now, now).run();
     return Number(r.meta && r.meta.last_row_id) || 0;
   } catch (e) {
-    if (/UNIQUE/i.test(String(e && e.message))) throw new Error(`There is already a needle type called "${name}"`);
+    if (/UNIQUE/i.test(String(e && e.message))) throw new Error(`There is already a needle type called "${name}".`);
     throw e;
   }
 }
@@ -6893,7 +6893,7 @@ export async function deleteNeedleType(db, id) {
   const n = Number(id);
   const used = await db.prepare("SELECT count(*) n FROM blanks WHERE needleTypeId=?").bind(n).first();
   const count = Number(used && used.n) || 0;
-  if (count > 0) throw new Error(`This needle type is set on ${count} blank${count === 1 ? "" : "s"} — change ${count === 1 ? "it" : "them"} first`);
+  if (count > 0) throw new Error(`This needle type is set on ${count} blank${count === 1 ? "" : "s"} — change ${count === 1 ? "it" : "them"} first.`);
   await db.prepare("DELETE FROM needle_types WHERE id=?").bind(n).run();
 }
 
@@ -6929,9 +6929,9 @@ export async function deleteThread(db, id) {
   const usedByDesign = await db.prepare(
     "SELECT count(*) n FROM design_versions dv, json_each(dv.threadColorsJson) je WHERE json_extract(je.value, '$.threadId') = ?"
   ).bind(n).first().catch(() => null);
-  if (usedByDesign && Number(usedByDesign.n) > 0) throw new Error("This thread is used in a design's color map — remove it there first");
+  if (usedByDesign && Number(usedByDesign.n) > 0) throw new Error("This thread is used in a design's color map — remove it there first.");
   const usedByMachine = await db.prepare("SELECT count(*) n FROM machine_needles WHERE threadId=?").bind(n).first().catch(() => null);
-  if (usedByMachine && Number(usedByMachine.n) > 0) throw new Error("This thread is currently loaded on a machine — clear that needle first");
+  if (usedByMachine && Number(usedByMachine.n) > 0) throw new Error("This thread is currently loaded on a machine — clear that needle first.");
   await db.prepare("DELETE FROM threads WHERE id=?").bind(n).run();
 }
 
@@ -6987,15 +6987,15 @@ export async function updateHoop(db, id, fields) {
 export async function deleteHoop(db, id) {
   const n = Number(id);
   const usedByDesign = await db.prepare("SELECT count(*) n FROM designs WHERE hoopId=?").bind(n).first().catch(() => null);
-  if (usedByDesign && Number(usedByDesign.n) > 0) throw new Error("This hoop is required by a design — change that design's hoop first");
+  if (usedByDesign && Number(usedByDesign.n) > 0) throw new Error("A design needs this hoop — change that design's hoop first.");
   const usedByDesignHoops = await db.prepare(
     "SELECT (SELECT count(*) FROM design_hoops WHERE hoopId=?1) + (SELECT count(*) FROM products WHERE personalizationHoopId=?1) AS n"
   ).bind(n).first().catch(() => null);
-  if (usedByDesignHoops && Number(usedByDesignHoops.n) > 0) throw new Error("This hoop is one of a design's hoops (or a product's personalization hoop) — change that first");
+  if (usedByDesignHoops && Number(usedByDesignHoops.n) > 0) throw new Error("This hoop is one of a design's hoops (or a product's personalization hoop) — change that first.");
   const usedByMachine = await db.prepare("SELECT count(*) n FROM machine_hoops WHERE hoopId=?").bind(n).first().catch(() => null);
-  if (usedByMachine && Number(usedByMachine.n) > 0) throw new Error("This hoop is set up on a machine — remove it there first");
+  if (usedByMachine && Number(usedByMachine.n) > 0) throw new Error("This hoop is set up on a machine — remove it there first.");
   const isCurrentOnMachine = await db.prepare("SELECT count(*) n FROM machines WHERE currentHoopId=?").bind(n).first().catch(() => null);
-  if (isCurrentOnMachine && Number(isCurrentOnMachine.n) > 0) throw new Error("A machine currently has this hoop mounted — change that first");
+  if (isCurrentOnMachine && Number(isCurrentOnMachine.n) > 0) throw new Error("A machine currently has this hoop mounted — change that first.");
   await db.prepare("DELETE FROM hoops WHERE id=?").bind(n).run();
 }
 
@@ -7033,19 +7033,19 @@ export async function deleteLocation(db, id) {
   const usedByProduct = await db.prepare(
     "SELECT count(*) n FROM products p, json_each(p.locationsJson) je WHERE json_extract(je.value, '$.locationId') = ?"
   ).bind(n).first().catch(() => null);
-  if (usedByProduct && Number(usedByProduct.n) > 0) throw new Error("This location is used by a product's design options — change that product first");
+  if (usedByProduct && Number(usedByProduct.n) > 0) throw new Error("This location is used by a product's design options — change that product first.");
   const usedByFixed = await db.prepare(
     "SELECT count(*) n FROM products p, json_each(p.fixedTransfersJson) je WHERE json_extract(je.value, '$.locationId') = ?"
   ).bind(n).first().catch(() => null);   // migrations/0068
-  if (usedByFixed && Number(usedByFixed.n) > 0) throw new Error("This location is used by a product's printed transfers — change that product first");
+  if (usedByFixed && Number(usedByFixed.n) > 0) throw new Error("This location is used by a product's printed transfers — change that product first.");
   const usedByMockup = await db.prepare(
     "SELECT count(*) n FROM products p, json_each(p.mockupGraphicsJson) je WHERE json_extract(je.value, '$.locationId') = ?"
   ).bind(n).first().catch(() => null);   // migrations/0069
-  if (usedByMockup && Number(usedByMockup.n) > 0) throw new Error("This location is used by a product's embroidered graphics (for mockups) — change that product first");
+  if (usedByMockup && Number(usedByMockup.n) > 0) throw new Error("This location is used by a product's embroidered graphics (for mockups) — change that product first.");
   const usedByBlankImage = await db.prepare(
     "SELECT count(*) n FROM blank_colors bc, json_each(bc.imagesJson) je WHERE json_extract(je.value, '$.locationId') = ?"
   ).bind(n).first().catch(() => null);
-  if (usedByBlankImage && Number(usedByBlankImage.n) > 0) throw new Error("This location tags a blank color image — remove that tag first");
+  if (usedByBlankImage && Number(usedByBlankImage.n) > 0) throw new Error("This location tags a blank color image — remove that tag first.");
   await db.prepare("DELETE FROM locations WHERE id=?").bind(n).run();
 }
 
@@ -7097,7 +7097,7 @@ export async function getCategoryPackMap(db) {
 // blanks and past order lines all hold it).
 export async function saveProductCategory(db, fields) {
   const name = String((fields && fields.name) || "").trim().slice(0, 60);
-  if (!name) throw new Error("A category needs a name");
+  if (!name) throw new Error("A category needs a name.");
   const plural = String((fields && fields.plural) || "").trim().slice(0, 60) || name;
   const packAs = PACK_AS.includes(fields.packAs) ? fields.packAs : "other";
   const sortOrder = Math.round(Number(fields.sortOrder) || 0);
@@ -7107,18 +7107,18 @@ export async function saveProductCategory(db, fields) {
       const key = String(fields.key);
       const r = await db.prepare("UPDATE product_categories SET name=?, plural=?, packAs=?, sortOrder=?, updatedAt=? WHERE key=?")
         .bind(name, plural, packAs, sortOrder, now, key).run();
-      if (!(r.meta && r.meta.changes)) throw new Error("That category no longer exists");
+      if (!(r.meta && r.meta.changes)) throw new Error("That category no longer exists.");
       return key;
     }
     const key = categoryKeyFromName(name);
-    if (!CATEGORY_KEY_RE.test(key)) throw new Error("Use letters or numbers in the category's name");
-    if (await db.prepare("SELECT 1 ok FROM product_categories WHERE key=?").bind(key).first()) throw new Error(`There is already a category called "${name}"`);
+    if (!CATEGORY_KEY_RE.test(key)) throw new Error("Use letters or numbers in the category's name.");
+    if (await db.prepare("SELECT 1 ok FROM product_categories WHERE key=?").bind(key).first()) throw new Error(`There is already a category called "${name}".`);
     const next = await db.prepare("SELECT COALESCE(MAX(sortOrder), 0) + 1 AS n FROM product_categories").first();
     await db.prepare("INSERT INTO product_categories (key, name, plural, packAs, sortOrder, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(key, name, plural, packAs, fields.sortOrder != null && fields.sortOrder !== "" ? sortOrder : (Number(next && next.n) || 1), now, now).run();
     return key;
   } catch (e) {
-    if (/UNIQUE/i.test(String(e && e.message))) throw new Error(`There is already a category called "${name}"`);
+    if (/UNIQUE/i.test(String(e && e.message))) throw new Error(`There is already a category called "${name}".`);
     throw e;
   }
 }
@@ -7130,10 +7130,10 @@ export async function deleteProductCategory(db, key) {
   const b = Number((await db.prepare("SELECT count(*) n FROM blanks WHERE productType=?").bind(k).first()).n) || 0;
   if (p || b) {
     const parts = [p ? `${p} product${p === 1 ? "" : "s"}` : "", b ? `${b} blank${b === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
-    throw new Error(`This category is used by ${parts} — move ${p + b === 1 ? "it" : "them"} to another category first`);
+    throw new Error(`This category is used by ${parts} — move ${p + b === 1 ? "it" : "them"} to another category first.`);
   }
   const left = Number((await db.prepare("SELECT count(*) n FROM product_categories WHERE key<>?").bind(k).first()).n) || 0;
-  if (!left) throw new Error("Keep at least one category");
+  if (!left) throw new Error("Keep at least one category.");
   await db.prepare("DELETE FROM product_categories WHERE key=?").bind(k).run();
 }
 
@@ -7208,15 +7208,15 @@ export async function saveDesign(db, orgId, fields) {
   if (fields.id) {
     // A shop can edit its own designs and any GLOBAL design (one edit updates it for every shop).
     const cur = await db.prepare("SELECT * FROM designs WHERE id=?").bind(Number(fields.id)).first();
-    if (!cur || (cur.orgId !== orgId && !Number(cur.isGlobal))) throw new Error("Design not found");
+    if (!cur || (cur.orgId !== orgId && !Number(cur.isGlobal))) throw new Error("That design wasn't found.");
     let isGlobal = Number(cur.isGlobal) ? 1 : 0;
     if (fields.isGlobal !== undefined && cur.isGlobal !== undefined) {
       isGlobal = fields.isGlobal ? 1 : 0;
       if (!isGlobal && Number(cur.isGlobal) && await designUsedByOtherShops_(db, cur.id, cur.orgId))
-        throw new Error("Other shops' products use this global design — remove it there before making it shop-only");
+        throw new Error("Other shops' products use this global design — remove it there before making it shop-only.");
       if (!isGlobal && Number(cur.isGlobal)) {   // a global graphic may only use a global design (migrations/0078)
         const g = await db.prepare("SELECT name FROM graphics WHERE designId=? AND isGlobal=1 LIMIT 1").bind(cur.id).first().catch(() => null);
-        if (g) throw new Error(`The global graphic “${g.name}” uses this design — unlink it there (or make that graphic shop-only) before making the design shop-only`);
+        if (g) throw new Error(`The global graphic “${g.name}” uses this design — unlink it there (or make that graphic shop-only) before making the design shop-only.`);
       }
     }
     await db.prepare(`UPDATE designs SET name=?, notes=?, stabilizer=?, hoopId=?, updatedAt=?${cur.isGlobal !== undefined ? ", isGlobal=?" : ""} WHERE id=?`)
@@ -7245,12 +7245,12 @@ export async function saveDesign(db, orgId, fields) {
 export async function deleteDesign(db, id) {
   const n = Number(id);
   const used = await db.prepare("SELECT count(*) n FROM products WHERE designId=?").bind(n).first();
-  if (used && Number(used.n) > 0) throw new Error("A product is still linked to this design — unlink it first");
+  if (used && Number(used.n) > 0) throw new Error("A product is still linked to this design — unlink it first.");
   const usedAgain = await db.prepare(
     `SELECT (SELECT count(*) FROM product_designs WHERE designId=?1) +
             (SELECT count(*) FROM products p, json_each(CASE WHEN json_valid(p.personalizationOptionDesigns) THEN p.personalizationOptionDesigns ELSE '{}' END) j WHERE j.value = ?1) AS n`
   ).bind(n).first().catch(() => null);
-  if (usedAgain && Number(usedAgain.n) > 0) throw new Error("A product still uses this design (as one of its designs or for a pick-list option) — remove it there first");
+  if (usedAgain && Number(usedAgain.n) > 0) throw new Error("A product still uses this design (as one of its designs or for a pick-list option) — remove it there first.");
   const { results: files } = await db.prepare("SELECT designFileKey, machineFileKey FROM design_versions WHERE designId=?").bind(n).all();
   await db.prepare("DELETE FROM designs WHERE id=?").bind(n).run();   // its versions go with it (ON DELETE CASCADE)
   // The versions' files in the private DESIGNS bucket that nothing else points to: the caller deletes them.
@@ -7464,11 +7464,11 @@ export async function saveMachine(db, fields) {
   let spm, heads;
   if (fields.stitchesPerMinute !== undefined) {
     spm = fields.stitchesPerMinute === null || fields.stitchesPerMinute === "" ? null : Number(fields.stitchesPerMinute);
-    if (spm !== null && !(Number.isInteger(spm) && spm >= 50 && spm <= 3000)) throw bad("Stitches per minute must be a whole number from 50 to 3,000 (or blank)");
+    if (spm !== null && !(Number.isInteger(spm) && spm >= 50 && spm <= 3000)) throw bad("Stitches per minute must be a whole number from 50 to 3,000, or blank.");
   }
   if (fields.heads !== undefined) {
     heads = fields.heads === null || fields.heads === "" ? 1 : Number(fields.heads);
-    if (!(Number.isInteger(heads) && heads >= 1 && heads <= 50)) throw bad("Heads must be a whole number from 1 to 50");
+    if (!(Number.isInteger(heads) && heads >= 1 && heads <= 50)) throw bad("The heads must be a whole number from 1 to 50.");
   }
   let id;
   if (fields.id) {
@@ -8659,8 +8659,8 @@ export async function markItemPieceManufactured(db, orderId, itemId, at = null) 
       `SELECT id, orderId, orgId, productId, size, qty, configJson, COALESCE(manufacturedQty,0) AS manufacturedQty, cancelDate${(await hasFromStockColumn_(db)) ? ", fromStock, stockVariant" : ""}${(await hasOwnGarmentColumn_(db)) ? ", customerOwned" : ""}
        FROM order_items WHERE id = ? AND orderId = ?`
     ).bind(Number(itemId), orderId).first();
-    if (!item) throw new Error("Line item not found");
-    if (item.cancelDate) throw new Error("That line item is cancelled");
+    if (!item) throw new Error("That line wasn't found.");
+    if (item.cancelDate) throw new Error("That line item is cancelled.");
     item.color = itemColor_(item);
     const qty = Math.max(1, Number(item.qty) || 1);
     const made = Math.max(0, Number(item.manufacturedQty) || 0);
@@ -8672,7 +8672,7 @@ export async function markItemPieceManufactured(db, orderId, itemId, at = null) 
       return { pieceMarked: true, orderComplete: await maybeCompleteManufacture_(db, orderId, at) };
     }
   }
-  throw new Error("This line is being updated by another request — refresh and try again");
+  throw new Error("This line is being updated by another request — refresh and try again.");
 }
 
 // A local sale is handed over on the spot (migrations/0060): its lines filled from finished stock are
@@ -8771,12 +8771,12 @@ export async function startHooping(db, { orgId, orderId, itemId, machineId, piec
     `SELECT id, orgId, orderId, productId, qty, COALESCE(manufacturedQty,0) AS manufacturedQty, cancelDate
      FROM order_items WHERE id=? AND orderId=?`
   ).bind(Number(itemId), orderId).first();
-  if (!item) throw new Error("Line item not found");
-  if (item.cancelDate) throw new Error("That line item is cancelled");
+  if (!item) throw new Error("That line wasn't found.");
+  if (item.cancelDate) throw new Error("That line item is cancelled.");
   machineId = machineId == null || machineId === "" ? null : Number(machineId);
   if (machineId && !untimed) {
     const busy = await db.prepare("SELECT COUNT(*) n FROM production_runs WHERE machineId=? AND status='running'").bind(machineId).first();
-    if (Number(busy && busy.n) > 0) throw new Error("That machine is already running a job");
+    if (Number(busy && busy.n) > 0) throw new Error("That machine is already running a job.");
   }
   const steps = await itemHoopings_(db, Number(itemId));
   if (!steps) return legacyStartRun_(db, { orgId, orderId, itemId, machineId }); // pre-0032 database
@@ -8785,28 +8785,28 @@ export async function startHooping(db, { orgId, orderId, itemId, machineId, piec
   const qty = Math.max(1, Number(item.qty) || 1), made = Math.max(0, Number(item.manufacturedQty) || 0);
   const { pieces } = pieceStates_(runs, steps.length);
   if (pieceNo == null || pieceNo === "") {
-    if (made + pieces.length >= qty) throw new Error("Every piece of this line is already started or made");
+    if (made + pieces.length >= qty) throw new Error("Every piece of this line is already started or made.");
     const maxNo = runs.reduce((m, r) => Math.max(m, Number(r.pieceNo) || 0), made);
     pieceNo = maxNo + 1;
-    if (stepNo != null && Number(stepNo) !== 1) throw new Error("A new piece starts with hooping 1");
+    if (stepNo != null && Number(stepNo) !== 1) throw new Error("A new piece starts with hooping 1.");
     stepNo = 1;
   } else {
     pieceNo = Number(pieceNo);
     const p = pieces.find(x => x.pieceNo === pieceNo);
-    if (!p) throw new Error("That piece is already finished");
-    if (p.running) throw new Error("That piece is already running a hooping");
-    if (stepNo != null && Number(stepNo) !== p.nextStepNo) throw new Error(`Hooping ${p.nextStepNo} of this piece is next`);
+    if (!p) throw new Error("That piece is already finished.");
+    if (p.running) throw new Error("That piece is already running a hooping.");
+    if (stepNo != null && Number(stepNo) !== p.nextStepNo) throw new Error(`Hooping ${p.nextStepNo} of this piece is next.`);
     stepNo = p.nextStepNo;
   }
   const step = steps[stepNo - 1];
-  if (!step) throw new Error("No such hooping");
+  if (!step) throw new Error("That hooping wasn't found.");
   if (step.blocked) throw new Error(step.blocked);
   // The hoop: one of the hooping's hoops — the requested one, else what's mounted, else the first
   // the machine supports.
   let machine = null;
   if (machineId) machine = await db.prepare("SELECT id, name, currentHoopId FROM machines WHERE id=?").bind(machineId).first();
   hoopId = hoopId == null || hoopId === "" ? null : Number(hoopId);
-  if (hoopId && step.hoopIds.length && !step.hoopIds.includes(hoopId)) throw new Error("That hoop isn't one of this hooping's hoops");
+  if (hoopId && step.hoopIds.length && !step.hoopIds.includes(hoopId)) throw new Error("That hoop isn't one of this hooping's hoops.");
   if (!hoopId && step.hoopIds.length) {
     const supported = machineId ? (await db.prepare("SELECT hoopId FROM machine_hoops WHERE machineId=?").bind(machineId).all()).results.map(r => Number(r.hoopId)) : [];
     hoopId = (machine && step.hoopIds.includes(Number(machine.currentHoopId)) ? Number(machine.currentHoopId) : null)
@@ -8828,9 +8828,9 @@ export async function startHooping(db, { orgId, orderId, itemId, machineId, piec
     if (!/UNIQUE constraint failed/i.test(String(e && e.message))) throw e;
     if (machineId && !untimed) {
       const busy = await db.prepare("SELECT COUNT(*) n FROM production_runs WHERE machineId=? AND status='running'").bind(machineId).first();
-      if (Number(busy && busy.n) > 0) throw new Error("That machine is already running a job");
+      if (Number(busy && busy.n) > 0) throw new Error("That machine is already running a job.");
     }
-    throw new Error("That hooping was just started or finished — refresh");
+    throw new Error("That hooping was just started or finished — refresh.");
   }
   if (machineId && hoopId) await db.prepare("UPDATE machines SET currentHoopId=?, updatedAt=? WHERE id=?").bind(hoopId, now, machineId).run().catch(() => {});
   return { runId: Number(r.meta && r.meta.last_row_id) || 0, pieceNo, stepNo, stepCount: steps.length };
@@ -8845,7 +8845,7 @@ export async function startProductionRun(db, args) {
 async function legacyStartRun_(db, { orgId, orderId, itemId, machineId }) {
   const item = await db.prepare("SELECT orgId, qty, COALESCE(manufacturedQty,0) AS manufacturedQty FROM order_items WHERE id=?").bind(Number(itemId)).first();
   const running = await db.prepare("SELECT COUNT(*) n FROM production_runs WHERE itemId=? AND status='running'").bind(Number(itemId)).first();
-  if (Number(item.manufacturedQty) + Number(running && running.n || 0) >= Math.max(1, Number(item.qty) || 1)) throw new Error("Every piece of this line is already started or made");
+  if (Number(item.manufacturedQty) + Number(running && running.n || 0) >= Math.max(1, Number(item.qty) || 1)) throw new Error("Every piece of this line is already started or made.");
   const now = new Date().toISOString();
   const r = await db.prepare(
     "INSERT INTO production_runs (orgId, orderId, itemId, machineId, machineName, designName, startedAt, status, createdAt) VALUES (?, ?, ?, ?, '', '', ?, 'running', ?)"
@@ -8917,7 +8917,7 @@ const avgRun_ = (rows) => { const ms = rows.map(r => Math.max(0, Date.parse(r.fi
 // takes — on the machine it's running on, and on any machine (timed, finished runs only).
 export async function getRunStats(db, runId) {
   const run = await db.prepare("SELECT * FROM production_runs WHERE id=?").bind(Number(runId)).first();
-  if (!run) throw new Error("Run not found");
+  if (!run) throw new Error("That run wasn't found.");
   let stitchCount = null;
   try { stitchCount = await runDesignStitches_(db, run); } catch (e) { /* a database before 0070 */ }
   let rows = [];
@@ -8938,8 +8938,8 @@ export async function getRunStats(db, runId) {
 // fill in, and that time isn't run time. It's only trusted between the run's start and now.
 export async function completeProductionRun(db, runId, opts = {}) {
   const run = await db.prepare("SELECT id, orderId, itemId, status, pieceNo, stepNo, stepCount, startedAt FROM production_runs WHERE id=?").bind(Number(runId)).first();
-  if (!run) throw new Error("Run not found");
-  if (run.status !== "running") throw new Error("That job is not running");
+  if (!run) throw new Error("That run wasn't found.");
+  if (run.status !== "running") throw new Error("That job isn't running.");
   const { issues, note } = cleanRunIssues(opts.issues, opts.issueNote);
   const now = Date.now(), asked = Date.parse(opts.finishedAt || ""), started = Date.parse(run.startedAt);
   const finishedAt = new Date(Number.isFinite(asked) && asked <= now + 5000 && (!Number.isFinite(started) || asked >= started) ? Math.min(asked, now) : now).toISOString();
@@ -8947,7 +8947,7 @@ export async function completeProductionRun(db, runId, opts = {}) {
   // "Mark done" (or two tabs) can't count one hooping — or one piece — twice.
   const flip = await db.prepare("UPDATE production_runs SET finishedAt=?, status='done', issuesJson=?, issueNote=? WHERE id=? AND status='running'")
     .bind(finishedAt, JSON.stringify(issues), note, Number(runId)).run();
-  if (!tookRow_(flip)) throw new Error("That job is not running");
+  if (!tookRow_(flip)) throw new Error("That job isn't running.");
   // The run's stitches and time go on its machine's counters (migrations/0071) — only after the flip, so once.
   const counted = await countRunOnMachine_(db, run.id, { kind: "run", readStitches: opts.readStitches, actor: opts.actor });
   return Object.assign({ pieceNo: run.pieceNo == null ? null : Number(run.pieceNo), stepNo: run.stepNo == null ? null : Number(run.stepNo), issues, issueNote: note, finishedAt, counted },
@@ -8958,8 +8958,8 @@ export async function completeProductionRun(db, runId, opts = {}) {
 // machine — added to the machine's counter with the time it ran.
 export async function abortProductionRun(db, runId, { abortReasonId, abortNote, stitchesRun, actor } = {}) {
   const run = await db.prepare("SELECT id, status FROM production_runs WHERE id=?").bind(Number(runId)).first();
-  if (!run) throw new Error("Run not found");
-  if (run.status !== "running") throw new Error("That job is not running");
+  if (!run) throw new Error("That run wasn't found.");
+  if (run.status !== "running") throw new Error("That job isn't running.");
   let label = "";
   if (abortReasonId != null && abortReasonId !== "") {
     const rr = await db.prepare("SELECT label FROM run_abort_reasons WHERE id=?").bind(Number(abortReasonId)).first();
@@ -8968,7 +8968,7 @@ export async function abortProductionRun(db, runId, { abortReasonId, abortNote, 
   const flip = await db.prepare("UPDATE production_runs SET finishedAt=?, status='aborted', abortReasonId=?, abortReasonLabel=?, abortNote=? WHERE id=? AND status='running'")
     .bind(new Date().toISOString(), abortReasonId != null && abortReasonId !== "" ? Number(abortReasonId) : null,
       label, String(abortNote || "").slice(0, 500), Number(runId)).run();
-  if (!tookRow_(flip)) throw new Error("That job is not running");
+  if (!tookRow_(flip)) throw new Error("That job isn't running.");
   return { counted: await countRunOnMachine_(db, Number(runId), { kind: "abort", stitches: cleanStitchCount(stitchesRun) || 0, actor }) };
 }
 
@@ -9072,13 +9072,13 @@ async function countRunOnMachine_(db, runId, { kind = "run", stitches: givenStit
 // last done above the new reading is brought down to it, so "since last done" never goes negative after a reset.
 export async function setMachineStitchCount(db, machineId, { reading, runHours, note, actor } = {}) {
   const m = await db.prepare("SELECT id, stitchCount, runSeconds FROM machines WHERE id=?").bind(Number(machineId)).first();
-  if (!m) throw new Error("Machine not found");
+  if (!m) throw new Error("That machine wasn't found.");
   const stitches = cleanStitchCount(reading);
-  if (stitches == null) throw new Error("Type the stitch count shown on the machine (a whole number)");
+  if (stitches == null) throw new Error("Type the stitch count shown on the machine (a whole number).");
   let seconds = Number(m.runSeconds) || 0;
   if (runHours !== undefined && runHours !== null && runHours !== "") {
     const h = Number(runHours);
-    if (!Number.isFinite(h) || h < 0 || h > 1e6) throw new Error("Run hours must be a number of hours");
+    if (!Number.isFinite(h) || h < 0 || h > 1e6) throw new Error("The run hours must be a number of hours.");
     seconds = Math.round(h * 3600);
   }
   const ds = stitches - (Number(m.stitchCount) || 0), dsec = seconds - (Number(m.runSeconds) || 0), now = new Date().toISOString();
@@ -9124,24 +9124,24 @@ export async function listMaintenanceTasks(db, machineId) {
 export async function saveMaintenanceTask(db, fields) {
   const f = fields || {};
   const name = String(f.name || "").replace(/\s+/g, " ").trim().slice(0, 120);
-  if (!name) throw new Error("Give the task a name");
+  if (!name) throw new Error("Give the task a name.");
   const hours = f.everyHours === "" || f.everyHours == null ? null : Number(f.everyHours);
-  if (hours != null && (!Number.isFinite(hours) || hours <= 0 || hours > 100000)) throw new Error("Run hours must be a number above 0");
+  if (hours != null && (!Number.isFinite(hours) || hours <= 0 || hours > 100000)) throw new Error("The run hours must be more than 0.");
   const everySeconds = hours == null ? null : Math.max(1, Math.round(hours * 3600));
   const everyStitches = f.everyStitches === "" || f.everyStitches == null ? null : cleanStitchCount(f.everyStitches);
-  if (f.everyStitches !== "" && f.everyStitches != null && !everyStitches) throw new Error("Stitches must be a whole number above 0");
-  if (!everySeconds && !everyStitches) throw new Error("Set run hours, stitches, or both");
+  if (f.everyStitches !== "" && f.everyStitches != null && !everyStitches) throw new Error("The stitches must be a whole number above 0.");
+  if (!everySeconds && !everyStitches) throw new Error("Set run hours, stitches, or both.");
   const notes = String(f.notes || "").slice(0, 500), active = f.active === false || f.active === 0 ? 0 : 1;
   const sortOrder = Math.floor(Number(f.sortOrder) || 0), now = new Date().toISOString();
   if (f.id) {
     const cur = await db.prepare("SELECT id FROM machine_maintenance_tasks WHERE id=?").bind(Number(f.id)).first();
-    if (!cur) throw new Error("Task not found");
+    if (!cur) throw new Error("That task wasn't found.");
     await db.prepare("UPDATE machine_maintenance_tasks SET name=?, everySeconds=?, everyStitches=?, notes=?, active=?, sortOrder=?, updatedAt=? WHERE id=?")
       .bind(name, everySeconds, everyStitches, notes, active, sortOrder, now, Number(f.id)).run();
     return Number(f.id);
   }
   const m = await db.prepare("SELECT id, stitchCount, runSeconds FROM machines WHERE id=?").bind(Number(f.machineId)).first();
-  if (!m) throw new Error("Machine not found");
+  if (!m) throw new Error("That machine wasn't found.");
   const r = await db.prepare(`INSERT INTO machine_maintenance_tasks (machineId, name, everySeconds, everyStitches, notes, active, sortOrder, lastDoneAt, lastDoneStitches, lastDoneSeconds, createdAt, updatedAt)
                               VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
     .bind(m.id, name, everySeconds, everyStitches, notes, active, sortOrder, Number(m.stitchCount) || 0, Number(m.runSeconds) || 0, now, now).run();
@@ -9150,7 +9150,7 @@ export async function saveMaintenanceTask(db, fields) {
 
 export async function deleteMaintenanceTask(db, id) {
   const t = await db.prepare("SELECT * FROM machine_maintenance_tasks WHERE id=?").bind(Number(id)).first();
-  if (!t) throw new Error("Task not found");
+  if (!t) throw new Error("That task wasn't found.");
   await db.prepare("DELETE FROM machine_maintenance_tasks WHERE id=?").bind(Number(id)).run();
   return parseMaintTask_(t);
 }
@@ -9159,20 +9159,20 @@ export async function deleteMaintenanceTask(db, id) {
 // task starts counting again from them. `taskId` empty + a `name` = other work (e.g. "Replaced the hook").
 export async function recordMaintenance(db, { machineId, taskId, name, note, doneAt, actor } = {}) {
   const m = await db.prepare("SELECT id, name, stitchCount, runSeconds FROM machines WHERE id=?").bind(Number(machineId)).first();
-  if (!m) throw new Error("Machine not found");
+  if (!m) throw new Error("That machine wasn't found.");
   let task = null;
   if (taskId) {
     task = await db.prepare("SELECT * FROM machine_maintenance_tasks WHERE id=? AND machineId=?").bind(Number(taskId), m.id).first();
-    if (!task) throw new Error("That task isn't on this machine");
+    if (!task) throw new Error("That task isn't on this machine.");
   }
   const taskName = task ? task.name : String(name || "").replace(/\s+/g, " ").trim().slice(0, 120);
-  if (!taskName) throw new Error("Say what was done");
+  if (!taskName) throw new Error("Say what was done.");
   const now = new Date();
   let when = now.toISOString();
   if (doneAt) {
     const t = Date.parse(doneAt);
-    if (!Number.isFinite(t)) throw new Error("That date isn't valid");
-    if (t > now.getTime() + 60000) throw new Error("The date can't be in the future");
+    if (!Number.isFinite(t)) throw new Error("That date isn't valid.");
+    if (t > now.getTime() + 60000) throw new Error("The date can't be in the future.");
     when = new Date(t).toISOString();
   }
   const stmts = [db.prepare(`INSERT INTO machine_maintenance_log (machineId, machineName, taskId, taskName, doneAt, stitchCountAt, runSecondsAt, note, actor, createdAt)
@@ -9215,10 +9215,10 @@ export async function listDesignsMissingStitches(db, limit = 50) {
 }
 export async function setDesignStitchCount(db, table, id, value) {
   const n = cleanStitchCount(value);
-  if (n == null) throw new Error("Stitches must be a whole number");
+  if (n == null) throw new Error("The stitches must be a whole number.");
   const t = table === "order_item_designs" ? "order_item_designs" : "design_versions";
   const row = await db.prepare(`SELECT id, stitchCount FROM ${t} WHERE id=?`).bind(Number(id)).first();
-  if (!row) throw new Error("Design version not found");
+  if (!row) throw new Error("That design version wasn't found.");
   await db.prepare(`UPDATE ${t} SET stitchCount=? WHERE id=?`).bind(n, Number(id)).run();
   return { from: row.stitchCount == null ? null : Number(row.stitchCount), to: n };
 }
@@ -9941,12 +9941,12 @@ export async function updateTransfer(db, id, f) {
 // Refused while any graphic links to it (same reference-check pattern as deleteBlank/deleteHoop).
 export async function deleteTransfer(db, id) {
   const used = await db.prepare("SELECT COUNT(*) n FROM graphics WHERE transferId=?").bind(Number(id)).first().catch(() => null);
-  if (used && Number(used.n) > 0) throw new Error("A graphic uses this transfer — change that first");
+  if (used && Number(used.n) > 0) throw new Error("A graphic uses this transfer — change that first.");
   // A reorder QR code points straight at its transfer (migrations/0047).
   const qrOrg = await db.prepare("SELECT COUNT(*) n FROM orgs WHERE reorderQrTransferId=?").bind(Number(id)).first().catch(() => null);
-  if (qrOrg && Number(qrOrg.n) > 0) throw new Error("A shop uses this transfer as its reorder QR code — change that first (Manage catalog → the shop → Edit)");
+  if (qrOrg && Number(qrOrg.n) > 0) throw new Error("A shop uses this transfer as its reorder QR code — change that first (Manage catalog → the shop → Edit).");
   const qrProd = await db.prepare("SELECT COUNT(*) n FROM products WHERE reorderQr=?").bind("t" + Number(id)).first().catch(() => null);
-  if (qrProd && Number(qrProd.n) > 0) throw new Error("A product uses this transfer as its reorder QR code — change that on the product first");
+  if (qrProd && Number(qrProd.n) > 0) throw new Error("A product uses this transfer as its reorder QR code — change that on the product first.");
   await db.prepare("DELETE FROM transfers WHERE id=?").bind(Number(id)).run();
 }
 
@@ -10590,9 +10590,9 @@ export async function updateGraphic(db, id, g) {
 // Kept apart from updateProduct so a caller that doesn't know the list can't clear it.
 export async function setProductGraphicColorBlocked(db, orgId, productId, graphicId, color, blocked) {
   const row = await db.prepare("SELECT blockedGraphicColorsJson FROM products WHERE orgId=? AND productId=?").bind(orgId, productId).first();
-  if (!row) throw new Error("Product not found");
+  if (!row) throw new Error("That product wasn't found.");
   const gid = Number(graphicId), c = String(color || "").trim().slice(0, 120);
-  if (!gid || !c) throw new Error("A graphic and a color are required");
+  if (!gid || !c) throw new Error("Pick a graphic and a color.");
   const list = (tryParse_(row.blockedGraphicColorsJson, []) || []).filter(b => !(Number(b.graphicId) === gid && b.color === c));
   if (blocked) list.push({ graphicId: gid, color: c });
   await db.prepare("UPDATE products SET blockedGraphicColorsJson=?, updatedAt=? WHERE orgId=? AND productId=?").bind(JSON.stringify(list), new Date().toISOString(), orgId, productId).run();
@@ -10608,17 +10608,17 @@ export async function deleteGraphic(db, id) {
   const { results: prods } = await db.prepare("SELECT locationsJson FROM products WHERE configurable=1").all().catch(() => ({ results: [] }));
   for (const p of prods) {
     for (const loc of (tryParse_(p.locationsJson, []) || [])) {
-      if ((loc.graphicIds || []).map(Number).includes(gid)) throw new Error("A product's option menu uses this graphic — remove it there first");
+      if ((loc.graphicIds || []).map(Number).includes(gid)) throw new Error("A product's option menu uses this graphic — remove it there first.");
     }
   }
   const org = await db.prepare("SELECT COUNT(*) n FROM orgs WHERE reorderQrGraphicId=?").bind(gid).first().catch(() => null);
-  if (org && Number(org.n) > 0) throw new Error("An org's Reorder QR default uses this graphic — change that first");
+  if (org && Number(org.n) > 0) throw new Error("A shop's Reorder QR default uses this graphic — change that first.");
   const fixed = await db.prepare("SELECT COUNT(*) n FROM products p, json_each(p.fixedTransfersJson) je WHERE json_extract(je.value, '$.graphicId') = ?")
     .bind(gid).first().catch(() => null);   // migrations/0068
-  if (fixed && Number(fixed.n) > 0) throw new Error("A product's printed transfers use this graphic — remove it there first");
+  if (fixed && Number(fixed.n) > 0) throw new Error("A product's printed transfers use this graphic — remove it there first.");
   const mock = await db.prepare("SELECT COUNT(*) n FROM products p, json_each(p.mockupGraphicsJson) je WHERE json_extract(je.value, '$.graphicId') = ?")
     .bind(gid).first().catch(() => null);   // migrations/0069
-  if (mock && Number(mock.n) > 0) throw new Error("A product's embroidered graphics (for mockups) use this graphic — remove it there first");
+  if (mock && Number(mock.n) > 0) throw new Error("A product's embroidered graphics (for mockups) use this graphic — remove it there first.");
   await db.prepare("DELETE FROM graphics WHERE id=?").bind(gid).run();
 }
 
@@ -10818,8 +10818,8 @@ export async function setTransferReceived(db, itemId, on, at = null) {
 // that's also when the transfers' stock is used (its last piece, makeItemPieces_). `on` false undoes it.
 export async function setTransfersApplied(db, orderId, itemId, on = true, at = null) {
   const item = await db.prepare("SELECT id, cancelDate FROM order_items WHERE id=? AND orderId=?").bind(Number(itemId), orderId).first();
-  if (!item) throw new Error("Line item not found");
-  if (item.cancelDate) throw new Error("That line item is cancelled");
+  if (!item) throw new Error("That line wasn't found.");
+  if (item.cancelDate) throw new Error("That line item is cancelled.");
   await db.prepare("UPDATE order_items SET transfersAppliedAt=? WHERE id=?").bind(on ? (at || new Date().toISOString()) : null, Number(itemId)).run();
 }
 export async function lineHasEmbroidery(db, itemId) {
@@ -10856,8 +10856,8 @@ export async function makeTransferLine(db, orderId, itemId, at = null) {
   const item = await db.prepare(
     "SELECT id, orderId, orgId, productId, size, qty, COALESCE(manufacturedQty,0) AS manufacturedQty, configJson, cancelDate FROM order_items WHERE id=? AND orderId=?"
   ).bind(Number(itemId), orderId).first();
-  if (!item) throw new Error("Line item not found");
-  if (item.cancelDate) throw new Error("That line item is cancelled");
+  if (!item) throw new Error("That line wasn't found.");
+  if (item.cancelDate) throw new Error("That line item is cancelled.");
   const qty = Math.max(1, Number(item.qty) || 1);
   if (Number(item.manufacturedQty) >= qty) return { alreadyDone: true, orderComplete: false };
   let res = { orderComplete: false };
@@ -10996,7 +10996,7 @@ export async function getCapacitySettings(db) {
 // The build step (see writeSettingBuilds): the fields passed replace the saved ones (typeMinutes per type and per
 // field); one left out keeps its value. Checks everything first and writes nothing on a refusal (userFacing).
 export async function buildCapacitySettings(db, v) {
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw pricingError_("The scheduling settings aren't readable");
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw pricingError_("The scheduling settings aren't readable.");
   const next = JSON.parse(JSON.stringify(await getCapacitySettings(db)));
   const numIn = (x, lo, hi, msg, whole) => {
     const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
@@ -11005,14 +11005,14 @@ export async function buildCapacitySettings(db, v) {
   };
   if (v.chunkMinutes !== undefined) {
     const c = Number(v.chunkMinutes);
-    if (!CAPACITY_CHUNKS.includes(c)) throw pricingError_("A chunk must be 10, 15 or 20 minutes");
+    if (!CAPACITY_CHUNKS.includes(c)) throw pricingError_("A chunk must be 10, 15 or 20 minutes.");
     next.chunkMinutes = c;
   }
   if (v.typeMinutes !== undefined) {
-    if (!v.typeMinutes || typeof v.typeMinutes !== "object" || Array.isArray(v.typeMinutes)) throw pricingError_("The minutes per decoration type aren't readable");
+    if (!v.typeMinutes || typeof v.typeMinutes !== "object" || Array.isArray(v.typeMinutes)) throw pricingError_("The minutes per decoration type aren't readable.");
     for (const [k, t] of Object.entries(v.typeMinutes)) {
-      if (!DECORATION_KEYS.includes(k)) throw pricingError_("Unknown decoration type: " + String(k).slice(0, 40));
-      if (!t || typeof t !== "object" || Array.isArray(t)) throw pricingError_(decorationLabel_(k) + ": the minutes aren't readable");
+      if (!DECORATION_KEYS.includes(k)) throw pricingError_("That isn't a decoration type: " + String(k).slice(0, 40));
+      if (!t || typeof t !== "object" || Array.isArray(t)) throw pricingError_(decorationLabel_(k) + ": the minutes aren't readable.");
       if (t.setup !== undefined) next.typeMinutes[k].setup = numIn(t.setup, 0, 600, decorationLabel_(k) + ": setup must be 0 to 600 minutes");
       if (t.perPiece !== undefined) next.typeMinutes[k].perPiece = numIn(t.perPiece, 0, 120, decorationLabel_(k) + ": minutes per piece must be 0 to 120");
     }
@@ -11021,7 +11021,7 @@ export async function buildCapacitySettings(db, v) {
   if (v.defaultStitchesPerMinute !== undefined) next.defaultStitchesPerMinute = numIn(v.defaultStitchesPerMinute, 50, 3000, "Stitches per minute must be a whole number from 50 to 3,000", true);
   if (v.blankLeadDays !== undefined) next.blankLeadDays = numIn(v.blankLeadDays, 0, 60, "Days to get blanks must be a whole number from 0 to 60", true);
   if (v.shipDays !== undefined) {
-    if (!Array.isArray(v.shipDays) || !v.shipDays.length || v.shipDays.some(w => !CAPACITY_WEEKDAYS.includes(w))) throw pricingError_("Tick at least one day you ship on");
+    if (!Array.isArray(v.shipDays) || !v.shipDays.length || v.shipDays.some(w => !CAPACITY_WEEKDAYS.includes(w))) throw pricingError_("Tick at least one day you ship on.");
     next.shipDays = CAPACITY_WEEKDAYS.filter(w => v.shipDays.includes(w));
   }
   if (v.planWeeks !== undefined) next.planWeeks = numIn(v.planWeeks, 1, 12, "Weeks to plan ahead must be a whole number from 1 to 12", true);
@@ -11074,32 +11074,32 @@ async function getCapacityResource_(db, id) {
 // Adds (no id) or changes one: { id?, kind, name, userId?, machineId?, decorationTypes (machines), weekJson (or week):
 // { mon: minutes, … } 0–1440 each, sortOrder? }. A person has no decoration types. Returns the saved resource.
 export async function saveCapacityResource(db, v) {
-  if (!v || typeof v !== "object") throw capacityError_("The resource isn't readable");
+  if (!v || typeof v !== "object") throw capacityError_("The resource isn't readable.");
   const id = v.id != null && v.id !== "" ? Number(v.id) : null;
   const cur = id != null ? await getCapacityResource_(db, id) : null;
-  if (id != null && !cur) throw capacityError_("That person or machine isn't there any more");
+  if (id != null && !cur) throw capacityError_("That person or machine isn't there any more.");
   const kind = v.kind === undefined && cur ? cur.kind : v.kind;
-  if (kind !== "person" && kind !== "machine") throw capacityError_("Choose a person or a machine");
+  if (kind !== "person" && kind !== "machine") throw capacityError_("Choose a person or a machine.");
   const name = String(v.name === undefined && cur ? cur.name : v.name || "").trim();
-  if (!name || name.length > 80) throw capacityError_("A name is needed (up to 80 characters)");
+  if (!name || name.length > 80) throw capacityError_("Enter a name (up to 80 characters).");
   const rawWeek = v.weekJson !== undefined ? v.weekJson : v.week;
   let week;
   if (rawWeek === undefined) week = cur ? cur.weekJson : capacityWeek_({});
   else {
     const w = typeof rawWeek === "string" ? tryParse_(rawWeek, null) : rawWeek;
-    if (!w || typeof w !== "object" || Array.isArray(w)) throw capacityError_("The hours per weekday aren't readable");
+    if (!w || typeof w !== "object" || Array.isArray(w)) throw capacityError_("The hours per weekday aren't readable.");
     week = {};
     for (const d of CAPACITY_WEEKDAYS) {
       const x = w[d] === undefined || w[d] === null || w[d] === "" ? 0 : Number(w[d]);
-      if (!Number.isFinite(x) || x < 0 || x > 1440) throw capacityError_(CAPACITY_DAY_NAMES_[d] + ": the time must be 0 to 24 hours");
+      if (!Number.isFinite(x) || x < 0 || x > 1440) throw capacityError_(CAPACITY_DAY_NAMES_[d] + ": the time must be 0 to 24 hours.");
       week[d] = Math.round(x);
     }
   }
   let types = [];
   if (kind === "machine") {
     const t = v.decorationTypes === undefined ? (cur ? cur.decorationTypes : []) : v.decorationTypes;
-    if (!Array.isArray(t)) throw capacityError_("The decoration types aren't readable");
-    for (const k of t) if (!DECORATION_KEYS.includes(k)) throw capacityError_("Unknown decoration type: " + String(k).slice(0, 40));
+    if (!Array.isArray(t)) throw capacityError_("The decoration types aren't readable.");
+    for (const k of t) if (!DECORATION_KEYS.includes(k)) throw capacityError_("That isn't a decoration type: " + String(k).slice(0, 40));
     types = DECORATION_KEYS.filter(k => t.includes(k));
   }
   const ref = async (val, curVal, table, msg) => {
@@ -11123,7 +11123,7 @@ export async function saveCapacityResource(db, v) {
 // Soft: active = 0 (the plan leaves it out; its exceptions stay, harmless). Saving it again brings it back.
 export async function deleteCapacityResource(db, id) {
   const r = await db.prepare("UPDATE capacity_resources SET active = 0 WHERE id = ?").bind(Number(id)).run();
-  if (!(r.meta && r.meta.changes)) throw capacityError_("That person or machine isn't there any more");
+  if (!(r.meta && r.meta.changes)) throw capacityError_("That person or machine isn't there any more.");
   return { ok: true };
 }
 // The days that differ from the usual week, between from and to (YYYY-MM-DD, both included; either may be left out).
@@ -11138,14 +11138,14 @@ export async function listCapacityExceptions(db, { from = "", to = "" } = {}) {
 // One resource's minutes on one day, replacing the usual (0 = off that day). minutes null / "" = back to the usual.
 export async function setCapacityException(db, { resourceId, day, minutes, note = "" } = {}) {
   const rid = Number(resourceId);
-  if (!Number.isInteger(rid) || !(await db.prepare("SELECT id FROM capacity_resources WHERE id = ?").bind(rid).first())) throw capacityError_("That person or machine isn't there any more");
-  if (!capacityDay_(day)) throw capacityError_("Pick a day");
+  if (!Number.isInteger(rid) || !(await db.prepare("SELECT id FROM capacity_resources WHERE id = ?").bind(rid).first())) throw capacityError_("That person or machine isn't there any more.");
+  if (!capacityDay_(day)) throw capacityError_("Pick a day.");
   if (minutes === null || minutes === undefined || minutes === "") {
     await db.prepare("DELETE FROM capacity_exceptions WHERE resourceId = ? AND day = ?").bind(rid, day).run();
     return null;
   }
   const m = Number(minutes);
-  if (!Number.isFinite(m) || m < 0 || m > 1440) throw capacityError_("The time must be 0 to 24 hours");
+  if (!Number.isFinite(m) || m < 0 || m > 1440) throw capacityError_("The time must be 0 to 24 hours.");
   const n = String(note || "").trim().slice(0, 200);
   await db.prepare("INSERT INTO capacity_exceptions (resourceId, day, minutes, note) VALUES (?, ?, ?, ?) ON CONFLICT(resourceId, day) DO UPDATE SET minutes = excluded.minutes, note = excluded.note")
     .bind(rid, day, Math.round(m), n).run();
@@ -11355,8 +11355,8 @@ export async function getRunQueue(db, { today } = {}) {
 // Start / Undo on a screen print, vinyl, DTG or sublimation line (decStartedAt).
 export async function setDecorationStarted(db, orderId, itemId, on = true, at = null) {
   const item = await db.prepare("SELECT id, cancelDate FROM order_items WHERE id=? AND orderId=?").bind(Number(itemId), orderId).first();
-  if (!item) throw new Error("Line item not found");
-  if (item.cancelDate) throw new Error("That line item is cancelled");
+  if (!item) throw new Error("That line wasn't found.");
+  if (item.cancelDate) throw new Error("That line item is cancelled.");
   await db.prepare("UPDATE order_items SET decStartedAt=? WHERE id=?").bind(on ? (at || new Date().toISOString()) : null, Number(itemId)).run();
 }
 
@@ -11367,8 +11367,8 @@ export async function makeDecoratedLine(db, orderId, itemId, at = null) {
   const item = await db.prepare(
     "SELECT id, qty, COALESCE(manufacturedQty,0) AS manufacturedQty, decMadeAt, cancelDate FROM order_items WHERE id=? AND orderId=?"
   ).bind(Number(itemId), orderId).first();
-  if (!item) throw new Error("Line item not found");
-  if (item.cancelDate) throw new Error("That line item is cancelled");
+  if (!item) throw new Error("That line wasn't found.");
+  if (item.cancelDate) throw new Error("That line item is cancelled.");
   const stamp = at || new Date().toISOString();
   const markPrinted = () => db.prepare("UPDATE order_items SET decMadeAt=COALESCE(decMadeAt, ?) WHERE id=?").bind(stamp, Number(itemId)).run();
   if (await lineHasEmbroidery(db, itemId)) {
@@ -13994,7 +13994,7 @@ export async function saveDiscountCode(db, input, { actor = "", now = new Date()
           if (v.code) return discountCodeTaken_(code);
         }
       }
-      return { error: "Couldn't make a code that isn't taken. Try again." };
+      return { error: "No free code turned up. Try again." };
     }
     const before = await getDiscountCode(db, id, today);
     if (!before) return await discountCodeAbsent_(db);
@@ -14135,7 +14135,7 @@ export async function getDiscountRules(db) {
 export async function buildDiscountRules(db, v) {
   const cur = await getDiscountRules(db);
   const p = v && typeof v === "object" ? v : {};
-  if (p.multiple !== undefined && typeof p.multiple !== "boolean") throw pricingError_("Choose whether more than one discount code can be used on an order");
+  if (p.multiple !== undefined && typeof p.multiple !== "boolean") throw pricingError_("Choose whether more than one discount code can be used on an order.");
   const value = { multiple: p.multiple === undefined ? cur.multiple : p.multiple };
   return { value, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('discountRules', ?)").bind(JSON.stringify(value))] };
 }
@@ -15048,7 +15048,7 @@ export async function undoGarmentCheckin(db, { orderId, itemId, by = "", at } = 
 // Whether lines may be marked as the customer's own garments (the ownGarments switch, off unless ticked): "" when they
 // may, else the refusal. insertOrder / addOrderItem / updateOrderItem / saveEstimateItems ask it only when a line is.
 async function ownGarmentsRefusal_(db) {
-  return (await getFeatures(db)).ownGarments ? "" : OWN_GARMENTS_OFF_MESSAGE;
+  return (await getFeatures(db)).ownGarments ? "" : OWN_GARMENTS_OFF_MESSAGE + ".";
 }
 
 export async function setFulfillmentStage(db, orderId, stage, extras = {}) {
@@ -15610,7 +15610,7 @@ export async function createCheckoutSession(env, p) {
   const orderId = String(p.orderId);
   const amountCents = Math.max(0, Math.round(Number(p.amountCents) || 0));
   const paid = () => ({ error: "paid", message: "A card payment for this order has just gone through — it can take a minute to show. Please don't pay again." });
-  const unknown = () => ({ error: "unknown", message: "Couldn't check the card payment already started for this order — please try again in a minute." });
+  const unknown = () => ({ error: "unknown", message: "The card payment already started for this order couldn't be checked. Please try again in a minute." });
   const prior = await checkoutSessionState(env, orderId);
   if (prior.state === "paid" && !p.afterPaid) return paid();
   if (prior.state === "unknown") return unknown();
@@ -15648,12 +15648,12 @@ export async function createCheckoutSession(env, p) {
     session = await res.json();
   } catch (e) {
     console.error("Stripe session creation failed for", orderId, e);
-    return { error: "stripe", message: "Couldn't reach Stripe." };
+    return { error: "stripe", message: "Stripe couldn't be reached." };
   }
   if (!session || !session.url) {
     // Stripe's own error message is written for the caller (it hides key material itself); the raw object isn't.
     console.error("Stripe session creation failed:", session && session.error ? session.error.message : JSON.stringify(session));
-    return { error: "stripe", message: (session && session.error && session.error.message) || "Unknown Stripe error (see server logs)." };
+    return { error: "stripe", message: (session && session.error && session.error.message) || "Stripe gave an error without details (see the server logs)." };
   }
   // Remembered so the next card page reuses or closes this one. A failure here doesn't stop the payment: the
   // webhook still flags a second payment for the owner (stripe-webhook.js).
@@ -16941,7 +16941,7 @@ export async function listDigitizingJobs(db, { orderId, estimateId } = {}) {
 export async function saveDigitizingJob(db, job, { by = "" } = {}) {
   const j = job || {};
   const name = String(j.name == null ? "" : j.name).trim();
-  if (!name) throw pricingError_("Say what was sent (its name)");
+  if (!name) throw pricingError_("Say what was sent (its name).");
   if (name.length > 200) throw pricingError_("What was sent can be at most 200 characters.");
   let vendor = String(j.vendor == null ? "" : j.vendor).trim().replace(/\s+/g, " ");
   if (vendor.length > 120) throw pricingError_("The digitizer's name can be at most 120 characters.");
@@ -17748,7 +17748,7 @@ export async function editTransferSheet(db, seedId, x, { preview = false, newRec
   if (!sheet) throw sheetError_("That sheet wasn't found — it may have been voided. Reload and try again.");
   const woPctIn = Math.max(0, Number(x.writeoffPct) || 0), pePctIn = Math.max(0, Number(x.personalPct) || 0);
   const specs = transferSheetMovementSpecs(x.rows, x.totalCents, woPctIn, pePctIn);
-  if (!specs.length) throw sheetError_("Add at least one row with a count");
+  if (!specs.length) throw sheetError_("Add at least one row with a count.");
   const pcts = [...new Map(specs.map(s => [s.row, s.pct])).values()];
   const shares = transferSheetShares(pcts, woPctIn, pePctIn, Math.max(0, Math.round(Number(x.totalCents) || 0)));
   const paidPersonally = !!x.paidPersonally, acct = paidPersonally ? null : (Number(x.accountId) || null);
@@ -17820,7 +17820,7 @@ export async function editTransferSheet(db, seedId, x, { preview = false, newRec
   if (preview) return summary;
 
   const now = new Date().toISOString();
-  if (!group) throw sheetError_("Couldn't group the sheet's records — try again.");
+  if (!group) throw sheetError_("The sheet's records couldn't be grouped. Try again.");
   const receiptKey = x.receiptKey != null && x.receiptKey !== "" ? String(x.receiptKey) : sheet.receiptKey;
   const receiptName = x.receiptKey != null && x.receiptKey !== "" ? String(x.receiptName || "") : sheet.receiptName;
   const label = transferSheetLabel(x.vendor, x.vendorRef);
@@ -18002,18 +18002,18 @@ export async function getStatementLine(db, id) {
 // account, and add up to exactly the line's amount.
 export async function matchStatementLine(db, lineId, keys) {
   const line = await getStatementLine(db, lineId);
-  if (!line) return { error: "Statement line not found" };
+  if (!line) return { error: "That statement line wasn't found." };
   const taken = await matchedKeys_(db, line.accountId);
   const moves = await listMoneyMoves(db, line.accountId, "0000-01-01", "9999-12-31", { keys });   // only the chosen ones, not the whole history
   const byKey = new Map(moves.map(m => [m.key, m]));
   let sum = 0;
   for (const k of keys) {
     const m = byKey.get(k);
-    if (!m) return { error: "One of the chosen items isn't in this account" };
-    if (taken.has(k) && taken.get(k) !== Number(lineId)) return { error: "One of the chosen items is already matched to another line" };
+    if (!m) return { error: "One of the chosen items isn't in this account." };
+    if (taken.has(k) && taken.get(k) !== Number(lineId)) return { error: "One of the chosen items is already matched to another line." };
     sum += m.cents;
   }
-  if (sum !== Number(line.amountCents)) return { error: `The chosen items add up to ${(sum / 100).toFixed(2)}, not ${(line.amountCents / 100).toFixed(2)}` };
+  if (sum !== Number(line.amountCents)) return { error: `The chosen items add up to ${(sum / 100).toFixed(2)}, not ${(line.amountCents / 100).toFixed(2)}.` };
   const now = new Date().toISOString();
   await db.batch([db.prepare("DELETE FROM statement_matches WHERE lineId = ?").bind(Number(lineId)),
     ...keys.map(k => { const [src, id] = k.split(":"); return db.prepare("INSERT INTO statement_matches (lineId, src, srcId, matchedAt, auto) VALUES (?, ?, ?, ?, 0)").bind(Number(lineId), src, Number(id), now); })]);
@@ -18867,7 +18867,7 @@ export async function makeForStock(db, { orgId, productId, size, qty, occurredAt
   const q = Math.floor(Number(qty) || 0);
   if (q <= 0) throw pricingError_("Enter how many were made.");
   const p = await stockProduct_(db, orgId, productId);
-  if (!p) throw pricingError_("Product not found.");
+  if (!p) throw pricingError_("That product wasn't found.");
   // Made with no blank at all (migrations/0057, a patch from shop supplies): no blanks to take out.
   if (Number(p.noBlankNeeded)) throw pricingError_(`${p.name || productId} is made with no blank, so there are no blanks to take out — enter how many you have with Correct count.`);
   const sz = stockSize_(p.pricingMode, size);
@@ -18925,7 +18925,7 @@ export async function setFinishedCount(db, { orgId, productId, size, quantity, n
   const want = Math.floor(Number(quantity));
   if (!Number.isFinite(want) || want < 0) throw pricingError_("Enter a count of 0 or more.");
   const p = await stockProduct_(db, orgId, productId);
-  if (!p) throw pricingError_("Product not found.");
+  if (!p) throw pricingError_("That product wasn't found.");
   const sz = stockSize_(p.pricingMode, size);
   const combo = await stockVariantFor_(db, orgId, p, sz, { color, picks, variant }), v = combo.key;
   const cur = await db.prepare("SELECT quantity, avgCostCents FROM ready_to_ship WHERE orgId=? AND productId=? AND size=? AND variant=?").bind(orgId, productId, sz, v).first();
@@ -20136,12 +20136,12 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
 // refund. Shipping isn't taxed, so that part carries no sales tax (getSalesTaxRefunds).
 export async function setRefundShipping(db, paymentId, shippingAmount) {
   const p = await db.prepare("SELECT id, orderId, amountCents, kind, voidedAt FROM order_payments WHERE id=?").bind(Number(paymentId)).first();
-  if (!p) throw new Error("Payment not found");
-  if (p.kind !== "refund" && p.kind !== "dispute") throw new Error("Only a refund can have a shipping part");
-  if (p.voidedAt) throw new Error("That refund was voided");
+  if (!p) throw new Error("That payment wasn't found.");
+  if (p.kind !== "refund" && p.kind !== "dispute") throw new Error("Only a refund can have a shipping part.");
+  if (p.voidedAt) throw new Error("That refund was voided.");
   const cents = toCents(shippingAmount);
-  if (!Number.isFinite(cents) || cents < 0) throw new Error("The shipping part must be $0 or more");
-  if (cents > Math.abs(Number(p.amountCents))) throw new Error(`The shipping part can't be more than the $${fromCents(Math.abs(Number(p.amountCents))).toFixed(2)} refund`);
+  if (!Number.isFinite(cents) || cents < 0) throw new Error("The shipping part must be $0 or more.");
+  if (cents > Math.abs(Number(p.amountCents))) throw new Error(`The shipping part can't be more than the $${fromCents(Math.abs(Number(p.amountCents))).toFixed(2)} refund.`);
   await db.prepare("UPDATE order_payments SET shippingCents=? WHERE id=?").bind(cents, Number(paymentId)).run();
   return { orderId: p.orderId, shipping: fromCents(cents) };
 }
@@ -20413,7 +20413,7 @@ export async function issueGiftCard(db, p = {}) {
         if (first) return first;
       }
     }
-    return { error: "Couldn't make a card number that isn't taken. Try again." };
+    return { error: "No free card number turned up. Try again." };
   } catch (e) { if (noGiftCardsYet_(e)) return { error: GIFT_CARDS_NOT_READY_, notReady: true }; throw e; }
 }
 
@@ -20632,21 +20632,21 @@ export async function getGiftCardSettings(db) {
 export async function buildGiftCardSettings(db, v) {
   const cur = await getGiftCardSettings(db), p = v && typeof v === "object" ? v : {};
   const next = { ...cur };
-  if (p.sellOnline !== undefined) { if (typeof p.sellOnline !== "boolean") throw pricingError_("Say whether gift cards are sold online"); next.sellOnline = p.sellOnline; }
+  if (p.sellOnline !== undefined) { if (typeof p.sellOnline !== "boolean") throw pricingError_("Say whether gift cards are sold online."); next.sellOnline = p.sellOnline; }
   if (p.amounts !== undefined) {
-    if (!Array.isArray(p.amounts) || p.amounts.length < 1 || p.amounts.length > 6) throw pricingError_("Give 1 to 6 amounts for the gift card buttons");
+    if (!Array.isArray(p.amounts) || p.amounts.length < 1 || p.amounts.length > 6) throw pricingError_("Give 1 to 6 amounts for the gift card buttons.");
     const list = [];
     for (const a of p.amounts) {
-      if (!Number.isInteger(a) || a < 100 || a > 1000000) throw pricingError_("Each gift card amount must be between $1 and $10,000");
+      if (!Number.isInteger(a) || a < 100 || a > 1000000) throw pricingError_("Each gift card amount must be between $1 and $10,000.");
       if (!list.includes(a)) list.push(a);
     }
     next.amounts = list;
   }
   for (const k of ["minCents", "maxCents"]) if (p[k] !== undefined) {
-    if (!Number.isInteger(p[k]) || p[k] < 100 || p[k] > 1000000) throw pricingError_("The smallest and largest gift card amount must be between $1 and $10,000");
+    if (!Number.isInteger(p[k]) || p[k] < 100 || p[k] > 1000000) throw pricingError_("The smallest and largest gift card amount must be between $1 and $10,000.");
     next[k] = p[k];
   }
-  if (next.minCents > next.maxCents) throw pricingError_("The smallest gift card amount can't be more than the largest");
+  if (next.minCents > next.maxCents) throw pricingError_("The smallest gift card amount can't be more than the largest.");
   return { value: next, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('giftCards', ?)").bind(JSON.stringify(next))] };
 }
 export async function setGiftCardSettings(db, v) {

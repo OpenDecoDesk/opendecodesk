@@ -73,7 +73,7 @@ function summarize_(d) {
 // ---- Worker mode ------------------------------------------------------------------------------
 async function workerDomain_(cfg, hostname) {
   const r = await cf_(cfg, "GET", `/accounts/${cfg.accountId}/workers/domains?hostname=${encodeURIComponent(hostname)}`);
-  if (!r.ok) throw domainError_("Cloudflare custom-domain lookup failed: " + cfMessage_(r) + authHint_(r));
+  if (!r.ok) throw domainError_("Cloudflare's custom-domain lookup didn't work: " + cfMessage_(r) + authHint_(r));
   const list = Array.isArray(r.data.result) ? r.data.result : [];
   return list.find(d => String(d.hostname).toLowerCase() === hostname) || null;
 }
@@ -83,7 +83,7 @@ async function workerDomain_(cfg, hostname) {
 // route that covers the host for this Worker, if any: an exact "host/*" or a "*.zone/*" wildcard.
 async function workerRoute_(cfg, hostname) {
   const r = await cf_(cfg, "GET", `/zones/${cfg.zoneId}/workers/routes`);
-  if (!r.ok) throw domainError_("Cloudflare Worker-routes lookup failed: " + cfMessage_(r) + authHint_(r));
+  if (!r.ok) throw domainError_("Cloudflare's Worker-routes lookup didn't work: " + cfMessage_(r) + authHint_(r));
   const routes = Array.isArray(r.data.result) ? r.data.result : [];
   return routes.find(x => {
     if (x.script !== cfg.service) return false;
@@ -125,7 +125,7 @@ async function ensureWorkerDomain_(cfg, hostname) {
   if (!current) {
     // Refuse to take over a hostname that already has a DNS record.
     const list = await cf_(cfg, "GET", `/zones/${cfg.zoneId}/dns_records?name=${encodeURIComponent(hostname)}`);
-    if (!list.ok) throw domainError_("Cloudflare DNS lookup failed: " + cfMessage_(list));
+    if (!list.ok) throw domainError_("Cloudflare's DNS lookup didn't work: " + cfMessage_(list));
     const existing = list.data.result || [];
     if (existing.length) {
       throw domainError_(`${hostname} already has a DNS record (${existing.map(rec => rec.type + " → " + rec.content).join(", ")}). Remove it (and any Pages custom domain) in Cloudflare first — it isn't overwritten automatically.`);
@@ -167,7 +167,7 @@ export async function ensureOrgDomain(env, subdomain) {
 
   // 1. DNS: reuse a matching CNAME, create one if nothing's there, refuse to clobber anything else.
   const list = await cf_(cfg, "GET", `/zones/${cfg.zoneId}/dns_records?name=${encodeURIComponent(hostname)}`);
-  if (!list.ok) throw domainError_("Cloudflare DNS lookup failed: " + cfMessage_(list));
+  if (!list.ok) throw domainError_("Cloudflare's DNS lookup didn't work: " + cfMessage_(list));
   const existing = list.data.result || [];
   const match = existing.find(rec => rec.type === "CNAME" && String(rec.content).toLowerCase() === target);
   if (match) steps.push("DNS record already in place");
@@ -190,7 +190,7 @@ export async function ensureOrgDomain(env, subdomain) {
     steps.push("custom domain added");
     result = added.data.result || {};
   } else if (!cur.ok) {
-    throw domainError_("Cloudflare custom-domain lookup failed: " + cfMessage_(cur));
+    throw domainError_("Cloudflare's custom-domain lookup didn't work: " + cfMessage_(cur));
   } else {
     result = cur.data.result || {};
     if (result.status === "error" || (result.validation_data && result.validation_data.status === "error")) {

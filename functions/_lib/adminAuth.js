@@ -426,7 +426,7 @@ export async function checkCurrentPassword(env, request, user, current){
   }finally{ if(!wrong) await releaseSignInSlots(env, [fromHere, forUser]); }
   try{ await recordFailedAdminLogin(env.DB, "current-password", request.headers.get("CF-Connecting-IP") || ""); }
   catch(e){ console.error("could not record the failed attempt:", e); }
-  return jsonResponse({status:"error", code:"wrong_password", message:"The current password is not right."}, 401);
+  return jsonResponse({status:"error", code:"wrong_password", message:"The current password isn't right."}, 401);
 }
 
 async function passwordRecordFor_(env, password){

@@ -473,23 +473,26 @@ async function partTwo(d1, admin) {
   await open(qid);
   reset();
   q("#qtTitle").value = "Example quote";
+  q("#qtTitle").dispatchEvent(new w.Event("input", { bubbles: true }));
   q("#qtSave").click();
   await wait(() => of("saveEstimate").length === 1); await pause(60);
   ok("Save on a draft sends the lines with it and nothing else extra, and says \"Quote saved.\"",
     Array.isArray(of("saveEstimate")[0].items) && !("discountCodes" in of("saveEstimate")[0]) && of("saveEstimate")[0].title === "Example quote" && P.toasts.some(t => t.m === "Quote saved.") &&
-    text(q("#qtSaved")) === "Saved.");
+    q("#qtSave").disabled);
   q("#qtCode").value = "x";
   q("#qtCode").dispatchEvent(new w.Event("input", { bubbles: true }));
-  const keptSaved = text(q("#qtSaved"));
+  const keptOff = q("#qtSave").disabled;
   q("#qtInternal").value = "Call first";
   q("#qtInternal").dispatchEvent(new w.Event("input", { bubbles: true }));
-  ok("typing in the code field leaves \"Saved.\" (it isn't the quote's own fields); typing in the internal note clears it", keptSaved === "Saved." && text(q("#qtSaved")) === "");
+  ok("typing in the code field leaves Save off (it isn't the quote's own fields: Apply saves a code); typing in the internal note turns it on", keptOff && !q("#qtSave").disabled);
   const sentQ = await newQuote();
   const s = await admin({ action: "sendEstimate", id: sentQ });
   if (s.status !== 200) throw new Error("sendEstimate " + JSON.stringify(s.body));
+  w._prodFormDirty = false;   // the note typed above is left unsaved (as if Leave was pressed)
   await open(sentQ);
   reset();
   q("#qtInternal").value = "Sent on Monday";
+  q("#qtInternal").dispatchEvent(new w.Event("input", { bubbles: true }));
   q("#qtSave").click();
   await wait(() => of("saveEstimate").length === 1); await pause(60);
   ok("Save on a sent quote sends its internal note alone, no lines", same(Object.keys(of("saveEstimate")[0]).filter(k => k !== "key").sort(), ["action", "id", "internalNote"]) &&

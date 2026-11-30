@@ -169,6 +169,9 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
   await expect(page.locator("#qtConvert")).toHaveText("Convert to order…");
   await expect(page.locator("#qtCancel")).toHaveText("Cancel quote…");
   await expect(page.locator("#qtSave")).toHaveText("Save");
+  // One Save, as on the other edit pages: off until something on the page changes.
+  await expect(page.locator("#qtSave")).toBeDisabled();
+  await expect(page.locator("#qtDiscard")).toBeDisabled();
   // Nothing to send yet.
   await page.locator("#qtSend").click();
   await expect(page.locator("#qtErr")).toHaveText("Add at least one line before sending the quote.");
@@ -197,13 +200,19 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
   await expect(totalOf(page)).toHaveText("$216.00");
   await expect(page.locator("#qtTotals .cust-note")).toHaveText("Prices follow the catalog until the quote is sent; from then on they are fixed.");
 
-  // One piece fewer is below the break: the server prices it again at the list price.
+  // One piece fewer is below the break: the server prices it again at the list price once the quote is saved
+  // (a quantity is held until Save, like the fields above it; Enter in it saves).
   const qty = lineRow(page, "Sample Tee").locator("input[data-qt-qty]");
   await qty.fill("0");
   await qty.press("Enter");
   await expect(page.locator("#qtErr")).toHaveText("A quantity is a whole number from 1 to 5,000.");
   await qty.fill("11");
+  await qty.press("Tab");
+  await expect(page.locator("#qtHeldNote")).toHaveText("A quantity was changed: Save to work out the prices again.");
+  await expect(page.locator("#qtSave")).toBeEnabled();
   a = await saving(page, () => qty.press("Enter"));
+  await expect(page.locator("#qtHeldNote")).toBeHidden();
+  await expect(page.locator("#qtSave")).toBeDisabled();
   expect(a.items[0]).toMatchObject({ qty: 11, unitPrice: 20 });
   expect(await lineCells(page, "Sample Tee")).toEqual(["Sample Tee", "", "$20.00", "", "$20.00", "$220.00", "Change Remove"]);
   await expect(totalOf(page)).toHaveText("$220.00");
@@ -300,14 +309,14 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
   // ---- the notes, saved with Save --------------------------------------------------------------------------
   await page.locator("#qtMessage").fill("Thanks for asking, " + c.name + ".");
   await page.locator("#qtInternal").fill("Staff only: rush if they accept by Friday.");
-  await expect(page.locator("#qtSaved")).toHaveText("");
+  await expect(page.locator("#qtSave")).toBeEnabled();
   const fieldsSave = page.waitForRequest(r => r.url().endsWith("/api/orders") && /"action":"saveEstimate"/.test(r.postData() || ""));
   await page.locator("#qtSave").click();
   const fieldsBody = JSON.parse((await fieldsSave).postData());
   expect(fieldsBody).toMatchObject({ title: "Team shirts " + tag, message: "Thanks for asking, " + c.name + ".", internalNote: "Staff only: rush if they accept by Friday.", expiresOn: FAR });
   expect(fieldsBody.items).toHaveLength(4);
   await expect(toast(page)).toContainText("Quote saved.");
-  await expect(page.locator("#qtSaved")).toHaveText("Saved.");
+  await expect(page.locator("#qtSave")).toBeDisabled();
 
   // ---- Send… -----------------------------------------------------------------------------------------------
   await page.locator("#qtSend").click();
@@ -550,10 +559,10 @@ test("The customer asks for changes; Back office revises the quote, sends it aga
   expect(refused.status).toBe(403);
   const qty = lineRow(sp, "Sample Tee").locator("input[data-qt-qty]");
   await qty.fill("12");
-  await saving(sp, () => qty.press("Tab"));
+  await qty.press("Tab");
+  await saving(sp, () => sp.locator("#qtSave").click());
   expect(await lineCells(sp, "Sample Tee")).toEqual(["Sample Tee", "", "$20.00", "−$2.00", "$18.00", "$216.00", "Change Remove"]);
   await expect(totalOf(sp)).toHaveText("$216.00");
-  await sp.locator("#qtSave").click();
   await expect(toast(sp)).toContainText("Quote revised. Send it again when it's ready.");
   // Sent again: the same link.
   const s2 = await sendThroughPage(sp, { title: "Send " + number });

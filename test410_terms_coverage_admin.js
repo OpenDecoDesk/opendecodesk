@@ -608,7 +608,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     scripted = [{ action: "getEstimate", body: e }];
     reset(); await openQ();
     const box = q('input[data-qt-qty="0"]');
-    box.value = "5"; fire(box, "change");
+    box.value = "5"; fire(box, "change"); q("#qtSave").click();   // a quantity is held until Save
     await wait(() => of("saveEstimate").length > 0); await idle();
     const saved = of("saveEstimate")[0];
     ok("a quote line from the server with no size or quantity is sent back as OSFA, quantity 1", !!saved && saved.items[1].kind === "product" && saved.items[1].size === "OSFA" && saved.items[1].qty === 1);

@@ -4447,13 +4447,15 @@ async function mountVendorConnections_(root){
 
 // Connect (or edit) a vendor: directory search → services → login → save.
 function showVendorConnect_(existing, labels, onDone){
-  const { ov, close } = inventoryModal_(existing ? "Edit " + escapeHtml(existing.name) : "Connect a vendor", `<div id="vcStep" style="font-size:13px;"></div>`, 720);
+  // The login and service addresses typed in ask before ✕ / Escape throw them away; the directory search doesn't.
+  const { ov, close, markClean } = inventoryModal_(existing ? "Edit " + escapeHtml(existing.name) : "Connect a vendor", `<div id="vcStep" style="font-size:13px;"></div>`, 720, { guard: true });
   const step = ov.querySelector("#vcStep");
   let company = existing ? { code: existing.companyCode, name: existing.name } : null, endpoints = null, lab = (existing && labels[existing.companyCode]) || null;
   const pickUrl = (e, env) => e && e.pick ? (env === "test" && e.pick.testUrl ? e.pick.testUrl : e.pick.url) : "";
   const showSearch = () => {
+    markClean();   // Back: what was typed for the last supplier is gone with its screen
     step.innerHTML = `<div style="margin-bottom:8px;">Find the supplier in the PromoStandards directory:</div>
-      <div style="display:flex;gap:6px;"><input type="search" id="vcQ" placeholder="SanMar, S&amp;S, OTTO…" style="flex:1;padding:6px 8px;border:1px solid #ccc;border-radius:4px;"><button type="button" class="admin-btn" id="vcGo">Search</button></div>
+      <div style="display:flex;gap:6px;"><input type="search" id="vcQ" data-no-dirty placeholder="SanMar, S&amp;S, OTTO…" style="flex:1;padding:6px 8px;border:1px solid #ccc;border-radius:4px;"><button type="button" class="admin-btn" id="vcGo">Search</button></div>
       <div id="vcResults" style="margin-top:10px;"></div>`;
     const go = async () => {
       const box = step.querySelector("#vcResults"); box.textContent = "Searching…";
@@ -7985,6 +7987,7 @@ async function showPaymentsModal(orgId, orderId, section) {
   return new Promise(resolve => {
     function openModal(o) {
       order = o;
+      markClean();
       const existing = ov.querySelector("#pmContent");
       if (existing) existing.remove();
 
@@ -8463,14 +8466,16 @@ async function showPaymentsModal(orgId, orderId, section) {
       };
     }
 
-    const { ov, close } = inventoryModal_("Payments &amp; discount — " + escapeHtml(orderId), `
+    // A payment, refund or discount being typed asks before ✕ / Close / Escape throw it away; each save redraws the
+    // window from the server's answer (openModal), which leaves nothing unsaved.
+    const { ov, close, dismiss, markClean } = inventoryModal_("Payments &amp; discount — " + escapeHtml(orderId), `
       <div class="pm-inner">
         <div style="position:sticky;bottom:-22px;display:flex;justify-content:flex-end;margin:14px -22px -22px;padding:10px 22px 12px;border-top:1px solid #eee;background:#fff;">
           <button type="button" id="pmCloseBottom" class="admin-btn admin-btn-secondary">Close</button>
         </div>
-      </div>`, 520, { onClose: () => resolve() });
+      </div>`, 520, { guard: true, onClose: () => resolve() });
     openModal(order);
-    ov.querySelector("#pmCloseBottom").onclick = () => { close(); resolve(); };
+    ov.querySelector("#pmCloseBottom").onclick = dismiss;
   });
 }
 
@@ -8492,7 +8497,7 @@ async function whileSaving_(btn, fn) {
 }
 
 function showBalanceMismatchPrompt(paymentAmount, remainder, doSave, errEl) {
-  const { ov, close } = inventoryModal_("Payment doesn't cover the full balance", `
+  const { ov, close, dismiss } = inventoryModal_("Payment doesn't cover the full balance", `
       <p style="font-size:13px;color:#444;margin:0 0 16px;">After this payment of <strong>${adminMoney_(paymentAmount)}</strong>, <strong>${adminMoney_(remainder)}</strong> remains unpaid. What would you like to do?</p>
       <div style="margin-bottom:10px;">
         <label style="display:block;font-size:12px;margin-bottom:4px;">Discount reason (if waiving remainder)</label>
@@ -8502,7 +8507,7 @@ function showBalanceMismatchPrompt(paymentAmount, remainder, doSave, errEl) {
         <button type="button" id="balWaive" class="admin-btn" style="text-align:left;">Apply ${adminMoney_(remainder)} remainder as discount (settle the order)</button>
         <button type="button" id="balPartial" class="admin-btn admin-btn-secondary" style="text-align:left;">Record as partial payment (leave balance outstanding)</button>
         <button type="button" id="balCancel" class="admin-btn admin-btn-secondary">Cancel — go back</button>
-      </div>`, 420);
+      </div>`, 420, { guard: true });
   ov.querySelector("#balWaive").onclick = async () => {
     const note = ov.querySelector("#balMismatchNote").value.trim();
     close();
@@ -8512,7 +8517,7 @@ function showBalanceMismatchPrompt(paymentAmount, remainder, doSave, errEl) {
     close();
     await doSave(false, "");
   };
-  ov.querySelector("#balCancel").onclick = close;
+  ov.querySelector("#balCancel").onclick = dismiss;   // asks first once a discount reason was typed
 }
 
 // The order's paid state from a money action's reply (orders.js paidState_), when it has one.
@@ -16110,11 +16115,12 @@ async function showCopyProductsModal_(orgId, onDone){
   await loadProductCategories_();
   const mine = new Set((((window._adminProductRegistry || {})[orgId]) || []).map(p => p.productId));
   const here = (orgs.find(o => o.orgId === orgId) || {}).name || orgId;
-  const { ov, close } = inventoryModal_("Copy products from another shop", `
+  // The copies' IDs, names and ticks ask before ✕ / Cancel / Escape throw them away; picking the shop alone doesn't.
+  const { ov, close, dismiss, markClean } = inventoryModal_("Copy products from another shop", `
     <div id="cpMain">
       <p style="font-size:13px;color:#555;margin:0 0 10px;">Copies go into <strong>${escapeHtml(here)}</strong> with the original's prices and sizes, weight, features, personalization, garment colors, locations and blank links. The other shop's graphics and designs are matched to this shop's ones of the same name, or left out. Overlay mockups are never copied.</p>
       <label style="display:block;font-size:13px;font-weight:600;margin-bottom:10px;">Copy from
-        <select id="cpFrom" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:14px;min-width:260px;">
+        <select id="cpFrom" data-no-dirty style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:14px;min-width:260px;">
           <option value="">— Pick a shop —</option>${others.map(o => `<option value="${escapeHtml(o.orgId)}">${escapeHtml(o.name || o.orgId)}</option>`).join("")}
         </select></label>
       <div id="cpGrid" style="font-size:13px;color:#777;">${others.length ? "Pick a shop to see its products." : "There's no other shop to copy from."}</div>
@@ -16122,8 +16128,8 @@ async function showCopyProductsModal_(orgId, onDone){
       <div style="font-size:12px;color:#777;margin-bottom:10px;">Overlay mockups aren't copied — make them on this shop's products (each shop's graphics differ).</div>
       <div id="cpErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn admin-btn-secondary" id="cpCancel">Cancel</button><button type="button" class="admin-btn" id="cpGo" disabled>Copy products</button></div>
-    </div>`, 1100);
-  ov.querySelector("#cpCancel").onclick = close;
+    </div>`, 1100, { guard: true });
+  ov.querySelector("#cpCancel").onclick = dismiss;
   const grid = ov.querySelector("#cpGrid"), go = ov.querySelector("#cpGo"), err = ov.querySelector("#cpErr");
   const inp = "width:100%;box-sizing:border-box;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;";
   let source = [];
@@ -16181,7 +16187,7 @@ async function showCopyProductsModal_(orgId, onDone){
   };
   ov.querySelector("#cpFrom").onchange = async (e) => {
     const from = e.target.value;
-    source = []; err.textContent = "";
+    source = []; err.textContent = ""; markClean();   // another shop's list: the rows typed in are gone
     if (!from) { grid.innerHTML = "Pick a shop to see its products."; check(); return; }
     grid.innerHTML = "Loading…";
     try { source = (await hoopApi_({ action: "listProducts", org: from })).products || []; draw(); }
@@ -16201,6 +16207,7 @@ async function showCopyProductsModal_(orgId, onDone){
     try {
       const d = await hoopApi_({ action: "copyProductsFromOrg", org: orgId, fromOrg: from, copyImages: ov.querySelector("#cpImages").checked, products });
       const copied = d.copied || [];
+      markClean();   // copied: ✕ closes without asking
       ov.querySelector("#cpMain").innerHTML = `
         <p style="font-size:14px;margin:0 0 10px;"><strong>${copied.length} product${copied.length === 1 ? "" : "s"} copied.</strong> ${products.some(p => p.visible) ? "Press Publish to put the visible ones on the shop page." : "They're hidden until you tick Visible on each and Publish."}</p>
         ${copiedProductsHtml_(copied)}
@@ -16380,19 +16387,19 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
   const inp = "width:64px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-align:right;";
   // A cost the server leaves out (a role without costs.view that can only look: orders.js stripCosts_) shows as —.
   const money = (n) => adminMoneyOr_(n);
-  const { ov, close } = inventoryModal_("Finished stock — " + escapeHtml(productName || productId), `
+  const { ov, dismiss, markClean } = inventoryModal_("Finished stock — " + escapeHtml(productName || productId), `
     <div style="font-size:12px;color:#666;margin-bottom:10px;">Pieces already decorated for this shop, ready to sell. <b>Make for stock</b> takes the blanks out of blank inventory — and the transfers each piece carries (printed transfers, the reorder QR, a picked transfer graphic) out of transfer stock — at their cost;
       an order for a stocked size is filled from here automatically (no blanks or making steps), and the pieces are <b>set aside</b> until the order is made.</div>
     <div id="fsBody" style="color:var(--ink-soft);font-size:13px;">Loading…</div>
     <div id="fsErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <h3 class="admin-h3">History</h3>
     <div id="fsHistory" style="max-height:30vh;overflow-y:auto;font-size:12px;color:var(--ink-soft);">Loading…</div>
-    <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button type="button" class="admin-btn" id="fsClose">Done</button></div>`, 900);
-  // Closing after a change refreshes the Products list behind it in place (its stock / ready lines).
+    <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button type="button" class="admin-btn" id="fsClose">Done</button></div>`, 900,
+    // Closing after a change refreshes the Products list behind it in place (its stock / ready lines). A quantity
+    // typed but not yet made or corrected asks first (Done, ✕ and Escape alike); each action redraws from the answer.
+    { guard: true, onClose: () => { if (loads > 1 && document.querySelector("#adminPanel .prod-issue-badge")) refreshProductList_(orgId); } });
   let loads = 0;
-  const finish = () => { close(); if (loads > 1 && document.querySelector("#adminPanel .prod-issue-badge")) refreshProductList_(orgId); };
-  ov.querySelector("#fsClose").onclick = finish;
-  ov.querySelector("[data-modal-close]").onclick = finish;
+  ov.querySelector("#fsClose").onclick = dismiss;
   const err = ov.querySelector("#fsErr");
   const load = async () => {
     loads++;
@@ -16453,6 +16460,7 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       catch (e) { err.textContent = e.message; btn.disabled = false; }
     });
     if (f.configurable) wireStockNewCombo_(ov, f, { orgId, productId, err, money, reload: load });
+    markClean();   // redrawn from the answer: nothing typed is waiting
     const list = mv.movements || [], canVoid = adminCan_("inventory.blanks", "full");
     ov.querySelector("#fsHistory").innerHTML = list.length ? `<table style="width:100%;border-collapse:collapse;color:#1a1a1a;">${list.map(m => `
       <tr style="${m.voidedAt ? "text-decoration:line-through;color:#999;" : ""}">
@@ -19638,7 +19646,7 @@ function dialogize_(ov, opts){
 }
 
 // opts.onClose runs when the window is closed with ✕ or Escape. opts.guard marks a form: once something in it is
-// changed, ✕ or Escape asks "Discard changes?" first.
+// changed, ✕ or Escape asks "Discard changes?" first. A pure picker (only a search box typed in) passes no guard.
 function inventoryModal_(title, bodyHtml, width, opts){
   opts = opts || {};
   const ov = document.createElement("div");
@@ -19660,13 +19668,17 @@ function inventoryModal_(title, bodyHtml, width, opts){
     }
     close(); if (opts.onClose) opts.onClose();
   };
-  if (opts.guard) { const mark = () => { dirty = true; }; ov.addEventListener("input", mark); ov.addEventListener("change", mark); }
+  // A search box or other field marked data-no-dirty (as in overlayWindow_) is never work to lose.
+  if (opts.guard) { const mark = (e) => { if (!(e.target && e.target.closest && e.target.closest("[data-no-dirty]"))) dirty = true; }; ov.addEventListener("input", mark); ov.addEventListener("change", mark); }
   // Only a button (✕, Cancel, Save…) or Escape closes it — never a stray click outside. Escape closes only the
   // window on top (one press, one window).
   ov.querySelector("[data-modal-close]").onclick = dismiss;
   document.body.appendChild(ov);
   release = dialogize_(ov, { onEscape: dismiss });
-  return { ov, close };
+  // dismiss: what ✕ does (a window's Cancel / Done can call it, so it asks too). A manager window that saves as it
+  // goes calls markClean once what was typed is saved (its list redrawn from the answer), markDirty for a change made
+  // with a button.
+  return { ov, close, dismiss, markDirty: () => { dirty = true; }, markClean: () => { dirty = false; } };
 }
 // The question a form window asks before ✕ or Escape throws away what was typed in it. Resolves true to discard.
 function askDiscardWindow_(){
@@ -20836,7 +20848,8 @@ function matchBlanksForImport_(groups, blanks){
 // that form, and the existing receiveBlankOrder endpoint behind it, are the only
 // things that ever write anything; this screen only prepares what to prefill.
 async function showPdfImportModal_(file, onDone){
-  const { ov, close } = inventoryModal_("Import from PDF", `<div id="pdfImpBody" style="font-size:13px;color:#777;">Reading ${escapeHtml(file.name)}…</div>`, 900);
+  // The preview's edits (blanks picked, invoice #, date, costs) ask before ✕ / Cancel / Escape throw them away.
+  const { ov, close, dismiss } = inventoryModal_("Import from PDF", `<div id="pdfImpBody" style="font-size:13px;color:#777;">Reading ${escapeHtml(file.name)}…</div>`, 900, { guard: true });
   const body = ov.querySelector("#pdfImpBody");
   let items, blanks;
   try {
@@ -20859,7 +20872,7 @@ async function showPdfImportModal_(file, onDone){
   };
   // The desktop version has no Workers AI (it's Cloudflare's, online): the layout reader's answer
   // only, with why it may be wrong, and no Read with AI button.
-  const showParsed = (parsed) => showPdfImportPreview_(body, parsed, { file, blanks, close, onDone, showError, readWithAi: adminDesktop_() ? null : readWithAi });
+  const showParsed = (parsed) => showPdfImportPreview_(body, parsed, { file, blanks, close, cancel: dismiss, onDone, showError, readWithAi: adminDesktop_() ? null : readWithAi });
   const layout = parseVendorOrderPdf_(items);
   const problem = pdfParseProblem_(layout, items);
   if (problem && adminDesktop_()) {
@@ -20872,7 +20885,7 @@ async function showPdfImportModal_(file, onDone){
 
 // The preview of what was read (by the layout reader, or with AI): pick which existing blank each item is,
 // or a new one, then on to Receive order. The last argument is the Import window's own pieces (showPdfImportModal_).
-function showPdfImportPreview_(body, parsed, { file, blanks, close, onDone, showError, readWithAi }){
+function showPdfImportPreview_(body, parsed, { file, blanks, close, cancel, onDone, showError, readWithAi }){
   if (!parsed.groups || !parsed.groups.length) { showError("No line items found in this PDF."); return; }
   const matched = matchBlanksForImport_(parsed.groups, blanks);
   const blankName = (b) => b.name || [b.brand, b.color].filter(Boolean).join(" ") || "Blank #" + b.id;
@@ -20919,7 +20932,7 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, onDone, show
     const t = body.querySelector(`.pi-type[data-i="${sel.dataset.i}"]`);
     if (t) t.disabled = sel.value !== "__new__";
   }));
-  body.querySelector("#piCancel").onclick = close;
+  body.querySelector("#piCancel").onclick = cancel || close;   // asks first once the preview was changed
   const aiBtn = body.querySelector("#piAi");
   if (aiBtn) aiBtn.onclick = () => readWithAi(parsed, "");
   body.querySelector("#piNext").onclick = async () => {
@@ -21411,7 +21424,8 @@ function fillToFreeShipping_(base, candidates, fs){
 // Order connection, admin), Copy order list / Download CSV, and Mark as ordered… (recorded so the restock isn't
 // suggested again). Works for any vendor name on a blank, connected or not.
 async function showFreeShipping_(vendor, baseRows, ctx = {}){
-  const { ov, close } = inventoryModal_(`Get me to free shipping — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000);
+  // Quantities changed, lines unticked or added ask before ✕ / Escape throw them away; the item search doesn't.
+  const { ov, close, markDirty } = inventoryModal_(`Get me to free shipping — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000, { guard: true });
   const $ = (id) => ov.querySelector("#" + id);
   let data;
   try { data = await hoopApi_({ action: "freeShippingSuggestions", vendor }); }
@@ -21435,10 +21449,10 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     <div style="border:1px solid #e5e7eb;border-radius:6px;padding:10px;margin-top:10px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;">
         <strong style="font-size:13px;">+ Add item</strong>
-        <input type="text" id="fsQ" placeholder="SKU / style #, name or color" style="flex:1;min-width:200px;">
+        <input type="text" id="fsQ" data-no-dirty placeholder="SKU / style #, name or color" style="flex:1;min-width:200px;">
         ${connIds.length && adminCan_("inventory.blanks", "edit") ? `<button type="button" class="admin-btn" id="fsLookup" style="padding:4px 10px;font-size:12px;" title="Look the style # up live at ${escapeHtml(vendor)} — for a style that isn't a blank yet">Look up on ${escapeHtml(vendor)}</button>` : ""}
       </div>
-      <div id="fsFound" style="margin-top:6px;"></div>
+      <div id="fsFound" data-no-dirty style="margin-top:6px;"></div>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;">
       <strong id="fsTally" style="font-size:15px;"></strong>
@@ -21495,6 +21509,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     if (have) { have.qty += qty; have.on = true; }
     else lines.push({ kind: "added", r: null, blankId: c.blankId, blank: c.blank, sku: c.sku, color: c.color, size: c.size, qty, price: Number(c.price) || 0, on: true,
       reason: extra.reason || "Added", vendorConnectionId: c.vendorConnectionId || null, id: n++, ...extra });
+    markDirty();   // a line added with a button
     drawLines(); drawTally();
     const row = $("fsLines").querySelector(`[data-fs-line="${have ? have.id : n - 1}"]`); if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
   };
@@ -22082,7 +22097,8 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
   const conns = ctx.connections.filter(c => companies.has(c.companyCode)).sort((a, b) => (a.environment === "test") - (b.environment === "test"));
   if (!conns.length) { showToast("No connection for this supplier can place orders.", true); return; }
   const lines = rows.map((r, i) => ({ i, r, qty: r.toOrder, on: true, plan: null }));
-  const { ov, close } = inventoryModal_(`Order from ${escapeHtml(vendor || conns[0].name)}`, `
+  // Quantities, lines unticked and the PO number ask before ✕ / Escape throw them away — until the order is sent.
+  const { ov, close, markClean } = inventoryModal_(`Order from ${escapeHtml(vendor || conns[0].name)}`, `
     <style>#soPlace:disabled,#soCheck:disabled{opacity:.45;cursor:not-allowed;}</style>
     <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:13px;margin-bottom:10px;">
       <label>Send to <select id="soConn">${conns.map(c => `<option value="${c.id}">${escapeHtml(c.name)}${c.environment === "test" ? " (TEST service)" : ""}</option>`).join("")}</select></label>
@@ -22101,7 +22117,7 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
       <strong id="soTotal"></strong>
       <span style="display:flex;gap:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="soCheck">Check stock &amp; prices</button>
         <button type="button" class="admin-btn" id="soPlace" disabled>Place order</button></span>
-    </div>`, 940);
+    </div>`, 940, { guard: true });
   const $ = (id) => ov.querySelector("#" + id);
   let plan = null, stale = true, busy = false;
   const conn = () => conns.find(c => String(c.id) === $("soConn").value) || conns[0];
@@ -22246,6 +22262,7 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
       carrier: m.carrier, service: m.service, poNumber: po,
       ...(ov.querySelector("#soOverride") && ov.querySelector("#soOverride").checked ? { overrideApproval: { reason: ov.querySelector("#soOverrideWhy").value.trim() } } : {}) });
     busy = false;
+    if (r.ok || r.d.order) markClean();   // sent (placed, refused or no answer): nothing typed is left to lose
     if (r.ok) {
       ov.querySelector("div").innerHTML = `<h3 style="margin:0 0 10px;font-size:16px;">Order ${escapeHtml(r.d.order.poNumber)} placed with ${escapeHtml(c.name)}</h3>
         <p style="font-size:13px;">${r.d.order.lines.length} line${r.d.order.lines.length === 1 ? "" : "s"}, ${money(Math.round(r.d.order.total * 100))} at our prices${r.d.order.transactionId ? ` · confirmation ${escapeHtml(r.d.order.transactionId)}` : ""}.
@@ -23629,7 +23646,7 @@ async function rcCreateModal_(d, line, act){
   const kinds = into ? [["income", "Other income (bank bonus, interest, services)"], ["expense_refund", "Refund of an expense (returned item, reversed fee)"],
                         ["deposit", "Deposit — Stripe payout, Venmo, Zelle, cash or checks (map to orders)"], ["owner", "Owner put money in"], ["transfer", "Transfer from another account"]]
                      : [["expense", "Business expense"], ["blanks", "Blank purchase (inventory, R&D, personal)"], ["owner", "Owner took money out"], ["transfer", "Transfer to another account"]];
-  const { ov, close } = inventoryModal_("Record this statement line", `
+  const { ov, close, dismiss } = inventoryModal_("Record this statement line", `
     <div style="font-size:14px;margin-bottom:10px;"><strong>${escapeHtml(adminDate_(line.date))}</strong> — ${escapeHtml(line.description)} — <strong>${adminMoney_(line.amount)}</strong></div>
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:8px;">It's a<br><select id="rccKind" style="${inp}">${kinds.map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
     <div id="rccHint" style="font-size:12px;color:#555;margin:-2px 0 10px;"></div>
@@ -23637,7 +23654,7 @@ async function rcCreateModal_(d, line, act){
     <div id="rccExtra"></div>
     <div id="rccNote" style="font-size:12px;color:#555;margin:6px 0 10px;">Dated ${escapeHtml(adminDate_(line.date))}, ${adminMoney_(Math.abs(line.amount))}, in ${escapeHtml(d.account.name)} — and matched to this line. Edit details (receipt, vendor, business-use %) afterwards on the Expenses or Accounts &amp; money screen.</div>
     <div style="display:flex;justify-content:flex-end;gap:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="rccCancel">Cancel</button>
-      <button type="button" id="rccOk" class="admin-btn" style="padding:6px 12px;">Create &amp; match</button></div>`, 620);
+      <button type="button" id="rccOk" class="admin-btn" style="padding:6px 12px;">Create &amp; match</button></div>`, 620, { guard: true });
   const extra = ov.querySelector("#rccExtra"), kindEl = ov.querySelector("#rccKind");
   let blankForm = null, refundForm = null, venmoForm = null;
   const HINTS = {
@@ -23678,7 +23695,7 @@ async function rcCreateModal_(d, line, act){
     } else { const okBtn = ov.querySelector("#rccOk"); if (okBtn) { okBtn.disabled = false; okBtn.style.opacity = ""; } }
   };
   kindEl.onchange = draw; draw();
-  ov.querySelector("#rccCancel").onclick = close;
+  ov.querySelector("#rccCancel").onclick = dismiss;   // asks first once something was typed or picked, as ✕ and Escape do
   ov.querySelector("#rccOk").onclick = async () => {
     const k = kindEl.value, body = { action: "createFromStatementLine", lineId: line.id, kind: k, description: ov.querySelector("#rccDesc").value.trim() };
     if (k === "expense") { body.categoryId = Number((ov.querySelector("#rccCat") || {}).value); if (!body.categoryId) return; }
@@ -24227,14 +24244,16 @@ function showExpenseImportModal_(){
   const accounts = _exp.accounts || [];
   let lastPaidFrom = ""; try { lastPaidFrom = localStorage.getItem("oddExpPaidFrom") || ""; } catch (_) {}
   const cc = accounts.find(a => a.type === "credit_card" && a.active);
-  const { ov, close } = inventoryModal_("Import expenses from CSV", `
-    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;font-size:12px;margin-bottom:10px;">
+  // The reviewed rows (ticks, descriptions, vendors, categories) ask before ✕ / Cancel / Escape throw them away;
+  // the account, the file and the column mapping only lead up to them (data-no-dirty).
+  const { ov, close, dismiss, markClean } = inventoryModal_("Import expenses from CSV", `
+    <div data-no-dirty style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;font-size:12px;margin-bottom:10px;">
       <label style="font-weight:600;">Paid from<br><select id="eiPaidFrom" style="${inp}">${accountOptions_(accounts, lastPaidFrom || (cc && cc.id) || "", { personal: true })}</select></label>
       <label style="font-weight:600;">CSV file<br><input type="file" id="eiFile" accept=".csv,text/csv" style="font-size:12px;"></label>
     </div>
     <div style="font-size:12px;color:#555;margin-bottom:8px;">Tip: import a card or bank statement here, then reconcile the same statement later — its lines will match these expenses automatically. Card payments and refunds (money in) are skipped.</div>
-    <div id="eiMap"></div><div id="eiReview"></div>
-    <div id="eiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>`, 980);
+    <div id="eiMap" data-no-dirty></div><div id="eiReview"></div>
+    <div id="eiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>`, 980, { guard: true });
   const err = ov.querySelector("#eiErr");
   const fileEl = ov.querySelector("#eiFile"), paidEl = ov.querySelector("#eiPaidFrom");
   let header = [], body = [], mp = null;
@@ -24252,6 +24271,7 @@ function showExpenseImportModal_(){
   const opts = (sel, none) => (none ? `<option value="-1"${sel === -1 ? " selected" : ""}>(none)</option>` : "") +
     header.map((h, i) => `<option value="${i}"${i === sel ? " selected" : ""}>${escapeHtml(h || "Column " + (i + 1))}</option>`).join("");
   const drawMap = () => {
+    markClean();   // drawn after the review is cleared: no edited rows are left to lose
     const mapEl = ov.querySelector("#eiMap");
     const { lines } = mapStatementRows_(body, mp);
     const out = lines.filter(l => l.amount < 0).length, inn = lines.length - out;
@@ -24272,7 +24292,7 @@ function showExpenseImportModal_(){
     mapEl.querySelector("#eiReviewBtn").onclick = review;
   };
   const review = async () => {
-    err.textContent = "";
+    err.textContent = ""; markClean();   // a fresh review: only edits made in it count
     const reviewEl = ov.querySelector("#eiReview");
     // Keep each row's extra columns (vendor / category) alongside the mapped line.
     const rows = [];
@@ -24319,7 +24339,7 @@ function showExpenseImportModal_(){
     reviewEl.querySelectorAll(".ei-on").forEach(x => x.onchange = count);
     reviewEl.querySelector("#eiAll").onchange = (e) => { trs().forEach(tr => { tr.querySelector(".ei-on").checked = e.target.checked; }); count(); };
     count();
-    reviewEl.querySelector("#eiCancel").onclick = close;
+    reviewEl.querySelector("#eiCancel").onclick = dismiss;
     reviewEl.querySelector("#eiGo").onclick = async () => {
       err.textContent = "";
       const chosen = trs().filter(tr => tr.querySelector(".ei-on").checked).map(tr => { const r = rows[Number(tr.dataset.i)];
@@ -24373,16 +24393,19 @@ function showExpenseCategoriesModal_(){
         <button type="button" class="admin-btn" data-save="${c ? c.id : "new"}" style="padding:3px 8px;font-size:12px;">${c ? "Save" : "Add"}</button>
         ${c && c.systemKey ? `<span title="Payments of collected sales tax to the state. Home shows them as sales tax going out. It can be renamed but not deleted." style="font-size:11px;color:#666;">Built in</span>` : c ? `<button type="button" data-del="${c.id}" ${c.expenseCount > 0 ? `disabled title="Used by ${c.expenseCount} expense(s) — can't delete"` : `title="Delete category"`} style="padding:3px 8px;font-size:12px;border-radius:4px;border:1px solid #fca5a5;background:#fee2e2;color:#b03a2e;cursor:${c.expenseCount > 0 ? "not-allowed" : "pointer"};opacity:${c.expenseCount > 0 ? ".45" : "1"};">Delete</button>` : ""}
       </td></tr>`;
-  const { ov } = inventoryModal_("Expense categories", `
+  // A row changed but not saved (or a new one typed in) asks before ✕ / Escape throw it away; each Save / Delete
+  // redraws the list from the answer, which leaves nothing unsaved.
+  const { ov, markClean } = inventoryModal_("Expense categories", `
     <div style="font-size:12px;color:#555;margin-bottom:10px;"><strong>Deductible</strong>: ordinary expenses (Schedule C Part II). <strong>Depreciation</strong>: capital equipment such as machines (Form 4562). <strong>None</strong>: not deductible. Deductible % is for items only partly deductible — business meals are 50%. <strong>Use tax</strong>: goods you buy and use (equipment, supplies) — use tax is owed when the seller didn't charge sales tax. <strong>Capital</strong>: equipment and other purchases that last — Home keeps them out of operating profit. It doesn't change the tax side: a small machine deducted now under the de minimis rule is Deductible and Capital; Depreciation categories are always Capital. <strong>Shared home</strong>: a shared home cost (less than 100% business use), such as the home's electric bill when you work from home — it's left out of the Shop rate's running costs and counts only in its home office share (the business part of the home). A category can only be deleted when no expense uses it.</div>
     <div style="overflow-x:auto;"><table class="stack-mobile" style="border-collapse:collapse;width:100%;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 4px;">Name</th><th style="padding:5px 4px;">Deduction</th><th style="padding:5px 4px;">Sched. C line</th><th style="padding:5px 4px;">Ded. %</th><th style="padding:5px 4px;" title="Use tax applies when no sales tax was charged">Use tax</th><th style="padding:5px 4px;" title="Purchases that last: kept out of Home's operating profit">Capital</th><th style="padding:5px 4px;" title="Shared home cost (less than 100% business use)">Shared home</th><th style="padding:5px 4px;"># used</th><th></th></tr></thead>
       <tbody id="expCatRows">${_exp.categories.map(row).join("")}${row(null)}</tbody>
     </table></div>
-    <div id="expCatErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>`, 900);
+    <div id="expCatErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>`, 900, { guard: true });
   const redraw = (cats) => {
     _exp.categories = cats;
     ov.querySelector("#expCatRows").innerHTML = cats.map(row).join("") + row(null);
+    markClean();
     expFillCategorySelect_();
   };
   ov.addEventListener("change", (e) => {
@@ -26609,10 +26632,14 @@ function showThreadFormModal_(thread, onDone){
 // the updated list; onDone refreshes the Threads screen so its spool-size cache stays current.
 async function showSpoolSizesModal_(onDone){
   const inp = "font-size:13px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
-  const { ov, close } = inventoryModal_("Spool sizes", `<div id="ssBody" style="font-size:13px;color:#777;">Loading…</div>`, 520);
+  // A size typed but not added asks before Done / ✕ / Escape throw it away; each Add / Delete redraws the window from
+  // the answer, which leaves nothing typed. Closing it either way refreshes the page behind (onDone).
+  const { ov, dismiss, markClean } = inventoryModal_("Spool sizes", `<div id="ssBody" style="font-size:13px;color:#777;">Loading…</div>`, 520,
+    { guard: true, onClose: () => { if (onDone) onDone(); } });
   const body = ov.querySelector("#ssBody");
   let sizes = [];
   const render = () => {
+    markClean();
     body.innerHTML = `
       <div style="font-size:12px;color:#666;margin-bottom:10px;">A shared list of spool sizes — a description and a length in metres (M). Thread inventory picks from these.</div>
       ${sizes.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px;">
@@ -26629,7 +26656,7 @@ async function showSpoolSizesModal_(onDone){
       </div>
       <div id="ssErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
       <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="ssClose">Done</button></div>`;
-    body.querySelector("#ssClose").onclick = () => { close(); onDone && onDone(); };
+    body.querySelector("#ssClose").onclick = dismiss;
     body.querySelector("#ssAdd").onclick = async () => {
       const err = body.querySelector("#ssErr"); err.textContent = "";
       const description = body.querySelector("#ssDesc").value.trim();
@@ -26717,13 +26744,16 @@ function needleLineHtml_(rec){
 async function showNeedleSettingsModal_(threads){
   const inp = "font-size:13px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
   const th = "padding:4px 6px;";
-  const { ov, close } = inventoryModal_("Needle settings", `<div id="ndBody" style="font-size:13px;color:#777;">Loading…</div>`, 560);
+  // A size or type typed but not added asks before Done / ✕ / Escape throw it away (an edited row saves when you
+  // leave its box); every change redraws the window from the answer, which leaves nothing typed.
+  const { ov, dismiss, markClean } = inventoryModal_("Needle settings", `<div id="ndBody" style="font-size:13px;color:#777;">Loading…</div>`, 560, { guard: true });
   const body = ov.querySelector("#ndBody");
   let sizes = [], types = [];
   const apply = (r) => { sizes = r.needleSizes || []; types = r.needleTypes || []; };
   const render = (errText) => {
     const have = new Set(sizes.map(s => normThreadWeight_(s.weight)));
     const unset = [...new Set((threads || []).map(t => normThreadWeight_(t.weight)).filter(w => w && !have.has(w)))].sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b));
+    markClean();
     body.innerHTML = `
       <div style="font-size:12px;color:#666;margin-bottom:14px;">Run order recommends a needle for every job: the <b>size</b> follows the thread&rsquo;s weight, and the <b>type</b> follows the blank being stitched.</div>
 
@@ -26732,7 +26762,7 @@ async function showNeedleSettingsModal_(threads){
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${th}">Thread weight</th><th style="${th}">Needle size</th><th></th></tr></thead>
         <tbody>${sizes.map(z => `<tr style="border-bottom:1px solid #eee;">
           <td style="${th}">${escapeHtml(z.weight)} wt</td>
-          <td style="${th}"><input class="ndSizeEdit" data-weight="${escapeHtml(z.weight)}" data-was="${escapeHtml(z.needleSize)}" value="${escapeHtml(z.needleSize)}" aria-label="Needle size for ${escapeHtml(z.weight)} wt" style="${inp}width:110px;"></td>
+          <td style="${th}"><input class="ndSizeEdit" data-no-dirty data-weight="${escapeHtml(z.weight)}" data-was="${escapeHtml(z.needleSize)}" value="${escapeHtml(z.needleSize)}" aria-label="Needle size for ${escapeHtml(z.weight)} wt" style="${inp}width:110px;"></td>
           <td style="${th}text-align:right;"><button type="button" class="admin-btn ndSizeDel admin-btn-danger" data-need="production.threads:full" data-weight="${escapeHtml(z.weight)}" style="padding:2px 8px;font-size:11px;">Delete</button></td>
         </tr>`).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);padding:4px 0 10px;">No needle sizes yet.</div>`}
       ${unset.length ? `<div style="font-size:12px;color:#b45309;margin-bottom:8px;">Threads in your catalog with no needle size yet: ${unset.map(w => `<button type="button" class="ndUnset" data-weight="${escapeHtml(w)}" title="Fill this weight in below" style="border:1px solid #f59e0b;background:#fffbeb;color:#92400e;border-radius:999px;padding:1px 9px;font-size:12px;cursor:pointer;margin-left:4px;">${escapeHtml(w)} wt</button>`).join("")}</div>` : ""}
@@ -26746,7 +26776,7 @@ async function showNeedleSettingsModal_(threads){
       ${types.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${th}">Type</th><th style="${th}">Used by</th><th></th></tr></thead>
         <tbody>${types.map(t => `<tr style="border-bottom:1px solid #eee;">
-          <td style="${th}"><input class="ndTypeEdit" data-id="${t.id}" data-was="${escapeHtml(t.name)}" value="${escapeHtml(t.name)}" aria-label="Needle type name" style="${inp}width:180px;"></td>
+          <td style="${th}"><input class="ndTypeEdit" data-no-dirty data-id="${t.id}" data-was="${escapeHtml(t.name)}" value="${escapeHtml(t.name)}" aria-label="Needle type name" style="${inp}width:180px;"></td>
           <td style="${th}color:#666;">${t.blankCount ? `${t.blankCount} blank${t.blankCount === 1 ? "" : "s"}` : `<span style="color:#bbb;">—</span>`}</td>
           <td style="${th}text-align:right;"><button type="button" class="admin-btn ndTypeDel admin-btn-danger" data-need="production.threads:full" data-id="${t.id}" style="padding:2px 8px;font-size:11px;">Delete</button></td>
         </tr>`).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);padding:4px 0 10px;">No needle types yet.</div>`}
@@ -26764,7 +26794,7 @@ async function showNeedleSettingsModal_(threads){
       try { apply(await threadApi_(req)); render(); }
       catch (e) { render(e.message); }
     };
-    body.querySelector("#ndClose").onclick = close;
+    body.querySelector("#ndClose").onclick = dismiss;
     body.querySelector("#ndSizeAdd").onclick = () => {
       const weight = body.querySelector("#ndWeight").value.trim(), needleSize = body.querySelector("#ndSize").value.trim();
       if (!weight || !needleSize) { body.querySelector("#ndErr").textContent = "Enter both a thread weight and a needle size."; return; }
@@ -26805,20 +26835,23 @@ async function showNeedleSettingsModal_(threads){
 function showThreadInventoryModal_(thread, spoolSizes, onDone){
   const inp = "font-size:13px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
   const title = `Inventory — ${thread.brand} ${thread.code}${thread.name ? " " + thread.name : ""}`;
-  const { ov, close } = inventoryModal_(escapeHtml(title), `<div id="tiBody" style="font-size:13px;color:#777;"></div>`, 560);
+  // A spool size picked or a quantity typed for one not yet added asks before Done / ✕ / Escape throw it away (a
+  // listed row saves as it's changed); each Add / Remove redraws the window, which leaves nothing typed.
+  const { ov, dismiss, markClean } = inventoryModal_(escapeHtml(title), `<div id="tiBody" style="font-size:13px;color:#777;"></div>`, 560, { guard: true });
   const body = ov.querySelector("#tiBody");
   const sizes = spoolSizes || [];
   let items = (thread.inventory || []).slice();
   const sizeOptions = (selId) => `<option value="">— pick a size —</option>` + sizes.map(s => `<option value="${s.id}" ${s.id === selId ? "selected" : ""}>${escapeHtml(s.description)} (${s.meters} M)</option>`).join("");
   const refreshItems = (threads) => { const t = (threads || []).find(x => x.id === thread.id); if (t) items = t.inventory || []; };
   const render = () => {
+    markClean();
     body.innerHTML = `
       ${!sizes.length ? `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:4px;padding:6px 8px;margin-bottom:10px;">No spool sizes defined yet — add some via "Manage spool sizes…" first.</div>` : ""}
       ${items.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
         <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:4px 6px;">Spool size</th><th style="padding:4px 6px;">Qty on hand</th><th></th></tr></thead>
         <tbody>${items.map(it => `<tr style="border-bottom:1px solid #eee;">
-          <td style="padding:4px 6px;"><select class="tiSize" data-id="${it.id}" style="${inp}min-width:180px;">${sizeOptions(it.spoolSizeId)}</select></td>
-          <td style="padding:4px 6px;"><input class="tiQty" data-id="${it.id}" type="number" min="0" step="1" value="${Number(it.quantity) || 0}" style="${inp}width:90px;"></td>
+          <td style="padding:4px 6px;"><select class="tiSize" data-no-dirty data-id="${it.id}" style="${inp}min-width:180px;">${sizeOptions(it.spoolSizeId)}</select></td>
+          <td style="padding:4px 6px;"><input class="tiQty" data-no-dirty data-id="${it.id}" type="number" min="0" step="1" value="${Number(it.quantity) || 0}" style="${inp}width:90px;"></td>
           <td style="padding:4px 6px;text-align:right;"><button type="button" class="admin-btn tiDel admin-btn-danger" data-need="production.threads:full" data-id="${it.id}" style="padding:2px 8px;font-size:11px;">Remove</button></td>
         </tr>`).join("")}</tbody></table>` : `<div style="color:var(--ink-soft);padding:8px 0;">No inventory items yet.</div>`}
       <div style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;border-top:1px solid #eee;padding-top:10px;">
@@ -26828,7 +26861,7 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
       </div>
       <div id="tiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
       <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="tiClose">Done</button></div>`;
-    body.querySelector("#tiClose").onclick = close;
+    body.querySelector("#tiClose").onclick = dismiss;
     body.querySelector("#tiAdd").onclick = async () => {
       const err = body.querySelector("#tiErr"); err.textContent = "";
       const spoolSizeId = body.querySelector("#tiNewSize").value;
@@ -26857,7 +26890,8 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
 // Reads a picked chart file, previews the parsed rows (editable, tick to include), then
 // imports the confirmed ones via importThreadChart (upserts on brand+code).
 async function showThreadImportModal_(file, onDone){
-  const { ov, close } = inventoryModal_("Import thread chart — " + escapeHtml(file.name), `<div id="thiBody" style="font-size:13px;color:#777;">Reading…</div>`, 860);
+  // Rows fixed or unticked in the preview ask before Cancel / ✕ / Escape throw them away.
+  const { ov, close, dismiss } = inventoryModal_("Import thread chart — " + escapeHtml(file.name), `<div id="thiBody" style="font-size:13px;color:#777;">Reading…</div>`, 860, { guard: true });
   const body = ov.querySelector("#thiBody");
   let parsed;
   try { parsed = parseHatchChart_(await file.arrayBuffer()); }
@@ -26889,7 +26923,7 @@ async function showThreadImportModal_(file, onDone){
       <button type="button" class="admin-btn" id="thiGo">Import ticked rows</button></div>`;
   body.querySelector("#thiAll").addEventListener("change", (e) => body.querySelectorAll(".thi-on").forEach(c => { c.checked = e.target.checked; }));
   body.querySelectorAll("input[data-f]").forEach(inpEl => inpEl.addEventListener("input", () => { parsed.rows[Number(inpEl.dataset.i)][inpEl.dataset.f] = inpEl.value; }));
-  body.querySelector("#thiCancel").onclick = close;
+  body.querySelector("#thiCancel").onclick = dismiss;
   body.querySelector("#thiGo").onclick = async () => {
     const err = body.querySelector("#thiErr"), btn = body.querySelector("#thiGo");
     const rows = parsed.rows.filter((r, i) => body.querySelector(`.thi-on[data-i="${i}"]`).checked);
@@ -27272,16 +27306,16 @@ function matchLocalImages_(product, files, index){
 // description and category). SanMar: its SDL CSV. Or a long CSV. Big files are streamed; the styles already on
 // file are kept in full on the first read, and a second read fetches any others picked.
 async function showVendorFileImport_(mode, onDone){
-  const { ov, close } = inventoryModal_(mode === "update" ? "Update blanks from vendor files" : "New blanks from vendor files", `
+  const { ov, close, dismiss } = inventoryModal_(mode === "update" ? "Update blanks from vendor files" : "New blanks from vendor files", `
     <div style="font-size:13px;color:#555;margin-bottom:10px;line-height:1.45;">Pick the vendor's files: <b>S&amp;S</b> — <i>Products.xlsx</i> and <i>Styles.xlsx</i> from its Data Library (pick both); <b>SanMar</b> — <i>SanMar_SDL_N.csv</i>; or a CSV with one row per style and color (<b>style</b>, <b>color</b>, <b>supplier</b>, <b>cost_&lt;size&gt;</b>…). They're read on this computer — only the styles you pick are sent.</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <div data-no-dirty style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <input type="file" id="vfFile" multiple accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Vendor files">
       <label style="font-size:13px;display:inline-flex;gap:6px;align-items:center;">Vendor ${vendorPickerHtml_("vfVendor", "", { blanks: true, style: "padding:5px 7px;border:1px solid #ccc;border-radius:4px;width:170px;" })}</label>
     </div>
     <div id="vfStatus" role="status" style="font-size:13px;color:#555;margin:10px 0;min-height:18px;"></div>
     <div id="vfStyles"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="admin-btn admin-btn-secondary" type="button" id="vfCancel">Cancel</button><button type="button" id="vfNext" class="admin-btn" disabled>Review…</button></div>`, 780);
-  ov.querySelector("#vfCancel").onclick = close;
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="admin-btn admin-btn-secondary" type="button" id="vfCancel">Cancel</button><button type="button" id="vfNext" class="admin-btn" disabled>Review…</button></div>`, 780, { guard: true });
+  ov.querySelector("#vfCancel").onclick = dismiss;   // the styles ticked ask before Cancel / ✕ / Escape throw them away (picking files and searching don't)
   let scan = null, files = [], picked = new Set(), aliasOf = new Map();
   const keyOf = (p) => (p.brand ? p.brand.toLowerCase() + "|" : "") + p.style.toLowerCase();
   const st = ov.querySelector("#vfStatus"), vEl = ov.querySelector("#vfVendor");
@@ -27314,7 +27348,7 @@ async function showVendorFileImport_(mode, onDone){
     if (!scan) { box.innerHTML = ""; ov.querySelector("#vfNext").disabled = true; return; }
     const nOnFile = [...scan.index.values()].filter(isOnFile).length;
     box.innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;">
-        <input type="search" id="vfSearch" placeholder="Search style, name, brand…" style="padding:5px 8px;border:1px solid #ccc;border-radius:4px;min-width:240px;">
+        <input type="search" id="vfSearch" data-no-dirty placeholder="Search style, name, brand…" style="padding:5px 8px;border:1px solid #ccc;border-radius:4px;min-width:240px;">
         <span id="vfCount" style="font-size:12px;color:#666;"></span></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;font-size:12px;">
         <button type="button" id="vfPickShown" style="font-size:12px;">Select all shown</button>
@@ -27407,7 +27441,8 @@ function sameVendorName_(a, b){
 // uploaded like any other image. Nothing is written until Create / Apply.
 async function showVendorBlankReview_(products, opts){
   opts = opts || {};
-  const { ov, close } = inventoryModal_("Review vendor blanks", `<div id="vbBody" style="font-size:13px;color:#666;">Checking ${products.length} style${products.length === 1 ? "" : "s"} against your blanks…</div>`, 980);
+  // What was picked and renamed in the review asks before Cancel / ✕ / Escape throw it away.
+  const { ov, close, dismiss, markClean } = inventoryModal_("Review vendor blanks", `<div id="vbBody" style="font-size:13px;color:#666;">Checking ${products.length} style${products.length === 1 ? "" : "s"} against your blanks…</div>`, 980, { guard: true });
   let plans = [];
   try {
     for (let i = 0; i < products.length; i += 25) {
@@ -27577,7 +27612,7 @@ async function showVendorBlankReview_(products, opts){
       <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;">
         <button class="admin-btn admin-btn-secondary" type="button" id="vbCancel">Cancel</button>
         <button type="button" id="vbApply" class="admin-btn"${n ? "" : " disabled"}>Create / apply (${n})</button></div>`;
-    body.querySelector("#vbCancel").onclick = close;
+    body.querySelector("#vbCancel").onclick = dismiss;
     body.querySelector("#vbFolder").onchange = (e) => { useFolder([...(e.target.files || [])]); draw(); };
     body.querySelector("#vbApply").onclick = apply;
   };
@@ -27755,7 +27790,7 @@ async function showVendorBlankReview_(products, opts){
     const made = results.filter(r => r.created).length, upd = results.length - made;
     const priced = results.reduce((a, r) => a + r.pricesChanged, 0), imgs = results.reduce((a, r) => a + r.imagesAdded, 0), replaced = results.reduce((a, r) => a + (r.imagesReplaced || 0), 0);
     const summary = `${made ? made + " new blank" + (made === 1 ? "" : "s") : ""}${made && upd ? ", " : ""}${upd ? upd + " updated" : ""} — ${priced} vendor price${priced === 1 ? "" : "s"} set, ${imgs} image${imgs === 1 ? "" : "s"} added${replaced ? ` (replacing ${replaced} old photo${replaced === 1 ? "" : "s"})` : ""}.`;
-    units = total; tick("Done.");
+    units = total; tick("Done."); markClean();   // saved: ✕ closes without asking
     body.querySelector("#vbWork > div").textContent = "Saved";
     body.querySelector("#vbWork > div:nth-child(2)").textContent = "";
     body.querySelector("#vbEnd").innerHTML = `<div style="font-size:13px;color:#14532d;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:10px 12px;margin-bottom:10px;">✓ ${escapeHtml(summary)}</div>
@@ -30771,7 +30806,9 @@ const MAINT_COMMON_TASKS_ = [
 ];
 function showMaintenanceTasksModal_(m, machines, onDone){
   let tasks = (m.maintenance || []).slice();
-  const { ov, close } = inventoryModal_(`Maintenance tasks — ${escapeHtml(m.name)}`, `
+  // A task typed but not added, a listed task changed but not saved, or common tasks ticked but not added ask before
+  // Done / ✕ / Escape throw them away. Each change redraws the list from the answer.
+  const { ov, dismiss, markClean } = inventoryModal_(`Maintenance tasks — ${escapeHtml(m.name)}`, `
     <div style="font-size:13px;color:#555;margin-bottom:10px;">A task is due after this many <b>run hours</b> and/or <b>stitches</b> since it was last done — whichever comes first. Leave one blank to use only the other.</div>
     <div id="mtList"></div>
     <div style="border-top:1px solid #eee;margin-top:12px;padding-top:10px;">
@@ -30786,17 +30823,19 @@ function showMaintenanceTasksModal_(m, machines, onDone){
         <div id="mtCommon" style="margin-top:4px;"></div>
         <button type="button" class="admin-btn" id="mtAddCommon" style="margin-top:4px;padding:2px 10px;font-size:12px;">Add ticked</button></div>
       ${machines.filter(x => x.id !== m.id && (x.maintenance || []).length).length ? `<div style="margin-top:10px;font-size:13px;"><b>Copy from</b>
-        <select id="mtCopyFrom" style="padding:4px;">${machines.filter(x => x.id !== m.id && (x.maintenance || []).length).map(x => `<option value="${x.id}">${escapeHtml(x.name)} (${x.maintenance.length})</option>`).join("")}</select>
+        <select id="mtCopyFrom" data-no-dirty style="padding:4px;">${machines.filter(x => x.id !== m.id && (x.maintenance || []).length).map(x => `<option value="${x.id}">${escapeHtml(x.name)} (${x.maintenance.length})</option>`).join("")}</select>
         <button type="button" class="admin-btn" id="mtCopy" style="padding:2px 10px;font-size:12px;">Copy tasks</button></div>` : ""}
     </div>
     <div id="mtErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
-    <div style="margin-top:12px;text-align:right;"><button type="button" class="admin-btn" id="mtClose">Done</button></div>`, 640);
-  ov.querySelector("#mtClose").onclick = close;
+    <div style="margin-top:12px;text-align:right;"><button type="button" class="admin-btn" id="mtClose">Done</button></div>`, 640, { guard: true });
+  ov.querySelector("#mtClose").onclick = dismiss;
   const err = (msg) => { ov.querySelector("#mtErr").textContent = msg || ""; };
   // Each change answers with the machine list: the page behind redraws at once, and so does this window.
   const fromList = (d) => { onDone && onDone(d); const mm = (d.machines || []).find(x => x.id === m.id); tasks = mm ? mm.maintenance : tasks; draw(); };
   const save = async (task) => { err(); const d = await machineApi_({ action: "saveMaintenanceTask", task }); fromList(d); return d; };
   const draw = () => {
+    // The list is redrawn: nothing in it is unsaved — only a task still typed in the Add fields is.
+    if (!["#mtName", "#mtHours", "#mtStitches"].some(q => ov.querySelector(q).value)) markClean();
     const names = new Set(tasks.map(t => t.name.toLowerCase()));
     ov.querySelector("#mtCommon").innerHTML = MAINT_COMMON_TASKS_.filter(c => !names.has(c.name.toLowerCase())).map((c, i) => `<label class="pick-row" style="display:block;font-weight:400;"><input type="checkbox" class="mtCommonTick" data-i="${MAINT_COMMON_TASKS_.indexOf(c)}"> ${escapeHtml(c.name)} — every ${c.everyHours ? c.everyHours + " run h" : (c.everyStitches).toLocaleString() + " stitches"}</label>`).join("") || `<span style="color:var(--ink-soft);">All added.</span>`;
     ov.querySelector("#mtList").innerHTML = tasks.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;" class="stack-mobile">
@@ -30825,7 +30864,7 @@ function showMaintenanceTasksModal_(m, machines, onDone){
   ov.querySelector("#mtAdd").onclick = async () => {
     try { await save({ machineId: m.id, name: ov.querySelector("#mtName").value, everyHours: ov.querySelector("#mtHours").value,
       everyStitches: ov.querySelector("#mtStitches").value.replace(/[,\s]/g, ""), sortOrder: (tasks.length + 1) * 10 });
-      ["#mtName", "#mtHours", "#mtStitches"].forEach(q => { ov.querySelector(q).value = ""; }); } catch (e) { err(e.message); }
+      ["#mtName", "#mtHours", "#mtStitches"].forEach(q => { ov.querySelector(q).value = ""; }); markClean(); } catch (e) { err(e.message); }
   };
   ov.querySelector("#mtAddCommon").onclick = async () => {
     const picks = [...ov.querySelectorAll(".mtCommonTick:checked")].map(c => MAINT_COMMON_TASKS_[Number(c.dataset.i)]);

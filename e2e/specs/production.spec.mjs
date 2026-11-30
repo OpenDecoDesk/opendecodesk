@@ -30,7 +30,7 @@ function dstFile() {
 // The Threads list narrowed to this run's threads.
 async function openThreads(page) {
   await openAdmin(page, "threads");
-  await page.getByRole("searchbox", { name: "Search brand, code, name…" }).fill(TAG);
+  await page.getByRole("searchbox", { name: "Search", exact: true }).fill(TAG);
 }
 const threadRow = (page, t) => page.getByRole("row", { name: new RegExp(t.code + " " + t.name) });
 
@@ -48,10 +48,10 @@ test("threads are added to the shared catalog and found by search", async ({ pag
     await dlg.getByRole("button", { name: "Create thread" }).click();
     await expect(dlg).toHaveCount(0);
   }
-  await page.getByRole("searchbox", { name: "Search brand, code, name…" }).fill(TAG);
+  await page.getByRole("searchbox", { name: "Search", exact: true }).fill(TAG);
   for (const t of THREADS) await expect(threadRow(page, t)).toBeVisible();
   // Several words narrow further: brand + one name.
-  await page.getByRole("searchbox", { name: "Search brand, code, name…" }).fill("test thread " + THREADS[1].name.toLowerCase());
+  await page.getByRole("searchbox", { name: "Search", exact: true }).fill("test thread " + THREADS[1].name.toLowerCase());
   await expect(threadRow(page, THREADS[1])).toBeVisible();
   await expect(threadRow(page, THREADS[0])).toHaveCount(0);
 });
@@ -266,7 +266,7 @@ test("a paid order's piece is run on Run order, start to done", async ({ page, a
 test("Production staff can read the thread catalog but not change it", async ({ as }) => {
   const prod = await as("production");
   await openAdmin(prod, "threads");
-  await prod.getByRole("searchbox", { name: "Search brand, code, name…" }).fill(TAG);
+  await prod.getByRole("searchbox", { name: "Search", exact: true }).fill(TAG);
   await expect(prod.getByRole("row", { name: new RegExp(THREADS[0].code) })).toBeVisible();
   await expect(prod.getByRole("button", { name: "+ New thread" })).toBeHidden();
   await expect(prod.getByRole("row", { name: new RegExp(THREADS[0].code) }).getByRole("button", { name: "Delete" })).toBeHidden();

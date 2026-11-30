@@ -142,7 +142,7 @@ test("removing a spool size asks first: Cancel keeps it, in the thread's stock (
     const removes = recordActions(page, "deleteThreadInventory");
     const sizeDeletes = recordActions(page, "deleteSpoolSize");
     await openAdmin(page, "threads");
-    await page.getByRole("searchbox", { name: "Search brand, code, name…" }).fill(code);
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill(code);
     await page.getByRole("row", { name: new RegExp(code) }).getByRole("button", { name: "Inventory" }).click();
     const inv = page.getByRole("dialog", { name: new RegExp("^Inventory — Test Thread Co " + code) });
     await expect(inv.locator(".tiQty")).toHaveValue("3");

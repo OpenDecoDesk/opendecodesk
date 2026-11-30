@@ -9,7 +9,7 @@
 // Vendor connections (ordering through a supplier's web service, Look up on <vendor>) need a real supplier and
 // aren't here.
 import fs from "node:fs";
-import { test, expect, openAdmin, toast, uniq, slug } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, slug, confirmDialog } from "../fixtures.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
 // A vendor of blanks (free shipping as given) and one blank of it: Navy M with 2 on hand and "keep at least 5" (so
@@ -263,5 +263,8 @@ test("Start an order for… a vendor with no free shipping builds a list without
   await page.getByRole("dialog").last().getByRole("button", { name: "Cancel" }).click();
   await expect(dlg2).toBeVisible();
   expect((await api("getBlanksToOrder", {})).restockOrders.filter(o => o.vendor === empty)).toEqual([]);
+  // An item was added and ticked: ✕ asks before throwing that list away.
   await dlg2.getByRole("button", { name: "Close" }).click();
+  await confirmDialog(page, "Discard");
+  await expect(dlg2).toHaveCount(0);
 });

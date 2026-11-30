@@ -557,8 +557,14 @@
     // the server that prices the lines (quantity breaks across the whole quote, tax). `next` undefined saves the fields
     // alone (a sent quote). Answers "" or the problem.
     const STILL_SAVING = "Still saving — try again in a moment.";
-    async function persist(next, extra) {
-      if (busy) return STILL_SAVING;
+    // The save under way, if any: Send and Convert wait for it (then save again only if something is still unsaved).
+    let inFlight = Promise.resolve("");
+    function persist(next, extra) {
+      if (busy) return Promise.resolve(STILL_SAVING);
+      inFlight = persistNow(next, extra);
+      return inFlight;
+    }
+    async function persistNow(next, extra) {
       const head = headFields();
       if (head.expiresOn && head.expiresOn < localToday_() && head.expiresOn !== (state.estimate.expiresOn || null)) return "The last day to accept can't be in the past.";
       busy = true; errEl.textContent = "";
@@ -684,11 +690,13 @@
       if (btn.id === "qtSend") {
         if (!(state.items || []).length) { errEl.textContent = "Add at least one line before sending the quote."; return; }
         // What is typed on the page goes with it: saved first, so the customer sees what is on the screen.
+        if (busy) { const was = await inFlight; if (was) { errEl.textContent = was; return; } }   // a save under way finishes first
         if (pageChanged()) { const problem = (editable && qtyProblem()) || await persist(editable ? lines : undefined); if (problem) { errEl.textContent = problem; return; } }
         showSend(state, reload);
         return;
       }
       if (btn.id === "qtConvert") {
+        if (busy) { const was = await inFlight; if (was) { errEl.textContent = was; return; } }   // a save under way finishes first
         if (pageChanged()) { const problem = (editable && qtyProblem()) || await persist(editable ? lines : undefined); if (problem) { errEl.textContent = problem; return; } }
         showConvert(state, reload);
         return;

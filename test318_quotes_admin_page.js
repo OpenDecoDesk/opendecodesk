@@ -822,6 +822,14 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   reset(); q("#qtSend").click(); await wait(() => modal() && modal().querySelector("#qtSendForm"));
   ok("Send saves a quantity changed on the page first, then opens its window", of("saveEstimate").length === 1 && of("saveEstimate")[0].items[0].qty === 21 && itemsOf(Q1)[0].qty === 21 && q("#qtSave").disabled);
   modal().querySelector("[data-modal-close]").click(); await wait(() => !modal());
+  { let release; hold = { action: "saveEstimate", gate: new Promise(r => { release = r; }) };
+    q("#qtInternal").value = "Saved while Send waits"; touch();
+    reset(); q("#qtSave").click(); await wait(() => of("saveEstimate").length === 1);
+    q("#qtSend").click(); await pause(30);
+    ok("Send pressed while Save is still under way waits for it (no “Still saving”, no window yet)", !modal() && q("#qtErr").textContent === "");
+    release(); await wait(() => modal() && modal().querySelector("#qtSendForm"));
+    ok("…then opens its window, with nothing saved twice", of("saveEstimate").length === 1 && est(Q1).internalNote === "Saved while Send waits");
+    modal().querySelector("[data-modal-close]").click(); await wait(() => !modal()); }
   setQty(0, "x");
   reset(); q("#qtSend").click(); await pause(40);
   ok("…a quantity that isn't one is said instead, nothing sent, no window", of("saveEstimate").length === 0 && !modal() && q("#qtErr").textContent === "A quantity is a whole number from 1 to 5,000.");

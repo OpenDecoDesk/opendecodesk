@@ -347,7 +347,7 @@ async function removeStripeWebhook_(key, url, io) {
       if (!r.ok && r.status !== 404) return { status: "failed", message: skScrub_(r.message, key) };
     }
     return { status: "removed" };
-  } catch (e) { return { status: "failed", message: (e && e.userFacing && e.message) || "Stripe couldn't be reached." }; }
+  } catch (e) { return { status: "failed", message: (e && e.userFacing && e.message) || "Stripe couldn't be reached" }; }
 }
 
 /**

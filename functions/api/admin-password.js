@@ -39,12 +39,12 @@ export async function onRequestPost(context){
 
   let catalogData;
   try{ catalogData = await getCatalogData(env, { waitUntil: context.waitUntil?.bind(context) }); }
-  catch(e){ return jsonResponse({status:"error", message:"Catalog unavailable"}, 503); }
+  catch(e){ return jsonResponse({status:"error", message:"The catalog isn't available right now."}, 503); }
   const host = classifyHost(new URL(request.url).hostname, catalogData.subdomainMap, env);
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return jsonResponse({status:"error", message:"Bad request"}, 400); }
+  catch(e){ return jsonResponse({status:"error", message:"The request couldn't be read."}, 400); }
   const action = String((body && body.action) || "");
 
   const authErr = await requireAdmin(env, host, String((body && body.key) || ""), request, "Not available here.", "staff", { pending: ["account", "password"] });
@@ -64,7 +64,7 @@ export async function onRequestPost(context){
       return null;
     }catch(e){
       console.error("AUDIT WRITE FAILED:", auditAction, e);
-      return jsonResponse({status:"error", message:"Could not record this change — try again."}, 503);
+      return jsonResponse({status:"error", message:"The change wasn't recorded. Try again."}, 503);
     }
   };
   // The password is set from here on; sign this user out everywhere so the next step is a
@@ -123,7 +123,7 @@ export async function onRequestPost(context){
     }catch(e){
       if(/UNIQUE/i.test(String(e && e.message))) return jsonResponse({status:"error", message:"Another user already has that email."}, 409);
       console.error("admin-password: could not save the account:", e);
-      return jsonResponse({status:"error", message:"Could not save — try again."}, 503);
+      return jsonResponse({status:"error", message:"Nothing was saved. Try again."}, 503);
     }
     if(setPassword) return passwordSet();
     try{ return jsonResponse({status:"ok", pending: await refreshPending(env, request, await getUserById(env.DB, user.id))}); }
@@ -140,11 +140,11 @@ export async function onRequestPost(context){
     const auditErr = await audit("security.password_changed", { replacedTemporary: !!user.mustChangePassword });
     if(auditErr) return auditErr;
     try{ await setUserPassword(env, user.id, next); }
-    catch(e){ console.error("admin-password: could not store the new password:", e); return jsonResponse({status:"error", message:"Could not save the new password — try again."}, 503); }
+    catch(e){ console.error("admin-password: could not store the new password:", e); return jsonResponse({status:"error", message:"The new password wasn't saved. Try again."}, 503); }
     return passwordSet();
   }
 
-  return jsonResponse({status:"error", message:"Unknown action."}, 400);
+  return jsonResponse({status:"error", message:"That action isn't recognized."}, 400);
 }
 
 export async function onRequestGet(){

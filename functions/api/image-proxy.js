@@ -37,12 +37,12 @@ export async function onRequestGet(context){
   // The object key is the URL path after the public base (keys have no special chars, but decode defensively).
   let key = src.slice(base.length + 1);
   try { key = decodeURIComponent(key); } catch (e) {}
-  if (!key || key.indexOf("..") !== -1) return jsonResponse({ status: "error", message: "Bad image key." }, 400);
+  if (!key || key.indexOf("..") !== -1) return jsonResponse({ status: "error", message: "That image address isn't valid." }, 400);
 
   let obj;
   try { obj = await env.IMAGES.get(key); }
-  catch (e) { return jsonResponse({ status: "error", message: "Could not read the image." }, 502); }
-  if (!obj) return jsonResponse({ status: "error", message: "Image not found." }, 404);
+  catch (e) { return jsonResponse({ status: "error", message: "The image couldn't be read." }, 502); }
+  if (!obj) return jsonResponse({ status: "error", message: "That image wasn't found." }, 404);
 
   const ext = (key.split(".").pop() || "").toLowerCase();
   const type = (obj.httpMetadata && obj.httpMetadata.contentType) || EXT_TYPE[ext] || "application/octet-stream";

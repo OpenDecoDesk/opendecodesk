@@ -78,7 +78,7 @@ export async function onRequestPost(context){
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return jsonResponse({status:"error", message:"Invalid JSON."}, 400); }
+  catch(e){ return jsonResponse({status:"error", message:"The request couldn't be read."}, 400); }
 
   // With the storefront off, only rates for an invoice the shop sent: a valid, unexpired invoice token
   // for an order of the shop the rates are for (functions/api/invoice.js).
@@ -220,7 +220,7 @@ export async function onRequestPost(context){
     shipment = await res.json();
   }catch(err){
     console.error("Shippo API error:", err);
-    return jsonResponse({status:"error", message:"Could not reach shipping provider."}, 502);
+    return jsonResponse({status:"error", message:"The shipping provider couldn't be reached."}, 502);
   }
 
   if(!shipment || !Array.isArray(shipment.rates)){

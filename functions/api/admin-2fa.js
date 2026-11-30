@@ -78,14 +78,14 @@ export async function onRequestPost(context){
 
   let catalogData;
   try{ catalogData = await getCatalogData(env, { waitUntil: context.waitUntil?.bind(context) }); }
-  catch(e){ return jsonResponse({status:"error", message:"Catalog unavailable"}, 503); }
+  catch(e){ return jsonResponse({status:"error", message:"The catalog isn't available right now."}, 503); }
 
   const url  = new URL(request.url);
   const host = classifyHost(url.hostname, catalogData.subdomainMap, env);
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return jsonResponse({status:"error", message:"Bad request"}, 400); }
+  catch(e){ return jsonResponse({status:"error", message:"The request couldn't be read."}, 400); }
 
   const key    = String(body.key    || "");
   const action = String(body.action || "");
@@ -109,7 +109,7 @@ export async function onRequestPost(context){
       return null;
     }catch(e){
       console.error("AUDIT WRITE FAILED:", auditAction, e);
-      return jsonResponse({status:"error", message:"Could not record this change — try again."}, 503);
+      return jsonResponse({status:"error", message:"The change wasn't recorded. Try again."}, 503);
     }
   };
   // A wrong code counts against this address's budget; past it, codes aren't even checked.
@@ -231,5 +231,5 @@ export async function onRequestPost(context){
     }
   }
 
-  return jsonResponse({status:"error", message:"Unknown action."}, 400);
+  return jsonResponse({status:"error", message:"That action isn't recognized."}, 400);
 }

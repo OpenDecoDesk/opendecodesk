@@ -73,7 +73,7 @@ export async function onRequestPost(context){
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return jsonResponse({status:"error", message:"Invalid JSON."}, 400); }
+  catch(e){ return jsonResponse({status:"error", message:"The request couldn't be read."}, 400); }
 
   let catalogData;
   try{ catalogData = await getCatalogData(env, { waitUntil: context.waitUntil?.bind(context) }); }
@@ -88,14 +88,14 @@ export async function onRequestPost(context){
   if((catalogData.features || {}).shipping === false) return featureOffResponse("shipping", "Shipping");
 
   const { action, org, orderId } = body;
-  if(!org || !orderId) return jsonResponse({status:"error", message:"Missing org or orderId."}, 400);
+  if(!org || !orderId) return jsonResponse({status:"error", message:"Pick a shop and an order."}, 400);
 
   // ---- Reprint: re-open the PDF of a label that's already bought (never buys anything) ----
   if(action === "reprint"){
     const isHttps = (u) => /^https:\/\//i.test(String(u || ""));
     let label;
     try{ label = await getOrderLabel(env.DB, orderId); }
-    catch(err){ console.error("getOrderLabel D1 error:", err); return jsonResponse({status:"error", message:"Could not load the label."}, 500); }
+    catch(err){ console.error("getOrderLabel D1 error:", err); return jsonResponse({status:"error", message:"The label couldn't be loaded."}, 500); }
     if(!label) return jsonResponse({status:"error", message:"No label on record for this order."}, 404);
     let url = isHttps(label.labelUrl) ? label.labelUrl : "";
     if(!url){
@@ -108,7 +108,7 @@ export async function onRequestPost(context){
         url = t && isHttps(t.label_url) ? t.label_url : "";
       }catch(err){
         console.error("Shippo transaction lookup error:", err);
-        return jsonResponse({status:"error", message:"Could not reach Shippo."}, 502);
+        return jsonResponse({status:"error", message:"Shippo couldn't be reached."}, 502);
       }
       if(!url) return jsonResponse({status:"error", message:"Shippo has no label link for this transaction — check the Shippo dashboard."}, 502);
       try{ await setShippingLabelUrl(env.DB, label.id, url); }
@@ -132,10 +132,10 @@ export async function onRequestPost(context){
     orderData = await getOrderForShipping(env.DB, orderId);
   }catch(err){
     console.error("getOrderForShipping D1 error:", err);
-    return jsonResponse({status:"error", message:"Could not load order."}, 500);
+    return jsonResponse({status:"error", message:"The order couldn't be loaded."}, 500);
   }
   if(!orderData){
-    return jsonResponse({status:"error", message:"Order not found."}, 404);
+    return jsonResponse({status:"error", message:"That order wasn't found."}, 404);
   }
 
   let addr;
@@ -213,7 +213,7 @@ export async function onRequestPost(context){
       shipment = await res.json();
     }catch(err){
       console.error("Shippo rates error:", err);
-      return jsonResponse({status:"error", message:"Could not reach Shippo."}, 502);
+      return jsonResponse({status:"error", message:"Shippo couldn't be reached."}, 502);
     }
 
     if(!shipment || !Array.isArray(shipment.rates)){
@@ -258,14 +258,14 @@ export async function onRequestPost(context){
     }
     const { carrierId, serviceToken } = body;
     if(!carrierId || !serviceToken){
-      return jsonResponse({status:"error", message:"Missing carrierId or serviceToken."}, 400);
+      return jsonResponse({status:"error", message:"Pick a carrier and a service."}, 400);
     }
     // Validate format — carrier_account is a UUID, serviceToken is alphanumeric+underscore
     if(!/^[0-9a-f]{32}$/i.test(carrierId) && !/^[0-9a-zA-Z\-]{10,50}$/.test(carrierId)){
-      return jsonResponse({status:"error", message:"Invalid carrierId format."}, 400);
+      return jsonResponse({status:"error", message:"That carrier isn't valid."}, 400);
     }
     if(!/^[a-z0-9_]{3,50}$/.test(serviceToken)){
-      return jsonResponse({status:"error", message:"Invalid serviceToken format."}, 400);
+      return jsonResponse({status:"error", message:"That service isn't valid."}, 400);
     }
 
     // One purchase at a time for this order (db.js claimLabelPurchase): two requests at the same moment would
@@ -274,7 +274,7 @@ export async function onRequestPost(context){
     try{ claimed = await claimLabelPurchase(env.DB, orderId); }
     catch(err){
       console.error("claimLabelPurchase D1 error:", err);
-      return jsonResponse({status:"error", message:"Couldn't check whether this order already has a label — try again."}, 500);
+      return jsonResponse({status:"error", message:"Checking for an existing label didn't work. Try again."}, 500);
     }
     if(!claimed){
       return jsonResponse({status:"error", code:"label_in_progress",
@@ -288,7 +288,7 @@ export async function onRequestPost(context){
       try{ existing = await getOrderLabel(env.DB, orderId); }
       catch(err){
         console.error("getOrderLabel D1 error:", err);
-        return jsonResponse({status:"error", message:"Couldn't check whether this order already has a label — try again."}, 500);
+        return jsonResponse({status:"error", message:"Checking for an existing label didn't work. Try again."}, 500);
       }
       if(existing){
         return jsonResponse({status:"error", code:"label_exists",
@@ -328,7 +328,7 @@ export async function onRequestPost(context){
       txn = await res.json();
     }catch(err){
       console.error("Shippo purchase error:", err);
-      return jsonResponse({status:"error", message:"Could not reach Shippo."}, 502);
+      return jsonResponse({status:"error", message:"Shippo couldn't be reached."}, 502);
     }
 
     // Shippo reports a transaction's outcome in `status` ("SUCCESS", "ERROR",
@@ -401,7 +401,7 @@ export async function onRequestPost(context){
     }
   }
 
-  return jsonResponse({status:"error", message:"Unknown action. Use 'rates' or 'purchase'."}, 400);
+  return jsonResponse({status:"error", message:"That action isn't recognized. Use 'rates' or 'purchase'."}, 400);
 }
 
 export async function onRequestGet(){

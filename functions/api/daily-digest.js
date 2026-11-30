@@ -30,10 +30,10 @@ export async function onRequestPost({ request, env }) {
   const rl = await rateLimited(env, "daily_digest", request, 10);
   if (rl.blocked) return rateLimitResponse(rl.retryAfter);
   if (!env.CRON_SECRET || !env.DB) {
-    return jsonResponse({ status: "error", message: "Not configured" }, 500);
+    return jsonResponse({ status: "error", message: "The daily digest isn't set up." }, 500);
   }
   let body;
-  try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+  try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
   if (!timingSafeEqual(String((body && body.key) || ""), env.CRON_SECRET)) {
     return jsonResponse({ status: "error", message: "Unauthorized" }, 401);
   }
@@ -201,7 +201,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   }
   const orgNames = Object.fromEntries((await getAllOrgs(env.DB)).map(o => [o.orgId, o.name]));
   const sent = await sendDailyDigestEmail(env, { orders, more, notices, orgNames, security, inTransit, awaitingPickup, issues, awaitingBlanks, priceReminder, belowTarget, maintenanceDue, rushToSet, recurringRecorded, unconfirmed, unpaidPos });
-  if (!sent) return jsonResponse({ status: "error", message: "Email could not be sent — will retry next run" }, 502);
+  if (!sent) return jsonResponse({ status: "error", message: "The email wasn't sent. It will be tried again on the next run." }, 502);
   await onSent();
   if (priceReminder) await setBlankPriceReminderSent(env.DB).catch((e) => console.error("setBlankPriceReminderSent failed:", e));
   await alerts.commit().catch((e) => console.error("pricing alerts commit failed:", e));

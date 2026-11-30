@@ -70,7 +70,7 @@ export async function onRequestPost(context){
 
   let host;
   try{ host = await getHost(env, request); }
-  catch(e){ return jsonResponse({status:"error", message:"Catalog unavailable"}, 503); }
+  catch(e){ return jsonResponse({status:"error", message:"The catalog isn't available right now."}, 503); }
 
   if(host.kind !== "admin"){
     return jsonResponse({status:"error", message:"Not available here."}, 403);
@@ -87,8 +87,8 @@ export async function onRequestPost(context){
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return jsonResponse({status:"error", message:"Bad request"}, 400); }
-  if(!body || typeof body !== "object") return jsonResponse({status:"error", message:"Bad request"}, 400);
+  catch(e){ return jsonResponse({status:"error", message:"The request couldn't be read."}, 400); }
+  if(!body || typeof body !== "object") return jsonResponse({status:"error", message:"The request couldn't be read."}, 400);
 
   // …this address's share of the install-wide budget of FAILED sign-ins, that budget and this account's
   // (adminAuth.js): past them, a Turnstile check. An address that signed in here lately skips the install-wide
@@ -271,7 +271,7 @@ export async function onRequestDelete(context){
 
   let host;
   try{ host = await getHost(env, request); }
-  catch(e){ return jsonResponse({status:"error", message:"Catalog unavailable"}, 503); }
+  catch(e){ return jsonResponse({status:"error", message:"The catalog isn't available right now."}, 503); }
 
   if(host.kind !== "admin"){
     return jsonResponse({status:"error", message:"Not available here."}, 403);

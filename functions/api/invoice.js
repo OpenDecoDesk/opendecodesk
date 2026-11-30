@@ -240,7 +240,7 @@ async function loadInvoice_(env, token) {
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+  if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
   const rl = await rateLimited(env, "invoice", request, 60);
   if (rl.blocked) return rateLimitResponse(rl.retryAfter);
   const token = String(new URL(request.url).searchParams.get("token") || "").trim();
@@ -369,12 +369,12 @@ async function setInvoicePo_(context, body, got, token) {
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+  if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
   const rl = await rateLimited(env, "invoice", request, 30);
   if (rl.blocked) return rateLimitResponse(rl.retryAfter);
   let body;
   try { body = await request.json(); }
-  catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
   const token = String((body && body.token) || "").trim();
   const got = await loadInvoice_(env, token);
   if (got.error) return got.error;
@@ -383,7 +383,7 @@ export async function onRequestPost(context) {
   if (body.action === "removeCode") return removeCode_(context, body, got, token);
   if (body.action === "applyGiftCard") return applyGiftCard_(context, body, got, token);
   if (body.action === "setInvoicePo") return setInvoicePo_(context, body, got, token);
-  if (body.action !== "setDelivery") return jsonResponse({ status: "error", message: "Unknown action" }, 400);
+  if (body.action !== "setDelivery") return jsonResponse({ status: "error", message: "That action isn't recognized." }, 400);
 
   const lock = await deliveryLock_(env.DB, inv, order);
   if (lock) {

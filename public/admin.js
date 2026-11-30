@@ -8084,7 +8084,7 @@ async function showPaymentsModal(orgId, orderId, section) {
             </div>
             <div>
               <label style="display:block;font-size:12px;margin-bottom:3px;">Paid by</label>
-              <select id="pmMethod" style="padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
+              <select id="pmMethod" data-no-dirty style="padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
                 ${Object.entries(METHOD_LABEL).map(([k, v]) => `<option value="${k}" ${k === defaultMethod ? "selected" : ""}>${v}</option>`).join("")}
                 ${giftOn ? `<option value="__giftcard__">Gift card</option>` : ""}
               </select>
@@ -8100,7 +8100,7 @@ async function showPaymentsModal(orgId, orderId, section) {
             <div class="pm-gift" hidden style="flex:1;min-width:200px;">
               <label style="display:block;font-size:12px;margin-bottom:3px;" for="pmGiftCode">Gift card number</label>
               <div style="display:flex;gap:6px;">
-                <input id="pmGiftCode" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="flex:1;min-width:0;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-transform:uppercase;">
+                <input id="pmGiftCode" data-no-dirty type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="flex:1;min-width:0;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-transform:uppercase;">
                 <button class="admin-btn admin-btn-secondary" type="button" id="pmGiftCheck">Check</button>
               </div>
               <div id="pmGiftInfo" role="status" aria-live="polite" style="font-size:12px;margin-top:3px;min-height:16px;"></div>
@@ -8173,7 +8173,7 @@ async function showPaymentsModal(orgId, orderId, section) {
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
               <div style="flex:1;min-width:140px;">
                 <label style="display:block;font-size:12px;margin-bottom:3px;" for="pmCodeInput">${orderCodes.length ? "Add another code" : "Add code"}</label>
-                <input id="pmCodeInput" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="FALL20" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-transform:uppercase;">
+                <input id="pmCodeInput" data-no-dirty type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="FALL20" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;text-transform:uppercase;">
               </div>
               <button type="button" id="pmCodeApply" data-need="orders.payments:edit" style="padding:6px 14px;background:#059669;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:13px;font-weight:600;">Add code</button>
             </div>
@@ -8467,7 +8467,8 @@ async function showPaymentsModal(orgId, orderId, section) {
     }
 
     // A payment, refund or discount being typed asks before ✕ / Close / Escape throw it away; each save redraws the
-    // window from the server's answer (openModal), which leaves nothing unsaved.
+    // window from the server's answer (openModal), which leaves nothing unsaved. The method picker and the code / gift
+    // card boxes (checked with their own buttons) are data-no-dirty.
     const { ov, close, dismiss, markClean } = inventoryModal_("Payments &amp; discount — " + escapeHtml(orderId), `
       <div class="pm-inner">
         <div style="position:sticky;bottom:-22px;display:flex;justify-content:flex-end;margin:14px -22px -22px;padding:10px 22px 12px;border-top:1px solid #eee;background:#fff;">

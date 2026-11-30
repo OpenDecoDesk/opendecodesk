@@ -3940,14 +3940,13 @@ function bulkBarButtonsHtml_(org){
     step(late, "shipped", "Shipped"),
     step(late, "delivered", "Delivered"),
   ].join("");
-  const item = (ok, act, need, label, danger) => ok ? `<button type="button" role="menuitem" class="bd-menu-item${danger ? " bd-menu-danger" : ""}" data-org="${o}" data-need="${need}" data-admin-action="${act}">${label}</button>` : "";
   const more = [
-    item(adminCan_("orders.details", "edit"), "bulkSetDueDate", "orders.details:edit", "Set due date…"),
-    item(adminCan_("orders.shipping", "edit"), "bulkAddTracking", "orders.shipping:edit", "Add tracking…"),
-    item(adminCan_("orders.details", "edit") && adminFeatureOn_("designVerification"), "bulkSendDesignVerification", "orders.details:edit", "Send verification…"),
-    item(adminCan_("orders.details", "edit"), "bulkEditCustomerInfo", "orders.details:edit", "Edit customer info…"),
+    adminCan_("orders.details", "edit") ? `<button type="button" role="menuitem" class="bd-menu-item" data-org="${o}" data-need="orders.details:edit" data-admin-action="bulkSetDueDate">Set due date…</button>` : "",
+    adminCan_("orders.shipping", "edit") ? `<button type="button" role="menuitem" class="bd-menu-item" data-org="${o}" data-need="orders.shipping:edit" data-admin-action="bulkAddTracking">Add tracking…</button>` : "",
+    adminCan_("orders.details", "edit") && adminFeatureOn_("designVerification") ? `<button type="button" role="menuitem" class="bd-menu-item" data-org="${o}" data-need="orders.details:edit" data-admin-action="bulkSendDesignVerification">Send verification…</button>` : "",
+    adminCan_("orders.details", "edit") ? `<button type="button" role="menuitem" class="bd-menu-item" data-org="${o}" data-need="orders.details:edit" data-admin-action="bulkEditCustomerInfo">Edit customer info…</button>` : "",
   ].join("");
-  const cancel = item(adminCan_("orders.details", "full"), "bulkCancelLineItems", "orders.details:full", "Cancel selected…", true);
+  const cancel = adminCan_("orders.details", "full") ? `<button type="button" role="menuitem" class="bd-menu-item bd-menu-danger" data-org="${o}" data-need="orders.details:full" data-admin-action="bulkCancelLineItems">Cancel selected…</button>` : "";
   const menu = (id, cls, label, body) => `<details class="bulk-menu" id="${id}" data-admin-keydown="bulkMenuKey_"><summary class="admin-btn${cls}" aria-haspopup="menu">${label} <span aria-hidden="true">▾</span></summary><div class="bulk-menu-list" role="menu" aria-label="${label}">${body}</div></details>`;
   return (steps ? menu("bulkMoveMenu", "", "Move to step", steps) : "")
     + (adminCan_("orders.details", "read") ? `<button type="button" class="admin-btn admin-btn-secondary" id="bulkTicketsBtn" data-need="orders.details:read" data-admin-action="printJobTicketsSelected_" disabled title="Tick the orders whose job tickets to print">Print job tickets (0)</button>` : "")

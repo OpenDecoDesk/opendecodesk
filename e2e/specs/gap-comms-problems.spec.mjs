@@ -10,11 +10,21 @@ import path from "node:path";
 import { test, expect, openAdmin, confirmDialog, toast, uniq } from "../fixtures.mjs";
 import { CONFIG, STATE_DIR, REPO } from "../lib/install.mjs";
 
+// This runs in a second process beside the server, on the same SQLite file, which SQLite answers with "database is
+// locked" (SQLITE_BUSY) in whichever process meets the other's write — something real D1 (one database, one writer)
+// never does. So this spec is in ALONE (playwright.config.mjs): no other spec's requests write meanwhile. What can
+// still overlap is the tail of this spec's own pages' work on the server (a write finished after its answer); a
+// locked database is tried again a few times for that, and nothing else is.
 const sql = (command) => {
-  const r = spawnSync(path.join(REPO, "node_modules", ".bin", "wrangler"), ["d1", "execute", "DB", "--local", "--config", CONFIG, "--persist-to", STATE_DIR, "--command", command, "--json"],
-    { cwd: REPO, encoding: "utf8", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
-  if (r.status !== 0) throw new Error("wrangler d1 execute failed: " + (r.stdout || "") + (r.stderr || ""));
-  return r.stdout;
+  for (let attempt = 1; ; attempt++) {
+    const r = spawnSync(path.join(REPO, "node_modules", ".bin", "wrangler"), ["d1", "execute", "DB", "--local", "--config", CONFIG, "--persist-to", STATE_DIR, "--command", command, "--json"],
+      { cwd: REPO, encoding: "utf8", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
+    if (r.status === 0) return r.stdout;
+    const out = (r.stdout || "") + (r.stderr || "");
+    if (attempt >= 5 || !/SQLITE_BUSY/.test(out)) throw new Error("wrangler d1 execute failed: " + out);
+    console.warn("[gap-comms-problems] the local database was locked; trying again (" + attempt + ")");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250 * attempt);
+  }
 };
 
 test.describe.configure({ mode: "serial" });

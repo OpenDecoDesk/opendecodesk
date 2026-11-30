@@ -71,7 +71,9 @@ traces and screenshots of the failed tests, and the local server's log.
    through the page.
    A spec that changes a setting for the whole install — the sales tax rate or mode, a feature switch — is listed
    in `ALONE` in `playwright.config.mjs` instead: each gets its own project and runs by itself, one after another,
-   once every other spec has finished, so no other test reads that setting while it is changed.
+   once every other spec has finished, so no other test reads that setting while it is changed. So is a spec that
+   writes to the database from a second process (`wrangler d1 execute --local`): that process and the server share
+   one SQLite file, and a write in either while the other writes fails with "database is locked".
 
 ### Things the fixtures do for every test (`e2e/fixtures.mjs`)
 

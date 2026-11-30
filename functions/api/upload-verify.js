@@ -26,19 +26,19 @@ const MAX_UPLOADS_PER_TOKEN = 6;
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+  if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
   if (await featureIsOff(env, "designVerification")) {
     return jsonResponse({ status: "error", feature: "designVerification", message: "Design approval isn't available right now. Please contact us about your order." }, 403);
   }
-  if (!env.IMAGES || !env.R2_PUBLIC_BASE) return jsonResponse({ status: "error", message: "Image storage not configured" }, 500);
+  if (!env.IMAGES || !env.R2_PUBLIC_BASE) return jsonResponse({ status: "error", message: "Image storage isn't set up." }, 500);
 
   const url = new URL(request.url);
   const token = url.searchParams.get("token") || "";
-  if (!token) return jsonResponse({ status: "error", message: "Missing token" }, 400);
+  if (!token) return jsonResponse({ status: "error", message: "This link isn't complete." }, 400);
 
   const row = await getDesignVerification(env.DB, token);
-  if (!row) return jsonResponse({ status: "error", message: "Invalid token" }, 403);
-  if (row.status !== "pending") return jsonResponse({ status: "error", message: "This verification is already closed" }, 409);
+  if (!row) return jsonResponse({ status: "error", message: "This link isn't valid." }, 403);
+  if (row.status !== "pending") return jsonResponse({ status: "error", message: "This verification is already closed." }, 409);
   if (verificationExpired(row)) return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);
 
   const contentType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
@@ -47,7 +47,7 @@ export async function onRequestPost(context) {
 
   let result;
   try { result = await readBodyWithLimit(request, MAX_BYTES); }
-  catch { return jsonResponse({ status: "error", message: "Could not read the uploaded file." }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The uploaded file couldn't be read." }, 400); }
 
   if (result.tooLarge) return jsonResponse({ status: "error", message: "Image is too large (max 5 MB)." }, 400);
   const bytes = result.bytes;
@@ -55,7 +55,7 @@ export async function onRequestPost(context) {
   // The bytes must really be the declared image type — these land in the
   // PUBLIC images bucket, served with the declared content type.
   if (!hasValidMagicBytes(bytes, contentType)) {
-    return jsonResponse({ status: "error", message: "File content does not match the declared image type." }, 415);
+    return jsonResponse({ status: "error", message: "The file's content doesn't match its image type." }, 415);
   }
 
   if (!(await reserveVerificationUpload(env.DB, token, MAX_UPLOADS_PER_TOKEN))) {
@@ -72,7 +72,7 @@ export async function onRequestPost(context) {
     });
   } catch {
     try { await releaseVerificationUpload(env.DB, token); } catch (_) {}
-    return jsonResponse({ status: "error", message: "Upload failed" }, 502);
+    return jsonResponse({ status: "error", message: "The upload didn't go through. Try again." }, 502);
   }
 
   const rawBase = String(env.R2_PUBLIC_BASE).replace(/\/+$/, "");

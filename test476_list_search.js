@@ -5,7 +5,8 @@ const { asRole } = require("./testlib/roles");
 const { JSDOM, ResourceLoader } = require("jsdom");
 
 // Finding things in a long list (2026-11, usability review):
-//   - Orders, a shop's Products, Manage catalog's shops, Users and Expenses each have a Search box (the Customers
+//   - Orders, a shop's Products, Manage catalog's shops, Users, Expenses, Abort reasons, Vendors, Transfers and
+//     Threads each have a Search box (the Customers
 //     page's markup: label "Search", type=search, aria-describedby naming the count line) that filters what's already
 //     loaded, with "N of M shown" and "Nothing matches." when nothing is left — no request while typing
 //   - Orders: the search works with the include boxes and Show more, and counts follow it (both one shop and All shops)
@@ -243,6 +244,73 @@ const pause = (ms) => new Promise(x => setTimeout(x, ms));
   ok("an expense's description is a button opening it in the form, like Edit", !!eName && eName.dataset.adminAction === "expEdit_");
   eName.click();
   ok("…clicking it fills the form", d.getElementById("expDesc").value === "Shop vacuum" && d.getElementById("expFormTitle").textContent === "Edit expense");
+
+  console.log("\n=== Abort reasons ===");
+  await call({ action: "saveAbortReason", reason: { label: "Bobbin ran out", sortOrder: 50 } });
+  const reasonCount = ((await call({ action: "listAbortReasons" })).body.reasons || []).length;
+  await w.renderAbortReasons(app);
+  await wait(() => d.querySelector("#arBody tr[data-reason-row]"));
+  ok("the Search box, the Customers page's markup", sameMarkup("abrQ"));
+  const reasonShown = () => shownRows("#arBody tr[data-reason-row]").map(tr => tr.textContent);
+  ok("(every reason listed, counted)", reasonShown().length === reasonCount && countOf("abrQ") === reasonCount + " reasons");
+  sent.length = 0;
+  await type("abrQ", "bobbin");
+  ok("a reason's label: one shown, N of M shown, no request", reasonShown().length === 1 && /Bobbin ran out/.test(reasonShown()[0]) && countOf("abrQ") === "1 of " + reasonCount + " shown" && !sent.length);
+  await type("abrQ", "nothing like it");
+  ok("nothing: the table goes, Nothing matches. shows", reasonShown().length === 0 && !d.getElementById("abrQEmpty").hidden && d.querySelector("#arBody table").hidden);
+  await type("abrQ", "");
+  ok("cleared: all of them again", reasonShown().length === reasonCount && d.getElementById("abrQEmpty").hidden && !d.querySelector("#arBody table").hidden);
+
+  console.log("\n=== Vendors ===");
+  const vbox = d.createElement("div"); d.body.appendChild(vbox);
+  await w.mountVendorManager_(vbox);
+  await wait(() => vbox.querySelector("tr[data-vendor-row]"));
+  ok("the Search box, the Customers page's markup", sameMarkup("vdQ"));
+  const vendorShown = () => shownRows("tr[data-vendor-row]").map(tr => tr.textContent);
+  const vendorCount = vbox.querySelectorAll("tr[data-vendor-row]").length;
+  ok("(the vendors listed, counted)", vendorCount >= 2 && countOf("vdQ") === vendorCount + " vendors");
+  await type("vdQ", "barn");
+  ok("a vendor's name", vendorShown().length === 1 && /Thread Barn/.test(vendorShown()[0]) && countOf("vdQ") === "1 of " + vendorCount + " shown");
+  await type("vdQ", "nothing like it");
+  ok("nothing: Nothing matches.", vendorShown().length === 0 && !d.getElementById("vdQEmpty").hidden);
+  await type("vdQ", "");
+  ok("cleared: all of them again", vendorShown().length === vendorCount && d.getElementById("vdQEmpty").hidden);
+  vbox.remove();
+
+  console.log("\n=== Transfers ===");
+  for (const [name, description] of [["Left chest logo", "Club crest, 3 in"], ["Back number", "Team numbers"], ["Sleeve hit", ""]])
+    await call({ action: "saveTransfer", transfer: { name, description } });
+  await w.renderTransfers(app);
+  await wait(() => d.querySelector("#trBody tr[data-transfer-row]"));
+  ok("the Search box, the Customers page's markup", sameMarkup("trQ"));
+  const trShown = () => shownRows("#trBody tr[data-transfer-row]").map(tr => tr.textContent);
+  ok("(3 transfers)", trShown().length === 3 && countOf("trQ") === "3 transfers");
+  await type("trQ", "back");
+  ok("a name", trShown().length === 1 && /Back number/.test(trShown()[0]) && countOf("trQ") === "1 of 3 shown");
+  await type("trQ", "crest");
+  ok("a description", trShown().length === 1 && /Left chest logo/.test(trShown()[0]));
+  await type("trQ", "nothing like it");
+  ok("nothing: the table goes, Nothing matches. shows", trShown().length === 0 && !d.getElementById("trQEmpty").hidden && d.querySelector("#trBody table").hidden);
+  await type("trQ", "");
+  ok("cleared: all 3 again", trShown().length === 3 && d.getElementById("trQEmpty").hidden);
+
+  console.log("\n=== Threads ===");
+  for (const [brand, code, name] of [["Madeira", "1801", "Snow White"], ["Madeira", "1800", "Black"], ["Isacord", "0015", "White"]])
+    await call({ action: "saveThread", thread: { brand, code, name, type: "Polyneon", weight: "40", colorHex: "ffffff" } });
+  await w.renderThreadCatalog(app);
+  await wait(() => d.querySelector("#thrBody tbody tr"));
+  ok("the Search box, the Customers page's markup", sameMarkup("thrQ"));
+  const thrShown = () => [...d.querySelectorAll("#thrBody tbody tr")].map(tr => tr.textContent);
+  ok("(3 threads)", thrShown().length === 3 && countOf("thrQ") === "3 threads");
+  sent.length = 0;
+  await type("thrQ", "madeira black");
+  ok("a brand and a name (every word must match), no request", thrShown().length === 1 && /1800/.test(thrShown()[0]) && countOf("thrQ") === "1 of 3 shown" && !sent.length);
+  await type("thrQ", "0015");
+  ok("a code", thrShown().length === 1 && /White/.test(thrShown()[0]));
+  await type("thrQ", "nothing like it");
+  ok("nothing: Nothing matches.", thrShown().length === 0 && !d.getElementById("thrQEmpty").hidden);
+  await type("thrQ", "");
+  ok("cleared: all 3 again", thrShown().length === 3 && d.getElementById("thrQEmpty").hidden && countOf("thrQ") === "3 threads");
 
   console.log("\n=== Catalog lists: the name opens the editor too ===");
   const btn = w.listNameBtnHtml_("Big hoop", 'data-hid="4" data-admin-action="hoopEdit_"', "production.hoops:edit", "Edit this hoop");

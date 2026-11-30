@@ -173,8 +173,8 @@ function adminCatalogFetchMock(){
     const { window } = dom;
     let unhandled = false;
     window.addEventListener("unhandledrejection", () => { unhandled = true; });
-    await waitUntil(() => window.document.getElementById("app").innerHTML.includes("Could not load"));
-    console.log("Shows a clear error message instead of a stuck loading state:", window.document.getElementById("app").innerHTML.includes("Could not load"));
+    await waitUntil(() => window.document.getElementById("app").innerHTML.includes("Couldn't load"));
+    console.log("Shows a clear error message instead of a stuck loading state:", window.document.getElementById("app").innerHTML.includes("Couldn't load"));
     console.log("No unhandled promise rejection leaked:", unhandled === false);
   }
 

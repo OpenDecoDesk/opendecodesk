@@ -635,7 +635,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   reset();
   rowOf("OFFCODE").children[0].querySelector("a").dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
   await wait(() => toasts.length > 0); await idle();
-  ok("the server says it isn't there: its message, no window", lastToast().m === "Discount code not found" && lastToast().err && !win() && of("listDiscountCodes").length === 0);
+  ok("the server says it isn't there: its message, no window", lastToast().m === "Couldn't load the code: Discount code not found" && lastToast().err && !win() && of("listDiscountCodes").length === 0);
   scripted.push({ action: "getDiscountCode", body: { status: "ok", code: Object.assign({}, cOff, { used: 0, status: "off", label: "5% off", uses: undefined }), uses: [{ orderId: "OLD-SHAPE", orgId: null, amount: 1, usedAt: ago(1) }] } });
   rowOf("OFFCODE").children[0].querySelector("a").dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
   await wait(() => !!win()); await idle();

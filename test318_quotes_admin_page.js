@@ -469,7 +469,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("the form: Title, the last day, the note to the customer and the internal note, each labelled", same(qa("#qtForm label.cust-field > span").map(s => s.textContent),
     ["Title", "Can be accepted until (blank = no end)", "Note to the customer (shown on the quote)", "Internal note (staff only)"]) && qa("#qtForm > .cust-grid input, #qtForm > label textarea").every(f => !!f.closest("label")));
   ok("…holding the stored title and last day", q("#qtTitle").value === "Team <b>shirts</b>" && q("#qtExpires").value === "2999-06-30" && q("#qtExpires").type === "date" && q("#qtMessage").value === "" && q("#qtInternal").value === "");
-  ok("…a “Lines” heading, and buttons to add a product, a custom line or a fee", q("#qtForm h3.cust-h").textContent === "Lines" && same(qa(".qt-add button").map(b => b.textContent), ["+ Product", "+ Custom line", "+ Fee"]));
+  ok("…a “Lines” heading, and buttons to add a product, a custom line or a fee", q("#qtForm h3.cust-h").textContent === "Lines" && same(qa(".qt-add button").map(b => b.textContent), ["+ Add product", "+ Add custom line", "+ Add fee"]));
   ok("the lines' columns: Item, Qty, List, Quantity price, Unit, Total, and one for Change / Remove (named for a screen reader)", same(qa("#qtLines thead th").map(th => th.textContent), ["Item", "Qty", "List", "Quantity price", "Unit", "Total", "Change or remove"]) && !!q("#qtLines thead .qt-sr"));
   ok("a product line: its name, the quantity in a box, its list price, no quantity price yet, its unit price and total — the server's figures", same(cells(lines()[0]).slice(0, 6), ["Club cap", "", "$20.00", "", "$20.00", "$40.00"]) &&
     lines()[0].querySelector("input.qt-qty").value === "2" && Number(itemsOf(Q1)[0].lineTotalCents) === 4000);
@@ -900,7 +900,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     ok("…answering no sends nothing", sent.length === 0 && est(QREC).status === "changes"); }
   asRoles("admin", "staff");
   reset(); q("#qtCancel").click(); await answer(true); await wait(() => toasts.length === 1);
-  ok("a cancel the server refuses is shown as an error, and nothing changes", lastToast().m === "Your role can't do that here." && lastToast().err && est(QREC).status === "changes");
+  ok("a cancel the server refuses is shown as an error, and nothing changes", lastToast().m === "Couldn't cancel the quote: Your role can't do that here." && lastToast().err && est(QREC).status === "changes");
   asRoles("admin");
   reset();
   await redrawn(async () => { q("#qtCancel").click(); await answer(true); });

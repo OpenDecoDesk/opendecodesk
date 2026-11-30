@@ -923,8 +923,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     delBtn("Has expense").click();
     await answerConfirm(true);
     await wait(() => of("deleteDigitizingJob").length === 1); await pause(30);
-    ok("confirming sends deleteDigitizingJob { id }; the server refuses (409): the toast is its sentence “Delete its expense first” as an error, and the record stays",
-      same(of("deleteDigitizingJob")[0], { action: "deleteDigitizingJob", id: b, key: "cookie" }) && lastToast().m === "Delete its expense first" && lastToast().err === true && rowsOf().length === 2);
+    ok("confirming sends deleteDigitizingJob { id }; the server refuses (409): the toast says what failed, then its sentence “Delete its expense first”, as an error, and the record stays",
+      same(of("deleteDigitizingJob")[0], { action: "deleteDigitizingJob", id: b, key: "cookie" }) && lastToast().m === "Couldn't delete the record: Delete its expense first" && lastToast().err === true && rowsOf().length === 2);
     reset();
     delBtn("Delete me").click();
     await answerConfirm(true);

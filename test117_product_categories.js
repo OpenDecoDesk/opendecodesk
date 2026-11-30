@@ -259,7 +259,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   adoc.getElementById("blkCancel").click();
   await aw.renderAdminBlanks(app);
   await settle(() => /Richardson 112/.test(app.textContent));
-  const groupHeads = [...app.querySelectorAll("#blanksPanel h3")].map(h => h.textContent.trim());
+  const groupHeads = [...app.querySelectorAll("#blanksPanel h2")].map(h => h.textContent.trim());
   console.log("the Blanks list groups under each category's heading, in the managed order:", groupHeads.join("|") === "Caps|Patches|Other");
 
   console.log("\n=== Admin: sizes and box limits no longer depend on the category's name ===");

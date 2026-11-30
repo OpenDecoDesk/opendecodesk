@@ -17,6 +17,8 @@ const productRow = (page, name) => page.locator("main tr", { hasText: name });
 // bug at the end of this file).
 async function publish(page) {
   await openAdmin(page, "catalog");
+  // Manage catalog draws its shops 50 at a time (by ID): the Search box finds this one among however many there are.
+  await page.getByRole("searchbox", { name: "Search" }).fill(shop.orgId);
   const row = page.locator("main tr", { hasText: shop.orgId });
   await expect(row).toContainText("Unpublished changes");
   await row.getByRole("button", { name: "Publish" }).click();
@@ -194,6 +196,45 @@ test("a hidden product leaves the shop page after Publish, and comes back when s
   await publish(page);
   await shopper.reload();
   await expect(shopper.getByRole("heading", { level: 3, name: plain.name })).toBeVisible();
+});
+
+test("Products: the Search box narrows the list, and a product's name opens it like Edit", async ({ page }) => {
+  await productsPage(page);
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await expect(search).toHaveAttribute("aria-describedby", "prodQCount");
+  await search.fill(pers.name);
+  await expect(productRow(page, pers.name)).toBeVisible();
+  await expect(productRow(page, plain.name)).toBeHidden();
+  await expect(page.locator("#prodQCount")).toHaveText(/^1 of \d+ shown$/);
+  await search.fill(plain.id);
+  await expect(productRow(page, plain.name)).toBeVisible();
+  await expect(productRow(page, pers.name)).toBeHidden();
+  await search.fill("no-such-product-" + slug("q"));
+  await expect(page.locator("main tr[data-product-row]:visible")).toHaveCount(0);
+  await expect(page.locator("#prodQEmpty")).toHaveText("Nothing matches.");
+  await search.fill("");
+  await expect(productRow(page, pers.name)).toBeVisible();
+  // The name is a button to the same page as the row's Edit, and Edit is still there.
+  await expect(productRow(page, plain.name).getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await productRow(page, plain.name).getByRole("button", { name: plain.name, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp("#catalog/orgs/" + shop.orgId + "/products/" + plain.id + "/edit$"));
+});
+
+test("Manage catalog: the Search box finds a shop among the others, and its name opens it like Edit", async ({ page }) => {
+  await openAdmin(page, "catalog");
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await expect(search).toHaveAttribute("aria-describedby", "orgQCount");
+  await search.fill(shop.orgId);
+  const row = page.locator("main tr[data-org-row]", { hasText: shop.orgId });
+  await expect(row).toBeVisible();
+  await expect(page.locator("#orgQCount")).toHaveText(/^\d+ of \d+ shown$/);
+  await search.fill("no-such-shop-" + slug("q"));
+  await expect(page.locator("main tr[data-org-row]")).toHaveCount(0);
+  await expect(page.locator("#orgQEmpty")).toHaveText("Nothing matches.");
+  await search.fill(shop.orgId);
+  await expect(row.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: shop.name, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp("#catalog/orgs/" + shop.orgId + "/edit$"));
 });
 
 test("the Read only role sees the products but can't add or change one", async ({ as }) => {

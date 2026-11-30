@@ -278,7 +278,7 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
   acting = w.bulkCancelLineItems("acme");
   await answerConfirm(true, "");
   await acting;
-  ok("the server refusing: \"Bulk cancel failed: …\", nothing redrawn", /^Bulk cancel failed: March is closed$/.test(lastToast().m) && lastToast().err && !actions().includes("getOrdersByIds") &&
+  ok("the server refusing: \"Couldn't cancel the orders: …\", nothing redrawn", /^Couldn't cancel the orders: March is closed$/.test(lastToast().m) && lastToast().err && !actions().includes("getOrdersByIds") &&
     !itemsOf("TRK1")[0].cancelDate);
 
   console.log("\n=== bulkAddTracking, bulkSetDueDate, bulkEditCustomerInfo ===");

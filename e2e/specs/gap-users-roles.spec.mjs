@@ -183,6 +183,27 @@ test.describe("no role beyond your own", () => {
       const mine = page.locator("#usersTable tr", { hasText: D.email });
       await expect(mine).toContainText("(you)");
       await expect(mine.locator("select.user-role")).toHaveCount(0);
+
+      // Search: the list narrows to whoever matches (name, email, role) and says how many; nothing matching says so.
+      const search = page.getByRole("searchbox", { name: "Search" });
+      await expect(search).toHaveAttribute("aria-describedby", "usersQCount");
+      await search.fill(J.email);
+      await expect(page.locator("#usersTable tr[data-user]:visible")).toHaveCount(1);
+      await expect(jRow).toBeVisible();
+      await expect(page.locator("#usersQCount")).toHaveText(/^1 of \d+ shown$/);
+      await search.fill(junior.name);
+      await expect(jRow).toBeVisible();
+      await expect(pRow).toBeHidden();
+      await search.fill("nobody-" + slug("q"));
+      await expect(page.locator("#usersTable tr[data-user]:visible")).toHaveCount(0);
+      await expect(page.locator("#usersQEmpty")).toHaveText("Nothing matches.");
+      await search.fill("");
+      await expect(pRow).toBeVisible();
+      // J's name opens the same form as J's Edit button; P's (beyond the desk) is plain text.
+      await jRow.getByRole("button", { name: J.name, exact: true }).click();
+      await expect(page.locator("#userFormTitle")).toHaveText("Edit " + J.name);
+      await expect(page.locator("#userEmail")).toHaveValue(J.email);
+      await expect(pRow.locator(".list-name-link")).toHaveCount(0);
     } finally {
       if (d) await d.ctx.dispose();
       await cleanUp(api, [D.id, J && J.id], [desk.key, junior.key]);
@@ -353,7 +374,7 @@ test.describe("roles in the page", () => {
     try {
       await openAdmin(page, "users");
       await page.getByRole("tab", { name: "Roles and permissions" }).click();
-      await page.getByRole("button", { name: "＋ Add role" }).click();
+      await page.getByRole("button", { name: "+ Add role" }).click();
       await page.locator("#roleName").fill(roleName);
       await page.locator("#roleRank").fill("10");
       await page.getByRole("button", { name: "Add role" }).last().click();

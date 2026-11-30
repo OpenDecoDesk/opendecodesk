@@ -93,6 +93,8 @@ test("renaming B's product and publishing B changes B's answer only", async ({ p
 
   // Published from Manage catalog's row for B (a row's Publish publishes that one shop).
   await openAdmin(page, "catalog");
+  // Manage catalog draws its shops 50 at a time (by ID): the Search box finds this one among however many there are.
+  await page.getByRole("searchbox", { name: "Search" }).fill(B.orgId);
   const row = page.locator("main tr", { hasText: B.orgId });
   await expect(row).toContainText("Unpublished changes");
   await row.getByRole("button", { name: "Publish" }).click();

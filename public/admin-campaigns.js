@@ -168,17 +168,17 @@
       const on = (id, f) => { const b = r.querySelector("#" + id); if (b) b.onclick = f; };
       on("cmpCancel", async () => {
         if (!(await askConfirm_(c.status === "sending" ? "Stop sending this campaign? The emails not sent yet won't go." : "Cancel this scheduled campaign?", { confirmLabel: c.status === "sending" ? "Stop sending" : "Cancel campaign", danger: true }))) return;
-        try { c = (await adminApi_({ action: "cancelCampaign", id: c.id })).campaign; showToast("Campaign canceled."); draw(); } catch (e) { showToast(e.message, true); }
+        try { c = (await adminApi_({ action: "cancelCampaign", id: c.id })).campaign; showToast("Campaign canceled."); draw(); } catch (e) { showToast("Couldn't cancel the campaign: " + e.message, true); }
       });
       on("cmpUnschedule", async () => {
-        try { c = (await adminApi_({ action: "saveCampaign", campaign: c })).campaign; renderEditor(document.getElementById("app") || r.parentNode, c); } catch (e) { showToast(e.message, true); }
+        try { c = (await adminApi_({ action: "saveCampaign", campaign: c })).campaign; renderEditor(document.getElementById("app") || r.parentNode, c); } catch (e) { showToast("Couldn't unschedule the campaign: " + e.message, true); }
       });
       on("cmpCopy", async () => {
-        try { const d = await adminApi_({ action: "copyCampaign", id: c.id }); showToast("Copied. It's a new draft."); location.hash = "campaigns/" + d.campaign.id; } catch (e) { showToast(e.message, true); }
+        try { const d = await adminApi_({ action: "copyCampaign", id: c.id }); showToast("Copied. It's a new draft."); location.hash = "campaigns/" + d.campaign.id; } catch (e) { showToast("Couldn't copy the campaign: " + e.message, true); }
       });
       on("cmpDelete", async () => {
         if (!(await askConfirm_("Delete this campaign? It was never sent.", { confirmLabel: "Delete", danger: true }))) return;
-        try { await adminApi_({ action: "deleteCampaign", id: c.id }); showToast("Campaign deleted."); location.hash = "campaigns"; } catch (e) { showToast(e.message, true); }
+        try { await adminApi_({ action: "deleteCampaign", id: c.id }); showToast("Campaign deleted."); location.hash = "campaigns"; } catch (e) { showToast("Couldn't delete the campaign: " + e.message, true); }
       });
     }
     // While it sends and this page is open, the next few go every few seconds (the hourly run or the program's timer
@@ -527,7 +527,7 @@
       const { ov, close } = inventoryModal_("Pick up to 4 products", `
         ${list.length > 1 ? `<label class="cust-field"><span>Shop</span><select id="cmpPShop">${list.map(o => `<option value="${esc(o.orgId)}">${esc(o.name || o.orgId)}</option>`).join("")}</select></label>` : ""}
         <div id="cmpPList" class="cmp-plist">Loading…</div>
-        <div class="cust-err" id="cmpPErr"></div>
+        <div class="cust-err" id="cmpPErr" role="alert"></div>
         <div class="cust-dialog-actions"><button type="button" class="admin-btn admin-btn-secondary" data-modal-close>Cancel</button><button type="button" class="admin-btn" id="cmpPUse">Use these</button></div>`, 560);
       const picked = new Map(b.items.map(it => [it.name, it]));
       const load = async (org) => {

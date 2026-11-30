@@ -219,6 +219,13 @@ function bucket(objects){
   const picks = [...d.querySelectorAll(".dpPick")];
   ok("the window lists the blank's photos by color, a tick box under each — the copy ticked, the first kept", picks.length === 3 && picks.filter(x => x.checked).length === 1 && picks.find(x => x.checked).dataset.index === "1" && /Black/.test(d.getElementById("dpList").textContent) && !/Navy/.test(d.getElementById("dpList").textContent));
   ok("…with Remove duplicates (count) and Cancel", /Remove duplicates \(1\)/.test(d.getElementById("dpRemove").textContent) && !!d.getElementById("dpCancel"));
+  // It asks first (it can't be undone), saying how many: No sends nothing; Yes removes.
+  { const asked = []; autoConfirm(w, (m) => { asked.push(m); return false; });
+    d.getElementById("dpRemove").click();
+    await wait(() => asked.length === 1); await new Promise(r => setTimeout(r, 30));
+    ok("Remove duplicates asks first: how many photos, and that it can't be undone", /^Remove 1 duplicate photo\?/.test(asked[0]) && /can't be undone/.test(asked[0]));
+    ok("…Cancel removes nothing and the window stays", !sent.some(b => b.action === "removeBlankImages") && !!d.getElementById("dpRemove") && !d.getElementById("dpRemove").disabled);
+    autoConfirm(w, () => true); }
   d.getElementById("dpRemove").click();
   await wait(() => refreshed);
   ok("Remove duplicates takes the ticked copy off the blank", sent.some(b => b.action === "removeBlankImages") && (await colorImgs("Black")).join() === [u("a"), u("q")].join() && refreshed);

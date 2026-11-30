@@ -8,7 +8,7 @@
 //     "Raises $x for Example Boosters" in the Orders list and in 💰 Payments;
 //   - Reports → Fundraising: the empty states, the date checks and presets, a paid order that hasn't shipped isn't
 //     counted (the install's sale date is "when it ships or is delivered"), the shop's row (orders, pieces, sales,
-//     raised, paid out, still owed) with its total, the per-order rows, Export CSV, and opening an order from it;
+//     raised, paid out, still owed) with its total, the per-order rows, Download CSV, and opening an order from it;
 //   - Record payout…: its checks, a refusal from the server, a payout from an account — paid out and still owed move,
 //     the payout is listed under the report and on Finance → Expenses, and the audit log names both changes;
 //   - switching the shop to $2 per piece: earlier orders keep what they raised, a new order raises per piece, and a
@@ -163,11 +163,11 @@ test("the shop's Fundraiser box: preview, checks, Save sends it only when it cha
   await expect(report.shopRow(page)).toHaveCount(1);
   await expect(report.shopRow(page)).toHaveText("No shop has a fundraiser, and none raised or paid out anything in this range. Set one up on a shop's Edit page (Manage catalog → the shop → Edit).");
   await expect(report.total(page)).toHaveCount(0);
-  await expect(page.locator("#frResults h3").first()).toHaveText("Orders (0)");
+  await expect(page.locator("#frResults h2").first()).toHaveText("Orders (0)");
   await expect(report.orderRows(page)).toHaveText(["No paid order raised anything in this range."]);
-  await expect(page.locator("#frResults").getByRole("button", { name: "Export CSV" })).toHaveCount(0);
+  await expect(page.locator("#frResults").getByRole("button", { name: "Download CSV" })).toHaveCount(0);
   await expect(report.payoutRows(page)).toHaveText(["No payouts in this range."]);
-  await expect(page.locator("#frResults h3").nth(1)).toHaveText("Payouts to the group (0)");
+  await expect(page.locator("#frResults h2").nth(1)).toHaveText("Payouts to the group (0)");
 
   // ---- the box, as a shop without a fundraiser has it -----------------------------------------------------
   await editShop(page);
@@ -344,7 +344,7 @@ test("a storefront order and a local sale with a custom line, marked paid: each 
   await page.locator("#pmCloseBottom").click();
 });
 
-test("Reports → Fundraising: date checks and presets, only paid orders once they ship count, the shop's row and the orders, Export CSV, opening an order", async ({ page, api }) => {
+test("Reports → Fundraising: date checks and presets, only paid orders once they ship count, the shop's row and the orders, Download CSV, opening an order", async ({ page, api }) => {
   test.setTimeout(120_000);
   const body = await report.open(page);
   const y = await page.evaluate(() => adminYear_());
@@ -368,7 +368,7 @@ test("Reports → Fundraising: date checks and presets, only paid orders once th
   await expect(report.orderRows(page)).toHaveCount(2);
   expect(await cellsOf(report.shopRow(page))).toEqual([shop.name + " Supports " + LABEL + " · a percent of each sale", "2", "4", "$105.00", "$7.50", "—", "$7.50", "Record payout…"]);
   expect(await cellsOf(report.total(page))).toEqual(["Total", "2", "4", "$105.00", "$7.50", "$0.00", "$7.50", ""]);
-  await expect(page.locator("#frResults h3").first()).toHaveText("Orders (2)");
+  await expect(page.locator("#frResults h2").first()).toHaveText("Orders (2)");
   expect(await cellsOf(report.orderRow(page, webOrder.orderId))).toEqual([
     await shownDate(page, (await orderOf(api, webOrder.orderId)).placedAt), webOrder.orderId, shop.name, webOrder.customer, "3", "$55.00", "$5.50"]);
   // Header tips on the columns that need one.
@@ -410,9 +410,9 @@ test("Reports → Fundraising: date checks and presets, only paid orders once th
   expect([a.dateFrom, a.dateTo]).toEqual([y + "-01-01", y + "-12-31"]);
   await expect(report.orderRows(page)).toHaveCount(2);
 
-  // ---- Export CSV: the rows on the screen -------------------------------------------------------------------
+  // ---- Download CSV: the rows on the screen -------------------------------------------------------------------
   const dl = page.waitForEvent("download");
-  await page.locator("#frResults").getByRole("button", { name: "Export CSV" }).click();
+  await page.locator("#frResults").getByRole("button", { name: "Download CSV" }).click();
   const file = await dl;
   expect(file.suggestedFilename()).toBe(`fundraising-${shop.orgId}-${y}-01-01-to-${y}-12-31.csv`);
   const csv = fs.readFileSync(await file.path(), "utf8").split("\r\n").filter(Boolean);
@@ -493,7 +493,7 @@ test("Record payout…: its checks, a refusal from the server, then a payout fro
   // Paid out $5.00, still owed $2.50.
   expect((await cellsOf(report.shopRow(page))).slice(1)).toEqual(["2", "4", "$105.00", "$7.50", "$5.00", "$2.50", "Record payout…"]);
   expect(await cellsOf(report.total(page))).toEqual(["Total", "2", "4", "$105.00", "$7.50", "$5.00", "$2.50", ""]);
-  await expect(page.locator("#frResults h3").nth(1)).toHaveText("Payouts to the group (1)");
+  await expect(page.locator("#frResults h2").nth(1)).toHaveText("Payouts to the group (1)");
   expect(await cellsOf(report.payoutRows(page))).toEqual([await shownDate(page, todayYmd), shop.name, "$5.00", accountA, `Fundraiser payout — ${LABEL} — ${NOTE}`]);
   await expect(page.locator("#frResults")).toContainText("Each payout is an expense in the Fundraiser payouts category — change or void one under Finance → Expenses.");
   await expect(page.locator("#frResults").getByRole("link", { name: "Finance → Expenses" })).toHaveAttribute("href", "#expenses");

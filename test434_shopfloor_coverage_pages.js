@@ -243,8 +243,8 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   resNow = () => "nothing";
   planNow = () => "nothing";
   await openCap();
-  ok("answers that are neither: “None yet.” in the panel, and the plan is drawn as empty",
-    text(id("capResources")) === "None yet." && /^No people or machines are set up yet/.test(text(id("capGrid"))) && /^No open work to plan/.test(text(id("capJobs"))));
+  ok("answers that are neither: “No people or machines yet.” in the panel, and the plan is drawn as empty",
+    text(id("capResources")) === "No people or machines yet." && /^No people or machines are set up yet/.test(text(id("capGrid"))) && /^No open work to plan/.test(text(id("capJobs"))));
   planNow = PLAN;
 
   // Links: the users and machines asked for by Add.
@@ -452,7 +452,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   reset(); mq("#supFSave").click(); await idle();
   ok("(Backing saved as no longer used, while a rule was being changed)", of("saveSupply")[0].supply.active === 0 && !id("supUAdd").disabled);
   id("supUAdd").click(); await idle();
-  ok("＋ Add a rule with no supply in use: the new rule has no supply chosen", qa("#supUsage tbody tr").length === 3 && usageRow(2).querySelector("select[data-f='supplyId']").value === "");
+  ok("+ Add a rule with no supply in use: the new rule has no supply chosen", qa("#supUsage tbody tr").length === 3 && usageRow(2).querySelector("select[data-f='supplyId']").value === "");
   reset(); id("supUSave").click(); await idle();
   ok("…and Save rules says “Rule 3: choose a supply.”", text(id("supUErr")) === "Rule 3: choose a supply." && of("saveSupplyUsage").length === 0);
 

@@ -10,16 +10,16 @@
 // - Sales by…: the default dates and the quick ranges, the client's own date checks, the server's "three years" refusal
 //   shown on the page, the shop select, each Group by (customer — with the record link, the no-record row and escaping —,
 //   product, shop, decoration) with every column, the totals row and shipping / rush / tax below it, the share bars, the
-//   sale-date note for both bases (shipped vs placed: the unshipped order appears only on "placed"), Export CSV, the empty
+//   sale-date note for both bases (shipped vs placed: the unshipped order appears only on "placed"), Download CSV, the empty
 //   state, a load error, and a slower older answer never replacing a newer one.
 // - The same orders under UTC: the business-day edges move (one order falls out, another comes in).
 // - Profit per job: lowest margin first (negative marked), the other three sorts, the totals strip (orders using
-//   estimates), "est." marks, a row's cost parts (Labor "not counted" while the Time clock is off), Export CSV with the parts as columns, the
+//   estimates), "est." marks, a row's cost parts (Labor "not counted" while the Time clock is off), Download CSV with the parts as columns, the
 //   order link opening the order, and the order window's Profit box (revenue, each cost part, profit, margin, the notes)
 //   and its quiet failure line.
 // - Gift card liability: months on the business calendar (a card issued at 23:30 on the last day of February is
 //   February's), sold vs given, spent, put back, adjusted, voided, every month shown even when empty, the totals, "On cards
-//   right now" and Export CSV.
+//   right now" and Download CSV.
 // - Roles: Manager uses all three; Back office has no Sales by… or Profit per job (menu, page and server) and no Profit
 //   box, but reads Gift card liability; Production has none of it; a role with Profit per job but without costs.view is
 //   refused "You can't see costs." and has no Profit page or box. The server's checks of dates, group, sort, shop and order.
@@ -367,7 +367,7 @@ test("Sales by…: dates, quick ranges, shop, each Group by with every column, t
   // A date box emptied: the page's own message, nothing asked.
   await root.getByLabel("From", { exact: true }).fill("");
   await expect(root.locator(".sr-body [role=alert]")).toHaveText("Choose both dates.");
-  await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await expect(root.getByRole("button", { name: "Download CSV" })).toBeDisabled();
   // More than three years: the server's refusal, shown on the page.
   ans = answerOf(page, "getSalesReport", b => b.dateFrom === "2021-03-01");
   await root.getByLabel("From", { exact: true }).fill("2021-03-01");
@@ -421,9 +421,9 @@ test("Sales by…: dates, quick ranges, shop, each Group by with every column, t
   await expect(salesRows(page).nth(1).getByRole("link")).toHaveCount(0);
   await expect(root.locator(".sr-below > div").first()).toHaveText("Shipping charged$8.00");
 
-  // Export CSV: the rows shown and the total.
+  // Download CSV: the rows shown and the total.
   const dl = page.waitForEvent("download");
-  await root.getByRole("button", { name: "Export CSV" }).click();
+  await root.getByRole("button", { name: "Download CSV" }).click();
   expect((await dl).suggestedFilename()).toBe(`sales-by-customer-${FROM}-to-${TO}-${D.s2.orgId}.csv`);
   expect(await readCsv(dl)).toEqual([
     "Customer,Orders,Qty,Gross,Discount,Refunds,Net sales,Share %",
@@ -448,10 +448,10 @@ test("Sales by…: placed basis, the empty state, a load error, and an older ans
     expect(await cellsOf(salesRows(page).first())).toEqual(salesCells(D.custA.name, { orders: 3, qty: 6, gross: 10000, disc: 550, ref: 500 }, 100));
   } finally { await api("updateAccountingSettings", { saleDate: "shipped" }); }
 
-  // No sales: the empty line, Export CSV off.
+  // No sales: the empty line, Download CSV off.
   await setRange(page, root, "getSalesReport", "2021-01-04", "2021-01-05");
   await expect(root.locator(".sr-body")).toHaveText("No sales in these dates.");
-  await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await expect(root.getByRole("button", { name: "Download CSV" })).toBeDisabled();
 
   // A failed load: the server's message, the basis line cleared.
   await page.route("**/api/orders", (route) => actionOf(route.request()) === "getSalesReport"
@@ -488,7 +488,7 @@ test("Sales by…: placed basis, the empty state, a load error, and an older ans
 });
 
 // ---- Profit per job ---------------------------------------------------------------------------------------------------
-test("Profit per job: lowest margin first, the totals, est. marks, a job's cost parts, the sorts and Export CSV", async ({ page }) => {
+test("Profit per job: lowest margin first, the totals, est. marks, a job's cost parts, the sorts and Download CSV", async ({ page }) => {
   const o = D.o, P = D.p;
   await openAdmin(page, "home");
   await navTo(page, "Reports", "Profit per job");
@@ -549,11 +549,11 @@ test("Profit per job: lowest margin first, the totals, est. marks, a job's cost 
   await sortBy("date", [o.o2, o.o3, o.o5, o.o1]);
   await sortBy("margin", [o.o5, o.o1, o.o2, o.o3]);
 
-  // Export CSV (the district): the parts as columns.
+  // Download CSV (the district): the parts as columns.
   await pickShop(page, root, "getProfitReport", D.s2.orgId);
   await expect(root.locator(".sr-totals .gc-total").nth(3)).toHaveText(pctText(pct(P.o5.profit + P.o3.profit, P.o5.revenue + P.o3.revenue)) + "Margin", { useInnerText: false });
   const dl = page.waitForEvent("download");
-  await root.getByRole("button", { name: "Export CSV" }).click();
+  await root.getByRole("button", { name: "Download CSV" }).click();
   expect((await dl).suggestedFilename()).toBe(`profit-per-job-${FROM}-to-${TO}-${D.s2.orgId}.csv`);
   expect(await readCsv(dl)).toEqual([
     "Order #,Shop,Customer,Sale date,Revenue,Costs,Profit,Margin %,Estimated,Blanks,Transfers,Decoration,Supplies,Outside digitizing,Card fees,Postage,Labor",
@@ -565,7 +565,7 @@ test("Profit per job: lowest margin first, the totals, est. marks, a job's cost 
   await setRange(page, root, "getProfitReport", "2021-01-04", "2021-01-05");
   await expect(root.locator(".sr-body")).toHaveText("No orders in these dates.");
   await expect(root.locator(".sr-totals")).toBeEmpty();
-  await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await expect(root.getByRole("button", { name: "Download CSV" })).toBeDisabled();
   // A From after the To: the page's own message, the totals cleared.
   await root.getByLabel("From", { exact: true }).fill("2021-02-01");
   await root.getByLabel("To", { exact: true }).fill("2021-01-01");
@@ -643,7 +643,7 @@ test("Gift card liability: business months, sold vs given, spent, put back, adju
   await expect(root).toContainText("Months are the business's own calendar months.");
 
   const dl = page.waitForEvent("download");
-  await root.getByRole("button", { name: "Export CSV" }).click();
+  await root.getByRole("button", { name: "Download CSV" }).click();
   expect((await dl).suggestedFilename()).toBe("gift-card-liability-2021-02-01-to-2021-05-31.csv");
   expect(await readCsv(dl)).toEqual([
     "Month,Opening,Sold,Given,Spent,Put back,Adjusted,Voided,Closing",

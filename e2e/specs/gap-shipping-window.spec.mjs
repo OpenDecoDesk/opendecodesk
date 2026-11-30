@@ -214,7 +214,7 @@ test("An address the server refuses (a ZIP in another state) closes the window w
   await dlg.getByLabel(/^State/).fill("NY");
   await dlg.getByLabel(/^ZIP/).fill("90001");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(toast(page)).toContainText("Error: ZIP code 90001 is in CA, but the state says NY. Please check the address.");
+  await expect(toast(page)).toContainText("Couldn't save the shipping information: ZIP code 90001 is in CA, but the state says NY. Please check the address.");
   await expect(dlg).toHaveCount(0);
   await expectAction(page, actionCell(page, id), "Set shipping");
   await expect(trackingCell(page, id)).toHaveText("—");
@@ -227,12 +227,12 @@ test("An address the server refuses (a ZIP in another state) closes the window w
   await dlg.getByLabel(/^City/).fill("Sampletown");
   await dlg.getByLabel(/^ZIP/).fill("9000");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(toast(page)).toContainText("Error: ZIP code must be 5 digits (or ZIP+4).");
+  await expect(toast(page)).toContainText("Couldn't save the shipping information: ZIP code must be 5 digits (or ZIP+4).");
   expect(((await fullOrder(api, shop, id)).shippingAddress || {}).line1 || "").toBe("");
 });
 
 // ---- Get rates without a carrier ---------------------------------------------------------------------------
-test("Get rates checks the ZIP, weight and box first, then says carrier shipping isn't set up; Save waits for rates", async ({ page, api }) => {
+test("Get rates checks the ZIP, weight and box first, then says carrier shipping isn't set up; Save waits for that answer", async ({ page, api }) => {
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
@@ -277,20 +277,20 @@ test("Get rates checks the ZIP, weight and box first, then says carrier shipping
   await expect(err).toHaveText("");
   await expect(getRates).toBeEnabled();
   await expect(getRates).toHaveText("Get rates");
-  // No rates, so no rate to pick and no custom amount beside them; Save still waits.
+  // No rates, so no rate to pick and no custom amount beside them — and no rate for Save to wait for any more.
   await expect(dlg.locator('input[name="shipRate"]')).toHaveCount(0);
   await expect(dlg.locator("#shipCustomCost")).toHaveCount(0);
-  await expect(save).toBeDisabled();
+  await expect(save).toBeEnabled();
+  await expect(hint).toBeHidden();
   await dlg.getByRole("button", { name: "Cancel" }).click();
   await expect(dlg).toHaveCount(0);
 });
 
-// BUG: without a carrier the owner can never save a weight or box change. Typing a weight (or picking a box) disables
-// Save until Get rates succeeds (admin.js setRateDirty / updateSaveButtons, ~3940), and Get rates can't succeed with no
-// Shippo key (or outside the US, where fetchRates refuses before asking) — while Production, who has no Get rates,
-// saves the same change (the wait only applies with orders.payments). Cancel is the owner's only way out.
+// Typing a weight (or picking a box) makes Save wait for Get rates (admin.js setRateDirty / updateSaveButtons), so a
+// charge is never saved against an old weight. Without a carrier Get rates answers that it can't quote (as it does
+// outside the US), and then there's no rate to wait for: Save opens again and saves the weight and box, keeping the
+// charge — as Production's save (no Get rates) does.
 test("Without a carrier, the owner can still save a package weight and a box size", async ({ page, api }) => {
-  test.fail(true, "BUG: Save stays disabled after a weight/box change until Get rates succeeds, which it never does without Shippo (admin.js ~3940)");
   const { shop, order } = await shopWithOrder(api, page, { before: (s, o) => api("setShippingInfo", { org: s.orgId, orderId: o.orderId, totalWeightOz: 0, shippingCost: 0, shippingMethod: "", shippingAddress: addr() }) });
   const id = order.orderId;
   await ordersPage(page, shop);
@@ -383,7 +383,7 @@ test("Save & email payment link without card payments set up saves the shipping 
   await dlg.getByLabel(/^Address line 1/).fill("5 Example Way");
   const sent = await actionsDuring(page, async () => {
     await send.click();
-    await expect(toast(page)).toContainText("Shipping saved, but payment link failed: Stripe not configured");
+    await expect(toast(page)).toContainText("Shipping saved, but couldn't create the payment link: Stripe not configured");
   });
   expect(sent).toEqual(["setShippingInfo", "createShippingPaymentLink"]);
   await expect(dlg).toHaveCount(0);
@@ -433,7 +433,7 @@ test("Production edits the address in the window without Shipping paid or Get ra
   await dlg.getByLabel(/^State/).fill("NY");
   await dlg.getByLabel(/^ZIP/).fill("10001");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(toast(prod)).toContainText("Error: A different state changes the order's sales tax, so only someone who handles payments can change it.");
+  await expect(toast(prod)).toContainText("Couldn't save the shipping information: A different state changes the order's sales tax, so only someone who handles payments can change it.");
   o = await fullOrder(api, shop, id);
   expect(o.shippingAddress).toMatchObject({ line1: "2 Example Way", state: "CA", zip: "90001" });
   expect(o.effectiveTotal).toBe(before.effectiveTotal);

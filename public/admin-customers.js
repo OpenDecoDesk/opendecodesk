@@ -3,7 +3,7 @@
 // customer's details, tax exemption, totals, orders and quotes, with archive and merge.
 //
 // A classic script like admin.js, so it uses admin.js's own helpers as they are (adminApi_, adminSetHash,
-// adminPageHead_, inventoryModal_, askConfirm_, adminCan_, adminMoney_, adminDate_, openOrderFromDashboard_) and
+// adminPageHead_, inventoryModal_, confirmModal_, askConfirm_, adminCan_, adminMoney_, adminDate_, openOrderFromDashboard_) and
 // storefront.js's (escapeHtml, showToast). It adds one global, renderCustomers(app, id).
 //
 // No data-admin-action here: the names those run are a fixed list at the top of admin.js. Each screen instead puts
@@ -322,7 +322,7 @@
     if (mktBtn) mktBtn.addEventListener("click", async () => {
       mktBtn.disabled = true;
       try { await adminApi_({ action: "setMarketingOptOut", email: c.email, optedOut: !mkt.optedOut }); showToast(mkt.optedOut ? "Subscribed again." : "Marketing email stopped for this customer."); reload(); }
-      catch (e) { showToast(e.message, true); mktBtn.disabled = false; }
+      catch (e) { showToast("Couldn't change the marketing email setting: " + e.message, true); mktBtn.disabled = false; }
     });
 
     root.querySelector("#custForm").addEventListener("submit", async (e) => {
@@ -387,20 +387,21 @@
         return;
       }
       if (btn.id === "custArchive") {
-        if (!c.archived && !await askConfirm_(`Archive ${custLabel(c)}?\n\nIt leaves the customer list and the customer search. Its orders stay as they are, and you can restore it at any time.`, { confirmLabel: "Archive" })) return;
+        // Archiving can be undone (Restore, right here), so — like archiving a blank — it asks nothing.
         try {
           await adminApi_({ action: "setCustomerArchived", id: c.id, archived: !c.archived });
           showToast(c.archived ? "Customer restored." : "Customer archived.");
           reload();
-        } catch (ex) { showToast(ex.message, true); }
+        } catch (ex) { showToast((c.archived ? "Couldn't restore the customer: " : "Couldn't archive the customer: ") + ex.message, true); }
         return;
       }
       if (btn.id === "custMerge") showMerge(c, orders.length);
     });
   }
 
-  // "Merge into another customer…": find the customer to keep, then one question that says what moves. The merge
-  // can't be taken back, so nothing is sent until that question is answered.
+  // "Merge into another customer…": find the customer to keep, then one question that says what moves — the shared
+  // question window (confirmModal_), on top of the search. The merge can't be taken back, so nothing is sent until
+  // that question is answered; "Choose another" (or ✕ / Escape on the question) goes back to the search.
   function showMerge(from, orderCount) {
     const { ov, close } = inventoryModal_("Merge into another customer", `
       <div id="custMergePick">
@@ -409,20 +410,11 @@
           <input type="search" id="custMergeQ" autocomplete="off" maxlength="200" placeholder="Name, company, email or phone"></label>
         <div class="cust-pick-list" id="custMergeList" role="group" aria-label="Matching customers"></div>
         <div class="cust-count" id="custMergeStatus" role="status" aria-live="polite"></div>
-      </div>
-      <div id="custMergeConfirm" hidden>
-        <div class="cust-merge-text" id="custMergeText" tabindex="-1"></div>
-        <div class="cust-err" id="custMergeErr" role="alert"></div>
-        <div class="cust-dialog-actions">
-          <button type="button" class="admin-btn admin-btn-secondary" id="custMergeBack">Choose another</button>
-          <button type="button" class="admin-btn admin-btn-danger admin-btn-danger-solid" id="custMergeGo">Merge</button>
-        </div>
       </div>`, 520);
     const q = ov.querySelector("#custMergeQ"), list = ov.querySelector("#custMergeList"), status = ov.querySelector("#custMergeStatus");
-    const pick = ov.querySelector("#custMergePick"), confirm = ov.querySelector("#custMergeConfirm"), err = ov.querySelector("#custMergeErr");
     const fromName = custLabel(from);
     ov.querySelector("#custMergeIntro").textContent = `Find the customer to keep. ${fromName}'s orders move to it, and ${fromName} is archived.`;
-    let found = [], into = null, asked = 0, timer = null;
+    let found = [], asked = 0, timer = null, asking = false;
 
     async function search() {
       const mine = ++asked, text = q.value.trim();
@@ -442,31 +434,30 @@
     }
     q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, SEARCH_WAIT_MS); });
 
-    list.addEventListener("click", (e) => {
+    list.addEventListener("click", async (e) => {
       const b = e.target.closest("button[data-cust-pick]");
-      into = b ? found[Number(b.dataset.custPick)] : null;
-      if (!into) return;
+      const into = b ? found[Number(b.dataset.custPick)] : null;
+      if (!into || asking) return;
       const intoName = custLabel(into) + (into.email ? " (" + into.email + ")" : "");
       const moving = orderCount >= ORDERS_SHOWN_MAX ? ORDERS_SHOWN_MAX + " or more orders" : plural(orderCount, "order");
-      const text = ov.querySelector("#custMergeText");
-      text.textContent = `Merge ${fromName} into ${intoName}?\n\n${moving} will move to ${custLabel(into)}. ${fromName} is then archived and can't be used again. ` +
+      const title = `Merge ${fromName} into ${intoName}?`;
+      const text = `${moving} will move to ${custLabel(into)}. ${fromName} is then archived and can't be used again. ` +
         `This can't be undone.\n\nA tax exemption is not carried over: if ${fromName} is exempt, set the exemption on ${custLabel(into)} yourself.`;
-      err.textContent = "";
-      pick.hidden = true; confirm.hidden = false;
-      // The question is read first, and Enter must not merge by accident: focus goes to the safe button.
-      try { ov.querySelector("#custMergeBack").focus(); } catch (ex) {}
+      let merged = null;
+      asking = true;
+      // Focus starts on the safe answer (danger), so Enter never merges by accident. A refusal is said in the
+      // question, which stays open to try again.
+      const a = await confirmModal_({ title, text, message: title + "\n\n" + text, confirmLabel: "Merge", cancelLabel: "Choose another", danger: true,
+        submit: async () => {
+          try { merged = await adminApi_({ action: "mergeCustomers", fromId: from.id, intoId: into.id }); return ""; }
+          catch (ex) { return ex.message || "Something went wrong."; }
+        } });
+      asking = false;
+      if (!a.ok) { if (ov.isConnected) try { q.focus(); } catch (ex) {} return; }
+      close();
+      showToast(`Merged. ${plural(Number(merged && merged.moved) || 0, "order")} moved.`);
+      location.hash = "#customers/" + encodeURIComponent(into.id);
     });
-    ov.querySelector("#custMergeBack").onclick = () => { into = null; confirm.hidden = true; pick.hidden = false; try { q.focus(); } catch (ex) {} };
-    ov.querySelector("#custMergeGo").onclick = async function () {
-      if (!into) return;
-      this.disabled = true; err.textContent = "";
-      try {
-        const d = await adminApi_({ action: "mergeCustomers", fromId: from.id, intoId: into.id });
-        close();
-        showToast(`Merged. ${plural(Number(d.moved) || 0, "order")} moved.`);
-        location.hash = "#customers/" + encodeURIComponent(into.id);
-      } catch (ex) { err.textContent = ex.message; this.disabled = false; }
-    };
   }
 
   // The one name admin.js calls (its route for #customers and #customers/<id>, after ensureCustomersPage_).

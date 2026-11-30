@@ -137,7 +137,7 @@ const errOf = async (p) => { try { await p; return null; } catch (e) { return e;
   ok("lines that don't add up to the printed subtotal would", /add up to \$414\.26, but the PDF's subtotal is \$404\.26/.test(w.pdfParseProblem_(off, items.ss1)));
   const noPrice = JSON.parse(JSON.stringify(ss1)); noPrice.groups[1].lines[0].unitCost = 0;
   ok("…and so would a line read with no price, or nothing found at all", /without a quantity, price or total/.test(w.pdfParseProblem_(noPrice, items.ss1)) &&
-    /Could not find/.test(w.pdfParseProblem_(w.parseVendorOrderPdf_([{ str: "Thank you for your order", x: 10, y: 10, page: 1 }]), [])));
+    /Couldn't find/.test(w.pdfParseProblem_(w.parseVendorOrderPdf_([{ str: "Thank you for your order", x: 10, y: 10, page: 1 }]), [])));
   const text = w.pdfItemsToText_(items.sm1);
   ok("the text sent keeps the table's columns apart (' | ') and marks each page", /Style \| Color \| Description \| Size \| Warehouse \| Pieces \| Price \| Amount/.test(text) &&
     /^--- page 1 ---\n/.test(text) && /\n--- page 2 ---\n/.test(text));
@@ -164,7 +164,7 @@ const errOf = async (p) => { try { await p; return null; } catch (e) { return e;
     sent.find(b => b.action === "readInvoiceWithAi").text === w.pdfItemsToText_(items.ss1) && /Read with AI — check every line/.test(body.textContent) &&
     d.querySelectorAll("[data-pi-row]").length === 2 && d.getElementById("piRef").value === "920000001" && !d.getElementById("piAi"));
 
-  w.__parse = () => ({ vendor: "", vendorRef: "", receivedAt: "", extraCost: 0, groups: [], error: "Could not find a line-item table in this PDF." });
+  w.__parse = () => ({ vendor: "", vendorRef: "", receivedAt: "", extraCost: 0, groups: [], error: "Couldn't find a line-item table in this PDF." });
   const flagged = clone(MODEL); flagged.lines[2].lineTotal = 45;
   aiAnswer = ai.invoiceFromModel(flagged, TEXT);
   body = await open();

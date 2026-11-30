@@ -91,7 +91,7 @@
         <div class="gc-totals" id="qbSummary" aria-live="polite"><div class="cust-note">Loading…</div></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 8px;">
           <button type="button" class="admin-btn" id="qbDownload" data-perm-keep disabled>Download</button>
-          <span class="cust-note" id="qbDownloadNote" style="margin:0;"></span>
+          <span class="cust-note" id="qbDownloadNote" role="status" style="margin:0;"></span>
         </div>
         <div id="qbFiles"></div>
         <div class="cust-note" id="qbHowTo"></div>

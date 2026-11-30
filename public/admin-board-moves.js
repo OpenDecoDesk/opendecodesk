@@ -390,7 +390,7 @@
         const windows = modalCount();
         let res;
         try { res = await n.hop.run(orgId, orderId, s); }
-        catch (e) { showToast((e && e.message) || "Couldn't do that.", true); break; }
+        catch (e) { showToast("Couldn't do that: " + ((e && e.message) || "unknown error"), true); break; }
         if (res === "already") { const msg = "Already done by someone else — order " + orderId + " is drawn as it is now."; showToast(msg); api.announce(msg); break; }
         await settled(windows);
         const after = await readRow(orgId, orderId);
@@ -402,7 +402,7 @@
         if (after.step !== n.step) break;   // it went somewhere else than planned: stop and show where
       }
     } catch (e) {
-      showToast((e && e.message) || "Couldn't move it.", true);
+      showToast("Couldn't move it: " + ((e && e.message) || "unknown error"), true);
     } finally {
       running.delete(k);
       if (B()) {
@@ -449,7 +449,7 @@
       else await undoCall(orgId, orderId, m.kind);
       myMoves.delete(k);
     } catch (e) {
-      showToast((e && e.message) || "Couldn't take it back.", true);
+      showToast("Couldn't take it back: " + ((e && e.message) || "unknown error"), true);
     } finally {
       running.delete(k);
       if (B()) { B().setPending(orgId, orderId, null); try { await B().refresh([[orgId, orderId]]); } catch (e) { /* drawn later */ } }
@@ -838,7 +838,7 @@
     catch (e) {
       if (!m.isConnected) return;
       closeMenus(false);
-      showToast((e && e.message) || "Couldn't read the order.", true);
+      showToast("Couldn't read the order: " + ((e && e.message) || "unknown error"), true);
       api.fallbackMenu(card, anchor || card.querySelector("[data-board-more]"));
       return;
     }
@@ -904,7 +904,7 @@
     if (own) groups.steps.unshift({ label: "Undo: " + (own.kind === "pod" ? "pay on delivery" : lower1(STAGE_WORDS[own.kind] || own.kind)), fn: () => runUndo(orgId, orderId) });
     if (!listMode) groups.order.unshift({ label: "Open in Orders list", fn: () => api.openOrder(orgId, orderId) });
     groups.order.push({ label: "Copy order #", fn: () => {
-      try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId), () => showToast("Couldn't copy.", true)); } catch (e) { showToast("Couldn't copy.", true); }
+      try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId + "."), () => showToast("Couldn't copy.", true)); } catch (e) { showToast("Couldn't copy.", true); }
     } });
     if (refunds.length) groups.danger.unshift({ label: "Record a refund", sub: refunds });
     if (cancels.length) groups.danger.unshift({ label: "Cancel a line", sub: cancels, danger: true });

@@ -361,9 +361,9 @@
           <h3 class="cust-h">Lines</h3>
           <div id="qtLines"></div>
           ${editable ? `<div class="qt-add">
-            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddProduct">+ Product</button>
-            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddCustom">+ Custom line</button>
-            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddFee">+ Fee</button>
+            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddProduct">+ Add product</button>
+            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddCustom">+ Add custom line</button>
+            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddFee">+ Add fee</button>
           </div>` : ""}
           <div id="qtCodes" class="qt-codes"></div>
           <div id="qtTotals" class="qt-totals" aria-live="polite"></div>
@@ -652,7 +652,7 @@
           await adminApi_({ action: "cancelEstimate", id });
           showToast("Quote " + number + " cancelled.");
           reload();
-        } catch (ex) { showToast(ex.message, true); }
+        } catch (ex) { showToast("Couldn't cancel the quote: " + ex.message, true); }
       }
     });
   }
@@ -1079,7 +1079,7 @@
         <label class="cust-field"><span>Email</span><input type="email" id="qtSendEmail" maxlength="200" autocomplete="off" value="${escapeHtml(e.sentTo || c.email || "")}" placeholder="pat@example.com"></label>
         <label class="cust-field"><span>Note to the customer (on the quote and in the email)</span><textarea id="qtSendMsg" rows="3" maxlength="3000">${escapeHtml(e.message || "")}</textarea></label>
         <div id="qtSendLinkWrap" hidden>
-          <div class="cust-note" id="qtSendLinkNote"></div>
+          <div class="cust-note" id="qtSendLinkNote" role="status"></div>
           <label class="cust-field"><span>The quote's link</span><input type="text" id="qtSendLink" readonly></label>
         </div>
         <div class="cust-err" id="qtSendErr" role="alert"></div>
@@ -1133,7 +1133,7 @@
           <button type="button" class="admin-btn admin-btn-secondary" id="qtConvCancel">Cancel</button>
           <button type="submit" class="admin-btn" id="qtConvGo">Make the order</button>
         </div>
-      </form>`, 480);
+      </form>`, 480, { guard: true });
     const $ = (s) => ov.querySelector(s);
     const err = $("#qtConvErr");
     $("#qtConvCancel").onclick = () => close();

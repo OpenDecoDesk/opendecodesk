@@ -331,9 +331,10 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   // The markup checks below read past the permission tags (data-need=…), which test194 checks on their own.
   const markup_ = (t) => t.replace(/ data-need(?:-form)?="[^"]*"/g, ""), markup = markup_(adminJs);
   ok("buttons follow the role's functions: a shop's Edit, Create test transaction, Import orders, managing expense categories, New shop setup",
-    /\$\{adminCanOpen_\("catalog\/orgs\/" \+ o\.orgId \+ "\/edit"\) \? `<button/.test(markup) && /const manager = adminCan_\("catalog\.shops", "edit"\);/.test(markup) &&
-    /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn" data-org="\$\{escapeHtml\(selectedOrgId\)\}" data-admin-action="createTestTransaction/.test(markup) && /\$\{adminCan_\("orders\.import", "edit"\) \? `<button[^`]*pickOrderImportFile_/.test(markup) &&
-    /\$\{adminCan_\("finance\.expenses", "edit"\) \? `<button type="button" class="admin-btn" id="expCatManage"/.test(markup) && /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn wiz-start-btn"/.test(markup));
+    // (Manage catalog's row: the shop's Edit and its name's button both follow canEdit.)
+    /const canEdit = adminCanOpen_\("catalog\/orgs\/" \+ o\.orgId \+ "\/edit"\);/.test(markup) && /\$\{canEdit \? `<button class="admin-btn admin-btn-secondary" data-org="\$\{escapeHtml\(o\.orgId\)\}" data-admin-action="goShopEdit_">Edit<\/button>` : ""\}/.test(markup) &&/const manager = adminCan_\("catalog\.shops", "edit"\);/.test(markup) &&
+    /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn admin-btn-secondary" data-org="\$\{escapeHtml\(selectedOrgId\)\}" data-admin-action="createTestTransaction/.test(markup) && /\$\{adminCan_\("orders\.import", "edit"\) \? `<button[^`]*pickOrderImportFile_/.test(markup) &&
+    /\$\{adminCan_\("finance\.expenses", "edit"\) \? `<button type="button" class="admin-btn admin-btn-secondary" id="expCatManage"/.test(markup) && /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn wiz-start-btn"/.test(markup));
   const cell = cut("function adminActionCell(org, o){", "// The order row's Resend downloads");
   ok("an order's row draws Delete, Payments, Mark as paid, Edit items and each step only for a role that may use them", /const deleteBtn = !can\("orders\.details", "full"\)/.test(markup_(cell)) && /const paymentsBtn = !can\("orders\.payments", "read"\)/.test(markup_(cell)) &&
     /can\("orders\.payments", "edit"\) \? `<button class="admin-btn" \$\{dataAttrs\} data-admin-action="markOrderPaid/.test(markup_(cell)) && /can\(FULFILLMENT_LATE_\.includes\(s\.stage\) \? "orders\.stepsLate" : "orders\.stepsEarly", "edit"\)/.test(markup_(cell)) &&

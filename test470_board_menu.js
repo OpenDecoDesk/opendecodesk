@@ -119,7 +119,7 @@ function frozenActionCell_(org, o){
   // Paid for everything but a rush fee (migrations/0082) counts as paid for the work: the stages go on — and so does
   // an order set to pay on delivery (migrations/0105).
   if(!workCleared_(o)){
-    return (can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Not paid</span>`) + podOnBtn + acceptPoBtn + termsBtn +
+    return (can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Unpaid</span>`) + podOnBtn + acceptPoBtn + termsBtn +
       (adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
       (can("orders.invoices", "read") ? frozenInvoiceCell_(org, o) : "") +
       (can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "") +
@@ -787,7 +787,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
     }
     let n = 0; const diff = [], lost = [], shape = [], prim = [], moreBad = [];
     const usableBtn = (b) => (!b.dataset.need || w.adminPermOk_(b.dataset.need)) && !b.disabled;
-    const NOTE = /^(Cancelled|Not paid|Pay on delivery|All stages ✓|Downloads only|Completed .+|Invoice sent[\s\S]*)$/;
+    const NOTE = /^(Cancelled|Unpaid|Pay on delivery|All stages ✓|Downloads only|Completed .+|Invoice sent[\s\S]*)$/;
     for (const [org, o0] of list) for (const o of variants(o0)) {
       n++;
       // What the stacked cell offered: orderActionList_'s cell pieces, still exactly the frozen cell's markup.

@@ -137,7 +137,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
 
   sent.length = 0; failAt = 1;
   await w.bulkSetFulfillmentStage("acme", "qaPacked");
-  ok("the first group failing reads as before: the update failed", sent.length === 1 && /^Bulk update failed: Server error/.test(toasts.slice(-1)[0].m));
+  ok("the first group failing reads as before: the update failed", sent.length === 1 && /^Couldn't update the orders: Server error/.test(toasts.slice(-1)[0].m));
 
   sent.length = 0; failAt = 0;
   await w.completeOrders("acme", ids.slice(0, 130), true);

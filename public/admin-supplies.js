@@ -42,7 +42,7 @@
       ${adminPageHead_("Supplies")}
       <div class="admin-panel cust-page sup-page" id="supPage" style="--org-accent:var(--accent);">
         <div class="cust-bar">
-          ${canEdit ? `<button type="button" class="admin-btn" id="supNew" data-need="${FN}:edit">＋ New supply</button>` : ""}
+          ${canEdit ? `<button type="button" class="admin-btn" id="supNew" data-need="${FN}:edit">+ New supply</button>` : ""}
           <label class="checkbox-row"><input type="checkbox" id="supInactive"${view.inactive ? " checked" : ""}> Show ones no longer used</label>
         </div>
         <div class="gc-totals" id="supTotals" aria-live="polite"></div>
@@ -108,7 +108,7 @@
           <td class="cust-num"><input class="supU sup-num" data-f="per1000Stitches" data-i="${i}" inputmode="decimal" value="${escapeHtml(qty(u.per1000Stitches))}"${canEdit && (!u.decorationType || u.decorationType === "embroidery") ? "" : " disabled"} title="Embroidery only"></td>
           ${canEdit ? `<td><button type="button" class="admin-btn admin-btn-sm admin-btn-danger" data-sup-urm="${i}" data-need="${FN}:edit" aria-label="Remove this rule">Remove</button></td>` : ""}
         </tr>`).join("")}</tbody></table></div>` : `<div class="cust-note">No rules yet: making a piece uses no supplies.</div>`}
-        ${canEdit ? `<div class="admin-actions"><button type="button" class="admin-btn admin-btn-secondary" id="supUAdd" data-need="${FN}:edit"${active.length ? "" : " disabled"}>＋ Add a rule</button>
+        ${canEdit ? `<div class="admin-actions"><button type="button" class="admin-btn admin-btn-secondary" id="supUAdd" data-need="${FN}:edit"${active.length ? "" : " disabled"}>+ Add a rule</button>
           <button type="button" class="admin-btn" id="supUSave" data-need="${FN}:edit"${usageDirty ? "" : " disabled"}>Save rules</button>
           <span class="cust-err" id="supUErr" role="alert"></span></div>` : ""}`;
     }

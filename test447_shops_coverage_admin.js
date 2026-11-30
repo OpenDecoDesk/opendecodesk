@@ -182,8 +182,8 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     scripted.push({ action: "resendEmail", throws: "" });
     appEl().querySelector('[data-admin-action="resendPickupEmail_"]').click();
     await answer(true); await idle(); await pause(20);
-    ok("a failure with no message: 'Could not send the pickup email: unknown error', nothing sent, the row not read again",
-      toasts.some(x => x.m === "Could not send the pickup email: unknown error" && x.bad) && global.__mails.length === 0 && !refreshed.length &&
+    ok("a failure with no message: 'Couldn't send the pickup email: unknown error', nothing sent, the row not read again",
+      toasts.some(x => x.m === "Couldn't send the pickup email: unknown error" && x.bad) && global.__mails.length === 0 && !refreshed.length &&
       !toasts.some(x => /email sent/.test(x.m)));
     aw.refreshOrderRows_ = async () => {};
   }
@@ -358,7 +358,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     appEl().addEventListener("click", stop);
     words.dispatchEvent(new aw.Event("click", { bubbles: true }));
     appEl().removeEventListener("click", stop);
-    $("srPanel").querySelector("h3").click();
+    $("srPanel").querySelector("h2").click();
     ok("a click on plain text or a heading in the panel removes nothing", ad.querySelectorAll("#srExtras .sr-extra").length === nExtras && ad.querySelectorAll("#srOwnEquip tr").length === nOwn && nExtras >= 1);
     sent.length = 0;
     ad.querySelector("#srExtras .sr-extra:last-child .sr-xdel").click();
@@ -400,6 +400,9 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     ok("running lines that aren't a category: named by name or label, '—' when left out; none in an answer without running costs",
       JSON.stringify(fixed({ running: [{ categoryId: 3, name: "Software", amount: 5 }, { categoryId: null, label: "Rent share", amount: 12.5 }, { categoryId: null, excluded: true }] })) ===
         JSON.stringify(["Rent share$12.50", "—"]) && JSON.stringify(fixed({})) === "[]");
+    // The page was typed in and not saved: leaving it would ask first (the leave guard). This test leaves it as is.
+    ok("(the Shop rate page typed in and not saved counts as unsaved changes)", aw._prodFormDirty === true);
+    aw._prodFormDirty = false;
   }
 
   // ======================================================================================================

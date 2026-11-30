@@ -252,7 +252,7 @@
       if (!card) throw new Error("That gift card is gone.");
       ledger = Array.isArray(d.ledger) ? d.ledger : Array.isArray(card.ledger) ? card.ledger : [];
     }
-    try { await fetchCard(); } catch (e) { showToast(e.message, true); if (onChanged) onChanged(); return; }
+    try { await fetchCard(); } catch (e) { showToast("Couldn't load the gift card: " + e.message, true); if (onChanged) onChanged(); return; }
     let shown = "";   // the full number, once Show has asked for it; kept only while this window is open
     const canEdit = adminCan_(GC_FN, "edit"), canFull = adminCan_(GC_FN, "full");
     const { ov, close } = inventoryModal_(`Gift card ${escapeHtml(cardName(card))}`, `<div id="gcCardBody"></div>`, 640);
@@ -375,13 +375,13 @@
         <form id="gcAdjForm" class="cust-form" novalidate>
           <div class="cust-note">The balance is ${escapeHtml(money(balance))} now. Type how much to add, or a minus sign and how much to take off (for example 10 or -10). It is written in the card's history with your reason.</div>
           <label class="cust-field"><span>Change by ($)</span><input type="text" id="gcAdjAmount" inputmode="decimal" autocomplete="off" placeholder="-10.00"></label>
-          <label class="cust-field"><span>Reason (required)</span><input type="text" id="gcAdjNote" maxlength="200" autocomplete="off" placeholder="e.g. Customer lost part of it"></label>
+          <label class="cust-field"><span>Reason <span class="g-req" aria-hidden="true">*</span></span><input type="text" id="gcAdjNote" maxlength="200" autocomplete="off" placeholder="e.g. Customer lost part of it"></label>
           <div class="cust-err" id="gcAdjErr" role="alert"></div>
           <div class="cust-dialog-actions">
             <button type="button" class="admin-btn admin-btn-secondary" id="gcAdjCancel">Cancel</button>
             <button type="submit" class="admin-btn" id="gcAdjSave">Change balance</button>
           </div>
-        </form>`, 460, { onClose: () => finish(null) });
+        </form>`, 460, { guard: true, onClose: () => finish(null) });
       const $ = (sel) => ov.querySelector(sel);
       $("#gcAdjCancel").onclick = () => { close(); finish(null); };
       $("#gcAdjForm").addEventListener("submit", (e) => {

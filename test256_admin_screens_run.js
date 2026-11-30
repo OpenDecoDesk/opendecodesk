@@ -177,7 +177,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("nothing to change: \"Everything already matches Stripe.\"", lastToast().m === "Everything already matches Stripe.");
   reset();
   await w.backfillStripeFees(btn);
-  ok("the real server with no Stripe key: its message, as a problem, and the button back", actions().join() === "backfillStripeFees" && lastToast().m === "Stripe not configured" && lastToast().err &&
+  ok("the real server with no Stripe key: its message, as a problem, and the button back", actions().join() === "backfillStripeFees" && lastToast().m === "Couldn't look up the fees: Stripe not configured" && lastToast().err &&
     !btn.disabled && btn.textContent === "Sync Stripe fees & dates");
 
   console.log("\n=== Home: open orders (drawOpenOrdersDashboard_) ===");

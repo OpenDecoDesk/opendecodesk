@@ -763,8 +763,8 @@ test("a voided order, and one whose every line is cancelled, offer neither Link 
   const owner = user("owner");
   for (const id of [linkedVoid, looseVoid]) {
     await orderAction(page, actionCell(page, id), "Void…");
-    await page.locator("#delReason").fill("Made by mistake in the e2e suite");
-    await page.locator("#delConfirm").click();
+    await page.locator("#cmReason").fill("Made by mistake in the e2e suite");
+    await page.locator("#cmOk").click();
     const who = page.getByRole("dialog", { name: "Confirm it's you to void " + id });
     await who.getByLabel("Email").fill(owner.email);
     await who.getByLabel("Password").fill(owner.password);

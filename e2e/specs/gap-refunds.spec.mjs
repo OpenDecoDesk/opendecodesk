@@ -11,7 +11,7 @@
 // - → Add tracking sets the number on every selected order in one request and counts orders it didn't find.
 //
 // Every test makes its own shop and orders and only looks at those: other specs run beside this one.
-import { test, expect, openAdmin, toast, uniq, ADMIN, orderAction, openOrderMenu, orderMenu, closeOrderMenu, orderLine } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, ADMIN, orderAction, openOrderMenu, orderMenu, closeOrderMenu, orderLine, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -502,7 +502,7 @@ test("→ Cancel selected: 24 lines over three orders go in groups of at most 20
   const sent = watchOrderRequests(page);
   await page.getByRole("checkbox", { name: "Select all orders" }).check();
   await expect(page.locator("#bulkBarCount")).toHaveText("3 orders selected");
-  await page.locator("#bulkBar").getByRole("button", { name: "→ Cancel selected" }).click();
+  await bulkAction(page, "More", "Cancel selected…");
   const dlg = page.locator(".confirm-modal");
   await expect(dlg).toContainText("Cancel 24 items?");
   await expect(dlg).toContainText("Across 3 orders");
@@ -558,7 +558,7 @@ test("→ Add tracking sets the number on every selected order in one request, a
     await expect(page.locator("#bulkBarCount")).toHaveText("2 orders selected");
   };
   await selectAll();
-  await bar.getByRole("button", { name: "→ Add tracking" }).click();
+  await bulkAction(page, "More", "Add tracking…");
   const form = page.locator("form", { has: page.locator(".tracking-input") });
   await expect(form).toContainText("Add tracking — 2 orders");
   // The number is required here.
@@ -587,7 +587,7 @@ test("→ Add tracking sets the number on every selected order in one request, a
     }
   });
   await selectAll();
-  await bar.getByRole("button", { name: "→ Add tracking" }).click();
+  await bulkAction(page, "More", "Add tracking…");
   const tn2 = tn + "-B";
   await form.locator(".tracking-input").fill(tn2);
   await form.getByRole("button", { name: "Save tracking" }).click();

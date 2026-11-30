@@ -3,7 +3,7 @@
 // invoice PDF, void, the no-Shippo state — and what the Production and Read only roles may do there.
 // Every test makes its own shop (makeShop) and its own orders on that shop's page (placeOrder), and only
 // ever looks at that shop's orders: other specs place orders on the same install at the same time.
-import { test, expect, openAdmin, toast, uniq, user, ADMIN, apiContext, callApi, pngBytes, orderAction, openOrderMenu, orderMenu, orderMenuItem, orderLine, balanceLine, keyDate } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, user, ADMIN, apiContext, callApi, pngBytes, orderAction, openOrderMenu, orderMenu, orderMenuItem, orderLine, balanceLine, keyDate, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -425,7 +425,7 @@ test("bulk: select orders, set their due date and move them to Digitizing comple
 
   // Due date for both.
   const due = isoInDays(14);
-  await bar.getByRole("button", { name: "⏱ Set due date" }).click();
+  await bulkAction(page, "More", "Set due date…");
   await page.locator("#bulkDueInput").fill(due);
   await page.locator("#bulkDueInput").locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
   const shown = new Date(due + "T00:00:00").toLocaleDateString("en-US");
@@ -436,7 +436,7 @@ test("bulk: select orders, set their due date and move them to Digitizing comple
     const box = page.getByRole("checkbox", { name: "Select order " + id });
     if (!(await box.isChecked())) await box.check();
   }
-  await bar.getByRole("button", { name: "→ Digitizing complete" }).click();
+  await bulkAction(page, "Move to step", "Digitizing complete");
   await expect(page.locator(".confirm-modal")).toContainText("Mark 2 orders as");
   await confirmOk(page);
   for (const id of ids) await expect(stageCell(page, id, "digitizingCompleteAt")).toContainText(/\d/);
@@ -464,7 +464,7 @@ test("bulk: ✉ Send verification for 22 orders goes as two requests, and the to
   await ordersPage(page, shop);
   await page.getByRole("checkbox", { name: "Select all orders" }).check();
   await expect(page.locator("#bulkBarCount")).toHaveText("22 orders selected");
-  await page.getByRole("button", { name: "✉ Send verification" }).click();
+  await bulkAction(page, "More", "Send verification…");
   const modal = page.locator(".admin-modal");
   await modal.locator("#dvMessage").fill("Here is the stitched logo. Please approve or ask for changes.");
   await modal.locator("input[type=file][data-target=dvImg1]").setInputFiles({ name: "proof.png", mimeType: "image/png", buffer: pngBytes(48, 48, [40, 120, 200]) });

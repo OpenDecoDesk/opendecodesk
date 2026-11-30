@@ -2,7 +2,7 @@
 // (check, Venmo, Zelle) with pickup or a delivery fee, the confirmation; a shop that isn't open and an address
 // with no shop; the invoice page a customer opens from the admin's Send invoice link; and the design approval
 // page. The shop and its products are made with the owner's API; everything tested is done through the pages.
-import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi, orderAction, keyDate } from "../fixtures.mjs";
+import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi, orderAction, keyDate, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -278,7 +278,7 @@ test("design approval: the owner sends a proof, the customer approves one order 
   await openOrders(admin);
   await admin.getByRole("checkbox", { name: "Select order " + a.orderId }).check();
   await admin.getByRole("checkbox", { name: "Select order " + b.orderId }).check();
-  await admin.getByRole("button", { name: "✉ Send verification" }).click();
+  await bulkAction(admin, "More", "Send verification…");
   const modal = admin.locator(".admin-modal");
   await expect(modal.getByRole("heading", { name: "Send design verification" })).toBeVisible();
   await modal.locator("#dvMessage").fill("Here is the stitched logo for your Sample Tee. Please approve or ask for changes.");

@@ -573,8 +573,8 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   ok("production off: the shop list has no Designs button (Products and Graphics stay)", !doc.querySelector("[data-issues='designs']") && !!doc.querySelector("[data-issues='products']") && /Graphics/.test(app.textContent));
   sent.length = 0;
   await go("orders/acme"); await settle(() => !!doc.getElementById("bulkBar"));
-  const bulk = labels("#bulkBar .admin-btn");
-  ok("design approval off: the Orders page has no Send verification or → Design approved, and doesn't ask for verifications", !!doc.getElementById("bulkBar") && !bulk.some(l => /Send verification|Design approved/.test(l)) &&
+  const bulk = labels("#bulkBar .admin-btn, #bulkBar .bd-menu-item");
+  ok("design approval off: the Orders page has no Send verification or Design approved, and doesn't ask for verifications", !!doc.getElementById("bulkBar") && !bulk.some(l => /Send verification|Design approved/.test(l)) &&
     bulk.some(l => /Manufactured/.test(l)) && !sent.includes("listDesignVerifications") && sent.includes("getOrders"));
   ok("production off: no → Digitizing complete either", !bulk.some(l => /Digitizing/.test(l)));
   ok("…and a stage the server marks \"not needed\" says why", /Design approval is turned off/.test(w.fulfillmentBadge("", { needsDesignApproval: false }, "designApproved")) && /Run order and production is turned off/.test(w.fulfillmentBadge("", { needsDigitizing: false }, "digitizingComplete")));
@@ -605,8 +605,8 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     d1.q("SELECT count(*) n FROM products WHERE orgId='acme' AND productId='tee' AND visible=1")[0].n === 1);
   await setF({ bookkeeping: true, production: true });
   w.eval("applyFeatures_({})");
-  await go("orders/acme"); await settle(() => labels("#bulkBar .admin-btn").some(l => /Send verification/.test(l)));
-  ok("all on: those buttons are back", labels("#bulkBar .admin-btn").some(l => /Send verification/.test(l)) && labels("#bulkBar .admin-btn").some(l => /Design approved/.test(l)) && sent.includes("listDesignVerifications"));
+  await go("orders/acme"); await settle(() => labels("#bulkBar .admin-btn, #bulkBar .bd-menu-item").some(l => /Send verification/.test(l)));
+  ok("all on: those buttons are back", labels("#bulkBar .admin-btn, #bulkBar .bd-menu-item").some(l => /Send verification/.test(l)) && labels("#bulkBar .admin-btn, #bulkBar .bd-menu-item").some(l => /Design approved/.test(l)) && sent.includes("listDesignVerifications"));
 
   console.log("--- Global settings → Features ---");
   await go("settings"); await settle(() => doc.querySelectorAll("#gFeatures .gFeature").length === 8);

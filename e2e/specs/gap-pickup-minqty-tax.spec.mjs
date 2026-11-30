@@ -27,7 +27,7 @@
 // only this file uses: home IN at 6.75%, OH at 5.25%, MI not collected.
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { test, expect, openAdmin, toast, uniq, shopUrl, waitIdle, apiContext, callApi, orderAction, openOrderMenu, orderMenu, orderMenuItem, keyDate } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, shopUrl, waitIdle, apiContext, callApi, orderAction, openOrderMenu, orderMenu, orderMenuItem, keyDate, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 import { LOG_FILE } from "../lib/install.mjs";
 
@@ -261,7 +261,7 @@ test("Ready for pickup in bulk: only the pickup orders are marked (and emailed);
   for (const id of [p.orderId, d.orderId]) await page.getByRole("checkbox", { name: "Select order " + id }).check();
   await expect(page.locator("#bulkBarCount")).toHaveText("2 orders selected");
   const bar = page.locator("#bulkBar");
-  await bar.getByRole("button", { name: "→ Ready for pickup" }).click();
+  await bulkAction(page, "Move to step", "Ready for pickup");
   await expect(page.locator(".confirm-modal")).toContainText("Mark 2 orders as");
   const ans = answerOf(page, "bulkSetFulfillmentStage");
   await confirmOk(page);

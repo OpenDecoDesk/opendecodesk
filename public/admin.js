@@ -551,13 +551,26 @@ async function adminApi_(body){
   try{ return await p; }
   finally{ if(_listInFlight.get(k) === p) _listInFlight.delete(k); }
 }
+// A read (get… / list…) that meets a 503 with no answer of the app's own — the runtime restarting or busy for a moment
+// (wrangler dev says "Your worker restarted mid-request") — is sent once more after a short pause; reads change
+// nothing, so a second try is safe. Anything else is reported as it came.
+const ADMIN_READ_ACTION_ = /^(get|list)[A-Z]/;
 async function adminApiOnce_(body){
+  let retriedRead = false;
   for(let attempt = 0; ; attempt++){
     if(!adminKey) adminKey = (await adminLogin()) || "";
     if(!adminKey) throw new Error(attempt ? SESSION_ENDED_ : "Sign-in required");
     const asked = listCacheAsk_(body);
     const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...asked, key: adminKey }) });
-    const d = listCacheTake_(asked, await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" })));
+    let notJson = false;
+    const raw = await r.json().catch(() => { notJson = true; return { status: "error", message: "Server error (" + r.status + ")" }; });
+    if(r.status === 503 && notJson && !retriedRead && ADMIN_READ_ACTION_.test(String(body && body.action || ""))){
+      retriedRead = true;
+      await new Promise(res => setTimeout(res, 400));
+      attempt--;   // not a sign-in attempt
+      continue;
+    }
+    const d = listCacheTake_(asked, raw);
     if(r.status === 401 && adminSessionEnded_(r)){
       if(attempt === 0){ if(!_adminLoginInFlight) showToast(SESSION_ENDED_, true); continue; }
       throw new Error(SESSION_ENDED_);

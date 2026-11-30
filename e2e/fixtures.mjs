@@ -208,6 +208,15 @@ export async function orderAction(page, scope, name, under) {
   await (await orderMenuItem(page, scope, name, under)).click();
 }
 
+// ---- The Orders list's bulk bar (admin.js bulkBarButtonsHtml_) ------------------------------------------------------
+// Runs its action `name` from one of its two menus: "Move to step" (the steps) or "More" (Set due date…, Add tracking…,
+// Send verification…, Edit customer info…, Cancel selected…).
+export async function bulkAction(page, menu, name) {
+  const d = page.locator(menu === "Move to step" ? "#bulkMoveMenu" : "#bulkMoreMenu");
+  await d.locator("summary").click();
+  await d.getByRole("menuitem", { name, exact: true }).click();
+}
+
 // ---- An order's row on the Orders table (admin.js orderRowsHtml_): one row per order ----------------------------
 // Its line `name` in the Items cell ("2 × Sample Tee · L · …" and the line total; a cancelled one struck through with
 // its badge, a refunded one with its refund).

@@ -11,7 +11,7 @@
 // Every /api/orders POST the page sends is recorded (page.on("request")) and the actions read from its body. Every
 // test makes its own shops and orders and only looks at those: other specs use the same install at the same time.
 import crypto from "node:crypto";
-import { test, expect, openAdmin, toast, uniq, user, ADMIN, waitIdle, orderAction, openOrderMenu, orderMenu, balanceLine } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, user, ADMIN, waitIdle, orderAction, openOrderMenu, orderMenu, balanceLine, bulkAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -165,7 +165,7 @@ test("Mark as paid on a ticked order keeps both ticks and the bulk bar's count, 
   await expectRowKept(page, b);
   // A bulk action still acts on both: due date for the two ticked orders.
   const due = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-  await page.locator("#bulkBar").getByRole("button", { name: "⏱ Set due date" }).click();
+  await bulkAction(page, "More", "Set due date…");
   await page.locator("#bulkDueInput").fill(due);
   await page.locator("#bulkDueInput").locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
   const shown = new Date(due + "T00:00:00").toLocaleDateString("en-US");

@@ -100,6 +100,7 @@ const ADMIN_ACTIONS_ = {
   toggleSelectAllOrders(){ toggleSelectAllOrders(this); },
   selectAdminOrg(){ selectAdminOrg(this.dataset.org); },
   bulkSetFulfillmentStage(){ bulkSetFulfillmentStage(this.dataset.org, this.dataset.stage); },
+  bulkMenuKey_(event){ bulkMenuKey_(event); },
   bulkSetDueDate(){ bulkSetDueDate(this.dataset.org); },
   bulkAddTracking(){ bulkAddTracking(this.dataset.org); },
   bulkSendDesignVerification(){ bulkSendDesignVerification(this.dataset.org); },
@@ -3919,6 +3920,80 @@ async function printJobTicketsSelected_(){
   return window.printJobTicketsChoose_(print, skipped.length);
 }
 
+// The bulk bar's buttons. One green button, Move to step ▾, opens the steps; Print job tickets is beside it, and the
+// rest (due date, tracking, verification, customer info, Cancel selected) sit under More ▾. Both menus look like the
+// board's ⋯ menu (bd-menu-item) and stay inside the bar (a <details>), closing on a choice, Escape or a click outside
+// (bulkMenuClose_). On a phone they open upward as a sheet over the bar.
+function bulkBarButtonsHtml_(org){
+  const o = escapeHtml(org.orgId);
+  const early = adminCan_("orders.stepsEarly", "edit"), late = adminCan_("orders.stepsLate", "edit");
+  const step = (ok, stage, label, title) => ok ? `<button type="button" role="menuitem" class="bd-menu-item" data-org="${o}" data-stage="${stage}" data-admin-action="bulkSetFulfillmentStage"${title ? ` title="${escapeHtml(title)}"` : ""}>${label}</button>` : "";
+  const steps = [
+    step(early, "blankOrdered", "Blank ordered…"),
+    step(early, "blankShipped", "Blank shipped…"),
+    step(early, "blankReceived", "Blank received"),
+    step(early && adminFeatureOn_("production"), "digitizingComplete", "Digitizing complete"),
+    step(early && adminFeatureOn_("designVerification"), "designApproved", "Design approved"),
+    step(late, "manufactured", "Manufactured"),
+    step(late, "qaPacked", "QA &amp; packed"),
+    step(late, "readyForPickup", "Ready for pickup", "Pickup orders only: emails each customer that their order is ready"),
+    step(late, "shipped", "Shipped"),
+    step(late, "delivered", "Delivered"),
+  ].join("");
+  const item = (ok, act, need, label, danger) => ok ? `<button type="button" role="menuitem" class="bd-menu-item${danger ? " bd-menu-danger" : ""}" data-org="${o}" data-need="${need}" data-admin-action="${act}">${label}</button>` : "";
+  const more = [
+    item(adminCan_("orders.details", "edit"), "bulkSetDueDate", "orders.details:edit", "Set due date…"),
+    item(adminCan_("orders.shipping", "edit"), "bulkAddTracking", "orders.shipping:edit", "Add tracking…"),
+    item(adminCan_("orders.details", "edit") && adminFeatureOn_("designVerification"), "bulkSendDesignVerification", "orders.details:edit", "Send verification…"),
+    item(adminCan_("orders.details", "edit"), "bulkEditCustomerInfo", "orders.details:edit", "Edit customer info…"),
+  ].join("");
+  const cancel = item(adminCan_("orders.details", "full"), "bulkCancelLineItems", "orders.details:full", "Cancel selected…", true);
+  const menu = (id, cls, label, body) => `<details class="bulk-menu" id="${id}" data-admin-keydown="bulkMenuKey_"><summary class="admin-btn${cls}" aria-haspopup="menu">${label} <span aria-hidden="true">▾</span></summary><div class="bulk-menu-list" role="menu" aria-label="${label}">${body}</div></details>`;
+  return (steps ? menu("bulkMoveMenu", "", "Move to step", steps) : "")
+    + (adminCan_("orders.details", "read") ? `<button type="button" class="admin-btn admin-btn-secondary" id="bulkTicketsBtn" data-need="orders.details:read" data-admin-action="printJobTicketsSelected_" disabled title="Tick the orders whose job tickets to print">Print job tickets (0)</button>` : "")
+    + (more || cancel ? menu("bulkMoreMenu", " admin-btn-secondary", "More", more + (more && cancel ? `<div class="bd-menu-sep" role="separator"></div>` : "") + cancel) : "")
+    + `<button type="button" class="admin-btn admin-btn-secondary" data-admin-action="clearBulkSelection">Clear</button>`;
+}
+// Closes the bulk bar's open menus (all but `keep`); with `refocus`, focus goes back to the closed menu's button.
+function bulkMenuClose_(keep, refocus){
+  document.querySelectorAll("details.bulk-menu[open]").forEach(d => {
+    if (d === keep) return;
+    d.open = false;
+    if (refocus) { const s = d.querySelector("summary"); if (s) s.focus(); }
+  });
+}
+function bulkMenuKey_(e){
+  if (e.key === "Escape") { const d = e.target.closest && e.target.closest("details.bulk-menu"); if (d && d.open) { e.preventDefault(); bulkMenuClose_(null, true); } return; }
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const d = e.target.closest && e.target.closest("details.bulk-menu");
+  if (!d || !d.open) return;
+  const items = Array.from(d.querySelectorAll(".bulk-menu-list .bd-menu-item"));
+  if (!items.length) return;
+  e.preventDefault();
+  const i = items.indexOf(document.activeElement);
+  const n = e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
+  items[n].focus();
+}
+if (!window._bulkMenuWired) {
+  window._bulkMenuWired = true;
+  // A choice closes its menu (after its action has run: the dispatcher listens in the capture phase); a click
+  // elsewhere closes any open one; opening one closes the other.
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    const d = t && t.closest ? t.closest("details.bulk-menu") : null;
+    if (d && t.closest(".bulk-menu-list .bd-menu-item")) { d.open = false; return; }
+    bulkMenuClose_(d, false);
+  });
+  // Opened: focus its first choice, so the arrow keys and Escape work from the keyboard at once.
+  document.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!d || !d.matches || !d.matches("details.bulk-menu") || !d.open) return;
+    bulkMenuClose_(d, false);
+    const first = d.querySelector(".bulk-menu-list .bd-menu-item");
+    if (first) first.focus();
+  }, true);
+}
+
 function clearBulkSelection(){
   document.querySelectorAll(".order-select").forEach(c => { c.checked = false; });
   const selectAll = document.getElementById("selectAllOrders");
@@ -7533,23 +7608,7 @@ function drawShopOrders_(org){
       ${ordersMoreNote_([org.orgId])}
       <div id="bulkBar" class="bulk-bar" style="display:none;">
         <span id="bulkBarCount" class="bulk-bar-count"></span>
-        ${adminCan_("orders.stepsEarly", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="blankOrdered" data-admin-action="bulkSetFulfillmentStage">→ Blank ordered</button>` : ""}
-        ${adminCan_("orders.stepsEarly", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="blankShipped" data-admin-action="bulkSetFulfillmentStage">→ Blank shipped…</button>` : ""}
-        ${adminCan_("orders.stepsEarly", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="blankReceived" data-admin-action="bulkSetFulfillmentStage">→ Blank received</button>` : ""}
-        ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="manufactured" data-admin-action="bulkSetFulfillmentStage">→ Manufactured</button>` : ""}
-        ${adminCan_("orders.stepsEarly", "edit") ? adminFeatureOn_("production") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="digitizingComplete" data-admin-action="bulkSetFulfillmentStage">→ Digitizing complete</button>` : "" : ""}
-        ${adminCan_("orders.stepsEarly", "edit") ? adminFeatureOn_("designVerification") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="designApproved" data-admin-action="bulkSetFulfillmentStage">→ Design approved</button>` : "" : ""}
-        ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="qaPacked" data-admin-action="bulkSetFulfillmentStage">→ QA &amp; packed</button>` : ""}
-        ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="readyForPickup" data-admin-action="bulkSetFulfillmentStage" title="Pickup orders only: emails each customer that their order is ready">→ Ready for pickup</button>` : ""}
-        ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="shipped" data-admin-action="bulkSetFulfillmentStage">→ Shipped</button>` : ""}
-        ${adminCan_("orders.stepsLate", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-stage="delivered" data-admin-action="bulkSetFulfillmentStage">→ Delivered</button>` : ""}
-        ${adminCan_("orders.details", "read") ? `<button class="admin-btn" id="bulkTicketsBtn" data-need="orders.details:read" data-admin-action="printJobTicketsSelected_" disabled title="Tick the orders whose job tickets to print">Print job tickets (0)</button>` : ""}
-        ${adminCan_("orders.details", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkSetDueDate">⏱ Set due date</button>` : ""}
-        ${adminCan_("orders.shipping", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.shipping:edit" data-admin-action="bulkAddTracking">→ Add tracking</button>` : ""}
-        ${adminCan_("orders.details", "edit") ? adminFeatureOn_("designVerification") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkSendDesignVerification">✉ Send verification</button>` : "" : ""}
-        ${adminCan_("orders.details", "edit") ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:edit" data-admin-action="bulkEditCustomerInfo">✎ Edit customer info</button>` : ""}
-        ${adminCan_("orders.details", "full") ? `<button class="admin-btn admin-btn-danger admin-btn-danger-solid" style="color:#fff;" data-org="${escapeHtml(org.orgId)}" data-need="orders.details:full" data-admin-action="bulkCancelLineItems">→ Cancel selected</button>` : ""}
-        <button class="admin-btn admin-btn-secondary" data-admin-action="clearBulkSelection">Clear</button>
+        ${bulkBarButtonsHtml_(org)}
       </div>
       ${ordersCapNote_(toDraw.length, shownOrders.length, true)}
       ${ordersListHtml_(toDraw, () => org, (o) => verifMap[o.orderId], false)}

@@ -433,12 +433,12 @@ test("Changes asked: the quote follows the settings again, and sending the revis
     const qty = page.getByRole("spinbutton", { name: "Quantity of Sample Tee" });
     const saved = savedEstimate(page);
     await qty.fill("4");
-    await qty.press("Enter");
+    await qty.press("Enter");   // Enter in a quantity saves the quote, as Revise does
     await saved;
+    await expect(toast(page)).toContainText("Quote revised. Send it again when it's ready.");
+    await expect(page.getByRole("button", { name: "Revise" })).toBeDisabled();
     // 3.5% on $80.00: $2.80.
     await expectSums(page, { mode: "exclusive", subtotal: "$80.00", tax: "$2.80", total: "$82.80" });
-    await page.getByRole("button", { name: "Revise" }).click();
-    await expect(toast(page)).toContainText("Quote revised. Send it again when it's ready.");
     const again = await sendQuote(page);
     expect(again).toBe(link);   // the same link
   });

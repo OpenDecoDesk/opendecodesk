@@ -413,8 +413,8 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     // The orders page itself.
     await aw.renderAdminOrders(appEl(), org); await wait(() => !!ad.querySelector('tr[data-order="PU-1"]')); await pause(50);
     const bulkBtn = ad.querySelector('[data-admin-action="bulkSetFulfillmentStage"][data-stage="readyForPickup"]');
-    ok("the bulk bar has '→ Ready for pickup', between QA & packed and Shipped, saying it's for pickup orders and emails them",
-      !!bulkBtn && bulkBtn.textContent.trim() === "→ Ready for pickup" && /Pickup orders only/.test(bulkBtn.title) &&
+    ok("the bulk bar's Move to step has 'Ready for pickup', between QA & packed and Shipped, saying it's for pickup orders and emails them",
+      !!bulkBtn && bulkBtn.textContent.trim() === "Ready for pickup" && /Pickup orders only/.test(bulkBtn.title) &&
       bulkBtn.previousElementSibling.dataset.stage === "qaPacked" && bulkBtn.nextElementSibling.dataset.stage === "shipped");
     const pageOrder = (id) => ((aw._ordersCache || {}).club || []).find(x => x.orderId === id);
     ok("the page's own order rows have the pickup choices (from the orders the server sent)",

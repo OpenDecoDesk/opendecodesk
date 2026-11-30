@@ -224,7 +224,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
     const cols = B.columns;
     B.columns = () => cols().concat([{ key: "loose", label: "Loose" }, { key: "run-made", label: "Run or made", steps: ["inProduction", "made"] }]);
     t = await T("NEW1");
-    ok("a column with no steps: it can't go back there from Not paid", !t.loose.ok && t.loose.why === "It can't go back there from Not paid");
+    ok("a column with no steps: it can't go back there from Unpaid", !t.loose.ok && t.loose.why === "It can't go back there from Unpaid");
     ok("a column of In production and Made, out of reach: more than 3 steps away (not 'Start it on the Run order')", !t["run-made"].ok && t["run-made"].why === "That's more than 3 steps away: move it a column or two at a time");
     B.columns = cols;
   }
@@ -272,7 +272,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   p = M.doMove("club", "POD1", "not-paid", { how: "drag" });
   q = await answer(true);
   await p;
-  ok("a pay on delivery order dragged back to Not paid: Take pay on delivery off (its own question), and it's there",
+  ok("a pay on delivery order dragged back to Unpaid: Take pay on delivery off (its own question), and it's there",
     /^Take pay on delivery off order POD1\?/.test(q) && sentOf("setPayOnDelivery", "POD1").map(b => b.on).join() === "false" && B.columnOf(B.order("club", "POD1")) === "not-paid");
 
   await M.doMove("club", "NEW1", "nowhere");

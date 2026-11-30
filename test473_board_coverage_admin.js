@@ -304,7 +304,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   const tickRun = tickBox("RUN1");
   let m = await openMore("NEW1");
   const proofItem = m && m.querySelector('[data-admin-action="sendDesignVerificationFor_"]');
-  ok("the board's menu for a Not paid order has Send design proof…", !!proofItem);
+  ok("the board's menu for a Unpaid order has Send design proof…", !!proofItem);
   sent = []; toasts.length = 0;
   proofItem.click();
   await fillProof();

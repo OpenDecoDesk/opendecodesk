@@ -228,6 +228,7 @@ test("A quote with a configurable product priced by stitches and a screen print 
   const dj = page.getByRole("dialog", { name: "Send to digitizer" });
   await expect(dj.locator("#dgItem")).toHaveCount(0);              // a quote has no order lines to pick
   // Those marked "Digitizes designs" come first; the others are offered too, said not to be digitizers.
+  await expect(dj.locator("#dgVendor option").filter({ hasText: vendor })).toHaveCount(1);   // the list is in before it's read
   const offered = await dj.locator("#dgVendor option").allTextContents();
   expect(offered).toContain(vendor);
   expect(offered).toContain(blankVendor + " (not marked as a digitizer)");

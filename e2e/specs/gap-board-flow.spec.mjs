@@ -5,7 +5,7 @@
 //     in Packed, LATE on an order past its due date, money in the column heads for a role with Payments, the folded
 //     "Completed (14 days)" column; the server's own getBoardOrders agrees.
 //   - Dragging a card: over a column it can't go to, the column is dimmed and says why (In production: "Start it on
-//     the Run order"; back to Not paid: "Void the payment in 💰 Payments"), and a drop there sends nothing; to the next
+//     the Run order"; back to Unpaid: "Void the payment in 💰 Payments"), and a drop there sends nothing; to the next
 //     column it can go to, the same setFulfillmentStage the Orders list sends (its "Mark … as digitizing complete?"
 //     window), the card in its new column, an Undo toast, the step set on the server. A card changed by someone else
 //     since it was drawn isn't moved ("Changed by someone else — it's now in …").
@@ -113,7 +113,7 @@ test.beforeAll(async ({ api }) => {
   const step = (orderId, stage, extra = {}) => api("setFulfillmentStage", { org: S.shop.orgId, orderId, stage, at: STEP_AT, ...extra });
   S.names = { unpaid: uniq("Pat Example"), design: uniq("Sam Example"), designBlanks: uniq("Alex Example"), toOrder: uniq("Jo Example"),
     packed: uniq("Lee Example"), other: uniq("Kim Example") };
-  // Not paid.
+  // Unpaid.
   S.unpaid = await sale(S.names.unpaid);
   // Paid, nothing done: its product has no design, so it waits on digitizing (Design). Placed early, due long ago: LATE.
   S.design = await sale(S.names.design, "2026-01-05T16:00:00.000Z");
@@ -179,7 +179,7 @@ test("Sales → Orders → Board: All steps, the columns in board order, each or
   // Admin's default view, and the columns of "All steps" in board order (design before blanks; Completed folded).
   await expect(page.getByLabel("View")).toHaveValue("all-steps");
   await expect(page.getByLabel("View").locator("option:checked")).toHaveText("All steps");
-  await expect(page.locator("#bdBoard .bd-col-label")).toHaveText(["Not paid", "Design", "Blanks to order", "Blanks ordered", "Ready to run",
+  await expect(page.locator("#bdBoard .bd-col-label")).toHaveText(["Unpaid", "Design", "Blanks to order", "Blanks ordered", "Ready to run",
     "In production", "Made · to QA", "Packed", "Shipped", "Delivered · to close", "Completed (14 days)"]);
   await expect(head(page, "completed")).toHaveClass(/\bbd-shut\b/);
   await expect(head(page, "completed").getByRole("button", { name: "Show Completed (14 days)" })).toHaveAttribute("aria-expanded", "false");
@@ -220,7 +220,7 @@ test("Sales → Orders → Board: All steps, the columns in board order, each or
   await expect(card(page, S.designBlanks).locator(".bd-due")).toHaveText("Due Jun 30");
   await expect(card(page, S.designBlanks).locator(".bd-due")).not.toHaveClass(/\bbd-due-late\b/);
   await expect(card(page, S.unpaid).locator(".bd-pay")).toHaveText("Unpaid");
-  await expect(card(page, S.unpaid).locator(".bd-step")).toHaveText("Not paid");
+  await expect(card(page, S.unpaid).locator(".bd-step")).toHaveText("Unpaid");
   // One step in its column: no step note. Packed: the Pickup chip instead.
   await expect(card(page, S.toOrder).locator(".bd-step")).toHaveCount(0);
   await expect(card(page, S.packed).locator(".bd-chip-pickup")).toHaveText("Pickup");
@@ -254,7 +254,7 @@ test("dragging a card where it can't go: the column is dimmed and says why, the 
   await expect(card(page, S.design)).not.toHaveAttribute("aria-grabbed", "true");
   await expect(cell(page, "design").locator(`[data-order="${S.design}"]`)).toHaveCount(1);
 
-  // Back to Not paid: a payment isn't taken back by a drag.
+  // Back to Unpaid: a payment isn't taken back by a drag.
   await dragTo(page, S.design, "not-paid", async () => {
     await expect(cell(page, "not-paid")).toHaveClass(/\bbd-drop-no\b/);
     await expect(page.locator(".bd-ghost .bd-ghost-why")).toHaveText("Void the payment in 💰 Payments");
@@ -357,7 +357,7 @@ test("the right-click menu: the order's actions from the Orders list, Move to �
   await expect(far.locator(".bd-menu-why")).toHaveText("A pickup order isn't shipped: use Ready for pickup");
   const prod = sub.getByRole("menuitem", { name: /^In production/ });
   await expect(prod.locator(".bd-menu-why")).toHaveText("Start it on the Run order");
-  await expect(sub.getByRole("menuitem", { name: /^Not paid/ })).toHaveCount(0);   // where it is
+  await expect(sub.getByRole("menuitem", { name: /^Unpaid/ })).toHaveCount(0);   // where it is
   // Escape closes the submenu only; then the menu.
   await page.keyboard.press("Escape");
   await expect(sub).toHaveCount(0);

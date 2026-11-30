@@ -144,7 +144,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   t = await T("BTO1");
   ok("a choice keeps the shortest chain and one a step longer: Ready to run by blanks from stock, or ordered then received",
     firsts(t.ready) === "blanksFromStock | blankOrdered then blankReceived");
-  ok("a paid order can't go back to Not paid: the payment is voided in Payments", !t["not-paid"].ok && t["not-paid"].why === "Void the payment in 💰 Payments");
+  ok("a paid order can't go back to Unpaid: the payment is voided in Payments", !t["not-paid"].ok && t["not-paid"].why === "Void the payment in 💰 Payments");
   ok("an Admin may take a step back with Dates… (Design: clear digitizing complete)", firsts(t.design) === "dates:digitizingComplete" &&
     t.design.chains[0][0].hop.label() === "Change it in Dates… (clear digitizing complete)");
   t = await T("RUN1");
@@ -161,7 +161,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   ok("a completed order goes back only to Delivered, by Reopen it", firsts(t.delivered) === "reopen" && t.delivered.chains[0][0].hop.label() === "Reopen it");
   ok("…anywhere else: Reopen it first", ["not-paid", "ready", "shipped"].every(k => !t[k].ok && t[k].why === "Reopen it first"));
   t = await T("POD1");
-  ok("a pay on delivery order goes back to Not paid by taking pay on delivery off", firsts(t["not-paid"]) === "podOff" && t["not-paid"].chains[0][0].hop.label() === "Take pay on delivery off");
+  ok("a pay on delivery order goes back to Unpaid by taking pay on delivery off", firsts(t["not-paid"]) === "podOff" && t["not-paid"].chains[0][0].hop.label() === "Take pay on delivery off");
   const fullPOD1 = await full("POD1");
   t = await T("POD1", { designsMissing: 1 });
   ok("design missing: digitizing can't be marked complete (one design)", !t["blanks-to-order"].ok && t["blanks-to-order"].why === "1 order design hasn't been uploaded yet (Edit items → Files → Order design)");
@@ -270,7 +270,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   ok("…and the order was read again first (getBoardOrders for it)", sent.some(b => b.action === "getBoardOrders" && JSON.stringify(b).includes("NEW1")));
   modal.querySelector('[data-bd-pick="-1"]').click();
   await waitFor(() => !card("NEW1").classList.contains("bd-pending"));
-  ok("Cancel: nothing done, the card not pending, still in Not paid, the keyboard back on it",
+  ok("Cancel: nothing done, the card not pending, still in Unpaid, the keyboard back on it",
     sentOf("markPaidManual").length === 0 && B.columnOf(B.order("club", "NEW1")) === "not-paid" && d.activeElement === card("NEW1") && !busy());
   key(card("NEW1"), " "); await waitFor(() => d.querySelector(".bd-drop-ok"));
   key(card("NEW1"), "ArrowRight"); key(card("NEW1"), "Enter");
@@ -423,7 +423,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   q = await answer(true);
   ok("Undo: pay on delivery is taken off again (its own question)", /Take pay on delivery off order NEW2\?/.test(q));
   await waitFor(() => B.columnOf(B.order("club", "NEW2")) === "not-paid");
-  ok("…sent, the toast gone, the card back in Not paid", sentOf("setPayOnDelivery", "NEW2").map(b => b.on).join() === "true,false" && !undoBox() && B.columnOf(B.order("club", "NEW2")) === "not-paid");
+  ok("…sent, the toast gone, the card back in Unpaid", sentOf("setPayOnDelivery", "NEW2").map(b => b.on).join() === "true,false" && !undoBox() && B.columnOf(B.order("club", "NEW2")) === "not-paid");
 
   p = M.doMove("club", "DEL1", "completed", { how: "drag" });
   q = await answer(true);

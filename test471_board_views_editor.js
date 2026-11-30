@@ -250,7 +250,7 @@ async function makeDb(upTo) {
   as("admin"); sent = [];
   await open({ viewId: "all-steps" });
   const start = colLabels();
-  ok("All steps' columns, each with its name in a box (" + start.join(", ") + ")", start.length === (await views()).find(v => v.key === "all-steps").definition.columns.length && start[0] === "Not paid");
+  ok("All steps' columns, each with its name in a box (" + start.join(", ") + ")", start.length === (await views()).find(v => v.key === "all-steps").definition.columns.length && start[0] === "Unpaid");
   ok("the first column can't move left, the last can't move right", btn("up").disabled && $$('[data-bv="down"]').pop().disabled && !$$('[data-bv="up"]')[1].disabled);
   ok("the steps are grouped by phase, design before blanks", $$(".bv-col")[0].querySelectorAll(".bv-phase-name").length === 6 &&
     [...$$(".bv-col")[0].querySelectorAll(".bv-phase-name")].map(text).join(",") === "Payment,Design,Blanks,Production,Out the door,Closed");
@@ -271,13 +271,13 @@ async function makeDb(upTo) {
   const last = colLabels().length - 1;
   await tick(stepBox(last, "readyToRun"), true);
   await tick(stepBox(last, "unpaid"), true);
-  ok("ticking steps keeps them in the board's order (Not paid before Ready to run, though ticked after)", JSON.stringify($$(`[data-bv="step"][data-col="${last}"]:checked`).map(i => i.value)) === JSON.stringify(["unpaid", "readyToRun"]) &&
-    preview().indexOf("gets no Not paid orders") >= 0 && preview().indexOf("gets no Not paid orders") < preview().indexOf("gets no Ready to run orders"));
-  ok("a step an earlier column already takes: “New column” gets no Not paid orders: “Not paid” comes first.", /“New column” gets no Not paid orders: “Not paid” comes first\./.test(preview()) &&
+  ok("ticking steps keeps them in the board's order (Unpaid before Ready to run, though ticked after)", JSON.stringify($$(`[data-bv="step"][data-col="${last}"]:checked`).map(i => i.value)) === JSON.stringify(["unpaid", "readyToRun"]) &&
+    preview().indexOf("gets no Unpaid orders") >= 0 && preview().indexOf("gets no Unpaid orders") < preview().indexOf("gets no Ready to run orders"));
+  ok("a step an earlier column already takes: “New column” gets no Unpaid orders: “Unpaid” comes first.", /“New column” gets no Unpaid orders: “Unpaid” comes first\./.test(preview()) &&
     /“New column” gets no Ready to run orders: “Ready to run” comes first\./.test(preview()));
   await choose($('[data-bv="fact"][data-col="0"][data-fact="rush"]'), "none");
   ok("a fact chosen: its column's summary says Only some orders (1) at once, without a redraw", text($$(".bv-where")[0].querySelector("summary")) === "Only some orders (1)");
-  ok("once Not paid takes only some orders (not rush), the warning for Not paid goes", !/gets no Not paid orders/.test(preview()) && /gets no Ready to run orders/.test(preview()));
+  ok("once Unpaid takes only some orders (not rush), the warning for Unpaid goes", !/gets no Unpaid orders/.test(preview()) && /gets no Ready to run orders/.test(preview()));
   await choose($('[data-bv="fact"][data-col="0"][data-fact="late"]'), "all");
   await press($(`[data-bv="up"][data-col="${last}"]`));
   await press($(`[data-bv="down"][data-col="${last - 1}"]`));
@@ -287,7 +287,7 @@ async function makeDb(upTo) {
   await choose($('[data-bv="fact"][data-col="0"][data-fact="rush"]'), "");
   ok("…one back to Either: (1) again", text($$(".bv-where")[0].querySelector("summary")) === "Only some orders (1)");
   await choose($('[data-bv="fact"][data-col="0"][data-fact="late"]'), "");
-  ok("back to Either on every fact: the column takes every order again", /gets no Not paid orders/.test(preview()) && text($$(".bv-where")[0].querySelector("summary")) === "Only some orders");
+  ok("back to Either on every fact: the column takes every order again", /gets no Unpaid orders/.test(preview()) && text($$(".bv-where")[0].querySelector("summary")) === "Only some orders");
   await tick(stepBox(last, "unpaid"), false);
   await tick(stepBox(last, "completed"), true);
   ok("ticking Completed adds “Closed orders for (days)”", !!$(`[data-bv="num"][data-prop="closedDays"][data-col="${last}"]`));
@@ -427,7 +427,7 @@ async function makeDb(upTo) {
   await type(btn("name"), "Rush board");
   await tick(stepBox(0, "packedToShip"), true);
   ok("one step ticked: warns which open steps no column has: " + (preview().match(/\d+ steps aren't on any column \([^)]*\)/) || [""])[0],
-    /17 steps aren't on any column \(Not paid, PO needed, PO to check, Digitizing, …\) — those orders won't show on this view\./.test(preview()));
+    /17 steps aren't on any column \(Unpaid, PO needed, PO to check, Digitizing, …\) — those orders won't show on this view\./.test(preview()));
   ok("…Waiting on garments, switched off, isn't one of them (17 of the 18 open steps whose feature is on)", !/Waiting on garments/.test(preview()));
   await press(btn("add"));
   await type($('[data-bv="label"][data-col="1"]'), "Column");

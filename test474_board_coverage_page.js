@@ -517,7 +517,7 @@ let ORDERS = clone(BASE);
   await go("#orders/board");
   await waitFor(() => card("R1")); await settle();
   ok("the built-in All steps view, and a note that the saved views couldn't be loaded", /couldn't be loaded, so this is the built-in "All steps" view/.test(text(d.getElementById("bdStatus"))) &&
-    d.getElementById("bdView").closest("label").style.display === "none" && heads()[0] === "Not paid");
+    d.getElementById("bdView").closest("label").style.display === "none" && heads()[0] === "Unpaid");
   edited = null;
   d.getElementById("bdViews").click();
   await waitFor(() => edited);

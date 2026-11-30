@@ -25,7 +25,7 @@
   // The steps, by phase, in the board's order (design before blanks, the owner's answer of 2026-11-28). `feature`:
   // the switch the step needs (a step of a switched-off feature never happens).
   const STEPS = [
-    ["Payment", [["unpaid", "Not paid"], ["poNeeded", "PO needed"], ["poToCheck", "PO to check"]]],
+    ["Payment", [["unpaid", "Unpaid"], ["poNeeded", "PO needed"], ["poToCheck", "PO to check"]]],
     ["Design", [["digitizing", "Digitizing", "production"], ["proofToSend", "Proof to send", "designVerification"],
       ["proofOut", "Proof out", "designVerification"], ["proofChanges", "Changes requested", "designVerification"]]],
     ["Blanks", [["blanksToOrder", "Blanks to order"], ["blanksOrdered", "Blanks ordered"], ["garmentsWaiting", "Waiting on garments", "ownGarments"]]],

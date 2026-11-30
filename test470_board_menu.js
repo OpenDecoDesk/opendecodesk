@@ -334,13 +334,13 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   await pause(30);
   ok("…Copy order # copies the number and closes it", clip === "RUN1" && !d.querySelector(".bd-menu") && d.activeElement === card("RUN1"));
   failByIds = false;
-  // The board without its moves script: ⋯ still opens the small menu (a Not paid card has no Run order).
+  // The board without its moves script: ⋯ still opens the small menu (a Unpaid card has no Run order).
   const hookMenu = w.__boardHooks.openMenu;
   w.__boardHooks.openMenu = null;
   card("NEW1").querySelector("[data-board-more]").click();
   await pause(30);
   m = menu();
-  ok("without the moves script: the small menu, no Run order for a Not paid card", !!m && [...m.querySelectorAll("[data-bd-menu]")].map(b => b.dataset.bdMenu).join(",") === "open,copy");
+  ok("without the moves script: the small menu, no Run order for a Unpaid card", !!m && [...m.querySelectorAll("[data-bd-menu]")].map(b => b.dataset.bdMenu).join(",") === "open,copy");
   key(d.activeElement, "Tab");
   ok("…Tab closes it, back to the card", !d.querySelector(".bd-menu") && d.activeElement === card("NEW1"));
   w.__boardHooks.openMenu = hookMenu;
@@ -412,7 +412,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   await waitFor(() => card("NEW1"));
   m = await openMore("NEW1");
   const seqNew = itemsOf(m).map(labelOf).join(" | ");
-  ok("a Not paid order: " + seqNew, seqNew === "Move to | — | Send design proof… | — | Mark as paid | Pay on delivery | Net 30… | + Rush… | 💰 Payments | — | Add tracking… | — | " +
+  ok("a Unpaid order: " + seqNew, seqNew === "Move to | — | Send design proof… | — | Mark as paid | Pay on delivery | Net 30… | + Rush… | 💰 Payments | — | Add tracking… | — | " +
     "Send “Order received” | Send invoice… | Invoice PDF | Print job ticket | — | Open in Orders list | Edit items | Dates… | Digitizing… | Unlink customer | Reorder | Copy order # | — | Cancel a line | Void…");
   ok("…the separators are role=separator, never two in a row, none first or last", itemsOf(m)[0].getAttribute("role") === "menuitem" && itemsOf(m).slice(-1)[0].getAttribute("role") === "menuitem" &&
     !/— \| —/.test(seqNew) && m.querySelectorAll("[role=separator].bd-menu-sep").length === 6);
@@ -493,7 +493,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   await waitFor(() => card("NEW1"));
   r = await itemsFor("acme", "NEW1");
   const mv = r.items.find(x => x.label === "Move to");
-  ok("Production on a Not paid order: every column it can't reach, with why (" + mv.sub.map(x => x.label + ": " + x.why).slice(0, 2).join("; ") + ")", mv.sub.length > 0 && mv.sub.every(x => x.why && !x.fn));
+  ok("Production on a Unpaid order: every column it can't reach, with why (" + mv.sub.map(x => x.label + ": " + x.why).slice(0, 2).join("; ") + ")", mv.sub.length > 0 && mv.sub.every(x => x.why && !x.fn));
   as("admin");
   await go("#orders/board");
   await waitFor(() => card("NEW1"));

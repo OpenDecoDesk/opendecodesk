@@ -250,9 +250,9 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   await expect(preview(page).locator(".bv-ok")).toHaveText("Every open order is on this view.");
   // A step an earlier column already takes never reaches a later one: a warning, gone once unticked.
   await step(page, 1, "unpaid").check();
-  await expect(preview(page)).toContainText("“Paid, to make” gets no Not paid orders: “To be paid” comes first.");
+  await expect(preview(page)).toContainText("“Paid, to make” gets no Unpaid orders: “To be paid” comes first.");
   await step(page, 1, "unpaid").uncheck();
-  await expect(preview(page)).not.toContainText("gets no Not paid orders");
+  await expect(preview(page)).not.toContainText("gets no Unpaid orders");
 
   // ▼ and ▲ swap the columns (the first has no ▲, the last no ▼).
   await expect(btn(page, "up").first()).toBeDisabled();
@@ -450,7 +450,7 @@ test("Back office's built-in view changed, then Reset to default: back as it shi
   await expect(btn(page, "delete")).toHaveCount(0);
   const renamed = "Back office desk";
   await win(page).locator('input[data-bv="name"]').fill(renamed);
-  await expect(label(page, 0)).toHaveValue("Not paid");
+  await expect(label(page, 0)).toHaveValue("Unpaid");
   await limit(page, 0).fill("1");
   await btn(page, "save").click();
   await expect(toast(page)).toContainText("View saved.");
@@ -508,7 +508,7 @@ test("the made view deleted: gone, and Back office opens on its built-in view ag
   const staff = await asRole(as, "staff");
   await openBoard(staff);
   await expect(staff.locator("#bdView option:checked")).toHaveText("Back office");
-  await expect(head(staff, "not-paid").locator(".bd-col-label")).toHaveText("Not paid");
+  await expect(head(staff, "not-paid").locator(".bd-col-label")).toHaveText("Unpaid");
 });
 
 test("who has ⚙ Views: not Production or Back office (Read); a Manager (Full) has it with Roles", async ({ as }) => {

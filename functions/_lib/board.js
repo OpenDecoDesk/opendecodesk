@@ -25,7 +25,7 @@ export const ORDER_STEPS = [
 export const CLOSED_STEPS = ["completed", "cancelled", "voided"];
 export const STEP_LABELS = {
   voided: "Voided", cancelled: "Cancelled", completed: "Completed",
-  poNeeded: "PO needed", poToCheck: "PO to check", unpaid: "Not paid",
+  poNeeded: "PO needed", poToCheck: "PO to check", unpaid: "Unpaid",
   digitalOpen: "Digital, to close",
   digitizing: "Digitizing", proofToSend: "Proof to send", proofOut: "Proof out", proofChanges: "Changes requested",
   blanksToOrder: "Blanks to order", blanksOrdered: "Blanks ordered", garmentsWaiting: "Waiting on garments",

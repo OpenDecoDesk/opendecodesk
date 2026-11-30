@@ -198,7 +198,7 @@ const api = new Function(
   ok("Updated at the server's time, on the business's clock (11:30 PM in Chicago)", text(d.getElementById("bdUpdated")) === "Updated 11:30 PM");
   const count0 = (col) => text(head(col) && head(col).querySelector(".bd-count"));
   const labels = heads().map(h => text(h.querySelector(".bd-col-label")));
-  ok("the columns, in step order: " + labels.join(" | "), labels.join("|") === "Not paid|Design|Blanks to order|Blanks ordered|Ready to run|In production|Made · to QA|Packed|Shipped|Delivered · to close|Completed (14 days)");
+  ok("the columns, in step order: " + labels.join(" | "), labels.join("|") === "Unpaid|Design|Blanks to order|Blanks ordered|Ready to run|In production|Made · to QA|Packed|Shipped|Delivered · to close|Completed (14 days)");
   ok("…the Design column is there, empty, while Production and Design verification are on", count0("design") === "0" && !!d.querySelector('[data-board-col="design"] .bd-empty'));
   w.eval("applyFeatures_({ production: false, designVerification: false })");
   w.__board.redraw();
@@ -208,7 +208,7 @@ const api = new Function(
   ok("…the board asked for the All steps view, with completed orders of the last 14 days and no cancelled ones",
     typeof lastBoard().viewId === "number" && lastBoard().completedDays === 14 && lastBoard().cancelledDays === 0 && lastBoard().includeCancelled === false);
   const count = (col) => text(head(col) && head(col).querySelector(".bd-count"));
-  ok("counts: Not paid 2, Blanks to order 1, Packed 4", count("not-paid") === "2" && count("blanks-to-order") === "1" && count("packed") === "4");
+  ok("counts: Unpaid 2, Blanks to order 1, Packed 4", count("not-paid") === "2" && count("blanks-to-order") === "1" && count("packed") === "4");
   ok("a column over its limit shows 16 / 15 in amber, and says it is a warning only", count("ready") === "16 / 15" && head("ready").classList.contains("bd-over") &&
     /over the limit of 15 — a warning only/.test(head("ready").getAttribute("title")));
   sql("UPDATE orders SET voidedAt = ? WHERE orderId = 'R16'", [ago(0)]);
@@ -218,7 +218,7 @@ const api = new Function(
   await w.__board.refresh([["district", "R16"]]);
   ok("…a column under its limit: 1 / 10, not amber", count("in-production") === "1 / 10" && !head("in-production").classList.contains("bd-over") && /limit 10$/.test(head("in-production").getAttribute("title")));
   ok("…the cell's label says over the limit too", /Ready to run, 16 orders, over the limit of 15/.test(d.querySelector('[data-board-col="ready"]').getAttribute("aria-label")));
-  ok("money: an admin sees each column's total (Not paid $120.00)", text(head("not-paid").querySelector(".bd-money")) === "$120.00");
+  ok("money: an admin sees each column's total (Unpaid $120.00)", text(head("not-paid").querySelector(".bd-money")) === "$120.00");
   ok("cards in each column: " + ["not-paid", "packed", "shipped", "delivered"].map(c => c + " " + cardsIn(c).join(" ")).join("; "),
     cardsIn("not-paid").sort().join() === "N1,N2" && cardsIn("packed").sort().join() === "K1,K2,P1,P2" && cardsIn("shipped").join() === "S1" && cardsIn("delivered").join() === "D1");
   ok("Completed (14 days) is folded: a thin column with its count, no cards", head("completed").classList.contains("bd-shut") && !card("C1") &&
@@ -234,7 +234,7 @@ const api = new Function(
     n1.querySelector(".bd-due").classList.contains("bd-due-soon") && !n1.querySelector(".bd-due-late"));
   ok("a late order: LATE · Nov 8", text(card("N2").querySelector(".bd-due-late")) === "LATE · Nov 8");
   ok("pieces and payment: 3 pieces, Unpaid", text(n1.querySelector(".bd-qty")) === "3 pieces" && text(n1.querySelector(".bd-pay")) === "Unpaid" && n1.querySelector(".bd-pay").classList.contains("bd-pay-unpaid"));
-  ok("…a column of several steps says the card's own step (Not paid)", text(n1.querySelector(".bd-step")) === "Not paid");
+  ok("…a column of several steps says the card's own step (Unpaid)", text(n1.querySelector(".bd-step")) === "Unpaid");
   ok("…a one-step column doesn't", !card("B1").querySelector(".bd-step"));
   ok("the card reads aloud as Order N1, Pat N1, due Nov 9", n1.getAttribute("aria-label") === "Order N1, Pat N1, due Nov 9" && n1.getAttribute("role") === "listitem");
   ok("an ⋯ button for the order's actions", n1.querySelector("[data-board-more]").getAttribute("aria-label") === "Actions for order N1");
@@ -736,7 +736,7 @@ const api = new Function(
   ok("Left twice: back to Ready to run, then Blanks ordered", d.activeElement === card("O1"));
   key(d.activeElement, "ArrowLeft");
   key(d.activeElement, "ArrowLeft");
-  ok("…and on past the empty Design column to Not paid", d.activeElement === card(cardsIn("not-paid")[0]));
+  ok("…and on past the empty Design column to Unpaid", d.activeElement === card(cardsIn("not-paid")[0]));
   key(d.activeElement, "ArrowLeft");
   ok("…the first column: Left stays put", d.activeElement === card(cardsIn("not-paid")[0]));
   card("O1").focus();
@@ -837,7 +837,7 @@ const api = new Function(
   const marked = () => [...d.querySelectorAll(".bd-col-focus")].map(el => el.dataset.boardColHead || el.dataset.boardCol);
   await follow("#orders/board?home=new");
   await waitFor(() => marked().length); await settle();
-  ok("?home=new marks Not paid", marked().join() === "not-paid" && !!d.getElementById("boardPage"));
+  ok("?home=new marks Unpaid", marked().join() === "not-paid" && !!d.getElementById("boardPage"));
   await follow("#orders/board?home=ship");
   await waitFor(() => marked().length); await settle();
   ok("?home=ship marks Packed, the first column holding Home's Ship orders", marked().join() === "packed");
@@ -855,7 +855,7 @@ const api = new Function(
   await waitFor(() => card("N1") || card("N2")); await settle();
   const chips = () => [...d.querySelectorAll("#bdChips [data-bd-mcol]")];
   ok("column chips with their counts, the first column with cards picked", !d.getElementById("bdChips").hidden && chips().length === 11 &&
-    text(chips()[0]) === "Not paid 2" && chips()[0].getAttribute("aria-selected") === "true" && text(chips()[4]) === "Ready to run 16 / 15" && chips()[4].classList.contains("bd-over"));
+    text(chips()[0]) === "Unpaid 2" && chips()[0].getAttribute("aria-selected") === "true" && text(chips()[4]) === "Ready to run 16 / 15" && chips()[4].classList.contains("bd-over"));
   ok("…only that column drawn, with its head (and no fold button)", d.querySelectorAll("[data-board-col]").length === 1 && !!d.querySelector(".bd-col-head-one") &&
     d.querySelector(".bd-col-head-one [data-bd-collapse]").hasAttribute("hidden") && !d.querySelector(".bd-heads"));
   chips()[4].click(); await pause(20);

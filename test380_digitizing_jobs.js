@@ -655,6 +655,17 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     topModal().querySelector("[data-dg-new]").click();
     await wait(formOpen);
     ok("if the vendor list can't be read, the form still opens, with a plain Digitizer box in place of the list", !!formOpen() && !q("#dgVendor") && !!q("#dgVendorOther") && q("#dgVendorOtherWrap").hidden === false && /Digitizer/.test(q("#dgVendorOtherWrap").textContent));
+    ok("…and says why, with Try again (no longer an empty list with no reason)", /Couldn't load your vendors: Server error\. Type the digitizer's name below, or/.test(q("#dgVendorErr").textContent) &&
+      q("#dgVendorErr").getAttribute("role") === "alert" && !!q("#dgVendorRetry"));
+    {
+      // Try again: the window opens afresh and asks for the list once more (failing again here, so nothing is kept for
+      // the checks below, which open it once more and get the list).
+      reset();
+      scripted = { action: "listVendors", status: 500, body: { status: "error", message: "Server error" } };
+      q("#dgVendorRetry").click();
+      await wait(() => of("listVendors").length === 1 && !!q("#dgVendorErr"));
+      ok("Try again asks for the vendors again (still failing: the note is still there, the form still open)", of("listVendors").length === 1 && !!formOpen() && !!q("#dgVendorErr"));
+    }
     ok("…the window is named “Send to digitizer”, the button says “Record it”", topModal().querySelector("[data-dialog-title]").textContent === "Send to digitizer" && q("#dgSave").textContent === "Record it");
     q("#dgCancel").click();
     await wait(() => !formOpen());

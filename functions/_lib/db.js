@@ -19593,7 +19593,10 @@ export async function getBoardOrders(db, opts = {}) {
        FROM order_items i LEFT JOIN products p ON p.orgId = i.orgId AND p.productId = i.productId
        WHERE i.cancelDate IS NULL AND i.orderId IN (${sub})`).bind(...subBind).all()
     .then(r => r.results || []).catch(e => { if (/no such (column|table)/i.test(String(e && e.message))) return []; throw e; });
-  const [missing, lines, quotes] = await Promise.all([orderDesignsMissingBy_(db, sub, subBind), lineRead, estimatesByOrder_(db, sub, subBind)]);
+  // Who else has each order open (migrations/0126), only when asked for (`presence`: the board's caller).
+  const presence = opts.presence && typeof opts.presence === "object" ? opts.presence : null;
+  const [missing, lines, quotes, openBy] = await Promise.all([orderDesignsMissingBy_(db, sub, subBind), lineRead, estimatesByOrder_(db, sub, subBind),
+    presence ? orderPresenceBy_(db, sub, subBind, presence.userId) : null]);
   const pieces = byId_(), decs = byId_();
   for (const l of lines) {
     if (Number(l.digital)) continue;
@@ -19631,6 +19634,7 @@ export async function getBoardOrders(db, opts = {}) {
       ownLines: o.ownGarments.lines, ownWaiting: o.ownGarments.waiting, designsMissing: o.designsMissing,
       verification: o.proofStatus, verificationSentAt: o.proofSentAt, pickup: o.pickup, source: o.source,
     };
+    if (openBy) row.openBy = openBy[o.orderId] || [];
     if (money) {
       const owed = orderAmountsOfRow_(r).owedCents;
       row.total = fromCents(owed);
@@ -19640,6 +19644,67 @@ export async function getBoardOrders(db, opts = {}) {
     return row;
   });
   return { orders, more, asOf };
+}
+
+// ---- Who has an order open (migrations/0126): order_presence -----------------------------------------------------
+// An order window in the back office (Edit items: 'editing'; Dates…: 'viewing') says so when it opens, every 60 seconds
+// while it stays open, and 'none' when it closes (orders.js touchOrderPresence). The board shows the others who sent it
+// within ORDER_PRESENCE_FRESH_MS on the card; rows a day old go with the hourly scheduled job (cleanUpOrderPresence).
+export const ORDER_PRESENCE_FRESH_MS = 2 * 60000;
+export const ORDER_PRESENCE_MODES = ["viewing", "editing", "none"];
+const ORDER_PRESENCE_KEEP_MS = 864e5;
+// Cheap and safe to call often: one statement. Only an order that exists gets a row, and a row already saying the same
+// mode within the last 20 seconds isn't written again. A database without the table answers { ok: true } and stores
+// nothing (the board then shows no one). userId and userName come from the session, never from the request body.
+export async function touchOrderPresence(db, { orderId, userId, userName, mode }) {
+  const id = String(orderId || ""), uid = Number(userId);
+  if (!id || !Number.isInteger(uid) || !ORDER_PRESENCE_MODES.includes(mode)) return { ok: false };
+  try {
+    if (mode === "none") {
+      await db.prepare("DELETE FROM order_presence WHERE orderId = ? AND userId = ?").bind(id, uid).run();
+      return { ok: true };
+    }
+    const now = new Date(), at = now.toISOString(), recent = new Date(now.getTime() - 20000).toISOString();
+    const name = String(userName || "").trim().slice(0, 80) || "Someone";
+    await db.prepare(`INSERT INTO order_presence (orderId, userId, userName, mode, at)
+        SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM orders WHERE orderId = ?1)
+        ON CONFLICT (orderId, userId) DO UPDATE SET userName = excluded.userName, mode = excluded.mode, at = excluded.at
+        WHERE order_presence.mode <> excluded.mode OR order_presence.userName <> excluded.userName OR order_presence.at < ?6`)
+      .bind(id, uid, name, mode, at, recent).run();
+  } catch (e) {
+    if (/no such table/i.test(String(e && e.message))) return { ok: true };
+    throw e;
+  }
+  return { ok: true };
+}
+// { orderId: [{ name, mode }] } for the orders in `sub` (a json_each list): everyone but `userId` seen within the last
+// two minutes, the ones editing first, then the latest. A database without the table: no one.
+async function orderPresenceBy_(db, sub, subBind, userId) {
+  const out = {};
+  const uid = Number.isInteger(Number(userId)) && userId != null && userId !== "" ? Number(userId) : null;
+  const since = new Date(Date.now() - ORDER_PRESENCE_FRESH_MS).toISOString();
+  let rows = [];
+  try {
+    rows = (await db.prepare(`SELECT orderId, userName, mode FROM order_presence
+        WHERE at >= ? AND (? IS NULL OR userId <> ?) AND orderId IN (${sub})
+        ORDER BY orderId, CASE mode WHEN 'editing' THEN 0 ELSE 1 END, at DESC, userId`).bind(since, uid, uid, ...subBind).all()).results || [];
+  } catch (e) {
+    if (/no such table/i.test(String(e && e.message))) return out;
+    throw e;
+  }
+  for (const r of rows) (out[r.orderId] || (out[r.orderId] = [])).push({ name: String(r.userName || "Someone"), mode: r.mode === "editing" ? "editing" : "viewing" });
+  return out;
+}
+// The hourly scheduled job: rows older than a day (a window closed without saying so: the browser shut, the network
+// gone). Answers { deleted }; a database without the table deletes nothing.
+export async function cleanUpOrderPresence(db, { now = Date.now() } = {}) {
+  try {
+    const r = await db.prepare("DELETE FROM order_presence WHERE at < ?").bind(new Date(now - ORDER_PRESENCE_KEEP_MS).toISOString()).run();
+    return { deleted: (r && r.meta && r.meta.changes) || 0 };
+  } catch (e) {
+    if (/no such table/i.test(String(e && e.message))) return { deleted: 0 };
+    throw e;
+  }
 }
 
 // ---- Board views (migrations/0124): board_views and board_view_roles --------------------------------------------

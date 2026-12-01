@@ -2253,3 +2253,16 @@ INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'sta
 INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'production', 1 FROM board_views WHERE key = 'production';
 INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'production', 0 FROM board_views WHERE key = 'coming-up';
 INSERT OR IGNORE INTO board_view_roles (viewId, role, isDefault) SELECT id, 'production', 0 FROM board_views WHERE key = 'ship-pickup';
+
+-- Who has an order open (migrations/0126): one row per order and signed-in user with an order window open, 'editing'
+-- (Edit items) or 'viewing' (details, dates), refreshed every 60 seconds and removed on close. The board shows rows from
+-- the last 2 minutes on the card; the hourly scheduled job deletes rows a day old.
+CREATE TABLE IF NOT EXISTS order_presence (
+  orderId  TEXT NOT NULL,
+  userId   INTEGER NOT NULL,
+  userName TEXT NOT NULL,
+  mode     TEXT NOT NULL CHECK (mode IN ('viewing', 'editing')),
+  at       TEXT NOT NULL,
+  PRIMARY KEY (orderId, userId)
+);
+CREATE INDEX IF NOT EXISTS idx_order_presence_at ON order_presence(at);

@@ -191,7 +191,7 @@ import { planCapacity, estimateShipDate, normalizeCapacitySettings } from "../_l
 // The Orders board (phase 12, migrations/0124): its cards, views and the narrow Undo. db.js reads; board.js checks a
 // view and places a card in a column; boardViews.js holds the built-in views (db.js can't import either).
 import { getBoardOrders, listBoardViews, getBoardView, saveBoardView, deleteBoardView, setBoardViewRoles, resetBoardView, getRecentStageChanges,
-  stageAlreadyDone_, listRoles } from "../_lib/db.js";
+  stageAlreadyDone_, listRoles, touchOrderPresence } from "../_lib/db.js";
 import { cleanBoardView, boardColumnOf, boardClosedWindow, BOARD_CLOSED_DAYS, BOARD_UNDO_MINUTES, UNDOABLE_STAGES } from "../_lib/board.js";
 import { BOARD_DEFAULT_VIEWS } from "../_lib/boardViews.js";
 import { DEFAULT_ROLES } from "../_lib/permissions.js";
@@ -1985,8 +1985,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const days = Number.isInteger(body.closedDays) ? Math.min(90, Math.max(0, body.closedDays)) : BOARD_CLOSED_DAYS;
     const closed = view ? boardClosedWindow(view.definition, { showCancelled }) : { completed: days, cancelled: showCancelled ? days || BOARD_CLOSED_DAYS : 0 };
     const money = can_("orders.payments", "read");
+    // Who else has each order open (migrations/0126): `openBy` on each card, never the caller.
+    const me = typeof adminUser === "function" ? adminUser(request) : null;
+    const presence = { userId: me && me.id != null ? me.id : null };
     const [got, orgs] = await Promise.all([
-      getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null, completedDays: closed.completed, cancelledDays: closed.cancelled, money }),
+      getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null, completedDays: closed.completed, cancelledDays: closed.cancelled, money, presence }),
       getAllOrgs(env.DB)]);
     if (got.error) return jsonResponse({ status: "error", message: got.error, notReady: true }, 409);
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name || o.orgId]));
@@ -2010,6 +2013,24 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules,
       ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
+  }
+
+  // ---- touchOrderPresence — "I have this order open" (migrations/0126) ----
+  // { orderId, mode: 'viewing' | 'editing' | 'none' } → { ok: true }. Sent by an order window when it opens, every 60
+  // seconds while it is open, and with 'none' when it closes; the board shows it on the card to everyone else. Any role
+  // that can read orders may send it. Who it is comes from the session, never from the body. One cheap statement
+  // (db.js touchOrderPresence skips a write that would say the same thing again within 20 seconds).
+  if (body.action === "touchOrderPresence") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const orderId = typeof body.orderId === "string" ? body.orderId.trim() : "";
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!["viewing", "editing", "none"].includes(body.mode)) return jsonResponse({ status: "error", message: "Mode must be viewing, editing or none." }, 400);
+    const u = typeof adminUser === "function" ? adminUser(request) : null;
+    if (!u || u.id == null) return jsonResponse({ status: "ok", ok: true });   // no user to name: nothing to show
+    const name = String(u.name || "").trim() || String(u.email || "").split("@")[0] || "Someone";
+    await touchOrderPresence(env.DB, { orderId, userId: Number(u.id), userName: name, mode: body.mode });
+    return jsonResponse({ status: "ok", ok: true });
   }
 
   // ---- listBoardViews — the board views the caller's role has ----

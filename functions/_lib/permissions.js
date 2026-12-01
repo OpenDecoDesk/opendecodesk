@@ -138,7 +138,9 @@ const BY_FN = {
       // Phase 9: a scanned order id looked up across the shops, and the printable job ticket.
       "findOrder", "getJobTicket",
       // Phase 12: the Orders board's cards (each order's step and facts; money only with orders.payments Read).
-      "getBoardOrders"],
+      "getBoardOrders",
+      // Phase 13 (migrations/0126): "I have this order open", which the board shows on the card to everyone else.
+      "touchOrderPresence"],
     edit: ["updateCustomerInfo", "editOrder", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog",
       "saveOrderItemFile", "saveOrderItemDesign", "createLocalSale", "checkLocalSaleCode", "sendDesignVerification",
       // Reorder (phase 6) reads a past order to start a new Local sale from it: reading the order AND making a sale, so Edit.

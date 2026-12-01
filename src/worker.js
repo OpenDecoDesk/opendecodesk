@@ -41,7 +41,7 @@ import * as upload from "../functions/api/upload.js";
 import * as verify from "../functions/api/verify.js";
 import * as unsubscribe from "../functions/api/unsubscribe.js";
 import { runCampaignQueue } from "../functions/_lib/campaigns.js";
-import { recordSystemIssue, resolveTimeZone, getDigestRun, ensureSigningSecret } from "../functions/_lib/db.js";
+import { recordSystemIssue, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence } from "../functions/_lib/db.js";
 import { getSettingRaw, setSettingRaw, dropStoredSigningSecret } from "../functions/_lib/db.js";
 import { localHour, localDay, digestHour, housekeepingHour, scheduledJobDue, scheduledAttempt } from "../functions/_lib/schedule.js";
 import { pendingMigrations } from "../functions/_lib/migrationCheck.js";
@@ -244,6 +244,10 @@ export async function handleScheduled(event, env) {
   try { campaigns = await runCampaignQueue(env, { limit: 20 }); }
   catch (e) { console.error("Email campaigns run failed:", e); campaigns = { error: String(e && e.message) }; }
   if (event && event.cron === "campaigns") return { ran: true, campaigns };
+  // Who has an order open (migrations/0126): rows a day old go, on every hourly tick (the desktop program's runs too).
+  // One cheap statement; failing never stops the jobs below.
+  if (env.DB) try { await cleanUpOrderPresence(env.DB); }
+  catch (e) { console.error("Cleaning up who has orders open failed:", e); }
   // The desktop program has no cron: desktop/main.js calls this while it is open (a minute after it
   // opens, then every two hours). Of the jobs below only these apply there (no Stripe, no customer
   // uploads): carrier tracking with a Shippo key (both check functions also skip themselves while

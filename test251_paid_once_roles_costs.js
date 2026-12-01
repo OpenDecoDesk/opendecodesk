@@ -167,8 +167,10 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     toOrder: (await call({ action: "getBlanksToOrder", includeUnpaid: true }, as)).body,
     freeShip: (await call({ action: "freeShippingSuggestions", vendor: "Sample Vendor" }, as)).body,
   });
-  // The same answer, apart from when it was worked out.
-  const same = (a, b) => JSON.stringify(a, (k, v) => k === "generatedAt" ? undefined : v) === JSON.stringify(b, (k, v) => k === "generatedAt" ? undefined : v);
+  // The same answer, apart from when it was worked out — and Blanks to order's "Supplies running low", which goes only to
+  // a role that can read Supplies (the owner here, not these roles; test488 covers it).
+  const skip_ = (k, v) => k === "generatedAt" || k === "suppliesLow" ? undefined : v;
+  const same = (a, b) => JSON.stringify(a, skip_) === JSON.stringify(b, skip_);
   const btoRow = (body) => (((body.suppliers || [])[0] || { rows: [] }).rows || [])[0] || {};
   const L = await reads(looks), C = await reads(looksWithCosts), E = await reads(edits), A = await reads(null);
   const sizeM = (body) => ((((body.blanks || []).find(b => b.id === blankId) || {}).colors || [])[0] || { sizes: [] }).sizes.find(z => z.size === "M") || {};

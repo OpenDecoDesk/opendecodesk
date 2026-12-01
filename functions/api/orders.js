@@ -55,6 +55,7 @@ import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessTo
   shopAccessLimits } from "../_lib/db.js";
 import { readInvoiceWithAi } from "../_lib/invoiceAi.js";
 import { jsonResponse, featureOffResponse, signOrderToken, fetchWithTimeout } from "../_lib/http.js";
+import { isRealDay } from "../_lib/days.js";
 import {
   getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
   getProductsByOrg, getProductsByIds, priceLookups, productShipWeightOz, createProduct, updateProduct, setProductVisible,
@@ -200,7 +201,7 @@ import { expireCheckoutSession, createCheckoutSession, CHECKOUT_LINK_SECONDS, li
 
 const ORDER_ID_RE = /^[A-Za-z0-9\-]{1,64}$/;
 // ---- Phase 9 (migrations/0122) helpers: plain "YYYY-MM-DD" days (UTC arithmetic on the string, never the clock) ----
-const p9Day_ = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + "T00:00:00Z")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+const p9Day_ = (d) => isRealDay(d);
 const p9AddDays_ = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 // A capacity resource that is in use (switched off ones stay in the table, out of the plan).
 const p9Active_ = (r) => !!r && r.active !== 0 && r.active !== false;
@@ -1487,7 +1488,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (b.at) { const t = actionTime(b); return t.error ? t : { receivedAt: t.at }; }
     const d = String(b.date || "").trim();
     if (!d) return null;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T00:00:00Z"))) return { error: "Date must be YYYY-MM-DD" };
+    if (!isRealDay(d)) return { error: "Date must be YYYY-MM-DD" };
     const today = new Date().toISOString().slice(0, 10);
     if (d > today) return { error: "The date can't be in the future" };
     if (d < "2020-01-01") return { error: "That date is too far back" };
@@ -1528,6 +1529,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const raw = b && b[field];
     if (raw == null || raw === "") return null;
     const v = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(v) && !isRealDay(v.slice(0, 10))) return { error: "That date and time isn't valid." };
     const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v + "T12:00:00.000Z" : v);
     if (isNaN(d)) return { error: "That date and time isn't valid." };
     if (d.getTime() > Date.now() + 5 * 60000) return { error: "That's in the future — pick when it happened." };
@@ -2237,7 +2239,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     // The admin's own today (their time zone), so "this month" turns over at their midnight.
     const today = String(body.today || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+    if (!isRealDay(today)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
     // Only the blocks the page shows (the user's choice, Home's ⚙) are worked out; none named = all of them.
     // The business's money is a manager's (seesPricing_'s rule): staff get the order counts only, so nothing
     // else is worked out for them. The kept parts are the same for every role.
@@ -2271,7 +2273,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const dateFrom = String(body.dateFrom || "").trim();
     const dateTo   = String(body.dateTo   || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
 
@@ -2371,7 +2373,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const locked = await periodGuard(body); if (locked) return locked; }
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
     const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-    const ymd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(v + "T00:00:00Z"));
+    const ymd = (v) => isRealDay(String(v || ""));
     const recData = async (accountId, month) => jsonResponse({ status: "ok", ...(await getReconciliationData(env.DB, accountId, month)) });
     // Line-level changes are refused once that account-month is signed off.
     const lineGuard = async (lineId) => {
@@ -2661,7 +2663,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
-    const ymd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(v + "T00:00:00Z"));
+    const ymd = (v) => isRealDay(String(v || ""));
     const activeAccount = async (id) => { const a = id ? await getAccount(env.DB, id) : null; return a && a.active ? a : null; };
     const meta = async () => ({ accountTypes: ACCOUNT_TYPES, otherIncomeTypes: OTHER_INCOME_TYPES, defaults: await getMoneyDefaults(env.DB) });
 
@@ -2853,7 +2855,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
     { const locked = await periodGuard(body); if (locked) return locked; }
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
-    const ymd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(v + "T00:00:00Z"));
+    const ymd = (v) => isRealDay(String(v || ""));
     const pct = (v, lo) => Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= 100;
     const meta = { scheduleCLines: SCHEDULE_C_LINES, deductionTypes: DEDUCTION_TYPES, depreciationMethods: DEPRECIATION_METHODS, frequencies: RECURRING_FREQUENCIES };
     const today = await localToday(env);
@@ -3228,7 +3230,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
     const data = await getAccountantExport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z");
@@ -3241,7 +3243,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
     const data = await getTaxPacketExtras(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z");
@@ -3255,7 +3257,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim();
     const dateTo   = String(body.dateTo   || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
     const [rows, salesTax, refunds, taxReturn] = await Promise.all([
@@ -4134,13 +4136,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     let dueDate;
     if (body.dueDate !== undefined) {
       dueDate = String(body.dueDate || "");
-      if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return jsonResponse({ status: "error", message: "The due date isn't a date." }, 400);
+      if (dueDate && !isRealDay(dueDate)) return jsonResponse({ status: "error", message: "The due date isn't a date." }, 400);
     }
     // The date full payment must be received by to keep the rush date (migrations/0083): "" clears it.
     let payBy;
     if (requested && body.payBy !== undefined) {
       payBy = String(body.payBy || "");
-      if (payBy && (!/^\d{4}-\d{2}-\d{2}$/.test(payBy) || isNaN(Date.parse(payBy + "T12:00:00Z")))) return jsonResponse({ status: "error", message: "The 'payment received by' date isn't a date." }, 400);
+      if (payBy && !isRealDay(payBy)) return jsonResponse({ status: "error", message: "The 'payment received by' date isn't a date." }, 400);
       const due = dueDate !== undefined ? dueDate : (before.dueDate || "");
       if (payBy && due && payBy > due) return jsonResponse({ status: "error", message: "Payment has to be due on or before the due date — the 'payment received by' date is after it." }, 400);
     }
@@ -5434,7 +5436,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "giftCardTotals") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    const day = (v) => v == null || v === "" ? undefined : (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + "T12:00:00Z")) ? v : false);
+    const day = (v) => v == null || v === "" ? undefined : (isRealDay(v) ? v : false);
     const dateFrom = day(body.dateFrom), dateTo = day(body.dateTo);
     if (dateFrom === false || dateTo === false) return jsonResponse({ status: "error", message: "The dates must be YYYY-MM-DD." }, 400);
     // The range is whole days on the business's clock (Region time zone): from the first moment of dateFrom to the last of dateTo.
@@ -6526,7 +6528,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.taxExempt !== undefined) {
         const certificate = String(body.taxExemptCertificate || "").trim().slice(0, 100);
         const expires = String(body.taxExemptExpires || "").trim();
-        if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(expires)) {
+        if (expires && !isRealDay(expires)) {
           return jsonResponse({ status: "error", message: "Exemption expiry must be YYYY-MM-DD" }, 400);
         }
         if (body.taxExempt && !certificate) {
@@ -6601,7 +6603,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.taxExempt !== undefined) {
         const certificate = String(body.taxExemptCertificate || "").trim().slice(0, 100);
         const expires = String(body.taxExemptExpires || "").trim();
-        if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(expires)) {
+        if (expires && !isRealDay(expires)) {
           return jsonResponse({ status: "error", message: "Exemption expiry must be YYYY-MM-DD" }, 400);
         }
         if (body.taxExempt && !certificate) {
@@ -8391,7 +8393,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const maxQty = body.maxQty === "" || body.maxQty == null ? null : Number(body.maxQty);
       if (!org || !productIds.length) return jsonResponse({ status: "error", message: "Which products does the approval cover?" }, 400);
       if (!brandRuleFor_(await getBrandRules(env.DB), brand)) return jsonResponse({ status: "error", message: "That brand isn't on the brand rules list." }, 400);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(approvedOn) || approvedOn > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "Enter the date the supplier approved it (not in the future)." }, 400);
+      if (!isRealDay(approvedOn) || approvedOn > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "Enter the date the supplier approved it (not in the future)." }, 400);
       if (maxQty !== null && !(Number.isInteger(maxQty) && maxQty > 0 && maxQty <= 1000000)) return jsonResponse({ status: "error", message: "The approved quantity must be a whole number, or blank for any amount." }, 400);
       // The supplier's reply is required: a file already uploaded to the private receipts bucket (receipt.js).
       if (!/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(key)) return jsonResponse({ status: "error", message: "Attach the supplier's approval (a PDF of the email, or a picture of it)." }, 400);
@@ -8818,7 +8820,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const checkTransferSheet_ = async (b) => {
       const bad = (message, status = 400, extra = {}) => ({ error: jsonResponse({ status: "error", message, ...extra }, status) });
       const date = String(b.receivedAt || "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date + "T00:00:00Z"))) return bad("Date must be YYYY-MM-DD");
+      if (!isRealDay(date)) return bad("Date must be YYYY-MM-DD");
       const rows = Array.isArray(b.rows) ? b.rows : [];
       if (!rows.length) return bad("Add at least one row");
       const totalCents = Math.round((Number(b.total) || 0) * 100);
@@ -9863,7 +9865,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // one go — the same flow as Reconcile → Create… → Blank purchase.
       const bad = (message) => jsonResponse({ status: "error", message }, 400);
       const date = String(body.receivedAt || "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date + "T00:00:00Z"))) return bad("Date must be YYYY-MM-DD");
+      if (!isRealDay(date)) return bad("Date must be YYYY-MM-DD");
       if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future");
       const paidPersonally = body.paidPersonally === true;
       // Without Bookkeeping there are no accounts to pay from, and the R&D / personal parts (an
@@ -9903,7 +9905,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (lines.some(l => !(Number(l.unitCost) >= 0) || !Number.isInteger(Number(l.qty)) || Number(l.qty) > 10000)) {
         return jsonResponse({ status: "error", message: "Quantities must be whole numbers and costs zero or more" }, 400);
       }
-      const receivedAt = body.receivedAt && /^\d{4}-\d{2}-\d{2}$/.test(body.receivedAt) ? body.receivedAt + "T12:00:00.000Z" : undefined;
+      const receivedAt = body.receivedAt && isRealDay(body.receivedAt) ? body.receivedAt + "T12:00:00.000Z" : undefined;
       const vendor = String(body.vendor || "").trim(), vendorRef = String(body.vendorRef || "").trim();
       const vendorChargedTax = body.vendorChargedTax === true;
       const paidPersonally = body.paidPersonally === true;
@@ -9940,7 +9942,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: `Only ${sizeRow.quantity} on hand in that size` }, 400);
       let occurredAt;
       if (body.occurredAt) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(body.occurredAt)) return jsonResponse({ status: "error", message: "Date must be YYYY-MM-DD" }, 400);
+        if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Date must be YYYY-MM-DD" }, 400);
         if (body.occurredAt > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "The date can't be in the future" }, 400);
         occurredAt = body.occurredAt + "T12:00:00.000Z";
       }
@@ -10079,7 +10081,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "getInventoryReport") {
       const dateFrom = String(body.dateFrom || ""), dateTo = String(body.dateTo || "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+      if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
         return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
       }
       // Beginning inventory = end of the day before dateFrom; ending = end of dateTo.
@@ -10744,7 +10746,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     let dueChange;
     if ("dueDate" in body) {
       const d = String(body.dueDate || "").trim();
-      if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return jsonResponse({ status: "error", message: "Due date must be YYYY-MM-DD" }, 400);
+      if (d && !isRealDay(d)) return jsonResponse({ status: "error", message: "Due date must be YYYY-MM-DD" }, 400);
       if ((d || null) !== (order.dueDate || null)) dueChange = d || null;
     }
     if (!Object.keys(changes).length && dueChange === undefined) return jsonResponse({ status: "ok", order: orderCostsFor_([order])[0], changed: 0 });
@@ -10791,7 +10793,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
 
     const dateStr = String(body.date || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    if (!isRealDay(dateStr)) {
       return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
     }
     const parsed = new Date(dateStr + "T12:00:00Z");
@@ -10815,7 +10817,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
     const raw = body.dueDate == null ? "" : String(body.dueDate).trim();
-    if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
     const prev = await getOrderById(env.DB, orderId);
     if (!prev) return jsonResponse({ status: "error", message: "Order not found" }, 404);
     const dueDate = await setOrderDueDate(env.DB, orderId, raw || null);
@@ -10828,7 +10830,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const raw = body.dueDate == null ? "" : String(body.dueDate).trim();
-    if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
     const orderIds = Array.isArray(body.orderIds) ? [...new Set(body.orderIds.map(String).filter(id => ORDER_ID_RE.test(id)))] : [];
     if (!orderIds.length) return jsonResponse({ status: "error", message: "No valid orders selected" }, 400);
     if (orderIds.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${BULK_ORDERS_MAX})` }, 400);
@@ -11467,7 +11469,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.neededBy != null && body.neededBy !== "") {
     const d = String(body.neededBy);
     const today = new Date().toISOString().slice(0, 10), yearOut = new Date(Date.now() + 366 * 86400000).toISOString().slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T12:00:00Z")) || d < new Date(Date.now() - 86400000).toISOString().slice(0, 10) || d > yearOut) {
+    if (!isRealDay(d) || d < new Date(Date.now() - 86400000).toISOString().slice(0, 10) || d > yearOut) {
       return jsonResponse({ status: "error", message: "Please pick a 'needed by' date between today and a year from now." }, 400);
     }
     dueDate = d < today ? today : d;

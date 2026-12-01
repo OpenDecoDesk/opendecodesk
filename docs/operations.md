@@ -660,10 +660,13 @@ Times report shows stitches per run. It's part of the Run order and production f
 **A job ticket** is the printed work order that travels with the garments. **Print job ticket** is on an
 order's row on the Orders page and on every Run order card, for a role that can see order details
 (Production included). It prints one page per order, black on white: the shop, the customer, when it was
-placed, the due date and **RUSH** when it is one, with the order number as a barcode. Then each line: the
-product and colour, the sizes and how many of each, the decorations by location — design name, stitch
-count and thread colours when they are known — "customer's own garment" for contract work, any
-personalization, a barcode for that line, and boxes to tick by hand: Blanks, Decorated, QA, Packed.
+placed, the due date and **RUSH** when it is one, with the order number as a barcode. Then each line: its
+name, size and colour ("Club Tee · M · Navy", leaving out a part the line doesn't have; a line split into
+several sizes keeps them in its sizes table instead), the sizes and how many of each, the decorations by
+location — design name, stitch count and thread colours when they are known — "customer's own garment" for
+contract work, any personalization, a barcode for that line, and boxes to tick by hand: Blanks, Decorated,
+QA, Packed. The Run order's cards (embroidery, DTF and the other types) and the Capacity calendar's jobs name
+a line the same way.
 
 **Many tickets at once.** On the Orders page, tick the orders (or Select all) and click **Print job
 tickets (N)** in the bar that appears; N counts the ticked orders that have something to make, and orders
@@ -736,7 +739,8 @@ them.
 
 **What the page shows.** A grid of people, then machines, by day (Monday to Sunday, with the previous and
 next week), each cell "booked / available" chunks with a bar — red when more is booked than there is.
-Below it, the jobs in plan order: the order (click to open it), customer, product, type, pieces, people
+Below it, the jobs in plan order: the order (click to open it), customer, product (with the line's size and
+garment colour, "Club Tee · M · Navy"), type, pieces, people
 and machine time in chunks and minutes, the planned days and the due date. A job that finishes after its
 due date is flagged **LATE**. One that doesn't fit says "Not enough time in the next 6 weeks", and a type
 no machine does gives a warning ("No machine set up for" that type) while its people time is still

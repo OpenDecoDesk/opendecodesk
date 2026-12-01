@@ -161,6 +161,8 @@ test("The data: Chicago business time, DTF on, a shop with a DTF cap, paid order
   const withUnpaid = await api("getCapacityPlan", { includeUnpaid: true });
   expect(withUnpaid.includeUnpaid).toBe(true);
   expect(withUnpaid.jobs.find(j => j.orderId === D.o.unpaid)).toMatchObject({ cleared: false, type: "dtf", qty: 10, dueDate: D.due.unpaid });
+  // Each job carries its line's size and garment color (phase 13): a cap sold with no size and no options has neither.
+  expect(plan.jobs.find(j => j.orderId === D.o.c)).toMatchObject({ productName: "Club Cap " + TAG, size: "", garmentColor: "" });
 });
 
 // ---- Global settings → Scheduling ----------------------------------------------------------------------------------
@@ -204,6 +206,8 @@ test("Global settings → Scheduling: no ship day is refused; the chunk at 20 th
   await showEveryJob(page);
   let row = cellsOf(jobRow(page, D.o.c));
   expect((await row).slice(4, 7)).toEqual(["10", "2 chunks 40 min", "1 chunk 20 min"]);
+  // The Product cell is "Name · Size · Color" with the empty parts left out: this cap has neither, so just its name.
+  expect((await row)[2]).toBe("Club Cap " + TAG);
 
   // Back to 15 through the page: the boxes show what was saved.
   await openScheduling(page);

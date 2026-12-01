@@ -74,7 +74,7 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
     ok("all six new tables are there, empty", NEW_TABLES.every(t => one(old, `SELECT count(*) AS n FROM ${t}`).n === 0));
     const sql = read("migrations/0122_shop_floor.sql");
     ok("the migration only adds: it drops, renames, rebuilds and updates nothing", !/\b(DROP|RENAME|UPDATE|DELETE)\b/i.test(sql.replace(/^--.*$/gm, "")));
-    ok("the migration list ships it, right before 0123 (phase 10), 0124 (phase 12) and 0125", (() => { const m = read("functions/_lib/migrationList.js").match(/"\d{4}_[^"]+\.sql"/g); return m[m.length - 4] === '"0122_shop_floor.sql"' && m[m.length - 3] === '"0123_shops_tax_home.sql"' && m[m.length - 2] === '"0124_board_views.sql"' && m[m.length - 1] === '"0125_board_unpaid_label.sql"'; })());
+    ok("the migration list ships it, right before 0123 (phase 10), 0124 (phase 12) and 0125", (() => { const m = read("functions/_lib/migrationList.js").match(/"\d{4}_[^"]+\.sql"/g), i = m.indexOf('"0122_shop_floor.sql"'); return i >= 0 && m[i + 1] === '"0123_shops_tax_home.sql"' && m[i + 2] === '"0124_board_views.sql"' && m[i + 3] === '"0125_board_unpaid_label.sql"'; })());
     ok("the file it names is in the migrations folder", migrationFiles.includes("0122_shop_floor.sql"));
     ok("it is the only migration numbered 0122", migrationFiles.filter(f => f.startsWith("0122_")).length === 1);
   }
@@ -92,7 +92,8 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
     supply_usage: { id: ["INTEGER", 0, null], supplyId: ["INTEGER", 1, null], decorationType: ["TEXT", 1, "''"], productId: ["TEXT", 1, "''"],
       perPiece: ["REAL", 1, "0"], per1000Stitches: ["REAL", 1, "0"] },
     supply_movements: { id: ["INTEGER", 0, null], supplyId: ["INTEGER", 1, null], kind: ["TEXT", 1, null], qty: ["REAL", 1, null], unitCostCents: ["INTEGER", 1, "0"],
-      orderId: ["TEXT", 0, null], itemId: ["INTEGER", 0, null], note: ["TEXT", 1, "''"], at: ["TEXT", 1, null], by: ["TEXT", 1, "''"], voidedAt: ["TEXT", 0, null] },
+      orderId: ["TEXT", 0, null], itemId: ["INTEGER", 0, null], note: ["TEXT", 1, "''"], at: ["TEXT", 1, null], by: ["TEXT", 1, "''"], voidedAt: ["TEXT", 0, null],
+      finishedMovementId: ["INTEGER", 0, null] },   // migrations/0125 (phase 13)
     time_entries: { id: ["INTEGER", 0, null], userId: ["INTEGER", 1, null], kind: ["TEXT", 1, null], startedAt: ["TEXT", 1, null], endedAt: ["TEXT", 0, null],
       orderId: ["TEXT", 0, null], itemId: ["INTEGER", 0, null], runId: ["INTEGER", 0, null], rateCents: ["INTEGER", 0, null], note: ["TEXT", 1, "''"],
       editedBy: ["TEXT", 1, "''"], voidedAt: ["TEXT", 0, null] },
@@ -178,7 +179,8 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
   }
   {
     const m = built.migrations, s = built["schema.sql"];
-    const tableSql = (d1, t) => squash(one(d1, `SELECT sql FROM sqlite_master WHERE name = '${t}'`).sql);
+    // A column added later (ALTER TABLE … ADD COLUMN, as migrations/0125 does) is written ", col TYPE)" on the table's last line.
+    const tableSql = (d1, t) => squash(one(d1, `SELECT sql FROM sqlite_master WHERE name = '${t}'`).sql).replace(/\s*([,()])\s*/g, "$1");
     ok("the six new tables are written the same in both", NEW_TABLES.every(t => tableSql(m, t) === tableSql(s, t)));
     ok("the five new indexes are written the same in both", NEW_INDEXES.every(n => tableSql(m, n) === tableSql(s, n)));
     const colSql = (d1, t, c) => (squash(one(d1, `SELECT sql FROM sqlite_master WHERE name = '${t}'`).sql).match(new RegExp(c + " INTEGER[^,)]*(?:\\([^)]*\\))?[^,]*")) || [""])[0].replace(/\s*--.*$/, "").replace(/\)$/, "");

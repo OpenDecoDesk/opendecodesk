@@ -228,10 +228,10 @@
           <thead><tr><th>When</th><th>What</th><th class="cust-num">Qty</th>${costs ? `<th class="cust-num">Unit cost</th>` : ""}<th>Order</th><th>Note</th><th>By</th>${canEdit ? "<th></th>" : ""}</tr></thead>
           <tbody>${rows.map((m, i) => `<tr class="${m.voidedAt ? "cust-row-archived" : ""}">
             <td>${escapeHtml(adminDateTime_(m.at, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }))}</td>
-            <td>${escapeHtml(MOVE[m.kind] || m.kind || "")}${m.voidedAt ? ` <span class="cust-tag">Void</span>` : ""}</td>
+            <td>${escapeHtml(MOVE[m.kind] || m.kind || "")}${m.voidedAt ? ` <span class="cust-tag">${m.finishedMovementId ? "Given back" : "Void"}</span>` : ""}</td>
             <td class="cust-num${Number(m.qty) < 0 ? " sr-negn" : ""}">${Number(m.qty) > 0 ? "+" : ""}${escapeHtml(qty(m.qty))}</td>
             ${costs ? `<td class="cust-num">${m.unitCostCents ? money(m.unitCostCents) : "—"}</td>` : ""}
-            <td>${m.orderId ? `<span class="mono">${escapeHtml(m.orderId)}</span>` : "—"}</td>
+            <td>${m.orderId ? `<span class="mono">${escapeHtml(m.orderId)}</span>` : m.finishedMovementId ? "Made for stock" : "—"}</td>
             <td>${escapeHtml(m.note || "")}</td>
             <td>${escapeHtml(m.by || "")}</td>
             ${canEdit ? `<td>${m.voidedAt ? "" : `<button type="button" class="admin-btn admin-btn-sm admin-btn-danger" data-sup-void="${i}" data-need="${FN}:edit">Void</button>`}</td>` : ""}

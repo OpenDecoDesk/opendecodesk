@@ -52,7 +52,12 @@ const ADMIN_ACTIONS_ = {
   showDownloadsModal_(){ showDownloadsModal_(this.dataset.org,this.dataset.order); },
   resendDownloadsNow_(){ resendDownloadsNow_(this.dataset.org,this.dataset.order); },
   showRushFeeModal_(){ showRushFeeModal_(this.dataset.org,this.dataset.order); },
-  markOrderPaid(){ markOrderPaid(this.dataset.org, this.dataset.order); },
+  // From the board's card menu: ask first when someone else is editing the order (admin-board-moves.js askIfEditing).
+  async markOrderPaid(){
+    const org = this.dataset.org, order = this.dataset.order, bm = window.__boardMoves;
+    if (this.closest && this.closest(".bd-menu") && bm && typeof bm.askIfEditing === "function" && !(await bm.askIfEditing(org, order))) return;
+    markOrderPaid(org, order);
+  },
   setPayOnDelivery_(){ setPayOnDelivery_(this.dataset.org, this.dataset.order, this.dataset.on === "1"); },
   // Net 30 terms and customer-supplied garments (migrations/0121).
   showOrderTerms_(){ showOrderTerms_(this.dataset.org, this.dataset.order); },
@@ -8618,6 +8623,8 @@ async function showOrderDates_(orgId, orderId){
         max="${localDateTime_(Date.now() + 60000)}" ${off} style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
         ${fixed ? "" : `<button type="button" class="od-clear" data-col="${col}" title="Clear — not done" aria-label="Clear ${escapeHtml(label)} — not done" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button>`}</td></tr>`;
   };
+  // Others see "<name> is looking" on the order's board card while this window is open (touchOrderPresence).
+  const presence = orderPresence_(orderId, "viewing");
   const { ov, close } = inventoryModal_(`Dates — ${escapeHtml(orderId)}`, `
     <div style="font-size:12px;color:#666;margin-bottom:8px;">When each step happened, in your time. Change any of them (empty = not done yet). Dates have to stay in order, and the order date and Manufactured can't move into or out of a closed month.</div>
     <table style="border-collapse:collapse;">${ORDER_DATE_ROWS_.filter(([c]) => c !== "readyForPickupAt" || o.readyForPickupAt).map(([c, l]) => row(c, c === "deliveredAt" && o.pickup ? "Picked up" : l)).join("")}
@@ -8626,7 +8633,7 @@ async function showOrderDates_(orgId, orderId){
       <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Paid</td><td style="padding:5px 0;font-size:13px;color:#555;">${o.paidAt ? escapeHtml(adminDateTime_(o.paidAt)) : "—"} <span style="font-size:12px;color:var(--ink-soft);">(each payment's own date — Payments…)</span></td></tr>
     </table>
     <div id="odErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="odCancel">Cancel</button><button data-need="orders.details:edit" type="button" class="admin-btn" id="odSave">Save</button></div>`, 520, { guard: true });
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="odCancel">Cancel</button><button data-need="orders.details:edit" type="button" class="admin-btn" id="odSave">Save</button></div>`, 520, { guard: true, onGone: presence.stop });
   ov.querySelectorAll(".od-clear").forEach(b => b.onclick = () => { ov.querySelector(`.od-input[data-col="${b.dataset.col}"]`).value = ""; });
   ov.querySelector(".od-due-clear").onclick = () => { ov.querySelector(".od-due").value = ""; };
   ov.querySelector("#odCancel").onclick = close;
@@ -19797,7 +19804,7 @@ function inventoryModal_(title, bodyHtml, width, opts){
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:0 0 14px;"><h3 data-dialog-title style="margin:0;font-size:16px;font-weight:700;">${title}</h3>
     <button type="button" data-modal-close aria-label="Close" title="Close" style="background:none;border:none;font-size:20px;line-height:1;cursor:pointer;color:#666;padding:0 2px;">✕</button></div>${bodyHtml}</div>`;
   let release = null, dirty = false, asking = false;
-  const close = () => { ov.remove(); if (release) release(); };
+  const close = () => { ov.remove(); if (release) release(); if (opts.onGone) opts.onGone(); };
   const dismiss = async () => {
     if (asking || !ov.isConnected || (opts.canClose && !opts.canClose())) return;
     if (opts.guard && dirty) {
@@ -21312,6 +21319,35 @@ function blanksToOrderTotals_(report, useStock, includeRestock = true, edits = n
   }).filter(s => s.shown.length);
   return { suppliers, grandCost: Math.round(grandCost * 100) / 100, grandQty, covered };
 }
+// Blanks to order → "Supplies running low" (phase 13): the active supplies at or under their reorder level, as the server
+// sends them (only while Supplies stock is on and to a role that can read Supplies), with what to buy to get back to the
+// reorder level. Nothing low: no section.
+const SUPPLY_KIND_LABELS_ = { backing: "Backing", bobbin: "Bobbins", needle: "Needles", thread: "Thread", ink: "Ink", film: "Film", powder: "Powder", other: "Other" };
+function suppliesLowHtml_(list){
+  const low = (Array.isArray(list) ? list : []).filter(s => s && s.low !== false);
+  if (!low.length) return "";
+  // Quantities may be fractions (yards, ounces): up to 3 decimals, no trailing zeros (as on the Supplies page).
+  const qty = (v) => { const n = Number(v) || 0; return String(Math.round(n * 1000) / 1000).replace(/^-/, "\u2212"); };
+  const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;", td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
+  const num = "text-align:right;white-space:nowrap;";
+  return `
+      <div id="btoSuppliesLow" style="margin-top:18px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
+          <h2 style="margin:0;font-size:17px;">Supplies running low</h2>
+          <a href="#supplies" class="bto-supplies-link" style="font-size:13px;">Open Supplies</a>
+        </div>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
+          <thead><tr><th style="${th}">Supply</th><th style="${th}">Kind</th><th style="${th}${num}">On hand</th><th style="${th}${num}">Reorder at</th><th style="${th}${num}">To buy</th></tr></thead>
+          <tbody>${low.map(s => {
+            const unit = escapeHtml(s.unit || "each"), reorder = s.reorderLevel == null ? null : Number(s.reorderLevel);
+            const buy = reorder == null ? 0 : Math.max(0, Math.round((reorder - (Number(s.quantity) || 0)) * 10000) / 10000);
+            return `<tr class="bto-supply" data-id="${Number(s.id) || 0}"><td style="${td}">${escapeHtml(s.name || "")}</td><td style="${td}">${escapeHtml(SUPPLY_KIND_LABELS_[s.kind] || s.kind || "Other")}</td>
+            <td style="${td}${num}">${qty(s.quantity)} ${unit}</td><td style="${td}${num}">${reorder == null ? "—" : qty(reorder) + " " + unit}</td>
+            <td class="bto-supply-buy" style="${td}${num}font-weight:700;">${qty(buy)} ${unit}</td></tr>`;
+          }).join("")}</tbody>
+        </table></div>
+      </div>`;
+}
 async function renderBlanksToOrder(app){
   adminSetHash("blankorder");
   document.title = adminTitle_("Blanks to order");
@@ -21397,6 +21433,7 @@ async function renderBlanksToOrder(app){
           <span>${t.suppliers.length} supplier${t.suppliers.length === 1 ? "" : "s"} · ${t.grandQty} piece${t.grandQty === 1 ? "" : "s"}</span>${costs ? `<strong>Total ${money(t.grandCost)}</strong>` : ""}</div>`
         : `<div class="admin-empty">Nothing to order${(report.suppliers || []).length ? " — stock on hand covers every open order." : report.unpaidPieces ? " for paid orders." : " — no open order is waiting on blanks."}</div>`}
       ${unlinkedHtml}
+      ${suppliesLowHtml_(report.suppliesLow)}
       ${restockOrdersHtml_(report.restockOrders)}
       ${supplier && (supplier.orders.length || supplier.connections.length) ? supplierOrdersHtml_(supplier.orders) : ""}`;
     body.querySelectorAll(".bto-order").forEach(b => b.onclick = () => {
@@ -29599,10 +29636,12 @@ function runCardLinks_(c){
     : `<button type="button" class="ro-link-btn ro-ticket-btn" ${ids} data-need="orders.details:read" data-admin-action="printJobTicket_">Print job ticket</button>`;
   return open || ticket ? `<div class="ro-links">${open}${open && ticket ? `<span aria-hidden="true">·</span>` : ""}${ticket}</div>` : "";
 }
+// A line as the shop reads it on the floor: "Name · Size · Color", leaving out the parts that are empty.
+const lineLabel_ = (name, size, color) => [name, size, color].filter(Boolean).join(" · ");
 const runCardHead_ = (c, type, off) => `<div style="font-weight:700;">${runTypeChip_(type, off)} ${escapeHtml(c.orgName)} · ${escapeHtml(c.customerName)} · Qty ${c.qty}</div>
       ${runCardLinks_(c)}
       ${dueBadge_(c.dueDate) ? `<div style="margin:2px 0;">${dueBadge_(c.dueDate)}</div>` : ""}
-      <div style="font-size:13px;color:#666;margin:2px 0 6px;">${escapeHtml(c.itemName)}${c.itemSize ? " (" + escapeHtml(c.itemSize) + ")" : ""}${c.garmentColor ? " · " + escapeHtml(c.garmentColor) : ""} · Blank: ${c.blank ? escapeHtml(c.blank.name + (c.blank.color ? " / " + c.blank.color : "")) : "— none linked —"}</div>`;
+      <div style="font-size:13px;color:#666;margin:2px 0 6px;">${escapeHtml(lineLabel_(c.itemName, c.itemSize, c.garmentColor))} · Blank: ${c.blank ? escapeHtml(c.blank.name + (c.blank.color ? " / " + c.blank.color : "")) : "— none linked —"}</div>`;
 const runEmbNote_ = (c) => c.hasEmbroidery ? `<div class="rt-emb" style="font-size:12px;margin-bottom:8px;color:${c.embroideryDone ? "#166534" : "#555"};">Also embroidered — ${c.embroideryDone ? "✓ embroidery done" : "embroidery still to run (its Embroidery card is on this page)"}. Marking this ${c.type ? "decoration done" : "transfers applied"} here doesn't make the piece; finishing the embroidery does.</div>` : "";
 // A DTF card (the old Run Transfer Sheets card): ready = blank in hand and transfers in stock or marked received.
 function runDtfCardHtml_(c, ready, off){
@@ -31939,7 +31978,7 @@ async function renderRunOrder(app, opts){
             ${stepCount > 1 ? `<div style="font-size:12px;font-weight:700;color:#2c6b2f;text-transform:uppercase;letter-spacing:.04em;">Hooping ${stepNo} of ${stepCount} · ${escapeHtml(step.label)}</div>` : ""}
             <div style="font-weight:700;font-size:16px;">${escapeHtml(step.designName || (step.designId ? "" : "No design linked") || "No design linked")}</div>
             ${step.staleDesign ? `<div style="font-size:13px;font-weight:600;color:#92400e;background:#fef3c7;border:1px solid #f59e0b;border-radius:5px;padding:4px 8px;margin-top:4px;">⚠ ${escapeHtml(step.staleDesign)}</div>` : ""}
-            <div style="font-size:13px;color:#666;margin-top:2px;">${escapeHtml(job.orgName)} · ${escapeHtml(job.customerName)}${pieceLabel} · ${escapeHtml(job.itemName)}${job.itemSize ? " (" + escapeHtml(job.itemSize) + ")" : ""}</div>
+            <div style="font-size:13px;color:#666;margin-top:2px;">${escapeHtml(job.orgName)} · ${escapeHtml(job.customerName)}${pieceLabel} · ${escapeHtml(lineLabel_(job.itemName, job.itemSize, job.garmentColor))}</div>
             ${dueBadge_(job.dueDate) ? `<div>${dueBadge_(job.dueDate)}</div>` : ""}
             ${job.activeItemCount > 1 ? `<div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">+${job.activeItemCount - 1} more item${job.activeItemCount - 1 === 1 ? "" : "s"} on this order</div>` : ""}
             ${runCardLinks_(job)}
@@ -32273,7 +32312,7 @@ function wireRunOrderHandlers_(body, queue){
   body.querySelectorAll(".run-upload-item-design-btn").forEach(btn => btn.onclick = () => {
     const card = cardFor_(btn); if (!card) return;
     showDesignVersionUploadModal_(null, () => rerender_(), { itemId: card.job.itemId, threads: window._roCtx.threads, location: btn.dataset.designLoc || "",
-      title: `Order design — ${card.job.orderId} · ${card.job.itemName}${card.job.itemSize ? " (" + card.job.itemSize + ")" : ""}${btn.dataset.designLoc ? " · " + btn.dataset.designLabel : ""}` });
+      title: `Order design — ${card.job.orderId} · ${lineLabel_(card.job.itemName, card.job.itemSize, card.job.garmentColor)}${btn.dataset.designLoc ? " · " + btn.dataset.designLabel : ""}` });
   });
 }
 
@@ -32607,6 +32646,25 @@ async function loadMachineFileList_(machine, opts){
   });
 }
 
+// ---- Who has an order open (migrations/0126) -------------------------------------------------------------------
+// An order window says so when it opens (mode 'editing' for Edit items, 'viewing' for Dates…), again every 60 seconds
+// while it stays open, and 'none' when it closes; the board shows it on the order's card to everyone else (db.js
+// getBoardOrders openBy). Quiet: it never asks to sign in, and a failure shows nothing. Returns { stop } (safe twice).
+const ORDER_PRESENCE_MS_ = 60000;
+function orderPresence_(orderId, mode){
+  const send = (m) => {
+    if(!adminKey || !orderId) return;
+    try{
+      const p = fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: m === "none",
+        body: JSON.stringify({ action: "touchOrderPresence", orderId: String(orderId), mode: m, key: adminKey }) });
+      if(p && typeof p.catch === "function") p.catch(() => {});
+    }catch(e){ /* quiet */ }
+  };
+  send(mode);
+  let timer = setInterval(() => send(mode), ORDER_PRESENCE_MS_);
+  return { stop(){ if(timer === null) return; clearInterval(timer); timer = null; send("none"); } };
+}
+
 // ---- Order item editing --------------------------------------------------------
 
 async function editOrder(orgId, orderId){
@@ -32635,7 +32693,11 @@ async function editOrder(orgId, orderId){
     try{ const g = await hoopApi_({ action: "listGraphics", org: orgId }); graphics = g.graphics || []; tiersCents = g.tiersCents || {}; }catch(e){}
   }
 
-  const result = await showEditOrderModal(order, products, { graphics, tiersCents });
+  // Others see "<name> is editing" on the order's board card while Edit items is open (touchOrderPresence).
+  const presence = orderPresence_(orderId, "editing");
+  let result;
+  try{ result = await showEditOrderModal(order, products, { graphics, tiersCents }); }
+  finally{ presence.stop(); }
   if(!result) return;
 
   if(!adminKey) adminKey = (await adminLogin()) || "";

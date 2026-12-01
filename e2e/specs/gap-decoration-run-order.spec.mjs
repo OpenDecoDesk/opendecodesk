@@ -212,7 +212,7 @@ test("Run order: type buttons with counts, Order by, the card, Start then Mark m
   for (const w of [S.a.customer, S.b.customer, S.c.customer]) await expect(cardOf(page, w)).toHaveCount(1);
   await expect(cardOf(page, S.a.customer).locator(".ro-chip")).toHaveText("Screen print");
   await expect(cardOf(page, S.c.customer).locator(".ro-chip")).toHaveText("DTF");
-  await expect(cardOf(page, S.a.customer)).toContainText(S.productName + " (OSFA)");
+  await expect(cardOf(page, S.a.customer)).toContainText(S.productName + " · OSFA");
   await expect(cardOf(page, S.a.customer)).toContainText("Qty 1");
 
   // Screen print only.

@@ -55,6 +55,7 @@ import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessTo
   shopAccessLimits } from "../_lib/db.js";
 import { readInvoiceWithAi } from "../_lib/invoiceAi.js";
 import { jsonResponse, featureOffResponse, signOrderToken, fetchWithTimeout } from "../_lib/http.js";
+import { isRealDay } from "../_lib/days.js";
 import {
   getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
   getProductsByOrg, getProductsByIds, priceLookups, productShipWeightOz, createProduct, updateProduct, setProductVisible,
@@ -138,7 +139,7 @@ import {
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
   nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
   voidOrder, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
-  orderMonth, itemOrderMonth, paymentMonth, movementMonth, getCashReport, getAccountantExport, getTaxPacketExtras,
+  orderMonth, itemOrderMonth, paymentMonth, movementMonth, getCashReport, businessRange_, termsZone_, getAccountantExport, getTaxPacketExtras,
   bumpCatalogVersion, listStockPurchases,
   getAccountRegister, getReceiptRecords, receiptTargets, getRecordReceipt, setReceiptFile, receiptAccountBlockers, setReceiptAccount,
   lineQty, QTY_MESSAGE, zipStates, SHIPPING_QUOTE_PENDING, byId_,
@@ -190,7 +191,7 @@ import { planCapacity, estimateShipDate, normalizeCapacitySettings } from "../_l
 // The Orders board (phase 12, migrations/0124): its cards, views and the narrow Undo. db.js reads; board.js checks a
 // view and places a card in a column; boardViews.js holds the built-in views (db.js can't import either).
 import { getBoardOrders, listBoardViews, getBoardView, saveBoardView, deleteBoardView, setBoardViewRoles, resetBoardView, getRecentStageChanges,
-  stageAlreadyDone_, listRoles } from "../_lib/db.js";
+  stageAlreadyDone_, listRoles, touchOrderPresence } from "../_lib/db.js";
 import { cleanBoardView, boardColumnOf, boardClosedWindow, BOARD_CLOSED_DAYS, BOARD_UNDO_MINUTES, UNDOABLE_STAGES } from "../_lib/board.js";
 import { BOARD_DEFAULT_VIEWS } from "../_lib/boardViews.js";
 import { DEFAULT_ROLES } from "../_lib/permissions.js";
@@ -200,7 +201,7 @@ import { expireCheckoutSession, createCheckoutSession, CHECKOUT_LINK_SECONDS, li
 
 const ORDER_ID_RE = /^[A-Za-z0-9\-]{1,64}$/;
 // ---- Phase 9 (migrations/0122) helpers: plain "YYYY-MM-DD" days (UTC arithmetic on the string, never the clock) ----
-const p9Day_ = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + "T00:00:00Z")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+const p9Day_ = (d) => isRealDay(d);
 const p9AddDays_ = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 // A capacity resource that is in use (switched off ones stay in the table, out of the plan).
 const p9Active_ = (r) => !!r && r.active !== 0 && r.active !== false;
@@ -1479,7 +1480,10 @@ async function handleOrdersPost_(context, listBefore = null) {
   // be — so nothing irreversible ever happens without a record of it.
   // Closed (filed) months are locked: any action that would change a closed
   // month's numbers is refused until the month is reopened (Reports → Periods & export).
-  const nowMonth = () => monthOf(new Date().toISOString());
+  // A month is the business's (its Region's zone, else UTC): a payment at 11 pm on the 31st there is in that month.
+  const nowMonth = (tz) => monthOf(new Date().toISOString(), tz);
+  // The business's zone for those months (db.js termsZone_, which reads it safely); UTC ("") if it can't be had at all.
+  const bizZone_ = async () => { try { return await termsZone_(env.DB); } catch (e) { return ""; } };
   // Optional "date received" (YYYY-MM-DD) on a payment: noon UTC that day, or
   // now if it's today. Null = not given; {error} = invalid.
   const paymentDate = (b) => {
@@ -1487,7 +1491,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (b.at) { const t = actionTime(b); return t.error ? t : { receivedAt: t.at }; }
     const d = String(b.date || "").trim();
     if (!d) return null;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T00:00:00Z"))) return { error: "Enter a date like 2026-12-31." };
+    if (!isRealDay(d)) return { error: "Enter a date like 2026-12-31." };
     const today = new Date().toISOString().slice(0, 10);
     if (d > today) return { error: "The date can't be in the future." };
     if (d < "2020-01-01") return { error: "That date is too far back." };
@@ -1528,6 +1532,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const raw = b && b[field];
     if (raw == null || raw === "") return null;
     const v = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(v) && !isRealDay(v.slice(0, 10))) return { error: "That date and time isn't valid." };
     const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v + "T12:00:00.000Z" : v);
     if (isNaN(d)) return { error: "That date and time isn't valid." };
     if (d.getTime() > Date.now() + 5 * 60000) return { error: "That's in the future — pick when it happened." };
@@ -1535,19 +1540,19 @@ async function handleOrdersPost_(context, listBefore = null) {
     return { at: d.toISOString() };
   };
   const periodGuard = async (b) => {
-    const months = [];
+    const months = [], tz = await bizZone_();
     const a = b.action;
-    if (["addPayment", "recordRefund", "markPaidManual", "createLocalSale", "createTestTransaction", "convertEstimate", "redeemGiftCard", "refundToGiftCard"].includes(a)) months.push(nowMonth());
+    if (["addPayment", "recordRefund", "markPaidManual", "createLocalSale", "createTestTransaction", "convertEstimate", "redeemGiftCard", "refundToGiftCard"].includes(a)) months.push(nowMonth(tz));
     // A cancelled line's refund paid back other than by card goes into the ledger, dated when it was refunded.
-    if (a === "setLineItemRefund" && b.method && String(b.method).toLowerCase() !== "card") { const t = actionTime(b); months.push(t && t.at ? t.at.slice(0, 7) : nowMonth()); }
+    if (a === "setLineItemRefund" && b.method && String(b.method).toLowerCase() !== "card") { const t = actionTime(b); months.push(t && t.at ? monthOf(t.at, tz) : nowMonth(tz)); }
     // A local sale dated into a closed month changes that month's sales (it was only checked against this month).
     if (a === "createLocalSale" && /^\d{4}-\d{2}-\d{2}/.test(String(b.placedAt || ""))) months.push(String(b.placedAt).slice(0, 7));
     // Making things after the fact dates their blank use (cost of goods) in the month chosen.
-    if (["setFulfillmentStage", "bulkSetFulfillmentStage"].includes(a) && b.stage === "manufactured" && b.at) { const t = actionTime(b); if (t && t.at) months.push(t.at.slice(0, 7)); }
-    if (["cancelLineItem", "bulkCancelLineItems", "markHoopingDone", "makeTransferLine", "makeDecoratedLine"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(t.at.slice(0, 7)); }
+    if (["setFulfillmentStage", "bulkSetFulfillmentStage"].includes(a) && b.stage === "manufactured" && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
+    if (["cancelLineItem", "bulkCancelLineItems", "markHoopingDone", "makeTransferLine", "makeDecoratedLine"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (["addPayment", "recordRefund", "setPaymentDate"].includes(a) && /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ""))) months.push(String(b.date).slice(0, 7));
     // A payment / Mark as paid / count correction / transfer write-off dated with a date and time (2026-10).
-    if (["addPayment", "recordRefund", "setPaymentDate", "markPaidManual", "setReadyToShipQty", "countBlankStock", "countTransferStock"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(t.at.slice(0, 7)); }
+    if (["addPayment", "recordRefund", "setPaymentDate", "markPaidManual", "setReadyToShipQty", "countBlankStock", "countTransferStock"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (a === "setPaymentDate" && b.paymentId) months.push(await paymentMonth(env.DB, b.paymentId));
     if (a === "saveExpense" && b.expense && /^\d{4}-\d{2}-\d{2}$/.test(String(b.expense.date || ""))) months.push(String(b.expense.date).slice(0, 7));
     // Outside digitizing (migrations/0118): "Record the cost as an expense" books an expense dated when it came back
@@ -1589,7 +1594,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(String(b.receivedAt || ""))) months.push(String(b.receivedAt).slice(0, 7));
     }
     // Finished stock (migrations/0060): Make for stock by its date; a void by the entry's month.
-    if (a === "makeForStock" && b.occurredAt) { const t = actionTime(b, "occurredAt"); if (t && t.at) months.push(t.at.slice(0, 7)); }
+    if (a === "makeForStock" && b.occurredAt) { const t = actionTime(b, "occurredAt"); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (a === "voidFinishedGoodsMovement" && b.movementId) {
       const r = await env.DB.prepare("SELECT occurredAt FROM finished_goods_movements WHERE id=?").bind(Number(b.movementId)).first().catch(() => null);
       if (r) months.push(String(r.occurredAt).slice(0, 7));
@@ -1980,8 +1985,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const days = Number.isInteger(body.closedDays) ? Math.min(90, Math.max(0, body.closedDays)) : BOARD_CLOSED_DAYS;
     const closed = view ? boardClosedWindow(view.definition, { showCancelled }) : { completed: days, cancelled: showCancelled ? days || BOARD_CLOSED_DAYS : 0 };
     const money = can_("orders.payments", "read");
+    // Who else has each order open (migrations/0127): `openBy` on each card, never the caller.
+    const me = typeof adminUser === "function" ? adminUser(request) : null;
+    const presence = { userId: me && me.id != null ? me.id : null };
     const [got, orgs] = await Promise.all([
-      getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null, completedDays: closed.completed, cancelledDays: closed.cancelled, money }),
+      getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null, completedDays: closed.completed, cancelledDays: closed.cancelled, money, presence }),
       getAllOrgs(env.DB)]);
     if (got.error) return jsonResponse({ status: "error", message: got.error, notReady: true }, 409);
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name || o.orgId]));
@@ -2005,6 +2013,24 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules,
       ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
+  }
+
+  // ---- touchOrderPresence — "I have this order open" (migrations/0127) ----
+  // { orderId, mode: 'viewing' | 'editing' | 'none' } → { ok: true }. Sent by an order window when it opens, every 60
+  // seconds while it is open, and with 'none' when it closes; the board shows it on the card to everyone else. Any role
+  // that can read orders may send it. Who it is comes from the session, never from the body. One cheap statement
+  // (db.js touchOrderPresence skips a write that would say the same thing again within 20 seconds).
+  if (body.action === "touchOrderPresence") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const orderId = typeof body.orderId === "string" ? body.orderId.trim() : "";
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!["viewing", "editing", "none"].includes(body.mode)) return jsonResponse({ status: "error", message: "Mode must be viewing, editing or none." }, 400);
+    const u = typeof adminUser === "function" ? adminUser(request) : null;
+    if (!u || u.id == null) return jsonResponse({ status: "ok", ok: true });   // no user to name: nothing to show
+    const name = String(u.name || "").trim() || String(u.email || "").split("@")[0] || "Someone";
+    await touchOrderPresence(env.DB, { orderId, userId: Number(u.id), userName: name, mode: body.mode });
+    return jsonResponse({ status: "ok", ok: true });
   }
 
   // ---- listBoardViews — the board views the caller's role has ----
@@ -2237,7 +2263,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     // The admin's own today (their time zone), so "this month" turns over at their midnight.
     const today = String(body.today || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
+    if (!isRealDay(today)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     // Only the blocks the page shows (the user's choice, Home's ⚙) are worked out; none named = all of them.
     // The business's money is a manager's (seesPricing_'s rule): staff get the order counts only, so nothing
     // else is worked out for them. The kept parts are the same for every role.
@@ -2271,16 +2297,18 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const dateFrom = String(body.dateFrom || "").trim();
     const dateTo   = String(body.dateTo   || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
+    // The business's days: the first moment of dateFrom to the last of dateTo on its clock (Region; UTC when none).
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
 
     // Cash basis: money actually received / returned in the period, by the
     // date it moved — what the bank and Stripe statements show.
     if (body.basis === "cash") {
       const [allOrgs, cash] = await Promise.all([
         getAllOrgs(env.DB),
-        getCashReport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+        getCashReport(env.DB, fromIso, toIso),
       ]);
       const names = Object.fromEntries(allOrgs.map(o => [o.orgId, o.name]));
       const orgs = cash.orgs.map(o => ({ ...o, name: names[o.orgId] || o.orgId })).sort((a, b) => a.name.localeCompare(b.name));
@@ -2294,7 +2322,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const saleDate = await getSaleDateBasis(env.DB);   // orders sold in the range, by Global settings → Bookkeeping
     const [allOrgs, rows] = await Promise.all([
       getAllOrgs(env.DB),
-      getRevenueData(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z", { basis: saleDate }),
+      getRevenueData(env.DB, fromIso, toIso, { basis: saleDate }),
     ]);
 
     // Seed every registered org with zeroes so they always appear
@@ -2355,7 +2383,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action !== "listClosedPeriods") {
       const month = String(body.month || "");
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonResponse({ status: "error", message: "The month must be like 2026-12." }, 400);
-      if (body.action === "closePeriod" && month >= monthOf(new Date().toISOString())) {
+      if (body.action === "closePeriod" && month >= monthOf(new Date().toISOString(), await bizZone_())) {
         return jsonResponse({ status: "error", message: "Only a month that has ended can be closed." }, 400);
       }
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: body.action === "closePeriod" ? "period.closed" : "period.reopened", detail: { month } });
@@ -2376,7 +2404,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const locked = await periodGuard(body); if (locked) return locked; }
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
     const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-    const ymd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(v + "T00:00:00Z"));
+    const ymd = (v) => isRealDay(String(v || ""));
     const recData = async (accountId, month) => jsonResponse({ status: "ok", ...(await getReconciliationData(env.DB, accountId, month)) });
     // Line-level changes are refused once that account-month is signed off.
     const lineGuard = async (lineId) => {
@@ -2586,7 +2614,7 @@ async function handleOrdersPost_(context, listBefore = null) {
               const shares = spreadCents(zero.map(a => a.amountCents), diffCents);
               feeToPayments = zero.map((a, i) => ({ paymentId: a.paymentId, cents: shares[i], receivedAt: a.p.receivedAt })).filter(x => x.cents > 0);
               for (const f of feeToPayments) {
-                if (await isMonthClosed(env.DB, monthOf(f.receivedAt))) return jsonResponse({ status: "error", message: `A payment received ${String(f.receivedAt).slice(0, 10)} is in a closed month, so its Stripe fee can't be recorded now. Reopen that month under Periods & Export first.` }, 409);
+                if (await isMonthClosed(env.DB, monthOf(f.receivedAt, await bizZone_()))) return jsonResponse({ status: "error", message: `A payment received ${String(f.receivedAt).slice(0, 10)} is in a closed month, so its Stripe fee can't be recorded now. Reopen that month under Periods & Export first.` }, 409);
               }
             }
           }
@@ -2666,7 +2694,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
-    const ymd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(v + "T00:00:00Z"));
+    const ymd = (v) => isRealDay(String(v || ""));
     const activeAccount = async (id) => { const a = id ? await getAccount(env.DB, id) : null; return a && a.active ? a : null; };
     const meta = async () => ({ accountTypes: ACCOUNT_TYPES, otherIncomeTypes: OTHER_INCOME_TYPES, defaults: await getMoneyDefaults(env.DB) });
 
@@ -2858,7 +2886,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
     { const locked = await periodGuard(body); if (locked) return locked; }
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
-    const ymd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(v + "T00:00:00Z"));
+    const ymd = (v) => isRealDay(String(v || ""));
     const pct = (v, lo) => Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= 100;
     const meta = { scheduleCLines: SCHEDULE_C_LINES, deductionTypes: DEDUCTION_TYPES, depreciationMethods: DEPRECIATION_METHODS, frequencies: RECURRING_FREQUENCIES };
     const today = await localToday(env);
@@ -3233,10 +3261,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
-    const data = await getAccountantExport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z");
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
+    const data = await getAccountantExport(env.DB, fromIso, toIso);
     audit({ orgId: null, orderId: null, action: "report.accountant_export", detail: { dateFrom, dateTo } });
     return jsonResponse({ status: "ok", dateFrom, dateTo, ...data });
   }
@@ -3246,10 +3275,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
-    const data = await getTaxPacketExtras(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z");
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
+    const data = await getTaxPacketExtras(env.DB, fromIso, toIso);
     audit({ orgId: null, orderId: null, action: "report.tax_packet", detail: { dateFrom, dateTo } });
     return jsonResponse({ status: "ok", dateFrom, dateTo, ...data });
   }
@@ -3260,14 +3290,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim();
     const dateTo   = String(body.dateTo   || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
     const [rows, salesTax, refunds, taxReturn] = await Promise.all([
-      getSalesTaxReport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+      getSalesTaxReport(env.DB, fromIso, toIso),
       getSalesTaxSettings(env.DB),
-      getSalesTaxRefunds(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
-      getSalesTaxReturn(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+      getSalesTaxRefunds(env.DB, fromIso, toIso),
+      getSalesTaxReturn(env.DB, fromIso, toIso),
     ]);
     const sum = (k) => Math.round(rows.reduce((a, r) => a + r[k] * 100, 0)) / 100;
     const totals = {
@@ -3853,7 +3884,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Stripe answered without a charge date (an unknown or other account's PaymentIntent): nothing to compare.
       const at = typeof created === "number" ? new Date(created * 1000).toISOString() : "";
       if (at && Math.abs(Date.parse(at) - Date.parse(p.receivedAt)) >= 60000) {
-        if (await isMonthClosed(env.DB, monthOf(p.receivedAt)) || await isMonthClosed(env.DB, monthOf(at))) notFound.push(p.orderId + " (closed month)");
+        if (await isMonthClosed(env.DB, monthOf(p.receivedAt, await bizZone_())) || await isMonthClosed(env.DB, monthOf(at, await bizZone_()))) notFound.push(p.orderId + " (closed month)");
         else { await setPaymentDate(env.DB, p.id, at); redated.push({ orderId: p.orderId, from: p.receivedAt, to: at }); }
       }
       await markStripeChecked(env.DB, p.id);
@@ -4139,13 +4170,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     let dueDate;
     if (body.dueDate !== undefined) {
       dueDate = String(body.dueDate || "");
-      if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return jsonResponse({ status: "error", message: "The due date isn't a date." }, 400);
+      if (dueDate && !isRealDay(dueDate)) return jsonResponse({ status: "error", message: "The due date isn't a date." }, 400);
     }
     // The date full payment must be received by to keep the rush date (migrations/0083): "" clears it.
     let payBy;
     if (requested && body.payBy !== undefined) {
       payBy = String(body.payBy || "");
-      if (payBy && (!/^\d{4}-\d{2}-\d{2}$/.test(payBy) || isNaN(Date.parse(payBy + "T12:00:00Z")))) return jsonResponse({ status: "error", message: "The 'payment received by' date isn't a date." }, 400);
+      if (payBy && !isRealDay(payBy)) return jsonResponse({ status: "error", message: "The 'payment received by' date isn't a date." }, 400);
       const due = dueDate !== undefined ? dueDate : (before.dueDate || "");
       if (payBy && due && payBy > due) return jsonResponse({ status: "error", message: "Payment has to be due on or before the due date — the 'payment received by' date is after it." }, 400);
     }
@@ -5439,7 +5470,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "giftCardTotals") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    const day = (v) => v == null || v === "" ? undefined : (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + "T12:00:00Z")) ? v : false);
+    const day = (v) => v == null || v === "" ? undefined : (isRealDay(v) ? v : false);
     const dateFrom = day(body.dateFrom), dateTo = day(body.dateTo);
     if (dateFrom === false || dateTo === false) return jsonResponse({ status: "error", message: "The dates must be YYYY-MM-DD." }, 400);
     // The range is whole days on the business's clock (Region time zone): from the first moment of dateFrom to the last of dateTo.
@@ -6531,7 +6562,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.taxExempt !== undefined) {
         const certificate = String(body.taxExemptCertificate || "").trim().slice(0, 100);
         const expires = String(body.taxExemptExpires || "").trim();
-        if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(expires)) {
+        if (expires && !isRealDay(expires)) {
           return jsonResponse({ status: "error", message: "The exemption expiry must be a date like 2026-12-31." }, 400);
         }
         if (body.taxExempt && !certificate) {
@@ -6606,7 +6637,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.taxExempt !== undefined) {
         const certificate = String(body.taxExemptCertificate || "").trim().slice(0, 100);
         const expires = String(body.taxExemptExpires || "").trim();
-        if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(expires)) {
+        if (expires && !isRealDay(expires)) {
           return jsonResponse({ status: "error", message: "The exemption expiry must be a date like 2026-12-31." }, 400);
         }
         if (body.taxExempt && !certificate) {
@@ -7938,8 +7969,16 @@ async function handleOrdersPost_(context, listBefore = null) {
         sup.vendorId = v ? v.id : null;
       }
       const vendors = shipping.filter(v => v.forBlanks && !v.hidden).map(v => ({ id: v.id, vendor: v.name, freeShipping: v.freeShipping }));
+      // Supplies running low (phase 13): the active supplies at or under their reorder level, while Supplies stock is on
+      // and only to a role that can read Supplies; what they cost goes only to costs.view (supplyCostsFor_).
+      let suppliesLow;
+      if (featureOn("supplies") && can_("supplies.stock", "read")) {
+        try { suppliesLow = supplyCostsFor_((await listSupplies(env.DB)).supplies.filter(s => s.low && s.active)); }
+        catch (e) { console.error("Blanks to order: supplies running low couldn't be read; the list went on without them:", e); }
+      }
       // Its prices and costs: costs.view, or Edit on Blanks to order (recording a restock order works from them).
-      return jsonResponse(stripCosts_({ status: "ok", ...report, vendors, restockOrders }, "inventory.blankorder", "blankOrder"));
+      const out = stripCosts_({ status: "ok", ...report, vendors, restockOrders }, "inventory.blankorder", "blankOrder");
+      return jsonResponse(suppliesLow ? { ...out, suppliesLow } : out);
     }
     // "Get me to free shipping" (2026-10): the vendor's blanks and their use, its threshold, and whether it can be
     // ordered through a connection. Works for any vendor name on a blank, connected or not.
@@ -8396,7 +8435,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const maxQty = body.maxQty === "" || body.maxQty == null ? null : Number(body.maxQty);
       if (!org || !productIds.length) return jsonResponse({ status: "error", message: "Which products does the approval cover?" }, 400);
       if (!brandRuleFor_(await getBrandRules(env.DB), brand)) return jsonResponse({ status: "error", message: "That brand isn't on the brand rules list." }, 400);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(approvedOn) || approvedOn > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "Enter the date the supplier approved it (not in the future)." }, 400);
+      if (!isRealDay(approvedOn) || approvedOn > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "Enter the date the supplier approved it (not in the future)." }, 400);
       if (maxQty !== null && !(Number.isInteger(maxQty) && maxQty > 0 && maxQty <= 1000000)) return jsonResponse({ status: "error", message: "The approved quantity must be a whole number, or blank for any amount." }, 400);
       // The supplier's reply is required: a file already uploaded to the private receipts bucket (receipt.js).
       if (!/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(key)) return jsonResponse({ status: "error", message: "Attach the supplier's approval (a PDF of the email, or a picture of it)." }, 400);
@@ -8823,7 +8862,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const checkTransferSheet_ = async (b) => {
       const bad = (message, status = 400, extra = {}) => ({ error: jsonResponse({ status: "error", message, ...extra }, status) });
       const date = String(b.receivedAt || "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date + "T00:00:00Z"))) return bad("Enter a date like 2026-12-31.");
+      if (!isRealDay(date)) return bad("Enter a date like 2026-12-31.");
       const rows = Array.isArray(b.rows) ? b.rows : [];
       if (!rows.length) return bad("Add at least one row.");
       const totalCents = Math.round((Number(b.total) || 0) * 100);
@@ -9868,7 +9907,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // one go — the same flow as Reconcile → Create… → Blank purchase.
       const bad = (message) => jsonResponse({ status: "error", message }, 400);
       const date = String(body.receivedAt || "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date + "T00:00:00Z"))) return bad("Enter a date like 2026-12-31.");
+      if (!isRealDay(date)) return bad("Enter a date like 2026-12-31.");
       if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future.");
       const paidPersonally = body.paidPersonally === true;
       // Without Bookkeeping there are no accounts to pay from, and the R&D / personal parts (an
@@ -9908,7 +9947,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (lines.some(l => !(Number(l.unitCost) >= 0) || !Number.isInteger(Number(l.qty)) || Number(l.qty) > 10000)) {
         return jsonResponse({ status: "error", message: "Quantities must be whole numbers and costs zero or more." }, 400);
       }
-      const receivedAt = body.receivedAt && /^\d{4}-\d{2}-\d{2}$/.test(body.receivedAt) ? body.receivedAt + "T12:00:00.000Z" : undefined;
+      const receivedAt = body.receivedAt && isRealDay(body.receivedAt) ? body.receivedAt + "T12:00:00.000Z" : undefined;
       const vendor = String(body.vendor || "").trim(), vendorRef = String(body.vendorRef || "").trim();
       const vendorChargedTax = body.vendorChargedTax === true;
       const paidPersonally = body.paidPersonally === true;
@@ -9945,7 +9984,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: `There are only ${sizeRow.quantity} on hand in that size.` }, 400);
       let occurredAt;
       if (body.occurredAt) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
+        if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
         if (body.occurredAt > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "The date can't be in the future." }, 400);
         occurredAt = body.occurredAt + "T12:00:00.000Z";
       }
@@ -10084,22 +10123,23 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "getInventoryReport") {
       const dateFrom = String(body.dateFrom || ""), dateTo = String(body.dateTo || "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+      if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
         return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
       }
-      // Beginning inventory = end of the day before dateFrom; ending = end of dateTo.
-      const dayBefore = new Date(Date.parse(dateFrom + "T00:00:00.000Z") - 1).toISOString();
+      // Beginning inventory = end of the day before dateFrom; ending = end of dateTo (the business's days).
+      const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
+      const dayBefore = new Date(Date.parse(fromIso) - 1).toISOString();
       // COGS goes by each order's sale date (Global settings → Bookkeeping); stock goes down when the order is
       // made. What sits between the two — used on orders not sold yet — is `notYetSold` at each end.
       const basis = await getSaleDateBasis(env.DB);
       // Each history (blanks, transfers, finished stock, costs not yet sold) is read once for both ends.
-      const ends = [dayBefore, dateTo + "T23:59:59.999Z"];
+      const ends = [dayBefore, toIso];
       const [[beginning, ending], cogs, taxedResale, [tBeginning, tEnding], tCogs, [fBeginning, fEnding], [nysBeg, nysEnd]] = await Promise.all([
         getInventoryValuations(env.DB, ends),
-        getCogsReport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z", { basis }),
-        getTaxedResalePurchases(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+        getCogsReport(env.DB, fromIso, toIso, { basis }),
+        getTaxedResalePurchases(env.DB, fromIso, toIso),
         getTransferValuations(env.DB, ends),
-        getTransferCogs(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z", { basis }),
+        getTransferCogs(env.DB, fromIso, toIso, { basis }),
         getFinishedGoodsValuations(env.DB, ends),
         getOrderCostsNotYetSoldAt(env.DB, ends, { basis }),
       ]);
@@ -10749,7 +10789,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     let dueChange;
     if ("dueDate" in body) {
       const d = String(body.dueDate || "").trim();
-      if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return jsonResponse({ status: "error", message: "The due date must be a date like 2026-12-31." }, 400);
+      if (d && !isRealDay(d)) return jsonResponse({ status: "error", message: "The due date must be a date like 2026-12-31." }, 400);
       if ((d || null) !== (order.dueDate || null)) dueChange = d || null;
     }
     if (!Object.keys(changes).length && dueChange === undefined) return jsonResponse({ status: "ok", order: orderCostsFor_([order])[0], changed: 0 });
@@ -10796,7 +10836,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
 
     const dateStr = String(body.date || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    if (!isRealDay(dateStr)) {
       return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     }
     const parsed = new Date(dateStr + "T12:00:00Z");
@@ -10820,7 +10860,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const raw = body.dueDate == null ? "" : String(body.dueDate).trim();
-    if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
+    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     const prev = await getOrderById(env.DB, orderId);
     if (!prev) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const dueDate = await setOrderDueDate(env.DB, orderId, raw || null);
@@ -10833,7 +10873,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const raw = body.dueDate == null ? "" : String(body.dueDate).trim();
-    if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
+    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     const orderIds = Array.isArray(body.orderIds) ? [...new Set(body.orderIds.map(String).filter(id => ORDER_ID_RE.test(id)))] : [];
     if (!orderIds.length) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
     if (orderIds.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_ORDERS_MAX}.` }, 400);
@@ -11472,7 +11512,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.neededBy != null && body.neededBy !== "") {
     const d = String(body.neededBy);
     const today = new Date().toISOString().slice(0, 10), yearOut = new Date(Date.now() + 366 * 86400000).toISOString().slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T12:00:00Z")) || d < new Date(Date.now() - 86400000).toISOString().slice(0, 10) || d > yearOut) {
+    if (!isRealDay(d) || d < new Date(Date.now() - 86400000).toISOString().slice(0, 10) || d > yearOut) {
       return jsonResponse({ status: "error", message: "Please pick a 'needed by' date between today and a year from now." }, 400);
     }
     dueDate = d < today ? today : d;

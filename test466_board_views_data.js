@@ -112,7 +112,7 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
     ok("0125 on a database at 0124: All steps says Unpaid, Payments to chase Unpaid, no work; Back office's column renamed Money owed stays Money owed",
       label("all-steps") === "Unpaid" && label("payments") === "Unpaid, no work" && label("back-office") === "Money owed");
   }
-  ok("the migration list ends with 0125_board_unpaid_label.sql", /"0124_board_views\.sql",\s*"0125_board_unpaid_label\.sql",\s*\]/.test(read("functions/_lib/migrationList.js")));
+  ok("the migration list has 0125_board_unpaid_label.sql right after 0124, with only later phases' after it", /"0124_board_views\.sql",\s*"0125_board_unpaid_label\.sql",\s*("01(2[6-9]|[3-9]\d)_[a-z0-9_]+\.sql",\s*)*\]/.test(read("functions/_lib/migrationList.js")));
   const built = { migrations: await migratedDb(), "schema.sql": await schemaDb() };
   const shape = (d1, t) => rows(d1, `PRAGMA table_info(${t})`).map(c => [c.name, c.type, c.notnull, c.dflt_value, c.pk]);
   ok("board_views has the same columns, types, NOT NULLs and defaults both ways", same(shape(built.migrations, "board_views"), shape(built["schema.sql"], "board_views")) &&

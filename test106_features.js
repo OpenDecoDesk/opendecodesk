@@ -480,6 +480,8 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     "getServiceKeysStatus", "saveServiceKey", "removeServiceKey",
     // Phase 12: the Orders board (its cards, its views, and taking back your own step) belongs to no feature, as Orders
     "getBoardOrders", "listBoardViews", "saveBoardView", "deleteBoardView", "setBoardViewRoles", "resetBoardView", "undoFulfillmentStage",
+    // Phase 13: who has an order open, shown on the board's cards (as the board, no feature)
+    "touchOrderPresence",
   ];
   const names = (text) => [...text.matchAll(/"(\w+)"/g)].map(m => m[1]);
   const mapSrc = ordersJs.match(/const FEATURE_ACTIONS = \{([\s\S]*?)\n\};/)[1];

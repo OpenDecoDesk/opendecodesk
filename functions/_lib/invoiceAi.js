@@ -12,6 +12,8 @@
 // Cost: one call per PDF, roughly 150–350 neurons for a 1–2 page invoice on the model below (Workers
 // Free: 10,000 a day included; Workers Paid: $0.011 per 1,000 after that). See docs/configuration.md.
 
+import { isRealDay } from "./days.js";
+
 export const INVOICE_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 // About ten pages of invoice text; anything longer is refused rather than cut (a cut table would read as
 // a smaller order).
@@ -105,7 +107,7 @@ export function invoiceFromModel(raw, text) {
   });
   const date = str_(raw.invoiceDate);
   const extra = Math.max(0, num_(raw.shipping)) + Math.max(0, num_(raw.otherCharges));
-  return { vendor: str_(raw.vendor), vendorRef: str_(raw.vendorRef), receivedAt: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "",
+  return { vendor: str_(raw.vendor), vendorRef: str_(raw.vendorRef), receivedAt: isRealDay(date) ? date : "",
     extraCost: Math.round(extra * 100) / 100, groups, warnings, source: "ai" };
 }
 

@@ -3,6 +3,7 @@ import { pdfDocument, pdfWrap, pdfTextWidth, pdfBase64 } from "./pdf.js";
 import { smtpSend } from "./smtp.js";
 import { decryptVendorCredentials } from "./vendorCredentials.js";
 import { fetchWithTimeout } from "./http.js";
+import { isRealDay } from "./days.js";
 
 /**
  * Transactional email, sent through Cloudflare Email Service. Sends from EMAIL_FROM (default
@@ -673,7 +674,7 @@ async function paymentsAllowed_(env, order) {
 const NET30_STARTS_ = { invoice: "of the invoice", order: "of the order date", completed: "of when your order ships or is picked up" };
 // "PO 1001" — a PO number that already starts with "PO" ("PO-1001") is shown as it is.
 const poLabel_ = (po) => /^p\.?o\b/i.test(String(po || "").trim()) ? String(po).trim() : "PO " + String(po || "").trim();
-const isDay_ = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
+const isDay_ = (s) => isRealDay(String(s || ""));
 // "Dec 31, 2026" from YYYY-MM-DD (a calendar day — no time zone shift).
 function shortDate_(day) {
   const d = new Date(String(day) + "T12:00:00Z");

@@ -1,4 +1,4 @@
-// Scheduling and capacity (phase 9, migrations/0122): the pure planner. No imports, no database, no clock — the
+// Scheduling and capacity (phase 9, migrations/0122): the pure planner. No database, no clock (only days.js's day check) — the
 // callers (functions/api/orders.js, functions/api/catalog.js) read the data with db.js (getCapacityJobs,
 // listCapacityResources, listCapacityExceptions, getCapacitySettings, getShipEstimateInputs) and pass it in.
 //
@@ -7,6 +7,8 @@
 // resource's day has floor(minutes / chunk) chunks. Jobs are placed forward, earliest free first, in order of due
 // date (none last), then when the order was placed, then order id, then line. A job may split across days and across
 // people (or machines that do its decoration type). All dates are plain "YYYY-MM-DD" strings worked on as UTC dates.
+
+import { isRealDay } from "./days.js";
 
 export const CHUNK_CHOICES = [10, 15, 20];
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -32,7 +34,7 @@ const MAX_PLAN_DAYS_ = 7 * 53;   // a bound on any loop over days, whatever is p
 
 const capNum_ = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const round3_ = (x) => Math.round(x * 1000) / 1000;   // float noise (0.1 × 3) must never cost a whole chunk
-const DAY_RE_ = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_RE_ = { test: (s) => isRealDay(String(s)) };   // a real calendar day (days.js), not 2026-02-30
 
 // Fills anything missing or unreadable from the defaults (the planner never refuses: db.js checks what is saved).
 export function normalizeCapacitySettings(s) {

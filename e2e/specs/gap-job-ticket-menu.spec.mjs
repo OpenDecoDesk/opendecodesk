@@ -257,6 +257,9 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   const embLine = lines.filter({ hasText: S.embName }), dtfLine = lines.filter({ hasText: S.dtfName });
   await expect(embLine.locator(".jt-line-title")).toHaveText(/^\d\. /);
   await expect(embLine.locator(".jt-line-title")).toContainText(S.embName);
+  // The title is "name · size · color", leaving out the parts that are empty (phase 13).
+  const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await expect(embLine.locator(".jt-line-title")).toHaveText(new RegExp("^\\d\\. " + reEsc([S.embName, S.emb.size, S.emb.color || S.emb.garmentColor].filter(Boolean).join(" · ")) + "$"));
   // Sizes: the one size with its quantity, and the total.
   await expect(embLine.locator(".jt-sizes th")).toHaveText([S.emb.size || "One size", "Total"]);
   await expect(embLine.locator(".jt-sizes td")).toHaveText(["2", "2"]);
@@ -313,6 +316,7 @@ test("Print job ticket on an order's row: the header, each line with its decorat
   await expect(one.locator(".jt-flag")).toHaveText("Customer's own garments — check them in and handle with care.");
   await expect(one).toContainText("Personalization: Pat");
   await expect(one.locator(".jt-sizes th")).toHaveText(["S", "M", "Total"]);
+  await expect(one.locator(".jt-line-title")).not.toHaveText(/ · (S|M)( · |$)/);   // a size run stays in its table, not the title
   await expect(one.locator(".jt-sizes td")).toHaveText(["1", "2", "3"]);
   await expect(one.locator(".jt-muted")).toHaveText("No decoration listed.");
   await expect.poll(() => printed(page)).toBe(2);

@@ -280,7 +280,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("the cards sit in a box that keeps its scroll by name", q("#roBody").getAttribute("data-keep-scroll") === "runorder" && w.location.hash === "#runorder");
   ok("one getRunQueue call, then the machines, hoops, threads, runs and abort reasons for the embroidery cards", of("getRunQueue").length === 1 && ["listMachines", "listHoops", "listThreads", "listActiveRuns", "listAbortReasons"].every(a => of(a).length === 1));
   const e1 = card("E1", "embroidery");
-  ok("an embroidery card names its design, shop, customer, item and due date", /Logo/.test(text(e1)) && /Example Club · Zed Embroider/.test(text(e1)) && /Cap \(OSFA\)/.test(text(e1)) && /Due 2099-01-20/.test(text(e1)));
+  ok("an embroidery card names its design, shop, customer, item and due date", /Logo/.test(text(e1)) && /Example Club · Zed Embroider/.test(text(e1)) && /Cap · OSFA/.test(text(e1)) && /Due 2099-01-20/.test(text(e1)));
   ok("…its type chip, stabilizer, hoop and needle line", !!btn(e1, ".ro-chip.ro-t-embroidery") && text(btn(e1, ".ro-chip")) === "Embroidery" && /Stabilizer: cutaway/.test(text(e1)) && /Hoop: Cap Frame/.test(text(e1)) && /Needle:/.test(text(e1)));
   ok("…a machine to pick, Start job and Mark done (no timing), each tagged with what it needs", !!btn(e1, ".run-machine-select") && text(btn(e1, ".run-start-btn")) === "Start job" && btn(e1, ".run-start-btn").dataset.need === "run.runs:edit" &&
     /Mark done \(no timing\)/.test(text(btn(e1, ".run-btn"))) && btn(e1, ".run-btn").dataset.need === "run.markMade:edit");
@@ -293,7 +293,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== DTF cards ===");
   await load("all", "due");
   const t1 = card("T1", "dtf"), t2 = card("T2", "dtf"), t3 = card("T3", "dtf");
-  ok("a DTF card shows its chip, shop, customer, quantity, item, garment colour and blank", text(btn(t1, ".ro-chip")) === "DTF" && /Example Club · Bob Transfer · Qty 2/.test(text(t1)) && /Tee \(M\) · Navy · Blank: Tee 5000 \/ Navy/.test(text(t1)));
+  ok("a DTF card shows its chip, shop, customer, quantity, item, garment colour and blank", text(btn(t1, ".ro-chip")) === "DTF" && /Example Club · Bob Transfer · Qty 2/.test(text(t1)) && /Tee · M · Navy · Blank: Tee 5000 \/ Navy/.test(text(t1)));
   ok("…and a tile for each location with its graphic", /Front\s*Crest/.test(text(t1)));
   ok("a ready line that is not embroidered offers Mark made", text(btn(t1, ".rtMake")) === "Mark made" && !btn(t1, ".rtApply") && !btn(t1, ".rtRecv") && t1.classList.contains("ro-card-dtf"));
   ok("a ready line that is also embroidered offers Mark transfers applied and says its embroidery is still to run", text(btn(t3, ".rtApply")) === "Mark transfers applied" && !btn(t3, ".rtMake") && /Also embroidered — embroidery still to run \(its Embroidery card is on this page\)/.test(text(t3)));
@@ -313,7 +313,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== Cards of the other types ===");
   await load("all", "due");
   const s1 = card("S1", "screenprint"), v1 = card("V1", "vinyl"), g1 = card("G1", "dtg"), m1 = card("M1", "sublimation");
-  ok("a printed card shows its chip, shop, customer, quantity, item, blank and locations", text(btn(s1, ".ro-chip")) === "Screen print" && /Example Club · Dan Screen · Qty 2/.test(text(s1)) && /Tee \(M\) · Navy · Blank: Tee 5000 \/ Navy/.test(text(s1)) && /Front\s*Crest/.test(text(s1)) && s1.classList.contains("ro-card-other"));
+  ok("a printed card shows its chip, shop, customer, quantity, item, blank and locations", text(btn(s1, ".ro-chip")) === "Screen print" && /Example Club · Dan Screen · Qty 2/.test(text(s1)) && /Tee · M · Navy · Blank: Tee 5000 \/ Navy/.test(text(s1)) && /Front\s*Crest/.test(text(s1)) && s1.classList.contains("ro-card-other"));
   ok("a card not started offers Start and Mark made, tagged run.markMade", text(btn(s1, ".roDecStart")) === "Start" && text(btn(s1, ".roDecMake")) === "Mark made" && !btn(s1, ".ro-started") && !btn(s1, ".roDecUndo") &&
     [".roDecStart", ".roDecMake"].every(sel => btn(s1, sel).dataset.need === "run.markMade:edit" && btn(s1, sel).dataset.type === "screenprint" && /^\d+$/.test(btn(s1, sel).dataset.item) && btn(s1, sel).dataset.order === "S1" && btn(s1, sel).dataset.org === "club"));
   ok("a started card shows Started and Undo instead of Start, and still offers Mark made", text(btn(v1, ".ro-started")) === "● Started" && text(btn(v1, ".roDecUndo")) === "Undo" && !btn(v1, ".roDecStart") && !!btn(v1, ".roDecMake") && btn(v1, ".roDecUndo").dataset.need === "run.markMade:edit");

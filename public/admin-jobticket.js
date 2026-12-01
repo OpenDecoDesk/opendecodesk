@@ -141,10 +141,13 @@
     const code = pick(line, "barcode") || (t.orderId + "/" + itemId);
     const pers = pick(line, "personalization", "persName");
     const colour = pick(line, "garmentColor", "color");
+    // name · size · color, leaving out the parts that are empty. A line of several sizes has them in its sizes table.
+    const multi = Array.isArray(line.sizes) && line.sizes.length > 1;
+    const title = [pick(line, "productName", "name", "itemName"), multi ? "" : pick(line, "size", "itemSize"), colour].filter(Boolean).join(" · ");
     return `<section class="jt-line">
       <div class="jt-line-head">
         <div>
-          <div class="jt-line-title">${n}. ${esc(pick(line, "productName", "name", "itemName"))}${colour ? ` — ${esc(colour)}` : ""}</div>
+          <div class="jt-line-title">${n}. ${esc(title)}</div>
           ${line.blankName ? `<div class="jt-muted">Blank: ${esc(line.blankName)}</div>` : ""}
           ${line.customerOwned ? `<div class="jt-flag">Customer's own garments — check them in and handle with care.</div>` : ""}
           ${pers ? `<div><strong>Personalization:</strong> ${esc(pers)}</div>` : ""}

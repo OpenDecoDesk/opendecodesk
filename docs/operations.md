@@ -421,6 +421,10 @@ button too, beside its other buttons on the Orders page, so a placed date can be
 paid. A date in a closed period (Periods & Export) is refused, both
 into and out of it, so a filed month never changes.
 
+Every date the app takes — these, due and needed-by dates, report ranges, expenses, blanks received,
+expiry dates — has to be a day that exists. February 30 or April 31 is refused with the same message as a
+badly typed date; it is never quietly moved into the next month.
+
 ### Pickup orders: Ready for pickup
 
 An order with no shipping address and no tracking number is a **pickup order** (one going out by your
@@ -502,6 +506,15 @@ paid, rush, and moving a card into **In production** (start it on the Run order)
 changed the order since the board drew it, the move stops with "Changed by someone else" and the card is
 redrawn where it really is; the server also refuses a step that is already done ("Already QA'd and packed
 (Nov 28, 2026, 1:59 PM)."), on the Orders list too.
+
+**Who else has an order open.** While someone has an order's **Edit items** window open, its card on
+everyone else's board says "Sam is editing"; with its **Dates…** window open, "Sam is looking" (with "+1" and
+so on when more than one person has it open; point at it to see them all). You never see your own. The
+window tells the server when it opens, again every minute while it stays open, and when it closes, so a
+card shows it until the board's next refresh (every 90 seconds) and drops it two minutes after a window
+stops saying so (a browser closed mid-edit, say). Moving a card someone is editing, or **Mark as paid** from
+its menu, asks first ("Sam is editing this order. Move it anyway?"); looking doesn't. Any role that can read orders sends and sees it,
+and what's kept is only who, which order and when: the hourly scheduled job deletes anything a day old.
 
 **What can't be undone.** **Made** uses up the blanks and transfers and can never be taken back.
 **Shipped** and **Ready for pickup** email the customer, so the board offers no Undo for them (Dates…
@@ -656,10 +669,13 @@ Times report shows stitches per run. It's part of the Run order and production f
 **A job ticket** is the printed work order that travels with the garments. **Print job ticket** is on an
 order's row on the Orders page and on every Run order card, for a role that can see order details
 (Production included). It prints one page per order, black on white: the shop, the customer, when it was
-placed, the due date and **RUSH** when it is one, with the order number as a barcode. Then each line: the
-product and colour, the sizes and how many of each, the decorations by location — design name, stitch
-count and thread colours when they are known — "customer's own garment" for contract work, any
-personalization, a barcode for that line, and boxes to tick by hand: Blanks, Decorated, QA, Packed.
+placed, the due date and **RUSH** when it is one, with the order number as a barcode. Then each line: its
+name, size and colour ("Club Tee · M · Navy", leaving out a part the line doesn't have; a line split into
+several sizes keeps them in its sizes table instead), the sizes and how many of each, the decorations by
+location — design name, stitch count and thread colours when they are known — "customer's own garment" for
+contract work, any personalization, a barcode for that line, and boxes to tick by hand: Blanks, Decorated,
+QA, Packed. The Run order's cards (embroidery, DTF and the other types) and the Capacity calendar's jobs name
+a line the same way.
 
 **Many tickets at once.** On the Orders page, tick the orders (or Select all) and click **Print job
 tickets (N)** in the bar that appears; N counts the ticked orders that have something to make, and orders
@@ -732,7 +748,8 @@ them.
 
 **What the page shows.** A grid of people, then machines, by day (Monday to Sunday, with the previous and
 next week), each cell "booked / available" chunks with a bar — red when more is booked than there is.
-Below it, the jobs in plan order: the order (click to open it), customer, product, type, pieces, people
+Below it, the jobs in plan order: the order (click to open it), customer, product (with the line's size and
+garment colour, "Club Tee · M · Navy"), type, pieces, people
 and machine time in chunks and minutes, the planned days and the due date. A job that finishes after its
 due date is flagged **LATE**. One that doesn't fit says "Not enough time in the next 6 weeks", and a type
 no machine does gives a warning ("No machine set up for" that type) while its people time is still
@@ -795,8 +812,20 @@ its supplies off the count, at their average cost. A count may go below zero: ma
 stopped because the supplies say there isn't enough (count them and put it right). The order's **Profit
 per job** uses those supplies at what they cost, in place of the product's supplies estimate.
 
+**Made for stock** (a product's Stock window) uses supplies the same way: the pieces made for stock take
+what the rules say off the count. In History these show **Made for stock** where an order's would show the
+order. Voiding that Made for stock entry gives them back: the quantity returns to the supply and the use
+stays in History marked **Given back**. Pieces made for an order can't be un-made; cancelling a made line
+doesn't give its supplies back (count them, or Adjust).
+
 Costs (average cost, what a delivery cost) are only shown to a role with "Money, costs and margins
 (everywhere)"; Back office and Production can still receive and count.
+
+**Supplies running low on Blanks to order.** Inventory → Blanks to order ends with a **Supplies running
+low** table: every active supply at or under its reorder level, with its kind, what is on hand, its
+reorder level and how much to buy to get back up to it (never less than 0), and a link to Supplies. It is
+there only while Supplies stock is on, only for a role that can see Supplies, and only when something is
+low.
 
 ## The time clock and timesheets
 
@@ -970,6 +999,25 @@ report itself works without Bookkeeping ([Users and roles](#users-and-roles)).
 The built-in category (named "Fundraiser payouts (built in)" if you already had a category called
 "Fundraiser payouts") can be renamed but not deleted. Nothing is paid to the group automatically: the report tells
 you what is owed, and you pay it the way you always have.
+
+## Money on your business days
+
+Every money page counts days and months where the business is — the time zone under Global settings → Region
+(else the `TIMEZONE` variable) — not in UTC. A payment taken at 11:30 PM on March 31 in Los Angeles is already
+April 1 in UTC, but it is March's:
+
+- **Reports.** The Revenue report (accrual and cash), Sales tax (its months, refunds and the return), Inventory &
+  COGS, the accountant export and tax packet, and Fundraising run from the first moment of the first day to the last
+  moment of the last day, on your clock (clock changes allowed for), and put each sale, payment, refund and stock
+  movement in your month.
+- **Home.** The year's and the month's money, and Money in and out month by month.
+- **Accounts & money.** Balances, an account's register, Reconcile's moves and stock bought date each payment, fee,
+  stock purchase and postage label on your day.
+- **Closed periods.** A month is your month: with March closed, a payment dated 11:30 PM on March 31 is refused,
+  and "only a month that has ended" means ended where you are.
+
+With no time zone set, all of this is UTC, as before. Expenses, other income and owner money are plain dates and
+stay as entered.
 
 ## Sales and profit reports
 

@@ -16,7 +16,7 @@ const { createD1 } = require("./testlib/d1-shim.js");
 // Workers AI itself is a fake here (env.AI.run); real db.js / orders.js on sql.js for the server.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
-const ai = new Function(strip(read("functions/_lib/invoiceAi.js")) + "\nreturn { readInvoiceWithAi, invoiceFromModel, INVOICE_AI_MODEL, INVOICE_AI_MAX_CHARS };")();
+const ai = new Function(strip(read("functions/_lib/days.js")) + "\n" + strip(read("functions/_lib/invoiceAi.js")) + "\nreturn { readInvoiceWithAi, invoiceFromModel, INVOICE_AI_MODEL, INVOICE_AI_MAX_CHARS };")();
 globalThis.__invoiceAi = ai;
 const dbSrc = strip(read("functions/_lib/db.js"));
 const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +

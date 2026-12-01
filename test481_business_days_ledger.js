@@ -26,7 +26,7 @@ const L = new Function(
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {}, features: {} });\n" +
   strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/api/orders.js")) +
   "\nreturn { post: onRequestPost, listAccounts, getAccountRegister, listMoneyMoves, listStockPurchases, getMoneySummary, paymentMonth, orderMonth, movementMonth," +
-  " monthOf, getFundraisingReport, businessDaySql_ };")();
+  " monthOf, getFundraisingReport, businessDaySql_: typeof businessDaySql_ === 'function' ? businessDaySql_ : () => '' };")();
 const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort();
 const q = (s) => s == null ? "NULL" : "'" + String(s).replace(/'/g, "''") + "'";
 const LATE = "2026-04-01T06:30:00.000Z";   // 11:30 PM on March 31 in Los Angeles

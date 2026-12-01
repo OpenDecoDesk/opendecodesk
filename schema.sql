@@ -631,6 +631,7 @@ CREATE TABLE IF NOT EXISTS supply_usage (
   perPiece       REAL NOT NULL DEFAULT 0 CHECK (perPiece >= 0),
   per1000Stitches REAL NOT NULL DEFAULT 0 CHECK (per1000Stitches >= 0)
 );
+-- finishedMovementId (migrations/0125): the Made for stock entry (finished_goods_movements) a consume movement was for.
 CREATE TABLE IF NOT EXISTS supply_movements (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   supplyId      INTEGER NOT NULL,
@@ -641,10 +642,12 @@ CREATE TABLE IF NOT EXISTS supply_movements (
   note          TEXT NOT NULL DEFAULT '',
   at            TEXT NOT NULL,
   by            TEXT NOT NULL DEFAULT '',
-  voidedAt      TEXT
+  voidedAt      TEXT,
+  finishedMovementId INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_supply_movements_supply ON supply_movements(supplyId);
 CREATE INDEX IF NOT EXISTS idx_supply_movements_order ON supply_movements(orderId) WHERE orderId IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_supply_movements_finished ON supply_movements(finishedMovementId) WHERE finishedMovementId IS NOT NULL;
 CREATE TABLE IF NOT EXISTS time_entries (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   userId      INTEGER NOT NULL,

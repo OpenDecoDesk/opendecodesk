@@ -95,7 +95,7 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
   ok("the migration's seed is exactly what boardViewsSeedSql writes (6 views, 9 role rows)", seedLines(mig) === seed && (seed.match(/INSERT OR IGNORE INTO board_views /g) || []).length === 6 &&
     (seed.match(/INSERT OR IGNORE INTO board_view_roles /g) || []).length === 9);
   ok("schema.sql's seed is exactly the same", seedLines(schema) === seed);
-  ok("the migration list ends with 0124_board_views.sql", /"0124_board_views\.sql",\s*\]/.test(read("functions/_lib/migrationList.js")));
+  ok("the migration list has 0124_board_views.sql right after 0123, with only later phases' after it", /"0123_shops_tax_home\.sql",\s*"0124_board_views\.sql",\s*("01(2[5-9]|[3-9]\d)_[a-z0-9_]+\.sql",\s*)*\]/.test(read("functions/_lib/migrationList.js")));
   const built = { migrations: await migratedDb(), "schema.sql": await schemaDb() };
   const shape = (d1, t) => rows(d1, `PRAGMA table_info(${t})`).map(c => [c.name, c.type, c.notnull, c.dflt_value, c.pk]);
   ok("board_views has the same columns, types, NOT NULLs and defaults both ways", same(shape(built.migrations, "board_views"), shape(built["schema.sql"], "board_views")) &&

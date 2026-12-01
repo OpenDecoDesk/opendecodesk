@@ -18988,6 +18988,11 @@ export async function makeForStock(db, { orgId, productId, size, qty, occurredAt
   const avgSql = "MAX(0, COALESCE((SELECT purchasePriceCents FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?), 0))", ab = [blankId, bColor, bSize];
   const note = `Made for stock — ${p.name || productId}${combo.label ? " · " + combo.label : ""}${sz ? " (" + sz + ")" : ""}`.slice(0, 300);
   const pieceSql = `(${avgSql} + ${transferCents})`;   // a piece's cost: its blank + its transfers (whole cents)
+  // Its supplies (migrations/0122, 0125): what the usage rules say q pieces of the product use, while the Supplies feature
+  // is on — in this batch, on the same condition, each tied to this entry so voiding it gives them back.
+  const supplies = await supplyConsumeStmts_(db, { orgId, productId, orderId: null, id: null }, q, G, gb, at, {
+    finishedSql: "(SELECT max(id) FROM finished_goods_movements WHERE orgId = ? AND productId = ? AND kind = 'make')", finishedBinds: [orgId, productId],
+    note: `Made for stock — ${p.name || productId}${combo.label ? " · " + combo.label : ""}${sz ? " (" + sz + ")" : ""}` });
   const res = await db.batch([
     db.prepare(`INSERT INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName, reason)
       SELECT ?, ?, ?, ?, ?, ${avgSql}, 'consume', NULL, NULL, '', '', ?, ?, ?, 0, NULL, 0, '', '', 'finished' WHERE ${G}`)
@@ -19001,6 +19006,7 @@ export async function makeForStock(db, { orgId, productId, size, qty, occurredAt
         .bind(t.transferId, t.name, -q * t.n, t.cost, note, at, now, orgId, productId, ...gb),
       db.prepare(`UPDATE transfers SET quantity = quantity - ?, updatedAt = ? WHERE id = ? AND ${G}`).bind(q * t.n, now, t.transferId, ...gb),
     ]),
+    ...supplies,
     db.prepare(`INSERT INTO ready_to_ship (orgId, productId, size, variant, variantLabel, quantity, updatedAt, avgCostCents) SELECT ?, ?, ?, ?, ?, ?, ?, ${pieceSql} WHERE ${G}
       ON CONFLICT(orgId, productId, size, variant) DO UPDATE SET
         avgCostCents = CAST(ROUND((MAX(ready_to_ship.quantity, 0) * ready_to_ship.avgCostCents + excluded.quantity * excluded.avgCostCents) * 1.0
@@ -19114,6 +19120,18 @@ export async function voidFinishedGoodsMovement(db, id, reason) {
         .bind(now, ("Finished stock entry voided: " + why).slice(0, 300), Number(row.id), ...h.binds));
       if (tookRow_((await db.batch(stmts)).at(-1))) break;
     }
+  }
+  if (row.kind === "make") {   // its supplies go back too (migrations/0125): each supply's stock gets back what this entry used,
+    // then the uses are voided, in one batch (the stock reads the uses before they are voided, so it happens once).
+    const used = "SELECT COALESCE(SUM(m.qty), 0) FROM supply_movements m WHERE m.supplyId = supplies.id AND m.finishedMovementId = ? AND m.voidedAt IS NULL";
+    try {
+      await db.batch([
+        db.prepare(`UPDATE supplies SET quantity = ROUND(quantity - (${used}), 4)
+            WHERE id IN (SELECT supplyId FROM supply_movements WHERE finishedMovementId = ? AND voidedAt IS NULL)`).bind(Number(row.id), Number(row.id)),
+        db.prepare("UPDATE supply_movements SET voidedAt = ?, note = substr(note || ?, 1, 400) WHERE finishedMovementId = ? AND voidedAt IS NULL")
+          .bind(now, " — given back: the Made for stock entry was voided", Number(row.id)),
+      ]);
+    } catch (e) { if (!/no such (table|column)/i.test(String(e && e.message))) throw e; }   // a database from before migrations/0125
   }
   await recomputeFinishedFromHistory_(db, row.orgId, row.productId, row.size, row.variant || "");
   return row;
@@ -21535,11 +21553,12 @@ export async function listSupplyMovements(db, { supplyId = null, orderId = null,
   if (orderId != null && orderId !== "") { where.push("m.orderId = ?"); binds.push(String(orderId)); }
   if (before != null && before !== "" && Number.isFinite(Number(before))) { where.push("m.id < ?"); binds.push(Number(before)); }
   const { results } = await db.prepare(`SELECT m.id, m.supplyId, s.name AS supplyName, s.unit, m.kind, m.qty, m.unitCostCents, m.orderId, m.itemId,
-      m.note, m.at, m.by, m.voidedAt FROM supply_movements m LEFT JOIN supplies s ON s.id = m.supplyId
+      m.note, m.at, m.by, m.voidedAt, m.finishedMovementId FROM supply_movements m LEFT JOIN supplies s ON s.id = m.supplyId
       ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY m.id DESC LIMIT ?`).bind(...binds, n + 1).all();
   const rows = (results || []).slice(0, n).map(r => ({ id: Number(r.id), supplyId: Number(r.supplyId), supplyName: r.supplyName || "", unit: r.unit || "",
     kind: r.kind, qty: supplyQty_(r.qty), unitCostCents: Number(r.unitCostCents) || 0, orderId: r.orderId || null,
-    itemId: r.itemId == null ? null : Number(r.itemId), note: r.note || "", at: r.at, by: r.by || "", voidedAt: r.voidedAt || null }));
+    itemId: r.itemId == null ? null : Number(r.itemId), note: r.note || "", at: r.at, by: r.by || "", voidedAt: r.voidedAt || null,
+    finishedMovementId: r.finishedMovementId == null ? null : Number(r.finishedMovementId) }));
   return { movements: rows, next: (results || []).length > n ? rows[rows.length - 1].id : null };
 }
 // Undo one movement: its quantity comes back off (or back on) the supply. A purchase's cost also leaves the average
@@ -21634,7 +21653,9 @@ export function supplyUseFor_(usageRows, line) {
 // supply used (at the supply's average cost then) and the stock taken down — each on the batch's own condition
 // (`stillAt` with `stillBinds`), so a lost race uses nothing. [] when the feature is off, there are no rules or tables
 // (a database from before migrations/0122), or the line is a download.
-async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at) {
+// `link` (Made for stock, makeForStock): { finishedSql, finishedBinds, note } — the movements carry no order and point at
+// the finished-stock entry (finishedMovementId, migrations/0125, from finishedSql) so voiding that entry gives them back.
+async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at, link = null) {
   let rules;
   try {
     if ((await getFeatures(db)).supplies === false) return [];
@@ -21662,10 +21683,13 @@ async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at) {
   // The note says how many pieces the movement is for, so profit can tell the pieces that used supplies from the ones
   // made while Supplies was off (p8Profits_ reads it back with SUPPLY_PIECES_RE_).
   const when = floorIso_(at) || new Date().toISOString(), out = [];
-  const note = ("Used for order " + item.orderId).slice(0, 280) + " (" + pieces + (pieces === 1 ? " piece)" : " pieces)");
+  const note = (link ? String(link.note || "") : "Used for order " + item.orderId).slice(0, 280) + " (" + pieces + (pieces === 1 ? " piece)" : " pieces)");
   for (const u of use) {
     const q = supplyQty_(u.qty * pieces);
-    out.push(db.prepare(`INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, orderId, itemId, note, at, by)
+    if (link) out.push(db.prepare(`INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, orderId, itemId, note, at, by, finishedMovementId)
+        SELECT id, 'consume', ?, avgCostCents, NULL, NULL, ?, ?, '', ${link.finishedSql} FROM supplies WHERE id = ? AND ${stillAt}`)
+      .bind(-q, note, when, ...link.finishedBinds, u.supplyId, ...stillBinds));
+    else out.push(db.prepare(`INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, orderId, itemId, note, at, by)
         SELECT id, 'consume', ?, avgCostCents, ?, ?, ?, ?, '' FROM supplies WHERE id = ? AND ${stillAt}`)
       .bind(-q, item.orderId, Number(item.id), note, when, u.supplyId, ...stillBinds));
     out.push(db.prepare(`UPDATE supplies SET quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${stillAt}`).bind(q, u.supplyId, ...stillBinds));

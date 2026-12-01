@@ -355,8 +355,8 @@ const CHECK = /CHECK constraint failed/;
 
   say("=== The shipped migration list ===");
   const names = migrationFiles.map(f => f);
-  ok("migrationList.js lists 0118_decoration_types.sql and 0119_quote_notices.sql, in that order, then 0120 (phase 6), 0121 (phase 7), 0122 (phase 9), 0123 (phase 10) and 0124 (phase 12) last",
-    MIGRATIONS.slice(-7).join(",") === "0118_decoration_types.sql,0119_quote_notices.sql,0120_gift_cards_multi_codes.sql,0121_terms_and_own_garments.sql,0122_shop_floor.sql,0123_shops_tax_home.sql,0124_board_views.sql");
+  ok("migrationList.js lists 0118_decoration_types.sql and 0119_quote_notices.sql, in that order, then 0120 (phase 6), 0121 (phase 7), 0122 (phase 9), 0123 (phase 10) and 0124 (phase 12), with only later phases' after them",
+    MIGRATIONS.slice(MIGRATIONS.indexOf("0118_decoration_types.sql"), MIGRATIONS.indexOf("0118_decoration_types.sql") + 7).join(",") === "0118_decoration_types.sql,0119_quote_notices.sql,0120_gift_cards_multi_codes.sql,0121_terms_and_own_garments.sql,0122_shop_floor.sql,0123_shops_tax_home.sql,0124_board_views.sql");
   ok("each of them exists in migrations/", names.includes("0118_decoration_types.sql") && names.includes("0119_quote_notices.sql"));
   ok("the list and the migrations folder are the same files in the same order", same(MIGRATIONS.filter(f => f >= "0006"), names));
   ok("no name is listed twice", new Set(MIGRATIONS).size === MIGRATIONS.length);

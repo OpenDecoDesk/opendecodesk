@@ -4403,9 +4403,16 @@ export async function setupWizardInUse_(db, { today } = {}) {
 }
 // A new install, where the questions open on their own after sign-in: no Features ever saved, no order, and the
 // questions never started, applied or skipped. Any doubt (a read failing) counts as not new.
-export async function setupWizardFresh_(db) {
+// `autoOff`: switches the program itself saves off at start (the desktop edition's, functions/_lib/desktop.js), so
+// Features saved with only those off — everything else as on a new install — still counts as nothing saved.
+export async function setupWizardFresh_(db, { autoOff = [] } = {}) {
   try {
-    if (await getSettingRaw(db, "features") != null) return false;
+    const rawFeatures = await getSettingRaw(db, "features");
+    if (rawFeatures != null) {
+      if (!autoOff.length) return false;
+      const saved = normalizeFeatures(JSON.parse(rawFeatures)), plain = normalizeFeatures(null);
+      for (const k of Object.keys(plain)) if (saved[k] !== plain[k] && !(autoOff.includes(k) && saved[k] === false)) return false;
+    }
     if (await getSettingRaw(db, "setupWizard") != null) return false;
     return !(await db.prepare("SELECT 1 AS x FROM orders LIMIT 1").first());
   } catch { return false; }

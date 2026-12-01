@@ -11,7 +11,7 @@
  *   - Prices are recalculated server-side from D1 (priceItem()), never trusted from client
  */
 
-import { classifyHost, rootDomain, adminSubdomains, isDesktopEdition, desktopLockedFeatures, desktopSuppliersOn, desktopEmailOn } from "../_lib/hostConfig.js";
+import { classifyHost, rootDomain, adminSubdomains, isDesktopEdition, desktopLockedFeatures, desktopSuppliersOn, desktopEmailOn, DESKTOP_AUTO_OFF_FEATURES } from "../_lib/hostConfig.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
@@ -7141,7 +7141,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // with its `setupWizard` section; this saves the draft, or { dismiss: true } (Skip), or { restart: true }.
     if (body.action === "getSetupWizard") {
       const safe = async (f, fallback) => { try { return await f(); } catch (e) { return fallback; } };
-      const [state, fresh, inUse, items] = await Promise.all([safe(() => getSetupWizard(env.DB), null), setupWizardFresh_(env.DB),
+      const [state, fresh, inUse, items] = await Promise.all([safe(() => getSetupWizard(env.DB), null), setupWizardFresh_(env.DB, { autoOff: isDesktopEdition(env) ? DESKTOP_AUTO_OFF_FEATURES : [] }),
         safe(async () => setupWizardInUse_(env.DB, { today: await localToday(env) }), null), safe(() => setupStatusItems_(env), [])]);
       const isReady = (key) => !!(items.find(i => i.key === key) || {}).ready;
       const has = (v) => v != null && String(v).trim() !== "";

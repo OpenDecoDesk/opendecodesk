@@ -27,6 +27,9 @@ export const RESERVED_SUBDOMAINS = ["www", "api", "images", "mail", "admin", "al
 // internet switched off (FEATURES in db.js): the storefront and emailed design approval for good,
 // and carrier shipping until a Shippo key is set in the program (Global settings → Carrier
 // shipping). A cloud install never sets EDITION and behaves exactly as before.
+// Every switch desktopLockedFeatures may name, whichever apply at the time: Features saved by the desktop start-up
+// step (functions/_lib/desktop.js) with only these off still counts as a new install (db.js setupWizardFresh_).
+export const DESKTOP_AUTO_OFF_FEATURES = ["storefront", "digital", "shipping", "designVerification"];
 export function desktopLockedFeatures(env){
   // Carrier shipping needs a Shippo key; design approval needs email (the proof goes out as an email
   // the customer replies to — there is no page for them to open).

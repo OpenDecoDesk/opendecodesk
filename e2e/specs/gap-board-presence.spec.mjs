@@ -3,8 +3,8 @@
 //   - The owner opens an order's Edit items from the board's card menu. The Manager's board, loaded after that, shows
 //     "<owner> is editing" on that card — and nothing on the other one. The owner's own board never shows the owner.
 //   - The Manager's board move on that card (Move to ▸ its first open column) asks first ("… is editing this order.
-//     Move it anyway?"); Cancel leaves the order unpaid. (The menu's "Mark as paid" is the Orders list's own window,
-//     not a board move: gap-board-flow.)
+//     Move it anyway?"); Cancel leaves the order unpaid. The menu's "Mark as paid" asks the same before its payment
+//     window; Cancel there too leaves it unpaid.
 //   - The owner closes Edit items: the Manager's next refresh shows no one.
 // In ALONE: two people on one order's card at once, and the Manager's board read while the owner's window is open.
 import { test, expect, openAdmin, slug, uniq, waitIdle } from "../fixtures.mjs";
@@ -71,7 +71,16 @@ test("the owner's Edit items shows on the Manager's board, and a move there asks
   await expect(dlg).toContainText(name + " is editing this order. Move it anyway?");
   await dlg.locator("#cmCancel").click();
   await expect(card(mp, S.open)).not.toHaveAttribute("aria-busy", "true");
-  const row = (await api("getBoardOrders", { ids: [S.open] })).orders[0];
+  let row = (await api("getBoardOrders", { ids: [S.open] })).orders[0];
+  expect(row.step).toBe("unpaid");
+
+  // The menu's "Mark as paid" asks the same first; Cancel leaves it unpaid and no payment window opens.
+  await (await cardMenu(mp, S.open)).getByRole("menuitem", { name: "Mark as paid", exact: true }).click();
+  const ask = mp.getByRole("dialog").last();
+  await expect(ask).toContainText(name + " is editing this order. Move it anyway?");
+  await ask.locator("#cmCancel").click();
+  await expect(mp.getByRole("dialog")).toHaveCount(0);
+  row = (await api("getBoardOrders", { ids: [S.open] })).orders[0];
   expect(row.step).toBe("unpaid");
 
   // The owner closes Edit items: on the Manager's next refresh no one is on the card.

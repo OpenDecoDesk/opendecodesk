@@ -178,6 +178,29 @@ const ODD = { id: 7, name: "Jo <b>Bold</b>", email: "jo@example.com", role: "sta
   q = await answer(false);
   await p;
   ok("someone only looking: no question about them, straight to the step's own window", !q.includes("Move it anyway") && /Mark order MADE1 as QA and packed\?/.test(q));
+  // The card menu's "Mark as paid" (the Orders list's own button, data-admin-action) asks the same; elsewhere it doesn't.
+  await touch(KIM, "NEW1", "editing");
+  const payBtn = (inMenu) => {
+    const host = d.createElement("div"); if (inMenu) host.className = "bd-menu";
+    host.innerHTML = '<button type="button" data-admin-action="markOrderPaid" data-org="club" data-order="NEW1">Mark as paid</button>';
+    d.body.appendChild(host); return host;
+  };
+  let host = payBtn(true);
+  host.querySelector("button").click();
+  q = await answer(false);
+  await pause(50);
+  ok("Mark as paid from the card menu, Kim editing: \"Kim is editing this order. Move it anyway?\"", q.includes("Kim is editing this order. Move it anyway?"));
+  ok("…Cancel: no payment window, nothing sent", !d.querySelector(".admin-modal") && sentOf("markPaidManual", "NEW1").length === 0);
+  host.querySelector("button").click();
+  q = await answer(true);
+  q = await answer(false);
+  ok("…Move anyway: then the payment window as usual", /Mark order NEW1 as paid\?/.test(q) && sentOf("markPaidManual", "NEW1").length === 0);
+  host.remove();
+  host = payBtn(false);
+  host.querySelector("button").click();
+  q = await answer(false);
+  ok("Mark as paid outside the board's menu: straight to the payment window", /Mark order NEW1 as paid\?/.test(q) && !q.includes("Move it anyway"));
+  host.remove();
 
   console.log("\n=== 4. The order windows say so ===");
   // The repeat is a 60-second interval: caught here so the test can run it.

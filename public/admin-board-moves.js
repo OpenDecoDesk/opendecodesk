@@ -93,6 +93,20 @@
     p.catch(() => { const x = fullCache.get(k); if (x && x.promise === p) fullCache.delete(k); });
     return p;
   }
+  // Someone else has the order open in Edit items (migrations/0127, the row's openBy): "Sam is editing this order. Move
+  // it anyway?" — true to go on (no one editing, or the person said yes).
+  async function okIfEditing(row) {
+    const editing = (row && Array.isArray(row.openBy) ? row.openBy : []).find(p => p && p.mode === "editing" && typeof p.name === "string" && p.name.trim());
+    return !editing || !!(await askConfirm_(editing.name.trim() + " is editing this order. Move it anyway?", { confirmLabel: "Move anyway" }));
+  }
+  // The card menu's "Mark as paid" (a data-admin-action button, the Orders list's own window): the same ask, read fresh.
+  // A failed read doesn't stop it — the payment window still opens.
+  async function askIfEditing(orgId, orderId) {
+    if (!B()) return true;
+    let fresh = null;
+    try { fresh = await readRow(orgId, orderId); } catch (e) { return true; }
+    return okIfEditing(fresh);
+  }
   async function readRow(orgId, orderId) {
     const api = B();
     if (!api) return null;
@@ -362,9 +376,8 @@
         const msg = "Changed by someone else — it's now in " + placeOf(fresh) + ".";
         showToast(msg, true); api.announce(msg); return;
       }
-      // Someone else has the order open in Edit items (migrations/0126, the row's openBy): ask first.
-      const editing = (Array.isArray(fresh.openBy) ? fresh.openBy : []).find(p => p && p.mode === "editing" && typeof p.name === "string" && p.name.trim());
-      if (editing && !(await askConfirm_(editing.name.trim() + " is editing this order. Move it anyway?", { confirmLabel: "Move anyway" }))) return;
+      // Someone else has the order open in Edit items (migrations/0127, the row's openBy): ask first.
+      if (!(await okIfEditing(fresh))) return;
       const fo = await ensureFull(orgId, orderId, fresh.fingerprint, true);
       let chain;
       if (opts.hopId) {
@@ -949,5 +962,5 @@
   window.addEventListener("hashchange", () => { if (!B() || !B().showing()) { if (drag) endDrag(true); if (kb) cancelKb(true); closeMenus(false); closeUndoToast(); } });
   window.addEventListener("resize", () => closeMenus(false));
   // For the page's own use and tests: where a card may go, and moving it.
-  window.__boardMoves = { targets: (row, fo) => targets(row, fo), stepOf, doMove, runUndo, ensureFull, openMenu, menuItems, openListMenu };
+  window.__boardMoves = { targets: (row, fo) => targets(row, fo), stepOf, doMove, runUndo, ensureFull, openMenu, menuItems, openListMenu, askIfEditing };
 })();

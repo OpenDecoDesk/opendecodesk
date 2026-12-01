@@ -52,7 +52,12 @@ const ADMIN_ACTIONS_ = {
   showDownloadsModal_(){ showDownloadsModal_(this.dataset.org,this.dataset.order); },
   resendDownloadsNow_(){ resendDownloadsNow_(this.dataset.org,this.dataset.order); },
   showRushFeeModal_(){ showRushFeeModal_(this.dataset.org,this.dataset.order); },
-  markOrderPaid(){ markOrderPaid(this.dataset.org, this.dataset.order); },
+  // From the board's card menu: ask first when someone else is editing the order (admin-board-moves.js askIfEditing).
+  async markOrderPaid(){
+    const org = this.dataset.org, order = this.dataset.order, bm = window.__boardMoves;
+    if (this.closest && this.closest(".bd-menu") && bm && typeof bm.askIfEditing === "function" && !(await bm.askIfEditing(org, order))) return;
+    markOrderPaid(org, order);
+  },
   setPayOnDelivery_(){ setPayOnDelivery_(this.dataset.org, this.dataset.order, this.dataset.on === "1"); },
   // Net 30 terms and customer-supplied garments (migrations/0121).
   showOrderTerms_(){ showOrderTerms_(this.dataset.org, this.dataset.order); },

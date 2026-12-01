@@ -512,8 +512,8 @@ everyone else's board says "Sam is editing"; with its **Dates…** window open, 
 so on when more than one person has it open; point at it to see them all). You never see your own. The
 window tells the server when it opens, again every minute while it stays open, and when it closes, so a
 card shows it until the board's next refresh (every 90 seconds) and drops it two minutes after a window
-stops saying so (a browser closed mid-edit, say). Moving a card someone is editing asks first ("Sam is
-editing this order. Move it anyway?"); looking doesn't. Any role that can read orders sends and sees it,
+stops saying so (a browser closed mid-edit, say). Moving a card someone is editing, or **Mark as paid** from
+its menu, asks first ("Sam is editing this order. Move it anyway?"); looking doesn't. Any role that can read orders sends and sees it,
 and what's kept is only who, which order and when: the hourly scheduled job deletes anything a day old.
 
 **What can't be undone.** **Made** uses up the blanks and transfers and can never be taken back.

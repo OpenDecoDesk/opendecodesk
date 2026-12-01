@@ -14,7 +14,7 @@
 //            poNumber, rushRequested, rushPayBy, rushFeePending, rushFee, blankEstDelivery, ownWaiting, ownLines,
 //            designsMissing, verification, verificationSentAt, blockers?: [{ key, text }], fingerprint,
 //            total / balanceDue only for a role with orders.payments read,
-//            openBy: [{ name, mode: 'editing' | 'viewing' }] — who else has the order open (migrations/0126) }
+//            openBy: [{ name, mode: 'editing' | 'viewing' }] — who else has the order open (migrations/0127) }
 //   Anything missing is read as "not known": a fact may also come as a field of the row itself, a total as cents.
 // A server without these actions (or a view list that can't be read) still gets a board: the built-in "All steps" view
 // below, the browser's copy of the server's default.
@@ -376,7 +376,7 @@
     if (col.steps.length < 2 || shipChip(o, col)) return "";
     return `<span class="bd-step">${escapeHtml(STEP_LABEL[o.step] || o.step)}</span>`;
   }
-  // Who else has the order open (migrations/0126, the row's openBy: editing first): "Sam is editing" or "Sam is
+  // Who else has the order open (migrations/0127, the row's openBy: editing first): "Sam is editing" or "Sam is
   // looking", and how many when more than one. Never the person looking at the board.
   function openByOf(o) {
     return (Array.isArray(o.openBy) ? o.openBy : []).filter(p => p && typeof p.name === "string" && p.name.trim())

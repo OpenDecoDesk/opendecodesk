@@ -139,7 +139,7 @@ import {
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
   nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
   voidOrder, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
-  orderMonth, itemOrderMonth, paymentMonth, movementMonth, getCashReport, getAccountantExport, getTaxPacketExtras,
+  orderMonth, itemOrderMonth, paymentMonth, movementMonth, getCashReport, businessRange_, termsZone_, getAccountantExport, getTaxPacketExtras,
   bumpCatalogVersion, listStockPurchases,
   getAccountRegister, getReceiptRecords, receiptTargets, getRecordReceipt, setReceiptFile, receiptAccountBlockers, setReceiptAccount,
   lineQty, QTY_MESSAGE, zipStates, SHIPPING_QUOTE_PENDING, byId_,
@@ -1480,7 +1480,8 @@ async function handleOrdersPost_(context, listBefore = null) {
   // be — so nothing irreversible ever happens without a record of it.
   // Closed (filed) months are locked: any action that would change a closed
   // month's numbers is refused until the month is reopened (Reports → Periods & export).
-  const nowMonth = () => monthOf(new Date().toISOString());
+  // A month is the business's (its Region's zone, else UTC): a payment at 11 pm on the 31st there is in that month.
+  const nowMonth = (tz) => monthOf(new Date().toISOString(), tz);
   // Optional "date received" (YYYY-MM-DD) on a payment: noon UTC that day, or
   // now if it's today. Null = not given; {error} = invalid.
   const paymentDate = (b) => {
@@ -1537,19 +1538,19 @@ async function handleOrdersPost_(context, listBefore = null) {
     return { at: d.toISOString() };
   };
   const periodGuard = async (b) => {
-    const months = [];
+    const months = [], tz = await termsZone_(env.DB);
     const a = b.action;
-    if (["addPayment", "recordRefund", "markPaidManual", "createLocalSale", "createTestTransaction", "convertEstimate", "redeemGiftCard", "refundToGiftCard"].includes(a)) months.push(nowMonth());
+    if (["addPayment", "recordRefund", "markPaidManual", "createLocalSale", "createTestTransaction", "convertEstimate", "redeemGiftCard", "refundToGiftCard"].includes(a)) months.push(nowMonth(tz));
     // A cancelled line's refund paid back other than by card goes into the ledger, dated when it was refunded.
-    if (a === "setLineItemRefund" && b.method && String(b.method).toLowerCase() !== "card") { const t = actionTime(b); months.push(t && t.at ? t.at.slice(0, 7) : nowMonth()); }
+    if (a === "setLineItemRefund" && b.method && String(b.method).toLowerCase() !== "card") { const t = actionTime(b); months.push(t && t.at ? monthOf(t.at, tz) : nowMonth(tz)); }
     // A local sale dated into a closed month changes that month's sales (it was only checked against this month).
     if (a === "createLocalSale" && /^\d{4}-\d{2}-\d{2}/.test(String(b.placedAt || ""))) months.push(String(b.placedAt).slice(0, 7));
     // Making things after the fact dates their blank use (cost of goods) in the month chosen.
-    if (["setFulfillmentStage", "bulkSetFulfillmentStage"].includes(a) && b.stage === "manufactured" && b.at) { const t = actionTime(b); if (t && t.at) months.push(t.at.slice(0, 7)); }
-    if (["cancelLineItem", "bulkCancelLineItems", "markHoopingDone", "makeTransferLine", "makeDecoratedLine"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(t.at.slice(0, 7)); }
+    if (["setFulfillmentStage", "bulkSetFulfillmentStage"].includes(a) && b.stage === "manufactured" && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
+    if (["cancelLineItem", "bulkCancelLineItems", "markHoopingDone", "makeTransferLine", "makeDecoratedLine"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (["addPayment", "recordRefund", "setPaymentDate"].includes(a) && /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ""))) months.push(String(b.date).slice(0, 7));
     // A payment / Mark as paid / count correction / transfer write-off dated with a date and time (2026-10).
-    if (["addPayment", "recordRefund", "setPaymentDate", "markPaidManual", "setReadyToShipQty", "countBlankStock", "countTransferStock"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(t.at.slice(0, 7)); }
+    if (["addPayment", "recordRefund", "setPaymentDate", "markPaidManual", "setReadyToShipQty", "countBlankStock", "countTransferStock"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (a === "setPaymentDate" && b.paymentId) months.push(await paymentMonth(env.DB, b.paymentId));
     if (a === "saveExpense" && b.expense && /^\d{4}-\d{2}-\d{2}$/.test(String(b.expense.date || ""))) months.push(String(b.expense.date).slice(0, 7));
     // Outside digitizing (migrations/0118): "Record the cost as an expense" books an expense dated when it came back
@@ -1591,7 +1592,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(String(b.receivedAt || ""))) months.push(String(b.receivedAt).slice(0, 7));
     }
     // Finished stock (migrations/0060): Make for stock by its date; a void by the entry's month.
-    if (a === "makeForStock" && b.occurredAt) { const t = actionTime(b, "occurredAt"); if (t && t.at) months.push(t.at.slice(0, 7)); }
+    if (a === "makeForStock" && b.occurredAt) { const t = actionTime(b, "occurredAt"); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (a === "voidFinishedGoodsMovement" && b.movementId) {
       const r = await env.DB.prepare("SELECT occurredAt FROM finished_goods_movements WHERE id=?").bind(Number(b.movementId)).first().catch(() => null);
       if (r) months.push(String(r.occurredAt).slice(0, 7));
@@ -2276,13 +2277,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
+    // The business's days: the first moment of dateFrom to the last of dateTo on its clock (Region; UTC when none).
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
 
     // Cash basis: money actually received / returned in the period, by the
     // date it moved — what the bank and Stripe statements show.
     if (body.basis === "cash") {
       const [allOrgs, cash] = await Promise.all([
         getAllOrgs(env.DB),
-        getCashReport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+        getCashReport(env.DB, fromIso, toIso),
       ]);
       const names = Object.fromEntries(allOrgs.map(o => [o.orgId, o.name]));
       const orgs = cash.orgs.map(o => ({ ...o, name: names[o.orgId] || o.orgId })).sort((a, b) => a.name.localeCompare(b.name));
@@ -2296,7 +2299,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const saleDate = await getSaleDateBasis(env.DB);   // orders sold in the range, by Global settings → Bookkeeping
     const [allOrgs, rows] = await Promise.all([
       getAllOrgs(env.DB),
-      getRevenueData(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z", { basis: saleDate }),
+      getRevenueData(env.DB, fromIso, toIso, { basis: saleDate }),
     ]);
 
     // Seed every registered org with zeroes so they always appear
@@ -2352,7 +2355,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action !== "listClosedPeriods") {
       const month = String(body.month || "");
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonResponse({ status: "error", message: "Month must be YYYY-MM" }, 400);
-      if (body.action === "closePeriod" && month >= monthOf(new Date().toISOString())) {
+      if (body.action === "closePeriod" && month >= monthOf(new Date().toISOString(), await termsZone_(env.DB))) {
         return jsonResponse({ status: "error", message: "Only a month that has ended can be closed" }, 400);
       }
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: body.action === "closePeriod" ? "period.closed" : "period.reopened", detail: { month } });
@@ -2583,7 +2586,7 @@ async function handleOrdersPost_(context, listBefore = null) {
               const shares = spreadCents(zero.map(a => a.amountCents), diffCents);
               feeToPayments = zero.map((a, i) => ({ paymentId: a.paymentId, cents: shares[i], receivedAt: a.p.receivedAt })).filter(x => x.cents > 0);
               for (const f of feeToPayments) {
-                if (await isMonthClosed(env.DB, monthOf(f.receivedAt))) return jsonResponse({ status: "error", message: `A payment received ${String(f.receivedAt).slice(0, 10)} is in a closed month, so its Stripe fee can't be recorded now. Reopen that month under Periods & Export first.` }, 409);
+                if (await isMonthClosed(env.DB, monthOf(f.receivedAt, await termsZone_(env.DB)))) return jsonResponse({ status: "error", message: `A payment received ${String(f.receivedAt).slice(0, 10)} is in a closed month, so its Stripe fee can't be recorded now. Reopen that month under Periods & Export first.` }, 409);
               }
             }
           }
@@ -3233,7 +3236,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
-    const data = await getAccountantExport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z");
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
+    const data = await getAccountantExport(env.DB, fromIso, toIso);
     audit({ orgId: null, orderId: null, action: "report.accountant_export", detail: { dateFrom, dateTo } });
     return jsonResponse({ status: "ok", dateFrom, dateTo, ...data });
   }
@@ -3246,7 +3250,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
-    const data = await getTaxPacketExtras(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z");
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
+    const data = await getTaxPacketExtras(env.DB, fromIso, toIso);
     audit({ orgId: null, orderId: null, action: "report.tax_packet", detail: { dateFrom, dateTo } });
     return jsonResponse({ status: "ok", dateFrom, dateTo, ...data });
   }
@@ -3260,11 +3265,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
       return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
     }
+    const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
     const [rows, salesTax, refunds, taxReturn] = await Promise.all([
-      getSalesTaxReport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+      getSalesTaxReport(env.DB, fromIso, toIso),
       getSalesTaxSettings(env.DB),
-      getSalesTaxRefunds(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
-      getSalesTaxReturn(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+      getSalesTaxRefunds(env.DB, fromIso, toIso),
+      getSalesTaxReturn(env.DB, fromIso, toIso),
     ]);
     const sum = (k) => Math.round(rows.reduce((a, r) => a + r[k] * 100, 0)) / 100;
     const totals = {
@@ -3850,7 +3856,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Stripe answered without a charge date (an unknown or other account's PaymentIntent): nothing to compare.
       const at = typeof created === "number" ? new Date(created * 1000).toISOString() : "";
       if (at && Math.abs(Date.parse(at) - Date.parse(p.receivedAt)) >= 60000) {
-        if (await isMonthClosed(env.DB, monthOf(p.receivedAt)) || await isMonthClosed(env.DB, monthOf(at))) notFound.push(p.orderId + " (closed month)");
+        if (await isMonthClosed(env.DB, monthOf(p.receivedAt, await termsZone_(env.DB))) || await isMonthClosed(env.DB, monthOf(at, await termsZone_(env.DB)))) notFound.push(p.orderId + " (closed month)");
         else { await setPaymentDate(env.DB, p.id, at); redated.push({ orderId: p.orderId, from: p.receivedAt, to: at }); }
       }
       await markStripeChecked(env.DB, p.id);
@@ -10084,19 +10090,20 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
         return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
       }
-      // Beginning inventory = end of the day before dateFrom; ending = end of dateTo.
-      const dayBefore = new Date(Date.parse(dateFrom + "T00:00:00.000Z") - 1).toISOString();
+      // Beginning inventory = end of the day before dateFrom; ending = end of dateTo (the business's days).
+      const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
+      const dayBefore = new Date(Date.parse(fromIso) - 1).toISOString();
       // COGS goes by each order's sale date (Global settings → Bookkeeping); stock goes down when the order is
       // made. What sits between the two — used on orders not sold yet — is `notYetSold` at each end.
       const basis = await getSaleDateBasis(env.DB);
       // Each history (blanks, transfers, finished stock, costs not yet sold) is read once for both ends.
-      const ends = [dayBefore, dateTo + "T23:59:59.999Z"];
+      const ends = [dayBefore, toIso];
       const [[beginning, ending], cogs, taxedResale, [tBeginning, tEnding], tCogs, [fBeginning, fEnding], [nysBeg, nysEnd]] = await Promise.all([
         getInventoryValuations(env.DB, ends),
-        getCogsReport(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z", { basis }),
-        getTaxedResalePurchases(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z"),
+        getCogsReport(env.DB, fromIso, toIso, { basis }),
+        getTaxedResalePurchases(env.DB, fromIso, toIso),
         getTransferValuations(env.DB, ends),
-        getTransferCogs(env.DB, dateFrom + "T00:00:00.000Z", dateTo + "T23:59:59.999Z", { basis }),
+        getTransferCogs(env.DB, fromIso, toIso, { basis }),
         getFinishedGoodsValuations(env.DB, ends),
         getOrderCostsNotYetSoldAt(env.DB, ends, { basis }),
       ]);

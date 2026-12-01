@@ -4016,7 +4016,7 @@ export function net30DueDate_(o, terms, completedAt, tz = _shopTimeZone_ || DEFA
 }
 // The business's time zone for due dates and the report's days: Region's saved zone, else the one last resolved
 // (resolveTimeZone: the TIMEZONE variable), else UTC — read now, not left to whatever a request before resolved.
-async function termsZone_(db) {
+export async function termsZone_(db) {
   let saved = "";
   try { saved = (await getLocaleSettings(db)).timeZone; } catch (e) { /* the next source */ }
   return saved || _shopTimeZone_ || DEFAULT_TIME_ZONE;
@@ -9524,7 +9524,7 @@ export async function planTransferCatchUp(db, itemIds = null, pick = null) {
   const empty = { lines: [], recost: [], totalUnits: 0, totalCents: 0, shortLines: 0, recostLines: 0, recostCents: 0, skippedClosed: 0, skippedFinished: 0, transfers: [] };
   if (!cands.length) return empty;
 
-  const closedCache = new Map();
+  const closedCache = new Map(), tz = await termsZone_(db);   // closed periods are the business's months
   const isClosed = async (m) => { if (!closedCache.has(m)) closedCache.set(m, await isMonthClosed(db, m)); return closedCache.get(m); };
   const lines = new Map(), recost = [], transfers = [];
   let skippedClosed = 0, skippedFinished = 0;
@@ -9556,7 +9556,7 @@ export async function planTransferCatchUp(db, itemIds = null, pick = null) {
       if (d > 0 && (m.kind === "purchase" || m.kind === "adjust")) { const on = Math.max(0, qty); avg = Math.round((on * avg + d * unit) / (on + d)); }
       else if (d < 0 && (m.kind === "consume" || m.kind === "writeoff") && unit !== avg) {
         if (m.kind === "consume" && m.reason === "finished") skippedFinished++;
-        else if (await isClosed(monthOf(m.occurredAt))) skippedClosed++;
+        else if (await isClosed(monthOf(m.occurredAt, tz))) skippedClosed++;
         else recost.push({ movementId: Number(m.id), kind: m.kind, transferId: tid, itemId: m.itemId ? Number(m.itemId) : null, orderId: m.orderId || "", qty: -d, oldUnit: unit, newUnit: avg });
       }
       qty += d;
@@ -9564,7 +9564,7 @@ export async function planTransferCatchUp(db, itemIds = null, pick = null) {
     transfers.push({ transferId: tid, name: t.name || "", qtyAfter: qty, avgCents: avg });
   }
   const out = [...lines.values()].sort((a, b) => a.useDate < b.useDate ? -1 : a.useDate > b.useDate ? 1 : a.itemId - b.itemId);
-  for (const l of out) l.locked = await isClosed(monthOf(l.useDate));
+  for (const l of out) l.locked = await isClosed(monthOf(l.useDate, tz));
   const consumes = recost.filter(r => r.kind === "consume");
   return { lines: out, recost, transfers,
     totalUnits: out.reduce((a, l) => a + l.uses.reduce((b, u) => b + u.qty, 0), 0), totalCents: out.reduce((a, l) => a + l.costCents, 0),
@@ -9815,18 +9815,20 @@ async function currentBlankNames_(db) {
 export async function getCogsReport(db, dateFrom, dateTo, { basis } = {}) {
   const nb = await noBlankLine_(db);
   const saleBasis = basis || await getSaleDateBasis(db), sale = saleDateSql_(saleBasis, "o");
+  // Months are the business's: rows come by the minute (substr …, 1, 16), and are put in its month below.
+  const tz = await termsZone_(db), monthIn = (t) => monthOf(t, tz);
   // By month, kind and reason (migrations/0060): a consume with reason 'finished' moved the blank into
   // finished stock (not COGS); a write-off's reason splits testing use from damage / loss.
   // A blank used on an order counts in the month of the ORDER's sale date (getSaleDateBasis), so its cost
   // lands beside its revenue; every other movement counts on the day it happened.
   const blankMv = (reasonCol) => db.prepare(
     `SELECT month, kind, reason, SUM(outCents) AS outCents, SUM(inCents) AS inCents, SUM(units) AS units FROM (
-       SELECT substr(m.occurredAt, 1, 7) AS month, m.kind, ${reasonCol} AS reason, -m.qtyDelta * m.unitCostCents AS outCents,
+       SELECT substr(m.occurredAt, 1, 16) AS month, m.kind, ${reasonCol} AS reason, -m.qtyDelta * m.unitCostCents AS outCents,
               m.qtyDelta * m.unitCostCents AS inCents, m.qtyDelta AS units
        FROM inventory_movements m WHERE m.occurredAt >= ? AND m.occurredAt <= ? AND m.kind IN ('consume', 'purchase', 'writeoff', 'adjust') AND m.voidedAt IS NULL
          AND NOT ${orderLinked_("m", ["consume"])}
        UNION ALL
-       SELECT substr(${sale}, 1, 7), m.kind, ${reasonCol}, -m.qtyDelta * m.unitCostCents, m.qtyDelta * m.unitCostCents, m.qtyDelta
+       SELECT substr(${sale}, 1, 16), m.kind, ${reasonCol}, -m.qtyDelta * m.unitCostCents, m.qtyDelta * m.unitCostCents, m.qtyDelta
        FROM orders o JOIN inventory_movements m ON m.orderId = o.orderId
        WHERE ${sale} >= ? AND ${sale} <= ? AND m.kind = 'consume' AND m.voidedAt IS NULL
      ) GROUP BY month, kind, reason`
@@ -9843,11 +9845,11 @@ export async function getCogsReport(db, dateFrom, dateTo, { basis } = {}) {
     // Finished stock sold on an order (sell / return) follows the order's sale date too.
     ({ results: fg } = await db.prepare(
       `SELECT month, kind, SUM(inCents) AS inCents, SUM(units) AS units FROM (
-         SELECT substr(f.occurredAt, 1, 7) AS month, f.kind, f.qtyDelta * f.unitCostCents AS inCents, f.qtyDelta AS units
+         SELECT substr(f.occurredAt, 1, 16) AS month, f.kind, f.qtyDelta * f.unitCostCents AS inCents, f.qtyDelta AS units
          FROM finished_goods_movements f WHERE f.occurredAt >= ? AND f.occurredAt <= ? AND f.voidedAt IS NULL
            AND NOT ${orderLinked_("f", ["sell", "return"])}
          UNION ALL
-         SELECT substr(${sale}, 1, 7), f.kind, f.qtyDelta * f.unitCostCents, f.qtyDelta
+         SELECT substr(${sale}, 1, 16), f.kind, f.qtyDelta * f.unitCostCents, f.qtyDelta
          FROM orders o JOIN finished_goods_movements f ON f.orderId = o.orderId
          WHERE ${sale} >= ? AND ${sale} <= ? AND f.kind IN ('sell', 'return') AND f.voidedAt IS NULL
        ) GROUP BY month, kind`
@@ -9858,7 +9860,7 @@ export async function getCogsReport(db, dateFrom, dateTo, { basis } = {}) {
   // voidedAt keeps SQLite from choosing idx_orders_reportable for them instead, which (with no
   // statistics) looks selective but walks every live order in the history.
   const { results: est } = await db.prepare(
-    `SELECT substr(${sale}, 1, 7) AS month, SUM(i.cogsCents) AS cents, SUM(i.qty) AS units
+    `SELECT substr(${sale}, 1, 16) AS month, SUM(i.cogsCents) AS cents, SUM(i.qty) AS units
      FROM order_items i JOIN orders o ON o.orderId = i.orderId
      WHERE i.cogsSource = 'estimate' AND ${sale} >= ? AND ${sale} <= ? AND +o.isTest = 0
      GROUP BY month`
@@ -9876,7 +9878,7 @@ export async function getCogsReport(db, dateFrom, dateTo, { basis } = {}) {
   const at = (m) => (months[m] = months[m] || { month: m, cogsBlanks: 0, cogsFinished: 0, estimated: 0, unitsUsed: 0, purchases: 0,
     toFinished: 0, writeoffsTesting: 0, writeoffsDamagedLost: 0, writeoffsOther: 0, corrections: 0 });
   for (const r of mv) {
-    const m = at(r.month);
+    const m = at(monthIn(r.month));
     if (r.kind === "consume" && r.reason === "finished") m.toFinished += Number(r.outCents);
     else if (r.kind === "consume") { m.cogsBlanks += Number(r.outCents); m.unitsUsed += -Number(r.units); }
     if (r.kind === "purchase") m.purchases += Number(r.inCents);
@@ -9890,11 +9892,11 @@ export async function getCogsReport(db, dateFrom, dateTo, { basis } = {}) {
   // Finished stock: `make` arrives from blanks (the same amount as toFinished above — it nets to $0),
   // `sell` − `return` is cost of goods, `opening` / `adjust` are corrections.
   for (const r of fg) {
-    const m = at(r.month);
+    const m = at(monthIn(r.month));
     if (r.kind === "sell" || r.kind === "return") { m.cogsFinished += -Number(r.inCents); m.unitsUsed += -Number(r.units); }
     if (r.kind === "opening" || r.kind === "adjust") m.corrections += Number(r.inCents);
   }
-  for (const r of est) { const m = at(r.month); m.estimated += Number(r.cents); m.unitsUsed += Number(r.units); }
+  for (const r of est) { const m = at(monthIn(r.month)); m.estimated += Number(r.cents); m.unitsUsed += Number(r.units); }
   const rows = Object.values(months).sort((a, b) => a.month.localeCompare(b.month)).map(m => {
     const writeoffs = m.writeoffsTesting + m.writeoffsDamagedLost + m.writeoffsOther;
     return {
@@ -10072,8 +10074,9 @@ export function transferSheetMovementSpecs(rows, totalCents, writeoffPct = 0, pe
 // reaches the order lines that already used those transfers. Left as they are, and counted:
 //   · uses in a closed month (already filed);
 //   · uses that made finished stock (reason 'finished') — that cost is already inside the finished pieces.
-// movements: [{id, qtyDelta, unitCostCents, kind, reason, itemId, orderId, occurredAt}]; closedMonths: a Set of YYYY-MM.
-export function replayTransferCosts(movements, closedMonths = new Set()) {
+// movements: [{id, qtyDelta, unitCostCents, kind, reason, itemId, orderId, occurredAt}]; closedMonths: a Set of YYYY-MM
+// (the business's months, in the zone `tz`).
+export function replayTransferCosts(movements, closedMonths = new Set(), tz = "") {
   const at = (m) => String(m.occurredAt || "");
   const list = [...movements].sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : Number(a.id) - Number(b.id)));
   let qty = 0, avg = 0, skippedClosed = 0, skippedFinished = 0;
@@ -10085,7 +10088,7 @@ export function replayTransferCosts(movements, closedMonths = new Set()) {
       avg = Math.round((onHand * avg + d * unit) / (onHand + d));
     } else if (d < 0 && (m.kind === "consume" || m.kind === "writeoff") && unit !== avg) {
       if (m.kind === "consume" && m.reason === "finished") skippedFinished++;
-      else if (closedMonths.has(monthOf(m.occurredAt))) skippedClosed++;
+      else if (closedMonths.has(monthOf(m.occurredAt, tz))) skippedClosed++;
       else changes.push({ movementId: Number(m.id), kind: m.kind, itemId: m.itemId ? Number(m.itemId) : null, orderId: m.orderId || "",
         qty: -d, oldUnit: unit, newUnit: avg, occurredAt: m.occurredAt });
     }
@@ -10195,9 +10198,9 @@ export async function voidTransferMovement(db, id, reason) {
   const now = new Date().toISOString(), tid = Number(row.transferId), mine = { sql: "m.id = ?", binds: [Number(id)] };
   const keys = await readTransferHistoryKeys_(db, [tid], mine);   // first: a change after it only makes the write refuse
   const live = await transferLiveMovements_(db, tid, mine);
-  const consume = row.kind === "consume", closed = new Set();
-  if (consume) for (const m of new Set(live.filter(m => Number(m.qtyDelta) < 0).map(m => monthOf(m.occurredAt)))) if (await isMonthClosed(db, m)) closed.add(m);
-  const r = replayTransferCosts(live, closed);
+  const consume = row.kind === "consume", closed = new Set(), tz = await termsZone_(db);
+  if (consume) for (const m of new Set(live.filter(m => Number(m.qtyDelta) < 0).map(m => monthOf(m.occurredAt, tz)))) if (await isMonthClosed(db, m)) closed.add(m);
+  const r = replayTransferCosts(live, closed, tz);
   const h = transferHistoryGuard_(keys, mine);
   const g = `${h.sql} AND EXISTS (SELECT 1 FROM transfer_movements WHERE id = ? AND voidedAt IS NULL)`, gb = [...h.binds, Number(id)];
   const stmts = [];
@@ -10227,7 +10230,7 @@ export async function getTransferMovementById(db, id) {
 
 export async function transferMovementMonth(db, id) {
   const r = await db.prepare("SELECT occurredAt FROM transfer_movements WHERE id=?").bind(Number(id)).first();
-  return r ? monthOf(r.occurredAt) : "";
+  return r ? monthOf(r.occurredAt, await termsZone_(db)) : "";
 }
 
 // Why a voided transfer movement can't be restored right now, or "" if it can. Same rules as blanks
@@ -10460,13 +10463,15 @@ export async function getOrderCostsNotYetSoldAt(db, asOfList, { basis } = {}) {
 export async function getTransferCogs(db, dateFrom, dateTo, { basis } = {}) {
   // Transfers used on an order count on the order's sale date (getSaleDateBasis), like its blanks.
   const sale = saleDateSql_(basis || await getSaleDateBasis(db), "o");
+  // Months are the business's: rows come by the minute, and are put in its month below.
+  const tz = await termsZone_(db);
   const { results: mv } = await db.prepare(
     `SELECT month, kind, reason, SUM(outCents) AS outCents, SUM(inCents) AS inCents FROM (
-       SELECT substr(t.occurredAt, 1, 7) AS month, t.kind, t.reason, -t.qtyDelta * t.unitCostCents AS outCents, t.qtyDelta * t.unitCostCents AS inCents
+       SELECT substr(t.occurredAt, 1, 16) AS month, t.kind, t.reason, -t.qtyDelta * t.unitCostCents AS outCents, t.qtyDelta * t.unitCostCents AS inCents
        FROM transfer_movements t WHERE t.occurredAt >= ? AND t.occurredAt <= ? AND t.kind IN ('consume', 'purchase', 'writeoff') AND t.voidedAt IS NULL
          AND NOT ${orderLinked_("t", ["consume"])}
        UNION ALL
-       SELECT substr(${sale}, 1, 7), t.kind, t.reason, -t.qtyDelta * t.unitCostCents, t.qtyDelta * t.unitCostCents
+       SELECT substr(${sale}, 1, 16), t.kind, t.reason, -t.qtyDelta * t.unitCostCents, t.qtyDelta * t.unitCostCents
        FROM orders o JOIN transfer_movements t ON t.orderId = o.orderId
        WHERE ${sale} >= ? AND ${sale} <= ? AND t.kind = 'consume' AND t.voidedAt IS NULL
      ) GROUP BY month, kind, reason`
@@ -10474,7 +10479,7 @@ export async function getTransferCogs(db, dateFrom, dateTo, { basis } = {}) {
   const months = {};
   const at = (m) => (months[m] = months[m] || { month: m, cogs: 0, purchases: 0, writeoffs: 0, toFinished: 0 });
   for (const r of mv) {
-    const m = at(r.month);
+    const m = at(monthOf(r.month, tz));
     // Used making finished stock (migrations/0081): moved into that piece's cost, counted when it's sold.
     if (r.kind === "consume" && r.reason === "finished") m.toFinished += Number(r.outCents);
     else if (r.kind === "consume") m.cogs += Number(r.outCents);
@@ -16286,7 +16291,64 @@ export async function giftCardVoidRefusal(db, id) {
 }
 
 // ---- Closed (filed) periods ------------------------------------------------
-export const monthOf = (iso) => String(iso || "").slice(0, 7);
+// A stored time as a Date: an ISO time as written; one with no zone ("2026-03-31 23:30:00", or the minute bucket
+// "2026-03-31T23:30" a report groups by) counts as UTC. null for a plain day (YYYY-MM-DD) or anything else.
+function storedInstant_(v) {
+  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:\d{2})?$/.exec(String(v == null ? "" : v).trim());
+  if (!m || m[1] < "1000") return null;
+  const t = Date.parse(m[1] + "T" + m[2] + (m[3] || "Z"));
+  return Number.isFinite(t) ? new Date(t) : null;
+}
+// The business's day (YYYY-MM-DD) of a stored time or a report bound, in the zone `tz` (businessRange_'s): a time is
+// the day it was where the business is, a plain day stays as written. With no zone, the first 10 characters (UTC).
+export function businessDayOf_(v, tz) {
+  const s = String(v == null ? "" : v), d = tz ? storedInstant_(s) : null;
+  return d ? dateInTimeZone(d, tz) : s.slice(0, 10);
+}
+// SQL for the business's day (YYYY-MM-DD) of the stored time in the column `col`, in the zone `tz` — for the money
+// pages that pick and sort by day in SQL (Accounts & money, an account's register, Reconcile, stock bought). With no
+// zone, or one that is always UTC, it is the column's first 10 characters, as the indexes of migrations/0100 have it.
+// Any other zone moves the time by the zone's offset at that moment: its offsets between clock changes are worked out
+// once per zone, 2000 through 2050 (a time outside that takes the nearest stretch's). A plain day stays as written.
+const zoneSpans_ = new Map();
+function zoneOffsetSpans_(tz) {
+  if (zoneSpans_.has(tz)) return zoneSpans_.get(tz);
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  // Minutes the zone's wall clock is ahead of UTC at moment t (a whole minute).
+  const off = (t) => {
+    const p = {};
+    for (const x of fmt.formatToParts(new Date(t))) p[x.type] = x.value;
+    return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(t / 60000) * 60000) / 60000);
+  };
+  const MIN = 60000, WEEK = 7 * 86400000, end = Date.UTC(2051, 0, 1);
+  const spans = [{ from: -Infinity, off: off(Date.UTC(2000, 0, 1)) }];
+  for (let t = Date.UTC(2000, 0, 1); t < end; t += WEEK) {
+    const last = spans[spans.length - 1].off;
+    if (off(t + WEEK) === last) continue;
+    let lo = t, hi = t + WEEK;   // the change is after lo and at or before hi: narrowed to the minute
+    while (hi - lo > MIN) { const mid = lo + Math.floor((hi - lo) / (2 * MIN)) * MIN; if (off(mid) === last) lo = mid; else hi = mid; }
+    spans.push({ from: hi, off: off(hi) });
+  }
+  zoneSpans_.set(tz, spans);
+  return spans;
+}
+export function businessDaySql_(col, tz) {
+  const utc = `substr(${col}, 1, 10)`;
+  if (!tz || !isValidTimeZone(tz)) return utc;
+  const spans = zoneOffsetSpans_(tz.trim());
+  if (spans.length === 1 && spans[0].off === 0) return utc;
+  const by = (o) => `'${o < 0 ? "-" : "+"}${Math.abs(o)} minutes'`;
+  let shift = by(spans[0].off);
+  if (spans.length > 1) {
+    shift = "CASE";
+    for (let i = spans.length - 1; i >= 1; i--) shift += ` WHEN ${col} >= '${new Date(spans[i].from).toISOString()}' THEN ${by(spans[i].off)}`;
+    shift += ` ELSE ${by(spans[0].off)} END`;
+  }
+  return `(CASE WHEN length(${col}) <= 10 THEN ${col} ELSE COALESCE(date(${col}, ${shift}), ${utc}) END)`;
+}
+// The month (YYYY-MM) a time belongs to: the business's month with `tz` (a payment at 11 pm on the 31st there is in
+// that month, though it is already the 1st in UTC), else its UTC month.
+export const monthOf = (iso, tz) => businessDayOf_(iso, tz).slice(0, 7);
 
 export async function getClosedPeriods(db) {
   const { results } = await db.prepare("SELECT month, closedAt, closedBy FROM closed_periods ORDER BY month DESC").all();
@@ -16297,22 +16359,23 @@ export async function isMonthClosed(db, month) {
   return !!(await db.prepare("SELECT 1 AS x FROM closed_periods WHERE month=?").bind(month).first());
 }
 // Month (YYYY-MM) an existing order / line item / ledger entry belongs to.
+// The business's month (closed periods are its months).
 export async function orderMonth(db, orderId) {
   const r = await db.prepare("SELECT placedAt FROM orders WHERE orderId=?").bind(orderId).first();
-  return r ? monthOf(r.placedAt) : "";
+  return r ? monthOf(r.placedAt, await termsZone_(db)) : "";
 }
 export async function itemOrderMonth(db, itemId) {
   const r = await db.prepare("SELECT o.placedAt FROM order_items i JOIN orders o ON o.orderId = i.orderId WHERE i.id=?").bind(Number(itemId)).first();
-  return r ? monthOf(r.placedAt) : "";
+  return r ? monthOf(r.placedAt, await termsZone_(db)) : "";
 }
 export async function paymentMonth(db, id) {
   const r = await db.prepare("SELECT receivedAt FROM order_payments WHERE id=?").bind(Number(id)).first();
-  return r ? monthOf(r.receivedAt) : "";
+  return r ? monthOf(r.receivedAt, await termsZone_(db)) : "";
 }
 
 export async function movementMonth(db, id) {
   const r = await db.prepare("SELECT occurredAt FROM inventory_movements WHERE id=?").bind(Number(id)).first();
-  return r ? monthOf(r.occurredAt) : "";
+  return r ? monthOf(r.occurredAt, await termsZone_(db)) : "";
 }
 
 export async function closePeriod(db, month, closedBy) {
@@ -16362,6 +16425,8 @@ export async function getCashReport(db, dateFrom, dateTo) {
 export async function getAccountantExport(db, dateFrom, dateTo) {
   // A gift card sold online is a liability, not a sale: its line is left out (its payment is in the ledger below).
   // `shippingDiscountCents` = what free-shipping codes took off shipping (shipping charged = shippingCostCents − it).
+  // dateFrom / dateTo are the first and last moments of the business's days: its months and days are used throughout.
+  const tz = await termsZone_(db);
   const { results: lines } = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
     SELECT o.placedAt, o.orderId, o.orgId, o.customerName, o.paymentMethod, o.taxExempt, o.isTest, o.voidedAt, ${tm} AS taxMode,
            o.shipState, o.discountCents, o.discountTaxCents, o.shippingCostCents, o.shippingDiscountCents,
@@ -16408,19 +16473,19 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
   for (const r of refundRows) { const m = M(r.month); m.refunds += toCents(r.refunded); m.taxRefunded += toCents(r.taxRefunded); }
   for (const p of ledger) {
     if (p.voidedAt || p.orderVoidedAt) continue;
-    const m = M(monthOf(p.receivedAt));
+    const m = M(monthOf(p.receivedAt, tz));
     if (p.isTest) { if (p.method === "card" && p.kind === "payment") m.testCardCharges += Number(p.amountCents); continue; }
     if (p.kind === "payment" && p.giftCardId == null) { if (p.method === "card") m.cardReceipts += Number(p.amountCents); else m.otherReceipts += Number(p.amountCents); }
     m.stripeFees += Number(p.feeCents);
   }
-  for (const l of labels) if (!l.voidedAt && !l.isTest) M(monthOf(l.purchasedAt)).postage += Number(l.amountCents);
+  for (const l of labels) if (!l.voidedAt && !l.isTest) M(monthOf(l.purchasedAt, tz)).postage += Number(l.amountCents);
   for (const r of cogs.rows) {
     const m = M(r.month); m.cogs += toCents(r.cogs); m.purchases += toCents(r.purchases); m.writeoffs += toCents(r.writeoffs);
     m.cogsBlanks += toCents(r.cogsBlanks || 0); m.cogsFinished += toCents(r.cogsFinished || 0);
     m.writeoffsTesting += toCents(r.writeoffsTesting || 0); m.writeoffsDamagedLost += toCents(r.writeoffsDamagedLost || 0); m.writeoffsOther += toCents(r.writeoffsOther || 0);
     m.toFinishedStock += toCents(r.toFinished || 0); m.inventoryCorrections += toCents(r.corrections || 0);
   }
-  const expenseRows = await listExpenses(db, dateFrom.slice(0, 10), dateTo.slice(0, 10), { includeDeleted: true });
+  const expenseRows = await listExpenses(db, businessDayOf_(dateFrom, tz), businessDayOf_(dateTo, tz), { includeDeleted: true });
   const useTaxRate = Number((await getSalesTaxSettings(db)).rateBps) || 0;
   const useTaxOf = (x) => x.useTaxDue ? Math.sign(toCents(x.amount)) * Math.round(Math.abs(toCents(x.amount)) * useTaxRate / 10000) : 0;   // a refund reverses to the cent
   for (const x of expenseRows) {
@@ -16431,7 +16496,7 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
     m.useTax += useTaxOf(x);
     if (x.paidPersonally) m.ownerContributions += toCents(x.amount);   // owner paid a business expense
   }
-  const d0 = dateFrom.slice(0, 10), d1 = dateTo.slice(0, 10);
+  const d0 = businessDayOf_(dateFrom, tz), d1 = businessDayOf_(dateTo, tz);
   const [incomeRows, ownerRows, transferRows, accountsNow] = await Promise.all([
     listMoneyEntries(db, "income", d0, d1), listMoneyEntries(db, "owner", d0, d1), listMoneyEntries(db, "transfer", d0, d1), listAccounts(db, d1)]);
   const accountName = Object.fromEntries(accountsNow.map(a => [a.id, a.name]));
@@ -17129,12 +17194,29 @@ export const MONEY_MOVE_SOURCES = [
      FROM account_transfers t WHERE t.deletedAt IS NULL`,
 ];
 
+// The same sources with `d` the business's day (businessDaySql_; UTC when none), and `dUtc` the stored day, which is
+// never more than a day away from it — what the indexes are on, so a range is picked by it first (moneyDayWindow_).
+export function moneyMoveSources_(tz) {
+  if (businessDaySql_("x", tz) === "substr(x, 1, 10)") return MONEY_MOVE_SOURCES;
+  return MONEY_MOVE_SOURCES.map(sql => sql.replace(/(substr\(([\w.]+), 1, 10\)|[\w.]+) AS d,/, (all, expr, col) =>
+    col ? `${businessDaySql_(col, tz)} AS d, ${expr} AS dUtc,` : `${expr} AS d, ${expr} AS dUtc,`));
+}
+// " AND m.dUtc …" narrowing a day range on `d` (inclusive days) to the rows the index can find, or "" with no zone.
+function moneyDayWindow_(tz, from, to) {
+  if (moneyMoveSources_(tz) === MONEY_MOVE_SOURCES) return { sql: "", binds: [] };
+  const ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d)) && d >= "1001" && d < "9998";
+  const sql = [], binds = [];
+  if (ok(from)) { sql.push("m.dUtc >= ?"); binds.push(addDaysYmd_(from, -1)); }
+  if (ok(to)) { sql.push("m.dUtc <= ?"); binds.push(addDaysYmd_(to, 1)); }
+  return { sql: sql.map(x => " AND " + x).join(""), binds };
+}
+
 // Accounts with their balance as of `asOf` (YYYY-MM-DD, inclusive): opening
 // balance + every movement dated on/after the opening date. Dollars out.
 export async function listAccounts(db, asOf = new Date().toISOString().slice(0, 10)) {
   const { results: accts } = await db.prepare("SELECT * FROM accounts ORDER BY id").all();
   const moved = {}, moves = {};
-  const perSource = await Promise.all(MONEY_MOVE_SOURCES.map(sql => db.prepare(`
+  const perSource = await Promise.all(moneyMoveSources_(await termsZone_(db)).map(sql => db.prepare(`
     SELECT m.accountId, SUM(CASE WHEN m.d >= a.openingDate AND m.d <= ? THEN m.c ELSE 0 END) AS c, count(*) AS n
     FROM (${sql}) m JOIN accounts a ON a.id = m.accountId GROUP BY m.accountId`).bind(asOf).all()));
   for (const { results } of perSource) for (const r of results) {
@@ -17234,13 +17316,14 @@ export async function recordStripePayout(db, { payoutId, amountCents, arrivalDat
 // and account balances at the end. Dollars out.
 export async function getMoneySummary(db, dateFrom, dateTo) {
   const q = async (sql, ...b) => (await db.prepare(sql).bind(...b).first()) || {};
+  const day = businessDaySql_("occurredAt", await termsZone_(db));   // stock bought on the business's days
   const byType = (await db.prepare(`SELECT type, SUM(amountCents) c, count(*) n FROM other_income WHERE deletedAt IS NULL AND incomeDate >= ? AND incomeDate <= ? GROUP BY type`)
     .bind(dateFrom, dateTo).all()).results;
   const own = (await db.prepare(`SELECT kind, SUM(amountCents) c FROM owner_transactions WHERE deletedAt IS NULL AND txDate >= ? AND txDate <= ? GROUP BY kind`)
     .bind(dateFrom, dateTo).all()).results;
   const personalExp = await q(`SELECT COALESCE(SUM(amountCents), 0) c FROM expenses WHERE deletedAt IS NULL AND paidPersonally = 1 AND expenseDate >= ? AND expenseDate <= ?`, dateFrom, dateTo);
-  const personalBlanks = await q(`SELECT COALESCE(SUM(qtyDelta * unitCostCents), 0) c FROM inventory_movements WHERE kind = 'purchase' AND paidPersonally = 1 AND voidedAt IS NULL AND substr(occurredAt, 1, 10) >= ? AND substr(occurredAt, 1, 10) <= ?`, dateFrom, dateTo);
-  const personalTransfers = await q(`SELECT COALESCE(SUM(qtyDelta * unitCostCents), 0) c FROM transfer_movements WHERE kind = 'purchase' AND paidPersonally = 1 AND voidedAt IS NULL AND substr(occurredAt, 1, 10) >= ? AND substr(occurredAt, 1, 10) <= ?`, dateFrom, dateTo);
+  const personalBlanks = await q(`SELECT COALESCE(SUM(qtyDelta * unitCostCents), 0) c FROM inventory_movements WHERE kind = 'purchase' AND paidPersonally = 1 AND voidedAt IS NULL AND ${day} >= ? AND ${day} <= ?`, dateFrom, dateTo);
+  const personalTransfers = await q(`SELECT COALESCE(SUM(qtyDelta * unitCostCents), 0) c FROM transfer_movements WHERE kind = 'purchase' AND paidPersonally = 1 AND voidedAt IS NULL AND ${day} >= ? AND ${day} <= ?`, dateFrom, dateTo);
   // (A payment made by gift card has no account by design — migrations/0120 — so it isn't "unassigned".)
   const unassignedSql = (gc) => `SELECT
       (SELECT count(*) FROM expenses WHERE deletedAt IS NULL AND accountId IS NULL AND paidPersonally = 0) +
@@ -17267,13 +17350,14 @@ export async function getMoneySummary(db, dateFrom, dateTo) {
 // inventory part only (incl. shipping spread into the cost); an R&D or personal part of the same order
 // is its own expense / owner draw. Dollars out, newest first.
 export async function listStockPurchases(db, dateFrom, dateTo) {
+  const tz = await termsZone_(db), day = businessDaySql_("occurredAt", tz);   // the business's days
   const read = async (sql) => { try { return (await db.prepare(sql).bind(dateFrom, dateTo).all()).results || []; } catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; } };
   const blanks = await read(`SELECT id, blankName AS name, color, size, qtyDelta AS qty, unitCostCents, vendor, vendorRef, occurredAt, createdAt,
       accountId, paidPersonally, receiptKey, receiptName, vendorChargedTax, receiptGroup FROM inventory_movements
-    WHERE kind = 'purchase' AND voidedAt IS NULL AND substr(occurredAt, 1, 10) >= ? AND substr(occurredAt, 1, 10) <= ? ORDER BY id`);
+    WHERE kind = 'purchase' AND voidedAt IS NULL AND ${day} >= ? AND ${day} <= ? ORDER BY id`);
   const transfers = await read(`SELECT id, transferName AS name, '' AS color, '' AS size, qtyDelta AS qty, unitCostCents, vendor, vendorRef, occurredAt, createdAt,
       accountId, paidPersonally, receiptKey, receiptName, 0 AS vendorChargedTax, receiptGroup FROM transfer_movements
-    WHERE kind = 'purchase' AND voidedAt IS NULL AND substr(occurredAt, 1, 10) >= ? AND substr(occurredAt, 1, 10) <= ? ORDER BY id`);
+    WHERE kind = 'purchase' AND voidedAt IS NULL AND ${day} >= ? AND ${day} <= ? ORDER BY id`);
   const accounts = Object.fromEntries(((await db.prepare("SELECT id, name FROM accounts").all()).results || []).map(a => [a.id, a.name]));
   const groups = [];
   for (const [kind, rows] of [["blanks", blanks], ["transfers", transfers]]) {
@@ -17283,11 +17367,11 @@ export async function listStockPurchases(db, dateFrom, dateTo) {
       // within moments of each other (each line is its own write, so not to the millisecond); the same
       // details written later are another purchase.
       // (Records stamped with a receiptGroup — migrations/0061 — are exactly one receive, however close in time another is.)
-      const key = [r.occurredAt && String(r.occurredAt).slice(0, 10), r.vendor, r.vendorRef, r.accountId, r.paidPersonally, r.receiptKey, r.receiptGroup || ""].join("|");
+      const key = [r.occurredAt && businessDayOf_(r.occurredAt, tz), r.vendor, r.vendorRef, r.accountId, r.paidPersonally, r.receiptKey, r.receiptGroup || ""].join("|");
       const at = Date.parse(r.createdAt) || 0;
       let g = open.get(key);
       if (g && Math.abs(at - g.lastAt) > 10000) g = null;
-      if (!g) { groups.push(g = { kind, date: String(r.occurredAt || "").slice(0, 10), vendor: r.vendor || "", vendorRef: r.vendorRef || "",
+      if (!g) { groups.push(g = { kind, date: businessDayOf_(r.occurredAt || "", tz), vendor: r.vendor || "", vendorRef: r.vendorRef || "",
         accountId: r.accountId == null ? null : Number(r.accountId), accountName: r.accountId == null ? "" : (accounts[r.accountId] || ""),
         paidPersonally: !!Number(r.paidPersonally), receiptKey: r.receiptKey || "", receiptName: r.receiptName || "",
         vendorChargedTax: !!Number(r.vendorChargedTax), receiptGroup: r.receiptGroup || "", qty: 0, cents: 0, items: new Map(), itemCents: new Map(), ids: [], lastAt: at }); open.set(key, g); }
@@ -17459,11 +17543,13 @@ export async function getAccountRegister(db, accountId, dateFrom, dateTo) {
   if (!acct) return null;
   const all = [];
   const readFrom = dateFrom > acct.openingDate ? dateFrom : acct.openingDate;
+  const tz = await termsZone_(db), sources = moneyMoveSources_(tz);   // the business's days
+  const wBefore = moneyDayWindow_(tz, acct.openingDate, readFrom), wIn = moneyDayWindow_(tz, readFrom, dateTo);
   const [earlier, perSource] = await Promise.all([
-    Promise.all(MONEY_MOVE_SOURCES.map(sql => db.prepare(
-      `SELECT COALESCE(SUM(m.c), 0) AS c FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d < ?`).bind(Number(accountId), acct.openingDate, readFrom).first())),
-    Promise.all(MONEY_MOVE_SOURCES.map(sql => db.prepare(
-      `SELECT m.* FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d <= ?`).bind(Number(accountId), readFrom, dateTo).all())),
+    Promise.all(sources.map(sql => db.prepare(
+      `SELECT COALESCE(SUM(m.c), 0) AS c FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d < ?${wBefore.sql}`).bind(Number(accountId), acct.openingDate, readFrom, ...wBefore.binds).first())),
+    Promise.all(sources.map(sql => db.prepare(
+      `SELECT m.* FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d <= ?${wIn.sql}`).bind(Number(accountId), readFrom, dateTo, ...wIn.binds).all())),
   ]);
   const earlierCents = earlier.reduce((s, r) => s + Number((r && r.c) || 0), 0);
   perSource.forEach(({ results }, order) => { for (const r of results) all.push({ src: r.src, srcId: Number(r.srcId), date: r.d, cents: Number(r.c), label: r.label || "", order }); });
@@ -17774,7 +17860,7 @@ export async function editTransferSheet(db, seedId, x, { preview = false, newRec
   if (lines.length > 1) throw sheetError_("This sheet is matched to more than one bank-statement line. Unmatch it on Reconcile first, edit it, then match it again.");
 
   // Replay every transfer on the sheet before or after the edit, with the old purchases swapped for the new.
-  const closedCache = new Map();
+  const closedCache = new Map(), tz = await termsZone_(db);   // closed periods are the business's months
   const isClosed = async (m) => { if (!closedCache.has(m)) closedCache.set(m, await isMonthClosed(db, m)); return closedCache.get(m); };
   const oldSet = new Set(oldIds);
   const tids = [...new Set([...sheet.rows.map(r => r.transferId), ...specs.map(s => s.transferId)])];
@@ -17795,10 +17881,10 @@ export async function editTransferSheet(db, seedId, x, { preview = false, newRec
     if (!t) throw sheetError_("One of the transfers on this sheet no longer exists — choose another item for that row.");
     const live = (await db.prepare("SELECT id, qtyDelta, unitCostCents, kind, reason, itemId, orderId, occurredAt FROM transfer_movements WHERE transferId = ? AND voidedAt IS NULL").bind(tid).all()).results;
     const closed = new Set();
-    for (const m of new Set(live.filter(m => Number(m.qtyDelta) < 0).map(m => monthOf(m.occurredAt)))) if (await isClosed(m)) closed.add(m);
+    for (const m of new Set(live.filter(m => Number(m.qtyDelta) < 0).map(m => monthOf(m.occurredAt, tz)))) if (await isClosed(m)) closed.add(m);
     const next = live.filter(m => !oldSet.has(Number(m.id)))
       .concat(specs.map((s, i) => ({ s, i })).filter(({ s }) => s.transferId === tid).map(({ s, i }) => ({ id: 1e15 + i, qtyDelta: s.qty, unitCostCents: s.unit, kind: "purchase", occurredAt: x.date })));
-    const r = replayTransferCosts(next, closed);
+    const r = replayTransferCosts(next, closed, tz);
     transfers.push({ transferId: tid, name: t.name || "", qtyBefore: Number(t.quantity) || 0, qtyAfter: r.qty,
       avgBefore: fromCents(t.purchasePriceCents), avgAfter: fromCents(r.avg), avgCents: r.avg, changes: r.changes, skippedClosed: r.skippedClosed, skippedFinished: r.skippedFinished });
   }
@@ -17926,7 +18012,8 @@ export async function listMoneyMoves(db, accountId, dateFrom, dateTo, opts = {})
   const out = [];
   const byKey = opts.keys ? new Map() : null;
   if (byKey) for (const k of opts.keys) { const [src, id] = String(k).split(":"); (byKey.get(src) || byKey.set(src, []).get(src)).push(Number(id)); }
-  for (const sql of MONEY_MOVE_SOURCES) {
+  const tz = await termsZone_(db), win = moneyDayWindow_(tz, dateFrom, dateTo);   // the business's days
+  for (const sql of moneyMoveSources_(tz)) {
     let extra = "", binds = [];
     if (byKey) {
       const src = (/SELECT '(\w+)' AS src/.exec(sql) || [])[1];
@@ -17939,16 +18026,17 @@ export async function listMoneyMoves(db, accountId, dateFrom, dateTo, opts = {})
         WHERE sm.src = m.src AND sm.srcId = m.srcId AND sl.accountId = ?)`;
       binds.push(Number(accountId));
     }
-    const { results } = await db.prepare(`SELECT * FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d <= ?${extra}`)
-      .bind(Number(accountId), dateFrom, dateTo, ...binds).all();
+    const { results } = await db.prepare(`SELECT * FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d <= ?${win.sql}${extra}`)
+      .bind(Number(accountId), dateFrom, dateTo, ...win.binds, ...binds).all();
     for (const r of results) out.push({ key: `${r.src}:${r.srcId}`, src: r.src, srcId: Number(r.srcId), date: r.d, cents: Number(r.c), label: r.label || "" });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
 }
 // The account's balance from its movements dated dateFrom..dateTo: one sum per source.
 async function sumMoneyMoves_(db, accountId, dateFrom, dateTo) {
-  const sums = await Promise.all(MONEY_MOVE_SOURCES.map(sql => db.prepare(
-    `SELECT COALESCE(SUM(m.c), 0) AS c FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d <= ?`).bind(Number(accountId), dateFrom, dateTo).first()));
+  const tz = await termsZone_(db), win = moneyDayWindow_(tz, dateFrom, dateTo);   // the business's days
+  const sums = await Promise.all(moneyMoveSources_(tz).map(sql => db.prepare(
+    `SELECT COALESCE(SUM(m.c), 0) AS c FROM (${sql}) m WHERE m.accountId = ? AND m.d >= ? AND m.d <= ?${win.sql}`).bind(Number(accountId), dateFrom, dateTo, ...win.binds).first()));
   return sums.reduce((s, r) => s + Number((r && r.c) || 0), 0);
 }
 const addDays_ = (ymd, n) => new Date(Date.parse(ymd + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -19162,7 +19250,7 @@ export async function getRevenueData(db, dateFrom, dateTo, { basis } = {}) {
 // to the shop (expenses.fundraiserOrgId), by their date.
 export const FUNDRAISER_PAYOUT_KEY = "fundraiser_payout";
 const ymdOk_ = (d) => isRealDay(String(d || ""));
-// A report date (YYYY-MM-DD) as the bound of a sale-date range, as orders.js passes the Revenue report's.
+// A day's first and last moment in UTC: businessRange_'s fallback for a bound that isn't a day.
 const dayStart_ = (d) => String(d) + "T00:00:00.000Z", dayEnd_ = (d) => String(d) + "T23:59:59.999Z";
 // The goods an order line sold, before tax and less its refunded share — the Fundraising report's "sales".
 const FUNDRAISER_SALES_SQL_ = (oi, tm) => `(CASE WHEN ${oi}.lineTotalCents > 0 THEN MAX(0, (${oi}.lineTotalCents - CASE WHEN ${tm} = 'exclusive' THEN 0 ELSE ${oi}.taxCents END)
@@ -19189,6 +19277,7 @@ export async function getFundraisingReport(db, { dateFrom, dateTo, orgId = null,
   const orgFilter = only ? " AND o.orgId = ?" : "", orgBinds = only ? [only] : [];
   // "Paid": paid, or Net 30 with an accepted PO (migrations/0121) — the group's share is earned once the PO is accepted.
   const paidSql = (await paidOrNet30Sql_(db))("o");
+  const { fromIso, toIso } = await businessRange_(db, dateFrom, dateTo);   // the business's days, as the Revenue report's
   let orgRows, orderRows, raisedToDate, payoutRows;
   try {
     [orgRows, orderRows, raisedToDate, payoutRows] = await Promise.all([
@@ -19200,12 +19289,12 @@ export async function getFundraisingReport(db, { dateFrom, dateTo, orgId = null,
           COALESCE(SUM(CASE WHEN oi.cancelDate IS NULL AND oi.productId <> '__giftcard__' THEN ${FUNDRAISER_RAISED_SQL_("oi")} ELSE 0 END), 0) AS raisedCents
         FROM orders o LEFT JOIN order_items oi ON oi.orderId = o.orderId
         WHERE ${sale} >= ? AND ${sale} <= ? AND ${paidSql} AND o.isTest = 0 AND o.voidedAt IS NULL AND NOT ${GIFT_ONLY_ORDER_SQL_}${orgFilter}
-        GROUP BY o.orderId ORDER BY ${sale}, o.orderId`).bind(dayStart_(dateFrom), dayEnd_(dateTo), ...orgBinds).all()).then(r => r.results || []),
+        GROUP BY o.orderId ORDER BY ${sale}, o.orderId`).bind(fromIso, toIso, ...orgBinds).all()).then(r => r.results || []),
       // Everything raised up to dateTo, per shop — for what's owed.
       db.prepare(`SELECT o.orgId, COALESCE(SUM(${FUNDRAISER_RAISED_SQL_("oi")}), 0) AS c
         FROM orders o JOIN order_items oi ON oi.orderId = o.orderId
         WHERE ${sale} <= ? AND oi.cancelDate IS NULL AND oi.fundraiserCents > 0 AND ${paidSql} AND o.isTest = 0 AND o.voidedAt IS NULL${orgFilter}
-        GROUP BY o.orgId`).bind(dayEnd_(dateTo), ...orgBinds).all().then(r => r.results || []),
+        GROUP BY o.orgId`).bind(toIso, ...orgBinds).all().then(r => r.results || []),
       // Every live payout up to dateTo, per shop: in the range (paid out) and in all (for what's owed).
       db.prepare(`SELECT fundraiserOrgId AS orgId, COALESCE(SUM(CASE WHEN expenseDate >= ? THEN amountCents ELSE 0 END), 0) AS inRange,
           COALESCE(SUM(amountCents), 0) AS toDate
@@ -19717,7 +19806,7 @@ export async function getDashboardMoney(db, { yearFrom, monthFrom, to, basis, by
   // left out; cost of goods and write-offs are stock, and stay.
   const books = (await getFeatures(db)).bookkeeping !== false;
   const period = async (from) => {
-    const a = from + "T00:00:00.000Z", b = to + "T23:59:59.999Z";
+    const { fromIso: a, toIso: b } = await businessRange_(db, from, to);   // the business's days (Region; UTC when none)
     const sumCents = async (sql) => {
       try { return Number(((await db.prepare(sql).bind(from, to).first()) || {}).c) || 0; }
       catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return 0; throw e; }
@@ -19801,7 +19890,9 @@ export async function getDashboardMoney(db, { yearFrom, monthFrom, to, basis, by
 export const SALES_TAX_PAID_KEY = "sales_tax_paid";
 export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
   const books = (await getFeatures(db)).bookkeeping !== false;
-  const a = yearFrom + "T00:00:00.000Z", b = to + "T23:59:59.999Z";
+  // The business's days and months: a time is bucketed by its minute (SQL) and then by the business's month (here).
+  const { fromIso: a, toIso: b, tz } = await businessRange_(db, yearFrom, to);
+  const mo = (t) => monthOf(t, tz);
   const months = [];
   for (let m = yearFrom.slice(0, 7); m <= to.slice(0, 7); ) {
     months.push(m);
@@ -19817,12 +19908,12 @@ export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
   };
   // A payment made by gift card (migrations/0120) is a card's balance spent, not money that moved: left out.
   const paysOf = (gc) => withTaxMode_((tm) => db.prepare(rushSql_(tm, `
-      SELECT substr(p.receivedAt, 1, 7) AS month, SUM(p.amountCents) AS amountCents, SUM(p.feeCents) AS feeCents,
+      SELECT o.orderId, substr(p.receivedAt, 1, 16) AS month, SUM(p.amountCents) AS amountCents, SUM(p.feeCents) AS feeCents,
              SUM(CASE WHEN p.amountCents < 0 THEN COALESCE(p.shippingCents, 0) ELSE 0 END) AS refundShippingCents,
              ${ORDER_AMOUNT_COLS_.replace("o.taxMode", tm + " AS taxMode")}
       FROM order_payments p JOIN orders o ON o.orderId = p.orderId
       WHERE p.voidedAt IS NULL AND p.receivedAt >= ? AND p.receivedAt <= ? AND o.isTest = 0 AND o.voidedAt IS NULL${gc ? " AND p.giftCardId IS NULL" : ""}
-      GROUP BY o.orderId, substr(p.receivedAt, 1, 7)`)).bind(a, b).all()).then(r => r.results || []);
+      GROUP BY o.orderId, substr(p.receivedAt, 1, 16)`)).bind(a, b).all()).then(r => r.results || []);
   const [pays, other, owner, exp, blanks, sheets] = await Promise.all([
     // Each order's payments in a month, with what the order comes to and its tax (orderAmounts).
     paysOf(true).catch(e => { if (!noGiftCardsYet_(e)) throw e; return paysOf(false); }),
@@ -19834,10 +19925,17 @@ export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
       WHERE e.deletedAt IS NULL AND e.expenseDate >= ? AND e.expenseDate <= ? GROUP BY month, tax, cap`, [yearFrom, to])
       .catch(e => { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; })
       .then(r => r.length ? r : rows("SELECT substr(expenseDate, 1, 7) AS month, 0 AS tax, 0 AS cap, SUM(amountCents) AS c FROM expenses WHERE deletedAt IS NULL AND expenseDate >= ? AND expenseDate <= ? GROUP BY month", yearFrom, to)) : [],
-    rows("SELECT substr(occurredAt, 1, 7) AS month, SUM(qtyDelta * unitCostCents) AS c FROM inventory_movements WHERE kind = 'purchase' AND voidedAt IS NULL AND occurredAt >= ? AND occurredAt <= ? GROUP BY month", a, b),
-    rows("SELECT substr(occurredAt, 1, 7) AS month, SUM(qtyDelta * unitCostCents) AS c FROM transfer_movements WHERE kind = 'purchase' AND voidedAt IS NULL AND occurredAt >= ? AND occurredAt <= ? GROUP BY month", a, b),
+    rows("SELECT substr(occurredAt, 1, 16) AS month, SUM(qtyDelta * unitCostCents) AS c FROM inventory_movements WHERE kind = 'purchase' AND voidedAt IS NULL AND occurredAt >= ? AND occurredAt <= ? GROUP BY month", a, b),
+    rows("SELECT substr(occurredAt, 1, 16) AS month, SUM(qtyDelta * unitCostCents) AS c FROM transfer_movements WHERE kind = 'purchase' AND voidedAt IS NULL AND occurredAt >= ? AND occurredAt <= ? GROUP BY month", a, b),
   ]);
+  // Each order's payments in each of the business's months, added up before their tax is worked out.
+  const payBy = new Map();
   for (const r of pays) {
+    const k = r.orderId + "\u0001" + mo(r.month), g = payBy.get(k);
+    if (!g) { payBy.set(k, { ...r, month: mo(r.month), amountCents: Number(r.amountCents) || 0, feeCents: Number(r.feeCents) || 0, refundShippingCents: Number(r.refundShippingCents) || 0 }); continue; }
+    g.amountCents += Number(r.amountCents) || 0; g.feeCents += Number(r.feeCents) || 0; g.refundShippingCents += Number(r.refundShippingCents) || 0;
+  }
+  for (const r of payBy.values()) {
     // The tax in what was paid: the payment's share of the order's tax. A refund's shipping part carries none.
     const o = orderAmountsOfRow_(r), amt = Number(r.amountCents) || 0, ship = Number(r.refundShippingCents) || 0;
     const base = o.owedCents - o.shippingCents, taxable = amt > 0 ? amt : amt + Math.min(ship, -amt);
@@ -19848,8 +19946,8 @@ export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
   for (const r of other) put(r.month, "otherIncome", r.c);
   for (const r of owner) put(r.month, r.kind === "draw" ? "draws" : "contributions", r.c);
   for (const r of exp) put(r.month, Number(r.tax) ? "taxPaid" : Number(r.cap) ? "capital" : "expenses", r.c);
-  for (const r of blanks) put(r.month, "blanks", r.c);
-  for (const r of sheets) put(r.month, "transfers", r.c);
+  for (const r of blanks) put(mo(r.month), "blanks", r.c);
+  for (const r of sheets) put(mo(r.month), "transfers", r.c);
   const IN = ["payments", "otherIncome", "contributions", "taxCollected"], OUT = ["expenses", "capital", "blanks", "transfers", "cardFees", "draws", "taxPaid"];
   const dollars = (c, keys) => Object.fromEntries(keys.map(k => [k, fromCents(c[k])]));
   const total = (c, keys) => keys.reduce((t, k) => t + c[k], 0);
@@ -19876,7 +19974,7 @@ export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
 export async function getSalesTaxReport(db, dateFrom, dateTo) {
   const { results } = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
     WITH per AS (
-      SELECT o.orderId, substr(o.placedAt, 1, 7) AS month, o.taxExempt AS exempt, ${tm} AS mode,
+      SELECT o.orderId, substr(o.placedAt, 1, 16) AS month, o.taxExempt AS exempt, ${tm} AS mode,
              COALESCE(o.shipState, '') AS state, o.orgId,
              o.discountCents AS disc, o.discountTaxCents AS discTax, MAX(0, o.shippingCostCents - ${SHIP_DISC_SQL_}) AS ship,
              o.rushFeeCents AS rush, o.rushFeeTaxCents AS rushTax,
@@ -19898,8 +19996,20 @@ export async function getSalesTaxReport(db, dateFrom, dateTo) {
            GROUP_CONCAT(DISTINCT orgId) AS orgs
     FROM per GROUP BY month, exempt, state ORDER BY month, exempt, state
   `)).bind(dateFrom, dateTo).all());
+  // The rows come by the minute the orders were placed; each goes into the business's month (Region; UTC when none).
+  const tz = await termsZone_(db), byKey = new Map();
+  const SUMS = ["orders", "grossCents", "discountCents", "taxCents", "taxAddedCents", "shippingCents", "rushCents", "rushTaxCents"];
+  for (const r of results) {
+    const month = monthOf(r.month, tz), k = [month, Number(r.exempt) ? 1 : 0, r.state].join("\u0001"), g = byKey.get(k);
+    const orgs = String(r.orgs || "").split(",").filter(Boolean);
+    if (!g) { byKey.set(k, { ...r, month, ...Object.fromEntries(SUMS.map(f => [f, Number(r[f]) || 0])), orgs: new Set(orgs) }); continue; }
+    for (const f of SUMS) g[f] += Number(r[f]) || 0;
+    for (const o of orgs) g.orgs.add(o);
+  }
+  const grouped = [...byKey.values()].map(g => ({ ...g, orgs: [...g.orgs].join(",") }))
+    .sort((x, y) => x.month.localeCompare(y.month) || Number(x.exempt) - Number(y.exempt) || (x.state < y.state ? -1 : x.state > y.state ? 1 : 0));
   const settings = await getSalesTaxSettings(db);
-  return results.map(r => {
+  return grouped.map(r => {
     // Listed prices after the discount, plus the tax that was added on top of them.
     const grossAfterDiscount = Math.max(0, Number(r.grossCents) - Number(r.discountCents)) + (Number(r.taxAddedCents) || 0);
     return {
@@ -19928,11 +20038,14 @@ export async function getSalesTaxReport(db, dateFrom, dateTo) {
 export async function getSalesTaxReturn(db, dateFrom, dateTo) {
   const settings = await getSalesTaxSettings(db);
   const { results: lines } = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
-    SELECT substr(o.placedAt, 1, 7) AS month, o.orderId, o.taxExempt, o.shipState, o.discountCents, o.discountTaxCents,
+    SELECT o.placedAt AS month, o.orderId, o.taxExempt, o.shipState, o.discountCents, o.discountTaxCents,
            o.shippingCostCents, o.shippingDiscountCents, o.rushFeeCents, o.rushFeeTaxCents, i.lineTotalCents, i.taxCents, i.taxable, i.taxRateBps AS lineRateBps, ${tm} AS taxMode
     FROM orders o JOIN order_items i ON i.orderId = o.orderId
     WHERE o.placedAt >= ? AND o.placedAt <= ? AND o.isTest = 0 AND o.voidedAt IS NULL AND i.cancelDate IS NULL AND i.productId <> '__giftcard__'
     ORDER BY o.orderId`)).bind(dateFrom, dateTo).all());
+  // Each sale in the business's month (Region; UTC when none); expenses are plain days, read on its calendar.
+  const tz = await termsZone_(db);
+  for (const l of lines) l.month = monthOf(l.month, tz);
   // One return per state collected in (phase 10). The home state's return holds every sale, as before: pickup and
   // home-state sales are its own, and a sale shipped to another state — listed or not — is its interstate deduction.
   // A listed other state's return holds only the sales shipped there. An order to another state that carried tax
@@ -19997,7 +20110,7 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
     SELECT e.id, e.expenseDate, e.description, e.vendor, e.amountCents, c.name AS category
     FROM expenses e JOIN expense_categories c ON c.id = e.categoryId
     WHERE e.deletedAt IS NULL AND c.useTaxable = 1 AND e.vendorChargedTax = 0 AND e.expenseDate >= ? AND e.expenseDate <= ?
-    ORDER BY e.expenseDate`).bind(dateFrom.slice(0, 10), dateTo.slice(0, 10)).all();
+    ORDER BY e.expenseDate`).bind(businessDayOf_(dateFrom, tz), businessDayOf_(dateTo, tz)).all();
   // Use tax stays at the home rate, on the home return.
   const rate = Number(settings.rateBps) || 0;
   const useTaxItems = untaxed.map(e => {
@@ -20046,7 +20159,8 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
 async function taxPacketHomeOffice_(db, dateFrom, dateTo) {
   const home = (await getShopRate(db).catch(() => ({}))).home;
   if (!home || home.includeInTaxPacket !== true) return null;
-  const b = await homeOfficeBreakdown_(db, home, String(dateFrom).slice(0, 10), String(dateTo).slice(0, 10));
+  const tz = await termsZone_(db);   // the bounds are the business's days' first and last moments
+  const b = await homeOfficeBreakdown_(db, home, businessDayOf_(dateFrom, tz), businessDayOf_(dateTo, tz));
   if (!(b.totalSqFt > 0)) return null;
   const lines = [
     ...b.costs.map(c => ({ label: c.label, kind: c.kind, yearlyCents: c.yearlyCents, businessCents: c.businessCents })),
@@ -20058,7 +20172,7 @@ async function taxPacketHomeOffice_(db, dateFrom, dateTo) {
 }
 // dateFrom / dateTo are ISO times (the start and end of the days). Dollars out (homeOffice: cents).
 export async function getTaxPacketExtras(db, dateFrom, dateTo) {
-  const settings = await getSalesTaxSettings(db);
+  const settings = await getSalesTaxSettings(db), tz = await termsZone_(db), day = (t) => businessDayOf_(t, tz);   // the business's days
   const rate = Number(settings.rateBps) || 0;
   const useTaxOf = (cents) => Math.round(Math.max(0, cents) * rate / 10000);
   const current = await currentBlankNames_(db);
@@ -20079,7 +20193,7 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
     if (m.kind === "purchase" && !testing) continue;          // bought for resale: no use tax until it's used
     if (m.kind === "writeoff" && testing) continue;           // its purchase is already on the list
     const qty = Math.abs(Number(m.qtyDelta)), cost = qty * Number(m.unitCostCents);
-    selfUsed.push({ date: String(m.occurredAt).slice(0, 10), item: [current.get(Number(m.blankId)) || m.blankName, m.color, m.size].filter(Boolean).join(" "),
+    selfUsed.push({ date: day(m.occurredAt), item: [current.get(Number(m.blankId)) || m.blankName, m.color, m.size].filter(Boolean).join(" "),
       qty, cost: fromCents(cost), useTax: fromCents(useTaxOf(cost)),
       why: m.kind === "purchase" ? "Bought for testing / shop use, no tax charged" : m.reason === "testing" ? "Resale blanks used for testing" : "Resale blanks written off (other)",
       note: m.note || "" });
@@ -20091,7 +20205,7 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
        WHERE voidedAt IS NULL AND kind = 'writeoff' AND occurredAt >= ? AND occurredAt <= ? ORDER BY occurredAt, id`).bind(dateFrom, dateTo).all();
     for (const t of tMv) {
       const qty = Math.abs(Number(t.qtyDelta)), cost = qty * Number(t.unitCostCents);
-      selfUsed.push({ date: String(t.occurredAt).slice(0, 10), item: t.transferName || "Transfer", qty, cost: fromCents(cost), useTax: fromCents(useTaxOf(cost)),
+      selfUsed.push({ date: day(t.occurredAt), item: t.transferName || "Transfer", qty, cost: fromCents(cost), useTax: fromCents(useTaxOf(cost)),
         why: "Transfers written off (reason not recorded)", note: t.note || "" });
     }
   } catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; }
@@ -20115,7 +20229,7 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
        WHERE o.orderId IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
     for (const r of results) info[r.orderId] = r;
   }
-  const receivables = open.map(r => ({ orderId: r.orderId, date: String((info[r.orderId] || {}).placedAt || "").slice(0, 10),
+  const receivables = open.map(r => ({ orderId: r.orderId, date: day((info[r.orderId] || {}).placedAt || ""),
     customer: (info[r.orderId] || {}).customerName || "", shop: (info[r.orderId] || {}).shop || r.orgId,
     total: fromCents(r.totalCents), received: fromCents(r.receivedCents), balance: fromCents(r.totalCents - r.receivedCents) }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.orderId.localeCompare(b.orderId));
@@ -20128,7 +20242,7 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
      FROM orders o LEFT JOIN orgs g ON g.orgId = o.orgId
      WHERE o.taxExempt = 1 AND o.isTest = 0 AND o.voidedAt IS NULL AND NOT ${GIFT_ONLY_ORDER_SQL_} AND o.placedAt >= ? AND o.placedAt <= ?
      GROUP BY o.orgId ORDER BY shop`).bind(dateFrom, dateTo).all();
-  const end = dateTo.slice(0, 10);
+  const end = day(dateTo);
   const exempt = ex.map(r => ({ orgId: r.orgId, shop: r.shop, orders: Number(r.orders), sales: fromCents(r.salesCents),
     certificateOnFile: !!r.certificate, certificateExpires: r.expires || "", certificateExpired: !!r.expires && String(r.expires).slice(0, 10) < end }));
 
@@ -20163,7 +20277,7 @@ export async function setRefundShipping(db, paymentId, shippingAmount) {
 // the order up to the period's end is walked (not only the period's own), so the cancelled money is used up in order.
 export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
   const { results } = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
-    SELECT p.orderId, p.receivedAt, substr(p.receivedAt, 1, 7) AS month, -p.amountCents AS refundCents, COALESCE(p.shippingCents, 0) AS shippingCents,
+    SELECT p.orderId, p.receivedAt, -p.amountCents AS refundCents, COALESCE(p.shippingCents, 0) AS shippingCents,
            o.taxExempt, o.taxRateBps, o.shipState, ${tm} AS taxMode, COALESCE(o.discountCents, 0) AS discountCents, o.rushFeeTaxCents AS rushTaxCents,
            (SELECT COUNT(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND i.taxRateBps > 0 AND i.productId <> '__giftcard__') AS taxedLines,
            COALESCE((SELECT SUM(lineTotalCents) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND i.productId <> '__giftcard__'), 0) AS grossCents,
@@ -20179,9 +20293,10 @@ export async function getSalesTaxRefunds(db, dateFrom, dateTo) {
       AND p.orderId IN (SELECT orderId FROM order_payments WHERE kind IN ('refund', 'dispute') AND receivedAt >= ? AND receivedAt <= ? AND voidedAt IS NULL)
     ORDER BY p.receivedAt, p.id
   `)).bind(dateTo, dateFrom, dateTo).all());
-  const settings = await getSalesTaxSettings(db);
+  const settings = await getSalesTaxSettings(db), tz = await termsZone_(db);
   const byMonth = {}, cancelledLeft = byId_();
   for (const r of results) {
+    r.month = monthOf(r.receivedAt, tz);   // the business's month (Region; UTC when none)
     const refund = Number(r.refundCents);
     // Tax only on the taxable share of a non-exempt order to a state the business collects in (the home state or a
     // listed other state, at the order's own rate) — and never on the refund's shipping part (shipping isn't taxed;

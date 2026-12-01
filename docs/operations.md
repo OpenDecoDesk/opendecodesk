@@ -975,6 +975,25 @@ The built-in category (named "Fundraiser payouts (built in)" if you already had 
 "Fundraiser payouts") can be renamed but not deleted. Nothing is paid to the group automatically: the report tells
 you what is owed, and you pay it the way you always have.
 
+## Money on your business days
+
+Every money page counts days and months where the business is — the time zone under Global settings → Region
+(else the `TIMEZONE` variable) — not in UTC. A payment taken at 11:30 PM on March 31 in Los Angeles is already
+April 1 in UTC, but it is March's:
+
+- **Reports.** The Revenue report (accrual and cash), Sales tax (its months, refunds and the return), Inventory &
+  COGS, the accountant export and tax packet, and Fundraising run from the first moment of the first day to the last
+  moment of the last day, on your clock (clock changes allowed for), and put each sale, payment, refund and stock
+  movement in your month.
+- **Home.** The year's and the month's money, and Money in and out month by month.
+- **Accounts & money.** Balances, an account's register, Reconcile's moves and stock bought date each payment, fee,
+  stock purchase and postage label on your day.
+- **Closed periods.** A month is your month: with March closed, a payment dated 11:30 PM on March 31 is refused,
+  and "only a month that has ended" means ended where you are.
+
+With no time zone set, all of this is UTC, as before. Expenses, other income and owner money are plain dates and
+stay as entered.
+
 ## Sales and profit reports
 
 Two reports under **Reports** look at the same orders in the same way:

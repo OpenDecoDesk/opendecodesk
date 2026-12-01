@@ -803,6 +803,12 @@ its supplies off the count, at their average cost. A count may go below zero: ma
 stopped because the supplies say there isn't enough (count them and put it right). The order's **Profit
 per job** uses those supplies at what they cost, in place of the product's supplies estimate.
 
+**Made for stock** (a product's Stock window) uses supplies the same way: the pieces made for stock take
+what the rules say off the count. In History these show **Made for stock** where an order's would show the
+order. Voiding that Made for stock entry gives them back: the quantity returns to the supply and the use
+stays in History marked **Given back**. Pieces made for an order can't be un-made; cancelling a made line
+doesn't give its supplies back (count them, or Adjust).
+
 Costs (average cost, what a delivery cost) are only shown to a role with "Money, costs and margins
 (everywhere)"; Back office and Production can still receive and count.
 

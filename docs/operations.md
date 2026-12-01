@@ -421,6 +421,10 @@ button too, beside its other buttons on the Orders page, so a placed date can be
 paid. A date in a closed period (Periods & Export) is refused, both
 into and out of it, so a filed month never changes.
 
+Every date the app takes — these, due and needed-by dates, report ranges, expenses, blanks received,
+expiry dates — has to be a day that exists. February 30 or April 31 is refused with the same message as a
+badly typed date; it is never quietly moved into the next month.
+
 ### Pickup orders: Ready for pickup
 
 An order with no shipping address and no tracking number is a **pickup order** (one going out by your

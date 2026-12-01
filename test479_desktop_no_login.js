@@ -114,6 +114,7 @@ const crypt = { protect: (s) => "P:" + Buffer.from(s).toString("base64"), unprot
     ok("the first setup offers No login required", /id="acctNoLogin"/.test(admin) && /adminRandomPassword_\(\)/.test(admin) && /oddDesktop\.setAutoSignIn\(\{ email, password: next \}\)/.test(admin));
     ok("Global settings can turn it on and off", /drawDesktopSignInBox_\(\);/.test(admin) && /oddDesktop\.clearAutoSignIn\(next\)/.test(admin));
     const login = admin.slice(admin.indexOf("async function adminLoginOnce_"), admin.indexOf("async function fetchOrders"));
+    ok("…and counts as a sign-in, so a new install goes on to the setup questions", /_adminJustSignedIn = true;[^\n]*\n\s*rememberAdminEmail_\(\(auto\.user/.test(login));
     ok("opening signs in by itself before the prompt", login.indexOf("oddDesktop.autoSignIn()") > 0 && login.indexOf("oddDesktop.autoSignIn()") < login.indexOf("promptAdminPassphrase()"));
   }
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -118,8 +118,9 @@ supplier connections (and each vendor's login).
    characters. You are then asked to sign in with them. Or tick **No login required**: there is no
    password to choose, and the program opens signed in as you from then on (see
    [No login required](#no-login-required)).
-2. **Global settings** opens by itself. Fill in the business name, the time zone and country, and the
-   sales tax rate and state (leave it at 0 if you don't collect any). Save.
+2. **The setup questions** open by themselves: your business, what you make, how you take payment
+   and your sales tax (leave it at 0 if you don't collect any), then Apply. Everything they set can be
+   changed later in **Global settings**.
 3. Add products under Manage catalog (or Shop setup, which builds them from blanks), then take
    orders with **+ Local sale** on the Orders page.
 

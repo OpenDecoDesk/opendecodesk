@@ -1641,6 +1641,7 @@ async function adminLoginOnce_(){
       adminPending = auto.pending || null;
       adminMe = auto.user || null;
       setAdminTimeZone_(auto.timeZone);
+      _adminJustSignedIn = true;   // as any sign-in: a new install goes on to the setup questions (openGetStartedOrSettings_)
       rememberAdminEmail_((auto.user && auto.user.email) || "");
       saveAdminSession("cookie", auto.expires);
       return "cookie";
@@ -14372,7 +14373,7 @@ async function renderAccountSetup(app){
       <form class="admin-form" id="acctForm" data-need-password="${needPassword ? "1" : "0"}" data-admin-submit="submitAccountSetup" style="max-width:440px;">
 
         <p class="admin-note" style="margin-bottom:16px;">${needPassword && adminDesktop_()
-          ? "Welcome. Say who you are and choose a password. Each time the program opens, you sign in with your email and that password. Next comes Global settings: your business's name, where you are and your sales tax."
+          ? "Welcome. Say who you are and choose a password. Each time the program opens, you sign in with your email and that password. Next come a few setup questions about your business; you can change any answer later in Global settings."
           : needPassword
           ? "You signed in with the passphrase the installer printed. Say who you are and choose a password of your own. From then on you sign in with your email and that password, and the printed passphrase stops working."
           : "From now on each person signs in as themselves. Say who you are; you keep the password you have, and sign in with this email from now on."}</p>

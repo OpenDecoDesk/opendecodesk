@@ -806,6 +806,12 @@ per job** uses those supplies at what they cost, in place of the product's suppl
 Costs (average cost, what a delivery cost) are only shown to a role with "Money, costs and margins
 (everywhere)"; Back office and Production can still receive and count.
 
+**Supplies running low on Blanks to order.** Inventory → Blanks to order ends with a **Supplies running
+low** table: every active supply at or under its reorder level, with its kind, what is on hand, its
+reorder level and how much to buy to get back up to it (never less than 0), and a link to Supplies. It is
+there only while Supplies stock is on, only for a role that can see Supplies, and only when something is
+low.
+
 ## The time clock and timesheets
 
 The **Time clock** feature (Global settings → Features) is **off to start**. Turned on:

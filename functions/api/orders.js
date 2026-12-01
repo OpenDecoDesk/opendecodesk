@@ -7943,8 +7943,16 @@ async function handleOrdersPost_(context, listBefore = null) {
         sup.vendorId = v ? v.id : null;
       }
       const vendors = shipping.filter(v => v.forBlanks && !v.hidden).map(v => ({ id: v.id, vendor: v.name, freeShipping: v.freeShipping }));
+      // Supplies running low (phase 13): the active supplies at or under their reorder level, while Supplies stock is on
+      // and only to a role that can read Supplies; what they cost goes only to costs.view (supplyCostsFor_).
+      let suppliesLow;
+      if (featureOn("supplies") && can_("supplies.stock", "read")) {
+        try { suppliesLow = supplyCostsFor_((await listSupplies(env.DB)).supplies.filter(s => s.low && s.active)); }
+        catch (e) { console.error("Blanks to order: supplies running low couldn't be read; the list went on without them:", e); }
+      }
       // Its prices and costs: costs.view, or Edit on Blanks to Order (recording a restock order works from them).
-      return jsonResponse(stripCosts_({ status: "ok", ...report, vendors, restockOrders }, "inventory.blankorder", "blankOrder"));
+      const out = stripCosts_({ status: "ok", ...report, vendors, restockOrders }, "inventory.blankorder", "blankOrder");
+      return jsonResponse(suppliesLow ? { ...out, suppliesLow } : out);
     }
     // "Get me to free shipping" (2026-10): the vendor's blanks and their use, its threshold, and whether it can be
     // ordered through a connection. Works for any vendor name on a blank, connected or not.

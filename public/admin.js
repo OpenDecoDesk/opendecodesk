@@ -20737,6 +20737,35 @@ function blanksToOrderTotals_(report, useStock, includeRestock = true, edits = n
   }).filter(s => s.shown.length);
   return { suppliers, grandCost: Math.round(grandCost * 100) / 100, grandQty, covered };
 }
+// Blanks to order → "Supplies running low" (phase 13): the active supplies at or under their reorder level, as the server
+// sends them (only while Supplies stock is on and to a role that can read Supplies), with what to buy to get back to the
+// reorder level. Nothing low: no section.
+const SUPPLY_KIND_LABELS_ = { backing: "Backing", bobbin: "Bobbins", needle: "Needles", thread: "Thread", ink: "Ink", film: "Film", powder: "Powder", other: "Other" };
+function suppliesLowHtml_(list){
+  const low = (Array.isArray(list) ? list : []).filter(s => s && s.low !== false);
+  if (!low.length) return "";
+  // Quantities may be fractions (yards, ounces): up to 3 decimals, no trailing zeros (as on the Supplies page).
+  const qty = (v) => { const n = Number(v) || 0; return String(Math.round(n * 1000) / 1000).replace(/^-/, "\u2212"); };
+  const th = "padding:6px 8px;text-align:left;font-size:11px;color:#555;background:#f0f0f0;white-space:nowrap;", td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
+  const num = "text-align:right;white-space:nowrap;";
+  return `
+      <div id="btoSuppliesLow" style="margin-top:18px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
+          <h2 style="margin:0;font-size:17px;">Supplies running low</h2>
+          <a href="#supplies" class="bto-supplies-link" style="font-size:13px;">Open Supplies</a>
+        </div>
+        <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
+          <thead><tr><th style="${th}">Supply</th><th style="${th}">Kind</th><th style="${th}${num}">On hand</th><th style="${th}${num}">Reorder at</th><th style="${th}${num}">To buy</th></tr></thead>
+          <tbody>${low.map(s => {
+            const unit = escapeHtml(s.unit || "each"), reorder = s.reorderLevel == null ? null : Number(s.reorderLevel);
+            const buy = reorder == null ? 0 : Math.max(0, Math.round((reorder - (Number(s.quantity) || 0)) * 10000) / 10000);
+            return `<tr class="bto-supply" data-id="${Number(s.id) || 0}"><td style="${td}">${escapeHtml(s.name || "")}</td><td style="${td}">${escapeHtml(SUPPLY_KIND_LABELS_[s.kind] || s.kind || "Other")}</td>
+            <td style="${td}${num}">${qty(s.quantity)} ${unit}</td><td style="${td}${num}">${reorder == null ? "—" : qty(reorder) + " " + unit}</td>
+            <td class="bto-supply-buy" style="${td}${num}font-weight:700;">${qty(buy)} ${unit}</td></tr>`;
+          }).join("")}</tbody>
+        </table></div>
+      </div>`;
+}
 async function renderBlanksToOrder(app){
   adminSetHash("blankorder");
   document.title = adminTitle_("Blanks to order");
@@ -20822,6 +20851,7 @@ async function renderBlanksToOrder(app){
           <span>${t.suppliers.length} supplier${t.suppliers.length === 1 ? "" : "s"} · ${t.grandQty} piece${t.grandQty === 1 ? "" : "s"}</span>${costs ? `<strong>Total ${money(t.grandCost)}</strong>` : ""}</div>`
         : `<div class="admin-empty">Nothing to order${(report.suppliers || []).length ? " — stock on hand covers every open order." : report.unpaidPieces ? " for paid orders." : " — no open order is waiting on blanks."}</div>`}
       ${unlinkedHtml}
+      ${suppliesLowHtml_(report.suppliesLow)}
       ${restockOrdersHtml_(report.restockOrders)}
       ${supplier && (supplier.orders.length || supplier.connections.length) ? supplierOrdersHtml_(supplier.orders) : ""}`;
     body.querySelectorAll(".bto-order").forEach(b => b.onclick = () => {

@@ -4,30 +4,35 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 **This is an early release.** Make backups (File → Back up…).
 
-**New in this release:**
+**New since 2026.11.27.01** (2026.11.30.01 shipped these too, under the earlier notes):
 
-- **Discount codes** (Discount codes, with the Discount codes feature on): percent or amount off,
-  for all shops or one, with an optional expiry. A percent code can have a most it takes off
-  ("20% off, up to $25.00"). Codes can be single-use for one customer's email, or good for a set
-  number of uses, and you can make one code each for a whole list of emails. Type a code on a
-  **Local sale** (Orders → + Local sale): the sale shows the discount before you save it, and
-  voiding the order gives the use back.
-- **Email campaigns** (Discount codes → Email campaigns, once email is set up): marketing emails
-  to your customers. Choose who gets one by shop, when they last ordered, how many orders they've
-  placed, or addresses you type in. Start from a theme (Black Friday, Christmas, Halloween,
-  Thanksgiving and others), build the email from blocks (banner, text, button, products, a
-  discount code) or edit its HTML, and add a code: one for everyone, or one of their own each.
-  Send yourself a test, then send it now or schedule it. A scheduled campaign goes out while the
-  program is open; one that came due while it was closed goes when you next open it. Each email
-  tells the customer to reply UNSUBSCRIBE; press **Stop marketing email** on their customer page
-  when they do. The Local sale form has a box for whether the customer wants these emails.
-  Receipts, invoices and other order emails always go.
-- **Tax packet** (Reports → Tax packet): one printable document for your accountant, for any date
-  range: expenses by Schedule C line, sales tax, revenue, cost of goods sold, money owed and
-  more, each part taken from the report it matches. **Save PDF…** saves it directly.
-- **Fixes:** refunds of cancelled lines now count in the balance due, and two refunds at once
-  can't both go through; transfer stock counts come from the history; the order deadline closes
-  at 11:59 pm in your business's time zone; and each role sees prices and costs as its setup says.
+- **Setup questions on first open:** a new install asks about your business, what you make, how you
+  take payment and your sales tax, then turns on just the features your shop needs. Run them again
+  any time (Settings → Setup questions); every answer can be changed later in Global settings.
+- **No login required** (at first setup, or Global settings → Sign-in on this computer): the
+  program opens signed in as you, with no password to type. Anyone who can use your computer
+  account can then open it. **Back up and wipe all data…** on the sign-in screen saves a backup and
+  starts the program over, for handing the computer on.
+- **The orders board** (Sales → Orders → Board): every order as a card in its step, dragged from one
+  step to the next, with views per role, swim lanes and a limit per step.
+- **Shop floor:** a **Capacity calendar** that plans the work in 10-, 15- or 20-minute chunks for
+  your people and machines and flags late jobs; printed **job tickets** with a barcode to scan on
+  the Run order (one, or every ticked order at once); a **time clock** with time per job;
+  **supplies** (backing, needles, ink, film) used up as pieces are made, with reorder levels; and
+  machine maintenance by stitch count or run time.
+- **Every decoration type** in one Run order: screen print, vinyl, DTG and sublimation beside
+  embroidery and DTF.
+- **Gift cards:** issue them and take them as payment on a Local sale, with a Gift card liability
+  report.
+- **Money:** Net 30 terms with a PO number and an **Unpaid POs** report; **Profit per job**;
+  **Sales by…** customer, product, shop or decoration; a **QuickBooks export** (Online as CSV, or
+  Desktop as .iif) with account mapping; designs sent to an outside digitizer, tracked with their
+  cost.
+- **Easier to use:** the Orders list is one row per order with its Key dates and what's next, and
+  one action button plus the board's ⋯ menu; with orders ticked, one **Move to step ▾** and a
+  **More ▾** menu instead of a row of buttons; search on every long list; windows ask before
+  throwing away what you typed; the quote editor saves like the other pages; messages read as
+  plain sentences.
 
 ## Downloads
 
@@ -48,8 +53,8 @@ The downloads aren't signed yet, which is why Windows and macOS warn about them.
 
 ## What's in it
 
-- **First start:** set up your account (name, email, password), then your business's details in
-  Global settings. A shop, "My shop", is ready for the orders you enter (Orders → + Local sale).
+- **First start:** set up your account (name, email, password, or No login required), then the
+  setup questions. A shop, "My shop", is ready for the orders you enter (Orders → + Local sale).
 - **Back office:** production (Run order, digitizing, machines through the send-agent on the same
   computer), blanks and stock, cost of goods, expenses, accounts, reconciling, closing months and
   the accountant export.

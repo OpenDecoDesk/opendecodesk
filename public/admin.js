@@ -118,7 +118,7 @@ const ADMIN_ACTIONS_ = {
   exportCsv(){ exportCsv(this.dataset.org); },
   renderPackingLabels(){ renderPackingLabels(this.dataset.org, getSelectedOrderIds()); },
   renderBrandedLabels(){ renderBrandedLabels(this.dataset.org, getSelectedOrderIds()); },
-  printShopQrSheet_(){ printShopQrSheet_(this.dataset.org); },
+  printShopQrCards_(){ showShopQrCards_(); },
   renderMailingLabels(){ renderMailingLabels(this.dataset.org, getSelectedOrderIds()); },
   ordersCheckTracking_(){ ordersCheckTracking_(this); },
   pmSetPaymentDate(){ pmSetPaymentDate(this.dataset.payId, this.dataset.payDate); },
@@ -11335,58 +11335,112 @@ function showLabelFontSettings(current){
   });
 }
 
-// The shop's QR sheet (Shop settings → Print shop QR sheet): one letter-size page (8.5" × 11") with what a branded
-// label's top half has — the shop's name, "by" the business, "scan to reorder" and a QR code to the shop's page — only
-// bigger, with no customer or order on it, plus the shop's full web address and the business's email (Global
-// settings → Business → Support email). The QR code is drawn here (admin-qr.js), not fetched from another site.
-function shopQrSheetHtml_(o){
-  const email = String(o.email || "").trim();
-  return `<div class="qs-page">
-  <div class="qs-name">${escapeHtml(o.orgName)}</div>
-  ${o.bizName ? `<div class="qs-by">by ${escapeHtml(o.bizName)}</div>` : ""}
-  <div class="qs-qr">${o.qrSvg}</div>
-  <div class="qs-scan">Scan to reorder</div>
-  <div class="qs-url">${escapeHtml(o.url)}</div>
-  ${email ? `<div class="qs-email">${escapeHtml(email)}</div>` : ""}
+// The shop QR cards (Manage catalog → Print shop QR cards…): business-card-sized cards (3.5" × 2"), ten to a letter
+// sheet (8.5" × 11", two across, five down), each with a branded label's top half made bigger and no customer or
+// order on it — the shop's name, "by" the business, "Scan to reorder", a QR code to the shop's page — plus the shop's
+// full web address and the business's email (Global settings → Business → Support email). The person picks which
+// live shops and how many cards of each, so one sheet can mix shops; a faint dotted line marks every card's edge to
+// cut along. The QR codes are drawn here (admin-qr.js), not fetched from another site.
+const SHOP_QR_CARDS_PER_SHOP_ = 100, SHOP_QR_CARDS_PER_SHEET_ = 10, SHOP_QR_CARDS_MAX_ = 300;
+function shopQrCardHtml_(c){
+  const email = String(c.email || "").trim();
+  return `<div class="qc">
+  <div class="qc-text">
+    <div class="qc-name">${escapeHtml(c.orgName)}</div>
+    ${c.bizName ? `<div class="qc-by">by ${escapeHtml(c.bizName)}</div>` : ""}
+    <div class="qc-scan">Scan to reorder</div>
+  </div>
+  <div class="qc-qr">${c.qrSvg}</div>
+  <div class="qc-foot"><div class="qc-url">${escapeHtml(c.url)}</div>${email ? `<div class="qc-email">${escapeHtml(email)}</div>` : ""}</div>
 </div>`;
 }
-const SHOP_QR_SHEET_CSS_ = `@page{size:8.5in 11in;margin:0;}
+// The cards (in the order given) ten to a sheet.
+function shopQrSheetsHtml_(cards){
+  const sheets = [];
+  for (let i = 0; i < cards.length; i += SHOP_QR_CARDS_PER_SHEET_) sheets.push(`<div class="qs"><div class="qg">${cards.slice(i, i + SHOP_QR_CARDS_PER_SHEET_).map(shopQrCardHtml_).join("")}</div></div>`);
+  return sheets.join("");
+}
+const SHOP_QR_CARDS_CSS_ = `@page{size:8.5in 11in;margin:0;}
 *{box-sizing:border-box;}
 body{margin:0;padding:0;background:#fff;color:#000;}
-.qs-page{width:8.5in;height:11in;padding:0.9in 0.75in;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;overflow:hidden;}
-.qs-name{font-family:'Fraunces',serif;font-size:40pt;font-weight:700;line-height:1.15;max-width:7in;overflow-wrap:anywhere;}
-.qs-by{font-family:'IBM Plex Sans',sans-serif;font-size:20pt;font-weight:700;color:#555;margin-top:6pt;}
-.qs-qr{width:4.75in;height:4.75in;margin:0.45in 0 0.2in;}
-.qs-qr svg{display:block;width:100%;height:100%;}
-.qs-scan{font-family:'IBM Plex Sans',sans-serif;font-size:22pt;font-weight:700;color:#333;letter-spacing:.02em;}
-.qs-url{font-family:'IBM Plex Mono',monospace;font-size:18pt;font-weight:700;margin-top:0.35in;max-width:7in;overflow-wrap:anywhere;}
-.qs-email{font-family:'IBM Plex Sans',sans-serif;font-size:16pt;font-weight:700;color:#333;margin-top:10pt;max-width:7in;overflow-wrap:anywhere;}`;
-async function printShopQrSheet_(orgId){
-  const org = (window._adminOrgRegistry || []).find(x => x.orgId === orgId) || (adminOrgs || []).find(x => x.orgId === orgId);
+.qs{width:8.5in;height:11in;padding:0.5in 0.75in;page-break-after:always;break-after:page;overflow:hidden;}
+.qg{display:grid;grid-template-columns:repeat(2,3.5in);grid-auto-rows:2in;}
+.qc{position:relative;width:3.5in;height:2in;padding:0.12in 0.14in;overflow:hidden;border-right:1px dotted #b8b8b8;border-bottom:1px dotted #b8b8b8;}
+.qc:nth-child(odd){border-left:1px dotted #b8b8b8;}
+.qc:nth-child(-n+2){border-top:1px dotted #b8b8b8;}
+.qc-text{padding-right:1.22in;}
+.qc-name{font-family:'Fraunces',serif;font-size:15pt;font-weight:700;line-height:1.12;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
+.qc-by{font-family:'IBM Plex Sans',sans-serif;font-size:9.5pt;font-weight:700;color:#555;margin-top:3pt;}
+.qc-scan{font-family:'IBM Plex Sans',sans-serif;font-size:10pt;font-weight:700;color:#444;letter-spacing:.02em;margin-top:5pt;}
+.qc-qr{position:absolute;top:0.12in;right:0.14in;width:1.1in;height:1.1in;}
+.qc-qr svg{display:block;width:100%;height:100%;}
+.qc-foot{position:absolute;left:0.14in;right:0.14in;bottom:0.1in;}
+.qc-url{font-family:'IBM Plex Mono',monospace;font-size:8.5pt;font-weight:700;line-height:1.25;overflow-wrap:anywhere;}
+.qc-email{font-family:'IBM Plex Sans',sans-serif;font-size:8.5pt;font-weight:700;color:#333;line-height:1.25;margin-top:1pt;overflow-wrap:anywhere;}`;
+// The live shops (open for orders), each with how many cards: the prompt. Print opens the sheets.
+function showShopQrCards_(){
+  const live = (window._adminOrgRegistry || adminOrgs || []).filter(o => o && o.ready === true);
   const root = siteRootDomain_();
-  if (!org || !root) { showToast(root ? "That shop isn't loaded — reload the page." : "The shop has no web address yet, so there's nothing for the QR code to open.", true); return; }
-  const url = "https://" + (org.subdomain || org.orgId) + "." + root;
-  // The pop-up is opened now, on the click, so it isn't blocked; it's filled once the QR code is drawn.
-  const pw = window.open("", "_blank", "width=700,height=900");
-  if (!pw) { showToast("Allow pop-ups to print the QR sheet.", true); return; }
-  let qrSvg = "";
+  const rows = live.map((o, i) => `<tr>
+      <td style="padding:6px 10px 6px 0;"><label for="sqc${i}" style="font-size:13px;color:#1a1a1a;"><strong>${escapeHtml(o.name || o.orgId)}</strong><br><span style="color:#666;font-size:12px;">${escapeHtml((o.subdomain || o.orgId) + (root ? "." + root : ""))}</span></label></td>
+      <td style="padding:6px 0;text-align:right;"><input type="number" id="sqc${i}" data-org="${escapeHtml(o.orgId)}" value="0" min="0" max="${SHOP_QR_CARDS_PER_SHOP_}" step="1" inputmode="numeric" style="width:70px;padding:5px 6px;font-size:14px;color:#1a1a1a;background:#fff;border:1px solid #ccc;border-radius:4px;text-align:center;"></td>
+    </tr>`).join("");
+  const body = !live.length ? `<div class="admin-note" style="color:#444;">No shop is live yet. A shop shows here once it's open for orders (the Live switch on its pages).</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:16px;"><button class="admin-btn admin-btn-secondary" id="sqcCancel" type="button">Close</button></div>`
+    : `<div class="admin-note" style="color:#444;margin:0 0 10px;">Business-card size (3.5" × 2"), ten to a letter sheet, with a faint dotted line to cut along. Pick how many cards of each live shop; they print together, so a sheet can mix shops.</div>
+      <table style="border-collapse:collapse;width:100%;"><thead><tr><th style="text-align:left;font-size:11px;color:#666;padding-bottom:6px;">Shop</th><th style="text-align:right;font-size:11px;color:#666;padding-bottom:6px;">Cards</th></tr></thead><tbody>${rows}</tbody></table>
+      <div id="sqcTotal" role="status" style="margin-top:12px;font-size:13px;color:#444;">No cards chosen.</div>
+      <div id="sqcErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:1em;"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="admin-btn admin-btn-secondary" id="sqcCancel" type="button">Cancel</button><button class="admin-btn" id="sqcPrint" type="button" disabled>Print</button></div>`;
+  const { ov, close } = inventoryModal_("Print shop QR cards", body, 440);
+  const cancel = ov.querySelector("#sqcCancel");
+  if (cancel) cancel.onclick = close;
+  if (!live.length) return;
+  const inputs = Array.from(ov.querySelectorAll("input[data-org]"));
+  const picks = () => inputs.map(i => ({ orgId: i.dataset.org, n: Math.min(SHOP_QR_CARDS_PER_SHOP_, Math.max(0, Math.floor(Number(i.value)) || 0)) })).filter(x => x.n > 0);
+  const refresh = () => {
+    const total = picks().reduce((n, x) => n + x.n, 0), sheets = Math.ceil(total / SHOP_QR_CARDS_PER_SHEET_);
+    ov.querySelector("#sqcTotal").textContent = total ? `${total} card${total === 1 ? "" : "s"} · ${sheets} sheet${sheets === 1 ? "" : "s"}` : "No cards chosen.";
+    ov.querySelector("#sqcErr").textContent = total > SHOP_QR_CARDS_MAX_ ? `That's more than ${SHOP_QR_CARDS_MAX_} cards (${SHOP_QR_CARDS_MAX_ / SHOP_QR_CARDS_PER_SHEET_} sheets) at once — print the rest in a second go.` : "";
+    ov.querySelector("#sqcPrint").disabled = !total || total > SHOP_QR_CARDS_MAX_;
+  };
+  inputs.forEach(i => i.addEventListener("input", refresh));
+  ov.querySelector("#sqcPrint").onclick = () => { const p = picks(); if (!p.length) return; close(); printShopQrCards_(p); };
+  refresh();
+  if (inputs[0]) inputs[0].focus();
+}
+// picks: [{ orgId, n }] — n cards of each shop, in this order.
+async function printShopQrCards_(picks){
+  const root = siteRootDomain_();
+  if (!root) { showToast("The shops have no web address yet, so there's nothing for the QR codes to open.", true); return; }
+  const regs = window._adminOrgRegistry || adminOrgs || [];
+  const shops = (picks || []).map(x => ({ org: regs.find(o => o.orgId === x.orgId), n: x.n })).filter(x => x.org && x.n > 0);
+  if (!shops.length) { showToast("Those shops aren't loaded — reload the page.", true); return; }
+  // The pop-up is opened now, on the click, so it isn't blocked; it's filled once the QR codes are drawn.
+  const pw = window.open("", "_blank", "width=800,height=900");
+  if (!pw) { showToast("Allow pop-ups to print the QR cards.", true); return; }
+  const cards = [];
   try {
     await loadQRLib();
-    const qr = qrcode(0, "M");
-    qr.addData(url, "Byte");
-    qr.make();
-    qrSvg = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true, alt: "QR code — " + url });
+    const email = (typeof business !== "undefined" && business && business.supportEmail) || "";
+    for (const x of shops) {
+      const url = "https://" + (x.org.subdomain || x.org.orgId) + "." + root;
+      const qr = qrcode(0, "M");
+      qr.addData(url, "Byte");
+      qr.make();
+      const qrSvg = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true, alt: "QR code — " + url });
+      for (let i = 0; i < x.n; i++) cards.push({ orgName: x.org.name || x.org.orgId, bizName: bizName_(), url, email, qrSvg });
+    }
   } catch (e) {
     pw.close();
-    showToast("Couldn't draw the QR code — try again.", true);
+    showToast("Couldn't draw the QR codes — try again.", true);
     return;
   }
-  const html = shopQrSheetHtml_({ orgName: org.name || orgId, bizName: bizName_(), url, email: (business && business.supportEmail) || "", qrSvg });
   pw.document.write(`<!DOCTYPE html><html><head>
 <meta charset="utf-8">
-<title>${escapeHtml((org.name || orgId) + " — QR sheet")}</title>
+<title>Shop QR cards</title>
 <link rel="stylesheet" href="${location.origin}/vendor/fonts-1/fonts.css">
-<style>${SHOP_QR_SHEET_CSS_}</style></head><body>${html}</body></html>`);
+<style>${SHOP_QR_CARDS_CSS_}</style></head><body>${shopQrSheetsHtml_(cards)}</body></html>`);
   pw.document.close();
   printPopupWhenReady_(pw);
 }
@@ -12009,6 +12063,7 @@ function renderAdminOrgListTable(orgs){
       ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn wiz-start-btn" data-admin-action="goWizardNew_">+ New shop setup</button>
       ${adminDesktop_() ? "" : `<button class="admin-btn admin-btn-secondary" data-need="catalog.shops:edit" data-admin-action="publishAllShops_" title="Publish every shop's current products and settings">Publish all shops</button>`}
       <button class="admin-btn admin-btn-secondary" id="catalogPriceBtn" data-admin-action="showPriceAnalysis_" title="What each item costs and leaves in every shop, and which are below your targets">Price analysis</button>` : ""}
+      ${orgs.length ? `<button class="admin-btn admin-btn-secondary" id="catalogQrCardsBtn" data-admin-action="printShopQrCards_" title="Business-card-sized cards with a QR code to each live shop you pick, ten to a letter sheet">Print shop QR cards&hellip;</button>` : ""}
     </div>
     <div id="publishStatus" role="status" class="admin-note"></div>
     <div id="catalogIssueNote" role="status" class="admin-note"></div>
@@ -15714,7 +15769,6 @@ function renderOrgForm(app, org){
         <div id="orgFormDelivery"></div>
 
         <h3 class="admin-h3">Reorder QR code &amp; option prices</h3>
-        ${isEdit ? `<div style="margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><button class="admin-btn admin-btn-secondary" type="button" id="orgPrintQrSheet" data-perm-keep data-org="${escapeHtml(org.orgId)}" data-admin-action="printShopQrSheet_">Print shop QR sheet&hellip;</button><span class="admin-note" style="margin:0;">A letter-size sign: the shop's name, a large QR code to its page, its web address and your email.</span></div>` : ""}
         ${isEdit ? `<div id="orgTierBox" data-org="${escapeHtml(org.orgId)}" style="margin:0 0 12px;padding:10px 12px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;font-size:13px;">Loading&hellip;</div>`
           : `<div class="admin-note">Create the shop first — then come back to Edit to pick its reorder QR code and set its option prices.</div>`}
 

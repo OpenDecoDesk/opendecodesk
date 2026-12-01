@@ -2,8 +2,9 @@
 // admin-board-moves.js, orders.js touchOrderPresence):
 //   - The owner opens an order's Edit items from the board's card menu. The Manager's board, loaded after that, shows
 //     "<owner> is editing" on that card — and nothing on the other one. The owner's own board never shows the owner.
-//   - The Manager's "Mark as paid" on that card asks first ("… is editing this order. Move it anyway?"); Cancel leaves
-//     the order unpaid.
+//   - The Manager's board move on that card (Move to ▸ its first open column) asks first ("… is editing this order.
+//     Move it anyway?"); Cancel leaves the order unpaid. (The menu's "Mark as paid" is the Orders list's own window,
+//     not a board move: gap-board-flow.)
 //   - The owner closes Edit items: the Manager's next refresh shows no one.
 // In ALONE: two people on one order's card at once, and the Manager's board read while the owner's window is open.
 import { test, expect, openAdmin, slug, uniq, waitIdle } from "../fixtures.mjs";
@@ -60,8 +61,12 @@ test("the owner's Edit items shows on the Manager's board, and a move there asks
   await expect(badge(own, S.open)).toHaveCount(0);
   await own.close();
 
-  // Mark as paid on that card asks first; Cancel leaves it unpaid.
-  await (await cardMenu(mp, S.open)).getByRole("menuitem", { name: "Mark as paid", exact: true }).click();
+  // A board move on that card (Move to ▸ the first column it can go to) asks first; Cancel leaves it unpaid.
+  const menu = await cardMenu(mp, S.open);
+  await menu.getByRole("menuitem", { name: "Move to" }).click();
+  const sub = mp.getByRole("menu", { name: "Move to" });
+  await expect(sub).toBeVisible();
+  await sub.locator('[role="menuitem"]:not([aria-disabled="true"])').first().click();
   const dlg = mp.getByRole("dialog").last();
   await expect(dlg).toContainText(name + " is editing this order. Move it anyway?");
   await dlg.locator("#cmCancel").click();

@@ -11,6 +11,7 @@
 import "../../public/campaign-render.js";
 import { normalizeCustomerEmail_, getDiscountCode, createDiscountCodesForEmails, resolveTimeZone, recordSystemIssue, getBusinessProfile } from "./db.js";
 import { sendCampaignEmail, emailCanSend } from "./email.js";
+import { isRealDay } from "./days.js";
 import { unsubscribeToken } from "./http.js";
 
 const R = () => globalThis.OddCampaignRender;
@@ -67,7 +68,7 @@ export function cleanAudience(c) {
   const lastMode = ["olderThan", "within", "before"].includes(l.mode) ? l.mode : "any";
   const n = Math.round(Number(l.n));
   const last = lastMode === "any" ? { mode: "any" }
-    : lastMode === "before" ? { mode: "before", date: /^\d{4}-\d{2}-\d{2}$/.test(String(l.date || "")) ? String(l.date) : "" }
+    : lastMode === "before" ? { mode: "before", date: isRealDay(String(l.date || "")) ? String(l.date) : "" }
     : { mode: lastMode, n: Number.isFinite(n) && n >= 1 && n <= 3650 ? n : 0, unit: l.unit === "months" ? "months" : "days" };
   const o = src.orders && typeof src.orders === "object" ? src.orders : {};
   const ordersMode = ["atLeast", "atMost", "exactly"].includes(o.mode) ? o.mode : "any";
@@ -183,7 +184,7 @@ export function cleanDiscount(d) {
     percent: kind === "percent" ? num(src.percent) : null, amount: kind === "amount" ? num(src.amount) : null,
     maxDiscount: kind === "percent" ? num(src.maxDiscount) : null,
     orgId: src.orgId ? String(src.orgId).slice(0, 100) : null,
-    expiresOn: /^\d{4}-\d{2}-\d{2}$/.test(String(src.expiresOn || "")) ? String(src.expiresOn) : null,
+    expiresOn: isRealDay(String(src.expiresOn || "")) ? String(src.expiresOn) : null,
     prefix: String(src.prefix || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12) };
 }
 function parseCampaign_(row, counts) {

@@ -18,7 +18,7 @@ const NAMES = `{ listUsers, saveMachine, getMachine, getCapacitySettings, buildC
   markItemPieceManufactured, myTimeStatus, clockIn, clockOut, startJobTime_, stopJobTime_, listTimeEntries, saveTimeEntry, getTimesheet,
   DECORATION_KEYS }`;
 const L = new Function(GLUE + "\nreturn " + NAMES + ";")();
-const C = new Function(strip(read("functions/_lib/capacity.js")) + "\nreturn { planCapacity, estimateShipDate, jobOrder };")();
+const C = new Function(strip(read("functions/_lib/days.js")) + "\n" + strip(read("functions/_lib/capacity.js")) + "\nreturn { planCapacity, estimateShipDate, jobOrder };")();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
 process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the test was left to fail unseen", false); });

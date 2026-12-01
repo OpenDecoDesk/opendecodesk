@@ -7,8 +7,8 @@ const { ok } = require("./testlib/check");
 // business zone is set to America/Chicago on purpose: every day is a plain "YYYY-MM-DD" string worked as a UTC date, so
 // nothing here may move with the machine's zone or clock. 2026-11-30 is a Monday.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
-const strip = (src) => src.replace(/export (async function|function|const)/g, "$1");
-const C = new Function(strip(read("functions/_lib/capacity.js")) +
+const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
+const C = new Function(strip(read("functions/_lib/days.js")) + "\n" + strip(read("functions/_lib/capacity.js")) +
   "\nreturn { CHUNK_CHOICES, WEEKDAYS, DEFAULT_CAPACITY_SETTINGS, normalizeCapacitySettings, addDays, weekdayOf, addBusinessDays, chunksFor, jobMinutes, jobOrder, planCapacity, estimateShipDate };")();
 
 let finished = false;

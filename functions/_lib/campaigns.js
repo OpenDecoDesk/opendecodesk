@@ -274,14 +274,14 @@ export async function saveCampaign(db, input, { actor = "", now = new Date().toI
         .bind(fields.name, fields.subject, fields.preheader, fields.theme, fields.designJson, fields.audienceJson, fields.discountJson, now, String(actor || "").slice(0, 200), now).run();
       return { campaign: await getCampaign(db, r.meta.last_row_id) };
     }
-    if (!Number.isSafeInteger(id) || id < 1) return { error: "Campaign not found." };
+    if (!Number.isSafeInteger(id) || id < 1) return { error: "That campaign wasn't found." };
     const r = await db.prepare(`UPDATE email_campaigns SET name=?, subject=?, preheader=?, theme=?, designJson=?, audienceJson=?, discountJson=?, updatedAt=?,
                                        status = 'draft', scheduledAt = NULL
                                  WHERE id = ? AND status IN ('draft','scheduled')`)
       .bind(fields.name, fields.subject, fields.preheader, fields.theme, fields.designJson, fields.audienceJson, fields.discountJson, now, id).run();
     if (!(Number(r && r.meta && r.meta.changes) > 0)) {
       const c = await getCampaign(db, id);
-      return { error: c ? "This campaign has been sent or is sending, so it can't change. Copy it to make a new one." : "Campaign not found." };
+      return { error: c ? "This campaign has been sent or is sending, so it can't change. Copy it to make a new one." : "That campaign wasn't found." };
     }
     return { campaign: await getCampaign(db, id) };
   } catch (e) { if (noCampaignsYet_(e)) return { error: CAMPAIGNS_NOT_READY, notReady: true }; throw e; }
@@ -293,12 +293,12 @@ export async function deleteCampaign(db, id) {
   try {
     const r = await db.prepare("DELETE FROM email_campaigns WHERE id = ? AND startedAt IS NULL AND status IN ('draft','canceled','scheduled')").bind(n).run();
     if (Number(r && r.meta && r.meta.changes) > 0) return { ok: true };
-    return { error: (await getCampaign(db, n)) ? "This campaign has started sending, so it's kept for the record." : "Campaign not found." };
+    return { error: (await getCampaign(db, n)) ? "This campaign has started sending, so it's kept for the record." : "That campaign wasn't found." };
   } catch (e) { if (noCampaignsYet_(e)) return { error: CAMPAIGNS_NOT_READY, notReady: true }; throw e; }
 }
 export async function copyCampaign(db, id, { actor = "", now = new Date().toISOString() } = {}) {
   const c = await getCampaign(db, id);
-  if (!c) return { error: "Campaign not found." };
+  if (!c) return { error: "That campaign wasn't found." };
   return saveCampaign(db, { name: (c.name || "Campaign") + " (copy)", subject: c.subject, preheader: c.preheader, theme: c.theme, design: c.design,
     audience: c.audience, discount: c.discount }, { actor, now });
 }
@@ -320,7 +320,7 @@ export function campaignNotReady(c) {
 export async function scheduleCampaign(env, id, at, { now = new Date() } = {}) {
   const db = env.DB;
   const c = await getCampaign(db, id);
-  if (!c) return { error: "Campaign not found." };
+  if (!c) return { error: "That campaign wasn't found." };
   if (!["draft", "scheduled"].includes(c.status)) return { error: "This campaign has already been sent." };
   const notReady = campaignNotReady(c);
   if (notReady) return { error: notReady };
@@ -345,7 +345,7 @@ export async function cancelCampaign(db, id, now = new Date().toISOString()) {
   const n = Number(id);
   try {
     const r = await db.prepare("UPDATE email_campaigns SET status = 'canceled', updatedAt = ? WHERE id = ? AND status IN ('scheduled','sending')").bind(now, n).run();
-    if (!(Number(r && r.meta && r.meta.changes) > 0)) return { error: (await getCampaign(db, n)) ? "Only a scheduled campaign, or one still sending, can be canceled." : "Campaign not found." };
+    if (!(Number(r && r.meta && r.meta.changes) > 0)) return { error: (await getCampaign(db, n)) ? "Only a scheduled campaign, or one still sending, can be canceled." : "That campaign wasn't found." };
     // The emails not sent yet aren't: marked skipped, so the counts say so.
     await db.prepare("UPDATE email_campaign_recipients SET status = 'skipped', error = 'Canceled' WHERE campaignId = ? AND status = 'queued'").bind(n).run();
     return { ok: true, campaign: await getCampaign(db, n) };
@@ -373,7 +373,7 @@ async function startCampaign_(env, c, now) {
         note: ("Campaign: " + (c.name || c.subject)).slice(0, 200) }, { actor: c.createdBy, now: now.toISOString() });
       if (r && r.error) {
         await db.prepare("UPDATE email_campaigns SET status = 'draft', startedAt = NULL WHERE id = ?").bind(c.id).run();
-        return { error: "Couldn't make the codes: " + r.error };
+        return { error: "The codes weren't made: " + r.error };
       }
       for (const m of (r && r.codes) || []) codes.set(m.email, m.code);
     }

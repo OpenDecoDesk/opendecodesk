@@ -128,7 +128,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   await lib.settleOrderBalance(d1, "S-1", "paid");
   o = await lib.getOrderById(d1, "S-1");
   ok("…it skips the blank, digitizing and approval steps: it can be marked made as soon as it's paid", o.needsBlanks === false && o.needsDigitizing === false && o.needsDesignApproval === false && lib.stagePrereqError(o, "manufactured") === "");
-  ok("…it's not on Run Order, Blanks to Order or the blanks set aside", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "S-1") &&
+  ok("…it's not on Run order, Blanks to order or the blanks set aside", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "S-1") &&
     !(await lib.getBlanksToOrder(d1)).suppliers.some(sp => sp.rows.some(x => x.orders.includes("S-1"))) && !(await lib.getBlankReservations(d1))[`${gildan}|Navy|M`]);
   ok("…and the run pages' list says From stock", (await lib.getPaidUnrunOrders(d1)).find(x => x.orderId === "S-1").allFromStock === true);
   r = await call({ action: "setReadyToShipQty", productId: "tee", size: "M", quantity: 1 });
@@ -145,7 +145,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   ok("in a mixed order only the stocked line is from stock (S has 2, the order wants 3)", mLine.fromStock && !sLine.fromStock && !o.allFromStock && o.needsBlanks === true);
   for (let i = 0; i < 3; i++) await lib.markItemPieceManufactured(d1, "S-2", sLine.id);
   o = await lib.getOrderById(d1, "S-2");
-  ok("finishing the made line on Run Order pulls the stock line and completes the order", !!o.manufacturedAt && rts("tee", "M").quantity === 4 && o.items.find(i => i.size === "M").cogs === 4);
+  ok("finishing the made line on Run order pulls the stock line and completes the order", !!o.manufacturedAt && rts("tee", "M").quantity === 4 && o.items.find(i => i.size === "M").cogs === 4);
   await call({ action: "setReadyToShipQty", productId: "tee", size: "M", quantity: 1 });
   const race = await Promise.all([shopOrder("R-1", [{ productId: "tee", size: "M", qty: 1 }]), shopOrder("R-2", [{ productId: "tee", size: "M", qty: 1 }])]);
   const got = [(await lib.getOrderById(d1, "R-1")).items[0].fromStock, (await lib.getOrderById(d1, "R-2")).items[0].fromStock];
@@ -227,7 +227,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   w.showBlankModal({ id: practice, name: "Practice tee", productType: "shirt", forTesting: true, colors: [], sizes: [] }, () => {});
   await until(() => d.getElementById("blkForTesting"));
   ok("the blank form has the For testing / shop use box", d.getElementById("blkForTesting").checked === true);
-  d.querySelectorAll("[data-modal-close]").forEach(b => b.click());
+  d.querySelectorAll(".admin-modal [data-modal-close]").forEach(b => b.click());
   w.showStockModal("club", "tee", "Club Tee", "sized", { S: 20, M: 20 });
   await until(() => d.querySelector('#fsBody tr[data-size="M"]'));
   const mRow = () => d.querySelector('#fsBody tr[data-size="M"]');
@@ -249,7 +249,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   ok("order lines filled from stock say so", /From stock/.test(w.lineDetail_(evil)));
 
   console.log("\n=== With what OpenDecoDesk adds ===");
-  // Blanks from stock (Run Order's "In stock" / Use from stock): a line filled from FINISHED stock never
+  // Blanks from stock (Run order's "In stock" / Use from stock): a line filled from FINISHED stock never
   // waits on blanks, so it's never offered blanks off the shelf either.
   await call({ action: "setReadyToShipQty", productId: "tee", size: "M", quantity: 6 });
   r = await shopOrder("F-1", [{ productId: "tee", size: "M", qty: 1 }]);

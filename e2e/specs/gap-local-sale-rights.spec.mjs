@@ -151,7 +151,11 @@ test("Local sale: the window shows no Paid or Delivered box to a role without th
     await expect(toast(cp)).toContainText("Local sale recorded — ");
     const row = cp.locator("tr[data-order]", { hasText: customer });
     await expect(row).toHaveCount(1);
-    await expect(row).toContainText("Unpaid");
+    // Unpaid: this role sees no amounts, but its Money cell still says Unpaid; the action cell says Unpaid too, and Next is Payment.
+    await expect(row.locator(".ot-money [data-paid-td]")).toHaveText(/^Unpaid/);
+    await expect(row.locator(".ot-money")).not.toContainText("$");
+    await expect(row.locator("td[data-action-td]")).toContainText("Unpaid");
+    await expect(row.locator(".ot-next")).toContainText("Payment");
     const made = (await api("getOrders", { org: shop.orgId })).orders.find(o => o.customerName === customer);
     expect(made.paid).toBeFalsy();
     expect(made.deliveredAt || "").toBe("");
@@ -170,7 +174,7 @@ test("Local sale: the window shows no Paid or Delivered box to a role without th
 // "+ Local sale" is shown to any role with Orders → details at Edit (its data-need, public/admin.js ordersFilterBar_)
 // and the server records the sale on that alone (createLocalSale is orders.details:edit in functions/_lib/
 // permissions.js). The window first asks for listProducts, so that role can list the products too (ALSO), costs
-// left out; before, the click showed "Could not load products: …" and no window opened.
+// left out; before, the click showed "Couldn't load products: …" and no window opened.
 test("Local sale: with only Orders → details at Edit, + Local sale opens its window", async ({ api, as }, testInfo) => {
   const { C, cleanUp } = await makeCounter(api, { "orders.details": "edit" }, testInfo.workerIndex);
   try {

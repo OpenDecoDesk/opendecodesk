@@ -1,6 +1,6 @@
 process.env.TZ = "UTC";
 // The one Run order page (public/admin.js renderRunOrder) in jsdom, with the real orders.js / db.js on sql.js behind fetch:
-//   the menu (one Run Order button on the desktop row and in the phone sheet), #runtransfer opening it with DTF on;
+//   the menu (one Run order button on the desktop row and in the phone sheet), #runtransfer opening it with DTF on;
 //   the type buttons (All and each enabled type with counts, a switched-off type that still has cards marked, none for a
 //   hidden one) and Order by (Due date, Order date, Customer / shop, Type, Blank with its headings), both remembered in
 //   localStorage (odd_runorder_type, odd_runorder_sort), and still working when the browser keeps nothing;
@@ -154,21 +154,21 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   signIn(admin);
   types(ALL);
 
-  console.log("=== The menu: one Run Order, on the desktop row and in the phone sheet ===");
+  console.log("=== The menu: one Run order, on the desktop row and in the phone sheet ===");
   w.renderAdminNav();
   const navBtns = (root) => [...root.querySelectorAll("button")].map(b => text(b));
-  ok("the desktop menu row has exactly one Run Order button", navBtns(q("#adminNav .admin-nav-row")).filter(t => t === "Run Order").length === 1 && qa('#adminNav .admin-nav-row > button[data-h="runorder"]').length === 1);
-  ok("the phone sheet has exactly one Run Order button, in its top list", qa('#adminNav .admin-nav-sheet-top button[data-h="runorder"]').length === 1 && navBtns(q("#adminNav .admin-nav-sheet-top")).filter(t => t === "Run Order").length === 1);
+  ok("the desktop menu row has exactly one Run order button", navBtns(q("#adminNav .admin-nav-row")).filter(t => t === "Run order").length === 1 && qa('#adminNav .admin-nav-row > button[data-h="runorder"]').length === 1);
+  ok("the phone sheet has exactly one Run order button, in its top list", qa('#adminNav .admin-nav-sheet-top button[data-h="runorder"]').length === 1 && navBtns(q("#adminNav .admin-nav-sheet-top")).filter(t => t === "Run order").length === 1);
   ok("there is no Run Transfer Sheets button anywhere in the menu or the sheet", !/Run Transfer Sheets/.test(text(q("#adminNav"))) && !q('#adminNav [data-h="runtransfer"]'));
   signIn(custom({ "transfer.queue": "read" }));
   w.renderAdminNav();
-  ok("a role with only the transfer queue still gets the one Run Order button (row and sheet)", qa('#adminNav [data-h="runorder"]').length === 2 && !q('#adminNav [data-h="runtransfer"]'));
+  ok("a role with only the transfer queue still gets the one Run order button (row and sheet)", qa('#adminNav [data-h="runorder"]').length === 2 && !q('#adminNav [data-h="runtransfer"]'));
   signIn(custom({ "run.queue": "read", "run.runs": "edit" }));
   w.renderAdminNav();
   ok("a role with only the production queue gets it too", qa('#adminNav [data-h="runorder"]').length === 2);
   signIn(custom({ "home.counts": "read" }));
   w.renderAdminNav();
-  ok("a role with neither queue gets no Run Order button, and the page is not one it can open", qa('#adminNav [data-h="runorder"]').length === 0 && w.adminCanOpen_("runorder") === false && w.adminCanOpen_("runtransfer") === false);
+  ok("a role with neither queue gets no Run order button, and the page is not one it can open", qa('#adminNav [data-h="runorder"]').length === 0 && w.adminCanOpen_("runorder") === false && w.adminCanOpen_("runtransfer") === false);
   signIn(custom({ "transfer.queue": "read" }));
   ok("#runtransfer is open to a transfer-queue role, and #runorder too", w.adminCanOpen_("runtransfer") === true && w.adminCanOpen_("runorder") === true);
   signIn(admin);
@@ -181,7 +181,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("the DTF button is the one that is on", onFilter() === "dtf");
   ok("only DTF cards are listed", same(cards(), ["T1/dtf", "T3/dtf", "T2/dtf"]));
   ok("the choice is remembered as DTF", w.localStorage.getItem("odd_runorder_type") === "dtf");
-  ok("the page is titled Run Order", /Run Order/.test(d.title) && /Run Order/.test(text(q("#app h1, #app .admin-page-head, #app"))));
+  ok("the page is titled Run order", /Run order/.test(d.title) && /Run order/.test(text(q("#app h1, #app .admin-page-head, #app"))));
   ok("renderRunTransfer is the same page with the DTF filter", await (async () => { prefs("all", "due"); await w.renderRunTransfer(app); return onFilter() === "dtf" && !!q("#roBody") && !!q("#roBar"); })());
 
   console.log("\n=== The filter buttons ===");
@@ -417,7 +417,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "setTransferReceived", status: 409, body: { status: "error", message: "That month is closed" } });
   btn(card("T2", "dtf"), ".rtRecv").click();
   await wait(() => of("setTransferReceived").length === 1); await lastIdle();
-  ok("a refused Mark transfer received shows the reason and leaves the card waiting", toasts.some(t => t.m === "That month is closed" && t.err) && !!btn(card("T2", "dtf"), ".rtRecv") && of("getRunQueue").length === 1);
+  ok("a refused Mark transfer received shows the reason and leaves the card waiting", toasts.some(t => t.m === "Couldn't mark the transfer received: That month is closed" && t.err) && !!btn(card("T2", "dtf"), ".rtRecv") && of("getRunQueue").length === 1);
   sent.length = 0; toasts.length = 0; asked.length = 0;
   btn(card("T2", "dtf"), ".rtRecv").click();
   await wait(() => of("setTransferReceived").length === 1); await lastIdle();
@@ -426,10 +426,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…says so, and the page is refreshed in place (same box, no Loading…)", toasts.some(t => t.m === "Transfer received." && !t.err) && of("getRunQueue").length === 1 && q("#roBody") === body0 && !/Loading/.test(text(q("#roBody"))));
   ok("…the card is ready now, with Mark made, and no longer waiting", !!card("T2", "dtf") && !!btn(card("T2", "dtf"), ".rtMake") && !btn(card("T2", "dtf"), ".rtRecv") && !/Waiting on/.test(text(card("T2", "dtf"))) && d1.q("SELECT transferReceivedAt t FROM order_items WHERE orderId='T2'")[0].t !== null);
   sent.length = 0; toasts.length = 0; asked.length = 0;
-  scripted.push({ action: "setTransfersApplied", status: 400, body: { status: "error", message: "Line item not found" } });
+  scripted.push({ action: "setTransfersApplied", status: 400, body: { status: "error", message: "That line wasn't found." } });
   btn(card("T3", "dtf"), ".rtApply").click();
   await wait(() => of("setTransfersApplied").length === 1); await lastIdle();
-  ok("a refused Mark transfers applied shows the reason and leaves the card", toasts.some(t => t.m === "Line item not found" && t.err) && !!card("T3", "dtf") && of("getRunQueue").length === 0);
+  ok("a refused Mark transfers applied shows the reason and leaves the card", toasts.some(t => t.m === "Couldn't mark the transfers applied: That line wasn't found." && t.err) && !!card("T3", "dtf") && of("getRunQueue").length === 0);
   sent.length = 0; toasts.length = 0; asked.length = 0;
   btn(card("T3", "dtf"), ".rtApply").click();
   await wait(() => of("setTransfersApplied").length === 1); await lastIdle();
@@ -440,7 +440,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "makeTransferLine", status: 409, body: { status: "error", message: "That month is closed" } });
   btn(card("T1", "dtf"), ".rtMake").click();
   await wait(() => of("makeTransferLine").length === 1); await lastIdle();
-  ok("a refusal from the server is shown as an error and the card stays", asked[0] === "Mark this line made? Consumes the blank and the transfer applications." && toasts.some(t => t.m === "That month is closed" && t.err) && !!card("T1", "dtf") && of("getRunQueue").length === 0);
+  ok("a refusal from the server is shown as an error and the card stays", asked[0] === "Mark this line made? Consumes the blank and the transfer applications." && toasts.some(t => t.m === "Couldn't mark the line made: That month is closed" && t.err) && !!card("T1", "dtf") && of("getRunQueue").length === 0);
   sent.length = 0; toasts.length = 0;
   btn(card("T1", "dtf"), ".rtMake").click();
   await wait(() => of("makeTransferLine").length === 1); await lastIdle();
@@ -463,11 +463,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await wait(() => of("setDecorationStarted").length === 1); await lastIdle();
   ok("Undo takes the start back", of("setDecorationStarted")[0].on === false && toasts.some(t => t.m === "Start undone.") && !!btn(card("S1", "screenprint"), ".roDecStart") && !btn(card("S1", "screenprint"), ".ro-started") && d1.q("SELECT decStartedAt t FROM order_items WHERE orderId='S1'")[0].t === null);
   sent.length = 0; toasts.length = 0;
-  scripted.push({ action: "setDecorationStarted", status: 400, body: { status: "error", message: "Line item not found" } });
+  scripted.push({ action: "setDecorationStarted", status: 400, body: { status: "error", message: "That line wasn't found." } });
   const startBtn = btn(card("S1", "screenprint"), ".roDecStart");
   startBtn.click();
   await wait(() => of("setDecorationStarted").length === 1); await lastIdle();
-  ok("a refused Start shows the reason, leaves the button usable and does not refresh", toasts.some(t => t.m === "Line item not found" && t.err) && startBtn.disabled === false && of("getRunQueue").length === 0 && !!card("S1", "screenprint"));
+  ok("a refused Start shows the reason, leaves the button usable and does not refresh", toasts.some(t => t.m === "Couldn't start it: That line wasn't found." && t.err) && startBtn.disabled === false && of("getRunQueue").length === 0 && !!card("S1", "screenprint"));
   sent.length = 0; toasts.length = 0; asked.length = 0;
   answer = false;
   btn(card("S1", "screenprint"), ".roDecMake").click();
@@ -488,7 +488,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   scripted.push({ action: "makeDecoratedLine", status: 409, body: { status: "error", message: "That month is closed" } });
   btn(card("M1", "sublimation"), ".roDecMake").click();
   await wait(() => of("makeDecoratedLine").length === 1); await lastIdle();
-  ok("a refused Mark made shows the reason and leaves the card", toasts.some(t => t.m === "That month is closed" && t.err) && !!card("M1", "sublimation") && of("getRunQueue").length === 0);
+  ok("a refused Mark made shows the reason and leaves the card", toasts.some(t => t.m === "Couldn't mark the line made: That month is closed" && t.err) && !!card("M1", "sublimation") && of("getRunQueue").length === 0);
   sent.length = 0; toasts.length = 0;
   btn(card("V1", "vinyl"), ".roDecUndo").click();
   await wait(() => of("setDecorationStarted").length === 1); await lastIdle();
@@ -501,7 +501,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   q(".admin-modal [data-modal-close]").click();
   scripted.push({ action: "getGangSheet", status: 500, body: { status: "error", message: "Gang sheet is unavailable" } });
   q("#rtGang").click();
-  ok("a failure to read it is shown as an error and no window opens", await wait(() => toasts.some(t => t.m === "Gang sheet is unavailable" && t.err)) && !q(".admin-modal"));
+  ok("a failure to read it is shown as an error and no window opens", await wait(() => toasts.some(t => t.m === "Couldn't load the gang sheet: Gang sheet is unavailable" && t.err)) && !q(".admin-modal"));
 
   console.log("\n=== The pictures on a card ===");
   const holder = d.createElement("div");

@@ -37,7 +37,7 @@ function skFetch_(f, who, ms) {
     const timer = setTimeout(() => reject(skError_(who + " didn't answer within " + Math.round(limit / 1000) + " seconds. Try again in a minute.", "timeout")), limit);
     Promise.resolve().then(() => (f || fetch)(url, init)).then((r) => { clearTimeout(timer); resolve(r); }, (e) => {
       clearTimeout(timer);
-      reject(e && e.userFacing ? e : skError_("Couldn't reach " + who + ". Try again in a minute.", "unreachable"));
+      reject(e && e.userFacing ? e : skError_(who + " couldn't be reached. Try again in a minute.", "unreachable"));
     });
   });
 }
@@ -94,7 +94,7 @@ export async function ensureStripeWebhook(key, opts = {}) {
   for (let page = 0; page < 10; page++) {
     const r = await stripeCall_(f, key, "GET", "/v1/webhook_endpoints?limit=100" + (after ? "&starting_after=" + encodeURIComponent(after) : ""));
     if (r.status === 401 || r.status === 403) throw skError_("Stripe says this key can't see its webhooks. Use the standard secret key (it starts sk_).", "restricted");
-    if (!r.ok) throw skError_("Couldn't list your Stripe webhooks: " + skScrub_(r.message, key), "stripe_error");
+    if (!r.ok) throw skError_("Your Stripe webhooks couldn't be listed: " + skScrub_(r.message, key), "stripe_error");
     const list = (r.data && r.data.data) || [];
     for (const e of list) if (e && e.id && sameUrl_(e.url, url)) found.push(e);
     if (!r.data.has_more || !list.length) break;
@@ -105,16 +105,16 @@ export async function ensureStripeWebhook(key, opts = {}) {
   if (keep) {
     const [first, ...extra] = found;
     const r = await stripeCall_(f, key, "POST", "/v1/webhook_endpoints/" + encodeURIComponent(first.id), [...events, ["disabled", "false"]]);
-    if (!r.ok) throw skError_("Couldn't update your Stripe webhook: " + skScrub_(r.message, key), "stripe_error");
+    if (!r.ok) throw skError_("Your Stripe webhook couldn't be updated: " + skScrub_(r.message, key), "stripe_error");
     for (const e of extra) await stripeCall_(f, key, "DELETE", "/v1/webhook_endpoints/" + encodeURIComponent(e.id));
     return { status: "reused", id: first.id, secret: "" };
   }
   for (const e of found) {
     const r = await stripeCall_(f, key, "DELETE", "/v1/webhook_endpoints/" + encodeURIComponent(e.id));
-    if (!r.ok && r.status !== 404) throw skError_("Couldn't replace your old Stripe webhook: " + skScrub_(r.message, key), "stripe_error");
+    if (!r.ok && r.status !== 404) throw skError_("Your old Stripe webhook couldn't be replaced: " + skScrub_(r.message, key), "stripe_error");
   }
   const r = await stripeCall_(f, key, "POST", "/v1/webhook_endpoints", [["url", url], ...events, ["description", "OpenDecoDesk"], ["metadata[app]", "opendecodesk"]]);
-  if (!r.ok) throw skError_("Couldn't make the Stripe webhook: " + skScrub_(r.message, key), "stripe_error");
+  if (!r.ok) throw skError_("The Stripe webhook couldn't be made: " + skScrub_(r.message, key), "stripe_error");
   const secret = String((r.data && r.data.secret) || "");
   if (!/^whsec_/.test(secret)) throw skError_("Stripe made the webhook but didn't send its signing secret. Try again.", "stripe_error");
   return { status: found.length ? "replaced" : "created", id: String(r.data.id || ""), secret };
@@ -231,7 +231,7 @@ const R2_REMAINING_ = "The buckets are ready, but this version of the site doesn
 export async function saveServiceKeyValue(env, req, opts = {}) {
   env = env || {}; req = req || {};
   const service = String(req.service || "");
-  if (!SERVICE_KEY_SERVICES.includes(service)) throw skError_("Unknown service.", "unknown_service");
+  if (!SERVICE_KEY_SERVICES.includes(service)) throw skError_("That service isn't recognized.", "unknown_service");
   const key = String(req.key == null ? "" : req.key).trim();
   if (key.length > SK_MAX_KEY) throw skError_("That is too long to be a key. Copy it again.", "wrong_kind");
   const io = { fetch: opts.fetch, timeoutMs: opts.timeoutMs };
@@ -359,7 +359,7 @@ async function removeStripeWebhook_(key, url, io) {
 export async function removeServiceKeyValue(env, req, opts = {}) {
   env = env || {}; req = req || {};
   const service = String(req.service || "");
-  if (!SERVICE_KEY_SERVICES.includes(service)) throw skError_("Unknown service.", "unknown_service");
+  if (!SERVICE_KEY_SERVICES.includes(service)) throw skError_("That service isn't recognized.", "unknown_service");
   if (service === "mailboxKey") throw skError_("The mailbox key isn't removed here: without it the saved mailbox password and vendor logins can't be read.", "not_removable");
   if (service === "r2") throw skError_("File storage isn't removed here: it holds your pictures and files. Remove the buckets in Cloudflare (R2) if you mean to.", "not_removable");
   const cfg = skWorkerCfg_(env, req.hostname);

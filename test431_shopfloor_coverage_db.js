@@ -84,7 +84,7 @@ const nowish = (iso, before, after) => typeof iso === "string" && /^\d{4}-\d{2}-
     ok("its minutes start at 0 setup and 0 per piece", same(s.typeMinutes.laser, { setup: 0, perPiece: 0 }));
     ok("the known types keep their defaults beside it", same(s.typeMinutes.dtf, { setup: 5, perPiece: 0.5 }));
     const e1 = await rejects(L2.buildCapacitySettings(d1, { typeMinutes: { laser: 5 } }));
-    ok("unreadable minutes for it are refused under its key, as it has no label", e1 && e1.message === "laser: the minutes aren't readable");
+    ok("unreadable minutes for it are refused under its key, as it has no label", e1 && e1.message === "laser: the minutes aren't readable.");
     const e2 = await rejects(L2.buildCapacitySettings(d1, { typeMinutes: { laser: { setup: 900 } } }));
     ok("a setup over 600 minutes for it is refused under its key", e2 && e2.message === "laser: setup must be 0 to 600 minutes");
     const b = await L2.buildCapacitySettings(d1, { typeMinutes: { laser: { setup: 12 } } });

@@ -139,14 +139,14 @@ const refusal = async (p) => { try { await p; return ""; } catch (e) { return (e
     ok("a rate with decimals (5.75%) is 575 basis points", r.status === 200 && same((await L.getSalesTaxSettings(d1)).states, [{ state: "OH", rateBps: 575 }]));
     const kept = settingsRow();
     const bad = [
-      ["not a list", { states: "OH" }, "The other states must be a list"],
-      ["a code that isn't 2 letters", { states: [{ state: "Ohio", ratePercent: 5 }] }, "Each other state needs its 2-letter state code"],
-      ["an empty row", { states: [null] }, "Each other state needs its 2-letter state code"],
-      ["a rate left blank", { states: [{ state: "OH", ratePercent: "" }] }, "OH's tax rate must be between 0% and 15%"],
-      ["no rate at all", { states: [{ state: "OH" }] }, "OH's tax rate must be between 0% and 15%"],
-      ["a rate that isn't a number", { states: [{ state: "OH", ratePercent: "five" }] }, "OH's tax rate must be between 0% and 15%"],
-      ["a rate over 15%", { states: [{ state: "OH", ratePercent: 15.01 }] }, "OH's tax rate must be between 0% and 15%"],
-      ["a rate below 0%", { states: [{ state: "OH", ratePercent: -1 }] }, "OH's tax rate must be between 0% and 15%"],
+      ["not a list", { states: "OH" }, "The other states must be a list."],
+      ["a code that isn't 2 letters", { states: [{ state: "Ohio", ratePercent: 5 }] }, "Each other state needs its 2-letter state code."],
+      ["an empty row", { states: [null] }, "Each other state needs its 2-letter state code."],
+      ["a rate left blank", { states: [{ state: "OH", ratePercent: "" }] }, "OH's tax rate must be between 0% and 15%."],
+      ["no rate at all", { states: [{ state: "OH" }] }, "OH's tax rate must be between 0% and 15%."],
+      ["a rate that isn't a number", { states: [{ state: "OH", ratePercent: "five" }] }, "OH's tax rate must be between 0% and 15%."],
+      ["a rate over 15%", { states: [{ state: "OH", ratePercent: 15.01 }] }, "OH's tax rate must be between 0% and 15%."],
+      ["a rate below 0%", { states: [{ state: "OH", ratePercent: -1 }] }, "OH's tax rate must be between 0% and 15%."],
       ["the home state, which db.js refuses", { states: [{ state: "IL", ratePercent: 6 }] }, "IL is the home state; its rate is the main rate, not another state's."],
       ["a code that isn't a state (ZZ), which db.js refuses", { states: [{ state: "ZZ", ratePercent: 6 }] }, "\"ZZ\" isn't a US state. Use its 2-letter code (OH)."],
     ];
@@ -159,7 +159,7 @@ const refusal = async (p) => { try { await p; return ""; } catch (e) { return (e
     ok("states sent as null: the list is left as it is", r.status === 200 && same((await L.getSalesTaxSettings(d1)).states, [{ state: "OH", rateBps: 575 }]));
     await L.setLocaleSettings(d1, { timeZone: "America/Chicago", country: "OTHER" });
     r = await adminCall({ action: "updateSalesTaxSettings", ratePercent: 13, jurisdiction: "Ontario", states: [{ state: "OH", ratePercent: 5 }] });
-    ok("Region outside the US: other states' rates are refused, saying they are for US addresses", r.status === 400 && r.body.message === "Other states' rates are for US addresses only (Region → United States)");
+    ok("Region outside the US: other states' rates are refused, saying they are for US addresses", r.status === 400 && r.body.message === "Other states' rates are for US addresses only (Region → United States).");
     r = await adminCall({ action: "updateSalesTaxSettings", ratePercent: 6.25, jurisdiction: "IL", states: [] });
     ok("…an empty list is fine there", r.status === 200);
     await L.setLocaleSettings(d1, { timeZone: "America/Chicago", country: "US" });
@@ -179,7 +179,7 @@ const refusal = async (p) => { try { await p; return ""; } catch (e) { return (e
     const before = settingsRow();
     const save = (salesTax, extra = {}) => adminCall({ action: "saveGlobalSettingsAll", settings: { salesTax: { ratePercent: 6.25, jurisdiction: "IL", taxMode: "exclusive", ...salesTax }, ...extra } });
     let r = await save({ states: "IN" });
-    ok("a list that isn't a list: refused naming the Sales tax section, nothing saved", r.status === 400 && r.body.section === "Sales tax" && r.body.message === "The other states must be a list" && settingsRow() === before);
+    ok("a list that isn't a list: refused naming the Sales tax section, nothing saved", r.status === 400 && r.body.section === "Sales tax" && r.body.message === "The other states must be a list." && settingsRow() === before);
     r = await save({ states: [{ state: "IN", ratePercent: 7 }, { state: "IN", ratePercent: 8 }] });
     ok("a state twice: refused by db.js, naming the Sales tax section", r.status === 400 && r.body.section === "Sales tax" && r.body.message === "IN is listed twice." && settingsRow() === before);
     r = await save({ states: [{ state: "OH", ratePercent: 5 }] }, { locale: { timeZone: "America/Chicago", country: "OTHER" } });

@@ -45,9 +45,20 @@ const dlvRowsText = (page) => dlvRows(page).evaluateAll(rows => rows.map(r => {
 }));
 const dayInDays = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 const longDate = (ymd) => new Date(ymd + "T12:00:00").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+// Publishes a shop that has just been saved from Manage catalog's row. Manage catalog first draws each row's state
+// from the page's own copy (still "✓ Published" from the shop's last publish) and only then from the server, so
+// "✓ Published" alone can be the old state, seen before the click's publish has reached the server: a shopper's next
+// order would then still meet the old deadline. So: the row has the server's "Unpublished changes", and the publish
+// request has been answered, before anything goes on.
 const publishFromCatalog = async (page, shop) => {
   const row = page.locator("tr", { hasText: shop.orgId });
+  await expect(row).toContainText("Unpublished changes");
+  const published = page.waitForResponse((res) => {
+    if (!/\/api\/orders(\?|$)/.test(res.url())) return false;
+    try { return JSON.parse(res.request().postData() || "null").action === "publish"; } catch (e) { return false; }
+  });
   await row.getByRole("button", { name: "Publish" }).click();
+  expect((await (await published).json()).status).toBe("ok");
   await expect(page.locator("tr", { hasText: shop.orgId })).toContainText("✓ Published");
 };
 
@@ -198,7 +209,10 @@ test("a passed deadline with late orders off shows the closed text and no catalo
 
 test("a deadline closes at 11:59 pm business time: the banner says so, and the server refuses an order once the day is over", async ({ page, api, as }) => {
   const shop = await makeShop(api, { prefix: "tzclose", products: [{ name: uniq("Close Tee"), price: 12 }] });
-  // The business's day (UTC here: no Region zone, no TIMEZONE). A run in the last minute of a UTC day waits for the next.
+  // The business's day (UTC here: no Region zone, TIMEZONE = UTC; the specs that change the zone run in ALONE, never
+  // beside this one). Checked first, so a changed zone fails here by name rather than as a day off below. A run in
+  // the last minute of a UTC day waits for the next.
+  expect((await api("getLocaleSettings")).effectiveTimeZone, "the install's business time zone").toBe("UTC");
   const msToMidnight = 86400000 - (Date.now() % 86400000);
   if (msToMidnight < 60000) await page.waitForTimeout(msToMidnight + 1000);
   const today = dayInDays(0), yesterday = dayInDays(-1);
@@ -343,7 +357,7 @@ test("a refused tax exemption saves nothing else of the form", async ({ page, ap
   await field(page, "Description").fill("Changed together with a refused exemption.");
   await field(page, "Exemption certificate #").fill("");
   await save(page);
-  await expect(formError(page)).toHaveText("A tax-exempt org needs its exemption certificate number");
+  await expect(formError(page)).toHaveText("A tax-exempt shop needs its exemption certificate number.");
   await expect(page).toHaveURL(/\/edit$/);
   expect((await orgOf(api, shop.orgId)).desc).toBe("A shop made by the end-to-end suite.");
 });

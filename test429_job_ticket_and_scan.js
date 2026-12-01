@@ -8,7 +8,7 @@ process.env.TZ = "UTC";
 //                                (product, colour, sizes, decorations with designs, stitches, thread colours or ink, the
 //                                customer's own garments, personalization, its own barcode, the four tick boxes), no money;
 //                                printed from a hidden frame of its own (never the page; the frame goes after printing)
-//   Print job ticket             on an order's Action cell and every Run order card, loading admin-jobticket.js once
+//   Print job ticket             among an order's actions (its row's ⋯ menu) and on every Run order card, loading admin-jobticket.js once
 //   Print job tickets (N)        on the Orders page's bulk bar (orders.details read): counts the ticked orders with
 //                                something to make, off with its reason; One ticket per page or Several per page (kept in
 //                                this browser), read 4 at a time with "Reading k of N…", one frame, jt-compact; an
@@ -322,7 +322,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     const own = decoRows(h3).find(x => x[0] === "Side");
     ok("the line's own uploaded design is listed with its file and its threads by name (a thread no longer on the list is skipped)", !!own && own[2] === "pat7.dst" && own[4] === "1. Example 1801 Red" && t.lines[0].lineDesigns[0].threadColors[1].threadId === 999);
     const r2 = await call({ action: "getJobTicket", orderId: "CLUB-1002", org: "band" });
-    ok("a ticket asked for under the wrong shop is not found", r2.status === 404 && r2.body.message === "Order not found");
+    ok("a ticket asked for under the wrong shop is not found", r2.status === 404 && r2.body.message === "That order wasn't found.");
   }
 
   console.log("\n=== Printing ===");
@@ -370,7 +370,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     afterprint();
     toasts.length = 0;
     const before = prints.length;
-    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !frames(w).length && prints.length === before && toasts.some(t => t.m === "Order not found" && t.err));
+    ok("an order that isn't there: nothing printed, the server's words shown as an error", (await w.showJobTicket_("club", "CLUB-9999")) === null && !frames(w).length && prints.length === before && toasts.some(t => t.m === "Couldn't print the job ticket: That order wasn't found." && t.err));
     scripted.push({ action: "getJobTicket", body: { status: "ok" } });
     toasts.length = 0;
     await w.showJobTicket_("club", "CLUB-1001");
@@ -408,28 +408,35 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
   }
 
   // ==== 3. Print job ticket buttons ===============================================================================
-  console.log("\n=== Print job ticket on the Orders page and the Action cell ===");
+  console.log("\n=== Print job ticket on the Orders page: the order's actions ===");
   {
-    const cell = (o, role) => { if (role) signIn(role); const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "club" }, o); return t; };
+    // What an order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to
+    // stack. The cell itself (adminActionCell) is now one primary action and a ⋯.
+    const actionsHtml = (o) => w.orderActionList_({ orgId: "club" }, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+    const cell = (o, role) => { if (role) signIn(role); const t = d.createElement("div"); t.innerHTML = actionsHtml(o); return t; };
     const paid = { orderId: "CLUB-1001", paid: true, items: [{ id: 1, productId: "cap" }] }, unpaid = { orderId: "CLUB-1009", paid: false, items: [{ id: 2, productId: "tee" }] };
     const btnOf = (t, a) => t.querySelector(`[data-admin-action="${a}"]`);
-    ok("a paid order's cell has Print job ticket (orders.details read)", btnOf(cell(paid, admin), "printJobTicket_") && btnOf(cell(paid), "printJobTicket_").dataset.need === "orders.details:read");
-    ok("an unpaid order's cell has it too", !!btnOf(cell(unpaid), "printJobTicket_"));
+    ok("a paid order's actions have Print job ticket (orders.details read)", btnOf(cell(paid, admin), "printJobTicket_") && btnOf(cell(paid), "printJobTicket_").dataset.need === "orders.details:read");
+    ok("an unpaid order's actions have it too", !!btnOf(cell(unpaid), "printJobTicket_"));
     ok("a downloads-only order has no job ticket", !btnOf(cell(Object.assign({}, paid, { digitalOnly: true })), "printJobTicket_") && !btnOf(cell(Object.assign({}, unpaid, { digitalOnly: true })), "printJobTicket_"));
     ok("a role without order details has no job ticket button", !btnOf(cell(unpaid, custom({ "orders.payments": "edit" })), "printJobTicket_"));
 
     console.log("\n=== Dates… on an unpaid order ===");
     const ud = btnOf(cell(unpaid, admin), "showOrderDates_");
-    ok("an unpaid order's cell offers Dates… (after Mark as paid), marked orders.details:edit like its neighbours", ud && text(ud) === "Dates…" && ud.dataset.need === "orders.details:edit" && ud.dataset.order === "CLUB-1009" && ud.dataset.org === "club" &&
+    ok("an unpaid order's actions offer Dates… (after Mark as paid), marked orders.details:edit like its neighbours", ud && text(ud) === "Dates…" && ud.dataset.need === "orders.details:edit" && ud.dataset.order === "CLUB-1009" && ud.dataset.org === "club" &&
       text(cell(unpaid)).indexOf("Mark as paid") < text(cell(unpaid)).indexOf("Dates…"));
-    ok("a paid order's cell still has it", !!btnOf(cell(paid), "showOrderDates_"));
+    ok("a paid order's actions still have it", !!btnOf(cell(paid), "showOrderDates_"));
     ok("Back office (orders.details edit) gets it on an unpaid order; Production (read only) doesn't", !!btnOf(cell(unpaid, api.DEFAULT_ROLES.staff), "showOrderDates_") && !btnOf(cell(unpaid, api.DEFAULT_ROLES.production), "showOrderDates_"));
     ok("a role with order details at read only: no Dates…, still Print job ticket", (() => { const t = cell(unpaid, custom({ "orders.details": "read" })); return !btnOf(t, "showOrderDates_") && !!btnOf(t, "printJobTicket_"); })());
     signIn(admin);
+    { const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "club" }, unpaid);
+      ok("the unpaid order's row itself shows Mark as paid and a ⋯ (Dates… and Print job ticket are on its menu)", t.querySelectorAll(".oa-primary").length === 1 &&
+        t.querySelector(".oa-primary").dataset.adminAction === "markOrderPaid" && t.querySelectorAll(".oa-more").length === 1 && !btnOf(t, "showOrderDates_") && !btnOf(t, "printJobTicket_")); }
     const shown = [];
     const wasDates = w.showOrderDates_;
     w.showOrderDates_ = (org, id) => shown.push([org, id]);
-    const host = d.createElement("div"); host.innerHTML = w.adminActionCell({ orgId: "club" }, unpaid); d.body.appendChild(host);
+    // The order's actions put in the document, so a click goes through the page's own dispatcher as the ⋯ menu's items do.
+    const host = d.createElement("div"); host.innerHTML = actionsHtml(unpaid); d.body.appendChild(host);
     btnOf(host, "showOrderDates_").click();
     w.showOrderDates_ = wasDates;
     ok("clicking it opens that order's dates", same(shown, [["club", "CLUB-1009"]]));
@@ -559,7 +566,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     await wait(() => !!q(".jt-choose"));
     q(".jt-choose .admin-pass-submit").click();
     await wait(() => text(q(".jt-choose-err")) !== ""); await idle();
-    ok("one ticket that can't be read: the window names the order and prints nothing", text(q(".jt-choose-err")) === "Couldn't read the job ticket for order CLUB-9999: Order not found. Nothing was printed." &&
+    ok("one ticket that can't be read: the window names the order and prints nothing", text(q(".jt-choose-err")) === "Couldn't read the job ticket for order CLUB-9999: That order wasn't found. Nothing was printed." &&
       prints.length === 3 && !frames(w).length && !q(".jt-choose .admin-pass-submit").disabled && text(q(".jt-choose-status")) === "");
     q(".jt-choose .admin-pass-cancel").click();
     ok("…Cancel closes it, nothing printed", (await pBad) === null && !q(".jt-choose") && prints.length === 3);

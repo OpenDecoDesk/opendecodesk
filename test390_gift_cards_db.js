@@ -154,7 +154,7 @@ const NOT_READY = "Gift cards need the latest database update. Apply the migrati
     ok("a number that is already some card's is not used: another is made", retry.created === true && retry.code !== c.code && calls === 2);
     const before = q1("SELECT count(*) n FROM gift_cards").n;
     const stuck = await withRandom(() => takenBytes, () => issue(700));
-    ok("after five taken numbers in a row it says so and makes nothing", stuck.error === "Couldn't make a card number that isn't taken. Try again." && q1("SELECT count(*) n FROM gift_cards").n === before);
+    ok("after five taken numbers in a row it says so and makes nothing", stuck.error === "No free card number turned up. Try again." && q1("SELECT count(*) n FROM gift_cards").n === before);
     const e = await rejects(lib.issueGiftCard(batchFails(d1, "disk full"), { amountCents: 500 }));
     ok("a database failure that is not a taken number is passed on", !!e && e.message === "disk full");
   }

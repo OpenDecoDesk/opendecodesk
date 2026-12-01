@@ -7,7 +7,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
 
-// Who has an order open (phase 13, migrations/0126) in the back office: the real orders.js / db.js / board.js on sql.js,
+// Who has an order open (phase 13, migrations/0127) in the back office: the real orders.js / db.js / board.js on sql.js,
 // the real admin.js and board scripts in jsdom with fetch routed to that orders.js. Several people (invented) share it:
 // whoever globalThis.__user names is the one signed in for each request. A fixed clock, moved on only by the test.
 //   1. The board's card: "Sam is editing" / "Sam is looking", the count when more than one, never your own window.

@@ -1,4 +1,4 @@
-// Who has an order open (phase 13, migrations/0126; public/admin.js orderPresence_, public/admin-board.js,
+// Who has an order open (phase 13, migrations/0127; public/admin.js orderPresence_, public/admin-board.js,
 // admin-board-moves.js, orders.js touchOrderPresence):
 //   - The owner opens an order's Edit items from the board's card menu. The Manager's board, loaded after that, shows
 //     "<owner> is editing" on that card — and nothing on the other one. The owner's own board never shows the owner.

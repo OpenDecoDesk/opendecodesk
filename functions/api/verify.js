@@ -15,14 +15,14 @@ const VERIFY_OFF_MSG = "Design approval isn't available right now. Please contac
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+  if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
   if (await featureIsOff(env, "designVerification")) return jsonResponse({ status: "unavailable", feature: "designVerification", message: VERIFY_OFF_MSG });
 
   const token = new URL(request.url).searchParams.get("token") || "";
-  if (!token) return jsonResponse({ status: "error", message: "Missing token" }, 400);
+  if (!token) return jsonResponse({ status: "error", message: "This link isn't complete." }, 400);
 
   const row = await getDesignVerification(env.DB, token);
-  if (!row) return jsonResponse({ status: "error", message: "Not found" }, 404);
+  if (!row) return jsonResponse({ status: "error", message: "That link wasn't found." }, 404);
   if (row.status === "pending" && verificationExpired(row)) {
     return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);
   }
@@ -53,15 +53,15 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+  if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
   if (await featureIsOff(env, "designVerification")) return jsonResponse({ status: "error", feature: "designVerification", message: VERIFY_OFF_MSG }, 403);
 
   let body;
   try { body = await request.json(); }
-  catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
 
   const token = String(body.token || "").trim();
-  if (!token) return jsonResponse({ status: "error", message: "Missing token" }, 400);
+  if (!token) return jsonResponse({ status: "error", message: "This link isn't complete." }, 400);
 
   const action = body.action === "approved" ? "approved" : "revision";
   const note = String(body.note || "").slice(0, 2000);
@@ -70,9 +70,9 @@ export async function onRequestPost(context) {
     : [];
 
   const row = await getDesignVerification(env.DB, token);
-  if (!row) return jsonResponse({ status: "error", message: "Not found" }, 404);
+  if (!row) return jsonResponse({ status: "error", message: "That link wasn't found." }, 404);
   if (row.status !== "pending") {
-    return jsonResponse({ status: "error", message: "Already responded" }, 409);
+    return jsonResponse({ status: "error", message: "You've already answered this." }, 409);
   }
   if (verificationExpired(row)) {
     return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);
@@ -86,7 +86,7 @@ export async function onRequestPost(context) {
     respondedAt,
   });
 
-  if (!updated) return jsonResponse({ status: "error", message: "Could not record response" }, 500);
+  if (!updated) return jsonResponse({ status: "error", message: "Your answer wasn't recorded. Try again." }, 500);
 
   // When approved: set designApproved fulfillment stage on the order — non-fatal.
   // Written straight to D1.

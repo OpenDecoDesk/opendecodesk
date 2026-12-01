@@ -29,7 +29,7 @@ export const BOARD_DEFAULT_VIEWS = [
       lanes: "none", sortInColumn: "due", filters: NO_FILTERS_(),
       cardFields: ALL_CARD_FIELDS_.slice(),
       columns: [
-        { key: "not-paid", label: "Not paid", steps: ["unpaid", "poNeeded", "poToCheck"] },
+        { key: "not-paid", label: "Unpaid", steps: ["unpaid", "poNeeded", "poToCheck"] },
         { key: "design", label: "Design", steps: ["digitizing", "proofToSend", "proofOut", "proofChanges"] },
         { key: "blanks-to-order", label: "Blanks to order", steps: ["blanksToOrder"] },
         { key: "blanks-ordered", label: "Blanks ordered", steps: ["blanksOrdered", "garmentsWaiting"] },
@@ -49,7 +49,7 @@ export const BOARD_DEFAULT_VIEWS = [
       lanes: "none", sortInColumn: "placed", filters: NO_FILTERS_(),
       cardFields: ALL_CARD_FIELDS_.concat(["total", "aging"]),
       columns: [
-        { key: "not-paid", label: "Not paid, no work", steps: ["unpaid"] },
+        { key: "not-paid", label: "Unpaid, no work", steps: ["unpaid"] },
         { key: "po-needed", label: "PO needed", steps: ["poNeeded"] },
         { key: "po-to-check", label: "PO to check", steps: ["poToCheck"] },
         { key: "pay-on-delivery", label: "Working, pay on delivery", steps: OPEN_WORK_STEPS_.slice(), where: { all: ["payOnDelivery"], none: [] } },
@@ -64,7 +64,7 @@ export const BOARD_DEFAULT_VIEWS = [
       lanes: "none", sortInColumn: "due", filters: NO_FILTERS_(),
       cardFields: ALL_CARD_FIELDS_.concat(["total"]),
       columns: [
-        { key: "not-paid", label: "Not paid", steps: ["unpaid"] },
+        { key: "not-paid", label: "Unpaid", steps: ["unpaid"] },
         { key: "po", label: "PO to check", steps: ["poToCheck", "poNeeded"] },
         { key: "proofs", label: "Proofs", steps: ["digitizing", "proofToSend", "proofOut", "proofChanges"] },
         { key: "order-blanks", label: "Paid · order blanks", steps: ["blanksToOrder"] },

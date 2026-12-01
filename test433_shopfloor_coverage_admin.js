@@ -8,7 +8,7 @@ process.env.TZ = "UTC";
 //   the clock button   asked twice at once, an answer that isn't an object, the jobs refresh failing before Clock out,
 //                      the keyboard kept on the button after it is pressed (fixed here: the redraw used to drop it), a
 //                      menu with no phone bar, the 30-second timer counting up and stopping;
-//   orders             Open order with no placed date, the Action cell for a role without invoices, the Profit box's
+//   orders             Open order with no placed date, an order's actions for a role without invoices, the Profit box's
 //                      note with the Time clock on, the job ticket file that won't load (no message);
 //   the job ticket     sizes and decorations with missing parts, no date or business-name helper, a print frame tidied
 //                      by its afterprint and then its late timer (a second frame left alone), a failure with no message;
@@ -261,19 +261,20 @@ const TODAY = "2026-01-15";
   }
 
   // ==============================================================================================================
-  console.log("\n=== Orders: Open order, the Action cell, the Profit box, the ticket file ===");
+  console.log("\n=== Orders: Open order, an order's actions, the Profit box, the ticket file ===");
   // ==============================================================================================================
   app.insertAdjacentHTML("beforeend", '<a href="#orders" id="oddOpen" data-org="club" data-order="CLUB-1001" data-admin-action="openRunOrderCard_">Open order CLUB-1001</a>');
   { opened.length = 0; const ev = new w.MouseEvent("click", { bubbles: true, cancelable: true }); q("#oddOpen").dispatchEvent(ev);
     ok("Open order on a card with no placed date: that order on the Orders page, with an empty placed date, the link not followed", same(opened, [["club", "CLUB-1001", ""]]) && ev.defaultPrevented);
     q("#oddOpen").remove(); }
   { const order = { orderId: "CLUB-1001", paid: true, balanceDue: 0, items: [{ id: 1, productId: "cap", name: "Club Cap", qty: 2 }], placedAt: "2026-01-05T05:30:00Z" };
-    const cell = () => w.adminActionCell({ orgId: "club" }, order);
+    // What the order offers (orderActionList_, which the row's ⋯ menu is drawn from): the pieces the Action cell used to stack.
+    const cell = () => w.orderActionList_({ orgId: "club" }, order, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
     const asAdmin = cell();
     asCustom(Object.assign({}, levelsOf("admin"), { "orders.invoices": "none" }));
     const noInv = cell();
     asRole("admin");
-    ok("the Action cell for a role that may read invoices has the Receipt PDF; one without invoices has none, its other buttons still there",
+    ok("the order's actions for a role that may read invoices have the Receipt PDF; one without invoices has none, its other buttons still there",
       /data-admin-action="downloadOrderPdf_"/.test(asAdmin) && !/downloadOrderPdf_|showSendInvoiceModal|invoice-status/.test(noInv) && /data-admin-action="editOrder"/.test(noInv)); }
   { const b = d.createElement("div"); b.innerHTML = w.pmProfitHtml_({ revenueCents: 1000, profitCents: 1000, costs: {} });
     ok("the Profit box with the Time clock on: no “Labor is counted when the Time clock is on.”", text(b.querySelector(".pm-profit-note")) === "Revenue leaves out sales tax and gift cards sold."); }
@@ -335,7 +336,7 @@ const TODAY = "2026-01-15";
     w.adminApi_ = async () => { throw new Error(""); };
     reset(); const r = await w.showJobTicket_("club", "CLUB-1001");
     w.adminApi_ = realApi;
-    ok("a ticket that fails with no message: “Couldn't print the job ticket.”, nothing printed", r === null && lastToast().m === "Couldn't print the job ticket." && lastToast().err && !frames(w).length); }
+    ok("a ticket that fails with no message: “Couldn't print the job ticket: unknown error”, nothing printed", r === null && lastToast().m === "Couldn't print the job ticket: unknown error" && lastToast().err && !frames(w).length); }
 
   // ==============================================================================================================
   console.log("\n=== The Run order ===");
@@ -526,10 +527,10 @@ const TODAY = "2026-01-15";
   ok("a canceled campaign opens where it stands, at #campaigns/8, with Copy and Delete", hashNow() === "campaigns/8" && /Example School District fall/.test(text(q("#cmpStatus h2"))) && !!q("#cmpCopy") && !!q("#cmpDelete"));
   scripted = [{ action: "copyCampaign", status: 500, body: { status: "error", message: "Copies are resting." } }];
   reset(); click(q("#cmpCopy")); await wait(() => toasts.length > 0); await idle();
-  ok("Copy refused by the server: its message, and the page stays at #campaigns/8", lastToast().m === "Copies are resting." && lastToast().err && hashNow() === "campaigns/8" && !!q("#cmpStatus"));
+  ok("Copy refused by the server: its message, and the page stays at #campaigns/8", lastToast().m === "Couldn't copy the campaign: Copies are resting." && lastToast().err && hashNow() === "campaigns/8" && !!q("#cmpStatus"));
   scripted = [{ action: "deleteCampaign", status: 500, body: { status: "error", message: "Deleting is resting." } }];
   reset(); click(q("#cmpDelete")); await wait(() => toasts.length > 0); await idle();
-  ok("Delete refused by the server (after the question): its message, and the page stays at #campaigns/8", confirms.length === 1 && lastToast().m === "Deleting is resting." && lastToast().err && hashNow() === "campaigns/8");
+  ok("Delete refused by the server (after the question): its message, and the page stays at #campaigns/8", confirms.length === 1 && lastToast().m === "Couldn't delete the campaign: Deleting is resting." && lastToast().err && hashNow() === "campaigns/8");
   answers.copyCampaign = () => ({ body: { status: "ok", campaign: { id: 9 } } });
   reset(); click(q("#cmpCopy")); await wait(() => !!q("#cmpEd")); await idle();
   ok("Copy to a new campaign: “Copied. It's a new draft.”, and the copy opens in the editor at #campaigns/9",

@@ -182,7 +182,7 @@ async function makeDb(upTo) {
   failScript = true;
   link = drawRoles("production");
   await press(link, 200);
-  ok("Board views… when the window's script can't load: says so, and nothing opens", lastToast()[0] === "Couldn't load the board views" && lastToast()[1] && !ov());
+  ok("Board views… when the window's script can't load: says so, and nothing opens", lastToast()[0] === "Couldn't load the board views." && lastToast()[1] && !ov());
   failScript = false;
   link = drawRoles("production");
   await press(link, 50);
@@ -243,14 +243,14 @@ async function makeDb(upTo) {
   ok("listBoardViews refused: the window says why instead of a list", text(root()) === "The server is busy. Try again." && !$(".bv-list"));
   hook = (b) => b.action === "listBoardViews" ? { status: 200, body: { status: "ok", views: [], roles: [] } } : null;
   await open({});
-  ok("no views at all: \"No views yet. Press ＋ New.\", Copy off", /No views yet\. Press ＋ New\./.test(text(root())) && btn("copy").disabled);
+  ok("no views at all: \"No views yet. Press + New.\", Copy off", /No views yet\. Press \+ New\./.test(text(root())) && btn("copy").disabled);
   hook = null;
 
   console.log("\n=== 3. A view's columns ===");
   as("admin"); sent = [];
   await open({ viewId: "all-steps" });
   const start = colLabels();
-  ok("All steps' columns, each with its name in a box (" + start.join(", ") + ")", start.length === (await views()).find(v => v.key === "all-steps").definition.columns.length && start[0] === "Not paid");
+  ok("All steps' columns, each with its name in a box (" + start.join(", ") + ")", start.length === (await views()).find(v => v.key === "all-steps").definition.columns.length && start[0] === "Unpaid");
   ok("the first column can't move left, the last can't move right", btn("up").disabled && $$('[data-bv="down"]').pop().disabled && !$$('[data-bv="up"]')[1].disabled);
   ok("the steps are grouped by phase, design before blanks", $$(".bv-col")[0].querySelectorAll(".bv-phase-name").length === 6 &&
     [...$$(".bv-col")[0].querySelectorAll(".bv-phase-name")].map(text).join(",") === "Payment,Design,Blanks,Production,Out the door,Closed");
@@ -264,20 +264,20 @@ async function makeDb(upTo) {
   ok("nothing changed yet: closing asks nothing", (() => { asked.length = 0; ov().querySelector("[data-modal-close]").click(); return !ov() && asked.length === 0; })());
   await open({ viewId: "all-steps" });
   await press(btn("add"));
-  ok("＋ Add column: a new last column \"New column\" with no steps, its name box focused", colLabels().length === start.length + 1 && colLabels().pop() === "New column" &&
+  ok("+ Add column: a new last column \"New column\" with no steps, its name box focused", colLabels().length === start.length + 1 && colLabels().pop() === "New column" &&
     d.activeElement === $$('[data-bv="label"]').pop() && colEls().pop().querySelectorAll('[data-bv="step"]:checked').length === 0);
   ok("…a new column has no count until it's saved with a key", text($$("[data-bv-count]").pop()) === "0 orders now");
   ok("…and the preview stops a Save: “New column” has no steps ticked.", /“New column” has no steps ticked\./.test(preview()));
   const last = colLabels().length - 1;
   await tick(stepBox(last, "readyToRun"), true);
   await tick(stepBox(last, "unpaid"), true);
-  ok("ticking steps keeps them in the board's order (Not paid before Ready to run, though ticked after)", JSON.stringify($$(`[data-bv="step"][data-col="${last}"]:checked`).map(i => i.value)) === JSON.stringify(["unpaid", "readyToRun"]) &&
-    preview().indexOf("gets no Not paid orders") >= 0 && preview().indexOf("gets no Not paid orders") < preview().indexOf("gets no Ready to run orders"));
-  ok("a step an earlier column already takes: “New column” gets no Not paid orders: “Not paid” comes first.", /“New column” gets no Not paid orders: “Not paid” comes first\./.test(preview()) &&
+  ok("ticking steps keeps them in the board's order (Unpaid before Ready to run, though ticked after)", JSON.stringify($$(`[data-bv="step"][data-col="${last}"]:checked`).map(i => i.value)) === JSON.stringify(["unpaid", "readyToRun"]) &&
+    preview().indexOf("gets no Unpaid orders") >= 0 && preview().indexOf("gets no Unpaid orders") < preview().indexOf("gets no Ready to run orders"));
+  ok("a step an earlier column already takes: “New column” gets no Unpaid orders: “Unpaid” comes first.", /“New column” gets no Unpaid orders: “Unpaid” comes first\./.test(preview()) &&
     /“New column” gets no Ready to run orders: “Ready to run” comes first\./.test(preview()));
   await choose($('[data-bv="fact"][data-col="0"][data-fact="rush"]'), "none");
   ok("a fact chosen: its column's summary says Only some orders (1) at once, without a redraw", text($$(".bv-where")[0].querySelector("summary")) === "Only some orders (1)");
-  ok("once Not paid takes only some orders (not rush), the warning for Not paid goes", !/gets no Not paid orders/.test(preview()) && /gets no Ready to run orders/.test(preview()));
+  ok("once Unpaid takes only some orders (not rush), the warning for Unpaid goes", !/gets no Unpaid orders/.test(preview()) && /gets no Ready to run orders/.test(preview()));
   await choose($('[data-bv="fact"][data-col="0"][data-fact="late"]'), "all");
   await press($(`[data-bv="up"][data-col="${last}"]`));
   await press($(`[data-bv="down"][data-col="${last - 1}"]`));
@@ -287,7 +287,7 @@ async function makeDb(upTo) {
   await choose($('[data-bv="fact"][data-col="0"][data-fact="rush"]'), "");
   ok("…one back to Either: (1) again", text($$(".bv-where")[0].querySelector("summary")) === "Only some orders (1)");
   await choose($('[data-bv="fact"][data-col="0"][data-fact="late"]'), "");
-  ok("back to Either on every fact: the column takes every order again", /gets no Not paid orders/.test(preview()) && text($$(".bv-where")[0].querySelector("summary")) === "Only some orders");
+  ok("back to Either on every fact: the column takes every order again", /gets no Unpaid orders/.test(preview()) && text($$(".bv-where")[0].querySelector("summary")) === "Only some orders");
   await tick(stepBox(last, "unpaid"), false);
   await tick(stepBox(last, "completed"), true);
   ok("ticking Completed adds “Closed orders for (days)”", !!$(`[data-bv="num"][data-prop="closedDays"][data-col="${last}"]`));
@@ -341,7 +341,7 @@ async function makeDb(upTo) {
   while (colLabels().length > 1) await press($('[data-bv="remove"][data-col="0"]'), 10);
   ok("the last column left can't be removed", btn("remove").disabled);
   while (colLabels().length < 12) await press(btn("add"), 10);
-  ok("12 columns at most: ＋ Add column turns off", btn("add").disabled && colEls().length === 12);
+  ok("12 columns at most: + Add column turns off", btn("add").disabled && colEls().length === 12);
   ok("new columns get keys of their own (column, column-2, …)", (() => { const ks = $$("[data-bv-count]").map(e => e.dataset.bvCount); return new Set(ks).size === 12 && ks.includes("column") && ks.includes("column-2"); })());
   answer = true;
   await press(btn("undo"));
@@ -403,7 +403,7 @@ async function makeDb(upTo) {
   await open({ viewId: "all-steps" });
   sent = [];
   await press(btn("new"));
-  ok("＋ New: a \"New view\" draft at the bottom of the list, its name chosen to type over", text($$(".bv-item").pop()) === "New view" && d.activeElement === btn("name") && btn("name").value === "New view");
+  ok("+ New: a \"New view\" draft at the bottom of the list, its name chosen to type over", text($$(".bv-item").pop()) === "New view" && d.activeElement === btn("name") && btn("name").value === "New view");
   ok("…one column \"Column\" with nothing ticked, and \"Add view\" (no Undo changes)", colLabels().join() === "Column" && text(btn("save")) === "Add view" && btn("undo").hidden);
   ok("…with Customer's garments switched off and none ticked, still no warning listing them all (a switched-off step isn't counted)", !/on any column/.test(preview()));
   w.eval("applyFeatures_({ ownGarments: true })");
@@ -427,7 +427,7 @@ async function makeDb(upTo) {
   await type(btn("name"), "Rush board");
   await tick(stepBox(0, "packedToShip"), true);
   ok("one step ticked: warns which open steps no column has: " + (preview().match(/\d+ steps aren't on any column \([^)]*\)/) || [""])[0],
-    /17 steps aren't on any column \(Not paid, PO needed, PO to check, Digitizing, …\) — those orders won't show on this view\./.test(preview()));
+    /17 steps aren't on any column \(Unpaid, PO needed, PO to check, Digitizing, …\) — those orders won't show on this view\./.test(preview()));
   ok("…Waiting on garments, switched off, isn't one of them (17 of the 18 open steps whose feature is on)", !/Waiting on garments/.test(preview()));
   await press(btn("add"));
   await type($('[data-bv="label"][data-col="1"]'), "Column");
@@ -487,7 +487,7 @@ async function makeDb(upTo) {
   await type(btn("name"), "Changed name");
   answer = false; asked.length = 0;
   await press(btn("new"));
-  ok("＋ New with unsaved changes asks; Keep editing stays", asked.length === 1 && btn("name").value === "Changed name");
+  ok("+ New with unsaved changes asks; Keep editing stays", asked.length === 1 && btn("name").value === "Changed name");
   await press($('[data-bv="tab"][data-tab="roles"]'));
   ok("the Roles part with unsaved changes asks too; Keep editing stays on View", asked.length === 2 && $('[data-bv="tab"][data-tab="view"]').getAttribute("aria-selected") === "true");
   await press($('[data-bv="tab"][data-tab="view"]'));
@@ -504,15 +504,15 @@ async function makeDb(upTo) {
   await type(btn("description"), "z".repeat(201));
   toasts.length = 0;
   await press(btn("save"), 200);
-  ok("a description the server won't take: its message, and the changes stay", lastToast()[0] === "The view's description can be at most 200 characters." && lastToast()[1] &&
+  ok("a description the server won't take: its message, and the changes stay", lastToast()[0] === "Couldn't save the view: The view's description can be at most 200 characters." && lastToast()[1] &&
     btn("description").value.length === 201);
   await type(btn("description"), "");
   hook = (b) => b.action === "saveBoardView" ? Promise.reject(new Error("")) : null;
   await press(btn("save"), 150);
-  ok("a save that fails with no message: “Couldn't save the view.”", lastToast()[0] === "Couldn't save the view." && lastToast()[1]);
+  ok("a save that fails with no message: “Couldn't save the view: unknown error”", lastToast()[0] === "Couldn't save the view: unknown error" && lastToast()[1]);
   hook = (b) => b.action === "saveBoardView" ? { status: 404, body: { status: "error", message: "That view isn't there any more." } } : null;
   await press(btn("save"), 150);
-  ok("a view deleted elsewhere: “That view isn't there any more.”", lastToast()[0] === "That view isn't there any more.");
+  ok("a view deleted elsewhere: “That view isn't there any more.”", lastToast()[0] === "Couldn't save the view: That view isn't there any more.");
   let release;
   hook = (b) => b.action === "saveBoardView" ? new Promise(r => { release = r; }).then(() => null) : null;
   sent = [];
@@ -555,7 +555,7 @@ async function makeDb(upTo) {
   ok("…the roles it had stay (Admin and Manager open on it)", (await views()).find(v => v.key === "all-steps").roles.filter(r => r.isDefault).map(r => r.roleKey).sort().join(",") === "admin,manager");
   hook = (b) => b.action === "resetBoardView" ? Promise.reject(new Error("")) : null;
   await press(btn("reset"), 150);
-  ok("a reset that fails with no message: “Couldn't do that.”", lastToast()[0] === "Couldn't do that." && lastToast()[1]);
+  ok("a reset that fails with no message: “Couldn't do that: unknown error”", lastToast()[0] === "Couldn't do that: unknown error" && lastToast()[1]);
   hook = null;
   await open({ viewId: copied.id });
   answer = false; asked.length = 0;
@@ -564,7 +564,7 @@ async function makeDb(upTo) {
   answer = true;
   hook = (b) => b.action === "deleteBoardView" ? { status: 409, body: { status: "error", message: "A built-in view can't be deleted. Reset it to put it back as it shipped." } } : null;
   await press(btn("delete"), 150);
-  ok("a delete the server refuses: its message, and the view stays", lastToast()[0] === "A built-in view can't be deleted. Reset it to put it back as it shipped." && selected() === "Rush board copy");
+  ok("a delete the server refuses: its message, and the view stays", lastToast()[0] === "Couldn't do that: A built-in view can't be deleted. Reset it to put it back as it shipped." && selected() === "Rush board copy");
   hook = null;
   await press(btn("delete"), 250);
   ok("…Delete: “View deleted.”, gone from the list and the server, on the first view", lastToast()[0] === "View deleted." && !listNames().includes("Rush board copy") &&
@@ -604,7 +604,7 @@ async function makeDb(upTo) {
   ok("…Back office's board opens on it now", (await asServer("staff", { action: "listBoardViews" })).body.defaultViewId === rushBoard.id);
   hook = (b) => b.action === "setBoardViewRoles" ? { status: 400, body: { status: "error", message: "One of those roles doesn't exist." } } : null;
   await press(btn("saveRoles"), 150);
-  ok("roles the server refuses: its message", lastToast()[0] === "One of those roles doesn't exist." && lastToast()[1]);
+  ok("roles the server refuses: its message", lastToast()[0] === "Couldn't do that: One of those roles doesn't exist." && lastToast()[1]);
   hook = null;
   // Switching to Roles with unsaved changes, discarded: the saved view.
   await press($('[data-bv="tab"][data-tab="view"]'));
@@ -663,7 +663,7 @@ async function makeDb(upTo) {
   await type(btn("name"), "Every step");
   toasts.length = 0;
   await press(btn("save"), 200);
-  ok("saving says the database needs its latest update", lastToast()[0] === "Board views can't be saved yet: the database needs its latest update (migrations/0124)." && lastToast()[1]);
+  ok("saving says the database needs its latest update", lastToast()[0] === "Couldn't save the view: Board views can't be saved yet: the database needs its latest update (migrations/0124)." && lastToast()[1]);
   db = dbNew;
 
   console.log("\n=== 10. The board's ⚙ Views ===");

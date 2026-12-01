@@ -209,14 +209,14 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
   await wait(() => actions().includes("getOrdersByIds")); await idle();
   ok("Cancel item: that line is cancelled with its reason, the customer emailed", sent[0].action === "cancelLineItem" && sent[0].sheetRow === Number(teeLine.sheetRow) &&
     sent[0].reason === "Ordered twice" && !!sent[0].at && !!itemsOf("CAN1")[1].cancelDate && !itemsOf("CAN1")[0].cancelDate && globalThis.__cancelEmails.join() === "CAN1:1");
-  ok("…\"Item canceled. Customer notified by email.\", and only CAN1 is asked for again", /^Item canceled\. Customer notified by email\.$/.test(lastToast().m) &&
+  ok("…\"Item cancelled. Customer notified by email.\", and only CAN1 is asked for again", /^Item cancelled\. Customer notified by email\.$/.test(lastToast().m) &&
     JSON.stringify(actions()) === '["cancelLineItem","getOrdersByIds"]' && JSON.stringify(sent[1].orderIds) === '["CAN1"]' && listReads() === 0);
   ok("…its row shows the line cancelled", !!cached("CAN1").items.find(it => it.sheetRow === teeLine.sheetRow).cancelDate);
   reset();
   acting = w.cancelLineItem("acme", teeLine.sheetRow, "Club tee (M)", 18);
   await answerConfirm(true, "");
   await acting;
-  ok("cancelling it again: \"already canceled — nothing changed and no email was sent\"", /already canceled — nothing changed and no email was sent/.test(lastToast().m) && globalThis.__cancelEmails.length === 1);
+  ok("cancelling it again: \"already cancelled — nothing changed and no email was sent\"", /already cancelled — nothing changed and no email was sent/.test(lastToast().m) && globalThis.__cancelEmails.length === 1);
 
   reset();
   acting = w.setLineItemRefund("acme", teeLine.sheetRow, 18, "Venmo");
@@ -278,7 +278,7 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
   acting = w.bulkCancelLineItems("acme");
   await answerConfirm(true, "");
   await acting;
-  ok("the server refusing: \"Bulk cancel failed: …\", nothing redrawn", /^Bulk cancel failed: March is closed$/.test(lastToast().m) && lastToast().err && !actions().includes("getOrdersByIds") &&
+  ok("the server refusing: \"Couldn't cancel the orders: …\", nothing redrawn", /^Couldn't cancel the orders: March is closed$/.test(lastToast().m) && lastToast().err && !actions().includes("getOrdersByIds") &&
     !itemsOf("TRK1")[0].cancelDate);
 
   console.log("\n=== bulkAddTracking, bulkSetDueDate, bulkEditCustomerInfo ===");
@@ -381,14 +381,20 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
   d1._raw.run("INSERT INTO blank_tracking_events (shipmentId, status, statusDetail, location, occurredAt, recordedAt) VALUES (?, 'TRANSIT', 'Departed facility', 'Louisville, KY', ?, ?), (?, 'DELIVERED', 'Delivered', 'Springfield, IL', ?, ?)",
     [sid, hoursAgo(30), hoursAgo(29), sid, hoursAgo(2), hoursAgo(1)]);
   await w.refreshOrderRows_("acme", ["BLK1"]);
-  await wait(() => d.querySelector(`[data-admin-action="showShipmentHistoryModal_"][data-sid="${sid}"]`));
-  d.querySelector(`[data-admin-action="showShipmentHistoryModal_"][data-sid="${sid}"]`).click();
+  const histSel = `[data-admin-action="showShipmentHistoryModal_"][data-sid="${sid}"]`;
+  ok("BLK1's row on the Orders table offers the shipment's View history", await wait(() => row("BLK1") && row("BLK1").querySelector(histSel), 100));
+  // The same order's phone card (the same data, drawn by orderCardHtml_) in a scratch box, so the window is tried either way.
+  const histBox = d.createElement("div"); d.getElementById("adminPanel").appendChild(histBox);
+  histBox.innerHTML = w.orderCardHtml_(cached("BLK1"), { orgId: "acme", name: "Acme" }, null, false);
+  ok("…its phone card offers it", !!histBox.querySelector(histSel));
+  (row("BLK1") && row("BLK1").querySelector(histSel) || histBox.querySelector(histSel)).click();
   await wait(() => d.querySelector(".shClose"));
   const hist = d.querySelector(".shClose").closest(".admin-pass-box").textContent;
   ok("View history shows the shipment's carrier scans, newest place names and all", /Tracking history/.test(hist) && /1ZBLANK0009/.test(hist) && /Departed facility/.test(hist) &&
     /Louisville, KY/.test(hist) && /Springfield, IL/.test(hist));
   d.querySelector(".shClose2").click();
   ok("…Close closes it", !d.querySelector(".shClose"));
+  histBox.remove();
   toasts.length = 0;
   w.showShipmentHistoryModal_(424242);
   ok("a shipment the page doesn't have: \"No tracking history is available…\"", /No tracking history is available/.test(lastToast().m) && !d.querySelector(".shClose"));

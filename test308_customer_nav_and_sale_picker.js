@@ -117,7 +117,7 @@ const wait = async (cond, n = 500) => { for (let i = 0; i < n && !cond(); i++) a
   const without = (perms, fns) => Object.assign({}, perms, Object.fromEntries(fns.map(f => [f, "none"])));
   const noCustomers = without(levelsOf("admin"), ["customers.records"]);
   const noOrders = without(levelsOf("admin"), ORDERS_FNS);
-  // Phase 9's menu: Home · Run Order · Sales ▾ (Orders, Gift cards, Customers) · Leads ▾ · Manage catalog, then the groups.
+  // Phase 9's menu: Home · Run order · Sales ▾ (Orders, Gift cards, Customers) · Leads ▾ · Manage catalog, then the groups.
   // Every page button of the row, dropdowns included, in order — and the phone sheet's, which follows the row.
   const rowButtons = () => [...d.querySelectorAll("#adminNav .admin-nav-row button.admin-nav-btn[data-h]")];
   const sheetButtons = () => [...d.querySelectorAll("#adminNav .admin-nav-sheet button.admin-nav-btn[data-h]")];
@@ -153,7 +153,7 @@ const wait = async (cond, n = 500) => { for (let i = 0; i < n && !cond(); i++) a
   signIn("admin"); w.renderAdminNav();
   const adminRow = hashes(rowButtons());
   ok("an admin's menu has Customers, once", adminRow.filter(h => h === "customers").length === 1 && rowButtons().find(b => b.dataset.h === "customers").textContent === "Customers");
-  ok("…in the Sales dropdown, after Orders and Gift cards (migrations/0120); Home and Run Order come first, then Leads' Quotes (migrations/0109) and Discount codes (migrations/0111)",
+  ok("…in the Sales dropdown, after Orders and Gift cards (migrations/0120); Home and Run order come first, then Leads' Quotes (migrations/0109) and Discount codes (migrations/0111)",
     JSON.stringify(salesHashes()) === '["orders","giftcards","customers"]' && JSON.stringify(adminRow.slice(0, 7)) === '["home","runorder","orders","giftcards","customers","quotes","discounts"]');
   ok("…as a button that goes to #customers like the others", rowButtons().find(b => b.dataset.h === "customers").dataset.adminAction === "navGo" && rowButtons().find(b => b.dataset.h === "customers").type === "button");
   ok("the phone's menu sheet has it too, in the same place (its Sales group), and lists the row's pages in the row's order", hashes(sheetButtons()).filter(h => h === "customers").length === 1 && before(hashes(sheetButtons()), "customers") === "giftcards" &&
@@ -175,7 +175,7 @@ const wait = async (cond, n = 500) => { for (let i = 0; i < n && !cond(); i++) a
   // Where someone lands when the address points at a page that isn't theirs (adminFirstPage_).
   const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));
   signInWith(Object.assign({}, nothing, { "customers.records": "read", "run.queue": "read" }));
-  ok("a role with Customers but neither Home nor Orders lands on Customers, ahead of Run Order", w.adminFirstPage_() === "customers" && w.adminCanOpen_("runorder") === true && w.adminCanOpen_("home") === false);
+  ok("a role with Customers but neither Home nor Orders lands on Customers, ahead of Run order", w.adminFirstPage_() === "customers" && w.adminCanOpen_("runorder") === true && w.adminCanOpen_("home") === false);
   signInWith(Object.assign({}, nothing, { "customers.records": "read", "orders.details": "read" }));
   ok("…with Orders as well, on Orders", w.adminFirstPage_() === "orders");
   signInWith(Object.assign({}, nothing, { "run.queue": "read" }));

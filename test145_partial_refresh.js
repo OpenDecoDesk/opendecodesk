@@ -5,7 +5,7 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 
 // Partial refresh (2026-10): after an action the admin screens update in place instead of rebuilding the page —
-// the filters, scroll, ticked rows and open sections stay, and what changed is highlighted. Run Order: a machine
+// the filters, scroll, ticked rows and open sections stay, and what changed is highlighted. Run order: a machine
 // pick redraws only that card; Start / Mark done refill the cards without a page rebuild. Orders: every action's
 // refresh keeps the filter bar and the ticked orders (and the bulk bar). Products: show / hide refills the table
 // in place; saving a product returns to the list with it highlighted. Communications: Refresh refills in place.
@@ -67,7 +67,7 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   const app = d.getElementById("app");
   const org = { orgId: "acme", name: "Acme" };
 
-  console.log("=== Run Order: a machine pick redraws one card; actions refill in place ===");
+  console.log("=== Run order: a machine pick redraws one card; actions refill in place ===");
   await w.renderRunOrder(app);
   await wait(() => d.querySelectorAll(".run-job-card").length === 2);
   const cards = [...d.querySelectorAll(".run-job-card")], roBody = d.getElementById("roBody");
@@ -111,13 +111,13 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   d1._raw.run("UPDATE orders SET paid=0, paidAt=NULL WHERE orderId='R1'");
   await w.refreshOrdersInPlace_(org);
   const r1Before = row("R1"), r2Before = row("R2");
-  ok("(R1 is shown unpaid, still ticked)", /Unpaid/.test(r1Before.querySelector("td[data-paid-td]").textContent) && r1Before.querySelector(".order-select").checked);
+  ok("(R1 is shown unpaid, still ticked)", /Unpaid/.test(r1Before.querySelector("[data-paid-td]").textContent) && r1Before.querySelector(".order-select").checked);
   sent.length = 0;
   await w.markOrderPaid("acme", "R1");
   await wait(() => sent.some(b => b.action === "getOrdersByIds") && row("R1") !== r1Before);
   ok("Mark as paid sends the payment, then asks for that one order — no list reload", JSON.stringify(sent.map(b => b.action)) === '["markPaidManual","getOrdersByIds"]' &&
     JSON.stringify(sent[1].orderIds) === '["R1"]' && sent[1].org === "acme" && listReads() === 0);
-  ok("…its row is redrawn Paid and flashes; the other order's row is the same element, not flashed", /^Paid$/.test(row("R1").querySelector("td[data-paid-td]").textContent.trim()) &&
+  ok("…its row is redrawn Paid and flashes; the other order's row is the same element, not flashed", /^Paid$/.test(row("R1").querySelector("[data-paid-td]").textContent.trim()) &&
     row("R1").classList.contains("row-flash") && row("R2") === r2Before && !row("R2").classList.contains("row-flash"));
   ok("…the filter bar stays, the tick on it stays, and so does the bulk bar", d.querySelector(".orders-filter-bar") === filterBar && row("R1").querySelector(".order-select").checked &&
     d.getElementById("bulkBar").style.display !== "none");
@@ -160,7 +160,7 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   w.patchKnownOrders_("acme", ["R2"], (o) => { o.dueDate = "2031-05-06"; });
   await wait(() => row("R2") !== r2Before);
   ok("a change the page knows (a due date) redraws the row with it — no request", !sent.length && row("R2") !== r2Before &&
-    /2031|5\/6|6\/5/.test(row("R2").querySelector("td[data-due-td]").textContent) && row("R2").querySelector(".order-select").checked);
+    /2031|5\/6|6\/5/.test(row("R2").querySelector("[data-due-td]").textContent) && row("R2").querySelector(".order-select").checked);
 
   // A miss: an order the server doesn't give back (another shop's, or gone) — the whole list is reloaded.
   d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('other','other','Other','t','t');`);
@@ -181,9 +181,9 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   d1._raw.run("UPDATE orders SET manufacturedAt=? WHERE orderId='R1'", [recent]);
   sent.length = 0;
   await w.refreshOrderRows_("acme", ["R1"]);
-  ok("on All shops: that order alone is asked for, its row redrawn with its Shop cell, the other shops' rows untouched",
+  ok("on All shops: that order alone is asked for, its row redrawn with the shop's name in its Order cell (and its Run order date in Key dates), the other shops' rows untouched",
     JSON.stringify(sent.map(b => b.action)) === '["getOrdersByIds"]' && row("R2") === allR2 && row("O1") === allO1 &&
-    row("R1").firstElementChild.textContent.trim() === "Acme" && !!row("R1").querySelector('td[data-stage-td="manufacturedAt"]').textContent.match(/\d/));
+    [...row("R1").querySelectorAll(".ot-order .ot-dim")].some(el => el.textContent.trim() === "Acme") && !!row("R1").querySelector('.ot-dates [data-stage-td="manufacturedAt"]').textContent.match(/\d/));
   d1._raw.run("UPDATE orders SET voidedAt=? WHERE orderId='R1'", [recent]);
   await w.refreshOrderRows_("acme", ["R1"]);
   ok("…and the All-shops totals follow (a voided order leaves the list and the count)", !row("R1") && /^2 orders across/.test(d.getElementById("ordAllSummary").textContent.trim()) && row("O1") === allO1);

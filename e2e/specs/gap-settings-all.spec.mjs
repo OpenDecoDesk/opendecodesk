@@ -110,7 +110,7 @@ test("Save with a sales-tax rate over 15% is refused naming Sales tax; the tagli
     await page.locator("#gTaxRate").fill("99");
     const sent = recordActions(page);
     await page.getByRole("button", { name: "Save global settings" }).click();
-    await expect(page.locator("#globalSettingsError")).toHaveText(/^Nothing was saved\. Sales tax: Tax rate must be between 0% and 15%\. Fix it and save again\.$/);
+    await expect(page.locator("#globalSettingsError")).toHaveText(/^Nothing was saved\. Sales tax: The tax rate must be between 0% and 15%\. Fix it and save again\.$/);
     await waitIdle(page);
     expect(sent.filter(s => s.action === "saveGlobalSettingsAll")).toHaveLength(1);
     expect(sent.filter(s => SECTION_ACTIONS.includes(s.action))).toEqual([]);
@@ -159,7 +159,7 @@ const BAD_SECTIONS = [
   { section: "Region", bad: (s) => { s.locale = { ...s.locale, country: "XX" }; }, message: /^Country must be US or OTHER\.$/ },
   { section: "Features", bad: (s) => { s.features = { noSuchFeature: true }; }, message: /^"noSuchFeature" isn't a feature\.$/ },
   { section: "Features", bad: (s) => { s.features = { production: "yes" }; }, message: /^Each feature is either on \(true\) or off \(false\)\.$/ },
-  { section: "Sales tax", bad: (s) => { s.salesTax = { ...s.salesTax, ratePercent: 99 }; }, message: /^Tax rate must be between 0% and 15%$/ },
+  { section: "Sales tax", bad: (s) => { s.salesTax = { ...s.salesTax, ratePercent: 99 }; }, message: /^The tax rate must be between 0% and 15%\.$/ },
   { section: "Sales tax", bad: (s) => { s.salesTax = { ...s.salesTax, jurisdiction: "Ohio" }; }, message: /2-letter state code/, usOnly: true },
   { section: "Bookkeeping", bad: (s) => { s.accounting = { saleDate: "whenever" }; }, message: /^Choose when a sale counts/ },
   { section: "Business profile", bad: (s) => { s.business = { ...s.business, supportEmail: "not-an-email" }; }, message: /^That doesn't look like a valid email: not-an-email$/ },

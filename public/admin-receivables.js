@@ -65,7 +65,7 @@
           <label class="cust-field ar-filter"><span>Shop</span><select id="arOrg"><option value="">All shops</option>${shops.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === view.org ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}</select></label>
           <label class="cust-field ar-filter ar-filter-wide"><span>Customer</span><select id="arCustomer"><option value="">All customers</option></select></label>
           <button type="button" class="admin-btn admin-btn-secondary" id="arToday">Today</button>
-          <button type="button" class="admin-btn admin-btn-secondary" id="arCsv" data-perm-keep disabled>Export CSV</button>
+          <button type="button" class="admin-btn admin-btn-secondary" id="arCsv" data-perm-keep disabled>Download CSV</button>
         </form>
         <div class="gc-totals" id="arTotals" aria-live="polite"></div>
         <div class="ar-groups" id="arGroups" role="group" aria-label="Show one group"></div>
@@ -138,7 +138,7 @@
 
       const label = (GROUPS.find(g => g[0] === view.group) || [])[1];
       $("#arBody").innerHTML = `${custTable}
-        <div class="cust-h-row"><h3 class="cust-h" style="margin:0;">Orders${view.group ? " — " + escapeHtml(label || view.group) : ""} (${shown.length})</h3>
+        <div class="cust-h-row"><h3 class="cust-h">Orders${view.group ? " — " + escapeHtml(label || view.group) : ""} (${shown.length})</h3>
           ${view.group ? `<button type="button" class="admin-btn admin-btn-secondary" data-ar-group="">Show every group</button>` : ""}</div>
         ${shown.length ? `<div class="admin-table-wrap"><table class="stack-mobile cust-table ar-rows">
           <thead><tr><th>Order</th><th>Customer</th><th>PO</th><th>Status</th><th>Invoiced</th><th>Due</th><th class="cust-num">Days late</th><th class="cust-num">Owed</th>${canAccept ? "<th></th>" : ""}</tr></thead>

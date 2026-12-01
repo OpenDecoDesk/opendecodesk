@@ -231,7 +231,7 @@ const codeRow = (d1, id) => d1.q("SELECT * FROM discount_codes WHERE id = ?", id
     ok("a made-up code already taken is made again", again.code && again.code.code === "BBBBBBBB" && queued.length === 0);
     queued.length = 0; queued.push(...new Array(40).fill(0));
     const stuck = await lib.saveDiscountCode(d1, { kind: "percent", percent: 5, maxUses: 1 }, opts);
-    ok("five made-up codes all taken: asked to try again", stuck.error === "Couldn't make a code that isn't taken. Try again." && !stuck.duplicate && queued.length === 0);
+    ok("five made-up codes all taken: asked to try again", stuck.error === "No free code turned up. Try again." && !stuck.duplicate && queued.length === 0);
     queued.length = 0;
     const defaults = await lib.saveDiscountCode(d1, { code: "NOACTOR", kind: "percent", percent: 5, maxUses: 1 });
     ok("without an actor createdBy is \"\" and createdAt is now", defaults.code.createdBy === "" && defaults.code.createdAt === "2027-06-15T12:00:00.000Z");

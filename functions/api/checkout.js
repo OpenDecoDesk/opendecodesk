@@ -68,11 +68,11 @@ export async function onRequestPost(context){
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return jsonResponse({status:"error", message:"Invalid JSON"}, 400); }
+  catch(e){ return jsonResponse({status:"error", message:"The request couldn't be read."}, 400); }
 
   const { orderId, orgId } = body;
   if(!orderId || !orgId){
-    return jsonResponse({status:"error", message:"Invalid order data"}, 400);
+    return jsonResponse({status:"error", message:"The order couldn't be read."}, 400);
   }
 
   // Enforce subdomain/org consistency — same guard as orders.js
@@ -84,10 +84,10 @@ export async function onRequestPost(context){
   }
   const host = classifyHost(new URL(request.url).hostname, catalogData.subdomainMap, env);
   if(host.kind === "locked" && host.orgId !== orgId){
-    return jsonResponse({status:"error", message:"Org mismatch"}, 403);
+    return jsonResponse({status:"error", message:"That order isn't from this shop."}, 403);
   }
   if(host.kind === "unknown"){
-    return jsonResponse({status:"error", message:"Unrecognized host"}, 404);
+    return jsonResponse({status:"error", message:"This web address isn't a shop here."}, 404);
   }
   // Who is asking? Stripe's payment page shows the customer's name and email, so an order number on
   // its own must not open one. Accepted: the token the order endpoint gave whoever placed this order
@@ -131,14 +131,14 @@ export async function onRequestPost(context){
   // so a part-paid order is charged only what's left.
   if(!state || !(state.total > 0)){
     console.error("Could not verify order total for Stripe checkout — orderId:", orderId);
-    return jsonResponse({status:"error", message:"Could not verify order total."}, 400);
+    return jsonResponse({status:"error", message:"The order total couldn't be checked."}, 400);
   }
   // (Already-paid orders were refused above, and a card page already open for this order is reused or
   // closed below, so a reload, a back-button, a second tab or a replayed request can't charge twice.)
   // The order's own org is authoritative — not the one in the request body —
   // so Stripe metadata (and therefore webhook bookkeeping) can't be mislabeled.
   if(host.kind === "locked" && host.orgId !== state.orgId){
-    return jsonResponse({status:"error", message:"Org mismatch"}, 403);
+    return jsonResponse({status:"error", message:"That order isn't from this shop."}, 403);
   }
   const total = state.total;
   const orderOrgId = state.orgId;
@@ -187,7 +187,7 @@ export async function onRequestPost(context){
   });
   if(page.error === "paid") return jsonResponse({status:"error", message: page.message}, 409);
   if(page.error === "unknown") return jsonResponse({status:"error", message: page.message}, 502);
-  if(page.error) return jsonResponse({status:"error", message:"Could not create payment session: " + page.message}, 500);
+  if(page.error) return jsonResponse({status:"error", message:"The payment page couldn't be opened: " + page.message}, 500);
   return jsonResponse({status:"ok", url: page.url});
 }
 

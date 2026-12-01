@@ -398,7 +398,7 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
 - **Steps that come first.** A session can be *pending*: the user must finish setting up their
   account, replace a temporary password, or enrol in two-step sign-in. Until they have, the
   server answers nothing but the request that finishes that step.
-- **Two-step sign-in (TOTP)** is each user's own, set up from Settings → Security (2FA), with ten
+- **Two-step sign-in (TOTP)** is each user's own, set up from Settings → Two-step sign-in, with ten
   single-use recovery codes shown once. Turning it on asks for the password again (except in the
   step owed at sign-in, where it was just typed) and takes only a setup key the server issued in
   the last 15 minutes. A code can't be used twice. While it is on it can't be

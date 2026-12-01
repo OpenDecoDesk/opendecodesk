@@ -19,7 +19,7 @@
 //
 // This spec changes install-wide settings (Global settings → Payment methods' Net 30 and the Net 30 terms), so it is in
 // ALONE in e2e/playwright.config.mjs and puts both back at the end. Its shops, customers and orders are its own.
-import { test, expect, ADMIN, openAdmin, leaveAdmin, toast, uniq, slug, shopUrl, apiContext, callApi, waitIdle } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, leaveAdmin, toast, uniq, slug, shopUrl, apiContext, callApi, waitIdle, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -71,11 +71,32 @@ const ordersPageFrom = async (page, shop, from) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-const paidCell = (page, orderId) => orderRow(page, orderId).locator("td[data-paid-td]");
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// The fulfillment steps, as items of the order's ⋯ menu ("Mark blank ordered" … "Mark delivered", "Use blanks from stock").
+const STEP = /^(Mark (blank|digitizing|design|manufactured|QA|ready|shipped|delivered|picked)|Use blanks|Pulled from stock)/;
+// The order's ⋯ menu offers its steps.
+const expectSteps = async (page, scope) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name: STEP }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+const paidCell = (page, orderId) => orderRow(page, orderId).locator("[data-paid-td]");
 const n30Tag = (page, orderId) => orderRow(page, orderId).locator(".n30-tag");
-const termsBtn = (page, orderId) => actionCell(page, orderId).getByRole("button", { name: "Net 30…", exact: true });
-const acceptBtn = (page, orderId) => actionCell(page, orderId).getByRole("button", { name: "Accept PO", exact: true });
-const stageSelect = (page, orderId) => actionCell(page, orderId).locator("select");
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
   await expect(ok).toBeVisible();
@@ -84,7 +105,7 @@ const confirmOk = async (page) => {
 };
 // The order's Net 30… window.
 const openTerms = async (page, orderId) => {
-  await termsBtn(page, orderId).click();
+  await orderAction(page, actionCell(page, orderId), "Net 30…");
   const dlg = page.locator(".admin-modal", { has: page.locator("[data-dialog-title]", { hasText: "Net 30 — " + orderId }) });
   await expect(dlg.locator("#n30Form")).toBeVisible();
   return dlg;
@@ -171,8 +192,8 @@ test("Net 30 is off until Global settings ticks it: no Net 30… button, no Loca
   const list = await api("getOrders", { org: S.shop.orgId });
   expect(list.net30).toEqual({ allowed: false, defaultDays: 30 });
   await ordersPage(page, S.shop);
-  await expect(actionCell(page, plain).getByRole("button", { name: "Mark as paid" })).toBeVisible();
-  await expect(termsBtn(page, plain)).toHaveCount(0);
+  await expectAction(page, actionCell(page, plain), "Mark as paid");
+  await expectNoAction(page, actionCell(page, plain), "Net 30…");
   await expect(n30Tag(page, plain)).toHaveCount(0);
   const form = await openLocalSale(page, S.shop);
   await expect(form.locator("#lsPayment option[value='Net 30']")).toHaveCount(0);
@@ -354,9 +375,9 @@ test("a Local sale on Net 30 without a PO waits (PO needed, not on the Run order
   await ordersPage(page, shop);
   await expect(n30Tag(page, id)).toHaveText("Net 30 — PO needed");
   await expect(paidCell(page, id)).toHaveText("Unpaid · Net 30");
-  await expect(stageSelect(page, id)).toHaveCount(0);
-  await expect(termsBtn(page, id)).toBeVisible();
-  await expect(acceptBtn(page, id)).toHaveCount(0);
+  await expectNoAction(page, actionCell(page, id), STEP);
+  await expectAction(page, actionCell(page, id), "Net 30…");
+  await expectNoAction(page, actionCell(page, id), "Accept PO");
   // The server: its steps wait, and there is no PO to accept.
   let r = await tryApi(api, "setFulfillmentStage", { org: shop.orgId, orderId: id, stage: "manufactured" });
   expect(r.status).toBe(409);
@@ -412,7 +433,7 @@ test("a Local sale on Net 30 without a PO waits (PO needed, not on the Run order
   // Cleared for work, still owed.
   await expect(n30Tag(page, id)).toHaveText("PO-1001 · due " + shortDay(made.termsDueDate));
   await expect(paidCell(page, id)).toHaveText("Unpaid · Net 30");
-  await expect(stageSelect(page, id)).toBeVisible();
+  await expectSteps(page, actionCell(page, id));
   let o = await orderOf(api, shop, id);
   expect(o).toMatchObject({ poStatus: "accepted", poNumber: "PO-1001", paid: false, balanceDue: 20 });
   expect(o.poAcceptedAt).toBeTruthy();
@@ -441,7 +462,7 @@ test("a Local sale on Net 30 without a PO waits (PO needed, not on the Run order
   // Delivered and still owed: Mark completed is offered (an unpaid order without an accepted PO never gets it).
   await ordersPage(page, shop);
   await expect(paidCell(page, id)).toHaveText("Unpaid · Net 30");
-  await actionCell(page, id).getByRole("button", { name: "Mark completed" }).click();
+  await orderAction(page, actionCell(page, id), "Mark completed");
   await confirmOk(page);
   await expect.poll(async () => (await orderOf(api, shop, id)).completedAt || "").not.toBe("");
   o = await orderOf(api, shop, id);
@@ -512,19 +533,19 @@ test("at the shop's checkout the allowed customer's email offers Net 30; a typed
   await ordersPage(page, shop);
   await expect(n30Tag(page, id)).toHaveText("Net 30 — PO to check");
   await expect(n30Tag(page, id)).toHaveAttribute("title", "The customer typed PO-1001: accept it to clear the order for work");
-  await expect(stageSelect(page, id)).toHaveCount(0);
+  await expectNoAction(page, actionCell(page, id), STEP);
   expect((await api("getRunQueue")).paidUnrun.map(x => x.orderId)).not.toContain(id);
   // Accept PO asks; Cancel leaves it.
-  await acceptBtn(page, id).click();
+  await orderAction(page, actionCell(page, id), "Accept PO");
   await expect(page.locator(".confirm-modal")).toContainText("Accept PO-1001 for order " + id + "?");
   await page.locator(".confirm-modal").getByRole("button", { name: "Cancel" }).click();
   expect((await orderOf(api, shop, id)).poStatus).toBe("PO to check");
-  await acceptBtn(page, id).click();
+  await orderAction(page, actionCell(page, id), "Accept PO");
   await confirmOk(page);
   await expect(toast(page)).toContainText("PO-1001 accepted for order " + id + ".");
   await expect(n30Tag(page, id)).toHaveText("PO-1001 · due " + shortDay(o.termsDueDate));
-  await expect(acceptBtn(page, id)).toHaveCount(0);
-  await expect(stageSelect(page, id)).toBeVisible();
+  await expectNoAction(page, actionCell(page, id), "Accept PO");
+  await expectSteps(page, actionCell(page, id));
   o = await orderOf(api, shop, id);
   expect(o).toMatchObject({ poStatus: "accepted", paid: false, balanceDue: 20 });
   const acc = await auditOf(api, id, "order.po_accepted");
@@ -765,6 +786,6 @@ test("settings put back: Net 30 unticked through the page, and the shop's orders
   expect(r.data.message).toBe(NET30_OFF);
   expect((await orderOf(api, S.shop, S.invoiced)).net30).toBe(true);
   await ordersPage(page, S.shop);
-  await expect(termsBtn(page, S.plain)).toHaveCount(0);
-  await expect(termsBtn(page, S.checkout)).toBeVisible();   // on Net 30 already: its terms can still be seen and taken off
+  await expectNoAction(page, actionCell(page, S.plain), "Net 30…");
+  await expectAction(page, actionCell(page, S.checkout), "Net 30…");   // on Net 30 already: its terms can still be seen and taken off
 });

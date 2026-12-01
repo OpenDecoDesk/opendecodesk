@@ -12,7 +12,7 @@
 //
 // Vendor connections are install-wide: the two made here have their own company code and vendor name, and are
 // deleted after the last test (their blank and vendor too). Nothing here reads any other spec's rows.
-import { test, expect, openAdmin, toast, uniq, slug, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, slug, apiContext, callApi, confirmDialog } from "../fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -191,6 +191,7 @@ test("in the order window a quantity changes, lines untick, and the supplier's t
   await expect(total).toHaveText("1 line · $12.00 at our prices");
   await expect(place).toBeDisabled();
   await dlg.getByRole("button", { name: "Close" }).click();
+  await confirmDialog(page, "Discard");   // a quantity was changed and lines unticked: ✕ asks first
   await expect(dlg).toHaveCount(0);
 });
 

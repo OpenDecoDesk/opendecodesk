@@ -33,7 +33,7 @@
   const CLOSED = ["completed", "cancelled", "voided"];
   // The steps in board order (design before blanks, owner 2026-11-28), with the words a person reads.
   const STEPS = [
-    ["unpaid", "Not paid"], ["poNeeded", "PO needed"], ["poToCheck", "PO to check"], ["digitalOpen", "Digital, to close"],
+    ["unpaid", "Unpaid"], ["poNeeded", "PO needed"], ["poToCheck", "PO to check"], ["digitalOpen", "Digital, to close"],
     ["digitizing", "Digitizing"], ["proofToSend", "Proof to send"], ["proofOut", "Proof out"], ["proofChanges", "Changes requested"],
     ["blanksToOrder", "Blanks to order"], ["blanksOrdered", "Blanks ordered"], ["garmentsWaiting", "Waiting on garments"],
     ["readyToRun", "Ready to run"], ["inProduction", "In production"], ["made", "Made"],
@@ -57,7 +57,7 @@
     definition: {
       lanes: "none", sortInColumn: "due", cardFields: DEFAULT_FIELDS,
       columns: [
-        { key: "not-paid", label: "Not paid", steps: ["unpaid", "poNeeded", "poToCheck"] },
+        { key: "not-paid", label: "Unpaid", steps: ["unpaid", "poNeeded", "poToCheck"] },
         { key: "design", label: "Design", steps: ["digitizing", "proofToSend", "proofOut", "proofChanges"] },
         { key: "blanks-to-order", label: "Paid · blanks to order", steps: ["blanksToOrder"] },
         { key: "blanks-ordered", label: "Blanks ordered", steps: ["blanksOrdered", "garmentsWaiting"] },
@@ -635,7 +635,7 @@
       const k = b.dataset.bdMenu; closeMenu();
       if (k === "open") openOrder(orgId, orderId);
       else if (k === "run") openInRunOrder(orgId, orderId);
-      else if (k === "copy") { try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId), () => showToast("Couldn't copy.", true)); } catch (er) { showToast("Couldn't copy.", true); } if (card.isConnected) card.focus(); }
+      else if (k === "copy") { try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId + "."), () => showToast("Couldn't copy.", true)); } catch (er) { showToast("Couldn't copy.", true); } if (card.isConnected) card.focus(); }
     });
     m.addEventListener("keydown", (e) => {
       const i = btns.indexOf(document.activeElement);
@@ -793,7 +793,7 @@
       S.view = pickView(keep);
       drawViewSelect(); drawFilters(); draw();
       await loadAll();
-    } })).catch(e => showToast((e && e.message) || "Couldn't load the board views", true));
+    } })).catch(e => showToast((e && e.message) || "Couldn't load the board views.", true));
   }
   function hashFor(view) { return PAGE + (view && !view.local && (view.key || view.id) && !view.isDefault ? "/" + encodeURIComponent(view.key || view.id) : ""); }
   async function switchView(want) {

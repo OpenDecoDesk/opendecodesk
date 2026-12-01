@@ -4,7 +4,7 @@ const { createD1 } = require("./testlib/d1-shim.js");
 // Production run management, run tracking (migrations/0030): start/finish/abort a timed run per
 // physical piece + per machine, machine-busy locking, the managed abort-reason list, and the
 // run-time report grouped by design with a per-machine breakdown. Real SQL via sql.js + the real
-// orders.js admin API, plus source-regex wiring asserts for the admin.js Run Order / report UI.
+// orders.js admin API, plus source-regex wiring asserts for the admin.js Run order / report UI.
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src
@@ -125,7 +125,7 @@ const ok = (desc, cond) => { console.log(desc + ":", !!cond); if (cond) pass++; 
   r = await call({ action: "getRunReportByDesign", from: "2000-01-01", to: "2000-12-31" });
   ok("date range excludes out-of-range runs", r.body.report.designs.length === 0 && r.body.report.detail.length === 0);
 
-  console.log("\n=== admin.js wiring (Run Order cards, abort modal, screens, nav, routes) ===");
+  console.log("\n=== admin.js wiring (Run order cards, abort modal, screens, nav, routes) ===");
   const a = read("public/admin.js");
   ok("idle cards have Start job + untimed Mark-done; running cards have complete/abort buttons",
     /class="run-start-btn"/.test(a) && /class="run-complete-btn"/.test(a) && /class="run-abort-btn[ "]/.test(a) && /class="run-btn"/.test(a));

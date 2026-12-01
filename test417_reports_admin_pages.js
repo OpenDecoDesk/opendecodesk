@@ -665,7 +665,7 @@ const TODAY = "2026-12-15";
   pm = await box({ status: "ok", revenueCents: 0, profitCents: 0, marginPct: null, costs: null });
   ok("a profit sent at the top level is read; no revenue gives a margin of “—”", same(prow(), [["Revenue", "$0.00"], ["Costs", "$0.00"], ["Profit", "$0.00"], ["Margin", "—"]]));
   await closePay(pm);
-  pm = await box({ status: "error", message: "Order not found" }, 404);
+  pm = await box({ status: "error", message: "That order wasn't found." }, 404);
   ok("refused: “Profit isn't available right now.”, quietly in the box", failLine() && !q("#pmContent #pmError").textContent.trim());
   await closePay(pm);
   pm = await box({ status: "ok", profit: { revenueCents: 100 } });

@@ -8,7 +8,7 @@ const { JSDOM } = require("jsdom");
 //      (orders.js markPaidManual, db.js settleOrderBalanceOnce — decided from the write's own result, tookRow_).
 //   2. The Roles tab offers Delete role only to whoever has Users and roles at Full, as the server asks (deleteRole).
 //   3. Read on Blanks without costs.view is stock and details only (owner's decision): no average cost, vendor price,
-//      MAP, movement cost or Blanks to Order price — costs.view, or Edit on Blanks (Blanks to Order), still see them.
+//      MAP, movement cost or Blanks to order price — costs.view, or Edit on Blanks (Blanks to order), still see them.
 //   4. (2026-11-24) The Blanks page's Import, Connected vendor and More menus lead only to changes, so they're Edit's.
 //   5. (2026-11-24) Audit entries whose detail is what stock cost (receipts, vendor prices, average costs, catch-ups,
 //      supplier orders, statements…) keep their row but not their detail for a role without costs.view.
@@ -149,7 +149,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   await lib.setBlankLink(d1, "acme", "tee", "Navy", "", blankId, "Navy", "M");
   await lib.setBlankLink(d1, "acme", "tee", "", "", blankId, "Navy", "M");
   d1._raw.exec(`UPDATE blanks SET vendor='Sample Vendor' WHERE id=${blankId}`);
-  // An open order for 3 of the tee: Blanks to Order lists the blank to buy.
+  // An open order for 3 of the tee: Blanks to order lists the blank to buy.
   await lib.insertOrder(d1, { orderId: "BTO-1", orgId: "acme", customerName: "Sam Example", contact: "sam@example.test", paymentMethod: "Venmo", placedAt: t,
     subtotal: 60, shippingCost: 0, total: 60 }, [{ productId: "tee", name: "Club tee", type: "Tee", size: "", qty: 3, unitPrice: 20 }]);
 
@@ -181,17 +181,17 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   ok("vendor price history: no prices", L.history.history.length === 1 && !has(L.history.history, MONEY));
   ok("Use blanks for past orders (preview): no costs or totals", !has(L.catchUp, MONEY) && "totalUnits" in L.catchUp);
   ok("color groups suggested from blank prices: no costs and no prices worked out from them", !has(L.groups, /"(costs|sizePricing|flatPrice)":/));
-  ok("Blanks to Order (Read there): what to order, no price", btoRow(L.toOrder).needed === 3 && btoRow(L.toOrder).onHand === 10 && !has(L.toOrder, MONEY));
+  ok("Blanks to order (Read there): what to order, no price", btoRow(L.toOrder).needed === 3 && btoRow(L.toOrder).onHand === 10 && !has(L.toOrder, MONEY));
   ok("…nor in Get me to free shipping's suggestions", (L.freeShip.candidates || []).length === 2 && !has(L.freeShip.candidates, MONEY));
   ok("a role with costs.view sees every one of them", sizeM(C.blanks).purchasePrice === 4.5 && sizeM(C.blanks).vendorPrice === 4.25 && sizeM(C.blanks).mapPrice === 12 &&
     C.moves.movements.some(m => m.unitCost === 4.5) && C.history.history[0].price === 4.25 && C.history.history[0].previous === 4 &&
     has(C.groups, /"costs":/) && btoRow(C.toOrder).price === 4.5 && btoRow(C.toOrder).vendorPrice === 4.25 && C.freeShip.candidates.some(c => c.price === 4.25) && same(C, A));
-  ok("a role with Edit on Blanks (and Blanks to Order) sees them too", sizeM(E.blanks).purchasePrice === 4.5 && sizeM(E.blanks).vendorPrice === 4.25 && sizeM(E.blanks).vendorPriceAt === t &&
+  ok("a role with Edit on Blanks (and Blanks to order) sees them too", sizeM(E.blanks).purchasePrice === 4.5 && sizeM(E.blanks).vendorPrice === 4.25 && sizeM(E.blanks).vendorPriceAt === t &&
     E.moves.movements.some(m => m.unitCost === 4.5) && E.history.history[0].price === 4.25 && btoRow(E.toOrder).vendorPrice === 4.25 && same(E, A));
-  // Production (Run Order) still gets the blanks without costs, as before.
+  // Production (Run order) still gets the blanks without costs, as before.
   const prod = role("prod", { "run.queue": "read" });
   const P = (await call({ action: "getBlanks" }, prod)).body;
-  ok("Run Order's blanks (no Blanks, no costs.view): stock, no money", sizeM(P).quantity === 10 && !has(P.blanks, MONEY));
+  ok("Run order's blanks (no Blanks, no costs.view): stock, no money", sizeM(P).quantity === 10 && !has(P.blanks, MONEY));
 
   console.log("\n=== The Blanks screens leave the money out instead of showing $0.00 or NaN ===");
   ok("the page asks one question for it: costs.view, or Edit on Blanks", /function adminSeesBlankCosts_\(\)\{ return adminCan_\("costs\.view"\) \|\| adminCan_\("inventory\.blanks", "edit"\); \}/.test(adminJs));
@@ -201,7 +201,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     const win = { _blanksReserved: {}, _blanksLow: {}, _blanksPriceCheck: blanks.map(b => b.id), _blankProducts: {} };
     new Function("adminPerms", "window", "productCategories_", "categoryPlural_", "sizesInOrder_", "escapeHtml", "thumbUrl", "blankUsesHtml_", "blankPricesCheckedLabel_",
       "adminMenuHtml_", "adminMenuItem_", "blanks",
-      cut("const ADMIN_LEVEL_RANK_", "function adminRoleName_") + cut("function blankSizePrices_(s) {", "// Vendor prices (migrations/0062)") +
+      cut("function adminMoney_(n){", "// adminMoney_ that writes an empty amount") + cut("const ADMIN_LEVEL_RANK_", "function adminRoleName_") + cut("function blankSizePrices_(s) {", "// Vendor prices (migrations/0062)") +
       cut("function renderBlanksTable(panel, app, blanks, query) {", "  panel.innerHTML = html;") + "\n  panel.innerHTML = html;\n}\nrenderBlanksTable(arguments[12], null, blanks, '');")(
       perms, win, () => [{ key: "tee" }], () => "Tees", (s) => s, (s) => String(s == null ? "" : s), (u) => u, () => "", () => "Vendor prices checked",
       () => "", () => "", blanks, panel);
@@ -216,10 +216,10 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   ok("stock history: the Unit cost column only for whoever is sent it, and a missing cost is a dash, never $NaN",
     /const costs = adminSeesBlankCosts_\(\);/.test(hist) && /\$\{costs \? `<th[^`]*>Unit cost<\/th>` : ""\}/.test(hist) && /adminMoneyOr_\(m\.unitCost\)/.test(hist) && !/Number\(m\.unitCost\)\.toFixed/.test(hist));
   const bto = cut("async function renderBlanksToOrder", "function freeShipHeaderHtml_");
-  ok("Blanks to Order: Price, Cost, totals and free-shipping progress only for costs.view or Edit there",
-    /const costs = adminCan_\("costs\.view"\) \|\| adminCan_\("inventory\.blankorder", "edit"\);/.test(bto) && /\$\{costs \? `<th style="\$\{th\}\$\{num\}">Price<\/th>/.test(bto) &&
+  ok("Blanks to order: Price, Cost, totals and free-shipping progress only for costs.view or Edit there",
+    /const costs = adminCan_\("costs\.view"\) \|\| adminCan_\("inventory\.blankorder", "edit"\);/.test(bto) && /\$\{costs \? `<th class="admin-th" style="\$\{num\}">Price<\/th>/.test(bto) &&
     /\$\{s\.vendor && costs \? freeShipHeaderHtml_\(s, si\) : ""\}/.test(bto) && /\$\{costs \? `<strong>Total \$\{money\(t\.grandCost\)\}<\/strong>` : ""\}/.test(bto));
-  ok("the product form's 'Suggest from blank prices' only for whoever is sent blank costs", /\$\{adminSeesBlankCosts_\(\) \? `<button type="button" class="admin-btn" id="cgSuggest"/.test(adminJs) &&
+  ok("the product form's 'Suggest from blank prices' only for whoever is sent blank costs", /\$\{adminSeesBlankCosts_\(\) \? `<button type="button" class="admin-btn admin-btn-secondary" id="cgSuggest"/.test(adminJs) &&
     /if \(suggestBtn\) suggestBtn\.onclick/.test(adminJs));
 
   // ---- 4. The Blanks toolbar: what leads only to changes is Edit's ----------------------------------------------------

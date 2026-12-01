@@ -170,7 +170,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     ok("…and without Customers either, Sales ends with Gift cards and Leads still starts with Discount codes", !row.includes("customers") && dropHashes("Leads")[0] === "discounts" && row[row.indexOf("discounts") - 1] === "giftcards"); }
   { const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));
     signInWith(Object.assign({}, nothing, { "discounts.codes": "read", "run.queue": "read" }));
-    ok("a role whose first page is Discount codes lands on it, ahead of Run Order", w.adminFirstPage_() === "discounts"); }
+    ok("a role whose first page is Discount codes lands on it, ahead of Run order", w.adminFirstPage_() === "discounts"); }
   asRoles("admin");
   features({ discounts: false }); w.renderAdminNav();
   ok("with the Discount codes feature turned off there is no button, even for an admin", !hashes(rowButtons()).includes("discounts") && hashes(rowButtons()).includes("quotes") && w.adminCanOpen_("discounts") === false);
@@ -631,11 +631,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await wait(() => toasts.length > 0); await idle();
   ok("an answer without the code: “That code is gone — it may have been deleted.”, no window, the list asked for again",
     lastToast().m === "That code is gone — it may have been deleted." && lastToast().err && !win() && of("listDiscountCodes").length === 1);
-  scripted.push({ action: "getDiscountCode", status: 404, body: { status: "error", message: "Discount code not found" } });
+  scripted.push({ action: "getDiscountCode", status: 404, body: { status: "error", message: "That discount code wasn't found." } });
   reset();
   rowOf("OFFCODE").children[0].querySelector("a").dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
   await wait(() => toasts.length > 0); await idle();
-  ok("the server says it isn't there: its message, no window", lastToast().m === "Discount code not found" && lastToast().err && !win() && of("listDiscountCodes").length === 0);
+  ok("the server says it isn't there: its message, no window", lastToast().m === "Couldn't load the code: That discount code wasn't found." && lastToast().err && !win() && of("listDiscountCodes").length === 0);
   scripted.push({ action: "getDiscountCode", body: { status: "ok", code: Object.assign({}, cOff, { used: 0, status: "off", label: "5% off", uses: undefined }), uses: [{ orderId: "OLD-SHAPE", orgId: null, amount: 1, usedAt: ago(1) }] } });
   rowOf("OFFCODE").children[0].querySelector("a").dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
   await wait(() => !!win()); await idle();
@@ -866,11 +866,14 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   order("CLUB-7", "club", "Max Example", ago(0.4), 0, "");
   w.location.hash = "#orders/club";
   await wait(() => !!q('#app tr[data-order="CLUB-4"]'), 1500); await idle();
-  const discCell = (oid) => q(`#app tr[data-order="${oid}"] td[data-discount-td]`);
-  ok("the Orders table: an order whose note already names its code shows it once (“Code SAVE10”)", /−\$4\.00/.test(text(discCell("CLUB-1"))) && text(discCell("CLUB-1")).endsWith("Code SAVE10") && !/Code SAVE10.*Code SAVE10/.test(text(discCell("CLUB-1"))));
-  ok("…an order with a code and the owner's own note: “Code FIVEOFF · Loyal customer”", text(discCell("CLUB-4")) === "−$5.00Code FIVEOFF · Loyal customer");
-  ok("…an order with only the owner's note: the note", text(discCell("CLUB-5")) === "−$3.00Owner's own");
-  ok("…an order with a discount and neither a code nor a note: the amount alone", text(discCell("CLUB-6")) === "−$2.00" && !discCell("CLUB-6").querySelector("br"));
+  // The discount is a line of the row's Money cell: “Discount −$4.00 Code SAVE10”; an order with none has no such line.
+  const discCell = (oid) => q(`#app tr[data-order="${oid}"] td.ot-money [data-discount-td]`);
+  const moneyCell = (oid) => q(`#app tr[data-order="${oid}"] td.ot-money`);
+  ok("the Orders table: an order whose note already names its code shows it once (“Code SAVE10”)", /^Discount −\$4\.00 /.test(text(discCell("CLUB-1"))) && text(discCell("CLUB-1")).endsWith("Code SAVE10") && !/Code SAVE10.*Code SAVE10/.test(text(discCell("CLUB-1"))));
+  ok("…an order with a code and the owner's own note: “Code FIVEOFF · Loyal customer”", text(discCell("CLUB-4")) === "Discount −$5.00 Code FIVEOFF · Loyal customer");
+  ok("…an order with only the owner's note: the note", text(discCell("CLUB-5")) === "Discount −$3.00 Owner's own");
+  ok("…an order with a discount and neither a code nor a note: the amount alone", text(discCell("CLUB-6")) === "Discount −$2.00" && !discCell("CLUB-6").querySelector("br"));
+  ok("…an order with no discount: no Discount line in its Money cell", !!moneyCell("CLUB-7") && !discCell("CLUB-7") && !/Discount/.test(text(moneyCell("CLUB-7"))));
   { const cached = ((w._ordersCache && w._ordersCache.club) || []);
     const o4 = cached.find(o => o.orderId === "CLUB-4");
     ok("(the orders the page has carry discountCode: FIVEOFF, and none for the owner's own)", !!o4 && o4.discountCode === "FIVEOFF" && cached.find(o => o.orderId === "CLUB-5").discountCode === "");
@@ -902,15 +905,17 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     await wait(() => !!q("#pmContent"));
     ok("…an order with no discount has no Discount row", qa("#pmContent tr").length > 0 && ![...qa("#pmContent tr")].some(tr => /^Discount/.test(text(tr))));
     q("#pmCloseBottom").click(); await pm4;
-    // A row drawn again after a change (updateOrderTableRow)
-    w.updateOrderTableRow("club", "CLUB-5", Object.assign({}, o5, { discountAmount: 2, discountNote: "Note <i>x</i>", discountCode: "SAVE10" }));
-    ok("a row drawn again after a change shows the code with the note: “Code SAVE10 · Note <i>x</i>”, as text", text(discCell("CLUB-5")) === "−$2.00Code SAVE10 · Note <i>x</i>" && !discCell("CLUB-5").querySelector("i"));
-    w.updateOrderTableRow("club", "CLUB-5", Object.assign({}, o5, { discountAmount: 2, discountNote: "", discountCode: "SAVE10" }));
-    ok("…a code with no note at all still shows “Code SAVE10”", text(discCell("CLUB-5")) === "−$2.00Code SAVE10");
-    w.updateOrderTableRow("club", "CLUB-5", Object.assign({}, o5, { discountAmount: 2, discountNote: "", discountCode: "" }));
-    ok("…with neither, the amount alone", text(discCell("CLUB-5")) === "−$2.00" && !discCell("CLUB-5").querySelector("br"));
-    w.updateOrderTableRow("club", "CLUB-5", Object.assign({}, o5, { discountAmount: 0, discountCode: "SAVE10" }));
-    ok("…no discount: “—”, even with a code", text(discCell("CLUB-5")) === "—"); }
+    // A row drawn again after a change: as the Payments window does, the loaded copy takes the change (updateOrderCache),
+    // then the row is drawn again whole from it (updateOrderTableRow).
+    const redraw = (changed) => { const o = Object.assign({}, o5, changed); w.updateOrderCache("club", "CLUB-5", o); w.updateOrderTableRow("club", "CLUB-5", o); };
+    redraw({ discountAmount: 2, discountNote: "Note <i>x</i>", discountCode: "SAVE10" });
+    ok("a row drawn again after a change shows the code with the note: “Code SAVE10 · Note <i>x</i>”, as text", text(discCell("CLUB-5")) === "Discount −$2.00 Code SAVE10 · Note <i>x</i>" && !discCell("CLUB-5").querySelector("i"));
+    redraw({ discountAmount: 2, discountNote: "", discountCode: "SAVE10" });
+    ok("…a code with no note at all still shows “Code SAVE10”", text(discCell("CLUB-5")) === "Discount −$2.00 Code SAVE10");
+    redraw({ discountAmount: 2, discountNote: "", discountCode: "" });
+    ok("…with neither, the amount alone", text(discCell("CLUB-5")) === "Discount −$2.00" && !discCell("CLUB-5").querySelector("br"));
+    redraw({ discountAmount: 0, discountCode: "SAVE10" });
+    ok("…no discount: no Discount line, even with a code", !!moneyCell("CLUB-5") && !discCell("CLUB-5") && !/Discount|SAVE10/.test(text(moneyCell("CLUB-5")))); }
 
   ok("nothing typed anywhere ran as HTML", w.__xss334 === undefined);
   await idle();

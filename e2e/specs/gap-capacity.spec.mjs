@@ -229,11 +229,11 @@ test("Availability: nothing set up, then two people and a machine with weekday h
   await openCalendar(page);
   await expect(page.locator("#capGrid")).toContainText("No people or machines are set up yet, so nothing can be planned. Add them under Availability below, with their usual hours.");
   await expect(page.locator("#capWarnings")).toContainText("No people set up");
-  await expect(page.locator("#capResources")).toHaveText("None yet.");
+  await expect(page.locator("#capResources")).toHaveText("No people or machines yet.");
 
   const pat = "Example Pat " + TAG, sam = "Example Sam " + TAG, mach = "Machine A " + TAG;
   // A person: the window's own refusals first.
-  await capRoot(page).getByRole("button", { name: "＋ Add a person" }).click();
+  await capRoot(page).getByRole("button", { name: "+ Add a person" }).click();
   let m = modal(page);
   await expect(m.locator("[data-dialog-title]")).toHaveText("Add a person");
   // A new one starts at 8 hours Monday to Friday.
@@ -253,7 +253,7 @@ test("Availability: nothing set up, then two people and a machine with weekday h
   await expect(resRow(page, pat)).toBeVisible();
 
   // The second person: 10:30 on weekdays, 4 hours on Saturday.
-  await capRoot(page).getByRole("button", { name: "＋ Add a person" }).click();
+  await capRoot(page).getByRole("button", { name: "+ Add a person" }).click();
   m = modal(page);
   await m.locator("#capRName").fill(sam);
   for (const d of ["mon", "tue", "wed", "thu", "fri"]) await m.locator(`.capRHours[data-day="${d}"]`).fill("10:30");
@@ -264,7 +264,7 @@ test("Availability: nothing set up, then two people and a machine with weekday h
   await expect(toast(page)).toContainText(sam + " added.");
 
   // A machine: it must do at least one decoration type.
-  await capRoot(page).getByRole("button", { name: "＋ Add a machine" }).click();
+  await capRoot(page).getByRole("button", { name: "+ Add a machine" }).click();
   m = modal(page);
   await expect(m.locator("[data-dialog-title]")).toHaveText("Add a machine");
   await m.locator("#capRName").fill(mach);
@@ -450,6 +450,9 @@ test("A shop's Show the soonest ship date: none before the tick; then the cart's
   await expect(page).toHaveURL(/#catalog$/);
   expect((await api("listOrgsAdmin")).orgs.find(o => o.orgId === D.shop.orgId).showShipEstimate).toBe(true);
   const row = page.locator("tr", { hasText: D.shop.orgId });
+  // The server's state first: Manage catalog draws the row from the page's old "✓ Published" until it has asked, so
+  // "✓ Published" after the click could otherwise be seen before the publish has happened.
+  await expect(row).toContainText("Unpublished changes");
   await row.getByRole("button", { name: "Publish" }).click();
   await expect(page.locator("tr", { hasText: D.shop.orgId })).toContainText("✓ Published");
 
@@ -483,8 +486,8 @@ test("Production reads the calendar but can't change it; the server refuses its 
   await openCalendar(p);
   await expect(gridRow(p, pat)).toBeVisible();
   await expect(gridRow(p, mach)).toBeVisible();
-  await expect(capRoot(p).getByRole("button", { name: "＋ Add a person" })).toHaveCount(0);
-  await expect(capRoot(p).getByRole("button", { name: "＋ Add a machine" })).toHaveCount(0);
+  await expect(capRoot(p).getByRole("button", { name: "+ Add a person" })).toHaveCount(0);
+  await expect(capRoot(p).getByRole("button", { name: "+ Add a machine" })).toHaveCount(0);
   await expect(p.locator("#capPage [data-cap-cell]")).toHaveCount(0);
   await expect(capRoot(p)).not.toContainText("Click a day in the calendar above");
   await expect(resRow(p, pat)).toBeVisible();

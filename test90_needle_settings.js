@@ -4,10 +4,10 @@ const { autoConfirm } = require("./testlib/confirm.js");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { JSDOM, ResourceLoader } = require("jsdom");
 
-// Needle settings (migrations/0044): the needle Run Order recommends. SIZE follows the thread
+// Needle settings (migrations/0044): the needle Run order recommends. SIZE follows the thread
 // (needle_sizes: thread weight -> needle size), TYPE follows the garment (needle_types, picked per
 // blank). Real SQL (sql.js), real db.js + orders.js admin API, and the real admin screens in jsdom
-// talking to that API: Threads -> Needle settings, the blank form's dropdown, and Run Order.
+// talking to that API: Threads -> Needle settings, the blank form's dropdown, and Run order.
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src
@@ -67,10 +67,10 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   console.log("listed in numeric weight order (30, 40, 60, 120 — not text order):", sizes.map(z => z.weight).join(",") === "30,40,60,120");
   let threw = "";
   try { await lib.saveNeedleSize(d1, { weight: "", needleSize: "75/11" }); } catch (e) { threw = e.message; }
-  console.log("a weight is required:", /weight is required/i.test(threw));
+  console.log("a weight is required:", /Enter the thread weight/i.test(threw));
   threw = "";
   try { await lib.saveNeedleSize(d1, { weight: "50", needleSize: " " }); } catch (e) { threw = e.message; }
-  console.log("a needle size is required:", /size is required/i.test(threw));
+  console.log("a needle size is required:", /Enter the needle size/i.test(threw));
   await lib.deleteNeedleSize(d1, "120 wt");
   await lib.deleteNeedleSize(d1, "30");
   await lib.saveNeedleSize(d1, { weight: "40", needleSize: "75/11" });
@@ -88,7 +88,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   console.log("a duplicate name is refused, whatever its case:", /already a needle type/i.test(threw) && (await lib.listNeedleTypes(d1)).length === 3);
   threw = "";
   try { await lib.saveNeedleType(d1, { name: "  " }); } catch (e) { threw = e.message; }
-  console.log("a name is required:", /name is required/i.test(threw));
+  console.log("a name is required:", /Enter the needle type's name/i.test(threw));
 
   console.log("\n=== Blanks carry a needle type ===");
   const teeId = (await lib.createBlank(d1, { name: "Gildan 5000", brand: "Gildan", productType: "shirt", needleTypeId: ballpoint,
@@ -123,7 +123,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   r = await call({ action: "saveNeedleSize", needleSize: { weight: "30", needleSize: "90/14" } });
   console.log("saveNeedleSize answers with the updated lists:", r.status === 200 && r.body.needleSizes.some(z => z.weight === "30" && z.needleSize === "90/14") && Array.isArray(r.body.needleTypes));
   r = await call({ action: "saveNeedleSize", needleSize: { weight: "30", needleSize: "" } });
-  console.log("a blank size is refused (400):", r.status === 400 && /size is required/i.test(r.body.message));
+  console.log("a blank size is refused (400):", r.status === 400 && /Enter the needle size/i.test(r.body.message));
   r = await call({ action: "deleteNeedleSize", weight: "30" });
   console.log("deleteNeedleSize removes it:", r.status === 200 && !r.body.needleSizes.some(z => z.weight === "30"));
   r = await call({ action: "saveNeedleType", needleType: { name: "Sharp" } });
@@ -140,7 +140,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   r = await call({ action: "getBlanks" });
   console.log("getBlanks carries needleTypeId + needleType:", r.body.blanks.find(b => b.id === teeId).needleType === "Ballpoint");
 
-  console.log("\n=== Run Order queue ===");
+  console.log("\n=== Run order queue ===");
   d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('acme','acme','Acme','t','t');`);
   const hoop = await lib.createHoop(d1, { name: "6in Round", isCapFrame: false });
   const t40a = await lib.createThread(d1, { brand: "Madeira", type: "PolyNeon", weight: "40", code: "1147", name: "Red", colorHex: "cc2222" });
@@ -191,7 +191,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
     [{ productId: "tee", name: "tee", type: "shirt", size: "M", qty: 1, unitPrice: 20 }]);
   old._raw.run("UPDATE orders SET paid=1, blankReceivedAt='2026-07-05T00:00:00Z' WHERE orderId='OLD1'");
   const oldQueue = await lib.getProductionQueue(old);
-  console.log("the Run Order queue still loads:", oldQueue.length === 1 && oldQueue[0].blank.id === oldBlank);
+  console.log("the Run order queue still loads:", oldQueue.length === 1 && oldQueue[0].blank.id === oldBlank);
 
   // ---- The real admin screens, in jsdom, talking to the real API above ----------------------
   const adminJs = read("public/admin.js");
@@ -326,7 +326,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   doc.getElementById("blankSearch").dispatchEvent(new w.Event("input"));
   console.log("...and the search finds blanks by needle type:", /Gildan 5000 Tee/.test(app.textContent) && !/Richardson 112/.test(app.textContent));
 
-  console.log("\n=== Run Order shows the recommended needle ===");
+  console.log("\n=== Run order shows the recommended needle ===");
   await lib.saveMachine(d1, { name: "Machine 1", needleCount: 15, hoopIds: [hoop] });
   await w.renderRunOrder(app);
   await settle(() => app.querySelector(".run-job-card"));
@@ -343,5 +343,5 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   await call({ action: "saveNeedleSize", needleSize: { weight: "40", needleSize: "80/12" } });
   await w.renderRunOrder(app);
   await settle(() => app.querySelector(".run-job-card"));
-  console.log("changing the needle size for a weight changes what Run Order recommends:", needle(oTee) === "Needle: 80/12 Ballpoint");
+  console.log("changing the needle size for a weight changes what Run order recommends:", needle(oTee) === "Needle: 80/12 Ballpoint");
 })().catch(e => { console.error(e); console.log("test90 ran to the end without crashing: false"); process.exitCode = 1; });

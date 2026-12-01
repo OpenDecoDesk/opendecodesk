@@ -93,7 +93,7 @@ function world() {
   ok("a wrong password is refused, nothing removed, and the session goes on", r.status === 401 && r.body.code === "wrong_password" && W.calls.length === 0 &&
     W.secrets.has("SHIPPO_API_KEY") && removed().length === 0 && (await orders({ action: "getServiceKeysStatus" }, admin)).status === 200);
   r = await orders({ action: "removeServiceKey", service: "nonsense", password: "correct horse battery" }, admin);
-  ok("an unknown service is refused", r.status === 400 && /Unknown service/.test(r.body.message));
+  ok("an unknown service is refused", r.status === 400 && /That service isn't recognized/.test(r.body.message));
 
   r = await orders({ action: "removeServiceKey", service: "shippo", password: "correct horse battery" }, admin);
   ok("Shippo: the right password removes SHIPPO_API_KEY from the Worker (one DELETE to …/workers/scripts/opendecodesk/secrets/SHIPPO_API_KEY)",
@@ -246,7 +246,7 @@ function world() {
   ok("Global settings → Your domain's heading is id=\"gs-domain\"", !!q("#domainSetupBox h2#gs-domain") && /Your domain/.test(q("#gs-domain").textContent));
   ok("…and #settings/domain scrolls to it once the box is drawn", scrolled === "gs-domain");
   const adminJs = read("public/admin.js");
-  ok("…the connected box's heading has the anchor too", /<h2 id="gs-domain" style="margin:0 0 8px;">Your domain is connected<\/h2>/.test(adminJs));
+  ok("…the connected box's heading has the anchor too", /<h2 id="gs-domain" class="admin-h2 admin-h-flush">Your domain is connected<\/h2>/.test(adminJs));
 
   console.log("\n=== 3. The production off message, one wording ===");
   const agentJs = read("functions/api/agent.js"), designJs = read("functions/api/design.js");

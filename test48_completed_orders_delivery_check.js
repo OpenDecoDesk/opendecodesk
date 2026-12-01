@@ -257,7 +257,9 @@ const setState = (d1, orderId, s) => {
   d1._raw.run("UPDATE orders SET qaPackedAt=? WHERE orderId IN ('UNP1','PAID1')", [daysAgo(4)]);
   apiEnv = { DB: d1, SHIPPO_API_KEY: "shippo_key" };
   const adminJs = read("public/admin.js");
-  class L extends ResourceLoader { fetch(url, o) { if (url.includes("/admin.js")) return Promise.resolve(Buffer.from(adminJs)); return super.fetch(url, o); } }
+  // The board's scripts too: a row's ⋯ opens the board's own menu, loaded on demand (ensureBoardPage_).
+  class L extends ResourceLoader { fetch(url, o) { if (url.includes("/admin.js")) return Promise.resolve(Buffer.from(adminJs));
+    const b = /\/(admin-board(-moves)?\.js)(\?|$)/.exec(url); if (b) return Promise.resolve(Buffer.from(read("public/" + b[1]))); return super.fetch(url, o); } }
   const dom = new JSDOM(storefrontPage(), { runScripts: "dangerously", resources: new L(), url: "https://admin.example.com/", pretendToBeVisual: true,
     beforeParse(win) { win.fetch = async (u, init) => { const b = init && typeof init.body === "string" ? JSON.parse(init.body) : {}; const x = await call(b);
       return { ok: x.status < 400, status: x.status, json: async () => x.body, text: async () => JSON.stringify(x.body) }; }; } });
@@ -276,6 +278,17 @@ const setState = (d1, orderId, s) => {
   const settle = async () => { await new Promise(x => setTimeout(x, 30)); await wait(() => w.document.getElementById("ordSummaryBar") || /No open orders/.test(app.textContent)); };
   const summary = () => w.document.getElementById("ordSummaryBar").textContent.replace(/\s+/g, " ").trim();
   const paint = async () => { await w.renderAdminOrders(app, org); await wait(() => w.document.getElementById("ordSummaryBar") || /No open orders/.test(app.textContent)); };
+  // A row's Action cell holds its state notes, one primary and a ⋯; the ⋯ opens the order's menu with the rest.
+  const actionCell = (id) => w.document.querySelector(`tr[data-order="${id}"] td[data-action-td]`);
+  const openMenu = async (id) => {
+    w.document.querySelectorAll(".bd-menu").forEach(m => m.remove());
+    const more = actionCell(id).querySelector(".oa-more");
+    if (!more) return null;
+    more.click();
+    await wait(() => w.document.querySelector(".bd-menu"));
+    return w.document.querySelector(".bd-menu");
+  };
+  const menuItem = (m, re) => m ? [...m.querySelectorAll("button.bd-menu-item")].find(b => re.test(b.textContent)) : null;
 
   await paint();
   console.log("default view: completed orders are hidden, open ones shown:", ids().join(",") === "OPEN1,PAID1,UNP1" && !ids().includes("DONE1"));
@@ -290,10 +303,18 @@ const setState = (d1, orderId, s) => {
     !!(ids().join(",") === "DONE1,OPEN1,PAID1,UNP1" && /^4 orders · \$184\.00 active total · \$92\.00 balance due/.test(summary()) && w.document.getElementById("ordIncludeCompleted").checked));
   console.log("...and the breakdown follows (more units than before):", bd() !== bdDefault);
   const doneRow = w.document.querySelector('tr[data-order="DONE1"]');
-  console.log("the Completed column shows the date; the action cell says Completed + offers Reopen:",
-    /✓/.test(doneRow.querySelector("td[data-completed-td]").textContent) && /Completed/.test(doneRow.querySelector("td[data-action-td]").textContent) && /Reopen/.test(doneRow.querySelector("td[data-action-td]").textContent));
+  const doneMenu = await openMenu("DONE1");
+  console.log("the Completed column shows the date; the action cell says Completed + its ⋯ menu offers Reopen:",
+    /✓/.test(doneRow.querySelector("td[data-completed-td]").textContent) && /Completed/.test(doneRow.querySelector("td[data-action-td]").textContent) &&
+    !!menuItem(doneMenu, /Reopen/) &&
+    menuItem(doneMenu, /Reopen/).dataset.adminAction === "completeOrders");
+  console.log("...and a completed order has no step as its one button (its make steps are past, even with none recorded): only the ⋯",
+    !doneRow.querySelector("td[data-action-td] .oa-primary") && !!doneRow.querySelector("td[data-action-td] .oa-more"));
+  w.document.querySelectorAll(".bd-menu").forEach(m => m.remove());
   const unpRow = w.document.querySelector('tr[data-order="UNP1"]');
-  console.log("delivered-but-unpaid gets no 'Mark completed' button:", !/Mark completed/.test(unpRow.querySelector("td[data-action-td]").textContent));
+  const unpMenu = await openMenu("UNP1");
+  console.log("delivered-but-unpaid gets no 'Mark completed' button (nor on its menu):", !/Mark completed/.test(unpRow.querySelector("td[data-action-td]").textContent) && !!unpMenu && !menuItem(unpMenu, /Mark completed/));
+  w.document.querySelectorAll(".bd-menu").forEach(m => m.remove());
   w.exportCsv("prime");
   const boxText = w.document.getElementById("exportBox").value;
   console.log("(export, ticked) includes the completed order and has a Completed column:", /DONE1/.test(boxText) && /\tCompleted\n/.test(boxText));
@@ -330,22 +351,22 @@ const setState = (d1, orderId, s) => {
   autoConfirm(w, (m) => { confirms.push(m); return true; });
   await paint();
   const p2 = w.document.querySelector('tr[data-order="PAID2"] td[data-action-td]');
-  console.log("...and it now has a 'Mark completed' button:", /Mark completed/.test(p2.textContent));
-  const btn = [...p2.querySelectorAll("button")].find(b => /Mark completed/.test(b.textContent));
+  const btn = p2.querySelector(".oa-primary");
+  console.log("...and it now has a 'Mark completed' button, as the row's primary:", !!btn && /Mark completed/.test(btn.textContent) && btn.dataset.adminAction === "completeOrdersAsk_");
   btn.click();
   await wait(() => d1.q("SELECT completedAt c FROM orders WHERE orderId='PAID2'")[0].c !== null);
   await settle();
   console.log("clicking it completes the order and it leaves the default view:", !ids().includes("PAID2"));
-  // single-order Delivered from the action-cell dropdown
+  // single-order Delivered, as the row's Mark delivered (setOrderStage_ → setFulfillmentStage) runs it
   await addOrder(d1, "PAID3", "prime", { customerName: "Paz" }); setState(d1, "PAID3", { paid: true }); d1._raw.run("UPDATE orders SET qaPackedAt=? WHERE orderId='PAID3'", [daysAgo(1)]);
   await paint(); confirms.length = 0;
   await w.setFulfillmentStage("prime", "PAID3", "delivered");
-  console.log("the per-order Delivered dropdown offers to complete too:", confirms.length === 2 && /as completed/.test(confirms[1]));
+  console.log("the per-order Mark delivered offers to complete too:", confirms.length === 2 && /as completed/.test(confirms[1]));
   await settle();
   // Reopen from the view
   await paint();
   w.document.getElementById("ordIncludeCompleted").click(); await settle();
-  const reopenBtn = [...w.document.querySelector('tr[data-order="DONE1"] td[data-action-td]').querySelectorAll("button")].find(b => /Reopen/.test(b.textContent));
+  const reopenBtn = menuItem(await openMenu("DONE1"), /Reopen/);   // on the row's ⋯ menu
   reopenBtn.click();
   await wait(() => d1.q("SELECT completedAt c FROM orders WHERE orderId='DONE1'")[0].c === null);
   await settle();

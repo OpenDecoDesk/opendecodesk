@@ -17,7 +17,7 @@
 //     stored hours off;
 //   - a stored time would be shown as the browser's day, and a plain stored date (a due date) read as UTC midnight
 //     would move back a day west of UTC.
-import { test, expect, openAdmin, waitIdle, toast, uniq, readCredentials, signInThroughPage, ADMIN } from "../fixtures.mjs";
+import { test, expect, openAdmin, waitIdle, toast, uniq, readCredentials, signInThroughPage, ADMIN, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- the calendar ----------------------------------------------------------------------------------------
@@ -65,7 +65,22 @@ async function pinClock(page, zone) {
 // ---- the Orders page ---------------------------------------------------------------------------------------
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 const ordersPage = async (page, shop) => {
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
@@ -118,7 +133,7 @@ async function expectBusinessToday(page, today, shop) {
   await expect(page.locator("#taxTo")).toHaveValue(today);
 }
 
-// Run Order's "Paid, not yet run" list: the order's due-date chip.
+// Run order's "Paid, not yet run" list: the order's due-date chip.
 async function expectDueChip(page, orderId, text) {
   await openAdmin(page, "runorder");
   const row = page.locator("tr", { has: page.getByRole("link", { name: orderId, exact: true }) });
@@ -191,8 +206,8 @@ test.describe("from a browser a day ahead (Auckland)", () => {
     // (a plain day) is shown as written.
     await ordersPage(page, shop);
     await expect(orderRow(page, order.orderId)).toBeVisible();
-    await expect(orderRow(page, order.orderId).locator("td[data-date-td]")).toContainText(mdy(today));
-    await expect(orderRow(page, order.orderId).locator("td[data-due-td]")).toContainText(mdy(today));
+    await expect(orderRow(page, order.orderId).locator("[data-date-td]")).toContainText(mdy(today));
+    await expect(orderRow(page, order.orderId).locator("[data-due-td]")).toContainText(mdy(today));
     // Due today, not "1 day overdue" (the browser's day is tomorrow).
     await expectDueChip(page, order.orderId, `⏱ Due ${today} · due today`);
   });
@@ -221,7 +236,7 @@ test.describe("from a browser a day behind (Los Angeles)", () => {
 
     // The Dates window shows the order's time on the business's clock (UTC: the stored time's own wall-clock)…
     const placed = (await serverOrder(api, shop, id)).placedAt;
-    await orderRow(page, id).locator("td[data-date-td]").getByRole("button").click();
+    await orderRow(page, id).getByRole("button", { name: "Edit order date" }).click();
     const placedBox = page.locator('.od-input[data-col="placedAt"]');
     await expect(placedBox).toHaveValue(sameMoment(placed).slice(0, 16));
     // …and reads a typed time on it: 00:30 yesterday is 00:30 UTC — early on the UTC day, still the day before
@@ -235,16 +250,14 @@ test.describe("from a browser a day behind (Los Angeles)", () => {
     expect(sameMoment(o.placedAt)).toBe(yesterday + "T00:30:00.000Z");
     expect(o.dueDate).toBe(today);
     // The order date is shown as the business's day it fell on, and the due date as written (not the day before).
-    await expect(orderRow(page, id).locator("td[data-date-td]")).toContainText(mdy(yesterday));
-    await expect(orderRow(page, id).locator("td[data-due-td]")).toContainText(mdy(today));
+    await expect(orderRow(page, id).locator("[data-date-td]")).toContainText(mdy(yesterday));
+    await expect(orderRow(page, id).locator("[data-due-td]")).toContainText(mdy(today));
 
     // Steps recorded at a typed time land at that time on the business's clock.
-    await actionCell(page, id).getByRole("button", { name: "Mark as paid" }).click();
+    await orderAction(page, actionCell(page, id), "Mark as paid");
     await confirmAt(page, yesterday + "T00:40");
-    await expect(actionCell(page, id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
-    const stage = actionCell(page, id).locator("select");
-    await expect(stage.locator("option", { hasText: /^digitizing complete$/ })).toHaveCount(1);
-    await stage.selectOption({ label: "digitizing complete" });
+    await expectNoAction(page, actionCell(page, id), "Mark as paid");
+    await orderAction(page, actionCell(page, id), "Mark digitizing complete");
     await confirmAt(page, yesterday + "T00:50");
     await expect(stageCell(page, id, "digitizingCompleteAt")).toContainText(mdy(yesterday));
     o = await serverOrder(api, shop, id);
@@ -260,7 +273,7 @@ test.describe("from a browser a day behind (Los Angeles)", () => {
     await setRange(page, today, today);
     await expect(orderRow(page, id)).toHaveCount(0);
 
-    // Due today on Run Order's list, not "due in 1 day" (the browser's day is yesterday).
+    // Due today on Run order's list, not "due in 1 day" (the browser's day is yesterday).
     await expectDueChip(page, id, `⏱ Due ${today} · due today`);
   });
 

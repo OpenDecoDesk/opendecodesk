@@ -113,7 +113,7 @@ async function estimateView_(env, got) {
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+  if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
   const rl = await rateLimited(env, "estimate", request, 60);
   if (rl.blocked) return rateLimitResponse(rl.retryAfter);
   if (await featureIsOff(env, "quotes")) return jsonResponse({ status: "error", feature: "quotes", message: ESTIMATE_OFF_MSG_ }, 403);
@@ -126,18 +126,18 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+  if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
   const rl = await rateLimited(env, "estimate", request, 30);
   if (rl.blocked) return rateLimitResponse(rl.retryAfter);
   if (await featureIsOff(env, "quotes")) return jsonResponse({ status: "error", feature: "quotes", message: ESTIMATE_OFF_MSG_ }, 403);
   let body;
   try { body = await request.json(); }
-  catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
   const token = String((body && body.token) || "").trim();
   const got = await loadEstimate_(env, token);
   if (got.error) return got.error;
   const action = body.action;
-  if (action !== "accept" && action !== "changes") return jsonResponse({ status: "error", message: "Unknown action" }, 400);
+  if (action !== "accept" && action !== "changes") return jsonResponse({ status: "error", message: "That action isn't recognized." }, 400);
   const accept = action === "accept";
 
   // Refused rather than cut short: the shop should read what the customer wrote, all of it.

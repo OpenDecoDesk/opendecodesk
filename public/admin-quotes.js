@@ -289,7 +289,7 @@
     adminSetHash(hash);
     document.title = adminTitle_("Quote");
     decoAsked = null;   // the settings may have changed since the last quote was opened
-    const crumbs = (label) => ({ crumbs: [{ label: "Quotes", hash: "quotes" }, { label }] });
+    const crumbs = (label) => ({ crumbs: [{ label: "Quotes", hash: "quotes" }, { label }], srOnly: true });   // the page shows its own name and ‹ back link
     app.innerHTML = `${adminPageHead_("Quote", crumbs("Quote"))}
       <div class="admin-panel cust-page qt-page" id="qtPage" style="--org-accent:var(--accent);">${backLink()}<div class="cust-note">Loading…</div></div>`;
     let d;
@@ -306,7 +306,12 @@
   function drawOne(app, id, hash, crumbs, d) {
     let state = d;                         // the server's latest answer: { estimate, items, customer, totals }
     let lines = (d.items || []).map(toRequest);
-    let busy = false, headDirty = false;
+    // Saving works as on the other edit pages: what is typed on the page (title, expiry, notes, a line's quantity) is
+    // held until Save, which stays off until something changes; leaving with changes not saved asks first
+    // (watchPageDirty_ → window._prodFormDirty). A line added, changed or removed in its window, and a discount code
+    // applied or taken off, need the server to price the quote, so each of those saves it at once — with what is typed
+    // on the page — as Send and Convert save it first.
+    let busy = false;
     let codes = Array.isArray(d.estimate && d.estimate.discountCodes) ? d.estimate.discountCodes.map(String) : [];   // typed on the quote
     let codeRules = null;   // { multiple } from Global settings, asked when the box is first drawn (null = unknown)
     const e0 = d.estimate, cust = d.customer || { id: e0.customerId };
@@ -361,16 +366,16 @@
           <h3 class="cust-h">Lines</h3>
           <div id="qtLines"></div>
           ${editable ? `<div class="qt-add">
-            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddProduct">+ Product</button>
-            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddCustom">+ Custom line</button>
-            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddFee">+ Fee</button>
+            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddProduct">+ Add product</button>
+            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddCustom">+ Add custom line</button>
+            <button type="button" class="admin-btn admin-btn-secondary" id="qtAddFee">+ Add fee</button>
           </div>` : ""}
-          <div id="qtCodes" class="qt-codes"></div>
+          <div id="qtCodes" class="qt-codes" data-no-dirty></div>
           <div id="qtTotals" class="qt-totals" aria-live="polite"></div>
 
           <div class="cust-err" id="qtErr" role="alert"></div>
-          ${fieldsEditable ? `<div class="cust-form-actions"><button type="submit" class="admin-btn" id="qtSave">${e0.status === "changes" ? "Revise" : "Save"}</button>
-            <span class="cust-count" id="qtSaved" role="status"></span></div>` : ""}
+          ${fieldsEditable ? `<div class="cust-form-actions"><button type="button" class="admin-btn admin-btn-secondary" id="qtDiscard" disabled>Discard changes</button>
+            <button type="submit" class="admin-btn" id="qtSave" disabled>${e0.status === "changes" ? "Revise" : "Save"}</button></div>` : ""}
         </form>
         <div id="qtDigitizing"></div>
       </div>`;
@@ -396,8 +401,11 @@
     }
 
     function lineRow(it, i) {
+      // A quantity typed but not saved yet stays in its box when the lines are drawn again (lines holds it). The box
+      // is data-no-dirty: the page counts as changed once a different quantity is taken from it (takeQty).
+      const held = lines[i] && lines[i].qty != null ? lines[i].qty : it.qty;
       const qtyCell = it.kind === "fee" ? "1" : editable
-        ? `<input type="number" class="qt-qty" data-qt-qty="${i}" min="1" max="${MAX_QTY}" step="1" value="${escapeHtml(it.qty)}" aria-label="Quantity of ${escapeHtml(it.name || "this line")}">`
+        ? `<input type="number" class="qt-qty" data-qt-qty="${i}" data-no-dirty min="1" max="${MAX_QTY}" step="1" value="${escapeHtml(held)}" aria-label="Quantity of ${escapeHtml(it.name || "this line")}">`
         : escapeHtml(it.qty);
       const unit = Number(it.unitPrice) || 0, list = it.listUnitPrice != null ? Number(it.listUnitPrice) : unit;
       const off = it.kind === "product" && !Number(it.customPrice) && list > unit ? list - unit : 0;
@@ -420,7 +428,7 @@
         <td class="cust-num">${adminMoneyOr_(it.lineTotal)}</td>
         ${editable ? `<td class="qt-line-acts">
           <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" data-qt-edit="${i}" aria-label="Change ${escapeHtml(what)}">Change</button>
-          <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" data-qt-remove="${i}" aria-label="Remove ${escapeHtml(what)}">Remove</button></td>` : ""}
+          <button type="button" class="admin-btn admin-btn-danger admin-btn-sm" data-qt-remove="${i}" aria-label="Remove ${escapeHtml(what)}">Remove</button></td>` : ""}
       </tr>`;
     }
     function paintLines() {
@@ -447,6 +455,19 @@
         ${inclusive && Number(t.tax) > 0 ? `<tr><th>Includes sales tax</th><td>${adminMoneyOr_(t.tax)}</td></tr>` : ""}
       </table>${state.estimate && state.estimate.status === "draft" ? `<div class="cust-note">Prices follow the catalog until the quote is sent; from then on they are fixed.</div>` : ""}` : "";
       paintMinNote();
+      paintHeld();
+    }
+    // A quantity changed but not saved: the prices and totals shown are still the saved ones, so the page says so
+    // (the server works out the quantity breaks when the quote is saved).
+    function paintHeld() {
+      const totals = root.querySelector("#qtTotals");
+      if (!totals) return;
+      let el = root.querySelector("#qtHeldNote");
+      if (!el) { el = document.createElement("div"); el.id = "qtHeldNote"; el.className = "cust-note"; el.setAttribute("role", "status"); totals.before(el); }
+      const items = state.items || [];
+      const held = editable && lines.some((l, i) => items[i] && l.kind !== "fee" && Number(l.qty) !== Number(items[i].qty));
+      el.textContent = held ? "A quantity was changed: Save to work out the prices again." : "";
+      el.hidden = !held;
     }
     // Minimum order quantities (migrations/0123): a quote isn't held to a product's minimum — while it can be changed,
     // the page says which products are under theirs (pieces across every line of the product). It uses the shop's
@@ -507,7 +528,7 @@
       if (!typed) { msg.textContent = "Enter a code first."; input.focus(); return; }
       if (codes.includes(typed)) { msg.textContent = "That code is already on this quote."; return; }
       if (!(state.items || []).some(it => it.kind !== "fee")) { msg.textContent = "Add the items first."; return; }
-      if (headDirty && fieldsEditable) { const bad = await persist(lines); if (bad) { msg.textContent = bad; return; } }
+      if (pageChanged()) { const bad = qtyProblem() || await persist(lines); if (bad) { msg.textContent = bad; return; } }
       const goods = (state.items || []).filter(it => it.kind !== "fee").reduce((a, it) => a + (Number(it.lineTotal) || 0), 0);
       if (btn) btn.disabled = true;
       try {
@@ -536,8 +557,14 @@
     // the server that prices the lines (quantity breaks across the whole quote, tax). `next` undefined saves the fields
     // alone (a sent quote). Answers "" or the problem.
     const STILL_SAVING = "Still saving — try again in a moment.";
-    async function persist(next, extra) {
-      if (busy) return STILL_SAVING;
+    // The save under way, if any: Send and Convert wait for it (then save again only if something is still unsaved).
+    let inFlight = Promise.resolve("");
+    function persist(next, extra) {
+      if (busy) return Promise.resolve(STILL_SAVING);
+      inFlight = persistNow(next, extra);
+      return inFlight;
+    }
+    async function persistNow(next, extra) {
       const head = headFields();
       if (head.expiresOn && head.expiresOn < localToday_() && head.expiresOn !== (state.estimate.expiresOn || null)) return "The last day to accept can't be in the past.";
       busy = true; errEl.textContent = "";
@@ -546,10 +573,8 @@
         if (!stillOn(hash, root)) return "";
         if (a && a.estimate) state = a;
         lines = (state.items || []).map(toRequest);
-        headDirty = false;
+        window._prodFormDirty = false;   // saved, with everything typed on the page: leaving no longer asks
         paintLines();
-        const saved = root.querySelector("#qtSaved");
-        if (saved) saved.textContent = "Saved.";
         return "";
       } catch (ex) {
         return ex.message || "Couldn't save the quote.";
@@ -557,39 +582,67 @@
         busy = false;
         // A change refused while this save ran said to try again: now it can be, so that no longer stands.
         if (errEl.textContent === STILL_SAVING) errEl.textContent = "";
+        syncSave();
       }
     }
 
-    form.addEventListener("input", (e) => {
-      if (e.target.closest("#qtLines, #qtCodes")) return;
-      headDirty = true;
-      const saved = root.querySelector("#qtSaved"); if (saved) saved.textContent = "";
-    });
+    // Save and Discard changes are on only while something on the page has changed (and not while saving).
+    const pageChanged = () => fieldsEditable && !!window._prodFormDirty;
+    function syncSave() {
+      const on = pageChanged() && !busy;
+      const save = root.querySelector("#qtSave"), discard = root.querySelector("#qtDiscard");
+      if (save) save.disabled = !on;
+      if (discard) discard.disabled = !on;
+    }
+    const QTY_RULE = `A quantity is a whole number from 1 to ${MAX_QTY.toLocaleString("en-US")}.`;
+    // A quantity typed into a line is held (lines) until the quote is saved; one that isn't a quantity is refused.
+    function takeQty(q) {
+      const i = Number(q.dataset.qtQty), n = wholeNum(q.value);
+      // Not a quantity: still a change to the page (Save then says what's wrong with it).
+      if (!(n >= 1 && n <= MAX_QTY)) { if (lines[i] && q.value !== String(lines[i].qty)) window._prodFormDirty = true; return false; }
+      if (lines[i] && Number(lines[i].qty) !== n) { lines[i] = Object.assign({}, lines[i], { qty: n }); window._prodFormDirty = true; }
+      return true;
+    }
+    // The first quantity box holding something that isn't a quantity: said, and focused. Answers "" or the problem.
+    function qtyProblem() {
+      const bad = [...root.querySelectorAll("input[data-qt-qty]")].find(q => !takeQty(q));
+      if (!bad) return "";
+      bad.focus();
+      return QTY_RULE;
+    }
+    if (fieldsEditable) {
+      watchPageDirty_(form);   // starts clean; the code box under the lines is data-no-dirty (Apply saves a code)
+      form.addEventListener("input", syncSave);
+      form.addEventListener("change", syncSave);
+      root.querySelector("#qtDiscard").addEventListener("click", () => { window._prodFormDirty = false; reload(); });
+    }
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!fieldsEditable) return;
+      if (!pageChanged() || busy) return;
+      const bad = qtyProblem();
+      if (bad) { errEl.textContent = bad; return; }
       const btn = root.querySelector("#qtSave");
       btn.disabled = true;
       const problem = await persist(editable ? lines : undefined);
-      btn.disabled = false;
+      syncSave();   // a refusal leaves the changes there to save again
       if (problem) { errEl.textContent = problem; return; }
       showToast(e0.status === "changes" ? "Quote revised. Send it again when it's ready." : "Quote saved.");
     });
-    // A quantity typed into a line is saved when the field is left (or Enter), so the line's price is the server's.
-    form.addEventListener("change", async (e) => {
+    form.addEventListener("change", (e) => {
       const q = e.target.closest("input[data-qt-qty]");
       if (!q) return;
-      const i = Number(q.dataset.qtQty), n = wholeNum(q.value);
-      if (!(n >= 1 && n <= MAX_QTY)) { errEl.textContent = `A quantity is a whole number from 1 to ${MAX_QTY.toLocaleString("en-US")}.`; q.focus(); return; }
-      if (!lines[i] || Number(lines[i].qty) === n) return;
-      const next = lines.map((l, j) => j === i ? Object.assign({}, l, { qty: n }) : l);
-      const problem = await persist(next);
-      if (problem) { errEl.textContent = problem; return; }
-      const again = root.querySelector(`input[data-qt-qty="${i}"]`); if (again) again.focus();
+      if (!takeQty(q)) { errEl.textContent = QTY_RULE; q.focus(); syncSave(); return; }
+      if (errEl.textContent === QTY_RULE) errEl.textContent = "";
+      paintHeld(); syncSave();
     });
     form.addEventListener("keydown", (e) => {
-      // Enter in a quantity saves that quantity, not the whole form (the change event above does it).
-      if (e.key === "Enter" && e.target.matches("input[data-qt-qty]")) { e.preventDefault(); e.target.blur(); }
+      // Enter in a quantity saves the quote, as Save does (the quantity is taken first).
+      if (e.key === "Enter" && e.target.matches("input[data-qt-qty]")) {
+        e.preventDefault();
+        if (!takeQty(e.target)) { errEl.textContent = QTY_RULE; syncSave(); return; }
+        paintHeld(); syncSave();
+        if (pageChanged()) form.dispatchEvent(new Event("submit", { cancelable: true }));
+      }
       // Enter in the code field applies the code, not the whole form.
       if (e.key === "Enter" && e.target.id === "qtCode") { e.preventDefault(); addCode(); }
     });
@@ -636,13 +689,15 @@
       if (btn.id === "qtAddFee") { lineDialog("fee", null); return; }
       if (btn.id === "qtSend") {
         if (!(state.items || []).length) { errEl.textContent = "Add at least one line before sending the quote."; return; }
-        // What is typed above the lines goes with it: saved first, so the customer sees what is on the screen.
-        if (headDirty && fieldsEditable) { const problem = await persist(editable ? lines : undefined); if (problem) { errEl.textContent = problem; return; } }
+        // What is typed on the page goes with it: saved first, so the customer sees what is on the screen.
+        if (busy) { const was = await inFlight; if (was) { errEl.textContent = was; return; } }   // a save under way finishes first
+        if (pageChanged()) { const problem = (editable && qtyProblem()) || await persist(editable ? lines : undefined); if (problem) { errEl.textContent = problem; return; } }
         showSend(state, reload);
         return;
       }
       if (btn.id === "qtConvert") {
-        if (headDirty && fieldsEditable) { const problem = await persist(editable ? lines : undefined); if (problem) { errEl.textContent = problem; return; } }
+        if (busy) { const was = await inFlight; if (was) { errEl.textContent = was; return; } }   // a save under way finishes first
+        if (pageChanged()) { const problem = (editable && qtyProblem()) || await persist(editable ? lines : undefined); if (problem) { errEl.textContent = problem; return; } }
         showConvert(state, reload);
         return;
       }
@@ -652,7 +707,7 @@
           await adminApi_({ action: "cancelEstimate", id });
           showToast("Quote " + number + " cancelled.");
           reload();
-        } catch (ex) { showToast(ex.message, true); }
+        } catch (ex) { showToast("Couldn't cancel the quote: " + ex.message, true); }
       }
     });
   }
@@ -1079,7 +1134,7 @@
         <label class="cust-field"><span>Email</span><input type="email" id="qtSendEmail" maxlength="200" autocomplete="off" value="${escapeHtml(e.sentTo || c.email || "")}" placeholder="pat@example.com"></label>
         <label class="cust-field"><span>Note to the customer (on the quote and in the email)</span><textarea id="qtSendMsg" rows="3" maxlength="3000">${escapeHtml(e.message || "")}</textarea></label>
         <div id="qtSendLinkWrap" hidden>
-          <div class="cust-note" id="qtSendLinkNote"></div>
+          <div class="cust-note" id="qtSendLinkNote" role="status"></div>
           <label class="cust-field"><span>The quote's link</span><input type="text" id="qtSendLink" readonly></label>
         </div>
         <div class="cust-err" id="qtSendErr" role="alert"></div>
@@ -1133,7 +1188,7 @@
           <button type="button" class="admin-btn admin-btn-secondary" id="qtConvCancel">Cancel</button>
           <button type="submit" class="admin-btn" id="qtConvGo">Make the order</button>
         </div>
-      </form>`, 480);
+      </form>`, 480, { guard: true });
     const $ = (s) => ov.querySelector(s);
     const err = $("#qtConvErr");
     $("#qtConvCancel").onclick = () => close();

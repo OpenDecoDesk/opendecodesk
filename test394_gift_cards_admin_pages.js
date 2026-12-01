@@ -654,13 +654,13 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     same(ledgerRows(), [["", "Adjusted", "+$0.00", "", "", ""]]) && text(cardWin().querySelector("[data-dialog-title]")) === "Gift card ••");
   await closeCard();
   reset();
-  scripted.push({ action: "getGiftCard", status: 404, body: { status: "error", message: "Gift card not found" } });
+  scripted.push({ action: "getGiftCard", status: 404, body: { status: "error", message: "That gift card wasn't found." } });
   rowOf(cPat.last4).children[1].click(); await idle();
-  ok("a card the server can't find: no window, “Gift card not found” as an error, and the list asked for again", !cardWin() && lastToast().m === "Gift card not found" && lastToast().err && of("listGiftCards").length === 1);
+  ok("a card the server can't find: no window, “Gift card not found” as an error, and the list asked for again", !cardWin() && lastToast().m === "Couldn't load the gift card: That gift card wasn't found." && lastToast().err && of("listGiftCards").length === 1);
   reset();
   scripted.push({ action: "getGiftCard", body: { status: "ok" } });
   rowOf(cPat.last4).children[1].click(); await idle();
-  ok("an answer with no card: “That gift card is gone.”", !cardWin() && lastToast().m === "That gift card is gone." && lastToast().err);
+  ok("an answer with no card: “Couldn't load the gift card: That gift card is gone.”", !cardWin() && lastToast().m === "Couldn't load the gift card: That gift card is gone." && lastToast().err);
 
   console.log("\n=== Resend ===");
   await openCard(cPat.last4);

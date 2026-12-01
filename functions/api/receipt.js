@@ -58,11 +58,11 @@ export async function onRequestPost({ request, env }) {
   // ---- View ----
   if (contentType === "application/json") {
     let body;
-    try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+    try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
     const key = String((body && body.key) || "");
-    if (!RECEIPT_KEY_RE.test(key)) return jsonResponse({ status: "error", message: "Invalid receipt reference" }, 400);
+    if (!RECEIPT_KEY_RE.test(key)) return jsonResponse({ status: "error", message: "That receipt isn't valid." }, 400);
     const secret = linkSecret(env);
-    if (!secret) return jsonResponse({ status: "error", message: "No signing secret configured" }, 500);
+    if (!secret) return jsonResponse({ status: "error", message: "This site has no signing secret set up." }, 500);
     const exp = Math.floor(Date.now() / 1000) + LINK_TTL_SECONDS;
     const sig = await hmacHex(secret, key + "|" + exp);
     return jsonResponse({ status: "ok", url: `/api/receipt?key=${encodeURIComponent(key)}&exp=${exp}&sig=${sig}` });
@@ -77,12 +77,12 @@ export async function onRequestPost({ request, env }) {
   if (!ext) return jsonResponse({ status: "error", message: "Receipts must be a JPEG, PNG, WebP image or a PDF." }, 400);
   let result;
   try { result = await readBodyWithLimit(request, MAX_BYTES); }
-  catch { return jsonResponse({ status: "error", message: "Could not read the uploaded file." }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The uploaded file couldn't be read." }, 400); }
   if (result.tooLarge) return jsonResponse({ status: "error", message: "Receipt is too large (max 10 MB)." }, 400);
   const bytes = result.bytes;
   if (!bytes || bytes.byteLength === 0) return jsonResponse({ status: "error", message: "No file uploaded." }, 400);
   if (!hasValidMagicBytes(bytes, contentType)) {
-    return jsonResponse({ status: "error", message: "File content does not match its type." }, 415);
+    return jsonResponse({ status: "error", message: "The file's content doesn't match its type." }, 415);
   }
   const id = crypto.randomUUID().replace(/[^a-z0-9]/gi, "").slice(0, 32).toLowerCase();
   const key = `receipts/${new Date().getUTCFullYear()}/${id}.${ext}`;
@@ -90,7 +90,7 @@ export async function onRequestPost({ request, env }) {
   try {
     await env.RECEIPTS.put(key, bytes, { httpMetadata: { contentType }, customMetadata: { name } });
   } catch {
-    return jsonResponse({ status: "error", message: "Upload failed — could not store the receipt." }, 502);
+    return jsonResponse({ status: "error", message: "The receipt couldn't be stored. Try again." }, 502);
   }
   return jsonResponse({ status: "ok", key, name });
 }

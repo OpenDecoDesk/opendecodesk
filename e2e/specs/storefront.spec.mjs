@@ -2,7 +2,7 @@
 // (check, Venmo, Zelle) with pickup or a delivery fee, the confirmation; a shop that isn't open and an address
 // with no shop; the invoice page a customer opens from the admin's Send invoice link; and the design approval
 // page. The shop and its products are made with the owner's API; everything tested is done through the pages.
-import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, shopUrl, openAdmin, toast, pngBytes, apiContext, callApi, orderAction, keyDate, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -217,7 +217,7 @@ test("invoice: the owner sends it from Orders, the customer opens the link, choo
   expect(order.total).toBe("20.00");
 
   await openOrders(admin);
-  await orderRow(admin, order.orderId).getByRole("button", { name: "Send invoice…" }).click();
+  await orderAction(admin, orderRow(admin, order.orderId), "Send invoice…");   // on the order's ⋯ menu
   const modal = admin.locator(".admin-modal");
   await expect(modal.getByRole("heading", { name: "Send invoice" })).toBeVisible();
   await expect(modal.locator("#siEmail")).toHaveValue("ivy@example.test");
@@ -278,7 +278,7 @@ test("design approval: the owner sends a proof, the customer approves one order 
   await openOrders(admin);
   await admin.getByRole("checkbox", { name: "Select order " + a.orderId }).check();
   await admin.getByRole("checkbox", { name: "Select order " + b.orderId }).check();
-  await admin.getByRole("button", { name: "✉ Send verification" }).click();
+  await bulkAction(admin, "More", "Send verification…");
   const modal = admin.locator(".admin-modal");
   await expect(modal.getByRole("heading", { name: "Send design verification" })).toBeVisible();
   await modal.locator("#dvMessage").fill("Here is the stitched logo for your Sample Tee. Please approve or ask for changes.");
@@ -329,8 +329,11 @@ test("design approval: the owner sends a proof, the customer approves one order 
 
   // The owner's Orders page shows both answers.
   await openOrders(admin);
-  await expect(orderRow(admin, a.orderId)).toContainText("✓ Approved");
-  await expect(orderRow(admin, b.orderId)).toContainText("⚠ Changes");
+  // A: approved — its Key dates have Design approved with the day; B: the proof row says changes were asked (and it
+  // has no Design approved).
+  await expect(keyDate(orderRow(admin, a.orderId), "Design approved")).toContainText(/\d/);
+  await expect(keyDate(orderRow(admin, b.orderId), "Proof sent")).toContainText("⚠ changes asked");
+  await expect(keyDate(orderRow(admin, b.orderId), "Design approved")).toHaveCount(0);
 });
 
 test("a broken design approval link says it's invalid", async ({ as }) => {

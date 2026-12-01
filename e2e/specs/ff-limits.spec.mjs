@@ -152,7 +152,7 @@ test("Count stock: 120 differing rows are all corrected by Correct all remaining
   // More than 100 rows straight to the server (not something the window sends) are refused, and nothing changes.
   const tooMany = await api("countBlankStock", { rows: Array.from({ length: 101 }, () => ({ blankId: ids[0], color: "Navy", size: "N01", counted: 9, onHand: 1 })) }, { allowError: true, withStatus: true });
   expect(tooMany.status).toBe(400);
-  expect(tooMany.data.message).toBe("Too many rows at once (max 100)");
+  expect(tooMany.data.message).toBe("That's too many rows at once. Send up to 100.");
   expect((await mine()).flatMap(b => b.sizes).reduce((n, z) => n + Number(z.quantity), 0)).toBe(total);
   await cd.getByRole("button", { name: "Close" }).last().click();
 });
@@ -221,11 +221,13 @@ test("the shop bar shows the right publish state for the shop on screen, among s
   // Manage catalog asks for every shop at once and shows each shop's own state.
   asked.length = 0;
   await openAdmin(page, "catalog");
-  const row = (shop) => page.getByRole("row", { name: new RegExp(shop.orgId) });
-  await expect(row(a)).toContainText("✓ Published");
-  await expect(row(b)).toContainText("✓ Published");
-  await expect(row(c)).toContainText("✓ Published");
-  await expect(row(fresh)).toContainText("Not published yet");
+  // Manage catalog draws its shops 50 at a time (by ID): each is found with the Search box, which filters the shops
+  // loaded — no new request.
+  const row = async (shop) => { await page.getByRole("searchbox", { name: "Search" }).fill(shop.orgId); return page.getByRole("row", { name: new RegExp(shop.orgId) }); };
+  await expect(await row(a)).toContainText("✓ Published");
+  await expect(await row(b)).toContainText("✓ Published");
+  await expect(await row(c)).toContainText("✓ Published");
+  await expect(await row(fresh)).toContainText("Not published yet");
   expect(asked.some(body => body.orgs === undefined), "one request for every shop").toBe(true);
   // The server's own word, shop by shop, agrees.
   const all = (await api("getPublishState")).publishState;

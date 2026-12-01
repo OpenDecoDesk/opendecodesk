@@ -75,7 +75,15 @@ async function boot(width){
       c2.querySelector(".oc-name").textContent.includes("Sam <b>Gamgee</b>") && !c2.querySelector(".oc-name b") &&
       /PRIME-2/.test(c2.textContent) && /\$88\.00/.test(c2.querySelector(".oc-total").textContent) && /Unpaid/.test(c2.textContent) && /Balance due \$88\.00/.test(c2.textContent));
     console.log("items list qty × name · size and the personalization:", /2 × Polo/.test(c2.textContent) && /· L/.test(c2.textContent) && /“SAM”/.test(c2.textContent));
-    console.log("the same action buttons as the table row:", !!c2.querySelector('.oc-actions button[data-admin-action="markOrderPaid"]') && !!c2.querySelector('.oc-actions button[data-admin-action="showPaymentsModal"]'));
+    // The card's actions are the row's Action cell: the unpaid order's one primary, Mark as paid, and the ⋯ that opens
+    // the menu with the rest (Payments among them, from orderActionList_ as the menu draws it).
+    const c2Acts = c2.querySelector(".oc-actions");
+    const c2Order = w._ordersCache.prime.find(o => o.orderId === "PRIME-2");
+    console.log("the same actions as the table row: Mark as paid as the primary, a ⋯ for the rest, Payments among them:",
+      !!c2Acts && c2Acts.querySelectorAll(".oa-cell .oa-primary").length === 1 && !!c2Acts.querySelector('.oa-primary[data-admin-action="markOrderPaid"]') &&
+      !!c2Acts.querySelector('.oa-more[data-admin-action="openOrderMenu_"][data-order="PRIME-2"]') && !c2Acts.querySelector("select") &&
+      c2Acts.querySelectorAll("button").length === 2 &&
+      w.orderActionList_({ orgId: "prime", name: "Example League" }, c2Order, false).some(a => a && a.act === "showPaymentsModal"));
     const c1 = cards().find(c => c.dataset.orderCard === "PRIME-1");
     console.log("status chip is the latest stage reached, and a bought label isn't shown as shipped:",
       /QA & packed/.test(c1.querySelector(".oc-status").textContent) && /Label created, not shipped/.test(c1.querySelector(".oc-status").textContent));
@@ -154,11 +162,11 @@ async function boot(width){
     const sheet = nav.querySelector(".admin-nav-mobile .admin-nav-sheet");
     const sheetLabels = [...sheet.querySelectorAll(".admin-nav-btn")].map(b => b.textContent);
     console.log("a ☰ Menu bar whose sheet lists every page (top buttons + every group's items):",
-      !!nav.querySelector(".admin-nav-menu-btn") && ["Orders", "Run Order", "Manage catalog", "Machines", "Global settings", "Blanks", "Expenses", "Audit log", "Sign out"].every(l => sheetLabels.includes(l)));
+      !!nav.querySelector(".admin-nav-menu-btn") && ["Orders", "Run order", "Manage catalog", "Machines", "Global settings", "Blanks", "Expenses", "Audit log", "Sign out"].every(l => sheetLabels.includes(l)));
     console.log("it names the current page:", nav.querySelector(".admin-nav-current").textContent === "Orders");
-    // Every button of the desktop row is in the sheet too (the one Run Order button is on phones too).
+    // Every button of the desktop row is in the sheet too (the one Run order button is on phones too).
     const rowLabels = [...nav.querySelectorAll(".admin-nav-row > .admin-nav-btn")].map(b => b.textContent);
-    console.log("every top-level desktop button is in the phone menu, and Run Transfer Sheets is gone (it is the Run Order's DTF filter):", !sheetLabels.includes("Run Transfer Sheets") && rowLabels.every(l => sheetLabels.includes(l)));
+    console.log("every top-level desktop button is in the phone menu, and Run Transfer Sheets is gone (it is the Run order's DTF filter):", !sheetLabels.includes("Run Transfer Sheets") && rowLabels.every(l => sheetLabels.includes(l)));
     nav.querySelector(".admin-nav-menu-btn").click();
     console.log("tapping Menu opens the sheet:", nav.querySelector(".admin-nav-mobile").classList.contains("open"));
     console.log("CSS swaps the button row for the Menu bar under 760px:", /#adminNav \.admin-nav-row\{display:none;\}/.test(css) && /\.admin-nav-mobile\{display:none;\}/.test(css));
@@ -194,7 +202,11 @@ async function boot(width){
     ({ w, app, tick } = await boot(1280));
     w.renderAdminOrders(app, { orgId: "prime", name: "Example League" });
     await tick(80);
-    console.log("the Orders table with every column, no cards:", app.querySelectorAll(".orders-table-wrap thead th").length === 33 && !app.querySelector(".order-card"));
+    // One row per order (2026-11), eight columns: the tick, Order, Items, Money, Key dates, Shipping, Next, Action.
+    const heads = [...app.querySelectorAll(".orders-table-wrap thead th")].map(th => th.textContent.trim());
+    const ids = [...app.querySelectorAll(".orders-table-wrap tbody tr[data-order]")].map(tr => tr.dataset.order);
+    console.log("the Orders table with every column, one row per order, no cards:", heads.join("|") === "|Order|Items|Money|Key dates|Shipping|Next|Action" &&
+      ids.length === 2 && new Set(ids).size === ids.length && !app.querySelector(".order-card"));
   } catch (e) {
     console.log("test69 crashed:", false);
     console.error(e);

@@ -115,9 +115,12 @@ supplier connections (and each vendor's login).
 ## The first start
 
 1. **Finish setting up**: your name, an email (you sign in with it) and a password of at least 12
-   characters. You are then asked to sign in with them.
-2. **Global settings** opens by itself. Fill in the business name, the time zone and country, and the
-   sales tax rate and state (leave it at 0 if you don't collect any). Save.
+   characters. You are then asked to sign in with them. Or tick **No login required**: there is no
+   password to choose, and the program opens signed in as you from then on (see
+   [No login required](#no-login-required)).
+2. **The setup questions** open by themselves: your business, what you make, how you take payment
+   and your sales tax (leave it at 0 if you don't collect any), then Apply. Everything they set can be
+   changed later in **Global settings**.
 3. Add products under Manage catalog (or Shop setup, which builds them from blanks), then take
    orders with **+ Local sale** on the Orders page.
 
@@ -309,6 +312,32 @@ cloud install, `desktop/migrate.js`), and copies it to `backups/before-update-�
 these is a whole copy of your data (the database and every stored file), so only the newest three
 are kept: older ones are deleted once an update has gone through. Copies made before a restore, and
 your own backups, are never deleted by the program.
+
+## No login required
+
+The program can open signed in as one admin, with no password asked. Choose it at **Finish setting
+up**, or later in **Global settings → Sign-in on this computer** (as that admin, with your current
+password). Behind the scenes you are still an admin user with a password. The program keeps that
+password in `desktop.json`, encrypted with the computer's keychain like its other secrets, and uses
+it to sign in each time it opens. Neither the password nor the session reaches the page.
+
+- Anyone who can use your computer account can open the program and everything in it. The computer's
+  own sign-in is the only barrier.
+- Two-step sign-in can't be used with it: the program can't type the code.
+- Other users still sign in with their own email and password. Signing out just signs you back in.
+- To require a password again, use **Global settings → Sign-in on this computer → Require a
+  password** and choose the password you will sign in with from now on.
+- **Help → Locked out? Reset sign-in…** turns it off too.
+
+## Back up and wipe all data
+
+The sign-in screen has **Back up and wipe all data…**, for handing the computer on or starting again.
+It works only while nobody is signed in or an Admin is. It asks first, then Touch ID on a Mac that
+has it. It then makes a whole backup to a folder you choose, as File → Back up… does. Only once that
+copy is complete does it remove everything else: the data, every user and password, the saved
+Shippo key and mailbox, and the copies in `backups/`. The log is kept. If the backup can't be made,
+nothing is wiped. The program then starts as new. **File → Restore a backup…** brings the backup
+back.
 
 ## Locked out
 

@@ -176,6 +176,60 @@ export async function navTo(page, menu, item) {
 // The toast the app shows after most actions.
 export const toast = (page) => page.locator("#toastRegion");
 
+// ---- An order's actions on the Orders list (admin.js adminActionCell) -------------------------------------------
+// A row (or a phone card) shows the order's state, ONE primary action (Mark as paid, Complete, or its next step) and a ⋯
+// button that opens the board's order menu (admin-board-moves.js openListMenu) with everything else. `scope` is the row,
+// its Action cell or the card.
+export const orderMenu = (page) => page.locator(".bd-menu").last();
+export async function openOrderMenu(page, scope) {
+  await scope.locator(".oa-more").first().click();
+  await expect(orderMenu(page)).toBeVisible();
+  return orderMenu(page);
+}
+// The menu item `name` (a string or RegExp) of the order's ⋯ menu, opened from `scope`; a submenu item when `under` is
+// given (the item that opens it, e.g. "💰 Payments" or "Cancel a line").
+export async function orderMenuItem(page, scope, name, under) {
+  const m = await openOrderMenu(page, scope);
+  if (under) {
+    await m.getByRole("menuitem", { name: under, exact: typeof under === "string" }).click();
+    return orderMenu(page).getByRole("menuitem", { name, exact: typeof name === "string" });
+  }
+  return m.getByRole("menuitem", { name, exact: typeof name === "string" });
+}
+// Closes the order's ⋯ menu and any submenu of it (Escape closes a submenu first, then the menu).
+export async function closeOrderMenu(page) {
+  for (let i = 0; i < 3 && await page.locator(".bd-menu").count(); i++) await page.keyboard.press("Escape");
+  await expect(page.locator(".bd-menu")).toHaveCount(0);
+}
+// Runs the order's action `name`: the row's primary button when that's the one, else the ⋯ menu's item.
+export async function orderAction(page, scope, name, under) {
+  const primary = scope.locator(".oa-primary").filter({ hasText: name });
+  if (!under && await primary.count()) { await primary.first().click(); return; }
+  await (await orderMenuItem(page, scope, name, under)).click();
+}
+
+// ---- The Orders list's bulk bar (admin.js bulkBarButtonsHtml_) ------------------------------------------------------
+// Runs its action `name` from one of its two menus: "Move to step" (the steps) or "More" (Set due date…, Add tracking…,
+// Send verification…, Edit customer info…, Cancel selected…).
+export async function bulkAction(page, menu, name) {
+  const d = page.locator(menu === "Move to step" ? "#bulkMoveMenu" : "#bulkMoreMenu");
+  await d.locator("summary").click();
+  await d.getByRole("menuitem", { name, exact: true }).click();
+}
+
+// ---- An order's row on the Orders table (admin.js orderRowsHtml_): one row per order ----------------------------
+// Its line `name` in the Items cell ("2 × Sample Tee · L · …" and the line total; a cancelled one struck through with
+// its badge, a refunded one with its refund).
+export const orderLine = (row, name) => row.locator(".ot-lines > li", { hasText: name });
+// What's still owed, in the Money cell: "$55.00 due", or "Settled" once paid in full. Neither (no such element) for an
+// order that owes nothing and was paid nothing, or for a role that doesn't see money.
+export const balanceLine = (row) => row.locator(".ot-money > div").filter({ hasText: /^\s*(Settled|\$[\d,]+\.\d\d due)\s*$/ });
+// A Key dates row ("Placed", "Due", "Blank ordered", "Shipped", "Completed", …): its label and value. Steps not reached
+// have no row.
+export const keyDate = (row, label) => row.locator(".ot-dates .ot-date").filter({
+  has: row.page().locator(".ot-date-k", { hasText: new RegExp("^\\s*" + String(label).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$") }),
+});
+
 // The app's own confirm window: click its button.
 export async function confirmDialog(page, buttonName) {
   const dlg = page.getByRole("dialog").last();

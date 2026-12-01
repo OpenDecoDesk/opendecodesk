@@ -85,7 +85,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 20));
 
   versions = [{ id: 8, designId: 5, uploadedAt: "2026-11-10", threadColors: prevMap }, { id: 6, designId: 5, uploadedAt: "2026-10-01", threadColors: [{ needle: 1, threadId: 4 }] }];
   await open();
-  console.log("previous version has a thread map: the button is on:", btn().disabled === false && /2026-11-10/.test(btn().title));
+  console.log("previous version has a thread map: the button is on:", btn().disabled === false && /11\/10\/2026/.test(btn().title));
   await pick("logo.dst", stops(2));
   btn().click(); await tick();
   console.log("new file has 2 stops (old had 3): stops 1-2 copied:", vals() === "1,2");

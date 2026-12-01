@@ -4,7 +4,7 @@ const { createD1 } = require("./testlib/d1-shim.js");
 
 // Inventory races and ship-to addresses:
 //   * Inventory writes are atomic and race-safe: two requests making the same line at the same
-//     moment (double-click, two tabs, Run Order + Orders) consume its blanks ONCE; a double
+//     moment (double-click, two tabs, Run order + Orders) consume its blanks ONCE; a double
 //     "Finish" on a run makes one piece; concurrent receives of one size end with the right stock
 //     and weighted-average cost; a write-off's movement and stock change land together.
 //   * Ship-to addresses are whitelisted and the state must agree with the ZIP (it decides
@@ -81,7 +81,7 @@ const api = A.post;
     s0 = stock();
     const fin = await Promise.allSettled([lib.completeProductionRun(d1, runId), lib.completeProductionRun(d1, runId)]);
     console.log("one Finish succeeds, the other is told the job isn't running:",
-      fin.filter(x => x.status === "fulfilled").length === 1 && fin.some(x => x.status === "rejected" && /not running/.test(x.reason.message)));
+      fin.filter(x => x.status === "fulfilled").length === 1 && fin.some(x => x.status === "rejected" && /isn't running/.test(x.reason.message)));
     console.log("…so exactly one piece was made and one blank used:", line("R3").manufacturedQty === 1 && consumes("R3").length === 1 && stock() === s0 - 1);
 
     console.log("\n=== S1: concurrent receives of the same size ===");

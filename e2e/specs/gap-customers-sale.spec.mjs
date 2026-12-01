@@ -15,7 +15,7 @@
 // install-wide, so each search here is for a tag only this test's customers carry.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, openAdmin, toast, uniq, slug, user, apiContext, callApi, freshIp, signInThroughPage } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, slug, user, apiContext, callApi, freshIp, signInThroughPage, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 const USERS = { path: "/api/admin-users" };
@@ -50,8 +50,21 @@ const ordersPage = async (page, shop) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-const linkBtn = (page, orderId) => actionCell(page, orderId).getByRole("button", { name: "Link to a customer…" });
-const unlinkBtn = (page, orderId) => actionCell(page, orderId).getByRole("button", { name: "Unlink customer" });
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
 // The customer's name in the order's row, when it is a link to their record.
 const nameLink = (page, orderId) => orderRow(page, orderId).locator("a.order-customer-link");
 const posted = (page, action) => page.waitForRequest(r => r.url().endsWith("/api/orders") && new RegExp(`"action":"${action}"`).test(r.postData() || ""));
@@ -180,8 +193,8 @@ test("Local sale: a customer picked from the search fills name, email and phone,
   // The new row's name is a link to the customer.
   await expect(nameLink(page, first.orderId)).toHaveText(c.name);
   await expect(nameLink(page, first.orderId)).toHaveAttribute("href", "#/customers/" + c.id);
-  await expect(unlinkBtn(page, first.orderId)).toBeVisible();
-  await expect(linkBtn(page, first.orderId)).toHaveCount(0);
+  await expectAction(page, actionCell(page, first.orderId), "Unlink customer");
+  await expectNoAction(page, actionCell(page, first.orderId), "Link to a customer…");
 
   // A second, unpaid sale for the same customer under another name on the order: the pick stays (only a different
   // email is a different person), so the order still goes on their record.
@@ -418,8 +431,8 @@ test("Local sale: a typed email joins the customer who has it, whatever its lett
   expect(await customersWith(api, walkIn)).toEqual([]);
   await expect(orderRow(page, third.orderId)).toContainText(walkIn);
   await expect(nameLink(page, third.orderId)).toHaveCount(0);
-  await expect(linkBtn(page, third.orderId)).toBeVisible();
-  await expect(unlinkBtn(page, third.orderId)).toHaveCount(0);
+  await expectAction(page, actionCell(page, third.orderId), "Link to a customer…");
+  await expectNoAction(page, actionCell(page, third.orderId), "Unlink customer");
 
   // The customer's page: two orders, $38 in all, $18 of it still owed.
   await openCustomer(page, { id });
@@ -461,7 +474,7 @@ test("an order a shopper places with a known customer's email is in that custome
   await expect(nameLink(page, o1.orderId)).toHaveText(typedName);
   await expect(nameLink(page, o1.orderId)).toHaveAttribute("href", "#/customers/" + known.id);
   await expect(nameLink(page, o2.orderId)).toHaveAttribute("href", "#/customers/" + made[0].id);
-  await expect(unlinkBtn(page, o1.orderId)).toBeVisible();
+  await expectAction(page, actionCell(page, o1.orderId), "Unlink customer");
 
   // The known customer's page: the order, unpaid, counted.
   await nameLink(page, o1.orderId).click();
@@ -603,8 +616,8 @@ test("Link to a customer… puts an order with a phone contact on a customer's r
   await ordersPage(page, shop);
   await expect(orderRow(page, named)).toContainText("Lee Linked " + tag);
   await expect(nameLink(page, named)).toHaveCount(0);
-  await expect(unlinkBtn(page, named)).toHaveCount(0);
-  await linkBtn(page, named).click();
+  await expectNoAction(page, actionCell(page, named), "Unlink customer");
+  await orderAction(page, actionCell(page, named), "Link to a customer…");
 
   // The window starts on the order's name; nothing can be linked until someone is picked.
   const dlg = page.getByRole("dialog", { name: `Link order ${named} to a customer` });
@@ -618,10 +631,10 @@ test("Link to a customer… puts an order with a phone contact on a customer's r
   await dlg.getByRole("button", { name: "Cancel" }).click();
   await expect(dlg).toHaveCount(0);
   expect(links).toEqual([]);
-  await expect(linkBtn(page, named)).toBeVisible();
+  await expectAction(page, actionCell(page, named), "Link to a customer…");
 
   // Again, searching by the tag: both customers; pick the right one, then Link.
-  await linkBtn(page, named).click();
+  await orderAction(page, actionCell(page, named), "Link to a customer…");
   await dlg.getByLabel("Customer", { exact: true }).fill(tag);
   await expect(dlg.locator("#pcSearchNote")).toHaveText("2 customers found.");
   await dlg.locator("#pcSearchList button").filter({ hasText: c.name }).click();
@@ -647,8 +660,8 @@ test("Link to a customer… puts an order with a phone contact on a customer's r
   // The row follows without a reload: the name is the link, and the button is now Unlink customer.
   await expect(nameLink(page, named)).toHaveText("Lee Linked " + tag);
   await expect(nameLink(page, named)).toHaveAttribute("href", "#/customers/" + c.id);
-  await expect(unlinkBtn(page, named)).toBeVisible();
-  await expect(linkBtn(page, named)).toHaveCount(0);
+  await expectAction(page, actionCell(page, named), "Unlink customer");
+  await expectNoAction(page, actionCell(page, named), "Link to a customer…");
   // Only whose order it is changed.
   let o = await orderOf(api, shop, named);
   expect([o.customerId, o.customerName, o.contact]).toEqual([c.id, "Lee Linked " + tag, phone]);
@@ -657,7 +670,7 @@ test("Link to a customer… puts an order with a phone contact on a customer's r
   expect([h.totals.orderCount, h.totals.totalSpent, h.totals.balanceDue]).toEqual([1, 20, 20]);
 
   // The order without a name starts the search on its contact, the phone number.
-  await linkBtn(page, unnamed).click();
+  await orderAction(page, actionCell(page, unnamed), "Link to a customer…");
   const dlg2 = page.getByRole("dialog", { name: `Link order ${unnamed} to a customer` });
   await expect(dlg2.getByLabel("Customer", { exact: true })).toHaveValue(phone);
   await expect(dlg2.locator("#pcSearchNote")).toHaveText("1 customer found.");
@@ -668,7 +681,7 @@ test("Link to a customer… puts an order with a phone contact on a customer's r
   await expect(dlg2).toBeVisible();
   await dlg2.getByLabel("Customer", { exact: true }).press("Escape");
   await expect(dlg2).toHaveCount(0);
-  await expect(linkBtn(page, unnamed)).toBeVisible();
+  await expectAction(page, actionCell(page, unnamed), "Link to a customer…");
 
   // The customer's page shows the linked order; back on Orders, Unlink customer asks first.
   await nameLink(page, named).click();
@@ -676,22 +689,22 @@ test("Link to a customer… puts an order with a phone contact on a customer's r
   await expect(historyRow(page, named)).toHaveCount(1);
   await expect(totalOf(page, "Orders")).toHaveText("1");
   await ordersPage(page, shop);
-  await unlinkBtn(page, named).click();
+  await orderAction(page, actionCell(page, named), "Unlink customer");
   const sure = page.locator(".confirm-modal");
   await expect(sure).toContainText(`Take order ${named} off its customer's record?`);
   await expect(sure).toContainText("You can link it again at any time.");
   await sure.getByRole("button", { name: "Cancel" }).click();
   await expect(sure).toHaveCount(0);
-  await expect(unlinkBtn(page, named)).toBeVisible();
+  await expectAction(page, actionCell(page, named), "Unlink customer");
   expect(links).toHaveLength(1);
-  await unlinkBtn(page, named).click();
+  await orderAction(page, actionCell(page, named), "Unlink customer");
   await sure.getByRole("button", { name: "Unlink", exact: true }).click();
   await expect(toast(page)).toContainText(`Order ${named} is no longer linked to a customer.`);
   expect(JSON.parse(links[1]).customerId).toBeNull();
   await expect(nameLink(page, named)).toHaveCount(0);
   await expect(orderRow(page, named)).toContainText("Lee Linked " + tag);
-  await expect(linkBtn(page, named)).toBeVisible();
-  await expect(unlinkBtn(page, named)).toHaveCount(0);
+  await expectAction(page, actionCell(page, named), "Link to a customer…");
+  await expectNoAction(page, actionCell(page, named), "Unlink customer");
   o = await orderOf(api, shop, named);
   expect([o.customerId, o.customerName, o.contact]).toEqual([null, "Lee Linked " + tag, phone]);
   h = await historyOf(api, c.id);
@@ -708,7 +721,7 @@ test("Link to a customer…: a customer merged away meanwhile is refused in plai
   const kept = await makeCustomer(api, { name: "Dana Kept " + tag });
   const orderId = await apiSale(api, shop, { customerName: "Dana Duplicate " + tag, contact: "555-0108" });
   await ordersPage(page, shop);
-  await linkBtn(page, orderId).click();
+  await orderAction(page, actionCell(page, orderId), "Link to a customer…");
   const dlg = page.getByRole("dialog", { name: `Link order ${orderId} to a customer` });
   await expect(dlg.locator("#pcSearchNote")).toHaveText("1 customer found.");
   await dlg.locator("#pcSearchList button").first().click();
@@ -717,7 +730,7 @@ test("Link to a customer…: a customer merged away meanwhile is refused in plai
   await api("mergeCustomers", { fromId: gone.id, intoId: kept.id });
   await dlg.getByRole("button", { name: "Link", exact: true }).click();
   await expect(toast(page)).toContainText("Couldn't link the order: That customer was merged into another one. Open that one instead.");
-  await expect(linkBtn(page, orderId)).toBeVisible();
+  await expectAction(page, actionCell(page, orderId), "Link to a customer…");
   await expect(nameLink(page, orderId)).toHaveCount(0);
   expect((await orderOf(api, shop, orderId)).customerId).toBeNull();
 });
@@ -734,24 +747,24 @@ test("a voided order, and one whose every line is cancelled, offer neither Link 
   const looseCancel = await apiSale(api, shop, { customerName: "Walk In " + tag, contact: "555-0109" });
 
   await ordersPage(page, shop);
-  await expect(unlinkBtn(page, linkedVoid)).toBeVisible();
-  await expect(linkBtn(page, looseVoid)).toBeVisible();
-  await expect(unlinkBtn(page, linkedCancel)).toBeVisible();
-  await expect(linkBtn(page, looseCancel)).toBeVisible();
+  await expectAction(page, actionCell(page, linkedVoid), "Unlink customer");
+  await expectAction(page, actionCell(page, looseVoid), "Link to a customer…");
+  await expectAction(page, actionCell(page, linkedCancel), "Unlink customer");
+  await expectAction(page, actionCell(page, looseCancel), "Link to a customer…");
 
   // Cancel the only line of two of them.
   for (const id of [linkedCancel, looseCancel]) {
-    await orderRow(page, id).getByRole("button", { name: "Cancel", exact: true }).click();
+    await orderAction(page, actionCell(page, id), /^Cancel \d+ × /, "Cancel a line");   // its only line, from the ⋯ menu
     await page.locator(".confirm-modal #cmOk").click();
-    await expect(toast(page)).toContainText("Item canceled.");
+    await expect(toast(page)).toContainText("Item cancelled.");
     await expect(orderRow(page, id)).toHaveCount(0);
   }
   // Void the other two, through the page (reason, then the owner's password again).
   const owner = user("owner");
   for (const id of [linkedVoid, looseVoid]) {
-    await actionCell(page, id).getByRole("button", { name: "Void…" }).click();
-    await page.locator("#delReason").fill("Made by mistake in the e2e suite");
-    await page.locator("#delConfirm").click();
+    await orderAction(page, actionCell(page, id), "Void…");
+    await page.locator("#cmReason").fill("Made by mistake in the e2e suite");
+    await page.locator("#cmOk").click();
     const who = page.getByRole("dialog", { name: "Confirm it's you to void " + id });
     await who.getByLabel("Email").fill(owner.email);
     await who.getByLabel("Password").fill(owner.password);
@@ -763,8 +776,8 @@ test("a voided order, and one whose every line is cancelled, offer neither Link 
   await page.getByRole("checkbox", { name: "Include cancelled" }).check();
   for (const id of [linkedVoid, looseVoid, linkedCancel, looseCancel]) {
     await expect(orderRow(page, id)).toBeVisible();
-    await expect(linkBtn(page, id)).toHaveCount(0);
-    await expect(unlinkBtn(page, id)).toHaveCount(0);
+    await expectNoAction(page, actionCell(page, id), "Link to a customer…");
+    await expectNoAction(page, actionCell(page, id), "Unlink customer");
   }
   await expect(orderRow(page, linkedVoid)).toContainText("VOID");
   await expect(actionCell(page, linkedCancel)).toContainText("Cancelled");
@@ -772,14 +785,14 @@ test("a voided order, and one whose every line is cancelled, offer neither Link 
   await expect(nameLink(page, linkedVoid)).toHaveAttribute("href", "#/customers/" + c.id);
   await expect(nameLink(page, linkedCancel)).toHaveAttribute("href", "#/customers/" + c.id);
   await expect(nameLink(page, looseVoid)).toHaveCount(0);
-  await expect(unlinkBtn(page, kept)).toBeVisible();
+  await expectAction(page, actionCell(page, kept), "Unlink customer");
   // The same after a fresh load of the page.
   await ordersPage(page, shop);
   await page.getByRole("checkbox", { name: "Include cancelled" }).check();
   await expect(orderRow(page, linkedVoid)).toBeVisible();
   for (const id of [linkedVoid, looseVoid, linkedCancel, looseCancel]) {
-    await expect(linkBtn(page, id)).toHaveCount(0);
-    await expect(unlinkBtn(page, id)).toHaveCount(0);
+    await expectNoAction(page, actionCell(page, id), "Link to a customer…");
+    await expectNoAction(page, actionCell(page, id), "Unlink customer");
   }
 
   // The customer's page lists the voided order, marked, and leaves it out of the totals.
@@ -796,7 +809,7 @@ test("a voided order, and one whose every line is cancelled, offer neither Link 
   await historyRow(page, linkedVoid).getByRole("link", { name: linkedVoid, exact: true }).click();
   await expect(orderRow(page, linkedVoid)).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Include cancelled" })).toBeChecked();
-  await expect(unlinkBtn(page, linkedVoid)).toHaveCount(0);
+  await expectNoAction(page, actionCell(page, linkedVoid), "Unlink customer");
 });
 
 test("Production follows an order's customer link but can't link or unlink; Back office can", async ({ page, api, as }, testInfo) => {
@@ -811,8 +824,12 @@ test("Production follows an order's customer link but can't link or unlink; Back
   await ordersPage(pp, shop);
   await expect(nameLink(pp, linked)).toHaveAttribute("href", "#/customers/" + c.id);
   await expect(orderRow(pp, loose)).toContainText("Rory Roles " + tag);
-  await expect(actionCell(pp, linked).locator('[data-admin-action="unlinkOrderCustomer_"]')).toHaveCount(0);
-  await expect(actionCell(pp, loose).locator('[data-admin-action="linkOrderCustomer_"]')).toHaveCount(0);
+  for (const id of [linked, loose]) {
+    await expect(actionCell(pp, id).locator('[data-admin-action="unlinkOrderCustomer_"], [data-admin-action="linkOrderCustomer_"]')).toHaveCount(0);
+    const m = await openOrderMenu(pp, actionCell(pp, id));
+    await expect(m.locator('[data-admin-action="unlinkOrderCustomer_"], [data-admin-action="linkOrderCustomer_"]')).toHaveCount(0);
+    await pp.keyboard.press("Escape");
+  }
   // The link opens the record, without a New sale button (Production can't record a sale).
   await nameLink(pp, linked).click();
   await expect(pp.locator("#custPage h2.cust-name")).toHaveText(c.name);
@@ -836,7 +853,7 @@ test("Production follows an order's customer link but can't link or unlink; Back
   // Back office (Customers at Edit) links and unlinks through the page.
   const sp = await as("staff");
   await ordersPage(sp, shop);
-  await linkBtn(sp, loose).click();
+  await orderAction(sp, actionCell(sp, loose), "Link to a customer…");
   const dlg = sp.getByRole("dialog", { name: `Link order ${loose} to a customer` });
   await expect(dlg.locator("#pcSearchNote")).toHaveText("1 customer found.");
   await dlg.getByLabel("Customer", { exact: true }).press("Enter");
@@ -845,7 +862,7 @@ test("Production follows an order's customer link but can't link or unlink; Back
   await expect(toast(sp)).toContainText(`Order ${loose} linked to ${c.name}.`);
   await expect(nameLink(sp, loose)).toHaveAttribute("href", "#/customers/" + c.id);
   expect((await orderOf(api, shop, loose)).customerId).toBe(c.id);
-  await unlinkBtn(sp, linked).click();
+  await orderAction(sp, actionCell(sp, linked), "Unlink customer");
   await sp.locator(".confirm-modal").getByRole("button", { name: "Unlink", exact: true }).click();
   await expect(toast(sp)).toContainText(`Order ${linked} is no longer linked to a customer.`);
   expect((await orderOf(api, shop, linked)).customerId).toBeNull();
@@ -888,9 +905,9 @@ test("a role without Customers gets a plain name, no customer search on a sale a
     await expect(orderRow(cp, linked)).toContainText(c.name);
     await expect(nameLink(cp, linked)).toHaveCount(0);
     for (const id of [linked, loose]) {
-      await expect(actionCell(cp, id).getByRole("button", { name: "Edit items" })).toBeVisible();
-      await expect(linkBtn(cp, id)).toHaveCount(0);
-      await expect(unlinkBtn(cp, id)).toHaveCount(0);
+      await expectAction(cp, actionCell(cp, id), "Edit items");
+      await expectNoAction(cp, actionCell(cp, id), "Link to a customer…");
+      await expectNoAction(cp, actionCell(cp, id), "Unlink customer");
     }
     // The Local sale window has no Customer search; Customer info is as it always was.
     await cp.getByRole("button", { name: "+ Local sale" }).click();
@@ -961,9 +978,9 @@ test("the server on an order's customer: Customers at Edit also needs Orders to 
   r = await owner("setOrderCustomer", { org: shop.orgId, orderId: loose, customerId: "abc" });
   expect([r.status, r.data.message]).toEqual([400, "That customer isn't valid. Pick one from the list."]);
   r = await owner("setOrderCustomer", { org: shop.orgId, orderId: loose, customerId: 987654321 });
-  expect([r.status, r.data.message]).toEqual([404, "Customer not found"]);
+  expect([r.status, r.data.message]).toEqual([404, "That customer wasn't found."]);
   r = await owner("setOrderCustomer", { org: shop.orgId, orderId: "", customerId: c.id });
-  expect([r.status, r.data.message]).toEqual([400, "Invalid order ID"]);
+  expect([r.status, r.data.message]).toEqual([400, "That isn't an order number."]);
   expect((await orderOf(api, shop, loose)).customerId).toBeNull();
   // An archived customer can still be given an order.
   await api("setCustomerArchived", { id: c.id, archived: true });

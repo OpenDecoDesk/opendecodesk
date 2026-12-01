@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { test, expect, openAdmin, toast, uniq, slug, pngBytes, waitIdle } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, slug, pngBytes, waitIdle, confirmDialog } from "../fixtures.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
 const csvText = (rows) => rows.map(r => r.map(v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(",")).join("\r\n") + "\r\n";
@@ -331,6 +331,7 @@ test("a vendor file the import can't use says why; no vendor, or Cancel at eithe
   await rev.getByRole("checkbox", { name: b, exact: true }).uncheck();
   await expect(rev.getByRole("button", { name: "Create / apply (1)" })).toBeEnabled();
   await rev.getByRole("button", { name: "Cancel" }).click();
+  await confirmDialog(page, "Discard");   // styles were unticked: Cancel asks before throwing that away
   await expect(rev).toHaveCount(0);
   await waitIdle(page);
   expect(await blanksWithSku(api, a)).toHaveLength(0);

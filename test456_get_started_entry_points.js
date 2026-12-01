@@ -49,7 +49,7 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
     "const sendOrderReceivedEmail = async () => false, sendPaymentConfirmedEmail = async () => false, sendCancellationEmail = async () => false, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false, sendShippedEmail = async () => false, sendInvoiceEmail = async () => false;\n" +
     "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({ configured: false }), ensureWorkerHostname = async () => ({ steps: [] });\n" +
     dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
-  const lib = new Function(dbSrc + "\nreturn { setupWizardFresh_, FEATURES };")();
+  const lib = new Function(dbSrc + "\nreturn { setupWizardFresh_, FEATURES, normalizeFeatures };")();
   const srv = async (body, role = "admin") => {
     globalThis.__srvRole = role;
     try {
@@ -72,6 +72,27 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
   putSetting("features", { quotes: false });
   ok("Features saved once: not new any more", (await srv({ action: "getSetupWizard" })).body.fresh === false);
   dropSetting("features");
+  // The desktop program saves the internet-only switches off at every start (functions/_lib/desktop.js): that alone
+  // isn't the owner setting up, so a new desktop install still opens the setup questions.
+  const desktopOff = { storefront: false, digital: false, shipping: false, designVerification: false };
+  putSetting("features", desktopOff);
+  ok("the web edition: Features saved, even only those off, is not new", (await srv({ action: "getSetupWizard" })).body.fresh === false);
+  const desk = { autoOff: ["storefront", "digital", "shipping", "designVerification"] };
+  ok("the desktop edition: only the switches its start-up step saves off — still new", (await lib.setupWizardFresh_(d1, desk)) === true);
+  putSetting("features", { ...lib.normalizeFeatures(desktopOff) });
+  ok("…saved in full (every switch written out, as setFeatures does) — still new", (await lib.setupWizardFresh_(d1, desk)) === true);
+  putSetting("features", { ...desktopOff, quotes: false });
+  ok("…but any other switch changed by the owner: not new", (await lib.setupWizardFresh_(d1, desk)) === false);
+  putSetting("features", { ...desktopOff, timeClock: true });
+  ok("…an off-unless-ticked switch ticked: not new either", (await lib.setupWizardFresh_(d1, desk)) === false);
+  putSetting("features", "not json");
+  ok("…and a value that can't be read: not new (no redirect on a doubt)", (await lib.setupWizardFresh_(d1, desk)) === false);
+  dropSetting("features");
+  const srcOrders = read("functions/api/orders.js");
+  ok("orders.js asks with the desktop list only on the desktop edition", /setupWizardFresh_\(env\.DB, \{ autoOff: isDesktopEdition\(env\) \? DESKTOP_AUTO_OFF_FEATURES : \[\] \}\)/.test(srcOrders));
+  const hc = read("functions/_lib/hostConfig.js"), m = /DESKTOP_AUTO_OFF_FEATURES = (\[[^\]]*\])/.exec(hc), list = m ? JSON.parse(m[1]) : [];
+  ok("…and that list covers every switch desktopLockedFeatures can save off", ["storefront", "digital", "shipping", "designVerification"].every(k => list.includes(k)) &&
+    (/return \[([^\]]*)\]/.exec(hc.slice(hc.indexOf("export function desktopLockedFeatures"))) || [, ""])[1].match(/"(\w+)"/g).map(x => x.replace(/"/g, "")).every(k => list.includes(k)));
   putSetting("setupWizard", { v: 1, dismissedAt: "2026-11-02T06:00:00.000Z", created: {} });
   r = await srv({ action: "getSetupWizard" });
   ok("the setup questions skipped once: not new, and the state comes back", r.body.fresh === false && r.body.state && r.body.state.dismissedAt === "2026-11-02T06:00:00.000Z");

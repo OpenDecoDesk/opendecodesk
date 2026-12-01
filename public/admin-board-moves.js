@@ -393,7 +393,7 @@
         const windows = modalCount();
         let res;
         try { res = await n.hop.run(orgId, orderId, s); }
-        catch (e) { showToast((e && e.message) || "Couldn't do that.", true); break; }
+        catch (e) { showToast("Couldn't do that: " + ((e && e.message) || "unknown error"), true); break; }
         if (res === "already") { const msg = "Already done by someone else — order " + orderId + " is drawn as it is now."; showToast(msg); api.announce(msg); break; }
         await settled(windows);
         const after = await readRow(orgId, orderId);
@@ -405,7 +405,7 @@
         if (after.step !== n.step) break;   // it went somewhere else than planned: stop and show where
       }
     } catch (e) {
-      showToast((e && e.message) || "Couldn't move it.", true);
+      showToast("Couldn't move it: " + ((e && e.message) || "unknown error"), true);
     } finally {
       running.delete(k);
       if (B()) {
@@ -452,7 +452,7 @@
       else await undoCall(orgId, orderId, m.kind);
       myMoves.delete(k);
     } catch (e) {
-      showToast((e && e.message) || "Couldn't take it back.", true);
+      showToast("Couldn't take it back: " + ((e && e.message) || "unknown error"), true);
     } finally {
       running.delete(k);
       if (B()) { B().setPending(orgId, orderId, null); try { await B().refresh([[orgId, orderId]]); } catch (e) { /* drawn later */ } }
@@ -728,11 +728,15 @@
   function closeMenus(refocus) {
     document.querySelectorAll(".bd-menu").forEach(m => m.remove());
     document.removeEventListener("pointerdown", outsideMenu, true);
-    const card = refocus && menuFor && B() ? B().cardEl(menuFor.orgId, menuFor.orderId) : null;
+    // Opened from the Orders list (openListMenu): focus goes back to its ⋯ button; on the board, to the card.
+    const back = !refocus || !menuFor ? null : menuFor.anchor ? (menuFor.anchor.isConnected ? menuFor.anchor : null) : B() ? B().cardEl(menuFor.orgId, menuFor.orderId) : null;
     menuFor = null;
-    if (card && !modalCount()) card.focus({ preventScroll: true });
+    if (back && !modalCount()) back.focus({ preventScroll: true });
   }
-  function outsideMenu(e) { if (!e.target.closest || !e.target.closest(".bd-menu")) closeMenus(false); }
+  function outsideMenu(e) {
+    if (menuFor && menuFor.anchor && menuFor.anchor.contains(e.target)) return;   // its own ⋯: the click closes it (openListMenu)
+    if (!e.target.closest || !e.target.closest(".bd-menu")) closeMenus(false);
+  }
   function itemHtml(it, orgId, orderId) {
     if (it.sep) return `<div class="bd-menu-sep" role="separator"></div>`;
     const cls = "bd-menu-item" + (it.danger ? " bd-menu-danger" : "");
@@ -837,7 +841,7 @@
     catch (e) {
       if (!m.isConnected) return;
       closeMenus(false);
-      showToast((e && e.message) || "Couldn't read the order.", true);
+      showToast("Couldn't read the order: " + ((e && e.message) || "unknown error"), true);
       api.fallbackMenu(card, anchor || card.querySelector("[data-board-more]"));
       return;
     }
@@ -850,8 +854,11 @@
     const first = btns(m).find(b => !b.hasAttribute("data-bd-off")) || btns(m)[0];
     if (first) first.focus();
   }
-  function menuItems(orgId, orderId, row, fo) {
+  // opts.list: the menu for the Orders list (openListMenu) — no Move to, Undo or Run order (the board's), no "Open in
+  // Orders list" (it's there), and each step item runs the step as the list did (setOrderStage_), not a board move.
+  function menuItems(orgId, orderId, row, fo, opts) {
     const api = B();
+    const listMode = !!(opts && opts.list);
     const org = orgOf(orgId);
     let list = [];
     try { list = orderActionList_(org, fo, false); } catch (e) { console.error("Board menu:", e); list = []; }
@@ -862,7 +869,9 @@
       if (!a || !a.act || (a.need && !adminPermOk_(a.need))) continue;
       if (a.act === "setOrderStage_") {
         const st = a.data.stage;
-        groups.steps.push(a.enabled ? { label: a.label, fn: () => doMove(orgId, orderId, null, { hopId: st, menu: true }) } : { label: a.label, why: a.why || "Not yet" });
+        groups.steps.push(!a.enabled ? { label: a.label, why: a.why || "Not yet" }
+          : listMode ? { label: a.label, act: a.act, data: a.data, title: a.title }
+          : { label: a.label, fn: () => doMove(orgId, orderId, null, { hopId: st, menu: true }) });
         continue;
       }
       if (a.act === "cancelLineItem") { cancels.push({ label: a.label, act: a.act, data: a.data, danger: true }); continue; }
@@ -893,18 +902,37 @@
       groups.move.push({ label: "Move to", sub: yes.concat(yes.length && no.length ? [{ sep: true }] : [], no.length ? no : yes.length ? [] : [{ label: "Nowhere from here", why: HELD_BY[row.step] || " " }]) });
     }
     // Steps: the Run order for a card that's there, and taking back your own step.
-    if (row && ["readyToRun", "inProduction"].includes(row.step) && api.canRunOrder()) groups.steps.push({ label: "Open in Run order", fn: () => api.openInRunOrder(orgId, orderId) });
-    const own = mine(orgId, orderId);
+    if (row && api && ["readyToRun", "inProduction"].includes(row.step) && api.canRunOrder()) groups.steps.push({ label: "Open in Run order", fn: () => api.openInRunOrder(orgId, orderId) });
+    const own = listMode ? null : mine(orgId, orderId);
     if (own) groups.steps.unshift({ label: "Undo: " + (own.kind === "pod" ? "pay on delivery" : lower1(STAGE_WORDS[own.kind] || own.kind)), fn: () => runUndo(orgId, orderId) });
-    groups.order.unshift({ label: "Open in Orders list", fn: () => api.openOrder(orgId, orderId) });
+    if (!listMode) groups.order.unshift({ label: "Open in Orders list", fn: () => api.openOrder(orgId, orderId) });
     groups.order.push({ label: "Copy order #", fn: () => {
-      try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId), () => showToast("Couldn't copy.", true)); } catch (e) { showToast("Couldn't copy.", true); }
+      try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId + "."), () => showToast("Couldn't copy.", true)); } catch (e) { showToast("Couldn't copy.", true); }
     } });
     if (refunds.length) groups.danger.unshift({ label: "Record a refund", sub: refunds });
     if (cancels.length) groups.danger.unshift({ label: "Cancel a line", sub: cancels, danger: true });
     const out = [];
     GROUPS.forEach(g => { if (!groups[g].length) return; if (out.length) out.push({ sep: true }); out.push(...groups[g]); });
     return out;
+  }
+
+  // The same menu for one row of the Orders list (admin.js openOrderMenu_, the row's ⋯ button): built from the order as the
+  // list holds it (fo, already in full), opened under the button, and focus goes back to it when it closes.
+  function openListMenu(anchor, orgId, orderId, fo) {
+    if (!anchor || !fo) return;
+    if (menuFor && menuFor.anchor === anchor) { closeMenus(true); return; }   // a second press on ⋯ closes it
+    closeMenus(false);
+    menuFns = []; menuFor = { orgId, orderId, anchor }; menuAt = Date.now();
+    const sheet = typeof adminIsMobile_ === "function" && adminIsMobile_();
+    const m = menuEl(menuItems(orgId, orderId, null, fo, { list: true }), orgId, orderId, "Order " + orderId, sheet);
+    const r = anchor.getBoundingClientRect();
+    place(m, r.right, r.bottom + 4, true);
+    anchor.setAttribute("aria-expanded", "true");
+    const off = () => anchor.setAttribute("aria-expanded", "false");
+    new MutationObserver((_, obs) => { if (!m.isConnected) { off(); obs.disconnect(); } }).observe(document.body, { childList: true });
+    setTimeout(() => document.addEventListener("pointerdown", outsideMenu, true), 0);
+    const first = btns(m).find(b => !b.hasAttribute("data-bd-off")) || btns(m)[0];
+    if (first) first.focus();
   }
 
   // ---- Hooks into the board page ---------------------------------------------------------------------------------------
@@ -921,5 +949,5 @@
   window.addEventListener("hashchange", () => { if (!B() || !B().showing()) { if (drag) endDrag(true); if (kb) cancelKb(true); closeMenus(false); closeUndoToast(); } });
   window.addEventListener("resize", () => closeMenus(false));
   // For the page's own use and tests: where a card may go, and moving it.
-  window.__boardMoves = { targets: (row, fo) => targets(row, fo), stepOf, doMove, runUndo, ensureFull, openMenu, menuItems };
+  window.__boardMoves = { targets: (row, fo) => targets(row, fo), stepOf, doMove, runUndo, ensureFull, openMenu, menuItems, openListMenu };
 })();

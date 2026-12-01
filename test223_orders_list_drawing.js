@@ -78,7 +78,7 @@ const wait = async (fn, n = 400) => { for (let i = 0; i < n && !fn(); i++) await
   const note = () => (d.querySelector("#adminPanel .admin-note button[data-admin-action='ordersShowMore_']") || {}).parentElement;
   ok("…the note says so, with Show 19 more, and that Select all ticks only those shown", !!note() && /Showing the 300 most recent of 319 matching orders/.test(note().textContent) &&
     /Show 19 more/.test(note().textContent) && /Select all.{0,3} ticks only the orders shown/.test(note().textContent));
-  ok("the totals still cover all 319 ($6380.00)", /\$6380\.00 active total/.test(summary()));
+  ok("the totals still cover all 319 ($6,380.00)", /\$6,380\.00 active total/.test(summary()));
   const tick = d.querySelector('.order-select[data-order="A005"]'); tick.checked = true; tick.dispatchEvent(new w.Event("change"));
   sent.length = 0;
   await w.ordersShowMore_();
@@ -144,7 +144,7 @@ const wait = async (fn, n = 400) => { for (let i = 0; i < n && !fn(); i++) await
   ok("…it leaves the list; still 300 drawn, the next one (A301) now among them; the rest are the same rows",
     !d.querySelector('tr[data-order="A005"]') && drawn() === 300 && !!d.querySelector('tr[data-order="A301"]') && d.querySelector('tr[data-order="A010"]') === a010 &&
     d.querySelector("#adminPanel tbody") === tbody);
-  ok("…the note and the totals follow (318 matching)", /of 318 matching/.test(capText()) && /^318 orders/.test(summary()) && /\$6360\.00 active total/.test(summary()));
+  ok("…the note and the totals follow (318 matching)", /of 318 matching/.test(capText()) && /^318 orders/.test(summary()) && /\$6,360\.00 active total/.test(summary()));
   // A new order (a Local sale) goes in at the top; the last one drawn drops below the line.
   await lib.insertOrder(d1, { orderId: "A900", orgId: "acme", customerName: "Walk-in", contact: "walkin@example.com", placedAt: new Date().toISOString() },
     [{ productId: "cap", name: "Cap", type: "cap", size: "OSFA", qty: 1, unitPrice: 20 }]);

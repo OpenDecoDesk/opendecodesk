@@ -1,8 +1,8 @@
 // Orders → Board → ⚙ Views (phase 12, migrations/0124; public/admin-board-views.js, functions/api/orders.js
 // listBoardViews / saveBoardView / setBoardViewRoles / resetBoardView / deleteBoardView), in a real browser:
-//   - the owner makes a view through the window: ＋ New, the checks that stop a Save (no name, a column with no step, a
+//   - the owner makes a view through the window: + New, the checks that stop a Save (no name, a column with no step, a
 //     limit out of range) and the warnings that don't (steps on no column, a step an earlier column takes), two
-//     columns (＋ Add column, ▼ / ▲ to reorder), Rows by Shop, the Shops it starts filtered to, the counts of the
+//     columns (+ Add column, ▼ / ▲ to reorder), Rows by Shop, the Shops it starts filtered to, the counts of the
 //     loaded orders per column, "Add view"; the server keeps what was sent.
 //   - Roles: Back office is given the view as its default ("now: Back office" before), Save roles; the server moves
 //     Back office's default off its built-in view. Users → Roles → Back office → "Board views…" opens on that view's
@@ -187,7 +187,7 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   await expect(item(page, "Back office")).toContainText("Opens first for Back office");
   await expect(item(page, "Production")).toContainText("Opens first for Production");
 
-  // ＋ New: a draft named "New view" (selected, to type over) with one column and no step.
+  // + New: a draft named "New view" (selected, to type over) with one column and no step.
   await btn(page, "new").click();
   const name = win(page).locator('input[data-bv="name"]');
   await expect(name).toHaveValue("New view");
@@ -239,7 +239,7 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   // shops, not missing from its columns (they were counted as missing before the fix).
   await expect(preview(page).locator(".bv-warn", { hasText: "on this view right now" })).toHaveText("1 open order isn't on this view right now.");
 
-  // A second column: ＋ Add column puts the cursor on its name.
+  // A second column: + Add column puts the cursor on its name.
   await btn(page, "add").click();
   await expect(label(page, 1)).toHaveValue("New column");
   await expect(label(page, 1)).toBeFocused();
@@ -250,9 +250,9 @@ test("a new view through ⚙ Views: the checks, the warnings, two columns, Rows 
   await expect(preview(page).locator(".bv-ok")).toHaveText("Every open order is on this view.");
   // A step an earlier column already takes never reaches a later one: a warning, gone once unticked.
   await step(page, 1, "unpaid").check();
-  await expect(preview(page)).toContainText("“Paid, to make” gets no Not paid orders: “To be paid” comes first.");
+  await expect(preview(page)).toContainText("“Paid, to make” gets no Unpaid orders: “To be paid” comes first.");
   await step(page, 1, "unpaid").uncheck();
-  await expect(preview(page)).not.toContainText("gets no Not paid orders");
+  await expect(preview(page)).not.toContainText("gets no Unpaid orders");
 
   // ▼ and ▲ swap the columns (the first has no ▲, the last no ▼).
   await expect(btn(page, "up").first()).toBeDisabled();
@@ -450,7 +450,7 @@ test("Back office's built-in view changed, then Reset to default: back as it shi
   await expect(btn(page, "delete")).toHaveCount(0);
   const renamed = "Back office desk";
   await win(page).locator('input[data-bv="name"]').fill(renamed);
-  await expect(label(page, 0)).toHaveValue("Not paid");
+  await expect(label(page, 0)).toHaveValue("Unpaid");
   await limit(page, 0).fill("1");
   await btn(page, "save").click();
   await expect(toast(page)).toContainText("View saved.");
@@ -508,7 +508,7 @@ test("the made view deleted: gone, and Back office opens on its built-in view ag
   const staff = await asRole(as, "staff");
   await openBoard(staff);
   await expect(staff.locator("#bdView option:checked")).toHaveText("Back office");
-  await expect(head(staff, "not-paid").locator(".bd-col-label")).toHaveText("Not paid");
+  await expect(head(staff, "not-paid").locator(".bd-col-label")).toHaveText("Unpaid");
 });
 
 test("who has ⚙ Views: not Production or Back office (Read); a Manager (Full) has it with Roles", async ({ as }) => {

@@ -168,7 +168,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     const s = { features: { production: false }, machine: { showDeleteButton: false } };
     const before = snapshot();
     const r = await call({ action: "saveGlobalSettingsAll", settings: s });
-    ok("switching Production off while saving its Machine Files setting is refused, and Production stays on", r.status === 403 && r.body.section === "Machine settings" && r.body.feature === "production" &&
+    ok("switching Production off while saving its Machine files setting is refused, and Production stays on", r.status === 403 && r.body.section === "Machine settings" && r.body.feature === "production" &&
       snapshot() === before && (await api.lib.getFeatures(d1)).production === true);
     await call({ action: "updateFeatures", features: { production: false } });
     const r2 = await call({ action: "saveGlobalSettingsAll", settings: { features: { production: true }, machine: { showDeleteButton: false } } });
@@ -239,7 +239,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     r = await call({ action: "updateSalesTaxSettings", ratePercent: 6, jurisdiction: "pa" });
     ok("updateSalesTaxSettings", r.status === 200 && r.body.salesTax.rateBps === 600 && r.body.salesTax.jurisdiction === "PA" && Array.isArray(r.body.belowTarget));
     r = await call({ action: "updateSalesTaxSettings", ratePercent: 6, jurisdiction: "Penn" });
-    ok("…and its refusal", r.status === 400 && r.body.message === "Jurisdiction must be a 2-letter state code");
+    ok("…and its refusal", r.status === 400 && r.body.message === "The state must be a 2-letter state code, like NY.");
     r = await call({ action: "updateAccountingSettings", saleDate: "shipped" });
     ok("updateAccountingSettings", r.status === 200 && (await L.getAccountingSettings(d1)).saleDate === "shipped");
     r = await call({ action: "updateAccountingSettings", saleDate: "never" });

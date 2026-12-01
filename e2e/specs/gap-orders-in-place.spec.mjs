@@ -11,7 +11,7 @@
 // Every /api/orders POST the page sends is recorded (page.on("request")) and the actions read from its body. Every
 // test makes its own shops and orders and only looks at those: other specs use the same install at the same time.
 import crypto from "node:crypto";
-import { test, expect, openAdmin, toast, uniq, user, ADMIN, waitIdle } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, user, ADMIN, waitIdle, orderAction, openOrderMenu, orderMenu, balanceLine, bulkAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -23,8 +23,31 @@ const ordersPage = async (page, shop) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-const stageSelect = (page, orderId) => actionCell(page, orderId).locator("select");
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// The fulfillment steps, as items of the order's ⋯ menu ("Mark blank ordered" … "Mark delivered", "Use blanks from stock").
+const STEP = /^(Mark (blank|digitizing|design|manufactured|QA|ready|shipped|delivered|picked)|Use blanks|Pulled from stock)/;
+// The order's ⋯ menu offers its steps.
+const expectSteps = async (page, scope) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name: STEP }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 const tickBox = (page, orderId) => page.getByRole("checkbox", { name: "Select order " + orderId });
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
@@ -72,13 +95,13 @@ test("a discount that settles a part-paid order shows it Paid at once, without M
   const id = await unpaidOrder(api, shop);
   const other = await unpaidOrder(api, shop);
   await ordersPage(page, shop);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$20.00");
-  await expect(orderRow(page, id).locator("td[data-paid-td]")).toHaveText("Unpaid");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$20.00 due");
+  await expect(orderRow(page, id).locator("[data-paid-td]")).toHaveText("Unpaid");
   const sent = recordOrders(page);
   await markRow(page, other);
 
   // $16 by cash: less than the balance, kept as a partial payment.
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await pm.locator("#pmAmount").fill("16");
   await pm.locator("#pmMethod").selectOption("cash");
@@ -86,8 +109,8 @@ test("a discount that settles a part-paid order shows it Paid at once, without M
   await page.locator("#balPartial").click();
   await expect(toast(page)).toContainText("Payment recorded.");
   await expect(page.locator("#pmContent")).toContainText(/Balance due\s*\$4\.00/);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$4.00");
-  await expect(orderRow(page, id).locator("td[data-paid-td]")).toHaveText("Unpaid");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$4.00 due");
+  await expect(orderRow(page, id).locator("[data-paid-td]")).toHaveText("Unpaid");
 
   // A $4 discount settles it: the row says Paid within a few seconds, with the window still open.
   await page.locator("#pmContent #pmDiscountAmount").fill("4");
@@ -95,24 +118,24 @@ test("a discount that settles a part-paid order shows it Paid at once, without M
   await page.locator("#pmContent #pmSaveDiscount").click();
   await expect(toast(page)).toContainText("Discount applied.");
   await expect(page.locator("#pmContent")).toContainText(/Balance due\s*Settled ✓/);
-  await expect(orderRow(page, id).locator("td[data-paid-td]")).toHaveText("Paid", { timeout: 3000 });
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("Settled");
+  await expect(orderRow(page, id).locator("[data-paid-td]")).toHaveText("Paid", { timeout: 3000 });
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
   await page.locator("#pmCloseBottom").click();
   await expect(page.locator("#pmContent")).toHaveCount(0);
-  await expect(actionCell(page, id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
-  await expect(stageSelect(page, id)).toBeVisible();
+  await expectNoAction(page, actionCell(page, id), "Mark as paid");
+  await expectSteps(page, actionCell(page, id));
   // The other order wasn't touched; the list wasn't reloaded.
   await waitIdle(page);
   expect(actionsOf(sent)).toEqual(expect.arrayContaining(["addPayment", "setDiscount"]));
   expect(actionsOf(sent)).not.toContain("getOrders");
   await expectRowKept(page, other);
-  await expect(orderRow(page, other).locator("td[data-paid-td]")).toHaveText("Unpaid");
+  await expect(orderRow(page, other).locator("[data-paid-td]")).toHaveText("Unpaid");
   // The server agrees, and a fresh load shows the same.
   const saved = (await api("getOrders", { org: shop.orgId })).orders.find(o => o.orderId === id);
   expect(saved.paid).toBe(true);
   await ordersPage(page, shop);
-  await expect(orderRow(page, id).locator("td[data-paid-td]")).toHaveText("Paid");
-  await expect(actionCell(page, id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
+  await expect(orderRow(page, id).locator("[data-paid-td]")).toHaveText("Paid");
+  await expectNoAction(page, actionCell(page, id), "Mark as paid");
 });
 
 // ---- (b) ticks and totals -----------------------------------------------------------------------------------
@@ -127,10 +150,10 @@ test("Mark as paid on a ticked order keeps both ticks and the bulk bar's count, 
   const sent = recordOrders(page);
   await markRow(page, b);
 
-  await actionCell(page, a).getByRole("button", { name: "Mark as paid" }).click();
+  await orderAction(page, actionCell(page, a), "Mark as paid");
   await confirmOk(page);
-  await expect(orderRow(page, a).locator("td[data-paid-td]")).toHaveText("Paid");
-  await expect(actionCell(page, a).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
+  await expect(orderRow(page, a).locator("[data-paid-td]")).toHaveText("Paid");
+  await expectNoAction(page, actionCell(page, a), "Mark as paid");
   await askedForOnly(page, sent, shop, a);
   expect(actionsOf(sent)).toContain("markPaidManual");
   // The redrawn order is still ticked, the other one too, and the bar still counts both.
@@ -142,11 +165,11 @@ test("Mark as paid on a ticked order keeps both ticks and the bulk bar's count, 
   await expectRowKept(page, b);
   // A bulk action still acts on both: due date for the two ticked orders.
   const due = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-  await page.locator("#bulkBar").getByRole("button", { name: "⏱ Set due date" }).click();
+  await bulkAction(page, "More", "Set due date…");
   await page.locator("#bulkDueInput").fill(due);
   await page.locator("#bulkDueInput").locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
   const shown = new Date(due + "T00:00:00").toLocaleDateString("en-US");
-  for (const id of [a, b]) await expect(orderRow(page, id).locator("td[data-due-td]")).toContainText(shown);
+  for (const id of [a, b]) await expect(orderRow(page, id).locator("[data-due-td]")).toContainText(shown);
 });
 
 test("voiding one of two outstanding orders updates the outstanding count and the summary without reloading the list", async ({ page, api }) => {
@@ -162,9 +185,9 @@ test("voiding one of two outstanding orders updates the outstanding count and th
   const sent = recordOrders(page);
   await markRow(page, keep);
 
-  await actionCell(page, gone).getByRole("button", { name: "Void…" }).click();
-  await page.locator("#delReason").fill("Entered twice by the e2e suite");
-  await page.locator("#delConfirm").click();
+  await orderAction(page, actionCell(page, gone), "Void…");
+  await page.locator("#cmReason").fill("Entered twice by the e2e suite");
+  await page.locator("#cmOk").click();
   const who = page.getByRole("dialog", { name: "Confirm it's you to void " + gone });
   const owner = user("owner");
   await who.getByLabel("Email").fill(owner.email);
@@ -210,7 +233,7 @@ test("getOrdersByIds answers only the named shop's orders, and refuses more than
   expect(hundred.orders.map(o => o.orderId)).toEqual([idA]);
   const tooMany = await api("getOrdersByIds", { org: shopA.orgId, orderIds: ids(101) }, { allowError: true, withStatus: true });
   expect(tooMany.status).toBe(400);
-  expect(tooMany.data.message).toMatch(/max 100/);
+  expect(tooMany.data.message).toMatch(/up to 100\b/);
   // The same id twice counts once.
   const repeated = await api("getOrdersByIds", { org: shopA.orgId, orderIds: [...ids(100), idA] });
   expect(repeated.orders.map(o => o.orderId)).toEqual([idA]);
@@ -232,7 +255,7 @@ test("stage steps redraw only that order: a blank step asks for it alone, a late
   await markRow(page, other);
 
   // Blank ordered: per line and rolled up, so the order is read back — that order alone.
-  await stageSelect(page, id).selectOption({ label: "blank ordered" });
+  await orderAction(page, actionCell(page, id), "Mark blank ordered");
   const form = page.locator("#blankOrderForm");
   await form.locator("#blankVendorSelect").selectOption({ label: vendor });
   await form.getByRole("button", { name: "Mark blank ordered" }).click();
@@ -244,7 +267,7 @@ test("stage steps redraw only that order: a blank step asks for it alone, a late
 
   // Blank received: the same.
   sent.length = 0;
-  await stageSelect(page, id).selectOption({ label: "blank received" });
+  await orderAction(page, actionCell(page, id), "Mark blank received");
   await page.locator("#brConfirm").click();
   await expect(page.locator("#brConfirm")).toHaveCount(0);
   await expect(stageCell(page, id, "blankReceivedAt")).toContainText(/\d/);
@@ -253,7 +276,7 @@ test("stage steps redraw only that order: a blank step asks for it alone, a late
 
   // Digitizing complete: the reply's time is drawn into the row as it is; the step is the only request.
   sent.length = 0;
-  await stageSelect(page, id).selectOption({ label: "digitizing complete" });
+  await orderAction(page, actionCell(page, id), "Mark digitizing complete");
   await confirmOk(page);
   await expect(stageCell(page, id, "digitizingCompleteAt")).toContainText(/\d/);
   await waitIdle(page);
@@ -266,29 +289,29 @@ test("Edit items and cancelling a line each ask for that order alone and leave t
   const id = await unpaidOrder(api, shop, { items: [[0, 1], [1, 1]] });
   const other = await unpaidOrder(api, shop);
   await ordersPage(page, shop);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$35.00");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$35.00 due");
   const sent = recordOrders(page);
   await markRow(page, other);
 
   // Edit items: two Tees instead of one.
-  await actionCell(page, id).getByRole("button", { name: "Edit items" }).click();
+  await orderAction(page, actionCell(page, id), "Edit items");
   const tee = page.locator("#editOrderRows tr", { has: page.locator("select[data-field=productId] option:checked", { hasText: "Sample Tee" }) });
   await tee.locator("input[data-field=qty]").fill("2");
   await tee.locator("input[data-field=qty]").press("Tab");
   await expect(page.locator("#editOrderNewTotal")).toHaveText("$55.00");
   await page.locator("#editOrderSave").click();
   await expect(page.locator("#editOrderSave")).toHaveCount(0);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$55.00");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$55.00 due");
   await askedForOnly(page, sent, shop, id);
   expect(actionsOf(sent)).toContain("editOrder");
   await expectRowKept(page, other);
 
   // Cancel the Cap line.
   sent.length = 0;
-  await page.locator(`tr[data-order="${id}"]`, { hasText: "Sample Cap" }).getByRole("button", { name: "Cancel", exact: true }).click();
+  await orderAction(page, actionCell(page, id), "Cancel 1 × Sample Cap", "Cancel a line");
   await page.locator(".confirm-modal #cmOk").click();
-  await expect(toast(page)).toContainText("Item canceled.");
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$40.00");
+  await expect(toast(page)).toContainText("Item cancelled.");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$40.00 due");
   await askedForOnly(page, sent, shop, id);
   expect(actionsOf(sent)).toContain("cancelLineItem");
   await expectRowKept(page, other);
@@ -316,7 +339,7 @@ test("Local sale: the new order is asked for alone and drawn as the first row, a
   const newId = (await toast(page).textContent()).match(/Local sale recorded — (\S+)/)[1];
   await expect(page.locator("tr[data-order]").first()).toHaveAttribute("data-order", newId);
   await expect(orderRow(page, newId)).toContainText(customer);
-  await expect(orderRow(page, newId).locator("td[data-paid-td]")).toHaveText("Paid");
+  await expect(orderRow(page, newId).locator("[data-paid-td]")).toHaveText("Paid");
   await askedForOnly(page, sent, shop, newId);
   expect(actionsOf(sent).filter(a => a === "createLocalSale").length).toBe(1);
   for (const id of older) await expectRowKept(page, id);
@@ -337,10 +360,10 @@ test("on All shops, Mark as paid asks for that one order of its shop and reloads
   const sent = recordOrders(page);
   await markRow(page, other);
 
-  await actionCell(page, id).getByRole("button", { name: "Mark as paid" }).click();
+  await orderAction(page, actionCell(page, id), "Mark as paid");
   await confirmOk(page);
-  await expect(orderRow(page, id).locator("td[data-paid-td]")).toHaveText("Paid");
-  await expect(actionCell(page, id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
+  await expect(orderRow(page, id).locator("[data-paid-td]")).toHaveText("Paid");
+  await expectNoAction(page, actionCell(page, id), "Mark as paid");
   await askedForOnly(page, sent, shop, id);
   await expectRowKept(page, other);
   await expect(page).toHaveURL(/#orders\/all$/);

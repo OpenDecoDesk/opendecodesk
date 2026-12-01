@@ -5,7 +5,7 @@
 //   out, so the page asked for $21.20 where the order owed $31.80: functions/_lib/db.js insertOrder,
 //   public/storefront.js placeOrder.)
 // - An order whose line carries a transfer, marked Manufactured from the Orders screen's stage list: the transfer
-//   leaves stock and its cost reaches the line. (Only Run Order's last piece used it: db.js consumeBlanksForOrder.)
+//   leaves stock and its cost reaches the line. (Only Run order's last piece used it: db.js consumeBlanksForOrder.)
 // - Record order sent twice with the same key — the retry after a dropped answer — goes into stock once
 //   (migrations/0107; functions/api/orders.js receiveBlankOrder). At the API: the page can't lose an answer on purpose.
 //
@@ -18,7 +18,7 @@
 // (it wasn't taxed on top), and the customer orders again.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, openAdmin, shopUrl, slug, uniq, ADMIN } from "../fixtures.mjs";
+import { test, expect, openAdmin, shopUrl, slug, uniq, ADMIN, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { STATE_DIR } from "../lib/install.mjs";
 
@@ -30,8 +30,8 @@ const ordersPage = async (page, shop) => {
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
-const stageSelect = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]").locator("select");
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
   await expect(ok).toBeVisible();
@@ -139,8 +139,8 @@ test("Manufactured from the Orders screen's stage list takes the line's transfer
   await api("setFulfillmentStage", { org: shop.orgId, orderId, stage: "designApproved" }, { allowError: true });
 
   await ordersPage(page, shop);
-  await expect(stageSelect(page, orderId).locator("option", { hasText: /^manufactured$/ })).toHaveCount(1);
-  await stageSelect(page, orderId).selectOption({ label: "manufactured" });
+  // Mark manufactured: the row's button (the next step) or its item on the ⋯ menu.
+  await orderAction(page, actionCell(page, orderId), "Mark manufactured");
   await confirmOk(page);
   await expect(stageCell(page, orderId, "manufacturedAt")).toContainText(/\d/);
 

@@ -109,16 +109,16 @@ const T = (d) => `2026-10-${String(d).padStart(2, "0")}T15:00:00.000Z`;
   const throwsWith = async (fn, msg) => { try { await fn(); return false; } catch (e) { return !!e.userFacing && e.message === msg; } };
 
   console.log("\n=== While the switch is off, db.js refuses a line marked as the customer's own ===");
-  ok("insertOrder: a userFacing refusal with the switch's message, and no order", await throwsWith(() => place("OFF-1", [tee({ customerOwned: true })]), OFF_MSG) &&
+  ok("insertOrder: a userFacing refusal with the switch's message, and no order", await throwsWith(() => place("OFF-1", [tee({ customerOwned: true })]), OFF_MSG + ".") &&
     !q1("SELECT 1 AS x FROM orders WHERE orderId = 'OFF-1'"));
   let fromQuote = true;
   try { await place("OFF-Q", [tee({ customerOwned: true })], {}, { fromEstimate: true }); } catch (e) { fromQuote = false; }
   ok("…but a quote's lines (fromEstimate) still become an order with the line marked", fromQuote && Number(lineRow("OFF-Q").customerOwned) === 1);
   await place("OFF-2", [tee()]);
-  ok("addOrderItem: refused, and no line added", await throwsWith(() => lib.addOrderItem(d1, "OFF-2", "club", tee({ customerOwned: true })), OFF_MSG) &&
+  ok("addOrderItem: refused, and no line added", await throwsWith(() => lib.addOrderItem(d1, "OFF-2", "club", tee({ customerOwned: true })), OFF_MSG + ".") &&
     q("SELECT id FROM order_items WHERE orderId = 'OFF-2'").length === 1);
   const off2 = Number(lineRow("OFF-2").id);
-  ok("updateOrderItem marking a line: refused, and the line is as it was", await throwsWith(() => lib.updateOrderItem(d1, off2, tee({ qty: 5, customerOwned: true })), OFF_MSG) &&
+  ok("updateOrderItem marking a line: refused, and the line is as it was", await throwsWith(() => lib.updateOrderItem(d1, off2, tee({ qty: 5, customerOwned: true })), OFF_MSG + ".") &&
     Number(lineRow("OFF-2").qty) === 2 && Number(lineRow("OFF-2").customerOwned) === 0);
   if (fromQuote) await lib.updateOrderItem(d1, Number(lineRow("OFF-Q").id), tee({ customerOwned: false }));
   ok("…unmarking one (false) always works", fromQuote && Number(lineRow("OFF-Q").customerOwned) === 0);
@@ -126,7 +126,7 @@ const T = (d) => `2026-10-${String(d).padStart(2, "0")}T15:00:00.000Z`;
   ok("…and an edit that doesn't name it is not refused", Number(lineRow("OFF-2").qty) === 3);
   const est = await lib.createEstimate(d1, { orgId: "club", customerId: 1, title: "Example Club tees" });
   let r = await lib.saveEstimateItems(d1, est.id, [{ kind: "custom", name: "Decoration", qty: 3, unitPrice: 8, customerOwned: true }]);
-  ok("saveEstimateItems: { error } with the message, and no line saved", r.error === OFF_MSG && q("SELECT * FROM estimate_items WHERE estimateId = ?", est.id).length === 0);
+  ok("saveEstimateItems: { error } with the message, and no line saved", r.error === OFF_MSG + "." && q("SELECT * FROM estimate_items WHERE estimateId = ?", est.id).length === 0);
   r = await lib.saveEstimateItems(d1, est.id, [{ kind: "fee", feeKind: "setup", name: "Setup fee", amount: 15, customerOwned: true }]);
   ok("…a fee marked as one is not asked about, and is saved unmarked", !r.error && Number(q1("SELECT customerOwned FROM estimate_items WHERE estimateId = ?", est.id).customerOwned) === 0);
 
@@ -402,9 +402,9 @@ const T = (d) => `2026-10-${String(d).padStart(2, "0")}T15:00:00.000Z`;
     ["damaged with no note", { counts: [{ size: "L", expectedQty: 3, receivedQty: 3, condition: "damaged" }] }, 400, NOTE_MSG],
     ["a time that isn't one", { at: "not a time" }, 400, "That date and time isn't valid."],
     ["a time before 2020", { at: "2019-06-01T12:00:00Z" }, 400, "That date is too far back."],
-    ["an order number that isn't one", { orderId: "AC 1" }, 400, "Invalid order ID"],
-    ["an order that doesn't exist", { orderId: "NOPE-1" }, 404, "Order not found"],
-    ["the order of another shop", { org: "other" }, 404, "Order not found"],
+    ["an order number that isn't one", { orderId: "AC 1" }, 400, "That isn't an order number."],
+    ["an order that doesn't exist", { orderId: "NOPE-1" }, 404, "That order wasn't found."],
+    ["the order of another shop", { org: "other" }, 404, "That order wasn't found."],
     ["a line that isn't on it", { itemId: 999999 }, 400, "That line isn't on this order. Reload the order and try again."],
     ["a line id that isn't one", { itemId: "abc" }, 400, "That line isn't on this order. Reload the order and try again."],
     ["a line that isn't the customer's own", { itemId: acPlain }, 409, "That line isn't marked as the customer's own garments."],
@@ -458,7 +458,7 @@ const T = (d) => `2026-10-${String(d).padStart(2, "0")}T15:00:00.000Z`;
   const u0 = audits("order.garments_checkin_undone", "AC").length;
   for (const [what, extra, status, msg] of [
     ["no line named", { itemId: undefined }, 400, "Say which line the garments are for."],
-    ["an order that doesn't exist", { orderId: "NOPE-1" }, 404, "Order not found"],
+    ["an order that doesn't exist", { orderId: "NOPE-1" }, 404, "That order wasn't found."],
     ["a line that isn't on it", { itemId: 999999 }, 400, "That line isn't on this order. Reload the order and try again."],
     ["a line that isn't the customer's own", { itemId: acPlain }, 409, "That line isn't marked as the customer's own garments."],
   ]) {

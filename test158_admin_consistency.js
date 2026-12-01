@@ -30,7 +30,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
   ok("Settings has Global settings, vendors, Communications, images, Users and the sign-in pages", ["settings", "vendors", "comms", "orphans", "users", "security", "password"].every(h => items("Settings").includes(h)));
   const labels = groups.flatMap(g => g.items.map(i => Array.isArray(i) ? i[1] : i.label));
   ok("menu entries are in sentence case", ["Audit log", "Revenue report", "Sales tax report", "Blanks to order", "Machine files", "Run times", "Periods & export"].every(l => labels.includes(l)) &&
-    !labels.some(l => /\b(Report|Log|Order|Files|Times|Export)\b/.test(l.replace(/^Run Order$/, ""))));
+    !labels.some(l => /\b(Report|Log|Order|Files|Times|Export)\b/.test(l.replace(/^Run order$/, ""))));
   // OpenDecoDesk: a worker manages catalog content, graphics included (saveGraphic is a staff action there).
   ok("a worker can open Designs and Graphics from the menu", pageLowest("designs") === "staff" && pageLowest("graphics") === "staff");
   w.eval(`adminOrgs = [{orgId: "acme", name: "Acme"}, {orgId: "northside", name: "Northside"}]; window._adminLastShop = "northside";`);
@@ -86,7 +86,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
   ok("'Manage Catalog' is 'Manage catalog' everywhere", !/Manage Catalog/.test(adminJs));
 
   console.log("\n=== 'Shop', not 'org' ===");
-  ok("the catalog's buttons, headings and columns say shop", /＋ New shop setup<\/button>/.test(adminJs) && /<h2>Shops<\/h2>/.test(adminJs) && /<th>Shop ID<\/th>/.test(adminJs) && !/\+ New Org\b/.test(adminJs) && !/>Org<\/th>|>Org<\/label>|>Org<br>/.test(adminJs));
+  ok("the catalog's buttons, headings and columns say shop", /\+ New shop setup<\/button>/.test(adminJs) && /<h2>Shops<\/h2>/.test(adminJs) && /<th>Shop ID<\/th>/.test(adminJs) && !/\+ New Org\b/.test(adminJs) && !/>Org<\/th>|>Org<\/label>|>Org<br>/.test(adminJs));
   ok("…and the shop form's own wording", /"Create shop"/.test(adminJs) && !/All orgs|pick an org|>[^<]*this org's|for this org\./.test(adminJs.split("\n").filter(l => !/^\s*\/\//.test(l)).join("\n")));
 
   console.log("\n=== Danger buttons ===");

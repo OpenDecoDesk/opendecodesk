@@ -346,7 +346,7 @@ export async function onRequestGet(context){
   try{
     catalogData = await getCatalogData(env, { waitUntil: context.waitUntil?.bind(context) });
   }catch(err){
-    return jsonResponse({status:"error", message:"Catalog temporarily unavailable"}, 503);
+    return jsonResponse({status:"error", message:"The catalog isn't available right now. Try again in a minute."}, 503);
   }
 
   // Global settings → Region: which address format the forms use. Anything but "OTHER" is "US".
@@ -407,7 +407,7 @@ export async function onRequestGet(context){
         ...(String(env.DESKTOP_EMAIL || "") === "on" ? {desktopEmail:true} : {})} : {})});
   } else {
     // Unknown hostname — refuse rather than treating it like a known host.
-    return jsonResponse({status:"error", message:"Unrecognized host", business: catalogData.business || {}, country, features, ...decor}, 404);
+    return jsonResponse({status:"error", message:"This web address isn't a shop here.", business: catalogData.business || {}, country, features, ...decor}, 404);
   }
 
   // Storefront switched off (Global settings → Features): a shop host and the root domain get the
@@ -427,7 +427,7 @@ export async function onRequestGet(context){
     ? readShopAccess(env, orgId).then(v => ({ v }), e => ({ e })) : null;
   if(orgId){
     try{ org = await getCatalogShop(env, orgId, { waitUntil: context.waitUntil?.bind(context) }); }
-    catch(err){ return jsonResponse({status:"error", message:"Catalog temporarily unavailable"}, 503); }
+    catch(err){ return jsonResponse({status:"error", message:"The catalog isn't available right now. Try again in a minute."}, 503); }
   }
   // The admin's draft preview (migrations/0076): ?preview=<token signed for THIS shop> serves the shop's live,
   // unpublished rows (never cached). Anything else — a bad or expired token — is just the published shop.
@@ -443,9 +443,9 @@ export async function onRequestGet(context){
     // Locked subdomains keep the 404 — their hostname is already the org
     // identity signal.
     if(host.kind === "root"){
-      return jsonResponse({status:"error", message:"Unknown org", business: catalogData.business || {}, country, features, ...decor});
+      return jsonResponse({status:"error", message:"That shop wasn't found.", business: catalogData.business || {}, country, features, ...decor});
     }
-    return jsonResponse({status:"error", message:"Unknown org", business: catalogData.business || {}, country, features, ...decor}, 404);
+    return jsonResponse({status:"error", message:"That shop wasn't found.", business: catalogData.business || {}, country, features, ...decor}, 404);
   }
 
   // ---- A shop with an access code (migrations/0123) ----

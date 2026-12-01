@@ -10,16 +10,16 @@
 // - Sales by…: the default dates and the quick ranges, the client's own date checks, the server's "three years" refusal
 //   shown on the page, the shop select, each Group by (customer — with the record link, the no-record row and escaping —,
 //   product, shop, decoration) with every column, the totals row and shipping / rush / tax below it, the share bars, the
-//   sale-date note for both bases (shipped vs placed: the unshipped order appears only on "placed"), Export CSV, the empty
+//   sale-date note for both bases (shipped vs placed: the unshipped order appears only on "placed"), Download CSV, the empty
 //   state, a load error, and a slower older answer never replacing a newer one.
 // - The same orders under UTC: the business-day edges move (one order falls out, another comes in).
 // - Profit per job: lowest margin first (negative marked), the other three sorts, the totals strip (orders using
-//   estimates), "est." marks, a row's cost parts (Labor "not counted" while the Time clock is off), Export CSV with the parts as columns, the
+//   estimates), "est." marks, a row's cost parts (Labor "not counted" while the Time clock is off), Download CSV with the parts as columns, the
 //   order link opening the order, and the order window's Profit box (revenue, each cost part, profit, margin, the notes)
 //   and its quiet failure line.
 // - Gift card liability: months on the business calendar (a card issued at 23:30 on the last day of February is
 //   February's), sold vs given, spent, put back, adjusted, voided, every month shown even when empty, the totals, "On cards
-//   right now" and Export CSV.
+//   right now" and Download CSV.
 // - Roles: Manager uses all three; Back office has no Sales by… or Profit per job (menu, page and server) and no Profit
 //   box, but reads Gift card liability; Production has none of it; a role with Profit per job but without costs.view is
 //   refused "You can't see costs." and has no Profit page or box. The server's checks of dates, group, sort, shop and order.
@@ -35,7 +35,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { test, expect, openAdmin, navTo, uniq, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, navTo, uniq, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { CONFIG, STATE_DIR, REPO } from "../lib/install.mjs";
 
@@ -118,13 +118,15 @@ const salesRow = (page, label) => salesRows(page).filter({ has: page.locator("td
 const salesCells = (label, r, share) => [label, String(r.orders), String(r.qty), $(r.gross), minus(r.disc), minus(r.ref), $(r.gross - r.disc - r.ref)]
   .concat(share === undefined ? [] : [pctText(share)]);
 // Opens an order's 💰 Payments window from its shop's Orders page (the dates widened to the order's day, as a report's
-// order link does).
-async function paymentsOf(page, orgId, orderId, day) {
+// order link does). 💰 Payments… is under 💰 Payments on the order's ⋯ menu for a role that records payments, and on the
+// menu itself for one that only reads them (readOnly).
+async function paymentsOf(page, orgId, orderId, day, { readOnly = false } = {}) {
   await openAdmin(page, "orders/" + orgId);
   await page.evaluate(([o, i, d]) => openOrderFromDashboard_(o, i, d), [orgId, orderId, day + "T12:00:00Z"]);
   const row = page.locator(`tr[data-order="${orderId}"]`).first();
   await expect(row).toBeVisible();
-  await row.locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  if (readOnly) await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…");
+  else await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   await expect(page.locator("#pmContent")).toContainText("Amount due");
   return page.locator("#pmContent");
 }
@@ -365,7 +367,7 @@ test("Sales by…: dates, quick ranges, shop, each Group by with every column, t
   // A date box emptied: the page's own message, nothing asked.
   await root.getByLabel("From", { exact: true }).fill("");
   await expect(root.locator(".sr-body [role=alert]")).toHaveText("Choose both dates.");
-  await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await expect(root.getByRole("button", { name: "Download CSV" })).toBeDisabled();
   // More than three years: the server's refusal, shown on the page.
   ans = answerOf(page, "getSalesReport", b => b.dateFrom === "2021-03-01");
   await root.getByLabel("From", { exact: true }).fill("2021-03-01");
@@ -419,9 +421,9 @@ test("Sales by…: dates, quick ranges, shop, each Group by with every column, t
   await expect(salesRows(page).nth(1).getByRole("link")).toHaveCount(0);
   await expect(root.locator(".sr-below > div").first()).toHaveText("Shipping charged$8.00");
 
-  // Export CSV: the rows shown and the total.
+  // Download CSV: the rows shown and the total.
   const dl = page.waitForEvent("download");
-  await root.getByRole("button", { name: "Export CSV" }).click();
+  await root.getByRole("button", { name: "Download CSV" }).click();
   expect((await dl).suggestedFilename()).toBe(`sales-by-customer-${FROM}-to-${TO}-${D.s2.orgId}.csv`);
   expect(await readCsv(dl)).toEqual([
     "Customer,Orders,Qty,Gross,Discount,Refunds,Net sales,Share %",
@@ -446,10 +448,10 @@ test("Sales by…: placed basis, the empty state, a load error, and an older ans
     expect(await cellsOf(salesRows(page).first())).toEqual(salesCells(D.custA.name, { orders: 3, qty: 6, gross: 10000, disc: 550, ref: 500 }, 100));
   } finally { await api("updateAccountingSettings", { saleDate: "shipped" }); }
 
-  // No sales: the empty line, Export CSV off.
+  // No sales: the empty line, Download CSV off.
   await setRange(page, root, "getSalesReport", "2021-01-04", "2021-01-05");
   await expect(root.locator(".sr-body")).toHaveText("No sales in these dates.");
-  await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await expect(root.getByRole("button", { name: "Download CSV" })).toBeDisabled();
 
   // A failed load: the server's message, the basis line cleared.
   await page.route("**/api/orders", (route) => actionOf(route.request()) === "getSalesReport"
@@ -486,7 +488,7 @@ test("Sales by…: placed basis, the empty state, a load error, and an older ans
 });
 
 // ---- Profit per job ---------------------------------------------------------------------------------------------------
-test("Profit per job: lowest margin first, the totals, est. marks, a job's cost parts, the sorts and Export CSV", async ({ page }) => {
+test("Profit per job: lowest margin first, the totals, est. marks, a job's cost parts, the sorts and Download CSV", async ({ page }) => {
   const o = D.o, P = D.p;
   await openAdmin(page, "home");
   await navTo(page, "Reports", "Profit per job");
@@ -547,11 +549,11 @@ test("Profit per job: lowest margin first, the totals, est. marks, a job's cost 
   await sortBy("date", [o.o2, o.o3, o.o5, o.o1]);
   await sortBy("margin", [o.o5, o.o1, o.o2, o.o3]);
 
-  // Export CSV (the district): the parts as columns.
+  // Download CSV (the district): the parts as columns.
   await pickShop(page, root, "getProfitReport", D.s2.orgId);
   await expect(root.locator(".sr-totals .gc-total").nth(3)).toHaveText(pctText(pct(P.o5.profit + P.o3.profit, P.o5.revenue + P.o3.revenue)) + "Margin", { useInnerText: false });
   const dl = page.waitForEvent("download");
-  await root.getByRole("button", { name: "Export CSV" }).click();
+  await root.getByRole("button", { name: "Download CSV" }).click();
   expect((await dl).suggestedFilename()).toBe(`profit-per-job-${FROM}-to-${TO}-${D.s2.orgId}.csv`);
   expect(await readCsv(dl)).toEqual([
     "Order #,Shop,Customer,Sale date,Revenue,Costs,Profit,Margin %,Estimated,Blanks,Transfers,Decoration,Supplies,Outside digitizing,Card fees,Postage,Labor",
@@ -563,7 +565,7 @@ test("Profit per job: lowest margin first, the totals, est. marks, a job's cost 
   await setRange(page, root, "getProfitReport", "2021-01-04", "2021-01-05");
   await expect(root.locator(".sr-body")).toHaveText("No orders in these dates.");
   await expect(root.locator(".sr-totals")).toBeEmpty();
-  await expect(root.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await expect(root.getByRole("button", { name: "Download CSV" })).toBeDisabled();
   // A From after the To: the page's own message, the totals cleared.
   await root.getByLabel("From", { exact: true }).fill("2021-02-01");
   await root.getByLabel("To", { exact: true }).fill("2021-01-01");
@@ -581,7 +583,7 @@ test("Profit per job opens the order; its 💰 Payments window shows the Profit 
   const row = page.locator(`tr[data-order="${o.o1}"]`).first();
   await expect(row).toBeVisible();
   const asked = answerOf(page, "getOrderProfit", b => b.orderId === o.o1);
-  await row.locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, row.locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText("Amount due");
   expect((await asked).status()).toBe(200);
@@ -641,7 +643,7 @@ test("Gift card liability: business months, sold vs given, spent, put back, adju
   await expect(root).toContainText("Months are the business's own calendar months.");
 
   const dl = page.waitForEvent("download");
-  await root.getByRole("button", { name: "Export CSV" }).click();
+  await root.getByRole("button", { name: "Download CSV" }).click();
   expect((await dl).suggestedFilename()).toBe("gift-card-liability-2021-02-01-to-2021-05-31.csv");
   expect(await readCsv(dl)).toEqual([
     "Month,Opening,Sold,Given,Spent,Put back,Adjusted,Voided,Closing",
@@ -743,7 +745,7 @@ test("A role with Profit per job but without costs.view is refused \"You can't s
     await expect(nav.getByRole("button", { name: "Profit per job", exact: true })).toHaveCount(0);
     await openAdmin(vp, "profit");
     await expect(vp.locator("#roleOffPanel")).toContainText("Not available to you. Your role (Read only) doesn't include this page.");
-    await paymentsOf(vp, D.s1.orgId, D.o.o1, "2021-03-01");
+    await paymentsOf(vp, D.s1.orgId, D.o.o1, "2021-03-01", { readOnly: true });
     await expect(vp.locator("#pmProfit")).toHaveCount(0);
   } finally { await restoreViewer(); }
 });
@@ -752,7 +754,7 @@ test("A role with Profit per job but without costs.view is refused \"You can't s
 test("The server refuses bad dates, groups, sorts, shops and orders", async ({ api }) => {
   const bad = (action, body) => api(action, body, { allowError: true, withStatus: true });
   for (const action of ["getSalesReport", "getProfitReport", "getGiftCardLiability"]) {
-    expect(await bad(action, { dateFrom: "2021-3-1", dateTo: TO })).toEqual({ status: 400, data: { status: "error", message: "Invalid date range — expected YYYY-MM-DD" } });
+    expect(await bad(action, { dateFrom: "2021-3-1", dateTo: TO })).toEqual({ status: 400, data: { status: "error", message: "The dates must be like 2026-12-31." } });
     expect(await bad(action, { dateFrom: TO, dateTo: FROM })).toEqual({ status: 400, data: { status: "error", message: "The start date is after the end date." } });
     expect(await bad(action, { dateFrom: "2021-03-01", dateTo: "2024-03-01" })).toEqual({ status: 400, data: { status: "error", message: "Pick at most three years." } });
     expect((await bad(action, { dateFrom: "2021-03-01", dateTo: "2024-02-29" })).status).toBe(200);
@@ -762,13 +764,13 @@ test("The server refuses bad dates, groups, sorts, shops and orders", async ({ a
   expect(await bad("getProfitReport", { dateFrom: FROM, dateTo: TO, sort: "loss" })).toEqual({ status: 400, data: { status: "error", message: "Sort by margin, profit, revenue or date." } });
   expect((await bad("getProfitReport", { dateFrom: FROM, dateTo: TO, sort: "" })).data.sort).toBe("margin");
   for (const action of ["getSalesReport", "getProfitReport"]) {
-    expect(await bad(action, { dateFrom: FROM, dateTo: TO, orgId: "no-such-shop-" + TAG })).toEqual({ status: 404, data: { status: "error", message: "Unknown shop" } });
+    expect(await bad(action, { dateFrom: FROM, dateTo: TO, orgId: "no-such-shop-" + TAG })).toEqual({ status: 404, data: { status: "error", message: "That shop wasn't found." } });
     // `org` works as the shop too.
     expect((await bad(action, { dateFrom: FROM, dateTo: TO, org: D.s2.orgId })).data.orgId).toBe(D.s2.orgId);
   }
-  expect(await bad("getOrderProfit", { orderId: "not an id!" })).toEqual({ status: 400, data: { status: "error", message: "Invalid order ID" } });
-  expect(await bad("getOrderProfit", { orderId: "NOPE-" + TAG.toUpperCase() })).toEqual({ status: 404, data: { status: "error", message: "Order not found" } });
-  expect(await bad("getOrderProfit", { orderId: D.o.o1, org: D.s2.orgId })).toEqual({ status: 404, data: { status: "error", message: "Order not found" } });
+  expect(await bad("getOrderProfit", { orderId: "not an id!" })).toEqual({ status: 400, data: { status: "error", message: "That isn't an order number." } });
+  expect(await bad("getOrderProfit", { orderId: "NOPE-" + TAG.toUpperCase() })).toEqual({ status: 404, data: { status: "error", message: "That order wasn't found." } });
+  expect(await bad("getOrderProfit", { orderId: D.o.o1, org: D.s2.orgId })).toEqual({ status: 404, data: { status: "error", message: "That order wasn't found." } });
   const p = (await api("getOrderProfit", { orderId: D.o.o3, org: D.s2.orgId })).profit;
   expect(p).toEqual({ orderId: D.o.o3, revenueCents: 11800, revenue: { goodsCents: 11000, shippingCents: 800, rushCents: 0 },
     costs: { blanksCents: 0, transfersCents: 0, decorationCents: 300, suppliesCents: 300, digitizingCents: 0, cardFeesCents: 0, postageCents: 0, laborCents: 0 },

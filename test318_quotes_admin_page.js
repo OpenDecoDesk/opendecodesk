@@ -142,7 +142,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const listDrawn = () => !!(page() && q("#qtQ") && !/Loading…/.test(q("#qtBody").textContent));
   const oneDrawn = () => !!(page() && (q("#qtForm") || page().querySelector(".cust-err")));
   // Goes to an address the way a link does (or draws it again when it is already there), and waits for the screen.
+  // (A quote page left with changes not saved would ask "Leave without saving?" first — tested in "The save model";
+  // elsewhere the test moves on as if Leave was pressed.)
   const go = async (hash, drawn) => {
+    w._prodFormDirty = false;
     const old = page();
     if (hashNow() === hash) w.adminRoute(); else w.location.hash = "#" + hash;
     return wait(() => page() && page() !== old && (drawn || (hash.includes("/") ? oneDrawn : listDrawn))());
@@ -191,7 +194,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…and it is back when the feature is on again", hashes(rowButtons()).includes("quotes"));
   { const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));
     signInWith(Object.assign({}, nothing, { "quotes.estimates": "read", "run.queue": "read" }));
-    ok("a role whose first page is Quotes lands on Quotes, ahead of Run Order", w.adminFirstPage_() === "quotes"); }
+    ok("a role whose first page is Quotes lands on Quotes, ahead of Run order", w.adminFirstPage_() === "quotes"); }
   asRoles("admin");
 
   console.log("\n=== The #quotes route and the page's script (ensureQuotesPage_) ===");
@@ -469,7 +472,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("the form: Title, the last day, the note to the customer and the internal note, each labelled", same(qa("#qtForm label.cust-field > span").map(s => s.textContent),
     ["Title", "Can be accepted until (blank = no end)", "Note to the customer (shown on the quote)", "Internal note (staff only)"]) && qa("#qtForm > .cust-grid input, #qtForm > label textarea").every(f => !!f.closest("label")));
   ok("…holding the stored title and last day", q("#qtTitle").value === "Team <b>shirts</b>" && q("#qtExpires").value === "2999-06-30" && q("#qtExpires").type === "date" && q("#qtMessage").value === "" && q("#qtInternal").value === "");
-  ok("…a “Lines” heading, and buttons to add a product, a custom line or a fee", q("#qtForm h3.cust-h").textContent === "Lines" && same(qa(".qt-add button").map(b => b.textContent), ["+ Product", "+ Custom line", "+ Fee"]));
+  ok("…a “Lines” heading, and buttons to add a product, a custom line or a fee", q("#qtForm h3.cust-h").textContent === "Lines" && same(qa(".qt-add button").map(b => b.textContent), ["+ Add product", "+ Add custom line", "+ Add fee"]));
   ok("the lines' columns: Item, Qty, List, Quantity price, Unit, Total, and one for Change / Remove (named for a screen reader)", same(qa("#qtLines thead th").map(th => th.textContent), ["Item", "Qty", "List", "Quantity price", "Unit", "Total", "Change or remove"]) && !!q("#qtLines thead .qt-sr"));
   ok("a product line: its name, the quantity in a box, its list price, no quantity price yet, its unit price and total — the server's figures", same(cells(lines()[0]).slice(0, 6), ["Club cap", "", "$20.00", "", "$20.00", "$40.00"]) &&
     lines()[0].querySelector("input.qt-qty").value === "2" && Number(itemsOf(Q1)[0].lineTotalCents) === 4000);
@@ -477,28 +480,41 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…Change and Remove name the line for a screen reader", same([...lines()[0].querySelectorAll(".qt-line-acts button")].map(b => b.textContent + "|" + b.getAttribute("aria-label")), ["Change|Change Club cap", "Remove|Remove Club cap"]));
   ok("the totals: a tax-inclusive quote with no tax shows just the Total", same(totalsRows(), ["Total $40.00"]) && q("#qtTotals").getAttribute("aria-live") === "polite");
   ok("…and, while it is a draft, that prices follow the catalog until it is sent", q("#qtTotals .cust-note").textContent === "Prices follow the catalog until the quote is sent; from then on they are fixed.");
-  ok("Save is there, with a status beside it", q("#qtSave").textContent === "Save" && q("#qtSave").type === "submit" && q("#qtSaved").getAttribute("role") === "status");
+  ok("one Save (the primary button) after a secondary Discard changes — both off until something changes; no status text of its own",
+    q("#qtSave").textContent === "Save" && q("#qtSave").type === "submit" && q("#qtSave").disabled && q("#qtDiscard").textContent === "Discard changes" && q("#qtDiscard").disabled &&
+    q("#qtDiscard").classList.contains("admin-btn-secondary") && q("#qtDiscard").nextElementSibling === q("#qtSave") && !q("#qtSaved") && w._prodFormDirty === false);
 
   console.log("\n=== A line's quantity ===");
   const qtyBox = (i) => lines()[i].querySelector("input.qt-qty");
-  const setQty = (i, v) => { const b = qtyBox(i); b.focus(); b.value = v; b.dispatchEvent(new w.Event("change", { bubbles: true })); };
-  const afterSave = async (act) => { q("#qtSaved").textContent = ""; const n = of("saveEstimate").length; await act(); return wait(() => of("saveEstimate").length === n + 1 && q("#qtSaved").textContent === "Saved."); };
-  reset();
-  ok("a quantity typed into a line is saved at once", await afterSave(() => setQty(0, "12")));
-  ok("…the whole quote is sent: what is typed above and every line", same(of("saveEstimate")[0], { action: "saveEstimate", id: Q1, title: "Team <b>shirts</b>", message: "", internalNote: "", expiresOn: "2999-06-30",
+  const setQty = (i, v) => { const b = qtyBox(i); b.focus(); b.value = v; b.dispatchEvent(new w.Event("input", { bubbles: true })); b.dispatchEvent(new w.Event("change", { bubbles: true })); };
+  // Something typed on the page, then Save (Save is off until something changes).
+  const touch = () => q("#qtInternal").dispatchEvent(new w.Event("input", { bubbles: true }));
+  const save = () => { touch(); q("#qtSave").click(); };
+  const saveQty = (i, v) => { setQty(i, v); q("#qtSave").click(); };
+  reset(); setQty(0, "12"); await pause(30);
+  ok("a quantity typed into a line is held until Save: nothing sent, Save and Discard changes on, the page marked changed", sent.length === 0 && !q("#qtSave").disabled && !q("#qtDiscard").disabled && w._prodFormDirty === true);
+  ok("…the prices shown are still the saved ones, and the page says so", same(cells(lines()[0]).slice(2, 6), ["$20.00", "", "$20.00", "$40.00"]) &&
+    !q("#qtHeldNote").hidden && q("#qtHeldNote").textContent === "A quantity was changed: Save to work out the prices again." && q("#qtHeldNote").getAttribute("role") === "status");
+  q("#qtSave").click(); await wait(() => toasts.length === 1);
+  ok("Save sends the whole quote: what is typed above and every line, with the new quantity", same(of("saveEstimate")[0], { action: "saveEstimate", id: Q1, title: "Team <b>shirts</b>", message: "", internalNote: "", expiresOn: "2999-06-30",
     items: [{ kind: "product", productId: "cap", size: "OSFA", qty: 12, personalized: false, persName: "" }], key: "cookie" }));
-  ok("…and the line shows the server's price: list $20.00, the 12-piece price $2.00 off, $18.00 each, $216.00", same(cells(lines()[0]).slice(2, 6), ["$20.00", "−$2.00", "$18.00", "$216.00"]) && same(totalsRows(), ["Total $216.00"]));
-  ok("…“Saved.” is said, and focus is back in that quantity", q("#qtSaved").textContent === "Saved." && d.activeElement === qtyBox(0));
+  ok("…the line shows the server's price: list $20.00, the 12-piece price $2.00 off, $18.00 each, $216.00", same(cells(lines()[0]).slice(2, 6), ["$20.00", "−$2.00", "$18.00", "$216.00"]) && same(totalsRows(), ["Total $216.00"]) && q("#qtHeldNote").hidden);
+  ok("…“Quote saved.” is said, and Save and Discard changes are off again (nothing to save; leaving doesn't ask)", lastToast().m === "Quote saved." && q("#qtSave").disabled && q("#qtDiscard").disabled && w._prodFormDirty === false);
   for (const bad of ["0", "5001", "2.5", "x", ""]) {
     reset(); setQty(0, bad); await pause(20);
     ok(`a quantity of “${bad}” is refused: “A quantity is a whole number from 1 to 5,000.”, nothing sent, focus in it`, q("#qtErr").textContent === "A quantity is a whole number from 1 to 5,000." && sent.length === 0 && d.activeElement === qtyBox(0));
   }
+  reset(); q("#qtSave").click(); await pause(30);
+  ok("…Save with a quantity like that sends nothing and says why", sent.length === 0 && q("#qtErr").textContent === "A quantity is a whole number from 1 to 5,000." && d.activeElement === qtyBox(0));
+  await openQ(Q1);
   reset(); setQty(0, "12"); await pause(30);
-  ok("the same quantity again sends nothing", sent.length === 0);
-  { const ev = new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }); qtyBox(0).focus(); qtyBox(0).dispatchEvent(ev);
-    ok("Enter in a quantity doesn't send the whole form: it leaves the box (which saves it)", ev.defaultPrevented && d.activeElement !== qtyBox(0) && of("saveEstimate").length === 0); }
+  ok("the same quantity again changes nothing: Save stays off", sent.length === 0 && q("#qtSave").disabled && w._prodFormDirty === false && q("#qtHeldNote").hidden);
+  { setQty(0, "13"); reset(); const ev = new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }); qtyBox(0).dispatchEvent(ev);
+    await wait(() => toasts.length === 1);
+    ok("Enter in a quantity saves the quote, as Save does", ev.defaultPrevented && of("saveEstimate").length === 1 && of("saveEstimate")[0].items[0].qty === 13 && lastToast().m === "Quote saved." && q("#qtSave").disabled); }
   { const ev = new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }); q("#qtTitle").dispatchEvent(ev);
     ok("…Enter anywhere else is left alone", !ev.defaultPrevented); }
+  saveQty(0, "12"); await wait(() => itemsOf(Q1)[0].qty === 12 && q("#qtSave").disabled);
 
   console.log("\n=== + Product ===");
   const pm = () => modal();
@@ -575,7 +591,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("a hand price is sent as the line's custom price", same(of("saveEstimate")[0].items[2], { kind: "product", productId: "tee", size: "S", qty: 4, personalized: false, persName: "", customUnitPrice: 9.5 }));
   ok("…the line says “Price set by hand”, with no quantity price, at $9.50", lines()[2].querySelector(".qt-line-sub").textContent === "Size S · Price set by hand" && same(cells(lines()[2]).slice(2, 6), ["$9.50", "", "$9.50", "$38.00"]));
   ok("…and the 12 caps left drop back to the 12-piece price", same(cells(lines()[0]).slice(2, 5), ["$20.00", "−$2.00", "$18.00"]));
-  reset(); setQty(0, "13"); await wait(() => of("saveEstimate").length === 1); await pause(30);
+  reset(); saveQty(0, "13"); await wait(() => of("saveEstimate").length === 1); await pause(30);
   ok("the hand price is sent again with every later save", same(of("saveEstimate")[0].items[2].customUnitPrice, 9.5));
   await openProduct(lines()[2].querySelector("[data-qt-edit]"));
   ok("…and is shown, ticked, when the line is changed", pm().querySelector("#qtProdOwn").checked && !pm().querySelector("#qtProdOwnWrap").hidden && pm().querySelector("#qtProdOwnPrice").value === "9.50" && pm().querySelector("#qtProdSize").value === "S");
@@ -686,21 +702,21 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…but its lines can still be changed", of("saveEstimate").length === 1 && of("saveEstimate")[0].items.length === 100 && cells(lines()[0])[0].startsWith("Line one"));
   await openQ(Q1);
   { let release; hold = { action: "saveEstimate", gate: new Promise(r => { release = r; }) };
-    reset(); setQty(0, "14"); await wait(() => of("saveEstimate").length === 1);
+    reset(); saveQty(0, "14"); await wait(() => of("saveEstimate").length === 1);
     lines()[2].querySelector("[data-qt-remove]").click(); await pause(30);
     ok("a second change while one is being saved: “Still saving — try again in a moment.”, nothing more sent", q("#qtErr").textContent === "Still saving — try again in a moment." && of("saveEstimate").length === 1);
-    release(); await wait(() => cells(lines()[0])[5] !== "" && qtyBox(0).value === "14" && q("#qtSaved").textContent === "Saved.");
+    release(); await wait(() => cells(lines()[0])[5] !== "" && qtyBox(0).value === "14" && w._prodFormDirty === false);
     ok("…the first one is saved, and the line it would have removed is still there", lines().length === 4 && itemsOf(Q1)[0].qty === 14 && itemsOf(Q1).length === 4);
     ok("…and “Still saving” is gone once it has (it can be tried again now)", q("#qtErr").textContent === ""); }
   { let release; const gate = new Promise(r => { release = r; });
     scripted = { action: "saveEstimate", status: 400, body: async () => { await gate; return { status: "error", message: "Line 1: couldn't price it. Try again." }; } };
-    reset(); setQty(0, "16"); await wait(() => of("saveEstimate").length === 1);
+    reset(); saveQty(0, "16"); await wait(() => of("saveEstimate").length === 1);
     lines()[2].querySelector("[data-qt-remove]").click(); await pause(30);
     release(); await wait(() => q("#qtErr").textContent !== "Still saving — try again in a moment.");
     ok("…when the first save is refused, its own reason replaces “Still saving”", q("#qtErr").textContent === "Line 1: couldn't price it. Try again." && itemsOf(Q1)[0].qty === 14);
     scripted = null; }
   { let release; hold = { action: "saveEstimate", gate: new Promise(r => { release = r; }) };
-    reset(); setQty(0, "15"); await wait(() => of("saveEstimate").length === 1);
+    reset(); saveQty(0, "15"); await wait(() => of("saveEstimate").length === 1);
     await go("quotes");
     release(); await pause(120);
     ok("a save that finishes after the admin left draws nothing over the list", !!q("#qtQ") && !q("#qtForm") && itemsOf(Q1)[0].qty === 15); }
@@ -741,14 +757,14 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     ok("a fee of no known kind is an “Other fee”", cells(lines()[4])[0] === "Other fee" && cells(lines()[4])[1] === "1");
     ok("a custom line with no name is still listed, untaxed", lines()[3].querySelector(".qt-line-sub").textContent === "Custom line · Not taxed");
     scripted = { action: "saveEstimate", body: { status: "ok" } };
-    reset(); q("#qtSave").click(); await wait(() => toasts.length === 1);
+    reset(); save(); await wait(() => toasts.length === 1);
     ok("each line goes back as saveEstimate takes it: the size OSFA when none, the stored design choices, quantities and amounts as numbers", same(of("saveEstimate")[0].items, [
       { kind: "product", productId: "cap", size: "OSFA", qty: 3, personalized: true, persName: "", config: { thread: "navy" } },
       { kind: "product", productId: "cap", size: "OSFA", qty: 1, personalized: false, persName: "" },
       { kind: "product", productId: "cap", size: "OSFA", qty: 1, personalized: false, persName: "", config: { thread: "red" } },
       { kind: "custom", name: "", qty: 1, unitPrice: 0, taxable: false },
       { kind: "fee", feeKind: "other", name: "", amount: 12, taxable: true }]));
-    ok("an answer without the quote in it leaves the lines as they were, and still says saved", lines().length === 5 && q("#qtSaved").textContent === "Saved." && lastToast().m === "Quote saved.");
+    ok("an answer without the quote in it leaves the lines as they were, and still says saved", lines().length === 5 && lastToast().m === "Quote saved.");
     scripted = { action: "getEstimate", body: { status: "ok" } };
     const before = page();
     w.adminRoute(); await pause(150);
@@ -761,30 +777,63 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await openQ(Q1);
   q("#qtTitle").value = "  Team shirts, spring  "; q("#qtMessage").value = "  Thanks for asking.\nSee you soon. "; q("#qtInternal").value = " Call before Friday. "; q("#qtExpires").value = "2999-07-31";
   q("#qtTitle").dispatchEvent(new w.Event("input", { bubbles: true }));
-  ok("typing above the lines clears “Saved.”", q("#qtSaved").textContent === "");
+  ok("typing above the lines turns Save and Discard changes on, and marks the page changed", !q("#qtSave").disabled && !q("#qtDiscard").disabled && w._prodFormDirty === true);
   reset();
   q("#qtSave").click();
   await wait(() => toasts.length === 1);
   ok("Save sends the fields, trimmed, with every line", same(Object.keys(of("saveEstimate")[0]).sort(), ["action", "expiresOn", "id", "internalNote", "items", "key", "message", "title"]) && of("saveEstimate")[0].title === "Team shirts, spring" &&
     of("saveEstimate")[0].message === "Thanks for asking.\nSee you soon." && of("saveEstimate")[0].internalNote === "Call before Friday." && of("saveEstimate")[0].expiresOn === "2999-07-31" && of("saveEstimate")[0].items.length === 4);
-  ok("…says “Quote saved.”, and it is stored", lastToast().m === "Quote saved." && !lastToast().err && q("#qtSaved").textContent === "Saved." && est(Q1).title === "Team shirts, spring" && est(Q1).internalNote === "Call before Friday." && est(Q1).expiresOn === "2999-07-31");
-  q("#qtExpires").value = ""; reset(); q("#qtSave").click(); await wait(() => toasts.length === 1);
+  ok("…says “Quote saved.”, and it is stored", lastToast().m === "Quote saved." && !lastToast().err && q("#qtSave").disabled && w._prodFormDirty === false && est(Q1).title === "Team shirts, spring" && est(Q1).internalNote === "Call before Friday." && est(Q1).expiresOn === "2999-07-31");
+  q("#qtExpires").value = ""; reset(); save(); await wait(() => toasts.length === 1);
   ok("a blank last day is sent as none: the quote has no end", of("saveEstimate")[0].expiresOn === null && est(Q1).expiresOn == null);
-  q("#qtExpires").value = w.localToday_(-1); reset(); q("#qtSave").click(); await pause(40);
+  q("#qtExpires").value = w.localToday_(-1); reset(); save(); await pause(40);
   ok("a last day already gone is refused: “The last day to accept can't be in the past.”, nothing sent", q("#qtErr").textContent === "The last day to accept can't be in the past." && sent.length === 0 && !q("#qtSave").disabled);
-  q("#qtExpires").value = w.localToday_(); reset(); q("#qtSave").click(); await wait(() => toasts.length === 1);
+  q("#qtExpires").value = w.localToday_(); reset(); save(); await wait(() => toasts.length === 1);
   ok("…today is fine", of("saveEstimate").length === 1 && est(Q1).expiresOn === w.localToday_());
   await openQ(QOLD);
   ok("a quote whose stored last day has gone is tagged Expired", /Expired/.test(q("h2.cust-name").textContent) && !!q("h2.cust-name .cust-tag-warn"));
-  q("#qtTitle").value = "Last year, still"; reset(); q("#qtSave").click(); await wait(() => toasts.length === 1);
+  q("#qtTitle").value = "Last year, still"; reset(); save(); await wait(() => toasts.length === 1);
   ok("…and can still be saved while that day is left as it is", of("saveEstimate").length === 1 && of("saveEstimate")[0].expiresOn === "2000-01-01" && lastToast().m === "Quote saved.");
   scripted = { action: "saveEstimate", status: 400, body: { status: "error", message: "The quote's expiry date isn't a valid date." } };
-  reset(); q("#qtSave").click(); await wait(() => q("#qtErr").textContent !== "");
+  reset(); save(); await wait(() => q("#qtErr").textContent !== "");
   ok("a save the server refuses shows its sentence under the form, Save on again, nothing said as saved", q("#qtErr").textContent === "The quote's expiry date isn't a valid date." && q("#qtErr").getAttribute("role") === "alert" && !q("#qtSave").disabled && toasts.length === 0);
   { let release; hold = { action: "saveEstimate", gate: new Promise(r => { release = r; }) };
-    reset(); q("#qtSave").click(); await wait(() => of("saveEstimate").length === 1);
+    reset(); save(); await wait(() => of("saveEstimate").length === 1);
     ok("while saving, Save is off and the last refusal is cleared", q("#qtSave").disabled && q("#qtErr").textContent === "");
-    release(); await wait(() => toasts.length === 1); ok("…and on again after", !q("#qtSave").disabled); }
+    release(); await wait(() => toasts.length === 1); ok("…and off again once saved (nothing left to save)", q("#qtSave").disabled && w._prodFormDirty === false); }
+
+  console.log("\n=== The save model: as on the other edit pages ===");
+  await openQ(Q1);
+  ok("the page opens clean: Save and Discard changes off, leaving doesn't ask", q("#qtSave").disabled && q("#qtDiscard").disabled && w._prodFormDirty === false);
+  q("#qtTitle").value = "Not kept"; q("#qtTitle").dispatchEvent(new w.Event("input", { bubbles: true }));
+  reset(); w.location.hash = "#quotes"; await wait(() => confirmBox());
+  { const box = confirmBox();
+    ok("leaving with a change not saved asks “Leave without saving?” and stays on the quote", /^Leave without saving\?/.test(box.dataset.message) && box.querySelector("#cmOk").textContent === "Leave" && box.querySelector("#cmCancel").textContent === "Stay" && hashNow() === "quotes/" + Q1);
+    box.querySelector("#cmCancel").click(); await wait(() => !confirmBox()); await pause(30); }
+  ok("…Stay keeps what was typed, and Save still on", !!q("#qtForm") && q("#qtTitle").value === "Not kept" && !q("#qtSave").disabled && sent.length === 0);
+  await redrawn(() => q("#qtDiscard").click());
+  ok("Discard changes draws the quote again as saved, clean", q("#qtTitle").value === est(Q1).title && q("#qtSave").disabled && w._prodFormDirty === false && of("saveEstimate").length === 0);
+  setQty(0, "20"); q("#qtTitle").value = "With the line"; q("#qtTitle").dispatchEvent(new w.Event("input", { bubbles: true }));
+  reset(); await openOther(q("#qtAddCustom")); fill("Sewn patch", "3", "4.00"); await submitIn("#qtOtherForm");
+  ok("a line added in its window saves the quote at once — with the title and the quantity typed on the page", of("saveEstimate").length === 1 && of("saveEstimate")[0].title === "With the line" &&
+    of("saveEstimate")[0].items[0].qty === 20 && of("saveEstimate")[0].items.some(it => it.name === "Sewn patch") && itemsOf(Q1)[0].qty === 20);
+  ok("…and the page is clean after it (nothing left to save)", q("#qtSave").disabled && w._prodFormDirty === false && q("#qtHeldNote").hidden);
+  setQty(0, "21");
+  reset(); q("#qtSend").click(); await wait(() => modal() && modal().querySelector("#qtSendForm"));
+  ok("Send saves a quantity changed on the page first, then opens its window", of("saveEstimate").length === 1 && of("saveEstimate")[0].items[0].qty === 21 && itemsOf(Q1)[0].qty === 21 && q("#qtSave").disabled);
+  modal().querySelector("[data-modal-close]").click(); await wait(() => !modal());
+  { let release; hold = { action: "saveEstimate", gate: new Promise(r => { release = r; }) };
+    q("#qtInternal").value = "Saved while Send waits"; touch();
+    reset(); q("#qtSave").click(); await wait(() => of("saveEstimate").length === 1);
+    q("#qtSend").click(); await pause(30);
+    ok("Send pressed while Save is still under way waits for it (no “Still saving”, no window yet)", !modal() && q("#qtErr").textContent === "");
+    release(); await wait(() => modal() && modal().querySelector("#qtSendForm"));
+    ok("…then opens its window, with nothing saved twice", of("saveEstimate").length === 1 && est(Q1).internalNote === "Saved while Send waits");
+    modal().querySelector("[data-modal-close]").click(); await wait(() => !modal()); }
+  setQty(0, "x");
+  reset(); q("#qtSend").click(); await pause(40);
+  ok("…a quantity that isn't one is said instead, nothing sent, no window", of("saveEstimate").length === 0 && !modal() && q("#qtErr").textContent === "A quantity is a whole number from 1 to 5,000.");
+  await openQ(Q1);
 
   console.log("\n=== Send… ===");
   await openQ(QSAM);
@@ -878,9 +927,9 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…and what to do: change it, press Revise, send it again", /Change the quote, press Revise, then send it again\./.test(q(".qt-callout-changes").textContent));
   ok("…its lines can change again, Save reads “Revise”, and Send reads “Send…”", !!q(".qt-add") && !!q("#qtLines input.qt-qty") && q("#qtSave").textContent === "Revise" && q("#qtSend").textContent === "Send…");
   ok("…the shop is named, as text", q(".cust-sub").textContent.includes(" · Rec <i>League</i> · ") && !q(".cust-sub i"));
-  reset(); setQty(0, "30"); await wait(() => of("saveEstimate").length === 1 && q("#qtSaved").textContent === "Saved.");
+  reset(); saveQty(0, "30"); await wait(() => of("saveEstimate").length === 1 && w._prodFormDirty === false && cells(lines()[0])[5] === "$330.00");
   ok("a changed quantity is saved, as on a draft", itemsOf(QREC)[0].qty === 30 && cells(lines()[0])[5] === "$330.00");
-  reset(); q("#qtSave").click(); await wait(() => toasts.length === 1);
+  reset(); save(); await wait(() => toasts.length === 1);
   ok("Revise saves it and says “Quote revised. Send it again when it's ready.”", of("saveEstimate").length === 1 && lastToast().m === "Quote revised. Send it again when it's ready.");
   scripted = { action: "listProducts", status: 500, body: { status: "error", message: "Try again in a moment." } };
   reset(); q("#qtAddProduct").click(); await wait(() => toasts.length === 1);
@@ -900,7 +949,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     ok("…answering no sends nothing", sent.length === 0 && est(QREC).status === "changes"); }
   asRoles("admin", "staff");
   reset(); q("#qtCancel").click(); await answer(true); await wait(() => toasts.length === 1);
-  ok("a cancel the server refuses is shown as an error, and nothing changes", lastToast().m === "Your role can't do that here." && lastToast().err && est(QREC).status === "changes");
+  ok("a cancel the server refuses is shown as an error, and nothing changes", lastToast().m === "Couldn't cancel the quote: Your role can't do that here." && lastToast().err && est(QREC).status === "changes");
   asRoles("admin");
   reset();
   await redrawn(async () => { q("#qtCancel").click(); await answer(true); });
@@ -1114,10 +1163,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   reset(); q("#qtTotals").dispatchEvent(new w.MouseEvent("click", { bubbles: true })); await pause(30);
   ok("a click on the quote that isn't on a button or link does nothing", sent.length === 0 && !modal());
   q("#qtTitle").dispatchEvent(new w.Event("change", { bubbles: true })); await pause(30);
-  ok("a change to a field that isn't a quantity saves nothing by itself", sent.length === 0);
+  ok("a change to a field that isn't a quantity saves nothing by itself (it turns Save on)", sent.length === 0 && !q("#qtSave").disabled);
+  await openQ(QX);
   qtyBox(0).dispatchEvent(new w.Event("input", { bubbles: true }));
   reset(); q("#qtSend").click(); await wait(() => modal());
-  ok("typing in a line's quantity isn't typing above the lines: Send saves nothing first", sent.length === 0 && !!modal().querySelector("#qtSendForm"));
+  ok("typing in a line's quantity without changing it is no change: Send saves nothing first", sent.length === 0 && !!modal().querySelector("#qtSendForm"));
   scripted = { action: "sendEstimate", body: { status: "ok", sentTo: "sam@example.com", emailSent: false, link: "https://acme.example.com/?estimate=" + "a".repeat(32) } };
   modal().querySelector("#qtSendEmail").value = "sam@example.com";
   modal().querySelector("#qtSendForm").dispatchEvent(new w.Event("submit", { cancelable: true }));

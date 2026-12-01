@@ -25,10 +25,14 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
   console.log("orders table is height-capped with a pinned header row:", /class="admin-table-wrap orders-table-wrap"/.test(adminJs) &&
     /max-height:\s*50vh/.test(cssRule("orders-table-wrap")) && /overflow:\s*auto/.test(cssRule("orders-table-wrap")) &&
     /\.orders-table-wrap thead th\{position:sticky; top:0/.test(indexHtml));
-  console.log("orders table: Action is the first data column (shop column only prepended in All-shops mode):",
-    /const ORDERS_TABLE_HEADERS_ = `<th>Action<\/th><th><input type="checkbox" id="selectAllOrders"/.test(adminJs) &&
-    /data-action-td>\$\{adminActionCell\(org, o\)\}/.test(adminJs) &&
-    !/<th>Tracking<\/th><th>Action<\/th>/.test(adminJs));
+  // One row per order, eight columns: the tick, Order, Items, Money, Key dates, Shipping, Next, Action (no Shop
+  // column — on All shops the shop's name is in the Order cell).
+  const headers = (adminJs.match(/const ORDERS_TABLE_HEADERS_ = `([^`]*)`/) || [])[1] || "";
+  console.log("orders table: the tick then Order · Items · Money · Key dates · Shipping · Next · Action, with no Shop column:",
+    /^<th class="ot-tick"><input type="checkbox" id="selectAllOrders"/.test(headers) &&
+    (headers.match(/<th[^>]*>([^<]*)<\/th>/g) || []).map(h => h.replace(/<[^>]*>/g, "")).filter(Boolean).join("|") === "Order|Items|Money|Key dates|Shipping|Next|Action" &&
+    /data-action-td>\$\{adminActionCell\(org, o\)\}<\/td>\s*<\/tr>/.test(adminJs) &&
+    !/<th>Shop<\/th>/.test(headers));
   class L extends ResourceLoader { fetch(url, o){ if (url.includes("/admin.js")) return Promise.resolve(Buffer.from(adminJs)); return super.fetch(url, o); } }
   const dom = new JSDOM(indexHtml, { runScripts: "dangerously", resources: new L(), url: "https://admin.example.com/", pretendToBeVisual: true,
     beforeParse(win){ win.fetch = async () => ({ ok: true, status: 200, json: async () => ({ status: "error", message: "n/a" }) }); } });

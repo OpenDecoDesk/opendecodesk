@@ -15,11 +15,11 @@ const { storefrontPage } = require("./testlib/storefront-page");
   const stock = src.slice(src.indexOf("async function showStockModal("), src.indexOf("function renderCreateProductForm("));
   const shared = src.match(/function inventoryModal_\(title, bodyHtml, width, opts\)\{[\s\S]*?ov\.innerHTML = `<div style="background:#fff;color:#1a1a1a;/);
   console.log("the stock window sets dark text on its white background:", /inventoryModal_\("Finished stock/.test(stock) && !!shared);
-  console.log("the stock window's button has its own visible colours:", /id="fsClose"/.test(stock) && /class="admin-btn fsCorrect"(?: data-need="[^"]*")? style="[^"]*background:#fff;color:#333/.test(stock));
+  console.log("the stock window's button has its own visible colours (the shared secondary button):", /id="fsClose"/.test(stock) && /class="admin-btn fsCorrect admin-btn-secondary[^"]*"/.test(stock));
 }
 
 // Persistent admin header: every tool page appears in one of the ADMIN_NAV_GROUPS dropdowns.
-// (Home, Run Order and Manage catalog are standalone top-level buttons; Orders is in the Sales dropdown — phase 9.)
+// (Home, Run order and Manage catalog are standalone top-level buttons; Orders is in the Sales dropdown — phase 9.)
 {
   const src = require("fs").readFileSync(__dirname + "/public/admin.js", "utf8");
   const groups = (src.match(/const ADMIN_NAV_GROUPS = \[([\s\S]*?)\];/) || [])[1] || "";
@@ -28,12 +28,12 @@ const { storefrontPage } = require("./testlib/storefront-page");
     /label: "Settings", items: \[\s*\["settings", "Global settings"\]/.test(groups) && !/location\.hash='#catalog\/settings'/.test(src)
     && /raw === "settings" \|\| raw === "catalog\/settings"/.test(src));
   const topGroups = (src.match(/const ADMIN_NAV_TOP_GROUPS = \[([\s\S]*?)\];/) || [])[1] || "";
-  console.log("Manage catalog is a top-level button (after Run Order, Sales and Leads), not in Tools:",
-    /const top = \[\["home", "Home"\], \["runorder", "Run Order"\]\]/.test(src) && /const after = \[\["catalog", "Manage catalog"\]\]/.test(src)
+  console.log("Manage catalog is a top-level button (after Run order, Sales and Leads), not in Tools:",
+    /const top = \[\["home", "Home"\], \["runorder", "Run order"\]\]/.test(src) && /const after = \[\["catalog", "Manage catalog"\]\]/.test(src)
     && /\$\{top\.map\(topBtn\)\.join\(""\)\}\s*\$\{topGroups\.map\(groupHtml\)\.join\(""\)\}\s*\$\{after\.map\(topBtn\)\.join\(""\)\}/.test(src)
     && !groups.includes('["catalog"') && !topGroups.includes('["catalog"'));
-  console.log("Run Order is a standalone top-level button right after Home, not in a dropdown:",
-    /const top = \[\["home", "Home"\], \["runorder", "Run Order"\]\]/.test(src) && !groups.includes('["runorder"') && !topGroups.includes('["runorder"'));
+  console.log("Run order is a standalone top-level button right after Home, not in a dropdown:",
+    /const top = \[\["home", "Home"\], \["runorder", "Run order"\]\]/.test(src) && !groups.includes('["runorder"') && !topGroups.includes('["runorder"'));
   console.log("the menu groups are Catalog / Production / Inventory / Finance / Reports / Settings, in that order:",
     groups.indexOf('label: "Catalog"') >= 0 && ["Catalog", "Production", "Inventory", "Finance", "Reports", "Settings"].every((l, i, a) => groups.includes('label: "' + l + '"') && (i === 0 || groups.indexOf('label: "' + a[i - 1] + '"') < groups.indexOf('label: "' + l + '"'))));
   console.log("Sign out lives in the Settings dropdown, not a top-level shops row:", /label: "Settings"[\s\S]*action: "navSignOut_"/.test(groups));

@@ -51,10 +51,10 @@ const dbSrc = read("functions/_lib/db.js");
 ok("the defaults it states match the code: admin subdomain, roll-up hour, time zone, sender, placeholder domain", /ADMIN_SUBDOMAIN\) \|\| "admin"/.test(read("functions/_lib/hostConfig.js")) && /`ADMIN_SUBDOMAIN` \| no \| `admin`/.test(config) &&
   /DEFAULT_DIGEST_HOUR = 6\b/.test(read("functions/_lib/schedule.js")) && /`DIGEST_HOUR` \| no \| `6`/.test(config) && /DEFAULT_TIMEZONE = "UTC"/.test(read("functions/_lib/schedule.js")) && /`TIMEZONE` \| no \| `UTC`/.test(config) &&
   /"orders@" \+ siteRoot_/.test(read("functions/_lib/email.js")) && /`orders@<root domain>`/.test(config) && /DEFAULT_ROOT_DOMAIN = "example\.com"/.test(read("functions/_lib/hostConfig.js")) && /`ROOT_DOMAIN` \| \*\*yes\*\* \| `example\.com`/.test(config));
-// (Ship-from address and Machine Files are panels inside Features — Shipping's and Production's.)
-ok("each section of Global settings in the admin is in the reference", [...read("public/admin.js").matchAll(/<h2 (?:id="gs-\w+" )?style="margin(?:-bottom:12px|:22px 0 (?:12|6)px);">([A-Za-z -]+)<\/h2>/g)].map(m => m[1]).filter(h => ["Setup status", "Business profile", "Region", "Features", "Payment methods", "Sales tax"].includes(h)).length >= 6 &&
-  /Ship-from address \$\{G_REQ_\}/.test(read("public/admin.js")) && /<div style="font-weight:600;margin-bottom:4px;">Machine Files<\/div>/.test(read("public/admin.js")) &&
-  ["Setup status", "Business profile", "Region", "Features", "Payment methods", "Sales tax", "Ship-from address", "Machine Files"].every(h => config.includes("**" + h + "**")));
+// (Ship-from address and Machine files are panels inside Features — Shipping's and Production's.)
+ok("each section of Global settings in the admin is in the reference", [...read("public/admin.js").matchAll(/<h2 (?:id="gs-\w+" )?class="admin-h2(?: admin-h-flush)?">([A-Za-z -]+)<\/h2>/g)].map(m => m[1]).filter(h => ["Setup status", "Business profile", "Region", "Features", "Payment methods", "Sales tax"].includes(h)).length >= 6 &&
+  /Ship-from address \$\{G_REQ_\}/.test(read("public/admin.js")) && /<div style="font-weight:600;margin-bottom:4px;">Machine files<\/div>/.test(read("public/admin.js")) &&
+  ["Setup status", "Business profile", "Region", "Features", "Payment methods", "Sales tax", "Ship-from address", "Machine files"].every(h => config.includes("**" + h + "**")));
 ok("it names all fourteen feature switches, as the code does", dbSrc.match(/export const FEATURES = \[[\s\S]*?\n\];/)[0].match(/\{ key: "(\w+)", label: "([^"]+)"/g).length === 14 && ["Storefront", "Run order and production", "Bookkeeping", "Shipping", "Design approval", "Digital products", "Quotes", "Discount codes", "Gift cards", "Email campaigns", "Customer-supplied garments", "Scheduling and capacity", "Supplies stock", "Time clock"].every(l => config.includes(l) && readme.includes("**" + l + "**")));
 ok("it says which one section needs Publish — the one whose save doesn't refresh the catalog", /Payment methods\*\* \|[^\n]*needs Publish/.test(config) &&
   !/bumpCatalogVersion/.test(read("functions/api/orders.js").match(/if \(body\.action === "updateGlobalSettings"\) \{[\s\S]*?\n    \}/)[0]) &&
@@ -252,7 +252,7 @@ console.log("\n=== Menu paths name menus that exist ===");
   const wrong = [];
   for (const f of files) {
     const t = read(f).replace(/\*\*/g, "").replace(/&rarr;/g, "→").replace(/\s*\n\s*(\/\/\s*)?/g, " ");
-    for (const m of t.matchAll(/\b(Tools|Security|Sales|Leads|Catalog|Production|Inventory|Finance|Reports|Settings) → ([A-Z][\w&()]*(?: [\w&()]+)*)/g)) {
+    for (const m of t.matchAll(/\b(Tools|Security|Sales|Leads|Catalog|Production|Inventory|Finance|Reports|Settings) → ([A-Z][\w&()-]*(?: [\w&()-]+)*)/g)) {
       const [, menu, rest] = m;
       if (menu === "Security" && /^2-Step/.test(rest)) continue;   // Google's own account settings
       // Another program's or site's Settings (Cloudflare, GitHub, macOS, Shippo), not the admin's menu.

@@ -144,12 +144,12 @@ function makeDesignsBucket(){
   let r = await call({ action: "listDesigns", org: "acme" });
   console.log("listDesigns action:", r.status === 200 && r.body.designs.length === 1 && r.body.designs[0].name === "Team Patch");
   r = await call({ action: "saveDesign", org: "acme", design: { name: "" } });
-  console.log("name required:", r.status === 400 && /required/.test(r.body.message));
+  console.log("name required:", r.status === 400 && /Enter a name/.test(r.body.message));
   r = await call({ action: "getDesign", id: designId2 });
   console.log("getDesign returns design + versions:", r.status === 200 && r.body.design.name === "Team Patch" && Array.isArray(r.body.versions));
   r = await call({ action: "saveDesignVersion", designId: designId2, designFileKey: "designs/x/y.emb", designFileName: "y.emb", designFileExt: "emb",
     machineFileKey: "", machineFileName: "", machineFileExt: "", threadColors: [], notes: "" });
-  console.log("saveDesignVersion action refuses without a machine file:", r.status === 400 && /Machine file/.test(r.body.message));
+  console.log("saveDesignVersion action refuses without a machine file:", r.status === 400 && /machine file/.test(r.body.message));
   r = await call({ action: "saveDesignVersion", designId: designId2, designFileKey: "designs/x/y.emb", designFileName: "y.emb", designFileExt: "emb",
     machineFileKey: "designs/x/y.dst", machineFileName: "y.dst", machineFileExt: "dst", threadColors: [], notes: "" });
   console.log("saveDesignVersion action records a version once both files are present:", r.status === 200 && !!r.body.id);

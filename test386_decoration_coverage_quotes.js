@@ -255,7 +255,7 @@ const gateOf = () => { const g = {}; g.p = new Promise(r => { g.go = r; }); retu
       div.querySelector("[data-dg-del=\"1\"]").click();
       script("deleteDigitizingJob", { reject: noWords() });
       await answerConfirm(true); await wait(() => of("deleteDigitizingJob").length === 1); await pause(20);
-      ok("a delete that fails with an error that has no words shows “Couldn't delete the record.” as an error, and the list is as it was", P.toasts.length === 1 && P.toasts[0].m === "Couldn't delete the record." && P.toasts[0].err === true && div.querySelectorAll("tbody tr").length === 2);
+      ok("a delete that fails with an error that has no words shows “Couldn't delete the record: unknown error” as an error, and the list is as it was", P.toasts.length === 1 && P.toasts[0].m === "Couldn't delete the record: unknown error" && P.toasts[0].err === true && div.querySelectorAll("tbody tr").length === 2);
       div.remove();
     }
 

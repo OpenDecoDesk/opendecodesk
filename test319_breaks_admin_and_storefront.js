@@ -661,7 +661,7 @@ const reply = (status, body) => ({ ok: status < 400, status, json: async () => b
   ok("removing the second tee item takes the first back under the break, and the note goes", fld(lsLines()[0], "linePrice").textContent === "$20.00 × 6 = $120.00" && note().style.display === "none");
   lsLines()[1].querySelector('[data-f="remove"]').click();
   qty(lsLines()[0], 6000);
-  ok("a quantity over 5,000 is priced as 5,000", preview() === "$16.50 (was $20.00, 24+ pieces) × 5000 = $82500.00");
+  ok("a quantity over 5,000 is priced as 5,000", preview() === "$16.50 (was $20.00, 24+ pieces) × 5000 = $82,500.00");
   // Up to 100 items.
   for (let i = 1; i < 100; i++) id("lsAddLine").click();
   ok("+ Add another item goes up to 100 items, then gives way to a note", lsLines().length === 100 && id("lsAddLine").style.display === "none" &&

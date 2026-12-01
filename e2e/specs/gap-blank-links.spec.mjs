@@ -178,12 +178,10 @@ test("changing a link points a size at another color of its blank, and None take
   expect(await linksOf(api, shop, productId)).toEqual({ "|M": `${idA} Navy M`, "|L": `${idA} Heather L` });
 });
 
-// BUG: a product the customer doesn't pick a color on has no Blanks & colors list to tick blanks in, yet each row's
-// Blank picker offers only the blanks the product is already linked to (admin.js loadBlankLinksSection, rowBlanks
-// ~14272: preferBlankIds starts as the linked blanks, which the comment at ~14216 calls "offered first"). So once one
-// size is linked, no size of it can be moved to — or linked to — another blank of its type through the page.
+// A product the customer doesn't pick a color on has no Blanks & colors list to tick blanks in, so each row's Blank
+// picker offers every blank of the product's type (admin.js loadBlankLinksSection, rowBlanks), not only the ones it is
+// already linked to: a linked size can be moved to another blank.
 test("a linked size of a product without colors can be moved to another blank of its type", async ({ page, api }) => {
-  test.fail(true, "BUG: a classic product's Blank pickers offer only the blanks already linked (admin.js rowBlanks)");
   const A = uniq("Links Switch A"), B = uniq("Links Switch B");
   const idA = await makeBlank(api, A), idB = await makeBlank(api, B);
   const shop = await sizedShop(api, "linkswitch", uniq("Links Switch Tee"), { S: 20, M: 20 });

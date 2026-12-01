@@ -12,7 +12,7 @@
 // Every test makes its own shop and order (unique names); nothing install-wide changes. Sales tax isn't switched on
 // here: it is one install-wide rate that settings.spec checks is 0, so a ship-to state can't be shown moving the tax
 // without disturbing the specs beside this one (the shops here are tax-exempt, as makeShop makes them).
-import { test, expect, openAdmin, toast, uniq, ADMIN, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, ADMIN, apiContext, callApi, orderAction, openOrderMenu, orderMenu, balanceLine } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -24,7 +24,22 @@ const ordersPage = async (page, shop) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-const trackingCell = (page, orderId) => orderRow(page, orderId).locator("td[data-tracking-td]");
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+const trackingCell = (page, orderId) => orderRow(page, orderId).locator("[data-tracking-td]");
 const shipWindow = (page) => page.getByRole("dialog", { name: "Shipping information" });
 const requestId = () => uniq("pay").replace(/\W/g, "");
 
@@ -57,11 +72,10 @@ test("Set shipping opens with the customer's name and the order's box; Cancel, �
   await ordersPage(page, shop);
   // A paid order with no address yet: Set shipping, and no Ship button (nothing to ship to).
   await expect(trackingCell(page, id)).toHaveText("—");
-  const setBtn = actionCell(page, id).getByRole("button", { name: "Set shipping" });
-  await expect(setBtn).toBeVisible();
+  await expectAction(page, actionCell(page, id), "Set shipping");
 
   const sent = await actionsDuring(page, async () => {
-    await setBtn.click();
+    await orderAction(page, actionCell(page, id), "Set shipping");
     const dlg = shipWindow(page);
     await expect(dlg).toBeVisible();
     // The recipient starts as the customer; the address is empty and the cursor is in its first line.
@@ -91,18 +105,18 @@ test("Set shipping opens with the customer's name and the order's box; Cancel, �
     await dlg.getByRole("button", { name: "Cancel" }).click();
     await expect(dlg).toHaveCount(0);
     // ✕ and Escape close it the same way.
-    await setBtn.click();
+    await orderAction(page, actionCell(page, id), "Set shipping");
     await expect(shipWindow(page)).toBeVisible();
     await expect(shipWindow(page).getByLabel(/^Address line 1/)).toHaveValue("");
     await shipWindow(page).getByRole("button", { name: "Close" }).click();
     await expect(shipWindow(page)).toHaveCount(0);
-    await setBtn.click();
+    await orderAction(page, actionCell(page, id), "Set shipping");
     await expect(shipWindow(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(shipWindow(page)).toHaveCount(0);
   });
   expect(sent.filter(a => a === "setShippingInfo" || a === "setShippingPaidAmount")).toEqual([]);
-  await expect(actionCell(page, id).getByRole("button", { name: "Set shipping" })).toBeVisible();
+  await expectAction(page, actionCell(page, id), "Set shipping");
   const o = await fullOrder(api, shop, id);
   expect(o.shippingAddress && o.shippingAddress.line1 ? o.shippingAddress.line1 : "").toBe("");
 });
@@ -111,7 +125,7 @@ test("Set shipping refuses to save without address line 1, city and ZIP, and kee
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Set shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Set shipping");
   const dlg = shipWindow(page);
   const err = dlg.locator("#shipError");
   const sent = await actionsDuring(page, async () => {
@@ -142,7 +156,7 @@ test("Set shipping saves the recipient, address, weight and box; the row offers 
   const id = order.orderId;
   const before = await fullOrder(api, shop, id);
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Set shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Set shipping");
   const dlg = shipWindow(page);
   await dlg.getByLabel("Recipient name").fill("Robin Recipient");
   await dlg.getByLabel(/^Address line 1/).fill("12 Example Street");
@@ -160,8 +174,8 @@ test("Set shipping saves the recipient, address, weight and box; the row offers 
   expect(sent).toEqual(["setShippingInfo"]);
   // The row is redrawn in place: a Ship button (labels are bought from there), and Edit shipping.
   await expect(trackingCell(page, id).getByRole("button", { name: "Ship" })).toBeVisible();
-  await expect(actionCell(page, id).getByRole("button", { name: "Edit shipping" })).toBeVisible();
-  await expect(actionCell(page, id).getByRole("button", { name: "Set shipping" })).toHaveCount(0);
+  await expectAction(page, actionCell(page, id), "Edit shipping");
+  await expectNoAction(page, actionCell(page, id), "Set shipping");
 
   // Saved on the order: the address (in capitals, stamped US), the estimated weight, the Small box's size, no charge.
   const o = await fullOrder(api, shop, id);
@@ -176,8 +190,8 @@ test("Set shipping saves the recipient, address, weight and box; the row offers 
 
   // A fresh load shows the same: still settled, no shipping charge, and the window opens on what was saved.
   await ordersPage(page, shop);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("Settled");
-  await actionCell(page, id).getByRole("button", { name: "Edit shipping" }).click();
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
+  await orderAction(page, actionCell(page, id), "Edit shipping");
   await expect(dlg.getByLabel("Recipient name")).toHaveValue("Robin Recipient");
   await expect(dlg.getByLabel(/^Address line 1/)).toHaveValue("12 Example Street");
   await expect(dlg.getByLabel("Address line 2")).toHaveValue("Suite 4");
@@ -193,36 +207,36 @@ test("An address the server refuses (a ZIP in another state) closes the window w
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Set shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Set shipping");
   const dlg = shipWindow(page);
   await dlg.getByLabel(/^Address line 1/).fill("1 Example Way");
   await dlg.getByLabel(/^City/).fill("Sampletown");
   await dlg.getByLabel(/^State/).fill("NY");
   await dlg.getByLabel(/^ZIP/).fill("90001");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(toast(page)).toContainText("Error: ZIP code 90001 is in CA, but the state says NY. Please check the address.");
+  await expect(toast(page)).toContainText("Couldn't save the shipping information: ZIP code 90001 is in CA, but the state says NY. Please check the address.");
   await expect(dlg).toHaveCount(0);
-  await expect(actionCell(page, id).getByRole("button", { name: "Set shipping" })).toBeVisible();
+  await expectAction(page, actionCell(page, id), "Set shipping");
   await expect(trackingCell(page, id)).toHaveText("—");
   const o = await fullOrder(api, shop, id);
   expect(o.shippingAddress && o.shippingAddress.line1 ? o.shippingAddress.line1 : "").toBe("");
 
   // A ZIP that isn't 5 digits: refused the same way.
-  await actionCell(page, id).getByRole("button", { name: "Set shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Set shipping");
   await dlg.getByLabel(/^Address line 1/).fill("1 Example Way");
   await dlg.getByLabel(/^City/).fill("Sampletown");
   await dlg.getByLabel(/^ZIP/).fill("9000");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(toast(page)).toContainText("Error: ZIP code must be 5 digits (or ZIP+4).");
+  await expect(toast(page)).toContainText("Couldn't save the shipping information: ZIP code must be 5 digits (or ZIP+4).");
   expect(((await fullOrder(api, shop, id)).shippingAddress || {}).line1 || "").toBe("");
 });
 
 // ---- Get rates without a carrier ---------------------------------------------------------------------------
-test("Get rates checks the ZIP, weight and box first, then says carrier shipping isn't set up; Save waits for rates", async ({ page, api }) => {
+test("Get rates checks the ZIP, weight and box first, then says carrier shipping isn't set up; Save waits for that answer", async ({ page, api }) => {
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Set shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Set shipping");
   const dlg = shipWindow(page);
   const err = dlg.locator("#shipError");
   const getRates = dlg.getByRole("button", { name: "Get rates" });
@@ -263,24 +277,24 @@ test("Get rates checks the ZIP, weight and box first, then says carrier shipping
   await expect(err).toHaveText("");
   await expect(getRates).toBeEnabled();
   await expect(getRates).toHaveText("Get rates");
-  // No rates, so no rate to pick and no custom amount beside them; Save still waits.
+  // No rates, so no rate to pick and no custom amount beside them — and no rate for Save to wait for any more.
   await expect(dlg.locator('input[name="shipRate"]')).toHaveCount(0);
   await expect(dlg.locator("#shipCustomCost")).toHaveCount(0);
-  await expect(save).toBeDisabled();
+  await expect(save).toBeEnabled();
+  await expect(hint).toBeHidden();
   await dlg.getByRole("button", { name: "Cancel" }).click();
   await expect(dlg).toHaveCount(0);
 });
 
-// BUG: without a carrier the owner can never save a weight or box change. Typing a weight (or picking a box) disables
-// Save until Get rates succeeds (admin.js setRateDirty / updateSaveButtons, ~3940), and Get rates can't succeed with no
-// Shippo key (or outside the US, where fetchRates refuses before asking) — while Production, who has no Get rates,
-// saves the same change (the wait only applies with orders.payments). Cancel is the owner's only way out.
+// Typing a weight (or picking a box) makes Save wait for Get rates (admin.js setRateDirty / updateSaveButtons), so a
+// charge is never saved against an old weight. Without a carrier Get rates answers that it can't quote (as it does
+// outside the US), and then there's no rate to wait for: Save opens again and saves the weight and box, keeping the
+// charge — as Production's save (no Get rates) does.
 test("Without a carrier, the owner can still save a package weight and a box size", async ({ page, api }) => {
-  test.fail(true, "BUG: Save stays disabled after a weight/box change until Get rates succeeds, which it never does without Shippo (admin.js ~3940)");
   const { shop, order } = await shopWithOrder(api, page, { before: (s, o) => api("setShippingInfo", { org: s.orgId, orderId: o.orderId, totalWeightOz: 0, shippingCost: 0, shippingMethod: "", shippingAddress: addr() }) });
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Edit shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Edit shipping");
   const dlg = shipWindow(page);
   await dlg.getByLabel("Weight (oz)").fill("14");
   await dlg.getByLabel("Box size").selectOption("medium");
@@ -306,9 +320,9 @@ test("A shipping charge on the order shows as the current rate, is quoted in the
   await ordersPage(page, shop);
   // The list's Shipping column: method and cost; the order is settled.
   await expect(orderRow(page, id)).toContainText("Flat rate $7.50");
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("Settled");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
 
-  await actionCell(page, id).getByRole("button", { name: "Edit shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Edit shipping");
   const dlg = shipWindow(page);
   await expect(dlg).toContainText("Current rate: Flat rate — $7.50 · Medium box (12×9×4 in)");
   await expect(dlg).toContainText("Saving keeps this cost unless you pick a new rate or enter a custom amount.");
@@ -349,9 +363,9 @@ test("A shipping charge on the order shows as the current rate, is quoted in the
   // The list after a fresh load: the same charge, still settled.
   await ordersPage(page, shop);
   await expect(orderRow(page, id)).toContainText("Flat rate $7.50");
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("Settled");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
   // The window opens with the shipping paid saved.
-  await actionCell(page, id).getByRole("button", { name: "Edit shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Edit shipping");
   await expect(dlg.getByLabel("Shipping paid ($)")).toHaveValue("7.50");
   await dlg.getByRole("button", { name: "Cancel" }).click();
 });
@@ -361,7 +375,7 @@ test("Save & email payment link without card payments set up saves the shipping 
     shippingCost: 6, shippingMethod: "Flat rate", shippingAddress: addr() }) });
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Edit shipping" }).click();
+  await orderAction(page, actionCell(page, id), "Edit shipping");
   const dlg = shipWindow(page);
   // The charge on the order can be sent as a payment link.
   const send = dlg.getByRole("button", { name: /^Save & email payment link/ });
@@ -369,7 +383,7 @@ test("Save & email payment link without card payments set up saves the shipping 
   await dlg.getByLabel(/^Address line 1/).fill("5 Example Way");
   const sent = await actionsDuring(page, async () => {
     await send.click();
-    await expect(toast(page)).toContainText("Shipping saved, but payment link failed: Stripe not configured");
+    await expect(toast(page)).toContainText("Shipping saved, but couldn't create the payment link: Stripe isn't set up");
   });
   expect(sent).toEqual(["setShippingInfo", "createShippingPaymentLink"]);
   await expect(dlg).toHaveCount(0);
@@ -388,7 +402,7 @@ test("Production edits the address in the window without Shipping paid or Get ra
 
   const prod = await as("production");
   await ordersPage(prod, shop);
-  await actionCell(prod, id).getByRole("button", { name: "Edit shipping" }).click();
+  await orderAction(prod, actionCell(prod, id), "Edit shipping");
   const dlg = shipWindow(prod);
   await expect(dlg).toBeVisible();
   // What the customer pays is Payments': no Shipping paid, no Get rates, no payment link.
@@ -413,13 +427,13 @@ test("Production edits the address in the window without Shipping paid or Get ra
   expect(o.shippingMethod).toBe("Flat rate");
 
   // A different state moves the sales tax: refused, with the reason, and nothing changes.
-  await actionCell(prod, id).getByRole("button", { name: "Edit shipping" }).click();
+  await orderAction(prod, actionCell(prod, id), "Edit shipping");
   await dlg.getByLabel(/^Address line 1/).fill("4 Example Way");
   await dlg.getByLabel(/^City/).fill("Sampleville");
   await dlg.getByLabel(/^State/).fill("NY");
   await dlg.getByLabel(/^ZIP/).fill("10001");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(toast(prod)).toContainText("Error: A different state changes the order's sales tax, so only someone who handles payments can change it.");
+  await expect(toast(prod)).toContainText("Couldn't save the shipping information: A different state changes the order's sales tax, so only someone who handles payments can change it.");
   o = await fullOrder(api, shop, id);
   expect(o.shippingAddress).toMatchObject({ line1: "2 Example Way", state: "CA", zip: "90001" });
   expect(o.effectiveTotal).toBe(before.effectiveTotal);
@@ -429,7 +443,7 @@ test("Production edits the address in the window without Shipping paid or Get ra
   const viewer = await as("viewer");
   await ordersPage(viewer, shop);
   await expect(orderRow(viewer, id)).toBeVisible();
-  await expect(actionCell(viewer, id).getByRole("button", { name: /^(Set|Edit) shipping$/ })).toHaveCount(0);
+  await expectNoAction(viewer, actionCell(viewer, id), /^(Set|Edit) shipping$/);
   const ctx = await apiContext("viewer");
   try {
     const r = await callApi(ctx, "setShippingInfo", { org: shop.orgId, orderId: id, totalWeightOz: 8, shippingCost: 7.5, shippingMethod: "Flat rate", shippingAddress: addr({ line1: "6 Example Way" }) },

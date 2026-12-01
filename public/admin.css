@@ -4,6 +4,17 @@
    storefront also uses (buttons, toasts, the invoice and approval pages, the loading and error notes) stay in
    index.html; this file comes after them, so a rule here wins over one there of equal weight. */
 
+  /* Admin-only colour names that inline styles in admin.js use (with fallbacks). Defined once here, set to the
+     fallbacks most of those uses already gave, so the look stays the same and every use agrees. */
+  :root{
+    --surface: #fff;
+    --surface-alt: #f6f6f6;
+    --paper: #fff;
+    --border: #ccc;
+    --line: #e2e2e2;
+    --ink-soft: #6b6558; /* the same as index.html; repeated so a printout frame, which loads only this file, has it */
+  }
+
   .needle-mark{display:inline-block; width:.5em;}
   .backlink{font-family:'IBM Plex Mono', monospace; font-size:12px; letter-spacing:.04em; text-transform:uppercase; opacity:.7; text-decoration:none;}
   .backlink:hover{opacity:1;}
@@ -17,6 +28,10 @@
 
   /* ---- admin ---- */
   .admin-panel{background:var(--card); color:var(--ink); border-radius:var(--radius); padding:28px; margin:8px 0 60px 0;}
+  /* Two page widths: panel-read for forms, settings and reports (a line stays readable); panel-wide for the big
+     list pages (Blanks, Expenses, Run times…), which take the whole width. */
+  .admin-panel.panel-read{max-width:1000px; margin:8px auto 60px;}
+  .admin-panel.panel-wide{max-width:none; margin:8px 0 60px;}
   .admin-panel.orders-panel{background:var(--card); border-radius:0; padding:16px 0; margin:0 0 40px;}
   .admin-panel h2{font-size:12px; text-transform:uppercase; letter-spacing:.12em; font-family:'IBM Plex Mono',monospace; color:var(--ink-soft); margin-bottom:16px; font-weight:600;}
   .admin-lock{display:flex; gap:8px; max-width:320px;}
@@ -35,14 +50,27 @@
   .orders-table-wrap thead th{position:sticky; top:0; z-index:2; background:var(--card);}
   .admin-table{width:100%; border-collapse:collapse; font-size:12px; font-family:'IBM Plex Mono',monospace; margin-top:6px;}
   .admin-table th{text-align:left; padding:6px 10px; border-bottom:2px solid var(--card-line); color:var(--ink-soft); font-weight:600; text-transform:uppercase; font-size:10px; letter-spacing:.05em;}
+  /* A list table's heading cell outside .admin-table (a table whose cells are styled inline): the same small capitals. */
+  th.admin-th{text-align:left; padding:6px 10px; border-bottom:2px solid var(--card-line); color:var(--ink-soft); font-weight:600; text-transform:uppercase; font-size:10px; letter-spacing:.05em; font-family:'IBM Plex Mono',monospace; white-space:nowrap;}
+  th.admin-th-r{text-align:right;}
   .admin-table td{padding:6px 10px; border-bottom:1px solid color-mix(in srgb,var(--card-line) 30%,transparent); vertical-align:top;}
   /* ---- admin: persistent header (shops + tools) ---- */
   #adminNav{position:sticky; top:0; z-index:900; background:#fff; border-bottom:1px solid var(--card-line); padding:8px 16px; box-shadow:0 1px 4px rgba(0,0,0,.12);}
-  /* The per-page header (breadcrumb + title) is redundant with the highlighted menu above,
-     so it's removed entirely on admin screens — content sits right under the sticky menu.
-     Applied only to admin.js pages (they add .admin-hero); the storefront's .org-hero is
-     untouched. */
-  .admin-hero{display:none!important;}
+  /* The per-page title (admin.js adminPageHead_): a compact heading under the sticky menu, so a page inside a
+     menu (Finance → Expenses) says which page it is. The trail shows only on pages deeper down that link back
+     (a customer, a quote, a shop's designs: adminBreadcrumbs .bc-trail). Applied only to admin.js pages (they
+     add .admin-hero); the storefront's .org-hero is untouched. */
+  .admin-hero{padding:16px 0 8px;}
+  /* A shop's catalog pages name themselves in the shop bar (Products, Designs…): the title stays for screen readers. */
+  body.shop-mgmt .admin-hero, .admin-hero.admin-hero-sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap;}
+  .admin-hero h1, .admin-hero h1.org-name{font-size:22px; line-height:1.25; color:#fff; margin:0; letter-spacing:0;}
+  .admin-hero .stitch{display:none;}
+  .admin-hero .breadcrumbs{display:none; margin:0 0 4px; padding:0;}
+  .admin-hero .breadcrumbs.bc-trail{display:block;}
+  .admin-hero .bc-link{color:#d9d6cc; text-decoration:underline;}
+  .admin-hero .bc-group, .admin-hero .bc-sep{color:#a9a89e;}
+  .admin-hero .bc-current{color:#fff;}
+  @media (max-width:760px){ .admin-hero{padding:12px 0 6px;} .admin-hero h1, .admin-hero h1.org-name{font-size:19px;} }
   .admin-nav-row{display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:2px 0;}
   .admin-nav-label{font-family:'IBM Plex Mono',monospace; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-soft); margin:0 4px 0 8px;}
   .admin-nav-btn{font-family:'IBM Plex Mono',monospace; font-size:11px; letter-spacing:.03em; background:#fff; color:var(--ink); border:1px solid #bbb; border-radius:var(--radius); padding:5px 10px; cursor:pointer;}
@@ -210,6 +238,11 @@
   /* ---- admin: passphrase prompt (masked input, replaces window.prompt()) ---- */
   .bulk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;background:var(--card-bg);border:1px solid var(--card-line);border-radius:6px;margin-bottom:8px;}
   .bulk-bar-count{font-weight:600;font-size:13px;min-width:80px;}
+  /* The bulk bar's Move to step ▾ and More ▾ (admin.js bulkBarButtonsHtml_): the board menu's items in a panel under the button. */
+  .bulk-menu{position:relative; display:inline-block;}
+  .bulk-menu > summary{list-style:none; display:inline-block; margin:0; cursor:pointer; user-select:none;}
+  .bulk-menu > summary::-webkit-details-marker{display:none;}
+  .bulk-menu-list{position:absolute; top:calc(100% + 4px); left:0; z-index:900; min-width:220px; max-height:70vh; overflow-y:auto; background:#fff; border:1px solid var(--card-line); border-radius:6px; box-shadow:0 6px 18px rgba(0,0,0,.18); padding:4px 0; color:var(--ink);}
   .order-select{width:15px;height:15px;cursor:pointer;accent-color:var(--org-accent,var(--accent));}
 
   /* ---- admin: cancel / refund states ---- */
@@ -290,6 +323,45 @@
   .oc-actions > select, .oc-actions > span, .oc-actions > div{flex:1 1 100%; margin:0!important;}
   .oc-actions > select{font-size:15px!important; padding:9px 8px!important;}
   .oc-actions > .admin-btn{flex:1 1 calc(50% - 6px); margin:0!important; padding:10px 8px;}
+  /* The Orders table (admin.js orderRowsHtml_): one row per order, eight columns that share the page's width (a fixed
+     layout, so one long value wraps in its own cell instead of widening the whole table). */
+  .orders-table{table-layout:fixed; width:100%; min-width:980px; font-family:inherit; font-size:13px;}
+  .orders-table th{white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .orders-table td{padding:8px 8px; vertical-align:top; overflow-wrap:anywhere;}
+  .orders-table .ot-tick{width:34px; text-align:center; padding-left:4px; padding-right:2px;}
+  .orders-table th:nth-child(2){width:15%;} .orders-table th:nth-child(3){width:20%;} .orders-table th:nth-child(4){width:12%;}
+  .orders-table th:nth-child(5){width:17%;} .orders-table th:nth-child(6){width:11%;} .orders-table th:nth-child(7){width:11%;}
+  .orders-table th:nth-child(8){width:14%;}
+  .orders-table .ot-name{font-weight:600;}
+  .orders-table .ot-dim{color:var(--ink-soft); font-size:12px;}
+  .orders-table .ot-dim.mono{font-family:'IBM Plex Mono',monospace; font-size:11px;}
+  .orders-table .ot-lines{list-style:none; margin:0; padding:0;}
+  .orders-table .ot-lines li{display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px; padding:1px 0;}
+  .orders-table .ot-lines li + li{border-top:1px dashed color-mix(in srgb,var(--card-line) 50%,transparent); margin-top:3px; padding-top:4px;}
+  .orders-table .ot-line-what{flex:1 1 120px; min-width:0;}
+  .orders-table .ot-line-cancelled .ot-line-what{text-decoration:line-through; color:var(--ink-soft);}
+  .orders-table .ot-line-note{flex:1 1 100%; font-size:12px;}
+  .orders-table .ot-num{white-space:nowrap; font-variant-numeric:tabular-nums;}
+  .orders-table .ot-total{font-weight:600; font-variant-numeric:tabular-nums;}
+  .orders-table .ot-due{color:#b03a2e; font-weight:600;}
+  .orders-table .ot-dates{font-size:12px;}
+  .orders-table .ot-dates-grid{display:grid; grid-template-columns:max-content minmax(0, 1fr); column-gap:8px; line-height:1.55;}
+  .orders-table .ot-date{display:contents;}
+  .orders-table .ot-date-k{color:var(--ink-soft);}
+  .orders-table .ot-late > *, .orders-table .ot-late .ot-date-k{color:#b03a2e; font-weight:600;}
+  .orders-table .ot-ship{font-size:12px;}
+  .orders-table .ot-next-step{font-weight:600;}
+  .orders-table .ot-next-done{font-weight:400; color:var(--ink-soft);}
+  .orders-table .ot-action .oa-cell{flex-wrap:wrap;}
+  .orders-table .ot-action .oa-primary{white-space:normal; text-align:left; line-height:1.25;}
+  .orders-table .oc-icon-btn{font-size:11px; padding:0 5px; margin-left:2px;}
+  /* An order's actions (admin.js adminActionCell): one primary action and ⋯ (the board's menu), on a row and a card. */
+  .oa-cell{display:flex; flex-wrap:nowrap; gap:6px; align-items:center; margin-top:2px;}
+  .oa-cell .oa-primary{white-space:nowrap;}
+  .oa-cell .oa-more{min-width:34px; font-size:15px; line-height:1; padding-left:8px; padding-right:8px;}
+  .oc-actions .oa-cell .admin-btn{padding:10px 12px;}
+  .oc-actions .oa-cell .oa-primary{flex:1 1 auto;}
+  .oc-actions .oa-cell .oa-more{flex:0 0 auto; min-width:48px;}
   .oc-select-all{display:flex; align-items:center; gap:8px; margin:0 0 8px; font-size:14px;}
   .oc-select-all input{width:20px; height:20px;}
   @media (max-width:760px){
@@ -314,6 +386,8 @@
     /* The bulk bar floats at the bottom of the screen while orders are ticked, scrolling sideways. */
     .bulk-bar{position:fixed; left:8px; right:8px; bottom:8px; z-index:850; flex-wrap:nowrap; overflow-x:auto; background:#fff; box-shadow:0 2px 14px rgba(0,0,0,.3); margin:0;}
     .bulk-bar > *{flex:none;}
+    .bulk-menu-list{position:fixed; top:auto; left:8px; right:8px; bottom:72px; min-width:0; max-height:60vh;}
+    .bulk-menu-list .bd-menu-item{min-height:44px; font-size:15px;}
     #ordBreakdownSection{overflow-x:auto;}
     /* Tables marked .stack-mobile turn into one card per row, labelled by data-label. */
     table.stack-mobile, table.stack-mobile tbody, table.stack-mobile tr, table.stack-mobile td{display:block; width:100%;}
@@ -329,6 +403,14 @@
     /* Products list and a product's color order: the move arrows, big enough for a thumb. */
     .prod-move, .cfg-move{min-width:44px; min-height:38px; font-size:16px!important;}
     .admin-table-wrap:has(> table.stack-mobile){max-height:none; overflow:visible; border:none;}
+    /* Tap targets: every button at least 40px tall on a phone (rows' Edit / Delete / ✎ / ⋯ were ~20px), icon-only
+       ones 40px wide too. Desktop sizes are unchanged. An inline padding still wins; min-height makes up the rest. */
+    .admin-btn, .admin-btn-sm, .admin-btn-danger, .admin-pass-submit{min-height:40px; box-sizing:border-box;}
+    .admin-btn-sm{font-size:13px; padding:8px 12px;}
+    .oc-icon-btn, .oa-more, .orders-table .oc-icon-btn{min-height:40px; min-width:40px; padding:6px 10px; box-sizing:border-box;}
+    /* A select with a long choice (Accounts & money → Other income's Type) no longer pushes the page sideways. */
+    .admin-panel select{max-width:100%;}
+    .mn-form > div{max-width:100%; min-width:0;}
     /* Forms: one column, inputs big enough not to trigger iOS zoom. */
     .admin-form{max-width:none;}
     .admin-form input[type=text], .admin-form input[type=email], .admin-form input[type=password], .admin-form input[type=number], .admin-form input[type=url], .admin-form input[type=date], .admin-form textarea, .admin-form select{font-size:16px;}
@@ -611,11 +693,21 @@
   .cust-table .cust-num{text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums;}
   .cust-table tr.cust-row{cursor:pointer;}
   .cust-table tr.cust-row:hover td{background:var(--accent-soft,#f5f5f0);}
-  .cust-table tr.cust-row-archived td{color:#888;}
+  .cust-table tr.cust-row-archived td{color:var(--ink-soft);}
   .cust-link{color:inherit; font-weight:600;}
+  /* Finding things in a long list (admin.js listSearchHtml_): the Customers page's Search box and count line on the
+     lists filtered in the browser, and a record's name as a button that opens its editor (like .cust-link). A row a
+     search hides stays hidden even where a phone layout makes rows blocks. */
+  .list-search input[type=search]{min-width:200px;}
+  .orders-search{flex:1 1 220px; max-width:340px;}
+  .orders-search .cust-count{margin:2px 0 0;}
+  .list-search-bar{display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px 16px; margin:4px 0 6px;}
+  .list-search-bar .cust-search{flex:1 1 240px; max-width:420px;}
+  tr[hidden], .admin-table-wrap[hidden], .prod-cat-section[hidden], .list-search-empty[hidden]{display:none !important;}
+  .list-name-link{background:none; border:0; padding:0; margin:0; font:inherit; font-weight:600; color:inherit; text-align:left; text-decoration:underline; text-underline-offset:2px; cursor:pointer; overflow-wrap:anywhere;}
+  .list-name-link:hover{color:var(--accent,#1a1a1a);}
+  .list-name-link:focus-visible{outline:2px solid var(--accent,#2563eb); outline-offset:2px; border-radius:2px;}
   .cust-tag{display:inline-block; font-size:11px; font-weight:600; line-height:1.4; padding:1px 7px; border-radius:10px; background:#eceff1; color:#455a64; white-space:nowrap; vertical-align:middle;}
-  .cust-tag-exempt{background:#e3f2e6; color:#1b5e20;}
-  .cust-tag-warn{background:#fdecea; color:#b03a2e;}
   .cust-pager{display:flex; gap:8px; justify-content:flex-end; margin-top:12px;}
   .cust-head{display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:12px 20px; margin:12px 0 16px;}
   .cust-name{font-size:22px; margin:0; color:var(--ink,#1a1a1a); text-transform:none; letter-spacing:0; font-family:inherit; overflow-wrap:anywhere;}
@@ -647,11 +739,6 @@
   /* The Quotes heading on a customer's page, with its New quote button beside it. */
   .cust-h-row{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin:20px 0 10px;}
   .cust-h-row .cust-h{margin:0;}
-  .qt-st-draft{background:#eceff1; color:#455a64;}
-  .qt-st-sent{background:#e3effd; color:#1d4f91;}
-  .qt-st-changes{background:#fff4e0; color:#8a4b00;}
-  .qt-st-accepted, .qt-st-converted{background:#e3f2e6; color:#1b5e20;}
-  .qt-st-cancelled{background:#f1f1f1; color:#777;}
   .qt-page .cust-name .cust-tag{font-size:12px;}
   .qt-callout{border:1px solid var(--card-line,#ddd); border-left:4px solid #1d4f91; border-radius:6px; background:#fff; padding:10px 14px; margin:0 0 14px; font-size:13px; line-height:1.5;}
   .qt-callout-changes{border-left-color:#c77700; background:#fffaf0;}
@@ -766,9 +853,6 @@
   .cmp-summary{border-collapse:collapse; font-size:14px; margin-bottom:8px;} .cmp-summary th{text-align:left; padding:4px 16px 4px 0; color:var(--ink-soft,#666); font-weight:600;} .cmp-summary td{padding:4px 0;}
   @media(max-width:980px){ .cmp-design{grid-template-columns:1fr;} .cmp-palette{flex-direction:row; flex-wrap:wrap;} .cmp-panel{position:static;} .cmp-label{width:100%; padding-top:0;} }
   .dc-max .dc-hint{display:block; margin:4px 0 0; color:var(--ink-soft,#666);}
-  .dc-st-active{background:#e3f2e6; color:#1b5e20;}
-  .dc-st-off{background:#f1f1f1; color:#777;}
-  .dc-st-expired, .dc-st-usedUp{background:#fff4e0; color:#8a4b00;}
   @media(max-width:760px){
     .dc-filter{flex:1 1 140px;}
     .dc-bar-btns .admin-btn, .dc-code-row .admin-btn{flex:1 1 auto; min-height:44px;}
@@ -926,7 +1010,7 @@
   .sr-bar .cust-field{flex:1 1 140px;}
 }
 /* ---- Phase 9: job tickets (public/admin-jobticket.js) and scanning on the Run order ---- */
-.ro-links{display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; margin:2px 0 6px; color:#888;}
+.ro-links{display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; margin:2px 0 6px; color:var(--ink-soft);}
 .ro-links a, .ro-link-btn{color:var(--accent,#2c6b2f); font-size:12px; text-decoration:underline; background:none; border:none; padding:0; cursor:pointer; font-family:inherit;}
 .ro-scan{display:flex; align-items:center; gap:6px; margin-left:auto;}
 .ro-scan input{font-size:13px; padding:5px 8px; min-height:34px; width:170px; font-family:ui-monospace, Menlo, Consolas, monospace;}
@@ -1264,3 +1348,22 @@ body.shop-mgmt .gs-stepline{color:var(--ink-soft);}
 .bd-undo-x:focus-visible, .bd-undo .admin-btn:focus-visible{outline:2px solid #fff; outline-offset:1px;}
 .bd-choose{display:flex; flex-direction:column; gap:8px; margin-bottom:12px;}
 .bd-choose .admin-btn{text-align:left;}
+
+  /* One status pill: a small bold word on a tint. pill-ok (done, connected, on sale), pill-warn (needs a look),
+     pill-bad (a problem, overdue), pill-off (not set, archived, neutral), pill-info (a kind or a label, not a state).
+     The older pill families (rush-pill, oc-tag, oc-chip, cust-tag, qt-st-*, dc-st-*, global-badge) keep their own
+     shapes and class names, and share these colours below. */
+  .pill{display:inline-block;font-size:10px;font-weight:700;line-height:1.4;letter-spacing:.04em;padding:1px 6px;border-radius:3px;white-space:nowrap;vertical-align:middle;background:#f3f4f6;color:#4b5563;}
+  .pill-ok, .oc-chip-done, .cust-tag-exempt, .qt-st-accepted, .qt-st-converted, .dc-st-active{background:#dcfce7;color:#166534;}
+  .pill-warn, .rush-pill-pending, .oc-chip-warn, .qt-st-changes, .dc-st-expired, .dc-st-usedUp{background:#fef3c7;color:#92400e;}
+  .pill-bad, .oc-tag-void, .oc-chip-bad, .cust-tag-warn{background:#fee2e2;color:#991b1b;}
+  .pill-off, .qt-st-draft, .qt-st-cancelled, .dc-st-off{background:#f3f4f6;color:#4b5563;}
+  .pill-info, .oc-tag-test, .global-badge, .qt-st-sent{background:#e0e7ff;color:#3730a3;}
+
+  /* Section headings (one look per level). admin-h2: a page's sections, the admin panel's mono capitals at 17px;
+     admin-h3: a part inside a section. admin-h-flush: no space above (the first thing in a box); admin-h-row: no
+     margin at all (beside a button in a row). :is() lifts them above .admin-panel h2. */
+  :is(h2,h3,h4).admin-h2{font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600; text-transform:uppercase; letter-spacing:.12em; color:var(--ink-soft); line-height:1.3; margin:22px 0 8px;}
+  :is(h2,h3,h4).admin-h3{font-family:inherit; font-size:15px; font-weight:700; text-transform:none; letter-spacing:normal; color:var(--ink,#1a1a1a); line-height:1.3; margin:18px 0 8px;}
+  :is(h2,h3,h4).admin-h-flush{margin-top:0;}
+  :is(h2,h3,h4).admin-h-row{margin:0;}

@@ -67,8 +67,9 @@ test("Local sale: two items make one order with two lines and one payment", asyn
   expect((order.payments || []).filter(p => !p.voidedAt)).toHaveLength(1);
   // …and in the list, one order with both items on it.
   const rows = page.locator(`tr[data-order="${order.orderId}"]`);
-  await expect(rows.filter({ hasText: "Sample Tee" })).toHaveCount(1);
-  await expect(rows.filter({ hasText: "Sample Cap" })).toHaveCount(1);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator(".ot-lines > li", { hasText: "Sample Tee" })).toHaveCount(1);
+  await expect(rows.locator(".ot-lines > li", { hasText: "Sample Cap" })).toHaveCount(1);
   // Every row with this customer is that one order's (no second order for the cap).
   const theirs = page.locator("tr[data-order]", { hasText: customer });
   await expect(theirs.first()).toBeVisible();

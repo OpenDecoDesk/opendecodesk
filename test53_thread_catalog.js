@@ -62,7 +62,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   r = await call({ action: "listThreads" });
   console.log("listThreads action:", r.status === 200 && r.body.threads.length === 2);
   r = await call({ action: "saveThread", thread: { brand: "", code: "x" } });
-  console.log("brand+code required:", r.status === 400 && /required/.test(r.body.message));
+  console.log("brand+code required:", r.status === 400 && /Enter the/.test(r.body.message));
   r = await call({ action: "saveThread", thread: { brand: "Sulky", code: "1001", name: "Black", colorHex: "zzzzzz" } });
   console.log("invalid hex color rejected:", r.status === 400 && /hex/.test(r.body.message));
   r = await call({ action: "saveThread", thread: { brand: "Sulky", code: "1001", name: "Black", colorHex: "000000" } });
@@ -114,7 +114,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
 
   console.log("\n=== Real admin API: spool sizes + inventory ===");
   r = await call({ action: "saveSpoolSize", spoolSize: { description: "", meters: 100 } });
-  console.log("spool size description required:", r.status === 400 && /Description/.test(r.body.message));
+  console.log("spool size description required:", r.status === 400 && /description/i.test(r.body.message));
   r = await call({ action: "saveSpoolSize", spoolSize: { description: "Mini", meters: 400 } });
   console.log("spool size created via API, returns updated list:", r.status === 200 && r.body.spoolSizes.some(s => s.description === "Mini"));
   r = await call({ action: "listSpoolSizes" });

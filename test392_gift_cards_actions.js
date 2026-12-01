@@ -209,7 +209,7 @@ console.error = (...a) => { logged.push(a.map(String).join(" ")); };
     }
     ok("a card id that isn't a whole number from 1: 400 “That gift card isn't valid.”", refusedIds === 5);
     r = await admin({ action: "getGiftCard", id: 9999 });
-    ok("a card that isn't there: 404 “Gift card not found”", r.status === 404 && r.body.message === "Gift card not found");
+    ok("a card that isn't there: 404 “Gift card not found”", r.status === 404 && r.body.message === "That gift card wasn't found.");
     r = await admin({ action: "getGiftCard", id: String(A.card.id) });
     ok("one card (its id as a string too) with its ledger: the issue row, +$25", r.status === 200 && r.body.card.id === A.card.id && r.body.ledger.length === 1 && r.body.ledger[0].kind === "issue" && r.body.ledger[0].delta === 25 && r.body.ledger[0].deltaCents === 2500);
     ok("…and not its number", !JSON.stringify(r.body).includes(card(A.card.id).code));
@@ -358,17 +358,17 @@ console.error = (...a) => { logged.push(a.map(String).join(" ")); };
     C = await issue(3000, { recipientName: "Pat Example" });
     const order = () => q1("SELECT * FROM orders WHERE orderId = ?", saleId);
     for (const [body, msg, status] of [
-      [{ orderId: "" , code: C.code }, "Invalid order ID", 400],
-      [{ orderId: "bad id!", code: C.code }, "Invalid order ID", 400],
+      [{ orderId: "" , code: C.code }, "That isn't an order number.", 400],
+      [{ orderId: "bad id!", code: C.code }, "That isn't an order number.", 400],
       [{ orderId: saleId }, "Enter the gift card number.", 400],
       [{ orderId: saleId, code: "   " }, "Enter the gift card number.", 400],
       [{ orderId: saleId, code: "X".repeat(65) }, "Enter the gift card number.", 400],
-      [{ orderId: saleId, code: C.code, amount: 0 }, "Amount must be a positive number", 400],
-      [{ orderId: saleId, code: C.code, amount: -5 }, "Amount must be a positive number", 400],
-      [{ orderId: saleId, code: C.code, amount: "lots" }, "Amount must be a positive number", 400],
-      [{ orderId: saleId, code: C.code, amount: 1000001 }, "Amount must be a positive number", 400],
-      [{ orderId: "ACME-NOPE", code: C.code }, "Order not found", 404],
-      [{ orderId: saleId, org: "rec", code: C.code }, "Order not found", 404],
+      [{ orderId: saleId, code: C.code, amount: 0 }, "Enter an amount more than 0.", 400],
+      [{ orderId: saleId, code: C.code, amount: -5 }, "Enter an amount more than 0.", 400],
+      [{ orderId: saleId, code: C.code, amount: "lots" }, "Enter an amount more than 0.", 400],
+      [{ orderId: saleId, code: C.code, amount: 1000001 }, "Enter an amount more than 0.", 400],
+      [{ orderId: "ACME-NOPE", code: C.code }, "That order wasn't found.", 404],
+      [{ orderId: saleId, org: "rec", code: C.code }, "That order wasn't found.", 404],
       [{ orderId: saleId, code: "ABCD-EFGH-JKLM-NPQ2" }, "That gift card number isn't right.", 400],
       [{ orderId: saleId, code: B.code }, "That gift card number isn't right.", 400],
     ]) {
@@ -442,12 +442,12 @@ console.error = (...a) => { logged.push(a.map(String).join(" ")); };
   {
     const bal = () => card(C.card.id).balanceCents;
     for (const [body, msg, status] of [
-      [{ paymentId: "x", amount: 5 }, "Invalid payment ID", 400],
-      [{ paymentId: 0, amount: 5 }, "Invalid payment ID", 400],
-      [{ paymentId: payId, amount: 0 }, "Refund amount must be a positive number", 400],
-      [{ paymentId: payId, amount: "x" }, "Refund amount must be a positive number", 400],
-      [{ paymentId: payId, amount: 1000001 }, "Refund amount must be a positive number", 400],
-      [{ paymentId: 99999, amount: 5 }, "Payment not found", 404],
+      [{ paymentId: "x", amount: 5 }, "That payment isn't valid.", 400],
+      [{ paymentId: 0, amount: 5 }, "That payment isn't valid.", 400],
+      [{ paymentId: payId, amount: 0 }, "Enter a refund amount more than 0.", 400],
+      [{ paymentId: payId, amount: "x" }, "Enter a refund amount more than 0.", 400],
+      [{ paymentId: payId, amount: 1000001 }, "Enter a refund amount more than 0.", 400],
+      [{ paymentId: 99999, amount: 5 }, "That payment wasn't found.", 404],
     ]) {
       const x = await admin({ action: "refundToGiftCard", ...body });
       if (!(x.status === status && x.body.message === msg)) ok("refund " + JSON.stringify(body) + " answers " + status + " " + msg, false);
@@ -475,7 +475,7 @@ console.error = (...a) => { logged.push(a.map(String).join(" ")); };
     ok("a payment that wasn't by gift card: 409 “That payment wasn't paid by a gift card.”", cashPay.status === 200 && (!cash || cash.id !== cashId) && r.status === 409 && r.body.message === "That payment wasn't paid by a gift card.");
     d1._raw.exec(`UPDATE order_payments SET voidedAt = '2026-01-02T00:00:00.000Z' WHERE id = ${cashId}`);
     r = await admin({ action: "refundToGiftCard", paymentId: cashId, amount: 5 });
-    ok("a voided entry: 400 “That entry is already voided”", r.status === 400 && r.body.message === "That entry is already voided");
+    ok("a voided entry: 400 “That entry is already voided”", r.status === 400 && r.body.message === "That entry is already voided.");
     await admin({ action: "voidGiftCard", id: C.card.id, note: "Closed account" });
     r = await admin({ action: "refundToGiftCard", paymentId: payId, amount: 1 });
     ok("a voided card: 409, nothing can be put back on it", r.status === 409 && r.body.message === "This gift card has been voided, so nothing can be put back on it.");
@@ -708,11 +708,11 @@ console.error = (...a) => { logged.push(a.map(String).join(" ")); };
     r = await as("clerk", { action: "getOrderForReorder", orderId: PAST });
     ok("a role that may start a sale but not see customer records: the lines, without the customer's record id", r.status === 200 && r.body.customerId === undefined && r.body.reorder.customerId === undefined && r.body.lines.length === 2);
     r = await admin({ action: "getOrderForReorder", orderId: "" });
-    ok("no order id: 400 “Invalid order ID”", r.status === 400 && r.body.message === "Invalid order ID");
+    ok("no order id: 400 “Invalid order ID”", r.status === 400 && r.body.message === "That isn't an order number.");
     r = await admin({ action: "getOrderForReorder", orderId: "bad id!" });
-    ok("an id that isn't one: 400", r.status === 400 && r.body.message === "Invalid order ID");
+    ok("an id that isn't one: 400", r.status === 400 && r.body.message === "That isn't an order number.");
     r = await admin({ action: "getOrderForReorder", orderId: "ACME-NOPE" });
-    ok("an order that isn't there: 404 “Order not found”", r.status === 404 && r.body.message === "Order not found");
+    ok("an order that isn't there: 404 “Order not found”", r.status === 404 && r.body.message === "That order wasn't found.");
     r = await admin({ action: "getOrderForReorder", orderId: PAST, org: "rec" });
     ok("asked from another shop: 404", r.status === 404);
     const walkIn = await admin({ action: "createLocalSale", org: "acme", requestId: "req392walk", contact: "Walk@Example.com", customerName: "Walk In", paymentMethod: "Cash", items: tee });

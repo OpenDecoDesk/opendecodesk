@@ -57,7 +57,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     [{ productId: "", name: "Test", type: "cap", qty: 1, unitPrice: 1 }]);
   const r0 = await call({ action: undefined, orderId: "TEST-SNEAKY", orgId: "prime", customerName: "Eve", contact: "e@x.com", paymentMethod: "Venmo",
     items: [{ productId: "cap", qty: 1 }] }, "https://prime.example.com/api/orders");
-  console.log("a storefront order can't claim the reserved TEST- prefix:", r0.status === 400 && r0.body.message === "Invalid order ID" && d1.q("SELECT count(*) n FROM orders WHERE orderId='TEST-SNEAKY'")[0].n === 0);
+  console.log("a storefront order can't claim the reserved TEST- prefix:", r0.status === 400 && r0.body.message === "That isn't an order number." && d1.q("SELECT count(*) n FROM orders WHERE orderId='TEST-SNEAKY'")[0].n === 0);
   console.log("a new admin test transaction is flagged isTest on insert:", d1.q("SELECT isTest FROM orders WHERE orderId='TEST-NEW'")[0].isTest === 1);
 
   console.log("\n=== Voiding a payment entry ===");

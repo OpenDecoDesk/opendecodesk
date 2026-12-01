@@ -445,10 +445,10 @@ shop's minimum of 12". Details in
 
 ## The menu
 
-The row across the top of the admin, left to right: **Home**, **Run Order** (always right after Home),
+The row across the top of the admin, left to right: **Home**, **Run order** (always right after Home),
 **Sales ▾** (Orders, Gift cards, Customers), **Leads ▾** (Quotes, Discount codes, Email campaigns),
 **Manage catalog**, then the menus Catalog, Production, Inventory, Finance, Reports and Settings. Each
-menu with ▾ opens a list; on a phone the menu button opens a sheet with Home and Run Order first, then the
+menu with ▾ opens a list; on a phone the menu button opens a sheet with Home and Run order first, then the
 Sales and Leads lists, then the others. A role sees only what it can open, and a list with nothing in it
 for that role isn't shown at all (Production, for example, has no Leads menu).
 
@@ -660,7 +660,7 @@ part-way can say how many stitches it got through. On **Machines**, type a readi
 machine's own counter to set it straight.
 
 Production → **Machine maintenance** keeps a list of jobs per machine — oil the hook every 8 run hours,
-change the needles every 2 million stitches — and a log of when each was done. Run Order warns when
+change the needles every 2 million stitches — and a log of when each was done. Run order warns when
 a job on the machine is due, the morning roll-up and Communications list what's due, and the Run
 Times report shows stitches per run. It's part of the Run order and production feature.
 
@@ -844,7 +844,7 @@ The **Time clock** feature (Global settings → Features) is **off to start**. T
 - **Timesheets** (Settings → Timesheets; Admin and Manager): for a range of dates (this week to start) and
   one person or everyone, each person's shift minutes, job minutes and labor cost per day, and the
   entries themselves. An entry can be corrected (start, end, note; a job up to 24 hours, a shift up to 16)
-  or voided. **Export CSV** downloads them. Two kinds of entry are marked **Check** for a manager to
+  or voided. **Download CSV** downloads them. Two kinds of entry are marked **Check** for a manager to
   correct: a job left running more than 12 hours when it was stopped (it is closed at the end of the
   person's shift, or 12 hours after it started, and noted "Closed automatically — check the time"), and a
   shift over 16 hours (clocking out always works, however long ago you clocked in).
@@ -872,7 +872,7 @@ search stay as they were, and what changed is briefly highlighted.
 **Finance → Account viewer** shows one account's register: pick the account and dates (the last 32 days
 to start), then Search. Newest first, with the date, category, description, amount and the running
 balance, so it ends on the balance Accounts & money shows. Every row has a receipt button: view it, or
-attach or replace one with **＋ Receipt** / **Replace** (allowed in a closed month — it doesn't change
+attach or replace one with **+ Receipt** / **Replace** (allowed in a closed month — it doesn't change
 the books).
 
 A stock purchase is **one row**, as it is on the card or bank statement, even though Receive order wrote
@@ -974,7 +974,7 @@ shop or all of them:
   and what is still **owed** — with totals across the shops. A shop is listed when it has a
   fundraiser now, or raised or paid out something in the range.
 - **Per order**, below it: each order with its date, customer, pieces, sales and what it raised.
-  **Export CSV** downloads these rows.
+  **Download CSV** downloads these rows.
 
 What counts:
 
@@ -1048,7 +1048,7 @@ total net, largest first.
   its pieces under each and splits its money evenly between them; a line with none is "No decoration".
 
 Shipping, rush and sales tax aren't sales of goods: they are shown as totals under the table, not in the
-rows. **Export CSV** downloads the rows.
+rows. **Download CSV** downloads the rows.
 
 ### Profit per job
 
@@ -1103,7 +1103,7 @@ year to start), in your business time zone. For each month:
 - **Closing** — opening plus the month's changes.
 
 Every month in the range is listed, even an empty one, with totals below, and **On cards right now**
-(every active card's balance today). The closing figure as of today is that same amount. **Export CSV**
+(every active card's balance today). The closing figure as of today is that same amount. **Download CSV**
 downloads the months. It needs the Gift cards feature and the Gift cards permission.
 
 ## QuickBooks export
@@ -1364,7 +1364,7 @@ orders — **No PO yet**, **PO to check**, **Not yet due** (with completion as t
 orders not yet completed), then **1–30**, **31–60**, **61–90** and **90+** days late — with each group's
 count and what it owes; an order due today isn't late. Below are a table per customer and the orders
 themselves: order, customer, PO, status, invoiced, due, days late and owed. A "PO to check" row has
-**Accept PO** (for a role that can set terms). **Export CSV** downloads the rows. With Net 30 off and no
+**Accept PO** (for a role that can set terms). **Download CSV** downloads the rows. With Net 30 off and no
 Net 30 orders, the page says so.
 
 **On Home**, the **Unpaid POs** block (after the totals) shows how many orders are owed, what they owe,

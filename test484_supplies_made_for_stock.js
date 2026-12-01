@@ -3,7 +3,7 @@ const fs = require("fs");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok } = require("./testlib/check");
 
-// Supplies on "Made for stock" (phase 13, migrations/0125), the real db.js on sql.js with invented data:
+// Supplies on "Made for stock" (phase 13, migrations/0126), the real db.js on sql.js with invented data:
 //   - making pieces for stock (makeForStock) takes their supplies off the count by the usage rules, at the supply's
 //     average cost, each movement tied to the Made for stock entry (finishedMovementId) and carrying no order;
 //   - never while the Supplies feature is off, never when the make itself is refused;
@@ -148,13 +148,13 @@ const qtyOf = async (d1, id) => (await L.listSupplies(d1, { includeInactive: tru
 
   console.log("\n=== The migration ===");
   {
-    const mig = read("migrations/0125_supply_finished_link.sql"), schema = read("schema.sql");
-    ok("0125 only adds a column and its index", !/\b(DROP|RENAME|UPDATE|DELETE)\b/i.test(mig.replace(/^--.*$/gm, "")) &&
+    const mig = read("migrations/0126_supply_finished_link.sql"), schema = read("schema.sql");
+    ok("0126 only adds a column and its index", !/\b(DROP|RENAME|UPDATE|DELETE)\b/i.test(mig.replace(/^--.*$/gm, "")) &&
       /ALTER TABLE supply_movements ADD COLUMN finishedMovementId INTEGER;/.test(mig) && /CREATE INDEX IF NOT EXISTS idx_supply_movements_finished ON supply_movements\(finishedMovementId\) WHERE finishedMovementId IS NOT NULL;/.test(mig));
     ok("schema.sql has the same column and index", /voidedAt\s+TEXT,\s*finishedMovementId INTEGER\s*\);/.test(schema) &&
       /CREATE INDEX IF NOT EXISTS idx_supply_movements_finished ON supply_movements\(finishedMovementId\) WHERE finishedMovementId IS NOT NULL;/.test(schema));
-    ok("the migration list ships it", /"0124_board_views\.sql",\s*"0125_supply_finished_link\.sql",/.test(read("functions/_lib/migrationList.js")));
-    const old = await freshDb("0125");
+    ok("the migration list ships it", /"0125_board_unpaid_label\.sql",\s*"0126_supply_finished_link\.sql",/.test(read("functions/_lib/migrationList.js")));
+    const old = await freshDb("0126");
     ok("before it, supply movements have no link", !rows(old, "PRAGMA table_info(supply_movements)").some(c => c.name === "finishedMovementId"));
     old._raw.exec(`INSERT INTO supplies (name, kind, unit, quantity, createdAt) VALUES ('Backing','backing','sheet',4,'${T0}');
       INSERT INTO supply_movements (supplyId, kind, qty, at) VALUES (1, 'purchase', 4, '${T0}');`);

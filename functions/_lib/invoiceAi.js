@@ -130,7 +130,7 @@ export async function readInvoiceWithAi(env, text) {
     // Workers Free: error 4006 once the day's 10,000 neurons are used.
     if (/4006|daily free allocation|neurons/i.test(String(e && e.message)))
       throw userError_("Today's free AI allowance is used up (it resets at 00:00 UTC). Try again tomorrow, or enter the order by hand with Receive order.");
-    throw userError_("Couldn't reach Cloudflare Workers AI just now. Try again, or enter the order by hand with Receive order.");
+    throw userError_("Cloudflare Workers AI couldn't be reached just now. Try again, or enter the order by hand with Receive order.");
   }
   const raw = modelJson_(result);
   if (!raw) throw userError_("The AI couldn't read a line-item table in this PDF. Enter the order by hand with Receive order instead.");

@@ -52,9 +52,11 @@ const wait = async (f) => { for (let i = 0; i < 200 && !f(); i++) await tick(5);
   const voidOnce = async (answerPrompt) => {
     calls.length = 0;
     const p = w.deleteTransaction("org1", "ORD-7");
-    await wait(() => d.getElementById("delReason"));
-    d.getElementById("delReason").value = "Duplicate order";
-    d.getElementById("delConfirm").click();
+    // The question is the shared confirm window: its reason box (required — Void order stays off until it's typed).
+    await wait(() => d.getElementById("cmReason"));
+    d.getElementById("cmReason").value = "Duplicate order";
+    d.getElementById("cmReason").dispatchEvent(new w.Event("input", { bubbles: true }));
+    d.getElementById("cmOk").click();
     await wait(() => d.getElementById("adminPassInput"));
     await answerPrompt();
     return p;

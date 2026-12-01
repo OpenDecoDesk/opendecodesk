@@ -10,7 +10,7 @@
 //
 // Every test makes its own shop and orders, and only ever reads those: other specs use the same install at once.
 import crypto from "node:crypto";
-import { test, expect, openAdmin, toast, uniq, ADMIN, shopUrl } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, ADMIN, shopUrl, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -84,7 +84,7 @@ test("Payments: a double click on Save sends one request, reads Saving… while 
     if (body && body.action === "addPayment") { sent.push(body); await gate; }
     return route.fallback();
   });
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText(/Amount due\s*\$20\.00/);
   await pm.locator("#pmAmount").fill("20");
@@ -111,7 +111,7 @@ test("Payments: Save again after a lost answer sends the same key and is booked 
   const id = order.orderId;
   await ordersPage(page, shop);
   const sent = await loseAnswers(page, "**/api/orders", (b) => b.action === "addPayment");
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await pm.locator("#pmAmount").fill("20");
   await pm.locator("#pmMethod").selectOption("cash");
@@ -147,7 +147,7 @@ test("Payments: Save again after a lost answer sends the same key and is booked 
   // The window shows the $5 as a credit — not "Settled ✓".
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   const pm2 = page.locator("#pmContent");
   await expect(pm2).toContainText(/Credit \(paid more than owed\)\s*\$5\.00/);
   await expect(pm2).not.toContainText("Settled ✓");
@@ -180,7 +180,7 @@ test("Mark as paid from two pages at the same moment books the balance once", as
   await ordersPage(page, shop);
   await ordersPage(other, shop);
   for (const p of [page, other]) {
-    await actionCell(p, id).getByRole("button", { name: "Mark as paid" }).click();
+    await orderAction(p, actionCell(p, id), "Mark as paid");
     await expect(p.locator(".confirm-modal")).toContainText("Mark order " + id + " as paid?");
     await p.locator(".confirm-modal #cmOk").click();
   }
@@ -292,7 +292,7 @@ test("Local sale: the retry after a dropped connection carries the same key, get
   await ordersPage(page, shop);
   await expect(page.locator("tr[data-order]", { hasText: customer })).toHaveCount(1);
   await expect(orderRow(page, orderId)).toContainText(PAID);
-  await actionCell(page, orderId).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, orderId), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText(/Received\s*\$20\.00/);
   await expect(pm).toContainText(/Balance due\s*Settled ✓/);

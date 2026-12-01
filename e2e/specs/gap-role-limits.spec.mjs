@@ -9,7 +9,7 @@
 // Each refusal is checked in the page (the field read-only, the button not there) where the page offers one, at
 // the API (403), and then through the owner's API: nothing the refused request carried was written.
 // Every test makes its own shop, orders, blanks and products with unique names; nothing install-wide changes.
-import { test, expect, openAdmin, uniq, ADMIN, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, uniq, ADMIN, apiContext, callApi, orderAction, balanceLine } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -68,7 +68,7 @@ test("Back office: Edit items offers no Remove on the order's lines, and a bigge
   expect(order.total).toBe("35.00");
   const staff = await as("staff");
   await ordersPage(staff, shop);
-  await actionCell(staff, id).getByRole("button", { name: "Edit items" }).click();
+  await orderAction(staff, actionCell(staff, id), "Edit items");
   const rows = staff.locator("#editOrderRows tr");
   await expect(rows).toHaveCount(2);
   // Taking a saved line off is a cancellation (Full on order details): no Remove on either line.
@@ -93,7 +93,7 @@ test("Back office: Edit items offers no Remove on the order's lines, and a bigge
   await expect(staff.locator("#editOrderNewTotal")).toHaveText("$55.00");
   await staff.locator("#editOrderSave").click();
   await expect(staff.locator("#editOrderSave")).toHaveCount(0);
-  await expect(orderRow(staff, id).locator("td[data-balance-td]")).toHaveText("$55.00");
+  await expect(balanceLine(orderRow(staff, id))).toHaveText("$55.00 due");
 
   // The server has it: the Tee at 2, the Cap untouched, and no third line.
   const after = await orderState(api, shop, id);
@@ -146,7 +146,7 @@ test("Back office can't remove or refund a line through editOrder, and no edit m
   // …and a line that can't be priced (a product that doesn't exist) stops the whole edit, the Tee's change too.
   r = await api("editOrder", { orderId: id, updates: [teeUpdate(3)], additions: [{ productId: "no-such-product-e2e", size: "", qty: 1, personalized: false }] }, { allowError: true, withStatus: true });
   expect(r.status).toBe(400);
-  expect(r.data.message).toMatch(/not available/i);
+  expect(r.data.message).toMatch(/isn't available/i);
   // Both orders are as they were.
   expect(await orderState(api, shop, id)).toEqual(before);
   expect(await orderState(api, shop, other.orderId)).toEqual(otherBefore);

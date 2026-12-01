@@ -1,7 +1,7 @@
 // Orders → + Local sale sells a shop's products with the same choices its page offers (public/admin.js
 // showLocalSaleModal, functions/api/orders.js createLocalSale). A product where the customer picks a garment color and
 // a graphic at each location could not be sold here: the window had no way to pick them, and Record sale answered
-// "Could not record local sale: Pick a garment color." What's checked, through the page:
+// "Couldn't record local sale: Pick a garment color." What's checked, through the page:
 //
 // - the window lists the product's garment colors, each location's graphics (filtered for the color, with their
 //   add-ons), the thread color of a graphic with several, and the customer's own design where the product takes one;
@@ -15,7 +15,7 @@
 //
 // Each test makes its own shop, location, graphics and products through the owner's API; the sale is made through
 // the page.
-import { test, expect, openAdmin, leaveAdmin, toast, uniq, ADMIN } from "../fixtures.mjs";
+import { test, expect, openAdmin, leaveAdmin, toast, uniq, ADMIN, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // A shop with a $20 tee where the customer picks Navy or Heather (Heather $24) and, at Left chest, Crest (a $3
@@ -135,7 +135,7 @@ test("Local sale: a product made from the customer's own design has it ticked, a
 });
 
 // Edit items → + Add item had the same gap: an added line of a product with choices had no color or graphic lists, so
-// Save answered "Edit failed: Pick a garment color."
+// Save answered "Couldn't edit the order: Pick a garment color."
 test("Edit items: + Add item sells a product with choices too, at the color's price plus the add-on", async ({ page, api }) => {
   const { shop, tee, key, location, crestId } = await optionsShop(api, { logoTee: false });
   // An order with one cap, made through Local sale's own request.
@@ -146,7 +146,7 @@ test("Edit items: + Add item sells a product with choices too, at the color's pr
 
   if (page.url().startsWith(ADMIN)) await leaveAdmin(page);
   await openAdmin(page, "orders/" + shop.orgId);
-  await page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]").getByRole("button", { name: "Edit items" }).click();
+  await orderAction(page, page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]"), "Edit items");
   const rows = page.locator("#editOrderRows");
   await expect(rows).toBeVisible();
   await page.getByRole("button", { name: "+ Add item" }).click();

@@ -237,7 +237,7 @@ test("Production signs in and lands on its board: four columns, due lanes on Chi
   await expect(off).toContainText("1 open order not on this view");
   await expect(off.locator("tbody tr")).toHaveCount(1);
   await expect(off.locator("tbody tr")).toContainText(D.D);
-  await expect(off.locator("tbody tr")).toContainText("Not paid");
+  await expect(off.locator("tbody tr")).toContainText("Unpaid");
   await expect(off).not.toContainText("⚙ Views");
   await page.keyboard.press("Escape");
   await expect(off).toBeHidden();
@@ -328,7 +328,7 @@ test("Back office: its own view with the payments columns and money in the heads
   expect(await viewOptions(page)).toEqual(["Payments to chase", "Back office"]);
   await expect(page.locator("#bdViews")).toHaveCount(0);
   const labels = await headLabels(page);
-  for (const l of ["Not paid", "Paid · order blanks", "Blanks ordered", "In the shop", "Ready to ship", "Ready for pickup", "Shipped · to close", "Completed (7 days)"]) expect(labels).toContain(l);
+  for (const l of ["Unpaid", "Paid · order blanks", "Blanks ordered", "In the shop", "Ready to ship", "Ready for pickup", "Shipped · to close", "Completed (7 days)"]) expect(labels).toContain(l);
   expect(labels).not.toContain("Ready to run");
   await expect(page.locator('[data-bd-collapse="completed"]')).toHaveAttribute("aria-expanded", "false");
 
@@ -360,7 +360,7 @@ test("Back office: its own view with the payments columns and money in the heads
   // Payments to chase: the money columns; chosen once, it opens again next time (kept on the account).
   await page.locator("#bdView").selectOption("payments");
   await expect(page).toHaveURL(/#orders\/board\/payments$/);
-  await expect.poll(() => headLabels(page)).toEqual(expect.arrayContaining(["Not paid, no work", "Working, pay on delivery", "Delivered, balance due"]));
+  await expect.poll(() => headLabels(page)).toEqual(expect.arrayContaining(["Unpaid, no work", "Working, pay on delivery", "Delivered, balance due"]));
   await search(page, D.D);
   await expectIn(page, D.D, "not-paid");
   await expect(card(page, D.A)).toHaveCount(0);
@@ -380,7 +380,7 @@ test("Manager: All steps — every step's column, Completed folded, the Pickup c
   expect(await viewOptions(page)).toEqual(expect.arrayContaining(["All steps", "Payments to chase", "Back office", "Production", "Coming up", "Ship & pick up"]));
   await expect(page.locator("#bdViews")).toBeVisible();
   const labels = await headLabels(page);
-  for (const l of ["Not paid", "Blanks to order", "Blanks ordered", "Ready to run", "In production", "Made · to QA", "Packed", "Shipped", "Delivered · to close", "Completed (14 days)"]) expect(labels).toContain(l);
+  for (const l of ["Unpaid", "Blanks to order", "Blanks ordered", "Ready to run", "In production", "Made · to QA", "Packed", "Shipped", "Delivered · to close", "Completed (14 days)"]) expect(labels).toContain(l);
   await expect(page.locator('[data-bd-collapse="completed"]')).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator('[data-bd-collapse="completed"]')).toHaveAttribute("aria-label", "Show Completed (14 days)");
   await expect(page.locator('[data-bd-collapse="ready"]')).toHaveAttribute("aria-label", "Fold Ready to run");

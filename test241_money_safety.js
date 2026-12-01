@@ -110,7 +110,7 @@ function countQueries(d1) {
   const lines = d1.q("SELECT id, name FROM order_items WHERE orderId = ? ORDER BY id", oid);
   const scarf = lines.find(l => l.name === "Club scarf").id, hat = lines.find(l => l.name === "Club hat").id;
   const tooMuch = await call({ action: "editOrder", orderId: oid, removals: [{ itemId: scarf, refundAmount: 50, refundMethod: "cash" }] });
-  ok("more than the order holds is refused before anything changes", tooMuch.status === 400 && /can't exceed/.test(tooMuch.body.message) &&
+  ok("more than the order holds is refused before anything changes", tooMuch.status === 400 && /can't be more than/.test(tooMuch.body.message) &&
     d1.q("SELECT cancelDate FROM order_items WHERE id = ?", scarf)[0].cancelDate == null);
   const badMethod = await call({ action: "editOrder", orderId: oid, removals: [{ itemId: scarf, refundAmount: 5, refundMethod: "barter" }] });
   ok("an unknown refund method is refused", badMethod.status === 400 && /how the refund was paid/.test(badMethod.body.message));

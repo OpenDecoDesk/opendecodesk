@@ -92,10 +92,27 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
   const seed = lib.boardViewsSeedSql();
   const seedLines = (sql) => { const s = sql.indexOf("INSERT OR IGNORE INTO board_views"); const e = sql.lastIndexOf("INSERT OR IGNORE INTO board_view_roles"); return s < 0 || e < 0 ? "" : sql.slice(s, sql.indexOf("\n", e) + 1); };
   const mig = read("migrations/0124_board_views.sql"), schema = read("schema.sql");
-  ok("the migration's seed is exactly what boardViewsSeedSql writes (6 views, 9 role rows)", seedLines(mig) === seed && (seed.match(/INSERT OR IGNORE INTO board_views /g) || []).length === 6 &&
+  // 0124 seeded the payment column as "Not paid" ("Not paid, no work" on Payments to chase); 0125 renames a column that still
+  // carries that default to "Unpaid", so 0124's seed with 0125's renames is what boardViewsSeedSql writes now.
+  const mig125 = read("migrations/0125_board_unpaid_label.sql");
+  const renamed = seedLines(mig).split('"key":"not-paid","label":"Not paid, no work"').join('"key":"not-paid","label":"Unpaid, no work"')
+    .split('"key":"not-paid","label":"Not paid"').join('"key":"not-paid","label":"Unpaid"');
+  ok("the migration's seed, with 0125's renames, is exactly what boardViewsSeedSql writes (6 views, 9 role rows)", renamed === seed && (seed.match(/INSERT OR IGNORE INTO board_views /g) || []).length === 6 &&
     (seed.match(/INSERT OR IGNORE INTO board_view_roles /g) || []).length === 9);
+  ok("…and 0125 renames exactly those two defaults, nothing else", (mig125.match(/^UPDATE board_views /gm) || []).length === 2 &&
+    mig125.includes(`'"key":"not-paid","label":"Not paid"', '"key":"not-paid","label":"Unpaid"'`) &&
+    mig125.includes(`'"key":"not-paid","label":"Not paid, no work"', '"key":"not-paid","label":"Unpaid, no work"'`) && !/Not paid/.test(seed));
   ok("schema.sql's seed is exactly the same", seedLines(schema) === seed);
-  ok("the migration list has 0124_board_views.sql right after 0123, with only later phases' after it", /"0123_shops_tax_home\.sql",\s*"0124_board_views\.sql",\s*("01(2[5-9]|[3-9]\d)_[a-z0-9_]+\.sql",\s*)*\]/.test(read("functions/_lib/migrationList.js")));
+  {
+    // 0125 on a database built up to 0124: the defaults become "Unpaid"; a column an owner renamed keeps its name.
+    const d1 = await migratedDb("0125");
+    d1._raw.exec(`UPDATE board_views SET definition = replace(definition, '"key":"not-paid","label":"Not paid"', '"key":"not-paid","label":"Money owed"') WHERE key = 'back-office'`);
+    d1.execFile(mig125);
+    const label = (key) => (JSON.parse(rows(d1, `SELECT definition FROM board_views WHERE key = '${key}'`)[0].definition).columns.find(c => c.key === "not-paid") || {}).label;
+    ok("0125 on a database at 0124: All steps says Unpaid, Payments to chase Unpaid, no work; Back office's column renamed Money owed stays Money owed",
+      label("all-steps") === "Unpaid" && label("payments") === "Unpaid, no work" && label("back-office") === "Money owed");
+  }
+  ok("the migration list has 0125_board_unpaid_label.sql right after 0124, with only later phases' after it", /"0124_board_views\.sql",\s*"0125_board_unpaid_label\.sql",\s*("01(2[6-9]|[3-9]\d)_[a-z0-9_]+\.sql",\s*)*\]/.test(read("functions/_lib/migrationList.js")));
   const built = { migrations: await migratedDb(), "schema.sql": await schemaDb() };
   const shape = (d1, t) => rows(d1, `PRAGMA table_info(${t})`).map(c => [c.name, c.type, c.notnull, c.dflt_value, c.pk]);
   ok("board_views has the same columns, types, NOT NULLs and defaults both ways", same(shape(built.migrations, "board_views"), shape(built["schema.sql"], "board_views")) &&
@@ -374,7 +391,7 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
   const fail503 = callOn(failing(d1, /INSERT INTO audit_log/, "disk full"));
   const errs = console.error; console.error = () => {};
   r = await fail503({ action: "deleteBoardView", viewId: planId });
-  ok("if the audit log can't be written, nothing is deleted", r.status === 503 && r.body.message === "Could not write the audit log, so nothing was changed. Try again." &&
+  ok("if the audit log can't be written, nothing is deleted", r.status === 503 && r.body.message === "The audit log couldn't be written, so nothing was changed. Try again." &&
     !!one(d1, "SELECT 1 AS x FROM board_views WHERE id = ?", [planId]) && !!one(d1, "SELECT 1 AS x FROM board_view_roles WHERE viewId = ?", [planId]));
   r = await fail503({ action: "resetBoardView", viewId: ID.production });
   ok("…and nothing is reset", r.status === 503 && one(d1, "SELECT name FROM board_views WHERE id = ?", [ID.production]).name === "Our floor");

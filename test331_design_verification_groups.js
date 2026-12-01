@@ -61,7 +61,7 @@ const ok = (label, cond) => { cond ? passed++ : failed++; console.log(label + ":
 
   console.log("=== At most 20 orders a request ===");
   let r = await call({ action: "sendDesignVerification", orderIds: ids.slice(0, 21), message: "Please check the logo." });
-  ok("21 orders are refused, saying the most it takes", r.status === 400 && /max 20/.test(r.body.message || ""));
+  ok("21 orders are refused, saying the most it takes", r.status === 400 && /up to 20\b/.test(r.body.message || ""));
   ok("…and nothing is sent or recorded", r.proofs.length === 0 && rows() === 0);
 
   console.log("\n=== The orders read in one go, each shop once ===");

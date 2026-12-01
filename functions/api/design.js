@@ -59,7 +59,7 @@ export const DESIGN_KEY_RE = /^((designs|order-files)\/[a-z0-9-]+|digital\/[a-z0
 // formats, instructions).
 const DIGITAL_EXTRA_EXTS = new Set(["pdf", "zip"]);
 // Who may open a link to each family of files (functions/_lib/permissions.js). Design files are for anyone who
-// sees designs, orders or the production queues (Run Order shows them); an order's own files for the order and
+// sees designs, orders or the production queues (Run order shows them); an order's own files for the order and
 // production screens; a digital product's files for the product-files and downloads screens.
 const DESIGN_VIEW_NEEDS = [["catalog.designs", "read"], ["orders.details", "read"], ["run.queue", "read"], ["transfer.queue", "read"], ["production.machinefiles", "read"]];
 const VIEW_NEEDS_BY_PREFIX = {
@@ -93,15 +93,15 @@ export async function onRequestPost({ request, env }) {
   // ---- View ----
   if (contentType === "application/json") {
     let body;
-    try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+    try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
     const key = String((body && body.key) || "");
-    if (!DESIGN_KEY_RE.test(key)) return jsonResponse({ status: "error", message: "Invalid file reference" }, 400);
+    if (!DESIGN_KEY_RE.test(key)) return jsonResponse({ status: "error", message: "That file isn't valid." }, 400);
     // Each family of files has its own readers: passing the gate above for one family (say, digital product
     // files) mustn't sign a link to another (an order's customer photos).
     if (!mayView_(request, key)) return jsonResponse({ status: "error", message: "Your role can't do this. Ask an admin." }, 403);
     if (productionOff && key.startsWith("designs/")) return featureOffResponse("production", "Run order and production");
     const secret = linkSecret(env);
-    if (!secret) return jsonResponse({ status: "error", message: "No signing secret configured" }, 500);
+    if (!secret) return jsonResponse({ status: "error", message: "This site has no signing secret set up." }, 500);
     const exp = Math.floor(Date.now() / 1000) + LINK_TTL_SECONDS;
     const sig = await hmacHex(secret, key + "|" + exp);
     return jsonResponse({ status: "ok", url: `/api/design?key=${encodeURIComponent(key)}&exp=${exp}&sig=${sig}` });
@@ -118,9 +118,9 @@ export async function onRequestPost({ request, env }) {
   // ---- Upload ----
   const designId = url.searchParams.get("designId") || "";
   const itemId = url.searchParams.get("itemId") || "";
-  if (!designId && !itemId) return jsonResponse({ status: "error", message: "Missing designId or itemId" }, 400);
-  if (designId && !/^\d+$/.test(designId)) return jsonResponse({ status: "error", message: "Invalid designId" }, 400);
-  if (itemId && !/^\d+$/.test(itemId)) return jsonResponse({ status: "error", message: "Invalid itemId" }, 400);
+  if (!designId && !itemId) return jsonResponse({ status: "error", message: "Pick a design or a line." }, 400);
+  if (designId && !/^\d+$/.test(designId)) return jsonResponse({ status: "error", message: "That design isn't valid." }, 400);
+  if (itemId && !/^\d+$/.test(itemId)) return jsonResponse({ status: "error", message: "That line isn't valid." }, 400);
 
   const reqExt = String(url.searchParams.get("ext") || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const isImage = IMAGE_TYPES[contentType] === reqExt;
@@ -134,7 +134,7 @@ export async function onRequestPost({ request, env }) {
     // machine file — this is what lets "Send design to machine" trust it has the right kind of file.
     const role = roleParam;
     if (role !== "design" && role !== "machine") {
-      return jsonResponse({ status: "error", message: "Missing or invalid role (must be 'design' or 'machine')." }, 400);
+      return jsonResponse({ status: "error", message: "Pick the file's role: design or machine." }, 400);
     }
     if (!isEmbroideryExt(reqExt)) {
       return jsonResponse({ status: "error", message: `A .${reqExt || "?"} file isn't an embroidery file.` }, 400);
@@ -151,12 +151,12 @@ export async function onRequestPost({ request, env }) {
 
   let result;
   try { result = await readBodyWithLimit(request, MAX_BYTES); }
-  catch { return jsonResponse({ status: "error", message: "Could not read the uploaded file." }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The uploaded file couldn't be read." }, 400); }
   if (result.tooLarge) return jsonResponse({ status: "error", message: "File is too large (max 20 MB)." }, 400);
   const bytes = result.bytes;
   if (!bytes || bytes.byteLength === 0) return jsonResponse({ status: "error", message: "No file uploaded." }, 400);
   if (isImage && !hasValidMagicBytes(bytes, contentType)) {
-    return jsonResponse({ status: "error", message: "File content does not match its declared image type." }, 415);
+    return jsonResponse({ status: "error", message: "The file's content doesn't match its image type." }, 415);
   }
 
   const id = crypto.randomUUID().replace(/[^a-z0-9]/gi, "").slice(0, 32).toLowerCase();
@@ -166,7 +166,7 @@ export async function onRequestPost({ request, env }) {
   try {
     await env.DESIGNS.put(key, bytes, { httpMetadata: { contentType: isImage ? contentType : "application/octet-stream" }, customMetadata: { name } });
   } catch {
-    return jsonResponse({ status: "error", message: "Upload failed — could not store the file." }, 502);
+    return jsonResponse({ status: "error", message: "The file couldn't be stored. Try again." }, 502);
   }
   return jsonResponse({ status: "ok", key, name, ext: reqExt });
 }
@@ -178,7 +178,7 @@ async function uploadProductFile_(request, env, url) {
   if (await featureIsOff(env, "digital")) return featureOffResponse("digital", "Digital products");
   const org = String(url.searchParams.get("org") || ""), productId = String(url.searchParams.get("productId") || "");
   const p = await env.DB.prepare("SELECT digital FROM products WHERE orgId = ? AND productId = ?").bind(org, productId).first().catch(() => null);
-  if (!p) return jsonResponse({ status: "error", message: "Product not found" }, 404);
+  if (!p) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
   if (!Number(p.digital)) return jsonResponse({ status: "error", message: "Tick “Digital product” and save before adding files." }, 400);
   const ext = String(url.searchParams.get("ext") || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   if (!isEmbroideryExt(ext) && !DIGITAL_EXTRA_EXTS.has(ext)) return jsonResponse({ status: "error", message: `A .${ext || "?"} file can't be sold as a download (embroidery files, PDFs and zip files can).` }, 400);
@@ -186,7 +186,7 @@ async function uploadProductFile_(request, env, url) {
   if (files.length >= 20) return jsonResponse({ status: "error", message: "A product can have at most 20 files." }, 400);
   let result;
   try { result = await readBodyWithLimit(request, MAX_BYTES); }
-  catch { return jsonResponse({ status: "error", message: "Could not read the uploaded file." }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The uploaded file couldn't be read." }, 400); }
   if (result.tooLarge) return jsonResponse({ status: "error", message: "File is too large (max 20 MB)." }, 400);
   const bytes = result.bytes;
   if (!bytes || bytes.byteLength === 0) return jsonResponse({ status: "error", message: "No file uploaded." }, 400);
@@ -194,7 +194,7 @@ async function uploadProductFile_(request, env, url) {
   const key = `digital/${keyPart_(org)}/${keyPart_(productId)}/${id}.${ext}`;
   const name = String(url.searchParams.get("name") || "").replace(/[^\w .()-]/g, "").trim().slice(0, 120) || `file.${ext}`;
   try { await env.DESIGNS.put(key, bytes, { httpMetadata: { contentType: "application/octet-stream" }, customMetadata: { name } }); }
-  catch { return jsonResponse({ status: "error", message: "Upload failed — could not store the file." }, 502); }
+  catch { return jsonResponse({ status: "error", message: "The file couldn't be stored. Try again." }, 502); }
   await addProductFile(env.DB, org, productId, { fileKey: key, fileName: name, fileExt: ext, bytes: bytes.byteLength });
   return jsonResponse({ status: "ok", key, name, ext, files: await listProductFiles(env.DB, org, productId) });
 }

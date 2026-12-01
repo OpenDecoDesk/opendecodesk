@@ -363,7 +363,7 @@ const harness = (d1, env = {}) => {
   ok("not from the admin host (403 \"Not available here.\") nor the bare domain (403)", r.status === 403 && r.body.message === "Not available here." &&
     rRoot.status === 403 && rRoot.body.message === "Orders are placed from a shop's own page.");
   r = await buy({}, "http://localhost:8788");
-  ok("on localhost (development) a request without a shop is \"Unknown org\"", r.status === 400 && r.body.message === "Unknown org");
+  ok("on localhost (development) a request without a shop is \"Unknown org\"", r.status === 400 && r.body.message === "That shop wasn't found.");
   d1._raw.exec("UPDATE orgs SET ready = 0 WHERE orgId = 'beta'");
   r = await buy({}, shopOrigin("beta"));
   d1._raw.exec("UPDATE orgs SET ready = 1 WHERE orgId = 'beta'");

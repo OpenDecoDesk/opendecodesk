@@ -203,8 +203,10 @@ function lastToastText(win){
   console.log("getOrders call scoped to the selected org:", getOrdersCall.body.org === "league-101");
   console.log("Client never sends the password with it (the session cookie signs it in):", getOrdersCall.body.key !== "proxy-passphrase");
   console.log("'Mark as paid' button shown for the unpaid order:", ordersHtml.includes("Mark as paid") && ordersHtml.includes("Unpaid"));
-  console.log("Received-email column shows a checkmark + date for X1 (it was sent):", ordersHtml.includes("✓ 7/16/2026"));
-  console.log("Confirmed-email column shows '—' for X1 (not paid yet, never sent):", />—<\/td>/.test(ordersHtml));
+  // The Key dates cell lists each email once it's sent: "Order email 7/16/2026"; the payment email isn't there yet.
+  const keyDates = (html, id) => { const d = adminWindow.document.createElement("tbody"); d.innerHTML = html; const r = [...d.querySelectorAll("tr[data-order]")].find(t => t.dataset.order === id); return r ? r.querySelector(".ot-dates").textContent.replace(/\s+/g, " ") : ""; };
+  console.log("Key dates show the order email's date for X1 (it was sent):", /Order email ?7\/16\/2026/.test(keyDates(ordersHtml, "X1")));
+  console.log("…and no payment email for X1 (not paid yet, never sent):", !/Payment email/.test(keyDates(ordersHtml, "X1")));
 
   console.log("\n=== Admin subdomain: a malicious orderId can't break out of the table's HTML (stored-XSS fix) ===");
   console.log("Injected payload did NOT execute (no onclick/onerror breakout):", adminWindow.__xssFired !== true);
@@ -220,9 +222,13 @@ function lastToastText(win){
   console.log("Client never sends the password with it (the session cookie signs it in):", markPaidCall.body.key !== "proxy-passphrase");
   const afterHtml = adminWindow.document.getElementById("app").innerHTML;
   console.log("Table re-rendered to show Paid:", afterHtml.includes(">Paid<"));
-  console.log("Confirmed-email column now shows a checkmark + date (mock reflects the new paid status):", afterHtml.includes("✓ 7/17/2026"));
+  console.log("Key dates now show the payment email's date (mock reflects the new paid status):", /Payment email ?7\/17\/2026/.test(keyDates(afterHtml, "X1")));
   console.log("X1's 'Mark as paid' button is gone now that it's paid:", !adminWindow.document.querySelector('button[data-order="X1"][data-admin-action="markOrderPaid"]'));
-  console.log("X1 now shows 'Resend confirmation' instead:", !!adminWindow.document.querySelector('button[data-order="X1"][data-admin-action="resendEmail"]'));
+  // The row shows one action and a ⋯ (the board's menu); the resend is one of the order's actions there.
+  const x1 = ((adminWindow._ordersCache || {})["league-101"] || []).find(o => o.orderId === "X1");
+  const x1Org = (adminWindow.eval("adminOrgs") || []).find(o => o.orgId === "league-101") || { orgId: "league-101" };
+  console.log("X1 now offers 'Resend confirmation' instead (on its ⋯ menu):", !!x1 && adminWindow.orderActionList_(x1Org, x1, false).some(a => a.act === "resendEmail") &&
+    !!adminWindow.document.querySelector('button[data-order="X1"][data-admin-action="openOrderMenu_"]'));
   console.log("X2 (still unpaid) still has its Mark-as-paid button — only X1 changed:", !!adminWindow.document.querySelector('button[data-order^="X2"][data-admin-action="markOrderPaid"]'));
 
   console.log("\n=== Admin subdomain: 'Refresh' button re-fetches this org's orders ===");

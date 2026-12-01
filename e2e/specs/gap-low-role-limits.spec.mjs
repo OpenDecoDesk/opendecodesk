@@ -135,7 +135,7 @@ test("Private files: each kind of file opens only for the roles that see it", as
     const file = await orders.ctx.get(link.url);
     expect(file.status()).toBe(200);
     expect(Buffer.compare(await file.body(), photo), "…and it is the stored file").toBe(0);
-    expect((await askLink(orders.ctx, "/api/design", designFile.key)).status, "Order details Read: a design's file (Run Order shows them)").toBe(200);
+    expect((await askLink(orders.ctx, "/api/design", designFile.key)).status, "Order details Read: a design's file (Run order shows them)").toBe(200);
     expect((await askLink(orders.ctx, "/api/design", digitalKey)).status, "Order details Read: not a digital product's file").toBe(403);
 
     const productFiles = await P.make("Product files reader", { "catalog.productFiles": "read" });
@@ -173,7 +173,7 @@ test("Dates window: a role with only the early steps can't change when an order 
     await signInThroughPage(ep, early);
     await expect(ep.getByRole("navigation", { name: "Admin" })).toBeVisible();
     await openAdmin(ep, "orders/" + shop.orgId);
-    await ep.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "✎" }).first().click();   // the ✎ by the order date opens the Dates window
+    await ep.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "Edit order date" }).click();   // the ✎ by the order date opens the Dates window
     await expect(ep.locator('.od-input[data-col="blankOrderedAt"]')).toBeEnabled();
     await expect(ep.locator('.od-input[data-col="shippedAt"]')).toBeDisabled();
     await expect(ep.locator('.od-clear[data-col="shippedAt"]')).toHaveCount(0);
@@ -183,7 +183,7 @@ test("Dates window: a role with only the early steps can't change when an order 
 
     // The owner's window: every step can change.
     await openAdmin(page, "orders/" + shop.orgId);
-    await page.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "✎" }).first().click();   // the ✎ by the order date opens the Dates window
+    await page.locator(`tr[data-order="${order.orderId}"]`).first().getByRole("button", { name: "Edit order date" }).click();   // the ✎ by the order date opens the Dates window
     await expect(page.locator('.od-input[data-col="shippedAt"]')).toBeEnabled();
     await expect(page.locator('.od-input[data-col="blankOrderedAt"]')).toBeEnabled();
   } finally {

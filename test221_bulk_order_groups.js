@@ -69,7 +69,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
 
   console.log("=== Step changes: at most 20 orders a request, read in one go ===");
   let r = await measure({ action: "bulkSetFulfillmentStage", orderIds: ids.slice(0, 21), stage: "delivered" });
-  ok("21 orders in one request are refused, saying the most it takes, and nothing changes", r.status === 400 && /max 20/.test(r.body.message) && delivered() === 0);
+  ok("21 orders in one request are refused, saying the most it takes, and nothing changes", r.status === 400 && /up to 20\b/.test(r.body.message) && delivered() === 0);
   r = await measure({ action: "bulkSetFulfillmentStage", orderIds: ids.slice(0, 20), stage: "delivered" });
   ok("20 orders are all marked delivered", r.status === 200 && r.body.updated === 20 && r.body.skipped === 0 && delivered() === 20);
   ok(`…in a few dozen database calls (${r.q}), not a full order read per order (that was 10+ each)`, r.q < 60);
@@ -81,7 +81,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
 
   console.log("\n=== Complete, due date, customer info: at most 100 a request ===");
   r = await measure({ action: "setOrderCompleted", orderIds: ids.slice(0, 101) });
-  ok("101 orders to complete are refused (max 100), none completed", r.status === 400 && /max 100/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 0);
+  ok("101 orders to complete are refused (max 100), none completed", r.status === 400 && /up to 100\b/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 0);
   r = await measure({ action: "setOrderCompleted", orderIds: ids.slice(0, 41).concat(ids.slice(41, 45)) });
   ok("the 41 delivered orders are completed, the 4 not delivered are skipped saying why", r.status === 200 && r.body.updated === 41 && r.body.skipped.length === 4 &&
     r.body.skipped.every(x => /not delivered/.test(x.reason)) && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 41);
@@ -89,12 +89,12 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   r = await measure({ action: "setOrderCompleted", orderIds: ids.slice(0, 2), completed: false });
   ok("reopening still works, one query to read them", r.body.updated === 2 && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 39);
   r = await measure({ action: "bulkSetDueDate", orderIds: ids.slice(0, 101), dueDate: "2030-01-15" });
-  ok("101 due dates are refused (max 100)", r.status === 400 && /max 100/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE dueDate IS NOT NULL")[0].n === 0);
+  ok("101 due dates are refused (max 100)", r.status === 400 && /up to 100\b/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE dueDate IS NOT NULL")[0].n === 0);
   r = await measure({ action: "bulkSetDueDate", orderIds: ids.slice(0, 100), dueDate: "2030-01-15" });
   ok(`100 due dates are set, the old ones read in one query (${r.q} calls), each audited`, r.status === 200 && r.body.updated === 100 && r.q <= 105 && r.audit === 100 &&
     d1.q("SELECT count(*) n FROM orders WHERE dueDate = '2030-01-15'")[0].n === 100);
   r = await measure({ action: "updateCustomerInfo", orderIds: ids.slice(0, 101), customerName: "Renamed" });
-  ok("101 orders' customer info is refused (max 100)", r.status === 400 && /max 100/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE customerName = 'Renamed'")[0].n === 0);
+  ok("101 orders' customer info is refused (max 100)", r.status === 400 && /up to 100\b/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE customerName = 'Renamed'")[0].n === 0);
 
   console.log("\n=== The Orders page sends a big selection in groups (jsdom) ===");
   const adminJs = read("public/admin.js");
@@ -137,7 +137,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
 
   sent.length = 0; failAt = 1;
   await w.bulkSetFulfillmentStage("acme", "qaPacked");
-  ok("the first group failing reads as before: the update failed", sent.length === 1 && /^Bulk update failed: Server error/.test(toasts.slice(-1)[0].m));
+  ok("the first group failing reads as before: the update failed", sent.length === 1 && /^Couldn't update the orders: Server error/.test(toasts.slice(-1)[0].m));
 
   sent.length = 0; failAt = 0;
   await w.completeOrders("acme", ids.slice(0, 130), true);

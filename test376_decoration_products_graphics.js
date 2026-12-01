@@ -58,7 +58,7 @@ async function makeDb(before) {
 }
 const say = (line) => console.log("\n" + line);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const OFF = "That decoration type is switched off in Global settings";
+const OFF = "That decoration type is switched off in Global settings.";
 
 (async () => {
   const d1 = await makeDb();
@@ -143,9 +143,9 @@ const OFF = "That decoration type is switched off in Global settings";
   r = await create("api-vinyl", { decorationType: "vinyl" });
   ok("a switched-off type is refused for a new product, with the exact message", r.status === 400 && r.body.message === OFF && d1.q("SELECT 1 FROM products WHERE productId='api-vinyl'").length === 0);
   r = await create("api-bad", { decorationType: "laser" });
-  ok("a type that does not exist is refused by name", r.status === 400 && r.body.message === "Unknown decoration type: laser");
+  ok("a type that does not exist is refused by name", r.status === 400 && r.body.message === "That isn't a decoration type: laser");
   r = await create("api-num", { decorationType: 7 });
-  ok("a type that is not text is refused", r.status === 400 && r.body.message === "Unknown decoration type");
+  ok("a type that is not text is refused", r.status === 400 && r.body.message === "Pick a decoration type from the list.");
   r = await create("api-none", { decorationType: "" });
   ok("'' (worked out) is always fine", r.status === 200 && col("api-none") === "");
   r = await create("api-null", { decorationType: null });
@@ -160,9 +160,9 @@ const OFF = "That decoration type is switched off in Global settings";
   r = await update("api-dtf", { decorationType: "vinyl" });
   ok("changing a product to a switched-off type is refused, and it keeps what it had", r.status === 400 && r.body.message === OFF && col("api-dtf") === "dtf");
   r = await update("api-dtf", { decorationType: "laser" });
-  ok("an update with an unknown type is refused by name", r.status === 400 && r.body.message === "Unknown decoration type: laser");
+  ok("an update with an unknown type is refused by name", r.status === 400 && r.body.message === "That isn't a decoration type: laser");
   r = await update("api-dtf", { decorationType: ["dtf"] });
-  ok("an update with a type that is not text is refused", r.status === 400 && r.body.message === "Unknown decoration type");
+  ok("an update with a type that is not text is refused", r.status === 400 && r.body.message === "Pick a decoration type from the list.");
   r = await update("api-dtf", { decorationType: "embroidery" });
   ok("changing to another switched-on type works, and is audited as a product change", r.status === 200 && col("api-dtf") === "embroidery" &&
     d1.q("SELECT detail FROM audit_log WHERE action='product.updated' ORDER BY id DESC LIMIT 1")[0].detail.includes("decorationType"));
@@ -272,11 +272,11 @@ const OFF = "That decoration type is switched off in Global settings";
   r = await sg({ name: "Example stitched 2", kind: "embroidery", transferId: null, decoration: "embroidery" });
   ok("'embroidery' on an embroidery graphic is fine", r.status === 200 && gcol(r.body.id).d === "");
   r = await sg({ name: "Wrong embroidery", decoration: "embroidery" });
-  ok("'embroidery' on a printed graphic is refused", r.status === 400 && r.body.message === "Unknown decoration type" && d1.q("SELECT 1 FROM graphics WHERE name='Wrong embroidery'").length === 0);
+  ok("'embroidery' on a printed graphic is refused", r.status === 400 && r.body.message === "Pick a decoration type from the list." && d1.q("SELECT 1 FROM graphics WHERE name='Wrong embroidery'").length === 0);
   r = await sg({ name: "Not text", decoration: 5 });
-  ok("a type that is not text is refused", r.status === 400 && r.body.message === "Unknown decoration type");
+  ok("a type that is not text is refused", r.status === 400 && r.body.message === "Pick a decoration type from the list.");
   r = await sg({ name: "Unknown", decoration: "laser" });
-  ok("an unknown type is refused by name", r.status === 400 && r.body.message === "Unknown decoration type: laser");
+  ok("an unknown type is refused by name", r.status === 400 && r.body.message === "That isn't a decoration type: laser");
   r = await sg({ name: "Off one", decoration: "dtg" });
   ok("a switched-off type is refused with the exact message", r.status === 400 && r.body.message === OFF && d1.q("SELECT 1 FROM graphics WHERE name='Off one'").length === 0);
   r = await sg({ name: "Staff one", decoration: "vinyl" }, "staff");

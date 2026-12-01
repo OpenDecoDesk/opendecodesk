@@ -3,7 +3,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { JSDOM, ResourceLoader } = require("jsdom");
 
-// Finishing a timed run (migrations/0046): the prompt on Run Order — run time, the design's average
+// Finishing a timed run (migrations/0046): the prompt on Run order — run time, the design's average
 // on that machine, a tick box and a count per kind of issue, a note for "Other" — what's saved on the
 // run, and the Run Times report's issue columns and "Other issue details" list.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");

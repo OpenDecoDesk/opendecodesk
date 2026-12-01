@@ -55,19 +55,19 @@ function cleanJob(body){
     job.remoteDir = /^[\w\/.-]{1,60}$/.test(dir) ? dir : "/EMB";
   }
   if(type === "send"){
-    if(!DESIGN_KEY_RE.test(String(body.fileKey || ""))) return { error: "Invalid file reference." };
+    if(!DESIGN_KEY_RE.test(String(body.fileKey || ""))) return { error: "That file isn't valid." };
     job.fileKey = String(body.fileKey);
   }
   if(type === "read"){
     // The name exactly as the machine lists it ("LOGO.012", even "马头机~1.008"): only control characters and
     // path separators are dropped — the machine looks the file up by that exact string.
     const name = String(body.fileName || "").replace(/[\u0000-\u001f\u007f\/\\]/g, "").trim().slice(0, 160);
-    if(!name) return { error: "Missing file name." };
+    if(!name) return { error: "Enter the file name." };
     job.fileName = name;
   }
   if(type === "send" || type === "delete"){
     const name = String(body.fileName || "").replace(/[^\w .()-]/g, "").trim().slice(0, 120);
-    if(!name) return { error: "Missing file name." };
+    if(!name) return { error: "Enter the file name." };
     job.fileName = name;
   }
   return { job };
@@ -103,7 +103,7 @@ export async function onRequestPost({ request, env }){
       if(job && job.type === "send"){
         const path = await signedDesignPath(env, job.fileKey);
         if(!path){
-          await relay.putResult(job.id, { httpStatus: 500, body: { status: "error", message: "The site could not sign a download link for this design." } });
+          await relay.putResult(job.id, { httpStatus: 500, body: { status: "error", message: "The site couldn't sign a download link for this design." } });
           return jsonResponse({ status: "ok", job: null, pollSeconds: HOT_POLL_SEC });
         }
         job.downloadUrl = url.origin + path;
@@ -114,7 +114,7 @@ export async function onRequestPost({ request, env }){
     }
     // result
     const id = String(body.id || "");
-    if(!ID_RE.test(id)) return err("Invalid job id.", 400);
+    if(!ID_RE.test(id)) return err("That job isn't valid.", 400);
     const json = JSON.stringify(body.body === undefined ? null : body.body);
     if(json.length > MAX_RESULT_BYTES) return err("Result too large.", 413);
     const httpStatus = Number.isInteger(body.httpStatus) && body.httpStatus >= 200 && body.httpStatus < 600 ? body.httpStatus : 502;
@@ -137,7 +137,7 @@ export async function onRequestPost({ request, env }){
   }
   if(op === "submit"){
     // Reading a file off a machine is Machine files' (the gate above also lets in Machines and run-only roles).
-    // Listing a machine's files is too, and part of a run: Run Order's Resend label names the file already there.
+    // Listing a machine's files is too, and part of a run: Run order's Resend label names the file already there.
     // Sending a design writes a file onto the machine: part of a run, or Edit on Machine files. Deleting a machine's
     // file or scanning for machines needs more. Any one listed is enough.
     const roleNeed = { read: [["production.machinefiles", "read"]], list: [["production.machinefiles", "read"], ["run.runs", "edit"]],
@@ -158,9 +158,9 @@ export async function onRequestPost({ request, env }){
   }
   if(op === "result"){
     const id = String(body.id || "");
-    if(!ID_RE.test(id)) return err("Invalid job id.", 400);
+    if(!ID_RE.test(id)) return err("That job isn't valid.", 400);
     const result = await relay.takeResult(id);
     return jsonResponse(result ? { status: "ok", done: true, result } : { status: "ok", done: false });
   }
-  return err("Unknown operation.", 400);
+  return err("That operation isn't recognized.", 400);
 }

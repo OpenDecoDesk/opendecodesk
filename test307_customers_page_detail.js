@@ -176,7 +176,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…with no address stored, every address field is empty", ["custLine1", "custLine2", "custCity", "custState", "custZip"].every(id => q("#" + id).value === ""));
 
   reset();
-  ok("a number no customer has: the page says so instead of a form", await open(999999) && !q("#custForm") && q("#custPage .cust-err").textContent === "Customer not found");
+  ok("a number no customer has: the page says so instead of a form", await open(999999) && !q("#custForm") && q("#custPage .cust-err").textContent === "That customer wasn't found.");
   ok("…as an alert, with the way back to the list still there", q("#custPage .cust-err").getAttribute("role") === "alert" && q("#custPage a.backlink").getAttribute("href") === "#customers");
   ok("…and nothing but the one question was sent", sent.length === 1 && sent[0].action === "getCustomer" && sent[0].id === 999999);
 
@@ -434,16 +434,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     w.adminNewSaleForCustomer_ = realSale; }
 
   console.log("\n=== Archive and Restore ===");
-  { const before = page(); reset();
-    q("#custArchive").focus(); q("#custArchive").click();
-    let asked = await answer(false);
-    ok("Archive asks first, naming the customer and saying what archiving does", asked.message === "Archive Pat Example?\n\nIt leaves the customer list and the customer search. Its orders stay as they are, and you can restore it at any time.");
-    ok("…the question's own button reads “Archive”, and focus is inside the question", asked.okLabel === "Archive" && asked.focusIn === true);
-    await pause(40);
-    ok("…Cancel sends nothing and leaves the page as it was", sent.length === 0 && page() === before && toasts.length === 0 && row(A).archivedAt == null);
-    ok("…and focus is back on the Archive button", d.activeElement === q("#custArchive"));
-    const done = redrawnAfter(async () => { q("#custArchive").click(); asked = await answer(true); });
-    ok("answering Archive archives the customer and draws the page again", await done);
+  { reset();
+    // Archiving can be undone (Restore), so — like archiving a blank — it asks nothing.
+    const done = redrawnAfter(async () => { q("#custArchive").focus(); q("#custArchive").click(); });
+    ok("Archive asks nothing (Restore undoes it): it archives the customer and draws the page again", await done && !confirmBox());
     ok("…one setCustomerArchived for this customer, archived: true", of("setCustomerArchived").length === 1 && same(of("setCustomerArchived")[0], { action: "setCustomerArchived", id: A, archived: true, key: "cookie" }) && row(A).archivedAt != null);
     ok("…the page says “Customer archived.”", toasts.length === 1 && toasts[0].m === "Customer archived." && !toasts[0].err); }
   ok("an archived customer is marked “Archived” under the name, beside “Tax exempt”", same(qa(".cust-sub .cust-tag").map(t => t.textContent), ["Archived", "Tax exempt"]));
@@ -457,21 +451,29 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…and the page is as before: Archive, New sale back, no Archived mark", q("#custArchive").textContent === "Archive" && !!q("#custNewSale") && same(qa(".cust-sub .cust-tag").map(t => t.textContent), ["Tax exempt"]));
   { const before = page(); reset();
     globalThis.__role281 = "production";
-    q("#custArchive").click(); await answer(true);
+    q("#custArchive").click();
     await wait(() => toasts.length === 1);
-    ok("a refusal from the server is shown as an error, and the page stays as it was", toasts.length === 1 && toasts[0].err === true && toasts[0].m === "Your role can't do that here." && page() === before && row(A).archivedAt == null && q("#custArchive").textContent === "Archive");
+    ok("a refusal from the server is shown as an error, and the page stays as it was", toasts.length === 1 && toasts[0].err === true && toasts[0].m === "Couldn't archive the customer: Your role can't do that here." && page() === before && row(A).archivedAt == null && q("#custArchive").textContent === "Archive");
     globalThis.__role281 = "admin";
     scripted = { action: "setCustomerArchived", status: 400, body: { status: "error", message: "That customer was merged into another one. Open that one instead." } };
-    reset(); q("#custArchive").click(); await answer(true); await wait(() => toasts.length === 1);
-    ok("…in the server's own words", toasts[0].m === "That customer was merged into another one. Open that one instead." && toasts[0].err === true && page() === before); }
+    reset(); q("#custArchive").click(); await wait(() => toasts.length === 1);
+    ok("…in the server's own words, after what was being done", toasts[0].m === "Couldn't archive the customer: That customer was merged into another one. Open that one instead." && toasts[0].err === true && page() === before); }
 
   console.log("\n=== “Merge into another customer…”: finding the customer to keep ===");
-  const mq = () => modal().querySelector("#custMergeQ"), mlist = () => [...modal().querySelectorAll("#custMergeList button")], mstatus = () => modal().querySelector("#custMergeStatus").textContent;
-  const mpick = () => modal().querySelector("#custMergePick"), mconfirm = () => modal().querySelector("#custMergeConfirm"), mtext = () => modal().querySelector("#custMergeText").textContent, merr = () => modal().querySelector("#custMergeErr").textContent;
+  // The search is its own window; the question, once a customer is picked, is the shared question window
+  // (confirmModal_, .confirm-modal) on top of it: its title + text, its Merge (#cmOk) / Choose another (#cmCancel),
+  // and a refusal said in it (#cmSubmitErr).
+  const pickWin = () => { const qq = q("#custMergeQ"); return qq ? qq.closest(".admin-modal") : null; };
+  const mq = () => pickWin().querySelector("#custMergeQ"), mlist = () => [...pickWin().querySelectorAll("#custMergeList button")], mstatus = () => pickWin().querySelector("#custMergeStatus").textContent;
+  const mpick = () => pickWin().querySelector("#custMergePick"), mconfirm = () => confirmBox();
+  const mtext = () => { const b = confirmBox(); return b ? b.querySelector("[data-dialog-title]").textContent + "\n\n" + b.querySelector(".cm-text").textContent : ""; };
+  const merr = () => { const e = confirmBox() && confirmBox().querySelector("#cmSubmitErr"); return e ? e.textContent : ""; };
   const type = (text) => { mq().value = text; mq().dispatchEvent(new w.Event("input", { bubbles: true })); };
   const search = async (text) => { const n = of("listCustomers").length; type(text); await wait(() => of("listCustomers").length === n + 1); await pause(60); };
   const openMerge = async () => { q("#custMerge").focus(); q("#custMerge").click(); await wait(() => modal() && modal().querySelector("#custMergeQ")); };
-  const closeMerge = async () => { const m = modal(); m.querySelector("[data-modal-close]").click(); await wait(() => !m.isConnected); };
+  const closeMerge = async () => {
+    const c = confirmBox(); if (c) { c.querySelector("[data-modal-close]").click(); await wait(() => !c.isConnected); }
+    const m = pickWin(); if (m) { m.querySelector("[data-modal-close]").click(); await wait(() => !m.isConnected); } };
   reset();
   await openMerge();
   ok("the button opens a window titled “Merge into another customer”", modal().querySelector("[data-dialog-title]").textContent === "Merge into another customer");
@@ -479,7 +481,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     d.getElementById(modal().firstElementChild.getAttribute("aria-labelledby")).textContent === "Merge into another customer");
   ok("…it says what a merge does, naming this customer", modal().querySelector("#custMergeIntro").textContent === "Find the customer to keep. Pat Example's orders move to it, and Pat Example is archived.");
   ok("…the search box is labelled “Search customers” and focus starts in it", mq().closest("label").querySelector("span").textContent === "Search customers" && d.activeElement === mq());
-  ok("…the question and its Merge button aren't shown yet, and nothing has been asked of the server", mconfirm().hidden === true && mpick().hidden === false && sent.length === 0 && mlist().length === 0 && mstatus() === "");
+  ok("…the question and its Merge button aren't shown yet, and nothing has been asked of the server", !mconfirm() && mpick().hidden === false && sent.length === 0 && mlist().length === 0 && mstatus() === "");
   ok("…the results are a labelled group and the count under them is announced", modal().querySelector("#custMergeList").getAttribute("aria-label") === "Matching customers" && modal().querySelector("#custMergeStatus").getAttribute("role") === "status");
   type("Sample"); type("Sample Tar"); type("Sample Target");
   ok("typing doesn't search on every key", of("listCustomers").length === 0);
@@ -528,21 +530,23 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await openMerge();
   await search("pat");
   mlist()[0].click();
-  ok("picking a customer swaps the search for one question", mpick().hidden === true && mconfirm().hidden === false);
+  ok("picking a customer asks one question — the shared question window, on top of the search", !!mconfirm() && modal() === mconfirm() && !!pickWin() && mconfirm().dataset.message.startsWith("Merge Pat Example into Pat Other"));
   ok("…it names both customers (the one kept with its email), counts the orders that move — every order on the page, voided and test too — and says it can't be undone",
     mtext() === "Merge Pat Example into Pat Other (pat.e@example.com)?\n\n5 orders will move to Pat Other. Pat Example is then archived and can't be used again. This can't be undone.\n\n" +
       "A tax exemption is not carried over: if Pat Example is exempt, set the exemption on Pat Other yourself.");
-  ok("…two buttons, “Choose another” and “Merge”, and focus on the safe one", same([...mconfirm().querySelectorAll("button")].map(b => b.textContent), ["Choose another", "Merge"]) && d.activeElement === modal().querySelector("#custMergeBack"));
+  ok("…two buttons, “Choose another” and “Merge” (red), and focus on the safe one", same([...mconfirm().querySelectorAll("#cmCancel, #cmOk")].map(b => b.textContent), ["Choose another", "Merge"]) && mconfirm().querySelector("#cmOk").classList.contains("admin-btn-danger") && d.activeElement === mconfirm().querySelector("#cmCancel"));
   ok("…nothing has been merged by picking", of("mergeCustomers").length === 0 && merr() === "");
-  modal().querySelector("#custMergeBack").click();
-  ok("“Choose another” goes back to the search, as it was left, with focus in the box", mpick().hidden === false && mconfirm().hidden === true && d.activeElement === mq() && mq().value === "pat" && mlist().length === 1);
-  modal().querySelector("#custMergeGo").click(); await pause(60);
-  ok("…and the customer picked before is forgotten: Merge does nothing until one is picked again", of("mergeCustomers").length === 0);
+  mconfirm().querySelector("#cmCancel").click(); await pause(30);
+  ok("“Choose another” goes back to the search, as it was left, with focus in the box", !mconfirm() && mpick().hidden === false && d.activeElement === mq() && mq().value === "pat" && mlist().length === 1);
+  ok("…and no question is left open: nothing can be merged until one is picked again", of("mergeCustomers").length === 0 && !q("#cmOk"));
+  mlist()[0].click();
+  d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await pause(30);
+  ok("Escape on the question closes only the question: back on the search, nothing merged", !mconfirm() && !!pickWin() && of("mergeCustomers").length === 0);
   await search("Example Supply Co");
   mlist()[0].click();
   ok("a customer kept that has no email is named without one", /^Merge Pat Example into Example Supply Co\?\n\n5 orders will move to Example Supply Co\. /.test(mtext()));
   await closeMerge();
-  ok("closing the window at the question merges nothing", of("mergeCustomers").length === 0 && d1.q("SELECT count(*) n FROM customers WHERE mergedIntoId IS NOT NULL")[0].n === 0);
+  ok("closing the windows at the question merges nothing", of("mergeCustomers").length === 0 && d1.q("SELECT count(*) n FROM customers WHERE mergedIntoId IS NOT NULL")[0].n === 0);
   await open(B);
   await openMerge(); await search("Spare");
   mlist()[0].click();
@@ -578,30 +582,30 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await openMerge(); await search("Sample Target 02");
   mlist()[0].click();
   globalThis.__role281 = "staff";
-  { const m = modal(), before = page();
-    m.querySelector("#custMergeGo").click();
-    await wait(() => of("mergeCustomers").length === 1 && !m.querySelector("#custMergeGo").disabled);
-    ok("a merge the server refuses (a role without Full) shows the server's sentence in the window, as an alert", m.isConnected && merr() === "Your role can't do that here." && m.querySelector("#custMergeErr").getAttribute("role") === "alert" && same(of("mergeCustomers")[0], { action: "mergeCustomers", fromId: B, intoId: T[1], key: "cookie" }));
-    ok("…the window stays on the question with Merge usable again, the page behind untouched, nothing merged and nothing said to be", mconfirm().hidden === false && m.querySelector("#custMergeGo").disabled === false && page() === before && hashNow() === "customers/" + B &&
+  { let m = modal(); const before = page();
+    m.querySelector("#cmOk").click();
+    await wait(() => of("mergeCustomers").length === 1 && !m.querySelector("#cmOk").disabled);
+    ok("a merge the server refuses (a role without Full) shows the server's sentence in the window, as an alert", m.isConnected && merr() === "Your role can't do that here." && m.querySelector("#cmSubmitErr").getAttribute("role") === "alert" && same(of("mergeCustomers")[0], { action: "mergeCustomers", fromId: B, intoId: T[1], key: "cookie" }));
+    ok("…the window stays on the question with Merge usable again, the page behind untouched, nothing merged and nothing said to be", !!mconfirm() && m.querySelector("#cmOk").disabled === false && page() === before && hashNow() === "customers/" + B &&
       toasts.length === 0 && row(B).mergedIntoId == null && d1.q("SELECT customerId c FROM orders WHERE orderId = 'O-2001'")[0].c === B);
     globalThis.__role281 = "admin";
     // The customer picked was merged away by someone else in the meantime.
     const gone = await call({ action: "mergeCustomers", fromId: T[1], intoId: T[2] });
     reset();
-    m.querySelector("#custMergeGo").click();
-    await wait(() => of("mergeCustomers").length === 1 && !m.querySelector("#custMergeGo").disabled);
+    m.querySelector("#cmOk").click();
+    await wait(() => of("mergeCustomers").length === 1 && !m.querySelector("#cmOk").disabled);
     ok("picking a customer that has itself been merged away meanwhile: the server's reason replaces the earlier one", gone.status === 200 && merr() === "One of these customers was already merged into another one." && row(B).mergedIntoId == null && toasts.length === 0);
     let release; hold = { action: "mergeCustomers", gate: new Promise(r => { release = r; }) };
-    m.querySelector("#custMergeBack").click();
-    await search("Sample Target 03"); mlist()[0].click();
+    m.querySelector("#cmCancel").click();
+    await search("Sample Target 03"); mlist()[0].click(); m = modal();
     ok("picking again clears the refusal", merr() === "" && mtext().startsWith("Merge Pat Other into Sample Target 03?"));
     reset();
     // (held, then refused — the server is Back office again when it gets there — so nothing is merged here)
-    m.querySelector("#custMergeGo").click();
+    m.querySelector("#cmOk").click();
     await wait(() => of("mergeCustomers").length === 1);
-    ok("while a merge is on its way the Merge button is switched off", m.querySelector("#custMergeGo").disabled === true);
+    ok("while a merge is on its way the Merge button is switched off", m.querySelector("#cmOk").disabled === true);
     globalThis.__role281 = "staff"; release();
-    await wait(() => !m.querySelector("#custMergeGo").disabled);
+    await wait(() => !m.querySelector("#cmOk").disabled);
     globalThis.__role281 = "admin";
     await closeMerge(); }
 
@@ -612,8 +616,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   mlist()[0].click();
   ok("the question: Pat Other into Pat Example (pat@example.com), 1 order", /^Merge Pat Other into Pat Example \(pat@example\.com\)\?\n\n1 order will move to Pat Example\. Pat Other is then archived/.test(mtext()));
   { const m = modal(), old = page(); reset();
-    m.querySelector("#custMergeGo").click();
-    ok("Merge closes the window and opens the customer that was kept", await wait(() => !m.isConnected && page() !== old && !!q("#custForm") && hashNow() === "customers/" + A));
+    m.querySelector("#cmOk").click();
+    ok("Merge closes the window and opens the customer that was kept", await wait(() => !m.isConnected && !pickWin() && page() !== old && !!q("#custForm") && hashNow() === "customers/" + A));
     ok("…one mergeCustomers was sent: from this customer, into the one picked", of("mergeCustomers").length === 1 && same(of("mergeCustomers")[0], { action: "mergeCustomers", fromId: B, intoId: A, key: "cookie" }));
     ok("…the page reports how many orders moved: “Merged. 1 order moved.”", toasts.length === 1 && toasts[0].m === "Merged. 1 order moved." && !toasts[0].err);
     ok("…the kept customer's page now lists the order that moved, in its place by date", q(".cust-name").textContent === "Pat Example" && same(orderRows().map(tr => tr.children[0].textContent.trim()), ["O-1004", "O-1003", "O-1002", "O-2001", "O-1001", "O-1005"]) && tiles()[0] === "Orders 4");
@@ -629,7 +633,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await openMerge(); await search("Spare");
   mlist()[0].click();
   { const m = modal(), old = page(); reset();
-    m.querySelector("#custMergeGo").click();
+    m.querySelector("#cmOk").click();
     await wait(() => !m.isConnected && page() !== old && !!q("#custForm") && hashNow() === "customers/" + SPARE);
     ok("six orders moved reads “Merged. 6 orders moved.”, and the kept customer's page has all six", toasts.length === 1 && toasts[0].m === "Merged. 6 orders moved." && q(".cust-name").textContent === "Spare Example" && orderRows().length === 6);
     ok("…a tax exemption is not carried over: the kept customer is not exempt", q("#custExempt").checked === false && !q(".cust-sub .cust-tag") && row(SPARE).taxExempt === 0); }
@@ -637,7 +641,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await openMerge(); await search("Sample Target 04");
   mlist()[0].click();
   { const m = modal(), old = page(); reset();
-    m.querySelector("#custMergeGo").click();
+    m.querySelector("#cmOk").click();
     await wait(() => !m.isConnected && page() !== old && !!q("#custForm"));
     ok("a customer with no orders: “Merged. 0 orders moved.”", toasts.length === 1 && toasts[0].m === "Merged. 0 orders moved." && hashNow() === "customers/" + T[3] && q(".cust-name").textContent === "Sample Target 04"); }
 
@@ -654,22 +658,17 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…the heading, the line under it and the breadcrumb show them as text", q(".cust-name").textContent === evil.name && q("h1.org-name").textContent === evil.name && q(".bc-current").textContent === evil.name && q(".cust-sub").textContent.trim().startsWith(evil.company + " · Customer since"));
   ok("…no element came of any of it, on the page or in its heading", !q("#app img, #app script, #app u, #app i, #app s") && !q(".cust-name *") && !q(".cust-sub b") && qa("#custForm textarea").length === 1 && qa("#custForm input").length === 14);
   ok("…and none of its script ran", w.__x281 === undefined);
-  q("#custArchive").click();
-  { await wait(() => confirmBox());
-    const box = confirmBox();
-    ok("the Archive question shows the name as text", box.dataset.message.startsWith("Archive " + evil.name + "?") && box.textContent.includes(evil.name) && !box.querySelector("img"));
-    box.querySelector("#cmCancel").click(); await wait(() => !confirmBox()); }
   await openMerge();
   ok("the merge window's opening line shows the name as text", modal().querySelector("#custMergeIntro").textContent.includes(evil.name + "'s orders move to it") && !modal().querySelector("img"));
   await search("Sample Target 01");
   mlist()[0].click();
-  ok("…and so does its question", mtext().startsWith("Merge " + evil.name + " into Sample Target 01 (t01@example.com)?") && !modal().querySelector("img, script") && w.__x281 === undefined);
+  ok("…and so does its question", mtext().startsWith("Merge " + evil.name + " into Sample Target 01 (t01@example.com)?") && !q(".admin-modal img, .admin-modal script") && w.__x281 === undefined);
   await closeMerge();
   await open(T[4]);
   await openMerge(); await search("Pat <img");
   ok("in the merge search a customer's name and company are listed as text", mlist().length === 1 && mlist()[0].querySelector("b").textContent === evil.name && mlist()[0].querySelector("span").textContent.startsWith(evil.company + " · " + evil.phone) && !modal().querySelector("img, s") && mlist()[0].querySelectorAll("b").length === 1);
   mlist()[0].click();
-  ok("…and named as text in the question when picked", mtext().includes("will move to " + evil.name + ". Sample Target 05 is then archived") && !modal().querySelector("img") && w.__x281 === undefined);
+  ok("…and named as text in the question when picked", mtext().includes("will move to " + evil.name + ". Sample Target 05 is then archived") && !q(".admin-modal img") && w.__x281 === undefined);
   await closeMerge();
 
   console.log("\n=== A customer the server sends with no name ===");

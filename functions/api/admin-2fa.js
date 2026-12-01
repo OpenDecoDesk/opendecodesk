@@ -78,14 +78,14 @@ export async function onRequestPost(context){
 
   let catalogData;
   try{ catalogData = await getCatalogData(env, { waitUntil: context.waitUntil?.bind(context) }); }
-  catch(e){ return jsonResponse({status:"error", message:"Catalog unavailable"}, 503); }
+  catch(e){ return jsonResponse({status:"error", message:"The catalog isn't available right now."}, 503); }
 
   const url  = new URL(request.url);
   const host = classifyHost(url.hostname, catalogData.subdomainMap, env);
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return jsonResponse({status:"error", message:"Bad request"}, 400); }
+  catch(e){ return jsonResponse({status:"error", message:"The request couldn't be read."}, 400); }
 
   const key    = String(body.key    || "");
   const action = String(body.action || "");
@@ -109,7 +109,7 @@ export async function onRequestPost(context){
       return null;
     }catch(e){
       console.error("AUDIT WRITE FAILED:", auditAction, e);
-      return jsonResponse({status:"error", message:"Could not record this change — try again."}, 503);
+      return jsonResponse({status:"error", message:"The change wasn't recorded. Try again."}, 503);
     }
   };
   // A wrong code counts against this address's budget; past it, codes aren't even checked.
@@ -165,7 +165,7 @@ export async function onRequestPost(context){
     const code           = String(body.code           || "");
     if(!proposedSecret) return jsonResponse({status:"error", message:"No secret provided."}, 400);
     if(user.totpSecret){
-      return jsonResponse({status:"error", message:"Two-factor authentication is already on. To move it to a new device, disable it first with a code from your current app, then set it up again."}, 409);
+      return jsonResponse({status:"error", message:"Two-step sign-in is already on. To move it to a new device, turn it off first with a code from your current app, then set it up again."}, 409);
     }
     // Only a secret this server made for this user in the last 15 minutes, whole: never one the browser chose.
     let issuedHere = false;
@@ -200,13 +200,13 @@ export async function onRequestPost(context){
       console.error("admin-2fa activate storage error:", e);
       return jsonResponse({status:"error", message:"Storage error — try again."}, 503);
     }
-    const res = jsonResponse({status:"ok", message:"Two-factor authentication enabled.", recoveryCodes, pending});
+    const res = jsonResponse({status:"ok", message:"Two-step sign-in is on.", recoveryCodes, pending});
     res.headers.set("Cache-Control", "no-store");
     return res;
   }
 
   if(action === "disable" || action === "newRecoveryCodes"){
-    if(!user.totpSecret) return jsonResponse({status:"error", message:"Two-factor authentication is not currently enabled."}, 400);
+    if(!user.totpSecret) return jsonResponse({status:"error", message:"Two-step sign-in isn't on."}, 400);
     if(action === "disable" && required){
       return jsonResponse({status:"error", message:"Two-step sign-in is required here, so it can't be switched off. To move it to a new phone, ask an admin to reset it."}, 409);
     }
@@ -220,7 +220,7 @@ export async function onRequestPost(context){
       if(action === "disable"){
         await updateUser(env.DB, user.id, { totpSecret: null, totpLastCounter: null, recoveryCodes: null });
         await endOtherSessions();
-        return jsonResponse({status:"ok", message:"Two-factor authentication disabled."});
+        return jsonResponse({status:"ok", message:"Two-step sign-in is off."});
       }
       const res = jsonResponse({status:"ok", recoveryCodes: await makeRecoveryCodes()});
       res.headers.set("Cache-Control", "no-store");
@@ -231,5 +231,5 @@ export async function onRequestPost(context){
     }
   }
 
-  return jsonResponse({status:"error", message:"Unknown action."}, 400);
+  return jsonResponse({status:"error", message:"That action isn't recognized."}, 400);
 }

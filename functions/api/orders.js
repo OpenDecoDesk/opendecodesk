@@ -11,7 +11,7 @@
  *   - Prices are recalculated server-side from D1 (priceItem()), never trusted from client
  */
 
-import { classifyHost, rootDomain, adminSubdomains, isDesktopEdition, desktopLockedFeatures, desktopSuppliersOn, desktopEmailOn } from "../_lib/hostConfig.js";
+import { classifyHost, rootDomain, adminSubdomains, isDesktopEdition, desktopLockedFeatures, desktopSuppliersOn, desktopEmailOn, DESKTOP_AUTO_OFF_FEATURES } from "../_lib/hostConfig.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
@@ -838,31 +838,31 @@ function checkCosting_(b) {
 // with it, on Global settings).
 function salesTaxInput_(b, country) {
   const pct = Number(b && b.ratePercent);
-  if (!Number.isFinite(pct) || pct < 0 || pct > 15) return { error: "Tax rate must be between 0% and 15%" };
+  if (!Number.isFinite(pct) || pct < 0 || pct > 15) return { error: "The tax rate must be between 0% and 15%." };
   // The home state's 2-letter code; blank = not set (then nothing counts as out of state).
   // Outside the US (Region → country OTHER) it's the home region as free text ("Ontario"),
   // compared with an order's region without regard to case.
   const usFormats = country === "US";
   const jurisdiction = usFormats ? String(b.jurisdiction || "").trim().toUpperCase()
     : String(b.jurisdiction || "").trim().replace(/\s+/g, " ").slice(0, 50);
-  if (usFormats && jurisdiction && !/^[A-Z]{2}$/.test(jurisdiction)) return { error: "Jurisdiction must be a 2-letter state code" };
+  if (usFormats && jurisdiction && !/^[A-Z]{2}$/.test(jurisdiction)) return { error: "The state must be a 2-letter state code, like NY." };
   // Tax inside the listed prices ("inclusive") or added on top ("exclusive"). Left out = unchanged.
   // Like the rate, it applies to new orders only (each order keeps its own).
   const taxMode = b.taxMode == null || b.taxMode === "" ? undefined : String(b.taxMode);
   if (taxMode !== undefined && taxMode !== "inclusive" && taxMode !== "exclusive") {
-    return { error: "Tax mode must be \"inclusive\" (prices include tax) or \"exclusive\" (tax added on top)" };
+    return { error: "The tax mode must be \"inclusive\" (prices include tax) or \"exclusive\" (tax added on top)." };
   }
   // The other states the business collects in (phase 10): [{ state, ratePercent }]. Left out = unchanged. db.js
   // buildSalesTaxSettings checks the codes, duplicates, the home state and the count.
   let states;
   if (b.states !== undefined && b.states !== null) {
-    if (!Array.isArray(b.states)) return { error: "The other states must be a list" };
-    if (!usFormats && b.states.length) return { error: "Other states' rates are for US addresses only (Region → United States)" };
+    if (!Array.isArray(b.states)) return { error: "The other states must be a list." };
+    if (!usFormats && b.states.length) return { error: "Other states' rates are for US addresses only (Region → United States)." };
     states = [];
     for (const x of b.states) {
       const st = String((x && x.state) || "").trim().toUpperCase(), p = Number(x && x.ratePercent);
-      if (!/^[A-Z]{2}$/.test(st)) return { error: "Each other state needs its 2-letter state code" };
-      if (x.ratePercent === "" || x.ratePercent == null || !Number.isFinite(p) || p < 0 || p > 15) return { error: `${st}'s tax rate must be between 0% and 15%` };
+      if (!/^[A-Z]{2}$/.test(st)) return { error: "Each other state needs its 2-letter state code." };
+      if (x.ratePercent === "" || x.ratePercent == null || !Number.isFinite(p) || p < 0 || p > 15) return { error: `${st}'s tax rate must be between 0% and 15%.` };
       states.push({ state: st, rateBps: Math.round(p * 100) });
     }
   }
@@ -874,7 +874,7 @@ const salesTaxStatesView_ = (s) => ((s && s.states) || []).map(x => ({ state: x.
 function saleDateInput_(v) {
   const saleDate = String(v || "");
   return saleDate === "shipped" || saleDate === "placed" ? { saleDate }
-    : { error: "Choose when a sale counts: \"shipped\" (ships or is delivered) or \"placed\" (the order is placed)" };
+    : { error: "Choose when a sale counts: \"shipped\" (ships or is delivered) or \"placed\" (the order is placed)." };
 }
 // Pricing: the form's dollars and percent as cents and basis points (db.js buildPricingSettings checks the ranges).
 function pricingInput_(b) {
@@ -990,7 +990,7 @@ const NO_MONTH_ACTIONS = new Set([
   "getDiscountRules", "getGiftCardSettings", "getOrderForReorder",   // (…and a read made at Edit: it starts a Local sale)
   // Email campaigns (migrations/0117): marketing email is no sale; a code a campaign makes is booked where it is used.
   "saveCampaign", "copyCampaign", "deleteCampaign", "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut",
-  // Run Order and transfer sheets
+  // Run order and transfer sheets
   "startRun", "completeRun", "abortRun", "markManufacturedOnMachine", "setTransferReceived", "setTransfersApplied",
   // Decoration types (migrations/0118): the type list and its prices apply from now on; Start only notes that work began;
   // outside digitizing's records are no sale (its expense, when one is recorded, is in periodGuard's rules); the price
@@ -1055,7 +1055,7 @@ const COST_FIELDS_ = {
   vendorPlan: (k) => /^(price|current|map|mapCurrent)$/.test(k),                         // a vendor file's plan, per size
   vendorProducts: (k) => /^(prices|maps)$/.test(k),                                      // products fetched from a vendor
   colorGroups: (k) => /^(costs|sizePricing|flatPrice)$/.test(k),                         // color groups priced on blank cost
-  blankOrder: (k) => /^(price|vendorPrice|vendorPriceAt|purchasePrice|cost)(Cents)?$/.test(k),   // Blanks to Order, free shipping
+  blankOrder: (k) => /^(price|vendorPrice|vendorPriceAt|purchasePrice|cost)(Cents)?$/.test(k),   // Blanks to order, free shipping
   // A blank or transfer stock movement: its cost, and the vendor invoice it was received on (a receipt shows the prices).
   // The "(landed cost incl. $X …)" part of its note goes too (movementCostsFor_).
   movements: (k) => /^(cost|avgCost|value|unitCost)(Cents)?$/.test(k) || /^receipt(Key|Name)$/.test(k),
@@ -1376,7 +1376,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // An order's payments as a payment action sends them back (add, refund, void, a date or account change): the same
   // rule as orderCostsFor_ — without costs.view, no processor fee on any of them.
   const paymentsFor_ = (payments) => !Array.isArray(payments) || seesPricing_() ? payments : payments.map(({ fee, ...p }) => p);
-  // Blanks for any screen (the Blanks list, Run Order, the blanks step): without costs.view or Edit on Blanks, no average
+  // Blanks for any screen (the Blanks list, Run order, the blanks step): without costs.view or Edit on Blanks, no average
   // cost, vendor price or MAP — Read on Blanks is stock and details only (owner's decision, 2026-11-23), the same rule as
   // stripCosts_ below. Whoever receives, counts or prices blanks (Edit) still sees them.
   const blankCostsFor_ = (blanks) => stripCosts_(blanks, "inventory.blanks", "blanks");
@@ -1491,10 +1491,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (b.at) { const t = actionTime(b); return t.error ? t : { receivedAt: t.at }; }
     const d = String(b.date || "").trim();
     if (!d) return null;
-    if (!isRealDay(d)) return { error: "Date must be YYYY-MM-DD" };
+    if (!isRealDay(d)) return { error: "Enter a date like 2026-12-31." };
     const today = new Date().toISOString().slice(0, 10);
-    if (d > today) return { error: "The date can't be in the future" };
-    if (d < "2020-01-01") return { error: "That date is too far back" };
+    if (d > today) return { error: "The date can't be in the future." };
+    if (d < "2020-01-01") return { error: "That date is too far back." };
     return { receivedAt: d === today ? new Date().toISOString() : d + "T12:00:00.000Z" };
   };
   // The admin form's key for one Save (`b.requestId`, made when the form opens — migrations/0095), as stored on the
@@ -1513,7 +1513,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const requestKey = "lineRefund:" + itemId;
     if (await alreadyRecorded(requestKey)) return null;
     if (Math.round(amount * 100) > Math.round(kept * 100)) {
-      return jsonResponse({ status: "error", message: `Refund can't exceed the $${Math.max(0, kept).toFixed(2)} kept on this order` }, 400);
+      return jsonResponse({ status: "error", message: `The refund can't be more than the $${Math.max(0, kept).toFixed(2)} kept on this order.` }, 400);
     }
     const note = ("Refund — " + (itemName || "cancelled item")).slice(0, 500);
     const inserted = await addOrderPayment(env.DB, order.orderId, -amount, note, "",
@@ -1622,20 +1622,20 @@ async function handleOrdersPost_(context, listBefore = null) {
     const groups = rawGroups.map(g => ({ blankId: Number(g && g.blankId), given: Array.isArray(g && g.lines) ? g.lines.filter(x => Number(x.qty) > 0) : [] }))
       .filter(g => g.given.length);
     if (groups.some(g => g.given.some(x => !Number.isInteger(Number(x.qty)) || Number(x.qty) > 10000 || !(Number(x.total ?? x.unitCost) >= 0)))) {
-      return { error: "Quantities must be whole numbers and costs zero or more" };
+      return { error: "Quantities must be whole numbers and costs zero or more." };
     }
     const money = (v) => Number(v || 0);
     const extraCost = money(body.extraCost), rdAmount = money(body.rdAmount), personalAmount = money(body.personalAmount);
-    if (!(extraCost >= 0) || extraCost > 100000) return { error: "Shipping & other costs must be zero or more" };
-    if (!(rdAmount >= 0) || rdAmount > 100000) return { error: "The R&D / testing amount must be zero or more" };
-    if (!(personalAmount >= 0) || personalAmount > 100000) return { error: "The personal amount must be zero or more" };
-    if (!groups.length && !rdAmount && !personalAmount) return { error: "Enter a quantity for at least one size" };
+    if (!(extraCost >= 0) || extraCost > 100000) return { error: "Shipping & other costs must be zero or more." };
+    if (!(rdAmount >= 0) || rdAmount > 100000) return { error: "The R&D / testing amount must be zero or more." };
+    if (!(personalAmount >= 0) || personalAmount > 100000) return { error: "The personal amount must be zero or more." };
+    if (!groups.length && !rdAmount && !personalAmount) return { error: "Enter a quantity for at least one size." };
     for (const g of groups) {
       const blank = g.blankId ? await env.DB.prepare("SELECT id FROM blanks WHERE id = ?").bind(g.blankId).first() : null;
-      if (!blank) return { error: "Choose a blank for every group of sizes" };
+      if (!blank) return { error: "Choose a blank for every group of sizes." };
     }
     let rdCat = null;
-    if (rdAmount) { rdCat = await getExpenseCategory(env.DB, Number(body.rdCategoryId)); if (!rdCat) return { error: "Choose a category for the R&D / testing part" }; }
+    if (rdAmount) { rdCat = await getExpenseCategory(env.DB, Number(body.rdCategoryId)); if (!rdCat) return { error: "Choose a category for the R&D / testing part." }; }
     groups.forEach(g => { g.sizeCents = g.given.map(x => ({ color: x.color || "", size: x.size, qty: Number(x.qty),
       cents: x.total != null ? Math.round(Number(x.total) * 100) : Number(x.qty) * Math.round(Number(x.unitCost) * 100) }));
       g.cents = g.sizeCents.reduce((a, x) => a + x.cents, 0); g.qty = g.sizeCents.reduce((a, x) => a + x.qty, 0); });
@@ -1709,7 +1709,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     try { await insertAuditLog(env.DB, auditEntry(args)); return null; }
     catch (e) {
       console.error("AUDIT WRITE FAILED (action refused):", args.action, args.orderId || "", e);
-      return jsonResponse({ status: "error", message: "Could not write the audit log, so nothing was changed. Try again." }, 503);
+      return jsonResponse({ status: "error", message: "The audit log couldn't be written, so nothing was changed. Try again." }, 503);
     }
   };
 
@@ -1719,15 +1719,15 @@ async function handleOrdersPost_(context, listBefore = null) {
 
   let body;
   try { body = await request.json(); }
-  catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+  catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
 
   let catalogData;
   try { catalogData = await getCatalogData(env, { waitUntil: context.waitUntil?.bind(context) }); }
-  catch { return jsonResponse({ status: "error", message: "Catalog temporarily unavailable" }, 503); }
+  catch { return jsonResponse({ status: "error", message: "The catalog isn't available right now. Try again in a minute." }, 503); }
 
   const host = classifyHost(new URL(request.url).hostname, catalogData.subdomainMap, env);
   if (host.kind === "unknown") {
-    return jsonResponse({ status: "error", message: "Unrecognized host" }, 404);
+    return jsonResponse({ status: "error", message: "This web address isn't a shop here." }, 404);
   }
 
   // Features: the switches arrive with the cached catalog (no extra read). Anything but an explicit
@@ -1904,7 +1904,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const org = body.org;
-    if (!org) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+    if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     // Optional date window (the Orders page's filter) — see getOrdersByOrg.
     const [orders, podRule, net30Rule] = await Promise.all([
       getOrdersByOrg(env.DB, org, { from: body.dateFrom, to: body.dateTo }, { limit: ORDERS_LIST_MAX + 1 }),
@@ -1927,11 +1927,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const org = typeof body.org === "string" ? body.org : "";
-    if (!org) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+    if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     const ids = Array.isArray(body.orderIds) ? [...new Set(body.orderIds)] : [];
-    if (!ids.length) return jsonResponse({ status: "error", message: "No order IDs" }, 400);
-    if (ids.length > ORDERS_BY_IDS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${ORDERS_BY_IDS_MAX})` }, 400);
-    if (!ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
+    if (!ids.length) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
+    if (ids.length > ORDERS_BY_IDS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${ORDERS_BY_IDS_MAX}.` }, 400);
+    if (!ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "One of those isn't an order number." }, 400);
     // The shop's pay on delivery and Net 30 rules as getOrders gives them: the board's menu (which reads only these
     // orders) offers "Set to pay on delivery" and "Net 30…" by them, as the Orders list does.
     const [orders, podRule, net30Rule] = await Promise.all([getOrdersByIds(env.DB, ids, { orgId: org }),
@@ -1969,13 +1969,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     let ids = null;
     if (body.ids != null) {
-      if (!Array.isArray(body.ids) || !body.ids.length) return jsonResponse({ status: "error", message: "No order IDs" }, 400);
-      if (body.ids.length > ORDERS_BY_IDS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${ORDERS_BY_IDS_MAX})` }, 400);
-      if (!body.ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
+      if (!Array.isArray(body.ids) || !body.ids.length) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
+      if (body.ids.length > ORDERS_BY_IDS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${ORDERS_BY_IDS_MAX}.` }, 400);
+      if (!body.ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "One of those isn't an order number." }, 400);
       ids = body.ids;
     }
     if (body.orgIds != null && (!Array.isArray(body.orgIds) || body.orgIds.length > 200 || !body.orgIds.every(s => typeof s === "string" && BOARD_ORG_RE_.test(s))))
-      return jsonResponse({ status: "error", message: "Invalid shop in list" }, 400);
+      return jsonResponse({ status: "error", message: "One of those shops isn't valid." }, 400);
     let view = null;
     if (body.viewId != null && body.viewId !== "") {
       view = boardViewOf_((await boardViews_()).views, body.viewId);
@@ -1985,7 +1985,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const days = Number.isInteger(body.closedDays) ? Math.min(90, Math.max(0, body.closedDays)) : BOARD_CLOSED_DAYS;
     const closed = view ? boardClosedWindow(view.definition, { showCancelled }) : { completed: days, cancelled: showCancelled ? days || BOARD_CLOSED_DAYS : 0 };
     const money = can_("orders.payments", "read");
-    // Who else has each order open (migrations/0126): `openBy` on each card, never the caller.
+    // Who else has each order open (migrations/0127): `openBy` on each card, never the caller.
     const me = typeof adminUser === "function" ? adminUser(request) : null;
     const presence = { userId: me && me.id != null ? me.id : null };
     const [got, orgs] = await Promise.all([
@@ -2015,7 +2015,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
   }
 
-  // ---- touchOrderPresence — "I have this order open" (migrations/0126) ----
+  // ---- touchOrderPresence — "I have this order open" (migrations/0127) ----
   // { orderId, mode: 'viewing' | 'editing' | 'none' } → { ok: true }. Sent by an order window when it opens, every 60
   // seconds while it is open, and with 'none' when it closes; the board shows it on the card to everyone else. Any role
   // that can read orders may send it. Who it is comes from the session, never from the body. One cheap statement
@@ -2147,13 +2147,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const stage = String(body.stage || ""), orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     if (stage === "manufactured") return jsonResponse({ status: "error", message: "Manufactured can't be taken back — the blanks and transfers were used." }, 409);
     if (stage === "completed") return jsonResponse({ status: "error", message: "Reopen the order instead." }, 409);
     if (!UNDOABLE_STAGES.includes(stage)) return jsonResponse({ status: "error", message: "That step can't be taken back here." }, 400);
     { const no = stageDenied_(stage); if (no) return no; }
     const order = await getOrderById(env.DB, orderId);
-    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (order.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     if (order.completedAt) return jsonResponse({ status: "error", message: "This order is completed. Reopen it first." }, 409);
     const COL = { blankOrdered: "blankOrderedAt", blankReceived: "blankReceivedAt", digitizingComplete: "digitizingCompleteAt", designApproved: "designApprovedAt",
@@ -2224,7 +2224,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const stage = body.stage == null ? null : String(body.stage);
-    if (stage != null && stage !== "" && !HOME_STAGES.includes(stage)) return jsonResponse({ status: "error", message: "Unknown step" }, 400);
+    if (stage != null && stage !== "" && !HOME_STAGES.includes(stage)) return jsonResponse({ status: "error", message: "That isn't one of the steps." }, 400);
     const pick = stage == null ? null : (await getOpenOrderStages(env.DB)).filter(s => s.stage === stage).map(s => s.orderId);
     const [loaded, orgs] = await Promise.all([
       pick ? getOrdersByIds(env.DB, pick.slice(0, OPEN_ORDERS_MAX)) : getOpenOrders(env.DB, { limit: OPEN_ORDERS_MAX + 1 }),
@@ -2263,7 +2263,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     // The admin's own today (their time zone), so "this month" turns over at their midnight.
     const today = String(body.today || "").trim();
-    if (!isRealDay(today)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+    if (!isRealDay(today)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     // Only the blocks the page shows (the user's choice, Home's ⚙) are worked out; none named = all of them.
     // The business's money is a manager's (seesPricing_'s rule): staff get the order counts only, so nothing
     // else is worked out for them. The kept parts are the same for every role.
@@ -2298,7 +2298,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const dateFrom = String(body.dateFrom || "").trim();
     const dateTo   = String(body.dateTo   || "").trim();
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
-      return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
+      return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
     // The business's days: the first moment of dateFrom to the last of dateTo on its clock (Region; UTC when none).
     const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
@@ -2332,7 +2332,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         subtotal: 0, discounts: 0, shipping: 0, rushFees: 0, effectiveTotal: 0, received: 0, balance: 0 };
     }
 
+    // Schedule C line 1 for the tax packet, on the same sale date as this report and its cost of goods: goods less
+    // discounts and the sales tax in them, plus shipping and rush fees charged less their tax (db.js orderAmounts).
+    let receiptsCents = 0;
     for (const row of rows) {
+      receiptsCents += (Number(row.netSalesCents) || 0) + (Number(row.shippingCents) || 0) + (Number(row.rushNetCents) || 0);
       const orgId = row.orgId;
       if (!byOrg[orgId]) {
         byOrg[orgId] = { orgId, name: orgId, orderCount: 0,
@@ -2368,6 +2372,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return acc;
     }, { orderCount: 0, subtotal: 0, discounts: 0, shipping: 0, rushFees: 0, effectiveTotal: 0, received: 0, balance: 0 });
 
+    total.grossReceipts = Math.round(receiptsCents) / 100;
     return jsonResponse({ status: "ok", orgs, total, dateFrom, dateTo, saleDate });
   }
 
@@ -2377,9 +2382,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     if (body.action !== "listClosedPeriods") {
       const month = String(body.month || "");
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonResponse({ status: "error", message: "Month must be YYYY-MM" }, 400);
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonResponse({ status: "error", message: "The month must be like 2026-12." }, 400);
       if (body.action === "closePeriod" && month >= monthOf(new Date().toISOString(), await bizZone_())) {
-        return jsonResponse({ status: "error", message: "Only a month that has ended can be closed" }, 400);
+        return jsonResponse({ status: "error", message: "Only a month that has ended can be closed." }, 400);
       }
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: body.action === "closePeriod" ? "period.closed" : "period.reopened", detail: { month } });
       if (auditErr) return auditErr;
@@ -2404,8 +2409,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Line-level changes are refused once that account-month is signed off.
     const lineGuard = async (lineId) => {
       const l = await getStatementLine(env.DB, lineId);
-      if (!l) return { res: jsonResponse({ status: "error", message: "Statement line not found" }, 404) };
-      if (await isReconciled(env.DB, l.accountId, String(l.lineDate).slice(0, 7))) return { res: bad("That month is reconciled — reopen it first") };
+      if (!l) return { res: jsonResponse({ status: "error", message: "That statement line wasn't found." }, 404) };
+      if (await isReconciled(env.DB, l.accountId, String(l.lineDate).slice(0, 7))) return { res: bad("That month is reconciled — reopen it first.") };
       return { line: l };
     };
 
@@ -2424,20 +2429,20 @@ async function handleOrdersPost_(context, listBefore = null) {
         cashedOut: p.allocatedCents / 100, remaining: p.remainingCents / 100, remainingNet: cashoutNetCents_(p, p.remainingCents) / 100 })) });
     }
     if (body.action === "getReconciliation") {
-      if (!MONTH_RE.test(String(body.month || ""))) return bad("Month must be YYYY-MM");
+      if (!MONTH_RE.test(String(body.month || ""))) return bad("The month must be like 2026-12.");
       const acct = await getAccount(env.DB, body.accountId);
-      if (!acct) return jsonResponse({ status: "error", message: "Account not found" }, 404);
+      if (!acct) return jsonResponse({ status: "error", message: "That account wasn't found." }, 404);
       return recData(acct.id, body.month);
     }
     if (body.action === "importStatement") {
       const acct = await getAccount(env.DB, body.accountId);
-      if (!acct) return jsonResponse({ status: "error", message: "Account not found" }, 404);
+      if (!acct) return jsonResponse({ status: "error", message: "That account wasn't found." }, 404);
       const raw = Array.isArray(body.lines) ? body.lines : [];
-      if (!raw.length || raw.length > 2000) return bad("Nothing to import (or more than 2,000 lines)");
+      if (!raw.length || raw.length > 2000) return bad("There's nothing to import (or more than 2,000 lines).");
       const lines = [];
       for (const l of raw) {
         const cents = Math.round(Number(l.amount) * 100);
-        if (!ymd(l.date) || !Number.isFinite(cents) || cents === 0 || Math.abs(cents) > 100000000) return bad(`Couldn't read a line: ${String(l.date)} ${String(l.amount)}`);
+        if (!ymd(l.date) || !Number.isFinite(cents) || cents === 0 || Math.abs(cents) > 100000000) return bad(`This line couldn't be read: ${String(l.date)} ${String(l.amount)}.`);
         lines.push({ date: l.date, description: String(l.description || ""), amountCents: cents });
       }
       if (body.mapping && typeof body.mapping === "object") await saveCsvMapping(env.DB, acct.id, body.mapping);
@@ -2451,8 +2456,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", inserted, duplicates, matched });
     }
     if (body.action === "autoMatchStatement") {
-      if (!MONTH_RE.test(String(body.month || ""))) return bad("Month must be YYYY-MM");
-      if (await isReconciled(env.DB, body.accountId, body.month)) return bad("That month is reconciled — reopen it first");
+      if (!MONTH_RE.test(String(body.month || ""))) return bad("The month must be like 2026-12.");
+      if (await isReconciled(env.DB, body.accountId, body.month)) return bad("That month is reconciled — reopen it first.");
       const matched = await autoMatchStatement(env.DB, body.accountId, body.month);
       const res = await getReconciliationData(env.DB, body.accountId, body.month);
       return jsonResponse({ status: "ok", matched, ...res });
@@ -2461,14 +2466,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       const g = await lineGuard(body.lineId); if (g.res) return g.res;
       if (body.action === "matchStatementLine") {
         const keys = Array.isArray(body.keys) ? body.keys.map(String).filter(k => /^[a-z_]+:\d+$/.test(k)) : [];
-        if (!keys.length) return bad("Choose at least one recorded item");
+        if (!keys.length) return bad("Choose at least one recorded item.");
         const r = await matchStatementLine(env.DB, g.line.id, keys);
         if (r.error) return bad(r.error);
       } else if (body.action === "unmatchStatementLine") {
         await unmatchStatementLine(env.DB, g.line.id);
       } else {
         const reason = body.reason === null ? null : String(body.reason || "").trim();
-        if (reason !== null && !reason) return bad("Give a reason for ignoring this line");
+        if (reason !== null && !reason) return bad("Give a reason for ignoring this line.");
         await unmatchStatementLine(env.DB, g.line.id);
         await setStatementLineIgnored(env.DB, g.line.id, reason);
       }
@@ -2481,21 +2486,21 @@ async function handleOrdersPost_(context, listBefore = null) {
       // A line that's already matched (e.g. to a Stripe payout the webhook recorded) must be unmatched first — creating
       // a new entry would silently replace that match and leave the old entry counted twice.
       if ((await env.DB.prepare("SELECT count(*) AS n FROM statement_matches WHERE lineId = ?").bind(l.id).first()).n > 0) {
-        return bad("This line is already matched to something — click Unmatch first if it's wrong");
+        return bad("This line is already matched to something — click Unmatch first if it's wrong.");
       }
       const description = String(body.description || l.description || "").trim().slice(0, 300) || "Statement item";
       let key;
       if (body.kind === "expense") {
-        if (into) return bad("Money came in on this line — record it as income, a contribution or a transfer");
+        if (into) return bad("Money came in on this line — record it as income, a contribution or a transfer.");
         const cat = await getExpenseCategory(env.DB, Number(body.categoryId));
-        if (!cat) return bad("Choose a category");
+        if (!cat) return bad("Choose a category.");
         const id = await saveExpense(env.DB, 0, { date: l.lineDate, description, categoryId: cat.id, amount, vendor: String(body.vendor || "").slice(0, 120),
           businessUsePct: 100, receiptKey: "", receiptName: "", placedInService: cat.deductionType === "depreciation" ? l.lineDate : null,
           depMethod: cat.deductionType === "depreciation" ? "ask_cpa" : null, vendorChargedTax: true, accountId: l.accountId, paidPersonally: false });
         key = `expense:${id}`;
       } else if (body.kind === "income") {
-        if (!into) return bad("Money went out on this line — it isn't income");
-        if (!OTHER_INCOME_TYPES[body.incomeType]) return bad("Choose an income type");
+        if (!into) return bad("Money went out on this line — it isn't income.");
+        if (!OTHER_INCOME_TYPES[body.incomeType]) return bad("Choose an income type.");
         const id = await saveMoneyEntry(env.DB, "income", 0, { date: l.lineDate, amount, description, type: body.incomeType, accountId: l.accountId, reference: "" });
         key = `income:${id}`;
       } else if (body.kind === "owner") {
@@ -2503,19 +2508,19 @@ async function handleOrdersPost_(context, listBefore = null) {
         key = `owner:${id}`;
       } else if (body.kind === "transfer") {
         const other = await getAccount(env.DB, body.otherAccountId);
-        if (!other || !other.active || other.id === Number(l.accountId)) return bad("Choose the other account");
+        if (!other || !other.active || other.id === Number(l.accountId)) return bad("Choose the other account.");
         const id = await saveMoneyEntry(env.DB, "transfer", 0, { date: l.lineDate, amount, fromAccountId: into ? other.id : Number(l.accountId),
           toAccountId: into ? Number(l.accountId) : other.id, note: description, externalRef: "" });
         key = `${into ? "transfer_in" : "transfer_out"}:${id}`;
       } else if (body.kind === "blanks") {
         // A blank order (see planBlankOrder_), dated on the line, paid from its
         // account, and every entry it records matched to the line.
-        if (into) return bad("Money came in on this line — it isn't a blank purchase");
+        if (into) return bad("Money came in on this line — it isn't a blank purchase.");
         const plan = await planBlankOrder_(body);
         if (plan.error) return bad(plan.error);
         if (plan.totalCents !== Math.abs(Number(l.amountCents))) {
           return bad(`The ${plan.mixed ? "parts" : "blanks"}${plan.extraCost ? " plus shipping & other costs" : ""} add up to $${(plan.totalCents / 100).toFixed(2)}, but the statement line is $${amount.toFixed(2)}` +
-            (plan.extraCost ? "" : " — put any shipping, tax or fees on the order in \"Shipping & other costs\""));
+            (plan.extraCost ? "" : " — put any shipping, tax or fees on the order in \"Shipping & other costs\"."));
         }
         const { keys, parts } = await commitBlankOrder_(plan, { date: l.lineDate, accountId: Number(l.accountId), paidPersonally: false,
           fallbackName: l.description, source: { fromStatementLine: l.id } });
@@ -2526,16 +2531,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       } else if (body.kind === "expense_refund") {
         // Money back for something bought (a returned item, a reversed fee): a NEGATIVE expense in
         // the ORIGINAL category, so it reduces that line of Schedule C rather than showing as income.
-        if (!into) return bad("Money went out on this line — a refund is money coming back");
+        if (!into) return bad("Money went out on this line — a refund is money coming back.");
         const orig = body.refundOfId ? await getExpense(env.DB, Number(body.refundOfId)) : null;
-        if (body.refundOfId && (!orig || orig.deletedAt || orig.isRefund)) return bad("The purchase this refunds wasn't found");
+        if (body.refundOfId && (!orig || orig.deletedAt || orig.isRefund)) return bad("The purchase this refunds wasn't found.");
         const cat = await getExpenseCategory(env.DB, Number(body.categoryId || (orig && orig.categoryId)));
-        if (!cat) return bad("Choose the category the original purchase was in");
+        if (!cat) return bad("Choose the category the original purchase was in.");
         if (orig) {
           const already = await getRefundedCents(env.DB, orig.id);
           const origCents = Math.round(orig.amount * 100);
           if (already + Math.round(amount * 100) > origCents) {
-            return bad(`That purchase was $${orig.amount.toFixed(2)}${already ? ` and $${(already / 100).toFixed(2)} is already refunded` : ""} — a $${amount.toFixed(2)} refund is more than what's left`);
+            return bad(`That purchase was $${orig.amount.toFixed(2)}${already ? ` and $${(already / 100).toFixed(2)} is already refunded` : ""} — a $${amount.toFixed(2)} refund is more than what's left.`);
           }
         }
         const text = /refund|return|credit|revers|rebate/i.test(description) ? description : "Refund: " + description;
@@ -2553,34 +2558,34 @@ async function handleOrdersPost_(context, listBefore = null) {
         //  - a payment already IN this account (checks) is matched to the line whole.
         // If the deposit is less than what's covered (Venmo's fee, cash kept, a deposit fee) the difference
         // is recorded as an expense out of the account it left — never absorbed silently.
-        if (!into) return bad("Money went out on this line — a deposit is money coming in");
+        if (!into) return bad("Money went out on this line — a deposit is money coming in.");
         const wanted = Array.isArray(body.allocations) ? body.allocations.map(a => ({ id: Number(a && a.paymentId), cents: Math.round(Number(a && a.amount) * 100) }))
           : (Array.isArray(body.paymentIds) ? body.paymentIds.map(id => ({ id: Number(id), cents: null })) : []);
         const seen = new Set();
         const asks = wanted.filter(a => Number.isInteger(a.id) && a.id > 0 && !seen.has(a.id) && seen.add(a.id)).slice(0, 200);
-        if (!asks.length) return bad("Tick the payments this deposit covers");
+        if (!asks.length) return bad("Tick the payments this deposit covers.");
         const pays = await getDepositPayments(env.DB, asks.map(a => a.id));
-        if (pays.length !== asks.length) return bad("One or more of those payments isn't available any more (already deposited, matched, voided, or not a Venmo/cash/check payment) — reload and pick again");
+        if (pays.length !== asks.length) return bad("One or more of those payments isn't available any more (already deposited, matched, voided, or not a Venmo/cash/check payment) — reload and pick again.");
         const byId = Object.fromEntries(pays.map(p => [p.id, p]));
         const lineAcct = Number(l.accountId), depositCents = Math.abs(Number(l.amountCents));
         const allocs = [];
         for (const a of asks) {
           const p = byId[a.id], direct = p.accountId === lineAcct, cents = a.cents == null ? p.remainingCents : a.cents;
-          if (!Number.isFinite(cents) || cents <= 0) return bad(`Enter how much of ${p.orderId}'s ${p.method} payment this deposit covers`);
-          if (direct && cents !== p.amountCents) return bad(`${p.orderId}'s ${p.method} payment is already in this account, so it's matched whole ($${(p.amountCents / 100).toFixed(2)}) — it can't be split`);
-          if (p.method === "card" && cents !== p.amountCents) return bad(`${p.orderId}'s card payment is paid out by Stripe whole ($${(p.amountCents / 100).toFixed(2)}) — it can't be split across payouts`);
-          if (cents > p.remainingCents) return bad(`${p.orderId}'s ${p.method} payment has only $${(p.remainingCents / 100).toFixed(2)} left to deposit (of $${(p.amountCents / 100).toFixed(2)}), not $${(cents / 100).toFixed(2)}`);
+          if (!Number.isFinite(cents) || cents <= 0) return bad(`Enter how much of ${p.orderId}'s ${p.method} payment this deposit covers.`);
+          if (direct && cents !== p.amountCents) return bad(`${p.orderId}'s ${p.method} payment is already in this account, so it's matched whole ($${(p.amountCents / 100).toFixed(2)}) — it can't be split.`);
+          if (p.method === "card" && cents !== p.amountCents) return bad(`${p.orderId}'s card payment is paid out by Stripe whole ($${(p.amountCents / 100).toFixed(2)}) — it can't be split across payouts.`);
+          if (cents > p.remainingCents) return bad(`${p.orderId}'s ${p.method} payment has only $${(p.remainingCents / 100).toFixed(2)} left to deposit (of $${(p.amountCents / 100).toFixed(2)}), not $${(cents / 100).toFixed(2)}.`);
           allocs.push({ p, paymentId: p.id, amountCents: cents, direct });
         }
         // A Stripe payout is its own deposit, and if Stripe's webhook already reported this payout it's recorded
         // automatically — mapping orders on top would count the payout twice.
         const anyCard = allocs.some(a => a.p.method === "card");
         if (anyCard) {
-          if (allocs.some(a => a.p.method !== "card")) return bad("A Stripe payout is its own deposit — don't mix card payments with cash, checks or Venmo");
+          if (allocs.some(a => a.p.method !== "card")) return bad("A Stripe payout is its own deposit — don't mix card payments with cash, checks or Venmo.");
           const dup = await env.DB.prepare(`SELECT t.transferDate FROM account_transfers t WHERE substr(t.externalRef, 1, 3) = 'po_' AND t.deletedAt IS NULL
               AND t.toAccountId = ? AND t.amountCents = ? AND abs(julianday(t.transferDate) - julianday(?)) <= 5
               AND NOT EXISTS (SELECT 1 FROM statement_matches m WHERE m.src = 'transfer_in' AND m.srcId = t.id) LIMIT 1`).bind(lineAcct, depositCents, l.lineDate).first();
-          if (dup) return bad(`Stripe already reported this $${amount.toFixed(2)} payout (${dup.transferDate}) and it's recorded automatically — use Match… on this line instead; mapping orders too would count it twice`);
+          if (dup) return bad(`Stripe already reported this $${amount.toFixed(2)} payout (${dup.transferDate}) and it's recorded automatically — use Match… on this line instead; mapping orders too would count it twice.`);
         }
         // Transfers: one per source account. Direct payments count at their full amount.
         const groups = new Map();
@@ -2593,13 +2598,13 @@ async function handleOrdersPost_(context, listBefore = null) {
         }
         const totalCents = directCents + [...groups.values()].reduce((t, g) => t + g.netCents, 0);
         const diffCents = totalCents - depositCents;
-        if (diffCents < 0) return bad(`The payments you selected come to $${(totalCents / 100).toFixed(2)} but the deposit is $${amount.toFixed(2)} — tick more`);
+        if (diffCents < 0) return bad(`The payments you selected come to $${(totalCents / 100).toFixed(2)} but the deposit is $${amount.toFixed(2)} — tick more.`);
         let feeCat = null, feeGroup = null, feeToPayments = null;
         if (diffCents > 0) {
-          if (!groups.size) return bad(`Those payments are already in this account, so the deposit has to equal them exactly — they add up to $${(totalCents / 100).toFixed(2)}, the deposit is $${amount.toFixed(2)}`);
+          if (!groups.size) return bad(`Those payments are already in this account, so the deposit has to equal them exactly — they add up to $${(totalCents / 100).toFixed(2)}, the deposit is $${amount.toFixed(2)}.`);
           // The difference left the account that was cashed out: Venmo's fee comes out of Venmo; otherwise the biggest source.
           feeGroup = [...groups.values()].sort((x, y) => (y.hasVenmo - x.hasVenmo) || (y.netCents - x.netCents))[0];
-          if (feeGroup.netCents - diffCents <= 0) return bad("The difference is larger than what that account is depositing — check the amounts");
+          if (feeGroup.netCents - diffCents <= 0) return bad("The difference is larger than what that account is depositing — check the amounts.");
           if (anyCard) {
             // Stripe's fee belongs ON the card payments (that's where Sync Stripe fees puts it, and it only fills payments still at $0, so
             // nothing is counted twice). Spread it over the ones without a fee yet; if every one already has a fee the difference is
@@ -2615,7 +2620,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           }
           if (!feeToPayments) {
             feeCat = await getExpenseCategory(env.DB, Number(body.feeCategoryId));
-            if (!feeCat) return bad("Choose the category for the difference (fees, cash kept, short deposit)");
+            if (!feeCat) return bad("Choose the category for the difference (fees, cash kept, short deposit).");
           }
         }
         const orderList = [...new Set(allocs.map(a => a.p.orderId))];
@@ -2649,16 +2654,16 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (r.error) return bad(r.error);
         audit({ orgId: null, orderId: null, action: "statement.created_entry", detail: { lineId: l.id, kind: "deposit", keys, amount, orders: orderList } });
         return recData(l.accountId, String(l.lineDate).slice(0, 7));
-      } else return bad("Unknown kind");
+      } else return bad("That kind of entry isn't recognized.");
       const r = await matchStatementLine(env.DB, l.id, [key]);
       if (r.error) return bad(r.error);
       audit({ orgId: null, orderId: null, action: "statement.created_entry", detail: { lineId: l.id, kind: body.kind, key, amount, description } });
       return recData(l.accountId, String(l.lineDate).slice(0, 7));
     }
     if (body.action === "reconcileMonth" || body.action === "unreconcileMonth") {
-      if (!MONTH_RE.test(String(body.month || ""))) return bad("Month must be YYYY-MM");
+      if (!MONTH_RE.test(String(body.month || ""))) return bad("The month must be like 2026-12.");
       const acct = await getAccount(env.DB, body.accountId);
-      if (!acct) return jsonResponse({ status: "error", message: "Account not found" }, 404);
+      if (!acct) return jsonResponse({ status: "error", message: "That account wasn't found." }, 404);
       if (body.action === "unreconcileMonth") {
         const auditErr = await auditStrict({ orgId: null, orderId: null, action: "statement.reopened", detail: { account: acct.name, month: body.month } });
         if (auditErr) return auditErr;
@@ -2666,14 +2671,14 @@ async function handleOrdersPost_(context, listBefore = null) {
         return recData(acct.id, body.month);
       }
       const entered = Number(body.statementBalance);
-      if (!Number.isFinite(entered)) return bad("Enter the statement's ending balance");
+      if (!Number.isFinite(entered)) return bad("Enter the statement's ending balance.");
       // Credit card statements show what's owed as a positive balance.
       const statementCents = Math.round((acct.type === "credit_card" ? -entered : entered) * 100);
       const d = await getReconciliationData(env.DB, acct.id, body.month);
       const open = d.lines.filter(x => x.status === "unmatched" || x.status === "broken").length;
-      if (open) return bad(`${open} statement line${open === 1 ? " is" : "s are"} still unmatched`);
+      if (open) return bad(`${open} statement line${open === 1 ? " is" : "s are"} still unmatched.`);
       const diff = statementCents - Math.round(d.expectedStatementBalance * 100);
-      if (diff !== 0) return bad(`The statement balance is off by ${(diff / 100).toFixed(2)} — check for missing lines or entries`);
+      if (diff !== 0) return bad(`The statement balance is off by ${(diff / 100).toFixed(2)} — check for missing lines or entries.`);
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "statement.reconciled", detail: { account: acct.name, month: body.month, statementBalance: entered, bookBalance: d.bookBalance } });
       if (auditErr) return auditErr;
       await setReconciled(env.DB, acct.id, body.month, statementCents, Math.round(d.bookBalance * 100), adminActor(request));
@@ -2709,15 +2714,15 @@ async function handleOrdersPost_(context, listBefore = null) {
       const a = body.account || {};
       const id = a.id ? Number(a.id) : 0;
       const name = String(a.name || "").trim().slice(0, 60);
-      if (!name) return bad("Account name is required");
-      if (!ACCOUNT_TYPES[a.type]) return bad("Unknown account type");
-      if (!ymd(a.openingDate)) return bad("Opening date must be YYYY-MM-DD");
+      if (!name) return bad("Enter the account's name.");
+      if (!ACCOUNT_TYPES[a.type]) return bad("Pick an account type from the list.");
+      if (!ymd(a.openingDate)) return bad("The opening date must be a date like 2026-12-31.");
       const opening = Number(a.openingBalance || 0);
-      if (!Number.isFinite(opening) || Math.abs(opening) > 10000000) return bad("Opening balance must be a number");
+      if (!Number.isFinite(opening) || Math.abs(opening) > 10000000) return bad("The opening balance must be a number.");
       const all = await listAccounts(env.DB);
-      if (all.some(x => x.name.toLowerCase() === name.toLowerCase() && x.id !== id)) return bad(`An account named "${name}" already exists`);
+      if (all.some(x => x.name.toLowerCase() === name.toLowerCase() && x.id !== id)) return bad(`An account named "${name}" already exists.`);
       const before = id ? all.find(x => x.id === id) : null;
-      if (id && !before) return jsonResponse({ status: "error", message: "Account not found" }, 404);
+      if (id && !before) return jsonResponse({ status: "error", message: "That account wasn't found." }, 404);
       const fields = { name, type: a.type, openingBalance: opening, openingDate: a.openingDate, active: a.active !== false };
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: id ? "account.updated" : "account.created", detail: { id, from: before || null, to: fields } });
       if (auditErr) return auditErr;
@@ -2726,14 +2731,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "saveMoneyDefaults") {
       const d = body.defaults || {};
-      if (!(await activeAccount(d.postageAccountId)) || !(await activeAccount(d.payoutAccountId))) return bad("Choose active accounts");
+      if (!(await activeAccount(d.postageAccountId)) || !(await activeAccount(d.payoutAccountId))) return bad("Choose active accounts.");
       await setMoneyDefaults(env.DB, d);
       audit({ orgId: null, orderId: null, action: "settings.money_defaults_set", detail: d });
       return jsonResponse({ status: "ok", ...(await meta()) });
     }
     if (body.action === "listMoney") {
       const from = String(body.dateFrom || ""), to = String(body.dateTo || "");
-      if (!ymd(from) || !ymd(to)) return bad("Invalid date range — expected YYYY-MM-DD");
+      if (!ymd(from) || !ymd(to)) return bad("The dates must be like 2026-12-31.");
       const [income, owner, transfers, summary, stockPurchases] = await Promise.all([
         listMoneyEntries(env.DB, "income", from, to), listMoneyEntries(env.DB, "owner", from, to),
         listMoneyEntries(env.DB, "transfer", from, to), getMoneySummary(env.DB, from, to), listStockPurchases(env.DB, from, to)]);
@@ -2742,11 +2747,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Account viewer: one account's register (MONEY_MOVE_SOURCES, newest first, with the running balance).
     if (body.action === "getAccountRegister") {
       const from = String(body.dateFrom || ""), to = String(body.dateTo || "");
-      if (!ymd(from) || !ymd(to)) return bad("Invalid date range — expected YYYY-MM-DD");
-      if (from > to) return bad("The start date is after the end date");
-      if ((Date.parse(to) - Date.parse(from)) / 86400000 > 740) return bad("Choose a range of two years or less");
+      if (!ymd(from) || !ymd(to)) return bad("The dates must be like 2026-12-31.");
+      if (from > to) return bad("The start date is after the end date.");
+      if ((Date.parse(to) - Date.parse(from)) / 86400000 > 740) return bad("Choose a range of two years or less.");
       const reg = await getAccountRegister(env.DB, Number(body.accountId), from, to);
-      if (!reg) return jsonResponse({ status: "error", message: "Account not found" }, 404);
+      if (!reg) return jsonResponse({ status: "error", message: "That account wasn't found." }, 404);
       return jsonResponse({ status: "ok", ...reg });
     }
     // Attach or replace the receipt on a money record (the file was uploaded through /api/receipt). Documentation only —
@@ -2755,11 +2760,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "setRecordReceipt") {
       const src = String(body.src || ""), srcId = Number(body.srcId);
       const key = String(body.receiptKey || "");
-      if (!/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(key)) return bad("Invalid receipt reference");
-      if (!Number.isInteger(srcId) || srcId <= 0) return bad("Invalid record");
+      if (!/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(key)) return bad("That receipt isn't valid.");
+      if (!Number.isInteger(srcId) || srcId <= 0) return bad("That record isn't valid.");
       const targets = await receiptTargets(env.DB, src, srcId);
-      if (!targets) return jsonResponse({ status: "error", message: "That record wasn't found (or has been voided or deleted)" }, 404);
-      if (env.RECEIPTS && typeof env.RECEIPTS.head === "function" && !(await env.RECEIPTS.head(key))) return bad("The receipt file wasn't found — upload it again");
+      if (!targets) return jsonResponse({ status: "error", message: "That record wasn't found (or has been voided or deleted)." }, 404);
+      if (env.RECEIPTS && typeof env.RECEIPTS.head === "function" && !(await env.RECEIPTS.head(key))) return bad("The receipt file wasn't found — upload it again.");
       const name = String(body.receiptName || "").slice(0, 200);
       const before = await getRecordReceipt(env.DB, src, srcId);
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: before && before.key ? "receipt.replaced" : "receipt.attached",
@@ -2774,15 +2779,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "previewReceiptAccountChange" || body.action === "setReceiptAccount") {
       const preview = body.action === "previewReceiptAccountChange";
       const kind = body.kind === "blanks" || body.kind === "transfers" ? body.kind : "";
-      if (!kind) return bad("Unknown kind of purchase");
+      if (!kind) return bad("Pick a kind of purchase from the list.");
       const movementId = Number(body.movementId);
       const rec = Number.isInteger(movementId) && movementId > 0 ? await getReceiptRecords(env.DB, kind, movementId) : null;
-      if (!rec) return jsonResponse({ status: "error", message: "That purchase wasn't found (or has been voided)" }, 404);
+      if (!rec) return jsonResponse({ status: "error", message: "That purchase wasn't found (or has been voided)." }, 404);
       let target = null;
       if (body.paidPersonally === true) target = { accountId: null, paidPersonally: true };
       else if (body.accountId) {
         const a = await activeAccount(body.accountId);
-        if (!a) return bad("Choose an active account");
+        if (!a) return bad("Choose an active account.");
         target = { accountId: a.id, paidPersonally: false };
       }
       const blockers = await receiptAccountBlockers(env.DB, rec, target);
@@ -2793,9 +2798,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         expense: rec.expense && { id: rec.expense.id, description: rec.expense.description, amount: rec.expense.amountCents / 100 },
         draw: rec.draw && { id: rec.draw.id, note: rec.draw.note, amount: rec.draw.amountCents / 100 } };
       if (preview) return jsonResponse({ status: "ok", receipt: shape, blockers });
-      if (!target) return bad("Choose what it was paid from");
+      if (!target) return bad("Choose what it was paid from.");
       if (target.paidPersonally ? rec.paidPersonally : (!rec.paidPersonally && rec.stock.every(x => x.accountId === target.accountId) && (!rec.expense || rec.expense.accountId === target.accountId) && (!rec.draw || rec.draw.accountId === target.accountId))) {
-        return bad("This receipt is already paid from that account");
+        return bad("This receipt is already paid from that account.");
       }
       if (blockers.length) return jsonResponse({ status: "error", message: blockers[0] }, 409);
       // The page showed this exact set of records; if the receipt has changed since (a line voided, an entry added), start over.
@@ -2812,11 +2817,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "saveMoneyEntry" || body.action === "deleteMoneyEntry") {
       const kind = body.kind;
-      if (!["income", "owner", "transfer"].includes(kind)) return bad("Unknown entry type");
+      if (!["income", "owner", "transfer"].includes(kind)) return bad("That kind of entry isn't recognized.");
       if (body.action === "deleteMoneyEntry") {
         const e = await getMoneyEntry(env.DB, kind, body.id);
-        if (!e || e.deletedAt) return jsonResponse({ status: "error", message: "Not found" }, 404);
-        if (e.externalRef) return bad("This Stripe payout was recorded automatically — it can't be deleted here");
+        if (!e || e.deletedAt) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
+        if (e.externalRef) return bad("This Stripe payout was recorded automatically — it can't be deleted here.");
         const auditErr = await auditStrict({ orgId: null, orderId: null, action: `money.${kind}_deleted`, detail: e });
         if (auditErr) return auditErr;
         await deleteMoneyEntry(env.DB, kind, e.id);
@@ -2824,30 +2829,30 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       const x = body.entry || {};
       const id = x.id ? Number(x.id) : 0;
-      if (!ymd(x.date) || x.date > new Date().toISOString().slice(0, 10)) return bad("Enter a date (not in the future)");
+      if (!ymd(x.date) || x.date > new Date().toISOString().slice(0, 10)) return bad("Enter a date (not in the future).");
       const amount = Number(x.amount);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Amount must be a positive number");
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Enter an amount more than 0.");
       const entry = { date: x.date, amount };
       if (kind === "income") {
         entry.description = String(x.description || "").trim().slice(0, 300);
-        if (!entry.description) return bad("Description is required");
-        if (!OTHER_INCOME_TYPES[x.type]) return bad("Choose an income type");
+        if (!entry.description) return bad("Enter a description.");
+        if (!OTHER_INCOME_TYPES[x.type]) return bad("Choose an income type.");
         entry.type = x.type; entry.reference = String(x.reference || "").trim().slice(0, 100);
-        if (!(await activeAccount(x.accountId))) return bad("Choose the account it was paid into");
+        if (!(await activeAccount(x.accountId))) return bad("Choose the account it was paid into.");
         entry.accountId = Number(x.accountId);
       } else if (kind === "owner") {
-        if (!["contribution", "draw"].includes(x.kind)) return bad("Choose contribution or draw");
-        if (!(await activeAccount(x.accountId))) return bad("Choose the account");
+        if (!["contribution", "draw"].includes(x.kind)) return bad("Choose contribution or draw.");
+        if (!(await activeAccount(x.accountId))) return bad("Choose the account.");
         entry.kind = x.kind; entry.accountId = Number(x.accountId); entry.note = String(x.note || "").trim().slice(0, 300);
       } else {
-        if (!(await activeAccount(x.fromAccountId)) || !(await activeAccount(x.toAccountId))) return bad("Choose both accounts");
-        if (Number(x.fromAccountId) === Number(x.toAccountId)) return bad("From and to must be different accounts");
+        if (!(await activeAccount(x.fromAccountId)) || !(await activeAccount(x.toAccountId))) return bad("Choose both accounts.");
+        if (Number(x.fromAccountId) === Number(x.toAccountId)) return bad("From and to must be different accounts.");
         entry.fromAccountId = Number(x.fromAccountId); entry.toAccountId = Number(x.toAccountId);
         entry.note = String(x.note || "").trim().slice(0, 300); entry.externalRef = "";
       }
       const before = id ? await getMoneyEntry(env.DB, kind, id) : null;
-      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "Not found" }, 404);
-      if (before && before.externalRef) return bad("This Stripe payout was recorded automatically — it can't be edited here");
+      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
+      if (before && before.externalRef) return bad("This Stripe payout was recorded automatically — it can't be edited here.");
       if (id) {
         const auditErr = await auditStrict({ orgId: null, orderId: null, action: `money.${kind}_updated`, detail: { id, from: before, to: entry } });
         if (auditErr) return auditErr;
@@ -2858,10 +2863,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "setPaymentAccount") {
       const p = await getOrderPaymentById(env.DB, Number(body.paymentId));
-      if (!p || p.voidedAt) return jsonResponse({ status: "error", message: "Payment not found" }, 404);
-      if (p.fromStripe) return bad("Stripe payments always land in the Stripe balance");
+      if (!p || p.voidedAt) return jsonResponse({ status: "error", message: "That payment wasn't found." }, 404);
+      if (p.fromStripe) return bad("Stripe payments always land in the Stripe balance.");
       const acct = await activeAccount(body.accountId);
-      if (!acct) return bad("Choose an active account");
+      if (!acct) return bad("Choose an active account.");
       const auditErr = await auditStrict({ orgId: null, orderId: p.orderId, action: "payment.account_changed", detail: { paymentId: p.id, from: p.accountId, to: acct.id } });
       if (auditErr) return auditErr;
       await setPaymentAccount(env.DB, p.id, acct.id);
@@ -2901,16 +2906,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       const c = body.category || {};
       const id = c.id ? Number(c.id) : 0;
       const name = String(c.name || "").trim().slice(0, 80);
-      if (!name) return bad("Category name is required");
-      if (!DEDUCTION_TYPES.includes(c.deductionType)) return bad("Deduction type must be Depreciation, Deductible or None");
+      if (!name) return bad("Enter the category's name.");
+      if (!DEDUCTION_TYPES.includes(c.deductionType)) return bad("The deduction type must be Depreciation, Deductible or None.");
       const line = String(c.scheduleCLine || "");
-      if (line && !SCHEDULE_C_LINES[line]) return bad("Unknown Schedule C line");
+      if (line && !SCHEDULE_C_LINES[line]) return bad("Pick a Schedule C line from the list.");
       const deductiblePct = c.deductionType === "none" ? 0 : (c.deductiblePct === undefined || c.deductiblePct === "" ? 100 : Number(c.deductiblePct));
-      if (!pct(deductiblePct, 0)) return bad("Deductible % must be a whole number from 0 to 100");
+      if (!pct(deductiblePct, 0)) return bad("The deductible % must be a whole number from 0 to 100.");
       const clash = await findExpenseCategoryByName(env.DB, name);
-      if (clash && clash !== id) return bad(`A category named "${name}" already exists`);
+      if (clash && clash !== id) return bad(`A category named "${name}" already exists.`);
       const before = id ? await getExpenseCategory(env.DB, id) : null;
-      if (id && !before) return jsonResponse({ status: "error", message: "Category not found" }, 404);
+      if (id && !before) return jsonResponse({ status: "error", message: "That category wasn't found." }, 404);
       const fields = { name, deductionType: c.deductionType, scheduleCLine: c.deductionType === "depreciation" ? (line || "13") : line, deductiblePct,
         useTaxable: c.useTaxable === true || c.useTaxable === 1 || c.useTaxable === "1",
         // Purchases that last (migrations/0092): kept out of Home's operating profit. Depreciation always is.
@@ -2929,18 +2934,18 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "deleteExpenseCategory") {
       const id = Number(body.categoryId);
       const cat = id ? await getExpenseCategory(env.DB, id) : null;
-      if (!cat) return jsonResponse({ status: "error", message: "Category not found" }, 404);
-      if (cat.systemKey) return bad(`"${cat.name}" is built in (Home shows it as sales tax paid to the state) — it can be renamed but not deleted`);
-      if (cat.expenseCount > 0) return bad(`"${cat.name}" is used by ${cat.expenseCount} expense${cat.expenseCount === 1 ? "" : "s"} — move them to another category first`);
-      if (cat.recurringCount > 0) return bad(`"${cat.name}" is used by ${cat.recurringCount} recurring expense${cat.recurringCount === 1 ? "" : "s"} — change ${cat.recurringCount === 1 ? "its" : "their"} category first`);
+      if (!cat) return jsonResponse({ status: "error", message: "That category wasn't found." }, 404);
+      if (cat.systemKey) return bad(`"${cat.name}" is built in (Home shows it as sales tax paid to the state) — it can be renamed but not deleted.`);
+      if (cat.expenseCount > 0) return bad(`"${cat.name}" is used by ${cat.expenseCount} expense${cat.expenseCount === 1 ? "" : "s"} — move them to another category first.`);
+      if (cat.recurringCount > 0) return bad(`"${cat.name}" is used by ${cat.recurringCount} recurring expense${cat.recurringCount === 1 ? "" : "s"} — change ${cat.recurringCount === 1 ? "its" : "their"} category first.`);
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "expense_category.deleted", detail: cat });
       if (auditErr) return auditErr;
-      if (!(await deleteExpenseCategory(env.DB, id))) return bad("That category is in use");
+      if (!(await deleteExpenseCategory(env.DB, id))) return bad("That category is in use.");
       return jsonResponse({ status: "ok", categories: await listExpenseCategories(env.DB) });
     }
     if (body.action === "listExpenses" || body.action === "getExpenseReport") {
       const from = String(body.dateFrom || ""), to = String(body.dateTo || "");
-      if (!ymd(from) || !ymd(to)) return bad("Invalid date range — expected YYYY-MM-DD");
+      if (!ymd(from) || !ymd(to)) return bad("The dates must be like 2026-12-31.");
       if (body.action === "listExpenses") { try { await recordDue_(); } catch (e) { console.error("Recording recurring expenses failed (listing anyway):", e); } }
       const [expenses, summary, recurring] = await Promise.all([listExpenses(env.DB, from, to), getExpenseSummary(env.DB, from, to),
         body.action === "listExpenses" ? listRecurringExpenses(env.DB).catch(() => []) : Promise.resolve(undefined)]);
@@ -2950,49 +2955,49 @@ async function handleOrdersPost_(context, listBefore = null) {
       const x = body.expense || {};
       const id = x.id ? Number(x.id) : 0;
       const today = new Date().toISOString().slice(0, 10);
-      if (!ymd(x.date)) return bad("Date must be YYYY-MM-DD");
-      if (x.date > today) return bad("The date can't be in the future");
+      if (!ymd(x.date)) return bad("Enter a date like 2026-12-31.");
+      if (x.date > today) return bad("The date can't be in the future.");
       const description = String(x.description || "").trim().slice(0, 300);
-      if (!description) return bad("Description is required");
+      if (!description) return bad("Enter a description.");
       const amount = Number(x.amount);   // as typed — always positive; a refund is stored negative
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Amount must be a positive number");
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Enter an amount more than 0.");
       const isRefund = x.refund === true;
       let refundOfId = null;
       if (x.refundOfId) {
-        if (!isRefund) return bad("Only a refund can be linked to the purchase it refunds");
+        if (!isRefund) return bad("Only a refund can be linked to the purchase it refunds.");
         const orig = await getExpense(env.DB, Number(x.refundOfId));
-        if (!orig || orig.deletedAt || orig.isRefund) return bad("The purchase this refunds wasn't found");
+        if (!orig || orig.deletedAt || orig.isRefund) return bad("The purchase this refunds wasn't found.");
         const already = await getRefundedCents(env.DB, orig.id, id);
-        if (already + Math.round(amount * 100) > Math.round(orig.amount * 100)) return bad(`That purchase was $${orig.amount.toFixed(2)}${already ? ` and $${(already / 100).toFixed(2)} is already refunded` : ""} — this refund is more than what's left`);
+        if (already + Math.round(amount * 100) > Math.round(orig.amount * 100)) return bad(`That purchase was $${orig.amount.toFixed(2)}${already ? ` and $${(already / 100).toFixed(2)} is already refunded` : ""} — this refund is more than what's left.`);
         refundOfId = orig.id;
       }
       const cat = await getExpenseCategory(env.DB, Number(x.categoryId));
-      if (!cat) return bad("Choose a category");
+      if (!cat) return bad("Choose a category.");
       const businessUsePct = x.businessUsePct === undefined || x.businessUsePct === "" ? 100 : Number(x.businessUsePct);
-      if (!pct(businessUsePct, 1)) return bad("Business-use % must be a whole number from 1 to 100");
+      if (!pct(businessUsePct, 1)) return bad("The business-use % must be a whole number from 1 to 100.");
       const receiptKey = String(x.receiptKey || "");
-      if (receiptKey && !/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(receiptKey)) return bad("Invalid receipt reference");
+      if (receiptKey && !/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(receiptKey)) return bad("That receipt isn't valid.");
       let placedInService = null, depMethod = null;
       if (cat.deductionType === "depreciation") {
         placedInService = x.placedInService ? String(x.placedInService) : x.date;
-        if (!ymd(placedInService)) return bad("Placed-in-service date must be YYYY-MM-DD");
+        if (!ymd(placedInService)) return bad("The placed-in-service date must be a date like 2026-12-31.");
         depMethod = x.depMethod || "ask_cpa";
-        if (!DEPRECIATION_METHODS[depMethod]) return bad("Unknown depreciation method");
+        if (!DEPRECIATION_METHODS[depMethod]) return bad("Pick a depreciation method from the list.");
       } else if (x.depMethod || x.placedInService) {
-        return bad("Placed-in-service date and method only apply to Depreciation categories");
+        return bad("The placed-in-service date and method only apply to Depreciation categories.");
       }
       const paidPersonally = x.paidPersonally === true;
       let accountId = null;
       if (!paidPersonally) {
         const acct = x.accountId ? await getAccount(env.DB, x.accountId) : null;
-        if (!acct || !acct.active) return bad("Choose which account paid it (or Personal funds)");
+        if (!acct || !acct.active) return bad("Choose which account paid it (or Personal funds).");
         accountId = acct.id;
       }
       const fields = { date: x.date, description, categoryId: cat.id, amount: isRefund ? -amount : amount, refundOfId, vendor: String(x.vendor || "").trim().slice(0, 120), accountId, paidPersonally,
         businessUsePct, receiptKey, receiptName: receiptKey ? String(x.receiptName || "").slice(0, 200) : "", placedInService, depMethod,
         vendorChargedTax: x.vendorChargedTax !== false };
       const before = id ? await getExpense(env.DB, id) : null;
-      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "Expense not found" }, 404);
+      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "That expense wasn't found." }, 404);
       if (id) {
         const auditErr = await auditStrict({ orgId: null, orderId: null, action: "expense.updated", detail: { id, from: before, to: fields } });
         if (auditErr) return auditErr;
@@ -3004,13 +3009,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     // ---- CSV import: preview (duplicates + suggested categories), then create ----
     if (body.action === "previewExpenseImport" || body.action === "importExpenses") {
       const raw = Array.isArray(body.rows) ? body.rows : [];
-      if (!raw.length || raw.length > 500) return bad("Nothing to import (or more than 500 rows)");
+      if (!raw.length || raw.length > 500) return bad("There's nothing to import (or more than 500 rows).");
       const today = new Date().toISOString().slice(0, 10);
       const rows = [];
       for (const [i, r] of raw.entries()) {
         const amount = Math.round(Number(r.amount) * 100) / 100;
-        if (!ymd(r.date) || r.date > today) return bad(`Row ${i + 1}: date must be YYYY-MM-DD and not in the future`);
-        if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad(`Row ${i + 1}: amount must be a positive number`);
+        if (!ymd(r.date) || r.date > today) return bad(`Row ${i + 1}: the date must be like 2026-12-31 and not in the future.`);
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad(`Row ${i + 1}: enter an amount more than 0.`);
         rows.push({ date: r.date, description: String(r.description || "").trim().slice(0, 300), vendor: String(r.vendor || "").trim().slice(0, 120),
           amount, amountCents: Math.round(amount * 100), categoryId: Number(r.categoryId) || 0 });
       }
@@ -3030,14 +3035,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       let accountId = null;
       if (!paidPersonally) {
         const acct = body.accountId ? await getAccount(env.DB, body.accountId) : null;
-        if (!acct || !acct.active) return bad("Choose which account paid them (or Personal funds)");
+        if (!acct || !acct.active) return bad("Choose which account paid them (or Personal funds).");
         accountId = acct.id;
         if (body.mapping && typeof body.mapping === "object") await saveCsvMapping(env.DB, acct.id, body.mapping);
       }
       const cats = new Map((await listExpenseCategories(env.DB)).map(c => [c.id, c]));
       for (const [i, r] of rows.entries()) {
-        if (!r.description) return bad(`Row ${i + 1}: description is required`);
-        if (!cats.has(r.categoryId)) return bad(`Row ${i + 1}: choose a category`);
+        if (!r.description) return bad(`Row ${i + 1}: enter a description.`);
+        if (!cats.has(r.categoryId)) return bad(`Row ${i + 1}: choose a category.`);
       }
       // One batch for the whole file (db.js insertExpenses): all the rows go in or none do, so a failure part-way
       // can't leave half a file behind to be duplicated when it's imported again.
@@ -3060,7 +3065,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "deleteExpense") {
       const id = Number(body.expenseId);
       const x = id ? await getExpense(env.DB, id) : null;
-      if (!x || x.deletedAt) return jsonResponse({ status: "error", message: "Expense not found" }, 404);
+      if (!x || x.deletedAt) return jsonResponse({ status: "error", message: "That expense wasn't found." }, 404);
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "expense.deleted", detail: x });
       if (auditErr) return auditErr;
       await deleteExpense(env.DB, id);
@@ -3075,32 +3080,32 @@ async function handleOrdersPost_(context, listBefore = null) {
       const x = body.recurring || {};
       const id = x.id ? Number(x.id) : 0;
       const before = id ? await getRecurringExpense(env.DB, id) : null;
-      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "Recurring expense not found" }, 404);
+      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "That recurring expense wasn't found." }, 404);
       const description = String(x.description || "").trim().slice(0, 300);
-      if (!description) return bad("Description is required");
+      if (!description) return bad("Enter a description.");
       const amount = Math.round(Number(x.amount) * 100) / 100;
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Amount must be a positive number");
-      if (x.refund) return bad("A refund can't repeat — record it as a single expense");
-      if (!RECURRING_FREQUENCIES[x.frequency]) return bad("Choose how often it repeats");
-      if (!ymd(x.startDate)) return bad("The first date must be YYYY-MM-DD");
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Enter an amount more than 0.");
+      if (x.refund) return bad("A refund can't repeat — record it as a single expense.");
+      if (!RECURRING_FREQUENCIES[x.frequency]) return bad("Choose how often it repeats.");
+      if (!ymd(x.startDate)) return bad("The first date must be a date like 2026-12-31.");
       const yearAhead = new Date(Date.parse(today + "T12:00:00Z") + 366 * 86400000).toISOString().slice(0, 10);
-      if (x.startDate > yearAhead) return bad("The first date can be at most a year from today");
+      if (x.startDate > yearAhead) return bad("The first date can be at most a year from today.");
       const endDate = x.endDate ? String(x.endDate) : "";
-      if (endDate && !ymd(endDate)) return bad("The end date must be YYYY-MM-DD");
-      if (endDate && endDate < x.startDate) return bad("The end date can't be before the first date");
+      if (endDate && !ymd(endDate)) return bad("The end date must be a date like 2026-12-31.");
+      if (endDate && endDate < x.startDate) return bad("The end date can't be before the first date.");
       if (before && before.lastRecorded && x.startDate !== before.startDate) {
-        return bad("The first date can't change once an expense has been recorded from it — stop this one and add a new one instead");
+        return bad("The first date can't change once an expense has been recorded from it — stop this one and add a new one instead.");
       }
       const cat = await getExpenseCategory(env.DB, Number(x.categoryId));
-      if (!cat) return bad("Choose a category");
-      if (cat.deductionType === "depreciation") return bad("Capital equipment (a Depreciation category) can't repeat — record each purchase on its own");
+      if (!cat) return bad("Choose a category.");
+      if (cat.deductionType === "depreciation") return bad("Capital equipment (a Depreciation category) can't repeat — record each purchase on its own.");
       const businessUsePct = x.businessUsePct === undefined || x.businessUsePct === "" ? 100 : Number(x.businessUsePct);
-      if (!pct(businessUsePct, 1)) return bad("Business-use % must be a whole number from 1 to 100");
+      if (!pct(businessUsePct, 1)) return bad("The business-use % must be a whole number from 1 to 100.");
       const paidPersonally = x.paidPersonally === true;
       let accountId = null;
       if (!paidPersonally) {
         const acct = x.accountId ? await getAccount(env.DB, x.accountId) : null;
-        if (!acct || !acct.active) return bad("Choose which account pays it (or Personal funds)");
+        if (!acct || !acct.active) return bad("Choose which account pays it (or Personal funds).");
         accountId = acct.id;
       }
       const fields = { description, categoryId: cat.id, amount, vendor: String(x.vendor || "").trim().slice(0, 120), accountId, paidPersonally,
@@ -3127,7 +3132,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "stopRecurringExpense" || body.action === "deleteRecurringExpense") {
       const id = Number(body.id);
       const rule = id ? await getRecurringExpense(env.DB, id) : null;
-      if (!rule || rule.deletedAt) return jsonResponse({ status: "error", message: "Recurring expense not found" }, 404);
+      if (!rule || rule.deletedAt) return jsonResponse({ status: "error", message: "That recurring expense wasn't found." }, 404);
       const stop = body.action === "stopRecurringExpense";
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: stop ? "recurring_expense.stopped" : "recurring_expense.deleted",
         detail: stop ? { id, description: rule.description, endDate: today, previousEndDate: rule.endDate || null } : rule });
@@ -3240,9 +3245,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const ids = Array.isArray(body.orderIds) ? body.orderIds : (body.orderId ? [body.orderId] : []);
-    if (!ids.length) return jsonResponse({ status: "error", message: "No orders given" }, 400);
-    if (ids.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${BULK_ORDERS_MAX})` }, 400);
-    if (!ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
+    if (!ids.length) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
+    if (ids.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_ORDERS_MAX}.` }, 400);
+    if (!ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "One of those isn't an order number." }, 400);
     const completed = body.completed !== false;
     const when = completed ? actionTime(body) : null;
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
@@ -3257,7 +3262,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
-      return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
+      return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
     const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
     const data = await getAccountantExport(env.DB, fromIso, toIso);
@@ -3271,7 +3276,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
-      return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
+      return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
     const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
     const data = await getTaxPacketExtras(env.DB, fromIso, toIso);
@@ -3286,7 +3291,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const dateFrom = String(body.dateFrom || "").trim();
     const dateTo   = String(body.dateTo   || "").trim();
     if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
-      return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
+      return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
     const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
     const [rows, salesTax, refunds, taxReturn] = await Promise.all([
@@ -3330,7 +3335,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (raw === undefined || raw === null || raw === "") return required ? { error: jsonResponse({ status: "error", message: "Choose a shop." }, 400) } : { org: null };
     if (typeof raw !== "string" || raw.length > 100) return { error: jsonResponse({ status: "error", message: "That shop isn't valid." }, 400) };
     const org = await getOrgById(env.DB, raw);
-    return org ? { org } : { error: jsonResponse({ status: "error", message: "Unknown shop" }, 404) };
+    return org ? { org } : { error: jsonResponse({ status: "error", message: "That shop wasn't found." }, 404) };
   };
 
   // ---- getFundraisingReport — per shop and per order: sales, raised, paid out, still owed ----
@@ -3340,7 +3345,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
-    if (!fundraisingYmd_(dateFrom) || !fundraisingYmd_(dateTo)) return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
+    if (!fundraisingYmd_(dateFrom) || !fundraisingYmd_(dateTo)) return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     if (dateFrom > dateTo) return jsonResponse({ status: "error", message: "The start date is after the end date." }, 400);
     const { org, error } = await fundraisingOrg_(body.org, false);
     if (error) return error;
@@ -3359,7 +3364,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const dateFrom = String(body.dateFrom || "").trim(), dateTo = String(body.dateTo || "").trim();
-    if ((dateFrom && !fundraisingYmd_(dateFrom)) || (dateTo && !fundraisingYmd_(dateTo))) return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
+    if ((dateFrom && !fundraisingYmd_(dateFrom)) || (dateTo && !fundraisingYmd_(dateTo))) return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     const { org, error } = await fundraisingOrg_(body.org, false);
     if (error) return error;
     return fundraisingReady_(async () => {
@@ -3377,7 +3382,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const asOf = body.asOf == null || body.asOf === "" ? await localToday(env) : String(body.asOf).trim();
-    if (!fundraisingYmd_(asOf)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+    if (!fundraisingYmd_(asOf)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     const { org, error } = await fundraisingOrg_(body.orgId != null && body.orgId !== "" ? body.orgId : body.org, false);
     if (error) return error;
     let customerId;
@@ -3406,7 +3411,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // allowed is 2026-12-31.
   const p8Range_ = (b) => {
     const dateFrom = String(b.dateFrom || "").trim(), dateTo = String(b.dateTo || "").trim();
-    if (!fundraisingYmd_(dateFrom) || !fundraisingYmd_(dateTo)) return { error: jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400) };
+    if (!fundraisingYmd_(dateFrom) || !fundraisingYmd_(dateTo)) return { error: jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400) };
     if (dateFrom > dateTo) return { error: jsonResponse({ status: "error", message: "The start date is after the end date." }, 400) };
     const limit = (Number(dateFrom.slice(0, 4)) + 3) + dateFrom.slice(4);   // three years on (a 29 Feb start: 1 Mar is still before it)
     if (dateTo >= limit) return { error: jsonResponse({ status: "error", message: "Pick at most three years." }, 400) };
@@ -3464,13 +3469,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!seesPricing_()) return p8NoCosts_();
     if (!can_("orders.details", "read")) return jsonResponse({ status: "error", code: "forbidden", message: "Your role can't open orders. Ask an admin." }, 403);
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const got = await p8Call_(() => getOrderProfit(env.DB, orderId));
     if (got.reply) return got.reply;
     const profit = got.value;
     // The profit object carries no orgId: a shop given with the request is checked against the order's own.
     const inOrg = !body.org || ((await env.DB.prepare("SELECT orgId FROM orders WHERE orderId = ?").bind(orderId).first()) || {}).orgId === body.org;
-    if (!profit || !inOrg) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!profit || !inOrg) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     return jsonResponse({ status: "ok", profit });
   }
 
@@ -3586,13 +3591,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     const { org, error } = await fundraisingOrg_(body.org, true);
     if (error) return error;
     const amount = Number(body.amount);
-    if (body.amount === "" || body.amount === null || typeof body.amount === "boolean" || !Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Amount must be a positive number");
+    if (body.amount === "" || body.amount === null || typeof body.amount === "boolean" || !Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Enter an amount more than 0.");
     const date = String(body.date || "").trim();
-    if (!fundraisingYmd_(date)) return bad("Date must be YYYY-MM-DD");
-    if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future");
-    if (date < "2020-01-01") return bad("That date is too far back");
+    if (!fundraisingYmd_(date)) return bad("Enter a date like 2026-12-31.");
+    if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future.");
+    if (date < "2020-01-01") return bad("That date is too far back.");
     const acct = body.accountId ? await getAccount(env.DB, body.accountId) : null;
-    if (!acct || !acct.active) return bad("Choose which account paid it");
+    if (!acct || !acct.active) return bad("Choose which account paid it.");
     const note = String(body.note == null ? "" : body.note).trim().slice(0, 200);
     { const locked = await periodGuard(body); if (locked) return locked; }
     return fundraisingReady_(async () => {
@@ -3610,12 +3615,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
-    if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Missing org or orderId" }, 400);
+    if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
 
     // Records the outstanding balance as a ledger payment (the ledger is the
     // source of truth for "paid"), rather than flipping a flag nothing backs up.
     const before = await getOrderById(env.DB, body.orderId);
-    if (!before) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     // When the money came in (date and time, default now): the payment's date and the order's paid date.
     const when = actionTime(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
@@ -3668,12 +3673,12 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "resendEmail") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Missing org or orderId" }, 400);
+    if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
 
     const order = await getOrderById(env.DB, body.orderId);
-    if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (!order.contact || !order.contact.includes("@")) {
-      return jsonResponse({ status: "error", message: "No valid email address on file for this order" }, 400);
+      return jsonResponse({ status: "error", message: "This order has no valid email address on file." }, 400);
     }
 
     // "Send the pickup email again" (migrations/0123): only once the pickup order is marked ready.
@@ -3708,21 +3713,21 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const orderId = String(body.orderId || "").trim();
     if (!orderId || !ORDER_ID_RE.test(orderId)) {
-      return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+      return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     }
     const amount = Number(body.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      return jsonResponse({ status: "error", message: "Amount must be a positive number" }, 400);
+      return jsonResponse({ status: "error", message: "Enter an amount more than 0." }, 400);
     }
     const note = String(body.note || "").trim().slice(0, 500);
     const before = await getOrderById(env.DB, orderId);
-    if (!before) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     // Waiving the rest as a discount is a manual discount, which can't sit with a code on the order (phase 6): refused
     // before the payment is recorded, so nothing is half done.
     if (body.discountRemainder && before.discountCode) return jsonResponse({ status: "error", message: ORDER_HAS_CODE_MSG_ }, 409);
     const method = body.method ? String(body.method).toLowerCase() : methodFromPaymentMethod(before.paymentMethod);
     if (!PAYMENT_METHODS.includes(method)) {
-      return jsonResponse({ status: "error", message: "Payment method must be one of: " + PAYMENT_METHODS.join(", ") }, 400);
+      return jsonResponse({ status: "error", message: "The payment method must be one of: " + PAYMENT_METHODS.join(", ") + "." }, 400);
     }
     const reference = String(body.reference || "").trim().slice(0, 100);
     const when = paymentDate(body);
@@ -3730,7 +3735,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     let accountId;
     if (body.accountId) {
       const acct = await getAccount(env.DB, body.accountId);
-      if (!acct || !acct.active) return jsonResponse({ status: "error", message: "Choose an active account" }, 400);
+      if (!acct || !acct.active) return jsonResponse({ status: "error", message: "Choose an active account." }, 400);
       accountId = acct.id;
     }
     // Recorded once per Save (requestKeyOf): the same request again — a double click, a retry — changes nothing.
@@ -3782,32 +3787,32 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const amount = Number(body.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return jsonResponse({ status: "error", message: "Refund amount must be a positive number" }, 400);
+    if (!Number.isFinite(amount) || amount <= 0) return jsonResponse({ status: "error", message: "Enter a refund amount more than 0." }, 400);
     const method = String(body.method || "").toLowerCase();
     if (method === "card") {
       return jsonResponse({ status: "error", message: "Card refunds are issued in Stripe and recorded automatically — don't record them here." }, 400);
     }
-    if (!PAYMENT_METHODS.includes(method)) return jsonResponse({ status: "error", message: "Choose how the refund was paid" }, 400);
+    if (!PAYMENT_METHODS.includes(method)) return jsonResponse({ status: "error", message: "Choose how the refund was paid." }, 400);
     const order = await getOrderById(env.DB, orderId);
-    if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (Math.round(amount * 100) > Math.round(order.netReceived * 100)) {
-      return jsonResponse({ status: "error", message: `Refund can't exceed the $${order.netReceived.toFixed(2)} kept on this order` }, 400);
+      return jsonResponse({ status: "error", message: `The refund can't be more than the $${order.netReceived.toFixed(2)} kept on this order.` }, 400);
     }
     const note = String(body.note || "Refund").trim().slice(0, 500);
     const reference = String(body.reference || "").trim().slice(0, 100);
     // How much of it was shipping (migrations/0035) — untaxed, so no sales tax comes back on that part.
     const shipping = body.shippingAmount == null || body.shippingAmount === "" ? 0 : Number(body.shippingAmount);
-    if (!Number.isFinite(shipping) || shipping < 0) return jsonResponse({ status: "error", message: "The shipping part must be $0 or more" }, 400);
-    if (Math.round(shipping * 100) > Math.round(amount * 100)) return jsonResponse({ status: "error", message: "The shipping part can't be more than the refund" }, 400);
+    if (!Number.isFinite(shipping) || shipping < 0) return jsonResponse({ status: "error", message: "The shipping part must be $0 or more." }, 400);
+    if (Math.round(shipping * 100) > Math.round(amount * 100)) return jsonResponse({ status: "error", message: "The shipping part can't be more than the refund." }, 400);
     // The date and the account are checked before the audit entry, so a refused refund leaves no audit row.
     const when = paymentDate(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     let accountId;
     if (body.accountId) {
       const acct = await getAccount(env.DB, body.accountId);
-      if (!acct || !acct.active) return jsonResponse({ status: "error", message: "Choose an active account" }, 400);
+      if (!acct || !acct.active) return jsonResponse({ status: "error", message: "Choose an active account." }, 400);
       accountId = acct.id;
     }
     // Recorded once per Save (requestKeyOf): the same request again — a double click, a retry — changes nothing,
@@ -3837,9 +3842,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const paymentId = Number(body.paymentId);
-    if (!paymentId) return jsonResponse({ status: "error", message: "paymentId required" }, 400);
+    if (!paymentId) return jsonResponse({ status: "error", message: "Pick a payment." }, 400);
     const before = await env.DB.prepare("SELECT orderId, amountCents, shippingCents FROM order_payments WHERE id=?").bind(paymentId).first();
-    if (!before) return jsonResponse({ status: "error", message: "Payment not found" }, 404);
+    if (!before) return jsonResponse({ status: "error", message: "That payment wasn't found." }, 404);
     const order = await getOrderById(env.DB, before.orderId);
     const auditErr = await auditStrict({ orgId: order ? order.orgId : null, orderId: before.orderId, action: "payment.refund_shipping_set",
       detail: { paymentId, refund: -Number(before.amountCents) / 100, shippingFrom: Number(before.shippingCents || 0) / 100, shippingTo: Number(body.shippingAmount) || 0 } });
@@ -3861,7 +3866,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "backfillStripeFees") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!env.STRIPE_SECRET_KEY) return jsonResponse({ status: "error", message: "Stripe not configured" }, 500);
+    if (!env.STRIPE_SECRET_KEY) return jsonResponse({ status: "error", message: "Stripe isn't set up." }, 500);
     const STRIPE_SYNC_CALLS = 35;
     let calls = 0, stopped = false;
     const budgetLeft = () => calls < STRIPE_SYNC_CALLS;
@@ -3893,7 +3898,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     for (let page = 0; page < 10 && missing.some(p => !p.externalRef) && calls < STRIPE_SYNC_CALLS - 5; page++) {
       let list;
       try { list = await stripeGet("checkout/sessions?limit=100" + (startingAfter ? "&starting_after=" + startingAfter : "")); }
-      catch (e) { console.error("backfillStripeFees: listing Stripe sessions failed:", e); return jsonResponse({ status: "error", message: "Couldn't reach Stripe — try again in a moment." }, 502); }
+      catch (e) { console.error("backfillStripeFees: listing Stripe sessions failed:", e); return jsonResponse({ status: "error", message: "Stripe couldn't be reached. Try again in a moment." }, 502); }
       for (const cs of (list.data || [])) {
         const oid = cs.metadata && cs.metadata.orderId;
         const pi = typeof cs.payment_intent === "string" ? cs.payment_intent : (cs.payment_intent && cs.payment_intent.id);
@@ -3952,13 +3957,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const paymentId = Number(body.paymentId);
-    if (!paymentId || !Number.isInteger(paymentId)) return jsonResponse({ status: "error", message: "Invalid payment ID" }, 400);
+    if (!paymentId || !Number.isInteger(paymentId)) return jsonResponse({ status: "error", message: "That payment isn't valid." }, 400);
     const when = paymentDate(body);
-    if (!when) return jsonResponse({ status: "error", message: "Missing date" }, 400);
+    if (!when) return jsonResponse({ status: "error", message: "Enter the date." }, 400);
     if (when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     const payment = await getOrderPaymentById(env.DB, paymentId);
-    if (!payment) return jsonResponse({ status: "error", message: "Payment not found" }, 404);
-    if (payment.voidedAt) return jsonResponse({ status: "error", message: "That entry is voided" }, 400);
+    if (!payment) return jsonResponse({ status: "error", message: "That payment wasn't found." }, 404);
+    if (payment.voidedAt) return jsonResponse({ status: "error", message: "That entry is voided." }, 400);
     if (payment.fromStripe) {
       return jsonResponse({ status: "error", message: "Stripe payments take their date from Stripe — use Sync Stripe fees & dates on Settings → Global settings." }, 400);
     }
@@ -3981,11 +3986,11 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const paymentId = Number(body.paymentId);
     if (!paymentId || !Number.isInteger(paymentId)) {
-      return jsonResponse({ status: "error", message: "Invalid payment ID" }, 400);
+      return jsonResponse({ status: "error", message: "That payment isn't valid." }, 400);
     }
     const payment = await getOrderPaymentById(env.DB, paymentId);
-    if (!payment) return jsonResponse({ status: "error", message: "Payment not found" }, 404);
-    if (payment.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided" }, 400);
+    if (!payment) return jsonResponse({ status: "error", message: "That payment wasn't found." }, 404);
+    if (payment.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided." }, 400);
     // A Stripe card payment/refund really happened — undo it in Stripe (a
     // refund), which the webhook records; voiding it here would falsify the books.
     if (payment.method === "card" && payment.externalRef) {
@@ -4017,10 +4022,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const on = body.on === true;
     const before = await getOrderById(env.DB, orderId);
-    if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (on) {
       if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
       if (before.completedAt) return jsonResponse({ status: "error", message: "This order is already completed." }, 409);
@@ -4049,14 +4054,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     if (body.net30 !== undefined && typeof body.net30 !== "boolean") return jsonResponse({ status: "error", message: "Say whether the order is on Net 30 (true or false)." }, 400);
     const days = body.termsDays === undefined ? null : termsDaysOf_(body.termsDays);
     if (days && days.error) return jsonResponse({ status: "error", message: days.error }, 400);
     const po = body.poNumber === undefined ? null : poNumberOf_(body.poNumber);
     if (po && po.error) return jsonResponse({ status: "error", message: po.error }, 400);
     const before = await getOrderById(env.DB, orderId);
-    if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     const was = { net30: !!before.net30, termsDays: before.termsDays == null ? null : Number(before.termsDays), poNumber: before.poNumber || "" };
     const net30 = body.net30 === undefined ? was.net30 : body.net30;
@@ -4091,9 +4096,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const before = await getOrderById(env.DB, orderId);
-    if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     if (!before.net30) return jsonResponse({ status: "error", message: "This order isn't on Net 30." }, 409);
     if (!String(before.poNumber || "").trim()) return jsonResponse({ status: "error", message: "There's no PO number to accept yet." }, 409);
@@ -4118,15 +4123,15 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const orderId = String(body.orderId || "").trim();
     if (!orderId || !ORDER_ID_RE.test(orderId)) {
-      return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+      return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     }
     const amount = Number(body.amount);
     if (!Number.isFinite(amount) || amount < 0) {
-      return jsonResponse({ status: "error", message: "Discount amount must be zero or positive" }, 400);
+      return jsonResponse({ status: "error", message: "The discount must be 0 or more." }, 400);
     }
     const note = String(body.note || "").trim().slice(0, 500);
     const before = await getOrderById(env.DB, orderId);
-    if (!before) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     // A manual discount and discount codes don't mix (phase 6): the codes' discount is worked out from the codes, so a
     // typed one would overwrite it. Take the code off first (removeOrderDiscountCode).
     if (before.discountCode) return jsonResponse({ status: "error", message: ORDER_HAS_CODE_MSG_ }, 409);
@@ -4147,10 +4152,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const before = await getOrderById(env.DB, orderId);
-    if (!before) return jsonResponse({ status: "error", message: "Order not found" }, 404);
-    if (body.org && before.orgId !== body.org) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    if (body.org && before.orgId !== body.org) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     const requested = body.requested === true;
     const pending = requested && body.pending === true;
@@ -4198,12 +4203,12 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const orderId = String(body.orderId || "").trim();
     if (!orderId || !ORDER_ID_RE.test(orderId)) {
-      return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+      return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     }
     const existing = await getOrderById(env.DB, orderId);
-    if (!existing) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!existing) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
 
-    if (existing.voidedAt) return jsonResponse({ status: "error", message: "Order is already voided" }, 400);
+    if (existing.voidedAt) return jsonResponse({ status: "error", message: "This order is already voided." }, 400);
     // Voiding doesn't return money. If the customer paid, record the refund
     // first (or refund in Stripe) so the books show the money going back.
     if (Math.round(existing.netReceived * 100) > 0) {
@@ -4236,10 +4241,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
 
-    if (!body.org) return jsonResponse({ status: "error", message: "Missing org" }, 400);
+    if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
     const orderIds = Array.isArray(body.orderIds) ? body.orderIds.filter(id => ORDER_ID_RE.test(id)) : [];
-    if (!orderIds.length) return jsonResponse({ status: "error", message: "No valid order IDs" }, 400);
-    if (orderIds.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${BULK_ORDERS_MAX})` }, 400);
+    if (!orderIds.length) return jsonResponse({ status: "error", message: "None of those are order numbers." }, 400);
+    if (orderIds.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_ORDERS_MAX}.` }, 400);
 
     // Only apply fields that were explicitly supplied (null = clear, undefined = skip).
     const updates = {};
@@ -4248,7 +4253,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.phone        !== undefined) updates.phone        = body.phone        === null ? "" : String(body.phone).slice(0, 50);
     if (body.addressLine  !== undefined) updates.addressLine  = body.addressLine  === null ? "" : String(body.addressLine).slice(0, 300);
 
-    if (!Object.keys(updates).length) return jsonResponse({ status: "error", message: "No fields to update" }, 400);
+    if (!Object.keys(updates).length) return jsonResponse({ status: "error", message: "There's nothing to change." }, 400);
 
     for (const orderId of orderIds) {
       await updateOrderCustomerInfo(env.DB, orderId, updates);
@@ -4275,7 +4280,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "checkLocalSaleCode") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.org || typeof body.org !== "string") return jsonResponse({ status: "error", message: "Missing org" }, 400);
+    if (!body.org || typeof body.org !== "string") return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
     if (typeof body.code !== "string" || !body.code.trim() || body.code.length > 64) return jsonResponse({ status: "error", message: "Enter a code." }, 400);
     if (customerIdOf_(body.customerId) === false) return jsonResponse({ status: "error", message: "That customer isn't valid. Pick one from the list." }, 400);
     const subtotal = Number(body.subtotal);
@@ -4324,7 +4329,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const locked = await periodGuard(body); if (locked) return locked; }
 
     const org = body.org;
-    if (!org) return jsonResponse({ status: "error", message: "Missing org" }, 400);
+    if (!org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
     if (body.payOnDelivery && !(await getPayOnDeliveryRule(env.DB, org)).allowed) {
       return jsonResponse({ status: "error", message: "Payment on delivery isn't allowed for this shop (Global settings and Shop settings → Payment methods)." }, 409);
     }
@@ -4332,7 +4337,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Bulk sales (migrations/0109): staff record up to STAFF_MAX_LINES lines of up to STAFF_MAX_LINE_QTY pieces — a
     // team order of hundreds. The storefront keeps its own, smaller limits (lineQty in db.js).
     if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > STAFF_MAX_LINES) {
-      return jsonResponse({ status: "error", message: body.items && body.items.length > STAFF_MAX_LINES ? `A sale can have at most ${STAFF_MAX_LINES} lines.` : "Invalid items" }, 400);
+      return jsonResponse({ status: "error", message: body.items && body.items.length > STAFF_MAX_LINES ? `A sale can have at most ${STAFF_MAX_LINES} lines.` : "Those items aren't valid." }, 400);
     }
     const saleQty = (it) => Math.max(1, Math.min(STAFF_MAX_LINE_QTY, Math.round(Number(it && it.qty) || 1)));
     // Quantity breaks: the pieces of each product across the whole sale (every size, color and version line of it).
@@ -4396,7 +4401,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       );
     } catch (e) {
       if (!e || !e.userFacing) console.error("Local sale pricing failed:", e);
-      return jsonResponse({ status: "error", message: e && e.userFacing ? e.message : "Couldn't price these items — try again." }, 400);
+      return jsonResponse({ status: "error", message: e && e.userFacing ? e.message : "These items couldn't be priced. Try again." }, 400);
     }
 
     const orgPrefix = org.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase() || "ORD";
@@ -4559,7 +4564,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "Customers aren't ready yet: the database is still being updated. Try again in a minute." }, 503);
     }
   };
-  const customerNotFound_ = () => jsonResponse({ status: "error", message: "Customer not found" }, 404);
+  const customerNotFound_ = () => jsonResponse({ status: "error", message: "That customer wasn't found." }, 404);
   const customerMergedAway_ = () => jsonResponse({ status: "error", message: "That customer was merged into another one. Open that one instead." }, 400);
 
   // ---- listCustomers — the Customers list, and the search behind every customer picker ----
@@ -4653,7 +4658,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!r || r.error) {
         // The log already says the exemption changed; it didn't, so the log says that too.
         if (exemptionChanged) audit({ orgId: null, orderId: null, action: "customer.exemption_not_changed", detail: { customerId: id || null, name: input.name, company: input.company, reason: (r && r.error) || "" } });
-        return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't save the customer. Try again." }, 400);
+        return jsonResponse({ status: "error", message: (r && r.error) || "The customer wasn't saved. Try again." }, 400);
       }
       const afterRow = await customerRow_(r.id).catch(() => null);
       const after = customerAuditView_(afterRow || { ...input, addressJson: input.address ? JSON.stringify(input.address) : "" });
@@ -4683,7 +4688,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!row) return customerNotFound_();
       if (row.mergedIntoId != null) return customerMergedAway_();
       const r = await setCustomerArchived(env.DB, id, body.archived);
-      if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't change the customer. Try again." }, 400);
+      if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "The customer wasn't changed. Try again." }, 400);
       // Only a real change is logged: archiving an archived customer does nothing.
       if (!!row.archivedAt !== body.archived) audit({ orgId: null, orderId: null, action: body.archived ? "customer.archived" : "customer.restored",
         detail: { customerId: id, name: row.name || "", company: row.company || "" } });
@@ -4712,7 +4717,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const r = await mergeCustomers(env.DB, { fromId, intoId });
       if (!r || r.error) {
         audit({ orgId: null, orderId: null, action: "customer.merge_not_done", detail: { fromId, intoId, reason: (r && r.error) || "" } });
-        return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't merge the customers. Try again." }, 400);
+        return jsonResponse({ status: "error", message: (r && r.error) || "The customers weren't merged. Try again." }, 400);
       }
       return jsonResponse({ status: "ok", moved: Number(r.moved) || 0 });
     });
@@ -4726,19 +4731,19 @@ async function handleOrdersPost_(context, listBefore = null) {
     // It is an order that changes hands: a role that can't see orders can't move one by its number.
     if (!can_("orders.details", "read")) return forbidden_("Your role can't change an order's customer. Ask an admin.");
     const orderId = typeof body.orderId === "string" ? body.orderId : "";
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const customerId = customerIdOf_(body.customerId);
     if (customerId === false) return jsonResponse({ status: "error", message: "That customer isn't valid. Pick one from the list." }, 400);
     return customersReady_(async () => {
       const order = await env.DB.prepare("SELECT orgId, customerId FROM orders WHERE orderId = ?").bind(orderId).first();
-      if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+      if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
       if (customerId) {
         const row = await customerRow_(customerId);
         if (!row) return customerNotFound_();
         if (row.mergedIntoId != null) return customerMergedAway_();
       }
       const r = await setOrderCustomer(env.DB, orderId, customerId);
-      if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't change the order's customer. Try again." }, 400);
+      if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "The order's customer wasn't changed. Try again." }, 400);
       const was = order.customerId == null ? null : Number(order.customerId);
       if (was !== customerId) audit({ orgId: order.orgId, orderId, action: "order.customer_linked", detail: { customerId: { from: was, to: customerId } } });
       return jsonResponse({ status: "ok" });
@@ -4757,7 +4762,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "Quotes aren't ready yet: the database is still being updated. Try again in a minute." }, 503);
     }
   };
-  const estimateNotFound_ = () => jsonResponse({ status: "error", message: "Quote not found" }, 404);
+  const estimateNotFound_ = () => jsonResponse({ status: "error", message: "That quote wasn't found." }, 404);
   const ESTIMATE_STATUSES_ = ["draft", "sent", "changes", "accepted", "converted", "cancelled"];
   // Lines and fields can change while the quote is a draft, or once the customer has asked for changes (a revision).
   const estimateEditable_ = (est) => est.status === "draft" || est.status === "changes";
@@ -4902,13 +4907,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     const f = estimateFieldsOf_(body);
     if (f.error) return jsonResponse({ status: "error", message: f.error }, 400);
     return estimatesReady_(async () => {
-      if (!(await getOrgById(env.DB, org))) return jsonResponse({ status: "error", message: "Shop not found" }, 404);
+      if (!(await getOrgById(env.DB, org))) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       const cust = await customerRow_(customerId);
       if (!cust) return customerNotFound_();
       if (cust.mergedIntoId != null) return customerMergedAway_();
       const r = await createEstimate(env.DB, { orgId: org, customerId, title: f.fields.title || "", message: f.fields.message || "", internalNote: f.fields.internalNote || "",
         expiresOn: f.fields.expiresOn || null, createdBy: String(adminActor(request) || "").slice(0, 200) });
-      if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't make the quote. Try again." }, 400);
+      if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "The quote wasn't made. Try again." }, 400);
       audit({ orgId: org, orderId: null, action: "estimate.created", detail: { estimateId: r.id, number: r.number, customerId, title: f.fields.title || "" } });
       return jsonResponse({ status: "ok", id: r.id, number: r.number });
     });
@@ -5009,7 +5014,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (est.expired) return jsonResponse({ status: "error", message: `This quote's last day (${est.expiresOn}) has passed. Set a later expiry date before sending it.` }, 409);
       const typedEmail = String(body.email || "").trim().slice(0, 200);
       const email = typedEmail || String((got.customer && got.customer.email) || "").trim();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return jsonResponse({ status: "error", message: "Enter the customer's email address to send the quote to" }, 400);
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return jsonResponse({ status: "error", message: "Enter the customer's email address to send the quote to." }, 400);
       // The codes on the quote are checked again (phase 6) against the goods and the customer as the quote now stands: a
       // code that has since expired, run out or isn't this customer's stops the send with its reason, so the price the
       // customer is quoted is one the order can still be made at.
@@ -5021,7 +5026,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (chk.error) return jsonResponse({ status: "error", message: chk.error }, 409);
       }
       const org = await getOrgById(env.DB, est.orgId);
-      if (!org) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+      if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       // A note typed in the Send window is the quote's note to the customer from now on (the page shows it too).
       if (body.message !== undefined && estimateEditable_(est)) {
         const message = String(body.message == null ? "" : body.message).slice(0, 3000);
@@ -5109,14 +5114,14 @@ async function handleOrdersPost_(context, listBefore = null) {
   // Until 0115 has run there are no tables: db.js answers { notReady } (or, reading, no codes) and these actions say so
   // (503). db.js catches the missing table itself, so nothing here has to.
   const discountsNotReady_ = (r) => jsonResponse({ status: "error", message: r.error }, 503);
-  const discountCodeNotFound_ = () => jsonResponse({ status: "error", message: "Discount code not found" }, 404);
+  const discountCodeNotFound_ = () => jsonResponse({ status: "error", message: "That discount code wasn't found." }, 404);
   // A code's id: a whole number from 1, else 0.
   const discountIdOf_ = (v) => (typeof v === "number" || (typeof v === "string" && /^\d+$/.test(v))) && Number.isSafeInteger(Number(v)) && Number(v) >= 1 ? Number(v) : 0;
   // The shop a code is for: "" / null = every shop. { orgId } or { error } (the reply).
   const discountOrg_ = async (raw) => {
     if (raw === undefined || raw === null || raw === "") return { orgId: null };
     if (typeof raw !== "string" || raw.length > 100) return { error: jsonResponse({ status: "error", message: "That shop isn't valid." }, 400) };
-    return (await getOrgById(env.DB, raw)) ? { orgId: raw } : { error: jsonResponse({ status: "error", message: "Unknown shop" }, 404) };
+    return (await getOrgById(env.DB, raw)) ? { orgId: raw } : { error: jsonResponse({ status: "error", message: "That shop wasn't found." }, 404) };
   };
   // What the audit log keeps of a code (its value, who and when; never its uses).
   const discountAuditOf_ = (c) => c ? { code: c.code, kind: c.kind, percent: c.percent, amount: c.amount, maxDiscount: c.maxDiscount == null ? null : c.maxDiscount, orgId: c.orgId || null, email: c.email || "",
@@ -5173,7 +5178,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const r = await saveDiscountCode(env.DB, { ...input, ...(id ? { id } : {}), orgId },
       { actor: String(adminActor(request) || "").slice(0, 200), now: new Date().toISOString() });
     if (r && r.notReady) return discountsNotReady_(r);
-    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't save the code. Try again.", ...(r && r.duplicate ? { duplicate: true } : {}) }, r && r.duplicate ? 409 : 400);
+    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "The code wasn't saved. Try again.", ...(r && r.duplicate ? { duplicate: true } : {}) }, r && r.duplicate ? 409 : 400);
     const saved = r.code;
     if (!before) audit({ orgId: (saved && saved.orgId) || null, orderId: null, action: "discount_code.created", detail: { id: saved && saved.id, ...discountAuditOf_(saved) } });
     else {
@@ -5204,7 +5209,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       minOrder: body.minOrder, freeShipping: body.freeShipping };
     const r = await createDiscountCodesForEmails(env.DB, args, { actor: String(adminActor(request) || "").slice(0, 200), now: new Date().toISOString() });
     if (r && r.notReady) return discountsNotReady_(r);
-    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't make the codes. Try again." }, 400);
+    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "The codes weren't made. Try again." }, 400);
     const codes = r.codes || [], skipped = r.skipped || [];
     if (codes.length) audit({ orgId: shop.orgId, orderId: null, action: "discount_code.bulk_created", detail: { count: codes.length, skipped: skipped.length,
       kind: body.kind, percent: body.kind === "percent" ? body.percent : null, amount: body.kind === "amount" ? body.amount : null,
@@ -5224,7 +5229,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const before = await getDiscountCode(env.DB, id, today);
     if (!before) return discountCodeNotFound_();
     const r = await setDiscountCodeActive(env.DB, id, body.active);
-    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't change the code. Try again." }, 400);
+    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "The code wasn't changed. Try again." }, 400);
     if (!!before.active !== body.active) audit({ orgId: before.orgId || null, orderId: null, action: body.active ? "discount_code.switched_on" : "discount_code.switched_off",
       detail: { id, code: before.code } });
     return jsonResponse({ status: "ok", active: body.active });
@@ -5244,7 +5249,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "This code has been used, so it can't be deleted — switch it off instead." }, 409);
     }
     const r = await deleteDiscountCode(env.DB, id);
-    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "Couldn't delete the code. Try again." }, 409);
+    if (!r || r.error) return jsonResponse({ status: "error", message: (r && r.error) || "The code wasn't deleted. Try again." }, 409);
     audit({ orgId: before.orgId || null, orderId: null, action: "discount_code.deleted", detail: { id, ...discountAuditOf_(before) } });
     return jsonResponse({ status: "ok" });
   }
@@ -5261,11 +5266,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     if (typeof body.code !== "string" || !body.code.trim() || body.code.length > 64) return jsonResponse({ status: "error", message: "Enter a code." }, 400);
     const code = body.code.trim();
     const before = await getOrderById(env.DB, orderId);
-    if (!before || (body.org && before.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before || (body.org && before.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const names = (Array.isArray(before.discountCodes) ? before.discountCodes : String(before.discountCode || "").split(",")).map(c => String(c).trim()).filter(Boolean);
     const sameCode = (c) => c.toUpperCase() === code.toUpperCase();
     const by = String(adminActor(request) || "").slice(0, 200);
@@ -5303,9 +5308,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const got = await orderForReorder_(env.DB, orderId);
-    if (!got || (body.org && got.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!got || (body.org && got.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (got.error) return jsonResponse({ status: "error", message: got.error }, 409);
     // Every line cancelled (or only gift cards and fees): there is nothing to copy, so no empty sale is opened.
     if (!Array.isArray(got.lines) || !got.lines.length) return jsonResponse({ status: "error", message: "Nothing on this order can be reordered." }, 409);
@@ -5317,7 +5322,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // db.js does the work (the card's balance moves with ONE conditional update, batched with its ledger row). The full
   // number is only ever sent by revealGiftCardCode (audited first), issueGiftCard (once, as the card is made) and the
   // email; every other answer carries the masked number. Taking money off a card (adjust, void) is audited first.
-  const giftCardNotFound_ = () => jsonResponse({ status: "error", message: "Gift card not found" }, 404);
+  const giftCardNotFound_ = () => jsonResponse({ status: "error", message: "That gift card wasn't found." }, 404);
   const giftCardAnswer_ = async (id) => { const card = await getGiftCard(env.DB, { id }); return card ? { card, ledger: await giftCardLedger(env.DB, id) } : null; };
   const giftEmailOk_ = (v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v || "")) && String(v).length <= 200;
   // The number as the person reads it (XXXX-XXXX-XXXX-XXXX).
@@ -5396,7 +5401,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // one's card is the answer; its number is shown with Show on the card. Another requestId is another card.
     const made = await issueGiftCard(env.DB, { amountCents, recipientName, recipientEmail, buyerName: "", buyerEmail: "", message, note, sourceOrderId: "", by,
       now: new Date().toISOString(), requestKey: requestKeyOf(body, "giftcard") });
-    if (!made || made.error) return jsonResponse({ status: "error", message: (made && made.error) || "Couldn't make the gift card. Try again." }, 400);
+    if (!made || made.error) return jsonResponse({ status: "error", message: (made && made.error) || "The gift card wasn't made. Try again." }, 400);
     if (made.created === false) return jsonResponse({ status: "ok", duplicate: true, card: await getGiftCard(env.DB, { id: made.id }) });
     const card = await getGiftCard(env.DB, { id: made.id });
     const emailSent = sendEmail ? await emailGiftCard_(card, made.code, recipientEmail) : false;
@@ -5420,7 +5425,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       detail: { cardId: g.id, last4: g.card.last4, from: g.card.balance, delta: deltaCents / 100, note } });
     if (auditErr) return auditErr;
     const r = await adjustGiftCard(env.DB, { id: g.id, deltaCents, note, by: giftActor_() });
-    if (!r || r.ok === false || r.error) return jsonResponse({ status: "error", message: (r && (r.reason || r.error)) || "Couldn't change the balance. Try again." }, 409);
+    if (!r || r.ok === false || r.error) return jsonResponse({ status: "error", message: (r && (r.reason || r.error)) || "The balance wasn't changed. Try again." }, 409);
     return jsonResponse({ status: "ok", ...(await giftCardAnswer_(g.id)) });
   }
 
@@ -5437,7 +5442,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       detail: { cardId: g.id, last4: g.card.last4, balance: g.card.balance, note } });
     if (auditErr) return auditErr;
     const r = await voidGiftCard(env.DB, { id: g.id, note, by: giftActor_() });
-    if (!r || r.ok === false || r.error) return jsonResponse({ status: "error", message: (r && (r.reason || r.error)) || "Couldn't void the card. Try again." }, 409);
+    if (!r || r.ok === false || r.error) return jsonResponse({ status: "error", message: (r && (r.reason || r.error)) || "The card wasn't voided. Try again." }, 409);
     return jsonResponse({ status: "ok", ...(await giftCardAnswer_(g.id)) });
   }
 
@@ -5486,16 +5491,16 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const orderId = String(body.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     if (typeof body.code !== "string" || !body.code.trim() || body.code.length > 64) return jsonResponse({ status: "error", message: "Enter the gift card number." }, 400);
     let amountCents = 100000000;   // no amount = as much as the card holds and the order owes
     if (body.amount != null && body.amount !== "") {
       const amount = Number(body.amount);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return jsonResponse({ status: "error", message: "Amount must be a positive number" }, 400);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return jsonResponse({ status: "error", message: "Enter an amount more than 0." }, 400);
       amountCents = Math.round(amount * 100);
     }
     const before = await getOrderById(env.DB, orderId);
-    if (!before || (body.org && before.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!before || (body.org && before.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     const requestKey = requestKeyOf(body, "giftcard");
     const answer_ = (o, extra = {}) => jsonResponse({ status: "ok", orderId, amountReceived: o.amountReceived, balanceDue: o.balanceDue,
@@ -5522,16 +5527,16 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const paymentId = Number(body.paymentId);
-    if (!Number.isInteger(paymentId) || paymentId < 1) return jsonResponse({ status: "error", message: "Invalid payment ID" }, 400);
+    if (!Number.isInteger(paymentId) || paymentId < 1) return jsonResponse({ status: "error", message: "That payment isn't valid." }, 400);
     const amount = Number(body.amount);
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return jsonResponse({ status: "error", message: "Refund amount must be a positive number" }, 400);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return jsonResponse({ status: "error", message: "Enter a refund amount more than 0." }, 400);
     const payment = await getOrderPaymentById(env.DB, paymentId);
-    if (!payment) return jsonResponse({ status: "error", message: "Payment not found" }, 404);
-    if (payment.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided" }, 400);
+    if (!payment) return jsonResponse({ status: "error", message: "That payment wasn't found." }, 404);
+    if (payment.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided." }, 400);
     const order = await getOrderById(env.DB, payment.orderId);
-    if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const r = await refundToGiftCard(env.DB, { paymentId, amountCents: Math.round(amount * 100), by: giftActor_() });
-    if (!r || r.ok === false || r.error) return jsonResponse({ status: "error", message: (r && (r.reason || r.error)) || "Couldn't put the money back on the card. Try again." }, 409);
+    if (!r || r.ok === false || r.error) return jsonResponse({ status: "error", message: (r && (r.reason || r.error)) || "The money wasn't put back on the card. Try again." }, 409);
     audit({ orgId: order.orgId, orderId: order.orderId, action: "payment.refunded", detail: { amount, method: "gift card", paymentId, note: "Refunded to the gift card" } });
     const updated = await getOrderById(env.DB, payment.orderId);
     return jsonResponse({ status: "ok", orderId: payment.orderId, payments: paymentsFor_(updated.payments), amountReceived: updated.amountReceived,
@@ -5543,7 +5548,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // ones that send need email set up (on the desktop, DESKTOP_EMAIL_ACTIONS). The audit log keeps what was sent and to
   // how many, never the addresses.
   const campaignIdOf_ = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : 0; };
-  const campaignNotFound_ = () => jsonResponse({ status: "error", message: "Campaign not found." }, 404);
+  const campaignNotFound_ = () => jsonResponse({ status: "error", message: "That campaign wasn't found." }, 404);
   const campaignsNotReady_ = () => jsonResponse({ status: "error", message: CAMPAIGNS_NOT_READY }, 503);
   const CAMPAIGN_ACTIONS_ = ["getCampaignStatus", "listCampaigns", "getCampaign", "previewAudience", "saveCampaign", "copyCampaign", "deleteCampaign",
     "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut"];
@@ -5581,14 +5586,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!isNew && !campaignIdOf_(input.id)) return campaignNotFound_();
       const r = await saveCampaign(env.DB, input, { actor });
       if (r.notReady) return campaignsNotReady_();
-      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "Campaign not found." ? 404 : 409);
+      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "That campaign wasn't found." ? 404 : 409);
       if (isNew) audit({ orgId: null, orderId: null, action: "campaign.created", detail: { id: r.campaign.id, name: r.campaign.name, subject: r.campaign.subject } });
       return jsonResponse({ status: "ok", campaign: r.campaign });
     }
     if (body.action === "copyCampaign") {
       const r = await copyCampaign(env.DB, campaignIdOf_(body.id), { actor });
       if (r.notReady) return campaignsNotReady_();
-      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "Campaign not found." ? 404 : 409);
+      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "That campaign wasn't found." ? 404 : 409);
       audit({ orgId: null, orderId: null, action: "campaign.created", detail: { id: r.campaign.id, copiedFrom: campaignIdOf_(body.id), name: r.campaign.name } });
       return jsonResponse({ status: "ok", campaign: r.campaign });
     }
@@ -5618,7 +5623,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!(await emailCanSend(env).catch(() => false))) return jsonResponse({ status: "error", message: "Email isn't set up yet, so nothing can be sent." }, 409);
       const at = body.at == null || body.at === "" ? null : String(body.at);
       const r = await scheduleCampaign(env, id, at);
-      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "Campaign not found." ? 404 : 409);
+      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "That campaign wasn't found." ? 404 : 409);
       let run = null;
       if (!at) { try { run = await runCampaignQueue(env, { campaignId: id, limit: 10 }); } catch (e) { console.error("Campaign queue failed:", e); } }
       const c = run ? await getCampaign(env.DB, id) : r.campaign;
@@ -5629,7 +5634,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "cancelCampaign") {
       const r = await cancelCampaign(env.DB, campaignIdOf_(body.id));
       if (r.notReady) return campaignsNotReady_();
-      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "Campaign not found." ? 404 : 409);
+      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "That campaign wasn't found." ? 404 : 409);
       audit({ orgId: null, orderId: null, action: "campaign.canceled", detail: { id: r.campaign.id, name: r.campaign.name, sent: r.campaign.counts.sent } });
       return jsonResponse({ status: "ok", campaign: r.campaign });
     }
@@ -5656,10 +5661,10 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "importOrders") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.org || !(await getOrgById(env.DB, body.org))) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+    if (!body.org || !(await getOrgById(env.DB, body.org))) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     const rows = Array.isArray(body.rows) ? body.rows.filter(r => r && typeof r === "object" && Array.isArray(r.lines)) : [];
-    if (!rows.length) return jsonResponse({ status: "error", message: "No orders to import" }, 400);
-    if (rows.length > IMPORT_MAX_ROWS) return jsonResponse({ status: "error", message: `Too many orders in one request (${rows.length}) — send up to ${IMPORT_MAX_ROWS} at a time` }, 400);
+    if (!rows.length) return jsonResponse({ status: "error", message: "There are no orders to import." }, 400);
+    if (rows.length > IMPORT_MAX_ROWS) return jsonResponse({ status: "error", message: `That's too many orders in one request (${rows.length}). Send up to ${IMPORT_MAX_ROWS} at a time.` }, 400);
     const dryRun = !!body.dryRun;
     // Every order made is audited (awaited, not left to run after the reply), also when the import throws part-way:
     // importOrdersCsv adds each order to createdIds as it's made, and the audit is written in `finally`.
@@ -5685,10 +5690,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     const org = body.org;
-    if (!org) return jsonResponse({ status: "error", message: "Missing org" }, 400);
+    if (!org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
     const amount = Number(body.amount);
     if (!amount || !isFinite(amount) || amount < 0.50 || amount > 500) {
-      return jsonResponse({ status: "error", message: "Amount must be between $0.50 and $500" }, 400);
+      return jsonResponse({ status: "error", message: "The amount must be between $0.50 and $500." }, 400);
     }
 
     // The clock alone isn't an id: two test transactions in the same millisecond would collide.
@@ -5736,10 +5741,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       session = await stripeRes.json();
     } catch (e) {
       console.error("Test checkout: Stripe session creation failed:", e);
-      return jsonResponse({ status: "error", message: "Couldn't reach Stripe — try again in a moment." }, 502);
+      return jsonResponse({ status: "error", message: "Stripe couldn't be reached. Try again in a moment." }, 502);
     }
     if (!session.url) {
-      return jsonResponse({ status: "error", message: "Could not create Stripe session: " + ((session.error && session.error.message) || "unknown") }, 500);
+      return jsonResponse({ status: "error", message: "The Stripe payment page couldn't be opened: " + ((session.error && session.error.message) || "unknown") }, 500);
     }
     return jsonResponse({ status: "ok", checkoutUrl: session.url });
   }
@@ -5766,9 +5771,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // (FEATURE_ACTIONS) — asked again here, as it is off unless switched on. `waiver`: the slip's line (Global settings).
   const garmentLine_ = async (b) => {
     const orderId = String(b.orderId || "").trim();
-    if (!orderId || !ORDER_ID_RE.test(orderId)) return { reply: jsonResponse({ status: "error", message: "Invalid order ID" }, 400) };
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return { reply: jsonResponse({ status: "error", message: "That isn't an order number." }, 400) };
     const order = await getOrderById(env.DB, orderId);
-    if (!order || (b.org && String(b.org) !== order.orgId)) return { reply: jsonResponse({ status: "error", message: "Order not found" }, 404) };
+    if (!order || (b.org && String(b.org) !== order.orgId)) return { reply: jsonResponse({ status: "error", message: "That order wasn't found." }, 404) };
     if (b.itemId === undefined) return { order, orderId };
     const itemId = Number(b.itemId);
     const item = Number.isInteger(itemId) && itemId > 0 ? (order.items || []).find(i => Number(i.sheetRow) === itemId) : null;
@@ -5842,7 +5847,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
     if (!body.org || !body.orderId || !body.stage) {
-      return jsonResponse({ status: "error", message: "Missing org, orderId, or stage" }, 400);
+      return jsonResponse({ status: "error", message: "Pick a shop, an order and a stage." }, 400);
     }
     { const no = stageDenied_(String(body.stage)); if (no) return no; }
     if (body.stage === "designApproved" && !featureOn("designVerification")) return featureOffResponse("designVerification", featureLabel_("designVerification"));
@@ -5885,14 +5890,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "ok", timestamp: at });
   }
 
-  // Orders → stage "Use blanks from stock" / Run Order → "Use from stock": the order's waiting lines take
+  // Orders → stage "Use blanks from stock" / Run order → "Use from stock": the order's waiting lines take
   // their blanks from stock on hand (marked ordered + received now, "In stock") — refused, with what's
   // short, unless the stock covers all of them (useBlanksFromStock in db.js).
   if (body.action === "useBlanksFromStock") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const order = body.orderId ? await getOrderById(env.DB, String(body.orderId)) : null;
-    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const why = stagePrereqError(order, "blankOrdered");
     if (why) return jsonResponse({ status: "error", message: `Can't use blanks from stock: ${why}.` }, 409);
     const when = actionTime(body);
@@ -5912,33 +5917,33 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
     const itemIds = Array.isArray(body.itemIds) ? body.itemIds.map(Number).filter(Boolean) : [];
-    if (!itemIds.length) return jsonResponse({ status: "error", message: "Pick at least one line item" }, 400);
+    if (!itemIds.length) return jsonResponse({ status: "error", message: "Pick at least one line item." }, 400);
     if (itemIds.length > BLANK_SHIPMENT_MAX_ITEMS_) return jsonResponse({ status: "error", message: `At most ${BLANK_SHIPMENT_MAX_ITEMS_} lines in one shipment.` }, 400);
     try {
       const id = await addBlankShipment(env.DB, { carrier: body.carrier, trackingNumber: body.trackingNumber, vendor: body.vendor, shippedAt: body.shippedAt, itemIds });
       audit({ orgId: body.org || null, orderId: body.orderId || null, action: "blank.shipment_added",
         detail: { shipmentId: id, carrier: body.carrier || "", trackingNumber: body.trackingNumber || "", itemIds } });
       return jsonResponse({ status: "ok", shipmentId: id });
-    } catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "Could not add the shipment" }, e.userFacing ? 400 : 500); }
+    } catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "The shipment wasn't added. Try again." }, e.userFacing ? 400 : 500); }
   }
   if (body.action === "updateBlankShipment") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.id) return jsonResponse({ status: "error", message: "id required" }, 400);
+    if (!body.id) return jsonResponse({ status: "error", message: "Pick a shipment." }, 400);
     const itemIds = Array.isArray(body.itemIds) ? body.itemIds.map(Number).filter(Boolean) : [];
-    if (!itemIds.length) return jsonResponse({ status: "error", message: "Pick at least one line item" }, 400);
+    if (!itemIds.length) return jsonResponse({ status: "error", message: "Pick at least one line item." }, 400);
     if (itemIds.length > BLANK_SHIPMENT_MAX_ITEMS_) return jsonResponse({ status: "error", message: `At most ${BLANK_SHIPMENT_MAX_ITEMS_} lines in one shipment.` }, 400);
     try {
       await updateBlankShipment(env.DB, Number(body.id), { carrier: body.carrier, trackingNumber: body.trackingNumber, shippedAt: body.shippedAt, itemIds });
       audit({ orgId: body.org || null, orderId: body.orderId || null, action: "blank.shipment_updated",
         detail: { shipmentId: Number(body.id), carrier: body.carrier || "", trackingNumber: body.trackingNumber || "", itemIds } });
       return jsonResponse({ status: "ok" });
-    } catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "Could not update the shipment" }, e.userFacing ? 400 : 500); }
+    } catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "The shipment wasn't updated. Try again." }, e.userFacing ? 400 : 500); }
   }
   if (body.action === "deleteBlankShipment") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.id) return jsonResponse({ status: "error", message: "id required" }, 400);
+    if (!body.id) return jsonResponse({ status: "error", message: "Pick a shipment." }, 400);
     await deleteBlankShipment(env.DB, Number(body.id));
     audit({ orgId: body.org || null, orderId: body.orderId || null, action: "blank.shipment_deleted", detail: { shipmentId: Number(body.id) } });
     return jsonResponse({ status: "ok" });
@@ -5946,7 +5951,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "getBlankShipments") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.orderId) return jsonResponse({ status: "error", message: "orderId required" }, 400);
+    if (!body.orderId) return jsonResponse({ status: "error", message: "Pick an order." }, 400);
     return jsonResponse({ status: "ok", shipments: await getBlankShipmentsForOrder(env.DB, String(body.orderId)) });
   }
 
@@ -5956,17 +5961,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
     if (!Array.isArray(body.orderIds) || !body.stage) {
-      return jsonResponse({ status: "error", message: "Missing orderIds or stage" }, 400);
+      return jsonResponse({ status: "error", message: "Pick the orders and a stage." }, 400);
     }
     if (body.orderIds.length > BULK_STAGE_MAX) {
-      return jsonResponse({ status: "error", message: `Too many orders at once (max ${BULK_STAGE_MAX})` }, 400);
+      return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_STAGE_MAX}.` }, 400);
     }
     if (!body.orderIds.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) {
-      return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
+      return jsonResponse({ status: "error", message: "One of those isn't an order number." }, 400);
     }
     const VALID_STAGES = new Set(["blankOrdered","blankShipped","blankReceived","manufactured","digitizingComplete","designApproved","qaPacked","readyForPickup","shipped","delivered"]);
     if (!VALID_STAGES.has(body.stage)) {
-      return jsonResponse({ status: "error", message: "Invalid stage" }, 400);
+      return jsonResponse({ status: "error", message: "That isn't one of the order stages." }, 400);
     }
     { const no = stageDenied_(String(body.stage)); if (no) return no; }
     if (body.stage === "designApproved" && !featureOn("designVerification")) return featureOffResponse("designVerification", featureLabel_("designVerification"));
@@ -6035,7 +6040,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
-    if (!body.org || !body.sheetRow) return jsonResponse({ status: "error", message: "Missing org or sheetRow" }, 400);
+    if (!body.org || !body.sheetRow) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
     const when = actionTime(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     if (when) {
@@ -6065,7 +6070,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
-    if (!Array.isArray(body.sheetRows)) return jsonResponse({ status: "error", message: "Missing sheetRows" }, 400);
+    if (!Array.isArray(body.sheetRows)) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
     if (body.sheetRows.length > BULK_CANCEL_LINES_MAX)
       return jsonResponse({ status: "error", message: `Too many items at once (at most ${BULK_CANCEL_LINES_MAX}) — reload the page and try again.` }, 400);
     const when = actionTime(body);
@@ -6108,7 +6113,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
-    if (!body.org || !body.sheetRow) return jsonResponse({ status: "error", message: "Missing org or sheetRow" }, 400);
+    if (!body.org || !body.sheetRow) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
     const when = actionTime(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     if (when) {
@@ -6123,13 +6128,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     // twice). No method (an older page): the line only, as before.
     const amount = Math.max(0, Number(body.refundAmount) || 0);
     const method = body.method == null || body.method === "" ? "" : String(body.method).toLowerCase();
-    if (method && !PAYMENT_METHODS.includes(method)) return jsonResponse({ status: "error", message: "Choose how the refund was paid" }, 400);
+    if (method && !PAYMENT_METHODS.includes(method)) return jsonResponse({ status: "error", message: "Choose how the refund was paid." }, 400);
     const refundItem = await getOrderItemById(env.DB, body.sheetRow);
-    if (!refundItem) return jsonResponse({ status: "error", message: "Order line not found" }, 404);
+    if (!refundItem) return jsonResponse({ status: "error", message: "That line wasn't found." }, 404);
     const toLedger = !!method && method !== "card" && amount > 0;
     if (toLedger) {
       const order = await getOrderById(env.DB, refundItem.orderId);
-      if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+      if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
       const refused = await recordLineRefund_(order, refundItem.id, refundItem.name, amount, method, when ? when.at : null, order.netReceived);
       if (refused) return refused;
     }
@@ -6157,10 +6162,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const locked = await periodGuard(body); if (locked) return locked; }
 
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
 
     const order = await getOrderById(env.DB, orderId);
-    if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const orgId = order.orgId;
     // Every line removed or changed must be one of this order's (the closed-month check and the totals are this order's).
     const lineIds = new Set((order.items || []).map(i => Number(i.sheetRow)));
@@ -6173,13 +6178,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     // than the order still holds, checked before anything is written.
     for (const r of removals) {
       const m = r.refundMethod == null || r.refundMethod === "" ? "" : String(r.refundMethod).toLowerCase();
-      if (m && !PAYMENT_METHODS.includes(m)) return jsonResponse({ status: "error", message: "Choose how the refund was paid" }, 400);
+      if (m && !PAYMENT_METHODS.includes(m)) return jsonResponse({ status: "error", message: "Choose how the refund was paid." }, 400);
       r.refundMethod = m;
     }
     const ledgerRefund = (r) => Number(r.refundAmount) > 0 && !!r.refundMethod && r.refundMethod !== "card";
     const ledgerCents = removals.filter(ledgerRefund).reduce((sum, r) => sum + Math.round(Number(r.refundAmount) * 100), 0);
     if (ledgerCents > Math.round(order.netReceived * 100))
-      return jsonResponse({ status: "error", message: `Refunds can't exceed the $${order.netReceived.toFixed(2)} kept on this order` }, 400);
+      return jsonResponse({ status: "error", message: `Refunds can't be more than the $${order.netReceived.toFixed(2)} kept on this order.` }, 400);
     let keptForRefunds = order.netReceived;
 
     // Original total for computing price diff
@@ -6275,7 +6280,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (ledgerRefund(removal)) {
           const line = (order.items || []).find(i => Number(i.sheetRow) === itemId);
           const refused = await recordLineRefund_(order, itemId, line ? line.name : "", refund, removal.refundMethod, null, keptForRefunds);
-          if (refused) throw Object.assign(new Error("The refund for " + ((line && line.name) || "a line") + " wasn't recorded"), { reply: refused });
+          if (refused) throw Object.assign(new Error("The refund for " + ((line && line.name) || "a line") + " wasn't recorded."), { reply: refused });
           keptForRefunds -= refund;
         }
         if (refund > 0) await setLineItemRefund(env.DB, itemId, refund);
@@ -6301,10 +6306,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     let paymentUrl = null, emailSent = false;
     if (body.requestPayment && priceDiff > 0) {
       if (!env.STRIPE_SECRET_KEY) {
-        return jsonResponse({ status: "error", message: "Stripe not configured" }, 500);
+        return jsonResponse({ status: "error", message: "Stripe isn't set up." }, 500);
       }
       if (!order.contact || !order.contact.includes("@")) {
-        return jsonResponse({ status: "error", message: "No valid email on file — cannot request payment" }, 400);
+        return jsonResponse({ status: "error", message: "This order has no valid email address on file, so payment can't be requested." }, 400);
       }
       const amountCents = Math.round(priceDiff * 100);
       let orgSubdomain = "";
@@ -6317,7 +6322,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         successUrl: origin + "/?stripe=success&orderId=" + encodeURIComponent(orderId) + "&org=" + encodeURIComponent(orgId),
         cancelUrl: origin + "/",
       });
-      if (page.error) return jsonResponse({ status: "error", message: "Order saved but payment link failed: " + page.message }, page.error === "stripe" ? 500 : 409);
+      if (page.error) return jsonResponse({ status: "error", message: "The order was saved, but the payment link couldn't be made: " + page.message }, page.error === "stripe" ? 500 : 409);
       const session = { url: page.url };
       paymentUrl = session.url;
       const emailBody = String(body.emailBody || "").trim().slice(0, 3000) || null;
@@ -6343,7 +6348,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "recordTracking") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Missing org or orderId" }, 400);
+    if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
     await setTrackingNumbers(env.DB, [body.orderId], body.trackingNumber || "");
     audit({ orgId: body.org, orderId: body.orderId, action: "order.tracking_set",
       detail: { trackingNumber: body.trackingNumber || "" } });
@@ -6354,10 +6359,10 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "bulkRecordTracking") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!Array.isArray(body.orderIds)) return jsonResponse({ status: "error", message: "Missing orderIds" }, 400);
-    if (body.orderIds.length > 500) return jsonResponse({ status: "error", message: "Too many order IDs (max 500)" }, 400);
+    if (!Array.isArray(body.orderIds)) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
+    if (body.orderIds.length > 500) return jsonResponse({ status: "error", message: "That's too many orders at once. Pick up to 500." }, 400);
     if (!body.orderIds.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) {
-      return jsonResponse({ status: "error", message: "Invalid order ID in list" }, 400);
+      return jsonResponse({ status: "error", message: "One of those isn't an order number." }, 400);
     }
     const results = await setTrackingNumbers(env.DB, body.orderIds, body.trackingNumber || "");
     audit({ orgId: body.org || null, orderId: null, action: "order.bulk_tracking_set",
@@ -6369,9 +6374,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "getOrderForShipping") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!body.orderId) return jsonResponse({ status: "error", message: "Missing orderId" }, 400);
+    if (!body.orderId) return jsonResponse({ status: "error", message: "Pick an order." }, 400);
     const row = await getOrderForShipping(env.DB, body.orderId);
-    if (!row) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!row) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     return jsonResponse({
       status: "ok",
       shippingAddress: row.shippingAddress ? JSON.parse(row.shippingAddress) : null,
@@ -6393,7 +6398,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       try { domain = await ensureOrgDomain(env, subdomain); }
       catch (e) {
         console.error("Custom domain setup failed for", orgId, e);
-        domain = { configured: true, error: e.userFacing ? e.message : "Couldn't reach Cloudflare to set up the domain." };
+        domain = { configured: true, error: e.userFacing ? e.message : "Cloudflare couldn't be reached to set up the domain." };
       }
       if (domain.configured) audit({ orgId, orderId: null, action: domain.error ? "org.domain_setup_failed" : "org.domain_setup",
         detail: { hostname: domain.hostname || null, steps: domain.steps || [], status: domain.status || null, error: domain.error || null } });
@@ -6508,7 +6513,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "createOrg") {
       if (!body.orgId || !body.subdomain || !body.name) {
-        return jsonResponse({ status: "error", message: "Missing orgId, subdomain, or name" }, 400);
+        return jsonResponse({ status: "error", message: "Enter the shop's ID, web address and name." }, 400);
       }
       if (noDomainYet() && body.ready) return noDomainResponse();
       const orgCheck = validateOrgFields(body, true);
@@ -6558,10 +6563,10 @@ async function handleOrdersPost_(context, listBefore = null) {
         const certificate = String(body.taxExemptCertificate || "").trim().slice(0, 100);
         const expires = String(body.taxExemptExpires || "").trim();
         if (expires && !isRealDay(expires)) {
-          return jsonResponse({ status: "error", message: "Exemption expiry must be YYYY-MM-DD" }, 400);
+          return jsonResponse({ status: "error", message: "The exemption expiry must be a date like 2026-12-31." }, 400);
         }
         if (body.taxExempt && !certificate) {
-          return jsonResponse({ status: "error", message: "A tax-exempt org needs its exemption certificate number" }, 400);
+          return jsonResponse({ status: "error", message: "A tax-exempt shop needs its exemption certificate number." }, 400);
         }
         await setOrgTaxExemption(env.DB, body.orgId, { taxExempt: !!body.taxExempt, certificate, expires });
         audit({ orgId: body.orgId, orderId: null, action: "org.tax_exemption_set",
@@ -6577,16 +6582,16 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "setupOrgDomain" || body.action === "getOrgDomainStatus") {
       const org = (await getAllOrgs(env.DB)).find(o => o.orgId === body.orgId);
-      if (!org) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+      if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       if (body.action === "setupOrgDomain") return jsonResponse({ status: "ok", domain: await setUpDomain_(org.orgId, org.subdomain) });
       try { return jsonResponse({ status: "ok", domain: await getOrgDomainStatus(env, org.subdomain) }); }
-      catch (e) { return jsonResponse({ status: "ok", domain: { configured: true, error: e.userFacing ? e.message : "Couldn't reach Cloudflare." } }); }
+      catch (e) { return jsonResponse({ status: "ok", domain: { configured: true, error: e.userFacing ? e.message : "Cloudflare couldn't be reached." } }); }
     }
 
     if (body.action === "updateOrg") {
-      if (!body.orgId) return jsonResponse({ status: "error", message: "Missing orgId" }, 400);
+      if (!body.orgId) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       const existingOrg = await getOrgById(env.DB, body.orgId);
-      if (!existingOrg) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+      if (!existingOrg) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       // The name is what customers see at the top of the shop's page, so it can't be cleared (createOrg
       // requires one too). A caller that doesn't send it keeps the current one.
       if (body.name === undefined) body.name = existingOrg.name;
@@ -6633,10 +6638,10 @@ async function handleOrdersPost_(context, listBefore = null) {
         const certificate = String(body.taxExemptCertificate || "").trim().slice(0, 100);
         const expires = String(body.taxExemptExpires || "").trim();
         if (expires && !isRealDay(expires)) {
-          return jsonResponse({ status: "error", message: "Exemption expiry must be YYYY-MM-DD" }, 400);
+          return jsonResponse({ status: "error", message: "The exemption expiry must be a date like 2026-12-31." }, 400);
         }
         if (body.taxExempt && !certificate) {
-          return jsonResponse({ status: "error", message: "A tax-exempt org needs its exemption certificate number" }, 400);
+          return jsonResponse({ status: "error", message: "A tax-exempt shop needs its exemption certificate number." }, 400);
         }
         exemption = { taxExempt: !!body.taxExempt, certificate, expires };
       }
@@ -6782,13 +6787,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     // A decoration type as a record carries it ('' = none): a known key that is switched on in Global settings. A record
     // that already has the type (`keep`) may keep it after it is switched off — only choosing it anew is refused.
     // `both` is the product wizard's "Embroidery and DTF", offered when both are on. "" when it is fine, else the message.
-    const DECORATION_OFF_MSG_ = "That decoration type is switched off in Global settings";
+    const DECORATION_OFF_MSG_ = "That decoration type is switched off in Global settings.";
     const decorationKeyProblem_ = async (key, { keep = "", both = false } = {}) => {
       const k = key == null ? "" : String(key);
       if (!k) return "";
       if (k === keep) return "";
       const known = DECORATION_KEYS.includes(k) || (both && k === "both");
-      if (!known) return "Unknown decoration type: " + k.slice(0, 40);
+      if (!known) return "That isn't a decoration type: " + k.slice(0, 40);
       const on = await getDecorationTypes(env.DB);
       if (k === "both") return on.includes("embroidery") && on.includes("dtf") ? "" : DECORATION_OFF_MSG_;
       return on.includes(k) ? "" : DECORATION_OFF_MSG_;
@@ -6798,7 +6803,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const checkDecorationType_ = async (b, before) => {
       if (b.decorationType === undefined) return "";
       if (b.decorationType === null) { b.decorationType = ""; return ""; }
-      if (typeof b.decorationType !== "string") return "Unknown decoration type";
+      if (typeof b.decorationType !== "string") return "Pick a decoration type from the list.";
       return decorationKeyProblem_(b.decorationType, { keep: before && before.decorationType ? String(before.decorationType) : "" });
     };
     // The prices sent with the types (cents): only the fields each type has, whole cents from $0 to $1,000,000, most
@@ -6831,9 +6836,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       let types = before.types, pricing = before.pricing;
       if (raw.types !== undefined) {
         const list = Array.isArray(raw.types) ? raw.types : null;
-        if (!list || !list.length) return { error: "Tick at least one decoration type" };
+        if (!list || !list.length) return { error: "Tick at least one decoration type." };
         const unknown = list.map(k => String(k)).find(k => !DECORATION_KEYS.includes(k));
-        if (unknown !== undefined) return { error: "Unknown decoration type: " + unknown.slice(0, 40) };
+        if (unknown !== undefined) return { error: "That isn't a decoration type: " + unknown.slice(0, 40) };
         types = normalizeDecorationTypes(list);
       }
       if (raw.pricing !== undefined) {
@@ -6902,7 +6907,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "createProduct") {
       { const why = checkCosting_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = checkProductPrice_(body, null); if (why) return jsonResponse({ status: "error", message: why }, 400); }
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       { const why = await checkCategory_(body, null); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = colorGroupsProblem_(body, null); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = await checkFixedTransfers_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
@@ -6940,7 +6945,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // copy of the SHARED settings (versionSharedFrom_ + designs), hidden and right after this one.
     if (body.action === "createProductVersion") {
       const src = body.org && body.productId ? await productOf_(body.org, String(body.productId)) : null;
-      if (!src) return jsonResponse({ status: "error", message: "Product not found" }, 404);
+      if (!src) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
       const newId = String(body.newProductId || "").trim();
       if (!PRODUCT_ID_RE.test(newId)) return jsonResponse({ status: "error", message: "Product ID must be 1-40 lowercase letters, numbers, or hyphens." }, 400);
       if (await productOf_(body.org, newId)) return jsonResponse({ status: "error", message: `A product with the id “${newId}” already exists in this shop.` }, 409);
@@ -6965,7 +6970,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "copyProductVersionSettings") {
       const me = body.org && body.productId ? await productOf_(body.org, String(body.productId)) : null;
-      if (!me) return jsonResponse({ status: "error", message: "Product not found" }, 404);
+      if (!me) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
       const from = body.fromProductId ? await productOf_(body.org, String(body.fromProductId)) : null;
       if (!from || !me.versionGroup || from.versionGroup !== me.versionGroup || from.productId === me.productId) {
         return jsonResponse({ status: "error", message: "That isn't another version of this product." }, 400);
@@ -6982,7 +6987,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Takes a product out of its pair; the other one, left on its own, is a plain product again.
     if (body.action === "separateProductVersion") {
       const me = body.org && body.productId ? await productOf_(body.org, String(body.productId)) : null;
-      if (!me) return jsonResponse({ status: "error", message: "Product not found" }, 404);
+      if (!me) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
       if (!me.versionGroup) return jsonResponse({ status: "ok" });
       const group = me.versionGroup;
       await setProductVersion(env.DB, body.org, me.productId, { group: "", label: "" });
@@ -6999,7 +7004,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const to = String(body.org || ""), from = String(body.fromOrg || "");
       if (!to || !from) return jsonResponse({ status: "error", message: "Pick the shop to copy from." }, 400);
       if (to === from) return jsonResponse({ status: "error", message: "Pick a different shop to copy from." }, 400);
-      if (!(await getOrgById(env.DB, from)) || !(await getOrgById(env.DB, to))) return jsonResponse({ status: "error", message: "Shop not found" }, 404);
+      if (!(await getOrgById(env.DB, from)) || !(await getOrgById(env.DB, to))) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       const rows = Array.isArray(body.products) ? body.products : [];
       if (!rows.length) return jsonResponse({ status: "error", message: "Tick at least one product to copy." }, 400);
       if (rows.length > 200) return jsonResponse({ status: "error", message: "Copy at most 200 products at a time." }, 400);
@@ -7026,7 +7031,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "updateProduct") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       { const why = checkCosting_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = cleanLocationPrices_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = await checkPersonalization_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
@@ -7078,18 +7083,18 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // Suggested color price groups from the blank prices behind each color (migrations/0064).
     if (body.action === "suggestColorGroups") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       const r = await suggestColorGroups(env.DB, body.org, String(body.productId));
       // Worked out from the blanks' costs: without costs.view or Edit on Blanks, the groups without what they cost.
-      return r ? jsonResponse({ status: "ok", ...stripCosts_(r, "inventory.blanks", "colorGroups") }) : jsonResponse({ status: "error", message: "Product not found" }, 404);
+      return r ? jsonResponse({ status: "ok", ...stripCosts_(r, "inventory.blanks", "colorGroups") }) : jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
     }
 
     // "Prices still OK": the product's prices are right for its blanks' current vendor prices.
     if (body.action === "confirmProductPrices") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       const pending = (await getProductPriceChanges(env.DB, { orgId: body.org })).find(p => p.productId === body.productId);
       const at = await confirmProductPrices(env.DB, body.org, body.productId);
-      if (!at) return jsonResponse({ status: "error", message: "Product not found" }, 404);
+      if (!at) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
       audit({ orgId: body.org, orderId: null, action: "product.prices_confirmed", detail: { productId: body.productId, changes: pending ? pending.changes : [] } });
       return jsonResponse({ status: "ok", pricesReviewedAt: at });
     }
@@ -7099,8 +7104,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // preview the admin ticks rows in. The real run takes only the rows that were left ticked.
     if (body.action === "importBlanks" || body.action === "importProducts") {
       const rows = Array.isArray(body.rows) ? body.rows.filter(r => r && typeof r === "object") : [];
-      if (!rows.length) return jsonResponse({ status: "error", message: "No rows to import" }, 400);
-      if (rows.length > IMPORT_MAX_ROWS) return jsonResponse({ status: "error", message: `Too many rows in one request (${rows.length}) — send up to ${IMPORT_MAX_ROWS} at a time` }, 400);
+      if (!rows.length) return jsonResponse({ status: "error", message: "There are no rows to import." }, 400);
+      if (rows.length > IMPORT_MAX_ROWS) return jsonResponse({ status: "error", message: `That's too many rows in one request (${rows.length}). Send up to ${IMPORT_MAX_ROWS} at a time.` }, 400);
       const dryRun = !!body.dryRun;
       // A long file arrives in batches: rowOffset keeps the row numbers right, seen = keys already sent.
       const batch = { dryRun, rowOffset: Number(body.rowOffset) || 0, seen: Array.isArray(body.seen) ? body.seen.slice(0, 5000).map(String) : [] };
@@ -7111,12 +7116,12 @@ async function handleOrdersPost_(context, listBefore = null) {
             styles: result.results.filter(x => x.action !== "skip").map(x => x.style).slice(0, 200) } });
         return jsonResponse({ status: "ok", ...result });
       }
-      if (!body.org || !(await getOrgById(env.DB, body.org))) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+      if (!body.org || !(await getOrgById(env.DB, body.org))) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       // Graphics to offer at each new location must be this shop's own.
       let graphicIds = Array.isArray(body.graphicIds) ? body.graphicIds.map(Number).filter(Boolean) : [];
       if (graphicIds.length) {
         const own = new Set((await listGraphics(env.DB, body.org)).map(g => g.id));
-        if (graphicIds.some(id => !own.has(id))) return jsonResponse({ status: "error", message: "One of those graphics doesn't belong to this shop" }, 400);
+        if (graphicIds.some(id => !own.has(id))) return jsonResponse({ status: "error", message: "One of those graphics doesn't belong to this shop." }, 400);
       }
       const result = await importProductsCsv(env.DB, body.org, rows, { ...batch, graphicIds });
       if (!dryRun) audit({ orgId: body.org, orderId: null, action: "products.imported",
@@ -7133,7 +7138,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "setProductVisible") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       await setProductVisible(env.DB, body.org, body.productId, !!body.visible);
       audit({ orgId: body.org, orderId: null, action: body.visible ? "product.shown" : "product.hidden", detail: { productId: body.productId } });
       return jsonResponse({ status: "ok" });
@@ -7141,7 +7146,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // The order the shop's products are listed in (Products → ↑ ↓): every product id, in order.
     if (body.action === "setProductOrder") {
-      if (!body.org || !Array.isArray(body.productIds)) return jsonResponse({ status: "error", message: "Missing org or productIds" }, 400);
+      if (!body.org || !Array.isArray(body.productIds)) return jsonResponse({ status: "error", message: "Pick a shop and at least one product." }, 400);
       let changed;
       try { changed = await setProductOrder(env.DB, body.org, body.productIds); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 409); }
@@ -7167,7 +7172,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // with its `setupWizard` section; this saves the draft, or { dismiss: true } (Skip), or { restart: true }.
     if (body.action === "getSetupWizard") {
       const safe = async (f, fallback) => { try { return await f(); } catch (e) { return fallback; } };
-      const [state, fresh, inUse, items] = await Promise.all([safe(() => getSetupWizard(env.DB), null), setupWizardFresh_(env.DB),
+      const [state, fresh, inUse, items] = await Promise.all([safe(() => getSetupWizard(env.DB), null), setupWizardFresh_(env.DB, { autoOff: isDesktopEdition(env) ? DESKTOP_AUTO_OFF_FEATURES : [] }),
         safe(async () => setupWizardInUse_(env.DB, { today: await localToday(env) }), null), safe(() => setupStatusItems_(env), [])]);
       const isReady = (key) => !!(items.find(i => i.key === key) || {}).ready;
       const has = (v) => v != null && String(v).trim() !== "";
@@ -7208,7 +7213,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       catch (e) {
         if (!e.userFacing) console.error("connectCloudflare failed:", e && e.message);
         audit({ orgId: null, orderId: null, action: "site.domain_connect_failed", detail: { domain: wanted || null, error: e.userFacing ? e.message : "unexpected" } });
-        return jsonResponse({ status: "error", code: e.code || null, message: e.userFacing ? e.message : "Couldn't reach Cloudflare. Try again in a minute." }, e.userFacing ? 400 : 502);
+        return jsonResponse({ status: "error", code: e.code || null, message: e.userFacing ? e.message : "Cloudflare couldn't be reached. Try again in a minute." }, e.userFacing ? 400 : 502);
       }
       if (done.status === "choose") return jsonResponse({ status: "ok", choose: done.zones });
       await setSiteDomain(env.DB, done.rootDomain, adminLabel);
@@ -7219,7 +7224,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       for (const org of await getAllOrgs(env.DB)) {
         if (!org.subdomain) continue;
         try { const d = await ensureOrgDomain(withDomain, org.subdomain); shops.push({ orgId: org.orgId, hostname: d.hostname, ok: true }); }
-        catch (e) { shops.push({ orgId: org.orgId, hostname: org.subdomain + "." + done.rootDomain, ok: false, error: e.userFacing ? e.message : "Couldn't reach Cloudflare." }); }
+        catch (e) { shops.push({ orgId: org.orgId, hostname: org.subdomain + "." + done.rootDomain, ok: false, error: e.userFacing ? e.message : "Cloudflare couldn't be reached." }); }
       }
       audit({ orgId: null, orderId: null, action: "site.domain_connected", detail: { rootDomain: done.rootDomain, adminHost: done.adminHost, steps: done.steps, shops } });
       return jsonResponse({ status: "ok", connected: { rootDomain: done.rootDomain, adminHost: done.adminHost, adminUrl: done.adminUrl, shops } });
@@ -7236,7 +7241,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "saveServiceKey" || body.action === "removeServiceKey") {
       const removing = body.action === "removeServiceKey";
       const service = String(body.service || "");
-      if (!SERVICE_KEY_SERVICES.includes(service)) return jsonResponse({ status: "error", message: "Unknown service." }, 400);
+      if (!SERVICE_KEY_SERVICES.includes(service)) return jsonResponse({ status: "error", message: "That service isn't recognized." }, 400);
       if (isDesktopEdition(env)) return jsonResponse({ status: "error", code: "desktop", message: "On the desktop edition, keys are set in the desktop program, not here." }, 403);
       // The password again (as voids ask it), within the sign-in failure budgets: a borrowed session can't set a key.
       const me = typeof adminUser === "function" ? adminUser(request) : null;
@@ -7255,7 +7260,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           gone = await removeServiceKeyValue(env, { service, hostname: host, adminHost: root ? adminSubdomains(env)[0] + "." + root : "" });
         } catch (e) {
           if (!e || !e.userFacing) console.error("removeServiceKey failed:", service, e && e.name);
-          return jsonResponse({ status: "error", code: (e && e.code) || null, message: e && e.userFacing ? e.message : "Couldn't reach Cloudflare. Try again in a minute." },
+          return jsonResponse({ status: "error", code: (e && e.code) || null, message: e && e.userFacing ? e.message : "Cloudflare couldn't be reached. Try again in a minute." },
             e && e.userFacing ? (e.code === "timeout" ? 504 : 400) : 502);
         }
         audit({ orgId: null, orderId: null, action: "settings.service_key_removed", detail: { service } });
@@ -7268,7 +7273,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       } catch (e) {
         if (!e || !e.userFacing) console.error("saveServiceKey failed:", service, e && e.name);
         audit({ orgId: null, orderId: null, action: "settings.service_key_failed", detail: { service, code: (e && e.code) || (e && e.userFacing ? "refused" : "unexpected") } });
-        return jsonResponse({ status: "error", code: (e && e.code) || null, message: e && e.userFacing ? e.message : "Couldn't reach the service. Try again in a minute." },
+        return jsonResponse({ status: "error", code: (e && e.code) || null, message: e && e.userFacing ? e.message : "The service couldn't be reached. Try again in a minute." },
           e && e.userFacing ? (e.code === "timeout" ? 504 : 400) : 502);
       }
       audit({ orgId: null, orderId: null, action: "settings.service_key_saved", detail: { service, mode: done.mode || "", last4: done.last4 || "" } });
@@ -7390,11 +7395,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", ...(seesPricing_() ? { pricing: all.settings } : {}), belowTarget: below });
     }
     // The analysis of one product (productId, optionally with the form's unsaved `draft`), one shop (org) or every shop.
-    // What Run Order will do for a product (the product form's box), from planHoopings_ on made-up lines.
+    // What Run order will do for a product (the product form's box), from planHoopings_ on made-up lines.
     if (body.action === "previewProductHoopings") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing shop or product" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       const preview = await planProductPreview(env.DB, String(body.org), String(body.productId));
-      if (!preview) return jsonResponse({ status: "error", message: "No such product" }, 404);
+      if (!preview) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
       return jsonResponse({ status: "ok", preview });
     }
 
@@ -7447,7 +7452,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "listProductFiles" || body.action === "deleteProductFile" || body.action === "addProductFileFromDesign") {
       const org = String(body.org || ""), productId = String(body.productId || "");
       const prod = await env.DB.prepare("SELECT digital FROM products WHERE orgId = ? AND productId = ?").bind(org, productId).first().catch(() => null);
-      if (!prod) return jsonResponse({ status: "error", message: "Product not found" }, 404);
+      if (!prod) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
       if (body.action === "deleteProductFile") {
         const gone = await deleteProductFile(env.DB, org, productId, body.fileId);
         if (!gone) return jsonResponse({ status: "error", message: "That file isn't on this product." }, 404);
@@ -7462,7 +7467,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         const v = body.versionId
           ? await env.DB.prepare("SELECT id, fileKey, fileName, fileExt, designFileKey, designFileName, designFileExt FROM design_versions WHERE id = ?").bind(Number(body.versionId)).first()
           : await env.DB.prepare("SELECT id, fileKey, fileName, fileExt, designFileKey, designFileName, designFileExt FROM design_versions WHERE designId = ? ORDER BY uploadedAt DESC, id DESC LIMIT 1").bind(Number(body.designId)).first();
-        if (!v) return jsonResponse({ status: "error", message: "Design version not found" }, 404);
+        if (!v) return jsonResponse({ status: "error", message: "That design version wasn't found." }, 404);
         const which = body.which === "design" && v.designFileKey ? { key: v.designFileKey, name: v.designFileName, ext: v.designFileExt } : { key: v.fileKey, name: v.fileName, ext: v.fileExt };
         if (!which.key) return jsonResponse({ status: "error", message: "That design version has no file." }, 400);
         const have = await listProductFiles(env.DB, org, productId);
@@ -7477,9 +7482,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "getOrderDownloads" || body.action === "resendDownloads" || body.action === "resetDownloads" || body.action === "revokeDownloads") {
       const orderId = String(body.orderId || "");
-      if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+      if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
       const o = await getOrderById(env.DB, orderId);
-      if (!o) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+      if (!o) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
       let sent = null;
       if (body.action === "resetDownloads") { await resetOrderDownloads(env.DB, orderId); audit({ orgId: o.orgId, orderId, action: "order.downloads_reset", detail: {} }); }
       if (body.action === "revokeDownloads") { const n = await revokeOrderDownloads(env.DB, orderId); audit({ orgId: o.orgId, orderId, action: "order.downloads_revoked", detail: { grants: n } }); }
@@ -7925,7 +7930,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "setBoxPresets") {
       const presets = body.presets;
-      if (!Array.isArray(presets)) return jsonResponse({ status: "error", message: "presets must be an array" }, 400);
+      if (!Array.isArray(presets)) return jsonResponse({ status: "error", message: "The presets must be a list." }, 400);
       await setBoxPresets(env.DB, presets);
       return jsonResponse({ status: "ok" });
     }
@@ -7942,19 +7947,19 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "updateInventoryItem") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick an inventory item." }, 400);
       await updateInventoryItem(env.DB, id, body);
       return jsonResponse({ status: "ok" });
     }
 
     if (body.action === "deleteInventoryItem") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick an inventory item." }, 400);
       await deleteInventoryItem(env.DB, id);
       return jsonResponse({ status: "ok" });
     }
 
-    // Inventory → Blanks to Order: what to buy from each supplier for the open orders (read-only).
+    // Inventory → Blanks to order: what to buy from each supplier for the open orders (read-only).
     if (body.action === "getBlanksToOrder") {
       const [report, shipping, restockOrders] = await Promise.all([getBlanksToOrder(env.DB, { includeUnpaid: !!body.includeUnpaid }), getVendorShipping(env.DB), listRestockOrders(env.DB)]);
       // Each supplier's free shipping (from the vendor list), and every vendor for blanks on the list (Start an order for…).
@@ -7971,7 +7976,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         try { suppliesLow = supplyCostsFor_((await listSupplies(env.DB)).supplies.filter(s => s.low && s.active)); }
         catch (e) { console.error("Blanks to order: supplies running low couldn't be read; the list went on without them:", e); }
       }
-      // Its prices and costs: costs.view, or Edit on Blanks to Order (recording a restock order works from them).
+      // Its prices and costs: costs.view, or Edit on Blanks to order (recording a restock order works from them).
       const out = stripCosts_({ status: "ok", ...report, vendors, restockOrders }, "inventory.blankorder", "blankOrder");
       return jsonResponse(suppliesLow ? { ...out, suppliesLow } : out);
     }
@@ -8031,7 +8036,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Blanks → Find duplicate photos: take the ticked photos off a blank's colors (the files stay in storage).
     if (body.action === "removeBlankImages") {
       const blankId = Number(body.blankId);
-      if (!blankId || !Array.isArray(body.removals)) return jsonResponse({ status: "error", message: "Missing blank or photos" }, 400);
+      if (!blankId || !Array.isArray(body.removals)) return jsonResponse({ status: "error", message: "Pick a blank and add photos." }, 400);
       const r = await removeBlankColorImages(env.DB, blankId, body.removals.slice(0, 200));
       if (r.removed) audit({ orgId: null, orderId: null, action: "inventory.blank_images_removed", detail: { blankId, removed: r.removed, removals: body.removals.slice(0, 200) } });
       return jsonResponse({ status: "ok", ...r });
@@ -8082,7 +8087,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // A blank's needle type must be one from Threads → Needle settings ("" / null = not set).
     if ((body.action === "createBlank" || body.action === "updateBlank") && body.needleTypeId != null && body.needleTypeId !== "") {
       if (!(await needleTypeExists(env.DB, body.needleTypeId))) {
-        return jsonResponse({ status: "error", message: "That needle type no longer exists — pick another" }, 400);
+        return jsonResponse({ status: "error", message: "That needle type no longer exists — pick another." }, 400);
       }
     }
 
@@ -8096,9 +8101,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     // (nothing in stock, no cost) so the line can be received — instead of left out of the order.
     if (body.action === "addBlankSizes") {
       const id = Number(body.blankId);
-      if (!id || !(await env.DB.prepare("SELECT id FROM blanks WHERE id=?").bind(id).first())) return jsonResponse({ status: "error", message: "Blank not found" }, 404);
+      if (!id || !(await env.DB.prepare("SELECT id FROM blanks WHERE id=?").bind(id).first())) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
       const list = Array.isArray(body.sizes) ? body.sizes : [];
-      if (!list.length || list.length > 100) return jsonResponse({ status: "error", message: "Send 1–100 sizes" }, 400);
+      if (!list.length || list.length > 100) return jsonResponse({ status: "error", message: "Send 1 to 100 sizes." }, 400);
       const added = await addBlankSizes(env.DB, id, list);
       if (added) audit({ orgId: null, orderId: null, action: "inventory.blank_sizes_added", detail: { blankId: id, sizes: list.slice(0, 100).map(x => ({ color: String(x && x.color || ""), size: String(x && x.size || "") })) } });
       return jsonResponse({ status: "ok", added });
@@ -8106,7 +8111,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "updateBlank") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a blank." }, 400);
       // The for-testing flag moves the blank between inventory groups (migrations/0060) — audited when it changes.
       const before = body.forTesting !== undefined ? await env.DB.prepare("SELECT forTesting FROM blanks WHERE id=?").bind(id).first().catch(() => null) : null;
       // Stock on hand and average cost are Full's (Count stock, Write off, Recompute): with Edit, a save that would
@@ -8127,7 +8132,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "markBlankPricesChecked") {
       const id = Number(body.id);
       const at = id ? await markBlankPricesChecked(env.DB, id) : "";
-      if (!at) return jsonResponse({ status: "error", message: "Blank not found" }, 404);
+      if (!at) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
       audit({ orgId: null, orderId: null, action: "inventory.vendor_prices_checked", detail: { blankId: id } });
       return jsonResponse({ status: "ok", pricesCheckedAt: at });
     }
@@ -8137,7 +8142,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "setBlankArchived") {
       const id = Number(body.id);
       const at = id ? await setBlankArchived(env.DB, id, !!body.archived) : null;
-      if (at === null) return jsonResponse({ status: "error", message: "Blank not found" }, 404);
+      if (at === null) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
       audit({ orgId: null, orderId: null, action: body.archived ? "inventory.blank_archived" : "inventory.blank_unarchived", detail: { blankId: id } });
       return withList_({ status: "ok", archivedAt: at }, "blanks", "blanks", blankCostsFor_);
     }
@@ -8146,14 +8151,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     // The browser reads the vendor's file and sends the styles picked, as vendor products (cleanVendorProduct_).
     if (body.action === "previewVendorBlanks" || body.action === "applyVendorBlanks") {
       const products = Array.isArray(body.products) ? body.products.slice(0, 51) : [];
-      if (!products.length || products.length > 50) return jsonResponse({ status: "error", message: "Send 1–50 styles at a time" }, 400);
+      if (!products.length || products.length > 50) return jsonResponse({ status: "error", message: "Send 1 to 50 styles at a time." }, 400);
       const aliases = body.aliases && typeof body.aliases === "object" ? body.aliases : {};
       if (body.action === "previewVendorBlanks") return jsonResponse({ status: "ok", plans: stripCosts_(await planVendorBlanks(env.DB, products, { blankIds: body.blankIds || {}, aliases }), "inventory.blanks", "vendorPlan") });
       const selections = Array.isArray(body.selections) ? body.selections.slice(0, 50) : [];
       // Image addresses land in an <img src> — the same allowlist as every catalog image.
       for (const sel of selections) for (const im of (Array.isArray(sel && sel.images) ? sel.images : [])) {
         const clean = cleanImageUrl(im && im.url);
-        if (!clean) return jsonResponse({ status: "error", message: "One of the image addresses isn't allowed" }, 400);
+        if (!clean) return jsonResponse({ status: "error", message: "One of the image addresses isn't allowed." }, 400);
         im.url = clean;
       }
       const note = String(body.source || "Vendor file").replace(/[^\w &+.,()'-]/g, "").slice(0, 60) || "Vendor file";
@@ -8175,15 +8180,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     // a manager's. Credentials are encrypted before they're stored and never sent back.
     if (body.action === "vendorDirectorySearch") {
       const q = String(body.q || "").trim();
-      if (q.length < 2) return jsonResponse({ status: "error", message: "Type at least 2 letters" }, 400);
+      if (q.length < 2) return jsonResponse({ status: "error", message: "Type at least 2 letters." }, 400);
       try { return jsonResponse({ status: "ok", companies: await searchPsCompanies(q) }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "The PromoStandards directory couldn't be reached" }, 502); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The PromoStandards directory couldn't be reached." }, 502); }
     }
     if (body.action === "vendorDirectoryEndpoints") {
       const code = String(body.code || "").trim();
       if (!code) return jsonResponse({ status: "error", message: "Which company?" }, 400);
       try { return jsonResponse({ status: "ok", endpoints: await getPsEndpoints(code), labels: PS_OVERRIDES[code] || null, credentialsReady: vendorCredentialsReady(env) }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "The PromoStandards directory couldn't be reached" }, 502); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The PromoStandards directory couldn't be reached." }, 502); }
     }
     if (body.action === "listVendorConnections") {
       return jsonResponse({ status: "ok", connections: await listVendorConnections(env.DB), credentialsReady: vendorCredentialsReady(env), labels: PS_OVERRIDES });
@@ -8192,14 +8197,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       const okUrl = (u) => !u || (/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:\d{2,5})?\/[^\s"'<>`]*$/i.test(String(u)) && String(u).length <= 300);
       const ep = body.endpoints && typeof body.endpoints === "object" ? body.endpoints : {};
       // Product Data and Pricing are required; Media, Inventory, Purchase Order and Order Shipment Notification optional
-      // (the last three are what ordering from Blanks to Order uses — migrations/0072).
+      // (the last three are what ordering from Blanks to order uses — migrations/0072).
       const EP_KEYS = ["product", "ppc", "media", "inv", "po", "osn"];
       const vers = ep.versions && typeof ep.versions === "object" ? ep.versions : null;
       const endpoints = { environment: ep.environment === "test" ? "test" : "production", versions: {} };
       for (const k of EP_KEYS) { endpoints[k] = String(ep[k] || ""); if (vers) endpoints.versions[k] = String(vers[k] || "").slice(0, 20); }
-      if (!EP_KEYS.every(k => okUrl(endpoints[k])) || !endpoints.product || !endpoints.ppc) return jsonResponse({ status: "error", message: "Product Data and Pricing need https:// service addresses (and any other service, an https:// address)" }, 400);
+      if (!EP_KEYS.every(k => okUrl(endpoints[k])) || !endpoints.product || !endpoints.ppc) return jsonResponse({ status: "error", message: "Product Data and Pricing need https:// service addresses (and any other service, an https:// address)." }, 400);
       const name = String(body.name || "").trim(), code = String(body.companyCode || "").trim();
-      if (!name || (!body.id && !code)) return jsonResponse({ status: "error", message: "Name and company are required" }, 400);
+      if (!name || (!body.id && !code)) return jsonResponse({ status: "error", message: "Enter the name and the company." }, 400);
       const ov = body.overrides && typeof body.overrides === "object" ? body.overrides : {};
       const overrides = { productIdFormat: String(ov.productIdFormat || "").slice(0, 60), fobId: String(ov.fobId || "").slice(0, 40) };
       let credentialsEnc;
@@ -8209,7 +8214,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         credentialsEnc = await encryptVendorCredentials(env, { id: String(body.credentials.id || "").slice(0, 200), password: String(body.credentials.password || "").slice(0, 500) });
       }
       const existingRow = body.id ? await getVendorConnectionRow(env.DB, body.id) : null;
-      if (body.id && !existingRow) return jsonResponse({ status: "error", message: "Connection not found" }, 404);
+      if (body.id && !existingRow) return jsonResponse({ status: "error", message: "That connection wasn't found." }, 404);
       // A saved login is only ever sent to the servers it was saved for: a service address on any other
       // server needs the login typed again, so whoever may edit this can't send it somewhere of their own.
       if (existingRow && credentialsEnc === undefined && existingRow.credentialsEnc) {
@@ -8228,14 +8233,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "deleteVendorConnection") {
       const row = await getVendorConnectionRow(env.DB, body.id);
-      if (!row) return jsonResponse({ status: "error", message: "Connection not found" }, 404);
+      if (!row) return jsonResponse({ status: "error", message: "That connection wasn't found." }, 404);
       await deleteVendorConnection(env.DB, row.id);
       audit({ orgId: null, orderId: null, action: "vendor.connection_deleted", detail: { id: row.id, name: row.name } });
       return jsonResponse({ status: "ok", connections: await listVendorConnections(env.DB) });
     }
     if (body.action === "linkVendorConnectionBlanks") {
       const row = await getVendorConnectionRow(env.DB, body.id);
-      if (!row) return jsonResponse({ status: "error", message: "Connection not found" }, 404);
+      if (!row) return jsonResponse({ status: "error", message: "That connection wasn't found." }, 404);
       const n = await linkBlanksToVendorConnection(env.DB, row.id, Array.isArray(body.blankIds) ? body.blankIds : []);
       audit({ orgId: null, orderId: null, action: "vendor.blanks_linked", detail: { id: row.id, count: n } });
       return jsonResponse({ status: "ok", linked: n, connections: await listVendorConnections(env.DB) });
@@ -8255,7 +8260,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const rl = await rateLimited(env, "vendor_api", request, 30);
       if (rl.blocked) return rateLimitResponse(rl.retryAfter);
       const row = await getVendorConnectionRow(env.DB, body.connectionId || body.id);
-      if (!row) return jsonResponse({ status: "error", message: "Connection not found" }, 404);
+      if (!row) return jsonResponse({ status: "error", message: "That connection wasn't found." }, 404);
       let credentials;
       try { credentials = await decryptVendorCredentials(env, row.credentialsEnc); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
@@ -8272,17 +8277,17 @@ async function handleOrdersPost_(context, listBefore = null) {
           return jsonResponse({ status: "ok", product: p });
         } catch (e) {
           await setVendorConnectionStatus(env.DB, row.id, { ok: false, error: e.message, tested: true });
-          return jsonResponse({ status: "error", message: e.message || "The test failed" }, 502);
+          return jsonResponse({ status: "error", message: e.message || "The test failed." }, 502);
         }
       }
       const styles = (Array.isArray(body.styles) ? body.styles : []).slice(0, 6).map(x => ({ style: String((x && x.style) || (typeof x === "string" ? x : "")).trim().slice(0, 60), brand: String((x && x.brand) || "").slice(0, 100) })).filter(x => x.style);
-      if (!styles.length) return jsonResponse({ status: "error", message: "Send 1–6 styles at a time" }, 400);
+      if (!styles.length) return jsonResponse({ status: "error", message: "Send 1 to 6 styles at a time." }, 400);
       const products = [], errors = [];
       for (const x of styles) {
         // Each product says which connection it came from, so creating / updating a blank from it links the blank
         // to that connection (applyVendorBlanks) — what Order from <supplier> and Refresh from vendor go by.
         try { products.push({ ...(await fetchVendorProduct(conn, x.style, { brand: x.brand, media: body.media !== false })), connectionId: row.id }); }
-        catch (e) { errors.push({ style: x.style, message: e.message || "Failed" }); }
+        catch (e) { errors.push({ style: x.style, message: e.message || "That didn't go through." }); }
       }
       await setVendorConnectionStatus(env.DB, row.id, { ok: products.length > 0 || !errors.length, error: errors.length && !products.length ? errors[0].message : "", refreshed: products.length > 0 });
       return jsonResponse({ status: "ok", products: stripCosts_(products, "inventory.blanks", "vendorProducts"), errors });
@@ -8293,7 +8298,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "getPublishState") return jsonResponse({ status: "ok", publishState: await getPublishState(env.DB, Array.isArray(body.orgs) ? body.orgs.slice(0, 1000).map(String) : null) });
     if (body.action === "getPreviewLink") {
       const org = await getOrgById(env.DB, String(body.org || ""));
-      if (!org) return jsonResponse({ status: "error", message: "Shop not found" }, 404);
+      if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       const token = await signPreviewToken(env, org.orgId);
       if (!token) return jsonResponse({ status: "error", message: "Set the SIGNING_SECRET variable first — the preview link is signed with it." }, 400);
       if (noDomainYet()) return jsonResponse({ status: "ok", url: `https://${new URL(request.url).host}/?shop=${encodeURIComponent(org.orgId)}&preview=${encodeURIComponent(token)}`, expiresInMinutes: 60 });
@@ -8305,7 +8310,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "listShopWizards") return jsonResponse({ status: "ok", wizards: await listShopWizards(env.DB) });
     if (body.action === "getShopWizard" || body.action === "saveShopWizard" || body.action === "deleteShopWizard") {
       const org = await getOrgById(env.DB, String(body.org || ""));
-      if (!org) return jsonResponse({ status: "error", message: "Shop not found" }, 404);
+      if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       if (body.action === "getShopWizard") return jsonResponse({ status: "ok", state: await getShopWizard(env.DB, org.orgId) });
       if (body.action === "deleteShopWizard") { await deleteShopWizard(env.DB, org.orgId); return jsonResponse({ status: "ok" }); }
       try { return jsonResponse({ status: "ok", state: await saveShopWizard(env.DB, org.orgId, body.state) }); }
@@ -8318,17 +8323,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     // stays saved (hidden) with the problems returned so the wizard can say what to raise.
     if (body.action === "buildProductFromBlank") {
       const org = await getOrgById(env.DB, String(body.org || ""));
-      if (!org) return jsonResponse({ status: "error", message: "Shop not found" }, 404);
+      if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       const blank = (await getAllBlanks(env.DB)).find(b => b.id === Number(body.blankId));
-      if (!blank) return jsonResponse({ status: "error", message: "That blank wasn't found" }, 404);
+      if (!blank) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
       const list = (v) => Array.isArray(v) ? [...new Set(v.map(x => String(x == null ? "" : x).trim()).filter(Boolean))] : [];
       const colors = list(body.colors), sizes = list(body.sizes);
-      if (!sizes.length) return jsonResponse({ status: "error", message: "Pick at least one size" }, 400);
+      if (!sizes.length) return jsonResponse({ status: "error", message: "Pick at least one size." }, 400);
       const all = await getProductsByOrg(env.DB, org.orgId, false);
       const before = body.productId ? all.find(p => p.productId === String(body.productId)) || null : null;
-      if (body.productId && !before) return jsonResponse({ status: "error", message: "Product not found" }, 404);
+      if (body.productId && !before) return jsonResponse({ status: "error", message: "That product wasn't found." }, 404);
       const name = String(body.name || before && before.name || blank.name || "").trim().slice(0, 120);
-      if (!name) return jsonResponse({ status: "error", message: "Give the product a name" }, 400);
+      if (!name) return jsonResponse({ status: "error", message: "Give the product a name." }, 400);
       let productId = before ? before.productId : "";
       if (!productId) {
         const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36) || "product";
@@ -8398,7 +8403,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "setOrgReady") {
       const before = await getOrgById(env.DB, String(body.orgId || ""));
-      if (!before) return jsonResponse({ status: "error", message: "Shop not found" }, 404);
+      if (!before) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       const ready = !!body.ready;
       if (ready && !before.ready && noDomainYet()) return noDomainResponse();
       if (!!before.ready !== ready) {
@@ -8437,14 +8442,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (env.RECEIPTS && typeof env.RECEIPTS.head === "function" && !(await env.RECEIPTS.head(key))) return jsonResponse({ status: "error", message: "The approval file wasn't found — attach it again." }, 400);
       const known = new Set((await getProductsByOrg(env.DB, org, false)).map(p => p.productId));
       const unknown = productIds.filter(p => !known.has(p));
-      if (unknown.length) return jsonResponse({ status: "error", message: "Unknown product: " + unknown.join(", ") }, 400);
+      if (unknown.length) return jsonResponse({ status: "error", message: "These products weren't found: " + unknown.join(", ") }, 400);
       const ids = await addBrandApproval(env.DB, { orgId: org, productIds, brand, approvedOn, maxQty, note: String(body.note || "").trim(), fileKey: key, fileName: String(body.fileName || ""), createdBy: adminActor(request) });
       audit({ orgId: org, orderId: null, action: "brand.approval_added", detail: { ids, brand, productIds, approvedOn, maxQty, file: key } });
       return jsonResponse({ status: "ok", ids, approvals: await listBrandApprovals(env.DB, { orgId: org }) });
     }
     if (body.action === "revokeBrandApproval") {
       const a = await getBrandApproval(env.DB, body.id);
-      if (!a) return jsonResponse({ status: "error", message: "That approval wasn't found" }, 404);
+      if (!a) return jsonResponse({ status: "error", message: "That approval wasn't found." }, 404);
       const note = String(body.note || "").trim();
       if (note.length < 3) return jsonResponse({ status: "error", message: "Say why it's being revoked." }, 400);
       if (!(await revokeBrandApproval(env.DB, a.id, note))) return jsonResponse({ status: "error", message: "It's already revoked." }, 409);
@@ -8469,7 +8474,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const rl = await rateLimited(env, "vendor_api", request, 30);
       if (rl.blocked) return rateLimitResponse(rl.retryAfter);
       const retry = body.action === "placeSupplierOrder" && body.retryId ? await getSupplierOrder(env.DB, body.retryId) : null;
-      if (body.retryId && body.action === "placeSupplierOrder" && !retry) return jsonResponse({ status: "error", message: "That supplier order wasn't found" }, 404);
+      if (body.retryId && body.action === "placeSupplierOrder" && !retry) return jsonResponse({ status: "error", message: "That supplier order wasn't found." }, 404);
       const c = await supplierConnection(env, retry ? retry.connectionId : (body.connectionId || body.id), { context: body.action, actor: adminActor(request), defer: (p) => context.waitUntil(p) });
       if (c.error) return jsonResponse({ status: "error", message: c.error }, c.code);
       const conn = c.conn;
@@ -8512,7 +8517,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           return jsonResponse({ status: "error", code: "needsApproval", message: "The supplier's logo approval isn't on file for " +
             brandCheck.needsApproval.map(n => `${n.brand} ${n.style} ×${n.pieces} (${n.missing.map(m => m.name).join(", ")})`).join("; ") +
             ". Add the approval on the product, or override with a reason.", brandCheck }, 409);
-        // The order lines it's for: only lines that are still waiting on exactly these blanks (Blanks to Order's
+        // The order lines it's for: only lines that are still waiting on exactly these blanks (Blanks to order's
         // rows, unpaid ones included since they can be bought on purpose) — whatever ids the browser sent.
         const want = new Set((Array.isArray(body.itemIds) ? body.itemIds : []).slice(0, 5000).map(Number).filter(Boolean));
         const keys = new Set(plan.lines.map(l => l.blankId + "\u0001" + l.color + "\u0001" + l.size));
@@ -8538,7 +8543,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       } catch (e) {
         // No answer at all (couldn't connect, timed out): the supplier may or may not have it.
         const noAnswer = /couldn't be reached|timed? ?out|abort/i.test(String(e && e.message));
-        result = { status: noAnswer ? "unknown" : "failed", error: (e && e.message) || "The supplier refused the order" };
+        result = { status: noAnswer ? "unknown" : "failed", error: (e && e.message) || "The supplier refused the order." };
       }
       await setSupplierOrderResult(env.DB, order.id, result);
       let marked = [];
@@ -8566,7 +8571,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const rl = await rateLimited(env, "vendor_api", request, 30);
       if (rl.blocked) return rateLimitResponse(rl.retryAfter);
       let one = null;
-      if (body.id) { one = await getSupplierOrder(env.DB, body.id); if (!one) return jsonResponse({ status: "error", message: "That supplier order wasn't found" }, 404); }
+      if (body.id) { one = await getSupplierOrder(env.DB, body.id); if (!one) return jsonResponse({ status: "error", message: "That supplier order wasn't found." }, 404); }
       const r = await checkSupplierShipments(env, one ? { order: one, context: body.action, actor: adminActor(request) } : { limit: 10, context: body.action, actor: adminActor(request) });
       return jsonResponse(supplierOrderCostsFor_({ status: "ok", ...r, orders: await listSupplierOrders(env.DB, { limit: 30 }) }));
     }
@@ -8588,7 +8593,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // it (and the on-hand count) from that history, for a blank whose stored figure drifted.
     if (body.action === "recomputeBlankAverageCosts") {
       const id = Number(body.id);
-      if (!id || !(await env.DB.prepare("SELECT id FROM blanks WHERE id=?").bind(id).first())) return jsonResponse({ status: "error", message: "Blank not found" }, 404);
+      if (!id || !(await env.DB.prepare("SELECT id FROM blanks WHERE id=?").bind(id).first())) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
       const changed = await recomputeBlankAverageCosts(env.DB, id);
       if (changed.length) audit({ orgId: null, orderId: null, action: "inventory.average_cost_recomputed", detail: { blankId: id, changes: changed } });
       return withList_({ status: "ok", changed }, "blanks", "blanks", blankCostsFor_);
@@ -8596,7 +8601,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "deleteBlank") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a blank." }, 400);
       await deleteBlank(env.DB, id);
       return jsonResponse({ status: "ok" });
     }
@@ -8608,24 +8613,24 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "saveThread") {
       const t = body.thread || {};
       if (!String(t.brand || "").trim() || !String(t.code || "").trim()) {
-        return jsonResponse({ status: "error", message: "Brand and code are required" }, 400);
+        return jsonResponse({ status: "error", message: "Enter the brand and the code." }, 400);
       }
       if (t.colorHex && !/^[0-9a-fA-F]{6}$/.test(t.colorHex)) {
-        return jsonResponse({ status: "error", message: "Color must be a 6-digit hex code" }, 400);
+        return jsonResponse({ status: "error", message: "The color must be a 6-digit hex code, like FF0000." }, 400);
       }
       try {
         if (t.id) { await updateThread(env.DB, Number(t.id), t); return jsonResponse({ status: "ok", id: Number(t.id) }); }
         const id = await createThread(env.DB, t);
         return jsonResponse({ status: "ok", id });
       } catch (e) {
-        if (String(e.message || "").includes("UNIQUE")) return jsonResponse({ status: "error", message: "A thread with that brand + type + weight + code already exists" }, 400);
+        if (String(e.message || "").includes("UNIQUE")) return jsonResponse({ status: "error", message: "A thread with that brand + type + weight + code already exists." }, 400);
         throw e;
       }
     }
 
     if (body.action === "deleteThread") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a thread." }, 400);
       try { await deleteThread(env.DB, id); return jsonResponse({ status: "ok" }); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
     }
@@ -8636,29 +8641,29 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "saveSpoolSize") {
       const s = body.spoolSize || {};
-      if (!String(s.description || "").trim()) return jsonResponse({ status: "error", message: "Description is required" }, 400);
-      if (Number(s.meters) < 0 || !Number.isFinite(Number(s.meters))) return jsonResponse({ status: "error", message: "Meters must be a non-negative number" }, 400);
+      if (!String(s.description || "").trim()) return jsonResponse({ status: "error", message: "Enter a description." }, 400);
+      if (Number(s.meters) < 0 || !Number.isFinite(Number(s.meters))) return jsonResponse({ status: "error", message: "The meters must be 0 or more." }, 400);
       const id = await saveSpoolSize(env.DB, s);
       return jsonResponse({ status: "ok", id, spoolSizes: await listSpoolSizes(env.DB) });
     }
 
     if (body.action === "deleteSpoolSize") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a spool size." }, 400);
       try { await deleteSpoolSize(env.DB, id); return jsonResponse({ status: "ok", spoolSizes: await listSpoolSizes(env.DB) }); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
     }
 
     if (body.action === "saveThreadInventory") {
       const it = body.item || {};
-      if (!it.id && !Number(it.threadId)) return jsonResponse({ status: "error", message: "threadId required" }, 400);
+      if (!it.id && !Number(it.threadId)) return jsonResponse({ status: "error", message: "Pick a thread." }, 400);
       const id = await saveThreadInventory(env.DB, it);
       return withList_({ status: "ok", id }, "threads", "threads");
     }
 
     if (body.action === "deleteThreadInventory") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a thread inventory item." }, 400);
       await deleteThreadInventory(env.DB, id);
       return withList_({ status: "ok" }, "threads", "threads");
     }
@@ -8672,7 +8677,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         else if (body.action === "deleteNeedleSize") await deleteNeedleSize(env.DB, body.weight);
         else if (body.action === "saveNeedleType") await saveNeedleType(env.DB, body.needleType || {});
         else if (body.action === "deleteNeedleType") {
-          if (!Number(body.id)) return jsonResponse({ status: "error", message: "id required" }, 400);
+          if (!Number(body.id)) return jsonResponse({ status: "error", message: "Pick a needle type." }, 400);
           await deleteNeedleType(env.DB, body.id);
         }
       } catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
@@ -8685,7 +8690,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "saveHoop") {
       const h = body.hoop || {};
-      if (!String(h.name || "").trim()) return jsonResponse({ status: "error", message: "Name is required" }, 400);
+      if (!String(h.name || "").trim()) return jsonResponse({ status: "error", message: "Enter a name." }, 400);
       if (h.id) { await updateHoop(env.DB, Number(h.id), h); return jsonResponse({ status: "ok", id: Number(h.id) }); }
       const id = await createHoop(env.DB, h);
       return jsonResponse({ status: "ok", id });
@@ -8693,7 +8698,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "deleteHoop") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a hoop." }, 400);
       try { await deleteHoop(env.DB, id); return jsonResponse({ status: "ok" }); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
     }
@@ -8704,13 +8709,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "saveLocation") {
       const l = body.location || {};
-      if (!String(l.name || "").trim()) return jsonResponse({ status: "error", message: "Name is required" }, 400);
+      if (!String(l.name || "").trim()) return jsonResponse({ status: "error", message: "Enter a name." }, 400);
       const id = await saveLocation(env.DB, l);
       return jsonResponse({ status: "ok", id });
     }
     if (body.action === "deleteLocation") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a location." }, 400);
       try { await deleteLocation(env.DB, id); return jsonResponse({ status: "ok" }); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
     }
@@ -8729,7 +8734,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           audit({ orgId: null, orderId: null, action: c.key ? "category.updated" : "category.created", detail: { key, name: String(c.name || "").trim() } });
         } else {
           // `categoryKey`, not `key`: every admin request's `key` field is the sign-in credential.
-          if (!body.categoryKey) return jsonResponse({ status: "error", message: "categoryKey required" }, 400);
+          if (!body.categoryKey) return jsonResponse({ status: "error", message: "Pick a category." }, 400);
           await deleteProductCategory(env.DB, body.categoryKey);
           audit({ orgId: null, orderId: null, action: "category.deleted", detail: { key: String(body.categoryKey) } });
         }
@@ -8741,45 +8746,45 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // ---- Per-location graphic × color mockups for configurable products (migrations/0042) ----
     if (body.action === "listProductGraphicImages") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "org and productId required" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       return jsonResponse({ status: "ok", mockups: await listProductGraphicImages(env.DB, body.org, String(body.productId)),
         baseImages: await getProductLocationBaseImages(env.DB, body.org, String(body.productId)) });
     }
     if (body.action === "setProductGraphicImage") {
       const m = body.mockup || {};
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       try { await setProductGraphicImage(env.DB, { ...m, orgId: body.org }); return jsonResponse({ status: "ok" }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "Could not save the mockup" }, e.userFacing ? 400 : 500); }
+      catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "The mockup wasn't saved." }, e.userFacing ? 400 : 500); }
     }
     if (body.action === "deleteProductGraphicImage") {
       const m = body.mockup || {};
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       await deleteProductGraphicImage(env.DB, { ...m, orgId: body.org });
       return jsonResponse({ status: "ok" });
     }
 
     // ---- Graphics / selectable options + tier prices (migrations/0036) ----
     if (body.action === "listGraphics") {
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       return jsonResponse({ status: "ok", graphics: await listGraphics(env.DB, body.org), ...(await getTierPrices(env.DB, body.org)) });
     }
     if (body.action === "saveGraphic") {
       const g = body.graphic || {};
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
-      if (!String(g.name || "").trim()) return jsonResponse({ status: "error", message: "Name is required" }, 400);
-      for (const u of [g.imageUrl, g.thumbUrl]) if (u && !cleanImageUrl(u)) return jsonResponse({ status: "error", message: "Invalid image URL" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
+      if (!String(g.name || "").trim()) return jsonResponse({ status: "error", message: "Enter a name." }, 400);
+      for (const u of [g.imageUrl, g.thumbUrl]) if (u && !cleanImageUrl(u)) return jsonResponse({ status: "error", message: "That image address isn't valid." }, 400);
       // An embroidery graphic can exist before its design (stitch file) — it's the picture shoppers pick; the design is
-      // linked when it's digitized (Run Order and the catalog check say what's missing until then).
+      // linked when it's digitized (Run order and the catalog check say what's missing until then).
       // A shop edits its own graphics and any global one (migrations/0078) — one edit updates it for every shop.
       const cur = g.id ? await getGraphic(env.DB, Number(g.id)) : null;
-      if (g.id && (!cur || (cur.orgId !== body.org && !cur.isGlobal))) return jsonResponse({ status: "error", message: "Graphic not found" }, 404);
+      if (g.id && (!cur || (cur.orgId !== body.org && !cur.isGlobal))) return jsonResponse({ status: "error", message: "That graphic wasn't found." }, 404);
       { const why = await graphicGlobalProblem(env.DB, cur, g); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       // A printed graphic's type (migrations/0118: dtf, screenprint, vinyl, dtg, sublimation; "" and "dtf" are the same, as
       // before): only a switched-on type is chosen anew, and an embroidery graphic has none.
       if (g.decoration !== undefined) {
         const kind = g.kind !== undefined ? g.kind : (cur ? cur.kind : "");
         if (g.decoration === null) g.decoration = "";
-        if (typeof g.decoration !== "string" || (g.decoration === "embroidery" && kind !== "embroidery")) return jsonResponse({ status: "error", message: "Unknown decoration type" }, 400);
+        if (typeof g.decoration !== "string" || (g.decoration === "embroidery" && kind !== "embroidery")) return jsonResponse({ status: "error", message: "Pick a decoration type from the list." }, 400);
         if (kind === "embroidery" || g.decoration === "embroidery") g.decoration = "";
         else {
           const keep = cur && cur.kind !== "embroidery" && cur.decoration && cur.decoration !== "embroidery" ? cur.decoration : "";
@@ -8796,26 +8801,26 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", id });
     }
     if (body.action === "setProductGraphicColorBlocked") {
-      if (!body.org || !body.productId || !body.graphicId) return jsonResponse({ status: "error", message: "org, productId and graphicId required" }, 400);
+      if (!body.org || !body.productId || !body.graphicId) return jsonResponse({ status: "error", message: "Pick a shop, a product and a graphic." }, 400);
       let list;
       try { list = await setProductGraphicColorBlocked(env.DB, body.org, String(body.productId), Number(body.graphicId), body.color, body.blocked !== false); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not update the product" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The product wasn't updated." }, 400); }
       audit({ orgId: body.org, orderId: null, action: body.blocked !== false ? "product.graphic_color_blocked" : "product.graphic_color_allowed",
         detail: { productId: String(body.productId), graphicId: Number(body.graphicId), color: String(body.color || "") } });
       return jsonResponse({ status: "ok", blockedGraphicColors: list });
     }
     if (body.action === "deleteGraphic") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a graphic." }, 400);
       try { await deleteGraphic(env.DB, id); audit({ orgId: body.org || null, orderId: null, action: "graphic.deleted", detail: { id } }); return jsonResponse({ status: "ok" }); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
     }
     if (body.action === "getTierPrices") {
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       return jsonResponse({ status: "ok", ...(await getTierPrices(env.DB, body.org)) });
     }
     if (body.action === "setTierPrices") {
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       // The shop's reorder QR code is a transfer it can use (migrations/0047); "" / null = none.
       let qrTransfer;
       if (body.reorderQrTransferId !== undefined) {
@@ -8838,7 +8843,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "saveTransfer") {
       const t = body.transfer || {};
-      if (!String(t.name || "").trim()) return jsonResponse({ status: "error", message: "Name is required" }, 400);
+      if (!String(t.name || "").trim()) return jsonResponse({ status: "error", message: "Enter a name." }, 400);
       if (t.id) { await updateTransfer(env.DB, Number(t.id), t); audit({ orgId: null, orderId: null, action: "transfer.updated", detail: { id: Number(t.id), name: t.name } }); return jsonResponse({ status: "ok", id: Number(t.id) }); }
       const id = await createTransfer(env.DB, t);
       audit({ orgId: null, orderId: null, action: "transfer.created", detail: { id, name: t.name } });
@@ -8846,7 +8851,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "deleteTransfer") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a transfer." }, 400);
       try { await deleteTransfer(env.DB, id); audit({ orgId: null, orderId: null, action: "transfer.deleted", detail: { id } }); return jsonResponse({ status: "ok" }); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
     }
@@ -8857,12 +8862,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     const checkTransferSheet_ = async (b) => {
       const bad = (message, status = 400, extra = {}) => ({ error: jsonResponse({ status: "error", message, ...extra }, status) });
       const date = String(b.receivedAt || "");
-      if (!isRealDay(date)) return bad("Date must be YYYY-MM-DD");
+      if (!isRealDay(date)) return bad("Enter a date like 2026-12-31.");
       const rows = Array.isArray(b.rows) ? b.rows : [];
-      if (!rows.length) return bad("Add at least one row");
+      if (!rows.length) return bad("Add at least one row.");
       const totalCents = Math.round((Number(b.total) || 0) * 100);
       const counted = rows.filter(r => Number(r.transferId) && Math.floor(Number(r.count) || 0) > 0);
-      if (!counted.length) return bad("Add at least one row with a count");
+      if (!counted.length) return bad("Add at least one row with a count.");
       const pcts = counted.map(r => Math.max(0, Number(r.pctOfSheet) || 0));
       const rowsPct = pcts.reduce((a, x) => a + x, 0);
       const wo = b.writeoff && typeof b.writeoff === "object" ? b.writeoff : {};
@@ -8887,7 +8892,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       let woCat = null;
       if (woPct > 0) {
         woCat = await getExpenseCategory(env.DB, Number(wo.categoryId));
-        if (!woCat) return bad("Choose an expense category for the written-off part");
+        if (!woCat) return bad("Choose an expense category for the written-off part.");
       }
       return { date, rows, totalCents, pcts, woPct, pePct, woWhat, peWhat, woCat };
     };
@@ -8949,7 +8954,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "editTransferSheet") {
       const locked = await periodGuard(body); if (locked) return locked;
       const movementId = Number(body.movementId);
-      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "Which sheet? (movementId)" }, 400);
+      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "Pick a count sheet." }, 400);
       const chk = await checkTransferSheet_(body); if (chk.error) return chk.error;
       const x = { rows: chk.rows, totalCents: chk.totalCents, writeoffPct: chk.woPct, personalPct: chk.pePct,
         writeoff: { description: chk.woWhat, categoryId: chk.woCat ? chk.woCat.id : null, deductionType: chk.woCat ? chk.woCat.deductionType : null },
@@ -8977,7 +8982,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "writeOffTransfers") {
       const locked = await periodGuard(body); if (locked) return locked;
-      if (!(Number(body.qty) > 0)) return jsonResponse({ status: "error", message: "Enter how many to write off" }, 400);
+      if (!(Number(body.qty) > 0)) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
       const when = actionTime(body, "occurredAt");   // a date and time, or a bare date (it used to be stored unchecked)
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       await writeOffTransfers(env.DB, { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note, occurredAt: when ? when.at : undefined });
@@ -8987,10 +8992,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Count stock (transfers): the same as countBlankStock (setTransferCounts). rows: [{transferId, counted, onHand}].
     if (body.action === "countTransferStock") {
       const rows = Array.isArray(body.rows) ? body.rows : [];
-      if (!rows.length) return jsonResponse({ status: "error", message: "Nothing to correct" }, 400);
-      if (rows.length > COUNT_ROWS_MAX) return jsonResponse({ status: "error", message: `Too many rows at once (max ${COUNT_ROWS_MAX})` }, 400);
+      if (!rows.length) return jsonResponse({ status: "error", message: "There's nothing to correct." }, 400);
+      if (rows.length > COUNT_ROWS_MAX) return jsonResponse({ status: "error", message: `That's too many rows at once. Send up to ${COUNT_ROWS_MAX}.` }, 400);
       if (rows.some(r => !r || !Number(r.transferId) || !Number.isInteger(Number(r.counted)) || Number(r.counted) < 0))
-        return jsonResponse({ status: "error", message: "Enter a whole count of 0 or more on every row" }, 400);
+        return jsonResponse({ status: "error", message: "Enter a whole count of 0 or more on every row." }, 400);
       const when = actionTime(body);
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       { const locked = await periodGuard(body); if (locked) return locked; }
@@ -9010,10 +9015,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "voidTransferMovement") {
       const locked = await periodGuard(body); if (locked) return locked;
       const movementId = Number(body.movementId);
-      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "Invalid movement ID" }, 400);
+      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "That stock entry isn't valid." }, 400);
       const mv = await getTransferMovementById(env.DB, movementId);
-      if (!mv) return jsonResponse({ status: "error", message: "Entry not found" }, 404);
-      if (mv.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided" }, 400);
+      if (!mv) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
+      if (mv.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided." }, 400);
       if (!transferMovementVoidable(mv)) {
         return jsonResponse({ status: "error", message: mv.kind === "consume" && mv.reason === "finished"
           ? "This was used making finished stock — its cost is in those pieces. Void the finished-stock entry instead."
@@ -9036,9 +9041,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "restoreTransferMovement") {
       const locked = await periodGuard(body); if (locked) return locked;
       const movementId = Number(body.movementId);
-      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "Invalid movement ID" }, 400);
+      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "That stock entry isn't valid." }, 400);
       const mv = await getTransferMovementById(env.DB, movementId);
-      if (!mv) return jsonResponse({ status: "error", message: "Entry not found" }, 404);
+      if (!mv) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
       const blocker = await getTransferRestoreBlocker(env.DB, mv);
       if (blocker) return jsonResponse({ status: "error", message: blocker }, mv.voidedAt ? 409 : 400);
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "transfer.movement_restored",
@@ -9060,7 +9065,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", rows: await getGangSheet(env.DB) });
     }
     if (body.action === "setTransferReceived") {
-      if (!body.itemId) return jsonResponse({ status: "error", message: "itemId required" }, 400);
+      if (!body.itemId) return jsonResponse({ status: "error", message: "Pick a line." }, 400);
       const when = body.received !== false ? actionTime(body) : null;
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       if (when) { const it0 = await getOrderItemById(env.DB, Number(body.itemId)); const bad = it0 ? stageTimeError(await getOrderById(env.DB, it0.orderId), "transferReceived", when.at) : ""; if (bad) return jsonResponse({ status: "error", message: bad + "." }, 409); }
@@ -9070,12 +9075,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     // Run Transfer Sheets → "Mark transfers applied" on a line that is also embroidered (and its undo).
     if (body.action === "setTransfersApplied") {
-      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "orderId and itemId required" }, 400);
+      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Pick an order and a line." }, 400);
       const when = body.applied !== false ? actionTime(body) : null;
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       if (when) { const bad = stageTimeError(await getOrderById(env.DB, String(body.orderId)), "transfersApplied", when.at); if (bad) return jsonResponse({ status: "error", message: bad + "." }, 409); }
       try { await setTransfersApplied(env.DB, body.orderId, Number(body.itemId), body.applied !== false, when ? when.at : null); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not update the line" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The line wasn't updated." }, 400); }
       audit({ orgId: body.org || null, orderId: body.orderId, action: body.applied !== false ? "order.transfers_applied" : "order.transfers_unapplied", detail: { itemId: Number(body.itemId) } });
       return jsonResponse({ status: "ok", applied: body.applied !== false });
     }
@@ -9083,7 +9088,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // turned on, a Printed transfer added) — a made or completed one too. `preview` only reports what would
     // change; `pick` ({itemId: [option key, …]}) applies exactly the ticked options, else every change that's on.
     if (body.action === "refreshOrderFromCatalog") {
-      if (!body.orderId) return jsonResponse({ status: "error", message: "orderId required" }, 400);
+      if (!body.orderId) return jsonResponse({ status: "error", message: "Pick an order." }, 400);
       let pick = null;
       if (!body.preview && body.pick && typeof body.pick === "object" && !Array.isArray(body.pick)) {
         pick = new Map();
@@ -9091,32 +9096,32 @@ async function handleOrdersPost_(context, listBefore = null) {
           const keys = Array.isArray(v) ? v.map(String).filter(x => /^(drop:)?(qr|refresh|fixed:[\w-]{1,60}|graphic:[\w-]{1,60})$/.test(x)).slice(0, 50) : [];
           if (Number.isInteger(Number(k)) && Number(k) > 0 && keys.length) pick.set(Number(k), new Set(keys));
         }
-        if (!pick.size) return jsonResponse({ status: "error", message: "Tick at least one change" }, 400);
+        if (!pick.size) return jsonResponse({ status: "error", message: "Tick at least one change." }, 400);
       }
       let res;
       try { res = await refreshOrderLinesFromCatalog(env.DB, String(body.orderId), !body.preview, pick); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not update the order" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The order wasn't updated." }, 400); }
       if (!body.preview && res.lines.length) audit({ orgId: body.org || null, orderId: String(body.orderId), action: "order.lines_refreshed",
         detail: { lines: res.lines.map(l => ({ itemId: l.itemId, name: l.name, size: l.size, made: l.made, changes: l.changes })) } });
       return jsonResponse({ status: "ok", lines: res.lines, optional: res.optional, applied: !body.preview });
     }
     if (body.action === "makeTransferLine") {
-      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "orderId and itemId required" }, 400);
+      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Pick an order and a line." }, 400);
       const when = actionTime(body);
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       if (when) { const bad = stageTimeError(await getOrderById(env.DB, String(body.orderId)), "manufactured", when.at); if (bad) return jsonResponse({ status: "error", message: bad + "." }, 409); }
       { const locked = await periodGuard(body); if (locked) return locked; }
       let res;
-      // A line that's also embroidered isn't MADE from here — Run Order makes it when its embroidery is
+      // A line that's also embroidered isn't MADE from here — Run order makes it when its embroidery is
       // finished. From here only its transfers are marked applied (migrations/0048).
       if (await lineHasEmbroidery(env.DB, Number(body.itemId))) {
         try { await setTransfersApplied(env.DB, body.orderId, Number(body.itemId), true, when ? when.at : null); }
-        catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not mark the transfers applied" }, 400); }
+        catch (e) { return jsonResponse({ status: "error", message: e.message || "The transfers weren't marked applied." }, 400); }
         audit({ orgId: body.org || null, orderId: body.orderId, action: "order.transfers_applied", detail: { itemId: Number(body.itemId) } });
         return jsonResponse({ status: "ok", applied: true, orderComplete: false });
       }
       try { res = await makeTransferLine(env.DB, body.orderId, Number(body.itemId), when ? when.at : null); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not mark made" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "It wasn't marked made." }, 400); }
       audit({ orgId: body.org || null, orderId: body.orderId, action: "order.transfer_made", detail: { itemId: Number(body.itemId), orderComplete: !!res.orderComplete } });
       return jsonResponse({ status: "ok", orderComplete: !!res.orderComplete });
     }
@@ -9153,9 +9158,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     // ask (stitches for embroidery; colors, locations and reorder for screen print; locations for the rest).
     if (body.action === "priceDecoration") {
       const type = String(body.type || "");
-      if (!DECORATION_KEYS.includes(type)) return jsonResponse({ status: "error", message: "Unknown decoration type: " + type.slice(0, 40) }, 400);
+      if (!DECORATION_KEYS.includes(type)) return jsonResponse({ status: "error", message: "That isn't a decoration type: " + type.slice(0, 40) }, 400);
       const params = body.params === undefined || body.params === null ? {} : body.params;
-      if (typeof params !== "object" || Array.isArray(params)) return jsonResponse({ status: "error", message: "params must be an object" }, 400);
+      if (typeof params !== "object" || Array.isArray(params)) return jsonResponse({ status: "error", message: "The parameters must be an object." }, 400);
       return jsonResponse({ status: "ok", ...priceDecoration(type, params, await getDecorationPricing(env.DB)) });
     }
 
@@ -9175,12 +9180,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     // "Start" on a screen printed, vinyl, DTG or sublimated line (and its undo).
     if (body.action === "setDecorationStarted") {
-      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "orderId and itemId required" }, 400);
+      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Pick an order and a line." }, 400);
       const on = body.on !== false;
       const when = on ? actionTime(body) : null;
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       try { await setDecorationStarted(env.DB, String(body.orderId), Number(body.itemId), on, when ? when.at : null); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not update the line" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The line wasn't updated." }, 400); }
       audit({ orgId: body.org || null, orderId: String(body.orderId), action: on ? "order.decoration_started" : "order.decoration_unstarted", detail: { itemId: Number(body.itemId) } });
       // Time clock (phase 9): Start opens a job entry; its undo voids it (the work didn't start after all).
       await jobTime_(on ? "start" : "stop", { orderId: String(body.orderId), itemId: Number(body.itemId), ...(on ? {} : { voidIt: true }) });
@@ -9189,14 +9194,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     // "Mark made" on such a line: the pieces made and their blanks used — or, on a line that is also embroidered, only its
     // decoration done (the line is made when its embroidery is finished), as makeTransferLine does for transfers.
     if (body.action === "makeDecoratedLine") {
-      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "orderId and itemId required" }, 400);
+      if (!body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Pick an order and a line." }, 400);
       const when = actionTime(body);
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       if (when) { const bad = stageTimeError(await getOrderById(env.DB, String(body.orderId)), "manufactured", when.at); if (bad) return jsonResponse({ status: "error", message: bad + "." }, 409); }
       { const locked = await periodGuard(body); if (locked) return locked; }
       let res;
       try { res = await makeDecoratedLine(env.DB, String(body.orderId), Number(body.itemId), when ? when.at : null); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not mark made" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "It wasn't marked made." }, 400); }
       audit({ orgId: body.org || null, orderId: String(body.orderId), action: "order.decoration_made",
         detail: { itemId: Number(body.itemId), orderComplete: !!res.orderComplete, ...(res.applied ? { applied: true } : {}), ...(res.alreadyDone ? { alreadyDone: true } : {}) } });
       await jobTime_("stop", { orderId: String(body.orderId), itemId: Number(body.itemId) });   // the job's time ends (phase 9)
@@ -9247,7 +9252,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Remove a person or machine from the plan: switched off (active = 0), so nothing that names it breaks.
     if (body.action === "deleteCapacityResource") {
       const id = Number(body.id);
-      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "Pick a person or machine." }, 400);
       const got = await p9Call_(() => deleteCapacityResource(env.DB, id));
       if (got.reply) return got.reply;
       audit({ orgId: null, orderId: null, action: "capacity.resource_removed", detail: { id } });
@@ -9256,7 +9261,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // One day's hours for one person or machine, replacing the usual (minutes; null = back to the usual), with a note.
     if (body.action === "setCapacityException") {
       const resourceId = Number(body.resourceId), day = String(body.day || "");
-      if (!Number.isInteger(resourceId) || resourceId < 1) return jsonResponse({ status: "error", message: "resourceId required" }, 400);
+      if (!Number.isInteger(resourceId) || resourceId < 1) return jsonResponse({ status: "error", message: "Pick a person or machine." }, 400);
       if (!p9Day_(day)) return jsonResponse({ status: "error", message: "Pick the day as YYYY-MM-DD." }, 400);
       const minutes = body.minutes === null || body.minutes === undefined || body.minutes === "" ? null : Number(body.minutes);
       if (minutes !== null && !(Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440)) return jsonResponse({ status: "error", message: "A day's time is 0 to 1,440 minutes." }, 400);
@@ -9305,7 +9310,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // quantity) and Adjust (± with a note). Each is a movement; stock may go below zero (making a piece is never blocked).
     if (body.action === "receiveSupply" || body.action === "countSupply" || body.action === "adjustSupply") {
       const supplyId = Number(body.supplyId);
-      if (!Number.isInteger(supplyId) || supplyId < 1) return jsonResponse({ status: "error", message: "supplyId required" }, 400);
+      if (!Number.isInteger(supplyId) || supplyId < 1) return jsonResponse({ status: "error", message: "Pick a supply." }, 400);
       const when = actionTime(body);
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       const at = when ? when.at : new Date().toISOString(), by = adminActor(request), note = String(body.note || "").trim().slice(0, 500);
@@ -9343,8 +9348,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "listSupplyMovements") {
       const f = {};
-      if (body.supplyId != null && body.supplyId !== "") { f.supplyId = Number(body.supplyId); if (!Number.isInteger(f.supplyId) || f.supplyId < 1) return jsonResponse({ status: "error", message: "supplyId must be a whole number" }, 400); }
-      if (body.orderId != null && body.orderId !== "") { f.orderId = String(body.orderId); if (!ORDER_ID_RE.test(f.orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400); }
+      if (body.supplyId != null && body.supplyId !== "") { f.supplyId = Number(body.supplyId); if (!Number.isInteger(f.supplyId) || f.supplyId < 1) return jsonResponse({ status: "error", message: "Pick a supply from the list." }, 400); }
+      if (body.orderId != null && body.orderId !== "") { f.orderId = String(body.orderId); if (!ORDER_ID_RE.test(f.orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400); }
       if (body.limit != null && body.limit !== "") f.limit = Math.min(200, Math.max(1, Number(body.limit) || 50));
       if (body.before != null && body.before !== "") f.before = body.before;
       const got = await p9Call_(() => listSupplyMovements(env.DB, f));
@@ -9354,7 +9359,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Void a movement: its quantity goes back (a receipt's or a count's too).
     if (body.action === "voidSupplyMovement") {
       const id = Number(body.id);
-      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "Pick a stock entry." }, 400);
       const got = await p9Call_(() => voidSupplyMovement(env.DB, id, adminActor(request)));
       if (got.reply) return got.reply;
       audit({ orgId: null, orderId: null, action: "supply.movement_voided", detail: { id } });
@@ -9367,7 +9372,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", usage: p9List_(got.value, "usage") });
     }
     if (body.action === "saveSupplyUsage") {
-      if (!Array.isArray(body.rows)) return jsonResponse({ status: "error", message: "rows must be a list" }, 400);
+      if (!Array.isArray(body.rows)) return jsonResponse({ status: "error", message: "The rows must be a list." }, 400);
       const got = await p9Call_(() => saveSupplyUsage(env.DB, body.rows));
       if (got.reply) return got.reply;
       const usage = p9List_(got.value && (Array.isArray(got.value) || got.value.usage) ? got.value : await listSupplyUsage(env.DB), "usage");
@@ -9397,7 +9402,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!p9Day_(from) || !p9Day_(to) || to < from) return jsonResponse({ status: "error", message: "Pick the dates as YYYY-MM-DD, the first on or before the last." }, 400);
       if (p9AddDays_(from, 366) < to) return jsonResponse({ status: "error", message: "Up to a year at a time." }, 400);
       const f = { from, to };
-      if (body.userId != null && body.userId !== "") { f.userId = Number(body.userId); if (!Number.isInteger(f.userId) || f.userId < 1) return jsonResponse({ status: "error", message: "userId must be a whole number" }, 400); }
+      if (body.userId != null && body.userId !== "") { f.userId = Number(body.userId); if (!Number.isInteger(f.userId) || f.userId < 1) return jsonResponse({ status: "error", message: "Pick a user from the list." }, 400); }
       const got = await p9Call_(() => body.action === "getTimesheet" ? getTimesheet(env.DB, f) : listTimeEntries(env.DB, f));
       if (got.reply) return got.reply;
       // Timesheets: { from, to, days, people, totals } per person per day; entries: the list itself.
@@ -9415,7 +9420,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "voidTimeEntry") {
       const id = Number(body.id);
-      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "Pick a time entry." }, 400);
       const got = await p9Call_(() => voidTimeEntry(env.DB, id, adminActor(request)));
       if (got.reply) return got.reply;
       audit({ orgId: null, orderId: null, action: "time.entry_voided", detail: { id } });
@@ -9439,9 +9444,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     // No prices or costs.
     if (body.action === "getJobTicket") {
       const orderId = String(body.orderId || "");
-      if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+      if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
       const o = await getOrderById(env.DB, orderId);
-      if (!o || (body.org && String(body.org) !== o.orgId)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+      if (!o || (body.org && String(body.org) !== o.orgId)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
       return jsonResponse({ status: "ok", ticket: await jobTicket_(o) });
     }
 
@@ -9449,25 +9454,25 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "listDigitizingJobs") {
       const orderId = body.orderId ? String(body.orderId) : "";
       const estimateId = body.estimateId === undefined || body.estimateId === null || body.estimateId === "" ? null : Number(body.estimateId);
-      if (estimateId !== null && (!Number.isInteger(estimateId) || estimateId < 1)) return jsonResponse({ status: "error", message: "estimateId must be a whole number" }, 400);
-      if (!orderId && estimateId === null) return jsonResponse({ status: "error", message: "orderId or estimateId required" }, 400);
+      if (estimateId !== null && (!Number.isInteger(estimateId) || estimateId < 1)) return jsonResponse({ status: "error", message: "Pick a quote from the list." }, 400);
+      if (!orderId && estimateId === null) return jsonResponse({ status: "error", message: "Pick an order or a quote." }, 400);
       const filter = orderId ? { orderId } : { estimateId };
       return jsonResponse({ status: "ok", jobs: digitizingFor_(await listDigitizingJobs(env.DB, filter)) });
     }
     if (body.action === "saveDigitizingJob") {
       const j = body.job && typeof body.job === "object" && !Array.isArray(body.job) ? body.job : null;
-      if (!j) return jsonResponse({ status: "error", message: "job required" }, 400);
+      if (!j) return jsonResponse({ status: "error", message: "Enter the job." }, 400);
       const text = (v) => typeof v === "string" ? v.trim() : "";
       const day = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) && !isNaN(Date.parse(v.trim() + "T00:00:00Z")) && new Date(v.trim() + "T00:00:00Z").toISOString().slice(0, 10) === v.trim();
-      if (!text(j.name)) return jsonResponse({ status: "error", message: "Say what was sent (its name)" }, 400);
-      if (text(j.name).length > 200) return jsonResponse({ status: "error", message: "The name is up to 200 characters" }, 400);
-      if (typeof j.vendor === "string" && j.vendor.trim().length > 120) return jsonResponse({ status: "error", message: "The vendor is up to 120 characters" }, 400);
-      if (!day(j.sentAt)) return jsonResponse({ status: "error", message: "Enter the day it was sent (YYYY-MM-DD)" }, 400);
-      if (j.returnedAt != null && j.returnedAt !== "" && !day(j.returnedAt)) return jsonResponse({ status: "error", message: "Enter the day it came back (YYYY-MM-DD) or leave it empty" }, 400);
-      if (day(j.returnedAt) && j.returnedAt.trim() < j.sentAt.trim()) return jsonResponse({ status: "error", message: "It can't come back before it was sent" }, 400);
+      if (!text(j.name)) return jsonResponse({ status: "error", message: "Say what was sent (its name)." }, 400);
+      if (text(j.name).length > 200) return jsonResponse({ status: "error", message: "The name is up to 200 characters." }, 400);
+      if (typeof j.vendor === "string" && j.vendor.trim().length > 120) return jsonResponse({ status: "error", message: "The vendor is up to 120 characters." }, 400);
+      if (!day(j.sentAt)) return jsonResponse({ status: "error", message: "Enter the day it was sent, like 2026-12-31." }, 400);
+      if (j.returnedAt != null && j.returnedAt !== "" && !day(j.returnedAt)) return jsonResponse({ status: "error", message: "Enter the day it came back, like 2026-12-31, or leave it empty." }, 400);
+      if (day(j.returnedAt) && j.returnedAt.trim() < j.sentAt.trim()) return jsonResponse({ status: "error", message: "It can't come back before it was sent." }, 400);
       if (j.costCents !== undefined && j.costCents !== null && j.costCents !== "" && (!Number.isInteger(Number(j.costCents)) || Number(j.costCents) < 0 || Number(j.costCents) > 100000000))
-        return jsonResponse({ status: "error", message: "The cost is whole cents from $0 to $1,000,000" }, 400);
-      if (j.orderId && !(await getOrderById(env.DB, String(j.orderId)))) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+        return jsonResponse({ status: "error", message: "The cost is whole cents from $0 to $1,000,000." }, 400);
+      if (j.orderId && !(await getOrderById(env.DB, String(j.orderId)))) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
       // Recording the cost as an expense is an expense: it needs Expenses (Edit) and Bookkeeping, and a closed month refuses it.
       const wantsExpense = j.recordExpense === true && Number(j.costCents) > 0;
       if (wantsExpense) {
@@ -9488,7 +9493,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "deleteDigitizingJob") {
       const id = Number(body.id);
-      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!Number.isInteger(id) || id < 1) return jsonResponse({ status: "error", message: "Pick a digitizing job." }, 400);
       try { await deleteDigitizingJob(env.DB, id); }
       catch (e) {
         if (e && (e.userFacing || e.message === "Delete its expense first")) return jsonResponse({ status: "error", message: e.message }, 409);
@@ -9499,23 +9504,23 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "listDesigns") {
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       return jsonResponse({ status: "ok", designs: await listDesigns(env.DB, body.org) });
     }
 
     if (body.action === "getDesign") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a design." }, 400);
       const design = await getDesign(env.DB, id);
-      if (!design) return jsonResponse({ status: "error", message: "Design not found" }, 404);
+      if (!design) return jsonResponse({ status: "error", message: "That design wasn't found." }, 404);
       const versions = await listDesignVersions(env.DB, id);
       return jsonResponse({ status: "ok", design, versions });
     }
 
     if (body.action === "saveDesign") {
       const d = body.design || {};
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
-      if (!String(d.name || "").trim()) return jsonResponse({ status: "error", message: "Name is required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
+      if (!String(d.name || "").trim()) return jsonResponse({ status: "error", message: "Enter a name." }, 400);
       const before = d.id ? await getDesign(env.DB, d.id) : null;
       let id;
       try { id = await saveDesign(env.DB, body.org, d); }
@@ -9530,7 +9535,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "deleteDesign") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a design." }, 400);
       let gone;
       try { gone = await deleteDesign(env.DB, id); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
@@ -9539,7 +9544,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "setProductDesign") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       await setProductDesign(env.DB, body.org, body.productId, body.designId || null);
       return jsonResponse({ status: "ok" });
     }
@@ -9551,17 +9556,17 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // "Ready to decorate": each product's linked blank, free stock per color + size (the Products list).
     if (body.action === "getBlankReadyCounts") {
-      if (!body.org) return jsonResponse({ status: "error", message: "Missing org" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       return jsonResponse({ status: "ok", ready: await getBlankReadyByOrg(env.DB, body.org) });
     }
 
     // A product's designs in run order, one MAIN (migrations/0032).
     if (body.action === "listProductDesigns") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       return jsonResponse({ status: "ok", designs: await listProductDesigns(env.DB, body.org, body.productId) });
     }
     if (body.action === "setProductDesigns") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Missing org or productId" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       const before = await listProductDesigns(env.DB, body.org, body.productId);
       try { await setProductDesigns(env.DB, body.org, body.productId, body.designs); }
       catch (e) { return jsonResponse({ status: "error", message: e.message }, 400); }
@@ -9575,16 +9580,16 @@ async function handleOrdersPost_(context, listBefore = null) {
     // The order-specific design for a typed-in-personalization line (migrations/0032).
     if (body.action === "getOrderItemDesigns") {
       const itemId = Number(body.itemId);
-      if (!itemId) return jsonResponse({ status: "error", message: "itemId required" }, 400);
+      if (!itemId) return jsonResponse({ status: "error", message: "Pick a line." }, 400);
       return jsonResponse({ status: "ok", designs: await listOrderItemDesigns(env.DB, itemId) });
     }
     if (body.action === "saveOrderItemDesign") {
       const itemId = Number(body.itemId);
-      if (!itemId) return jsonResponse({ status: "error", message: "itemId required" }, 400);
-      if (!/^order-files\/\d+\/[a-z0-9]{1,32}\.[a-z0-9]{1,10}$/.test(String(body.machineFileKey || ""))) return jsonResponse({ status: "error", message: "Machine file required" }, 400);
-      if (body.designFileKey && !/^order-files\/\d+\/[a-z0-9]{1,32}\.[a-z0-9]{1,10}$/.test(String(body.designFileKey))) return jsonResponse({ status: "error", message: "Invalid design file" }, 400);
+      if (!itemId) return jsonResponse({ status: "error", message: "Pick a line." }, 400);
+      if (!/^order-files\/\d+\/[a-z0-9]{1,32}\.[a-z0-9]{1,10}$/.test(String(body.machineFileKey || ""))) return jsonResponse({ status: "error", message: "Pick a machine file." }, 400);
+      if (body.designFileKey && !/^order-files\/\d+\/[a-z0-9]{1,32}\.[a-z0-9]{1,10}$/.test(String(body.designFileKey))) return jsonResponse({ status: "error", message: "That design file isn't valid." }, 400);
       const item = await getOrderItemById(env.DB, itemId);
-      if (!item) return jsonResponse({ status: "error", message: "Line item not found" }, 404);
+      if (!item) return jsonResponse({ status: "error", message: "That line wasn't found." }, 404);
       // Which location of the line it's for (migrations/0055): one carrying the customer's own stitched
       // design, or '' for the line's one design (a typed-in name).
       const location = body.location == null ? "" : String(body.location);
@@ -9601,29 +9606,29 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Only the machine file is required: the editable design file is optional (not every shop has it).
     if (body.action === "saveDesignVersion") {
       const designId = Number(body.designId);
-      if (!designId) return jsonResponse({ status: "error", message: "designId required" }, 400);
-      if (!String(body.machineFileKey || "").trim()) return jsonResponse({ status: "error", message: "Machine file required" }, 400);
+      if (!designId) return jsonResponse({ status: "error", message: "Pick a design." }, 400);
+      if (!String(body.machineFileKey || "").trim()) return jsonResponse({ status: "error", message: "Pick a machine file." }, 400);
       const id = await addDesignVersion(env.DB, designId, body);
       return jsonResponse({ status: "ok", id });
     }
 
     if (body.action === "updateDesignVersionColors") {
       const versionId = Number(body.versionId);
-      if (!versionId) return jsonResponse({ status: "error", message: "versionId required" }, 400);
+      if (!versionId) return jsonResponse({ status: "error", message: "Pick a design version." }, 400);
       await updateDesignVersionThreads(env.DB, versionId, Array.isArray(body.threadColors) ? body.threadColors : []);
       return jsonResponse({ status: "ok" });
     }
 
     if (body.action === "getOrderItemFiles") {
       const itemId = Number(body.itemId);
-      if (!itemId) return jsonResponse({ status: "error", message: "itemId required" }, 400);
+      if (!itemId) return jsonResponse({ status: "error", message: "Pick a line." }, 400);
       return jsonResponse({ status: "ok", files: await getOrderItemFiles(env.DB, itemId) });
     }
 
     if (body.action === "saveOrderItemFile") {
       const itemId = Number(body.itemId);
-      if (!itemId) return jsonResponse({ status: "error", message: "itemId required" }, 400);
-      if (!String(body.fileKey || "").trim()) return jsonResponse({ status: "error", message: "fileKey required" }, 400);
+      if (!itemId) return jsonResponse({ status: "error", message: "Pick a line." }, 400);
+      if (!String(body.fileKey || "").trim()) return jsonResponse({ status: "error", message: "Pick a file." }, 400);
       // A file added here is the shop's; only placing an order records a customer's (migrations/0054).
       const id = await addOrderItemFile(env.DB, itemId, { ...body, uploadedBy: "admin" });
       return jsonResponse({ status: "ok", id });
@@ -9631,7 +9636,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "deleteOrderItemFile") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a file." }, 400);
       // The customer's own design is what the line is made from (its copy of its options names it), so it stays.
       const f = await env.DB.prepare("SELECT uploadedBy FROM order_item_files WHERE id=?").bind(id).first();
       if (f && f.uploadedBy === "customer") return jsonResponse({ status: "error", message: "The customer's own design can't be deleted — it's what this item is made from." }, 409);
@@ -9646,37 +9651,37 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "getMachine") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a machine." }, 400);
       const machine = await getMachine(env.DB, id);
-      if (!machine) return jsonResponse({ status: "error", message: "Machine not found" }, 404);
+      if (!machine) return jsonResponse({ status: "error", message: "That machine wasn't found." }, 404);
       return jsonResponse({ status: "ok", machine });
     }
 
     if (body.action === "saveMachine") {
       const m = body.machine || {};
-      if (!String(m.name || "").trim()) return jsonResponse({ status: "error", message: "Name is required" }, 400);
-      if (!m.needleCount || Number(m.needleCount) <= 0) return jsonResponse({ status: "error", message: "Needle count must be a positive number" }, 400);
+      if (!String(m.name || "").trim()) return jsonResponse({ status: "error", message: "Enter a name." }, 400);
+      if (!m.needleCount || Number(m.needleCount) <= 0) return jsonResponse({ status: "error", message: "The needle count must be more than 0." }, 400);
       const id = await saveMachine(env.DB, m);
       return jsonResponse({ status: "ok", id });
     }
 
     if (body.action === "deleteMachine") {
       const id = Number(body.id);
-      if (!id) return jsonResponse({ status: "error", message: "id required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a machine." }, 400);
       await deleteMachine(env.DB, id);
       return jsonResponse({ status: "ok" });
     }
 
     if (body.action === "setMachineHoop") {
       const machineId = Number(body.machineId);
-      if (!machineId) return jsonResponse({ status: "error", message: "machineId required" }, 400);
+      if (!machineId) return jsonResponse({ status: "error", message: "Pick a machine." }, 400);
       await setMachineHoop(env.DB, machineId, body.hoopId ?? null);
       return jsonResponse({ status: "ok" });
     }
 
     if (body.action === "setMachineNeedle") {
       const machineId = Number(body.machineId), needle = Number(body.needle);
-      if (!machineId || !needle) return jsonResponse({ status: "error", message: "machineId and needle required" }, 400);
+      if (!machineId || !needle) return jsonResponse({ status: "error", message: "Pick a machine and a needle." }, 400);
       await setMachineNeedle(env.DB, machineId, needle, body.threadId ?? null);
       return jsonResponse({ status: "ok" });
     }
@@ -9705,10 +9710,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     // colour, so the operator maintains the loadout on the Machines screen and readiness matches
     // colours to whatever needles actually carry them.
     if (body.action === "markManufacturedOnMachine") {
-      if (!body.org || !body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Missing org, orderId or itemId" }, 400);
+      if (!body.org || !body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Pick a shop, an order and a line." }, 400);
       let res;
       try { res = await markItemPieceManufactured(env.DB, body.orderId, Number(body.itemId)); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not mark manufactured" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "It wasn't marked manufactured." }, 400); }
       audit({ orgId: body.org, orderId: body.orderId, action: "order.piece_manufactured",
         detail: { itemId: Number(body.itemId), orderComplete: !!res.orderComplete } });
       const machineId = Number(body.machineId) || 0;
@@ -9731,7 +9736,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "saveAbortReason") {
       const r = body.reason || {};
-      if (!String(r.label || "").trim()) return jsonResponse({ status: "error", message: "Label is required" }, 400);
+      if (!String(r.label || "").trim()) return jsonResponse({ status: "error", message: "Enter a label." }, 400);
       if (r.id) await updateAbortReason(env.DB, r.id, r); else await createAbortReason(env.DB, r);
       audit({ orgId: null, orderId: null, action: "abort_reason." + (r.id ? "updated" : "created"), detail: { label: r.label } });
       return jsonResponse({ status: "ok", reasons: await listAbortReasons(env.DB) });
@@ -9745,11 +9750,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", activeRuns: await listActiveRuns(env.DB) });
     }
     if (body.action === "startRun") {
-      if (!body.org || !body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Missing org, orderId or itemId" }, 400);
+      if (!body.org || !body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Pick a shop, an order and a line." }, 400);
       let started;
       try { started = await startHooping(env.DB, { orgId: body.org, orderId: body.orderId, itemId: Number(body.itemId), machineId: body.machineId,
         pieceNo: body.pieceNo, stepNo: body.stepNo, hoopId: body.hoopId }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not start the job" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The job didn't start." }, 400); }
       const runId = typeof started === "number" ? started : started.runId;
       audit({ orgId: body.org, orderId: body.orderId, action: "run.started", detail: { runId, itemId: Number(body.itemId), machineId: body.machineId ?? null,
         pieceNo: started.pieceNo ?? null, stepNo: started.stepNo ?? null } });
@@ -9758,17 +9763,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     // What the finish prompt shows first: this run's start, and the design's usual time on this machine.
     if (body.action === "getRunStats") {
-      if (!body.runId) return jsonResponse({ status: "error", message: "Missing runId" }, 400);
+      if (!body.runId) return jsonResponse({ status: "error", message: "Pick a run." }, 400);
       try { return jsonResponse({ status: "ok", stats: await getRunStats(env.DB, Number(body.runId)), issueKinds: RUN_ISSUE_KINDS }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Run not found" }, 404); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "That run wasn't found." }, 404); }
     }
     if (body.action === "completeRun") {
-      if (!body.runId) return jsonResponse({ status: "error", message: "Missing runId" }, 400);
+      if (!body.runId) return jsonResponse({ status: "error", message: "Pick a run." }, 400);
       let res;
       // issues / issueNote / finishedAt come from the finish prompt (migrations/0046); all optional.
       try { res = await completeProductionRun(env.DB, Number(body.runId), { issues: body.issues, issueNote: body.issueNote, finishedAt: body.finishedAt,
         readStitches: stitchReader_(env), actor: adminActor(request) }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not finish the job" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The job wasn't finished." }, 400); }
       audit({ orgId: body.org || null, orderId: body.orderId || null, action: "run.completed", detail: { runId: Number(body.runId),
         pieceNo: res.pieceNo ?? null, stepNo: res.stepNo ?? null, pieceComplete: !!res.pieceComplete, orderComplete: !!res.orderComplete,
         ...(Object.keys(res.issues || {}).length ? { issues: res.issues } : {}), ...(res.issueNote ? { issueNote: res.issueNote } : {}),
@@ -9779,7 +9784,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     // "Mark done (no timing)" for one hooping of one piece (pieceNo omitted = a new piece).
     if (body.action === "markHoopingDone") {
-      if (!body.org || !body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Missing org, orderId or itemId" }, 400);
+      if (!body.org || !body.orderId || !body.itemId) return jsonResponse({ status: "error", message: "Pick a shop, an order and a line." }, 400);
       // When it was done (untimed — default now): it has to fit the order's dates, and may finish the order.
       const when = actionTime(body);
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
@@ -9788,7 +9793,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       let res;
       try { res = await markHoopingDone(env.DB, { orgId: body.org, orderId: body.orderId, itemId: Number(body.itemId), machineId: body.machineId,
         pieceNo: body.pieceNo, stepNo: body.stepNo, hoopId: body.hoopId, readStitches: stitchReader_(env), actor: adminActor(request), at: when ? when.at : null }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not mark it done" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "It wasn't marked done." }, 400); }
       audit({ orgId: body.org, orderId: body.orderId, action: "run.hooping_marked_done", detail: { itemId: Number(body.itemId),
         pieceNo: res.pieceNo, stepNo: res.stepNo, pieceComplete: !!res.pieceComplete, orderComplete: !!res.orderComplete, machineId: body.machineId ?? null,
         ...(res.counted ? { stitches: res.counted.stitches, seconds: res.counted.seconds, estimated: res.counted.estimated } : {}) } });
@@ -9796,14 +9801,14 @@ async function handleOrdersPost_(context, listBefore = null) {
         counted: res.counted || null });
     }
     if (body.action === "abortRun") {
-      if (!body.runId) return jsonResponse({ status: "error", message: "Missing runId" }, 400);
+      if (!body.runId) return jsonResponse({ status: "error", message: "Pick a run." }, 400);
       // How many stitches it got through (optional, migrations/0071): blank = none.
       const hasStitches = body.stitchesRun !== undefined && body.stitchesRun !== null && body.stitchesRun !== "";
-      if (hasStitches && cleanStitchCount(body.stitchesRun) == null) return jsonResponse({ status: "error", message: "Stitches run must be a whole number" }, 400);
+      if (hasStitches && cleanStitchCount(body.stitchesRun) == null) return jsonResponse({ status: "error", message: "The stitches run must be a whole number." }, 400);
       let res;
       try { res = await abortProductionRun(env.DB, Number(body.runId), { abortReasonId: body.abortReasonId, abortNote: body.abortNote,
         stitchesRun: hasStitches ? body.stitchesRun : null, actor: adminActor(request) }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message || "Could not abort the job" }, 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message || "The job wasn't aborted." }, 400); }
       audit({ orgId: body.org || null, orderId: body.orderId || null, action: "run.aborted", detail: { runId: Number(body.runId), abortReasonId: body.abortReasonId ?? null, abortNote: body.abortNote || "",
         ...(res && res.counted ? { stitches: res.counted.stitches, seconds: res.counted.seconds } : {}) } });
       await jobTime_("stop", { runId: Number(body.runId) });   // time spent counts, even on an aborted run (phase 9)
@@ -9813,10 +9818,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     // A reading typed from the machine's display (and optionally its run hours).
     if (body.action === "setMachineStitchCount") {
       const machineId = Number(body.machineId);
-      if (!machineId) return jsonResponse({ status: "error", message: "machineId required" }, 400);
+      if (!machineId) return jsonResponse({ status: "error", message: "Pick a machine." }, 400);
       let r;
       try { r = await setMachineStitchCount(env.DB, machineId, { reading: body.reading, runHours: body.runHours, note: body.note, actor: adminActor(request) }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found/i.test(e.message) ? 404 : 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found|wasn't found/i.test(e.message) ? 404 : 400); }
       audit({ orgId: null, orderId: null, action: "machine.counter_reading", detail: { machineId, from: r.before, to: { stitchCount: r.stitchCount, runSeconds: r.runSeconds }, note: body.note || "" } });
       return withList_({ status: "ok", ...r }, "machines", "machines");
     }
@@ -9827,7 +9832,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const t = body.task || {};
       let id;
       try { id = await saveMaintenanceTask(env.DB, t); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found/i.test(e.message) ? 404 : 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found|wasn't found/i.test(e.message) ? 404 : 400); }
       audit({ orgId: null, orderId: null, action: "machine.maintenance_task_saved", detail: { id, machineId: t.machineId ?? null, name: t.name || "",
         everyHours: t.everyHours ?? null, everyStitches: t.everyStitches ?? null, active: t.active !== false, created: !t.id } });
       return withList_({ status: "ok", id }, "machines", "machines");
@@ -9842,7 +9847,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "recordMaintenance") {
       let r;
       try { r = await recordMaintenance(env.DB, { machineId: body.machineId, taskId: body.taskId, name: body.name, note: body.note, doneAt: body.doneAt, actor: adminActor(request) }); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found/i.test(e.message) ? 404 : 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found|wasn't found/i.test(e.message) ? 404 : 400); }
       audit({ orgId: null, orderId: null, action: "machine.maintenance_done", detail: { machineId: Number(body.machineId), taskId: body.taskId ? Number(body.taskId) : null,
         task: r.taskName, doneAt: r.doneAt, stitchCountAt: r.stitchCountAt, runSecondsAt: r.runSecondsAt, note: body.note || "" } });
       return withList_({ status: "ok", entry: r }, "machines", "machines");
@@ -9854,17 +9859,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     // A stitch count typed in for a design version (or an order design, `kind: "order"`) whose file can't be read.
     if (body.action === "setDesignVersionStitches") {
       const id = Number(body.versionId);
-      if (!id) return jsonResponse({ status: "error", message: "versionId required" }, 400);
+      if (!id) return jsonResponse({ status: "error", message: "Pick a design version." }, 400);
       let r;
       try { r = await setDesignStitchCount(env.DB, body.kind === "order" ? "order_item_designs" : "design_versions", id, body.stitchCount); }
-      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found/i.test(e.message) ? 404 : 400); }
+      catch (e) { return jsonResponse({ status: "error", message: e.message }, /not found|wasn't found/i.test(e.message) ? 404 : 400); }
       audit({ orgId: body.org || null, orderId: null, action: "design.stitch_count_set", detail: { versionId: id, kind: body.kind === "order" ? "order" : "version", ...r } });
       return jsonResponse({ status: "ok", stitchCount: r.to });
     }
     // Reads the stitch count of every design file that has none yet (DST / DSB), a batch at a time.
     if (body.action === "fillDesignStitchCounts") {
       const read = stitchReader_(env);
-      if (!read) return jsonResponse({ status: "error", message: "The designs bucket isn't set up here" }, 503);
+      if (!read) return jsonResponse({ status: "error", message: "The designs bucket isn't set up here." }, 503);
       const todo = await listDesignsMissingStitches(env.DB, 40);
       let filled = 0, unreadable = 0;
       for (const d of todo) {
@@ -9884,9 +9889,9 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "importThreadChart") {
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 5000) : [];
-      if (!rows.length) return jsonResponse({ status: "error", message: "No rows to import" }, 400);
+      if (!rows.length) return jsonResponse({ status: "error", message: "There are no rows to import." }, 400);
       for (const r of rows) {
-        if (r.colorHex && !/^[0-9a-fA-F]{6}$/.test(r.colorHex)) return jsonResponse({ status: "error", message: `Invalid color for ${r.brand || "?"} ${r.code || "?"}` }, 400);
+        if (r.colorHex && !/^[0-9a-fA-F]{6}$/.test(r.colorHex)) return jsonResponse({ status: "error", message: `The color for ${r.brand || "?"} ${r.code || "?"} must be a 6-digit hex code, like FF0000.` }, 400);
       }
       const result = await importThreadChart(env.DB, rows);
       audit({ orgId: null, orderId: null, action: "threads.imported", detail: { count: rows.length, created: result.created, updated: result.updated } });
@@ -9902,8 +9907,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       // one go — the same flow as Reconcile → Create… → Blank purchase.
       const bad = (message) => jsonResponse({ status: "error", message }, 400);
       const date = String(body.receivedAt || "");
-      if (!isRealDay(date)) return bad("Date must be YYYY-MM-DD");
-      if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future");
+      if (!isRealDay(date)) return bad("Enter a date like 2026-12-31.");
+      if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future.");
       const paidPersonally = body.paidPersonally === true;
       // Without Bookkeeping there are no accounts to pay from, and the R&D / personal parts (an
       // expense and an owner draw) can't be recorded: the order is received as stock only.
@@ -9914,17 +9919,17 @@ async function handleOrdersPost_(context, listBefore = null) {
       let accountId = null;
       if (!paidPersonally && (books || body.accountId)) {
         const acct = body.accountId ? await getAccount(env.DB, body.accountId) : null;
-        if (!acct || !acct.active) return bad("Choose what it was paid from");
+        if (!acct || !acct.active) return bad("Choose what it was paid from.");
         accountId = acct.id;
       }
       if (body.receiptKey && !/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(String(body.receiptKey))) {
-        return bad("Invalid receipt reference");
+        return bad("That receipt isn't valid.");
       }
       const plan = await planBlankOrder_(body);
       if (plan.error) return bad(plan.error);
-      if (!plan.groups.length && !plan.rdTotal && !(plan.personalTotal && !paidPersonally)) return bad("Nothing to record — enter blanks or an R&D part");
+      if (!plan.groups.length && !plan.rdTotal && !(plan.personalTotal && !paidPersonally)) return bad("There's nothing to record. Enter blanks or an R&D part.");
       if (body.orderTotal != null && body.orderTotal !== "" && Math.round(Number(body.orderTotal) * 100) !== plan.totalCents) {
-        return bad(`The parts add up to $${(plan.totalCents / 100).toFixed(2)}, but the order total is $${Number(body.orderTotal).toFixed(2)}`);
+        return bad(`The parts add up to $${(plan.totalCents / 100).toFixed(2)}, but the order total is $${Number(body.orderTotal).toFixed(2)}.`);
       }
       // Recorded once per Save of the form (requestKeyOf): the same request again — a retry after a dropped answer,
       // or after a failure part-way — writes only what is missing, and is answered like the first.
@@ -9938,9 +9943,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "receiveBlanks") {
       const blankId = Number(body.blankId);
       const lines = Array.isArray(body.lines) ? body.lines.filter(l => Number(l.qty) > 0) : [];
-      if (!blankId || !lines.length) return jsonResponse({ status: "error", message: "Enter a quantity for at least one size" }, 400);
+      if (!blankId || !lines.length) return jsonResponse({ status: "error", message: "Enter a quantity for at least one size." }, 400);
       if (lines.some(l => !(Number(l.unitCost) >= 0) || !Number.isInteger(Number(l.qty)) || Number(l.qty) > 10000)) {
-        return jsonResponse({ status: "error", message: "Quantities must be whole numbers and costs zero or more" }, 400);
+        return jsonResponse({ status: "error", message: "Quantities must be whole numbers and costs zero or more." }, 400);
       }
       const receivedAt = body.receivedAt && isRealDay(body.receivedAt) ? body.receivedAt + "T12:00:00.000Z" : undefined;
       const vendor = String(body.vendor || "").trim(), vendorRef = String(body.vendorRef || "").trim();
@@ -9949,13 +9954,13 @@ async function handleOrdersPost_(context, listBefore = null) {
       let accountId = null;
       if (!paidPersonally && body.accountId) {
         const acct = await getAccount(env.DB, body.accountId);
-        if (!acct || !acct.active) return jsonResponse({ status: "error", message: "Choose an active account" }, 400);
+        if (!acct || !acct.active) return jsonResponse({ status: "error", message: "Choose an active account." }, 400);
         accountId = acct.id;
       }
       // Shipping & other costs are added to the blanks' cost (landed cost),
       // spread over the sizes by value.
       const extraCost = Number(body.extraCost || 0);
-      if (!(extraCost >= 0) || extraCost > 100000) return jsonResponse({ status: "error", message: "Shipping & other costs must be zero or more" }, 400);
+      if (!(extraCost >= 0) || extraCost > 100000) return jsonResponse({ status: "error", message: "Shipping & other costs must be zero or more." }, 400);
       const landed = extraCost > 0
         ? landedCostLines(lines.map(l => ({ color: l.color || "", size: l.size, qty: Number(l.qty), cents: Number(l.qty) * Math.round(Number(l.unitCost) * 100) })), Math.round(extraCost * 100))
         : lines;
@@ -9970,17 +9975,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "writeOffBlanks") {
       const locked = await periodGuard(body); if (locked) return locked;
       const blankId = Number(body.blankId), qty = Number(body.qty), size = String(body.size || "");
-      if (!blankId || !Number.isInteger(qty) || qty <= 0) return jsonResponse({ status: "error", message: "Enter how many to write off" }, 400);
+      if (!blankId || !Number.isInteger(qty) || qty <= 0) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
       // Omitted color falls back to the blank's legacy scalar color (single-color blanks).
       const color = body.color != null ? String(body.color)
         : ((await env.DB.prepare("SELECT color FROM blanks WHERE id=?").bind(blankId).first()) || {}).color || "";
       const sizeRow = await env.DB.prepare("SELECT quantity FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(blankId, color, size).first();
-      if (!sizeRow) return jsonResponse({ status: "error", message: "Choose a size on file for this blank" }, 400);
-      if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: `Only ${sizeRow.quantity} on hand in that size` }, 400);
+      if (!sizeRow) return jsonResponse({ status: "error", message: "Choose a size on file for this blank." }, 400);
+      if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: `There are only ${sizeRow.quantity} on hand in that size.` }, 400);
       let occurredAt;
       if (body.occurredAt) {
-        if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Date must be YYYY-MM-DD" }, 400);
-        if (body.occurredAt > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "The date can't be in the future" }, 400);
+        if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
+        if (body.occurredAt > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "The date can't be in the future." }, 400);
         occurredAt = body.occurredAt + "T12:00:00.000Z";
       }
       const note = String(body.note || "Write-off").trim().slice(0, 300);
@@ -9999,10 +10004,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     // still apply, in one batch, with one audit entry for the group.
     if (body.action === "countBlankStock") {
       const rows = Array.isArray(body.rows) ? body.rows : [];
-      if (!rows.length) return jsonResponse({ status: "error", message: "Nothing to correct" }, 400);
-      if (rows.length > COUNT_ROWS_MAX) return jsonResponse({ status: "error", message: `Too many rows at once (max ${COUNT_ROWS_MAX})` }, 400);
+      if (!rows.length) return jsonResponse({ status: "error", message: "There's nothing to correct." }, 400);
+      if (rows.length > COUNT_ROWS_MAX) return jsonResponse({ status: "error", message: `That's too many rows at once. Send up to ${COUNT_ROWS_MAX}.` }, 400);
       if (rows.some(r => !r || !Number(r.blankId) || !Number.isInteger(Number(r.counted)) || Number(r.counted) < 0))
-        return jsonResponse({ status: "error", message: "Enter a whole count of 0 or more on every row" }, 400);
+        return jsonResponse({ status: "error", message: "Enter a whole count of 0 or more on every row." }, 400);
       const when = actionTime(body);
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       { const locked = await periodGuard(body); if (locked) return locked; }
@@ -10020,10 +10025,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "voidInventoryMovement") {
       const locked = await periodGuard(body); if (locked) return locked;
       const movementId = Number(body.movementId);
-      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "Invalid movement ID" }, 400);
+      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "That stock entry isn't valid." }, 400);
       const mv = await getInventoryMovementById(env.DB, movementId);
-      if (!mv) return jsonResponse({ status: "error", message: "Entry not found" }, 404);
-      if (mv.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided" }, 400);
+      if (!mv) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
+      if (mv.voidedAt) return jsonResponse({ status: "error", message: "That entry is already voided." }, 400);
       if (!["purchase", "adjust", "writeoff"].includes(mv.kind)) {
         return jsonResponse({ status: "error", message: "This entry was generated automatically (from an order) and can't be voided here — fix the order instead." }, 400);
       }
@@ -10039,9 +10044,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "restoreInventoryMovement") {
       const locked = await periodGuard(body); if (locked) return locked;
       const movementId = Number(body.movementId);
-      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "Invalid movement ID" }, 400);
+      if (!movementId || !Number.isInteger(movementId)) return jsonResponse({ status: "error", message: "That stock entry isn't valid." }, 400);
       const mv = await getInventoryMovementById(env.DB, movementId);
-      if (!mv) return jsonResponse({ status: "error", message: "Entry not found" }, 404);
+      if (!mv) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
       const blocker = await getInventoryRestoreBlocker(env.DB, mv);
       if (blocker) return jsonResponse({ status: "error", message: blocker }, mv.voidedAt ? 409 : 400);
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "inventory.movement_restored",
@@ -10062,10 +10067,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "applyBlankCatchUp") {
       const ids = Array.isArray(body.itemIds) ? body.itemIds.map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 1000) : [];
-      if (!ids.length) return jsonResponse({ status: "error", message: "Tick at least one order line" }, 400);
+      if (!ids.length) return jsonResponse({ status: "error", message: "Tick at least one order line." }, 400);
       const plan = await planBlankCatchUp(env.DB);
       const chosen = plan.lines.filter(l => ids.includes(l.itemId));
-      if (!chosen.length) return jsonResponse({ status: "error", message: "Nothing to apply — those lines were already done or no longer qualify" }, 400);
+      if (!chosen.length) return jsonResponse({ status: "error", message: "There's nothing to apply. Those lines were already done or no longer qualify." }, 400);
       for (const m of [...new Set(chosen.map(l => String(l.useDate).slice(0, 7)))]) {
         if (await isMonthClosed(env.DB, m)) {
           const label = new Date(m + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -10094,7 +10099,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           }
           ids = [...pick.keys()];
         } else ids = Array.isArray(body.itemIds) ? body.itemIds.map(Number).filter(posInt).slice(0, 1000) : [];
-        if (!ids.length) return jsonResponse({ status: "error", message: "Tick at least one order line" }, 400);
+        if (!ids.length) return jsonResponse({ status: "error", message: "Tick at least one order line." }, 400);
       }
       const plan = await planTransferCatchUp(env.DB, ids, pick);
       const money = (c) => c / 100;
@@ -10102,7 +10107,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         lines: plan.lines.map(l => ({ ...l, cost: money(l.costCents), uses: l.uses.map(u => ({ ...u, unitCost: money(u.unitCostCents) })) })),
         totalUnits: plan.totalUnits, total: money(plan.totalCents), shortLines: plan.shortLines,
         recostLines: plan.recostLines, recostTotal: money(plan.recostCents), skippedClosed: plan.skippedClosed, skippedFinished: plan.skippedFinished }, "inventory.transfers", "catchUp"));
-      if (!plan.lines.length) return jsonResponse({ status: "error", message: "Nothing to apply — those lines were already done or no longer qualify" }, 400);
+      if (!plan.lines.length) return jsonResponse({ status: "error", message: "There's nothing to apply. Those lines were already done or no longer qualify." }, 400);
       const locked = plan.lines.find(l => l.locked);
       if (locked) {
         const label = new Date(monthOf(locked.useDate) + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -10119,7 +10124,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "getInventoryReport") {
       const dateFrom = String(body.dateFrom || ""), dateTo = String(body.dateTo || "");
       if (!isRealDay(dateFrom) || !isRealDay(dateTo)) {
-        return jsonResponse({ status: "error", message: "Invalid date range — expected YYYY-MM-DD" }, 400);
+        return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
       }
       // Beginning inventory = end of the day before dateFrom; ending = end of dateTo (the business's days).
       const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
@@ -10173,14 +10178,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "getBlankLinks") {
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       const links = await getBlankLinks(env.DB, body.org);
       return jsonResponse({ status: "ok", links });
     }
 
     if (body.action === "setBlankLink") {
       const { org, productId, productColor, productSize, blankId, blankColor, blankSize } = body;
-      if (!org || !productId || !blankId) return jsonResponse({ status: "error", message: "org, productId, blankId required" }, 400);
+      if (!org || !productId || !blankId) return jsonResponse({ status: "error", message: "Pick a shop, a product and a blank." }, 400);
       // MAP (migrations/0070): a link may not put one of the product's prices below the blank's minimum advertised
       // price. Compared before / after, so a size that was already below MAP doesn't block linking another one.
       const mapCheck = async () => {
@@ -10208,7 +10213,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // the product's links back exactly as they were and is refused.
     if (body.action === "saveBlankLinks") {
       const org = String(body.org || ""), productId = String(body.productId || "");
-      if (!org || !productId) return jsonResponse({ status: "error", message: "org, productId required" }, 400);
+      if (!org || !productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       const set = Array.isArray(body.set) ? body.set : [], remove = Array.isArray(body.remove) ? body.remove : [];
       if (set.length + remove.length > 5000) return jsonResponse({ status: "error", message: "Too many links in one save." }, 400);
       const clean = (l) => ({ productColor: String((l && l.productColor) || "").slice(0, 80), productSize: String((l && l.productSize) || "").slice(0, 20),
@@ -10240,7 +10245,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "deleteBlankLink") {
       const { org, productId, productColor, productSize } = body;
-      if (!org || !productId) return jsonResponse({ status: "error", message: "org, productId required" }, 400);
+      if (!org || !productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       await deleteBlankLink(env.DB, org, productId, String(productColor || ""), productSize || "");
       return jsonResponse({ status: "ok" });
     }
@@ -10248,7 +10253,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "mergeBlanks") {
       const targetId = Number(body.targetId);
       const sourceIds = Array.isArray(body.sourceIds) ? body.sourceIds.map(Number).filter(Boolean) : [];
-      if (!targetId || !sourceIds.length) return jsonResponse({ status: "error", message: "Pick a target blank and at least one to merge in" }, 400);
+      if (!targetId || !sourceIds.length) return jsonResponse({ status: "error", message: "Pick a target blank and at least one to merge in." }, 400);
       const before = await getAllBlanks(env.DB, { includeArchived: true });
       const names = before.filter(b => sourceIds.includes(b.id)).map(b => b.name || b.brand);
       const result = await mergeBlanks(env.DB, { targetId, sourceIds });
@@ -10260,7 +10265,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // and with a productId that product's full picture for the Stock window (getFinishedStock). The pieces set aside
     // are read once for both.
     if (body.action === "getReadyToShip") {
-      if (!body.org) return jsonResponse({ status: "error", message: "org required" }, 400);
+      if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       const held = await getFinishedSetAside(env.DB, body.org);
       const stock = await getReadyToShipByOrg(env.DB, body.org, { held });
       const finished = body.productId ? await getFinishedStock(env.DB, body.org, String(body.productId), { held }) : undefined;
@@ -10272,8 +10277,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "setReadyToShipQty") {
       const combo = stockComboArgs_(body); if (combo.error) return jsonResponse({ status: "error", message: combo.error }, 400);
       const { org, productId, size, quantity } = body;
-      if (!org || !productId) return jsonResponse({ status: "error", message: "org, productId required" }, 400);
-      if (quantity == null || !Number.isInteger(Number(quantity)) || Number(quantity) < 0) return jsonResponse({ status: "error", message: "Enter a whole count of 0 or more" }, 400);
+      if (!org || !productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
+      if (quantity == null || !Number.isInteger(Number(quantity)) || Number(quantity) < 0) return jsonResponse({ status: "error", message: "Enter a whole count of 0 or more." }, 400);
       const when = actionTime(body);
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       { const locked = await periodGuard(body); if (locked) return locked; }
@@ -10289,8 +10294,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       const locked = await periodGuard(body); if (locked) return locked;
       const combo = stockComboArgs_(body); if (combo.error) return jsonResponse({ status: "error", message: combo.error }, 400);
       const { org, productId, size } = body, qty = Number(body.qty);
-      if (!org || !productId) return jsonResponse({ status: "error", message: "org, productId required" }, 400);
-      if (!Number.isInteger(qty) || qty <= 0 || qty > 10000) return jsonResponse({ status: "error", message: "Enter how many were made" }, 400);
+      if (!org || !productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
+      if (!Number.isInteger(qty) || qty <= 0 || qty > 10000) return jsonResponse({ status: "error", message: "Enter how many were made." }, 400);
       // When they were made: a date and time (or a bare date = that day), default now.
       const when = actionTime(body, "occurredAt");
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
@@ -10305,15 +10310,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "getFinishedGoodsMovements") {
-      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "org, productId required" }, 400);
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       return jsonResponse({ status: "ok", movements: stripCosts_(await getFinishedGoodsMovements(env.DB, body.org, String(body.productId)), "inventory.blanks", "stock") });
     }
 
     if (body.action === "voidFinishedGoodsMovement") {
       const locked = await periodGuard(body); if (locked) return locked;
       const reason = String(body.reason || "").trim();
-      if (!body.movementId) return jsonResponse({ status: "error", message: "movementId required" }, 400);
-      if (!reason) return jsonResponse({ status: "error", message: "Say why it's being voided" }, 400);
+      if (!body.movementId) return jsonResponse({ status: "error", message: "Pick a stock entry." }, 400);
+      if (!reason) return jsonResponse({ status: "error", message: "Say why it's being voided." }, 400);
       let row;
       try { row = await voidFinishedGoodsMovement(env.DB, body.movementId, reason); }
       catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
@@ -10333,10 +10338,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const named = body.org ? [String(body.org)] : Array.isArray(body.orgs) ? [...new Set(body.orgs.map(String))] : null;
     const orgIds = named || (await getAllOrgs(env.DB)).map(o => o.orgId);
-    if (orgIds.length > PUBLISH_SHOPS_MAX) return jsonResponse({ status: "error", message: `Too many shops at once (max ${PUBLISH_SHOPS_MAX})` }, 400);
+    if (orgIds.length > PUBLISH_SHOPS_MAX) return jsonResponse({ status: "error", message: `That's too many shops at once. Pick up to ${PUBLISH_SHOPS_MAX}.` }, 400);
     const published = [];
     for (const id of orgIds) { const r = await publishShop(env.DB, id, adminActor(request)); if (r) published.push(id); }
-    if (named && !published.length) return jsonResponse({ status: "error", message: "Shop not found" }, 404);
+    if (named && !published.length) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     const next = await bumpCatalogVersion(env.DB);
     invalidateCatalogVersionCache();
     audit({ orgId: body.org || null, orderId: null, action: "catalog.published", detail: { shops: published } });
@@ -10417,14 +10422,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
 
     const orderIds = Array.isArray(body.orderIds) ? body.orderIds.filter(id => ORDER_ID_RE.test(id)) : [];
-    if (!orderIds.length) return jsonResponse({ status: "error", message: "No valid order IDs provided" }, 400);
+    if (!orderIds.length) return jsonResponse({ status: "error", message: "None of those are order numbers." }, 400);
     // One request sends at most BULK_STAGE_MAX proofs (an email each); the admin sends a bigger selection in groups.
     if (body.orderIds.length > BULK_STAGE_MAX) {
-      return jsonResponse({ status: "error", message: `Too many orders at once (max ${BULK_STAGE_MAX})` }, 400);
+      return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_STAGE_MAX}.` }, 400);
     }
 
     const message = String(body.message || "").trim().slice(0, 5000);
-    if (!message) return jsonResponse({ status: "error", message: "Message is required" }, 400);
+    if (!message) return jsonResponse({ status: "error", message: "Enter a message." }, 400);
 
     const imageUrls = Array.isArray(body.imageUrls)
       ? body.imageUrls.filter(u => typeof u === "string" && /^https?:\/\//i.test(u)).slice(0, 5)
@@ -10533,9 +10538,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "listDesignVerifications") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+    if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
     const orgId = String(body.org || "").trim();
-    if (!orgId) return jsonResponse({ status: "error", message: "org required" }, 400);
+    if (!orgId) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
     // The orders getOrders returns for the same dates (the page sends both), not the shop's whole history.
     const rows = await getLatestVerificationsByOrg(env.DB, orgId, { from: body.dateFrom, to: body.dateTo }, { limit: ORDERS_LIST_MAX + 1 });
     return jsonResponse({ status: "ok", verifications: rows });
@@ -10546,13 +10551,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
-    if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+    if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
 
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
 
     const addr = body.shippingAddress;
-    if (!addr || typeof addr !== "object") return jsonResponse({ status: "error", message: "shippingAddress required" }, 400);
+    if (!addr || typeof addr !== "object") return jsonResponse({ status: "error", message: "Enter the shipping address." }, 400);
 
     // Whitelist + state-vs-ZIP check (the state decides sales tax; see cleanShippingAddress).
     // Outside the US (Region → country OTHER) the postal code and region are free text and the
@@ -10562,7 +10567,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (ac.error) return jsonResponse({ status: "error", message: ac.error }, 400);
     const sanitizedAddr = ac.address || {};
     if (!sanitizedAddr.line1 || !sanitizedAddr.city || !sanitizedAddr.zip) {
-      return jsonResponse({ status: "error", message: usFormats ? "Address requires line1, city, and zip" : "Address requires line1, city, and postal code" }, 400);
+      return jsonResponse({ status: "error", message: usFormats ? "Enter the address's street, city and ZIP code." : "Enter the address's street, city and postal code." }, 400);
     }
 
     const totalWeightOz = Math.max(0, Number(body.totalWeightOz) || 0);
@@ -10598,9 +10603,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
-    if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
+    if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const amount = Math.max(0, Number(body.amount) || 0);
     await setShippingPaidAmount(env.DB, orderId, amount);
     return jsonResponse({ status: "ok", orderId, shippingPaidAmount: amount });
@@ -10610,30 +10615,30 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "createShippingPaymentLink") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (!env.DB) return jsonResponse({ status: "error", message: "Server misconfigured" }, 500);
-    if (!env.STRIPE_SECRET_KEY) return jsonResponse({ status: "error", message: "Stripe not configured" }, 500);
+    if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
+    if (!env.STRIPE_SECRET_KEY) return jsonResponse({ status: "error", message: "Stripe isn't set up." }, 500);
 
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
 
     const order = await getOrderById(env.DB, orderId);
-    if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (!order.contact || !order.contact.includes("@")) {
-      return jsonResponse({ status: "error", message: "No valid email address on file for this order" }, 400);
+      return jsonResponse({ status: "error", message: "This order has no valid email address on file." }, 400);
     }
     // Prefer the client-supplied cost (avoids D1 cross-request read inconsistency when
     // setShippingInfo and createShippingPaymentLink are two back-to-back requests).
     const clientCost = body.shippingCost != null ? Math.max(0, Number(body.shippingCost) || 0) : null;
     const shippingCost = (clientCost != null && clientCost > 0) ? clientCost : order.shippingCost;
     if (!shippingCost || shippingCost <= 0) {
-      return jsonResponse({ status: "error", message: "No shipping cost set — save a shipping rate first" }, 400);
+      return jsonResponse({ status: "error", message: "No shipping cost is set. Save a shipping rate first." }, 400);
     }
 
     // Charge only the unpaid balance; reject if already fully paid.
     const alreadyPaid = Number(order.shippingPaidAmount) || 0;
     const owingAmount = Math.round((shippingCost - alreadyPaid) * 100) / 100;
     if (owingAmount <= 0) {
-      return jsonResponse({ status: "error", message: "Shipping is already fully paid" }, 400);
+      return jsonResponse({ status: "error", message: "Shipping is already fully paid." }, 400);
     }
 
     // Build the success URL on the org's own subdomain
@@ -10660,7 +10665,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // The webhook records it as shipping (resolveOrderRef + the type); refunds and disputes find it too.
       metadata: { type: "shipping_payment" }, customerEmail: order.contact, successUrl, cancelUrl,
     });
-    if (page.error) return jsonResponse({ status: "error", message: "Could not create payment session: " + page.message }, page.error === "stripe" ? 500 : 409);
+    if (page.error) return jsonResponse({ status: "error", message: "The payment page couldn't be opened: " + page.message }, page.error === "stripe" ? 500 : 409);
     const session = { url: page.url };
 
     const customBody = String(body.emailBody || "").trim().slice(0, 3000) || null;
@@ -10689,11 +10694,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     if (!isDesktopEdition(env)) return jsonResponse({ status: "error", message: "Saving an invoice as a PDF is part of the desktop program." }, 400);
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const order = await getOrderById(env.DB, orderId);
-    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
-    if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided — there's nothing to invoice" }, 400);
-    if (!(order.items || []).some(it => !it.cancelDate)) return jsonResponse({ status: "error", message: "Every item on this order is cancelled — there's nothing to invoice" }, 400);
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided — there's nothing to invoice." }, 400);
+    if (!(order.items || []).some(it => !it.cancelDate)) return jsonResponse({ status: "error", message: "Every item on this order is cancelled — there's nothing to invoice." }, 400);
     const org = await getOrgById(env.DB, order.orgId);
     return jsonResponse({ status: "ok", document: await invoiceDocument(env, order, { orgName: (org && org.name) || "" }) });
   }
@@ -10704,10 +10709,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const order = await getOrderById(env.DB, orderId);
-    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
-    if (!(order.items || []).some(it => !it.cancelDate)) return jsonResponse({ status: "error", message: "Every item on this order is cancelled — there's nothing to print" }, 400);
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    if (!(order.items || []).some(it => !it.cancelDate)) return jsonResponse({ status: "error", message: "Every item on this order is cancelled — there's nothing to print." }, 400);
     const org = await getOrgById(env.DB, order.orgId);
     return jsonResponse({ status: "ok", file: await orderPdfFile(env, order, { orgName: (org && org.name) || "" }) });
   }
@@ -10716,20 +10721,20 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     let order = await getOrderById(env.DB, orderId);
-    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "Order not found" }, 404);
-    if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided — there's nothing to invoice" }, 400);
-    if (!(order.items || []).some(it => !it.cancelDate)) return jsonResponse({ status: "error", message: "Every item on this order is cancelled — there's nothing to invoice" }, 400);
-    if (!(Number(order.balanceDue) > 0)) return jsonResponse({ status: "error", message: "This order is already paid in full" }, 400);
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided — there's nothing to invoice." }, 400);
+    if (!(order.items || []).some(it => !it.cancelDate)) return jsonResponse({ status: "error", message: "Every item on this order is cancelled — there's nothing to invoice." }, 400);
+    if (!(Number(order.balanceDue) > 0)) return jsonResponse({ status: "error", message: "This order is already paid in full." }, 400);
     // The address to send to: the one typed in the Send invoice window (which then becomes the
     // order's contact, so receipts and the shipped email reach the same person), else the order's.
     const typed = String(body.email || "").trim().slice(0, 200);
     const email = typed || String(order.contact || "").trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return jsonResponse({ status: "error", message: "Enter the customer's email address to send the invoice to" }, 400);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return jsonResponse({ status: "error", message: "Enter the customer's email address to send the invoice to." }, 400);
     if (typed && typed !== order.contact) { await updateOrderCustomerInfo(env.DB, orderId, { contact: typed }); order = await getOrderById(env.DB, orderId); }
     const org = await getOrgById(env.DB, order.orgId);
-    if (!org) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+    if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     // The desktop program isn't on the web, so its invoice has no page to open: the email carries
     // the whole invoice and how to pay, and the customer can't choose delivery online.
     const desktop = isDesktopEdition(env);
@@ -10755,9 +10760,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const order = await getOrderById(env.DB, orderId);
-    if (!order) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const NAMES = { placedAt: "The order date", blankOrderedAt: "Blank ordered", blankReceivedAt: "Blank received", digitizingCompleteAt: "Digitizing complete",
       designApprovedAt: "Design approved", manufacturedAt: "Manufactured", qaPackedAt: "QA and packed", readyForPickupAt: "Ready for pickup", shippedAt: "Shipped", deliveredAt: "Delivered", completedAt: "Completed" };
     const changes = {};
@@ -10784,11 +10789,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     let dueChange;
     if ("dueDate" in body) {
       const d = String(body.dueDate || "").trim();
-      if (d && !isRealDay(d)) return jsonResponse({ status: "error", message: "Due date must be YYYY-MM-DD" }, 400);
+      if (d && !isRealDay(d)) return jsonResponse({ status: "error", message: "The due date must be a date like 2026-12-31." }, 400);
       if ((d || null) !== (order.dueDate || null)) dueChange = d || null;
     }
     if (!Object.keys(changes).length && dueChange === undefined) return jsonResponse({ status: "ok", order: orderCostsFor_([order])[0], changed: 0 });
-    if (changes.manufacturedAt && !order.manufacturedAt) return jsonResponse({ status: "error", message: "Manufactured is set by marking the order made (stage menu or Run Order), not here." }, 400);
+    if (changes.manufacturedAt && !order.manufacturedAt) return jsonResponse({ status: "error", message: "Manufactured is set by marking the order made (stage menu or Run order), not here." }, 400);
     // Ready for pickup (migrations/0123) is set from the stage menu, which checks it's a pickup order and sends the email.
     if (changes.readyForPickupAt && !order.readyForPickupAt) return jsonResponse({ status: "error", message: "Ready for pickup is set by marking the order ready (stage menu), not here." }, 400);
     const merged = { ...order, ...changes };
@@ -10828,19 +10833,19 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const locked = await periodGuard(body); if (locked) return locked; }
 
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
 
     const dateStr = String(body.date || "").trim();
     if (!isRealDay(dateStr)) {
-      return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+      return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     }
     const parsed = new Date(dateStr + "T12:00:00Z");
     if (isNaN(parsed.getTime())) {
-      return jsonResponse({ status: "error", message: "Invalid date" }, 400);
+      return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     }
     const placedAt = parsed.toISOString();
     const prevOrder = await getOrderById(env.DB, orderId);
-    if (!prevOrder) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!prevOrder) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const auditErr = await auditStrict({ orgId: prevOrder.orgId, orderId, action: "order.date_changed",
       detail: { from: prevOrder.placedAt, to: placedAt } });
     if (auditErr) return auditErr;
@@ -10853,11 +10858,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
-    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const raw = body.dueDate == null ? "" : String(body.dueDate).trim();
-    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     const prev = await getOrderById(env.DB, orderId);
-    if (!prev) return jsonResponse({ status: "error", message: "Order not found" }, 404);
+    if (!prev) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const dueDate = await setOrderDueDate(env.DB, orderId, raw || null);
     audit({ orgId: prev.orgId, orderId, action: "order.due_date_set", detail: { from: prev.dueDate || "", to: dueDate || "" } });
     return jsonResponse({ status: "ok", orderId, dueDate: dueDate || "" });
@@ -10868,10 +10873,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const raw = body.dueDate == null ? "" : String(body.dueDate).trim();
-    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }, 400);
+    if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     const orderIds = Array.isArray(body.orderIds) ? [...new Set(body.orderIds.map(String).filter(id => ORDER_ID_RE.test(id)))] : [];
-    if (!orderIds.length) return jsonResponse({ status: "error", message: "No valid orders selected" }, 400);
-    if (orderIds.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `Too many orders at once (max ${BULK_ORDERS_MAX})` }, 400);
+    if (!orderIds.length) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
+    if (orderIds.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_ORDERS_MAX}.` }, 400);
     // The due dates before, for the audit: one read for the lot, not a full order read each.
     const { results: prevRows } = await env.DB.prepare("SELECT orderId, orgId, dueDate FROM orders WHERE orderId IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(orderIds)).all();
@@ -10913,7 +10918,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (h !== "localhost" && h !== "127.0.0.1") return jsonResponse({ status: "error", message: "Orders are placed from a shop's own page." }, 403);
     }
     const shopId = storefrontShopId_();
-    if (!shopId || shopId.length > 100) return jsonResponse({ status: "error", message: "Unknown org" }, 400);
+    if (!shopId || shopId.length > 100) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 400);
     const bucket = "shop_unlock_" + shopId.replace(/[^A-Za-z0-9_-]/g, "_"), windowSec = 15 * 60;
     const rl = await rateLimitCheck(env, bucket, request, 10, windowSec);
     if (rl.blocked) return rateLimitResponse(rl.retryAfter);
@@ -10927,7 +10932,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       row = { accessCodeHash: null };
     }
-    if (!row) return jsonResponse({ status: "error", message: "Unknown org" }, 404);
+    if (!row) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     if (!row.accessCodeHash) return jsonResponse({ status: "ok", ok: true });
     const norm = normalizeShopAccessCode(code);
     const right = norm.length >= 1 && norm.length <= 200 && await checkShopAccessCode(env, shopId, norm, row.accessCodeHash);
@@ -11004,7 +11009,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const rl = await rateLimited(env, "discount_check", request, 30);
     if (rl.blocked) return rateLimitResponse(rl.retryAfter);
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
-    if (typeof checkOrgId !== "string" || !checkOrgId) return bad("Unknown org");
+    if (typeof checkOrgId !== "string" || !checkOrgId) return bad("That shop wasn't found.");
     const code = typeof body.code === "string" ? body.code.trim() : "";
     if (!code) return bad("Enter a discount code.");
     if (code.length > 64) return bad("This code isn't valid.");
@@ -11012,7 +11017,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const cart = body.items;
     if (!Array.isArray(cart) || cart.length === 0 || cart.length > 20) return bad("Add something to your cart first.");
     if (cart.some((it) => !it || typeof it !== "object" || Array.isArray(it) || lineQty(it.qty) === null)) return bad(QTY_MESSAGE);
-    if (cart.some((it) => typeof it.productId !== "string" || !it.productId)) return bad("Invalid items");
+    if (cart.some((it) => typeof it.productId !== "string" || !it.productId)) return bad("Those items aren't valid.");
     const lookups = priceLookups();
     const orgRow = await getPublishedOrg(env.DB, checkOrgId, lookups);
     if (!orgRow || !orgRow.ready) return jsonResponse({ status: "error", message: "This shop is not currently accepting orders." }, 403);
@@ -11169,7 +11174,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const buyBot = await verifyTurnstile(env, body.turnstileToken, request);
     if (!buyBot.ok) return jsonResponse({ status: "error", message: buyBot.message }, 403);
     const bad = (message, status = 400) => jsonResponse({ status: "error", message }, status);
-    if (typeof buyOrgId !== "string" || !buyOrgId) return bad("Unknown org");
+    if (typeof buyOrgId !== "string" || !buyOrgId) return bad("That shop wasn't found.");
     const buyOrg = await getPublishedOrg(env.DB, buyOrgId, priceLookups());
     if (!buyOrg || !buyOrg.ready) return bad("This shop is not currently accepting orders.", 403);
     const gcSettings = await getGiftCardSettings(env.DB);
@@ -11230,7 +11235,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   }
 
   if (body.action) {
-    return jsonResponse({ status: "error", message: "Unknown action" }, 400);
+    return jsonResponse({ status: "error", message: "That action isn't recognized." }, 400);
   }
   // Storefront switched off: no customer orders. (Orders the admin enters — local sale, test
   // transaction — are named actions handled above and never reach this point.)
@@ -11263,16 +11268,16 @@ async function handleOrdersPost_(context, listBefore = null) {
   // …and so is any name every object answers to ("constructor", "toString"): the id is used as a
   // key in the admin's own lists as well as here.
   if (typeof orderId !== "string" || !ORDER_ID_RE.test(orderId) || /^TEST-/i.test(orderId) || orderId in Object.prototype) {
-    return jsonResponse({ status: "error", message: "Invalid order ID" }, 400);
+    return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
   }
   if (typeof orgId !== "string" || !orgId) {
-    return jsonResponse({ status: "error", message: "Unknown org" }, 400);
+    return jsonResponse({ status: "error", message: "That shop wasn't found." }, 400);
   }
   if (typeof customerName !== "string" || !customerName.trim() || customerName.length > 200) {
-    return jsonResponse({ status: "error", message: "Name required" }, 400);
+    return jsonResponse({ status: "error", message: "Enter a name." }, 400);
   }
   if (typeof contact !== "string" || contact.length > 254) {
-    return jsonResponse({ status: "error", message: "Valid email address required" }, 400);
+    return jsonResponse({ status: "error", message: "Enter a valid email address." }, 400);
   }
 
   // Org must exist, be open for orders, and not past a hard deadline —
@@ -11293,10 +11298,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
   }
   if (!contact || !contact.includes("@") || !contact.includes(".")) {
-    return jsonResponse({ status: "error", message: "Valid email address required" }, 400);
+    return jsonResponse({ status: "error", message: "Enter a valid email address." }, 400);
   }
   if (!Array.isArray(items) || items.length === 0 || items.length > 20) {
-    return jsonResponse({ status: "error", message: "Invalid items" }, 400);
+    return jsonResponse({ status: "error", message: "Those items aren't valid." }, 400);
   }
   // Each line's quantity is read once, by the same rule the rate quote used (lineQty in db.js):
   // what is priced, what the signed quote covers and what ships are one number. A quantity that
@@ -11335,7 +11340,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // …and its product is named by a string, as the catalog has it. (A number such as 101 would be
   // the same product to the database and a different key to a lookup — one reading there too.)
   if (items.some((it) => typeof it.productId !== "string" || !it.productId)) {
-    return jsonResponse({ status: "error", message: "Invalid items" }, 400);
+    return jsonResponse({ status: "error", message: "Those items aren't valid." }, 400);
   }
 
   // The customer's own designs (migrations/0054): each upload named in the cart must be one made on

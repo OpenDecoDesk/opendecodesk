@@ -11,7 +11,7 @@
 // - → Add tracking sets the number on every selected order in one request and counts orders it didn't find.
 //
 // Every test makes its own shop and orders and only looks at those: other specs run beside this one.
-import { test, expect, openAdmin, toast, uniq, ADMIN } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, ADMIN, orderAction, openOrderMenu, orderMenu, closeOrderMenu, orderLine, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -24,8 +24,26 @@ const ordersPage = async (page, shop) => {
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-// The table row of one line of an order, by the product's name (each test's products have distinct names).
-const lineRow = (page, orderId, name) => page.locator(`tr[data-order="${orderId}"]`, { hasText: name });
+// One line of an order in its row's Items cell, by the product's name (each test's products have distinct names).
+const lineRow = (page, orderId, name) => orderLine(orderRow(page, orderId), name);
+// A line's Cancel and Record refund are on the order's ⋯ menu, under "Cancel a line" and "Record a refund".
+const CANCEL_LINE = (name) => new RegExp("^Cancel \\d+ × " + name + "$");
+const REFUND_LINE = (name) => "Record refund: " + name;
+const cancelLineThroughMenu = (page, orderId, name) => orderAction(page, actionCell(page, orderId), CANCEL_LINE(name), "Cancel a line");
+const recordLineRefund = (page, orderId, name) => orderAction(page, actionCell(page, orderId), REFUND_LINE(name), "Record a refund");
+// The order's ⋯ menu offers (or not) the line's item under `under`.
+const expectLineItem = async (page, orderId, under, name, offered = true) => {
+  const m = await openOrderMenu(page, actionCell(page, orderId));
+  const sub = m.getByRole("menuitem", { name: under, exact: true });
+  if (offered) {
+    await sub.click();
+    await expect(orderMenu(page).getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  } else if (await sub.count()) {
+    await sub.click();
+    await expect(orderMenu(page).getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  }
+  await closeOrderMenu(page);
+};
 const requestId = () => uniq("pay").replace(/\W/g, "");
 
 // A shop with a Tee ($20) and a Cap ($15) — and any `extra` products — and one order placed on its page.
@@ -61,7 +79,7 @@ const watchOrderRequests = (page) => {
 // Edit items: the window's rows are its order's open lines, in order. The index of each row whose product is `pid`
 // (read from the row's product list before any row is taken off — a removed row shows only the name).
 const openEditItems = async (page, orderId) => {
-  await actionCell(page, orderId).getByRole("button", { name: "Edit items" }).click();
+  await orderAction(page, actionCell(page, orderId), "Edit items");
   await expect(page.locator("#editOrderSave")).toBeVisible();
   return page.locator("#editOrderRows tr");
 };
@@ -79,7 +97,7 @@ const setRemovedRefund = async (row, amount, method) => {
 
 // 💰 Payments for the order; returns the window's content and its refund rows (the history rows of refunds).
 const openPayments = async (page, orderId) => {
-  await actionCell(page, orderId).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, orderId), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText("Amount due");
   return { pm, refundRows: pm.locator("tr", { hasText: "Refund — " }) };
@@ -123,13 +141,13 @@ test("Edit items: a paid line taken off with a cash refund puts one refund in Pa
   // $40 back by cash is more than the $35 the order holds: refused, and nothing is written.
   await setRemovedRefund(capRow, 40, "cash");
   await page.locator("#editOrderSave").click();
-  await expect(toast(page)).toContainText("Edit failed: Refunds can't exceed the $35.00 kept on this order");
+  await expect(toast(page)).toContainText("Couldn't edit the order: Refunds can't be more than the $35.00 kept on this order.");
   const sentEdit = sent.find(s => s.action === "editOrder");
   expect(sentEdit.body.removals).toEqual([expect.objectContaining({ refundAmount: 40, refundMethod: "cash" })]);
   let o = await getOrder(api, shop, id);
   expect(o.items.filter(it => !it.cancelDate)).toHaveLength(2);
   expect(await ledgerRefunds(api, shop, id)).toHaveLength(0);
-  await expect(lineRow(page, id, "Sample Cap").getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+  await expectLineItem(page, id, "Cancel a line", CANCEL_LINE("Sample Cap"));
 
   // $15 by cash: saved. The Cap is cancelled with its refund, and the refund is in Payments.
   rows = await openEditItems(page, id);
@@ -242,15 +260,18 @@ test("a cancelled line's Record refund by check goes into Payments once; by card
 
   // Cancel the Cap through the page.
   const cancelLine = async (name) => {
-    await lineRow(page, id, name).getByRole("button", { name: "Cancel", exact: true }).click();
+    await cancelLineThroughMenu(page, id, name);
     await page.locator(".confirm-modal #cmOk").click();
-    await expect(toast(page)).toContainText("Item canceled.");
-    await expect(lineRow(page, id, name).getByRole("button", { name: "Record refund" })).toBeVisible();
+    await expect(toast(page)).toContainText("Item cancelled.");
+    // The order's row is drawn again (the line struck through) before its ⋯ menu is read: a menu opened sooner is
+    // the row's old one.
+    await expect(lineRow(page, id, name)).toHaveClass(/ot-line-cancelled/);
+    await expectLineItem(page, id, "Record a refund", REFUND_LINE(name));
   };
   await cancelLine("Sample Cap");
 
   // Record refund: it asks how the money went back (starting on Check, how the order was paid) and how much.
-  await lineRow(page, id, "Sample Cap").getByRole("button", { name: "Record refund" }).click();
+  await recordLineRefund(page, id, "Sample Cap");
   let dlg = page.locator(".admin-modal", { has: page.locator("#lrMethod") });
   await expect(dlg).toBeVisible();
   await expect(dlg.locator("#lrMethod option")).toHaveText(REFUND_METHODS);
@@ -273,7 +294,7 @@ test("a cancelled line's Record refund by check goes into Payments once; by card
   // The Scarf, refunded by card: the button says it only notes it, and Payments doesn't change (Stripe's own
   // refund would reach it by the webhook).
   await cancelLine("Sample Scarf");
-  await lineRow(page, id, "Sample Scarf").getByRole("button", { name: "Record refund" }).click();
+  await recordLineRefund(page, id, "Sample Scarf");
   dlg = page.locator(".admin-modal", { has: page.locator("#lrMethod") });
   await dlg.locator("#lrMethod").selectOption("card");
   await expect(dlg.locator("#lrOk")).toHaveText("Note refund on line");
@@ -294,7 +315,7 @@ test("a cancelled line's Record refund by check goes into Payments once; by card
   // A non-card refund is capped at what the order still holds ($30): refused, nothing recorded.
   const tooMuch = await api("setLineItemRefund", { org: shop.orgId, sheetRow: scarf.sheetRow, refundAmount: 100, method: "cash" }, { allowError: true, withStatus: true });
   expect(tooMuch.status).toBe(400);
-  expect(tooMuch.data.message).toContain("Refund can't exceed the $30.00 kept on this order");
+  expect(tooMuch.data.message).toContain("The refund can't be more than the $30.00 kept on this order.");
   expect(await ledgerRefunds(api, shop, id)).toHaveLength(1);
   // Cancelling the cancelled Cap again changes nothing — one at a time or in a bulk cancel — and keeps its date.
   const again = await api("cancelLineItem", { org: shop.orgId, sheetRow: cap.sheetRow, reason: "again" });
@@ -334,7 +355,7 @@ test("💰 Payments → Record refund from an account closed meanwhile is refuse
   await api("saveAccount", { account: { id: made.id, name, type: "checking", openingDate: "2020-01-01", active: false } });
   await pm.locator("#pmSaveRefund").click();
   await page.locator(".confirm-modal #cmOk").click();
-  await expect(page.locator("#pmError")).toHaveText("Choose an active account");
+  await expect(page.locator("#pmError")).toHaveText("Choose an active account.");
   await page.waitForTimeout(1000);   // an audit entry written after the answer would be there by now
   expect(await refundAudits()).toHaveLength(0);
   expect(await ledgerRefunds(api, shop, id)).toHaveLength(0);
@@ -391,10 +412,10 @@ test("💰 Payments → Record refund raced by another refund of the same money 
   await page.unroute(/\/api\/orders(\?|$)/);
 
   // Every round: one of the two went in; the other was refused — 409 once both had passed the first check, or the
-  // plain "can't exceed" when one was already in by then.
+  // plain "can't be more than" when one was already in by then.
   for (const [mine, mineMsg, other, otherMsg] of rounds) {
     expect([mine, other].filter(s => s === 200)).toHaveLength(1);
-    for (const [s, m] of [[mine, mineMsg], [other, otherMsg]]) if (s !== 200) expect(s === 409 ? m === TAKEN : s === 400 && /can't exceed/.test(m)).toBe(true);
+    for (const [s, m] of [[mine, mineMsg], [other, otherMsg]]) if (s !== 200) expect(s === 409 ? m === TAKEN : s === 400 && /can't be more than/.test(m)).toBe(true);
   }
   // One refund of $35 per round, the order never below nothing, and each refund audited once.
   const refunds = await ledgerRefunds(api, shop, id);
@@ -414,10 +435,11 @@ test("a cancelled, refunded line replaced by a new one puts its price back on th
   const id = order.orderId;
   await api("markPaidManual", { org: shop.orgId, orderId: id, requestId: requestId() });
   await ordersPage(page, shop);
-  await lineRow(page, id, "Sample Cap").getByRole("button", { name: "Cancel", exact: true }).click();
+  await cancelLineThroughMenu(page, id, "Sample Cap");
   await page.locator(".confirm-modal #cmOk").click();
-  await expect(toast(page)).toContainText("Item canceled.");
-  await lineRow(page, id, "Sample Cap").getByRole("button", { name: "Record refund" }).click();
+  await expect(toast(page)).toContainText("Item cancelled.");
+  await expect(lineRow(page, id, "Sample Cap")).toHaveClass(/ot-line-cancelled/);
+  await recordLineRefund(page, id, "Sample Cap");
   const dlg = page.locator(".admin-modal", { has: page.locator("#lrMethod") });
   await dlg.locator("#lrMethod").selectOption("check");
   await dlg.locator("#lrAmount").fill("15");
@@ -480,7 +502,7 @@ test("→ Cancel selected: 24 lines over three orders go in groups of at most 20
   const sent = watchOrderRequests(page);
   await page.getByRole("checkbox", { name: "Select all orders" }).check();
   await expect(page.locator("#bulkBarCount")).toHaveText("3 orders selected");
-  await page.locator("#bulkBar").getByRole("button", { name: "→ Cancel selected" }).click();
+  await bulkAction(page, "More", "Cancel selected…");
   const dlg = page.locator(".confirm-modal");
   await expect(dlg).toContainText("Cancel 24 items?");
   await expect(dlg).toContainText("Across 3 orders");
@@ -536,7 +558,7 @@ test("→ Add tracking sets the number on every selected order in one request, a
     await expect(page.locator("#bulkBarCount")).toHaveText("2 orders selected");
   };
   await selectAll();
-  await bar.getByRole("button", { name: "→ Add tracking" }).click();
+  await bulkAction(page, "More", "Add tracking…");
   const form = page.locator("form", { has: page.locator(".tracking-input") });
   await expect(form).toContainText("Add tracking — 2 orders");
   // The number is required here.
@@ -546,7 +568,7 @@ test("→ Add tracking sets the number on every selected order in one request, a
   await form.locator(".tracking-input").fill(tn);
   await form.getByRole("button", { name: "Save tracking" }).click();
   await expect(toast(page)).toContainText("Tracking saved for 2 orders.");
-  for (const id of ids) await expect(orderRow(page, id).locator("td[data-tracking-td]")).toContainText(tn);
+  for (const id of ids) await expect(orderRow(page, id).locator("[data-tracking-td]")).toContainText(tn);
   const reqs = sent.filter(s => s.action === "bulkRecordTracking");
   expect(reqs).toHaveLength(1);
   expect([...reqs[0].body.orderIds].sort()).toEqual([...ids].sort());
@@ -565,7 +587,7 @@ test("→ Add tracking sets the number on every selected order in one request, a
     }
   });
   await selectAll();
-  await bar.getByRole("button", { name: "→ Add tracking" }).click();
+  await bulkAction(page, "More", "Add tracking…");
   const tn2 = tn + "-B";
   await form.locator(".tracking-input").fill(tn2);
   await form.getByRole("button", { name: "Save tracking" }).click();
@@ -574,6 +596,6 @@ test("→ Add tracking sets the number on every selected order in one request, a
 
   // After a page load both orders have the new number.
   await ordersPage(page, shop);
-  for (const id of ids) await expect(orderRow(page, id).locator("td[data-tracking-td]")).toContainText(tn2);
+  for (const id of ids) await expect(orderRow(page, id).locator("[data-tracking-td]")).toContainText(tn2);
   for (const id of ids) expect((await getOrder(api, shop, id)).trackingNumber).toBe(tn2);
 });

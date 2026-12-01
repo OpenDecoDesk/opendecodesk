@@ -68,7 +68,7 @@ test("the root domain serves no shop, whatever ?org= names", async ({ request })
   // The same answer for any ?org= (so shop ids can't be probed): no shop, and nothing of B in it.
   expect(res.status).toBe(200);
   expect(res.body.status).toBe("error");
-  expect(res.body.message).toBe("Unknown org");
+  expect(res.body.message).toBe("That shop wasn't found.");
   expect(res.body.catalog).toBeUndefined();
   for (const leak of [B.name, B.products[0].name, B.products[0].productId]) expect(res.text).not.toContain(leak);
   const none = await catalogAt(request, ROOT, "no-such-shop-" + Date.now().toString(36));
@@ -93,6 +93,8 @@ test("renaming B's product and publishing B changes B's answer only", async ({ p
 
   // Published from Manage catalog's row for B (a row's Publish publishes that one shop).
   await openAdmin(page, "catalog");
+  // Manage catalog draws its shops 50 at a time (by ID): the Search box finds this one among however many there are.
+  await page.getByRole("searchbox", { name: "Search" }).fill(B.orgId);
   const row = page.locator("main tr", { hasText: B.orgId });
   await expect(row).toContainText("Unpublished changes");
   await row.getByRole("button", { name: "Publish" }).click();

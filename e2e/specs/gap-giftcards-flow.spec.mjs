@@ -20,7 +20,7 @@
 //
 // This spec changes install-wide settings (the gift card settings, and the discount-code rule if another run left it
 // on), so it is in ALONE in playwright.config.mjs and puts every setting back. Every test makes its own shop and data.
-import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, confirmDialog } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, confirmDialog, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import crypto from "node:crypto";
 
@@ -53,7 +53,7 @@ const ordersPage = async (page, shop) => {
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const openPayments = async (page, shop, orderId) => {
   await ordersPage(page, shop);
-  await orderRow(page, orderId).locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, orderRow(page, orderId).locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText("Amount due");
   return pm;
@@ -334,7 +334,7 @@ test("the owner issues a card on the Gift cards page (number shown once), spends
   const voidedPay = (await orderOf(api, shop, jacketId)).payments.find(p => p.giftCardId && p.voidedAt);
   const again = await api("voidPayment", { paymentId: voidedPay.id, orderId: jacketId, reason: "again" }, { allowError: true, withStatus: true });
   expect(again.status).toBe(400);
-  expect(again.data.message).toBe("That entry is already voided");
+  expect(again.data.message).toBe("That entry is already voided.");
   after = await cardOf(api, ans.card.id);
   expect(after.card.balance).toBe(30);
   expect(after.ledger.filter(l => l.kind === "refund")).toHaveLength(1);

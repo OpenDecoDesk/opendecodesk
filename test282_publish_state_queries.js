@@ -151,10 +151,10 @@ async function makeDb() {
   const snapCount = () => d1.q("SELECT count(*) n FROM catalog_snapshots WHERE publishedBy = 'second@example.test'")[0].n;
   d1._raw.run("UPDATE catalog_snapshots SET publishedBy = 'first@example.test'");
   const all20 = await measure(() => call({ action: "publish" }));
-  ok("publish for more than 10 shops at once is refused, saying the most it takes, and publishes nothing", all20.r.status === 400 && /max 10/.test(all20.r.body.message) &&
+  ok("publish for more than 10 shops at once is refused, saying the most it takes, and publishes nothing", all20.r.status === 400 && /up to 10\b/.test(all20.r.body.message) &&
     d1.q("SELECT count(*) n FROM catalog_snapshots WHERE publishedBy <> 'first@example.test'")[0].n === 0 && d1.q("SELECT count(*) n FROM catalog_snapshots")[0].n === 19);
   r = await call({ action: "publish", orgs: Array.from({ length: 11 }, (_, i) => idOf(i)) });
-  ok("…11 named shops too", r.status === 400 && /max 10/.test(r.body.message));
+  ok("…11 named shops too", r.status === 400 && /up to 10\b/.test(r.body.message));
   const group = Array.from({ length: 10 }, (_, i) => idOf(i));
   const ten = await measure(() => call({ action: "publish", orgs: group }));
   ok("10 named shops are published", ten.r.status === 200 && ten.r.body.published.join() === group.join() && group.every(id => d1.q("SELECT publishedBy b FROM catalog_snapshots WHERE orgId = ?", id)[0].b === "owner@example.test"));
@@ -238,7 +238,7 @@ async function makeDb() {
     sent.length = 0; failPublishAt = 2; publishes = 0;
     await w.publishCatalog();
     ok("a group that fails stops the rest, and the page says how many shops were published before it",
-      sent.filter(b => b.action === "publish").length === 2 && d.getElementById("publishStatus").textContent === "Could not publish: The database is busy. 10 of 23 shops were published before that; the others were not.");
+      sent.filter(b => b.action === "publish").length === 2 && d.getElementById("publishStatus").textContent === "Couldn't publish: The database is busy. 10 of 23 shops were published before that; the others were not.");
     ok("…the first group's rows read ✓ Published, the others still show their changes", /✓ Published/.test(d.querySelector('[data-publish-state="s00"]').textContent) &&
       /Unpublished changes/.test(d.querySelector('[data-publish-state="s12"]').textContent) && /Unpublished changes/.test(d.querySelector('[data-publish-state="s22"]').textContent));
   }

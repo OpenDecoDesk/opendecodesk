@@ -84,7 +84,7 @@ export async function onRequestPost(context){
   try{
     result = await readBodyWithLimit(request, MAX_BYTES);
   }catch(e){
-    return jsonResponse({status:"error", message:"Could not read the uploaded file."}, 400);
+    return jsonResponse({status:"error", message:"The uploaded file couldn't be read."}, 400);
   }
   if(result.tooLarge){
     return jsonResponse({status:"error", message:"Image is too large (max 5 MB)."}, 400);
@@ -94,7 +94,7 @@ export async function onRequestPost(context){
     return jsonResponse({status:"error", message:"No file uploaded."}, 400);
   }
   if(!hasValidMagicBytes(bytes, contentType)){
-    return jsonResponse({status:"error", message:"File content does not match the declared image type."}, 415);
+    return jsonResponse({status:"error", message:"The file's content doesn't match its image type."}, 415);
   }
 
   // org is only used (sanitized) to group files; a bad value just changes
@@ -110,7 +110,7 @@ export async function onRequestPost(context){
   let uploadId;
   if(thumbForParam){
     if(!UPLOAD_ID_RE.test(thumbForParam)){
-      return jsonResponse({status:"error", message:"Invalid thumbFor value."}, 400);
+      return jsonResponse({status:"error", message:"That thumbnail target isn't valid."}, 400);
     }
     // Thumb key derives from the main key — same folder, same id, -thumb suffix.
     objectKey = "uploads/" + org + "/" + thumbForParam.toLowerCase() + "-thumb." + ext;
@@ -132,7 +132,7 @@ export async function onRequestPost(context){
       }
     });
   }catch(e){
-    return jsonResponse({status:"error", message:"Upload failed — could not store the image."}, 502);
+    return jsonResponse({status:"error", message:"The image couldn't be stored. Try again."}, 502);
   }
 
   const rawBase = String(env.R2_PUBLIC_BASE).replace(/\/+$/, "");

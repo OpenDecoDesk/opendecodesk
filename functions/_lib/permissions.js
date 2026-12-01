@@ -43,10 +43,10 @@ export const PERMISSION_AREAS = [
     { hash: "discounts", label: "Discount codes and email campaigns", fns: [["discounts.codes", "Discount codes"], ["discounts.campaigns", "Email campaigns"]] } ] },
   { key: "giftcards", label: "Gift cards", items: [
     { hash: "giftcards", label: "Gift cards", fns: [["giftcards.cards", "Gift cards: issue, look up, adjust and void"]] } ] },
-  { key: "runorder", label: "Run Order", items: [
-    { hash: "runorder", label: "Run Order", fns: [["run.queue", "Production queue"], ["run.runs", "Start, finish and abort runs"], ["run.markMade", "Mark pieces made"]] } ] },
-  { key: "runtransfer", label: "Run Order: DTF transfers", items: [
-    { hash: "runtransfer", label: "DTF transfers on Run Order", fns: [["transfer.queue", "Transfer queue and gang sheets"], ["transfer.mark", "Mark received, applied and made"]] } ] },
+  { key: "runorder", label: "Run order", items: [
+    { hash: "runorder", label: "Run order", fns: [["run.queue", "Production queue"], ["run.runs", "Start, finish and abort runs"], ["run.markMade", "Mark pieces made"]] } ] },
+  { key: "runtransfer", label: "Run order: DTF transfers", items: [
+    { hash: "runtransfer", label: "DTF transfers on Run order", fns: [["transfer.queue", "Transfer queue and gang sheets"], ["transfer.mark", "Mark received, applied and made"]] } ] },
   { key: "catalog", label: "Catalog", items: [
     { hash: "catalog", label: "Manage catalog", fns: [["catalog.products", "Products"], ["catalog.productFiles", "Digital product files"]] },
     { hash: "setup", label: "Shop setup", fns: [["catalog.shops", "Shops, domains and publishing"]] },
@@ -139,7 +139,7 @@ const BY_FN = {
       "findOrder", "getJobTicket",
       // Phase 12: the Orders board's cards (each order's step and facts; money only with orders.payments Read).
       "getBoardOrders",
-      // Phase 13 (migrations/0126): "I have this order open", which the board shows on the card to everyone else.
+      // Phase 13 (migrations/0127): "I have this order open", which the board shows on the card to everyone else.
       "touchOrderPresence"],
     edit: ["updateCustomerInfo", "editOrder", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog",
       "saveOrderItemFile", "saveOrderItemDesign", "createLocalSale", "checkLocalSaleCode", "sendDesignVerification",
@@ -333,7 +333,7 @@ const BY_FN = {
   "settings.users": {},
 };
 
-// Actions another screen also needs to read (Run Order shows designs and threads; the order screens list
+// Actions another screen also needs to read (Run order shows designs and threads; the order screens list
 // accounts and package sizes): any one of these is enough as well.
 const ALSO = {
   listOrgs: "*",                  // the shop picker every screen uses

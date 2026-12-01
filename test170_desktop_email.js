@@ -131,7 +131,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); };
   ok("both first ask the server whether the person signed in may change Global settings (their role, with the window's own session)",
     /ipcMain\.handle\("odd:check-email"[\s\S]{0,200}if \(!\(await signedInMayEditSettings\(\)\)\) return NOT_YOURS;/.test(mainSrc) &&
     /ipcMain\.handle\("odd:apply-settings"[\s\S]{0,200}if \(!\(await signedInMayEditSettings\(\)\)\) return NOT_YOURS;/.test(mainSrc) &&
-    /path: "\/api\/admin-users"/.test(mainSrc) && /permissions\["settings\.global"\]/.test(mainSrc) && /\(level === "edit" \|\| level === "full"\)/.test(mainSrc));
+    /postToServer\("\/api\/admin-users", \{ action: "me" \}, cookies\)/.test(mainSrc) && /permissions\["settings\.global"\]/.test(mainSrc) && /\(level === "edit" \|\| level === "full"\)/.test(mainSrc));
   ok("…and the saved mailbox password is only tried on the server it was saved for", /savedSmtpPassword\(dataDir, crypt\(\), clean\)/.test(mainSrc) && /savedSmtpPassword\(dataDir, crypt\(\), mail\.settings\)/.test(mainSrc) &&
     !/savedSmtpPassword\(dataDir, crypt\(\)\)/.test(mainSrc));
   ok("the developer tools are there only when the program is run from the source, not in the installed program", /devTools: !app\.isPackaged/.test(mainSrc) &&
@@ -330,11 +330,13 @@ const ok = (d, c) => { console.log(d + ":", !!c); };
   await tick(100);
   ok("the page learns email is set up", w.eval("siteDesktopEmail") === true && w.adminDesktopEmail_() === true);
   ok("…so Communications is back (its test send, the roll-up preview, failed emails)", w.adminDesktopHides_("comms") === false && w.adminDesktopHides_("vendors") === true);
-  const cell = w.adminActionCell({ orgId: "shop" }, { orderId: "X1", paid: false, items: [{}], balanceDue: 20 });
+  // An order's actions: the pieces its stacked Action cell drew, now on the row's ⋯ menu (orderActionList_ draws both).
+  const actionsOf = (o) => w.orderActionList_({ orgId: "shop" }, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+  const cell = actionsOf({ orderId: "X1", paid: false, items: [{}], balanceDue: 20 });
   ok("…and the order buttons that send email", /resendEmail/.test(cell) && /showSendInvoiceModal/.test(cell) && /Email the customer the invoice \(with a PDF of it\) and how to pay/.test(cell));
   ok("a sent invoice says when, not whether it was opened (there is no page to open)", !/opened/.test(w.invoiceCell_({ orgId: "shop" }, { orderId: "X1", balanceDue: 20, invoice: { sentAt: "2026-11-02T10:00:00Z" } })));
   w.eval("siteDesktopEmail = false");
-  ok("without email, Communications and those buttons are gone", w.adminDesktopHides_("comms") === true && !/resendEmail|showSendInvoiceModal/.test(w.adminActionCell({ orgId: "shop" }, { orderId: "X1", paid: false, items: [{}], balanceDue: 20 })));
+  ok("without email, Communications and those buttons are gone", w.adminDesktopHides_("comms") === true && !/resendEmail|showSendInvoiceModal/.test(actionsOf({ orderId: "X1", paid: false, items: [{}], balanceDue: 20 })));
   w.eval("siteDesktopEmail = true");
   // Global settings → Features, as the desktop version draws it.
   const FEATURES_LIST = [["storefront", "Storefront"], ["production", "Production"], ["bookkeeping", "Bookkeeping"], ["shipping", "Shipping"], ["designVerification", "Design approval"]]

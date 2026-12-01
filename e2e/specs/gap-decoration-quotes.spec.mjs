@@ -19,7 +19,7 @@
 // supplies it.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { test, expect, ADMIN, openAdmin, toast, slug, uniq, shopUrl, confirmDialog, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, slug, uniq, shopUrl, confirmDialog, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { CONFIG, STATE_DIR, REPO } from "../lib/install.mjs";
 
@@ -228,6 +228,7 @@ test("A quote with a configurable product priced by stitches and a screen print 
   const dj = page.getByRole("dialog", { name: "Send to digitizer" });
   await expect(dj.locator("#dgItem")).toHaveCount(0);              // a quote has no order lines to pick
   // Those marked "Digitizes designs" come first; the others are offered too, said not to be digitizers.
+  await expect(dj.locator("#dgVendor option").filter({ hasText: vendor })).toHaveCount(1);   // the list is in before it's read
   const offered = await dj.locator("#dgVendor option").allTextContents();
   expect(offered).toContain(vendor);
   expect(offered).toContain(blankVendor + " (not marked as a digitizer)");
@@ -286,7 +287,8 @@ test("A quote with a configurable product priced by stitches and a screen print 
   expect(o.items.find(i => i.name === "Names on the back")).toMatchObject({ qty: 6, unitPrice: 5 });
   expect(o.items.find(i => /^Setup fee — Screen setup — 2 colors/.test(i.name))).toMatchObject({ unitPrice: 40 });
   await openAdmin(page, "orders/" + shop.orgId);
-  const rows = page.locator(`tr[data-order="${orderId}"]`);
+  // One row for the order; its lines in the Items cell.
+  const rows = page.locator(`tr[data-order="${orderId}"]`).locator(".ot-lines > li");
   await expect(rows.filter({ hasText: tee.name })).toContainText("$189.00");
   await expect(rows.filter({ hasText: tee.name })).toContainText("Crest");
 
@@ -344,7 +346,7 @@ test("The price helpers follow Global settings: no By stitches with stitch prici
   expect(await api("priceDecoration", { type: "screenprint", params: { colors: 2, locations: 1, reorder: true } })).toMatchObject({ unitCents: 300, setupCents: 1000 });
   const bad = await api("priceDecoration", { type: "stencil", params: {} }, { allowError: true, withStatus: true });
   expect(bad.status).toBe(400);
-  expect(bad.data.message).toBe("Unknown decoration type: stencil");
+  expect(bad.data.message).toBe("That isn't a decoration type: stencil");
 });
 
 // ---- orders with digitizing ------------------------------------------------------------------------------------
@@ -357,7 +359,7 @@ async function orderWithShop(api, prefix = "dqd") {
 const openDigitizing = async (page, shop, orderId) => {
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
-  await page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]").getByRole("button", { name: "Digitizing…" }).click();
+  await orderAction(page, page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]"), "Digitizing…");
   const dlg = page.getByRole("dialog", { name: "Outside digitizing — " + orderId });
   await expect(dlg).toBeVisible();
   return dlg;
@@ -447,7 +449,7 @@ test("Outside digitizing from the order window: recorded with its cost booked as
   await expect(erow).toContainText("Digitizing: " + name);
   await expect(erow).toContainText("Digitizing");
   await expect(erow).toContainText("$45.00");
-  await expect(erow).toContainText(today);
+  await expect(erow).toContainText((([y, m, d]) => `${+m}/${+d}/${y}`)(today.split("-")));   // the date as the admin writes it (11/29/2026)
 
   // Changing the record: its cost is the expense's now, and there is no second expense to book.
   win = await openDigitizing(page, shop, orderId);
@@ -489,15 +491,15 @@ test("Outside digitizing from the order window: recorded with its cost booked as
   // What the server checks that the window can't.
   const day = { orderId, vendor, sentAt: today, name: "Check " + tag };
   const tries = [
-    [{ ...day, name: " " }, 400, "Say what was sent (its name)"],
-    [{ ...day, name: "x".repeat(201) }, 400, "The name is up to 200 characters"],
-    [{ ...day, sentAt: "2026-02-31" }, 400, "Enter the day it was sent (YYYY-MM-DD)"],
-    [{ ...day, returnedAt: "soon" }, 400, "Enter the day it came back (YYYY-MM-DD) or leave it empty"],
-    [{ ...day, sentAt: "2026-03-10", returnedAt: "2026-03-09" }, 400, "It can't come back before it was sent"],
-    [{ ...day, costCents: 1.5 }, 400, "The cost is whole cents from $0 to $1,000,000"],
-    [{ ...day, costCents: -1 }, 400, "The cost is whole cents from $0 to $1,000,000"],
-    [{ ...day, costCents: 100000001 }, 400, "The cost is whole cents from $0 to $1,000,000"],
-    [{ ...day, orderId: "NOPE-0000" }, 404, "Order not found"],
+    [{ ...day, name: " " }, 400, "Say what was sent (its name)."],
+    [{ ...day, name: "x".repeat(201) }, 400, "The name is up to 200 characters."],
+    [{ ...day, sentAt: "2026-02-31" }, 400, "Enter the day it was sent, like 2026-12-31."],
+    [{ ...day, returnedAt: "soon" }, 400, "Enter the day it came back, like 2026-12-31, or leave it empty."],
+    [{ ...day, sentAt: "2026-03-10", returnedAt: "2026-03-09" }, 400, "It can't come back before it was sent."],
+    [{ ...day, costCents: 1.5 }, 400, "The cost is whole cents from $0 to $1,000,000."],
+    [{ ...day, costCents: -1 }, 400, "The cost is whole cents from $0 to $1,000,000."],
+    [{ ...day, costCents: 100000001 }, 400, "The cost is whole cents from $0 to $1,000,000."],
+    [{ ...day, orderId: "NOPE-0000" }, 404, "That order wasn't found."],
   ];
   for (const [job, status, message] of tries) {
     const r = await api("saveDigitizingJob", { job }, { allowError: true, withStatus: true });
@@ -564,9 +566,9 @@ test("Digitizing by role: Back office records (no expense, no delete), Productio
     expect(upd.status).toBe("ok");
     // The server also checks what the window can't: a day that isn't a day, an order that isn't one.
     const badDay = await callApi(staffCtx, "saveDigitizingJob", { job: { ...base, name, sentAt: "2026-02-31" } }, { allowError: true, withStatus: true });
-    expect(badDay).toMatchObject({ status: 400, data: { message: "Enter the day it was sent (YYYY-MM-DD)" } });
+    expect(badDay).toMatchObject({ status: 400, data: { message: "Enter the day it was sent, like 2026-12-31." } });
     const noOrder = await callApi(staffCtx, "saveDigitizingJob", { job: { ...base, name, orderId: "NOPE-0000" } }, { allowError: true, withStatus: true });
-    expect(noOrder).toMatchObject({ status: 404, data: { message: "Order not found" } });
+    expect(noOrder).toMatchObject({ status: 404, data: { message: "That order wasn't found." } });
     const noVendor = await callApi(staffCtx, "saveDigitizingJob", { job: { ...base, name, vendor: "Nobody Listed " + slug("n") } }, { allowError: true, withStatus: true });
     expect(noVendor.status).toBe(400);
   } finally { await staffCtx.dispose(); }

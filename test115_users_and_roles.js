@@ -265,7 +265,7 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
     ["setup/x", "wizard/new", "catalog/new-org", "catalog/orgs/league-101/edit"].every(h => R.adminPageItem_("#" + h) === "setup") && R.adminPageItem_("catalog/settings") === "settings" &&
     R.adminPageItem_("catalog/orgs/league-101/products") === "catalog" && R.adminPageItem_("") === "home" && R.adminPageItem_("designs/league-101") === "designs" && R.adminPageItem_("security") === "" && R.adminPageItem_("password") === "");
   // Phase 9: Production also counts and receives Supplies (Inventory → Supplies, nothing else of Inventory).
-  ok("Production's menu is Home, Orders, Run Order, Run Transfer Sheets, the Production menu, Inventory's Supplies and its own account — nothing else", (() => {
+  ok("Production's menu is Home, Orders, Run order, Run Transfer Sheets, the Production menu, Inventory's Supplies and its own account — nothing else", (() => {
     const P_ = of("production"), top = ["home", "orders", "runorder", "runtransfer", "catalog"].filter(h => P_.adminCanOpen_(h)), menus = P_.adminNavGroups_().map(g => g.label);
     return top.join() === "home,orders,runorder,runtransfer" && menus.join() === "Production,Inventory,Settings" &&
       pagesFor("production").filter(h => !["security", "password", "supplies"].includes(h)).every(h => NAV.find(g => g.label === "Production").items.some(i => i[0] === h)) &&
@@ -278,7 +278,7 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   ok("before the server has said what a role may do, the page hides nothing (the server still refuses): nobody is locked out of the menu by an older server", pagesFor(null).includes("users") && of(null).adminCan_("settings.global", "full"));
   ok("a menu or item switched off is gone, and so are its pages", (() => { const off = JSON.parse(JSON.stringify(P.DEFAULT_ROLES.manager)); off.permissions.menus.finance = false; off.permissions.items.revenue = false;
     const M = roles(P.effectivePermissions(off)); return !M.adminNavGroups_().some(g => g.label === "Finance") && !M.adminCanOpen_("money") && !M.adminCanOpen_("revenue") && M.adminCanOpen_("cogs"); })());
-  ok("Users is in the Settings menu, with 2FA, Change password, Sign out and Sign out everywhere", /\["users", "Users"\], (?:\["timesheets", "Timesheets"\], )?\["security", "Security \(2FA\)"\], \["password", "Change password"\],\s*\{ action: "navSignOut_", label: "Sign out" \}, \{ action: "navSignOutEverywhere_", label: "Sign out everywhere" \}/.test(adminJs));
+  ok("Users is in the Settings menu, with Two-step sign-in, Change password, Sign out and Sign out everywhere", /\["users", "Users"\], (?:\["timesheets", "Timesheets"\], )?\["security", "Two-step sign-in"\], \["password", "Change password"\],\s*\{ action: "navSignOut_", label: "Sign out" \}, \{ action: "navSignOutEverywhere_", label: "Sign out everywhere" \}/.test(adminJs));
   const route = cut("async function adminRoute()", "function promptAdminPassphrase");
   ok("the router shows a step that is owed before any page, and a page above the user's role says so instead of loading", route.indexOf("if (adminPending) { renderPendingStep_(app); return; }") > 0 && route.indexOf("if (adminPending)") < route.indexOf("renderOrdersPage(app)") &&
     route.indexOf("if (!adminCanOpenPage_(raw)) { renderRoleOff_(app, raw); return; }") > 0 && route.indexOf("renderRoleOff_") < route.indexOf("renderOrdersPage(app)") && /if \(raw === "users"\) \{ renderUsers\(app\); return; \}/.test(route));
@@ -315,9 +315,9 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   ok("…a password was set: the page signs out, so the next thing is a sign-in with the email (remembered) and the new password", f.calls[0][0] === "/api/admin-password" && f.calls[0][1].action === "account" && f.calls[0][1].next === "long enough pass" && f.out.signedOut === 1 && f.out.remembered === "olive@myshop.com" && /Sign in with your email/.test(f.out.toast));
   f = await acct({}, { ok: true, json: async () => ({ status: "ok", pending: "2fa" }) }, "0");
   ok("…an owner who kept their password is not signed out, sends no password, and goes on to whatever is next", f.out.signedOut === 0 && !("next" in f.calls[0][1]) && f.out.done === "2fa");
-  const chg = (over, reply) => runForm("submitChangePassword", "// Security (2FA): your own two-step", Object.assign({ pwError: { textContent: "" }, pwSubmit: { disabled: false }, pwCurrent: "temp-pass-word", pwNext: "long enough pass", pwAgain: "long enough pass" }, over), reply);
-  f = await chg({}, { ok: false, json: async () => ({ status: "error", message: "The current password is not right." }) });
-  ok("changing a password: a refusal is shown and the user stays signed in", /not right/.test(f.els.pwError.textContent) && f.out.signedOut === 0 && f.els.pwSubmit.disabled === false);
+  const chg = (over, reply) => runForm("submitChangePassword", "// Settings → Two-step sign-in: your own two-step", Object.assign({ pwError: { textContent: "" }, pwSubmit: { disabled: false }, pwCurrent: "temp-pass-word", pwNext: "long enough pass", pwAgain: "long enough pass" }, over), reply);
+  f = await chg({}, { ok: false, json: async () => ({ status: "error", message: "The current password isn't right." }) });
+  ok("changing a password: a refusal is shown and the user stays signed in", /isn't right/.test(f.els.pwError.textContent) && f.out.signedOut === 0 && f.els.pwSubmit.disabled === false);
   f = await chg({}, { ok: true, json: async () => ({ status: "ok", signInAgain: true }) });
   ok("…success signs out, for a fresh sign-in with the new password", f.out.signedOut === 1 && /Sign in with the new one/.test(f.out.toast));
   // What a user can't use isn't shown at all: no menu entry, no link, no button.
@@ -331,13 +331,14 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   // The markup checks below read past the permission tags (data-need=…), which test194 checks on their own.
   const markup_ = (t) => t.replace(/ data-need(?:-form)?="[^"]*"/g, ""), markup = markup_(adminJs);
   ok("buttons follow the role's functions: a shop's Edit, Create test transaction, Import orders, managing expense categories, New shop setup",
-    /\$\{adminCanOpen_\("catalog\/orgs\/" \+ o\.orgId \+ "\/edit"\) \? `<button/.test(markup) && /const manager = adminCan_\("catalog\.shops", "edit"\);/.test(markup) &&
-    /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn" data-org="\$\{escapeHtml\(selectedOrgId\)\}" data-admin-action="createTestTransaction/.test(markup) && /\$\{adminCan_\("orders\.import", "edit"\) \? `<button[^`]*pickOrderImportFile_/.test(markup) &&
-    /\$\{adminCan_\("finance\.expenses", "edit"\) \? `<button type="button" class="admin-btn" id="expCatManage"/.test(markup) && /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn wiz-start-btn"/.test(markup));
+    // (Manage catalog's row: the shop's Edit and its name's button both follow canEdit.)
+    /const canEdit = adminCanOpen_\("catalog\/orgs\/" \+ o\.orgId \+ "\/edit"\);/.test(markup) && /\$\{canEdit \? `<button class="admin-btn admin-btn-secondary" data-org="\$\{escapeHtml\(o\.orgId\)\}" data-admin-action="goShopEdit_">Edit<\/button>` : ""\}/.test(markup) &&/const manager = adminCan_\("catalog\.shops", "edit"\);/.test(markup) &&
+    /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn admin-btn-secondary" data-org="\$\{escapeHtml\(selectedOrgId\)\}" data-admin-action="createTestTransaction/.test(markup) && /\$\{adminCan_\("orders\.import", "edit"\) \? `<button[^`]*pickOrderImportFile_/.test(markup) &&
+    /\$\{adminCan_\("finance\.expenses", "edit"\) \? `<button type="button" class="admin-btn admin-btn-secondary" id="expCatManage"/.test(markup) && /\$\{adminCan_\("catalog\.shops", "edit"\) \? `<button class="admin-btn wiz-start-btn"/.test(markup));
   const cell = cut("function adminActionCell(org, o){", "// The order row's Resend downloads");
   ok("an order's row draws Delete, Payments, Mark as paid, Edit items and each step only for a role that may use them", /const deleteBtn = !can\("orders\.details", "full"\)/.test(markup_(cell)) && /const paymentsBtn = !can\("orders\.payments", "read"\)/.test(markup_(cell)) &&
     /can\("orders\.payments", "edit"\) \? `<button class="admin-btn" \$\{dataAttrs\} data-admin-action="markOrderPaid/.test(markup_(cell)) && /can\(FULFILLMENT_LATE_\.includes\(s\.stage\) \? "orders\.stepsLate" : "orders\.stepsEarly", "edit"\)/.test(markup_(cell)) &&
-    /\$\{adminCan_\("orders\.details", "full"\) \? `<button class="admin-btn admin-btn-danger admin-btn-danger-solid" style="color:#fff;" data-org="\$\{escapeHtml\(org\.orgId\)\}" data-admin-action="bulkCancelLineItems/.test(markup));
+    /adminCan_\("orders\.details", "full"\) \? `<button type="button" role="menuitem" class="bd-menu-item bd-menu-danger" data-org="\$\{o\}" data-admin-action="bulkCancelLineItems/.test(markup));
   ok("the Users page has the Roles and permissions tab, offers only the roles you may give, and keeps the two-step switch for admins", /tab\("roles", "Roles and permissions"\)/.test(adminJs) && /r\.rank < myRank \|\| \(iAmAdmin && r\.key === "admin"\)/.test(adminJs) &&
     /Require two-step sign-in for everyone/.test(adminJs) && /usersCall_\(\{action: "setRequire2fa", on\}\)/.test(adminJs) && /action: "saveRole"/.test(adminJs) && /action: "deleteRole"/.test(adminJs));
   ok("recovery codes are shown once, at enrolment, and the forced enrolment only moves on when the user says they have them", /render2FACodes_\(data\.recoveryCodes, after\)/.test(adminJs) && /if\(wasForced\)\{ _tfa\.forced = false; adminStepDone_\(data\.pending\); \}/.test(adminJs));

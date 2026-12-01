@@ -11,7 +11,7 @@ import { makeShop, placeOrder } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
 
-const OFF_MSG = "That decoration type is switched off in Global settings";
+const OFF_MSG = "That decoration type is switched off in Global settings.";
 const NO_ROLE = "Your role can't do this. Ask an admin.";
 
 let before = null;                       // the install's decoration settings as found (types and prices, in cents)
@@ -194,7 +194,7 @@ test("orders for Screen print and DTF are placed and paid", async ({ api, as }) 
 test("Run order: type buttons with counts, Order by, the card, Start then Mark made, a DTF order with Gang sheet totals", async ({ page, api }) => {
   test.setTimeout(150_000);
   await openAdmin(page, "runorder");
-  await expect(page).toHaveTitle(/Run Order/);
+  await expect(page).toHaveTitle(/Run order/);
   // One menu item for everything: the old Run Transfer Sheets item is gone.
   const nav = page.getByRole("navigation", { name: "Admin" });
   await expect(nav.locator('button[data-h="runorder"]').first()).toBeAttached();
@@ -376,8 +376,8 @@ test("the server: who may read the Run order, mark work, and change the decorati
     // A bad line or time is refused plainly.
     const bad = await tryApi(prod, "setDecorationStarted", {});
     expect(bad.status).toBe(400);
-    expect(bad.data.message).toBe("orderId and itemId required");
-    expect((await tryApi(prod, "makeDecoratedLine", { orderId: S.a.orderId, itemId: 999999999 })).data.message).toBe("Line item not found");
+    expect(bad.data.message).toBe("Pick an order and a line.");
+    expect((await tryApi(prod, "makeDecoratedLine", { orderId: S.a.orderId, itemId: 999999999 })).data.message).toBe("That line wasn't found.");
   } finally {
     await Promise.all([viewer, manager, prod, staff].map(c => c.dispose()));
   }

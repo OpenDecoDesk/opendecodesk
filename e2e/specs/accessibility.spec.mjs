@@ -7,10 +7,10 @@
 import { test, expect, openAdmin, waitIdle, shopUrl, apiContext, callApi } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
-// The menu as public/admin.js draws it (phase 9: Home · Run Order · Sales ▾ · Leads ▾ · Manage catalog, then
+// The menu as public/admin.js draws it (phase 9: Home · Run order · Sales ▾ · Leads ▾ · Manage catalog, then
 // ADMIN_NAV_GROUPS): [hash, menu label, page label in the menu, page title]. The title is "<business> — <page title>
 // (Admin)"; a few pages name their shop after it. Leads → Email campaigns is left out: it shows only once email is set up.
-const TOP = [["home", "Home", "Home"], ["runorder", "Run Order", "Run Order"], ["catalog", "Manage catalog", "Manage catalog"]];
+const TOP = [["home", "Home", "Home"], ["runorder", "Run order", "Run order"], ["catalog", "Manage catalog", "Manage catalog"]];
 const GROUPS = {
   Sales: [["orders", "Orders", "Orders — "], ["giftcards", "Gift cards", "Gift cards"], ["customers", "Customers", "Customers"]],
   Leads: [["quotes", "Quotes", "Quotes"], ["discounts", "Discount codes", "Discount codes"]],
@@ -25,11 +25,11 @@ const GROUPS = {
   Reports: [["audit", "Audit log", "Audit log"], ["revenue", "Revenue report", "Revenue report"], ["salestax", "Sales tax report", "Sales tax report"],
     ["cogs", "Inventory & COGS", "Inventory & COGS"], ["runreport", "Run times", "Run times"], ["books", "Periods & export", "Periods & export"]],
   Settings: [["settings", "Global settings", "Global settings"], ["getstarted", "Setup questions", "Setup questions"], ["vendors", "Vendor integrations", "Vendor integrations"], ["comms", "Communications", "Communications"],
-    ["orphans", "Orphaned images", "Orphaned images"], ["users", "Users", "Users"], ["security", "Security (2FA)", "Security"], ["password", "Change password", "Change password"]],
+    ["orphans", "Orphaned images", "Orphaned images"], ["users", "Users", "Users"], ["security", "Two-step sign-in", "Two-step sign-in"], ["password", "Change password", "Change password"]],
 };
 
 
-// Run Order and Machine files look for the optional send-agent: on this computer (http://127.0.0.1:8787/ping,
+// Run order and Machine files look for the optional send-agent: on this computer (http://127.0.0.1:8787/ping,
 // which the browser reports as a CORS / ERR_FAILED error when no agent is running) and through the relay
 // (/api/agent?op=status, 503 "isn't set up" when AGENT_TOKEN isn't set). With no agent installed these two are
 // the expected answers, not faults of the page; nothing else is let through.
@@ -109,11 +109,72 @@ for (const p of PAGES) {
     // The menu closed behind it, and the page is still keyboard-reachable from the menu.
     await expect(nav.locator(".admin-nav-group.open")).toHaveCount(0);
 
+    // Every field the page shows has a name a screen reader can say (a label, aria-label, or title).
+    const unnamed = await page.evaluate((src) => new Function("root", "return (" + src + ")(root)")(document.getElementById("app")), UNNAMED_FIELDS.toString());
+    expect(unnamed, "fields without a name").toEqual([]);
+
     const bad = errors.filter((e) => !(AGENT_PAGES.has(p.hash) && agentNoise(e)));
     expect(bad.map((e) => e.text + (e.url ? " @ " + e.url : "")), "console errors").toEqual([]);
     expect(csp, "what the Content-Security-Policy refused").toEqual([]);
   });
 }
+
+// On a phone (375px) the finance and report lists are one card per row (table.stack-mobile, each cell labelled by
+// its column, so nothing scrolls sideways); every field in a table row has a name; message holders are announced;
+// and the buttons are big enough for a thumb (40px). Accounts & money gets an account and a transfer first, so its
+// tables have rows. Printable documents and the Orders table (its own phone cards) are not lists of this kind.
+const PHONE_PAGES = ["money", "reconcile", "accountviewer", "shoprate", "expenses", "revenue", "salestax", "runreport", "audit",
+  "vendors", "machinefiles", "books", "comms", "blankorder", "home", "packages", "cogs"];
+// What the page shows a screen reader as a field's name: its <label>, aria-label / aria-labelledby, a title, or — for a
+// search box only — its placeholder ("Search name, vendor…", which the specs find it by).
+const UNNAMED_FIELDS = (root) => [...root.querySelectorAll("input, select, textarea")].filter((f) =>
+  f.type !== "hidden" && f.offsetParent !== null && !(f.labels && f.labels.length) && !(f.getAttribute("aria-label") || "").trim() &&
+  !f.getAttribute("aria-labelledby") && !(f.getAttribute("title") || "").trim() && !(f.type === "search" && (f.placeholder || "").trim()))
+  .map((f) => f.outerHTML.slice(0, 120));
+
+test.describe("on a phone", () => {
+  test.beforeAll(async ({ }, testInfo) => {
+    const ctx = await apiContext("owner", testInfo.workerIndex);
+    const { accounts } = await callApi(ctx, "listAccounts");
+    if (accounts.length < 2) await callApi(ctx, "saveAccount", { account: { name: "A11y savings", type: "checking", openingDate: "2026-01-01", openingBalance: 10, active: true } });
+    await ctx.dispose();
+  });
+
+  for (const hash of PHONE_PAGES) {
+    test(`#${hash}: lists are cards, fields have names, errors are alerts, buttons are 40px`, async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await openAdmin(page, hash);
+      await waitIdle(page, 600);
+      const r = await page.evaluate((src) => {
+        const unnamed = new Function("root", "return (" + src + ")(root)");
+        const app = document.getElementById("app");
+        const tables = [...app.querySelectorAll("table")].filter((t) => t.offsetParent !== null && !t.closest(".orders-table, .tax-packet, .label-sheet, [data-print]") && !t.classList.contains("orders-table"));
+        const notStacked = tables.filter((t) => !t.classList.contains("stack-mobile") && t.scrollWidth > app.clientWidth + 2).map((t) => t.outerHTML.slice(0, 140));
+        const unlabelled = tables.filter((t) => t.classList.contains("stack-mobile")).flatMap((t) => {
+          const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+          return [...t.querySelectorAll("tbody tr")].filter((tr) => ![...tr.children].some((c) => c.colSpan > 1))
+            .flatMap((tr) => [...tr.children].filter((c, i) => heads[i] && c.tagName === "TD" && !c.hasAttribute("data-label")).map((c) => c.outerHTML.slice(0, 100)));
+        });
+        const fieldsInRows = unnamed(app);
+        const errHolders = [...app.querySelectorAll('[id$="Err"]:not(input):not(select):not(textarea)')].filter((e) => e.getAttribute("role") !== "alert" && !e.getAttribute("aria-live")).map((e) => e.id);
+        const small = [...app.querySelectorAll(".admin-btn, .admin-btn-sm, .admin-btn-danger")].filter((b) => b.offsetParent !== null && b.getBoundingClientRect().height < 39.5).map((b) => b.outerHTML.slice(0, 100));
+        // What sticks out past the screen's right edge (the innermost such elements), if the page scrolls sideways.
+        const sideways = document.scrollingElement.scrollWidth > window.innerWidth + 2
+          ? [...document.body.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 2 && ![...e.children].some((c) => c.getBoundingClientRect().right > window.innerWidth + 2))
+            .filter((e) => !e.closest("[style*='overflow-x:auto'], [style*='overflow:auto'], .admin-table-wrap, .sr-scroll")).slice(0, 5).map((e) => e.outerHTML.slice(0, 140))
+          : [];
+        if (document.scrollingElement.scrollWidth > window.innerWidth + 2 && !sideways.length) sideways.push("the page is " + document.scrollingElement.scrollWidth + "px wide");
+        return { notStacked, unlabelled, fieldsInRows, errHolders, small, sideways };
+      }, UNNAMED_FIELDS.toString());
+      expect(r.notStacked, "tables wider than the phone that aren't stack-mobile").toEqual([]);
+      expect(r.unlabelled, "card cells without their column's label").toEqual([]);
+      expect(r.fieldsInRows, "fields without a name").toEqual([]);
+      expect(r.errHolders, "error holders that aren't announced").toEqual([]);
+      expect(r.small, "buttons under 40px tall on a phone").toEqual([]);
+      expect(r.sideways, "what makes the page scroll sideways").toEqual([]);
+    });
+  }
+});
 
 test("a shop's page: no console errors, and the cart works from the keyboard", async ({ page, api, csp }) => {
   const errors = collectErrors(page);

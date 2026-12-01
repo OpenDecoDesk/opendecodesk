@@ -86,7 +86,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
   const specs = tags.flatMap(t => t.split("|"));
   ok(`every tag (${tags.length}) names a real function at read, edit or full`, specs.length > 150 && specs.every(s => { const [fn, lvl] = s.split(":"); return PERM_FUNCTIONS.includes(fn) && ["read", "edit", "full"].includes(lvl); }));
   const tagged = (re) => re.test(adminJs);
-  ok("Run Order: start, finish and abort need Run Edit; marking done without timing needs Mark made", tagged(/class="run-start-btn" data-need="run\.runs:edit"/) && tagged(/class="run-complete-btn" data-need="run\.runs:edit"/) && tagged(/class="run-abort-btn admin-btn-danger" data-need="run\.runs:edit"/) && tagged(/class="run-btn" data-need="run\.markMade:edit"/));
+  ok("Run order: start, finish and abort need Run Edit; marking done without timing needs Mark made", tagged(/class="run-start-btn" data-need="run\.runs:edit"/) && tagged(/class="run-complete-btn" data-need="run\.runs:edit"/) && tagged(/class="run-abort-btn admin-btn-danger" data-need="run\.runs:edit"/) && tagged(/class="run-btn" data-need="run\.markMade:edit"/));
   ok("Run Transfer Sheets: received, applied and made need Mark", ["rtRecv", "rtApply", "rtMake"].every(c => tagged(new RegExp(`class="admin-btn ${c}" data-need="transfer\\.mark:edit"`))));
   ok("Machines: Edit and the hoop and needle pickers need Machines Edit, Delete needs Full, logging work needs only the log", tagged(/data-need="production\.machines:edit" data-admin-action="machineEdit_"/) && tagged(/data-need="production\.machines:full" data-admin-action="machineDelete_"/) &&
     tagged(/class="mchHoopSelect" data-need-form="production\.machines:edit"/) && tagged(/data-need="production\.maintenanceLog:edit" data-admin-action="machineLogOtherWork_"/));
@@ -109,7 +109,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
   ok("sending a design onto a machine needs Run Edit or Machine files Edit (looking at its files needs only Read)",
     /send: \[\["run\.runs", "edit"\], \["production\.machinefiles", "edit"\]\]/.test(agentJs) &&
     /id="mfSendBtn" class="admin-btn" data-need="production\.machinefiles:edit\|run\.runs:edit"/.test(adminJs));
-  ok("design files can be looked at by anyone who sees designs, orders or the production queues (Run Order shows them)",
+  ok("design files can be looked at by anyone who sees designs, orders or the production queues (Run order shows them)",
     /\[\["catalog\.designs", "read"\], \["orders\.details", "read"\], \["run\.queue", "read"\], \["transfer\.queue", "read"\], \["production\.machinefiles", "read"\]\]/.test(designJs));
   ok("…and uploading one still needs Edit", /mayUpload = [\s\S]{0,200}adminCan\(request, "catalog\.designs", "edit"\)/.test(designJs) && /if \(!url\.searchParams\.get\("productId"\) && !mayUpload\)/.test(designJs));
 

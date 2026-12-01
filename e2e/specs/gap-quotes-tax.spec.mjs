@@ -13,7 +13,7 @@
 // it (withTax below) and put back at once, with rates no other spec uses. The shops here are made taxable (makeShop's
 // are exempt unless asked). No date in this file depends on today or on this computer's time zone: the quotes have no
 // expiry, and the exempt customer's certificate has none either.
-import { test, expect, shopUrl, openAdmin, toast, uniq, slug } from "../fixtures.mjs";
+import { test, expect, shopUrl, openAdmin, toast, uniq, slug, orderAction } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // Rates only this file uses. 7.25% on $60.00: $4.06 inside the price (inclusive), $4.35 on top (exclusive); on $12.00:
@@ -142,7 +142,7 @@ const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).
 async function openPayments(page, shop, orderId) {
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(orderRow(page, orderId)).toBeVisible();
-  await orderRow(page, orderId).locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, orderRow(page, orderId).locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText("Amount due");
   return pm;
@@ -433,12 +433,12 @@ test("Changes asked: the quote follows the settings again, and sending the revis
     const qty = page.getByRole("spinbutton", { name: "Quantity of Sample Tee" });
     const saved = savedEstimate(page);
     await qty.fill("4");
-    await qty.press("Enter");
+    await qty.press("Enter");   // Enter in a quantity saves the quote, as Revise does
     await saved;
+    await expect(toast(page)).toContainText("Quote revised. Send it again when it's ready.");
+    await expect(page.getByRole("button", { name: "Revise" })).toBeDisabled();
     // 3.5% on $80.00: $2.80.
     await expectSums(page, { mode: "exclusive", subtotal: "$80.00", tax: "$2.80", total: "$82.80" });
-    await page.getByRole("button", { name: "Revise" }).click();
-    await expect(toast(page)).toContainText("Quote revised. Send it again when it's ready.");
     const again = await sendQuote(page);
     expect(again).toBe(link);   // the same link
   });

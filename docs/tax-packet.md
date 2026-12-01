@@ -3,7 +3,7 @@
 **Reports → Tax packet** (Bookkeeping feature) prints one document for your accountant, for any
 date range: this year so far, a whole year, or last year. Tick the parts you want, then use
 **Print / Save as PDF**. The print window can save it as a PDF. In the desktop program,
-**Save PDF…** saves it directly. Your ticks are remembered on that computer.
+**Download PDF** saves it directly. Your ticks are remembered on that computer.
 
 Every figure comes from a report the admin already has: Expenses, Sales tax, Revenue, Inventory
 and COGS, and the accountant's export (Periods & export). So the packet always agrees with those

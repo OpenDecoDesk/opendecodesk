@@ -33,13 +33,15 @@
   const lineName = (it) => String((it && (it.name != null ? it.name : it.itemName)) || "");
 
   // The shop's vendors that can digitize, first; the rest after. One request per page load, shared by every section.
+  // A list that couldn't be read comes back empty with its reason (loadError), so the window says so and offers Try
+  // again instead of looking as if the shop had no vendors; the next ask reads it afresh.
   let vendorsAsked = null;
   function vendorList() {
     if (!vendorsAsked) {
       vendorsAsked = adminApi_({ action: "listVendors" })
         .then(d => (d.vendors || []).filter(v => v && v.name && !v.hidden)
           .sort((a, b) => (Number(b.forDigitizing) || 0) - (Number(a.forDigitizing) || 0) || String(a.name).localeCompare(String(b.name))))
-        .catch(() => { vendorsAsked = null; return []; });
+        .catch((e) => { vendorsAsked = null; return Object.assign([], { loadError: (e && e.message) || "unknown error" }); });
     }
     return vendorsAsked;
   }
@@ -48,7 +50,7 @@
     ctx = ctx || {};
     return `<div class="dg-section" data-dg-root>
       <div class="dg-head" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 6px;">
-        <h3 class="cust-h" style="margin:0;">Outside digitizing</h3>
+        <h3 class="cust-h">Outside digitizing</h3>
         ${ctx.canEdit ? `<button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" data-dg-new>Send to digitizer…</button>` : ""}
       </div>
       <div data-dg-list><div class="cust-note">Loading…</div></div>
@@ -117,6 +119,8 @@
               ${names.map((n, i) => `<option value="${escapeHtml(n)}"${job && job.vendor === n ? " selected" : ""}>${escapeHtml(n)}${Number(vendors[i].forDigitizing) ? "" : " (not marked as a digitizer)"}</option>`).join("")}
               <option value="${OTHER}"${known ? "" : " selected"}>Someone else…</option></select>` : ""}
           </label>
+          ${vendors.loadError ? `<div class="cust-err" role="alert" id="dgVendorErr">Couldn't load your vendors: ${escapeHtml(vendors.loadError)}. Type the digitizer's name below, or
+            <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="dgVendorRetry">Try again</button></div>` : ""}
           <label class="cust-field" id="dgVendorOtherWrap"${names.length && known ? " hidden" : ""}><span>${names.length ? "Their name" : "Digitizer"}</span>
             <input type="text" id="dgVendorOther" maxlength="${VENDOR_MAX}" autocomplete="off" value="${escapeHtml(known ? "" : job.vendor)}"></label>
           <div class="cust-grid">
@@ -135,6 +139,10 @@
         </form>`, 520, { guard: true });
       const $ = (s) => ov.querySelector(s);
       const err = $("#dgErr");
+      // Try again: the window is drawn afresh with the list read again. What was already typed in this window is cleared
+      // (it opens as it did), which is why the note sits beside the digitizer, the field it's about.
+      const retry = $("#dgVendorRetry");
+      if (retry) retry.addEventListener("click", () => { close(); showJob(job); });
       const vendorSel = $("#dgVendor");
       if (vendorSel) vendorSel.addEventListener("change", () => { $("#dgVendorOtherWrap").hidden = vendorSel.value !== OTHER; });
       $("#dgCancel").onclick = () => ov.querySelector("[data-modal-close]").click();
@@ -190,7 +198,7 @@
             await adminApi_({ action: "deleteDigitizingJob", id: j.id });
             showToast("Digitizing record deleted.");
             if (alive()) load();
-          } catch (ex) { showToast(ex.message || "Couldn't delete the record.", true); }
+          } catch (ex) { showToast("Couldn't delete the record: " + ((ex && ex.message) || "unknown error"), true); }
         }
       });
     }

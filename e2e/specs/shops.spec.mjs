@@ -29,7 +29,7 @@ test("the setup wizard makes a new shop, one question per screen", async ({ page
   shop.subdomain = shop.name.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
   await openAdmin(page, "catalog");
-  await page.getByRole("button", { name: "＋ New shop setup" }).click();
+  await page.getByRole("button", { name: "+ New shop setup" }).click();
   await expect(page).toHaveURL(/#wizard\/new$/);
   const rail = page.getByRole("complementary", { name: "Setup steps" });
   // Until the shop has a name, only the first step can be opened.

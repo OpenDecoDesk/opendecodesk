@@ -403,8 +403,8 @@
       title: "Here's what you'll use",
       help: "This is how your menus will look. Nothing changes until you apply it at the end.",
       html: `<div><strong>What you make:</strong> ${esc(sum.types.join(", ") || "none ticked")}</div>
-        <h3 style="font-size:16px;margin:8px 0 4px;">Turned on</h3><ul class="gs-sum">${sum.on.map(l => li("✓", "on", l)).join("")}</ul>
-        <h3 style="font-size:16px;margin:8px 0 4px;">Turned off</h3><ul class="gs-sum">${sum.off.length ? sum.off.map(l => li("○", "off", l)).join("") : "<li>Nothing</li>"}</ul>
+        <h3 class="admin-h3">Turned on</h3><ul class="gs-sum">${sum.on.map(l => li("✓", "on", l)).join("")}</ul>
+        <h3 class="admin-h3">Turned off</h3><ul class="gs-sum">${sum.off.length ? sum.off.map(l => li("○", "off", l)).join("") : "<li>Nothing</li>"}</ul>
         <p class="wiz-note">${esc(M().OFF_NOTE)}</p>`,
     };
   }
@@ -505,7 +505,7 @@
             <label class="wiz-field" for="gsTaxMode">Your prices<select class="wiz-input" id="gsTaxMode"><option value="inclusive"${t.taxMode !== "exclusive" ? " selected" : ""}>include sales tax</option><option value="exclusive"${t.taxMode === "exclusive" ? " selected" : ""}>have sales tax added on top</option></select></label>
             ${us ? `<div><strong style="font-size:14px;">Do you collect in other states?</strong> <span class="wiz-note">Add each state and its rate.</span>
               <div id="gsTaxStates">${t.states.map(row).join("")}</div>
-              <button type="button" class="admin-btn admin-btn-secondary" id="gsTaxAdd">＋ Add a state</button></div>` : ""}
+              <button type="button" class="admin-btn admin-btn-secondary" id="gsTaxAdd">+ Add a state</button></div>` : ""}
           </div>`,
         collect() {
           const sel = document.querySelector('input[name="gsTaxCollect"]:checked');
@@ -601,7 +601,7 @@
       return {
         html: `${L.machines.length ? `<div><strong style="font-size:14px;">Your machines now:</strong> ${esc(L.machines.map(m => m.name).join(", "))}</div>` : `<div class="wiz-note">You have no machines yet.</div>`}
           <div id="gsMachines">${rows.map(row).join("")}</div>
-          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsMachineAdd">＋ Add a machine</button></div>
+          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsMachineAdd">+ Add a machine</button></div>
           <p class="wiz-note" style="margin:0;">Machines are added when you apply. Needles, hoops and the rest are on the <a href="#machines" target="_blank" rel="noopener">Machines</a> page.</p>`,
         collect() {
           // Heads left empty is 1; anything typed (0 included) is kept as typed, for check() to refuse.
@@ -655,10 +655,10 @@
           ${types.map(t => `<tr data-tm="${t}"><td>${esc(M().typeLabel(t))}</td><td><input class="wiz-input wiz-short" data-tm-setup type="number" min="0" max="600" step="1" value="${esc(obj(tm[t]).setup)}" aria-label="${esc(M().typeLabel(t))} set-up minutes"></td>
             <td><input class="wiz-input wiz-short" data-tm-piece type="number" min="0" max="120" step="0.1" value="${esc(obj(tm[t]).perPiece)}" aria-label="${esc(M().typeLabel(t))} minutes per piece"></td></tr>`).join("")}</tbody></table>
           <fieldset class="gs-fs"><legend style="font-size:15px;">Days you ship</legend><div class="wiz-chips">${DAYS.map(([k, l]) => `<label class="wiz-chip"><input type="checkbox" name="gsShipDay" value="${k}"${ship.includes(k) ? " checked" : ""}> ${l}</label>`).join("")}</div></fieldset>
-          <h3 style="font-size:16px;margin:6px 0 0;">Usual hours for each person and machine</h3>
+          <h3 class="admin-h3">Usual hours for each person and machine</h3>
           ${L.capacityResources.length ? `<div class="wiz-note">On the calendar now: ${esc(L.capacityResources.map(r => r.name).join(", "))}.</div>` : ""}
           <div id="gsRes" style="display:flex;flex-direction:column;gap:8px;">${res.map(rrow).join("")}</div>
-          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsResAdd">＋ Add a person or machine</button></div>`,
+          <div><button type="button" class="admin-btn admin-btn-secondary" id="gsResAdd">+ Add a person or machine</button></div>`,
         collect() {
           const typeMinutes = {};
           document.querySelectorAll("[data-tm]").forEach(r => { typeMinutes[r.dataset.tm] = { setup: Number(r.querySelector("[data-tm-setup]").value) || 0, perPiece: Number(r.querySelector("[data-tm-piece]").value) || 0 }; });
@@ -1106,7 +1106,7 @@
           const d = await adminApi_({ action: "getSetupStatus" });
           const items = (d.items || []).filter(i => !i.ready && i.level !== "optional");
           if (!box.isConnected) return;
-          box.innerHTML = items.length ? `<h3 style="font-size:16px;margin:6px 0;">Still to do</h3>` + setupStatusHtml_(items).replace(/<h2[^>]*>Setup status<\/h2>/, "") : `<div class="wiz-note">Everything required is set up.</div>`;
+          box.innerHTML = items.length ? `<h3 class="admin-h3 admin-h-flush">Still to do</h3>` + setupStatusHtml_(items).replace(/<h2[^>]*>Setup status<\/h2>/, "") : `<div class="wiz-note">Everything required is set up.</div>`;
         } catch (e) { if (box.isConnected) box.innerHTML = ""; }
       },
     };

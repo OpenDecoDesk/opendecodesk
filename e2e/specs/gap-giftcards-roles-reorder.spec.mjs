@@ -13,7 +13,7 @@
 // e2e/playwright.config.mjs). Every shop, card, customer, order and role is this file's own.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, shopUrl, openAdmin, toast, callApi, apiContext, freshIp, slug, uniq, user } from "../fixtures.mjs";
+import { test, expect, ADMIN, shopUrl, openAdmin, toast, callApi, apiContext, freshIp, slug, uniq, user, orderAction, openOrderMenu, orderMenu, orderMenuItem } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -94,6 +94,21 @@ const ordersPage = async (page, shop) => {
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
 };
 const actionCell = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first().locator("td[data-action-td]");
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
 const lineOf = (form, i) => form.locator(".ls-line").nth(i);
 const field = (line, name) => line.locator(`[data-f="${name}"]`);
 const posted = (page, action) => page.waitForRequest(r => r.url().endsWith("/api/orders") && new RegExp(`"action":"${action}"`).test(r.postData() || ""));
@@ -244,7 +259,7 @@ test("Manager: Gift cards right after Discount codes; issues a card, shows its n
     refused(await tryApi(ctx, "voidGiftCard", b.voidGiftCard), "voiding it again", "This gift card is already voided.", 409);
     refused(await tryApi(ctx, "adjustGiftCard", b.adjustGiftCard), "adjusting a void card", "This gift card was voided.", 409);
     refused(await tryApi(ctx, "resendGiftCard", b.resendGiftCard), "resending a void card", "This gift card was voided.", 409);
-    refused(await tryApi(ctx, "getGiftCard", { id: 999999999 }), "an unknown card", "Gift card not found", 404);
+    refused(await tryApi(ctx, "getGiftCard", { id: 999999999 }), "an unknown card", "That gift card wasn't found.", 404);
     r = await tryApi(ctx, "issueGiftCard", { ...b.issueGiftCard, recipientName: uniq("Pat Example"), note: "Made by a manager" });
     ok200(r, "issueGiftCard");
     expect(r.data.card.createdBy).toBe(user("manager").email);
@@ -426,7 +441,8 @@ test("Reorder on an order's row opens a Local sale with its lines at today's pri
   expect(got.reorder.lines[2]).toMatchObject({ productId: "__custom__", customUnitPrice: 30 });
 
   await ordersPage(page, shop);
-  const btn = actionCell(page, was).getByRole("button", { name: "Reorder" });
+  // Reorder, on the order's ⋯ menu.
+  const btn = await orderMenuItem(page, actionCell(page, was), "Reorder");
   await expect(btn).toBeVisible();
   const asked = posted(page, "getOrderForReorder");
   await btn.click();
@@ -472,7 +488,7 @@ test("Reorder on an order's row opens a Local sale with its lines at today's pri
   // A reorder whose prices haven't changed says so.
   const plain = await apiSale(api, shop, { customerName: uniq("Casey Plain") });
   await ordersPage(page, shop);
-  await actionCell(page, plain).getByRole("button", { name: "Reorder" }).click();
+  await orderAction(page, actionCell(page, plain), "Reorder");
   await expect(form.locator("#lsReorderNote")).toHaveText(`Reordered from ${plain}. Prices are today's; none changed since the original order.`);
   await expect(form.locator(".ls-line")).toHaveCount(1);
   await form.getByRole("button", { name: "Cancel" }).click();
@@ -497,9 +513,9 @@ test("Reorder at the server: Back office reads an order to reorder it, Read only
   expect(openLines(await orderOf(api, shop, was))).toEqual([["Sample Tee", 1]]);
 
   // The owner: what isn't an order, isn't one, or is another shop's.
-  refused(await api("getOrderForReorder", { orderId: "" }, { allowError: true, withStatus: true }), "no order id", "Invalid order ID", 400);
-  refused(await api("getOrderForReorder", { orderId: "NO-SUCH-" + slug("x").toUpperCase() }, { allowError: true, withStatus: true }), "an unknown order", "Order not found", 404);
-  refused(await api("getOrderForReorder", { orderId: was, org: other.orgId }, { allowError: true, withStatus: true }), "another shop's order", "Order not found", 404);
+  refused(await api("getOrderForReorder", { orderId: "" }, { allowError: true, withStatus: true }), "no order id", "That isn't an order number.", 400);
+  refused(await api("getOrderForReorder", { orderId: "NO-SUCH-" + slug("x").toUpperCase() }, { allowError: true, withStatus: true }), "an unknown order", "That order wasn't found.", 404);
+  refused(await api("getOrderForReorder", { orderId: was, org: other.orgId }, { allowError: true, withStatus: true }), "another shop's order", "That order wasn't found.", 404);
   // A sale that says it reorders another shop's order, or something that isn't an order number, is refused and not made.
   const tag = uniq("Never Made");
   for (const reorderOf of [was, "not an order!", "NO-SUCH-" + slug("y").toUpperCase()]) {
@@ -618,7 +634,7 @@ test("Reorder on a customer's page (Back office): a button on each order but a v
   await expect(vp.locator("#custPage").getByRole("button", { name: "Reorder" })).toHaveCount(0);
   await ordersPage(vp, shop);
   await expect(actionCell(vp, kept)).toBeVisible();
-  await expect(actionCell(vp, kept).getByRole("button", { name: "Reorder" })).toHaveCount(0);
+  await expectNoAction(vp, actionCell(vp, kept), "Reorder");
 });
 
 // ---- The Gift cards switch ---------------------------------------------------------------------------------------
@@ -656,7 +672,7 @@ test("Gift cards switched off in Global settings: no menu item or page, the serv
   const giftOffered = async (on) => {
     // The order's Payments window: the Gift card choice under Paid by.
     await ordersPage(page, shop);
-    await actionCell(page, order).getByRole("button", { name: "💰 Payments" }).click();
+    await orderAction(page, actionCell(page, order), "💰 Payments…", "💰 Payments");
     await expect(page.locator("#pmContent")).toContainText("Amount due");
     await expect(page.locator('#pmMethod option[value="__giftcard__"]')).toHaveCount(on ? 1 : 0);
     await page.locator("#pmCloseBottom").click();

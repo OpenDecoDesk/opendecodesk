@@ -136,7 +136,7 @@ const fresh = async (upTo) => {
   ok("a vendor file or connection naming a vendor that isn't on the list adds it (for blanks)", await lib.ensureVendor(d1, "Brand New Supply", { forBlanks: true }) === "Brand New Supply" &&
     (await lib.listVendors(d1)).find(v => v.name === "Brand New Supply").forBlanks && await lib.ensureVendor(d1, "S&S Activewear") === "S&S");
   r = await call({ action: "getBlanksToOrder" });
-  ok("Blanks to Order's “Start an order for…” offers the vendors for blanks that aren't hidden, with their free shipping",
+  ok("Blanks to order's “Start an order for…” offers the vendors for blanks that aren't hidden, with their free shipping",
     r.body.vendors.some(v => v.vendor === "SanMar" && v.freeShipping.overCents === 20000) && !r.body.vendors.some(v => v.vendor === "Gildan Brands") && !r.body.vendors.some(v => v.vendor === "Walmart"));
   ok("the old free-shipping actions are gone", (await call({ action: "setVendorShipping", vendor: "SanMar", over: "5" })).status !== 200);
 

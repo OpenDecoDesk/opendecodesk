@@ -15,7 +15,7 @@ const roles = require("./testlib/roles");
 //      next page), a view name that isn't an id, and the page script fetched only once.
 //   2. Home's tiles without the board; Home's open orders with one order and nothing owed.
 //   3. The Orders list's money line with one order and nothing owed (one shop, All shops, after a payment), the
-//      balance cell of an order with nothing received, and the CSV's totals when the server sent none.
+//      Money cell of an order with nothing received, and the CSV's totals when the server sent none.
 //   4. The board's menu items: Pulled from stock, Mark picked up, a label with no tracking number.
 //   5. While the board is on screen, the list's redraws go to the board (and a board that can't say falls back).
 //   6. Send design proof… and Add tracking… for one order from the board's menu; the bulk bar's ticks.
@@ -204,11 +204,19 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   const allLine = d.createElement("div"); allLine.innerHTML = w.allShopsSummaryHtml_([soloOrder]);
   ok("All shops, one shop with one order: \"1 order across 1 shop\" (" + text(allLine) + ")", text(allLine) === "1 order across 1 shop · $40.00 active total · $0.00 balance due");
   setOrgs(ORGS);
-  w.updateOrderTableRow("solo", "SOLO1", Object.assign({}, soloOrder, { balanceDue: 0, amountReceived: 0 }));
-  const balTd = d.querySelector('tr[data-order="SOLO1"] td[data-balance-td]');
-  ok("an order that owes nothing and has nothing received: its balance cell shows a dash, not Settled", text(balTd) === "—" && balTd.style.color === "var(--ink-soft)");
+  // The Money cell (data-balance-td): an amount still owed is "$X due" (.ot-due); paid off, "Settled". The row is redrawn
+  // whole from the cache, so (as the payment windows do) the cache takes the change first, and the cell is looked up
+  // again after each update.
+  const soloSaved = JSON.parse(JSON.stringify(soloOrder));
+  w.updateOrderCache("solo", "SOLO1", { balanceDue: 0, amountReceived: 0 });
   w.updateOrderTableRow("solo", "SOLO1", soloOrder);
-  ok("…and Settled once something was received", text(balTd) === "Settled");
+  const balTd = () => d.querySelector('tr[data-order="SOLO1"] td[data-balance-td]');
+  const settled = () => [...balTd().querySelectorAll(".ot-dim")].filter(el => text(el) === "Settled").length;
+  ok("an order that owes nothing and has nothing received: its Money cell says neither an amount due nor Settled (" + text(balTd()) + ")",
+    !!balTd() && !balTd().querySelector(".ot-due") && settled() === 0 && /^\$40\.00/.test(text(balTd().querySelector(".ot-total"))));
+  w.updateOrderCache("solo", "SOLO1", { balanceDue: soloSaved.balanceDue, amountReceived: soloSaved.amountReceived });
+  w.updateOrderTableRow("solo", "SOLO1", soloOrder);
+  ok("…and Settled once something was received (" + text(balTd()) + ")", !balTd().querySelector(".ot-due") && settled() === 1);
   // An order loaded without a net amount on its lines: Line Net is the line total.
   const csvCols = () => d.getElementById("exportBox").value.trim().split("\n").map(l => l.split("\t"));
   const net = soloOrder.items[0].netAmount, eff = soloOrder.effectiveTotal;
@@ -296,7 +304,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   const tickRun = tickBox("RUN1");
   let m = await openMore("NEW1");
   const proofItem = m && m.querySelector('[data-admin-action="sendDesignVerificationFor_"]');
-  ok("the board's menu for a Not paid order has Send design proof…", !!proofItem);
+  ok("the board's menu for a Unpaid order has Send design proof…", !!proofItem);
   sent = []; toasts.length = 0;
   proofItem.click();
   await fillProof();
@@ -348,7 +356,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   await w.setFulfillmentStage("acme", "RUN1", "manufactured", { onAlreadyDone: (msg) => already.push(msg) });
   ok("…with words: they're passed on", already[1] === "Someone marked it made a moment ago.");
   await w.setFulfillmentStage("acme", "RUN1", "manufactured");
-  ok("…and without a handler (the Orders list): the error toast", /^Could not update stage: Someone marked it made/.test(lastToast()[0]) && lastToast()[1]);
+  ok("…and without a handler (the Orders list): the error toast", /^Couldn't update stage: Someone marked it made/.test(lastToast()[0]) && lastToast()[1]);
   hook = null;
   w.boardRefreshOrders_ = realRefresh;
 
@@ -403,7 +411,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   w.openBoardViewsEditor = () => { throw new Error(""); };
   toasts.length = 0;
   await w.openBoardViewsFor_("production");
-  ok("…when the window fails with no words of its own: \"Couldn't load the board views\"", lastToast()[0] === "Couldn't load the board views" && lastToast()[1] && !bvOv());
+  ok("…when the window fails with no words of its own: \"Couldn't load the board views.\"", lastToast()[0] === "Couldn't load the board views." && lastToast()[1] && !bvOv());
   w.openBoardViewsEditor = realOpen;
   const audit = (a, det) => w.auditDetailSummary(a, det);
   ok("audit: a step taken back shows the step", audit("order.fulfillment_stage_undone", { stage: "qaPacked" }) === "qaPacked" && audit("order.fulfillment_stage_undone", {}) === "");
@@ -424,7 +432,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   // The guards on the window's listeners: with no view to change, a box claiming to be the name changes nothing.
   hook = (b) => b.action === "listBoardViews" ? { status: 200, body: { status: "ok" } } : null;
   await open({});
-  ok("an answer with no list of views: \"No views yet. Press ＋ New.\"", /No views yet\. Press ＋ New\./.test(text(root())) && btn("copy").disabled);
+  ok("an answer with no list of views: \"No views yet. Press + New.\"", /No views yet\. Press \+ New\./.test(text(root())) && btn("copy").disabled);
   const stray = d.createElement("input"); stray.dataset.bv = "name"; root().appendChild(stray);
   const errs = []; const onErr = (e) => errs.push(e.message || String(e.error)); w.addEventListener("error", onErr);
   const before = pageErrors.length;

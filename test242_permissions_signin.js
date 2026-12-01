@@ -111,8 +111,8 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   ok("finished stock and its history write a missing cost as —", /const money = \(n\) => adminMoneyOr_\(n\);/.test(adminJs.slice(adminJs.indexOf("async function showStockModal"))) &&
     /function adminMoneyOr_\(n, none\)\{ return n == null \|\| n === "" \? \(none === undefined \? "—" : none\)/.test(adminJs)
     && /money\(r\.avgCost\)/.test(adminJs) && /money\(m\.unitCost\)/.test(adminJs));
-  ok("transfers' average cost and history unit cost too", /\$\{t\.purchasePrice == null \? "—" : "\$" \+ Number\(t\.purchasePrice\)\.toFixed\(2\)\}/.test(adminJs) &&
-    /\$\{m\.unitCost == null \? "—" : "\$" \+ Number\(m\.unitCost\)\.toFixed\(2\)\}/.test(adminJs));
+  ok("transfers' average cost and history unit cost too", /\$\{t\.purchasePrice == null \? "—" : adminMoney_\(Number\(t\.purchasePrice\)\)\}/.test(adminJs) &&
+    /\$\{m\.unitCost == null \? "—" : adminMoney_\(Number\(m\.unitCost\)\)\}/.test(adminJs));
 
   console.log("\n=== #30 / #31 Stock, average cost, merging and removing links are Full's ===");
   const staff = role("staffLike", { "inventory.blanks": "edit", "catalog.products": "edit", "costs.view": "read" });
@@ -157,7 +157,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     api.ACTION_PERM.setReadyToShipQty[0].join() === "inventory.blanks,full" && api.ACTION_PERM.saveBlankLinks[0].join() === "inventory.blanks,edit");
   const stock = adminJs.slice(adminJs.indexOf("async function showStockModal"), adminJs.indexOf("async function showStockModal") + 9000);
   ok("in the admin, the finished-stock count is read-only without Full: its box and button need Full", /class="fsCount"[^>]*data-need-form="inventory\.blanks:full"/.test(stock) &&
-    /class="admin-btn fsCorrect" data-need="inventory\.blanks:full"/.test(stock) && /id="fsNewCount"[^>]*data-need-form="inventory\.blanks:full"/.test(adminJs) && /id="fsNewCorrect"[^>]*data-need="inventory\.blanks:full"/.test(adminJs));
+    /class="[^"]*\bfsCorrect\b[^"]*" data-need="inventory\.blanks:full"/.test(stock) && /id="fsNewCount"[^>]*data-need-form="inventory\.blanks:full"/.test(adminJs) && /id="fsNewCorrect"[^>]*data-need="inventory\.blanks:full"/.test(adminJs));
   ok("…the Merge menu item needs Full", /data-need="inventory\.blanks:full" data-admin-action="blankMerge"/.test(adminJs));
   ok("…and the product form offers no 'None' for a saved link, nor sends a removal, without Full", /const canUnlink = adminCan_\("inventory\.blanks", "full"\)/.test(adminJs) &&
     /<option value=""\$\{!canUnlink && linkMap\[pc \+ "\|" \+ size\] \? " disabled" : ""\}>— None —<\/option>/.test(adminJs) && /if \(!canUnlink\) remove\.length = 0;/.test(adminJs));

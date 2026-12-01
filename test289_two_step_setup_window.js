@@ -49,7 +49,7 @@ function open(forced, answers) {
 
 (async () => {
   console.log("=== Settings → Security: the password is asked for ===");
-  let p = open(false, [{ status: 401, body: { status: "error", code: "wrong_password", message: "The current password is not right." } },
+  let p = open(false, [{ status: 401, body: { status: "error", code: "wrong_password", message: "The current password isn't right." } },
     { status: 400, body: { status: "error", message: "Invalid code — check your device and try again." } },
     { status: 400, body: { status: "error", code: "setup_key_expired", message: "That setup key isn't one this site just made for you, or it is more than 15 minutes old." } }]);
   await p.w.start2FASetup();
@@ -71,7 +71,7 @@ function open(forced, answers) {
   await p.w.submit2FAActivate();
   let sent = p.activates();
   ok("Activate sends the setup key, its proof, the password and the code", sent.length === 1 && sent[0].proposedSecret === SECRET && sent[0].proof === PROOF && sent[0].current === "a wrong password" && sent[0].code === "123456");
-  ok("a password the server refuses is said beside the box, which is marked and focused", p.$("tfa-password-error").textContent === "The current password is not right." &&
+  ok("a password the server refuses is said beside the box, which is marked and focused", p.$("tfa-password-error").textContent === "The current password isn't right." &&
     box.getAttribute("aria-invalid") === "true" && p.w.document.activeElement === box && p.$("tfa-error").textContent === "");
   ok("…and two-step isn't shown as on", p.seen.panel === null && p.seen.codes === null && p.seen.toasts.length === 0);
 
@@ -82,7 +82,7 @@ function open(forced, answers) {
   ok("a setup key the server no longer takes is said in the window's own line", /setup key/.test(p.$("tfa-error").textContent) && p.$("tfa-password-error").textContent === "");
   await p.w.submit2FAActivate();
   ok("with the right password and code: the recovery codes, then the panel shows two-step on", p.seen.codes && p.seen.codes.length === 1 && p.seen.panel === true && p.seen.stepDone === null &&
-    p.seen.toasts.join() === "Two-factor authentication is now active.");
+    p.seen.toasts.join() === "Two-step sign-in is on.");
   ok("the password was sent each time, exactly as typed", p.activates().length === 4 && p.activates().slice(1).every(b => b.current === "the right password"));
 
   console.log("\n=== The step owed at sign-in: no password box ===");

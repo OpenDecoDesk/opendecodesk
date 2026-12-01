@@ -75,8 +75,8 @@
         <h3 class="cust-h">Availability</h3>
         <div class="cust-note">The people and machines the plan uses, and their usual hours each weekday. ${canEdit ? "Click a day in the calendar above to change that one day (a day off, a long shift)." : ""}
           A machine only takes jobs of the decoration types ticked for it; people take every job's handling time.</div>
-        ${canEdit ? `<div class="admin-actions cap-add"><button type="button" class="admin-btn" data-cap-add="person" data-need="${FN}:edit">＋ Add a person</button>
-          <button type="button" class="admin-btn" data-cap-add="machine" data-need="${FN}:edit">＋ Add a machine</button></div>` : ""}
+        ${canEdit ? `<div class="admin-actions cap-add"><button type="button" class="admin-btn" data-cap-add="person" data-need="${FN}:edit">+ Add a person</button>
+          <button type="button" class="admin-btn" data-cap-add="machine" data-need="${FN}:edit">+ Add a machine</button></div>` : ""}
         <div id="capResources"></div>
       </div>`;
     const root = document.getElementById("capPage");
@@ -169,7 +169,7 @@
     function drawResources() {
       const box = $("#capResources");
       const list = resources.filter(r => r.active !== 0 && r.active !== false).slice().sort((a, b) => (a.kind === b.kind ? (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0) : a.kind === "person" ? -1 : 1));
-      if (!list.length) { box.innerHTML = `<div class="cust-note">None yet.</div>`; return; }
+      if (!list.length) { box.innerHTML = `<div class="cust-note">No people or machines yet.</div>`; return; }
       const linked = (r) => {
         if (r.kind === "person") { const u = (users || []).find(x => Number(x.id) === Number(r.userId)); return r.userId ? (u ? escapeHtml(u.name || u.email) : escapeHtml(r.userName || "User " + r.userId)) : "—"; }
         const m = (machines || []).find(x => Number(x.id) === Number(r.machineId));
@@ -323,7 +323,7 @@
         <div class="cust-err" id="capDErr" role="alert"></div>
         <div class="admin-actions"><button type="button" class="admin-btn" id="capDSave">Save this day</button>
           <button type="button" class="admin-btn admin-btn-secondary" id="capDClear">Back to usual hours</button>
-          <button type="button" class="admin-btn admin-btn-secondary" id="capDCancel">Cancel</button></div>`, 460);
+          <button type="button" class="admin-btn admin-btn-secondary" id="capDCancel">Cancel</button></div>`, 460, { guard: true });
       const q = (s) => ov.querySelector(s);
       const send = async (minutes, note, btn) => {
         btn.disabled = true;

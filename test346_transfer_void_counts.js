@@ -5,7 +5,7 @@ const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 
 // Voiding a transfer movement, restoring one and voiding a make of finished stock work the transfer's count out from
 // its history inside the write (2026-11, review round 2). They used to read the history, replay it in JS and write
-// that count back — and the void and the recount were separate writes. A use recorded in between (Run Order finishing
+// that count back — and the void and the recount were separate writes. A use recorded in between (Run order finishing
 // a line) was overwritten, leaving the count too high, and a failure between the two writes left the entry voided with
 // the old count. Now each is one batch, the count is SUM(qtyDelta) of the live movements, and the average cost is
 // written only while the history is as read: otherwise nothing is written and the owner is asked to try again
@@ -57,7 +57,7 @@ const STALE = "Stock changed while you were editing; try again.";
   ok("set up: 17 on hand at $3.00, matching the history", t().q === 17 && t().c === 300 && sum() === 17);
 
   // Every write: each batch (its SQL) and each statement run on its own. `meanwhile` runs once, just before the first
-  // write that sets a transfer's count — Run Order using one Lockup at that moment. `breakOn` makes that write fail.
+  // write that sets a transfer's count — Run order using one Lockup at that moment. `breakOn` makes that write fail.
   const log = { batches: [], runs: [] };
   let meanwhile = null, breakOn = null;
   const setsCount = (s) => /UPDATE transfers SET quantity/.test(s);
@@ -77,7 +77,7 @@ const STALE = "Stock changed while you were editing; try again.";
   const writesStock = (s) => /transfer_movements|UPDATE transfers|cogsCents/.test(s) && !/^\s*SELECT/i.test(s);
   const tryIt = async (fn) => { try { return { value: await fn() }; } catch (e) { return { error: e }; } };
 
-  console.log("=== Voiding a sheet while Run Order uses one ===");
+  console.log("=== Voiding a sheet while Run order uses one ===");
   meanwhile = runOrderUsesOne;
   watch();
   let r = await tryIt(() => lib.voidTransferMovement(d1, sheet2, "Wrong sheet"));
@@ -90,7 +90,7 @@ const STALE = "Stock changed while you were editing; try again.";
     /SET voidedAt/.test(log.batches.find(b => b.some(writesStock)).at(-1)));
   ok("…the count from the history (6) and the average from the first sheet ($2.00)", t().q === 6 && t().c === 200 && sum() === 6);
 
-  console.log("\n=== Restoring it while Run Order uses one ===");
+  console.log("\n=== Restoring it while Run order uses one ===");
   meanwhile = runOrderUsesOne;
   r = await tryIt(() => lib.restoreTransferMovement(d1, sheet2));
   ok("the restore is refused the same way, and writes nothing", r.error && r.error.message === STALE && isVoided(sheet2) && t().q === 5 && sum() === 5 && t().c === 200);
@@ -107,7 +107,7 @@ const STALE = "Stock changed while you were editing; try again.";
   r = await tryIt(() => lib.voidTransferMovement(d1, writeoff, "Not a misprint"));
   ok("trying again does both (16)", r.value && isVoided(writeoff) && t().q === 16 && sum() === 16);
 
-  console.log("\n=== Voiding an order's use while Run Order uses one ===");
+  console.log("\n=== Voiding an order's use while Run order uses one ===");
   meanwhile = runOrderUsesOne;
   r = await tryIt(() => lib.voidTransferMovement(d1, use, "Made without it"));
   const cogs = () => d1.q("SELECT cogsCents FROM order_items WHERE id = ?", item)[0].cogsCents;
@@ -124,7 +124,7 @@ const STALE = "Stock changed while you were editing; try again.";
   res = await call({ action: "restoreTransferMovement", movementId: writeoff });
   ok("…and so does a refused restore", res.status === 409 && res.body.message === STALE && isVoided(writeoff) && t().q === sum());
 
-  console.log("\n=== Voiding a make of finished stock while Run Order uses one ===");
+  console.log("\n=== Voiding a make of finished stock while Run order uses one ===");
   d1._raw.exec(`INSERT INTO ready_to_ship (orgId, productId, size, variant, quantity, avgCostCents, updatedAt) VALUES ('acme','tee','M','',2,900,'t');
     INSERT INTO finished_goods_movements (orgId, productId, productName, color, size, variant, qtyDelta, unitCostCents, kind, occurredAt, createdAt) VALUES ('acme','tee','Tee','','M','',2,900,'make','2026-09-21T00:00:00Z','t');`);
   const make = d1.q("SELECT id FROM finished_goods_movements WHERE kind = 'make'")[0].id;

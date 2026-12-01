@@ -111,7 +111,7 @@ const caller = (db) => async (body) => {
   const off = (r, i) => ({ blankId: r.blankId, color: r.color, size: r.size, onHand: r.onHand, counted: r.onHand + (i % 2 ? 2 : -3) });
 
   let r = await measure({ action: "countBlankStock", rows: rows.slice(0, 101).map(off) });
-  ok("101 rows in one request are refused, saying the most it takes, and nothing changes", r.status === 400 && /max 100/.test(r.body.message) && moves() === 0);
+  ok("101 rows in one request are refused, saying the most it takes, and nothing changes", r.status === 400 && /up to 100\b/.test(r.body.message) && moves() === 0);
   const ten = await measure({ action: "countBlankStock", at: "2026-11-10T15:00:00.000Z", rows: rows.slice(0, 10).map(off) });
   ok("10 rows are corrected", ten.status === 200 && ten.body.corrected.length === 10 && ten.body.failed.length === 0 && moves() === 10);
   const hundred = await measure({ action: "countBlankStock", at: "2026-11-10T15:00:00.000Z", note: "yearly count", rows: rows.slice(10, 110).map(off) });
@@ -175,7 +175,7 @@ const caller = (db) => async (body) => {
     for (let i = 0; i < 120; i++) { const id = await lib.createTransfer(d1, { name: "Transfer " + i }); tids.push(id); d1._raw.run("UPDATE transfers SET quantity = ?, purchasePriceCents = ? WHERE id = ?", [20 + (i % 5), 150 + i, id]); }
     const trow = (id, i) => ({ transferId: id, onHand: 20 + (i % 5), counted: 20 + (i % 5) + (i % 2 ? 3 : -4) });
     r = await measure({ action: "countTransferStock", rows: tids.slice(0, 101).map(trow) });
-    ok("101 transfers in one request are refused", r.status === 400 && /max 100/.test(r.body.message));
+    ok("101 transfers in one request are refused", r.status === 400 && /up to 100\b/.test(r.body.message));
     const t5 = await measure({ action: "countTransferStock", at: "2026-11-12T09:00:00.000Z", rows: tids.slice(0, 5).map(trow) });
     const list = tids.slice(5, 105).map((id, i) => trow(id, i + 5));
     list[4].onHand += 2; list[6] = { transferId: 999999, counted: 1, onHand: 0 };

@@ -326,7 +326,8 @@ test("a product of a restricted brand takes the supplier's logo approval, for it
     // The same logo on the shop's polo.
     await add.getByText(/^Same logo on other products of this shop\? \(1\)/).click();
     await add.getByRole("checkbox", { name: polo.name }).check();
-    const approvedOn = await add.locator("#baDate").inputValue();
+    // The date box holds YYYY-MM-DD; the list writes it as the admin writes dates (11/29/2026).
+    const approvedOn = (([y, m, d]) => `${+m}/${+d}/${y}`)((await add.locator("#baDate").inputValue()).split("-"));
     await add.getByRole("button", { name: "Save approval" }).click();
     await expect(toast(page)).toContainText("Approval saved for 2 products.");
     await expect(add).toHaveCount(0);

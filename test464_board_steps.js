@@ -51,12 +51,12 @@ const PACKED = { ...MADE, qaPackedAt: "2026-11-06T15:00:00Z" };
 const ADDR = { shippingAddress: { name: "Pat", line1: "1 Example Way", city: "Springfield", state: "IL", zip: "62701" }, shippingMethod: "USPS Ground" };
 // [what the order is, the order, its step, its Home tile (null = closed, not on Home)]
 const CASES = [
-  ["an order nobody has paid is Not paid", { activeLines: 1, needsBlanks: true }, "unpaid", "new"],
+  ["an order nobody has paid is Unpaid", { activeLines: 1, needsBlanks: true }, "unpaid", "new"],
   ["a Net 30 order with no PO yet is PO needed", { activeLines: 1, net30: true }, "poNeeded", "new"],
   ["a Net 30 order whose PO is only spaces is PO needed", { activeLines: 1, net30: true, poNumber: "   " }, "poNeeded", "new"],
   ["a Net 30 order whose PO the customer typed is PO to check", { activeLines: 1, net30: true, poNumber: "1001" }, "poToCheck", "new"],
   ["a Net 30 order with its PO accepted goes on to the work", { activeLines: 1, net30: true, poNumber: "1001", poAcceptedAt: "2026-11-02T15:00:00Z" }, "blanksToOrder", "paid"],
-  ["a Net 30 order is checked before an unpaid one: its PO status shows, not Not paid", { activeLines: 1, net30: true, payOnDelivery: false }, "poNeeded", "new"],
+  ["a Net 30 order is checked before an unpaid one: its PO status shows, not Unpaid", { activeLines: 1, net30: true, payOnDelivery: false }, "poNeeded", "new"],
   ["pay on delivery goes on to the work unpaid", { activeLines: 1, payOnDelivery: true }, "blanksToOrder", "paid"],
   ["paid for everything but a rush fee goes on to the work", { activeLines: 1, paidForWork: true }, "blanksToOrder", "paid"],
   ["paid, no design work, no blanks ordered: Blanks to order", { ...PAID }, "blanksToOrder", "paid"],
@@ -103,7 +103,7 @@ const CASES = [
   ["imported as shipped with a design still to digitize: Shipped", { ...PAID, ...ADDR, needsDigitizing: true, shippedAt: "2026-11-04T19:00:00Z" }, "shipped", ""],
   ["imported as delivered with nothing made: Delivered", { ...PAID, needsBlanks: false, deliveredAt: "2026-11-06T19:00:00Z" }, "deliveredOpen", ""],
   ["downloads only, paid: Digital, to close", { ...PAID, digitalOnly: true, needsDigitizing: true }, "digitalOpen", "ship"],
-  ["downloads only, not paid: Not paid", { activeLines: 1, digitalOnly: true }, "unpaid", "new"],
+  ["downloads only, not paid: Unpaid", { activeLines: 1, digitalOnly: true }, "unpaid", "new"],
   ["completed: Completed", { ...PACKED, deliveredAt: "2026-11-08T15:00:00Z", completedAt: "2026-11-09T15:00:00Z" }, "completed", null],
   ["completed and unpaid is still Completed (closed first)", { activeLines: 1, completedAt: "2026-11-09T15:00:00Z" }, "completed", null],
   ["every line cancelled: Cancelled", { ...PAID, activeLines: 0 }, "cancelled", null],
@@ -440,7 +440,7 @@ function part5() {
   t = at(B_PAID);
   ok("why not: more than three steps on — \"That's more than 3 steps away: move it a column or two at a time\"",
     t.shipped.ok === false && t.shipped.why === "That's more than 3 steps away: move it a column or two at a time" && t.made.ok === true);
-  ok("why not: a paid order back to Not paid — \"Void the payment in 💰 Payments\"", t["not-paid"].why === "Void the payment in 💰 Payments");
+  ok("why not: a paid order back to Unpaid — \"Void the payment in 💰 Payments\"", t["not-paid"].why === "Void the payment in 💰 Payments");
   t = at(B_MADE);
   ok("why not: Made back to Ready to run — \"Manufactured can't be taken back — the blanks were used.\"", t.ready.why === "Manufactured can't be taken back — the blanks were used.");
   ok("why not: further back with nothing to undo — \"It can't go back there from Made\"", t["blanks-to-order"].why === "It can't go back there from Made");

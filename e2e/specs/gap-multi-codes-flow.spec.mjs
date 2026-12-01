@@ -22,7 +22,7 @@
 // It changes Global settings → Discount codes for the whole install, so it runs alone (ALONE in
 // e2e/playwright.config.mjs), and puts the rule back as it found it at the end of every test. Every test makes its own
 // shop (each code is for that shop only), customers, orders and codes, with this run's tag in every code.
-import { test, expect, openAdmin, toast, uniq, slug, shopUrl, waitIdle, confirmDialog, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, slug, shopUrl, waitIdle, confirmDialog, apiContext, callApi, orderAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 const TAG = uniq("mc").split(" ")[1].toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -116,7 +116,7 @@ const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).
 async function paymentsWindow(page, shop, orderId) {
   await openAdmin(page, "orders/" + shop.orgId);
   await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
-  await orderRow(page, orderId).locator("td[data-action-td]").getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, orderRow(page, orderId).locator("td[data-action-td]"), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toBeVisible();
   return pm;
@@ -271,7 +271,7 @@ test("More than one code, through Global settings: 10% and 15% add up to 25%, an
       shippingCost: 5, shippingDiscount: 5, shippingCharged: 0, effectiveTotal: 70, balanceDue: 70 });
     // The Orders page and its Payments window.
     const pm = await paymentsWindow(page, shop, order.orderId);
-    await expect(orderRow(page, order.orderId).locator("td[data-discount-td]")).toHaveText(`−$30.00Codes ${p15}, ${a5}, ${p10}, ${fs}`);
+    await expect(orderRow(page, order.orderId).locator("[data-discount-td]")).toHaveText(`Discount −$30.00 Codes ${p15}, ${a5}, ${p10}, ${fs}`);
     await expect(pm).toContainText(`Free shipping (code ${fs})−$5.00`);   // phase 10: only the code that made shipping free
     await expect(pm).toContainText(/Amount due\s*\$70\.00/);
     await expect(pm.locator(".pm-code-chip")).toHaveCount(4);
@@ -390,7 +390,7 @@ test("The order page: Add code changes the totals, a second code is refused whil
     await expect(pm.locator(".pm-code-chip")).toHaveText([p10 + "×"]);
     await expect(pm.locator("label[for=pmCodeInput]")).toHaveText("Add another code");
     await expect(pm.locator(".pm-code-note")).toHaveText("This order has a discount code; take the code off before setting a discount by hand.");
-    await expect(orderRow(page, orderId).locator("td[data-discount-td]")).toHaveText(`−$4.00Code ${p10}`);
+    await expect(orderRow(page, orderId).locator("[data-discount-td]")).toHaveText(`Discount −$4.00 Code ${p10}`);
 
     // One code at a time: the second is refused.
     await page.locator("#pmCodeInput").fill(p15);

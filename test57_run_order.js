@@ -3,7 +3,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { JSDOM, ResourceLoader } = require("jsdom");
 
-// Production run management: the Run Order screen — getProductionQueue (real SQL via
+// Production run management: the Run order screen — getProductionQueue (real SQL via
 // sql.js), the real admin API (getProductionQueue / markManufacturedOnMachine), and the pure
 // client-side scoring functions (hoopChangeCost_ / needleReadiness_ / proposeMachine_).
 
@@ -190,8 +190,8 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   console.log("a design with no required hoop makes every machine eligible:", proposeNoHoop.eligible.length === 3);
 
   console.log("\n=== Screen wiring ===");
-  console.log("Run Order is a top-level header button (right after Home) and routed:",
-    /const top = \[\["home", "Home"\], \["runorder", "Run Order"\]\]/.test(adminJs) && /const topBtn = \(\[h, label\]\) => `<button type="button" class="admin-nav-btn[^`]*data-admin-action="navGo"/.test(adminJs)
+  console.log("Run order is a top-level header button (right after Home) and routed:",
+    /const top = \[\["home", "Home"\], \["runorder", "Run order"\]\]/.test(adminJs) && /const topBtn = \(\[h, label\]\) => `<button type="button" class="admin-nav-btn[^`]*data-admin-action="navGo"/.test(adminJs)
     && /\$\{top\.map\(topBtn\)\.join\(""\)\}/.test(adminJs) && /renderRunOrder\(app\)/.test(adminJs));
   console.log("Mark done (no timing) button + its per-hooping action exist:", /class="run-btn"/.test(adminJs) && /action: "markHoopingDone"/.test(adminJs));
   console.log("qty>1 lines split into per-piece cards (pkey, piece label, per-piece itemId sent):",
@@ -201,7 +201,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   console.log("Send design to machine wiring exists — agent URL, ping check, send button:",
     /EMBROIDERY_AGENT_URL = "http:\/\/127\.0\.0\.1:8787"/.test(adminJs) && /function checkSendAgent_/.test(adminJs) &&
     /function sendDesignToMachine_/.test(adminJs) && /run-send-btn/.test(adminJs));
-  console.log("Machine Files tool is in the persistent admin header, routed, and wired to list/delete/send:",
+  console.log("Machine files tool is in the persistent admin header, routed, and wired to list/delete/send:",
     /\["machinefiles", "Machine files"\]/.test(adminJs) && /renderMachineFiles\(app\)/.test(adminJs) &&
     /function listMachineFiles_/.test(adminJs) && /function deleteMachineFile_/.test(adminJs) &&
     /agentFetch_\("\/list"/.test(adminJs) && /agentFetch_\("\/delete"/.test(adminJs) && /agentFetch_\("\/send"/.test(adminJs));
@@ -222,15 +222,15 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     w.machineHasFile_(files, "") === false && w.machineHasFile_([], "logo.dst") === false && w.machineHasFile_(null, "logo.dst") === false);
   console.log("fileBaseKey_ strips exactly one trailing segment and lowercases:",
     w.fileBaseKey_("V4.2 Logo.020") === "v4.2 logo" && w.fileBaseKey_("Design.DST") === "design");
-  console.log("Run Order relabels Send→Resend (updateRunSendLabels_, machineHasFile_, cached per machine):",
+  console.log("Run order relabels Send→Resend (updateRunSendLabels_, machineHasFile_, cached per machine):",
     /function updateRunSendLabels_/.test(adminJs) && /Resend design \(already on machine\)/.test(adminJs) &&
     /window\._roMachineFiles/.test(adminJs));
-  console.log("Machine Files relabels its Send button by the loaded listing (relabelSend/_mfRelabelSend):",
+  console.log("Machine files relabels its Send button by the loaded listing (relabelSend/_mfRelabelSend):",
     /window\._mfRelabelSend/.test(adminJs) && /Resend to machine/.test(adminJs) && /window\._mfCtx\.files/.test(adminJs));
   console.log("sendDesignToMachine_ reports success so callers can invalidate + relabel, and says Resent/Sent:",
     /return true;/.test(adminJs) && /\$\{already \? "Resent" : "Sent"\}/.test(adminJs));
 
-  console.log("\n=== Machine Files: show-delete global setting ===");
+  console.log("\n=== Machine files: show-delete global setting ===");
   let ms = await call({ action: "getMachineSettings" });
   console.log("defaults to hidden (showDeleteButton false):", ms.status === 200 && ms.body.machineSettings.showDeleteButton === false);
   ms = await call({ action: "updateMachineSettings", machineSettings: { showDeleteButton: true } });
@@ -241,10 +241,10 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   console.log("coerces truthiness to a real boolean:", ms.body.machineSettings.showDeleteButton === false);
   console.log("Global Settings form has the toggle + saves it:",
     /id="gMachShowDelete"/.test(adminJs) && /settings\.machine = \{ showDeleteButton: \$g\("gMachShowDelete"\)\.checked \}/.test(adminJs) && /action: "getMachineSettings"/.test(adminJs));
-  console.log("Machine Files reads the setting on load and gates the Delete button on it:",
+  console.log("Machine files reads the setting on load and gates the Delete button on it:",
     /action: "getMachineSettings"/.test(adminJs) && /window\._mfCtx\.showDelete/.test(adminJs) && /showDelete \?/.test(adminJs));
 
-  console.log("\n=== Optional due date prioritizes the Run Order queue (migrations/0038) ===");
+  console.log("\n=== Optional due date prioritizes the Run order queue (migrations/0038) ===");
   // Three fresh ready-to-run orders; set due dates via the real admin action.
   for (const id of ["DUEA", "DUEB", "NODUE"]) await order(id, { paid: 1, blankReceivedAt: "2026-07-05T00:00:00Z", designApprovedAt: "2026-07-06T00:00:00Z" });
   console.log("setOrderDueDate persists a date and clears it:",
@@ -260,8 +260,8 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     pos("DUEB") >= 0 && pos("DUEB") < pos("DUEA") && pos("DUEA") < pos("NODUE") &&
     q.filter(j => j.dueDate).every((j, i, arr) => i === 0 || arr[i - 1].dueDate <= j.dueDate));
   console.log("the queue exposes dueDate on each job:", q.find(j => j.orderId === "DUEB").dueDate === "2026-07-12");
-  console.log("admin surfaces the due date (Orders column + editor + run-queue badge):",
-    /<th>Due<\/th>/.test(adminJs) && /function editOrderDueDate/.test(adminJs) && /action: "setOrderDates"/.test(adminJs) &&
+  console.log("admin surfaces the due date (Orders Key dates + editor + run-queue badge):",
+    /<th>Key dates<\/th>/.test(adminJs) && /row\("Due", `<span data-due-td>/.test(adminJs) && /function editOrderDueDate/.test(adminJs) && /action: "setOrderDates"/.test(adminJs) &&
     /function dueBadge_/.test(adminJs) && /dueBadge_\(job\.dueDate\)/.test(adminJs) && /dueBadge_\(c\.dueDate\)/.test(adminJs));
 
   console.log("\n=== Both run pages list all paid-but-not-run orders, due first ===");

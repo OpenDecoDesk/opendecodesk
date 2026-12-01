@@ -61,9 +61,9 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== saveDigitizingJob: what is refused, and the sentence ===");
   {
     const cases = [
-      ["no name", { name: "" }, "Say what was sent (its name)"],
-      ["a name of only spaces", { name: "   " }, "Say what was sent (its name)"],
-      ["a name that is missing", { name: undefined }, "Say what was sent (its name)"],
+      ["no name", { name: "" }, "Say what was sent (its name)."],
+      ["a name of only spaces", { name: "   " }, "Say what was sent (its name)."],
+      ["a name that is missing", { name: undefined }, "Say what was sent (its name)."],
       ["a name over 200 characters", { name: "x".repeat(201) }, "What was sent can be at most 200 characters."],
       ["a vendor name over 120 characters", { vendor: "v".repeat(121) }, "The digitizer's name can be at most 120 characters."],
       ["a vendor that isn't on the list", { vendor: "Nobody Digitizing" }, "“Nobody Digitizing” isn't in the vendor list — add it with Manage… next to the digitizer."],
@@ -94,7 +94,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
       (await lib.saveDigitizingJob(d1, Object.assign({}, base, { vendor: "", name: "Unnamed vendor" }))).vendor === "");
     ok("a vendor that doesn't digitize (marked for blanks only) is still on the list, so it is accepted",
       (await lib.saveDigitizingJob(d1, Object.assign({}, base, { vendor: "Other Supplier", name: "Odd one" }))).vendor === "Other Supplier");
-    ok("a missing job (null) is refused as no name, not a crash", (await rej(null)).message === "Say what was sent (its name)");
+    ok("a missing job (null) is refused as no name, not a crash", (await rej(null)).message === "Say what was sent (its name).");
     d1._raw.run("DELETE FROM digitizing_jobs");
   }
 
@@ -328,13 +328,13 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== listDigitizingJobs: the request ===");
   {
     const bad = (b) => asAdmin(Object.assign({ action: "listDigitizingJobs" }, b));
-    ok("without orderId or estimateId: 400 “orderId or estimateId required”", refused(await bad({}), 400, "orderId or estimateId required") && refused(await bad({ orderId: "" , estimateId: "" }), 400, "orderId or estimateId required") && refused(await bad({ estimateId: null }), 400, "orderId or estimateId required"));
-    ok("an estimateId that isn't a whole number: 400 “estimateId must be a whole number”", refused(await bad({ estimateId: "x" }), 400, "estimateId must be a whole number") &&
-      refused(await bad({ estimateId: 0 }), 400, "estimateId must be a whole number") && refused(await bad({ estimateId: 1.5 }), 400, "estimateId must be a whole number"));
+    ok("without orderId or estimateId: 400 “orderId or estimateId required”", refused(await bad({}), 400, "Pick an order or a quote.") && refused(await bad({ orderId: "" , estimateId: "" }), 400, "Pick an order or a quote.") && refused(await bad({ estimateId: null }), 400, "Pick an order or a quote."));
+    ok("an estimateId that isn't a whole number: 400 “estimateId must be a whole number”", refused(await bad({ estimateId: "x" }), 400, "Pick a quote from the list.") &&
+      refused(await bad({ estimateId: 0 }), 400, "Pick a quote from the list.") && refused(await bad({ estimateId: 1.5 }), 400, "Pick a quote from the list."));
     const r = await bad({ orderId: "O-1" });
     ok("an order with none answers { status: ok, jobs: [] }", r.status === 200 && r.body.status === "ok" && same(r.body.jobs, []));
     ok("a quote with none (estimateId given as text) answers the same", same((await bad({ estimateId: "7" })).body.jobs, []));
-    ok("with both, the order wins", same((await bad({ orderId: "O-1", estimateId: "x" })).body, { status: "error", message: "estimateId must be a whole number" }));
+    ok("with both, the order wins", same((await bad({ orderId: "O-1", estimateId: "x" })).body, { status: "error", message: "Pick a quote from the list." }));
   }
 
   console.log("\n=== saveDigitizingJob: the request's refusals (400 / 404) ===");
@@ -343,23 +343,23 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   {
     const log = auditCount(), n = jobCount();
     const cases = [
-      ["no job", { action: "saveDigitizingJob" }, 400, "job required"],
-      ["a job that is a list", { action: "saveDigitizingJob", job: [1] }, 400, "job required"],
-      ["a job that is text", { action: "saveDigitizingJob", job: "x" }, 400, "job required"],
-      ["no name", job({ name: "   " }), 400, "Say what was sent (its name)"],
-      ["a name that isn't text", job({ name: 5 }), 400, "Say what was sent (its name)"],
-      ["a name over 200 characters", job({ name: "x".repeat(201) }), 400, "The name is up to 200 characters"],
-      ["no sent date", job({ sentAt: "" }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a sent date with a time", job({ sentAt: "2026-03-02T10:00:00Z" }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a sent date that isn't a day (2026-02-30)", job({ sentAt: "2026-02-30" }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a sent date that is a number", job({ sentAt: 20260302 }), 400, "Enter the day it was sent (YYYY-MM-DD)"],
-      ["a returned date that isn't a day", job({ returnedAt: "next week" }), 400, "Enter the day it came back (YYYY-MM-DD) or leave it empty"],
-      ["a returned date before it was sent", job({ returnedAt: "2026-03-01" }), 400, "It can't come back before it was sent"],
-      ["a negative cost", job({ costCents: -5 }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["a cost with a fraction", job({ costCents: 10.5 }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["a cost over $1,000,000", job({ costCents: 100000001 }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["a cost that isn't a number", job({ costCents: "lots" }), 400, "The cost is whole cents from $0 to $1,000,000"],
-      ["an order that doesn't exist", job({ orderId: "O-404" }), 404, "Order not found"],
+      ["no job", { action: "saveDigitizingJob" }, 400, "Enter the job."],
+      ["a job that is a list", { action: "saveDigitizingJob", job: [1] }, 400, "Enter the job."],
+      ["a job that is text", { action: "saveDigitizingJob", job: "x" }, 400, "Enter the job."],
+      ["no name", job({ name: "   " }), 400, "Say what was sent (its name)."],
+      ["a name that isn't text", job({ name: 5 }), 400, "Say what was sent (its name)."],
+      ["a name over 200 characters", job({ name: "x".repeat(201) }), 400, "The name is up to 200 characters."],
+      ["no sent date", job({ sentAt: "" }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a sent date with a time", job({ sentAt: "2026-03-02T10:00:00Z" }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a sent date that isn't a day (2026-02-30)", job({ sentAt: "2026-02-30" }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a sent date that is a number", job({ sentAt: 20260302 }), 400, "Enter the day it was sent, like 2026-12-31."],
+      ["a returned date that isn't a day", job({ returnedAt: "next week" }), 400, "Enter the day it came back, like 2026-12-31, or leave it empty."],
+      ["a returned date before it was sent", job({ returnedAt: "2026-03-01" }), 400, "It can't come back before it was sent."],
+      ["a negative cost", job({ costCents: -5 }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["a cost with a fraction", job({ costCents: 10.5 }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["a cost over $1,000,000", job({ costCents: 100000001 }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["a cost that isn't a number", job({ costCents: "lots" }), 400, "The cost is whole cents from $0 to $1,000,000."],
+      ["an order that doesn't exist", job({ orderId: "O-404" }), 404, "That order wasn't found."],
       ["a vendor that isn't on the list", job({ vendor: "Nobody Digitizing" }), 400, "“Nobody Digitizing” isn't in the vendor list — add it with Manage… next to the vendor."],
       ["an order line that isn't an id (db.js's sentence)", job({ itemId: "abc" }), 400, "The order line isn't a valid id."],
       ["a changed record that isn't there", job({ id: 4242 }), 400, "That digitizing record no longer exists — reload and try again."],
@@ -465,8 +465,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     const mk = async (patch) => (await asAdmin(job(patch))).body.id;
     const log = auditCount();
     let r = await logged({ action: "deleteDigitizingJob" }, "admin");
-    ok("no id: 400 “id required”", refused(r, 400, "id required") && refused(await asAdmin({ action: "deleteDigitizingJob", id: "x" }), 400, "id required") && refused(await asAdmin({ action: "deleteDigitizingJob", id: 0 }), 400, "id required") &&
-      refused(await asAdmin({ action: "deleteDigitizingJob", id: 1.5 }), 400, "id required") && auditCount() === log);
+    ok("no id: 400 “id required”", refused(r, 400, "Pick a digitizing job.") && refused(await asAdmin({ action: "deleteDigitizingJob", id: "x" }), 400, "Pick a digitizing job.") && refused(await asAdmin({ action: "deleteDigitizingJob", id: 0 }), 400, "Pick a digitizing job.") &&
+      refused(await asAdmin({ action: "deleteDigitizingJob", id: 1.5 }), 400, "Pick a digitizing job.") && auditCount() === log);
     r = await logged({ action: "deleteDigitizingJob", id: 98765 }, "admin");
     ok("an id nobody has: 409 “That digitizing record no longer exists.”", refused(r, 409, "That digitizing record no longer exists.") && r.rows.length === 0);
     const plain = await mk({ name: "Delete me" });
@@ -585,23 +585,33 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== The order window's Digitizing… button ===");
   {
     const o = Object.assign({}, w._ordersCache.acme.find(x => x.orderId === "O-1"), { paid: true });
-    const cell = (role, perms) => { if (perms) signInWith(perms); else asRole(role); const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "acme" }, o); return t.querySelector('[data-admin-action="showOrderDigitizing_"]'); };
+    // What the order offers (orderActionList_ — the row's ⋯ menu is drawn from it): the pieces the Action cell used to
+    // stack, as the role signed in now gets them. The cell itself (adminActionCell) is one primary action and a ⋯.
+    const actionsHtml = (x) => w.orderActionList_({ orgId: "acme" }, x, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
+    const cell = (role, perms) => { if (perms) signInWith(perms); else asRole(role); const t = d.createElement("div"); t.innerHTML = actionsHtml(o); return t.querySelector('[data-admin-action="showOrderDigitizing_"]'); };
     const btn = cell("admin");
-    ok("an order's Action cell has a Digitizing… button for the order (data-org, data-order), with its title", !!btn && btn.textContent === "Digitizing…" && btn.dataset.org === "acme" && btn.dataset.order === "O-1" && /outside digitizer/.test(btn.title));
+    ok("an order's actions have a Digitizing… button for the order (data-org, data-order), with its title", !!btn && btn.textContent === "Digitizing…" && btn.dataset.org === "acme" && btn.dataset.order === "O-1" && /outside digitizer/.test(btn.title));
     ok("…Admin, Manager, Back office and Production (read) all get it", ["manager", "staff", "production"].every(r => { const b = cell(r); return !!b && b.textContent === "Digitizing…"; }));
     ok("…a role with no access to Outside digitizing gets none", cell(null, withLevels("admin", { "production.digitizing": "none" })) === null);
     {
       const unpaid = Object.assign({}, o, { paid: false, paidForWork: false, payOnDelivery: false });
       const find = (html, a) => { const t = d.createElement("div"); t.innerHTML = html; return t.querySelector('[data-admin-action="' + a + '"]'); };
       asRole("admin");
-      const ucell = w.adminActionCell({ orgId: "acme" }, unpaid);
+      const ucell = actionsHtml(unpaid);
       const ub = find(ucell, "showOrderDigitizing_");
       ok("an order that isn't paid or cleared for work still has Digitizing… (it is often sent out before payment), with its data and title", !!ub && ub.textContent === "Digitizing…" && ub.dataset.org === "acme" && ub.dataset.order === "O-1" && /outside digitizer/.test(ub.title) && !!find(ucell, "markOrderPaid"));
-      ok("…on an unpaid order Back office and Production (read) get it too, and a role with no access to Outside digitizing gets none", ["manager", "staff", "production"].every(r => { asRole(r); return !!find(w.adminActionCell({ orgId: "acme" }, unpaid), "showOrderDigitizing_"); }) &&
-        (signInWith(withLevels("admin", { "production.digitizing": "none" })), find(w.adminActionCell({ orgId: "acme" }, unpaid), "showOrderDigitizing_") === null));
+      ok("…on an unpaid order Back office and Production (read) get it too, and a role with no access to Outside digitizing gets none", ["manager", "staff", "production"].every(r => { asRole(r); return !!find(actionsHtml(unpaid), "showOrderDigitizing_"); }) &&
+        (signInWith(withLevels("admin", { "production.digitizing": "none" })), find(actionsHtml(unpaid), "showOrderDigitizing_") === null));
       asRole("admin");
     }
-    ok("the button is on the paid orders' Action cell, which is where Dates… and the stage menu are too (an unpaid order's cell offers payment first)", !!btn && !!(() => { const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "acme" }, o); return t.querySelector('[data-admin-action="showOrderDates_"]'); })());
+    ok("the button is among the paid order's actions, which is where Dates… and the steps are too (an unpaid order offers payment first)", !!btn && !!(() => { const t = d.createElement("div"); t.innerHTML = actionsHtml(o); return t.querySelector('[data-admin-action="showOrderDates_"]'); })());
+    {
+      const t = d.createElement("div"); t.innerHTML = w.adminActionCell({ orgId: "acme" }, o);
+      const pt = d.createElement("div"); pt.innerHTML = w.adminActionCell({ orgId: "acme" }, Object.assign({}, o, { paid: false, paidForWork: false, payOnDelivery: false }));
+      ok("the row's Action cell itself is one primary action and a ⋯ (Digitizing… is on the ⋯ menu, not in the cell); an unpaid order's primary is Mark as paid",
+        t.querySelectorAll(".oa-primary").length === 1 && t.querySelectorAll(".oa-more").length === 1 && !t.querySelector('[data-admin-action="showOrderDigitizing_"]') &&
+        t.querySelector(".oa-more").dataset.order === "O-1" && pt.querySelectorAll(".oa-primary").length === 1 && pt.querySelector(".oa-primary").dataset.adminAction === "markOrderPaid" && !!pt.querySelector(".oa-more"));
+    }
     ok("the button's action is one the page knows (admin.js's action list names showOrderDigitizing_)", typeof w.showOrderDigitizing_ === "function" && /showOrderDigitizing_\(\)\{ showOrderDigitizing_\(this\.dataset\.org,this\.dataset\.order\); \}/.test(adminJs));
   }
 
@@ -645,6 +655,17 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     topModal().querySelector("[data-dg-new]").click();
     await wait(formOpen);
     ok("if the vendor list can't be read, the form still opens, with a plain Digitizer box in place of the list", !!formOpen() && !q("#dgVendor") && !!q("#dgVendorOther") && q("#dgVendorOtherWrap").hidden === false && /Digitizer/.test(q("#dgVendorOtherWrap").textContent));
+    ok("…and says why, with Try again (no longer an empty list with no reason)", /Couldn't load your vendors: Server error\. Type the digitizer's name below, or/.test(q("#dgVendorErr").textContent) &&
+      q("#dgVendorErr").getAttribute("role") === "alert" && !!q("#dgVendorRetry"));
+    {
+      // Try again: the window opens afresh and asks for the list once more (failing again here, so nothing is kept for
+      // the checks below, which open it once more and get the list).
+      reset();
+      scripted = { action: "listVendors", status: 500, body: { status: "error", message: "Server error" } };
+      q("#dgVendorRetry").click();
+      await wait(() => of("listVendors").length === 1 && !!q("#dgVendorErr"));
+      ok("Try again asks for the vendors again (still failing: the note is still there, the form still open)", of("listVendors").length === 1 && !!formOpen() && !!q("#dgVendorErr"));
+    }
     ok("…the window is named “Send to digitizer”, the button says “Record it”", topModal().querySelector("[data-dialog-title]").textContent === "Send to digitizer" && q("#dgSave").textContent === "Record it");
     q("#dgCancel").click();
     await wait(() => !formOpen());
@@ -913,8 +934,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     delBtn("Has expense").click();
     await answerConfirm(true);
     await wait(() => of("deleteDigitizingJob").length === 1); await pause(30);
-    ok("confirming sends deleteDigitizingJob { id }; the server refuses (409): the toast is its sentence “Delete its expense first” as an error, and the record stays",
-      same(of("deleteDigitizingJob")[0], { action: "deleteDigitizingJob", id: b, key: "cookie" }) && lastToast().m === "Delete its expense first" && lastToast().err === true && rowsOf().length === 2);
+    ok("confirming sends deleteDigitizingJob { id }; the server refuses (409): the toast says what failed, then its sentence “Delete its expense first”, as an error, and the record stays",
+      same(of("deleteDigitizingJob")[0], { action: "deleteDigitizingJob", id: b, key: "cookie" }) && lastToast().m === "Couldn't delete the record: Delete its expense first" && lastToast().err === true && rowsOf().length === 2);
     reset();
     delBtn("Delete me").click();
     await answerConfirm(true);

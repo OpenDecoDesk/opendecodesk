@@ -313,14 +313,15 @@ test("Merge: the duplicate's orders move to the customer kept, its exemption doe
   await expect(choice).toContainText(keep.email + " · 1 order");
   await choice.click();
 
-  // The question says who, how many orders move, that it can't be undone and that the exemption stays behind.
-  const question = dlg.locator("#custMergeText");
+  // The question — the shared confirm window, on top of the search — says who, how many orders move, that it can't be
+  // undone and that the exemption stays behind.
+  const question = page.locator(".confirm-modal");
   await expect(question).toBeVisible();
   await expect(question).toContainText(`Merge ${gone.name} into ${keep.name} (${keep.email})?`);
   await expect(question).toContainText(`2 orders will move to ${keep.name}. ${gone.name} is then archived and can't be used again. This can't be undone.`);
   await expect(question).toContainText(`A tax exemption is not carried over: if ${gone.name} is exempt, set the exemption on ${keep.name} yourself.`);
   // Enter must not merge by accident: the safe button has the focus, and it goes back to the search.
-  const back = dlg.getByRole("button", { name: "Choose another" });
+  const back = question.getByRole("button", { name: "Choose another" });
   await expect(back).toBeFocused();
   await back.click();
   await expect(question).toBeHidden();
@@ -331,10 +332,11 @@ test("Merge: the duplicate's orders move to the customer kept, its exemption doe
 
   await choice.click();
   const sent = page.waitForRequest(req => req.url().endsWith("/api/orders") && /"action":"mergeCustomers"/.test(req.postData() || ""));
-  await dlg.getByRole("button", { name: "Merge", exact: true }).click();
+  await question.getByRole("button", { name: "Merge", exact: true }).click();
   expect(JSON.parse((await sent).postData())).toMatchObject({ fromId: gone.id, intoId: keep.id });
   await expect(toast(page)).toContainText("Merged. 2 orders moved.");
   await expect(dlg).toHaveCount(0);
+  await expect(question).toHaveCount(0);
 
   // The page goes to the customer kept, who now has all three orders…
   await expect(page).toHaveURL(ADMIN + "/#customers/" + keep.id);

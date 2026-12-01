@@ -429,9 +429,9 @@ const pre0121 = async () => {
       ok((who || "nobody signed in") + ": " + want + " and nothing changes", r.status === want && row(A).net30 === 0);
     }
     r = await call({ action: "setOrderTerms", orderId: "bad id!", net30: true });
-    ok("an order id that isn't one: 400 “Invalid order ID”", r.status === 400 && r.body.message === "Invalid order ID");
+    ok("an order id that isn't one: 400 “Invalid order ID”", r.status === 400 && r.body.message === "That isn't an order number.");
     r = await call({ action: "setOrderTerms", net30: true });
-    ok("…or none", r.status === 400 && r.body.message === "Invalid order ID");
+    ok("…or none", r.status === 400 && r.body.message === "That isn't an order number.");
     r = await call({ action: "setOrderTerms", orderId: A, net30: "yes" });
     ok("Net 30 that isn't true or false: 400", r.status === 400 && r.body.message === "Say whether the order is on Net 30 (true or false).");
     for (const bad of [0, 366, 1.5, "abc", true]) {
@@ -444,7 +444,7 @@ const pre0121 = async () => {
     r = await call({ action: "setOrderTerms", orderId: A, net30: true, poNumber: "P".repeat(61) });
     ok("one over 60 characters: 400 “A PO number is at most 60 characters.”", r.status === 400 && r.body.message === "A PO number is at most 60 characters." && row(A).net30 === 0);
     r = await call({ action: "setOrderTerms", orderId: "CLUB-NOPE", net30: true });
-    ok("an order that isn't there: 404", r.status === 404 && r.body.message === "Order not found");
+    ok("an order that isn't there: 404", r.status === 404 && r.body.message === "That order wasn't found.");
     r = await call({ action: "setOrderTerms", orderId: A, net30: true, org: "district" });
     ok("an order of another shop than the one named: 404", r.status === 404 && row(A).net30 === 0);
     r = await call({ action: "setOrderTerms", orderId: A, net30: false, poNumber: "PO-6000" });
@@ -513,7 +513,7 @@ const pre0121 = async () => {
       ok((who || "nobody signed in") + ": " + want + " and the PO still waits", r.status === want && row(A).poAcceptedAt === null);
     }
     let r = await call({ action: "acceptOrderPo", orderId: "" });
-    ok("no order id: 400", r.status === 400 && r.body.message === "Invalid order ID");
+    ok("no order id: 400", r.status === 400 && r.body.message === "That isn't an order number.");
     r = await call({ action: "acceptOrderPo", orderId: "CLUB-NOPE" });
     ok("an order that isn't there: 404", r.status === 404);
     r = await call({ action: "acceptOrderPo", orderId: A, org: "district" });

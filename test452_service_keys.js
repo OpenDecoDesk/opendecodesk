@@ -186,7 +186,7 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   e = await fails(L.checkStripeKey(S_TEST, { fetch: () => new Promise(() => {}), timeoutMs: 30 }));
   ok("Stripe not answering in time is a timeout that says to try again", code(e) === "timeout" && /Stripe didn't answer within/.test(e.message) && /Try again/.test(e.message));
   e = await fails(L.checkStripeKey(S_TEST, { fetch: async () => { throw new Error("getaddrinfo ENOTFOUND " + S_TEST); } }));
-  ok("Stripe not reachable says so, without the network's own words", code(e) === "unreachable" && /Couldn't reach Stripe/.test(e.message) && !e.message.includes(S_TEST));
+  ok("Stripe not reachable says so, without the network's own words", code(e) === "unreachable" && /Stripe couldn't be reached/.test(e.message) && !e.message.includes(S_TEST));
   e = await fails(L.checkStripeKey("sk_test_" + "a_".repeat(130), io));
   ok("a key over 255 characters isn't sent", code(e) === "wrong_kind" && W.calls.filter(x => x.auth.length > 270).length === 0);
 
@@ -233,24 +233,24 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   ok("a key that can't list webhooks asks for the standard secret key", code(e) === "restricted" && /can't see its webhooks/.test(e.message));
   W.fail = [[/GET api\.stripe\.com\/v1\/webhook_endpoints$/, 500, { error: { message: "list broke" } }]];
   e = await fails(L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, fetch: W.fetch }));
-  ok("Stripe failing to list them is said", code(e) === "stripe_error" && /Couldn't list your Stripe webhooks: list broke/.test(e.message));
+  ok("Stripe failing to list them is said", code(e) === "stripe_error" && /Your Stripe webhooks couldn't be listed: list broke/.test(e.message));
   W.reset(); W.noSecret = true;
   e = await fails(L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, fetch: W.fetch }));
   ok("a webhook made without its signing secret is an error (try again)", code(e) === "stripe_error" && /didn't send its signing secret/.test(e.message));
   W.reset(); W.fail = [[/POST api\.stripe\.com\/v1\/webhook_endpoints$/, 400, { error: { message: "url invalid" } }]];
   e = await fails(L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, fetch: W.fetch }));
-  ok("Stripe refusing to make it is said", code(e) === "stripe_error" && /Couldn't make the Stripe webhook: url invalid/.test(e.message));
+  ok("Stripe refusing to make it is said", code(e) === "stripe_error" && /The Stripe webhook couldn't be made: url invalid/.test(e.message));
   W.reset(); W.hooks = [{ id: "we_site", url: HOOK_URL }];
   W.fail = [[/DELETE api\.stripe\.com/, 500, { error: { message: "delete broke" } }]];
   e = await fails(L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, fetch: W.fetch }));
-  ok("the old one failing to delete stops before a second is made", code(e) === "stripe_error" && /Couldn't replace your old Stripe webhook/.test(e.message) && W.hooks.length === 1);
+  ok("the old one failing to delete stops before a second is made", code(e) === "stripe_error" && /Your old Stripe webhook couldn't be replaced/.test(e.message) && W.hooks.length === 1);
   W.fail = [[/DELETE api\.stripe\.com/, 404, { error: { message: "gone already" } }]];
   h = await L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, fetch: W.fetch });
   ok("…but one already gone (404) is fine: a new one is made", h.status === "replaced");
   W.reset(); W.hooks = [{ id: "we_site", url: HOOK_URL }];
   W.fail = [[/POST api\.stripe\.com\/v1\/webhook_endpoints\/we_site$/, 500, { error: { message: "update broke" } }]];
   e = await fails(L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, canKeep: async () => true, fetch: W.fetch }));
-  ok("Stripe refusing to update the kept one is said", code(e) === "stripe_error" && /Couldn't update your Stripe webhook: update broke/.test(e.message));
+  ok("Stripe refusing to update the kept one is said", code(e) === "stripe_error" && /Your Stripe webhook couldn't be updated: update broke/.test(e.message));
 
   console.log("\n=== Shippo ===");
   W.reset();
@@ -680,7 +680,7 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   r = await orders({ action: "saveServiceKey", service: "shippo", serviceKey: SH_TEST }, admin);
   ok("no password at all is a wrong password too", r.status === 401 && r.body.code === "wrong_password" && W.calls.length === 0);
   r = await orders({ action: "saveServiceKey", service: "paypal", serviceKey: SH_TEST, password: PW }, admin);
-  ok("an unknown service: 400 before the password is checked", r.status === 400 && /Unknown service/.test(r.body.message) && W.calls.length === 0);
+  ok("an unknown service: 400 before the password is checked", r.status === 400 && /That service isn't recognized/.test(r.body.message) && W.calls.length === 0);
 
   env.EDITION = "desktop";
   r = await orders({ action: "getServiceKeysStatus" }, admin, true);
@@ -763,10 +763,10 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   W.boom = /api\.cloudflare\.com/;
   const errLog = console.error; const logged = []; console.error = (...a) => logged.push(a.join(" "));
   r = await orders({ action: "saveServiceKey", service: "shippo", serviceKey: SH_LIVE, password: PW }, admin);
-  ok("Cloudflare unreachable while saving: 502, a plain message, audited as unexpected", r.status === 502 && r.body.code === null && /Couldn't reach the service/.test(r.body.message) &&
+  ok("Cloudflare unreachable while saving: 502, a plain message, audited as unexpected", r.status === 502 && r.body.code === null && /The service couldn't be reached/.test(r.body.message) &&
     JSON.parse(failed().pop().detail).code === "unexpected");
   r = await orders({ action: "removeServiceKey", service: "shippo", password: PW }, admin);
-  ok("…and while removing: 502, couldn't reach Cloudflare, nothing audited as removed", r.status === 502 && /Couldn't reach Cloudflare/.test(r.body.message) && A.audit("settings.service_key_removed").length === 0);
+  ok("…and while removing: 502, couldn't reach Cloudflare, nothing audited as removed", r.status === 502 && /Cloudflare couldn't be reached/.test(r.body.message) && A.audit("settings.service_key_removed").length === 0);
   console.error = errLog;
   ok("…the server log names the service and the error kind, never a key", logged.length === 2 && logged.every(l => !l.includes(SH_LIVE) && !l.includes(CF_TOKEN)));
   W.boom = null;

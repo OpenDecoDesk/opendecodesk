@@ -66,7 +66,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   await call({ action: "createProduct", org: "acme", productId: "polo", type: "shirt", name: "Polo", pricingMode: "flat", flatPrice: 35, visible: true, images: [] });
   ok("a new product isn't on the shop page until Publish", !(await lib.getPublicCatalogData(d1)).orgs.acme.products.some(p => p.productId === "polo"));
   let refused = ""; try { await lib.priceItem(d1, "acme", "polo", "OSFA", 1, false); } catch (e) { refused = e.message; }
-  ok("…nor can it be ordered", /not available/.test(refused));
+  ok("…nor can it be ordered", /isn't available/.test(refused));
   await call({ action: "updateOrg", orgId: "acme", subdomain: "acme", name: "Acme 101", ready: true });
   st = (await call({ action: "getPublishState" })).body.publishState.acme;
   ok("a change to the shop's own settings is a draft too", st.shopChanged && (await lib.getPublicCatalogData(d1)).orgs.acme.name === "Acme" && (await lib.getPublishedOrg(d1, "acme")).name === "Acme");

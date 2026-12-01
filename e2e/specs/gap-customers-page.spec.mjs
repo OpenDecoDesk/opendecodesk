@@ -762,30 +762,19 @@ test("the exemption's tag: “Tax exempt” with no expiry or one still ahead, �
   expect((await getCustomer(api, past)).taxExemptExpires).toBe("2099-01-31");
 });
 
-test("Archive asks first, then the customer is archived (tag, Restore, no New sale) and off the list; Restore brings it back without asking", async ({ page, api }) => {
+test("Archive asks nothing (Restore undoes it): the customer is archived (tag, Restore, no New sale) and off the list; Restore brings it back, also without asking", async ({ page, api }) => {
   const t = token();
   const id = await makeCustomer(api, { name: "Pat " + t });
   await openCustomer(page, id);
   const sent = recordActions(page, "setCustomerArchived");
   const head = page.locator("#custPage .cust-actions");
 
-  // Back out of the question: nothing happens.
-  await head.getByRole("button", { name: "Archive" }).click();
-  const ask = page.locator(".confirm-modal");
-  await expect(ask).toContainText("Archive Pat " + t + "?");
-  await expect(ask).toContainText("It leaves the customer list and the customer search. Its orders stay as they are, and you can restore it at any time.");
-  await expect(ask.locator("#cmOk")).toHaveText("Archive");
-  await ask.locator("#cmCancel").click();
-  await expect(ask).toHaveCount(0);
-  await waitIdle(page);
-  expect(sent).toEqual([]);
-  expect((await getCustomer(api, id)).archived).toBe(false);
+  // Archive: no question — like archiving a blank, it can be undone with Restore.
   await expect(head.getByRole("button", { name: "Archive" })).toBeVisible();
-
-  // Archive.
+  expect(sent).toEqual([]);
   await head.getByRole("button", { name: "Archive" }).click();
-  await ask.locator("#cmOk").click();
   await expect(toast(page)).toContainText("Customer archived.");
+  await expect(page.locator(".confirm-modal")).toHaveCount(0);
   await expect(head.getByRole("button", { name: "Restore" })).toBeVisible();
   await expect(head.getByRole("button", { name: "Archive" })).toHaveCount(0);
   await expect(head.getByRole("button", { name: "New sale for this customer" })).toHaveCount(0);
@@ -829,10 +818,9 @@ test("Archive that the server refuses says why and leaves the page as it was", a
   const id = await makeCustomer(api, { name: "Pat " + t });
   await openCustomer(page, id);
   await page.route("**/api/orders", (route) => isAction(route.request(), "setCustomerArchived")
-    ? route.fulfill({ status: 400, json: { status: "error", message: "Couldn't change the customer. Try again." } }) : route.fallback());
+    ? route.fulfill({ status: 400, json: { status: "error", message: "The customer wasn't changed. Try again." } }) : route.fallback());
   await page.locator("#custPage .cust-actions").getByRole("button", { name: "Archive" }).click();
-  await page.locator(".confirm-modal #cmOk").click();
-  await expect(toast(page)).toContainText("Couldn't change the customer. Try again.");
+  await expect(toast(page)).toContainText("The customer wasn't changed. Try again.");
   await expect(page.locator("#custPage .cust-actions").getByRole("button", { name: "Archive" })).toBeVisible();
   expect((await getCustomer(api, id)).archived).toBe(false);
 });
@@ -860,7 +848,7 @@ test("a customer's own address: #customers/<id> opens it and survives a reload; 
   const unknown = 900000000 + Math.floor(Math.random() * 90000000);
   expect((await api("getCustomer", { id: unknown }, { allowError: true, withStatus: true })).status).toBe(404);
   await openAdmin(page, "customers/" + unknown);
-  await expect(page.locator("#custPage").getByRole("alert")).toHaveText("Customer not found");
+  await expect(page.locator("#custPage").getByRole("alert")).toHaveText("That customer wasn't found.");
   await expect(page.locator("#custForm")).toHaveCount(0);
   await expect(page).toHaveTitle(/ — Customer \(Admin\)$/);
   await page.locator("#custPage").getByRole("link", { name: "‹ Customers" }).click();
@@ -963,7 +951,6 @@ test("on a phone (390×844): Customers is in ☰ Menu, the list is a card per cu
   await fits("the saved customer's page");
 
   await page.locator("#custPage .cust-actions").getByRole("button", { name: "Archive" }).click();
-  await page.locator(".confirm-modal #cmOk").click();
   await expect(toast(page)).toContainText("Customer archived.");
   await expect(page.locator("#custPage .cust-actions").getByRole("button", { name: "Restore" })).toBeVisible();
   expect((await getCustomer(api, id)).archived).toBe(true);

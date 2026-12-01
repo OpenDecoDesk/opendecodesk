@@ -21,11 +21,11 @@ const forbidden = (r) => r.status === 403 && r.body && r.body.status === "error"
 const refused = (r, status, message) => r.status === status && r.body && r.body.status === "error" && r.body.message === message;
 const FOUR = ["getFundraisingReport", "listFundraiserPayouts", "setOrgFundraiser", "recordFundraiserPayout"];
 const ROLE = "Your role can't do this. Ask an admin.";
-const BAD_RANGE = "Invalid date range — expected YYYY-MM-DD", REVERSED = "The start date is after the end date.";
-const CHOOSE_SHOP = "Choose a shop.", BAD_SHOP = "That shop isn't valid.", UNKNOWN_SHOP = "Unknown shop";
+const BAD_RANGE = "The dates must be like 2026-12-31.", REVERSED = "The start date is after the end date.";
+const CHOOSE_SHOP = "Choose a shop.", BAD_SHOP = "That shop isn't valid.", UNKNOWN_SHOP = "That shop wasn't found.";
 const SAY = "Say what the fundraiser is, or choose none.", BAD_F = "That fundraiser isn't valid.";
-const AMOUNT = "Amount must be a positive number", DATE = "Date must be YYYY-MM-DD", FUTURE = "The date can't be in the future",
-  TOO_OLD = "That date is too far back", ACCOUNT = "Choose which account paid it";
+const AMOUNT = "Enter an amount more than 0.", DATE = "Enter a date like 2026-12-31.", FUTURE = "The date can't be in the future.",
+  TOO_OLD = "That date is too far back.", ACCOUNT = "Choose which account paid it.";
 const BOOKS_OFF = "Bookkeeping is turned off. Turn it on under Settings → Global settings → Features.";
 const NOT_READY_DB = "Fundraising needs the latest database update. Apply the migrations, then try again.";
 const ordersJs = read("functions/api/orders.js");

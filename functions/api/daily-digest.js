@@ -30,10 +30,10 @@ export async function onRequestPost({ request, env }) {
   const rl = await rateLimited(env, "daily_digest", request, 10);
   if (rl.blocked) return rateLimitResponse(rl.retryAfter);
   if (!env.CRON_SECRET || !env.DB) {
-    return jsonResponse({ status: "error", message: "Not configured" }, 500);
+    return jsonResponse({ status: "error", message: "The daily digest isn't set up." }, 500);
   }
   let body;
-  try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "Invalid JSON" }, 400); }
+  try { body = await request.json(); } catch { return jsonResponse({ status: "error", message: "The request couldn't be read." }, 400); }
   if (!timingSafeEqual(String((body && body.key) || ""), env.CRON_SECRET)) {
     return jsonResponse({ status: "error", message: "Unauthorized" }, 401);
   }
@@ -88,7 +88,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   // Poll blank (garment) shipments with the remaining budget (migrations/0039): stores scan history
   // + updates each shipment's status, which the "Blanks ordered, not yet received" section then
   // shows live. A delivered one queues an owner notice (so it rides the roll-up); never auto-receives.
-  // First, orders placed with a supplier from Blanks to Order (migrations/0072): its shipment notices turn into
+  // First, orders placed with a supplier from Blanks to order (migrations/0072): its shipment notices turn into
   // blank shipments (one supplier call per order, from the same budget, at most 10), so the Shippo check below
   // follows them the same morning.
   // (A failed check spent an unknown share: whatever it may have used, nothing is left for the others.)
@@ -201,7 +201,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   }
   const orgNames = Object.fromEntries((await getAllOrgs(env.DB)).map(o => [o.orgId, o.name]));
   const sent = await sendDailyDigestEmail(env, { orders, more, notices, orgNames, security, inTransit, awaitingPickup, issues, awaitingBlanks, priceReminder, belowTarget, maintenanceDue, rushToSet, recurringRecorded, unconfirmed, unpaidPos });
-  if (!sent) return jsonResponse({ status: "error", message: "Email could not be sent — will retry next run" }, 502);
+  if (!sent) return jsonResponse({ status: "error", message: "The email wasn't sent. It will be tried again on the next run." }, 502);
   await onSent();
   if (priceReminder) await setBlankPriceReminderSent(env.DB).catch((e) => console.error("setBlankPriceReminderSent failed:", e));
   await alerts.commit().catch((e) => console.error("pricing alerts commit failed:", e));

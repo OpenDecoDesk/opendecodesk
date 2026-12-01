@@ -49,7 +49,7 @@ console.error = (...a) => quiet.push(a.join(" "));
   console.log("=== A payment's date ===");
   const p1 = await order();
   let r = await admin({ action: "addPayment", orderId: p1, amount: 5, method: "cash", date: "2026-02-30" });
-  ok("a payment dated Feb 30 is refused like a badly formed date, and nothing is recorded", r.status === 400 && r.body.message === "Date must be YYYY-MM-DD" &&
+  ok("a payment dated Feb 30 is refused like a badly formed date, and nothing is recorded", r.status === 400 && r.body.message === "Enter a date like 2026-12-31." &&
     count("SELECT count(*) n FROM order_payments WHERE orderId=?", p1) === 0);
   r = await admin({ action: "addPayment", orderId: p1, amount: 5, method: "cash", date: "2026-02-28" });
   ok("…Feb 28 is taken, at noon that day", r.status === 200 && d1.q("SELECT receivedAt FROM order_payments WHERE orderId=?", p1)[0].receivedAt === "2026-02-28T12:00:00.000Z");
@@ -68,19 +68,19 @@ console.error = (...a) => quiet.push(a.join(" "));
   console.log("\n=== Due dates ===");
   const d1o = await order(), d2o = await order();
   r = await admin({ action: "setOrderDueDate", orderId: d1o, dueDate: "2027-02-30" });
-  ok("an order's due date of Feb 30 is refused, and the order keeps none", r.status === 400 && r.body.message === "Invalid date — expected YYYY-MM-DD" &&
+  ok("an order's due date of Feb 30 is refused, and the order keeps none", r.status === 400 && r.body.message === "Enter a date like 2026-12-31." &&
     !(await lib.getOrderById(d1, d1o)).dueDate);
   r = await admin({ action: "bulkSetDueDate", orderIds: [d1o, d2o], dueDate: "2027-02-30" });
-  ok("…and on several orders at once", r.status === 400 && r.body.message === "Invalid date — expected YYYY-MM-DD" &&
+  ok("…and on several orders at once", r.status === 400 && r.body.message === "Enter a date like 2026-12-31." &&
     count("SELECT count(*) n FROM orders WHERE orderId IN (?,?) AND dueDate IS NOT NULL", d1o, d2o) === 0);
   r = await admin({ action: "setOrderDueDate", orderId: d1o, dueDate: "2027-02-28" });
   ok("…Feb 28 is saved", r.status === 200 && (await lib.getOrderById(d1, d1o)).dueDate === "2027-02-28");
 
   console.log("\n=== The Revenue report's range ===");
   r = await admin({ action: "getRevenueReport", dateFrom: "2026-02-30", dateTo: "2026-03-31" });
-  ok("a range from Feb 30 is refused like a badly formed one", r.status === 400 && r.body.message === "Invalid date range — expected YYYY-MM-DD");
+  ok("a range from Feb 30 is refused like a badly formed one", r.status === 400 && r.body.message === "The dates must be like 2026-12-31.");
   r = await admin({ action: "getRevenueReport", dateFrom: "2026-02-01", dateTo: "2026-02-31" });
-  ok("…so is one to Feb 31", r.status === 400 && r.body.message === "Invalid date range — expected YYYY-MM-DD");
+  ok("…so is one to Feb 31", r.status === 400 && r.body.message === "The dates must be like 2026-12-31.");
   r = await admin({ action: "getRevenueReport", dateFrom: "2026-02-01", dateTo: "2026-02-28" });
   ok("…Feb 1 to Feb 28 runs", r.status === 200);
 
@@ -90,7 +90,7 @@ console.error = (...a) => quiet.push(a.join(" "));
   const expenses = () => count("SELECT count(*) n FROM expenses");
   const e0 = expenses();
   r = await admin({ action: "saveExpense", expense: { date: "2026-02-30", description: "Thread", categoryId: catId, amount: 12.5, accountId: acctId } });
-  ok("an expense dated Feb 30 is refused like a badly formed date, and nothing is saved", r.status === 400 && r.body.message === "Date must be YYYY-MM-DD" && expenses() === e0);
+  ok("an expense dated Feb 30 is refused like a badly formed date, and nothing is saved", r.status === 400 && r.body.message === "Enter a date like 2026-12-31." && expenses() === e0);
   r = await admin({ action: "saveExpense", expense: { date: "2026-02-27", description: "Thread", categoryId: catId, amount: 12.5, accountId: acctId } });
   ok("…Feb 27 is saved", r.status === 200 && expenses() === e0 + 1);
 
@@ -99,7 +99,7 @@ console.error = (...a) => quiet.push(a.join(" "));
   const stock = () => Number(d1.q("SELECT quantity FROM blank_sizes WHERE blankId=? AND size='OSFA'", blankId)[0].quantity);
   const s0 = stock();
   r = await admin({ action: "receiveBlankOrder", receivedAt: "2026-02-30", accountId: acctId, groups: [{ blankId, lines: [{ size: "OSFA", qty: 5, total: 15 }] }] });
-  ok("a blank order received on Feb 30 is refused like a badly formed date, and the stock doesn't change", r.status === 400 && r.body.message === "Date must be YYYY-MM-DD" && stock() === s0);
+  ok("a blank order received on Feb 30 is refused like a badly formed date, and the stock doesn't change", r.status === 400 && r.body.message === "Enter a date like 2026-12-31." && stock() === s0);
   r = await admin({ action: "receiveBlankOrder", receivedAt: "2026-02-27", accountId: acctId, groups: [{ blankId, lines: [{ size: "OSFA", qty: 5, total: 15 }] }] });
   ok("…received on Feb 27, it goes into stock", r.status === 200 && stock() === s0 + 5);
 

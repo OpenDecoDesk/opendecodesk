@@ -12,7 +12,7 @@
 //   the Customer filter, the order and customer links, escaping, and the basis line for each terms start.
 // - Accept PO inline: Back leaves it, an error answer is shown and the button comes back, Accept moves the row out of
 //   PO to check (one audit entry, the order cleared for work).
-// - Export CSV: the file's name, header and rows, for one group and for all; disabled when nothing is shown.
+// - Download CSV: the file's name, header and rows, for one group and for all; disabled when nothing is shown.
 // - A payment that clears the balance drops the order off; the empty and switched-off messages; a load error; a slower,
 //   older answer never replacing a newer one; the server's refusals of bad days, customers and shops.
 // - Roles: Manager reads and accepts; Back office reads, accepts (orders.terms edit) and gets the Home counts without the
@@ -370,12 +370,12 @@ test("Accept PO inline: Back leaves it, a refusal is shown, and Accept moves the
   expect((await api("getAuditLog", { orderId: o.check, filter: "order.po_accepted", limit: 20 })).entries.filter(e => e.action === "order.po_accepted")).toHaveLength(1);
 });
 
-test("Export CSV downloads the rows shown: one group, then all", async ({ page }) => {
+test("Download CSV downloads the rows shown: one group, then all", async ({ page }) => {
   const o = D.o;
   await openReport(page, { orgId: D.shop.orgId });
   await groupBtn(page, "1-30").click();
   let dl = page.waitForEvent("download");
-  await report(page).getByRole("button", { name: "Export CSV" }).click();
+  await report(page).getByRole("button", { name: "Download CSV" }).click();
   let file = await dl;
   expect(file.suggestedFilename()).toBe(`unpaid-pos-${AS_OF}-${D.shop.orgId}.csv`);
   let csv = fs.readFileSync(await file.path(), "utf8").split("\r\n").filter(Boolean);
@@ -389,7 +389,7 @@ test("Export CSV downloads the rows shown: one group, then all", async ({ page }
   // Every group: all ten, the part-paid one with what was received.
   await groupBtn(page, "1-30").click();
   dl = page.waitForEvent("download");
-  await report(page).getByRole("button", { name: "Export CSV" }).click();
+  await report(page).getByRole("button", { name: "Download CSV" }).click();
   file = await dl;
   csv = fs.readFileSync(await file.path(), "utf8").split("\r\n").filter(Boolean);
   expect(csv).toHaveLength(11);
@@ -491,10 +491,10 @@ test("A failed load shows its error; a slower, older answer never replaces a new
   await page.route("**/api/orders", async (route) => {
     const body = JSON.parse(route.request().postData() || "{}");
     if (body.action !== "getUnpaidPoReport") return route.continue();
-    await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ status: "error", message: "Invalid date — expected YYYY-MM-DD" }) });
+    await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ status: "error", message: "Enter a date like 2026-12-31." }) });
   });
   await report(page).getByLabel("As of").fill("2025-06-29");
-  await expect(report(page).locator("#arBody [role=alert]")).toHaveText("Invalid date — expected YYYY-MM-DD");
+  await expect(report(page).locator("#arBody [role=alert]")).toHaveText("Enter a date like 2026-12-31.");
   await expect(report(page).locator("#arTotals")).toBeEmpty();
   await expect(report(page).locator("#arGroups")).toBeEmpty();
   await expect(report(page).locator("#arCsv")).toBeDisabled();
@@ -503,7 +503,7 @@ test("A failed load shows its error; a slower, older answer never replaces a new
 
 test("The server refuses a bad day, customer or shop", async ({ api }) => {
   let r = await api("getUnpaidPoReport", { asOf: "30/06/2025" }, { allowError: true, withStatus: true });
-  expect(r).toEqual({ status: 400, data: { status: "error", message: "Invalid date — expected YYYY-MM-DD" } });
+  expect(r).toEqual({ status: 400, data: { status: "error", message: "Enter a date like 2026-12-31." } });
   r = await api("getUnpaidPoReport", { asOf: AS_OF, customerId: "x" }, { allowError: true, withStatus: true });
   expect(r).toEqual({ status: 400, data: { status: "error", message: "That customer isn't valid. Pick one from the list." } });
   r = await api("getUnpaidPoReport", { asOf: AS_OF, orgId: slug("nosuchshop") }, { allowError: true, withStatus: true });

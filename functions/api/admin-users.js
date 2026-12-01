@@ -34,7 +34,7 @@
  *   - There is always at least one active admin: the statement that changes a role or a status
  *     refuses to remove the last one (functions/_lib/db.js setUserRoleAndStatus).
  *   - You can't change your own role or status, or reset your own password or two-step here
- *     (that is Settings → Change password, and Security (2FA), which ask for proof it is you). You may change
+ *     (that is Settings → Change password, and Two-step sign-in, which ask for proof it is you). You may change
  *     your own name here, and your own sign-in email with your current password (the same proof).
  *   - Changing someone's role or status, or resetting their password or two-step, signs them out
  *     everywhere. A disabled user can't sign in and their sessions are gone at once.
@@ -65,12 +65,12 @@ export async function onRequestPost(context){
 
   let catalogData;
   try{ catalogData = await getCatalogData(env, { waitUntil: context.waitUntil?.bind(context) }); }
-  catch(e){ return jsonResponse({status:"error", message:"Catalog unavailable"}, 503); }
+  catch(e){ return jsonResponse({status:"error", message:"The catalog isn't available right now."}, 503); }
   const host = classifyHost(new URL(request.url).hostname, catalogData.subdomainMap, env);
 
   let body;
   try{ body = await request.json(); }
-  catch(e){ return bad("Bad request"); }
+  catch(e){ return bad("The request couldn't be read."); }
   const action = String((body && body.action) || "");
   const self = action === "me" || action === "savePrefs";   // the caller's own: who they are, their own settings
 
@@ -149,7 +149,7 @@ export async function onRequestPost(context){
         return null;
       }catch(e){
         console.error("AUDIT WRITE FAILED:", auditAction, e);
-        return bad("Could not record this change — try again.", 503);
+        return bad("The change wasn't recorded. Try again.", 503);
       }
     };
     const who = (u) => ({ email: u.email, name: u.name });
@@ -326,7 +326,7 @@ export async function onRequestPost(context){
     }
 
     if(action === "reset2fa"){
-      if(isMe) return bad("Switch your own two-step sign-in off under Security (2FA); it asks for a code first.", 409);
+      if(isMe) return bad("Switch your own two-step sign-in off under Settings → Two-step sign-in; it asks for a code first.", 409);
       const auditErr = await audit("security.user_2fa_reset", target, who(target));
       if(auditErr) return auditErr;
       await updateUser(env.DB, target.id, { totpSecret: null, totpLastCounter: null, recoveryCodes: null });
@@ -334,10 +334,10 @@ export async function onRequestPost(context){
       return jsonResponse({status:"ok", user: await view(await getUserById(env.DB, target.id))});
     }
 
-    return bad("Unknown action.");
+    return bad("That action isn't recognized.");
   }catch(e){
     console.error("admin-users " + action + " failed:", e);
-    return bad("Could not do that — try again.", 503);
+    return bad("That didn't go through. Try again.", 503);
   }
 }
 

@@ -20,7 +20,7 @@ if (app.isPackaged && DEBUG_SWITCHES.some((s) => app.commandLine.hasSwitch(s))) 
 }
 const path = require("path");
 const { menuGateDecision, confirmWithTouchId } = require("./menu-gate.js");
-const { startServer, copyState, restoreState, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
+const { startServer, copyState, restoreState, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
 const { Mailer, cleanSmtpSettings, cleanPdf } = require("./mailer.js");
 const { createLog } = require("./log.js");
 const { displayVersion } = require("./version.js");
@@ -326,22 +326,138 @@ async function askWhoIsSignedIn() {
   // By domain, not URL: the session cookie is a Secure one, and the page's address is plain http on localhost.
   const cookies = await session.defaultSession.cookies.get({ domain: "localhost" });
   if (!cookies.length) return null;
-  const origin = new URL(server.url).origin, body = JSON.stringify({ action: "me" });
-  return await new Promise((resolve, reject) => {
-    // To 127.0.0.1, where the server listens (server.js), under the page's own name and origin.
-    const req = require("http").request({ host: "127.0.0.1", port: server.port, path: "/api/admin-users", method: "POST", headers: {
+  return await postToServer("/api/admin-users", { action: "me" }, cookies);
+}
+// A POST to the program's own server as the page would make it: to 127.0.0.1, where the server listens
+// (server.js), under the page's own name and origin, with `cookies` (the window's) when given.
+// { status, body, setCookie: [header…] }. Throws when the server can't be asked.
+function postToServer(urlPath, payload, cookies) {
+  const origin = new URL(server.url).origin, body = JSON.stringify(payload);
+  return new Promise((resolve, reject) => {
+    const req = require("http").request({ host: "127.0.0.1", port: server.port, path: urlPath, method: "POST", headers: {
       Host: "localhost:" + server.port, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), Origin: origin,
-      Cookie: cookies.map(c => c.name + "=" + c.value).join("; ") } }, (res) => {
+      ...(cookies && cookies.length ? { Cookie: cookies.map(c => c.name + "=" + c.value).join("; ") } : {}) } }, (res) => {
       let text = "";
       res.setEncoding("utf8");
       res.on("data", (d) => { text += d; if (text.length > 1e6) req.destroy(new Error("too long")); });
-      res.on("end", () => { try { resolve({ status: res.statusCode, body: JSON.parse(text) }); } catch (err) { reject(err); } });
+      res.on("end", () => {
+        let parsed;
+        try { parsed = JSON.parse(text); } catch (err) { return reject(err); }
+        const sc = res.headers["set-cookie"];
+        resolve({ status: res.statusCode, body: parsed, setCookie: Array.isArray(sc) ? sc : sc ? [sc] : [] });
+      });
     });
     req.on("error", reject);
     req.setTimeout(10000, () => req.destroy(new Error("timed out")));
     req.end(body);
   });
 }
+
+// ---- Open without a password on this computer (no login) -------------------------------------------------------
+// The window is signed in as the admin who turned it on, through the normal sign-in (/api/admin-session) with the
+// password kept in desktop.json (server.js setAutoSignIn) — the session cookie the server sets is put in the
+// window's cookie store here, so neither the password nor the session token ever reaches the page. A sign-in that
+// doesn't go through (the password changed, the account disabled, two-step sign-in turned on) just shows the
+// normal sign-in screen, and is logged.
+async function signInWith_(email, password) {
+  const r = await postToServer("/api/admin-session", { email, key: password });
+  if (r.status !== 200 || !r.body || r.body.status !== "ok") return { ok: false, status: r.status, body: r.body };
+  for (const header of r.setCookie) {
+    const m = /^([^=;\s]+)=([^;]*)/.exec(header);
+    if (!m || !m[2]) continue;
+    const age = /;\s*max-age=(\d+)/i.exec(header);
+    await session.defaultSession.cookies.set({ url: server.url, name: m[1], value: m[2], path: "/", secure: true, httpOnly: true, sameSite: "strict",
+      ...(age ? { expirationDate: Math.floor(Date.now() / 1000) + Number(age[1]) } : {}) });
+  }
+  return { ok: true, body: r.body };
+}
+ipcMain.handle("odd:auto-sign-in", async (e) => {
+  if (!isOurs(e.senderFrame && e.senderFrame.url) || !server) return null;
+  const creds = autoSignIn(dataDir, crypt());
+  if (!creds) return null;
+  try {
+    const r = await signInWith_(creds.email, creds.password);
+    if (!r.ok) { log("Opening without a password didn't sign in (" + r.status + " " + ((r.body && (r.body.status === "totp_required" ? "two-step sign-in is on" : r.body.message)) || "") + "): the sign-in screen shows instead."); return null; }
+    log("Signed in without a password (no-login is on).");
+    const b = r.body;
+    return { status: "ok", session: "cookie", user: b.user || null, pending: b.pending || null, expires: b.expires || null, timeZone: b.timeZone || null };
+  } catch (err) { log("Opening without a password failed: " + ((err && err.message) || err)); return null; }
+});
+ipcMain.handle("odd:auto-sign-in-status", async (e) => {
+  if (!isOurs(e.senderFrame && e.senderFrame.url)) return null;
+  const creds = autoSignIn(dataDir, crypt());
+  return { on: !!creds, email: creds ? creds.email : "" };
+});
+// Turn it on: as an admin, with their email and password — checked by signing in with them (which also signs the
+// window in as them). From Global settings (signed in: it must be that admin) or the first setup (just after the
+// account was made, when the page has signed out). { ok, message }.
+ipcMain.handle("odd:set-auto-sign-in", async (e, creds) => {
+  if (!isOurs(e.senderFrame && e.senderFrame.url) || !server) return { ok: false, message: "Not allowed." };
+  const email = String((creds && creds.email) || "").trim().toLowerCase(), password = String((creds && creds.password) || "");
+  if (!email || !password) return { ok: false, message: "Enter your password." };
+  let who = null;
+  try { who = await askWhoIsSignedIn(); } catch (err) { who = null; }
+  const me = who && who.status === 200 && who.body && who.body.user;
+  if (me && String(me.email || "").toLowerCase() !== email) return { ok: false, message: "Only the admin signed in can turn this on for themselves." };
+  let r;
+  try { r = await signInWith_(email, password); } catch (err) { return { ok: false, message: "Couldn't reach the program's server." }; }
+  if (!r.ok) return { ok: false, message: r.body && r.body.status === "totp_required" ? "Turn off two-step sign-in first: the program can't type the code for you." : "That password isn't right." };
+  if (!r.body.user || r.body.user.role !== "admin") return { ok: false, message: "Only an admin can open the program without a password." };
+  setAutoSignIn(dataDir, { email, password }, crypt());
+  log("No-login turned on for " + email + ".");
+  return { ok: true };
+});
+// Turn it off: signed in as the admin it opens as (or any admin), with a new password to sign in with from now on —
+// set through the normal change of password with the kept one as the current password. { ok, message }.
+ipcMain.handle("odd:clear-auto-sign-in", async (e, next) => {
+  if (!isOurs(e.senderFrame && e.senderFrame.url) || !server) return { ok: false, message: "Not allowed." };
+  const creds = autoSignIn(dataDir, crypt());
+  if (!creds) return { ok: true };
+  let who;
+  try { who = await askWhoIsSignedIn(); } catch (err) { return { ok: false, message: "Couldn't check who is signed in." }; }
+  const me = who && who.status === 200 && who.body && who.body.user;
+  if (!me || me.role !== "admin") return { ok: false, message: "Only an admin can change this." };
+  if (String(me.email || "").toLowerCase() === creds.email) {
+    const pw = String(next || "");
+    const cookies = await session.defaultSession.cookies.get({ domain: "localhost" });
+    let r;
+    try { r = await postToServer("/api/admin-password", { action: "change", current: creds.password, next: pw }, cookies); }
+    catch (err) { return { ok: false, message: "Couldn't reach the program's server." }; }
+    if (r.status !== 200 || !r.body || r.body.status !== "ok") return { ok: false, message: (r.body && r.body.message) || "The new password wasn't accepted." };
+  }
+  setAutoSignIn(dataDir, null, crypt());
+  log("No-login turned off.");
+  return { ok: true, signInAgain: String(me.email || "").toLowerCase() === creds.email };
+});
+
+// ---- Back up and wipe all data (the sign-in screen) -------------------------------------------------------------
+// For handing the computer on, or starting again: a whole backup is made first, to a folder the person chooses — the
+// wipe only happens once that copy is complete — then everything the program keeps is removed (server.js wipeData)
+// and it starts as new. Only with nobody, or an Admin, signed in (menu-gate.js), confirmed, and with Touch ID on a
+// Mac that has it.
+async function backUpAndWipe() {
+  if (!(await menuActionMayRun())) return { ok: false };
+  const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Choose where to back up…", "Cancel"], defaultId: 1, cancelId: 1,
+    message: "Back up and wipe all data?",
+    detail: "First a complete backup is made — orders, books, stock, pictures and files — to a folder you choose. Then everything on this computer is removed: the data, every user and password, the saved Shippo key and mailbox, and the copies kept in the data folder.\n\nThe program then starts as new. File → Restore a backup… brings the backup back." });
+  if (ok.response !== 0) return { ok: false };
+  const r = await dialog.showOpenDialog(win, { title: "Back up to which folder before wiping?", buttonLabel: "Back up here", properties: ["openDirectory", "createDirectory"] });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  if (!(await confirmWithTouchId({ platform: process.platform, systemPreferences }, "back up and wipe all data"))) return { ok: false };
+  const dest = path.join(r.filePaths[0], "OpenDecoDesk backup " + stamp());
+  let made = null;
+  const done = await whileStopped(async () => {
+    try { made = copyState(dataDir, dest); }
+    catch (err) { made = null; throw new Error("The backup was not made, so nothing was wiped.\n\n" + String((err && err.message) || err) + "\n\nYour data is unchanged."); }
+    wipeData(dataDir);
+    await session.defaultSession.clearStorageData({ storages: ["cookies", "localstorage"] });
+  });
+  if (!done) return { ok: false };
+  log("Backed up to " + (made || "(nothing to back up)") + " and wiped all data.");
+  await dialog.showMessageBox(win, { message: "Everything was wiped.", detail: (made ? "The backup is in\n" + made + "\n\n" : "There was nothing to back up yet.\n\n") + "The program starts as new: set up your account." });
+  return { ok: true };
+}
+ipcMain.handle("odd:backup-and-wipe", async (e) => (isOurs(e.senderFrame && e.senderFrame.url) ? backUpAndWipe() : { ok: false }));
 
 // A mailbox's settings, tried before Global settings saves anything: signs in to the server, sends
 // nothing, saves nothing. An empty password tries the saved one, and only on the server and username

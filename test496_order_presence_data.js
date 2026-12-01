@@ -1,4 +1,4 @@
-// Who has an order open (phase 13, migrations/0126) on the server: the real orders.js / db.js / board.js on sql.js
+// Who has an order open (phase 13, migrations/0127) on the server: the real orders.js / db.js / board.js on sql.js
 // through the D1 shim. Invented shops, orders and people only. The clock is fixed (Date is replaced) and moved on by the test.
 //   1. The migration: order_presence, the same in schema.sql, one row per order and person, mode viewing or editing.
 //   2. touchOrderPresence: any role that reads orders may send it; who it is comes from the session, never the body;
@@ -92,11 +92,11 @@ const NONAME = { id: 6, name: "", email: "robin@example.com", role: "staff" };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   console.log("=== 1. The migration ===");
-  const mig = read("migrations/0126_order_presence.sql"), schema = read("schema.sql");
+  const mig = read("migrations/0127_order_presence.sql"), schema = read("schema.sql");
   const tableOf = (src) => (src.match(/CREATE TABLE IF NOT EXISTS order_presence \([\s\S]*?\n\);/) || [""])[0];
-  ok("migrations/0126 makes order_presence, and schema.sql has the very same table", tableOf(mig) && tableOf(mig) === tableOf(schema));
+  ok("migrations/0127 makes order_presence, and schema.sql has the very same table", tableOf(mig) && tableOf(mig) === tableOf(schema));
   ok("…and the same index on when it was last sent", /CREATE INDEX IF NOT EXISTS idx_order_presence_at ON order_presence\(at\);/.test(mig) && /CREATE INDEX IF NOT EXISTS idx_order_presence_at ON order_presence\(at\);/.test(schema));
-  ok("the migration list ships it", /"0126_order_presence\.sql"/.test(read("functions/_lib/migrationList.js")));
+  ok("the migration list ships it", /"0127_order_presence\.sql"/.test(read("functions/_lib/migrationList.js")));
   const sd = await createD1(); sd._raw.exec(tableOf(schema));
   const info = (db) => db._raw.exec("PRAGMA table_info(order_presence)")[0].values.map(v => [v[1], v[2], v[3], v[5]]);
   ok("its columns: orderId, userId, userName, mode, at, all required, keyed by order and person", same(info(d1), [["orderId", "TEXT", 1, 1], ["userId", "INTEGER", 1, 2], ["userName", "TEXT", 1, 0], ["mode", "TEXT", 1, 0], ["at", "TEXT", 1, 0]]) && same(info(sd), info(d1)));
@@ -177,7 +177,7 @@ const NONAME = { id: 6, name: "", email: "robin@example.com", role: "staff" };
   ok("two minutes later with no repeat: no one shows", r.body.orders.every(o => o.openBy.length === 0));
 
   console.log("\n=== 4. A database without the table ===");
-  const old = await newDb({ upTo: "0126" });
+  const old = await newDb({ upTo: "0127" });
   old._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt, enabledPayments) VALUES ('club','club','Example Club','t','t','{"card":true}');`);
   await S.createProduct(old, "club", { productId: "cap", type: "cap", name: "Cap", pricingMode: "flat", flatPrice: 20, visible: true });
   await S.insertOrder(old, { orderId: "OLD-1", orgId: "club", customerName: "Customer", contact: "pat@example.com", placedAt: iso(NOW - DAY) }, [{ productId: "cap", name: "Cap", type: "cap", size: "OSFA", qty: 1, unitPrice: 20 }]);

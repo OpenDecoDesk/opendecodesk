@@ -109,14 +109,14 @@ const httpSrc = strip(read("functions/_lib/http.js"));
   const e = emails[0];
   console.log("5 failures send a roll-up on their own, flagged in the subject:", dg.sent === true && /🔒 5 failed admin sign-ins/.test(e.subject));
   console.log("…with the breakdown and the 'password was right' warning for wrong 2FA codes:",
-    /4 wrong password, 1 wrong 2FA code/.test(e.htmlBody) && /198\.51\.100\.7/.test(e.htmlBody) && /password was right/.test(e.htmlBody));
+    /4 wrong password, 1 wrong two-step code/.test(e.htmlBody) && /198\.51\.100\.7/.test(e.htmlBody) && /password was right/.test(e.htmlBody));
   console.log("counter cleared after it's reported:", d1.q("SELECT count(*) n FROM failed_admin_logins")[0].n === 0);
 
   console.log("\n=== #7 Internal pricing errors aren't echoed to customers ===");
   const lib = new Function(dbSrc + "\nreturn { priceItem };")();
   let userFacing = null;
   try { await lib.priceItem(d1, "prime", "nope", "", 1, false); } catch (err) { userFacing = err; }
-  console.log("'Product not available' is marked safe to show:", !!userFacing && userFacing.userFacing === true && /not available/.test(userFacing.message));
+  console.log("'Product not available' is marked safe to show:", !!userFacing && userFacing.userFacing === true && /isn't available/.test(userFacing.message));
   const ordersSrc = read("functions/api/orders.js");
   console.log("order submission returns e.message only for those, a generic message otherwise:",
     /e && e\.userFacing \? e\.message : "We couldn't price your order/.test(ordersSrc) && !/message: e\.message \|\| "Pricing error"/.test(ordersSrc));

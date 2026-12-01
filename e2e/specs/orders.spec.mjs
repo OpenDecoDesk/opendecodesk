@@ -1,9 +1,9 @@
 // Admin → Orders: a shop's orders list, its order windows, fulfillment stages, payments, editing, Local sale,
-// bulk actions, filters (the Orders page has no search box: shop, date range and the Include boxes are its filters),
+// bulk actions, filters (shop, date range, the Include boxes, and a Search box over the orders loaded),
 // invoice PDF, void, the no-Shippo state — and what the Production and Read only roles may do there.
 // Every test makes its own shop (makeShop) and its own orders on that shop's page (placeOrder), and only
 // ever looks at that shop's orders: other specs place orders on the same install at the same time.
-import { test, expect, openAdmin, toast, uniq, user, ADMIN, apiContext, callApi, pngBytes } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, user, ADMIN, apiContext, callApi, pngBytes, orderAction, openOrderMenu, orderMenu, orderMenuItem, orderLine, balanceLine, keyDate, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -17,12 +17,28 @@ const ordersPage = async (page, shop) => {
 };
 // The order's "Paid" status cell reads Paid / Unpaid (the column has no data attribute; matched by its text).
 const PAID = /\bPaid\b/;
-// An order's first table row (an order with several lines spans several rows; the order cells sit on the first).
+// An order's table row (one row per order; its lines are in the Items cell).
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 const actionCell = (page, orderId) => orderRow(page, orderId).locator("td[data-action-td]");
-// The "— Stage —" list in the order's Action cell.
-const stageSelect = (page, orderId) => actionCell(page, orderId).locator("select");
-const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`td[data-stage-td="${field}"]`);
+// The order's action `name` is on offer: an item of its ⋯ menu (which also holds the primary button's action).
+const expectAction = async (page, scope, name) => {
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// …and not on offer: not the primary button, and no such item on the ⋯ menu.
+const expectNoAction = async (page, scope, name) => {
+  await expect(scope.locator(".oa-primary", { hasText: name })).toHaveCount(0);
+  const m = await openOrderMenu(page, scope);
+  await expect(m.getByRole("menuitem", { name, exact: typeof name === "string" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(orderMenu(page)).toHaveCount(0);
+};
+// The fulfillment steps as items of the order's ⋯ menu ("Mark blank ordered" … "Mark delivered", "Use blanks from stock").
+const STEP = /^(Mark (blank|digitizing|design|manufactured|QA|ready|shipped|delivered|picked)|Use blanks|Pulled from stock)/;
+// A step's date in the order's Key dates (there only once the step is reached).
+const stageCell = (page, orderId, field) => orderRow(page, orderId).locator(`[data-stage-td="${field}"]`);
 // The app's own confirm window (askConfirm_/askWhen_): its OK-side button.
 const confirmOk = async (page) => {
   const ok = page.locator(".confirm-modal #cmOk");
@@ -36,10 +52,10 @@ const shopWithOrder = async (api, page, { customer, items, ...shopOpts } = {}) =
   return { shop, order };
 };
 const markPaidThroughPage = async (page, orderId) => {
-  await actionCell(page, orderId).getByRole("button", { name: "Mark as paid" }).click();
+  await orderAction(page, actionCell(page, orderId), "Mark as paid");
   await confirmOk(page);
   await expect(orderRow(page, orderId)).toContainText(PAID);
-  await expect(actionCell(page, orderId).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
+  await expectNoAction(page, actionCell(page, orderId), "Mark as paid");
 };
 
 // ---- the list and the order windows -----------------------------------------------------------------------
@@ -49,18 +65,19 @@ test("a storefront order appears in its shop's list, unpaid, with customer, line
   expect(order.total).toBe("55.00");
   await ordersPage(page, shop);
   const rows = page.locator(`tr[data-order="${order.orderId}"]`);
-  await expect(rows).toHaveCount(2);                         // one row per line
+  await expect(rows).toHaveCount(1);                         // one row per order, its lines in the Items cell
   const first = orderRow(page, order.orderId);
+  await expect(first.locator(".ot-lines > li")).toHaveCount(2);
   await expect(first).toContainText(customer);
   await expect(first).toContainText("Unpaid");
-  await expect(first.locator("td[data-balance-td]")).toHaveText("$55.00");
-  await expect(page.locator(`tr[data-order="${order.orderId}"]`, { hasText: "Sample Tee" })).toContainText("$40.00");
-  await expect(page.locator(`tr[data-order="${order.orderId}"]`, { hasText: "Sample Cap" })).toContainText("$15.00");
+  await expect(balanceLine(first)).toHaveText("$55.00 due");
+  await expect(orderLine(first, "Sample Tee")).toContainText("$40.00");
+  await expect(orderLine(first, "Sample Cap")).toContainText("$15.00");
   // The page's totals for this shop.
   await expect(page.locator("#app")).toContainText("1 outstanding");
-  // Unpaid: no stage list yet, Mark as paid instead.
-  await expect(stageSelect(page, order.orderId)).toHaveCount(0);
-  await expect(actionCell(page, order.orderId).getByRole("button", { name: "Mark as paid" })).toBeVisible();
+  // Unpaid: Mark as paid is the row's button, and its ⋯ menu offers no step yet.
+  await expect(actionCell(page, order.orderId).locator(".oa-primary")).toHaveText("Mark as paid");
+  await expectNoAction(page, actionCell(page, order.orderId), STEP);
 });
 
 test("Home's New tile lists the order, and its order number opens it from the keyboard", async ({ page, api }) => {
@@ -86,12 +103,10 @@ test("an order walks every fulfillment step to completed", async ({ page, api })
   await ordersPage(page, shop);
   await markPaidThroughPage(page, id);
 
-  const pick = async (label) => {
-    await expect(stageSelect(page, id).locator("option", { hasText: new RegExp("^" + label + "$") })).toHaveCount(1);
-    await stageSelect(page, id).selectOption({ label });
-  };
+  // Each step: the row's button when it's the next one, else its item on the ⋯ menu.
+  const pick = (label) => orderAction(page, actionCell(page, id), label);
   // Blank ordered: the vendor is required.
-  await pick("blank ordered");
+  await pick("Mark blank ordered");
   const form = page.locator("#blankOrderForm");
   await expect(form).toBeVisible();
   await form.getByRole("button", { name: "Mark blank ordered" }).click();
@@ -103,33 +118,33 @@ test("an order walks every fulfillment step to completed", async ({ page, api })
   await expect(stageCell(page, id, "blankOrderedAt")).toContainText(vendor);
   await expect(stageCell(page, id, "blankOrderedAt")).toContainText("PO-E2E-1");
 
-  await pick("blank received");
+  await pick("Mark blank received");
   await page.locator("#brConfirm").click();
   await expect(page.locator("#brConfirm")).toHaveCount(0);
   await expect(stageCell(page, id, "blankReceivedAt")).toContainText(/\d/);
 
-  for (const [label, field] of [["digitizing complete", "digitizingCompleteAt"], ["manufactured", "manufacturedAt"], ["QA and packed", "qaPackedAt"]]) {
+  for (const [label, field] of [["Mark digitizing complete", "digitizingCompleteAt"], ["Mark manufactured", "manufacturedAt"], ["Mark QA and packed", "qaPackedAt"]]) {
     await pick(label);
     await confirmOk(page);
     await expect(stageCell(page, id, field)).toContainText(/\d/);
   }
   // Shipped: the tracking window (the number is optional; no carrier is set up here).
-  await pick("shipped");
+  await pick("Mark shipped");
   await page.locator(".tracking-input").fill("TRACK-E2E-123");
-  await page.getByRole("button", { name: "Mark shipped" }).click();
+  await page.locator(".admin-pass-overlay").getByRole("button", { name: "Mark shipped" }).click();
   await expect(stageCell(page, id, "shippedAt")).toContainText(/\d/);
-  await expect(orderRow(page, id).locator("td[data-tracking-td]")).toContainText("TRACK-E2E-123");
+  await expect(orderRow(page, id).locator("[data-tracking-td]")).toContainText("TRACK-E2E-123");
   // Delivered → the page offers to complete it (paid in full).
-  await pick("delivered");
+  await pick("Mark delivered");
   await confirmOk(page);
   await expect(page.locator(".confirm-modal")).toContainText("as completed?");
   await confirmOk(page);
   // Completed orders leave the list unless "Include completed" is ticked.
   await expect(orderRow(page, id)).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Include completed" }).check();
-  await expect(orderRow(page, id).locator("td[data-completed-td]")).toContainText(/\d/);
+  await expect(keyDate(orderRow(page, id), "Completed")).toContainText(/✓ \d/);
   await expect(actionCell(page, id)).toContainText(/Completed \d/);
-  await expect(actionCell(page, id).getByRole("button", { name: "Reopen" })).toBeVisible();
+  await expectAction(page, actionCell(page, id), "Reopen");
 });
 
 // Review #62: an action on one order redraws only that order's rows. It asks for that order alone (getOrdersByIds),
@@ -160,7 +175,7 @@ test("Mark as paid and a blank step redraw only that order's rows, without reloa
 
   // Blank ordered: a blank step (per line, rolled up) is read back from the server — that order alone.
   actions.length = 0;
-  await stageSelect(page, id).selectOption({ label: "blank ordered" });
+  await orderAction(page, actionCell(page, id), "Mark blank ordered");
   const form = page.locator("#blankOrderForm");
   await form.locator("#blankVendorSelect").selectOption({ label: vendor });
   await form.getByRole("button", { name: "Mark blank ordered" }).click();
@@ -182,7 +197,7 @@ test("Payments: a partial Venmo payment, the rest by Zelle, then a cash refund",
   const { shop, order } = await shopWithOrder(api, page, { items: [{ name: "Sample Tee", qty: 2 }] });
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await expect(pm).toContainText("Amount due");
   await expect(pm).toContainText("$40.00");
@@ -202,7 +217,7 @@ test("Payments: a partial Venmo payment, the rest by Zelle, then a cash refund",
   await expect(pm).toContainText("Payment history");
   await expect(pm).toContainText("Venmo · VEN-E2E-1");
   await expect(pm).toContainText(/Balance due\s*\$25\.00/);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$25.00");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$25.00 due");
 
   await pm.locator("#pmAmount").fill("25");
   await pm.locator("#pmMethod").selectOption("zelle");
@@ -229,8 +244,8 @@ test("Payments: a partial Venmo payment, the rest by Zelle, then a cash refund",
   // After a page load the order is paid and the payments are still there.
   await ordersPage(page, shop);
   await expect(orderRow(page, id)).toContainText(PAID);
-  await expect(actionCell(page, id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0);
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await expectNoAction(page, actionCell(page, id), "Mark as paid");
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   await expect(page.locator("#pmContent")).toContainText("VEN-E2E-1");
   await expect(page.locator("#pmContent")).toContainText("Returned one sample");
 });
@@ -240,7 +255,7 @@ test("Mark as paid books the balance once, and a discount lowers what is due", a
   const id = order.orderId;
   await ordersPage(page, shop);
   // A discount first: $20 order, $4 off.
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await pm.locator("#pmDiscountAmount").fill("4");
   await pm.locator("#pmDiscountNote").fill("Member discount");
@@ -248,11 +263,11 @@ test("Mark as paid books the balance once, and a discount lowers what is due", a
   await expect(page.locator("#pmContent")).toContainText(/Discount \(Member discount\)/);
   await expect(page.locator("#pmContent")).toContainText(/Amount due\s*\$16\.00/);
   await page.locator("#pmCloseBottom").click();
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$16.00");
-  // Mark as paid: the confirm window asks when; then the stage list appears.
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$16.00 due");
+  // Mark as paid: the confirm window asks when; then the first step is the row's button.
   await markPaidThroughPage(page, id);
-  await expect(stageSelect(page, id)).toBeVisible();
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await expect(actionCell(page, id).locator(".oa-primary")).toHaveText("Mark blank ordered");
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   await expect(page.locator("#pmContent")).toContainText(/Received\s*\$16\.00/);
   await expect(page.locator("#pmContent")).toContainText(/Balance due\s*Settled ✓/);
   await expect(page.locator("#pmContent")).toContainText("Marked paid manually (Check)");
@@ -265,7 +280,7 @@ test("paying the whole balance in the Payments window shows the order as paid at
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "💰 Payments" }).click();
+  await orderAction(page, actionCell(page, id), "💰 Payments…", "💰 Payments");
   const pm = page.locator("#pmContent");
   await pm.locator("#pmAmount").fill("20");
   await pm.locator("#pmMethod").selectOption("cash");
@@ -273,9 +288,10 @@ test("paying the whole balance in the Payments window shows the order as paid at
   await expect(toast(page)).toContainText("Payment recorded.");
   await expect(pm).toContainText(/Balance due\s*Settled ✓/);
   await page.locator("#pmCloseBottom").click();
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toContainText("Settled");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("Settled");
   await expect(orderRow(page, id)).toContainText(PAID, { timeout: 3000 });
-  await expect(actionCell(page, id).getByRole("button", { name: "Mark as paid" })).toHaveCount(0, { timeout: 2000 });
+  await expect(actionCell(page, id).locator(".oa-primary", { hasText: "Mark as paid" })).toHaveCount(0, { timeout: 2000 });
+  await expectNoAction(page, actionCell(page, id), "Mark as paid");
 });
 
 // ---- editing an order ------------------------------------------------------------------------------------
@@ -283,7 +299,7 @@ test("Edit items: a bigger quantity and an added line change the total and the b
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Edit items" }).click();
+  await orderAction(page, actionCell(page, id), "Edit items");
   const rows = page.locator("#editOrderRows tr");
   await expect(rows).toHaveCount(1);
   await rows.first().locator("input[data-field=qty]").fill("3");
@@ -297,33 +313,38 @@ test("Edit items: a bigger quantity and an added line change the total and the b
   await expect(page.locator("#editOrderNewTotal")).toHaveText("$75.00");
   await page.locator("#editOrderSave").click();
   await expect(page.locator("#editOrderSave")).toHaveCount(0);
-  await expect(page.locator(`tr[data-order="${id}"]`)).toHaveCount(2);
-  await expect(page.locator(`tr[data-order="${id}"]`, { hasText: "Sample Tee" })).toContainText("$60.00");
-  await expect(page.locator(`tr[data-order="${id}"]`, { hasText: "Sample Cap" })).toContainText("$15.00");
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$75.00");
+  await expect(page.locator(`tr[data-order="${id}"]`)).toHaveCount(1);
+  await expect(orderRow(page, id).locator(".ot-lines > li")).toHaveCount(2);
+  await expect(orderLine(orderRow(page, id), "Sample Tee")).toContainText("$60.00");
+  await expect(orderLine(orderRow(page, id), "Sample Cap")).toContainText("$15.00");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$75.00 due");
 });
 
 test("cancelling one line takes it off the balance; the order keeps its other line", async ({ page, api }) => {
   const { shop, order } = await shopWithOrder(api, page, { items: [{ name: "Sample Tee", qty: 1 }, { name: "Sample Cap", qty: 1 }] });
   const id = order.orderId;
   await ordersPage(page, shop);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$35.00");
-  const capRow = page.locator(`tr[data-order="${id}"]`, { hasText: "Sample Cap" });
-  await capRow.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$35.00 due");
+  // A line's Cancel is on the order's ⋯ menu, under Cancel a line.
+  await orderAction(page, actionCell(page, id), "Cancel 1 × Sample Cap", "Cancel a line");
   const dlg = page.locator(".confirm-modal");
   await expect(dlg).toContainText("Cancel this item?");
   await expect(dlg).toContainText("Sample Cap ($15.00)");
   // "Keep it" leaves it alone.
   await dlg.locator("#cmCancel").click();
   await expect(dlg).toHaveCount(0);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$35.00");
-  await capRow.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$35.00 due");
+  await orderAction(page, actionCell(page, id), "Cancel 1 × Sample Cap", "Cancel a line");
   await page.locator(".confirm-modal #cmReason").fill("Customer changed their mind");
   await page.locator(".confirm-modal #cmOk").click();
-  await expect(toast(page)).toContainText("Item canceled.");
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$20.00");
-  // The cancelled line no longer offers Cancel.
-  await expect(page.locator(`tr[data-order="${id}"]`, { hasText: "Sample Cap" }).getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
+  await expect(toast(page)).toContainText("Item cancelled.");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$20.00 due");
+  // The cancelled line no longer offers Cancel (the other line still does), and shows as cancelled.
+  await expect(orderLine(orderRow(page, id), "Sample Cap")).toHaveClass(/ot-line-cancelled/);
+  await (await orderMenuItem(page, actionCell(page, id), "Cancel a line")).click();
+  await expect(orderMenu(page).getByRole("menuitem", { name: "Cancel 1 × Sample Tee", exact: true })).toBeVisible();
+  await expect(orderMenu(page).getByRole("menuitem", { name: "Cancel 1 × Sample Cap", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 });
 
 // ---- Local sale ------------------------------------------------------------------------------------------
@@ -404,18 +425,18 @@ test("bulk: select orders, set their due date and move them to Digitizing comple
 
   // Due date for both.
   const due = isoInDays(14);
-  await bar.getByRole("button", { name: "⏱ Set due date" }).click();
+  await bulkAction(page, "More", "Set due date…");
   await page.locator("#bulkDueInput").fill(due);
   await page.locator("#bulkDueInput").locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
   const shown = new Date(due + "T00:00:00").toLocaleDateString("en-US");
-  for (const id of ids) await expect(orderRow(page, id).locator("td[data-due-td]")).toContainText(shown);
+  for (const id of ids) await expect(orderRow(page, id).locator("[data-due-td]")).toContainText(shown);
 
   // A stage for both: one confirm window for the lot.
   for (const id of ids) {
     const box = page.getByRole("checkbox", { name: "Select order " + id });
     if (!(await box.isChecked())) await box.check();
   }
-  await bar.getByRole("button", { name: "→ Digitizing complete" }).click();
+  await bulkAction(page, "Move to step", "Digitizing complete");
   await expect(page.locator(".confirm-modal")).toContainText("Mark 2 orders as");
   await confirmOk(page);
   for (const id of ids) await expect(stageCell(page, id, "digitizingCompleteAt")).toContainText(/\d/);
@@ -434,7 +455,7 @@ test("bulk: ✉ Send verification for 22 orders goes as two requests, and the to
       items: [{ productId: shop.products[0].productId, qty: 1 }] });
   }
   expect(await api("sendDesignVerification", { org: shop.orgId, orderIds: Array.from({ length: 21 }, (_, i) => "NOPE-" + i), message: "x" },
-    { allowError: true, withStatus: true })).toMatchObject({ status: 400, data: { message: "Too many orders at once (max 20)" } });
+    { allowError: true, withStatus: true })).toMatchObject({ status: 400, data: { message: "That's too many orders at once. Pick up to 20." } });
   const sent = [];
   page.on("request", (req) => {
     if (req.method() !== "POST" || !/\/api\/orders(\?|$)/.test(req.url())) return;
@@ -443,7 +464,7 @@ test("bulk: ✉ Send verification for 22 orders goes as two requests, and the to
   await ordersPage(page, shop);
   await page.getByRole("checkbox", { name: "Select all orders" }).check();
   await expect(page.locator("#bulkBarCount")).toHaveText("22 orders selected");
-  await page.getByRole("button", { name: "✉ Send verification" }).click();
+  await bulkAction(page, "More", "Send verification…");
   const modal = page.locator(".admin-modal");
   await modal.locator("#dvMessage").fill("Here is the stitched logo. Please approve or ask for changes.");
   await modal.locator("input[type=file][data-target=dvImg1]").setInputFiles({ name: "proof.png", mimeType: "image/png", buffer: pngBytes(48, 48, [40, 120, 200]) });
@@ -456,15 +477,16 @@ test("bulk: ✉ Send verification for 22 orders goes as two requests, and the to
   expect((await api("listDesignVerifications", { org: shop.orgId })).verifications).toHaveLength(22);
 });
 
-test("filters: the date range, Include cancelled and All shops decide which orders show", async ({ page, api }) => {
+test("filters: the date range, Include cancelled, Search and All shops decide which orders show", async ({ page, api }) => {
   const shop = await makeShop(api, { prefix: "flt", products: [{ name: "Sample Tee", price: 20 }] });
-  const keep = await placeOrder(page, shop, { customer: uniq("Kim Kept") });
+  const keepName = uniq("Kim Kept");
+  const keep = await placeOrder(page, shop, { customer: keepName });
   const gone = await placeOrder(page, shop, { customer: uniq("Gil Gone") });
   // Cancel the second order's only line: the whole order counts as cancelled.
   await ordersPage(page, shop);
-  await page.locator(`tr[data-order="${gone.orderId}"]`).getByRole("button", { name: "Cancel", exact: true }).click();
+  await orderAction(page, actionCell(page, gone.orderId), "Cancel 1 × Sample Tee", "Cancel a line");
   await page.locator(".confirm-modal #cmOk").click();
-  await expect(toast(page)).toContainText("Item canceled.");
+  await expect(toast(page)).toContainText("Item cancelled.");
   await expect(orderRow(page, gone.orderId)).toHaveCount(0);
   await expect(orderRow(page, keep.orderId)).toBeVisible();
   await page.getByRole("checkbox", { name: "Include cancelled" }).check();
@@ -483,15 +505,39 @@ test("filters: the date range, Include cancelled and All shops decide which orde
   await page.getByRole("textbox", { name: "To" }).dispatchEvent("change");
   await expect(orderRow(page, keep.orderId)).toBeVisible();
 
-  // All shops: the same order, among every shop's.
+  // Search: filters the orders loaded (customer, order #, email or item), together with the include boxes, and says
+  // how many of them match; nothing matching says so.
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await expect(search).toHaveAttribute("aria-describedby", "ordQCount");
+  await page.getByRole("checkbox", { name: "Include cancelled" }).check();
+  await expect(orderRow(page, gone.orderId)).toBeVisible();
+  await search.fill(keepName);
+  await expect(orderRow(page, gone.orderId)).toHaveCount(0);
+  await expect(orderRow(page, keep.orderId)).toBeVisible();
+  await expect(page.locator("#ordQCount")).toHaveText(/^1 of \d+ shown$/);
+  await search.fill(gone.orderId);
+  await expect(orderRow(page, gone.orderId)).toBeVisible();
+  await expect(orderRow(page, keep.orderId)).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Include cancelled" }).uncheck();
+  await expect(page.locator("#adminPanel")).toContainText("Nothing matches.");
+  await search.fill("");
+  await expect(orderRow(page, keep.orderId)).toBeVisible();
+  await expect(page.locator("#ordQCount")).not.toContainText("shown");
+
+  // All shops: the same order, among every shop's — and the search works there too.
   await page.getByRole("combobox", { name: "Shop" }).selectOption({ label: "All shops" });
   await expect(page).toHaveURL(/#orders\/all$/);
   await expect(page.locator(`[data-order="${keep.orderId}"]`).first()).toBeVisible();
+  await search.fill(keep.orderId);
+  await expect(page.locator("#adminPanel tr[data-order]")).toHaveCount(1);
+  await expect(page.locator(`[data-order="${keep.orderId}"]`).first()).toBeVisible();
+  await search.fill("");
 });
 
 // ---- what other roles may do here ------------------------------------------------------------------------
 // The buttons a role can't use are not drawn, or drawn hidden (data-need → data-perm-off, display:none) — either way
-// getByRole doesn't find them, as it skips hidden elements. The server refuses the action anyway.
+// getByRole doesn't find them, as it skips hidden elements; an order's ⋯ menu leaves out the items the role can't use.
+// The server refuses the action anyway.
 const visibleButton = (scope, name) => scope.getByRole("button", { name, exact: true });
 
 test("Production sees a shop's orders but no payment, edit or void buttons, and the server refuses its payments", async ({ page, api, as }, testInfo) => {
@@ -501,13 +547,18 @@ test("Production sees a shop's orders but no payment, edit or void buttons, and 
   await ordersPage(prod, shop);
   await expect(orderRow(prod, id)).toBeVisible();
   const cell = actionCell(prod, id);
-  await expect(cell).toContainText("Not paid");
-  for (const name of ["Mark as paid", "Edit items", "💰 Payments", "Void…", "+ Rush…"]) await expect(visibleButton(cell, name)).toHaveCount(0);
+  await expect(cell).toContainText("Unpaid");
+  await expect(cell.locator(".oa-primary")).toHaveCount(0);
+  const pmenu = await openOrderMenu(prod, cell);
+  for (const name of ["Mark as paid", "Edit items", "💰 Payments", "💰 Payments…", "Void…", "+ Rush…", "Cancel a line"]) await expect(pmenu.getByRole("menuitem", { name, exact: true })).toHaveCount(0);
+  await prod.keyboard.press("Escape");
   await expect(visibleButton(prod.locator("#app"), "+ Local sale")).toHaveCount(0);
   await expect(visibleButton(orderRow(prod, id), "Cancel")).toHaveCount(0);
   // …while the owner, on the same order, has them all.
   await ordersPage(page, shop);
-  for (const name of ["Mark as paid", "Edit items", "💰 Payments", "Void…"]) await expect(visibleButton(actionCell(page, id), name)).toHaveCount(1);
+  const omenu = await openOrderMenu(page, actionCell(page, id));
+  for (const name of ["Mark as paid", "Edit items", "💰 Payments", "Void…", "Cancel a line"]) await expect(omenu.getByRole("menuitem", { name, exact: true })).toHaveCount(1);
+  await page.keyboard.press("Escape");
 
   const ctx = await apiContext("production", testInfo.workerIndex);
   const refused = await callApi(ctx, "addPayment", { orderId: id, amount: 20, method: "cash", note: "", requestId: "prodtry1" }, { allowError: true, withStatus: true });
@@ -517,7 +568,7 @@ test("Production sees a shop's orders but no payment, edit or void buttons, and 
   await ctx.dispose();
   // Still unpaid for the owner.
   await ordersPage(page, shop);
-  await expect(orderRow(page, id).locator("td[data-balance-td]")).toHaveText("$20.00");
+  await expect(balanceLine(orderRow(page, id))).toHaveText("$20.00 due");
 });
 
 test("Read only sees orders and their payments but can't change anything", async ({ page, api, as }, testInfo) => {
@@ -527,11 +578,15 @@ test("Read only sees orders and their payments but can't change anything", async
   await ordersPage(viewer, shop);
   await expect(orderRow(viewer, id)).toBeVisible();
   const cell = actionCell(viewer, id);
-  for (const name of ["Mark as paid", "Edit items", "Void…", "+ Rush…"]) await expect(visibleButton(cell, name)).toHaveCount(0);
+  await expect(cell.locator(".oa-primary")).toHaveCount(0);
+  const vmenu = await openOrderMenu(viewer, cell);
+  for (const name of ["Mark as paid", "Edit items", "Void…", "+ Rush…"]) await expect(vmenu.getByRole("menuitem", { name, exact: true })).toHaveCount(0);
   await expect(visibleButton(viewer.locator("#app"), "+ Local sale")).toHaveCount(0);
   await expect(visibleButton(viewer.locator("#app"), "Create test transaction")).toHaveCount(0);
-  // The payments window opens to look at.
-  await expect(visibleButton(cell, "💰 Payments")).toHaveCount(1);
+  // The payments window opens to look at (straight from the menu: no Record a payment… etc. under it).
+  await expect(vmenu.getByRole("menuitem", { name: "💰 Payments…", exact: true })).toHaveCount(1);
+  await expect(vmenu.getByRole("menuitem", { name: "💰 Payments", exact: true })).toHaveCount(0);
+  await viewer.keyboard.press("Escape");
 
   const ctx = await apiContext("viewer", testInfo.workerIndex);
   const tries = [
@@ -555,7 +610,7 @@ test("Invoice PDF downloads a PDF of the order", async ({ page, api }) => {
   await ordersPage(page, shop);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    actionCell(page, order.orderId).getByRole("button", { name: "Invoice PDF" }).click(),
+    orderAction(page, actionCell(page, order.orderId), "Invoice PDF"),
   ]);
   expect(download.suggestedFilename()).toMatch(/\.pdf$/i);
   const file = await download.path();
@@ -568,10 +623,10 @@ test("Void… needs a reason and the user's own password again, then keeps the o
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
-  await actionCell(page, id).getByRole("button", { name: "Void…" }).click();
+  await orderAction(page, actionCell(page, id), "Void…");
   await expect(page.getByText("⚠ Void this order?")).toBeVisible();
-  await page.locator("#delReason").fill("Duplicate order from the e2e suite");
-  await page.locator("#delConfirm").click();
+  await page.locator("#cmReason").fill("Duplicate order from the e2e suite");
+  await page.locator("#cmOk").click();
   const who = page.getByRole("dialog", { name: "Confirm it's you to void " + id });
   await expect(who).toBeVisible();
   const owner = user("owner");
@@ -598,11 +653,11 @@ test("Ship on a paid order with an address says plainly that carrier shipping is
   await api("setShippingInfo", { org: shop.orgId, orderId: id, totalWeightOz: 8, shippingCost: 0, shippingMethod: "",
     shippingAddress: { name: "Casey Customer", line1: "1 Example Way", line2: "", city: "Sampletown", state: "CA", zip: "90001", country: "US" } });
   await ordersPage(page, shop);
-  const ship = orderRow(page, id).locator("td[data-tracking-td]").getByRole("button", { name: "Ship" });
+  const ship = orderRow(page, id).locator("[data-tracking-td]").getByRole("button", { name: "Ship" });
   await expect(ship).toBeVisible();
   await ship.click();
-  await expect(toast(page)).toContainText("Could not fetch rates: Shipping not configured");
+  await expect(toast(page)).toContainText("Couldn't fetch rates: Shipping not configured");
   // Nothing was bought: the button is back, and no tracking number appeared.
-  await expect(orderRow(page, id).locator("td[data-tracking-td]").getByRole("button", { name: "Ship" })).toBeEnabled();
-  await expect(stageCell(page, id, "shippedAt")).toHaveText("—");
+  await expect(orderRow(page, id).locator("[data-tracking-td]").getByRole("button", { name: "Ship" })).toBeEnabled();
+  await expect(stageCell(page, id, "shippedAt")).toHaveCount(0);   // not shipped: no Shipped row in its Key dates
 });

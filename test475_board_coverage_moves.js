@@ -224,7 +224,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
     const cols = B.columns;
     B.columns = () => cols().concat([{ key: "loose", label: "Loose" }, { key: "run-made", label: "Run or made", steps: ["inProduction", "made"] }]);
     t = await T("NEW1");
-    ok("a column with no steps: it can't go back there from Not paid", !t.loose.ok && t.loose.why === "It can't go back there from Not paid");
+    ok("a column with no steps: it can't go back there from Unpaid", !t.loose.ok && t.loose.why === "It can't go back there from Unpaid");
     ok("a column of In production and Made, out of reach: more than 3 steps away (not 'Start it on the Run order')", !t["run-made"].ok && t["run-made"].why === "That's more than 3 steps away: move it a column or two at a time");
     B.columns = cols;
   }
@@ -272,7 +272,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
   p = M.doMove("club", "POD1", "not-paid", { how: "drag" });
   q = await answer(true);
   await p;
-  ok("a pay on delivery order dragged back to Not paid: Take pay on delivery off (its own question), and it's there",
+  ok("a pay on delivery order dragged back to Unpaid: Take pay on delivery off (its own question), and it's there",
     /^Take pay on delivery off order POD1\?/.test(q) && sentOf("setPayOnDelivery", "POD1").map(b => b.on).join() === "false" && B.columnOf(B.order("club", "POD1")) === "not-paid");
 
   await M.doMove("club", "NEW1", "nowhere");
@@ -285,10 +285,10 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
 
   stub("markOrderPaid", async () => { throw {}; });
   await M.doMove("club", "NEW2", null, { hopId: "markPaid", menu: true });
-  ok("a step whose window fails without words: Couldn't do that, and it stays", lastToast() === "Couldn't do that." && B.columnOf(B.order("club", "NEW2")) === "not-paid" && !card("NEW2").classList.contains("bd-pending"));
+  ok("a step whose window fails without words: Couldn't do that, and it stays", lastToast() === "Couldn't do that: unknown error" && B.columnOf(B.order("club", "NEW2")) === "not-paid" && !card("NEW2").classList.contains("bd-pending"));
   stub("markOrderPaid", async () => { throw new Error("Example failure."); });
   await M.doMove("club", "NEW2", null, { hopId: "markPaid", menu: true });
-  ok("…with words: its words", lastToast() === "Example failure.");
+  ok("…with words: its words", lastToast() === "Couldn't do that: Example failure.");
 
   // Marking it paid lands it further on than planned (someone else did the rest meanwhile): the move stops there.
   stub("markOrderPaid", async () => {
@@ -322,7 +322,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
     await M.doMove("club", "NEW2", "design", { how: "drag" });
     B.fetch = f; B.refresh = r;
     ok("the read before acting fails without words: Couldn't move it, and the card isn't left pending (a failed redraw is left for the next)",
-      lastToast() === "Couldn't move it." && !card("NEW2").classList.contains("bd-pending") && !busy());
+      lastToast() === "Couldn't move it: unknown error" && !card("NEW2").classList.contains("bd-pending") && !busy());
   }
 
   console.log("\n=== 3. Undo: from the menu, twice at once, failing; and a step back the role can't take ===");
@@ -359,7 +359,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
     await M.runUndo("club", "NEW5");
     B.refresh = r; }
   unstub();
-  ok("an Undo that fails without words: Couldn't take it back (and a failed redraw is left for the next)", lastToast() === "Couldn't take it back." && !card("NEW5").classList.contains("bd-pending"));
+  ok("an Undo that fails without words: Couldn't take it back (and a failed redraw is left for the next)", lastToast() === "Couldn't take it back: unknown error" && !card("NEW5").classList.contains("bd-pending"));
 
   p = M.doMove("club", "MADE2", "packed", { how: "drag" });
   await answer(true); await p;
@@ -615,7 +615,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
     B.fallbackMenu = (c, a) => { got.push([c, a]); };
     const c = card("MENU1");
     await H.openMenu(c, null, { how: "button" });
-    ok("an order that can't be read: Couldn't read the order, and the small menu by the card's ⋯ instead", lastToast() === "Couldn't read the order." &&
+    ok("an order that can't be read: Couldn't read the order, and the small menu by the card's ⋯ instead", lastToast() === "Couldn't read the order: unknown error" &&
       got.length === 1 && got[0][0] === c && got[0][1] === c.querySelector("[data-board-more]") && !!got[0][1] && menus().length === 0);
     w.adminApi_ = orig;
     release = gate("getOrdersByIds");

@@ -15,7 +15,7 @@
 // - The product form's costs panel and its Price analysis window: the deepest break's price and what it leaves.
 //
 // Every test makes its own shop and products with unique names; nothing install-wide is changed.
-import { test, expect, openAdmin, toast, uniq, shopUrl } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, shopUrl, balanceLine } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // A sized tee: S and M $20, L $22.
@@ -273,6 +273,8 @@ test("the shop shows the break table after Publish, and the cart's prices drop a
 
   // Publish, from Manage catalog's row for the shop.
   await openAdmin(page, "catalog");
+  // Manage catalog draws its shops 50 at a time (by ID): the Search box finds this one among however many there are.
+  await page.getByRole("searchbox", { name: "Search" }).fill(shop.orgId);
   const row = page.locator("main tr", { hasText: shop.orgId });
   await expect(row).toContainText("Unpublished changes");
   await row.getByRole("button", { name: "Publish" }).click();
@@ -362,13 +364,16 @@ test("the shop shows the break table after Publish, and the cart's prices drop a
   // The Orders page: each line at its break price, and the balance the whole $215.
   await ordersPage(page, shop);
   const rows = orderRows(page, orderId);
-  await expect(rows).toHaveCount(4);
-  const lineOf = (size, name = tee) => rows.filter({ has: page.locator("td", { hasText: new RegExp("^" + size + "$") }) }).filter({ hasText: name });
+  await expect(rows).toHaveCount(1);                                   // one row per order…
+  const lines = rows.locator(".ot-lines > li");
+  await expect(lines).toHaveCount(4);                                  // …its four lines in the Items cell
+  const lineOf = (size, name = tee) => lines.filter({ hasText: name }).filter({ has: page.locator(".ot-dim", { hasText: new RegExp("^\\s*· " + size + "\\s*$") }) });
+  await expect(lineOf("S")).toHaveCount(1);
   await expect(lineOf("S")).toContainText("$148.50");
   await expect(lineOf("M")).toContainText("$33.00");
   await expect(lineOf("L")).toContainText("$18.50");
-  await expect(rows.filter({ hasText: cap })).toContainText("$15.00");
-  await expect(rows.first().locator("[data-balance-td]")).toHaveText("$215.00");
+  await expect(lines.filter({ hasText: cap })).toContainText("$15.00");
+  await expect(balanceLine(rows.first())).toHaveText("$215.00 due");
   const order = (await api("getOrders", { org: shop.orgId })).orders.find(o => o.orderId === orderId);
   expect(order.total).toBe(215);
   expect(order.items.filter(i => i.name === tee).map(i => [i.size, i.qty, i.unitPrice]).sort()).toEqual([["L", 1, 18.5], ["M", 2, 16.5], ["S", 9, 16.5]]);
@@ -397,11 +402,11 @@ test("Local sale: 5,000 pieces on one line take the deepest break, and the order
   await expect(note).toBeVisible();
   // 5,000: the deepest.
   await form.locator("#lsQty").fill("5000");
-  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82500.00");
+  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82,500.00");
   await expect(note).toHaveText("Quantity breaks count every piece of a product in this sale. They're worked out again from the shop's published prices when the sale is recorded.");
   // More than 5,000 is worked out as 5,000 (the box itself allows no more than 5,000).
   await form.locator("#lsQty").fill("6000");
-  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82500.00");
+  await expect(preview).toHaveText("$16.50 (was $20.00, 12+ pieces) × 5000 = $82,500.00");
   // Back under the break: the note goes.
   await form.locator("#lsQty").fill("2");
   await expect(preview).toHaveText("$20.00 × 2 = $40.00");
@@ -423,8 +428,8 @@ test("Local sale: 5,000 pieces on one line take the deepest break, and the order
   await ordersPage(page, shop);
   const rows = orderRows(page, order.orderId);
   await expect(rows).toHaveCount(1);
-  await expect(rows.locator("td").filter({ hasText: /^5000$/ })).toHaveCount(1);
-  await expect(rows).toContainText("$82500.00");
+  await expect(rows.locator(".ot-lines > li .ot-line-what").filter({ hasText: /^\s*5000 × / })).toHaveCount(1);
+  await expect(rows).toContainText("$82,500.00");
 });
 
 test("Local sale: two lines of a product reach its break together, a line at a typed price counts but keeps its price", async ({ page, api }) => {

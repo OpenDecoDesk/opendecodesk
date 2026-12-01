@@ -117,7 +117,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   let o = await saved("Q-OK");
   ok("…and is on the order for 3, at the quoted amount", r.status === 200 && !!o && o.items[0].qty === 3 && o.shippingCost === rate.amount && o.shippingAddress.state === "OH");
   r = await place("Q-NUM", [{ productId: 7, size: "M", qty: 1 }], {});
-  ok("a product id that isn't a string is refused", r.status === 400 && r.body.message === "Invalid items" && !(await saved("Q-NUM")));
+  ok("a product id that isn't a string is refused", r.status === 400 && r.body.message === "Those items aren't valid." && !(await saved("Q-NUM")));
   const oddQuote = await orders.signQuote(env, { orgId: "shipper", zip: "00100", items: K([{ productId: "tee", qty: 1 }]), amountCents: 900, method: "USPS Ground" });
   r = await place("Q-ODDZIP", [{ productId: "tee", size: "M", qty: 1 }], { shippingAddress: { ...indiana, zip: "00100" }, shippingQuoteToken: oddQuote });
   ok("a quote for a ZIP no state owns can't carry an address that names a state of its choosing", r.status === 400 && /valid ZIP/.test(r.body.message) && !(await saved("Q-ODDZIP")));

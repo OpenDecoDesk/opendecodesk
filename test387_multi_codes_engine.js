@@ -414,8 +414,8 @@ const shares = (r) => r.perCode.map(p => [p.goodsOffCents, p.shippingOffCents]);
     for (const [bad, what] of [["true", "the text \"true\""], [1, "1"], [null, "null"]]) {
       let err = null;
       try { await lib.setDiscountRules(r, { multiple: bad }); } catch (e) { err = e; }
-      ok(`${what} is refused: "Choose whether more than one discount code can be used on an order", a message for the person`,
-        !!err && err.message === "Choose whether more than one discount code can be used on an order" && err.userFacing === true);
+      ok(`${what} is refused: "Choose whether more than one discount code can be used on an order.", a message for the person`,
+        !!err && err.message === "Choose whether more than one discount code can be used on an order." && err.userFacing === true);
     }
     ok("and a refused value changes nothing", (await lib.getDiscountRules(r)).multiple === false);
   }

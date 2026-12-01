@@ -1,7 +1,7 @@
 const fs = require("fs");
 const { createD1 } = require("./testlib/d1-shim.js");
 
-// A line's transfers are used in the same batch as its last piece (2026-11, review round 2). Run Order's last piece
+// A line's transfers are used in the same batch as its last piece (2026-11, review round 2). Run order's last piece
 // (markItemPieceManufactured) and the Orders screen's Manufactured (consumeBlanksForOrder) claimed the piece in one
 // batch, then used the line's transfers as separate steps — one batch per transfer and one more write for the cost.
 // A failure in between left the line made with none, or only some, of its transfers used, and a retry found it made
@@ -62,7 +62,7 @@ const ok = (label, cond) => { if (!cond) failed++; console.log(label + ": " + !!
   const watch = async (fn) => { log.batches = []; log.runs = []; return fn(); };
   const touchesTransfers = (s) => /transfer_movements|UPDATE transfers|cogsCents/.test(s);
 
-  console.log("=== Run Order: the last piece uses the line's transfers in its own batch ===");
+  console.log("=== Run order: the last piece uses the line's transfers in its own batch ===");
   let item = await order("R1", 2);
   await watch(() => lib.markItemPieceManufactured(d1, "R1", item));
   ok("the first of two pieces uses no transfer", uses(item).length === 0 && q(tA) === 100);

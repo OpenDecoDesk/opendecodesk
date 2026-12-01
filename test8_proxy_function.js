@@ -332,14 +332,14 @@ function makeContext(bodyObj, env, url){
   {
     const res = await onRequestPost(makeContext({orderId:"T7", customerName:"Test Customer", orgId:"league-101", contact:"a@b.com", items:[]}, BASE_ENV, "https://randomguess.example.com/api/orders"));
     const data = JSON.parse(await res.text());
-    console.log("Refused with 'Unrecognized host':", data.status === "error" && data.message === "Unrecognized host");
+    console.log("Refused with 'This web address isn\'t a shop here.':", data.status === "error" && data.message === "This web address isn't a shop here.");
   }
 
   console.log("\n=== An unrecognized action on the order-submission fallthrough is refused (400 Unknown action) ===");
   {
     const res = await onRequestPost(makeContext({action:"someArbitraryAppsScriptAction", orgId:"league-101"}, BASE_ENV));
     const data = JSON.parse(await res.text());
-    console.log("Refused with 400 'Unknown action':", res.status === 400 && data.status === "error" && data.message === "Unknown action");
+    console.log("Refused with 400 'Unknown action':", res.status === 400 && data.status === "error" && data.message === "That action isn't recognized.");
   }
 
   console.log("\n=== Order submission: orgId spoofed on a locked subdomain is corrected to the real subdomain's org ===");

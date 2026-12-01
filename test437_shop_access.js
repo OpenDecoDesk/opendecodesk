@@ -246,9 +246,9 @@ const T = "2026-11-02T15:00:00.000Z";
     r = await run(L.ordersApi, "http://localhost:8788/api/orders", { action: "unlockShop", orgId: "club", code: "Lions 2026" });
     ok("on this computer (localhost) the shop is named in the request; the cookie keeps Secure", r.status === 200 && r.body.ok === true && /; Secure;/.test(r.cookie || ""));
     r = await run(L.ordersApi, "http://localhost:8788/api/orders", { action: "unlockShop", code: "Lions 2026" });
-    ok("…with no shop named: 400 Unknown org", r.status === 400 && r.body.message === "Unknown org");
+    ok("…with no shop named: 400 Unknown org", r.status === 400 && r.body.message === "That shop wasn't found.");
     r = await run(L.ordersApi, "http://localhost:8788/api/orders", { action: "unlockShop", orgId: "nowhere", code: "Lions 2026" });
-    ok("…with a shop that doesn't exist: 404 Unknown org", r.status === 404 && r.body.message === "Unknown org");
+    ok("…with a shop that doesn't exist: 404 Unknown org", r.status === 404 && r.body.message === "That shop wasn't found.");
     r = await run(L.ordersApi, "http://localhost:8788/api/orders", { action: "unlockShop", orgId: "x".repeat(101), code: "Lions 2026" });
     ok("…with a shop id over 100 characters: 400", r.status === 400);
 

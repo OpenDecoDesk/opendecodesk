@@ -507,6 +507,15 @@ changed the order since the board drew it, the move stops with "Changed by someo
 redrawn where it really is; the server also refuses a step that is already done ("Already QA'd and packed
 (Nov 28, 2026, 1:59 PM)."), on the Orders list too.
 
+**Who else has an order open.** While someone has an order's **Edit items** window open, its card on
+everyone else's board says "Sam is editing"; with its **Dates…** window open, "Sam is looking" (with "+1" and
+so on when more than one person has it open; point at it to see them all). You never see your own. The
+window tells the server when it opens, again every minute while it stays open, and when it closes, so a
+card shows it until the board's next refresh (every 90 seconds) and drops it two minutes after a window
+stops saying so (a browser closed mid-edit, say). Moving a card someone is editing asks first ("Sam is
+editing this order. Move it anyway?"); looking doesn't. Any role that can read orders sends and sees it,
+and what's kept is only who, which order and when: the hourly scheduled job deletes anything a day old.
+
 **What can't be undone.** **Made** uses up the blanks and transfers and can never be taken back.
 **Shipped** and **Ready for pickup** email the customer, so the board offers no Undo for them (Dates…
 still clears the date, but not the email). A bought label is

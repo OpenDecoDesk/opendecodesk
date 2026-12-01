@@ -1386,15 +1386,18 @@ cancelled lines, gift cards and fees. **Prices are today's**: a note lists any t
 original order, and you can edit it before **Record sale**. The new order remembers which it was a
 reorder of.
 
-### The shop's QR sheet
+### Shop QR cards
 
-**Shop settings → Reorder QR code → Print shop QR sheet…** prints a sign for a table, a counter or a
-team's bulletin board: one letter-size page (8.5" × 11") with what a branded label's top half has, only
-bigger — the shop's name, "by" your business, **Scan to reorder** and a large QR code to the shop's page —
-plus the shop's full web address and your email (Global settings → Business → Support email; left off
-when that's blank). There's no customer or order on it. The QR code is drawn by the app itself, not by
-another website. Anyone who can open Shop settings can print it, even a role that can only read it. A
-shop needs a web address first (a site with no domain yet says so instead of printing).
+**Manage catalog → Print shop QR cards…** prints business-card-sized cards (3.5" × 2") for the shops you
+pick, ten to a letter sheet (8.5" × 11", two across and five down). A prompt lists only the **live** shops
+(open for orders), each with a number of cards, so one sheet can mix shops; it shows the total and the
+sheets as you type. Each card has what a branded label's top half has, only bigger — the shop's name, "by"
+your business, **Scan to reorder** and a QR code to the shop's page — plus the shop's full web address and
+your email (Global settings → Business → Support email; left off when that's blank). There's no customer or
+order on it. A faint dotted line runs along every card's edge to cut by. At most 100 cards of a shop, and
+300 in one go; print the rest in a second go. The QR codes are drawn by the app itself, not by another
+website. Anyone who can open Manage catalog can print them. A site with no domain yet says so instead of
+printing.
 
 ## Email campaigns
 

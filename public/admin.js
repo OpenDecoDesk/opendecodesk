@@ -8336,6 +8336,8 @@ async function showOrderDates_(orgId, orderId){
         max="${localDateTime_(Date.now() + 60000)}" ${off} style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
         ${fixed ? "" : `<button type="button" class="od-clear" data-col="${col}" title="Clear — not done" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button>`}</td></tr>`;
   };
+  // Others see "<name> is looking" on the order's board card while this window is open (touchOrderPresence).
+  const presence = orderPresence_(orderId, "viewing");
   const { ov, close } = inventoryModal_(`Dates — ${escapeHtml(orderId)}`, `
     <div style="font-size:12px;color:#666;margin-bottom:8px;">When each step happened, in your time. Change any of them (empty = not done yet). Dates have to stay in order, and the order date and Manufactured can't move into or out of a closed month.</div>
     <table style="border-collapse:collapse;">${ORDER_DATE_ROWS_.filter(([c]) => c !== "readyForPickupAt" || o.readyForPickupAt).map(([c, l]) => row(c, c === "deliveredAt" && o.pickup ? "Picked up" : l)).join("")}
@@ -8344,7 +8346,7 @@ async function showOrderDates_(orgId, orderId){
       <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Paid</td><td style="padding:5px 0;font-size:13px;color:#555;">${o.paidAt ? escapeHtml(adminDateTime_(o.paidAt)) : "—"} <span style="font-size:12px;color:#888;">(each payment's own date — Payments…)</span></td></tr>
     </table>
     <div id="odErr" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="odCancel">Cancel</button><button data-need="orders.details:edit" type="button" class="admin-btn" id="odSave">Save</button></div>`, 520);
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="odCancel">Cancel</button><button data-need="orders.details:edit" type="button" class="admin-btn" id="odSave">Save</button></div>`, 520, { onGone: presence.stop });
   ov.querySelectorAll(".od-clear").forEach(b => b.onclick = () => { ov.querySelector(`.od-input[data-col="${b.dataset.col}"]`).value = ""; });
   ov.querySelector(".od-due-clear").onclick = () => { ov.querySelector(".od-due").value = ""; };
   ov.querySelector("#odCancel").onclick = close;
@@ -19307,7 +19309,7 @@ function inventoryModal_(title, bodyHtml, width, opts){
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:0 0 14px;"><h3 data-dialog-title style="margin:0;font-size:16px;font-weight:700;">${title}</h3>
     <button type="button" data-modal-close aria-label="Close" title="Close" style="background:none;border:none;font-size:20px;line-height:1;cursor:pointer;color:#666;padding:0 2px;">✕</button></div>${bodyHtml}</div>`;
   let release = null, dirty = false, asking = false;
-  const close = () => { ov.remove(); if (release) release(); };
+  const close = () => { ov.remove(); if (release) release(); if (opts.onGone) opts.onGone(); };
   const dismiss = async () => {
     if (asking || !ov.isConnected || (opts.canClose && !opts.canClose())) return;
     if (opts.guard && dirty) {
@@ -31952,6 +31954,25 @@ async function loadMachineFileList_(machine, opts){
   });
 }
 
+// ---- Who has an order open (migrations/0126) -------------------------------------------------------------------
+// An order window says so when it opens (mode 'editing' for Edit items, 'viewing' for Dates…), again every 60 seconds
+// while it stays open, and 'none' when it closes; the board shows it on the order's card to everyone else (db.js
+// getBoardOrders openBy). Quiet: it never asks to sign in, and a failure shows nothing. Returns { stop } (safe twice).
+const ORDER_PRESENCE_MS_ = 60000;
+function orderPresence_(orderId, mode){
+  const send = (m) => {
+    if(!adminKey || !orderId) return;
+    try{
+      const p = fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: m === "none",
+        body: JSON.stringify({ action: "touchOrderPresence", orderId: String(orderId), mode: m, key: adminKey }) });
+      if(p && typeof p.catch === "function") p.catch(() => {});
+    }catch(e){ /* quiet */ }
+  };
+  send(mode);
+  let timer = setInterval(() => send(mode), ORDER_PRESENCE_MS_);
+  return { stop(){ if(timer === null) return; clearInterval(timer); timer = null; send("none"); } };
+}
+
 // ---- Order item editing --------------------------------------------------------
 
 async function editOrder(orgId, orderId){
@@ -31980,7 +32001,11 @@ async function editOrder(orgId, orderId){
     try{ const g = await hoopApi_({ action: "listGraphics", org: orgId }); graphics = g.graphics || []; tiersCents = g.tiersCents || {}; }catch(e){}
   }
 
-  const result = await showEditOrderModal(order, products, { graphics, tiersCents });
+  // Others see "<name> is editing" on the order's board card while Edit items is open (touchOrderPresence).
+  const presence = orderPresence_(orderId, "editing");
+  let result;
+  try{ result = await showEditOrderModal(order, products, { graphics, tiersCents }); }
+  finally{ presence.stop(); }
   if(!result) return;
 
   if(!adminKey) adminKey = (await adminLogin()) || "";

@@ -13,7 +13,8 @@
 //                     ownGarments, designsMissing, hasDigital, imported, fromQuote }, paid, payOnDelivery, net30, poStatus,
 //            poNumber, rushRequested, rushPayBy, rushFeePending, rushFee, blankEstDelivery, ownWaiting, ownLines,
 //            designsMissing, verification, verificationSentAt, blockers?: [{ key, text }], fingerprint,
-//            total / balanceDue only for a role with orders.payments read }
+//            total / balanceDue only for a role with orders.payments read,
+//            openBy: [{ name, mode: 'editing' | 'viewing' }] — who else has the order open (migrations/0126) }
 //   Anything missing is read as "not known": a fact may also come as a field of the row itself, a total as cents.
 // A server without these actions (or a view list that can't be read) still gets a board: the built-in "All steps" view
 // below, the browser's copy of the server's default.
@@ -375,6 +376,19 @@
     if (col.steps.length < 2 || shipChip(o, col)) return "";
     return `<span class="bd-step">${escapeHtml(STEP_LABEL[o.step] || o.step)}</span>`;
   }
+  // Who else has the order open (migrations/0126, the row's openBy: editing first): "Sam is editing" or "Sam is
+  // looking", and how many when more than one. Never the person looking at the board.
+  function openByOf(o) {
+    return (Array.isArray(o.openBy) ? o.openBy : []).filter(p => p && typeof p.name === "string" && p.name.trim())
+      .map(p => ({ name: p.name.trim(), mode: p.mode === "editing" ? "editing" : "viewing" }));
+  }
+  function presenceText(p) { return p.name + (p.mode === "editing" ? " is editing" : " is looking"); }
+  function presenceHtml(o) {
+    const who = openByOf(o);
+    if (!who.length) return "";
+    const first = who[0], more = who.length > 1 ? ` <span class="bd-presence-count">+${who.length - 1}</span>` : "";
+    return `<div class="bd-line"><span class="bd-presence bd-presence-${first.mode}" title="${escapeHtml(who.map(presenceText).join(" · "))}">${escapeHtml(presenceText(first))}${more}</span></div>`;
+  }
   function cardHtml(o, col, showShop) {
     const f = S.view.fields;
     const k = keyOf(o.orgId, o.orderId);
@@ -407,6 +421,7 @@
       ${line([f.has("aging") && age != null ? `<span class="bd-aging">${age === 0 ? "Today" : age + "d"} in this step</span>` : "",
         f.has("placed") && o.placedAt ? `<span class="bd-placed">Placed ${escapeHtml(adminDate_(o.placedAt, { month: "short", day: "numeric" }))}</span>` : "",
         pills.map(p => `<span class="bd-pill">${escapeHtml(p)}</span>`).join(" ")])}
+      ${presenceHtml(o)}
       ${pend ? `<div class="bd-pending-note" role="status"><span class="bd-spin" aria-hidden="true"></span> ${escapeHtml(typeof pend === "string" ? pend : "Saving…")}</div>` : ""}
     </div>`;
   }

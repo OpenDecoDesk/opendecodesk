@@ -19531,7 +19531,8 @@ function boardStepAt_(o) {
 //   row: { orderId, orgId, customerName, placedAt, dueDate, step, stepAt, fingerprint, facts: {…}, pieces,
 //          decorations: [type keys], paid, payOnDelivery, net30, poStatus, poNumber, rushRequested, rushFeePending,
 //          rushPayBy, blankEstDelivery, ownLines, ownWaiting, designsMissing, verification, verificationSentAt, pickup,
-//          source, and only with `money`: total, balanceDue, rushFee (dollars) }
+//          source, and only with `money`: total, balanceDue, rushFee (dollars), and only with `presence` ({ userId }: the
+//          caller): openBy: [{ name, mode }] — the others who had the order open within the last 2 minutes }
 const BOARD_ORDERS_MAX_ = 1500;   // board.js BOARD_ORDERS_MAX keeps the same value (db.js can't import it)
 const BOARD_NOT_READY_ = "The Orders board needs the database's latest updates (npm run db:migrate).";
 export async function getBoardOrders(db, opts = {}) {

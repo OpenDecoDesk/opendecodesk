@@ -1192,6 +1192,10 @@ body.shop-mgmt .gs-stepline{color:var(--ink-soft);}
 .bd-chip-ship{background:#e0f2fe; color:#075985;}
 .bd-chip-pickup{background:#ecfccb; color:#3f6212;}
 .bd-chip-digital{background:#f3e8ff; color:#6b21a8;}
+/* Someone else has the order open (migrations/0126): "Sam is editing" / "Sam is looking". */
+.bd-presence{display:inline-block; font-size:11px; font-weight:600; padding:0 6px; border-radius:10px; background:#eef2f7; color:#334155;}
+.bd-presence-editing{background:#fef3c7; color:#92400e;}
+.bd-presence-count{font-weight:700;}
 .bd-qty{font-size:12px;}
 .bd-pay{font-size:11px; font-weight:600; padding:0 6px; border-radius:10px; background:#fdecea; color:#b03a2e;}
 .bd-pay-paid{background:#dcfce7; color:#166534;}

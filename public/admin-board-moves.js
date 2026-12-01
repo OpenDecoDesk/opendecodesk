@@ -362,6 +362,9 @@
         const msg = "Changed by someone else — it's now in " + placeOf(fresh) + ".";
         showToast(msg, true); api.announce(msg); return;
       }
+      // Someone else has the order open in Edit items (migrations/0126, the row's openBy): ask first.
+      const editing = (Array.isArray(fresh.openBy) ? fresh.openBy : []).find(p => p && p.mode === "editing" && typeof p.name === "string" && p.name.trim());
+      if (editing && !(await askConfirm_(editing.name.trim() + " is editing this order. Move it anyway?", { confirmLabel: "Move anyway" }))) return;
       const fo = await ensureFull(orgId, orderId, fresh.fingerprint, true);
       let chain;
       if (opts.hopId) {

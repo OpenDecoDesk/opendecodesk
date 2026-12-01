@@ -1386,6 +1386,16 @@ cancelled lines, gift cards and fees. **Prices are today's**: a note lists any t
 original order, and you can edit it before **Record sale**. The new order remembers which it was a
 reorder of.
 
+### The shop's QR sheet
+
+**Shop settings → Reorder QR code → Print shop QR sheet…** prints a sign for a table, a counter or a
+team's bulletin board: one letter-size page (8.5" × 11") with what a branded label's top half has, only
+bigger — the shop's name, "by" your business, **Scan to reorder** and a large QR code to the shop's page —
+plus the shop's full web address and your email (Global settings → Business → Support email; left off
+when that's blank). There's no customer or order on it. The QR code is drawn by the app itself, not by
+another website. Anyone who can open Shop settings can print it, even a role that can only read it. A
+shop needs a web address first (a site with no domain yet says so instead of printing).
+
 ## Email campaigns
 
 Marketing emails to your customers, on the **Email campaigns** page (Leads → Email campaigns). The page

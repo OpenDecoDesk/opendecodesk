@@ -118,6 +118,7 @@ const ADMIN_ACTIONS_ = {
   exportCsv(){ exportCsv(this.dataset.org); },
   renderPackingLabels(){ renderPackingLabels(this.dataset.org, getSelectedOrderIds()); },
   renderBrandedLabels(){ renderBrandedLabels(this.dataset.org, getSelectedOrderIds()); },
+  printShopQrSheet_(){ printShopQrSheet_(this.dataset.org); },
   renderMailingLabels(){ renderMailingLabels(this.dataset.org, getSelectedOrderIds()); },
   ordersCheckTracking_(){ ordersCheckTracking_(this); },
   pmSetPaymentDate(){ pmSetPaymentDate(this.dataset.payId, this.dataset.payDate); },
@@ -11334,6 +11335,62 @@ function showLabelFontSettings(current){
   });
 }
 
+// The shop's QR sheet (Shop settings → Print shop QR sheet): one letter-size page (8.5" × 11") with what a branded
+// label's top half has — the shop's name, "by" the business, "scan to reorder" and a QR code to the shop's page — only
+// bigger, with no customer or order on it, plus the shop's full web address and the business's email (Global
+// settings → Business → Support email). The QR code is drawn here (admin-qr.js), not fetched from another site.
+function shopQrSheetHtml_(o){
+  const email = String(o.email || "").trim();
+  return `<div class="qs-page">
+  <div class="qs-name">${escapeHtml(o.orgName)}</div>
+  ${o.bizName ? `<div class="qs-by">by ${escapeHtml(o.bizName)}</div>` : ""}
+  <div class="qs-qr">${o.qrSvg}</div>
+  <div class="qs-scan">Scan to reorder</div>
+  <div class="qs-url">${escapeHtml(o.url)}</div>
+  ${email ? `<div class="qs-email">${escapeHtml(email)}</div>` : ""}
+</div>`;
+}
+const SHOP_QR_SHEET_CSS_ = `@page{size:8.5in 11in;margin:0;}
+*{box-sizing:border-box;}
+body{margin:0;padding:0;background:#fff;color:#000;}
+.qs-page{width:8.5in;height:11in;padding:0.9in 0.75in;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;overflow:hidden;}
+.qs-name{font-family:'Fraunces',serif;font-size:40pt;font-weight:700;line-height:1.15;max-width:7in;overflow-wrap:anywhere;}
+.qs-by{font-family:'IBM Plex Sans',sans-serif;font-size:20pt;font-weight:700;color:#555;margin-top:6pt;}
+.qs-qr{width:4.75in;height:4.75in;margin:0.45in 0 0.2in;}
+.qs-qr svg{display:block;width:100%;height:100%;}
+.qs-scan{font-family:'IBM Plex Sans',sans-serif;font-size:22pt;font-weight:700;color:#333;letter-spacing:.02em;}
+.qs-url{font-family:'IBM Plex Mono',monospace;font-size:18pt;font-weight:700;margin-top:0.35in;max-width:7in;overflow-wrap:anywhere;}
+.qs-email{font-family:'IBM Plex Sans',sans-serif;font-size:16pt;font-weight:700;color:#333;margin-top:10pt;max-width:7in;overflow-wrap:anywhere;}`;
+async function printShopQrSheet_(orgId){
+  const org = (window._adminOrgRegistry || []).find(x => x.orgId === orgId) || (adminOrgs || []).find(x => x.orgId === orgId);
+  const root = siteRootDomain_();
+  if (!org || !root) { showToast(root ? "That shop isn't loaded — reload the page." : "The shop has no web address yet, so there's nothing for the QR code to open.", true); return; }
+  const url = "https://" + (org.subdomain || org.orgId) + "." + root;
+  // The pop-up is opened now, on the click, so it isn't blocked; it's filled once the QR code is drawn.
+  const pw = window.open("", "_blank", "width=700,height=900");
+  if (!pw) { showToast("Allow pop-ups to print the QR sheet.", true); return; }
+  let qrSvg = "";
+  try {
+    await loadQRLib();
+    const qr = qrcode(0, "M");
+    qr.addData(url, "Byte");
+    qr.make();
+    qrSvg = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true, alt: "QR code — " + url });
+  } catch (e) {
+    pw.close();
+    showToast("Couldn't draw the QR code — try again.", true);
+    return;
+  }
+  const html = shopQrSheetHtml_({ orgName: org.name || orgId, bizName: bizName_(), url, email: (business && business.supportEmail) || "", qrSvg });
+  pw.document.write(`<!DOCTYPE html><html><head>
+<meta charset="utf-8">
+<title>${escapeHtml((org.name || orgId) + " — QR sheet")}</title>
+<link rel="stylesheet" href="${location.origin}/vendor/fonts-1/fonts.css">
+<style>${SHOP_QR_SHEET_CSS_}</style></head><body>${html}</body></html>`);
+  pw.document.close();
+  printPopupWhenReady_(pw);
+}
+
 function renderBrandedLabels(orgId, selectedIds){
   const allOrders = (window._ordersCache && window._ordersCache[orgId]) || [];
   const pool = selectedIds ? allOrders.filter(o => selectedIds.includes(o.orderId)) : allOrders;
@@ -15657,6 +15714,7 @@ function renderOrgForm(app, org){
         <div id="orgFormDelivery"></div>
 
         <h3 class="admin-h3">Reorder QR code &amp; option prices</h3>
+        ${isEdit ? `<div style="margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><button class="admin-btn admin-btn-secondary" type="button" id="orgPrintQrSheet" data-perm-keep data-org="${escapeHtml(org.orgId)}" data-admin-action="printShopQrSheet_">Print shop QR sheet&hellip;</button><span class="admin-note" style="margin:0;">A letter-size sign: the shop's name, a large QR code to its page, its web address and your email.</span></div>` : ""}
         ${isEdit ? `<div id="orgTierBox" data-org="${escapeHtml(org.orgId)}" style="margin:0 0 12px;padding:10px 12px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;font-size:13px;">Loading&hellip;</div>`
           : `<div class="admin-note">Create the shop first — then come back to Edit to pick its reorder QR code and set its option prices.</div>`}
 

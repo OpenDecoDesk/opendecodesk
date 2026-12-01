@@ -71,7 +71,7 @@ const hits = (re, s) => (s.match(re) || []);
     ok(`public/${f}: no javascript: link`, !j.length);
   }
   const adminJs = read("public/admin.js"), storefrontJs = read("public/storefront.js");
-  ok("the label sheets' print pop-ups carry no script: this page prints them when they're ready", (adminJs.match(/printPopupWhenReady_\(pw\);/g) || []).length === 3 && !/window\.onload\s*=/.test(code(adminJs)));
+  ok("the label sheets' and the shop QR sheet's print pop-ups carry no script: this page prints them when they're ready", (adminJs.match(/printPopupWhenReady_\(pw\);/g) || []).length === 4 && !/window\.onload\s*=/.test(code(adminJs)));
 
   console.log("\n=== Pages the API writes ===");
   const serverFiles = [];

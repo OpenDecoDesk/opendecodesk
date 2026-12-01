@@ -1482,6 +1482,8 @@ async function handleOrdersPost_(context, listBefore = null) {
   // month's numbers is refused until the month is reopened (Reports → Periods & export).
   // A month is the business's (its Region's zone, else UTC): a payment at 11 pm on the 31st there is in that month.
   const nowMonth = (tz) => monthOf(new Date().toISOString(), tz);
+  // The business's zone for those months (db.js termsZone_, which reads it safely); UTC ("") if it can't be had at all.
+  const bizZone_ = async () => { try { return await termsZone_(env.DB); } catch (e) { return ""; } };
   // Optional "date received" (YYYY-MM-DD) on a payment: noon UTC that day, or
   // now if it's today. Null = not given; {error} = invalid.
   const paymentDate = (b) => {
@@ -1538,7 +1540,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     return { at: d.toISOString() };
   };
   const periodGuard = async (b) => {
-    const months = [], tz = await termsZone_(env.DB);
+    const months = [], tz = await bizZone_();
     const a = b.action;
     if (["addPayment", "recordRefund", "markPaidManual", "createLocalSale", "createTestTransaction", "convertEstimate", "redeemGiftCard", "refundToGiftCard"].includes(a)) months.push(nowMonth(tz));
     // A cancelled line's refund paid back other than by card goes into the ledger, dated when it was refunded.
@@ -2355,7 +2357,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action !== "listClosedPeriods") {
       const month = String(body.month || "");
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonResponse({ status: "error", message: "Month must be YYYY-MM" }, 400);
-      if (body.action === "closePeriod" && month >= monthOf(new Date().toISOString(), await termsZone_(env.DB))) {
+      if (body.action === "closePeriod" && month >= monthOf(new Date().toISOString(), await bizZone_())) {
         return jsonResponse({ status: "error", message: "Only a month that has ended can be closed" }, 400);
       }
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: body.action === "closePeriod" ? "period.closed" : "period.reopened", detail: { month } });
@@ -2586,7 +2588,7 @@ async function handleOrdersPost_(context, listBefore = null) {
               const shares = spreadCents(zero.map(a => a.amountCents), diffCents);
               feeToPayments = zero.map((a, i) => ({ paymentId: a.paymentId, cents: shares[i], receivedAt: a.p.receivedAt })).filter(x => x.cents > 0);
               for (const f of feeToPayments) {
-                if (await isMonthClosed(env.DB, monthOf(f.receivedAt, await termsZone_(env.DB)))) return jsonResponse({ status: "error", message: `A payment received ${String(f.receivedAt).slice(0, 10)} is in a closed month, so its Stripe fee can't be recorded now. Reopen that month under Periods & Export first.` }, 409);
+                if (await isMonthClosed(env.DB, monthOf(f.receivedAt, await bizZone_()))) return jsonResponse({ status: "error", message: `A payment received ${String(f.receivedAt).slice(0, 10)} is in a closed month, so its Stripe fee can't be recorded now. Reopen that month under Periods & Export first.` }, 409);
               }
             }
           }
@@ -3856,7 +3858,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Stripe answered without a charge date (an unknown or other account's PaymentIntent): nothing to compare.
       const at = typeof created === "number" ? new Date(created * 1000).toISOString() : "";
       if (at && Math.abs(Date.parse(at) - Date.parse(p.receivedAt)) >= 60000) {
-        if (await isMonthClosed(env.DB, monthOf(p.receivedAt, await termsZone_(env.DB))) || await isMonthClosed(env.DB, monthOf(at, await termsZone_(env.DB)))) notFound.push(p.orderId + " (closed month)");
+        if (await isMonthClosed(env.DB, monthOf(p.receivedAt, await bizZone_())) || await isMonthClosed(env.DB, monthOf(at, await bizZone_()))) notFound.push(p.orderId + " (closed month)");
         else { await setPaymentDate(env.DB, p.id, at); redated.push({ orderId: p.orderId, from: p.receivedAt, to: at }); }
       }
       await markStripeChecked(env.DB, p.id);

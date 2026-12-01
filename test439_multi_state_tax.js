@@ -350,22 +350,23 @@ const refusal = async (p) => { try { await p; return ""; } catch (e) { return (e
   await L.setSalesTaxSettings(r1, { rateBps: 625, jurisdiction: "IL", taxMode: "exclusive", states: [{ state: "IN", rateBps: 700 }, { state: "WI", rateBps: 500 }, { state: "MI", rateBps: 600 }] });
   const put = (orderId, st, placedAt, extra = {}, items = [line("tee", 5)]) => L.insertOrder(r1, Object.assign({ orderId, orgId: "club", customerName: "Pat Example", contact: "pat@example.com",
     placedAt, ...(st ? { shippingAddress: addr(st) } : {}) }, extra), items);
-  await put("R-SEP", "IN", "2026-09-30T23:59:59.000Z");             // the moment before October: never in it
-  await put("R-IN1", "IN", "2026-10-01T00:00:00.000Z");             // $100, $7.00
-  await put("R-IN2", "IN", "2026-10-31T23:59:59.000Z", { rushRequested: true, rushFee: 50, rushFeeTaxable: true }, [line("tee", 5), line("svc", 1, 10)]);
+  await put("R-SEP", "IN", "2026-10-01T04:59:59.000Z");             // the moment before October in Chicago (11:59:59 PM Sep 30): never in it
+  await put("R-IN1", "IN", "2026-10-01T05:00:00.000Z");             // midnight starting Oct 1 in Chicago; $100, $7.00
+  await put("R-IN2", "IN", "2026-11-01T04:59:59.000Z", { rushRequested: true, rushFee: 50, rushFeeTaxable: true }, [line("tee", 5), line("svc", 1, 10)]);
   await put("R-IL", "IL", "2026-10-10T12:00:00.000Z");              // $6.25
   await put("R-PU", "", "2026-10-11T12:00:00.000Z");                // $6.25
   await put("R-OH", "OH", "2026-10-12T12:00:00.000Z");              // untaxed
   await put("R-WI", "WI", "2026-10-13T12:00:00.000Z");              // $5.00, WI is later taken off the list
   await put("R-EXIN", "IN", "2026-10-14T12:00:00.000Z", { orgId: "school" });
-  await put("R-NOV", "IN", "2026-11-01T00:00:00.000Z");             // the moment after October: never in it
+  await put("R-NOV", "IN", "2026-11-01T05:00:00.000Z");             // the moment after October in Chicago: never in it
   // Refunds in October: $21.40 of an Indiana order (tax inside: $1.40), $10.625 rounded of Illinois, and $50 of Ohio.
   r1._raw.exec(`INSERT INTO order_payments (orderId, amountCents, receivedAt, note, kind) VALUES ('R-IN1', -2140, '2026-10-20T12:00:00.000Z', 'x', 'refund'),
     ('R-IL', -2125, '2026-10-21T12:00:00.000Z', 'x', 'refund'), ('R-OH', -5000, '2026-10-22T12:00:00.000Z', 'x', 'refund');
     INSERT INTO expense_categories (name, deductionType, scheduleCLine, deductiblePct, useTaxable, createdAt, updatedAt) VALUES ('Shop supplies (use tax)','deductible','22',100,1,'t','t');`);
   r1._raw.run("INSERT INTO expenses (expenseDate, description, categoryId, amountCents, vendor, vendorChargedTax, createdAt, updatedAt) VALUES ('2026-10-05','Example thread',(SELECT id FROM expense_categories WHERE name = 'Shop supplies (use tax)'),10000,'Example Supply',0,'t','t')");
   await L.setSalesTaxSettings(r1, { rateBps: 625, jurisdiction: "IL", states: [{ state: "IN", rateBps: 700 }, { state: "MI", rateBps: 600 }] });   // WI removed after its sale
-  const FROM = "2026-10-01T00:00:00.000Z", TO = "2026-10-31T23:59:59.999Z";
+  // October on the business's clock (Chicago), as the report's action asks for it (businessRange_); its months are Chicago's.
+  const FROM = "2026-10-01T05:00:00.000Z", TO = "2026-11-01T04:59:59.999Z";
   {
     const rep = await L.getSalesTaxReport(r1, FROM, TO);
     const at = (st, ex = false) => rep.find(r => r.state === st && r.exempt === ex);

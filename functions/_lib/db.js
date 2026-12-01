@@ -20,6 +20,15 @@
  * anything that changes what's owed or what's been received.
  */
 
+// A plain calendar day, "YYYY-MM-DD", that really exists (not 2026-02-30). The same check as functions/_lib/days.js,
+// copied rather than imported: db.js has no imports so every test harness can glue it in, and code glued with it
+// (orders.js, capacity.js, email.js…) finds isRealDay here. test492 checks the two copies are the same text.
+export function isRealDay(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(s + "T00:00:00Z");
+  return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
 // ---- Decoration types (formerly decoration.js; kept in this file so every harness that loads db.js has it) ----
 // The kinds of decoration a shop can do (Global settings → Decoration types) and how each is priced.
 // Pure: no database, no imports, so db.js, orders.js, catalog.js and the tests can all load it (a file with no
@@ -1210,7 +1219,7 @@ export function rushRuleView(rule) {
 // The date full payment is due to keep a rush order's needed-by date (migrations/0083): `payByDays` before it, never
 // before `today` (YYYY-MM-DD). "" when the rule has no default or there's no needed-by date.
 export function rushPayByFor(rule, neededBy, today) {
-  if (!rule || !Number.isInteger(rule.payByDays) || !/^\d{4}-\d{2}-\d{2}$/.test(String(neededBy || ""))) return "";
+  if (!rule || !Number.isInteger(rule.payByDays) || !isRealDay(String(neededBy || ""))) return "";
   const d = new Date(neededBy + "T12:00:00Z");
   d.setUTCDate(d.getUTCDate() - rule.payByDays);
   const day = d.toISOString().slice(0, 10);
@@ -3253,7 +3262,7 @@ export async function computeShopRate(db, input = null, { today = new Date() } =
   // already in the expenses is listed but not added (it's counted above).
   const equipmentItems = (Array.isArray(s.equipment) ? s.equipment : []).filter(x => x && typeof x === "object").map(x => {
     const costCents = shopRateCents_(x.costCents), years = Math.max(1, Math.min(40, Math.round(Number(x.years) || 1)));
-    const start = /^\d{4}-\d{2}-\d{2}$/.test(String(x.inServiceDate || "")) ? String(x.inServiceDate) : per.from;
+    const start = isRealDay(String(x.inServiceDate || "")) ? String(x.inServiceDate) : per.from;
     const ends = (Number(start.slice(0, 4)) + years) + start.slice(4);
     const inService = start <= per.to && ends > per.from;
     const perYearCents = Math.round(costCents / years), alsoInExpenses = x.alsoInExpenses === true;
@@ -4378,7 +4387,7 @@ export async function buildSetupWizard(db, v, { by = "" } = {}) {
 // table answers null for that count rather than failing the page. `today` is the business's calendar day
 // ("YYYY-MM-DD", what a discount code's last day is measured against); left out, it's today in the saved Region zone.
 export async function setupWizardInUse_(db, { today } = {}) {
-  if (!CUSTOMER_DATE_RE_.test(String(today || ""))) today = dateInTimeZone(new Date(), await estimateZone_(db).catch(() => _shopTimeZone_));
+  if (!isRealDay(String(today || ""))) today = dateInTimeZone(new Date(), await estimateZone_(db).catch(() => _shopTimeZone_));
   const one = async (sql, pick) => { try { const r = await db.prepare(sql).first(); return pick(r || {}); } catch { return null; } };
   const one2 = async (sql, args, pick) => { try { const r = await db.prepare(sql).bind(...args).first(); return pick(r || {}); } catch { return null; } };
   const n = (r) => Number(r.n) || 0;
@@ -10963,12 +10972,11 @@ export const CAPACITY_SETTINGS_DEFAULTS = {
 export const CAPACITY_CHUNKS = [10, 15, 20];
 export const CAPACITY_WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const CAPACITY_DAY_NAMES_ = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
-const CAPACITY_DAY_RE_ = /^\d{4}-\d{2}-\d{2}$/;
 const capacityError_ = (m) => { const e = new Error(m); e.userFacing = true; return e; };
 const capacityNum_ = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const decorationLabel_ = (k) => (DECORATION_TYPES.find(t => t.key === k) || {}).label || k;
 // A real calendar day: "2026-12-32" or "2026-13-01" is no day (and must not throw: an invalid Date's toISOString does).
-const capacityDay_ = (d) => CAPACITY_DAY_RE_.test(String(d || "")) && Number.isFinite(Date.parse(d + "T00:00:00Z")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+const capacityDay_ = (d) => isRealDay(d);
 
 // Whatever was saved, with anything missing or unreadable taken from the defaults (every type has its minutes).
 function normalizeCapacitySettings_(v) {
@@ -12707,7 +12715,7 @@ export async function getOrdersByOrg(db, orgId, range = {}, opts = {}) {
 // The Orders page's window on one shop's orders (getOrdersByOrg): the date filter padded a day each side.
 function orgOrdersWindow_(orgId, range = {}) {
   const day = (s, add) => { const d = new Date(String(s) + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + add); return d.toISOString(); };
-  const valid = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) && !isNaN(Date.parse(s));
+  const valid = (s) => isRealDay(String(s || ""));
   const many = Array.isArray(orgId);
   const where = [many ? "o.orgId IN (SELECT value FROM json_each(?))" : "o.orgId = ?"], params = [many ? JSON.stringify(orgId.map(String)) : orgId];
   if (valid(range && range.from)) { where.push("o.placedAt >= ?"); params.push(day(range.from, -1)); }
@@ -13256,7 +13264,7 @@ const estimateZone_ = async (db) => (await getLocaleSettings(db)).timeZone || _s
 // `row` is an estimates row or a parsed estimate; `timeZone` defaults to the install's as last resolved.
 export function estimateExpired(row, now = Date.now(), timeZone = _shopTimeZone_) {
   const d = row && row.expiresOn ? String(row.expiresOn) : "";
-  if (!CUSTOMER_DATE_RE_.test(d)) return false;
+  if (!isRealDay(d)) return false;
   return dateInTimeZone(new Date(now), timeZone) > d;
 }
 
@@ -13804,10 +13812,10 @@ function discountCodeLabel_(kind, percentBps, amountCents, maxDiscountCents, { f
   if (Number(minOrderCents) > 0) label += ", on orders of " + discountDollars_(minOrderCents) + " or more";
   return label;
 }
-const discountToday_ = (today) => CUSTOMER_DATE_RE_.test(String(today || "")) ? String(today) : dateInTimeZone(new Date(), _shopTimeZone_);
+const discountToday_ = (today) => isRealDay(String(today || "")) ? String(today) : dateInTimeZone(new Date(), _shopTimeZone_);
 // A real calendar date YYYY-MM-DD (not 2027-02-30). Month 13 or day 32 is no Date at all: checked before toISOString,
 // which would throw on it.
-const realDate_ = (s) => { if (!CUSTOMER_DATE_RE_.test(s)) return false; const d = new Date(s + "T00:00:00Z"); return !isNaN(d) && d.toISOString().slice(0, 10) === s; };
+const realDate_ = (s) => isRealDay(s);
 
 // The shape every reader answers: a discount_codes row read with `used_` (DISCOUNT_USED_SQL_) and `orgName_`.
 function parseDiscountCode_(row, today) {
@@ -14565,8 +14573,8 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
     extraCols.push("rushRequested", "rushFeeCents", "rushFeePending", "rushFeeTaxable", "rushFeeTaxCents");
     extraBinds.push(1, rushCents, order.rushFeePending ? 1 : 0, rushTaxable, rushTaxCents);
   }
-  if (order.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(order.dueDate)) { extraCols.push("dueDate"); extraBinds.push(order.dueDate); }
-  if (order.rushRequested && order.rushPayBy && /^\d{4}-\d{2}-\d{2}$/.test(order.rushPayBy)) { extraCols.push("rushPayBy"); extraBinds.push(order.rushPayBy); }
+  if (order.dueDate && isRealDay(order.dueDate)) { extraCols.push("dueDate"); extraBinds.push(order.dueDate); }
+  if (order.rushRequested && order.rushPayBy && isRealDay(order.rushPayBy)) { extraCols.push("rushPayBy"); extraBinds.push(order.rushPayBy); }
   // An imported order (migrations/0087): the store it came from and that store's order number.
   if (order.source) { extraCols.push("source", "externalOrderId"); extraBinds.push(order.source, order.externalOrderId || null); }
   // Its customer (migrations/0108), named only when there is one, so an older database still takes the order.
@@ -16811,7 +16819,7 @@ export async function deleteRecurringExpense(db, id) {
 // description, reason}]}.
 export async function recordDueRecurringExpenses(db, today, { ids = null, max = 400 } = {}) {
   const out = { recorded: [], skipped: [] };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(today || ""))) return out;
+  if (!isRealDay(String(today || ""))) return out;
   let rows;
   try {
     ({ results: rows } = await db.prepare(`SELECT r.*, a.active AS accountActive FROM recurring_expenses r LEFT JOIN accounts a ON a.id = r.accountId
@@ -16916,8 +16924,7 @@ const parseDigitizingJob_ = (r) => ({
   name: r.name || "", vendor: r.vendor || "", sentAt: r.sentAt || "", returnedAt: r.returnedAt || "",
   costCents: Number(r.costCents) || 0, expenseId: r.expenseId == null ? null : Number(r.expenseId), note: r.note || "",
   createdAt: r.createdAt || "", createdBy: r.createdBy || "" });
-const realDay_ = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || "")); if (!m) return false;
-  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]; };
+const realDay_ = (v) => isRealDay(String(v || ""));
 const optionalId_ = (v, label) => {
   if (v == null || v === "") return null;
   const n = Number(v);
@@ -19107,7 +19114,7 @@ export async function updateOrderPlacedAt(db, orderId, placedAt) {
 // The optional due date (migrations/0038) — a 'YYYY-MM-DD' string, or null/'' to clear it.
 // Prioritizes the Run Order and Run Transfer Sheets queues (soonest first, undated last).
 export async function setOrderDueDate(db, orderId, dueDate) {
-  const d = dueDate && /^\d{4}-\d{2}-\d{2}$/.test(String(dueDate)) ? String(dueDate) : null;
+  const d = dueDate && isRealDay(String(dueDate)) ? String(dueDate) : null;
   await db.prepare("UPDATE orders SET dueDate = ? WHERE orderId = ?").bind(d, orderId).run();
   return d;
 }
@@ -19154,7 +19161,7 @@ export async function getRevenueData(db, dateFrom, dateTo, { basis } = {}) {
 // an order that hasn't shipped yet under the "shipped" basis isn't counted until it does. Paid out = live expenses tied
 // to the shop (expenses.fundraiserOrgId), by their date.
 export const FUNDRAISER_PAYOUT_KEY = "fundraiser_payout";
-const ymdOk_ = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+const ymdOk_ = (d) => isRealDay(String(d || ""));
 // A report date (YYYY-MM-DD) as the bound of a sale-date range, as orders.js passes the Revenue report's.
 const dayStart_ = (d) => String(d) + "T00:00:00.000Z", dayEnd_ = (d) => String(d) + "T23:59:59.999Z";
 // The goods an order line sold, before tax and less its refunded share — the Fundraising report's "sales".
@@ -19427,7 +19434,7 @@ export async function getBoardOrders(db, opts = {}) {
   const money = opts.money === true;
   const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, BOARD_ORDERS_MAX_) : BOARD_ORDERS_MAX_;
   if (ids && !ids.length) return { orders: [], more: false, asOf: new Date().toISOString() };
-  const givenDay = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.today || ""));   // anything else: the business's own day
+  const givenDay = isRealDay(String(opts.today || ""));   // anything else: the business's own day
   const [stage, nb, dg, og, pod, n30, zone] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),
     hasPayOnDeliveryColumn_(db), hasNet30Column_(db), givenDay ? null : termsZone_(db)]);
   const today = givenDay ? opts.today : dateInTimeZone(new Date(), zone);

@@ -259,7 +259,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
   ok("no Notes row, even for an answer carrying notes (orders keep none)", same(Object.keys(facts), ["Customer", "Placed", "Due"]) && !/Fold, don't hang/.test(text(holder)));
   ok("the due date is bold", holder.querySelector(".jt-facts strong") && text(holder.querySelector(".jt-facts strong")) === "2/10/2026");
   ok("the order's barcode holds its order number", holder.querySelector(".jt-head .jt-code svg").getAttribute("aria-label") === "Barcode CLUB-1001");
-  ok("each line is numbered with its product and colour", text(lines[0].querySelector(".jt-line-title")) === "1. Club Tee — Navy" && text(lines[1].querySelector(".jt-line-title")) === "2. Club Cap" && text(lines[2].querySelector(".jt-line-title")) === "3. Plain Bag");
+  ok("each line is numbered with its product, size and colour (a breakdown's sizes stay in its table)", text(lines[0].querySelector(".jt-line-title")) === "1. Club Tee · M · Navy" && text(lines[1].querySelector(".jt-line-title")) === "2. Club Cap" && text(lines[2].querySelector(".jt-line-title")) === "3. Plain Bag");
   ok("each line has its own barcode: the one sent, else <orderId>/<itemId>", lines[0].querySelector(".jt-code svg").getAttribute("aria-label") === "Barcode CLUB-1001/7" &&
     lines[1].querySelector(".jt-code svg").getAttribute("aria-label") === "Barcode CLUB-1001/8" && lines[2].querySelector(".jt-code svg").getAttribute("aria-label") === "Barcode CLUB-1001/9");
   ok("the customer's own garments are flagged on their line only", /Customer's own garments — check them in and handle with care\./.test(text(lines[0].querySelector(".jt-flag"))) && !lines[1].querySelector(".jt-flag"));
@@ -295,7 +295,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     ok("a number too long for a barcode is printed as plain text instead", h2.querySelectorAll(".jt-nobarcode").length === 2 && !h2.querySelector("svg") && text(h2.querySelector(".jt-nobarcode")) === "A".repeat(90));
     h2.innerHTML = w.jobTicketHtml_({ orderId: "X-2", lines: [{ id: 5, itemName: "Mug", quantity: 2, itemSize: "11oz", garmentColor: "White", personalization: "Sam", decorations: [{ label: "Wrap", decoration: "sublimation", graphicName: "Photo", stitchCount: "x" }, {}] }] });
     ok("older names are read too: id, itemName, quantity, itemSize, garmentColor, personalization, label, decoration, graphicName", h2.querySelector(".jt-line .jt-code svg").getAttribute("aria-label") === "Barcode X-2/5" &&
-      /1\. Mug — White/.test(text(h2)) && sizeRow(h2) === "11oz|Total = 2|2" && /Personalization: Sam/.test(text(h2)) && same(decoRows(h2)[0], ["Wrap", "Sublimation", "Photo", "", ""]));
+      /1\. Mug · 11oz · White/.test(text(h2)) && sizeRow(h2) === "11oz|Total = 2|2" && /Personalization: Sam/.test(text(h2)) && same(decoRows(h2)[0], ["Wrap", "Sublimation", "Photo", "", ""]));
     ok("a decoration with nothing named shows a dash for the design", same(decoRows(h2)[1], ["", "", "—", "", ""]));
     w.eval("window._fmtWas = adminDate_; adminDate_ = () => { throw new Error('no'); };");
     h2.innerHTML = w.jobTicketHtml_({ orderId: "X-3", placedAt: "2026-03-01T12:00:00Z", dueDate: "2026-03-09" });

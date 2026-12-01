@@ -155,7 +155,7 @@
           return `<tr class="${j.late || j.unplaceable ? "cap-late" : ""}">
             <td class="stack-title">${canOrders && j.orderId ? `<button type="button" class="ar-linkbtn mono" data-cap-open="${i}" title="Open this order in its shop's orders">${escapeHtml(j.orderId)}</button>` : `<span class="mono">${escapeHtml(j.orderId || "")}</span>`}</td>
             <td>${escapeHtml(j.customerName || "—")}</td>
-            <td>${escapeHtml(j.productName || "")}</td>
+            <td>${escapeHtml([j.productName, j.size, j.garmentColor].filter(Boolean).join(" · "))}</td>
             <td>${escapeHtml(typeLabel(j.type))}</td>
             <td class="cust-num">${Number(j.qty) || 0}</td>
             <td class="cust-num">${time(j.peopleChunks)}</td>

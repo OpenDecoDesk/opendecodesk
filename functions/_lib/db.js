@@ -7564,7 +7564,7 @@ function parseQueueRow_(r) {
     manufacturedQty: Math.max(0, Number(r.manufacturedQty) || 0),
     remaining: Math.max(0, (Number(r.qty) || 1) - Math.max(0, Number(r.manufacturedQty) || 0)),
     productId: r.productId,
-    itemName: r.itemName, itemSize: r.itemSize || "", activeItemCount: Number(r.activeItemCount) || 1,
+    itemName: r.itemName, itemSize: r.itemSize || "", garmentColor: itemColor_(r), activeItemCount: Number(r.activeItemCount) || 1,
     placedAt: r.placedAt, dueDate: r.dueDate || "",
     noBlankNeeded: !!Number(r.noBlankNeeded),   // migrations/0057: made from shop supplies, no blank
     blank: r.blankId == null ? null : { id: Number(r.blankId), name: r.blankName || "", brand: r.blankBrand || "",
@@ -7636,7 +7636,7 @@ export async function getProductionQueue(db) {
   const { results } = await db.prepare(`
     SELECT oi.id AS itemId, oi.orderId, oi.orgId, o.customerName, o.placedAt, o.dueDate, oi.qty,
            COALESCE(oi.manufacturedQty,0) AS manufacturedQty, oi.productId,
-           oi.name AS itemName, oi.size AS itemSize, oi.transfersAppliedAt,
+           oi.name AS itemName, oi.size AS itemSize, oi.configJson, oi.transfersAppliedAt,
            org.name AS orgName,
            pbl.blankId, pbl.blankColor, pbl.blankSize,
            b.name AS blankName, b.brand AS blankBrand, b.productType AS blankProductType,
@@ -11214,7 +11214,7 @@ export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true }
   let results;
   try {
     ({ results } = await db.prepare(
-      `SELECT i.id AS itemId, i.orderId, i.orgId, i.productId, i.name AS itemName, i.qty, i.configJson,
+      `SELECT i.id AS itemId, i.orderId, i.orgId, i.productId, i.name AS itemName, i.size, i.qty, i.configJson,
               COALESCE(i.manufacturedQty, 0) AS made, i.decMadeAt, i.transfersAppliedAt, ${og.own("i")} AS ownGarment,
               o.customerName, o.dueDate, o.placedAt, o.rushRequested, ${cleared()} AS cleared,
               p.runMinutes AS pRunMinutes, p.name AS productName, ${PRODUCT_DECORATION_COLS_}
@@ -11249,7 +11249,8 @@ export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true }
       stitchCount: type === "embroidery" ? stitches.get(Number(r.itemId)) || 0 : 0,
       machineSpm: type === "embroidery" ? machine.machineSpm : null, heads: type === "embroidery" ? machine.heads : 1,
       dueDate: r.dueDate ? String(r.dueDate).slice(0, 10) : "", placedAt: r.placedAt || "", rush: !!Number(r.rushRequested),
-      customerName: r.customerName || "", productName: r.productName || r.itemName || "", customerOwned: !!Number(r.ownGarment),
+      customerName: r.customerName || "", productName: r.productName || r.itemName || "", size: r.size || "", garmentColor: itemColor_(r),
+      customerOwned: !!Number(r.ownGarment),
       cleared: !!Number(r.cleared),
     }));
   }

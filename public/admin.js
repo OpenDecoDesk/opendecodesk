@@ -28916,10 +28916,12 @@ function runCardLinks_(c){
     : `<button type="button" class="ro-link-btn ro-ticket-btn" ${ids} data-need="orders.details:read" data-admin-action="printJobTicket_">Print job ticket</button>`;
   return open || ticket ? `<div class="ro-links">${open}${open && ticket ? `<span aria-hidden="true">·</span>` : ""}${ticket}</div>` : "";
 }
+// A line as the shop reads it on the floor: "Name · Size · Color", leaving out the parts that are empty.
+const lineLabel_ = (name, size, color) => [name, size, color].filter(Boolean).join(" · ");
 const runCardHead_ = (c, type, off) => `<div style="font-weight:700;">${runTypeChip_(type, off)} ${escapeHtml(c.orgName)} · ${escapeHtml(c.customerName)} · Qty ${c.qty}</div>
       ${runCardLinks_(c)}
       ${dueBadge_(c.dueDate) ? `<div style="margin:2px 0;">${dueBadge_(c.dueDate)}</div>` : ""}
-      <div style="font-size:13px;color:#666;margin:2px 0 6px;">${escapeHtml(c.itemName)}${c.itemSize ? " (" + escapeHtml(c.itemSize) + ")" : ""}${c.garmentColor ? " · " + escapeHtml(c.garmentColor) : ""} · Blank: ${c.blank ? escapeHtml(c.blank.name + (c.blank.color ? " / " + c.blank.color : "")) : "— none linked —"}</div>`;
+      <div style="font-size:13px;color:#666;margin:2px 0 6px;">${escapeHtml(lineLabel_(c.itemName, c.itemSize, c.garmentColor))} · Blank: ${c.blank ? escapeHtml(c.blank.name + (c.blank.color ? " / " + c.blank.color : "")) : "— none linked —"}</div>`;
 const runEmbNote_ = (c) => c.hasEmbroidery ? `<div class="rt-emb" style="font-size:12px;margin-bottom:8px;color:${c.embroideryDone ? "#166534" : "#555"};">Also embroidered — ${c.embroideryDone ? "✓ embroidery done" : "embroidery still to run (its Embroidery card is on this page)"}. Marking this ${c.type ? "decoration done" : "transfers applied"} here doesn't make the piece; finishing the embroidery does.</div>` : "";
 // A DTF card (the old Run Transfer Sheets card): ready = blank in hand and transfers in stock or marked received.
 function runDtfCardHtml_(c, ready, off){
@@ -31252,7 +31254,7 @@ async function renderRunOrder(app, opts){
             ${stepCount > 1 ? `<div style="font-size:12px;font-weight:700;color:#2c6b2f;text-transform:uppercase;letter-spacing:.04em;">Hooping ${stepNo} of ${stepCount} · ${escapeHtml(step.label)}</div>` : ""}
             <div style="font-weight:700;font-size:16px;">${escapeHtml(step.designName || (step.designId ? "" : "No design linked") || "No design linked")}</div>
             ${step.staleDesign ? `<div style="font-size:13px;font-weight:600;color:#92400e;background:#fef3c7;border:1px solid #f59e0b;border-radius:5px;padding:4px 8px;margin-top:4px;">⚠ ${escapeHtml(step.staleDesign)}</div>` : ""}
-            <div style="font-size:13px;color:#666;margin-top:2px;">${escapeHtml(job.orgName)} · ${escapeHtml(job.customerName)}${pieceLabel} · ${escapeHtml(job.itemName)}${job.itemSize ? " (" + escapeHtml(job.itemSize) + ")" : ""}</div>
+            <div style="font-size:13px;color:#666;margin-top:2px;">${escapeHtml(job.orgName)} · ${escapeHtml(job.customerName)}${pieceLabel} · ${escapeHtml(lineLabel_(job.itemName, job.itemSize, job.garmentColor))}</div>
             ${dueBadge_(job.dueDate) ? `<div>${dueBadge_(job.dueDate)}</div>` : ""}
             ${job.activeItemCount > 1 ? `<div style="font-size:12px;color:#888;margin-top:2px;">+${job.activeItemCount - 1} more item${job.activeItemCount - 1 === 1 ? "" : "s"} on this order</div>` : ""}
             ${runCardLinks_(job)}
@@ -31586,7 +31588,7 @@ function wireRunOrderHandlers_(body, queue){
   body.querySelectorAll(".run-upload-item-design-btn").forEach(btn => btn.onclick = () => {
     const card = cardFor_(btn); if (!card) return;
     showDesignVersionUploadModal_(null, () => rerender_(), { itemId: card.job.itemId, threads: window._roCtx.threads, location: btn.dataset.designLoc || "",
-      title: `Order design — ${card.job.orderId} · ${card.job.itemName}${card.job.itemSize ? " (" + card.job.itemSize + ")" : ""}${btn.dataset.designLoc ? " · " + btn.dataset.designLabel : ""}` });
+      title: `Order design — ${card.job.orderId} · ${lineLabel_(card.job.itemName, card.job.itemSize, card.job.garmentColor)}${btn.dataset.designLoc ? " · " + btn.dataset.designLabel : ""}` });
   });
 }
 

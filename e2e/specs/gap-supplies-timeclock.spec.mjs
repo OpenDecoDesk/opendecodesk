@@ -150,6 +150,17 @@ test("Inventory → Supplies: a new supply, Receive at a cost (the average follo
   await expect(row.locator("td")).toHaveText([new RegExp("^" + S.supply + " Low$"), "Backing", "0 yard", "5", /^\$0\.00\s*per yard$/, /Receive/]);
   await expect(page.locator("#supTotals")).toContainText(S.supply);   // Running low names it
 
+  // Blanks to order lists it under "Supplies running low": 0 yard on hand, reorder at 5 yard, buy 5 yard; a link to Supplies.
+  await openAdmin(page, "blankorder");
+  const low = page.locator("#btoSuppliesLow");
+  await expect(low.getByRole("heading", { name: "Supplies running low" })).toBeVisible();
+  await expect(low.locator("tr.bto-supply", { hasText: S.supply }).locator("td")).toHaveText([S.supply, "Backing", "0 yard", "5 yard", "5 yard"]);
+  await expect(low.locator('a[href="#supplies"]')).toBeVisible();
+  await low.locator('a[href="#supplies"]').click();
+  await expect(page).toHaveTitle(/Supplies/);
+  await expect(page.locator("#supUsage")).not.toContainText("Loading…");
+  await waitIdle(page);
+
   // Receive: more than 0, and a cost in dollars and cents.
   const receive = async (n, cost) => {
     await supRow(page, S.supply).getByRole("button", { name: "Receive" }).click();
@@ -668,6 +679,10 @@ test("both switched off: no clock, no pages, the server refuses; a piece made th
     await expect(page.locator("#featureOffPanel")).toContainText("Supplies stock is turned off.");
     await openAdmin(page, "timesheets");
     await expect(page.locator("#featureOffPanel")).toContainText("Time clock is turned off.");
+    // Blanks to order leaves "Supplies running low" out while Supplies stock is off.
+    await openAdmin(page, "blankorder");
+    await expect(page.locator("#btoBody")).not.toContainText("Loading");
+    await expect(page.locator("#btoSuppliesLow")).toHaveCount(0);
     const ctx = await apiContext("owner");
     try {
       for (const a of ["listSupplies", "listSupplyUsage", "receiveSupply"]) expect(await tryApi(ctx, a, { supplyId: S.supplyId, qty: 1 })).toMatchObject({ status: 403, data: { feature: "supplies", message: OFF("Supplies stock") } });

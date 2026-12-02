@@ -129,4 +129,5 @@ export const MIGRATIONS = [
   "0125_board_unpaid_label.sql",
   "0126_supply_finished_link.sql",
   "0127_order_presence.sql",
+  "0128_net30_confirm.sql",
 ];

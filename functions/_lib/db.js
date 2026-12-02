@@ -4111,6 +4111,102 @@ export async function acceptOrderPo(db, orderId, by = "", now = new Date().toISO
   const after = { ...before, poAcceptedAt: now, poAcceptedBy: String(by || "").slice(0, 200) };
   return { ok: true, before, after, cleared: true, wasCleared: false };
 }
+
+// ---- Net 30 asked for at checkout, held until it is confirmed (migrations/0128) -------------------------------------
+// Typing an email at the storefront proves nothing about who typed it, so a storefront order that picks Net 30 is saved
+// HELD (net30HeldAt), not on terms: net30 stays 0, so nothing about Net 30 counts for it yet (net30Cleared, the Unpaid
+// POs report, Accept PO) and it waits like any unpaid order. It is put on Net 30 only once it is confirmed — by the
+// one-time link emailed to the address on the customer's record, or by staff (orders.terms) — and staff can refuse it
+// instead, which leaves an ordinary unpaid order. The link's secret is 256 random bits; only its SHA-256 is stored
+// (net30ConfirmHash), compared in constant time, and the confirming UPDATE is conditional, so a link works once.
+export const NET30_CONFIRM_TTL_DAYS = 7;
+const noNet30HoldYet_ = (e) => /no such column: (\w+\.)?net30(HeldAt|ConfirmHash|ConfirmSentAt)\b|no column named net30(HeldAt|ConfirmHash|ConfirmSentAt)/i.test(String(e && e.message));
+const NET30_HOLD_NOT_READY_ = "Net 30 confirmation isn't ready yet: the database needs its latest update (migrations/0128).";
+const _hasNet30HoldColumn = new WeakSet();
+// Whether the database has migrations/0128 (only a "yes" is remembered).
+export async function net30HoldReady(db) {
+  if (_hasNet30HoldColumn.has(db)) return true;
+  try { await db.prepare("SELECT net30HeldAt, net30ConfirmHash, net30ConfirmSentAt FROM orders LIMIT 0").all(); _hasNet30HoldColumn.add(db); return true; }
+  catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
+}
+async function net30Sha256Hex_(s) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s)));
+  return Array.from(new Uint8Array(d), b => b.toString(16).padStart(2, "0")).join("");
+}
+function net30SameHash_(a, b) {
+  a = String(a || ""); b = String(b || "");
+  if (!a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+// Whether a confirm link sent at `sentAt` has run out (no send time: out).
+export function net30ConfirmExpired(sentAt, now = Date.now()) {
+  const t = Date.parse(String(sentAt || ""));
+  return !Number.isFinite(t) || now - t > NET30_CONFIRM_TTL_DAYS * 864e5;
+}
+// A new one-time confirm link for a held order: a fresh secret (any earlier link stops working), its hash and the send
+// time stored. The token for the link is "<orderId>.<secret>" — or null when the order isn't held (or is voided).
+export async function newNet30ConfirmToken(db, orderId, now = new Date().toISOString()) {
+  const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+  const r = await db.prepare("UPDATE orders SET net30ConfirmHash = ?, net30ConfirmSentAt = ? WHERE orderId = ? AND net30HeldAt IS NOT NULL AND voidedAt IS NULL")
+    .bind(await net30Sha256Hex_(secret), now, String(orderId || "")).run();
+  return tookRow_(r) ? String(orderId) + "." + secret : null;
+}
+// A link that couldn't be emailed: forgotten again, so the order doesn't say one was sent (staff confirm it instead).
+export async function clearNet30ConfirmLink(db, orderId) {
+  await db.prepare("UPDATE orders SET net30ConfirmHash = '', net30ConfirmSentAt = NULL WHERE orderId = ? AND net30HeldAt IS NOT NULL").bind(String(orderId || "")).run();
+}
+// "<orderId>.<secret>" -> { orderId, secret }, or null when it isn't that shape.
+export function parseNet30ConfirmToken(token) {
+  const t = String(token == null ? "" : token).trim();
+  const at = t.lastIndexOf(".");
+  if (at < 1 || t.length > 200) return null;
+  const orderId = t.slice(0, at), secret = t.slice(at + 1);
+  return /^[a-f0-9]{64}$/.test(secret) ? { orderId, secret } : null;
+}
+// The held order a confirm link names, checked: { row, hash } or { error } — "invalid" (a wrong secret, an order not
+// held, a link already used or replaced: all the same), "expired" or "voided".
+export async function checkNet30ConfirmToken(db, token, now = Date.now()) {
+  const p = parseNet30ConfirmToken(token);
+  if (!p) return { error: "invalid" };
+  let row;
+  try {
+    row = await db.prepare("SELECT orderId, orgId, customerId, voidedAt, paid, net30, net30HeldAt, net30ConfirmHash, net30ConfirmSentAt FROM orders WHERE orderId = ?").bind(p.orderId).first();
+  } catch (e) { if (noNet30HoldYet_(e)) return { error: "invalid" }; throw e; }
+  const hash = await net30Sha256Hex_(p.secret);
+  // Compared even when there is no row (against nothing), so a wrong order and a wrong secret take the same work.
+  const same = net30SameHash_(hash, row ? row.net30ConfirmHash : "");
+  if (!row || !row.net30HeldAt || !same) return { error: "invalid" };
+  if (row.voidedAt) return { error: "voided" };
+  if (net30ConfirmExpired(row.net30ConfirmSentAt, now)) return { error: "expired" };
+  return { row, hash };
+}
+// Confirms a held order: it goes on Net 30 with its customer's own days (when the order has none of its own); the PO
+// the customer typed stays as typed (waiting for Accept PO, as any customer's PO does), and the hold and any link are
+// cleared. `hash`: only while the stored link hash is still that one (the customer's link), so two clicks confirm once.
+// { ok } or { already } (not held any more) or { error }.
+export async function confirmNet30Hold(db, orderId, { hash = null } = {}) {
+  let r;
+  try {
+    r = await db.prepare(`UPDATE orders SET net30 = 1, net30HeldAt = NULL, net30ConfirmHash = '',
+        termsDays = COALESCE(termsDays, (SELECT c.termsDays FROM customers c WHERE c.id = orders.customerId))
+      WHERE orderId = ? AND net30HeldAt IS NOT NULL AND voidedAt IS NULL${hash != null ? " AND net30ConfirmHash = ?" : ""}`)
+      .bind(...[String(orderId || "")].concat(hash != null ? [String(hash)] : [])).run();
+  } catch (e) { if (noNet30HoldYet_(e)) return { error: NET30_HOLD_NOT_READY_ }; throw e; }
+  return tookRow_(r) ? { ok: true } : { already: true };
+}
+// Refuses a held order's Net 30: the hold, any link and the PO typed with it are cleared, and the order is an ordinary
+// unpaid order (its work waits for payment, as any unpaid order's does). { ok } or { already } (not held) or { error }.
+export async function refuseNet30Hold(db, orderId) {
+  let r;
+  try {
+    r = await db.prepare(`UPDATE orders SET net30HeldAt = NULL, net30ConfirmHash = '', net30ConfirmSentAt = NULL, poNumber = '', poTypedAt = NULL,
+        paymentMethod = CASE WHEN paymentMethod = 'Net 30' THEN '' ELSE paymentMethod END
+      WHERE orderId = ? AND net30HeldAt IS NOT NULL AND net30 = 0`).bind(String(orderId || "")).run();
+  } catch (e) { if (noNet30HoldYet_(e)) return { error: NET30_HOLD_NOT_READY_ }; throw e; }
+  return tookRow_(r) ? { ok: true } : { already: true };
+}
 // The first time an invoice went out (orders.invoicedAt): set once, never moved by a resend. Safe before 0121.
 export async function markInvoiced_(db, orderId, at = new Date().toISOString()) {
   await db.prepare("UPDATE orders SET invoicedAt = ? WHERE orderId = ? AND invoicedAt IS NULL").bind(at, String(orderId || "")).run()
@@ -14604,6 +14700,15 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   // Net 30 (migrations/0121), named only when it is: order.net30, order.termsDays (else the customer's own days, else
   // the default), order.poNumber — accepted at once when staff typed it (order.poAcceptedBy, the default), only noted
   // when the customer did (order.poTypedByCustomer: it waits for Accept PO). The caller checked Net 30 is allowed.
+  // Held for Net 30 (migrations/0128): asked for at checkout, not on terms until confirmed (net30 stays 0). The PO the
+  // customer typed is kept, noted as theirs, for when it is.
+  if (order.net30Held && !order.net30) {
+    const po = String(order.poNumber == null ? "" : order.poNumber).trim();
+    if (po.length > 60) throw pricingError_("A PO number can be at most 60 characters.");
+    const at = order.placedAt || new Date().toISOString();
+    extraCols.push("net30HeldAt"); extraBinds.push(at);
+    if (po) { extraCols.push("poNumber", "poTypedAt"); extraBinds.push(po, at); }
+  }
   if (order.net30) {
     let days = order.termsDays == null || order.termsDays === "" ? null : Number(order.termsDays);
     if (days != null && !(Number.isInteger(days) && days >= 1 && days <= 365)) throw pricingError_("The terms' days must be a whole number from 1 to 365.");
@@ -18580,6 +18685,9 @@ function parseOrder_(row, items, payments, labels) {
     // invoicedAt, poStatus ("" | "PO needed" | "PO to check" | "accepted") and termsDueDate ("" = not known yet). The
     // loaders work termsDueDate out again with the saved terms (here: the defaults).
     ...orderTermsFields_(row, null),
+    // Asked for Net 30 at checkout and held until confirmed (migrations/0128): when, and when a confirm link was emailed.
+    net30HeldAt: row.net30HeldAt || "",
+    net30ConfirmSentAt: row.net30HeldAt ? row.net30ConfirmSentAt || "" : "",
     discountAmount,
     discountNote: row.discountNote || "",
     discountCode: "",   // the codes it used (migrations/0115), joined with ", ", filled in by the loaders; "" = none, or given back

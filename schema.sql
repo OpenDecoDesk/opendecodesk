@@ -336,8 +336,14 @@ CREATE TABLE IF NOT EXISTS orders (
   -- migrations/0123: the "Ready for pickup" stage (a pickup order) and when its email was last sent.
   , readyForPickupAt    TEXT
   , readyEmailAt        TEXT
+  -- migrations/0128: a storefront order that asked for Net 30, held until it is confirmed (by the customer's emailed
+  -- link or by staff). net30ConfirmHash = SHA-256 of the one-time link's secret ('' = none / used).
+  , net30HeldAt         TEXT
+  , net30ConfirmHash    TEXT NOT NULL DEFAULT ''
+  , net30ConfirmSentAt  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_orders_net30 ON orders(net30) WHERE net30 = 1;
+CREATE INDEX IF NOT EXISTS idx_orders_net30_held ON orders(net30HeldAt) WHERE net30HeldAt IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS order_items (
   id                      INTEGER PRIMARY KEY AUTOINCREMENT,

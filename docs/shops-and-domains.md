@@ -955,14 +955,25 @@ gift card before they pay the balance.
 ## Net 30 at checkout
 
 With **Net 30 (with a PO)** ticked in Global settings → Payment methods (and not turned off in the shop's
-own), a customer whose record has **Allow Net 30** ticked can pay by invoice. Once the email is typed
-(and again when it changes) the checkout asks the server; only for such a customer does **Net 30 (pay by
-invoice)** appear among the payment choices, with an optional **PO number** box ("Your PO number, if you
-have it — you can add it later from your invoice"). Everyone else sees the usual choices: the answer
-never says whether an email belongs to a customer, and the checks are rate-limited. Net 30 skips the card
-step, and the thank-you page says "We'll send an invoice; payment is due within N days." The server checks
-again when the order is placed and, if it no longer applies, refuses it: "Net 30 isn't available for this
-order."
+own), the checkout offers **Net 30 (approved accounts — we'll confirm by email)** to everyone, with an
+optional **PO number** box ("Your PO number, if you have it — you can add it later from your invoice").
+Nothing is checked as the email is typed, so the checkout can't be used to find out whose address is on an
+approved account. Net 30 skips the card step.
+
+**Held until confirmed.** Anyone can type someone else's email, so a Net 30 order from the storefront is
+saved **held**: it is not on Net 30 yet, nothing is made, and it waits like any unpaid order (the order
+shows **Net 30 — awaiting confirmation**, and **Confirm Net 30…**). The thank-you page and the order
+email say the same thing for every address: Net 30 is for approved accounts and is confirmed first. Then:
+
+- If the email belongs to a customer whose record has **Allow Net 30** ticked and email is set up, the
+  address on that record gets **Please confirm your Net 30 order** with a one-time link (`/?net30confirm=…`
+  on the shop's address). The link opens a page with a **Confirm the order** button; only the button
+  confirms (mail scanners open links). It works once, for 7 days, and only while the customer is still
+  allowed Net 30 and the shop still takes it. Confirmed, the order is on Net 30 with the customer's days.
+- Otherwise (an unknown email, a customer without Net 30, email not set up, the desktop edition) no link
+  is sent. Staff with **Net 30 terms** permission open **Confirm Net 30…** on the order and either
+  **Confirm Net 30** (after checking with the customer by a phone number or address you already have) or
+  **Refuse Net 30**, which leaves an ordinary unpaid order. Both are recorded in the audit log.
 
 A PO typed at checkout waits for staff to accept it ([operations.md](operations.md#net-30-terms-and-pos)).
 The customer's invoice page shows "Net 30 — PO 1001 — due Dec 31, 2026", or, with no PO yet, "PO needed:

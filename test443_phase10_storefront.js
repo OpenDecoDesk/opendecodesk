@@ -228,11 +228,12 @@ const txt = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : null;
 
     // A gated answer says locked, but the shop is open to this visitor again: nothing changes.
     const gets = p.catalogGets();
-    p.over = async (u, b) => (b && b.action === "checkNet30") ? LOCKED() : null;
-    const n30 = await w.eval("askNet30_('club', 'pat@example.com')");
+    // (The checkout no longer asks checkNet30 per email — migrations/0128 — so a discount-code check stands in here.)
+    p.over = async (u, b) => (b && b.action === "checkDiscountCode") ? LOCKED() : null;
+    const n30 = await w.eval("askDiscountCode_('SAVE10', [])");
     await wait(() => p.catalogGets() > gets); await pause(60);
     p.over = null;
-    ok("checkNet30 answered locked: the answer is no Net 30, and the check runs (the catalog is asked once)", n30.ok === false && p.catalogGets() === gets + 1 &&
+    ok("a code check answered locked: the answer is no, and the check runs (the catalog is asked once)", n30.ok === false && p.catalogGets() === gets + 1 &&
       JSON.stringify(w.__relock.pop()) === JSON.stringify([403, "locked", true]));
     ok("…the shop turns out to be open to this visitor: it stays as it was", !!$("ticketPanel") && !$("shopLockedForm"));
 

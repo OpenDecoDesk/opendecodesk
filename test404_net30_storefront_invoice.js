@@ -1,19 +1,18 @@
-// Net 30 with a PO on the customer's side (phase 7, migrations/0121):
-//   1. functions/api/orders.js "checkNet30": { ok: true, termsDays } for a live customer whose record allows Net 30, at a
-//      shop that takes it (Global settings and the shop's own Payment methods); exactly { ok: false } for everything else
-//      (an unknown email, a customer not allowed, archived or merged, Net 30 off for every shop or for this one, the
-//      Storefront off, a shop that isn't published, odd input), so the answer never says whether an email is a
-//      customer's; its rate-limit bucket (net30_check, 10 a minute); the hosts it answers on; a database before 0121.
-//   2. The storefront order with paymentMethod "Net 30": checked again as the order is placed (refused with "Net 30 isn't
-//      available for this order." and nothing saved), saved on Net 30 with the customer's own days and the PO as typed
-//      (noted, not accepted: "PO to check"), not cleared for work, not paid; the answer's net30 and termsDays.
+// Net 30 with a PO on the customer's side (phase 7, migrations/0121; held until confirmed, migrations/0128):
+//   1. functions/api/orders.js "checkNet30": { ok: true } at a shop that takes Net 30 (Global settings and the shop's own
+//      Payment methods, the Storefront on, published), { ok: false } otherwise — and never anything about the email: an
+//      approved customer's, an unknown one and odd input all get the same answer, and the customer records aren't read.
+//      Its rate-limit bucket (net30_check, 10 a minute); the hosts it answers on.
+//   2. The storefront order with paymentMethod "Net 30": refused only when the shop doesn't take it (or the database is
+//      before 0128); otherwise saved HELD (net30HeldAt), not on Net 30, with the PO as typed — the same answer for every
+//      email — and on Net 30 with the customer's days once staff confirm it (test499 covers the hold and the link).
 //   3. functions/api/invoice.js: the terms on the invoice (the PO, the due date worked out when read in the business's
 //      time zone, or what the days count from), the PO box only for a Net 30 order with no PO, and "setInvoicePo": its
 //      rate limit (invoice_po, 10), only that invoice's order, refused once a PO is accepted or the order is paid,
 //      typed and never accepted, audited.
-//   4. public/storefront.js in jsdom: checkNet30 asked only where it may say yes, 700 ms after typing stops and at once
-//      when the field changes; the "Net 30 (pay by invoice)" choice, its PO box and hint; the order sent; the thank-you
-//      text; and the invoice page's Terms block, PO box and its thanks, against the real invoice.js.
+//   4. public/storefront.js in jsdom: Net 30 offered wherever the shop takes it ("Net 30 (approved accounts — we'll
+//      confirm by email)"), nothing asked per email; its PO box and hint; the order sent; the thank-you text; and the
+//      invoice page's Terms block, PO box and its thanks, against the real invoice.js.
 // Real SQL (sql.js) under the real db.js, email.js, orders.js and invoice.js. "Today" never matters: every date the
 // checks read is set on the order, and the business time zone is America/Denver (so a UTC day would show wrong).
 // Invented shops, people and PO numbers only.
@@ -140,53 +139,41 @@ const harness = (d1) => {
   const NO = { status: "ok", ok: false };
 
   // =================================================================================================================
-  console.log("=== checkNet30: what the checkout is told about an email ===");
+  console.log("=== checkNet30: what the checkout is told — about the shop, never about an email (migrations/0128) ===");
   // =================================================================================================================
+  const YES = { status: "ok", ok: true };
   globalThis.__rl404 = [];
   r = await net30("pat@example.com");
-  ok("a live customer allowed Net 30 with their own 45 days, at a shop that takes it: 200 { status ok, ok true, termsDays 45 }",
-    r.status === 200 && same(r.body, { status: "ok", ok: true, termsDays: 45 }));
+  ok("a shop that takes Net 30: 200 exactly { status ok, ok true } — no days, nothing about the customer", r.status === 200 && same(r.body, YES));
   ok("the check is counted in its own rate-limit bucket, net30_check, at 10 a minute", globalThis.__rl404.join(" ") === "net30_check/10");
-  r = await net30("  PAT@Example.COM ");
-  ok("the email in another case and with spaces around it is the same customer", same(r.body, { status: "ok", ok: true, termsDays: 45 }));
-  r = await net30("sam@example.com");
-  ok("a customer allowed Net 30 without days of their own: the usual 30 days (Global settings → Net 30 terms)", same(r.body, { status: "ok", ok: true, termsDays: 30 }));
-  await A.setTerms(d1, { defaultDays: 20 });
-  r = await net30("sam@example.com");
-  ok("…the usual days changed to 20: 20, read fresh", same(r.body, { status: "ok", ok: true, termsDays: 20 }));
-  r = await using({ getTerms: () => { throw new Error("terms unreadable (test)"); } }, () => net30("sam@example.com"));
-  ok("…the terms unreadable: 30 days", same(r.body, { status: "ok", ok: true, termsDays: 30 }));
-  r = await using({ getTerms: async () => ({ defaultDays: 0, startsAt: "invoice" }) }, () => net30("sam@example.com"));
-  ok("…terms that give no days: 30 days", same(r.body, { status: "ok", ok: true, termsDays: 30 }));
-  await A.setTerms(d1, { defaultDays: 30 });
-
-  const noes = {};
-  noes.unknown = await net30("nobody@example.com");
-  noes.notAllowed = await net30("lee@example.com");
-  noes.archived = await net30("old@example.com");
-  noes.merged = await net30("gone@example.com");
-  noes.notEmail = await net30("pat at example.com");
-  noes.long = await net30("p".repeat(195) + "@example.com");
-  noes.tooLong = await net30("p".repeat(250) + "@example.com");
-  noes.numberEmail = await net30(12345);
-  noes.noEmail = await net30(undefined);
-  ok("an unknown email: exactly { status ok, ok false } (200), no days", noes.unknown.status === 200 && same(noes.unknown.body, NO));
-  ok("…a customer not allowed Net 30, an archived one and a merged one: the very same answer", [noes.notAllowed, noes.archived, noes.merged].every(x => x.status === 200 && same(x.body, NO)));
-  ok("…an address that isn't an email, one over 200 or over 254 characters, a number, or none: the same", [noes.notEmail, noes.long, noes.tooLong, noes.numberEmail, noes.noEmail].every(x => x.status === 200 && same(x.body, NO)));
+  const answers = {};
+  for (const e of ["pat@example.com", "  PAT@Example.COM ", "sam@example.com", "nobody@example.com", "lee@example.com", "old@example.com", "gone@example.com",
+    "pat at example.com", "p".repeat(250) + "@example.com", 12345, undefined]) answers[String(e)] = await net30(e);
+  ok("an approved customer, an unknown email, one not allowed, archived, merged, not an email, too long, a number or none: the very same answer",
+    Object.values(answers).every(x => x.status === 200 && same(x.body, YES)));
+  {
+    // The customer table is never read: a lookup that would fail changes nothing.
+    const saved = H.E.DB;
+    let looked = 0;
+    H.E.DB = new Proxy(d1, { get(t, k) {
+      if (k === "prepare") return (sql) => { if (/FROM customers/.test(sql)) { looked++; return { bind: () => ({ first: async () => { throw new Error("D1_ERROR: disk I/O (test)"); } }) }; } return t.prepare(sql); };
+      const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } });
+    const x = await quietly(async () => { try { return await net30("pat@example.com"); } finally { H.E.DB = saved; } });
+    ok("…the customer records are never looked at (a failing lookup isn't even reached)", same(x.v.body, YES) && looked === 0);
+  }
   r = await net30("pat@example.com", { orgId: "beta" });
-  ok("on a shop's own address the shop is the address's: an orgId for another shop in the request changes nothing", same(r.body, { status: "ok", ok: true, termsDays: 45 }));
-  r = await net30("pat@example.com", { orgId: "acme" }, shopOrigin("beta"));
-  ok("…and the other shop answers for itself (it takes Net 30 too)", same(r.body, { status: "ok", ok: true, termsDays: 45 }));
+  ok("on a shop's own address the shop is the address's: an orgId for another shop in the request changes nothing", same(r.body, YES));
   await setShopPayments("beta", { card: true, net30: false });
-  r = await net30("pat@example.com", {}, shopOrigin("beta"));
+  const offPat = await net30("pat@example.com", {}, shopOrigin("beta")), offNobody = await net30("nobody@example.com", {}, shopOrigin("beta"));
   const rAcme = await net30("pat@example.com");
-  ok("a shop that switched Net 30 off for itself: { ok false } there, while the other shop still says yes", same(r.body, NO) && same(rAcme.body, { status: "ok", ok: true, termsDays: 45 }));
+  ok("a shop that switched Net 30 off for itself: { ok false } there for everyone, while the other shop still says yes",
+    same(offPat.body, NO) && same(offNobody.body, NO) && same(rAcme.body, YES));
   await setShopPayments("beta", { card: true });
   r = await net30("pat@example.com", {}, shopOrigin("beta"));
-  ok("…a shop's payment list that doesn't mention Net 30 leaves it on", same(r.body, { status: "ok", ok: true, termsDays: 45 }));
+  ok("…a shop's payment list that doesn't mention Net 30 leaves it on", same(r.body, YES));
   setGlobalPayments({ ...ALL_ON, net30: false });
   r = await net30("pat@example.com");
-  ok("Net 30 unticked in Global settings: { ok false } for the very customer who has it", same(r.body, NO));
+  ok("Net 30 unticked in Global settings: { ok false }", same(r.body, NO));
   setGlobalPayments({ card: true, check: true });
   r = await net30("pat@example.com");
   ok("…Global settings that don't mention Net 30: off (it starts off, like pay on delivery)", same(r.body, NO));
@@ -202,21 +189,12 @@ const harness = (d1) => {
   ok("a shop that isn't published: { ok false }", same(r.body, NO));
   r = await using({ getPublishedOrg: () => { throw new Error("shop unreadable (test)"); } }, () => net30("pat@example.com"));
   ok("the shop can't be read: { ok false }, no error page", r.status === 200 && same(r.body, NO));
-  {
-    // The customer lookup is the one that fails: the handler's database is swapped for one call.
-    const saved = H.E.DB;
-    H.E.DB = new Proxy(d1, { get(t, k) {
-      if (k === "prepare") return (sql) => /allowNet30 = 1/.test(sql) ? { bind: () => ({ first: async () => { throw new Error("D1_ERROR: disk I/O (test)"); } }) } : t.prepare(sql);
-      const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } });
-    const x = await quietly(async () => { try { return await net30("pat@example.com"); } finally { H.E.DB = saved; } });
-    ok("the customer lookup failing: { ok false }, logged as \"Net 30 customer check failed\"", same(x.v.body, NO) && x.logged.some(l => /Net 30 customer check failed/.test(l) && /disk I\/O/.test(l)));
-  }
   const rOrg1 = await net30("pat@example.com", { orgId: 42 }, "http://localhost:8788");
   const rOrg2 = await net30("pat@example.com", { orgId: "" }, "http://localhost:8788");
   const rOrg3 = await net30("pat@example.com", { orgId: "a".repeat(101) }, "http://localhost:8788");
   const rOrg4 = await net30("pat@example.com", { orgId: "nosuchshop" }, "http://localhost:8788");
-  const rLocal = await net30("pat@example.com", { orgId: "acme" }, "http://localhost:8788");
-  ok("on localhost (a developer's machine) the shop comes from the request: acme says yes", same(rLocal.body, { status: "ok", ok: true, termsDays: 45 }));
+  const rLocal = await net30("nobody@example.com", { orgId: "acme" }, "http://localhost:8788");
+  ok("on localhost (a developer's machine) the shop comes from the request: acme says yes", same(rLocal.body, YES));
   ok("…an orgId that is a number, empty, over 100 characters or no shop at all: { ok false }", [rOrg1, rOrg2, rOrg3, rOrg4].every(x => x.status === 200 && same(x.body, NO)));
   r = await net30("pat@example.com", {}, "https://" + ROOT);
   ok("the bare domain: 403 \"Orders are placed from a shop's own page.\"", r.status === 403 && r.body.message === "Orders are placed from a shop's own page.");
@@ -228,57 +206,51 @@ const harness = (d1) => {
   globalThis.__rlBlock404 = "net30_check";
   r = await net30("pat@example.com");
   globalThis.__rlBlock404 = "";
-  ok("too many checks from one address: the rate limiter's 429 and no days", r.status === 429 && r.body.status === "error" && !("termsDays" in r.body) && !("ok" in r.body));
-  globalThis.__rlBlock404 = "net30_check";
-  r = await net30("nobody@example.com", { orgId: 7 });
-  globalThis.__rlBlock404 = "";
-  ok("…the limit comes before anything is looked at, an odd request included", r.status === 429);
+  ok("too many checks from one address: the rate limiter's 429", r.status === 429 && r.body.status === "error" && !("ok" in r.body));
   {
-    const old = await newDb("0121");
+    const old = await newDb("0128");
     old.q("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('enabledPayments', ?)", JSON.stringify(ALL_ON));
-    old.q("INSERT INTO customers (name, email, createdAt, updatedAt) VALUES ('Pat Example', 'pat@example.com', 't', 't')");
-    await A.publishShop(old, "acme");
+    old.q("INSERT INTO customers (name, email, createdAt, updatedAt, allowNet30) VALUES ('Pat Example', 'pat@example.com', 't', 't', 1)");
     const Hold = harness(old);
-    const x = await quietly(() => Hold.net30("pat@example.com"));
-    ok("a database before migrations/0121 (no allowNet30): { ok false }, and nothing logged", same(x.v.body, NO) && !x.logged.some(l => /Net 30/.test(l)));
     await Hold.admin({ action: "createProduct", productId: "mug", type: "other", name: "Club Mug", pricingMode: "flat", flatPrice: 10, visible: true, weightOz: 10, noDesignNeeded: true });
     await A.publishShop(old, "acme");
     const y = await quietly(() => Hold.shop("pat@example.com", "Net 30", { orderId: "OLD-1" }));
-    ok("…and an order on Net 30 there: 400 \"Net 30 isn't available for this order.\", nothing saved",
+    ok("a database before migrations/0128 (no hold columns): an order on Net 30 is refused, 400 \"Net 30 isn't available for this order.\", nothing saved",
       y.v.status === 400 && y.v.body.message === "Net 30 isn't available for this order." && old.q("SELECT count(*) AS n FROM orders")[0].n === 0);
   }
 
   // =================================================================================================================
-  console.log("\n=== The storefront order on Net 30 ===");
+  console.log("\n=== The storefront order on Net 30: held until it is confirmed ===");
   // =================================================================================================================
   const orderCount = () => q1("SELECT count(*) AS n FROM orders").n;
-  const row = (id) => q1("SELECT paymentMethod, paid, net30, termsDays, poNumber, poTypedAt, poAcceptedAt, poAcceptedBy, placedAt, customerId FROM orders WHERE orderId = ?", id);
+  const row = (id) => q1("SELECT paymentMethod, paid, net30, termsDays, poNumber, poTypedAt, poAcceptedAt, poAcceptedBy, placedAt, customerId, net30HeldAt FROM orders WHERE orderId = ?", id);
+  const confirm = async (x) => { const c = await admin({ action: "confirmNet30Hold", orderId: x.orderId }); if (c.status !== 200) throw new Error("confirm " + JSON.stringify(c)); return x; };
+  const HELD = (b) => b && b.status === "ok" && b.net30 === true && b.net30Held === true && !("termsDays" in b);
   const P1 = await shop("pat@example.com", "Net 30", { poNumber: "PO-1001" });
-  ok("pat (allowed, 45 days) orders on Net 30 with PO-1001: 200 ok, the answer says net30 true and 45 days",
-    P1.status === 200 && P1.body.status === "ok" && P1.body.net30 === true && P1.body.termsDays === 45);
+  ok("pat (allowed, 45 days) orders on Net 30 with PO-1001: 200 ok, net30 and net30Held true, and no days in the answer", P1.status === 200 && HELD(P1.body));
   let o = row(P1.orderId);
-  ok("…saved as paymentMethod \"Net 30\", on Net 30 (net30 1) with the customer's 45 days, linked to that customer",
-    o.paymentMethod === "Net 30" && o.net30 === 1 && o.termsDays === 45 && o.customerId === PAT);
-  ok("…the PO as typed, noted when the order was placed (poTypedAt), and not accepted", o.poNumber === "PO-1001" && o.poTypedAt === o.placedAt && o.poAcceptedAt === null && o.poAcceptedBy === "");
-  ok("…not paid", o.paid === 0);
+  ok("…saved as paymentMethod \"Net 30\" but NOT on Net 30 (net30 0), held since it was placed, linked to that customer",
+    o.paymentMethod === "Net 30" && o.net30 === 0 && o.net30HeldAt === o.placedAt && o.customerId === PAT && o.termsDays === null);
+  ok("…the PO as typed, noted as the customer's, not accepted", o.poNumber === "PO-1001" && o.poTypedAt === o.placedAt && o.poAcceptedAt === null);
   let full = await A.getOrderById(d1, P1.orderId);
-  ok("…read back: \"PO to check\", not cleared for work (net30Cleared and workCleared false, paidForWork false)",
-    full.poStatus === "PO to check" && A.net30Cleared(full) === false && A.workCleared(full) === false && full.paidForWork === false);
-  const S1 = await shop("sam@example.com", "Net 30");
+  ok("…read back: held (net30HeldAt), not cleared for work, not paid", !!full.net30HeldAt && A.net30Cleared(full) === false && A.workCleared(full) === false && o.paid === 0);
+  await confirm(P1);
+  o = row(P1.orderId);
+  full = await A.getOrderById(d1, P1.orderId);
+  ok("staff confirm it: on Net 30 with the customer's 45 days, no longer held, the PO still waiting (\"PO to check\")",
+    o.net30 === 1 && o.termsDays === 45 && o.net30HeldAt === null && o.poNumber === "PO-1001" && o.poAcceptedAt === null && full.poStatus === "PO to check" && A.net30Cleared(full) === false);
+  const S1 = await confirm(await shop("sam@example.com", "Net 30"));
   o = row(S1.orderId);
-  ok("sam (allowed, the usual days) with no PO: 200, net30 true and the usual 30 days in the answer", S1.status === 200 && S1.body.net30 === true && S1.body.termsDays === 30);
-  ok("…saved on Net 30 with no days of its own (the usual applies) and no PO", o.net30 === 1 && o.termsDays === null && o.poNumber === "" && o.poTypedAt === null && o.poAcceptedAt === null);
+  ok("sam (allowed, the usual days) with no PO, confirmed: on Net 30 with no days of its own and no PO", S1.status === 200 && HELD(S1.body) && o.net30 === 1 && o.termsDays === null && o.poNumber === "" && o.poTypedAt === null);
   ok("…read back: \"PO needed\"", (await A.getOrderById(d1, S1.orderId)).poStatus === "PO needed");
   const S2 = await shop(" SAM@EXAMPLE.COM ", " Net 30 ", { poNumber: "  PO\u0007-55\n " });
   o = row(S2.orderId);
-  ok("\" Net 30 \" with spaces, the email in capitals: still Net 30, saved as \"Net 30\"", S2.status === 200 && o.paymentMethod === "Net 30" && o.net30 === 1);
+  ok("\" Net 30 \" with spaces, the email in capitals: still held for Net 30, saved as \"Net 30\"", S2.status === 200 && o.paymentMethod === "Net 30" && !!o.net30HeldAt);
   ok("…control characters in the PO become a space and it is trimmed: \"PO -55\"", o.poNumber === "PO -55");
   const S3 = await shop("sam@example.com", "Net 30", { poNumber: null });
   ok("a PO of null: no PO", S3.status === 200 && row(S3.orderId).poNumber === "");
   const S4 = await shop("sam@example.com", "Net 30", { poNumber: "P".repeat(60) });
   ok("a PO of exactly 60 characters is kept", S4.status === 200 && row(S4.orderId).poNumber === "P".repeat(60));
-  r = await using({ getTerms: () => { throw new Error("terms unreadable (test)"); } }, () => shop("sam@example.com", "Net 30"));
-  ok("the terms unreadable as sam orders: the answer says 30 days", r.status === 200 && r.body.termsDays === 30);
 
   let before = orderCount();
   const refusals = {
@@ -289,20 +261,26 @@ const harness = (d1) => {
   ok("a PO that isn't text: 400 \"That PO number isn't valid.\"", refusals.number.status === 400 && refusals.number.body.message === "That PO number isn't valid.");
   const NA = "Net 30 isn't available for this order.";
   const naFor = async (contact, extra) => { const x = await shop(contact, "Net 30", extra); return x.status === 400 && x.body.status === "error" && x.body.message === NA; };
-  ok("a customer not allowed Net 30: 400 \"Net 30 isn't available for this order.\"", await naFor("lee@example.com"));
-  ok("…an unknown email, an archived customer and a merged one: the same sentence", (await naFor("nobody@example.com")) && (await naFor("old@example.com")) && (await naFor("gone@example.com")));
   await setShopPayments("acme", { card: true, check: true, net30: false });
   const shopOff = await naFor("pat@example.com");
   await setShopPayments("acme", null);
   setGlobalPayments({ ...ALL_ON, net30: false });
   const globalOff = await naFor("pat@example.com", { poNumber: "PO-1" });
   setGlobalPayments(ALL_ON);
-  ok("…Net 30 off for this shop, or for every shop: the same sentence, whatever the checkout was told earlier", shopOff && globalOff);
+  ok("Net 30 off for this shop, or for every shop: 400 \"Net 30 isn't available for this order.\"", shopOff && globalOff);
   ok("…and none of these refusals saved an order", orderCount() === before);
+  // Unknown, not-allowed, archived and merged emails: the very same answer as an approved customer's — and held.
+  const others = {};
+  for (const e of ["nobody@example.com", "lee@example.com", "old@example.com", "gone@example.com"]) others[e] = await shop(e, "Net 30");
+  ok("an unknown email, a customer not allowed Net 30, an archived one and a merged one: 200 with exactly the same answer fields as pat's",
+    Object.values(others).every(x => x.status === 200 && HELD(x.body) && same(Object.keys(x.body).sort(), Object.keys(P1.body).sort())));
+  ok("…each saved held, not on Net 30", Object.values(others).every(x => { const r0 = row(x.orderId); return r0.net30 === 0 && !!r0.net30HeldAt; }));
   const C1 = await shop("pat@example.com", "Check", { poNumber: "PO-9" });
   o = row(C1.orderId);
-  ok("pat paying by Check with a PO in the request: an ordinary order (not Net 30, no PO), no net30 or termsDays in the answer",
-    C1.status === 200 && o.net30 === 0 && o.poNumber === "" && o.termsDays === null && !("net30" in C1.body) && !("termsDays" in C1.body));
+  ok("pat paying by Check with a PO in the request: an ordinary order (not Net 30, not held, no PO), no net30 in the answer",
+    C1.status === 200 && o.net30 === 0 && o.net30HeldAt === null && o.poNumber === "" && o.termsDays === null && !("net30" in C1.body) && !("termsDays" in C1.body));
+  // Later sections want orders on Net 30: placed and confirmed by staff.
+  const shopOn = async (...a) => { const x = await shop(...a); if (x.status === 200 && x.body && x.body.net30Held) await confirm(x); return x; };
 
   // =================================================================================================================
   console.log("\n=== The invoice: the terms it shows ===");
@@ -408,7 +386,7 @@ const harness = (d1) => {
     r.status === 409 && r.body.message === "Your PO number has already been accepted." && row(S1.orderId).poNumber === "Q".repeat(60));
 
   // Pat's second order (45 days, no PO), for the remaining refusals.
-  const P2 = await shop("pat@example.com", "Net 30");
+  const P2 = await shopOn("pat@example.com", "Net 30");
   const TP2 = await invoiceOf(P2.orderId);
   r = await inv({ token: TP2, action: "setInvoicePo", poNumber: "PO-5005" }, { waitUntil: false });
   ok("a customer with their own 45 days types a PO: the 45 days stay on the order", r.status === 200 && row(P2.orderId).termsDays === 45 && row(P2.orderId).poNumber === "PO-5005");
@@ -426,7 +404,7 @@ const harness = (d1) => {
     rErr.status === 409 && rErr.body.message === "This order is voided." && rReason.body.message === "Not now." && rMsg.body.message === "Later.");
   ok("…a refusal without words: \"We couldn't save your PO number.\"", rBare.status === 409 && rBare.body.message === "We couldn't save your PO number.");
   ok("…and no audit row for any refusal (only PO-5005's: PO-5006's write failed)", same(q("SELECT detail FROM audit_log WHERE orderId = ? AND action = 'order.invoice_po_typed'", P2.orderId).map(x => JSON.parse(x.detail).poNumber.to), ["PO-5005"]));
-  const P3 = await shop("pat@example.com", "Net 30");
+  const P3 = await shopOn("pat@example.com", "Net 30");
   const TP3 = await invoiceOf(P3.orderId);
   r = await admin({ action: "addPayment", orderId: P3.orderId, amount: 20, method: "check" });
   ok("(pat's third order paid in full by check)", r.status === 200 && q1("SELECT paid FROM orders WHERE orderId = ?", P3.orderId).paid === 1);
@@ -443,12 +421,14 @@ const harness = (d1) => {
 
 
   // =================================================================================================================
-  console.log("\n=== The checkout page: Net 30 for the email typed (public/storefront.js, with a stand-in server) ===");
+  console.log("\n=== The checkout page: Net 30 offered by the shop, never per email (public/storefront.js, with a stand-in server) ===");
   // =================================================================================================================
   const baseCatalog = { name: "Example Club", eyebrow: "", accent: "#123456", ready: true, desc: "", designImages: { shirt: "", cap: "", detail: "" },
     enabledPayments: ["Card", "Check"], salesTaxRate: 0, discountCodes: false, graphics: [], net30Offered: true,
     products: [{ id: "tee", type: "shirt", name: "Club Tee", sub: "", images: [], features: [], flatPrice: 20, personalizationPrice: null }] };
-  // server.net30(body) → { status, body } (or a Promise); server.order(body) → { status, body }; server.throws(body) → true to fail the fetch.
+  const LABEL = "Net 30 (approved accounts — we'll confirm by email)";
+  const THANKS = "Your order is in — there's nothing to pay now. Net 30 is for approved accounts, so we confirm it first: if this email is on an approved account, we'll email you a link to confirm the order, and we'll start once it's confirmed. Otherwise we'll be in touch about payment.";
+  // server.order(body) → { status, body }.
   const page = async ({ catalog = {}, preview = false, server = {} } = {}) => {
     const calls = [];
     const vc = new VirtualConsole();
@@ -460,11 +440,10 @@ const harness = (d1) => {
         win.fetch = async (u, opts) => {
           const url = String(u), body = opts && opts.body ? JSON.parse(opts.body) : null;
           calls.push({ url, body });
-          if (server.throws && server.throws(body)) throw new TypeError("Failed to fetch");
           let r = { status: 200, body: {} };
           if (url.startsWith("/api/catalog")) r = { status: 200, body: answer };
-          else if (url.startsWith("/api/orders") && body && body.action === "checkNet30") r = await (server.net30 ? server.net30(body) : { status: 200, body: { status: "ok", ok: true, termsDays: 45 } });
-          else if (url.startsWith("/api/orders")) r = await (server.order ? server.order(body) : { status: 200, body: { status: "ok", checkoutToken: "tok-1", emailOn: true, net30: true, termsDays: 45 } });
+          else if (url.startsWith("/api/orders") && body && body.action) r = { status: 200, body: { status: "ok", ok: true, termsDays: 45 } };
+          else if (url.startsWith("/api/orders")) r = await (server.order ? server.order(body) : { status: 200, body: { status: "ok", checkoutToken: "tok-1", emailOn: true, net30: true, net30Held: true } });
           const text = JSON.stringify(r.body);
           return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(text), text: async () => text, headers: { get: () => null } };
         };
@@ -476,54 +455,41 @@ const harness = (d1) => {
     d.querySelector('[data-action="add"][data-pid="tee"]').click();
     const type = (text) => { const i = $("custContact"); i.value = text; ev(i, "input"); };
     const leave = () => ev($("custContact"), "change");
-    const checks = () => calls.filter(x => x.body && x.body.action === "checkNet30");
+    const asked = () => calls.filter(x => x.body && x.body.action === "checkNet30");
     const orders = () => calls.filter(x => x.url.startsWith("/api/orders") && x.body && !x.body.action);
     const options = () => $("custPaymentMethod") ? [...$("custPaymentMethod").options].map(o => o.value + "=" + o.textContent) : null;
     const offered = () => !!d.querySelector('#custPaymentMethod option[value="Net 30"]');
     const choose = (m) => { $("custPaymentMethod").value = m; ev($("custPaymentMethod"), "change"); };
     const poType = (text) => { const i = $("custPoNumber"); i.value = text; ev(i, "input"); };
-    const status = () => { const s = $("statusRegion"); return s ? s.textContent : ""; };
     const place = async () => { $("custName").value = "Pat Example"; $("placeOrderBtn").click(); await pause(80); };
-    return { w, d, calls, ev, $, type, leave, checks, orders, options, offered, choose, poType, status, place };
+    return { w, d, calls, ev, $, type, leave, asked, orders, options, offered, choose, poType, place };
   };
 
   {
     let p = await page({ catalog: { net30Offered: false, enabledPayments: ["Card", "Check", "Net 30"] } });
     p.type("pat@example.com"); await pause(800); p.leave(); await pause(30);
-    ok("a shop where Net 30 can't be offered (net30Offered false): typing and leaving the email asks nothing", p.checks().length === 0);
-    ok("…and \"Net 30\" is never an option, even sent in the shop's payment list", same(p.options(), ["=How will you pay?", "Card=Credit / Debit Card", "Check=Check"]));
+    ok("a shop where Net 30 can't be offered (net30Offered false): \"Net 30\" is never an option, even sent in the shop's payment list", same(p.options(), ["=How will you pay?", "Card=Credit / Debit Card", "Check=Check"]));
     p = await page({ catalog: { net30Offered: "true" } });
-    p.type("pat@example.com"); await pause(800);
-    ok("…net30Offered anything but true itself (\"true\"): nothing asked", p.checks().length === 0);
+    ok("…net30Offered anything but true itself (\"true\"): not offered", !p.offered());
     p = await page({ preview: true });
-    p.type("pat@example.com"); await pause(800); p.leave(); await pause(30);
-    ok("a draft preview: nothing asked", p.checks().length === 0 && !p.offered());
+    ok("a draft preview: not offered", !p.offered());
   }
   {
     const p = await page();
-    p.type("pat@example.co");
-    await pause(300);
-    p.type("pat@example.com");
-    await pause(300);
-    ok("at a shop that may offer it: nothing asked while the customer is still typing", p.checks().length === 0);
-    await pause(600);
-    ok("…700 ms after the last key ONE question: { action checkNet30, orgId club, email pat@example.com }",
-      p.checks().length === 1 && p.checks()[0].url === "/api/orders" && same(p.checks()[0].body, { action: "checkNet30", orgId: "club", email: "pat@example.com" }));
-    ok("…the answer yes: \"Net 30 (pay by invoice)\" joins the shop's methods", same(p.options(), ["=How will you pay?", "Card=Credit / Debit Card", "Check=Check", "Net 30=Net 30 (pay by invoice)"]));
-    ok("…announced: \"Net 30 (pay by invoice) is available for this order.\"", p.status() === "Net 30 (pay by invoice) is available for this order.");
-    ok("…the email typed is kept through the redraw", p.$("custContact").value === "pat@example.com");
+    ok("at a shop that takes Net 30 it is offered before any email is typed: \"" + LABEL + "\"",
+      same(p.options(), ["=How will you pay?", "Card=Credit / Debit Card", "Check=Check", "Net 30=" + LABEL]));
+    p.type("pat@example.com"); await pause(800); p.leave(); await pause(30);
+    p.type("nobody@example.com"); await pause(800); p.leave(); await pause(30);
+    ok("…typing and leaving any email asks the server nothing (no checkNet30), and the option stays", p.asked().length === 0 && p.offered());
     const po = p.$("custPoNumber");
     ok("…a PO number box under it, hidden until Net 30 is chosen", !!po && p.$("net30PoWrap").hidden === true);
     ok("…it takes up to 60 characters, no autocomplete, \"PO number (optional)\", described by its hint",
       po.maxLength === 60 && po.getAttribute("autocomplete") === "off" && po.placeholder === "PO number (optional)" && po.getAttribute("aria-describedby") === "custPoHint" &&
       p.$("custPoHint").textContent === "Your PO number, if you have it — you can add it later from your invoice.");
-    p.leave(); await pause(30);
-    ok("leaving the field with the same address asks nothing more (the answer is in hand)", p.checks().length === 1);
-    p.type("  PAT@Example.com "); await pause(800);
-    ok("…nor the same address in other case or with spaces", p.checks().length === 1 && p.offered());
+    p.type("pat@example.com");
     p.choose("Net 30");
     ok("choosing Net 30: the PO box shows", p.$("net30PoWrap").hidden === false);
-    ok("…the hint: \"No payment now — we'll send you an invoice, due within 45 days.\"", p.$("paymentHint").textContent === "No payment now — we'll send you an invoice, due within 45 days.");
+    ok("…the hint says it's confirmed by email first, with no days", p.$("paymentHint").textContent === "No payment now. Net 30 is for approved accounts: we'll email the address on your account to confirm the order before we start, then send an invoice.");
     p.poType("  PO-1001 ");
     p.choose("Check");
     ok("switching to Check hides the PO box", p.$("net30PoWrap").hidden === true);
@@ -534,98 +500,31 @@ const harness = (d1) => {
     await p.place();
     const sent = p.orders()[0];
     ok("Place order sends paymentMethod \"Net 30\" and the PO trimmed (poNumber \"PO-1001\")", p.orders().length === 1 && sent.body.paymentMethod === "Net 30" && sent.body.poNumber === "PO-1001");
-    ok("…with no question asked again (the answer for this address is in hand), and no card step", p.checks().length === 1 && !p.calls.some(x => x.url.startsWith("/api/checkout")));
-    ok("…the thank-you page: \"Your order is in — there's nothing to pay now. We'll send an invoice; payment is due within 45 days. Your PO number PO-1001 is on the order; we'll confirm it.\"",
-      p.d.body.textContent.includes("Your order is in — there's nothing to pay now. We'll send an invoice; payment is due within 45 days. Your PO number PO-1001 is on the order; we'll confirm it."));
+    ok("…with nothing asked first, and no card step", p.asked().length === 0 && !p.calls.some(x => x.url.startsWith("/api/checkout")));
+    ok("…the thank-you page says it is confirmed first, the same words for every address, and names the PO",
+      p.d.body.textContent.includes(THANKS + " Your PO number PO-1001 is on the order."));
   }
   {
-    const p = await page({ server: { net30: () => ({ status: 200, body: { status: "ok", ok: true, termsDays: "soon" } }),
-      order: () => ({ status: 200, body: { status: "ok", checkoutToken: "tok-2", net30: true, termsDays: 60 } }) } });
-    p.type("sam@example.com"); p.leave(); await pause(40);
-    ok("leaving the field asks at once (no pause), and only once when the pause then ends", p.checks().length === 1 && p.offered());
-    await pause(750);
-    ok("…(still one question after the pause)", p.checks().length === 1);
-    p.choose("Net 30");
-    ok("an answer whose days aren't a whole number: the hint names no days, \"No payment now — we'll send you an invoice.\"", p.$("paymentHint").textContent === "No payment now — we'll send you an invoice.");
+    const p = await page({ server: { order: () => ({ status: 200, body: { status: "ok", checkoutToken: "tok-2", net30: true, net30Held: true } }) } });
+    p.type("sam@example.com"); p.choose("Net 30");
     p.poType("P".repeat(70));
     await p.place();
     ok("a blank-free PO longer than the box allows is cut to 60 characters", p.orders()[0].body.poNumber === "P".repeat(60));
-    ok("…the thank-you page takes the days from the server's answer (60): \"payment is due within 60 days\"", p.d.body.textContent.includes("payment is due within 60 days."));
   }
   {
-    const p = await page({ server: { net30: () => ({ status: 200, body: { status: "ok", ok: true } }), order: () => ({ status: 200, body: { status: "ok", checkoutToken: "tok-3" } }) } });
-    p.type("sam@example.com"); p.leave(); await pause(40);
-    p.choose("Net 30");
+    const p = await page({ server: { order: () => ({ status: 200, body: { status: "ok", checkoutToken: "tok-3" } }) } });
+    p.type("sam@example.com"); p.choose("Net 30");
     p.poType("   ");
     await p.place();
     ok("Net 30 with no PO typed (only spaces): no poNumber in the order sent", p.orders().length === 1 && !("poNumber" in p.orders()[0].body) && p.orders()[0].body.paymentMethod === "Net 30");
-    ok("…no days anywhere: \"payment is due within the terms on it. Add your PO number from your invoice when you have it.\"",
-      p.d.body.textContent.includes("We'll send an invoice; payment is due within the terms on it. Add your PO number from your invoice when you have it."));
+    ok("…the thank-you page: the confirm-first words, no PO sentence", p.d.body.textContent.includes(THANKS) && !/Your PO number \S+ is on the order/.test(p.d.body.textContent));
   }
   {
     const p = await page();
-    p.type("pat@example.com"); p.leave(); await pause(40);
+    p.type("pat@example.com");
     p.choose("Net 30"); p.poType("PO-9"); p.choose("Check");
     await p.place();
-    ok("Net 30 offered, a PO typed, then Check chosen: the order is a Check order with no poNumber", p.orders()[0].body.paymentMethod === "Check" && !("poNumber" in p.orders()[0].body));
-  }
-  {
-    const answers = { "pat@example.com": { status: "ok", ok: true, termsDays: 45 } };
-    const p = await page({ server: { net30: (b) => ({ status: 200, body: answers[b.email] || { status: "ok", ok: false } }) } });
-    p.type("lee@example.com"); p.leave(); await pause(40);
-    ok("the answer no: no Net 30 option, nothing announced about it", p.checks().length === 1 && !p.offered() && !/Net 30/.test(p.status()));
-    p.type("pat@example.com"); p.leave(); await pause(40);
-    ok("…another address that may: asked, and offered", p.checks().length === 2 && p.offered());
-    p.type("lee@example.com"); p.leave(); await pause(40);
-    ok("…back to the address that may not: asked again, and Net 30 is taken out of the select", p.checks().length === 3 && !p.offered());
-    p.type("pat@example.com"); p.leave(); await pause(40);
-    p.type("pat@"); p.leave(); await pause(40);
-    ok("…an address that isn't an email yet: not sent to the server, and Net 30 taken out", p.checks().length === 4 && !p.offered());
-    p.type("pat@example.com"); p.leave(); await pause(40); p.choose("Net 30");
-    p.type("lee@example.com"); p.leave(); await pause(40);
-    ok("…Net 30 chosen and then taken out: the select is back to \"How will you pay?\" and the PO box is gone", p.$("custPaymentMethod").value === "" && !p.$("custPoNumber") && !p.offered());
-    ok("…and the hint no longer promises an invoice: \"Choose how you'll pay — you'll see how to pay after you place the order.\"",
-      p.$("paymentHint").textContent === "Choose how you'll pay — you'll see how to pay after you place the order." && !/invoice/.test(p.$("paymentHint").textContent));
-  }
-  {
-    const answers = { "pat@example.com": { status: "ok", ok: true, termsDays: 45 } };
-    const p = await page({ server: { net30: (b) => ({ status: 200, body: answers[b.email] || { status: "ok", ok: false } }) } });
-    p.type("pat@example.com"); p.leave(); await pause(40);
-    p.choose("Net 30");
-    p.$("custContact").value = "lee@example.com";   // changed with no event (pasted and Place order clicked at once)
-    await p.place();
-    ok("Net 30 chosen, then the email changed to one that may not use it: Place order asks about the new address first",
-      p.checks().length === 2 && p.checks()[1].body.email === "lee@example.com");
-    ok("…and stops: \"Net 30 isn't available for this email address — please choose another way to pay.\", nothing sent, the select focused",
-      p.orders().length === 0 && p.$("checkoutMsg").textContent === "Net 30 isn't available for this email address — please choose another way to pay." && p.d.activeElement === p.$("custPaymentMethod"));
-  }
-  {
-    // Answers that arrive late, or not at all.
-    const pending = [];
-    const p = await page({ server: { net30: (b) => new Promise(res => pending.push({ email: b.email, res })), throws: (b) => b && b.email === "offline@example.com" } });
-    p.type("pat@example.com"); p.leave(); await pause(20);
-    p.type("sam@example.com"); p.leave(); await pause(20);
-    ok("two addresses asked about in turn: two questions in flight", p.checks().length === 2 && pending.length === 2);
-    pending[0].res({ status: 200, body: { status: "ok", ok: true, termsDays: 45 } }); await pause(30);
-    ok("…the reply for the address typed over is dropped (no Net 30 for sam on pat's answer)", !p.offered());
-    pending[1].res({ status: 200, body: { status: "ok", ok: false } }); await pause(30);
-    ok("…and the reply for the address in the box now decides: no", !p.offered());
-    p.type("offline@example.com"); p.leave(); await pause(30);
-    ok("no answer at all (the fetch fails): no Net 30", p.checks().length === 3 && !p.offered());
-    p.leave(); await pause(30);
-    ok("…and nothing remembered: leaving the field asks again", p.checks().length === 4);
-  }
-  {
-    const p = await page({ server: { net30: () => ({ status: 500, body: { status: "error", message: "D1_ERROR" } }) } });
-    p.type("pat@example.com"); p.leave(); await pause(30);
-    ok("a server error: no Net 30, and nothing shown about it", !p.offered() && !/D1_ERROR/.test(p.d.body.textContent));
-    p.leave(); await pause(30);
-    ok("…an answer that came back is remembered for that address (leaving the field again asks nothing)", p.checks().length === 1);
-  }
-  {
-    const p = await page({ server: { net30: () => ({ status: 200, body: "not an answer" }) } });
-    p.type("pat@example.com"); p.leave(); await pause(30);
-    ok("an answer that isn't the expected shape: no Net 30", p.checks().length === 1 && !p.offered());
+    ok("Net 30 chosen, a PO typed, then Check chosen: the order is a Check order with no poNumber", p.orders()[0].body.paymentMethod === "Check" && !("poNumber" in p.orders()[0].body));
   }
 
   // =================================================================================================================
@@ -662,7 +561,7 @@ const harness = (d1) => {
     const status = () => { const s = $("statusRegion"); return s ? s.textContent : ""; };
     return { w, d, $, terms, heading, posts, typePo, status };
   };
-  const S5 = await shop("sam@example.com", "Net 30");
+  const S5 = await shopOn("sam@example.com", "Net 30");
   const TS5 = await invoiceOf(S5.orderId);
   dated(S5.orderId, "2026-11-02T03:00:00.000Z", "2026-11-10T05:00:00.000Z");
   {
@@ -697,7 +596,7 @@ const harness = (d1) => {
     ok("accepted by the shop: just \"Net 30 — PO-7007 — due Dec 9, 2026\"", acc.terms() === "Net 30 — PO-7007 — due Dec 9, 2026");
   }
   {
-    const P6 = await shop("pat@example.com", "Net 30", { poNumber: "1001" });
+    const P6 = await shopOn("pat@example.com", "Net 30", { poNumber: "1001" });
     const T6 = await invoiceOf(P6.orderId);
     dated(P6.orderId, "2026-11-02T03:00:00.000Z", "2026-11-10T05:00:00.000Z");
     let p = await invPage(T6);
@@ -712,17 +611,17 @@ const harness = (d1) => {
     ok("paid in full: no Terms heading, the line \"Net 45 — PO 1001\" only", !p.heading().includes("Terms") && p.terms() === "Net 45 — PO 1001");
   }
   {
-    const P7 = await shop("pat@example.com", "Net 30");
+    const P7 = await shopOn("pat@example.com", "Net 30");
     const T7 = await invoiceOf(P7.orderId);
     await admin({ action: "addPayment", orderId: P7.orderId, amount: 20, method: "check" });
     let p = await invPage(T7);
     ok("paid in full with no PO: no terms line at all", p.terms() === null && !p.heading().includes("Terms"));
-    const C7 = await shop("pat@example.com", "Check");
+    const C7 = await shopOn("pat@example.com", "Check");
     p = await invPage(await invoiceOf(C7.orderId));
     ok("an invoice not on Net 30: no Terms", p.terms() === null && !p.heading().includes("Terms"));
   }
   {
-    const S8 = await shop("sam@example.com", "Net 30");
+    const S8 = await shopOn("sam@example.com", "Net 30");
     const T8 = await invoiceOf(S8.orderId);
     dated(S8.orderId, "2026-11-02T03:00:00.000Z", "2026-11-10T05:00:00.000Z");
     let p = await using({ getOrderById: async (real, ...a) => { const x = await real(...a); return x && { ...x, poAcceptedAt: "2026-11-03T00:00:00Z" }; } }, () => invPage(T8));
@@ -732,7 +631,7 @@ const harness = (d1) => {
     await admin({ action: "setOrderTerms", orderId: S8.orderId, poNumber: "PO-8008" });
     p.typePo("PO-8009"); p.$("invPoBtn").click(); await wait(() => !!p.$("invPoMsg") && !!p.$("invPoMsg").textContent);
     ok("a refusal (409): the server's sentence under the box, the text kept", p.$("invPoMsg").textContent === "Your PO is already on this order — contact us to change it." && p.$("invPo").value === "PO-8009" && !p.$("invPoBtn").disabled);
-    const S9 = await shop("sam@example.com", "Net 30");
+    const S9 = await shopOn("sam@example.com", "Net 30");
     const T9 = await invoiceOf(S9.orderId);
     p = await invPage(T9);
     globalThis.__rlBlock404 = "invoice_po";

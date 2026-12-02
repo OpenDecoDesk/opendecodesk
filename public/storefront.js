@@ -518,6 +518,8 @@ function render(){
   if(route.view === "invoice"){ renderInvoice(app, route.token, route.justPaid); return; }
   // The customer's quote page (?estimate=) — token-gated like the invoice, and it works with the storefront switched off.
   if(route.view === "estimate"){ renderEstimate(app, route.token); return; }
+  // The Net 30 confirm page (?net30confirm=, migrations/0128) — token-gated, from the link in the confirm email.
+  if(route.view === "net30-confirm"){ renderNet30Confirm(app, route.token); return; }
 
   // Storefront switched off: the same short page on every shop address and the main one.
   if(route.view === "closed"){ currentOrgId = null; renderStorefrontOff(app, route); return; }
@@ -1124,6 +1126,46 @@ async function invPayCard_(){
     if (data.status === "ok" && data.url) { window.location.href = data.url; return; }
     _inv.busy = ""; invDraw_(); if (err()) err().textContent = data.message || "We couldn't start the card payment — try again.";
   } catch (e) { _inv.busy = ""; invDraw_(); if (err()) err().textContent = "We couldn't reach the server — try again."; }
+}
+
+// ---- Net 30 confirm page (/?net30confirm=<token>, migrations/0128) ----------------------------------------------
+// From the link emailed to an approved account when an order was placed on Net 30 with its address. The token is
+// "<orderId>.<secret>"; the page shows the order number and one button, and only the button confirms (confirmNet30Order
+// on /api/orders). The server's answer is what the page says.
+const _n30c = { token: "", busy: false, msg: "", ok: false };
+function n30cOrderId_(token){ const t = String(token || ""), at = t.lastIndexOf("."); return at > 0 ? t.slice(0, at) : ""; }
+function renderNet30Confirm(app, token){
+  document.title = "Confirm your Net 30 order";
+  Object.assign(_n30c, { token: String(token || ""), busy: false, msg: "", ok: false });
+  n30cDraw_();
+}
+function n30cDraw_(){
+  const app = document.getElementById("app");
+  if(!app) return;
+  const id = n30cOrderId_(_n30c.token);
+  app.innerHTML = `<div class="inv">
+    <h1>Confirm your Net 30 order${id ? " " + escapeHtml(id) : ""}</h1>
+    ${_n30c.ok ? `<div class="inv-banner inv-ok" role="status" id="n30cState" tabindex="-1"><b>Thank you — your order is confirmed on Net 30.</b> We'll start on it and send you an invoice.</div>`
+      : `<p>This order was placed with your email address on Net 30 terms, billed to your account. Confirm it only if you (or your organization) placed it.</p>
+    ${_n30c.msg ? `<p class="inv-err" role="alert" id="n30cState" tabindex="-1">${escapeHtml(_n30c.msg)}</p>` : ""}
+    <button type="button" class="place-order-btn" data-action="net30-confirm"${_n30c.busy ? " disabled" : ""}>${_n30c.busy ? "Confirming…" : "Confirm the order"}</button>
+    <p class="inv-detail">If you didn't place this order, don't confirm it — it won't go ahead on your account.</p>`}
+  </div>`;
+  const st = document.getElementById("n30cState");
+  if(st && !_n30c.busy) st.focus();
+}
+async function net30ConfirmSubmit_(){
+  if(_n30c.busy || _n30c.ok) return;
+  _n30c.busy = true; _n30c.msg = ""; n30cDraw_();
+  try {
+    const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "confirmNet30Order", token: _n30c.token }) });
+    const data = await res.json().catch(() => null);
+    _n30c.busy = false;
+    if(res.ok && data && data.status === "ok") _n30c.ok = true;
+    else _n30c.msg = (data && data.message) || "We couldn't confirm your order — try again.";
+  } catch (e) { _n30c.busy = false; _n30c.msg = "We couldn't reach the server — try again."; }
+  n30cDraw_();
 }
 
 // ---- Quote page (/?estimate=<token>) ----------------------------------------------------------
@@ -2688,60 +2730,19 @@ async function runShipEstimate_(){
     if(shipEst_.state === "wait" && !shipEstTimer_) runShipEstimate_();
   }
 }
-// ---- Net 30 (pay by invoice, migrations/0121) ----
-// Never in the catalog's payment list: a customer the shop allows Net 30 (admin → Customers → Allow Net 30) sees it once
-// the email they type is one the server recognises. The page asks checkNet30 {orgId, email} after a pause in typing
-// (and at once when the field is left); the answer is { ok, termsDays } or just { ok: false } — the same for an address
-// that isn't a customer at all, so the box can't be used to find out who is one. The server checks again when the order
-// is placed, so this is only what the select offers. A PO number is optional here: it can be added from the invoice.
+// ---- Net 30 (pay by invoice, migrations/0121, 0128) ----
+// Never in the catalog's payment list: offered at a shop that takes Net 30 (/api/catalog's net30Offered: ticked in Global
+// settings, not off for this shop), to everyone, as "Net 30 (approved accounts — we'll confirm by email)". Nothing is
+// asked about the email typed: whether an order goes on Net 30 is decided after it is placed — it is held until the
+// customer confirms it from a link emailed to the address on their approved account, or the shop confirms it — so the
+// checkout can't be used to find out whose address is approved. A PO number is optional: it can be added from the invoice.
 const NET30_METHOD_ = "Net 30";
+const NET30_LABEL_ = "Net 30 (approved accounts — we'll confirm by email)";
 const NET30_PO_MAX_ = 60;
-let net30_ = { key: "", ok: false, termsDays: null };   // the answer for `key` (shop + address as typed, lower case)
-let net30Seq_ = 0, net30Timer_ = null;
 let net30Po_ = "";                                     // the PO number typed, kept across the panel's redraws
-const net30Key_ = (orgId, email) => String(orgId || "") + "|" + String(email || "").trim().toLowerCase();
-const net30EmailOk_ = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || "").trim());
-// Offered at this shop for the address in the box now (a stale answer for another address offers nothing).
+// Offered at this shop (never on a preview).
 function net30Offered_(org){
-  const el = document.getElementById("custContact");
-  return !!(org && !org.preview && org.net30Offered === true && net30_.ok && net30_.key === net30Key_(org.orgId, el ? el.value : ""));
-}
-async function askNet30_(orgId, email){
-  const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "checkNet30", orgId, email }) });
-  const data = await res.json().catch(() => null);
-  shopRelockIf_(res, data);
-  if(!res.ok || !data || data.ok !== true) return { ok: false };
-  const days = Number(data.termsDays);
-  return { ok: true, termsDays: Number.isInteger(days) && days > 0 ? days : null };
-}
-// Asks about the address in the box now (unless that answer is already in hand) and redraws the checkout when what the
-// select offers changes. A reply for an address typed over meanwhile is dropped.
-async function checkNet30_(){
-  if(net30Timer_){ clearTimeout(net30Timer_); net30Timer_ = null; }
-  const org = currentOrg, el = document.getElementById("custContact");
-  // Only where asking can say yes (/api/catalog's net30Offered: Net 30 ticked in Global settings, not off for this shop),
-  // so a shop without Net 30 sends nothing while the customer types.
-  if(!org || org.preview || !el || org.net30Offered !== true) return;
-  const email = el.value.trim(), key = net30Key_(org.orgId, email);
-  if(key === net30_.key) return;
-  // What the select shows now (net30Offered_ can't say: the box already holds the new address, so it is never true here).
-  const before = !!document.querySelector('#custPaymentMethod option[value="' + NET30_METHOD_ + '"]');
-  const seq = ++net30Seq_;
-  if(!net30EmailOk_(email)){ net30_ = { key, ok: false, termsDays: null }; if(before) renderTicket(org, currentOrgId); return; }
-  let r;
-  try{ r = await askNet30_(org.orgId, email); }catch(_){ r = { ok: false, failed: true }; }
-  if(seq !== net30Seq_ || currentOrg !== org) return;
-  // No answer (offline, a server error): nothing is remembered, so leaving the field or ordering asks again.
-  net30_ = r.failed ? { key: "", ok: false, termsDays: null } : { key, ok: r.ok, termsDays: r.termsDays };
-  if(net30Offered_(org) !== before){
-    renderTicket(org, currentOrgId);
-    if(net30Offered_(org)) announceStatus("Net 30 (pay by invoice) is available for this order.");
-  }
-}
-function scheduleNet30Check_(){
-  if(net30Timer_) clearTimeout(net30Timer_);
-  net30Timer_ = setTimeout(checkNet30_, 700);
+  return !!(org && !org.preview && org.net30Offered === true);
 }
 // The PO number box under the select: shown while Net 30 is chosen.
 function net30PoHtml_(show){
@@ -2750,7 +2751,6 @@ function net30PoHtml_(show){
         <div class="form-hint" id="custPoHint">Your PO number, if you have it — you can add it later from your invoice.</div>
       </div>`;
 }
-function net30Days_(n){ const d = Number(n); return Number.isInteger(d) && d > 0 ? d : null; }
 
 // Shop news and discounts (email campaigns, migrations/0117): a box under the email address, ticked to start with.
 // Unticked, the order puts the address on the no-marketing list; ticked takes off only what an earlier checkout put
@@ -3047,6 +3047,7 @@ document.addEventListener("click", (e)=>{
   else if(a === "color") cfgPickColor_(btn.dataset.pid, btn);
   else if(a === "dv-choose") window.dvSelectAction(btn.dataset.choice);
   else if(a === "dv-submit") window.dvSubmitResponse(btn.dataset.token);
+  else if(a === "net30-confirm") net30ConfirmSubmit_();
 });
 
 document.addEventListener("keydown", (e)=>{
@@ -3057,8 +3058,6 @@ document.addEventListener("keydown", (e)=>{
 document.addEventListener("change", (e)=>{
   // Fields that name what a change does (the page has no inline handlers: public/_headers runs no inline script).
   const ch = e.target.dataset && e.target.dataset.change;
-  // The email box left (or filled in by the browser): ask about Net 30 for it now rather than after the pause.
-  if(e.target.id === "custContact"){ checkNet30_(); return; }
   if(ch){
     if(ch === "rush") setRush_(e.target.checked);
     else if(ch === "rush-date"){ rushNeededBy = e.target.value; renderTicket(currentOrg, currentOrgId); }
@@ -3118,7 +3117,6 @@ document.addEventListener("input", (e)=>{
   if(e.target.id === "custContact"){
     if(discountMsgAboutEmail_(discountMsg_)) discountMsgEl_("");
     if(discountApplied_) scheduleDiscountRecheck_();
-    scheduleNet30Check_();   // Net 30 is offered per address (after a pause in typing)
     return;
   }
   if(e.target.id === "custPoNumber"){ net30Po_ = e.target.value.slice(0, NET30_PO_MAX_); return; }
@@ -3780,12 +3778,12 @@ function renderTicket(org, orgId){
       <input type="email" id="custContact" required placeholder="Email address" aria-label="Email address" value="${escapeHtml(savedContact)}">
       ${marketingBoxHtml_(currentOrg)}
       ${(function(){
-        // Net 30 joins the shop's methods only for an address the server said yes to (checkNet30_).
+        // Net 30 joins the shop's methods at a shop that takes it (for every address: the order is confirmed after).
         const net30 = net30Offered_(currentOrg);
         const methods = (currentOrg.enabledPayments || []).filter(m => m !== NET30_METHOD_).concat(net30 ? [NET30_METHOD_] : []);
         if(giftAll) return '<div class="form-hint gift-covers" id="paymentHint" role="status">Your gift card covers it — there\'s nothing to pay.</div>';
         if(methods.length === 0) return '<div class="form-hint">Payment is handled separately — your order will be recorded and we\'ll follow up with payment details.</div>';
-        const labels = {"Card":"Credit / Debit Card","Venmo":"Venmo","Zelle":"Zelle","Check":"Check","Net 30":"Net 30 (pay by invoice)"};
+        const labels = {"Card":"Credit / Debit Card","Venmo":"Venmo","Zelle":"Zelle","Check":"Check","Net 30":NET30_LABEL_};
         const opts = methods.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(labels[m] || m)}</option>`).join("");
         return `<select id="custPaymentMethod" aria-label="Payment method" data-change="payment-method">
         <option value="">How will you pay?</option>
@@ -3927,16 +3925,8 @@ async function placeOrder(orgId){
   if(cart.length===0) return;
   // A product under its minimum (migrations/0123): the button is held already; said again here (the server refuses it too).
   { const why = cartMinReason_(); if(why){ checkoutError_(why); return; } }
-  // Net 30 chosen while the address was being changed: ask about this address before sending it (the server decides
-  // again anyway, and refuses with its own sentence).
+  // Net 30: sent as chosen; the server decides (it holds the order until Net 30 is confirmed).
   const net30Chosen = paymentMethod === NET30_METHOD_ && !giftAllNow;
-  if(net30Chosen && !net30Offered_(currentOrg)){
-    await checkNet30_();
-    if(!net30Offered_(currentOrg)){
-      checkoutError_("Net 30 isn't available for this email address — please choose another way to pay.", "custPaymentMethod");
-      return;
-    }
-  }
   const poEl = document.getElementById("custPoNumber");
   if(poEl) net30Po_ = poEl.value.slice(0, NET30_PO_MAX_);
   const poNumber = net30Chosen ? net30Po_.trim() : "";
@@ -4040,9 +4030,9 @@ async function placeOrder(orgId){
     }
     if(freeShipNow) order.freeShippingCodes = freeShipCodes;
     if(saved && typeof saved.owed === "number") order.owed = saved.owed;
-    // Net 30: the days the invoice gives (the server's word when it says, else what checkNet30 said).
+    // Net 30: held until it is confirmed (the server's net30Held) — the thank-you text says so.
     if(net30Chosen){
-      order.termsDays = net30Days_(saved && saved.termsDays) || net30Days_(net30_.termsDays);
+      order.net30Held = !!(saved && saved.net30Held);
       net30Po_ = "";
     }
     // Gift cards: what each took (a card the server turned down is told to the customer; the rest is paid the usual way).
@@ -4162,8 +4152,7 @@ function updatePaymentHint(method, skipTicketRender){
     "Zelle": business.zelle ? `Send payment to ${business.zelle} — include your order number in the memo.` : "After placing your order, you’ll be contacted with Zelle details.",
     "Check": `Make check payable to “${business.legalName || bizName_()}”` + (business.mailingAddress ? ` and mail to ${business.mailingAddress}.` : " — you’ll be told where to send it.")
   };
-  const days = net30Days_(net30_.termsDays);
-  hints[NET30_METHOD_] = "No payment now — we'll send you an invoice" + (days ? ", due within " + days + " days" : "") + ".";
+  hints[NET30_METHOD_] = "No payment now. Net 30 is for approved accounts: we'll email the address on your account to confirm the order before we start, then send an invoice.";
   // The PO box belongs to Net 30: shown while it's chosen (what was typed is kept if the customer switches back).
   const poWrap = document.getElementById("net30PoWrap");
   if(poWrap) poWrap.hidden = method !== NET30_METHOD_;
@@ -4209,9 +4198,9 @@ function confirmationPaymentBase_(order){
   if(m === "Card") return order.cardStartFailed ? "Your order is saved, but the card payment couldn't be started. Try it again below, or contact the shop to pay another way — there's no need to order again." : "Your order is saved.";
   if(m === "Venmo" || m === "Zelle" || m === "Check") return "Your order is in. Please pay using the details below — we'll email you once your payment is received.";
   if(m === NET30_METHOD_){
-    const days = net30Days_(order.termsDays);
-    return "Your order is in — there's nothing to pay now. We'll send an invoice; payment is due within " + (days ? days + " days" : "the terms on it") + "." +
-      (order.poNumber ? " Your PO number " + order.poNumber + " is on the order; we'll confirm it." : " Add your PO number from your invoice when you have it.");
+    // Held until Net 30 is confirmed (migrations/0128): the same words for every address.
+    return "Your order is in — there's nothing to pay now. Net 30 is for approved accounts, so we confirm it first: if this email is on an approved account, we'll email you a link to confirm the order, and we'll start once it's confirmed. Otherwise we'll be in touch about payment." +
+      (order.poNumber ? " Your PO number " + order.poNumber + " is on the order." : "");
   }
   return "Your order is in. We'll contact you about payment.";
 }
@@ -4304,6 +4293,16 @@ function showConfirmation(orgId, order){
     const justPaid = params.get("paid") === "1";
     if(justPaid) history.replaceState({}, "", window.location.pathname + "?invoice=" + encodeURIComponent(invoiceToken));
     route = {view:"invoice", token:invoiceToken, justPaid};
+    render();
+    return;
+  }
+
+  // ?net30confirm=TOKEN — confirming a Net 30 order, from the link in the confirm email. Nothing happens until the
+  // button is pressed (mail scanners open links), and the token is taken out of the address once it is read.
+  const net30Token = params.get("net30confirm");
+  if(net30Token){
+    history.replaceState({}, "", window.location.pathname);
+    route = {view:"net30-confirm", token:net30Token};
     render();
     return;
   }

@@ -468,7 +468,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     // Discount code rules and Gift cards settings (Global settings) and a past order's lines for Reorder: with any feature set
     "getDiscountRules", "updateDiscountRules", "getGiftCardSettings", "updateGiftCardSettings", "getOrderForReorder",
     // Net 30 terms with a PO (phase 7): a payment way, not a feature — it follows Global settings → Payment methods
-    "getTermsSettings", "updateTermsSettings", "setOrderTerms", "acceptOrderPo", "getUnpaidPoReport",
+    "getTermsSettings", "updateTermsSettings", "setOrderTerms", "acceptOrderPo", "getUnpaidPoReport", "confirmNet30Hold", "refuseNet30Hold",
     // Phase 8 reports that aren't bookkeeping: sales by customer / product / shop / decoration, and profit per job
     "getSalesReport", "getProfitReport", "getOrderProfit",
     // Phase 9: Global settings → Scheduling (with any feature set, as the other settings), and a scanned order looked up

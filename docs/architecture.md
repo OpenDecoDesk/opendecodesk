@@ -74,7 +74,7 @@ public/admin-board.js     the Orders board (`#orders/board`): columns, rows, car
 public/admin-board-views.js the board's views window, from the board's ⚙ Views and a role's Board views… (loaded the same way)
 public/admin.css          the admin panel's styles (loaded with admin.js)
 public/_headers           security headers and cache rules for every response
-public/vendor/pdfjs-5.6.205/  Mozilla's pdf.js, vendored, for reading vendor invoices
+public/vendor/pdfjs-6.5.438/  Mozilla's pdf.js, vendored, for reading vendor invoices
 public/vendor/fonts-1/    the page's fonts (a folder's name changes with its files: cached for a year)
 
 src/worker.js             the Worker: routes /api/<name>, runs the hourly cron

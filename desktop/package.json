@@ -16,12 +16,21 @@
     "dist:mac": "electron-builder --mac zip --arm64 --x64"
   },
   "dependencies": {
-    "miniflare": "4.20260708.1",
-    "nodemailer": "10.1.0"
+    "miniflare": "4.20260730.0",
+    "nodemailer": "10.6.2"
   },
   "devDependencies": {
-    "electron": "44.10.0",
-    "electron-builder": "26.17.0"
+    "electron": "44.11.6",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "undici": "^7.30.2",
+      "ws": "^8.23.1",
+      "sharp": "^0.35.6"
+    },
+    "minimatch@>=7.0.0 <11.0.8": "^11.0.10",
+    "tar@<8.0.2": "^8.0.5"
   },
   "build": {
     "appId": "org.opendecodesk.desktop",

@@ -43,12 +43,12 @@ const hits = (re, s) => (s.match(re) || []);
   ok("admin.css, like admin.js and storefront.js, is checked every time (no-cache)", ["/admin.css", "/admin.js", "/storefront.js"].every(p => /Cache-Control: no-cache/.test(rule(p))));
   // Kept for a year means a changed file must have a new address: each vendor folder's name carries its version.
   const vendorRefs = [...new Set((read("public/index.html") + read("public/admin.js")).match(/\/vendor\/[^/"'`\s]+\//g) || [])];
-  ok("every /vendor/ folder the pages load has a version in its name (pdfjs-5.6.205, fonts-1)", vendorRefs.length >= 2 && vendorRefs.every(r => /^\/vendor\/[a-z]+-[\d.]+\/$/.test(r)) &&
-    vendorRefs.includes("/vendor/pdfjs-5.6.205/") && vendorRefs.includes("/vendor/fonts-1/"));
+  ok("every /vendor/ folder the pages load has a version in its name (pdfjs-6.5.438, fonts-1)", vendorRefs.length >= 2 && vendorRefs.every(r => /^\/vendor\/[a-z]+-[\d.]+\/$/.test(r)) &&
+    vendorRefs.includes("/vendor/pdfjs-6.5.438/") && vendorRefs.includes("/vendor/fonts-1/"));
   ok("…and is there", vendorRefs.every(r => fs.existsSync(path.join(__dirname, "public", r))) &&
     fs.readdirSync(path.join(__dirname, "public/vendor")).every(dir => vendorRefs.includes("/vendor/" + dir + "/")));
-  ok("pdf.js's folder is the version the project depends on", require("./package.json").devDependencies["pdfjs-dist"].replace(/^\^/, "") === "5.6.205" &&
-    /"5\.6\.205"/.test(read("public/vendor/pdfjs-5.6.205/pdf.min.mjs")));
+  ok("pdf.js's folder is the version the project depends on", require("./package.json").devDependencies["pdfjs-dist"].replace(/^\^/, "") === "6.5.438" &&
+    /"6\.5\.438"/.test(read("public/vendor/pdfjs-6.5.438/pdf.min.mjs")));
 
   console.log("\n=== No inline script in the HTML files ===");
   const htmlFiles = fs.readdirSync(path.join(__dirname, "public")).filter(f => f.endsWith(".html"));

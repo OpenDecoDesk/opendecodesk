@@ -14154,7 +14154,7 @@ function showEmailPreview_(opts = {}){
           const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
           c.style.cssText = "max-width:100%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.2);margin:0 auto 10px;display:block;";
           box.appendChild(c);
-          await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+          await page.render({ canvas: c, viewport: vp }).promise;
         }
       } catch (e) {
         box.innerHTML = `<div style="padding:20px;color:#555;">The PDF (${escapeHtml(pdfFile.filename)}) is ready — use Download PDF to open it.</div>`;
@@ -20827,8 +20827,8 @@ function showStockCount_(kind, onDone){
 let _pdfjsLib = null;
 async function loadPdfjsLib_(){
   if (!_pdfjsLib) {
-    _pdfjsLib = await import("/vendor/pdfjs-5.6.205/pdf.min.mjs");
-    _pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs-5.6.205/pdf.worker.min.mjs";
+    _pdfjsLib = await import("/vendor/pdfjs-6.5.438/pdf.min.mjs");
+    _pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs-6.5.438/pdf.worker.min.mjs";
   }
   return _pdfjsLib;
 }

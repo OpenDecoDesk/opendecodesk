@@ -89,7 +89,7 @@ const text = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace(/&amp
   ok("the zone's name is escaped", /at 11:59 pm &lt;b&gt;X&lt;\/b&gt;/.test(w.deadlineBannerHtml({ ...org, orderZoneLabel: "<b>X</b>" }, new Date(Date.parse("2026-11-30T20:00:00Z")))));
   ok("a zone this browser doesn't know: the shopper's calendar for the days, the time still named",
     banner({ ...org, orderTimeZone: "Not/AZone" }, "2026-11-30T20:00:00Z") === "Today Ordering closes today at 11:59 pm EST — submit your order now.");
-  ok("called without a time (as the page does), it uses now", /Closed December 1, 2026/.test(text(w.deadlineBannerHtml(org))) === (Date.now() > Date.parse(org.orderClosesAt)));
+  ok("called without a time (as the page does), it uses now", /Closed December 1, 2026/.test(text(w.deadlineBannerHtml(org))) === (w.Date.now() > Date.parse(org.orderClosesAt)));
 
   console.log("\n=== A catalog cached before the closing moment was sent ===");
   const old = { ...org }; delete old.orderClosesAt; delete old.orderTimeZone; delete old.orderZoneLabel;

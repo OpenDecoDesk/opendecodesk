@@ -11,9 +11,11 @@ inventory and cost of goods, and the books, with everything kept on your own com
   any time (Settings → Setup questions); every answer can be changed later in Global settings.
 - **No login required** (at first setup, or Global settings → Sign-in on this computer): the
   program opens signed in as you, with no password to type. Anyone who can use your computer
-  account can then open it. **Start fresh (back up and wipe)…** on the sign-in screen, for anyone,
-  saves a whole backup in the program's data folder and starts the program over: for handing the
-  computer on, or for getting back in when you're locked out of every Admin account.
+  account can then open it. **Start fresh…** on the sign-in screen, for anyone, starts the program
+  over: for handing the computer on, or for getting back in when you're locked out of every Admin
+  account. Choose **Back up and keep my passwords** (a whole backup in the program's data folder
+  that, restored on this computer, signs in with the passwords it had) or
+  **Delete everything, no backup** (asked twice, as it can't be undone).
 - **Back up, Restore, Reset sign-in and Open the data folder** just run with No login required on.
   With logins on, they need an Admin signed in in the program's window; nobody signed in isn't
   enough any more. There are no Touch ID prompts. After a restore, the program never offers the

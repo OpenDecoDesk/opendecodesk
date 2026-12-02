@@ -249,7 +249,7 @@ async function restore() {
   if (r.canceled || !r.filePaths[0]) return;
   const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Restore", "Cancel"], defaultId: 1, cancelId: 1,
     message: "Replace everything with this backup?",
-    detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made. If no Admin in the backup can sign in on this computer (a backup from another computer, or one made by Start fresh), the only way back in is Start fresh on the sign-in screen." });
+    detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made. If no Admin in the backup can sign in on this computer (a backup from another computer, or one made before Reset sign-in or Start fresh → Delete everything), the only way back in is Start fresh on the sign-in screen." });
   if (ok.response !== 0) return;
   await whileStopped(async () => {
     restoreState(dataDir, r.filePaths[0]);
@@ -442,27 +442,52 @@ ipcMain.handle("odd:clear-auto-sign-in", async (e, next) => {
   return { ok: true, signInAgain: String(me.email || "").toLowerCase() === creds.email };
 });
 
-// ---- Start fresh (back up and wipe) — the sign-in screen ----------------------------------------------------------
-// For anyone locked out of every Admin account, or starting again: a whole backup is made first, into the backups
-// folder inside the data folder (server.js wipeData keeps it) — the wipe only happens once that copy is complete —
-// then everything else the program keeps is removed and it starts as new. Anyone at the computer may use it, signed
-// in or not, in either mode: it hands nobody the old data, only a new, empty program. It asks first.
+// ---- Start fresh — the sign-in screen -----------------------------------------------------------------------------
+// For anyone locked out of every Admin account, or starting again: the program is emptied and starts as new. Anyone at
+// the computer may use it, signed in or not, in either mode: it hands nobody the old data, only a new, empty program
+// (the old passwords still guard the backup). Cancel does nothing. Two ways, each its own button (server.js wipeData):
+//   Back up and keep my passwords — the backup, then the data goes but the secrets the passwords are made with stay
+//     in desktop.json (encrypted as before, never copied into the backup), so File → Restore a backup… of it on this
+//     computer signs in with the old passwords. Nothing is wiped unless the backup was made.
+//   Delete everything, no backup — no backup; the data, every copy and every secret go. Asked a second time, with a
+//     box to tick, as it can't be undone.
+const START_FRESH_KEEP = 0, START_FRESH_DELETE = 1, START_FRESH_CANCEL = 2;
 async function backUpAndWipe() {
-  const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Back up and start fresh", "Cancel"], defaultId: 1, cancelId: 1,
+  const choice = await dialog.showMessageBox(win, { type: "warning", buttons: ["Back up and keep my passwords", "Delete everything, no backup", "Cancel"],
+    defaultId: START_FRESH_CANCEL, cancelId: START_FRESH_CANCEL, noLink: true,
     message: "Start fresh?",
-    detail: "First a complete backup is made — orders, books, stock, pictures and files — in the backups folder inside the program's data folder. Then everything else is removed: the data, every user and password, the saved Shippo key and mailbox, and the other copies kept in the data folder.\n\nThe program then starts as new, and you set up your account again." });
-  if (ok.response !== 0) return { ok: false };
+    detail: "Back up and keep my passwords: a complete backup is made — orders, books, stock, pictures and files — in the backups folder inside the program's data folder. Then the data, every user, the saved Shippo key and mailbox, and the other copies in the data folder are removed. The secrets your passwords are made with stay on this computer, so restoring that backup here (File → Restore a backup…) signs in with the passwords it had. Anyone who can use this computer account and has that backup can do the same, so keep it as safe as the computer.\n\nDelete everything, no backup: everything is removed — the data, every backup in the data folder, every user, password and saved secret. It can't be undone.\n\nEither way the program then starts as new, and you set up your account again." });
+  if (choice.response === START_FRESH_KEEP) return startFreshKeepingPasswords_();
+  if (choice.response === START_FRESH_DELETE) return startFreshDeletingEverything_();
+  return { ok: false };
+}
+async function startFreshKeepingPasswords_() {
   const dest = path.join(dataDir, "backups", WIPE_BACKUP_PREFIX + stamp());
   let made = null;
   const done = await whileStopped(async () => {
     try { made = copyState(dataDir, dest); }
     catch (err) { made = null; throw new Error("The backup was not made, so nothing was wiped.\n\n" + String((err && err.message) || err) + "\n\nYour data is unchanged."); }
+    wipeData(dataDir, { keepPasswords: true, ...crypt() });
+    await session.defaultSession.clearStorageData({ storages: ["cookies", "localstorage"] });
+  });
+  if (!done) return { ok: false };
+  log("Started fresh: backed up to " + (made || "(nothing to back up)") + " and wiped the data, keeping the passwords' secrets.");
+  await dialog.showMessageBox(win, { message: "The program has started fresh.", detail: (made ? "The backup is in the program's data folder, at\n" + made + "\n\nFile → Restore a backup… of it on this computer signs in with the passwords it had, as long as you don't choose Delete everything or Reset sign-in first. Copy it somewhere other than this computer if you want to keep it.\n\n" : "There was nothing to back up yet.\n\n") + "Set up your account to begin." });
+  return { ok: true };
+}
+async function startFreshDeletingEverything_() {
+  const sure = await dialog.showMessageBox(win, { type: "warning", buttons: ["Delete everything", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
+    message: "Delete everything, with no backup?",
+    detail: "Every order, book, picture and file, every backup in the program's data folder, every user and password, and every saved secret are removed for good. A backup you saved elsewhere (File → Back up…) is not touched, but its passwords won't work here afterwards.",
+    checkboxLabel: "I understand this can't be undone", checkboxChecked: false });
+  if (sure.response !== 0 || !sure.checkboxChecked) return { ok: false };
+  const done = await whileStopped(async () => {
     wipeData(dataDir);
     await session.defaultSession.clearStorageData({ storages: ["cookies", "localstorage"] });
   });
   if (!done) return { ok: false };
-  log("Started fresh: backed up to " + (made || "(nothing to back up)") + " and wiped all data.");
-  await dialog.showMessageBox(win, { message: "The program has started fresh.", detail: (made ? "The backup is in the program's data folder, at\n" + made + "\n\nCopy it somewhere other than this computer if you want to keep it.\n\n" : "There was nothing to back up yet.\n\n") + "Set up your account to begin." });
+  log("Started fresh: deleted everything, with no backup.");
+  await dialog.showMessageBox(win, { message: "Everything was deleted.", detail: "The program starts as new. Set up your account to begin." });
   return { ok: true };
 }
 ipcMain.handle("odd:backup-and-wipe", async (e) => (isOurs(e.senderFrame && e.senderFrame.url) ? backUpAndWipe() : { ok: false }));

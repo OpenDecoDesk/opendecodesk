@@ -3,7 +3,8 @@
 ## The morning roll-up
 
 Only emails to customers go out immediately. Everything addressed to **you** is collected into one
-email a day.
+email a day — unless you choose otherwise on **Communications → Email settings** (below): you can switch
+the roll-up off, have some kinds of news emailed right away as well, and choose what the roll-up lists.
 
 **How it runs.** The Worker has a cron trigger that wakes it **every hour** (`wrangler.toml`,
 `crons = ["0 * * * *"]`). Cron runs on UTC, so each hour the Worker checks whether it is now the
@@ -42,7 +43,33 @@ Free plan). A clean-up that fails is recorded and reported in the roll-up an hou
    (never a reason to send on its own either; see [Net 30 terms and POs](#net-30-terms-and-pos)). In the
    new-orders table a Net 30 order's Payment reads "Net 30 · PO needed" or "Net 30 · PO 1001".
 3. Sends one email. If there is **nothing new**, the scheduled run sends a short "nothing new"
-   email instead, so a quiet morning can't be mistaken for "it didn't run".
+   email instead, so a quiet morning can't be mistaken for "it didn't run" (switch that off on
+   Communications if you'd rather hear nothing).
+
+**Recurring expenses** recorded by the run are listed once, in the roll-up the **morning after** they were
+recorded — not on every quiet morning until the next full roll-up. They are listed whenever an email goes out
+that morning, and by default a recurring expense alone is enough to send a roll-up (an option on Communications).
+
+**Email settings** (Communications, at the top; Back office can read them, Manager and Admin change them):
+
+- **Daily roll-up**: send it or not; send the short "nothing new" email on a quiet morning or not; whether a
+  recurring expense alone sends a roll-up.
+- **As it happens** — new orders, payments, refunds, disputes and card payments that need a look, design
+  responses, quote responses, invoice delivery choices, gift cards sold. Each has two ticks:
+  **Right away** (an email when it happens; off to start) and **Daily roll-up** (listed in the morning email; on
+  to start). A kind emailed right away that the roll-up doesn't list is marked handled at once; if that email
+  can't be sent it stays for the roll-up. Disputes and card payments that need a look are always listed.
+- **Checked once a day** — delivered, picked up by the carrier, labels waiting, shipped and waiting on delivery,
+  blanks in transit, blank prices to check, products below a pricing target, recurring expenses, machine
+  maintenance, rush fees to set, unpaid POs — each only has the **Daily roll-up** tick.
+- **Roll-ups off**: the morning checks still run (tracking, vendor shipments, recurring expenses). You are still
+  emailed **problems** — a failed email or webhook, 5 or more failed admin sign-ins, a dispute or card payment that
+  needs a look — in one short email named "Problems to look at". Everything else stays on Communications, and
+  the day is closed: turning the roll-up back on never sends a backlog.
+- Whatever the roll-up doesn't list is still shown on Communications until that morning's run.
+
+A new order emailed right away is for orders placed on a shop's storefront (not test orders, orders staff type
+in, imports or gift-card purchases, which have their own "gift cards sold" tick).
 
 Progress is only saved after the email is sent, so a failed send is retried the next day. If the
 run itself fails, that is recorded and reported in the next one.
@@ -432,7 +459,7 @@ own delivery option, with an address, isn't). After QA/packed it gets a **Ready 
 Orders, and its delivered button reads **Picked up**. Ready for pickup is a stage like the others: it
 asks when, can be undone or changed in **Dates…**, works on several orders at once, and needs the same
 permission as the late stages (shipped, delivered). The first time it is set, the customer gets the
-"ready for pickup" email, unless it is switched off in Global settings → Customer emails; **Send the
+"ready for pickup" email, unless it is switched off on Communications; **Send the
 pickup email again** resends it ([email.md](email.md#what-gets-sent)).
 
 ## Minimum order quantity

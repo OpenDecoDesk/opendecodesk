@@ -269,10 +269,14 @@ const order = (o = {}) => Object.assign({
   await tick(150); await w.loadAdminScript();
   w.eval('adminKey = "x"; adminOrgs = [{orgId:"acme", name:"Acme"}]; window.__role = "admin"; try { adminUser = { role: "admin" }; } catch (e) {}');
   w.location.hash = "#settings"; await w.adminRoute();
-  for (let i = 0; i < 80 && !docu.getElementById("gEmailPreviewBtn"); i++) await tick(25);
-  ok("Global settings has a Customer emails box: the attach setting, Preview emails…, View sample PDF receipt…", !!docu.getElementById("gEmailAttachPdf") && docu.getElementById("gEmailAttachPdf").checked &&
-    !!docu.getElementById("gEmailPreviewBtn") && [...docu.querySelectorAll("button")].some(b => /View sample PDF receipt/.test(b.textContent)));
+  for (let i = 0; i < 80 && !docu.getElementById("gBizPhone"); i++) await tick(25);
+  ok("Global settings keeps the Customer emails heading, with a link to Communications and no email switches", !!docu.getElementById("gs-email") && !docu.getElementById("gEmailAttachPdf") &&
+    !!docu.querySelector('#app a[href="#comms"]'));
   ok("…and the Business profile has phone, website and a payment note", !!docu.getElementById("gBizPhone") && !!docu.getElementById("gBizWebsite") && !!docu.getElementById("gBizPaymentNote") && docu.getElementById("gBizPhone").value === "555-0100");
+  // The attach setting and the previews are on Communications now (drawn here from its own builder, with the defaults).
+  docu.getElementById("app").innerHTML = w.commsSettingsHtml_({ rollUp: true, sendQuiet: true, expenseAlone: true, live: {}, inRollUp: {} }, { attachPdf: true, readyForPickup: true, shipped: true });
+  ok("Communications has the Emails to customers settings: the attach setting, Preview emails…, View sample PDF receipt…", !!docu.getElementById("commsPdf") && docu.getElementById("commsPdf").checked &&
+    !!docu.getElementById("gEmailPreviewBtn") && [...docu.querySelectorAll("button")].some(b => /View sample PDF receipt/.test(b.textContent)));
   docu.getElementById("gEmailPreviewBtn").click();
   for (let i = 0; i < 80 && !/SAMPLE/.test((docu.getElementById("epSubject") || {}).textContent || ""); i++) await tick(25);
   const frame = docu.getElementById("epFrame");

@@ -129,7 +129,7 @@ import {
   SCHEDULE_C_LINES, DEDUCTION_TYPES, DEPRECIATION_METHODS, listExpenseCategories, getExpenseCategory, findExpenseCategoryByName,
   saveExpenseCategory, deleteExpenseCategory, listExpenses, getExpense, saveExpense, insertExpenses, deleteExpense, expenseMonth, getExpenseSummary,
   RECURRING_FREQUENCIES, recurringDueDates, recurringIndexAfter, listRecurringExpenses, getRecurringExpense, saveRecurringExpense, stopRecurringExpense,
-  deleteRecurringExpense, recordDueRecurringExpenses, getRecurringExpensesRecorded,
+  deleteRecurringExpense, recordDueRecurringExpenses, getRecurringExpensesRecorded, getRecurringExpensesForDigest, getOwnerEmailSettings, setOwnerEmailSettings, ownerNoticeKey,
   getRefundedCents, getDepositPayments, linkPaymentsToCashout, cashoutNetCents_,
   writeOffBlanks, getBlankMovements, markBlankPricesChecked, setBlankArchived, getBlankVendorPriceHistory, getProductPriceChanges, confirmProductPrices, getBlankPriceReminder, getBlanksNeedingPriceCheck, getBlankProductUses, recomputeBlankAverageCosts, planVendorBlanks, applyVendorBlanks, cleanColorGroups_, suggestColorGroups, listVendorConnections, getVendorConnectionRow, saveVendorConnection, setVendorConnectionStatus, deleteVendorConnection, linkBlanksToVendorConnection, receiveBlanksOnce, receiptGroupForKey, receiptEntryId, setBlankCounts,
   getSiteSetting, setSiteDomain,
@@ -156,7 +156,7 @@ import {
   sendPaymentConfirmedEmail, sendCancellationEmail, sendShippedEmail,
   sendDesignVerificationEmail, sendShippingPaymentEmail, sendOrderAdjustmentPaymentEmail, sendInvoiceEmail, sendTestEmail, invoiceDocument,
   buildOrderReceivedEmail, buildPaymentReceivedEmail, buildShippedEmail, buildInvoiceEmail, previewMessage, sendSampleMessage, orderPdfFile,
-  emailCanSend, sendEstimateEmail,
+  emailCanSend, sendEstimateEmail, sendOwnerNewOrderEmail,
   sendReadyForPickupEmail, buildReadyForPickupEmail,   // migrations/0123: the pickup email
 } from "../_lib/email.js";
 import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
@@ -1028,6 +1028,7 @@ const NO_MONTH_ACTIONS = new Set([
   "saveServiceKey", "removeServiceKey",   // a key saved as (or removed from) a Worker secret (phase 11): no month's numbers change
   "saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "deleteVendorConnection", "deleteOrphanImages",
   "clearSystemIssues",   // Communications: the list of problems for the next roll-up
+  "updateOwnerEmailSettings",   // Communications: which emails reach the owner, and when (right away, or in the daily roll-up)
   "saveSetupWizard",   // Get started (phase 11): where the setup questions are and what was answered; Apply is saveGlobalSettingsAll
   // Phase 9 (migrations/0122). The capacity plan is worked out when read: who and what is available, and the Scheduling
   // settings, change no month's numbers. Supplies are no inventory in the books (their use is a cost on the order's
@@ -3158,7 +3159,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     ]);
     const priceReminder = await getBlankPriceReminder(env.DB).catch(() => null);
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name]));
-    return jsonResponse({ status: "ok", lastSentAt: (state && state.sentAt) || "", firstRun: !state, security, issues: issues || [], moreOrders: more || 0,
+    // Recorded on a business day since the last one listed, up to yesterday: each is listed once, the morning after (db.js).
+    const recurring = await getRecurringExpensesForDigest(env, state && state.recurringThrough).catch(() => ({ list: [] }));
+    return jsonResponse({ status: "ok", ownerEmail: await getOwnerEmailSettings(env.DB), lastSentAt: (state && state.sentAt) || "", firstRun: !state, security, issues: issues || [], moreOrders: more || 0,
       lastRun: await getDigestRun(env.DB).catch(() => null),
       priceReminder: priceReminder && { ...priceReminder, products: priceReminder.products.map(p => ({ ...p, orgName: names[p.orgId] || p.orgId })),
         blanks: priceReminder.blanks.map(b => ({ ...b, products: b.products.map(p => ({ ...p, orgName: names[p.orgId] || p.orgId })) })) },
@@ -3168,7 +3171,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         rushRequested: !!o.rushRequested, rushFee: o.rushFee || 0, rushFeePending: !!o.rushFeePending, dueDate: o.dueDate || "", rushPayBy: o.rushPayBy || "",
         items: (o.items || []).map(it => ({ name: it.name, size: it.size || "", qty: it.qty, personalized: !!it.personalized,
           persName: it.persName || "", cancelled: !!it.cancelDate })) })),
-      notices: notices.map(x => ({ ...x, orgName: names[x.orgId] || x.orgId })),
+      notices: notices.map(x => ({ ...x, ownerKey: ownerNoticeKey(x), orgName: names[x.orgId] || x.orgId })),
       inTransit: (deliveries.inTransit || []).map(x => ({ ...x, orgName: names[x.orgId] || x.orgId })),
       awaitingPickup: (deliveries.awaitingPickup || []).map(x => ({ ...x, orgName: names[x.orgId] || x.orgId })),
       // Machine maintenance that's due (migrations/0071) — the roll-up lists it.
@@ -3177,7 +3180,25 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Rush orders whose fee is still to follow (migrations/0082).
       rushToSet: (await getRushFeesToSet(env.DB).catch(() => [])).map(x => ({ ...x, orgName: names[x.orgId] || x.orgId })),
       // Recurring expenses recorded since the last roll-up (migrations/0085) — the roll-up lists them.
-      recurringRecorded: await getRecurringExpensesRecorded(env.DB, (state && state.sentAt) || new Date(Date.now() - 86400000).toISOString()).catch(() => []) });
+      recurringRecorded: recurring.list });
+  }
+
+  // ---- updateOwnerEmailSettings — which emails reach the owner, and when (Communications page) ----
+  // The daily roll-up on or off, whether a quiet morning sends "nothing new", whether a recurring expense alone sends one,
+  // and for each kind of news: email it right away, and/or list it in the roll-up. Checked before anything is saved
+  // (a refusal saves nothing) and audited with what changed.
+  if (body.action === "updateOwnerEmailSettings") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const before = await getOwnerEmailSettings(env.DB);
+    let after;
+    try { after = await setOwnerEmailSettings(env.DB, body.settings); }
+    catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
+    const detail = {};
+    for (const k of ["rollUp", "sendQuiet", "expenseAlone"]) if (after[k] !== before[k]) detail[k] = { from: before[k], to: after[k] };
+    for (const g of ["live", "inRollUp"]) for (const k of Object.keys(after[g])) if (after[g][k] !== before[g][k]) detail[g + "." + k] = { from: before[g][k], to: after[g][k] };
+    audit({ orgId: null, orderId: null, action: "settings.owner_email_set", detail });
+    return jsonResponse({ status: "ok", ownerEmail: after });
   }
 
   // ---- clearSystemIssues — empty the list of problems waiting for the roll-up (Communications page) ----
@@ -11663,6 +11684,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (receivedSent) {
       await setOrderEmailTimestamp(env.DB, orderId, "receivedEmailAt", new Date().toISOString());
     }
+    // The owner's own copy, right away, when Communications says so (live "New orders"); otherwise the roll-up lists it.
+    // Its own try: a failure here never touches the customer's email or the order (send_ records it as an email problem).
+    try { await sendOwnerNewOrderEmail(env, saved ? { ...saved, items: saved.items || pricedItems } : { ...order, items: pricedItems }); }
+    catch (e) { console.error("The new-order email to the owner failed for", orderId, e); }
   })().catch((e) => console.error("Order-received email failed for", orderId, e));
   if (typeof context.waitUntil === "function") context.waitUntil(sendReceived);
   else await sendReceived;

@@ -1367,3 +1367,17 @@ body.shop-mgmt .gs-stepline{color:var(--ink-soft);}
   :is(h2,h3,h4).admin-h3{font-family:inherit; font-size:15px; font-weight:700; text-transform:none; letter-spacing:normal; color:var(--ink,#1a1a1a); line-height:1.3; margin:18px 0 8px;}
   :is(h2,h3,h4).admin-h-flush{margin-top:0;}
   :is(h2,h3,h4).admin-h-row{margin:0;}
+
+/* ---- Communications: email settings and the two groups of news (admin.js renderCommunications) ---- */
+.comms-card{border:1px solid var(--card-line); border-radius:8px; background:#fff; padding:14px 16px; margin:0 0 20px; color:var(--ink);}
+.comms-h3{font-size:14px; margin:16px 0 6px; color:var(--ink);}
+.comms-sub{margin-left:24px;}
+.comms-sub .checkbox-row{display:flex;}
+.comms-warn{font-size:13px; padding:8px 12px; border-radius:6px; background:#fffbeb; color:#92400e; border:1px solid #f1d9a0; margin:8px 0;}
+.comms-ticks{width:100%; border-collapse:collapse; font-size:14px; margin:4px 0 8px;}
+.comms-ticks td{padding:6px 10px; border-top:1px solid #e5e7eb;}
+.comms-ticks .tick{text-align:center; width:110px;}
+.comms-save{display:flex; align-items:center; gap:12px; flex-wrap:wrap; border-top:1px solid #e5e7eb; margin-top:14px; padding-top:12px;}
+.admin-panel h2.comms-group{font-size:15px; margin:30px 0 2px; padding-top:14px; border-top:2px solid var(--card-line); text-transform:none; letter-spacing:0; font-family:inherit; color:var(--ink);}
+.comms-group-note{font-size:13px; color:#555; margin:0 0 4px;}
+@media (max-width:600px){ .comms-ticks .tick{width:72px;} }

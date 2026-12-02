@@ -8,7 +8,7 @@
 //   the bulk bar's "→ Ready for pickup" skips it. Read only is refused; Production may mark it but not resend.
 //   This install has no email provider: every email the app sends is logged by the server as "No email provider is set
 //   up — not sent: <subject>" (email.js send_), in the local server's log (e2e/lib/install.mjs LOG_FILE) — that log is
-//   the email capture checked here. With Global settings → Customer emails → "Send the “Ready for pickup” email" off,
+//   the email capture checked here. With Communications → Emails to customers → "Send the “Ready for pickup” email" off,
 //   marking an order ready sends none, and the resend still sends one.
 // - Minimum order (products.minQty): the product form's box (its refusal, the note for a quantity break below it, the
 //   note for one that can't be reached online), the server's refusals, the shop's card note, the cart holding Place order
@@ -186,7 +186,7 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   const before = emailsLogged(PICKUP_SUBJECT(p.orderId));
   expect(before).toBe(0);
   await orderAction(page, actionCell(page, p.orderId), "Mark ready for pickup");
-  await expect(page.locator(".confirm-modal")).toHaveAttribute("data-message", `Mark order ${p.orderId} as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off in Global settings → Customer emails).`);
+  await expect(page.locator(".confirm-modal")).toHaveAttribute("data-message", `Mark order ${p.orderId} as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off on Communications).`);
   const sent = answerOf(page, "setFulfillmentStage");
   await confirmOk(page);
   const req = (await sent).request();

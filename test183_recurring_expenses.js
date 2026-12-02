@@ -184,15 +184,32 @@ const addMonths = (ymd, n) => { const [y, m] = ymd.split("-").map(Number); const
   const emails = [];
   global.fetch = async (url, init) => captureMail(url, init, emails) ? MAIL_OK : { ok: true, json: async () => ({}) };
   const res = await digest({ env: { DB: d2, CRON_SECRET: "cron-key", ...MAIL_ENV }, request: { json: async () => ({ key: "cron-key" }), headers: { get: () => null } } });
-  const e = emails[0] || { htmlBody: "", body: "" };
+  let e = emails[0] || { htmlBody: "", body: "" };
   console.log("the roll-up records what's due first:", res.status === 200 && d2.q("SELECT count(*) n FROM expenses WHERE description = 'Internet' AND expenseDate = ?", today)[0].n === 1);
-  console.log("…and lists it under 🔁 Recurring expenses recorded (HTML and text):", /🔁 Recurring expenses recorded — 1/.test(e.htmlBody) && /Internet — \$65\.00 \(Monthly, Credit card\)/.test(e.htmlBody) &&
+  console.log("…but does not list it the day it is recorded (it is listed the morning after):", !/Recurring expenses recorded/.test(e.htmlBody) && !/RECURRING EXPENSES RECORDED/.test(e.body));
+  // The next morning: what was recorded yesterday is listed, once.
+  const yesterdayIso = new Date(Date.now() - 86400000).toISOString();
+  d2._raw.run("UPDATE expenses SET createdAt = ? WHERE recurringId IS NOT NULL", [yesterdayIso]);
+  // (the first run listed up to the day before; a day later it reaches the day they were recorded)
+  d2._raw.run("UPDATE global_settings SET value = json_set(value, '$.recurringThrough', ?) WHERE key = 'dailyDigest'", [new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10)]);
+  await lib.insertOrder(d2, { orderId: "A-2", orgId: "acme", customerName: "Alex Sample", contact: "alex@example.com", paymentMethod: "Venmo", placedAt: new Date().toISOString() },
+    [{ productId: "", name: "Tee", type: "shirt", size: "L", qty: 1, unitPrice: 20 }]);
+  emails.length = 0;
+  await digest({ env: { DB: d2, CRON_SECRET: "cron-key", ...MAIL_ENV }, request: { json: async () => ({ key: "cron-key" }), headers: { get: () => null } } });
+  e = emails[0] || { htmlBody: "", body: "" };
+  console.log("…and lists it the morning after under 🔁 Recurring expenses recorded (HTML and text):", /🔁 Recurring expenses recorded — 1/.test(e.htmlBody) && /Internet — \$65\.00 \(Monthly, Credit card\)/.test(e.htmlBody) &&
     /RECURRING EXPENSES RECORDED — 1/.test(e.body));
+  await lib.insertOrder(d2, { orderId: "A-3", orgId: "acme", customerName: "Alex Sample", contact: "alex@example.com", paymentMethod: "Venmo", placedAt: new Date().toISOString() },
+    [{ productId: "", name: "Tee", type: "shirt", size: "L", qty: 1, unitPrice: 20 }]);
+  emails.length = 0;
+  await digest({ env: { DB: d2, CRON_SECRET: "cron-key", ...MAIL_ENV }, request: { json: async () => ({ key: "cron-key" }), headers: { get: () => null } } });
+  console.log("…and not again the morning after that:", emails.length === 1 && !/Recurring expenses recorded/.test(emails[0].htmlBody) && !/RECURRING EXPENSES RECORDED/.test(emails[0].body));
   console.log("a rule it couldn't record is a problem in that roll-up:", /Recurring expenses that couldn't be recorded/.test(e.htmlBody) && /Storage unit/.test(e.htmlBody));
   console.log("the heartbeat email lists them too:", /recurringRecorded/.test(read("functions/_lib/email.js").slice(read("functions/_lib/email.js").indexOf("export async function sendDigestHeartbeatEmail"), read("functions/_lib/email.js").indexOf("export async function sendDailyDigestEmail"))));
   d1._raw.run("DELETE FROM global_settings WHERE key = 'dailyDigest'");
+  d1._raw.run("UPDATE expenses SET createdAt = ? WHERE recurringId IS NOT NULL", [yesterdayIso]);
   r = await call({ action: "getPendingCommunications" });
-  console.log("Communications lists the ones recorded since the last roll-up:", r.status === 200 && Array.isArray(r.body.recurringRecorded) &&
+  console.log("Communications lists the ones recorded yesterday:", r.status === 200 && Array.isArray(r.body.recurringRecorded) &&
     r.body.recurringRecorded.some(x => x.description === "Design software" && x.frequency === "Every 3 months" && x.paidFrom === "Credit card"));
 
   console.log("\n=== The Expenses screen (jsdom) ===");

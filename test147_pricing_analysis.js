@@ -198,7 +198,7 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   ok("a product that slips because its blank got dearer is reported; one already reported isn't repeated", alerts.products.some(p => p.productId === "cfg") && !alerts.products.some(p => p.productId === "tee"));
   d1._raw.run("UPDATE blank_sizes SET vendorPriceCents=500 WHERE blankId=? AND color='Black' AND size='M'", [tee]);
   const email = read("functions/_lib/email.js"), digest = read("functions/api/daily-digest.js");
-  ok("the email has a 'below your price targets' section and it's a reason to send", /Products now below your price targets/.test(email) && /!belowTarget\.length\) \{/.test(digest) && /alerts\.commit\(\)/.test(digest));
+  ok("the email has a 'below your price targets' section and it's a reason to send", /Products now below your price targets/.test(email) && /!belowTarget\.length && !expenseNews\) \{/.test(digest) && /alerts\.commit\(\)/.test(digest));
 
   console.log("\n=== The admin screens ===");
   const adminJs = read("public/admin.js");

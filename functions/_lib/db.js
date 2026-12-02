@@ -5259,6 +5259,67 @@ export async function setEmailSettings(db, s) {
   return b.value;
 }
 
+// ---- Emails to the owner (Communications) -----------------------------------------------------------------------
+// Which emails reach the owner, and when. Stored as global_settings 'ownerEmailSettings', no migration:
+//   rollUp        — send the daily roll-up at all (off: only problems are emailed, each morning one is waiting)
+//   sendQuiet     — send the short "nothing new" email on a quiet morning (the scheduled run only)
+//   expenseAlone  — a recurring expense recorded the day before is enough to send a roll-up on its own
+//   live[key]     — email it right away, as it happens (default off)
+//   inRollUp[key] — list it in the daily roll-up (default on). Disputes and payment problems are always listed.
+// "As it happens" keys are the ones with a live tick; "checked once a day" keys come from the morning check and
+// only have the roll-up tick.
+export const OWNER_LIVE_KEYS = ["orders", "payments", "refunds", "disputes", "design", "quote", "invoice", "giftCards"];
+export const OWNER_DAILY_KEYS = ["delivered", "pickedUp", "awaitingPickup", "inTransit", "blanksInTransit", "priceCheck", "belowTarget", "recurring", "maintenance", "rushToSet", "unpaidPos"];
+const OWNER_NOTICE_KEY_ = { payment: "payments", refund: "refunds", dispute: "disputes", design: "design", quote: "quote", invoice: "invoice", po: "invoice",
+  gift_card: "giftCards", delivered: "delivered", picked_up: "pickedUp" };
+// The setting a queued owner notice answers to (a card payment that needs a look is filed with disputes).
+export function ownerNoticeKey(n) {
+  return n && n.kind === "payment" && n.urgent ? "disputes" : OWNER_NOTICE_KEY_[n && n.kind] || "payments";
+}
+function ownerEmailClean_(saved) {
+  saved = saved && typeof saved === "object" ? saved : {};
+  const live = saved.live && typeof saved.live === "object" ? saved.live : {}, inRoll = saved.inRollUp && typeof saved.inRollUp === "object" ? saved.inRollUp : {};
+  const out = { rollUp: saved.rollUp !== false, sendQuiet: saved.sendQuiet !== false, expenseAlone: saved.expenseAlone !== false, live: {}, inRollUp: {} };
+  for (const k of OWNER_LIVE_KEYS) out.live[k] = live[k] === true;
+  for (const k of [...OWNER_LIVE_KEYS, ...OWNER_DAILY_KEYS]) out.inRollUp[k] = inRoll[k] !== false;
+  out.inRollUp.disputes = true;
+  return out;
+}
+export async function getOwnerEmailSettings(db) {
+  let saved = {};
+  try { const row = db && await db.prepare("SELECT value FROM global_settings WHERE key='ownerEmailSettings'").first(); saved = row ? (tryParse_(row.value, {}) || {}) : {}; }
+  catch (e) { /* no table yet — defaults */ }
+  return ownerEmailClean_(saved);
+}
+// Whatever is left out keeps what is saved; whatever is sent must be true or false and name a setting that exists.
+export async function buildOwnerEmailSettings(db, s) {
+  s = s && typeof s === "object" ? s : {};
+  const bad = (m) => { const e = new Error(m); e.userFacing = true; return e; };
+  const cur = await getOwnerEmailSettings(db);
+  const next = { rollUp: cur.rollUp, sendQuiet: cur.sendQuiet, expenseAlone: cur.expenseAlone, live: { ...cur.live }, inRollUp: { ...cur.inRollUp } };
+  for (const k of ["rollUp", "sendQuiet", "expenseAlone"]) {
+    if (s[k] === undefined) continue;
+    if (typeof s[k] !== "boolean") throw bad("Each email setting must be on or off.");
+    next[k] = s[k];
+  }
+  for (const [group, keys] of [["live", OWNER_LIVE_KEYS], ["inRollUp", [...OWNER_LIVE_KEYS, ...OWNER_DAILY_KEYS]]]) {
+    if (s[group] === undefined) continue;
+    if (!s[group] || typeof s[group] !== "object" || Array.isArray(s[group])) throw bad("Each email setting must be on or off.");
+    for (const [k, v] of Object.entries(s[group])) {
+      if (!keys.includes(k)) throw bad("That isn't an email setting: " + String(k).slice(0, 40));
+      if (typeof v !== "boolean") throw bad("Each email setting must be on or off.");
+      next[group][k] = v;
+    }
+  }
+  const clean = ownerEmailClean_(next);
+  return { value: clean, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('ownerEmailSettings', ?)").bind(JSON.stringify(clean))] };
+}
+export async function setOwnerEmailSettings(db, s) {
+  const b = await buildOwnerEmailSettings(db, s);
+  await writeSettingBuilds(db, [b]);
+  return b.value;
+}
+
 // How a cloud install sends email (Global settings → Email): through a hosted service ("hosted": Resend
 // or Cloudflare Email Service, set up with secrets — email.js) or through the owner's own mailbox
 // ("mailbox": SMTP, smtp.js). { via, host, port, security, user, from, password } — `password` is the
@@ -16934,12 +16995,30 @@ export async function getRecurringExpensesRecorded(db, sinceIso) {
     const { results } = await db.prepare(`SELECT e.id, e.expenseDate, e.description, e.amountCents, e.vendor, e.createdAt, r.frequency, a.name AS accountName, e.paidPersonally
       FROM expenses e JOIN recurring_expenses r ON r.id = e.recurringId LEFT JOIN accounts a ON a.id = e.accountId
       WHERE e.recurringId IS NOT NULL AND e.deletedAt IS NULL AND e.createdAt > ? ORDER BY e.expenseDate, e.id LIMIT 200`).bind(String(sinceIso || "")).all();
-    return results.map(x => ({ id: Number(x.id), date: x.expenseDate, description: x.description, amount: fromCents(x.amountCents), vendor: x.vendor || "",
+    return results.map(x => ({ id: Number(x.id), date: x.expenseDate, createdAt: x.createdAt, description: x.description, amount: fromCents(x.amountCents), vendor: x.vendor || "",
       frequency: RECURRING_FREQUENCIES[x.frequency] || x.frequency, paidFrom: Number(x.paidPersonally) ? "Personal funds" : (x.accountName || "") }));
   } catch (e) {
     if (/no such table|no such column/i.test(String(e && e.message))) return [];
     throw e;
   }
+}
+
+// The recurring expenses a roll-up (or Communications) lists: those RECORDED on a business day after `throughDay` (the last
+// day already listed) up to and including yesterday, so each is listed once, the morning after it was recorded — never
+// again on later quiet mornings, which is what going by "since the last roll-up email" did. With no day saved only yesterday's
+// are listed. Returns {list, through}: `through` is the day to save once this list has been dealt with (yesterday, or the
+// saved day when it is already at or past that).
+export async function getRecurringExpensesForDigest(env, throughDay) {
+  const tz = await resolveTimeZone(env);
+  const today = dateInTimeZone(new Date(), tz), yesterday = addDaysYmd_(today, -1);
+  const saved = isRealDay(String(throughDay || "")) ? String(throughDay) : "";
+  const from = saved || addDaysYmd_(yesterday, -1);
+  if (from >= yesterday) return { list: [], through: from };
+  // createdAt is a UTC time; read a day and a half either side of the window, then keep what falls on the right business day.
+  const since = new Date(Date.parse(from + "T00:00:00Z") - 36 * 36e5).toISOString();
+  const rows = await getRecurringExpensesRecorded(env.DB, since);
+  const list = rows.filter(x => { const d = dateInTimeZone(x.createdAt, tz); return d > from && d <= yesterday; });
+  return { list, through: yesterday };
 }
 
 // ---- Deposits: Venmo cash-outs, cash and checks (migrations/0017, 0018) --------
@@ -18273,11 +18352,15 @@ export async function clearSystemIssues(db, seen) {
 // Owner notices (Stripe payments/refunds/disputes, design responses) wait in
 // owner_notices until the next roll-up lists them (migrations/0011).
 export async function addOwnerNotice(db, { kind, orderId, orgId, summary, detail, imageUrls, urgent }) {
-  await db.prepare(
+  const created = new Date().toISOString();
+  const res = await db.prepare(
     `INSERT INTO owner_notices (kind, orderId, orgId, summary, detail, imageUrls, urgent, createdAt)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(kind, orderId || "", orgId || "", String(summary || "").slice(0, 500), String(detail || "").slice(0, 4000),
-    JSON.stringify((imageUrls || []).filter(Boolean).slice(0, 10)), urgent ? 1 : 0, new Date().toISOString()).run();
+    JSON.stringify((imageUrls || []).filter(Boolean).slice(0, 10)), urgent ? 1 : 0, created).run();
+  // The new notice's id, so a notice emailed right away can be marked sent (null when the database doesn't say).
+  const id = res && res.meta && Number(res.meta.last_row_id);
+  return id > 0 ? id : null;
 }
 export async function getUnsentOwnerNotices(db) {
   const { results } = await db.prepare("SELECT * FROM owner_notices WHERE sentAt IS NULL ORDER BY id LIMIT 500").all();

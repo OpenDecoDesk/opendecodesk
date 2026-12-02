@@ -94,3 +94,37 @@ test("a card-fee refusal and carrier pickups show on Communications", async ({ p
     sql(`UPDATE owner_notices SET sentAt = '${at}' WHERE summary IN ('${fine}', '${failed}')`);
   }
 });
+
+// Communications → Email settings (renderCommunications, commsSettingsHtml_): the daily roll-up on or off, which news is
+// emailed right away. Saved with the one Save button; a role that may only read Communications sees them but can't change them.
+test("email settings: switching the roll-up off shows the warning and is saved; Back office can't change them", async ({ page, as }) => {
+  await openAdmin(page, "comms");
+  const rollUp = page.locator("#commsRollUp");
+  await expect(rollUp).toBeChecked();
+  await expect(page.locator("#commsLive-orders")).not.toBeChecked();   // nothing is emailed right away to start
+  await rollUp.uncheck();
+  await expect(page.locator("#commsOffWarn")).toBeVisible();
+  await expect(page.locator("#commsQuiet")).toBeDisabled();
+  await expect(page.locator("#commsSetMsg")).toHaveText("Unsaved changes");
+  await page.locator("#commsLive-orders").check();
+  await page.locator("#commsSaveBtn").click();
+  await expect(toast(page)).toContainText(/saved/i);
+
+  // Kept: opened again, the settings are as saved.
+  await page.reload();
+  await expect(page.locator("#commsRollUp")).not.toBeChecked();
+  await expect(page.locator("#commsLive-orders")).toBeChecked();
+  await expect(page.locator("#commsBody")).toContainText("Daily roll-ups are switched off");
+
+  // Back office sees them, greyed out, with no Save.
+  const staff = await as("staff");
+  await openAdmin(staff, "comms");
+  await expect(staff.locator("#commsRollUp")).toBeDisabled();
+  await expect(staff.locator("#commsSaveBtn")).toBeHidden();
+
+  // Put them back as they were.
+  await page.locator("#commsRollUp").check();
+  await page.locator("#commsLive-orders").uncheck();
+  await page.locator("#commsSaveBtn").click();
+  await expect(toast(page)).toContainText(/saved/i);
+});

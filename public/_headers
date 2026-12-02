@@ -8,7 +8,7 @@
   Cache-Control: no-cache
 
 # pdf.js and the fonts never change under the same address, so a browser keeps them for a year without asking
-# again. Their folder's name carries the version (vendor/pdfjs-5.6.205/, vendor/fonts-1/): when the files
+# again. Their folder's name carries the version (vendor/pdfjs-6.5.438/, vendor/fonts-1/): when the files
 # change, the folder gets a new name (and the paths in index.html and admin.js with it), never new files in the old one.
 /vendor/*
   Cache-Control: public, max-age=31536000, immutable

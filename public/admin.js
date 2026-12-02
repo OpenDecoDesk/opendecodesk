@@ -1017,6 +1017,7 @@ function promptAdminPassphrase(opts){
       <form class="admin-pass-box" id="adminPassForm" autocomplete="on">
         ${opts.heading ? `<div style="font-weight:700;font-size:15px;margin-bottom:10px;">${escapeHtml(opts.heading)}</div>` : ""}
         ${opts.error ? `<div class="admin-pass-error" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">${escapeHtml(opts.error)}</div>` : ""}
+        ${opts.startFresh ? `<div class="admin-pass-start-fresh" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">The backup that was restored has no Admin who can sign in on this computer. Use “Start fresh…” below: it can back up everything first, and then starts the program as new.</div>` : ""}
         <label for="adminEmailInput">Email</label>
         <input type="email" id="adminEmailInput" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" value="${escapeHtml(rememberedAdminEmail_())}" style="margin-bottom:10px;" />
         <label for="adminPassInput">Password</label>
@@ -1025,10 +1026,10 @@ function promptAdminPassphrase(opts){
         <details class="admin-forgot" style="font-size:12px;margin:8px 0 0;color:#444;">
           <summary style="cursor:pointer;">Forgot your password?</summary>
           <p style="margin:6px 0 0;">Ask an admin: they can give you a new one under Users.</p>
-          <p style="margin:6px 0 0;">The only admin? Give the site a new setup password: in the Cloudflare dashboard open <strong>Workers &amp; Pages</strong> → this site's Worker → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, and change <strong>PROXY_ADMIN_PASSPHRASE</strong> to something new, 12 characters or more (installed from a terminal? run <code>npm run setup -- --new-passphrase</code> instead). Then sign in here with the email empty and that new setup password, and set your email and password again.</p>
-          <p style="margin:6px 0 0;">This signs everyone out and every user needs a new password. Shops, orders and settings are kept.</p>
+          ${adminDesktop_() ? `<p style="margin:6px 0 0;">Locked out of every Admin account? Use <strong>Start fresh…</strong> below: it can back up everything into the program's data folder first, and then starts the program as new.</p>` : `<p style="margin:6px 0 0;">The only admin? Give the site a new setup password: in the Cloudflare dashboard open <strong>Workers &amp; Pages</strong> → this site's Worker → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, and change <strong>PROXY_ADMIN_PASSPHRASE</strong> to something new, 12 characters or more (installed from a terminal? run <code>npm run setup -- --new-passphrase</code> instead). Then sign in here with the email empty and that new setup password, and set your email and password again.</p>
+          <p style="margin:6px 0 0;">This signs everyone out and every user needs a new password. Shops, orders and settings are kept.</p>`}
         </details>
-        ${adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.backupAndWipe === "function" ? `<p style="font-size:12px;margin:8px 0 0;"><button type="button" class="admin-btn-link admin-pass-wipe" style="background:none;border:0;padding:0;color:#b03a2e;text-decoration:underline;cursor:pointer;font-size:12px;">Back up and wipe all data…</button></p>` : ""}
+        ${adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.backupAndWipe === "function" ? `<p style="font-size:12px;margin:8px 0 0;"><button type="button" class="admin-btn-link admin-pass-wipe" style="background:none;border:0;padding:0;color:#b03a2e;text-decoration:underline;cursor:pointer;font-size:12px;">Start fresh…</button></p>` : ""}
         <div class="admin-pass-actions">
           <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Submit</button>
@@ -1047,9 +1048,9 @@ function promptAdminPassphrase(opts){
     // form submit handles both button click and Enter key in one place
     form.addEventListener("submit", (e) => { e.preventDefault(); finish(input.value); });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(""));
-    // The desktop program only: a whole backup to a folder the owner chooses, then everything on this computer
-    // is removed and the program starts as new (desktop/main.js backUpAndWipe — it asks, and nothing is wiped
-    // unless the backup was made). The program reloads this page itself once it's done.
+    // The desktop program only, Start fresh: the program is emptied and starts as new, after a whole backup into its
+    // data folder (keeping the passwords' secrets) or with nothing kept at all — the program asks which, and Cancel
+    // does nothing (desktop/main.js backUpAndWipe; anyone may use it). The program reloads this page itself once done.
     const wipeBtn = overlay.querySelector(".admin-pass-wipe");
     if(wipeBtn) wipeBtn.addEventListener("click", async () => {
       wipeBtn.disabled = true;
@@ -1658,8 +1659,11 @@ async function adminLoginOnce_(){
 
   // 2. Sign-in prompt — except the desktop program's very first start, which signs in with the
   // passphrase it made itself (desktop/preload.js) and goes straight to "Finish setting up".
+  // A restored backup never gets that passphrase (desktop/server.js firstRunKey): with no Admin in it who can sign
+  // in here, the prompt points to Start fresh instead.
   const desktopKey = adminDesktop_() ? await adminDesktopFirstRunKey_() : null;
-  const key = desktopKey || (await promptAdminPassphrase()) || "";
+  const signInHelp = adminDesktop_() && !desktopKey ? await adminDesktopSignInHelp_() : undefined;
+  const key = desktopKey || (await promptAdminPassphrase(signInHelp)) || "";
   if(!key) return "";
   const email = desktopKey ? "" : _adminSignInEmail;
 
@@ -2474,7 +2478,7 @@ async function renderHomeStage(app, key){
       <td style="${td}white-space:nowrap;">${o.placedAt ? escapeHtml(adminDate_(o.placedAt)) : ""}${days !== null ? `<br><span style="${sub}${days >= 21 ? "color:#b45309;font-weight:600;" : ""}">${days} day${days === 1 ? "" : "s"} ago</span>` : ""}</td>
       <td style="${td}white-space:nowrap;font-family:monospace;font-size:12px;">${dashOpenBtn_(o)}${o.dueDate ? `<br><span style="${sub}">due ${escapeHtml(adminDate_(o.dueDate))}</span>` : ""}</td>
       <td style="${td}">${escapeHtml(o.orgName)}</td>
-      <td style="${td}">${escapeHtml(o.customerName || "")}${rushPill_(o)}${o.net30 ? " " + net30Tag_(o) : ""}</td>
+      <td style="${td}">${escapeHtml(o.customerName || "")}${rushPill_(o)}${o.net30 || o.net30HeldAt ? " " + net30Tag_(o) : ""}</td>
       <td style="${td}font-size:13px;">${lines}</td>
       <td style="${td}text-align:right;white-space:nowrap;">${o.effectiveTotal == null ? "—" : money(o.effectiveTotal)}</td>
       <td style="${td}text-align:right;white-space:nowrap;font-weight:600;color:${o.balanceDue == null ? "var(--ink-soft)" : due > 0.005 ? "#b03a2e" : "#15803d"};">${o.balanceDue == null ? (o.paid ? "Paid" : "—") : due > 0.005 ? money(due) : "Paid"}</td>
@@ -2870,6 +2874,12 @@ function adminDesktopHides_(hash){
 async function adminDesktopFirstRunKey_(){
   if(!adminDesktop_() || !window.oddDesktop || typeof window.oddDesktop.firstRunKey !== "function") return null;
   try{ return (await window.oddDesktop.firstRunKey()) || null; }catch(e){ return null; }
+}
+// The sign-in prompt's options in the program: { startFresh: true } when a restored backup has no Admin who can sign
+// in on this computer (desktop/main.js odd:sign-in-help); undefined otherwise, and outside the program.
+async function adminDesktopSignInHelp_(){
+  if(!adminDesktop_() || !window.oddDesktop || typeof window.oddDesktop.signInHelp !== "function") return undefined;
+  try{ const h = await window.oddDesktop.signInHelp(); return h && h.startFresh ? { startFresh: true } : undefined; }catch(e){ return undefined; }
 }
 // ---- Global settings → Features: each switch opens to show what it needs ---------------------------
 // A ticked feature shows its panel right under it — Production: Machine files; Shipping: the Shippo key
@@ -5638,6 +5648,8 @@ function net30PoText_(po){ const p = String(po || "").trim(); return !p ? "" : /
 // The order's Net 30 tag for the Orders list, its card and Home: "Net 30 — PO needed", "Net 30 — PO to check" or
 // "PO 1001 · due Dec 31" (red once that day has passed with money owed). "" for an order not on terms.
 function net30Tag_(o){
+  // Asked for Net 30 at the storefront and held until it is confirmed (migrations/0128): not on terms yet.
+  if(o && o.net30HeldAt && !o.net30) return `<span class="n30-tag n30-tag-need" title="Asked for Net 30 at checkout: confirm or refuse it (Net 30…) — nothing is made until it is confirmed or paid">Net 30 — awaiting confirmation</span>`;
   const s = net30Status_(o);
   if(!s) return "";
   if(s === "PO needed") return `<span class="n30-tag n30-tag-need" title="On Net 30 terms: the work waits for a PO number">Net 30 — PO needed</span>`;
@@ -5665,6 +5677,7 @@ async function showOrderTerms_(orgId, orderId){
     `<div>${o.termsDueDate ? `Due <strong>${escapeHtml(adminDate_(o.termsDueDate, { month: "short", day: "numeric", year: "numeric" }))}</strong>` : "Due date: not known yet"} · Net ${Number(o.termsDays) || defaultDays}${o.invoicedAt ? " · invoice first sent " + escapeHtml(adminDate_(o.invoicedAt)) : " · no invoice sent yet"}</div>`,
     Number(o.balanceDue) > 0 ? `<div>Still owed: <strong>${adminMoney_(o.balanceDue)}</strong></div>` : `<div>Paid in full.</div>`,
   ].join("") : `<div>Not on Net 30: the work waits for payment as usual${o.payOnDelivery ? " (it is set to pay on delivery)" : ""}.</div>`;
+  if(o.net30HeldAt && !o.net30){ showNet30Hold_(o, orgId, canEdit); return; }
   const { ov, close } = inventoryModal_("Net 30 — " + escapeHtml(orderId), `
     <form class="n30-box" id="n30Form" novalidate>
       <div class="n30-facts" id="n30Facts">${facts}</div>
@@ -5707,6 +5720,48 @@ async function showOrderTerms_(orgId, orderId){
       done(!on ? "Order " + orderId + " is off Net 30." : po ? "Order " + orderId + " is on Net 30 with " + net30PoText_(po) + "." : "Order " + orderId + " is on Net 30 — it waits for a PO number.");
     } catch(ex){ err.textContent = ex.message || "Couldn't save the terms."; b.disabled = false; }
   });
+}
+// A storefront order that asked for Net 30 and is held until it is confirmed (migrations/0128): anyone can type an
+// approved customer's email at checkout, so nothing about Net 30 counts until the customer confirms from the link
+// emailed to the address on their record, or staff do here. Confirm puts it on Net 30 (the customer's days; their PO
+// still waits for Accept PO); Refuse leaves an ordinary unpaid order.
+function showNet30Hold_(o, orgId, canEdit){
+  const orderId = o.orderId;
+  const sent = o.net30ConfirmSentAt
+    ? `A confirm link was emailed to the address on the customer's record ${escapeHtml(adminDateTime_(o.net30ConfirmSentAt))}; it works for 7 days. It hasn't been used yet.`
+    : "No confirm link was emailed: email isn't set up, the link couldn't be sent, or this email isn't on a customer record allowed Net 30. Check with the customer (by a phone number or address you already have, not one from this order) before you confirm.";
+  const facts = [
+    `<div><strong>Awaiting confirmation</strong> — asked for Net 30 at checkout ${escapeHtml(adminDateTime_(o.net30HeldAt))} with ${escapeHtml(o.contact || "no email")}.</div>`,
+    `<div>${sent}</div>`,
+    o.poNumber ? `<div>PO typed by the customer: ${escapeHtml(net30PoText_(o.poNumber))} (it waits for Accept PO once confirmed)</div>` : "",
+    `<div>Until it is confirmed it is not on Net 30: it waits for payment like any unpaid order.</div>`,
+  ].join("");
+  const { ov, close } = inventoryModal_("Net 30 — " + escapeHtml(orderId), `
+    <div class="n30-box">
+      <div class="n30-facts" id="n30Facts">${facts}</div>
+      <div class="cust-err" id="n30Err" role="alert"></div>
+      <div class="cust-dialog-actions">
+        ${canEdit ? `<button type="button" class="admin-btn admin-btn-secondary" id="n30Refuse" style="margin-right:auto;">Refuse Net 30</button>` : ""}
+        <button type="button" class="admin-btn admin-btn-secondary" id="n30Cancel">${canEdit ? "Cancel" : "Close"}</button>
+        ${canEdit ? `<button type="button" class="admin-btn" id="n30Confirm">Confirm Net 30</button>` : ""}
+      </div>
+      ${canEdit ? "" : `<div class="cust-note">Confirming Net 30 needs Net 30 terms on orders (Users → Roles and permissions).</div>`}
+    </div>`, 520, { guard: canEdit });
+  const $ = (q) => ov.querySelector(q);
+  $("#n30Cancel").onclick = () => $("[data-modal-close]").click();
+  if(!canEdit) return;
+  const run = async (action, btn, ask, okMsg) => {
+    if(!(await askConfirm_(ask.text, { confirmLabel: ask.label }))) return;
+    btn.disabled = true;
+    try { await hoopApi_({ action, orderId, org: orgId }); close(); showToast(okMsg); refreshOrderRows_(orgId, [orderId]); }
+    catch(e){ $("#n30Err").textContent = e.message || "Couldn't save that."; btn.disabled = false; }
+  };
+  $("#n30Confirm").onclick = () => run("confirmNet30Hold", $("#n30Confirm"),
+    { text: "Confirm Net 30 for order " + orderId + "?\n\nOnly if you've checked with the customer that they placed it: it goes on their account's terms.", label: "Confirm Net 30" },
+    "Order " + orderId + " is on Net 30.");
+  $("#n30Refuse").onclick = () => run("refuseNet30Hold", $("#n30Refuse"),
+    { text: "Refuse Net 30 for order " + orderId + "?\n\nIt stays an unpaid order: nothing is made until it is paid. Cancel it from the order if it shouldn't go ahead at all.", label: "Refuse Net 30" },
+    "Order " + orderId + " is not on Net 30: it waits for payment.");
 }
 // The Accept PO button on an order's row (a PO the customer typed): accepted after a yes.
 async function acceptOrderPoRow_(orgId, orderId){
@@ -5882,8 +5937,9 @@ function orderActionList_(org, o, cellOnly){
   // (tests lift this function out of the file on its own).
   const n30Allowed = !!(((window._ordersNet30 || {})[org.orgId]) || {}).allowed;
   const n30Status = !o.net30 ? "" : o.poStatus || (!String(o.poNumber || "").trim() ? "PO needed" : o.poAcceptedAt ? "accepted" : "PO to check");
-  const termsBtn = !o.voidedAt && (o.net30 || (n30Allowed && !o.paid && !o.completedAt)) && can("orders.terms", "edit")
-    ? `<button class="admin-btn" ${dataAttrs} data-need="orders.terms:edit" data-admin-action="showOrderTerms_" title="${o.net30 ? "This order's Net 30 terms: its PO, days and due date" : "Let the customer pay by invoice: the work goes ahead once a PO is in"}" style="margin-top:4px;">Net 30…</button>` : "";
+  const n30Held = !!(o.net30HeldAt && !o.net30);   // migrations/0128: asked for at checkout, waiting to be confirmed
+  const termsBtn = !o.voidedAt && (o.net30 || n30Held || (n30Allowed && !o.paid && !o.completedAt)) && can("orders.terms", "edit")
+    ? `<button class="admin-btn" ${dataAttrs} data-need="orders.terms:edit" data-admin-action="showOrderTerms_" title="${n30Held ? "The customer asked for Net 30 at checkout: confirm or refuse it" : o.net30 ? "This order's Net 30 terms: its PO, days and due date" : "Let the customer pay by invoice: the work goes ahead once a PO is in"}" style="margin-top:4px;">${n30Held ? "Confirm Net 30…" : "Net 30…"}</button>` : "";
   const acceptPoBtn = n30Status === "PO to check" && !o.voidedAt && can("orders.terms", "edit")
     ? `<button class="admin-btn" ${dataAttrs} data-need="orders.terms:edit" data-admin-action="acceptOrderPoRow_" title="The customer typed this PO: accept it to clear the order for work" style="margin-top:4px;">Accept PO</button>` : "";
 
@@ -7266,7 +7322,7 @@ function orderItemsHtml_(o, org){
 function orderMoneyHtml_(o){
   const due = Number(o.balanceDue) || 0;
   const paidLine = `<div class="ot-dim"><span data-paid-td style="color:${o.paid ? "#166534" : o.payOnDelivery ? "#b45309" : "#b03a2e"};font-weight:600;">${paidLabel_(o)}</span>${o.paymentMethod && !(o.net30 && /^net\s*30$/i.test(o.paymentMethod)) ? " · " + escapeHtml(o.paymentMethod) : ""}</div>
-    ${o.net30 ? `<div>${net30Tag_(o)}</div>` : ""}`;
+    ${o.net30 || o.net30HeldAt ? `<div>${net30Tag_(o)}</div>` : ""}`;
   if(!orderMoneyOk_()) return paidLine;
   return `<div class="ot-total">${adminMoney_(orderActiveTotal_(o))}</div>
     ${paidLine}
@@ -7317,6 +7373,7 @@ function orderNextHtml_(o, verif){
   if(o.completedAt) return say("Done", "", "ot-next-done");
   const owes = Number(o.balanceDue) > 0.005;
   if(!workCleared_(o)){
+    if(o.net30HeldAt && !o.net30) return say("Payment terms", "Net 30 asked for at checkout — waiting for it to be confirmed");
     if(o.net30) return say("Payment terms", net30Status_(o) === "PO to check" ? "Accept the customer's PO" : "Waiting for a PO");
     return say("Payment", o.receivedEmailAt ? "Waiting for the customer to pay" : "Unpaid");
   }
@@ -7429,7 +7486,7 @@ function orderCardHtml_(o, org, verif, showShop){
         ${showShop ? `<div class="oc-dim">${escapeHtml(org.name || org.orgId)}</div>` : ""}
       </div>
       <div class="oc-amt">${orderMoneyOk_() ? `<div class="oc-total">${money(total)}</div>` : ""}
-        <div class="oc-dim"><span style="color:${o.paid ? "#166534" : o.payOnDelivery ? "#b45309" : "#b03a2e"};font-weight:600;">${paidLabel_(o)}</span> · ${escapeHtml(o.paymentMethod || "—")}</div>${o.net30 ? `<div class="oc-dim">${net30Tag_(o)}</div>` : ""}</div>
+        <div class="oc-dim"><span style="color:${o.paid ? "#166534" : o.payOnDelivery ? "#b45309" : "#b03a2e"};font-weight:600;">${paidLabel_(o)}</span> · ${escapeHtml(o.paymentMethod || "—")}</div>${o.net30 || o.net30HeldAt ? `<div class="oc-dim">${net30Tag_(o)}</div>` : ""}</div>
     </div>
     <div class="oc-status">${status}</div>
     <ul class="oc-items">${items}</ul>
@@ -14149,7 +14206,7 @@ function showEmailPreview_(opts = {}){
           const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
           c.style.cssText = "max-width:100%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.2);margin:0 auto 10px;display:block;";
           box.appendChild(c);
-          await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+          await page.render({ canvas: c, viewport: vp }).promise;
         }
       } catch (e) {
         box.innerHTML = `<div style="padding:20px;color:#555;">The PDF (${escapeHtml(pdfFile.filename)}) is ready — use Download PDF to open it.</div>`;
@@ -20822,8 +20879,8 @@ function showStockCount_(kind, onDone){
 let _pdfjsLib = null;
 async function loadPdfjsLib_(){
   if (!_pdfjsLib) {
-    _pdfjsLib = await import("/vendor/pdfjs-5.6.205/pdf.min.mjs");
-    _pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs-5.6.205/pdf.worker.min.mjs";
+    _pdfjsLib = await import("/vendor/pdfjs-6.5.438/pdf.min.mjs");
+    _pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs-6.5.438/pdf.worker.min.mjs";
   }
   return _pdfjsLib;
 }

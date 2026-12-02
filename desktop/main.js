@@ -7,7 +7,7 @@
 // Support/OpenDecoDesk, on Windows %APPDATA%\OpenDecoDesk) — never next to the program, which
 // can be read-only or moved. `--data-dir=<folder>` uses another one.
 
-const { app, BrowserWindow, Menu, dialog, shell, ipcMain, safeStorage, session, net, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, dialog, shell, ipcMain, safeStorage, session, net } = require("electron");
 const fs = require("fs");
 // A downloaded program refuses Chromium's remote-debugging switches: with them, anything else on this computer could
 // drive the window (and the signed-in session) over a local port. Electron has no fuse for these, so the check is
@@ -19,8 +19,8 @@ if (app.isPackaged && DEBUG_SWITCHES.some((s) => app.commandLine.hasSwitch(s))) 
   app.exit(1);
 }
 const path = require("path");
-const { menuGateDecision, confirmWithTouchId } = require("./menu-gate.js");
-const { startServer, copyState, restoreState, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
+const { menuGateDecision } = require("./menu-gate.js");
+const { startServer, copyState, restoreState, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
 const { Mailer, cleanSmtpSettings, cleanPdf } = require("./mailer.js");
 const { createLog } = require("./log.js");
 const { displayVersion } = require("./version.js");
@@ -205,7 +205,10 @@ function startTrackingChecks() {
   }, 60 * 1000);
 }
 
+// Only for an Admin signed in in the window, or with "No login required" on (menu-gate.js): File → Back up… and the
+// admin's backup reminder (odd:back-up) both come here.
 async function backUp() {
+  if (!(await menuActionMayRun())) return;
   const r = await dialog.showOpenDialog(win, { title: "Back up to which folder?", buttonLabel: "Back up here", properties: ["openDirectory", "createDirectory"] });
   if (r.canceled || !r.filePaths[0]) return;
   const dest = path.join(r.filePaths[0], "OpenDecoDesk backup " + stamp());
@@ -222,13 +225,17 @@ async function backUp() {
   dialog.showMessageBox(win, { message: "Backed up.", detail: "Everything — orders, books, stock, pictures and files — is in\n" + made + "\n\nKeep a copy somewhere other than this computer." });
 }
 
-// Restore and Reset sign-in each hand the program to whoever uses them (menu-gate.js): only with nobody or an
-// Admin signed in in the window. Says why when not. True to go on.
+// Back up, Restore, Reset sign-in and Open the data folder each reach past the program's roles (menu-gate.js): with
+// "No login required" on they just go on; otherwise only with an Admin signed in in the window. Says why when not.
+// True to go on.
 async function menuActionMayRun() {
-  let answer;
-  try { answer = await askWhoIsSignedIn(); }
-  catch (err) { log("Couldn't check who is signed in: " + ((err && err.message) || err)); answer = { error: true }; }
-  const d = menuGateDecision(answer);
+  let answer = null;
+  const singleUser = !!autoSignIn(dataDir, crypt());
+  if (!singleUser) {
+    try { answer = await askWhoIsSignedIn(); }
+    catch (err) { log("Couldn't check who is signed in: " + ((err && err.message) || err)); answer = { error: true }; }
+  }
+  const d = menuGateDecision(answer, { singleUser });
   if (!d.ok) {
     log("Refused from the menu: " + d.message);
     await dialog.showMessageBox(win, { type: "warning", message: d.message, detail: d.detail });
@@ -242,12 +249,12 @@ async function restore() {
   if (r.canceled || !r.filePaths[0]) return;
   const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Restore", "Cancel"], defaultId: 1, cancelId: 1,
     message: "Replace everything with this backup?",
-    detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made." });
+    detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made. If no Admin in the backup can sign in on this computer (a backup from another computer, or one made before Reset sign-in or Start fresh → Delete everything), the only way back in is Start fresh on the sign-in screen." });
   if (ok.response !== 0) return;
-  if (!(await confirmWithTouchId({ platform: process.platform, systemPreferences }, "restore a backup"))) return;
   await whileStopped(async () => {
     restoreState(dataDir, r.filePaths[0]);
-    // Written in the restored database's audit log at the start just after this (server.js recordDesktopEvents).
+    // Written in the restored database's audit log at the start just after this (server.js recordDesktopEvents), and
+    // from now on the program never offers the first-run setup passphrase (server.js firstRunKey).
     noteRestored(dataDir, crypt());
   });
 }
@@ -258,11 +265,16 @@ async function resetSignInMenu() {
     message: "Locked out?",
     detail: "This clears every password and two-step sign-in. You then set up your account again (name, email, password); other users get a new password from you under Settings → Users.\n\nNo orders, books or settings are changed. The reset is written in the audit log." });
   if (ok.response !== 0) return;
-  if (!(await confirmWithTouchId({ platform: process.platform, systemPreferences }, "reset sign-in"))) return;
   await whileStopped(async () => {
     resetSignIn(dataDir, crypt());
     await session.defaultSession.clearStorageData({ storages: ["cookies", "localstorage"] });
   });
+}
+
+// The data folder holds everything (the database, the backups): the same rule as Back up.
+async function openDataFolder() {
+  if (!(await menuActionMayRun())) return;
+  shell.openPath(dataDir);
 }
 
 function buildMenu() {
@@ -273,7 +285,7 @@ function buildMenu() {
       { label: "Back up…", click: backUp },
       { label: "Restore a backup…", click: restore },
       { type: "separator" },
-      { label: "Open the data folder", click: () => shell.openPath(dataDir) },
+      { label: "Open the data folder", click: openDataFolder },
       { type: "separator" },
       mac ? { role: "close" } : { role: "quit" },
     ] },
@@ -430,31 +442,52 @@ ipcMain.handle("odd:clear-auto-sign-in", async (e, next) => {
   return { ok: true, signInAgain: String(me.email || "").toLowerCase() === creds.email };
 });
 
-// ---- Back up and wipe all data (the sign-in screen) -------------------------------------------------------------
-// For handing the computer on, or starting again: a whole backup is made first, to a folder the person chooses — the
-// wipe only happens once that copy is complete — then everything the program keeps is removed (server.js wipeData)
-// and it starts as new. Only with nobody, or an Admin, signed in (menu-gate.js), confirmed, and with Touch ID on a
-// Mac that has it.
+// ---- Start fresh — the sign-in screen -----------------------------------------------------------------------------
+// For anyone locked out of every Admin account, or starting again: the program is emptied and starts as new. Anyone at
+// the computer may use it, signed in or not, in either mode: it hands nobody the old data, only a new, empty program
+// (the old passwords still guard the backup). Cancel does nothing. Two ways, each its own button (server.js wipeData):
+//   Back up and keep my passwords — the backup, then the data goes but the secrets the passwords are made with stay
+//     in desktop.json (encrypted as before, never copied into the backup), so File → Restore a backup… of it on this
+//     computer signs in with the old passwords. Nothing is wiped unless the backup was made.
+//   Delete everything, no backup — no backup; the data, every copy and every secret go. Asked a second time, with a
+//     box to tick, as it can't be undone.
+const START_FRESH_KEEP = 0, START_FRESH_DELETE = 1, START_FRESH_CANCEL = 2;
 async function backUpAndWipe() {
-  if (!(await menuActionMayRun())) return { ok: false };
-  const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Choose where to back up…", "Cancel"], defaultId: 1, cancelId: 1,
-    message: "Back up and wipe all data?",
-    detail: "First a complete backup is made — orders, books, stock, pictures and files — to a folder you choose. Then everything on this computer is removed: the data, every user and password, the saved Shippo key and mailbox, and the copies kept in the data folder.\n\nThe program then starts as new. File → Restore a backup… brings the backup back." });
-  if (ok.response !== 0) return { ok: false };
-  const r = await dialog.showOpenDialog(win, { title: "Back up to which folder before wiping?", buttonLabel: "Back up here", properties: ["openDirectory", "createDirectory"] });
-  if (r.canceled || !r.filePaths[0]) return { ok: false };
-  if (!(await confirmWithTouchId({ platform: process.platform, systemPreferences }, "back up and wipe all data"))) return { ok: false };
-  const dest = path.join(r.filePaths[0], "OpenDecoDesk backup " + stamp());
+  const choice = await dialog.showMessageBox(win, { type: "warning", buttons: ["Back up and keep my passwords", "Delete everything, no backup", "Cancel"],
+    defaultId: START_FRESH_CANCEL, cancelId: START_FRESH_CANCEL, noLink: true,
+    message: "Start fresh?",
+    detail: "Back up and keep my passwords: a complete backup is made — orders, books, stock, pictures and files — in the backups folder inside the program's data folder. Then the data, every user, the saved Shippo key and mailbox, and the other copies in the data folder are removed. The secrets your passwords are made with stay on this computer, so restoring that backup here (File → Restore a backup…) signs in with the passwords it had. Anyone who can use this computer account and has that backup can do the same, so keep it as safe as the computer.\n\nDelete everything, no backup: everything is removed — the data, every backup in the data folder, every user, password and saved secret. It can't be undone.\n\nEither way the program then starts as new, and you set up your account again." });
+  if (choice.response === START_FRESH_KEEP) return startFreshKeepingPasswords_();
+  if (choice.response === START_FRESH_DELETE) return startFreshDeletingEverything_();
+  return { ok: false };
+}
+async function startFreshKeepingPasswords_() {
+  const dest = path.join(dataDir, "backups", WIPE_BACKUP_PREFIX + stamp());
   let made = null;
   const done = await whileStopped(async () => {
     try { made = copyState(dataDir, dest); }
     catch (err) { made = null; throw new Error("The backup was not made, so nothing was wiped.\n\n" + String((err && err.message) || err) + "\n\nYour data is unchanged."); }
+    wipeData(dataDir, { keepPasswords: true, ...crypt() });
+    await session.defaultSession.clearStorageData({ storages: ["cookies", "localstorage"] });
+  });
+  if (!done) return { ok: false };
+  log("Started fresh: backed up to " + (made || "(nothing to back up)") + " and wiped the data, keeping the passwords' secrets.");
+  await dialog.showMessageBox(win, { message: "The program has started fresh.", detail: (made ? "The backup is in the program's data folder, at\n" + made + "\n\nFile → Restore a backup… of it on this computer signs in with the passwords it had, as long as you don't choose Delete everything or Reset sign-in first. Copy it somewhere other than this computer if you want to keep it.\n\n" : "There was nothing to back up yet.\n\n") + "Set up your account to begin." });
+  return { ok: true };
+}
+async function startFreshDeletingEverything_() {
+  const sure = await dialog.showMessageBox(win, { type: "warning", buttons: ["Delete everything", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
+    message: "Delete everything, with no backup?",
+    detail: "Every order, book, picture and file, every backup in the program's data folder, every user and password, and every saved secret are removed for good. A backup you saved elsewhere (File → Back up…) is not touched, but its passwords won't work here afterwards.",
+    checkboxLabel: "I understand this can't be undone", checkboxChecked: false });
+  if (sure.response !== 0 || !sure.checkboxChecked) return { ok: false };
+  const done = await whileStopped(async () => {
     wipeData(dataDir);
     await session.defaultSession.clearStorageData({ storages: ["cookies", "localstorage"] });
   });
   if (!done) return { ok: false };
-  log("Backed up to " + (made || "(nothing to back up)") + " and wiped all data.");
-  await dialog.showMessageBox(win, { message: "Everything was wiped.", detail: (made ? "The backup is in\n" + made + "\n\n" : "There was nothing to back up yet.\n\n") + "The program starts as new: set up your account." });
+  log("Started fresh: deleted everything, with no backup.");
+  await dialog.showMessageBox(win, { message: "Everything was deleted.", detail: "The program starts as new. Set up your account to begin." });
   return { ok: true };
 }
 ipcMain.handle("odd:backup-and-wipe", async (e) => (isOurs(e.senderFrame && e.senderFrame.url) ? backUpAndWipe() : { ok: false }));
@@ -544,6 +577,13 @@ ipcMain.handle("odd:first-run-key", async (e) => {
   // Only the program's own page may ask.
   if (!isOurs(e.senderFrame && e.senderFrame.url)) return null;
   return server ? server.firstRunKey() : null;
+});
+// The sign-in screen's note when a restored backup has no Admin who can sign in (server.js lockedOutAfterRestore):
+// { startFresh: true } points to Start fresh; null otherwise.
+ipcMain.handle("odd:sign-in-help", async (e) => {
+  if (!isOurs(e.senderFrame && e.senderFrame.url) || !server) return null;
+  try { return (await server.lockedOutAfterRestore()) ? { startFresh: true } : null; }
+  catch (err) { log("Couldn't check for a usable Admin: " + ((err && err.message) || err)); return null; }
 });
 
 app.whenReady().then(async () => {

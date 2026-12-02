@@ -6,9 +6,12 @@
 //   - a customer allowed Net 30 with 45 days on their own page;
 //   - a Local sale on Net 30 without a PO: "PO needed", no steps, not on the Run order, the server refuses its steps;
 //     the PO added in its Net 30… window clears it for work (Run order, steps, Mark completed) while it stays owed;
-//   - the shop's checkout: the allowed customer's email offers "Net 30 (pay by invoice)", a typed PO arrives as
-//     "PO to check" and Accept PO clears it; an unknown email (or a customer not allowed) never sees it, and the server
-//     refuses Net 30 for it even when the page is made to offer it;
+//   - the shop's checkout (migrations/0128): every address is offered the same "Net 30 (approved accounts — we'll
+//     confirm by email)" and the page never asks about the email; the order is HELD ("Net 30 — awaiting confirmation",
+//     not on terms, not cleared for work) until staff confirm it in Net 30… (the emailed link is covered by test499;
+//     email isn't set up in this install). Confirmed, a typed PO arrives as "PO to check" and Accept PO clears it; an
+//     unknown email or a customer not allowed gets the same answers and a held order, and Refuse leaves an ordinary
+//     unpaid order; a shop with Net 30 off is not offered it and the server refuses it;
 //   - the invoice page shows the terms and takes the customer's PO, which staff then accept;
 //   - Terms start switched between the invoice, the order date and the order completed (shipped) moves the due date:
 //     in the order's Net 30… window, its Orders tag, the invoice page and the Unpaid POs report (as of fixed days).
@@ -25,6 +28,9 @@ import { makeShop } from "../lib/data.mjs";
 test.describe.configure({ mode: "serial" });
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
+const NET30_HINT = "No payment now. Net 30 is for approved accounts: we'll email the address on your account to confirm the order before we start, then send an invoice.";
+const HELD_THANKS = "Your order is in — there's nothing to pay now. Net 30 is for approved accounts, so we confirm it first: if this email is on an approved account, we'll email you a link to confirm the order, and we'll start once it's confirmed. Otherwise we'll be in touch about payment.";
+const N30_LABEL = "Net 30 (approved accounts — we'll confirm by email)";
 const NET30_OFF = "Net 30 isn't switched on for this shop (Global settings and Shop settings → Payment methods).";
 const NOT_AVAILABLE = "Net 30 isn't available for this order.";
 const TAG = slug("n").slice(-6);
@@ -135,13 +141,8 @@ const shopCheckout = async (as, shop) => {
   await cp.getByLabel("Your name").fill(uniq("Pat Example"));
   return cp;
 };
-// Types an email at the checkout and waits for the page's checkNet30 question about it; its answer.
-const typeEmail = async (cp, email) => {
-  const asked = cp.waitForResponse(r => /\/api\/orders$/.test(r.url()) && actionOf(r.request()) === "checkNet30" && JSON.parse(r.request().postData()).email === email);
-  await cp.getByLabel("Email address").fill(email);
-  const res = await asked;
-  return { status: res.status(), body: await res.json() };
-};
+// Types an email at the checkout. The page asks nothing about it (checkNet30 only says whether the shop takes Net 30).
+const typeEmail = async (cp, email) => { await cp.getByLabel("Email address").fill(email); };
 const payOptions = (cp) => cp.getByLabel("Payment method").locator("option").allTextContents();
 // Place order: the order's answer and what was sent.
 const placeIt = async (cp) => {
@@ -219,9 +220,9 @@ test("Net 30 is off until Global settings ticks it: no Net 30… button, no Loca
   cp.on("request", req => { if (actionOf(req) === "checkNet30") asked.push(req); });
   await cp.getByLabel("Email address").fill(S.email);
   await cp.getByLabel("Your name").click();
-  await cp.waitForTimeout(1000);   // past the page's 700 ms pause: nothing was asked
+  await cp.waitForTimeout(1000);   // the page never asks
   expect(asked).toHaveLength(0);
-  expect(await payOptions(cp)).not.toContain("Net 30 (pay by invoice)");
+  expect(await payOptions(cp)).not.toContain(N30_LABEL);
   const ans = await cp.evaluate(async ({ orgId, email }) => (await (await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkNet30", orgId, email }) })).json()), { orgId: S.shop.orgId, email: S.email });
   expect(ans).toEqual({ status: "ok", ok: false });
 });
@@ -494,40 +495,65 @@ test("a Local sale on Net 30 without a PO waits (PO needed, not on the Run order
 });
 
 // =========================================================================================================
-test("at the shop's checkout the allowed customer's email offers Net 30; a typed PO arrives as PO to check and Accept PO clears it", async ({ page, api, as }) => {
+test("at the shop's checkout Net 30 is offered to every address and the order is held; staff confirm it, then a typed PO arrives as PO to check and Accept PO clears it", async ({ page, api, as }) => {
   test.setTimeout(120_000);
   const shop = S.shop;
   const cp = await shopCheckout(as, shop);
   const cat = await cp.evaluate(async () => (await (await fetch("/api/catalog", { cache: "no-store" })).json()));
   expect(cat.catalog.net30Offered).toBe(true);
   expect(cat.catalog.enabledPayments).not.toContain("Net 30");
-  // Typed in other capitals: the same customer.
-  const ans = await typeEmail(cp, S.email.toUpperCase());
-  expect(ans.body).toEqual({ status: "ok", ok: true, termsDays: 45 });
-  await expect.poll(() => payOptions(cp)).toContain("Net 30 (pay by invoice)");
+  // Typed in other capitals: the same customer. The page asks nothing about it; the option is there for every address.
+  const asked = [];
+  cp.on("request", req => { if (actionOf(req) === "checkNet30") asked.push(req); });
+  await typeEmail(cp, S.email.toUpperCase());
+  await expect.poll(() => payOptions(cp)).toContain(N30_LABEL);
   const sel = cp.getByLabel("Payment method");
-  await sel.selectOption({ label: "Net 30 (pay by invoice)" });
+  await sel.selectOption({ label: N30_LABEL });
   const po = cp.getByLabel("PO number");
   await expect(po).toBeVisible();
   await expect(cp.locator("#custPoHint")).toHaveText("Your PO number, if you have it — you can add it later from your invoice.");
-  await expect(cp.locator("#paymentHint")).toHaveText("No payment now — we'll send you an invoice, due within 45 days.");
+  await expect(cp.locator("#paymentHint")).toHaveText(NET30_HINT);
+  expect(asked).toHaveLength(0);
   await po.fill("PO-1001");
   // Another method hides the box; back to Net 30 keeps what was typed.
   await sel.selectOption({ label: "Check" });
   await expect(po).toBeHidden();
-  await sel.selectOption({ label: "Net 30 (pay by invoice)" });
+  await sel.selectOption({ label: N30_LABEL });
   await expect(po).toHaveValue("PO-1001");
   const placed = await placeIt(cp);
   expect(placed.status).toBe(200);
   expect(placed.sent).toMatchObject({ paymentMethod: "Net 30", poNumber: "PO-1001" });
-  expect(placed.body).toMatchObject({ net30: true, termsDays: 45 });
+  expect(placed.body).toMatchObject({ net30: true, net30Held: true });
   await expect(cp.getByRole("heading", { level: 2, name: /^Order received/ })).toBeVisible();
-  await expect(cp.locator(".confirmation")).toContainText("Your order is in — there's nothing to pay now. We'll send an invoice; payment is due within 45 days. Your PO number PO-1001 is on the order; we'll confirm it.");
+  await expect(cp.locator(".confirmation")).toContainText(HELD_THANKS);
+  await expect(cp.locator(".confirmation")).toContainText("Your PO number PO-1001 is on the order.");
   const id = S.checkout = placed.sent.orderId;
+  // Held: not on Net 30, not cleared for work, nothing owed under Net 30 rules.
   let o = await orderOf(api, shop, id);
+  expect(o).toMatchObject({ net30: false, poNumber: "PO-1001", paid: false, poAcceptedAt: "" });
+  expect(o.net30HeldAt).toBeTruthy();
+  expect((await api("getRunQueue")).paidUnrun.map(x => x.orderId)).not.toContain(id);
+  await ordersPage(page, shop);
+  await expect(n30Tag(page, id)).toHaveText("Net 30 — awaiting confirmation");
+  await expectNoAction(page, actionCell(page, id), STEP);
+  // Net 30… on the held order: Cancel leaves it; Confirm Net 30 asks, then puts it on the customer's terms.
+  await orderAction(page, actionCell(page, id), "Confirm Net 30…");
+  const hold = page.locator(".admin-modal", { has: page.locator("[data-dialog-title]", { hasText: "Net 30 — " + id }) });
+  await expect(hold.locator("#n30Facts")).toContainText("No confirm link was emailed");
+  await expect(hold.locator("#n30Facts")).toContainText("PO typed by the customer: PO-1001");
+  await hold.locator("#n30Cancel").click();
+  expect((await orderOf(api, shop, id)).net30).toBe(false);
+  await orderAction(page, actionCell(page, id), "Confirm Net 30…");
+  await hold.locator("#n30Confirm").click();
+  await expect(page.locator(".confirm-modal")).toContainText("Confirm Net 30 for order " + id + "?");
+  await confirmOk(page);
+  await expect(toast(page)).toContainText("Order " + id + " is on Net 30.");
+  o = await orderOf(api, shop, id);
   expect(o).toMatchObject({ net30: true, termsDays: 45, poNumber: "PO-1001", poStatus: "PO to check", paid: false, poAcceptedAt: "", paymentMethod: "Net 30" });
+  expect(o.net30HeldAt || "").toBe("");
   expect(o.poTypedAt).toBeTruthy();
   expect(o.termsDueDate).toBe(addDays(utcDay(o.placedAt), 45));
+  expect(await auditOf(api, id, "order.net30_confirmed")).toHaveLength(1);
 
   // The row: PO to check, no steps, Accept PO.
   await ordersPage(page, shop);
@@ -559,43 +585,63 @@ test("at the shop's checkout the allowed customer's email offers Net 30; a typed
 });
 
 // =========================================================================================================
-test("an unknown email, or a customer not allowed Net 30, never sees it; the server refuses Net 30 for them even when the page is made to offer it", async ({ api, as }) => {
+test("an unknown email and a customer not allowed Net 30 get the same offer, answers and a held order; Refuse leaves an ordinary unpaid order; a shop with Net 30 off offers nothing", async ({ page, api, as }) => {
+  test.setTimeout(120_000);
   const shop = S.shop;
   const notAllowed = ("sam." + TAG + "@example.com").toLowerCase();
   await api("saveCustomer", { name: "Sam Example " + TAG, company: "", email: notAllowed, phone: "", address: null, notes: "",
     taxExempt: false, taxExemptCertificate: "", taxExemptExpires: "", allowNet30: false, termsDays: 60 });
-  const cp = await shopCheckout(as, shop);
+  const ids = [];
   for (const email of ["nobody." + TAG + "@example.com", notAllowed]) {
-    const ans = await typeEmail(cp, email);
-    expect(ans.status).toBe(200);
-    expect(ans.body).toEqual({ status: "ok", ok: false });
-    await expect.poll(() => payOptions(cp)).not.toContain("Net 30 (pay by invoice)");
+    const cp = await shopCheckout(as, shop);
+    const asked = [];
+    cp.on("request", req => { if (actionOf(req) === "checkNet30") asked.push(req); });
+    await typeEmail(cp, email);
+    await cp.getByLabel("Your name").click();
+    await cp.waitForTimeout(1000);
+    expect(asked).toHaveLength(0);   // the page never asks about an address
+    await expect.poll(() => payOptions(cp)).toContain(N30_LABEL);
+    // The server's own answer is the shop's, the same for any address: yes where the shop takes Net 30, nothing else.
+    const ans = await cp.evaluate(async ({ orgId, email }) => (await (await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkNet30", orgId, email }) })).json()), { orgId: shop.orgId, email });
+    expect(ans).toEqual({ status: "ok", ok: true });
+    await cp.getByLabel("Payment method").selectOption({ label: N30_LABEL });
+    const placed = await placeIt(cp);
+    expect(placed.status).toBe(200);
+    expect(placed.body).toMatchObject({ net30: true, net30Held: true });
+    await expect(cp.locator(".confirmation")).toContainText(HELD_THANKS);   // the same words as for an approved address
+    const id = placed.sent.orderId;
+    ids.push(id);
+    const o = await orderOf(api, shop, id);
+    expect(o).toMatchObject({ net30: false, paid: false });
+    expect(o.net30HeldAt).toBeTruthy();
   }
-  // The allowed email, then an unknown one: Net 30 goes away again.
-  await typeEmail(cp, S.email);
-  await expect.poll(() => payOptions(cp)).toContain("Net 30 (pay by invoice)");
-  await typeEmail(cp, "nobody2." + TAG + "@example.com");
-  await expect.poll(() => payOptions(cp)).not.toContain("Net 30 (pay by invoice)");
+  // Staff see both as awaiting confirmation: neither is on terms or cleared for work.
+  await ordersPage(page, shop);
+  for (const id of ids) {
+    await expect(n30Tag(page, id)).toHaveText("Net 30 — awaiting confirmation");
+    await expectNoAction(page, actionCell(page, id), STEP);
+  }
+  // Refuse Net 30…: asks, then the order is an ordinary unpaid order with no PO and no Net 30 payment method.
+  await orderAction(page, actionCell(page, ids[0]), "Confirm Net 30…");
+  const hold = page.locator(".admin-modal", { has: page.locator("[data-dialog-title]", { hasText: "Net 30 — " + ids[0] }) });
+  await hold.locator("#n30Refuse").click();
+  await expect(page.locator(".confirm-modal")).toContainText("Refuse Net 30 for order " + ids[0] + "?");
+  await confirmOk(page);
+  await expect(toast(page)).toContainText("Order " + ids[0] + " is not on Net 30: it waits for payment.");
+  expect(await orderOf(api, shop, ids[0])).toMatchObject({ net30: false, poNumber: "", paid: false, paymentMethod: "" });
+  expect((await orderOf(api, shop, ids[0])).net30HeldAt || "").toBe("");
+  expect(await auditOf(api, ids[0], "order.net30_refused")).toHaveLength(1);
+  const again = await tryApi(api, "refuseNet30Hold", { org: shop.orgId, orderId: ids[0] });
+  expect(again.status).toBe(409);
+  // A held order is not on the Unpaid POs report or the run queue.
+  expect((await api("getRunQueue")).paidUnrun.map(x => x.orderId)).not.toContain(ids[1]);
 
-  // The page made to offer it (its question answered yes by a stub): the server asks again and refuses.
-  await cp.route("**/api/orders", async (route) => {
-    if (actionOf(route.request()) !== "checkNet30") return route.fallback();
-    await route.fulfill({ json: { status: "ok", ok: true, termsDays: 30 } });
-  });
-  await typeEmail(cp, "nobody3." + TAG + "@example.com");
-  await expect.poll(() => payOptions(cp)).toContain("Net 30 (pay by invoice)");
-  await cp.getByLabel("Payment method").selectOption({ label: "Net 30 (pay by invoice)" });
-  const placed = await placeIt(cp);
-  expect(placed.status).toBe(400);
-  expect(placed.body.message).toBe(NOT_AVAILABLE);
-  await expect(cp.getByText(NOT_AVAILABLE)).toBeVisible();
-  await expect(cp.getByRole("heading", { level: 2, name: /^Order received/ })).toHaveCount(0);
-
-  // A shop that switched Net 30 off for itself: not offered, and the allowed customer's email is a plain no there.
+  // A shop that switched Net 30 off for itself: not offered, and the plain no to asking, for any address.
   const closed = await makeShop(api, { prefix: "n30off", payments: { card: false, venmo: true, zelle: true, check: true, cash: true, other: true, net30: false } });
   const cp2 = await shopCheckout(as, closed);
   const cat = await cp2.evaluate(async () => (await (await fetch("/api/catalog", { cache: "no-store" })).json()));
   expect(cat.catalog.net30Offered).toBe(false);
+  expect(await payOptions(cp2)).not.toContain(N30_LABEL);
   const no = await cp2.evaluate(async ({ orgId, email }) => (await (await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkNet30", orgId, email }) })).json()), { orgId: closed.orgId, email: S.email });
   expect(no).toEqual({ status: "ok", ok: false });
   expect((await api("getOrders", { org: closed.orgId })).net30.allowed).toBe(false);
@@ -608,13 +654,16 @@ test("the invoice page shows the terms and takes the customer's PO, which staff 
   // The allowed customer orders on Net 30 with no PO.
   const cp = await shopCheckout(as, shop);
   await typeEmail(cp, S.email);
-  await expect.poll(() => payOptions(cp)).toContain("Net 30 (pay by invoice)");
-  await cp.getByLabel("Payment method").selectOption({ label: "Net 30 (pay by invoice)" });
+  await expect.poll(() => payOptions(cp)).toContain(N30_LABEL);
+  await cp.getByLabel("Payment method").selectOption({ label: N30_LABEL });
   const placed = await placeIt(cp);
   expect(placed.sent).not.toHaveProperty("poNumber");
-  await expect(cp.locator(".confirmation")).toContainText("Add your PO number from your invoice when you have it.");
+  await expect(cp.locator(".confirmation")).toContainText(HELD_THANKS);
   const id = S.invoiced = placed.sent.orderId;
-  expect(await orderOf(api, shop, id)).toMatchObject({ poStatus: "PO needed", termsDays: 45 });
+  // Held until confirmed (here by staff, as the emailed link isn't sent without email set up), then on the customer's terms.
+  expect((await orderOf(api, shop, id)).net30).toBe(false);
+  await api("confirmNet30Hold", { org: shop.orgId, orderId: id });
+  expect(await orderOf(api, shop, id)).toMatchObject({ net30: true, poStatus: "PO needed", termsDays: 45 });
 
   const sent = await api("sendInvoice", { orderId: id, org: shop.orgId, allowDelivery: false });
   const token = new URL(sent.url).searchParams.get("invoice");

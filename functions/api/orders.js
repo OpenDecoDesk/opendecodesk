@@ -62,6 +62,7 @@ import {
   getGlobalSettings, setGlobalSettings, getMachineSettings, setMachineSettings, getPayOnDeliveryRule, setOrderPayOnDelivery,
   payOnDeliveryRule, net30Rule,
   getTerms, buildTermsSettings, setTerms, setOrderTerms, acceptOrderPo, getUnpaidPoReport, net30Cleared,
+  net30HoldReady, newNet30ConfirmToken, clearNet30ConfirmLink, checkNet30ConfirmToken, confirmNet30Hold, refuseNet30Hold, NET30_CONFIRM_TTL_DAYS,
   checkInGarments, listGarmentCheckins, undoGarmentCheckin, OWN_GARMENTS_WAIVER_MAX, OWN_GARMENTS_OFF_MESSAGE, GARMENT_CONDITIONS,
   getShipFromAddress, setShipFromAddress, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, setOrdersCompleted, getShippedAwaitingDelivery,
   getBoxPresets, setBoxPresets,
@@ -158,6 +159,7 @@ import {
   buildOrderReceivedEmail, buildPaymentReceivedEmail, buildShippedEmail, buildInvoiceEmail, previewMessage, sendSampleMessage, orderPdfFile,
   emailCanSend, sendEstimateEmail, sendOwnerNewOrderEmail,
   sendReadyForPickupEmail, buildReadyForPickupEmail,   // migrations/0123: the pickup email
+  sendNet30ConfirmEmail,   // migrations/0128: the link that confirms a Net 30 order placed at the storefront
 } from "../_lib/email.js";
 import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
 import { selectBox } from "../_lib/boxSize.js";
@@ -618,14 +620,15 @@ async function net30AllowedFor_(db, org) {
   try { g = ((await getGlobalSettings(db)) || {}).enabledPayments || {}; } catch (_) { return false; }
   return g.net30 === true && !(org && org.enabledPayments && org.enabledPayments.net30 === false);
 }
-// The live customer an email belongs to when their record allows Net 30 ({ id, termsDays }), else null. Nothing else
-// is learned from it: an unknown email, an archived or merged record and one that doesn't allow Net 30 are all null.
+// The live customer an email belongs to when their record allows Net 30 ({ id, termsDays, email }), else null. Nothing
+// else is learned from it: an unknown email, an archived or merged record and one that doesn't allow Net 30 are all null.
+// Never told to the person typing (migrations/0128): it only decides whether a confirm link is emailed to that record.
 async function net30CustomerFor_(db, email) {
   const em = String(email == null ? "" : email).trim().toLowerCase();
   if (!em || em.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return null;
   try {
-    const row = await db.prepare("SELECT id, termsDays FROM customers WHERE email = ? AND mergedIntoId IS NULL AND archivedAt IS NULL AND allowNet30 = 1").bind(em).first();
-    return row ? { id: Number(row.id), termsDays: row.termsDays == null ? null : Number(row.termsDays) } : null;
+    const row = await db.prepare("SELECT id, termsDays, email FROM customers WHERE email = ? AND mergedIntoId IS NULL AND archivedAt IS NULL AND allowNet30 = 1").bind(em).first();
+    return row ? { id: Number(row.id), termsDays: row.termsDays == null ? null : Number(row.termsDays), email: String(row.email || em) } : null;
   } catch (e) {
     if (!/no such (table|column)/i.test(String(e && e.message))) console.error("Net 30 customer check failed:", e);
     return null;
@@ -969,6 +972,7 @@ const NO_MONTH_ACTIONS = new Set([
   // Net 30 with a PO (migrations/0121): no money moves either — the order stays owed until payments arrive, which are
   // dated as any payment is. Terms, days, the PO and accepting it only decide when the steps may go on and when it's due.
   "setOrderTerms", "acceptOrderPo", "updateTermsSettings",
+  "confirmNet30Hold", "refuseNet30Hold",   // migrations/0128: a storefront order's Net 30 confirmed or refused
   // QuickBooks export (phase 8): the account names a file is written with. No money moves and no month's numbers change.
   "updateQuickBooksSettings",
   // Customer-supplied garments: counting the customer's own garments in touches no stock and no cost.
@@ -4104,6 +4108,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       const got = await termsCall_(() => setOrderTerms(env.DB, orderId, { net30: to.net30, ...(changes.termsDays ? { termsDays: to.termsDays } : {}),
         ...(changes.poNumber ? { poNumber: to.poNumber, accept: !!to.poNumber } : {}), by: String(adminActor(request) || "").slice(0, 200), typedByCustomer: false }));
       if (got.reply) return got.reply;
+      // A storefront order held for Net 30 (migrations/0128) that staff put on Net 30 here is confirmed by it: the hold
+      // and any emailed link are cleared (the terms are already set above).
+      if (to.net30 && before.net30HeldAt) await confirmNet30Hold(env.DB, orderId).catch((e) => console.error("Clearing the Net 30 hold failed for", orderId, e));
       // Cleared now and not before: its downloads go out, as when a payment pays it (grantOrderDownloads counts net30Cleared).
       if (got.value && got.value.cleared && !got.value.wasCleared && !before.paid) await deliverDigital_(orderId);
     }
@@ -4132,6 +4139,32 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Cleared for work now: its downloads go out, as when a payment pays it.
       if (got.value && got.value.cleared && !got.value.wasCleared && !before.paid) await deliverDigital_(orderId);
     }
+    const updated = await getOrderById(env.DB, orderId);
+    return jsonResponse({ status: "ok", orderId, order: updated ? orderCostsFor_([updated])[0] : null, ...paidState_(updated) });
+  }
+
+  // ---- confirmNet30Hold / refuseNet30Hold — a storefront order held for Net 30 (migrations/0128) ----------------
+  // A storefront order that picked Net 30 is saved held, not on terms (db.js confirmNet30Hold): anyone can type an
+  // approved customer's email. Staff with Net 30 terms on orders (permissions.js orders.terms) settle it here when the
+  // customer hasn't used the emailed link (or none could be sent): Confirm puts it on Net 30 with the customer's days and
+  // the PO they typed (still waiting for Accept PO); Refuse leaves an ordinary unpaid order. Audited first.
+  if (body.action === "confirmNet30Hold" || body.action === "refuseNet30Hold") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const confirm = body.action === "confirmNet30Hold";
+    const orderId = String(body.orderId || "").trim();
+    if (!orderId || !ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
+    const before = await getOrderById(env.DB, orderId);
+    if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
+    if (!before.net30HeldAt) return jsonResponse({ status: "error", message: "This order isn't waiting for its Net 30 to be confirmed." }, 409);
+    if (confirm && !(await net30AllowedFor_(env.DB, await getOrgById(env.DB, before.orgId)))) return jsonResponse({ status: "error", message: NET30_OFF_MSG_ }, 409);
+    const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: confirm ? "order.net30_confirmed" : "order.net30_refused",
+      detail: { by: "staff", contact: before.contact || "", poNumber: before.poNumber || "", heldAt: before.net30HeldAt, linkSentAt: before.net30ConfirmSentAt || null } });
+    if (auditErr) return auditErr;
+    const r = confirm ? await confirmNet30Hold(env.DB, orderId) : await refuseNet30Hold(env.DB, orderId);
+    if (r.error) return jsonResponse({ status: "error", message: r.error }, 503);
+    if (r.already) return jsonResponse({ status: "error", message: "This order isn't waiting for its Net 30 to be confirmed." }, 409);
     const updated = await getOrderById(env.DB, orderId);
     return jsonResponse({ status: "ok", orderId, order: updated ? orderCostsFor_([updated])[0] : null, ...paidState_(updated) });
   }
@@ -11081,24 +11114,16 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!r || !r.ok) { const reason = (r && r.reason) || "That gift card number isn't right."; return jsonResponse({ status: "ok", ok: false, reason, message: reason }); }
     return jsonResponse({ status: "ok", ok: true, last4: r.card.last4, balance: r.card.balance });
   }
-  // ---- checkNet30 — may this email pay on Net 30 at this shop's checkout? (migrations/0121) ----
-  // The customer's side, not a back-office action (named by a constant, as checkDiscountCode is). Yes only when the shop
-  // takes Net 30 (Global settings and the shop's own Payment methods) AND a live customer with that email has Net 30
-  // allowed on their record: then `{ ok: true, termsDays }` (theirs, else the usual), so the checkout adds "Net 30 (pay by
-  // invoice)". Every other case — an unknown email, a customer without Net 30, the shop not taking it, the storefront off —
-  // is the same `{ ok: false }`, so the answer never says whether an email is a customer's. No sign-in, so it is
-  // rate-limited per address (10 a minute). The order itself asks again (net30ForCheckout_ below).
+  // ---- checkNet30 — does this shop's checkout offer Net 30? (migrations/0121, 0128) ----
+  // The customer's side, not a back-office action (named by a constant, as checkDiscountCode is). It used to answer per
+  // email, which told anyone which addresses belong to customers allowed Net 30; now the email isn't looked at at all.
+  // `{ ok: true }` when the shop takes Net 30 (Global settings and the shop's own Payment methods, the Storefront on, the
+  // shop published), else `{ ok: false }` — the same answer for every address. Whether an order really goes on Net 30 is
+  // decided after it is placed: it is held until the customer confirms it from a link emailed to the address on their
+  // record, or staff confirm it (net30HoldFor_ below, db.js confirmNet30Hold). No sign-in, so rate-limited per address.
   const STOREFRONT_CHECK_NET30_ = "checkNet30";
-  // The same check for an order being placed: { termsDays, customerId } or null.
-  const net30ForCheckout_ = async (orgRow, email) => {
-    if (!featureOn("storefront") || !orgRow || !orgRow.ready) return null;
-    if (!(await net30AllowedFor_(env.DB, orgRow))) return null;
-    const c = await net30CustomerFor_(env.DB, email);
-    if (!c) return null;
-    let days = c.termsDays;
-    if (days == null) { try { days = (await getTerms(env.DB)).defaultDays; } catch (_) { days = 30; } }
-    return { termsDays: Number(days) || 30, customerTermsDays: c.termsDays, customerId: c.id };
-  };
+  // Whether this published shop's checkout may take Net 30 at all (nothing about who is ordering).
+  const net30ShopOn_ = async (orgRow) => !!(featureOn("storefront") && orgRow && orgRow.ready && (await net30AllowedFor_(env.DB, orgRow)));
   if (body.action === STOREFRONT_CHECK_NET30_) {
     const no = () => jsonResponse({ status: "ok", ok: false });
     let checkOrgId = body.orgId;
@@ -11110,11 +11135,44 @@ async function handleOrdersPost_(context, listBefore = null) {
     const rl = await rateLimited(env, "net30_check", request, 10);
     if (rl.blocked) return rateLimitResponse(rl.retryAfter);
     if (typeof checkOrgId !== "string" || !checkOrgId || checkOrgId.length > 100) return no();
-    if (typeof body.email !== "string" || body.email.length > 254) return no();
     let orgRow = null;
     try { orgRow = await getPublishedOrg(env.DB, checkOrgId, priceLookups()); } catch (_) { orgRow = null; }
-    const t = await net30ForCheckout_(orgRow, body.email);
-    return t ? jsonResponse({ status: "ok", ok: true, termsDays: t.termsDays }) : no();
+    return (await net30ShopOn_(orgRow)) ? jsonResponse({ status: "ok", ok: true }) : no();
+  }
+
+  // ---- confirmNet30Order — the customer's emailed link confirms a held Net 30 order (migrations/0128) ----
+  // /?net30confirm=<token> on the shop's own address shows a Confirm button that sends { token }. The token is
+  // "<orderId>.<secret>": the secret's SHA-256 must match the order's (compared in constant time), the order must still
+  // be held, the link sent within NET30_CONFIRM_TTL_DAYS, the shop must still take Net 30 and the order's customer must
+  // still be allowed it. The confirming UPDATE names the hash it checked, so the link works once. No sign-in (the token
+  // is the credential), rate-limited per address. A GET never confirms: mail scanners open links.
+  const STOREFRONT_CONFIRM_NET30_ = "confirmNet30Order";
+  if (body.action === STOREFRONT_CONFIRM_NET30_) {
+    if (host.kind !== "locked") {
+      const h = new URL(request.url).hostname;
+      if (h !== "localhost" && h !== "127.0.0.1") return jsonResponse({ status: "error", message: "Open the link from your email on the shop's own page." }, 403);
+    }
+    const rl = await rateLimited(env, "net30_confirm", request, 10);
+    if (rl.blocked) return rateLimitResponse(rl.retryAfter);
+    const INVALID = "This confirmation link isn't valid — it may have been used already. If your order still needs confirming, please contact us.";
+    const got = typeof body.token === "string" && body.token.length <= 200 ? await checkNet30ConfirmToken(env.DB, body.token) : { error: "invalid" };
+    if (got.error === "expired") return jsonResponse({ status: "error", message: "This confirmation link has expired. Please contact us and we'll confirm your order." }, 410);
+    if (got.error === "voided") return jsonResponse({ status: "error", message: "This order was cancelled, so there's nothing to confirm." }, 410);
+    if (got.error || (host.kind === "locked" && got.row.orgId !== host.orgId)) return jsonResponse({ status: "error", message: INVALID }, 404);
+    const row = got.row;
+    let stillAllowed = false;
+    try {
+      const org = await getOrgById(env.DB, row.orgId);
+      const cust = row.customerId ? await env.DB.prepare("SELECT allowNet30 FROM customers WHERE id = ? AND mergedIntoId IS NULL AND archivedAt IS NULL").bind(row.customerId).first() : null;
+      stillAllowed = !!(cust && Number(cust.allowNet30)) && (await net30AllowedFor_(env.DB, org));
+    } catch (e) { console.error("Checking a Net 30 confirmation failed for", row.orderId, e); stillAllowed = false; }
+    if (!stillAllowed) return jsonResponse({ status: "error", message: "We can't confirm this order online — please contact us about it." }, 409);
+    const r = await confirmNet30Hold(env.DB, row.orderId, { hash: got.hash });
+    if (r.error) return jsonResponse({ status: "error", message: "We couldn't confirm your order just now — please try again in a moment." }, 503);
+    if (!r.ok) return jsonResponse({ status: "error", message: INVALID }, 404);
+    await insertAuditLog(env.DB, { orgId: row.orgId, orderId: row.orderId, action: "order.net30_confirmed", actor: null, ip: request.headers.get("CF-Connecting-IP") || null,
+      detail: { by: "customer link", linkSentAt: row.net30ConfirmSentAt || null } }).catch((e) => console.error("AUDIT WRITE FAILED:", "order.net30_confirmed", row.orderId, e));
+    return jsonResponse({ status: "ok", orderId: row.orderId, confirmed: true });
   }
 
   // ---- estimateShipDate — the cart's "Soonest ship date" (phase 9, migrations/0122) ----
@@ -11581,22 +11639,20 @@ async function handleOrdersPost_(context, listBefore = null) {
   const wantedCards = giftCardsOf_(body);
   if (wantedCards.error) return jsonResponse({ status: "error", message: wantedCards.error }, 400);
   if (wantedCards.cards.length && !(await giftCardsAvailable_(orgRow))) return jsonResponse({ status: "error", message: GIFT_CARDS_OFF_MSG_ }, 400);
-  // Net 30 (migrations/0121): only for an email whose customer record allows it, at a shop that takes it — asked again
-  // here, whatever the checkout was told (checkNet30). The order is saved on Net 30 with the customer's days and the PO
-  // they typed (optional; it waits for staff to accept it), and there is no card step.
-  let net30Terms = null;
+  // Net 30 (migrations/0121, 0128): at a shop that takes it, the order is saved HELD — not on terms, waiting like any
+  // unpaid order — because the email typed proves nothing about who typed it. If that email belongs to a customer whose
+  // record allows Net 30, a one-time confirm link goes to the address on the record (after the response, below); staff
+  // can confirm or refuse it from the order either way. The answer is the same whether or not the email is such a
+  // customer's: nothing here tells anyone who is one. The PO they typed is kept for when it is confirmed.
+  let net30Hold = null;
   if (String(paymentMethod || "").trim() === "Net 30") {
     const po = poNumberOf_(body.poNumber);
     if (po.error) return jsonResponse({ status: "error", message: po.error }, 400);
-    const t = await net30ForCheckout_(orgRow, contact);
-    if (!t) return jsonResponse({ status: "error", message: NET30_NOT_AVAILABLE_MSG_ }, 400);
-    net30Terms = { ...t, poNumber: po.value };
+    if (!(await net30ShopOn_(orgRow)) || !(await net30HoldReady(env.DB))) return jsonResponse({ status: "error", message: NET30_NOT_AVAILABLE_MSG_ }, 400);
+    net30Hold = { customer: await net30CustomerFor_(env.DB, contact) };
     order.paymentMethod = "Net 30";
-    // Saved on terms as the order is written (insertOrder), so nothing reads it back unpaid and off terms: the
-    // customer's own days (else the usual applies) and their PO, if typed — noted, waiting for staff to accept it.
-    order.net30 = true;
-    if (t.customerTermsDays != null) order.termsDays = t.customerTermsDays;
-    if (po.value) { order.poNumber = po.value; order.poTypedByCustomer = true; }
+    order.net30Held = true;
+    if (po.value) order.poNumber = po.value;
   }
   if (wantedCodes.codes.length) {
     if (!featureOn("discounts")) return jsonResponse({ status: "error", message: DISCOUNTS_OFF_MSG }, 400);
@@ -11692,6 +11748,26 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (typeof context.waitUntil === "function") context.waitUntil(sendReceived);
   else await sendReceived;
 
+  // Held for Net 30 (migrations/0128) with an email that is an approved customer's: the confirm link goes to the address
+  // on that customer's record, after the response (so the answer takes the same time either way). Not on the desktop
+  // edition (no site for the link to open) nor without email set up: then staff confirm it from the order.
+  if (net30Hold && net30Hold.customer && !isDesktopEdition(env)) {
+    const sendConfirm = (async () => {
+      if (typeof emailCanSend === "function" && !(await emailCanSend(env))) return;
+      const token = await newNet30ConfirmToken(env.DB, orderId);
+      if (!token) return;
+      const base = orgRow.subdomain ? `https://${orgRow.subdomain}.${rootDomain(env)}` : new URL(request.url).origin;
+      let saved = null;
+      try { saved = await getOrderById(env.DB, orderId); } catch (_) {}
+      const sent = await sendNet30ConfirmEmail(env, { to: net30Hold.customer.email, customerName: customerName.trim(), orderId, orgName: orgRow.name || "",
+        confirmUrl: `${base}/?net30confirm=${encodeURIComponent(token)}`, days: NET30_CONFIRM_TTL_DAYS, total: saved ? saved.effectiveTotal : null });
+      // Not sent: no link is on record as sent (the order says none was), and staff confirm it.
+      if (!sent) await clearNet30ConfirmLink(env.DB, orderId);
+    })().catch((e) => console.error("Net 30 confirm email failed for", orderId, e));
+    if (typeof context.waitUntil === "function") context.waitUntil(sendConfirm);
+    else await sendConfirm;
+  }
+
   // checkoutToken: what lets THIS customer start a card payment for this order (see http.js).
   const checkoutToken = await signOrderToken(env, orderId);
   // emailOn: whether this install can email at all, so the confirmation promises a copy only when one can go.
@@ -11713,8 +11789,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     withCode = { ...withCode, giftCards: cardResults,
       ...(cardAfter ? { owed: Number(cardAfter.balanceDue), paid: !!cardAfter.paid, ...(withCode.total == null ? { total: Number(cardAfter.effectiveTotal) } : {}) } : {}) };
   }
-  // Net 30: no card step — the thank-you page says an invoice follows, due within `termsDays` days.
-  if (net30Terms) withCode = { ...withCode, net30: true, termsDays: net30Terms.termsDays };
+  // Net 30: no card step — the thank-you page says the order waits for Net 30 to be confirmed (net30Held). The same
+  // answer for every email: no days, nothing about whether the address is an approved customer's.
+  if (net30Hold) withCode = { ...withCode, net30: true, net30Held: true };
   return jsonResponse(placed.taxMode === "exclusive"
     ? { status: "ok", taxMode: "exclusive", salesTax: placed.salesTax, total: placed.total, checkoutToken, emailOn, ...withCode }
     : { status: "ok", checkoutToken, emailOn, ...withCode });

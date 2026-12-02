@@ -956,7 +956,11 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
   const due = order.balanceDue != null ? Number(order.balanceDue) || 0 : r.totalCents / 100;
   // Net 30 (migrations/0121): nothing to pay now — the terms and the PO instead of how to pay; the invoice comes later.
   const terms = !r.tbd && due > 0 ? await net30Terms_(env, order) : null;
-  const pay = !r.tbd && due > 0 && !terms ? await howToPay_(env, order, { profile: p }) : null;
+  // Net 30 asked for at checkout and held until it is confirmed (migrations/0128): nothing to pay now either, and no
+  // ways to pay listed — the order waits for the confirmation, and says so.
+  const held = !terms && !!order.net30HeldAt && due > 0;
+  const pay = !r.tbd && due > 0 && !terms && !held ? await howToPay_(env, order, { profile: p }) : null;
+  const heldNote = held ? "Net 30 terms are for approved accounts, so we confirm them before we start: if this address is on an approved account, we'll email you a link to confirm the order. If it isn't, we'll be in touch about payment." : "";
   const attachment = pdf && !r.tbd ? await orderPdfAttachment_(env, order, { kind: due > 0 ? "invoice" : "receipt" }) : null;
   const biz = businessBlock_(p, env);
   const termsNext = !terms ? "" : !terms.po ? "Please send us your PO number (reply to this email) — we'll start on your order once we have it."
@@ -985,12 +989,13 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
     ${manualShippingNote}
     ${gcNote ? gcNote.html : ""}
     ${termsHtml}
+    ${heldNote ? `<p style="margin:20px 0;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:14px;line-height:1.5">${escHtml(heldNote)}</p>` : ""}
     ${pay && pay.any ? pay.html : ""}
     ${biz.html}
   </div>`;
   const text = `Order received${paidNow ? " — paid" : ""} — ${order.orderId}\n\nHi ${order.customerName},\nThank you — we received your order${paidNow ? " and your payment" : ""}.${terms ? " " + termsLead : ""}${attachment ? attachedLine : ""}\n${rushNotice ? "\n" + rushNotice.text + "\n" : ""}` +
     `\nOrder number: ${order.orderId}${order.paymentMethod ? "\nPayment: " + order.paymentMethod : ""}\n\n${itemsText_(r)}\n\n${totalsText_(r, r.rows)}\n` +
-    (gcNote ? "\n" + gcNote.text + "\n" : "") + (termsText ? "\n" + termsText + "\n" : "") + (pay && pay.any ? "\n" + pay.text + "\n" : "") + `\n${biz.text}`;
+    (gcNote ? "\n" + gcNote.text + "\n" : "") + (termsText ? "\n" + termsText + "\n" : "") + (heldNote ? "\n" + heldNote + "\n" : "") + (pay && pay.any ? "\n" + pay.text + "\n" : "") + `\n${biz.text}`;
   return { to: order.contact, subject, html, text, ...(attachment ? { attachments: [attachment] } : {}) };
 }
 export async function sendOrderReceivedEmail(env, order) {
@@ -1620,6 +1625,37 @@ export async function sendDesignVerificationEmail(env, { customerName, customerE
   </div>`;
   const text = `Design Verification — ${orderId}\n\nHi ${customerName},\n\n${message}\n\nReview and respond here: ${verifyUrl}\n\n%%FOOTER_TEXT%%`;
   return send_(env, { to: customerEmail, subject, html, text });
+}
+
+// ---- Confirm a Net 30 order (migrations/0128) ----------------------------------------------------------------
+// A storefront order that picked Net 30 is held until it is confirmed. This goes to the address on the customer's
+// record (the one allowed Net 30) with a one-time link (/?net30confirm=<token> on the shop's own address) that stops
+// working after `days` days. Nothing is made until it is confirmed; whoever didn't place it can ignore it.
+export async function buildNet30ConfirmEmail(env, { to, customerName, orderId, orgName, confirmUrl, days = 7, total = null }) {
+  const subject = `Please confirm your Net 30 order — ${orderId}`;
+  const name = String(customerName || "").trim();
+  const hello = name ? `Hi ${name},` : "Hello,";
+  const amount = total != null && Number.isFinite(Number(total)) ? fmt$(Number(total)) : "";
+  const lead = `An order${orgName ? " from " + orgName : ""} was placed with this email address on Net 30 terms (order ${orderId}${amount ? ", " + amount : ""}). ` +
+    "Because Net 30 is billed to your account, we start on it only once you confirm it was you.";
+  const ignore = "If you didn't place this order, don't use the link — the order won't go ahead on your account. You can ignore this email, or reply to let us know.";
+  const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto">
+    <h2 style="color:#1d4ed8">Confirm your Net 30 order — ${escHtml(orderId)}</h2>
+    <p>${escHtml(hello)}</p>
+    <p>${escHtml(lead)}</p>
+    <div style="margin:24px 0;text-align:center">
+      <a href="${escHtml(confirmUrl)}" style="display:inline-block;background:#1d4ed8;color:#fff;font-size:16px;font-weight:bold;padding:14px 32px;border-radius:6px;text-decoration:none">Confirm the order &rarr;</a>
+    </div>
+    <p style="font-size:13px;color:#555">The link works once and stops working after ${Number(days) || 7} days. If the button doesn't work, copy this link: ${escHtml(confirmUrl)}</p>
+    <p style="font-size:14px">${escHtml(ignore)}</p>
+    %%FOOTER_HTML%%
+  </div>`;
+  const text = `Confirm your Net 30 order — ${orderId}\n\n${hello}\n\n${lead}\n\nConfirm it here: ${confirmUrl}\n` +
+    `(The link works once and stops working after ${Number(days) || 7} days.)\n\n${ignore}\n\n%%FOOTER_TEXT%%`;
+  return { to, subject, html, text };
+}
+export async function sendNet30ConfirmEmail(env, args) {
+  return send_(env, await buildNet30ConfirmEmail(env, args));
 }
 
 // Sent to customer with a Stripe link to pay for shipping separately.

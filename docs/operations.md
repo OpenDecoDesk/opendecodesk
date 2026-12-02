@@ -1360,8 +1360,9 @@ worked out whenever it is read, from today's setting; it is never stored.
 
 **Who can use it.** Staff can put any order on Net 30: the order window's Terms area (a **Net 30** tick,
 the days, the PO box and the due date), or the Local sale window's Payment choice, with a PO box and the
-days. A customer can pick it at checkout only when their record has **Allow Net 30** ticked
-([shops-and-domains.md](shops-and-domains.md#net-30-at-checkout)).
+days. At checkout an order on Net 30 is held until it is confirmed — by the customer from a link emailed to
+the address on their record (only when it has **Allow Net 30** ticked), or by you with **Confirm Net 30…**
+on the order ([shops-and-domains.md](shops-and-domains.md#net-30-at-checkout)).
 
 **A PO typed by staff or by the customer.** A PO you type counts at once. A PO the customer types — at
 checkout or on their invoice page — shows as **PO to check** until someone presses **Accept PO** (in the

@@ -74,7 +74,7 @@ public/admin-board.js     the Orders board (`#orders/board`): columns, rows, car
 public/admin-board-views.js the board's views window, from the board's ⚙ Views and a role's Board views… (loaded the same way)
 public/admin.css          the admin panel's styles (loaded with admin.js)
 public/_headers           security headers and cache rules for every response
-public/vendor/pdfjs-5.6.205/  Mozilla's pdf.js, vendored, for reading vendor invoices
+public/vendor/pdfjs-6.5.438/  Mozilla's pdf.js, vendored, for reading vendor invoices
 public/vendor/fonts-1/    the page's fonts (a folder's name changes with its files: cached for a year)
 
 src/worker.js             the Worker: routes /api/<name>, runs the hourly cron
@@ -341,6 +341,14 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
   Stripe confirmation makes no second card (and no second email). The full code is never in a list or a
   reading: only `revealGiftCardCode` returns it, and it is audited. Checking a card is limited to 10 a
   minute for each address, and a wrong number never says whether a card exists.
+- **Net 30 at checkout is held until confirmed** (migration 0128). Typing an email proves nothing, so a
+  storefront order that picks Net 30 is saved with `orders.net30HeldAt` and `net30` still 0 — every Net 30
+  rule ignores it and it waits like any unpaid order. `checkNet30` answers only whether the shop takes Net 30
+  (never per email). For an email whose customer allows Net 30, a one-time link goes to the record's address:
+  the token is `<orderId>.<secret>` (256 random bits); only its SHA-256 is stored (`net30ConfirmHash`,
+  `net30ConfirmSentAt`), compared in constant time, valid 7 days, and `confirmNet30Hold` is a conditional
+  UPDATE naming that hash, so it works once. Staff confirm or refuse with `confirmNet30Hold` /
+  `refuseNet30Hold` (`orders.terms`, audited).
 - **Net 30 clears the work, never the money.** `net30Cleared` in `db.js` is the one rule: a Net 30 order
   with a PO that staff accepted. `workCleared` includes it (beside paid and pay on delivery), and
   `workClearedSql_` has the same rule in SQL (`NET30_CLEARED_SQL_`); the two forms must agree. Such an order

@@ -14,6 +14,7 @@ const crypto = require("crypto");
 const { readSources, migrate } = require("./migrate.js");
 const { FileStore, copyFromR2 } = require("./files.js");
 const { Mailer, cleanSmtpSettings } = require("./mailer.js");
+const { newBindingKey, guard } = require("./binding-key.js");
 const { displayVersion } = require("./version.js");
 
 // Pictures are stored with this address (R2_PUBLIC_BASE), whatever port the server is on, so they
@@ -29,7 +30,7 @@ const IMAGES_BASE = "https://" + IMAGES_HOST;
 // another machine at home or at work. This is the same network service Miniflare uses by default (workerd
 // resolves the name and checks every address it connects to, so a name that resolves to a private address
 // is refused too), minus the private ranges; the deny list adds blocks that aren't the public internet but
-// may not count as "private". Public requests go exactly as before. Service bindings (MAILER) and the
+// may not count as "private". Public requests go exactly as before. The MAILER binding and the
 // buckets aren't outbound requests and aren't affected. Windows needs the system's root certificates
 // listed, as Miniflare does for its default.
 const WORKER_OUTBOUND = {
@@ -107,6 +108,19 @@ async function adminHasUsablePassword(db, passphrase) {
   const mark = crypto.createHmac("sha256", passphrase).update("odd-admin-password-v1").digest("hex").slice(0, 16);
   const { results } = await db.prepare("SELECT password FROM users WHERE role = 'admin' AND status = 'active'").all();
   return (results || []).some((r) => { try { return JSON.parse(r.password).mark === mark; } catch (e) { return false; } });
+}
+
+// The passphrase for the program's own first sign-in (main.js), and only while no admin has a password yet — after
+// that the server refuses it anyway (adminAuth.js). Never once a backup has been restored here (cfg.restored, set by
+// noteRestored): a backup whose users table was edited to leave no Admin password would otherwise hand the program to
+// whoever restored it. Reset sign-in (which clears the mark) or Start fresh (wipeData removes desktop.json) is the
+// way past that.
+async function firstRunKeyFor(db, cfg, secrets) {
+  if (cfg && cfg.restored) return null;
+  return (await adminHasUsablePassword(db, secrets.PROXY_ADMIN_PASSPHRASE)) ? null : secrets.PROXY_ADMIN_PASSPHRASE;
+}
+async function lockedOutAfterRestoreFor(db, cfg, secrets) {
+  return !!(cfg && cfg.restored) && !(await adminHasUsablePassword(db, secrets.PROXY_ADMIN_PASSPHRASE));
 }
 
 // Where everything is kept, inside the data folder.
@@ -206,7 +220,8 @@ function pruneUpdateCopies(dataDir, { keep = KEEP_UPDATE_COPIES, log = () => {} 
 //                 without it, Miniflare prints it to the terminal
 //   renderPdf     (html, pageSize) → a PDF Buffer, for invoices emailed with their PDF (main.js);
 //                 without it they go without one
-async function startServer({ dataDir, port, protect, unprotect, log = () => {}, onOutput, renderPdf } = {}) {
+//   mailTransport  stands in for the mail server (an object with sendMail), for the tests only
+async function startServer({ dataDir, port, protect, unprotect, log = () => {}, onOutput, renderPdf, mailTransport } = {}) {
   const { Miniflare } = require("miniflare");
   const root = appRoot();
   fs.mkdirSync(dataDir, { recursive: true });
@@ -230,13 +245,19 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const paths = statePaths(dataDir);
   const store = new FileStore(paths.files);
   await copyOldR2_(Miniflare, paths, store, dataDir, log);
+  // This start's key for the program's own services (binding-key.js): Miniflare answers the Node
+  // functions below through a web server of its own on 127.0.0.1, which any program on this computer
+  // could reach, so the store and the mail sender answer only requests carrying the key. Kept in memory
+  // only (not in desktop.json, the log or a backup) and given only to the "files" and "mailer"
+  // workers, whose wrapped bindings add it; the app Worker's own bindings don't include it.
+  const bindingKey = newBindingKey();
   // The Worker's buckets (IMAGES, RECEIPTS, DESIGNS) are files in state/files: each is a "wrapped
   // binding" made by desktop/r2-files-binding.mjs, whose requests the store answers here in Node.
   const bucket = (name) => ({ scriptName: "files", bindings: { BUCKET: name } });
   // Email through the owner's mailbox (Global settings → Email), once it is set up: the Worker's
-  // MAILER binding is answered here by mailer.js, which alone holds the password.
+  // MAILER binding (desktop/mailer-binding.mjs) is answered here by mailer.js, which alone holds the password.
   // Turned off (Global settings → Features → Email unticked) the mailbox is kept for next time, unused.
-  const mailer = cfg.smtp && secrets.SMTP_PASSWORD && !cfg.emailOff ? new Mailer(cfg.smtp, secrets.SMTP_PASSWORD, { log, renderPdf }) : null;
+  const mailer = cfg.smtp && secrets.SMTP_PASSWORD && !cfg.emailOff ? new Mailer(cfg.smtp, secrets.SMTP_PASSWORD, { log, renderPdf, transport: mailTransport }) : null;
   const options = (p) => ({
     host: "127.0.0.1",
     port: p,
@@ -262,7 +283,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
         assetConfig: { not_found_handling: "single-page-application", html_handling: "auto-trailing-slash", has_static_routing: true },
       },
       d1Databases: { DB: "desktop" },
-      wrappedBindings: { IMAGES: bucket("images"), RECEIPTS: bucket("receipts"), DESIGNS: bucket("designs") },
+      wrappedBindings: { IMAGES: bucket("images"), RECEIPTS: bucket("receipts"), DESIGNS: bucket("designs"), ...(mailer ? { MAILER: { scriptName: "mailer" } } : {}) },
       durableObjects: { AGENT_MAILBOX: "AgentMailbox" },
       // DESKTOP_SUPPLIERS: the owner turned on supplier connections (Global settings), which need the
       // internet — hostConfig.js desktopSuppliersOn. DESKTOP_EMAIL: email is set up (desktopEmailOn),
@@ -270,14 +291,20 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
       // DESKTOP_VERSION: the program's version (version.js), shown in the admin's header.
       bindings: { EDITION: "desktop", DESKTOP_VERSION: displayVersion(require("./package.json").version), R2_PUBLIC_BASE: IMAGES_BASE, ...withoutMailbox_(secrets), ...(cfg.supplierConnections ? { DESKTOP_SUPPLIERS: "on" } : {}),
         ...(mailer ? { DESKTOP_EMAIL: "on", EMAIL_FROM: mailer.settings.from } : {}) },
-      ...(mailer ? { serviceBindings: { MAILER: (request) => mailer.handle(request) } } : {}),
       outboundService: WORKER_OUTBOUND,
     }, {
       name: "files",
       modules: true,
       scriptPath: path.join(__dirname, "r2-files-binding.mjs"),
-      serviceBindings: { STORE: (request) => store.handle(request) },
-    }],
+      bindings: { BINDING_KEY: bindingKey },
+      serviceBindings: { STORE: guard(bindingKey, (request) => store.handle(request)) },
+    }, ...(mailer ? [{
+      name: "mailer",
+      modules: true,
+      scriptPath: path.join(__dirname, "mailer-binding.mjs"),
+      bindings: { BINDING_KEY: bindingKey },
+      serviceBindings: { SEND: guard(bindingKey, (request) => mailer.handle(request)) },
+    }] : [])],
   });
   let mf = null, used = null;
   for (const p of [...new Set([port, cfg.port].filter(n => Number.isInteger(n) && n > 0)), 0]) {
@@ -305,11 +332,10 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const url = "http://localhost:" + used + "/";
   return {
     url, port: used, mf, migrations: result, fresh,
-    // The passphrase for the program's own first sign-in (main.js), and only while no admin has
-    // a password yet — after that the server refuses it anyway (adminAuth.js).
-    async firstRunKey() {
-      return (await adminHasUsablePassword(db, secrets.PROXY_ADMIN_PASSPHRASE)) ? null : secrets.PROXY_ADMIN_PASSPHRASE;
-    },
+    // The passphrase for the program's own first sign-in (main.js); see firstRunKeyFor.
+    firstRunKey: () => firstRunKeyFor(db, cfg, secrets),
+    // A restored backup with no Admin who can sign in here: the sign-in screen points to Start fresh (main.js).
+    lockedOutAfterRestore: () => lockedOutAfterRestoreFor(db, cfg, secrets),
     // A picture from the IMAGES bucket, for the window's images.desktop.invalid address — read
     // straight from its file.
     async image(key) {
@@ -372,15 +398,23 @@ function resetSignIn(dataDir, { protect, unprotect } = {}) {
   delete next.AUTO_SIGNIN_PASSWORD;
   const nextCfg = { ...cfg, signInResetAt: new Date().toISOString() };
   delete nextCfg.autoSignInEmail;
+  // A deliberate reset (an Admin signed in, or "No login required" on: menu-gate.js) sets the account up again even
+  // on a restored install, so the setup passphrase is offered once more (firstRunKey).
+  delete nextCfg.restored;
   saveConfig(dataDir, nextCfg, next, { protect });
 }
 
-// File → Restore a backup… finished (main.js): kept, like a reset, for the next start to write down. Only while
-// stopped; nothing is kept when the saved secrets can't be read (they would be lost saving without them).
-function noteRestored(dataDir, { protect, unprotect } = {}) {
-  const { cfg, secrets } = loadConfig(dataDir, { unprotect });
-  if (!secrets) return;
-  saveConfig(dataDir, { ...cfg, restoredAt: new Date().toISOString() }, secrets, { protect });
+// File → Restore a backup… finished (main.js): kept, like a reset, for the next start to write down (restoredAt), and
+// for good (restored: firstRunKey never offers the setup passphrase again). desktop.json isn't in a backup, so the
+// mark stays through later restores; Start fresh (wipeData) removes it with the rest. Only while stopped. The file is
+// rewritten as it was read, the saved secrets untouched, so a mark is kept even when they can't be read here.
+function noteRestored(dataDir) {
+  const file = path.join(dataDir, "desktop.json");
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { cfg = {}; }
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(file + ".tmp", JSON.stringify({ ...cfg, restoredAt: new Date().toISOString(), restored: true }, null, 2), { mode: 0o600 });
+  fs.renameSync(file + ".tmp", file);
 }
 
 // Reset sign-in and Restore a backup from the program's menu (main.js) can make whoever used them the Admin
@@ -451,14 +485,44 @@ function autoSignIn(dataDir, { unprotect } = {}) {
   return cfg.autoSignInEmail && secrets && secrets.AUTO_SIGNIN_PASSWORD ? { email: cfg.autoSignInEmail, password: secrets.AUTO_SIGNIN_PASSWORD } : null;
 }
 
-// Back up and wipe all data (the sign-in screen, main.js): after a whole backup was made elsewhere, everything this
-// program keeps is removed — the database and stored files (state/), the copies kept before updates and restores
-// (backups/), and desktop.json (the secrets: every password, the Shippo key, the mailbox, no-login). The next start
-// is a first start. The log stays (it holds no passwords or keys, and says what happened). Only while stopped.
-function wipeData(dataDir, { rm = fs.rmSync } = {}) {
-  for (const p of [path.join(dataDir, "state"), path.join(dataDir, "backups"), path.join(dataDir, "desktop.json"), path.join(dataDir, "desktop.json.tmp")]) {
-    rm(p, { recursive: true, force: true });
+// Start fresh (the sign-in screen, main.js backUpAndWipe), one of two ways. Only while stopped. The log stays either way
+// (it holds no passwords or keys, and says what happened).
+//
+// keepPasswords: true — "Back up and keep my passwords", after a whole backup was made into
+// backups/before-wipe-<stamp>. The database and stored files (state/) and the other copies in backups/ (before
+// updates and restores) are removed; the backups Start fresh made stay. desktop.json is rewritten with only the
+// secrets the stored passwords and the database depend on (KEPT_SECRETS: the pepper and passphrase every password
+// hash and mark is made with, the key saved supplier logins are encrypted with, the links' signing secret) and the
+// port — saved as before (saveConfig: encrypted with the keychain where there is one, mode 0600), never copied
+// anywhere else, so a backup holds no secret and File → Back up… is unchanged. Everything else in it goes: the Shippo
+// key, the mailbox and its password, No login required, the mark of a restore. The next start is a first start (no
+// admin in an empty database, never restored: the setup passphrase is offered) and the new account is made under the
+// same secrets, so restoring the before-wipe backup on this computer signs in with its old passwords — until Delete
+// everything, or Reset sign-in (a new passphrase), replaces them. Throws, removing nothing, when the saved secrets
+// can't be read.
+//
+// Otherwise — "Delete everything, no backup": state/, every copy in backups/ (Start fresh's too) and desktop.json
+// (every secret) are removed. A truly new start.
+const WIPE_BACKUP_PREFIX = "before-wipe-";
+const WIPE_BACKUP_RE = /^before-wipe-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/;
+const KEPT_SECRETS = ["PASSWORD_PEPPER", "PROXY_ADMIN_PASSPHRASE", "VENDOR_CREDENTIALS_KEY", "SIGNING_SECRET"];
+function wipeData(dataDir, { keepPasswords = false, protect, unprotect, rm = fs.rmSync } = {}) {
+  let kept = null;
+  if (keepPasswords) {
+    const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+    if (!secrets) throw new Error("The saved passwords' secrets couldn't be read on this computer, so they can't be kept. Nothing was wiped.");
+    kept = { cfg: cfg.port ? { port: cfg.port } : {}, secrets: {} };
+    for (const k of KEPT_SECRETS) if (secrets[k]) kept.secrets[k] = secrets[k];
   }
+  rm(path.join(dataDir, "state"), { recursive: true, force: true });
+  rm(path.join(dataDir, "desktop.json.tmp"), { recursive: true, force: true });
+  if (kept) saveConfig(dataDir, kept.cfg, kept.secrets, { protect });
+  else rm(path.join(dataDir, "desktop.json"), { recursive: true, force: true });
+  const backups = path.join(dataDir, "backups");
+  if (!kept) { rm(backups, { recursive: true, force: true }); return; }
+  let names = [];
+  try { names = fs.readdirSync(backups); } catch (e) { names = []; }
+  for (const name of names) if (!WIPE_BACKUP_RE.test(name)) rm(path.join(backups, name), { recursive: true, force: true });
 }
 
 // The saved mailbox password goes only to the server it was saved for, as the same username: another
@@ -584,7 +648,7 @@ function restoreState(dataDir, from, { cp = fs.cpSync, rename = renameFolder } =
   return { aside };
 }
 
-module.exports = { startServer, adminHasUsablePassword, withNewSecrets, copyState, restoreState, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { startServer, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

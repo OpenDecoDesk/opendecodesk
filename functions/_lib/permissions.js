@@ -164,7 +164,7 @@ const BY_FN = {
   // Net 30 with a PO (migrations/0121): putting an order on terms, its days and PO number, and accepting a PO the customer
   // typed. No money moves, but an accepted PO lets the order's work go on unpaid (db.js net30Cleared), so it is its own
   // function: Manager and Admin full, Back office edit, Production none.
-  "orders.terms": { edit: ["setOrderTerms", "acceptOrderPo"] },
+  "orders.terms": { edit: ["setOrderTerms", "acceptOrderPo", "confirmNet30Hold", "refuseNet30Hold"] },
   "orders.invoices": { read: ["getInvoiceDocument", "getOrderPdf"], edit: ["sendInvoice", "resendEmail"] },
   "orders.downloads": { read: ["getOrderDownloads"], edit: ["resendDownloads", "resetDownloads"], full: ["revokeDownloads"] },
   "orders.import": { edit: ["importOrders"] },

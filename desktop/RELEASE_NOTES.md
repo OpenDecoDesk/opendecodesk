@@ -11,8 +11,16 @@ inventory and cost of goods, and the books, with everything kept on your own com
   any time (Settings → Setup questions); every answer can be changed later in Global settings.
 - **No login required** (at first setup, or Global settings → Sign-in on this computer): the
   program opens signed in as you, with no password to type. Anyone who can use your computer
-  account can then open it. **Back up and wipe all data…** on the sign-in screen saves a backup and
-  starts the program over, for handing the computer on.
+  account can then open it. **Start fresh…** on the sign-in screen, for anyone, starts the program
+  over: for handing the computer on, or for getting back in when you're locked out of every Admin
+  account. Choose **Back up and keep my passwords** (a whole backup in the program's data folder
+  that, restored on this computer, signs in with the passwords it had) or
+  **Delete everything, no backup** (asked twice, as it can't be undone).
+- **Back up, Restore, Reset sign-in and Open the data folder** just run with No login required on.
+  With logins on, they need an Admin signed in in the program's window; nobody signed in isn't
+  enough any more. There are no Touch ID prompts. After a restore, the program never offers the
+  first-run setup again: if no Admin in the backup can sign in on this computer, the sign-in screen
+  points to Start fresh.
 - **The orders board** (Sales → Orders → Board): every order as a card in its step, dragged from one
   step to the next, with views per role, swim lanes and a limit per step.
 - **Shop floor:** a **Capacity calendar** that plans the work in 10-, 15- or 20-minute chunks for
@@ -72,8 +80,9 @@ The downloads aren't signed yet, which is why Windows and macOS warn about them.
 - **Your data** is in `%APPDATA%\OpenDecoDesk` (Windows) or
   `~/Library/Application Support/OpenDecoDesk` (Mac), and **File → Open the data folder** opens
   it. A newer version keeps it.
-- **Help → Open the log** for reporting a problem. **Help → Locked out? Reset sign-in…** if you
-  can't get in. Your data isn't touched.
+- **Help → Open the log** for reporting a problem. **Help → Locked out? Reset sign-in…** (an Admin
+  signed in, or No login required on) resets everyone's password; your data isn't touched. Locked
+  out of every Admin account? **Start fresh** on the sign-in screen.
 
 ## Not in the desktop version
 

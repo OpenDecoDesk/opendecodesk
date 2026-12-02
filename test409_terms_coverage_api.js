@@ -129,7 +129,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   // =================================================================================================================
   console.log("=== The helpers ===");
   // =================================================================================================================
-  ok("net30CustomerFor_: a customer allowed Net 30 is found by their email, whatever its case and spaces", same(await O.net30CustomerFor_(d1, "  PAT@example.com "), { id: 1, termsDays: 60 }));
+  ok("net30CustomerFor_: a customer allowed Net 30 is found by their email, whatever its case and spaces", same(await O.net30CustomerFor_(d1, "  PAT@example.com "), { id: 1, termsDays: 60, email: "pat@example.com" }));
   ok("…no email at all (null or left out): nobody, without asking the database", (await O.net30CustomerFor_(null, null)) === null && (await O.net30CustomerFor_(null, undefined)) === null);
   ok("termsSettingsInput_: a list, null or text instead of the terms is no terms (the days refused)",
     [[], null, "30"].every(v => O.termsSettingsInput_(v).error === "The usual terms are a whole number of days from 1 to 365."));

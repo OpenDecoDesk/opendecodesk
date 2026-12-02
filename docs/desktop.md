@@ -264,7 +264,8 @@ it's turned back on.
 | Mac | `~/Library/Application Support/OpenDecoDesk` |
 | Linux | `~/.config/OpenDecoDesk` |
 
-**File → Open the data folder** opens it. Inside:
+**File → Open the data folder** opens it (an Admin signed in, or No login required on: see below).
+Inside:
 
 - `state/files/`: pictures (`images/`), receipts (`receipts/`) and design files (`designs/`) as
   ordinary files, under the names the program gave them. A hidden `.meta/` folder beside them keeps
@@ -306,7 +307,7 @@ program is next opened.
 
 **File → Restore a backup…** puts one back. What was there is moved to `backups/before-restore-…`
 in the data folder, not deleted. You sign in with the password that was in use when the backup was
-made. If the backup can't be read in full, nothing is changed: the program says so and opens on the
+made (see "After a restore" below). If the backup can't be read in full, nothing is changed: the program says so and opens on the
 data it had.
 
 A newer version of the program updates the database on its first start (the same migrations as a
@@ -331,15 +332,60 @@ it to sign in each time it opens. Neither the password nor the session reaches t
   password** and choose the password you will sign in with from now on.
 - **Help → Locked out? Reset sign-in…** turns it off too.
 
-## Back up and wipe all data
+## Who can use Back up, Restore, Reset sign-in and the data folder
 
-The sign-in screen has **Back up and wipe all data…**, for handing the computer on or starting again.
-It works only while nobody is signed in or an Admin is. It asks first, then Touch ID on a Mac that
-has it. It then makes a whole backup to a folder you choose, as File → Back up… does. Only once that
-copy is complete does it remove everything else: the data, every user and password, the saved
-Shippo key and mailbox, and the copies in `backups/`. The log is kept. If the backup can't be made,
-nothing is wiped. The program then starts as new. **File → Restore a backup…** brings the backup
-back.
+**File → Back up…** (and the reminder's **Back up now**), **File → Restore a backup…**, **File → Open
+the data folder** and **Help → Locked out? Reset sign-in…** each reach past the program's roles: a
+backup or the data folder holds everything, and a reset or a restore can make whoever uses it the
+Admin.
+
+- With **No login required** on, they just run, after their own "are you sure?".
+- With logins on, an Admin must be signed in in the program's window (with two-step sign-in, if
+  they have it). Signed in as anyone else, or with nobody signed in, the program says "Sign in as an
+  Admin first." and does nothing. Locked out of every Admin account? Use **Start fresh** on the
+  sign-in screen.
+
+A reset or a restore is written in the audit log, and in the morning roll-up's problems, at the next
+start.
+
+## Start fresh
+
+The sign-in screen has **Start fresh…**, for anyone locked out of every Admin account, for handing
+the computer on, or for starting again. Anyone at the computer can use it, signed in or not, in
+either mode. It offers two choices, and **Cancel** does nothing:
+
+- **Back up and keep my passwords.** A whole backup is made into
+  `backups/before-wipe-<date and time>` in the data folder. Only once that copy is complete does it
+  remove the data, every user, the saved Shippo key and mailbox, No login required, and the other
+  copies in `backups/`. The backups Start fresh made, and the log, are kept. If the backup can't be
+  made, nothing is wiped. What stays is the secrets the stored passwords are made with (and the key
+  saved supplier logins are encrypted with): they stay in `desktop.json`, encrypted with the
+  computer's keychain as before, and are never copied into the backup. So **File → Restore a
+  backup…** of that backup on this computer signs in with the passwords it had. That stops working
+  if you later choose **Delete everything** or **Reset sign-in**, which replace those secrets, and
+  it never works on another computer. The backup itself holds no secret, but on this computer it
+  is as good as the old program: anyone who can use your computer account and knows an old
+  password can restore it and sign in. Keep it as safe as the computer.
+- **Delete everything, no backup.** It asks again, with a box to tick, because it can't be undone.
+  Then everything is removed: the data, every backup in `backups/` (Start fresh's too), every user
+  and password, and `desktop.json` with every saved secret. The log is kept. A backup you saved
+  elsewhere with **File → Back up…** isn't touched, but its passwords won't work here afterwards.
+
+Either way the program then starts as new and asks you to set up your account (the first-run
+setup). The last message says where the backup is, if one was made. Copy it off the computer if you
+want to keep it. **File → Back up…** never includes any secret, whichever you choose.
+
+## After a restore
+
+Once a backup has been restored, the program never again signs in by itself to set up a new account
+(the first-run setup), even if the restored database has no Admin who can sign in. Otherwise a
+backup edited to remove the Admins' passwords would hand the program to whoever restored it. If no
+Admin in the restored backup can sign in on this computer (a backup from another computer, or one
+made before **Reset sign-in** or **Start fresh → Delete everything**), the sign-in screen says so and
+points to **Start fresh**. With **No login
+required** on, **Help → Locked out? Reset sign-in…** still works and sets the account up again.
+**Start fresh** makes the install new again, first-run setup included. (The mark is kept in
+`desktop.json`, which isn't part of a backup.)
 
 ## Locked out
 
@@ -347,8 +393,10 @@ back.
 working, and the program asks for your name, email and a new password again, as on the first start.
 Other people then get a new password from you under Settings → Users. Orders, books and settings
 are not touched. This is the desktop version of `npm run setup -- --new-passphrase`
-([operations.md](operations.md)). Anyone who can use your computer account can also do it, so it is
-not a barrier against them. The computer's own sign-in is.
+([operations.md](operations.md)). With logins on it needs an Admin signed in, so it is for an Admin
+who wants everyone's passwords reset. Locked out of every Admin account, use **Start fresh** on the
+sign-in screen instead. Anyone who can read your user folder can still read the data itself; the
+computer's own sign-in and disk encryption are the barrier against them.
 
 ## Running it from the source, and building it
 

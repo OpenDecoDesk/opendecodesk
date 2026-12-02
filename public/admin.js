@@ -1015,6 +1015,7 @@ function promptAdminPassphrase(opts){
       <form class="admin-pass-box" id="adminPassForm" autocomplete="on">
         ${opts.heading ? `<div style="font-weight:700;font-size:15px;margin-bottom:10px;">${escapeHtml(opts.heading)}</div>` : ""}
         ${opts.error ? `<div class="admin-pass-error" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">${escapeHtml(opts.error)}</div>` : ""}
+        ${opts.startFresh ? `<div class="admin-pass-start-fresh" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">The backup that was restored has no Admin who can sign in on this computer. Use “Start fresh (back up and wipe)…” below: it backs up everything and then starts the program as new.</div>` : ""}
         <label for="adminEmailInput">Email</label>
         <input type="email" id="adminEmailInput" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" value="${escapeHtml(rememberedAdminEmail_())}" style="margin-bottom:10px;" />
         <label for="adminPassInput">Password</label>
@@ -1023,10 +1024,10 @@ function promptAdminPassphrase(opts){
         <details class="admin-forgot" style="font-size:12px;margin:8px 0 0;color:#444;">
           <summary style="cursor:pointer;">Forgot your password?</summary>
           <p style="margin:6px 0 0;">Ask an admin: they can give you a new one under Users.</p>
-          <p style="margin:6px 0 0;">The only admin? Give the site a new setup password: in the Cloudflare dashboard open <strong>Workers &amp; Pages</strong> → this site's Worker → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, and change <strong>PROXY_ADMIN_PASSPHRASE</strong> to something new, 12 characters or more (installed from a terminal? run <code>npm run setup -- --new-passphrase</code> instead). Then sign in here with the email empty and that new setup password, and set your email and password again.</p>
-          <p style="margin:6px 0 0;">This signs everyone out and every user needs a new password. Shops, orders and settings are kept.</p>
+          ${adminDesktop_() ? `<p style="margin:6px 0 0;">Locked out of every Admin account? Use <strong>Start fresh (back up and wipe)…</strong> below: it backs up everything into the program's data folder and then starts the program as new.</p>` : `<p style="margin:6px 0 0;">The only admin? Give the site a new setup password: in the Cloudflare dashboard open <strong>Workers &amp; Pages</strong> → this site's Worker → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, and change <strong>PROXY_ADMIN_PASSPHRASE</strong> to something new, 12 characters or more (installed from a terminal? run <code>npm run setup -- --new-passphrase</code> instead). Then sign in here with the email empty and that new setup password, and set your email and password again.</p>
+          <p style="margin:6px 0 0;">This signs everyone out and every user needs a new password. Shops, orders and settings are kept.</p>`}
         </details>
-        ${adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.backupAndWipe === "function" ? `<p style="font-size:12px;margin:8px 0 0;"><button type="button" class="admin-btn-link admin-pass-wipe" style="background:none;border:0;padding:0;color:#b03a2e;text-decoration:underline;cursor:pointer;font-size:12px;">Back up and wipe all data…</button></p>` : ""}
+        ${adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.backupAndWipe === "function" ? `<p style="font-size:12px;margin:8px 0 0;"><button type="button" class="admin-btn-link admin-pass-wipe" style="background:none;border:0;padding:0;color:#b03a2e;text-decoration:underline;cursor:pointer;font-size:12px;">Start fresh (back up and wipe)…</button></p>` : ""}
         <div class="admin-pass-actions">
           <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Submit</button>
@@ -1045,9 +1046,9 @@ function promptAdminPassphrase(opts){
     // form submit handles both button click and Enter key in one place
     form.addEventListener("submit", (e) => { e.preventDefault(); finish(input.value); });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(""));
-    // The desktop program only: a whole backup to a folder the owner chooses, then everything on this computer
-    // is removed and the program starts as new (desktop/main.js backUpAndWipe — it asks, and nothing is wiped
-    // unless the backup was made). The program reloads this page itself once it's done.
+    // The desktop program only, Start fresh: a whole backup into the program's data folder, then everything else on
+    // this computer is removed and the program starts as new (desktop/main.js backUpAndWipe — anyone may use it; it
+    // asks, and nothing is wiped unless the backup was made). The program reloads this page itself once it's done.
     const wipeBtn = overlay.querySelector(".admin-pass-wipe");
     if(wipeBtn) wipeBtn.addEventListener("click", async () => {
       wipeBtn.disabled = true;
@@ -1656,8 +1657,11 @@ async function adminLoginOnce_(){
 
   // 2. Sign-in prompt — except the desktop program's very first start, which signs in with the
   // passphrase it made itself (desktop/preload.js) and goes straight to "Finish setting up".
+  // A restored backup never gets that passphrase (desktop/server.js firstRunKey): with no Admin in it who can sign
+  // in here, the prompt points to Start fresh instead.
   const desktopKey = adminDesktop_() ? await adminDesktopFirstRunKey_() : null;
-  const key = desktopKey || (await promptAdminPassphrase()) || "";
+  const signInHelp = adminDesktop_() && !desktopKey ? await adminDesktopSignInHelp_() : undefined;
+  const key = desktopKey || (await promptAdminPassphrase(signInHelp)) || "";
   if(!key) return "";
   const email = desktopKey ? "" : _adminSignInEmail;
 
@@ -2868,6 +2872,12 @@ function adminDesktopHides_(hash){
 async function adminDesktopFirstRunKey_(){
   if(!adminDesktop_() || !window.oddDesktop || typeof window.oddDesktop.firstRunKey !== "function") return null;
   try{ return (await window.oddDesktop.firstRunKey()) || null; }catch(e){ return null; }
+}
+// The sign-in prompt's options in the program: { startFresh: true } when a restored backup has no Admin who can sign
+// in on this computer (desktop/main.js odd:sign-in-help); undefined otherwise, and outside the program.
+async function adminDesktopSignInHelp_(){
+  if(!adminDesktop_() || !window.oddDesktop || typeof window.oddDesktop.signInHelp !== "function") return undefined;
+  try{ const h = await window.oddDesktop.signInHelp(); return h && h.startFresh ? { startFresh: true } : undefined; }catch(e){ return undefined; }
 }
 // ---- Global settings → Features: each switch opens to show what it needs ---------------------------
 // A ticked feature shows its panel right under it — Production: Machine files; Shipping: the Shippo key

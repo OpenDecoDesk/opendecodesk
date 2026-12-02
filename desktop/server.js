@@ -110,6 +110,19 @@ async function adminHasUsablePassword(db, passphrase) {
   return (results || []).some((r) => { try { return JSON.parse(r.password).mark === mark; } catch (e) { return false; } });
 }
 
+// The passphrase for the program's own first sign-in (main.js), and only while no admin has a password yet — after
+// that the server refuses it anyway (adminAuth.js). Never once a backup has been restored here (cfg.restored, set by
+// noteRestored): a backup whose users table was edited to leave no Admin password would otherwise hand the program to
+// whoever restored it. Reset sign-in (which clears the mark) or Start fresh (wipeData removes desktop.json) is the
+// way past that.
+async function firstRunKeyFor(db, cfg, secrets) {
+  if (cfg && cfg.restored) return null;
+  return (await adminHasUsablePassword(db, secrets.PROXY_ADMIN_PASSPHRASE)) ? null : secrets.PROXY_ADMIN_PASSPHRASE;
+}
+async function lockedOutAfterRestoreFor(db, cfg, secrets) {
+  return !!(cfg && cfg.restored) && !(await adminHasUsablePassword(db, secrets.PROXY_ADMIN_PASSPHRASE));
+}
+
 // Where everything is kept, inside the data folder.
 // files/ holds pictures, receipts and design files as ordinary files (desktop/files.js); r2/ is where
 // Miniflare kept them before that, copied into files/ on the first start that finds it.
@@ -319,11 +332,10 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const url = "http://localhost:" + used + "/";
   return {
     url, port: used, mf, migrations: result, fresh,
-    // The passphrase for the program's own first sign-in (main.js), and only while no admin has
-    // a password yet — after that the server refuses it anyway (adminAuth.js).
-    async firstRunKey() {
-      return (await adminHasUsablePassword(db, secrets.PROXY_ADMIN_PASSPHRASE)) ? null : secrets.PROXY_ADMIN_PASSPHRASE;
-    },
+    // The passphrase for the program's own first sign-in (main.js); see firstRunKeyFor.
+    firstRunKey: () => firstRunKeyFor(db, cfg, secrets),
+    // A restored backup with no Admin who can sign in here: the sign-in screen points to Start fresh (main.js).
+    lockedOutAfterRestore: () => lockedOutAfterRestoreFor(db, cfg, secrets),
     // A picture from the IMAGES bucket, for the window's images.desktop.invalid address — read
     // straight from its file.
     async image(key) {
@@ -386,15 +398,23 @@ function resetSignIn(dataDir, { protect, unprotect } = {}) {
   delete next.AUTO_SIGNIN_PASSWORD;
   const nextCfg = { ...cfg, signInResetAt: new Date().toISOString() };
   delete nextCfg.autoSignInEmail;
+  // A deliberate reset (an Admin signed in, or "No login required" on: menu-gate.js) sets the account up again even
+  // on a restored install, so the setup passphrase is offered once more (firstRunKey).
+  delete nextCfg.restored;
   saveConfig(dataDir, nextCfg, next, { protect });
 }
 
-// File → Restore a backup… finished (main.js): kept, like a reset, for the next start to write down. Only while
-// stopped; nothing is kept when the saved secrets can't be read (they would be lost saving without them).
-function noteRestored(dataDir, { protect, unprotect } = {}) {
-  const { cfg, secrets } = loadConfig(dataDir, { unprotect });
-  if (!secrets) return;
-  saveConfig(dataDir, { ...cfg, restoredAt: new Date().toISOString() }, secrets, { protect });
+// File → Restore a backup… finished (main.js): kept, like a reset, for the next start to write down (restoredAt), and
+// for good (restored: firstRunKey never offers the setup passphrase again). desktop.json isn't in a backup, so the
+// mark stays through later restores; Start fresh (wipeData) removes it with the rest. Only while stopped. The file is
+// rewritten as it was read, the saved secrets untouched, so a mark is kept even when they can't be read here.
+function noteRestored(dataDir) {
+  const file = path.join(dataDir, "desktop.json");
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { cfg = {}; }
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(file + ".tmp", JSON.stringify({ ...cfg, restoredAt: new Date().toISOString(), restored: true }, null, 2), { mode: 0o600 });
+  fs.renameSync(file + ".tmp", file);
 }
 
 // Reset sign-in and Restore a backup from the program's menu (main.js) can make whoever used them the Admin
@@ -465,14 +485,22 @@ function autoSignIn(dataDir, { unprotect } = {}) {
   return cfg.autoSignInEmail && secrets && secrets.AUTO_SIGNIN_PASSWORD ? { email: cfg.autoSignInEmail, password: secrets.AUTO_SIGNIN_PASSWORD } : null;
 }
 
-// Back up and wipe all data (the sign-in screen, main.js): after a whole backup was made elsewhere, everything this
-// program keeps is removed — the database and stored files (state/), the copies kept before updates and restores
-// (backups/), and desktop.json (the secrets: every password, the Shippo key, the mailbox, no-login). The next start
-// is a first start. The log stays (it holds no passwords or keys, and says what happened). Only while stopped.
+// Start fresh (back up and wipe, the sign-in screen, main.js): after a whole backup was made into
+// backups/before-wipe-<stamp>, everything else this program keeps is removed — the database and stored files
+// (state/), the other copies in backups/ (before updates and restores), and desktop.json (the secrets: every password,
+// the Shippo key, the mailbox, no-login, and the mark of a restore). The next start is a first start. The backups
+// Start fresh made (this one and any earlier) stay, and so does the log (it holds no passwords or keys, and says what
+// happened). Only while stopped.
+const WIPE_BACKUP_PREFIX = "before-wipe-";
+const WIPE_BACKUP_RE = /^before-wipe-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/;
 function wipeData(dataDir, { rm = fs.rmSync } = {}) {
-  for (const p of [path.join(dataDir, "state"), path.join(dataDir, "backups"), path.join(dataDir, "desktop.json"), path.join(dataDir, "desktop.json.tmp")]) {
+  for (const p of [path.join(dataDir, "state"), path.join(dataDir, "desktop.json"), path.join(dataDir, "desktop.json.tmp")]) {
     rm(p, { recursive: true, force: true });
   }
+  const backups = path.join(dataDir, "backups");
+  let names = [];
+  try { names = fs.readdirSync(backups); } catch (e) { names = []; }
+  for (const name of names) if (!WIPE_BACKUP_RE.test(name)) rm(path.join(backups, name), { recursive: true, force: true });
 }
 
 // The saved mailbox password goes only to the server it was saved for, as the same username: another
@@ -598,7 +626,7 @@ function restoreState(dataDir, from, { cp = fs.cpSync, rename = renameFolder } =
   return { aside };
 }
 
-module.exports = { startServer, adminHasUsablePassword, withNewSecrets, copyState, restoreState, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { startServer, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

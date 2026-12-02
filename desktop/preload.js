@@ -5,8 +5,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("oddDesktop", {
   edition: "desktop",
   // The passphrase for the very first sign-in, while no admin has a password yet (null after
-  // that), so the owner goes straight to "Finish setting up" instead of being asked for a
-  // passphrase nobody was shown.
+  // that, and always null once a backup has been restored), so the owner goes straight to
+  // "Finish setting up" instead of being asked for a passphrase nobody was shown.
   firstRunKey: () => ipcRenderer.invoke("odd:first-run-key"),
   // Global settings → Features (the Shipping, Email and Supplier connections panels): what the program
   // keeps — whether a Shippo key is saved (never the key), whether supplier connections are on, the
@@ -36,7 +36,10 @@ contextBridge.exposeInMainWorld("oddDesktop", {
   autoSignInStatus: () => ipcRenderer.invoke("odd:auto-sign-in-status"),
   setAutoSignIn: (creds) => ipcRenderer.invoke("odd:set-auto-sign-in", creds),
   clearAutoSignIn: (next) => ipcRenderer.invoke("odd:clear-auto-sign-in", next),
-  // The sign-in screen → Back up and wipe all data…: a whole backup first (required), then everything is
-  // removed and the program starts as new. { ok }.
+  // The sign-in screen → Start fresh (back up and wipe)…: a whole backup first (required, into the data folder), then
+  // everything else is removed and the program starts as new. Anyone may use it. { ok }.
   backupAndWipe: () => ipcRenderer.invoke("odd:backup-and-wipe"),
+  // The sign-in screen's note: { startFresh: true } when a restored backup has no Admin who can sign in on this
+  // computer (the setup passphrase is never offered after a restore), else null.
+  signInHelp: () => ipcRenderer.invoke("odd:sign-in-help"),
 });

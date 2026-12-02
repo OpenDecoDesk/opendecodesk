@@ -346,19 +346,32 @@ Admin.
 A reset or a restore is written in the audit log, and in the morning roll-up's problems, at the next
 start.
 
-## Start fresh (back up and wipe)
+## Start fresh
 
-The sign-in screen has **Start fresh (back up and wipe)…**, for anyone locked out of every Admin
-account, for handing the computer on, or for starting again. Anyone at the computer can use it,
-signed in or not, in either mode. It asks first, then makes a whole backup into
-`backups/before-wipe-<date and time>` in the data folder. Only once that copy is complete does it
-remove everything else: the data, every user and password, the saved Shippo key and mailbox,
-`desktop.json`, and the other copies in `backups/`. The backups Start fresh made, and the log, are
-kept. If the backup can't be made, nothing is wiped. The program then starts as new, and the last
-message says where the backup is. Copy it off the computer if you want to keep it.
+The sign-in screen has **Start fresh…**, for anyone locked out of every Admin account, for handing
+the computer on, or for starting again. Anyone at the computer can use it, signed in or not, in
+either mode. It offers two choices, and **Cancel** does nothing:
 
-The passwords in that backup were made with the secrets in the old `desktop.json`, so they don't
-work after Start fresh; see "After a restore" below.
+- **Back up and keep my passwords.** A whole backup is made into
+  `backups/before-wipe-<date and time>` in the data folder. Only once that copy is complete does it
+  remove the data, every user, the saved Shippo key and mailbox, No login required, and the other
+  copies in `backups/`. The backups Start fresh made, and the log, are kept. If the backup can't be
+  made, nothing is wiped. What stays is the secrets the stored passwords are made with (and the key
+  saved supplier logins are encrypted with): they stay in `desktop.json`, encrypted with the
+  computer's keychain as before, and are never copied into the backup. So **File → Restore a
+  backup…** of that backup on this computer signs in with the passwords it had. That stops working
+  if you later choose **Delete everything** or **Reset sign-in**, which replace those secrets, and
+  it never works on another computer. The backup itself holds no secret, but on this computer it
+  is as good as the old program: anyone who can use your computer account and knows an old
+  password can restore it and sign in. Keep it as safe as the computer.
+- **Delete everything, no backup.** It asks again, with a box to tick, because it can't be undone.
+  Then everything is removed: the data, every backup in `backups/` (Start fresh's too), every user
+  and password, and `desktop.json` with every saved secret. The log is kept. A backup you saved
+  elsewhere with **File → Back up…** isn't touched, but its passwords won't work here afterwards.
+
+Either way the program then starts as new and asks you to set up your account (the first-run
+setup). The last message says where the backup is, if one was made. Copy it off the computer if you
+want to keep it. **File → Back up…** never includes any secret, whichever you choose.
 
 ## After a restore
 
@@ -366,7 +379,8 @@ Once a backup has been restored, the program never again signs in by itself to s
 (the first-run setup), even if the restored database has no Admin who can sign in. Otherwise a
 backup edited to remove the Admins' passwords would hand the program to whoever restored it. If no
 Admin in the restored backup can sign in on this computer (a backup from another computer, or one
-made by Start fresh), the sign-in screen says so and points to **Start fresh**. With **No login
+made before **Reset sign-in** or **Start fresh → Delete everything**), the sign-in screen says so and
+points to **Start fresh**. With **No login
 required** on, **Help → Locked out? Reset sign-in…** still works and sets the account up again.
 **Start fresh** makes the install new again, first-run setup included. (The mark is kept in
 `desktop.json`, which isn't part of a backup.)

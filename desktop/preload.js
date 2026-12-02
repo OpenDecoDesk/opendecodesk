@@ -36,8 +36,8 @@ contextBridge.exposeInMainWorld("oddDesktop", {
   autoSignInStatus: () => ipcRenderer.invoke("odd:auto-sign-in-status"),
   setAutoSignIn: (creds) => ipcRenderer.invoke("odd:set-auto-sign-in", creds),
   clearAutoSignIn: (next) => ipcRenderer.invoke("odd:clear-auto-sign-in", next),
-  // The sign-in screen → Start fresh (back up and wipe)…: a whole backup first (required, into the data folder), then
-  // everything else is removed and the program starts as new. Anyone may use it. { ok }.
+  // The sign-in screen → Start fresh…: the program asks "Back up and keep my passwords" (a whole backup into the data
+  // folder first) or "Delete everything, no backup", then starts as new. Anyone may use it. { ok }.
   backupAndWipe: () => ipcRenderer.invoke("odd:backup-and-wipe"),
   // The sign-in screen's note: { startFresh: true } when a restored backup has no Admin who can sign in on this
   // computer (the setup passphrase is never offered after a restore), else null.

@@ -1015,7 +1015,7 @@ function promptAdminPassphrase(opts){
       <form class="admin-pass-box" id="adminPassForm" autocomplete="on">
         ${opts.heading ? `<div style="font-weight:700;font-size:15px;margin-bottom:10px;">${escapeHtml(opts.heading)}</div>` : ""}
         ${opts.error ? `<div class="admin-pass-error" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">${escapeHtml(opts.error)}</div>` : ""}
-        ${opts.startFresh ? `<div class="admin-pass-start-fresh" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">The backup that was restored has no Admin who can sign in on this computer. Use “Start fresh (back up and wipe)…” below: it backs up everything and then starts the program as new.</div>` : ""}
+        ${opts.startFresh ? `<div class="admin-pass-start-fresh" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">The backup that was restored has no Admin who can sign in on this computer. Use “Start fresh…” below: it can back up everything first, and then starts the program as new.</div>` : ""}
         <label for="adminEmailInput">Email</label>
         <input type="email" id="adminEmailInput" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" value="${escapeHtml(rememberedAdminEmail_())}" style="margin-bottom:10px;" />
         <label for="adminPassInput">Password</label>
@@ -1024,10 +1024,10 @@ function promptAdminPassphrase(opts){
         <details class="admin-forgot" style="font-size:12px;margin:8px 0 0;color:#444;">
           <summary style="cursor:pointer;">Forgot your password?</summary>
           <p style="margin:6px 0 0;">Ask an admin: they can give you a new one under Users.</p>
-          ${adminDesktop_() ? `<p style="margin:6px 0 0;">Locked out of every Admin account? Use <strong>Start fresh (back up and wipe)…</strong> below: it backs up everything into the program's data folder and then starts the program as new.</p>` : `<p style="margin:6px 0 0;">The only admin? Give the site a new setup password: in the Cloudflare dashboard open <strong>Workers &amp; Pages</strong> → this site's Worker → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, and change <strong>PROXY_ADMIN_PASSPHRASE</strong> to something new, 12 characters or more (installed from a terminal? run <code>npm run setup -- --new-passphrase</code> instead). Then sign in here with the email empty and that new setup password, and set your email and password again.</p>
+          ${adminDesktop_() ? `<p style="margin:6px 0 0;">Locked out of every Admin account? Use <strong>Start fresh…</strong> below: it can back up everything into the program's data folder first, and then starts the program as new.</p>` : `<p style="margin:6px 0 0;">The only admin? Give the site a new setup password: in the Cloudflare dashboard open <strong>Workers &amp; Pages</strong> → this site's Worker → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, and change <strong>PROXY_ADMIN_PASSPHRASE</strong> to something new, 12 characters or more (installed from a terminal? run <code>npm run setup -- --new-passphrase</code> instead). Then sign in here with the email empty and that new setup password, and set your email and password again.</p>
           <p style="margin:6px 0 0;">This signs everyone out and every user needs a new password. Shops, orders and settings are kept.</p>`}
         </details>
-        ${adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.backupAndWipe === "function" ? `<p style="font-size:12px;margin:8px 0 0;"><button type="button" class="admin-btn-link admin-pass-wipe" style="background:none;border:0;padding:0;color:#b03a2e;text-decoration:underline;cursor:pointer;font-size:12px;">Start fresh (back up and wipe)…</button></p>` : ""}
+        ${adminDesktop_() && window.oddDesktop && typeof window.oddDesktop.backupAndWipe === "function" ? `<p style="font-size:12px;margin:8px 0 0;"><button type="button" class="admin-btn-link admin-pass-wipe" style="background:none;border:0;padding:0;color:#b03a2e;text-decoration:underline;cursor:pointer;font-size:12px;">Start fresh…</button></p>` : ""}
         <div class="admin-pass-actions">
           <button type="button" class="admin-btn admin-btn-secondary admin-pass-cancel">Cancel</button>
           <button type="submit" class="admin-pass-submit">Submit</button>
@@ -1046,9 +1046,9 @@ function promptAdminPassphrase(opts){
     // form submit handles both button click and Enter key in one place
     form.addEventListener("submit", (e) => { e.preventDefault(); finish(input.value); });
     overlay.querySelector(".admin-pass-cancel").addEventListener("click", () => finish(""));
-    // The desktop program only, Start fresh: a whole backup into the program's data folder, then everything else on
-    // this computer is removed and the program starts as new (desktop/main.js backUpAndWipe — anyone may use it; it
-    // asks, and nothing is wiped unless the backup was made). The program reloads this page itself once it's done.
+    // The desktop program only, Start fresh: the program is emptied and starts as new, after a whole backup into its
+    // data folder (keeping the passwords' secrets) or with nothing kept at all — the program asks which, and Cancel
+    // does nothing (desktop/main.js backUpAndWipe; anyone may use it). The program reloads this page itself once done.
     const wipeBtn = overlay.querySelector(".admin-pass-wipe");
     if(wipeBtn) wipeBtn.addEventListener("click", async () => {
       wipeBtn.disabled = true;

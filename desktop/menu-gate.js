@@ -9,7 +9,7 @@
 //     they have one). Nobody signed in, or a session that has ended, is refused, and so is an answer the program
 //     couldn't get.
 // Somebody locked out of every Admin account uses Start fresh on the sign-in screen (main.js backUpAndWipe), which
-// anyone may use: it backs everything up inside the data folder and then starts the program as new.
+// anyone may use: it can back everything up inside the data folder first, and then starts the program as new.
 // The next start writes a reset or a restore in the audit log and in the roll-up's problems (server.js
 // recordDesktopEvents), and a restored install never offers the first-run setup passphrase (server.js firstRunKey).
 // Kept apart from main.js so the decisions can be tested without Electron (test358, test500).
@@ -20,7 +20,7 @@
 //   { status, body }           its reply to /api/admin-users { action: "me" }
 // `singleUser`: "No login required" is on (main.js asks server.js autoSignIn); the answer isn't needed then.
 // Returns { ok: true } or { ok: false, message, detail } for the dialog.
-const START_FRESH = "Locked out of every Admin account? Use “Start fresh” on the sign-in screen: it backs up everything and then starts the program as new.";
+const START_FRESH = "Locked out of every Admin account? Use “Start fresh” on the sign-in screen: it can back up everything first, and then starts the program as new.";
 const SIGN_IN_FIRST = {
   ok: false,
   message: "Sign in as an Admin first.",

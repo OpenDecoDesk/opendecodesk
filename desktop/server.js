@@ -485,19 +485,41 @@ function autoSignIn(dataDir, { unprotect } = {}) {
   return cfg.autoSignInEmail && secrets && secrets.AUTO_SIGNIN_PASSWORD ? { email: cfg.autoSignInEmail, password: secrets.AUTO_SIGNIN_PASSWORD } : null;
 }
 
-// Start fresh (back up and wipe, the sign-in screen, main.js): after a whole backup was made into
-// backups/before-wipe-<stamp>, everything else this program keeps is removed — the database and stored files
-// (state/), the other copies in backups/ (before updates and restores), and desktop.json (the secrets: every password,
-// the Shippo key, the mailbox, no-login, and the mark of a restore). The next start is a first start. The backups
-// Start fresh made (this one and any earlier) stay, and so does the log (it holds no passwords or keys, and says what
-// happened). Only while stopped.
+// Start fresh (the sign-in screen, main.js backUpAndWipe), one of two ways. Only while stopped. The log stays either way
+// (it holds no passwords or keys, and says what happened).
+//
+// keepPasswords: true — "Back up and keep my passwords", after a whole backup was made into
+// backups/before-wipe-<stamp>. The database and stored files (state/) and the other copies in backups/ (before
+// updates and restores) are removed; the backups Start fresh made stay. desktop.json is rewritten with only the
+// secrets the stored passwords and the database depend on (KEPT_SECRETS: the pepper and passphrase every password
+// hash and mark is made with, the key saved supplier logins are encrypted with, the links' signing secret) and the
+// port — saved as before (saveConfig: encrypted with the keychain where there is one, mode 0600), never copied
+// anywhere else, so a backup holds no secret and File → Back up… is unchanged. Everything else in it goes: the Shippo
+// key, the mailbox and its password, No login required, the mark of a restore. The next start is a first start (no
+// admin in an empty database, never restored: the setup passphrase is offered) and the new account is made under the
+// same secrets, so restoring the before-wipe backup on this computer signs in with its old passwords — until Delete
+// everything, or Reset sign-in (a new passphrase), replaces them. Throws, removing nothing, when the saved secrets
+// can't be read.
+//
+// Otherwise — "Delete everything, no backup": state/, every copy in backups/ (Start fresh's too) and desktop.json
+// (every secret) are removed. A truly new start.
 const WIPE_BACKUP_PREFIX = "before-wipe-";
 const WIPE_BACKUP_RE = /^before-wipe-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/;
-function wipeData(dataDir, { rm = fs.rmSync } = {}) {
-  for (const p of [path.join(dataDir, "state"), path.join(dataDir, "desktop.json"), path.join(dataDir, "desktop.json.tmp")]) {
-    rm(p, { recursive: true, force: true });
+const KEPT_SECRETS = ["PASSWORD_PEPPER", "PROXY_ADMIN_PASSPHRASE", "VENDOR_CREDENTIALS_KEY", "SIGNING_SECRET"];
+function wipeData(dataDir, { keepPasswords = false, protect, unprotect, rm = fs.rmSync } = {}) {
+  let kept = null;
+  if (keepPasswords) {
+    const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+    if (!secrets) throw new Error("The saved passwords' secrets couldn't be read on this computer, so they can't be kept. Nothing was wiped.");
+    kept = { cfg: cfg.port ? { port: cfg.port } : {}, secrets: {} };
+    for (const k of KEPT_SECRETS) if (secrets[k]) kept.secrets[k] = secrets[k];
   }
+  rm(path.join(dataDir, "state"), { recursive: true, force: true });
+  rm(path.join(dataDir, "desktop.json.tmp"), { recursive: true, force: true });
+  if (kept) saveConfig(dataDir, kept.cfg, kept.secrets, { protect });
+  else rm(path.join(dataDir, "desktop.json"), { recursive: true, force: true });
   const backups = path.join(dataDir, "backups");
+  if (!kept) { rm(backups, { recursive: true, force: true }); return; }
   let names = [];
   try { names = fs.readdirSync(backups); } catch (e) { names = []; }
   for (const name of names) if (!WIPE_BACKUP_RE.test(name)) rm(path.join(backups, name), { recursive: true, force: true });

@@ -10,7 +10,7 @@ const { readSources, migrate } = require("./desktop/migrate.js");
 //   - "No login required" on (single-user): they just run, after their own "are you sure?";
 //   - logins on: only with an Admin signed in in the window. Nobody signed in (or an ended session) is refused now —
 //     before, it was allowed, and a staff member could sign out, back up, edit the users table, restore and take over.
-// Start fresh (back up and wipe) on the sign-in screen stays open to anyone, backs up into the data folder, and is the
+// Start fresh on the sign-in screen stays open to anyone (its two choices: test502), backs up into the data folder, and is the
 // way back in for someone locked out of every Admin account. And after a restore, the program never offers the
 // first-run setup passphrase again (desktop.json's `restored`), while a fresh install still does.
 // main.js's own functions run here with Electron's parts handed in; the passphrase on a real database (d1 shim).
@@ -31,7 +31,8 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
     "let { dialog, shell, copyState, restoreState, resetSignIn, noteRestored, recordBackup, wipeData, log, stop, start, showPage, path, stamp, dataDir, crypt, win, server, session, " +
     "askWhoIsSignedIn, autoSignIn, menuGateDecision, isOurs, WIPE_BACKUP_PREFIX } = d; let busy = false;\n" +
     "const handlers = {}; const ipcMain = { handle: (ch, f) => { handlers[ch] = f; } };\n" +
-    fnSrc("whileStopped") + fnSrc("menuActionMayRun") + fnSrc("backUp") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") + fnSrc("backUpAndWipe") +
+    fnSrc("whileStopped") + fnSrc("menuActionMayRun") + fnSrc("backUp") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
+    main.match(/^const START_FRESH_KEEP = .*$/m)[0] + "\n" + fnSrc("backUpAndWipe") + fnSrc("startFreshKeepingPasswords_") + fnSrc("startFreshDeletingEverything_") +
     ipcLine("odd:back-up") + ipcLine("odd:backup-and-wipe") +
     "\nreturn { backUp, restore, resetSignInMenu, openDataFolder, backUpAndWipe, handlers };");
 
@@ -56,7 +57,7 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
       dialog, shell: { openPath: () => { seen.opened++; } },
       copyState: (d, dest) => { const r = server.copyState(d, dest); if (r && !/before-wipe-/.test(dest)) seen.backups++; return r; },
       restoreState: (d, from) => { seen.restored++; return server.restoreState(d, from); }, resetSignIn: () => { seen.resets++; }, noteRestored: () => { seen.notes++; },
-      recordBackup: () => {}, wipeData: (d) => { seen.wiped++; server.wipeData(d); }, log: () => {}, stop: async () => {}, start: async () => { seen.starts++; }, showPage: () => {},
+      recordBackup: () => {}, wipeData: (d, o) => { seen.wiped++; server.wipeData(d, o); }, log: () => {}, stop: async () => {}, start: async () => { seen.starts++; }, showPage: () => {},
       path, stamp: () => "2026-12-01_10-00-00", dataDir: data, crypt: () => ({}), win: {}, server: { url: "http://localhost:1/" },
       session: { defaultSession: { clearStorageData: async () => {} } },
       askWhoIsSignedIn: async () => { seen.asked++; if (askFails) throw new Error("the server isn't running"); return who; },
@@ -108,8 +109,9 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
     const r = await p.handlers["odd:backup-and-wipe"](ownPage);
     const dest = path.join(p.data, "backups", "before-wipe-2026-12-01_10-00-00");
     ok("Start fresh, " + what + ": runs without asking who is signed in", r.ok && p.seen.asked === 0 && p.seen.wiped === 1);
+    // Every dialog says its first button: "Back up and keep my passwords" (both choices in detail: test502).
     ok("…its backup is in the data folder's backups, and is kept by the wipe", fs.readFileSync(path.join(dest, "d1/db.sqlite"), "utf8") === "the database" &&
-      !fs.existsSync(path.join(p.data, "state")) && !fs.existsSync(path.join(p.data, "desktop.json")) && fs.readdirSync(p.folder).length === 0);
+      !fs.existsSync(path.join(p.data, "state")) && fs.readdirSync(p.folder).length === 0);
     ok("…and the last message says where", p.seen.messages[p.seen.messages.length - 1].detail.includes(dest));
   }
   const other = program({ who: null });
@@ -146,8 +148,12 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   server.resetSignIn(dir);
   ok("a deliberate Reset sign-in (Admin signed in, or No login required on) clears the mark, so the account can be set up again", !("restored" in cfgOf()) && cfgOf().secrets.PROXY_ADMIN_PASSPHRASE !== "p");
   server.noteRestored(dir);
+  server.wipeData(dir, { keepPasswords: true });
+  ok("Start fresh, keeping the passwords: the mark goes, so the next start is a new install again", fs.existsSync(path.join(dir, "desktop.json")) && !("restored" in cfgOf()) &&
+    await server.firstRunKeyFor(db2, cfgOf(), cfgOf().secrets) === cfgOf().secrets.PROXY_ADMIN_PASSPHRASE);
+  server.noteRestored(dir);
   server.wipeData(dir);
-  ok("Start fresh removes desktop.json with the mark, so the next start is a new install again", !fs.existsSync(path.join(dir, "desktop.json")));
+  ok("Start fresh, deleting everything: desktop.json goes with the mark, so the next start is a new install again", !fs.existsSync(path.join(dir, "desktop.json")));
 
   console.log("\n=== The sign-in screen and the wiring ===");
   const preload = read("desktop/preload.js"), admin = read("public/admin.js");

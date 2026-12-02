@@ -1,4 +1,4 @@
-import { addOwnerNotice, recordSystemIssue, getBusinessProfile, resolveTimeZone, getLocaleSettings, getGlobalSettings, getOrgById, getEmailSettings, getEmailMailbox, splitTaxInclusive, getTerms } from "./db.js";
+import { addOwnerNotice, markOwnerNoticesSent, getOwnerEmailSettings, ownerNoticeKey, recordSystemIssue, getBusinessProfile, resolveTimeZone, getLocaleSettings, getGlobalSettings, getOrgById, getEmailSettings, getEmailMailbox, splitTaxInclusive, getTerms } from "./db.js";
 import { pdfDocument, pdfWrap, pdfTextWidth, pdfBase64 } from "./pdf.js";
 import { smtpSend } from "./smtp.js";
 import { decryptVendorCredentials } from "./vendorCredentials.js";
@@ -73,16 +73,53 @@ function fillTemplate_(msg, id) {
   return { ...msg, to: fill(msg.to), subject: fill(msg.subject), html: fill(msg.html, true), text: fill(msg.text) };
 }
 
-// Owner notices don't email immediately: they're queued for the 6 AM daily
-// roll-up (see sendDailyDigestEmail). Only if queueing fails (no DB binding,
-// table not migrated, D1 error) is the notice emailed right away instead, so
-// nothing is ever lost.
+// Owner notices are queued for the daily roll-up (see sendDailyDigestEmail), and also emailed right away when
+// Communications says so for their kind (db.js getOwnerEmailSettings: live[kind]). One emailed right away that the
+// roll-up doesn't list is marked sent at once; one that is also listed stays queued for the roll-up. A failed
+// right-away email leaves the notice queued whatever the settings say. Only if queueing fails (no DB binding, table
+// not migrated, D1 error) is the notice emailed right away instead, so nothing is ever lost.
 async function queueOwnerNotice_(env, notice, fallbackEmail) {
   if (env && env.DB) {
-    try { await addOwnerNotice(env.DB, notice); return true; }
-    catch (e) { console.error("Could not queue owner notice — emailing it now instead:", e); }
+    let id = null;
+    try { id = await addOwnerNotice(env.DB, notice); }
+    catch (e) { console.error("Could not queue owner notice — emailing it now instead:", e); return send_(env, fallbackEmail); }
+    try {
+      const opts = await getOwnerEmailSettings(env.DB), key = ownerNoticeKey(notice);
+      if (opts.live[key]) {
+        const sent = await send_(env, fallbackEmail);
+        if (sent && id && !opts.inRollUp[key]) await markOwnerNoticesSent(env.DB, [id]);
+      }
+    } catch (e) { console.error("The right-away owner email failed (the notice stays queued for the roll-up):", e); }
+    return true;
   }
   return send_(env, fallbackEmail);
+}
+
+// A new order, emailed to the owner right away when Communications says so (live.orders). Never for a test or void
+// order. The caller runs it after the customer's answer is on its way, and a failure is the send's own recorded
+// email problem — it never fails the order.
+export async function sendOwnerNewOrderEmail(env, order) {
+  if (!order || order.isTest || order.voidedAt || !order.orderId) return false;
+  let opts;
+  try { opts = await getOwnerEmailSettings(env && env.DB); } catch (e) { return false; }
+  if (!opts.live.orders) return false;
+  let shop = order.orgId || "";
+  try { const org = await getOrgById(env.DB, order.orgId); if (org && org.name) shop = org.name; } catch (e) { /* the id will do */ }
+  const tz = await timeZone_(env);
+  const when = new Date(order.placedAt || Date.now()).toLocaleString("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const items = (order.items || []).map(it => `${it.qty}× ${it.name}${it.size ? ` (${it.size})` : ""}${lineDetail_(it) ? ` [${lineDetail_(it)}]` : ""}${it.cancelDate ? " — cancelled" : ""}`);
+  const pay = digestPayment_(order, 30) + (order.paid ? " (paid)" : " (unpaid)");
+  const subject = `New order ${order.orderId} — ${fmt$(order.total)}`;
+  const adminUrl = adminSiteUrl_(env);
+  const text = [`New order ${order.orderId} — ${fmt$(order.total)}`, `${shop} · ${when}`, `${order.customerName || ""} <${order.contact || ""}>`, pay, ...items.map(x => "  " + x), adminUrl ? adminUrl + "/#orders" : ""].filter(Boolean).join("\n");
+  const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto"><h2 style="margin:0 0 4px">New order ${escHtml(order.orderId)} — ${fmt$(order.total)}</h2>
+    <p style="color:#555;margin:0 0 12px">${escHtml(shop)} · ${escHtml(when)}</p>
+    <p style="margin:0 0 8px">${escHtml(order.customerName || "")}<br><span style="color:#666;font-size:13px">${escHtml(order.contact || "")}</span></p>
+    <p style="margin:0 0 8px;font-size:14px">${escHtml(pay)}${order.rushRequested ? ` · <strong style="color:#b45309">${escHtml(rushTag_(order))}</strong>` : ""}</p>
+    <ul style="margin:0 0 12px;padding-left:18px;font-size:14px">${items.map(x => `<li>${escHtml(x)}</li>`).join("")}</ul>
+    ${adminUrl ? `<p style="margin:0"><a href="${escHtml(adminUrl)}/#orders">Open Orders</a></p>` : ""}
+    <hr/><p style="font-size:12px;color:#666">%%BUSINESS%% — sent right away (Communications)</p></div>`;
+  return send_(env, { to: ORDER_NOTIFICATION_EMAIL, subject, html, text });
 }
 
 async function send_(env, msg) {
@@ -1093,7 +1130,7 @@ export async function sendDigestHeartbeatEmail(env, { lastSentAt = "", inTransit
 // scanned yet (listed for the record, never a reason to send).
 // more = real orders still waiting after these (a roll-up takes at most 200: db.js getOrdersForDigest);
 // unconfirmed = shipments the tracking check has stopped looking up (db.js getUnconfirmedShipments).
-export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices = [], orgNames = {}, security = null, inTransit = [], awaitingPickup = [], issues = [], awaitingBlanks = [], priceReminder = null, belowTarget = [], maintenanceDue = [], rushToSet = [], recurringRecorded = [], unconfirmed = null, unpaidPos = null, adminUrl = adminSiteUrl_(env) }) {
+export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices = [], orgNames = {}, security = null, inTransit = [], awaitingPickup = [], issues = [], awaitingBlanks = [], priceReminder = null, belowTarget = [], maintenanceDue = [], rushToSet = [], recurringRecorded = [], unconfirmed = null, unpaidPos = null, adminUrl = adminSiteUrl_(env), problemsOnly = false }) {
   issues = issues || [];
   recurringRecorded = recurringRecorded || [];
   rushToSet = rushToSet || [];
@@ -1103,7 +1140,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
   const up = unpaidPos && ((unpaidPos.toCheck || []).length || (unpaidPos.late || []).length) ? unpaidPos : null;
   awaitingBlanks = awaitingBlanks || [];
   const blanksOverdue = awaitingBlanks.filter(x => x.overdue);
-  if (!orders.length && !notices.length && !(security && security.count) && !issues.length && !blanksOverdue.length && !pr && !belowTarget.length) return false;
+  if (!orders.length && !notices.length && !(security && security.count) && !issues.length && !blanksOverdue.length && !pr && !belowTarget.length && !recurringRecorded.length) return false;
   // A new Net 30 order without days of its own reads with Global settings' days (migrations/0121).
   const termsDays = orders.some(o => o && Number(o.net30)) ? Number((await termsSettings_(env)).defaultDays) || 30 : 30;
   const orgName = (id) => orgNames[id] || id || "";
@@ -1149,8 +1186,11 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
     inTransit.length ? `${inTransit.length} in transit` : "",
     pr ? "💲 blank prices to check" : "",
     belowTarget.length ? `📉 ${plural(belowTarget.length, "product")} below price target` : "",
+    recurringRecorded.length ? plural(recurringRecorded.length, "recurring expense") + " recorded" : "",   // listed once, the morning after; alone it can be the whole news
   ].filter(Boolean);
-  const subject = `Daily roll-up — ${subjectParts.join(", ")}`;
+  // With roll-ups switched off (Communications) the only email is this one, for problems: the same layout, named for what it is.
+  const mailName = problemsOnly ? "Problems to look at" : "Daily roll-up";
+  const subject = `${mailName} — ${subjectParts.join(", ")}`;
 
   const itemLine = (it) => `${it.qty}× ${it.name}${it.size ? ` (${it.size})` : ""}${lineDetail_(it) ? ` [${lineDetail_(it)}]` : ""}${Number(it.customerOwned) ? " — customer's own garments" : ""}${it.cancelDate ? " — cancelled" : ""}`;
   const orderHtml = (o) => `
@@ -1174,8 +1214,8 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
       <tbody>${rows.map(noticeHtml).join("")}</tbody></table>`;
 
   const html = `<div style="font-family:sans-serif;max-width:760px;margin:auto">
-    <h2 style="margin:0 0 4px">Daily roll-up</h2>
-    <p style="color:#555;margin:0 0 16px">Everything since the last roll-up.${adminUrl ? ` <a href="${escHtml(adminUrl)}">Open the admin panel</a>` : ""}</p>
+    <h2 style="margin:0 0 4px">${mailName}</h2>
+    <p style="color:#555;margin:0 0 16px">${problemsOnly ? "Daily roll-ups are switched off, so only problems are emailed (Communications)." : "Everything since the last roll-up."}${adminUrl ? ` <a href="${escHtml(adminUrl)}">Open the admin panel</a>` : ""}</p>
     ${sec ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:18px;background:#fffbeb">
       <h3 style="margin:0 0 6px;color:#92400e;font-size:16px">🔒 ${plural(sec.count, "failed admin sign-in")}</h3>
       <p style="margin:0;font-size:14px">${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong two-step code, between ${escHtml(when(sec.first))} and ${escHtml(when(sec.last))}, from ${escHtml((sec.ips || []).join(", ") || "unknown IPs")}.
@@ -1244,7 +1284,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
     ${recurringRecorded.length ? `<h3 style="margin:22px 0 6px;font-size:17px">🔁 Recurring expenses recorded — ${recurringRecorded.length}</h3>
     <ul style="margin:0;padding-left:18px;font-size:14px">${recurringText_(recurringRecorded).map(x => `<li>${escHtml(x)}</li>`).join("")}</ul>
     ${adminUrl ? `<p style="margin:6px 0 0;font-size:13px"><a href="${escHtml(adminUrl)}/#expenses">Expenses</a></p>` : ""}` : ""}
-    <hr/><p style="font-size:12px;color:#666">%%BUSINESS%% — daily roll-up</p>
+    <hr/><p style="font-size:12px;color:#666">%%BUSINESS%% — ${problemsOnly ? "problems only" : "daily roll-up"}</p>
   </div>`;
   const noticeText = (x) => `  ${when(x.createdAt)}  ${KIND[x.kind] || x.kind}  ${x.orderId} (${orgName(x.orgId)})  ${x.summary}${x.detail ? " — " + x.detail : ""}`;
   const text = [

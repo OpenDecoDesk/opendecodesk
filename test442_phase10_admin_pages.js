@@ -280,7 +280,7 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
   console.log("\n=== 3. Global settings: other states' sales tax, and the customer email switches ===");
   {
     await L.setSalesTaxSettings(d1, { rateBps: 625, jurisdiction: "IL", taxMode: "exclusive", states: [{ state: "IN", rateBps: 700 }] });
-    const open = async () => { await aw.renderGlobalSettings(appEl()); await wait(() => !!$("gTaxStatesBox") && !!$("gEmailShipped")); await pause(50); };
+    const open = async () => { await aw.renderGlobalSettings(appEl()); await wait(() => !!$("gTaxStatesBox")); await pause(50); };
     const rows = () => [...ad.querySelectorAll("#gTaxStates .gTaxStateRow")];
     const save = async () => { sent.length = 0; await aw.submitGlobalSettings(); await pause(100); return lastSent("saveGlobalSettingsAll"); };
     await open();
@@ -333,31 +333,35 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     ok("…a missing rate draws an empty box", (tmp.innerHTML = aw.taxStateRowHtml_("WI", null), tmp.querySelector(".gTaxStateRate").value === ""));
     ok("Add a state with no list on the page does nothing", (() => { const g = $("gTaxStates"); g.id = "gone2"; aw.taxStateAdd_(); g.id = "gTaxStates"; return rows().length === 1; })());
 
-    // Customer emails: the two switches.
-    ok("Customer emails: 'Send the “Ready for pickup” email' and 'Send the “Your order has shipped” email', both on by default",
-      $("gEmailReadyForPickup").checked && $("gEmailShipped").checked && !$("gEmailReadyForPickup").disabled && !$("gEmailShipped").disabled &&
-      /Send the “Ready for pickup” email/.test($("gEmailReadyForPickup").parentElement.textContent) && /Send the “Your order has shipped” email/.test($("gEmailShipped").parentElement.textContent));
-    ok("…each with what it sends, and that the pickup email can be sent again by hand while it's off",
-      /“Send the pickup email again” on the order works even when this is off/.test(appEl().textContent) && /the carrier first scans the package/.test(appEl().textContent));
-    $("gEmailReadyForPickup").checked = false;
-    b = await save();
-    ok("Ready for pickup switched off: Save sends both switches with the PDF one", !!b && JSON.stringify(b.settings.email) === JSON.stringify({ attachPdf: true, readyForPickup: false, shipped: true }));
+    // Customer emails: the switches moved to Communications; Global settings keeps the explanation and a link there.
+    ok("Global settings has no email switches any more: Customer emails points to Communications", !$("gEmailReadyForPickup") && !$("gEmailShipped") && !$("gEmailAttachPdf") &&
+      !!$("gs-email") && !!appEl().querySelector('a[href="#comms"]') && /Communications/.test(appEl().textContent));
+    const owner = null;   // (the page draws the defaults when it has nothing else)
+    ok("Communications has the switches: 'Send the “Ready for pickup” email' and 'Send the “Your order has shipped” email', both on by default",
+      (() => { const host = ad.createElement("div"); host.innerHTML = aw.commsSettingsHtml_(owner || { rollUp: true, sendQuiet: true, expenseAlone: true, live: {}, inRollUp: {} }, { attachPdf: true, readyForPickup: true, shipped: true });
+        const q = (id) => host.querySelector("#" + id);
+        return q("commsPickup").checked && q("commsShipped").checked && !q("commsPickup").disabled && !q("commsShipped").disabled &&
+          /Send the “Ready for pickup” email/.test(q("commsPickup").parentElement.textContent) && /Send the “Your order has shipped” email/.test(q("commsShipped").parentElement.textContent) &&
+          /“Send the pickup email again” on the order works even when this is off/.test(host.textContent) && /the carrier first scans the package/.test(host.textContent); })());
+    // Switch one off and save: the customer switches go to updateEmailSettings (with the PDF one), the rest to updateOwnerEmailSettings.
+    appEl().innerHTML = aw.commsSettingsHtml_({ rollUp: true, sendQuiet: true, expenseAlone: true, live: { orders: false, payments: false, refunds: false, disputes: false, design: false, quote: false, invoice: false, giftCards: false },
+      inRollUp: Object.fromEntries(aw.eval('[...COMMS_LIVE_, ...COMMS_DAILY_].map(x => x[0])').map(k => [k, true])) }, { attachPdf: true, readyForPickup: true, shipped: true });
+    aw.commsSettingsChanged_(true);
+    $("commsPickup").checked = false;
+    sent.length = 0; await aw.commsSaveSettings_($("commsSaveBtn")); await pause(100);
+    const sentEmail = lastSent("updateEmailSettings");
+    ok("Ready for pickup switched off: Save sends all three customer switches", !!sentEmail && JSON.stringify(sentEmail.emailSettings) === JSON.stringify({ attachPdf: true, readyForPickup: false, shipped: true }));
+    ok("…and yours go to updateOwnerEmailSettings in the same Save", !!lastSent("updateOwnerEmailSettings") && lastSent("updateOwnerEmailSettings").settings.rollUp === true);
     const es = (await adminCall({ action: "getEmailSettings" })).body.emailSettings;
     ok("…and it's saved", es.readyForPickup === false && es.shipped === true);
-    await open();
-    $("gEmailShipped").checked = false;
-    ok("opened again: Ready for pickup is off", !$("gEmailReadyForPickup").checked);
-    b = await save();
-    ok("Shipped switched off too: saved", (await adminCall({ action: "getEmailSettings" })).body.emailSettings.shipped === false && b.settings.email.shipped === false);
-    await open();
-    $("gEmailReadyForPickup").checked = true; $("gEmailShipped").checked = true; await save();
-    ok("both back on", JSON.stringify((({ readyForPickup, shipped }) => ({ readyForPickup, shipped }))((await adminCall({ action: "getEmailSettings" })).body.emailSettings)) === '{"readyForPickup":true,"shipped":true}');
-    $("gEmailReadyForPickup").remove(); $("gEmailShipped").remove(); b = await save();
-    ok("a page without the switches sends only the PDF one", JSON.stringify(b.settings.email) === '{"attachPdf":true}');
+    appEl().innerHTML = aw.commsSettingsHtml_({ rollUp: true, sendQuiet: true, expenseAlone: true, live: {}, inRollUp: {} }, { attachPdf: true, readyForPickup: true, shipped: true });
+    $("commsPickup").checked = true; $("commsShipped").checked = false; sent.length = 0;
+    await aw.commsSaveSettings_($("commsSaveBtn")); await pause(100);
+    ok("Shipped switched off too: saved", (await adminCall({ action: "getEmailSettings" })).body.emailSettings.shipped === false && es.readyForPickup === false);
     aw.eval(roles.asRole("manager"));
-    const box = ad.createElement("div"); box.innerHTML = aw.customerEmailsBoxHtml_({ attachPdf: true, readyForPickup: false, shipped: true }, null);
-    ok("a role that can't change Global settings sees the switches greyed out (as saved)", box.querySelector("#gEmailReadyForPickup").disabled && box.querySelector("#gEmailShipped").disabled &&
-      !box.querySelector("#gEmailReadyForPickup").checked && box.querySelector("#gEmailShipped").checked);
+    const box = ad.createElement("div"); box.innerHTML = aw.commsSettingsHtml_({ rollUp: true, sendQuiet: true, expenseAlone: true, live: {}, inRollUp: {} }, { attachPdf: true, readyForPickup: false, shipped: true });
+    ok("a role that can't change Global settings sees the customer switches greyed out (as saved)", box.querySelector("#commsPickup").disabled && box.querySelector("#commsShipped").disabled &&
+      !box.querySelector("#commsPickup").checked && box.querySelector("#commsShipped").checked && !box.querySelector("#commsRollUp").disabled);
     aw.eval(roles.asRole("admin"));
     ok("only an Admin may change the email settings", roles.lowest("updateEmailSettings") === "admin");
 
@@ -436,7 +440,7 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     stepHost.querySelector('[data-admin-action="setOrderStage_"][data-stage="readyForPickup"]').click();
     await wait(() => sent.some(b => b.action === "setFulfillmentStage")); await pause(100);
     stepHost.remove();
-    ok("it asks when, saying the customer gets the pickup email unless it's switched off", asked[0] === "Mark order PU-1 as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off in Global settings → Customer emails).");
+    ok("it asks when, saying the customer gets the pickup email unless it's switched off", asked[0] === "Mark order PU-1 as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off on Communications).");
     ok("…sends the stage with that time", lastSent("setFulfillmentStage").stage === "readyForPickup" && lastSent("setFulfillmentStage").at === new Date(NOW).toISOString());
     ok("…says 'Marked ready for pickup.'", toasts.some(x => x.m === "Marked ready for pickup." && !x.bad));
     ok("…and the customer got the email", global.__mails.length === 1 && /^Your order is ready for pickup — PU-1$/.test(global.__mails[0].subject) && global.__mails[0].to === "pat@example.com");

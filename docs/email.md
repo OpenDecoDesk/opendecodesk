@@ -145,7 +145,7 @@ To customers, as things happen:
   email and website, then your footer line.
 - **A PDF**: an invoice while something is owed, a receipt once it's paid ("Invoice <order>.pdf" /
   "Receipt <order>.pdf"). It's made by the site itself (no browser, nothing to pay for) and attached
-  on every provider. Turn it off with Global settings → Customer emails → "Attach a PDF to order
+  on every provider. Turn it off on Communications → Emails to customers → "Attach a PDF to order
   emails". Orders → **Invoice PDF** / **Receipt PDF** downloads the same file.
 - **Free shipping by code**: when a code made shipping free, the receipt row names it — "Free
   shipping (code SHIPFREE)" — in the email, the PDF, the admin receipt and the customer's invoice
@@ -153,7 +153,7 @@ To customers, as things happen:
 
 ### Switching some emails off
 
-Global settings → **Customer emails** has a tick for each email that only says something has
+**Communications → Emails to customers** has a tick for each email that only says something has
 happened, both on to start:
 
 - **Ready for pickup** — email the customer when a pickup order is marked Ready for pickup.
@@ -169,17 +169,23 @@ address if you take those, and a contact email or phone).
 
 ### Seeing them before a customer does
 
-Global settings → **Customer emails** → **Preview emails…** shows any of them — Order received,
+**Communications** → **Emails to customers** → **Preview emails…** shows any of them — Order received,
 Payment received, Invoice, Shipped, Ready for pickup (always the pickup sample) — for a sample order **with shipping** (a carrier, a discount) or
 **without** (pickup, an untaxed item), paid by Check, Venmo, Zelle or Card. It shows the subject, the
 email as it will look, the plain-text version, and the PDF. Nothing is saved or sent. **Send me this
 sample** (admins) emails it to your inbox with "[Sample]" in front of the subject; **View sample PDF
 receipt…** opens straight on the PDF. The preview uses the saved Business profile, so save first.
 
-To you:
+### Emails to you
 
-- **The morning roll-up** — one email a day with everything new. See
-  [operations.md](operations.md).
+What reaches you, and when, is set on **Communications → Email settings**:
+
+- **The morning roll-up** — one email a day with everything new. It can be switched off, and each kind of news
+  can be left out of it. See [operations.md](operations.md).
+- **Right away** — a new order, a payment, a refund, a dispute, a design or quote response, an invoice delivery
+  choice, or a gift card sold, emailed when it happens. All off to start; each can also be in the roll-up.
+- **Problems to look at** — with the roll-up switched off, the one email you still get: failed emails and
+  webhooks, 5 or more failed admin sign-ins, disputes and card payments that need a look.
 - **A quote answered** — when a customer accepts a quote (with the order it became) or asks for
   changes (with their message).
 

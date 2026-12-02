@@ -81,7 +81,9 @@ test("Save sends one saveGlobalSettingsAll; an unknown time zone is refused nami
     expect(actions.filter(a => SECTION_ACTIONS.includes(a))).toEqual([]);
     // …carrying every section the page shows, the edits among them.
     const { settings } = sent.find(s => s.action === "saveGlobalSettingsAll").body;
-    for (const k of ["locale", "features", "payments", "salesTax", "accounting", "business", "email", "pricing", "rush"]) expect(Object.keys(settings)).toContain(k);
+    for (const k of ["locale", "features", "payments", "salesTax", "accounting", "business", "pricing", "rush"]) expect(Object.keys(settings)).toContain(k);
+    // The customer email ticks are saved on Communications, not here.
+    expect(Object.keys(settings)).not.toContain("email");
     expect(settings.business.name).toBe(name);
     expect(settings.locale.timeZone).toBe("Not/AZone");
     // The page stays on Global settings (a save goes on to the catalog).

@@ -233,6 +233,8 @@ const ADMIN_ACTIONS_ = {
   refreshComms_(){ refreshComms_(); },
   commsSendTest_(){ commsSendTest_(); },
   commsClearIssues_(){ commsClearIssues_(this); },
+  commsSaveSettings_(){ commsSaveSettings_(this); },
+  commsSettingsChanged_(){ commsSettingsChanged_(); },
   checkBlankShipmentsNow(){ checkBlankShipmentsNow(this); },
   refreshPriceReminderFromVendors_(){ refreshPriceReminderFromVendors_(); },
   auditReset_(){
@@ -7952,7 +7954,7 @@ async function setFulfillmentStage(orgId, orderId, stage, opts){
   } else {
     const cachedO = ((window._ordersCache && window._ordersCache[orgId]) || []).find(x => x.orderId === orderId);
     const at = await askWhen_(stage === "delivered" && cachedO && cachedO.pickup ? "Mark order " + orderId + " as picked up?"
-      : stage === "readyForPickup" ? "Mark order " + orderId + " as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off in Global settings → Customer emails)."
+      : stage === "readyForPickup" ? "Mark order " + orderId + " as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off on Communications)."
       : "Mark order " + orderId + " as " + label + "?");
     if(!at) return;
     extraFields = { at };
@@ -14108,18 +14110,11 @@ async function backfillStripeFees(btn){
 // same code that sends them, from a made-up order using your Business profile, sales tax and payment methods.
 function customerEmailsBoxHtml_(settings, sending){
   const admin = adminCan_("settings.global", "edit");
+  // The ticks and the previews live on Communications now (with the emails to you). Not there while the desktop program has no email set up.
+  const where = adminDesktopNoEmail_() ? "Communications (once Email is turned on)" : `<a href="#comms">Communications</a>`;
   return `${sending ? emailSendingBoxHtml_(sending, admin) : ""}<h2 id="gs-email" class="admin-h2">Customer emails</h2>
     <div class="admin-note" style="margin-bottom:10px;">The “Order received” email goes out when an order is placed, with how to pay; the “Payment received” email when you record the payment. Both list the items priced before tax, the sales tax above the total, and your business details from above.</div>
-    <label class="checkbox-row"><input type="checkbox" id="gEmailAttachPdf" ${settings && settings.attachPdf === false ? "" : "checked"} ${admin ? "" : "disabled"}> Attach a PDF to order emails — an invoice while something is owed, a receipt once paid</label>
-    <label class="checkbox-row"><input type="checkbox" id="gEmailReadyForPickup" ${settings && settings.readyForPickup === false ? "" : "checked"} ${admin ? "" : "disabled"}> Send the “Ready for pickup” email</label>
-    <div class="admin-note" style="margin:-2px 0 8px 26px;">When you mark a pickup order Ready for pickup: the items, where to pick it up (the business address above) and anything still to pay. “Send the pickup email again” on the order works even when this is off.</div>
-    <label class="checkbox-row"><input type="checkbox" id="gEmailShipped" ${settings && settings.shipped === false ? "" : "checked"} ${admin ? "" : "disabled"}> Send the “Your order has shipped” email</label>
-    <div class="admin-note" style="margin:-2px 0 8px 26px;">Once, when an order is marked shipped or the carrier first scans the package, with the tracking link.</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;">
-      <button type="button" class="admin-btn" id="gEmailPreviewBtn" data-admin-action="showEmailPreview_">Preview emails…</button>
-      <button type="button" class="admin-btn admin-btn-secondary" data-admin-action="showEmailPreviewPdf_">View sample PDF receipt…</button>
-    </div>
-    <div class="admin-note">Save first if you've changed the Business profile — the preview uses what's saved.</div>`;
+    <div class="admin-note">Whether order emails carry a PDF, whether the Ready for pickup and Shipped emails go out, and the email previews are on ${where}, with the emails you get (the daily roll-up and emails right away).</div>`;
 }
 // A cloud install's way of sending (Global settings → Email): a hosted service — Resend or Cloudflare Email
 // Service, set up with secrets (docs/email.md) — or the owner's own mailbox over SMTP, set up here as in
@@ -24834,6 +24829,93 @@ async function commsClearIssues_(btn){
   }catch(e){ showToast("Couldn't clear the list: " + ((e && e.message) || "unknown error"), true); btn.disabled = false; }
 }
 
+// ---- Communications → Email settings: what reaches you, and when -----------------------------------------------
+// The daily roll-up on or off, and for each kind of news: emailed right away and/or listed in the roll-up. Kept in
+// window._commsDirty (and the shared leave guard) while ticks are changed and not saved; Save sends both parts a person
+// may change: yours (settings.comms) and the customer emails' (settings.global).
+const COMMS_LIVE_ = [["orders", "New orders"], ["payments", "Payments"], ["refunds", "Refunds"], ["disputes", "Disputes and payment problems"],
+  ["design", "Design responses"], ["quote", "Quote responses"], ["invoice", "Invoice delivery choices"], ["giftCards", "Gift cards sold"]];
+const COMMS_DAILY_ = [["delivered", "Delivered"], ["pickedUp", "Picked up by the carrier"], ["awaitingPickup", "Label created, not shipped"],
+  ["inTransit", "Shipped, waiting on delivery"], ["blanksInTransit", "Blanks in transit"], ["priceCheck", "Blank prices to check"],
+  ["belowTarget", "Products below a pricing target"], ["recurring", "Recurring expenses"], ["maintenance", "Machine maintenance due"],
+  ["rushToSet", "Rush fees to set"], ["unpaidPos", "Unpaid POs"]];
+function commsSettingsHtml_(o, cust){
+  const can = adminCan_("settings.comms", "edit"), canCust = adminCan_("settings.global", "edit");
+  const dis = can ? "" : " disabled", chg = ' data-admin-change="commsSettingsChanged_"';
+  const box = (id, on, label, extra) => `<label class="checkbox-row"${extra || ""}><input type="checkbox" id="${id}"${on ? " checked" : ""}${dis}${chg}> ${label}</label>`;
+  const tick = (id, on, label, locked) => `<input type="checkbox" id="${id}" aria-label="${escapeHtml(label)}"${on || locked ? " checked" : ""}${locked ? " disabled" : dis}${chg}>`;
+  const liveRows = COMMS_LIVE_.map(([k, label]) => `<tr><td>${escapeHtml(label)}</td><td class="tick">${tick("commsLive-" + k, o.live[k], label + " — right away")}</td>
+    <td class="tick">${k === "disputes" ? `<span class="admin-note" style="margin:0;">Always</span>` : tick("commsRoll-" + k, o.inRollUp[k], label + " — in the daily roll-up")}</td></tr>`).join("");
+  const dayRows = COMMS_DAILY_.map(([k, label]) => `<tr><td>${escapeHtml(label)}</td><td class="tick">${tick("commsRoll-" + k, o.inRollUp[k], label + " — in the daily roll-up")}</td></tr>`).join("");
+  const cdis = canCust ? "" : " disabled";
+  const custBox = (id, on, label) => `<label class="checkbox-row"><input type="checkbox" id="${id}"${on ? " checked" : ""}${cdis}${chg}> ${label}</label>`;
+  return `<div class="comms-card" id="commsSettingsCard">
+    <h2 class="admin-h2 admin-h-flush">Email settings</h2>
+    ${can ? "" : `<div class="admin-note" style="margin-bottom:8px;">You can see these settings but not change them.</div>`}
+    <h3 class="comms-h3">Daily roll-up</h3>
+    ${box("commsRollUp", o.rollUp, "Send me a daily roll-up")}
+    <div class="comms-sub">
+      ${box("commsQuiet", o.sendQuiet, "Send a short “nothing new” email when there is nothing new")}
+      ${box("commsExpense", o.expenseAlone, "A recurring expense recorded the day before is enough to send a roll-up")}
+    </div>
+    <div class="comms-warn" id="commsOffWarn" hidden>Daily roll-ups are off. The morning checks still run, and you are still emailed about problems (failed emails, failed sign-ins, disputes and card payments that need a look). Everything else shows only on this page, or right away where ticked.</div>
+    <h3 class="comms-h3">As it happens</h3>
+    <div class="admin-note">Tick either, both or neither. “Right away” sends one email when it happens; “Daily roll-up” lists it in the morning email.</div>
+    <table class="comms-ticks"><thead><tr><th class="admin-th">News</th><th class="admin-th tick">Right away</th><th class="admin-th tick">Daily roll-up</th></tr></thead><tbody>${liveRows}</tbody></table>
+    <h3 class="comms-h3">Checked once a day</h3>
+    <div class="admin-note">Found by the morning check, so these come only in the roll-up. Problems and failed sign-ins are always sent.</div>
+    <table class="comms-ticks"><thead><tr><th class="admin-th">Check</th><th class="admin-th tick">Daily roll-up</th></tr></thead><tbody>${dayRows}</tbody></table>
+    <h3 class="comms-h3">Emails to customers</h3>
+    ${cust ? `${canCust ? "" : `<div class="admin-note" style="margin-bottom:8px;">Changing these needs access to Global settings.</div>`}
+    ${custBox("commsPdf", cust.attachPdf !== false, "Attach a PDF to order emails — an invoice while something is owed, a receipt once paid")}
+    ${custBox("commsPickup", cust.readyForPickup !== false, "Send the “Ready for pickup” email")}
+    <div class="admin-note" style="margin:-2px 0 8px 26px;">When you mark a pickup order Ready for pickup: the items, where to pick it up (the business address in Global settings) and anything still to pay. “Send the pickup email again” on the order works even when this is off.</div>
+    ${custBox("commsShipped", cust.shipped !== false, "Send the “Your order has shipped” email")}
+    <div class="admin-note" style="margin:-2px 0 8px 26px;">Once, when an order is marked shipped or the carrier first scans the package, with the tracking link.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;">
+      <button type="button" class="admin-btn" id="gEmailPreviewBtn" data-admin-action="showEmailPreview_">Preview emails…</button>
+      <button type="button" class="admin-btn admin-btn-secondary" data-admin-action="showEmailPreviewPdf_">View sample PDF receipt…</button>
+    </div>
+    <div class="admin-note">The preview uses the saved Business profile in Global settings.</div>` : `<div class="admin-note">These settings need access to Global settings.</div>`}
+    <div class="comms-save"><button type="button" class="admin-btn" id="commsSaveBtn" data-need="settings.comms:edit" data-admin-action="commsSaveSettings_">Save email settings</button>
+      <span id="commsSetMsg" role="status" class="admin-note" style="margin:0;"></span></div>
+  </div>`;
+}
+// A tick changed: the roll-up's sub-settings and roll-up ticks follow "Send me a daily roll-up", and the page is marked
+// unsaved (`fresh`: drawn just now, so it isn't).
+function commsSettingsChanged_(fresh){
+  const $ = (id) => document.getElementById(id), on = $("commsRollUp") ? $("commsRollUp").checked : true;
+  const can = adminCan_("settings.comms", "edit");
+  for (const id of ["commsQuiet", "commsExpense"]) if ($(id)) $(id).disabled = !on || !can;
+  for (const [k] of [...COMMS_LIVE_, ...COMMS_DAILY_]) { const e = $("commsRoll-" + k); if (e) e.disabled = !on || !can; }
+  if ($("commsOffWarn")) $("commsOffWarn").hidden = on;
+  if (fresh === true) return;
+  window._commsDirty = true; window._prodFormDirty = true;
+  const m = $("commsSetMsg"); if (m) m.textContent = "Unsaved changes";
+}
+async function commsSaveSettings_(btn){
+  const $ = (id) => document.getElementById(id), msg = $("commsSetMsg");
+  const settings = { rollUp: $("commsRollUp").checked, sendQuiet: $("commsQuiet").checked, expenseAlone: $("commsExpense").checked, live: {}, inRollUp: {} };
+  for (const [k] of COMMS_LIVE_) { settings.live[k] = $("commsLive-" + k).checked; if (k !== "disputes") settings.inRollUp[k] = $("commsRoll-" + k).checked; }
+  for (const [k] of COMMS_DAILY_) settings.inRollUp[k] = $("commsRoll-" + k).checked;
+  btn.disabled = true; msg.textContent = "Saving…";
+  let saved = "";
+  try {
+    if (adminCan_("settings.comms", "edit")) { await adminApi_({ action: "updateOwnerEmailSettings", settings }); saved = "Your email settings are saved"; }
+    if ($("commsPdf") && !$("commsPdf").disabled) {
+      await adminApi_({ action: "updateEmailSettings", emailSettings: { attachPdf: $("commsPdf").checked, readyForPickup: $("commsPickup").checked, shipped: $("commsShipped").checked } });
+      saved = saved ? "Saved" : "Customer email settings saved";
+    }
+  } catch (e) {
+    msg.textContent = (saved ? saved + ", but the rest wasn't: " : "Couldn't save: ") + ((e && e.message) || "unknown error");
+    btn.disabled = false; return;
+  }
+  window._commsDirty = false; window._prodFormDirty = false;
+  showToast((saved || "Saved") + ".", false);
+  btn.disabled = false;
+  await refreshComms_();
+}
+
 // ---- Communications: what the next 6 AM roll-up email will contain ------------
 // After an action on Communications: refill it in place (no "Loading…", the scroll stays).
 function refreshComms_(){ return keepView_(() => renderCommunications(document.getElementById("app"), { soft: true })); }
@@ -24855,8 +24937,10 @@ async function renderCommunications(app, opts){
         </div>
         <div id="commsTestResult" role="status" style="margin-top:10px;font-size:13px;"></div>
       </details>` : ""}
+      <div id="commsSettings"></div>
       <div id="commsBody" style="font-size:14px;color:var(--ink-soft);">Loading…</div>
     </div>`;
+  if (!(opts && opts.soft)) { window._commsDirty = false; window._prodFormDirty = false; }
   if (!adminKey) adminKey = (await adminLogin()) || "";
   if (!adminKey) return;
   const el = document.getElementById("commsBody");
@@ -24868,11 +24952,22 @@ async function renderCommunications(app, opts){
     if (!r.ok || d.status === "error") { el.textContent = (d && d.message) || "Couldn't load."; return; }
   } catch (e) { el.textContent = "Couldn't reach the server."; return; }
 
+  // Email settings (top): left alone while it has unsaved ticks, so Refresh and Check now never lose them.
+  const ownerOpts = d.ownerEmail || null;
+  if (!window._commsDirty && ownerOpts) {
+    let cust = null;
+    if (adminCan_("settings.global", "read")) { try { cust = (await adminApi_({ action: "getEmailSettings" })).emailSettings || null; } catch (e) { cust = null; } }
+    const box = document.getElementById("commsSettings");
+    if (box) { box.innerHTML = commsSettingsHtml_(ownerOpts, cust); commsSettingsChanged_(true); }
+  }
+  window._commsOpts = ownerOpts;
+
   const fmt = adminMoney_;
   const when = (iso) => iso ? adminDateTime_(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const sub = "color:#666;font-size:12px;";
   const KIND = { payment: "Payment", refund: "Refund", dispute: "Dispute", design: "Design response", delivered: "Delivered", picked_up: "Picked up", quote: "Quote", gift_card: "Gift card", po: "PO" };
+  const rollOff = !!(ownerOpts && ownerOpts.rollUp === false), liveAny = !!(ownerOpts && Object.values(ownerOpts.live || {}).some(Boolean));
   const urgent = d.notices.filter(x => x.urgent);
   const delivered = d.notices.filter(x => !x.urgent && x.kind === "delivered");
   // Carrier pickups are queued notices (migrations/0113) until a roll-up reports them; one whose customer couldn't
@@ -24890,17 +24985,20 @@ async function renderCommunications(app, opts){
   const ranHow = run ? (run.trigger === "scheduled" ? "the morning run" : "a manual run") : "";
   const lastRunLine = !run ? "" : `<div id="commsLastRun" style="font-size:13px;margin-top:4px;color:${run.ok ? "#555" : "#b03a2e"};">Last checked ${escapeHtml(when(run.at))} by ${ranHow}: ${
     !run.ok ? `<b>it did not complete</b>${run.message ? " — " + escapeHtml(run.message) : ""}. It will try again at the next run.`
+    : run.sent && run.problemsOnly ? "a problems-only email was sent (daily roll-ups are off)."
     : run.sent ? `an email was sent${run.orders ? ` (${Number(run.orders)} order${Number(run.orders) === 1 ? "" : "s"})` : ""}.`
     : run.heartbeat === "sent" ? "nothing new — a short “nothing new” email was sent."
     : run.heartbeat === "failed" ? `nothing new, and <b style="color:#b03a2e;">the “nothing new” email could not be sent</b>.`
     : run.reason === "email not set up" ? "no email was sent, because email isn't set up (Global settings → Setup status)."
+    : run.reason === "roll-ups off" ? "daily roll-ups are switched off and there were no problems, so no email was sent."
+    : run.reason === "nothing new" ? "nothing new, and the “nothing new” email is switched off, so no email was sent."
     : "nothing new, so no email was sent."}</div>`;
 
   const noticeTable = (rows) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th class="admin-th">When</th><th class="admin-th">Type</th><th class="admin-th">Order</th><th class="admin-th">Details</th></tr></thead>
       <tbody>${rows.map(x => `<tr>
         <td style="${td}white-space:nowrap;${sub}">${escapeHtml(when(x.createdAt))}</td>
-        <td style="${td}white-space:nowrap;">${escapeHtml(KIND[x.kind] || x.kind)}</td>
+        <td style="${td}white-space:nowrap;">${escapeHtml(KIND[x.kind] || x.kind)}${ownerOpts && ownerOpts.live && ownerOpts.live[x.ownerKey] ? `<br><span style="${sub}">emailed right away</span>` : ""}${ownerOpts && ownerOpts.inRollUp && ownerOpts.inRollUp[x.ownerKey] === false ? `<br><span style="${sub}">not in the roll-up</span>` : ""}</td>
         <td style="${td}white-space:nowrap;">${escapeHtml(x.orderId)}<br><span style="${sub}">${escapeHtml(x.orgName || "")}</span></td>
         <td style="${td}">${escapeHtml(x.summary)}${x.detail ? `<br><span style="${sub}">${escapeHtml(x.detail)}</span>` : ""}${(x.imageUrls || []).length
           ? "<br>" + x.imageUrls.filter(u => isValidImageUrl(u)).map((u, i) => `<a href="${escapeHtml(u)}" target="_blank" rel="noopener" style="font-size:12px;">image ${i + 1}</a>`).join(" · ") : ""}</td>
@@ -24966,7 +25064,8 @@ async function renderCommunications(app, opts){
   el.innerHTML = `
     <p style="margin:0 0 4px;color:#555;">${since}</p>
     ${lastRunLine}
-    <p style="margin:0 0 18px;color:#555;font-size:13px;">This is what the next roll-up email (${adminDesktop_() ? "the first check after 6 AM while the program is open" : "about 6 AM"}) will contain. ${d.orders.length || d.notices.length || pickedUp.length || (d.issues || []).length || (d.security && d.security.count >= 5) ? "" : "<strong>Nothing new — no email will be sent.</strong>"}</p>
+    <p style="margin:0 0 18px;color:#555;font-size:13px;">${rollOff ? "<strong>Daily roll-ups are switched off.</strong> Only problems are emailed (the next morning check, " + (adminDesktop_() ? "the first after 6 AM while the program is open" : "about 6 AM") + "); everything below is for this page" + (liveAny ? " and the emails ticked “Right away”" : "") + "."
+      : `This is what the next roll-up email (${adminDesktop_() ? "the first check after 6 AM while the program is open" : "about 6 AM"}) will contain. ${d.orders.length || d.notices.length || pickedUp.length || (d.issues || []).length || (d.security && d.security.count >= 5) || (ownerOpts && ownerOpts.expenseAlone && (d.recurringRecorded || []).length) ? "" : (ownerOpts && ownerOpts.sendQuiet === false ? "<strong>Nothing new — no email will be sent.</strong>" : "<strong>Nothing new — only the short “nothing new” email will be sent.</strong>")}`}</p>
     ${d.security && d.security.count ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fffbeb;">
       <h2 class="admin-h2 admin-h-flush" style="color:#92400e;">🔒 ${d.security.count} failed admin sign-in${d.security.count === 1 ? "" : "s"}</h2>
       <div style="font-size:14px;">${Number(d.security.passphrase || 0)} wrong password, ${Number(d.security.code || 0)} wrong two-step code · ${escapeHtml(when(d.security.first))} – ${escapeHtml(when(d.security.last))} · from ${escapeHtml((d.security.ips || []).join(", ") || "unknown")}</div>
@@ -24981,20 +25080,24 @@ async function renderCommunications(app, opts){
       <div style="font-size:12px;color:#555;margin-top:4px;">Reported in the next roll-up (it's sent even with nothing else new), then cleared. Details are in ${adminDesktop_() ? "the program's log (Help → Open the log)" : "the Cloudflare logs"}.</div></div>` : ""}
     ${urgent.length ? `<div style="border:2px solid #b91c1c;border-radius:6px;padding:10px 12px;margin-bottom:20px;background:#fef2f2;">
       <h2 class="admin-h2 admin-h-flush" style="color:#b91c1c;">⚠️ Needs attention</h2>${noticeTable(urgent)}</div>` : ""}
+    <h2 class="comms-group">As it happens</h2>
+    <div class="comms-group-note">News from customers and payments, since the last roll-up. Each can be emailed right away, or listed in the roll-up (see the settings above).</div>
     <h2 class="admin-h2 admin-h-flush">New orders${d.orders.length ? ` — ${d.orders.length}, ${fmt(total)}` : ""}</h2>
     ${ordersHtml}
-    <h2 class="admin-h2">📦 Delivered${delivered.length ? ` — ${delivered.length}` : ""}</h2>
-    <div style="font-size:13px;color:#555;margin:0 0 8px;">Found by the daily tracking check: each is already marked delivered. Mark them completed on the orders screen once paid in full.</div>
-    ${delivered.length ? noticeTable(delivered) : `<div style="color:var(--ink-soft);">Nothing in this period.</div>`}
     <h2 class="admin-h2">Payments, refunds &amp; customer responses${activity.length ? ` — ${activity.length}` : ""}</h2>
     ${activity.length ? noticeTable(activity) : `<div style="color:var(--ink-soft);">Nothing in this period.</div>`}
+    <h2 class="comms-group">Checked once a day</h2>
+    <div class="comms-group-note">Found by the morning check, so these come only in the roll-up. Recurring expenses are listed once, the morning after they were recorded.</div>
+    <h2 class="admin-h2 admin-h-flush">📦 Delivered${delivered.length ? ` — ${delivered.length}` : ""}</h2>
+    <div style="font-size:13px;color:#555;margin:0 0 8px;">Found by the daily tracking check: each is already marked delivered. Mark them completed on the orders screen once paid in full.</div>
+    ${delivered.length ? noticeTable(delivered) : `<div style="color:var(--ink-soft);">Nothing in this period.</div>`}
     ${pickedUpHtml}
     ${awaitingHtml}
     ${(d.maintenanceDue || []).length ? `<h2 class="admin-h2" id="commsMaint">🔧 Machine maintenance due — ${d.maintenanceDue.length}</h2>
       <div style="font-size:13px;color:#555;margin:0 0 8px;">Listed in the next roll-up. Mark it done on <a href="#maintenance">Machine maintenance</a>.</div>
       <ul style="margin:0;padding-left:18px;font-size:14px;">${d.maintenanceDue.map(t => `<li><b>${escapeHtml(t.machineName)}</b> — ${escapeHtml(t.name)} <span style="color:#666;">· ${escapeHtml(maintProgressText_(t))}</span></li>`).join("")}</ul>` : ""}
     ${(d.recurringRecorded || []).length ? `<h2 class="admin-h2" id="commsRecurring">🔁 Recurring expenses recorded — ${d.recurringRecorded.length}</h2>
-      <div style="font-size:13px;color:#555;margin:0 0 8px;">Recorded automatically on the day they came due; listed in the next roll-up. Change one on <a href="#expenses">Expenses</a>.</div>
+      <div style="font-size:13px;color:#555;margin:0 0 8px;">Recorded automatically on the day they came due, and listed once, the morning after. Change one on <a href="#expenses">Expenses</a>.</div>
       <ul style="margin:0;padding-left:18px;font-size:14px;">${d.recurringRecorded.map(x => `<li>${escapeHtml(adminDate_(x.date))} — <b>${escapeHtml(x.description)}</b> ${escapeHtml(expMoney_(x.amount))} <span style="color:#666;">· ${escapeHtml([x.frequency, x.paidFrom].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>` : ""}
     <div style="display:flex;align-items:center;gap:8px;margin:22px 0 8px;flex-wrap:wrap;">
       <h2 class="admin-h2 admin-h-row">👕 Blanks in transit from the vendor${awaitingBlanks.length ? ` — ${awaitingBlanks.length}` : ""}</h2>

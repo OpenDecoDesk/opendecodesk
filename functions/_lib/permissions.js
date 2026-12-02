@@ -328,7 +328,7 @@ const BY_FN = {
     read: ["vendorDirectorySearch", "vendorDirectoryEndpoints"],
     edit: ["saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks"],
     full: ["deleteVendorConnection"] },
-  "settings.comms": { read: ["getPendingCommunications"], edit: ["clearSystemIssues"] },
+  "settings.comms": { read: ["getPendingCommunications"], edit: ["clearSystemIssues", "updateOwnerEmailSettings"] },
   "settings.orphans": { read: ["findOrphanImages"], full: ["deleteOrphanImages"] },
   "settings.users": {},
 };

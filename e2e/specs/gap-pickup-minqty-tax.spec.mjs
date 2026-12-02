@@ -8,7 +8,7 @@
 //   the bulk bar's "→ Ready for pickup" skips it. Read only is refused; Production may mark it but not resend.
 //   This install has no email provider: every email the app sends is logged by the server as "No email provider is set
 //   up — not sent: <subject>" (email.js send_), in the local server's log (e2e/lib/install.mjs LOG_FILE) — that log is
-//   the email capture checked here. With Global settings → Customer emails → "Send the “Ready for pickup” email" off,
+//   the email capture checked here. With Communications → Emails to customers → "Send the “Ready for pickup” email" off,
 //   marking an order ready sends none, and the resend still sends one.
 // - Minimum order (products.minQty): the product form's box (its refusal, the note for a quantity break below it, the
 //   note for one that can't be reached online), the server's refusals, the shop's card note, the cart holding Place order
@@ -123,6 +123,19 @@ async function saveGlobal(page) {
   return r;
 }
 
+// Communications → Emails to customers: open, and Save (the customer ticks' answer).
+async function openComms(page) {
+  await openAdmin(page, "comms");
+  await expect(page.locator("#commsPdf")).toBeVisible();
+}
+async function saveComms(page) {
+  const ans = answerOf(page, "updateEmailSettings");
+  await page.locator("#commsSaveBtn").click();
+  const r = await ans;
+  await waitIdle(page);
+  return r;
+}
+
 // ---- settings: put back at the end ---------------------------------------------------------------------------------
 test.afterAll(async () => {
   await withOwner(async (api) => {
@@ -186,7 +199,7 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   const before = emailsLogged(PICKUP_SUBJECT(p.orderId));
   expect(before).toBe(0);
   await orderAction(page, actionCell(page, p.orderId), "Mark ready for pickup");
-  await expect(page.locator(".confirm-modal")).toHaveAttribute("data-message", `Mark order ${p.orderId} as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off in Global settings → Customer emails).`);
+  await expect(page.locator(".confirm-modal")).toHaveAttribute("data-message", `Mark order ${p.orderId} as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off on Communications).`);
   const sent = answerOf(page, "setFulfillmentStage");
   await confirmOk(page);
   const req = (await sent).request();
@@ -284,21 +297,21 @@ test("Ready for pickup in bulk: only the pickup orders are marked (and emailed);
   await expect.poll(() => emailsLogged(PICKUP_SUBJECT(q.orderId)), { timeout: 15_000 }).toBe(1);
 });
 
-test("The “Ready for pickup” email switched off in Global settings: marking ready sends none; the resend still does", async ({ page, api, as }) => {
+test("The “Ready for pickup” email switched off on Communications: marking ready sends none; the resend still does", async ({ page, api, as }) => {
   const customer = await as(null);
   const p = await placeOrder(customer, D.pick, { delivery: "Local pickup", customer: "Pat Example", email: "pat@example.com" });
   await packed(api, D.pick.orgId, p.orderId);
 
-  await openSettings(page);
+  await openComms(page);
   const box = page.getByRole("checkbox", { name: "Send the “Ready for pickup” email" });
   await expect(box).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Send the “Your order has shipped” email" })).toBeChecked();
   await box.uncheck();
-  const r = await saveGlobal(page);
+  const r = await saveComms(page);
   expect(r.status()).toBe(200);
-  expect(JSON.parse(r.request().postData()).settings.email).toMatchObject({ readyForPickup: false, shipped: true });
+  expect(JSON.parse(r.request().postData()).emailSettings).toMatchObject({ readyForPickup: false, shipped: true });
   expect((await api("getEmailSettings")).emailSettings).toMatchObject({ readyForPickup: false, shipped: true });
-  await openSettings(page);
+  await openComms(page);
   await expect(page.getByRole("checkbox", { name: "Send the “Ready for pickup” email" })).not.toBeChecked();
   // The server refuses a switch that isn't true or false.
   const bad = await api("updateEmailSettings", { emailSettings: { attachPdf: true, readyForPickup: "no" } }, { allowError: true, withStatus: true });
@@ -326,9 +339,9 @@ test("The “Ready for pickup” email switched off in Global settings: marking 
   expect(emailsLogged(PICKUP_SUBJECT(p.orderId))).toBe(1);
 
   // On again, through the page.
-  await openSettings(page);
+  await openComms(page);
   await page.getByRole("checkbox", { name: "Send the “Ready for pickup” email" }).check();
-  expect((await saveGlobal(page)).status()).toBe(200);
+  expect((await saveComms(page)).status()).toBe(200);
   expect((await api("getEmailSettings")).emailSettings).toMatchObject({ readyForPickup: true, shipped: true });
 });
 

@@ -169,6 +169,8 @@ What's different from a cloud install:
 - **The morning roll-up** goes out at the first check on or after 6 AM while the program is open
   (a minute after it opens, then every two hours), once a day. On a day the program isn't opened,
   there is none; the next one covers everything since.
+  Communications (back once Email is turned on) has the settings for it: the roll-up on or off, the "nothing new" email,
+  what it lists, and emails right away.
 - **Design proofs are answered by reply** ([below](#design-approval)).
 - Payment links and anything else that sends the customer to a page are still not in the desktop
   version.

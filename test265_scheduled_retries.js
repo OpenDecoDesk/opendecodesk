@@ -152,7 +152,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   {
     const src = read("src/worker.js"), dd = read("functions/api/daily-digest.js");
     ok("the roll-up marks the try done as soon as the email is out, before it saves its progress", /runDailyDigest\(env, "scheduled", \{ onSent: markDone \}\)/.test(src) &&
-      dd.lastIndexOf("await onSent();") > dd.indexOf("if (!sent) return") && dd.lastIndexOf("await onSent();") < dd.indexOf("await setDigestState(env.DB, { ...cursor, sentAt: new Date().toISOString() });"));
+      dd.lastIndexOf("await onSent();") > dd.indexOf("if (!sent) return") && dd.lastIndexOf("await onSent();") < dd.indexOf("await setDigestState(env.DB, { ...cursor, sentAt: new Date().toISOString(), ...recurringThrough(rec.through) });"));
     ok("the desktop program keeps its own rule (desktopRollUpDue_)", /desktopRollUpDue_\(env, new Date\(/.test(src));
     ok("installs whose cron lists only some hours are told they get no retries", /no retries/.test(read("functions/_lib/schedule.js")) && /isn't retried until the next day/.test(read("wrangler.toml")));
   }

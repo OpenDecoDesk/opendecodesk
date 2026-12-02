@@ -15,7 +15,7 @@ import { rateLimited, rateLimitResponse } from "../_lib/rateLimit.js";
 import { getDigestState, setDigestState, setDigestRun, getOrdersForDigest, getAllOrgs, getUnsentOwnerNotices, markOwnerNoticesSent,
   getFailedAdminLogins, clearFailedAdminLogins, getSystemIssues, clearSystemIssues, getOrdersAwaitingBlanks, localToday,
   getBlankPriceReminder, setBlankPriceReminderSent, getNewPricingAlerts, listMaintenanceTasks, getFeatures, getRushFeesToSet,
-  recordDueRecurringExpenses, getRecurringExpensesRecorded, recordSystemIssue, insertAuditLog, getUnconfirmedShipments, getUnpaidPoReport } from "../_lib/db.js";
+  recordDueRecurringExpenses, getRecurringExpensesForDigest, getOwnerEmailSettings, ownerNoticeKey, recordSystemIssue, insertAuditLog, getUnconfirmedShipments, getUnpaidPoReport } from "../_lib/db.js";
 import { sendDailyDigestEmail, sendDigestHeartbeatEmail, emailCanSend } from "../_lib/email.js";
 import { checkShippedDeliveries, checkBlankShipments } from "../_lib/deliveryCheck.js";
 import { checkSupplierShipments } from "../_lib/supplierOrders.js";
@@ -127,20 +127,55 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   }
 
   const state = await getDigestState(env.DB);
-  const { orders, cursor, more = 0 } = await getOrdersForDigest(env.DB, state);
-  // Recurring expenses recorded since the last roll-up email: listed, never a reason to send on their own.
-  const recurringRecorded = await getRecurringExpensesRecorded(env.DB, state && state.sentAt ? state.sentAt : new Date(Date.now() - 86400000).toISOString()).catch(() => []);
-  const notices = await getUnsentOwnerNotices(env.DB);
+  // Communications → Email settings: the roll-up on or off, a quiet morning's email, a recurring expense alone, and which
+  // kinds of news the roll-up lists (`inRoll`). Whatever it leaves out is still shown on Communications until this run.
+  const opts = await getOwnerEmailSettings(env.DB);
+  const inRoll = opts.inRollUp;
+  const { orders: allOrders, cursor, more: allMore = 0 } = await getOrdersForDigest(env.DB, state);
+  const orders = inRoll.orders ? allOrders : [], more = inRoll.orders ? allMore : 0;
+  // Recurring expenses recorded on a business day since the last one listed, up to yesterday: each is listed once, the
+  // morning after it was recorded, however many quiet mornings come between (db.js getRecurringExpensesForDigest).
+  const recurringDay = state && state.recurringThrough ? state.recurringThrough : "";
+  const rec = await getRecurringExpensesForDigest(env, recurringDay).catch((e) => { console.error("getRecurringExpensesForDigest failed:", e); return { list: [], through: recurringDay }; });
+  const recurringRecorded = inRoll.recurring ? rec.list : [];
+  const allNotices = await getUnsentOwnerNotices(env.DB);
+  // A notice the roll-up doesn't list is still marked handled below; one that needs attention (urgent) is always listed.
+  const notices = allNotices.filter(x => x.urgent || inRoll[ownerNoticeKey(x)]);
   // Failed admin sign-ins ride along with any roll-up; 5+ send one on their own.
   const security = await getFailedAdminLogins(env.DB);
   const securityAlert = !!security && security.count >= SECURITY_ALERT_THRESHOLD;
   // Email/webhook failures since the last roll-up: always worth an email.
   const issues = (await getSystemIssues(env.DB).catch(() => null)) || [];
+  // Products that slipped below a pricing target since the last roll-up (migrations/0067) — a blank's cost, a fee
+  // or a target changed. Each is reported once; a reason to send on its own (when listed).
+  const alerts = await getNewPricingAlerts(env.DB).catch((e) => { console.error("getNewPricingAlerts failed:", e); return { products: [], commit: async () => {} }; });
+  const orgNames = Object.fromEntries((await getAllOrgs(env.DB)).map(o => [o.orgId, o.name]));
+  const recurringThrough = (day) => (day ? { recurringThrough: day } : {});
+
+  // Roll-ups switched off: the checks above have run; only problems are emailed — failed or 5+ failed sign-ins, a
+  // problem list, or a notice that needs attention. The day is then closed, so turning roll-ups back on never sends a
+  // backlog: orders and notices are marked handled, and the problems emailed are cleared (only those; others stay).
+  if (!opts.rollUp) {
+    const urgentNotices = allNotices.filter(x => x.urgent);
+    const worth = securityAlert || issues.length || urgentNotices.length;
+    if (worth) {
+      const sentProblems = await sendDailyDigestEmail(env, { problemsOnly: true, notices: urgentNotices, orgNames, security: securityAlert ? security : null, issues });
+      if (!sentProblems) return jsonResponse({ status: "error", message: "The email wasn't sent. It will be tried again on the next run." }, 502);
+      await onSent();
+      if (securityAlert) await clearFailedAdminLogins(env.DB, security);
+      if (issues.length) await clearSystemIssues(env.DB, issues);
+    }
+    await setDigestState(env.DB, { ...cursor, sentAt: state ? state.sentAt || "" : "", ...recurringThrough(rec.through) });
+    await alerts.commit().catch(() => {});
+    await markOwnerNoticesSent(env.DB, allNotices.map(x => x.id));
+    return jsonResponse({ status: "ok", sent: !!worth, problemsOnly: true, ...(worth ? {} : { reason: "roll-ups off" }), orders: 0, notices: urgentNotices.length, delivered: deliveries.delivered.length, inTransit: 0 });
+  }
+
   // Blanks ordered from a vendor but not yet received — so a lost or late vendor order
   // surfaces every morning with its status instead of being silently forgotten. Overdue ones
   // (past the expected date) are a reason to send the roll-up on their own.
   const today = await localToday(env);   // the business's own calendar day (Region time zone)
-  const awaitingBlanks = ((await getOrdersAwaitingBlanks(env.DB).catch(() => [])) || []).map(o => {
+  const awaitingBlanks = !inRoll.blanksInTransit ? [] : ((await getOrdersAwaitingBlanks(env.DB).catch(() => [])) || []).map(o => {
     const orderedDate = o.blankOrderedAt ? String(o.blankOrderedAt).slice(0, 10) : "";
     const expected = o.blankEstDelivery ? String(o.blankEstDelivery).slice(0, 10) : "";
     const overdue = !!expected && expected < today;
@@ -154,62 +189,63 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   const blanksOverdue = awaitingBlanks.filter(o => o.overdue);
   // Every 30 days (migrations/0062): blanks for sale on visible products whose vendor prices haven't
   // been checked in 30 days, and products priced on blank prices that have since changed. A reason to
-  // send on its own when due; once sent, the next one is 30 days later.
-  const reminder = await getBlankPriceReminder(env.DB).catch((e) => { console.error("getBlankPriceReminder failed:", e); return null; });
+  // send on its own when due; once sent, the next one is 30 days later. Left unmarked while it isn't listed.
+  const reminder = !inRoll.priceCheck ? null : await getBlankPriceReminder(env.DB).catch((e) => { console.error("getBlankPriceReminder failed:", e); return null; });
   const priceReminder = reminder && reminder.due && (reminder.blanks.length || reminder.products.length) ? reminder : null;
-  // Products that slipped below a pricing target since the last roll-up (migrations/0067) — a blank's cost, a fee
-  // or a target changed. Each is reported once; a reason to send on its own.
-  const alerts = await getNewPricingAlerts(env.DB).catch((e) => { console.error("getNewPricingAlerts failed:", e); return { products: [], commit: async () => {} }; });
-  const belowTarget = alerts.products;
+  const belowTarget = inRoll.belowTarget ? alerts.products : [];
   // Machine maintenance that's due (migrations/0071): listed whenever an email goes out, never a reason on its own.
   // (Not while the production feature is switched off.)
-  const maintenanceDue = (await getFeatures(env.DB).catch(() => ({ production: true }))).production
+  const maintenanceDue = inRoll.maintenance && (await getFeatures(env.DB).catch(() => ({ production: true }))).production
     ? (await listMaintenanceTasks(env.DB).catch(() => [])).filter(t => t.status === "due") : [];
   // Rush orders with the fee still to follow (migrations/0082): listed, never a reason to send on their own.
-  const rushToSet = await getRushFeesToSet(env.DB).catch(() => []);
+  const rushToSet = inRoll.rushToSet ? await getRushFeesToSet(env.DB).catch(() => []) : [];
   // Shipments the tracking check has stopped looking up (90 days on, still not delivered): listed for a person
   // to check, the oldest 20 and how many in all; never a reason to send on their own.
-  const unconfirmed = await getUnconfirmedShipments(env.DB).catch((e) => { console.error("getUnconfirmedShipments failed:", e); return { count: 0, orders: [] }; });
+  const unconfirmed = inRoll.inTransit ? await getUnconfirmedShipments(env.DB).catch((e) => { console.error("getUnconfirmedShipments failed:", e); return { count: 0, orders: [] }; }) : { count: 0, orders: [] };
   // Net 30 orders still owed (migrations/0121): POs the customer typed that staff haven't accepted, and POs past
   // their due date — those due since the last roll-up marked newly late. Listed, never a reason to send on their own;
   // the quiet-morning email counts them among what's being watched.
-  const unpaidPos = await unpaidPosForDigest_(env, today, state && state.sentAt ? state.sentAt : "");
-  const inTransit = deliveries.inTransit || [];
+  const unpaidPos = inRoll.unpaidPos ? await unpaidPosForDigest_(env, today, state && state.sentAt ? state.sentAt : "") : null;
+  const inTransit = inRoll.inTransit ? (deliveries.inTransit || []) : [];
   // Picked up by the carrier is news: each pickup is a queued owner notice (kind 'picked_up', deliveryCheck.js), so
   // it is in `notices` above, including one from a run whose email failed or a day email wasn't set up, and it is
   // marked sent with the others. A label still waiting for a scan is listed in the email for the record but never
   // a reason to send one on its own.
-  const awaitingPickup = deliveries.awaitingPickup || [];
+  const awaitingPickup = inRoll.awaitingPickup ? (deliveries.awaitingPickup || []) : [];
+  const deliveredNow = inRoll.delivered ? deliveries.delivered : [];
   const pickedUpCount = notices.filter(x => x.kind === "picked_up").length;
-  // In transit alone isn't news: otherwise the email would go out every day while any package
-  // was on its way, with nothing new in it. It's still listed whenever something else sends one.
-  if (!orders.length && !notices.length && !securityAlert && !deliveries.delivered.length && !issues.length && !blanksOverdue.length && !priceReminder && !belowTarget.length) {
-    // Nothing to report; move the marker past any test/voided orders.
-    await setDigestState(env.DB, { ...cursor, sentAt: state ? state.sentAt || "" : "" });
+  // A recurring expense recorded yesterday is news on its own only when Communications says so (opts.expenseAlone);
+  // otherwise it is listed whenever an email goes out. In transit alone isn't news either: otherwise the email would go
+  // out every day while any package was on its way, with nothing new in it. It's still listed whenever something else sends one.
+  const expenseNews = opts.expenseAlone && recurringRecorded.length > 0;
+  if (!orders.length && !notices.length && !securityAlert && !deliveredNow.length && !issues.length && !blanksOverdue.length && !priceReminder && !belowTarget.length && !expenseNews) {
+    // Nothing to report; move the marker past any test/voided orders. What the roll-up doesn't list is handled too, and
+    // a scheduled run has looked at yesterday's recurring expenses (none are news; a manual run leaves them for the morning).
+    await setDigestState(env.DB, { ...cursor, sentAt: state ? state.sentAt || "" : "", ...recurringThrough(trigger === "scheduled" ? rec.through : recurringDay) });
     await alerts.commit().catch(() => {});   // nothing new below target — remember the recoveries
+    if (allNotices.length) await markOwnerNoticesSent(env.DB, allNotices.map(x => x.id));
     // A quiet morning still gets a short "nothing new" email from the SCHEDULED run, so silence can
-    // never mean "it didn't run". (A manual run doesn't — it would send one every time it's pressed.)
-    // It reports nothing, so the last-sent time above is left alone; a failed send is recorded as an
+    // never mean "it didn't run" — unless Communications says not to. (A manual run doesn't — it would send one every
+    // time it's pressed.) It reports nothing, so the last-sent time above is left alone; a failed send is recorded as an
     // email problem by send_ and turns up in the next roll-up.
     let heartbeat = "";
-    if (trigger === "scheduled") {
-      const ok = await sendDigestHeartbeatEmail(env, { lastSentAt: state ? state.sentAt || "" : "", inTransit, awaitingPickup, awaitingBlanks, maintenanceDue, rushToSet, recurringRecorded, unconfirmed, unpaidPos });
+    if (trigger === "scheduled" && opts.sendQuiet) {
+      const ok = await sendDigestHeartbeatEmail(env, { lastSentAt: state ? state.sentAt || "" : "", inTransit, awaitingPickup, awaitingBlanks, maintenanceDue, rushToSet, recurringRecorded: [], unconfirmed, unpaidPos });
       heartbeat = ok ? "sent" : "failed";
       if (ok) await onSent();
     }
-    return jsonResponse({ status: "ok", sent: false, heartbeat, orders: 0, notices: 0, delivered: deliveries.delivered.length, inTransit: 0 });
+    return jsonResponse({ status: "ok", sent: false, heartbeat, ...(trigger === "scheduled" && !opts.sendQuiet ? { reason: "nothing new" } : {}), orders: 0, notices: 0, delivered: deliveredNow.length, inTransit: 0 });
   }
-  const orgNames = Object.fromEntries((await getAllOrgs(env.DB)).map(o => [o.orgId, o.name]));
   const sent = await sendDailyDigestEmail(env, { orders, more, notices, orgNames, security, inTransit, awaitingPickup, issues, awaitingBlanks, priceReminder, belowTarget, maintenanceDue, rushToSet, recurringRecorded, unconfirmed, unpaidPos });
   if (!sent) return jsonResponse({ status: "error", message: "The email wasn't sent. It will be tried again on the next run." }, 502);
   await onSent();
   if (priceReminder) await setBlankPriceReminderSent(env.DB).catch((e) => console.error("setBlankPriceReminderSent failed:", e));
   await alerts.commit().catch((e) => console.error("pricing alerts commit failed:", e));
-  await setDigestState(env.DB, { ...cursor, sentAt: new Date().toISOString() });
-  await markOwnerNoticesSent(env.DB, notices.map(x => x.id));
+  await setDigestState(env.DB, { ...cursor, sentAt: new Date().toISOString(), ...recurringThrough(rec.through) });
+  await markOwnerNoticesSent(env.DB, allNotices.map(x => x.id));
   if (security) await clearFailedAdminLogins(env.DB, security);   // only what this email reported
   if (issues.length) await clearSystemIssues(env.DB, issues);
-  return jsonResponse({ status: "ok", sent: true, orders: orders.length, more, notices: notices.length, delivered: deliveries.delivered.length, inTransit: inTransit.length, pickedUp: pickedUpCount });
+  return jsonResponse({ status: "ok", sent: true, orders: orders.length, more, notices: notices.length, delivered: deliveredNow.length, inTransit: inTransit.length, pickedUp: pickedUpCount });
 }
 
 // The roll-up's part of the Unpaid POs report (db.js getUnpaidPoReport) as of the business's today: the POs to check,

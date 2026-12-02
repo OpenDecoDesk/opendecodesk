@@ -176,7 +176,9 @@ email as it will look, the plain-text version, and the PDF. Nothing is saved or 
 sample** (admins) emails it to your inbox with "[Sample]" in front of the subject; **View sample PDF
 receipt…** opens straight on the PDF. The preview uses the saved Business profile, so save first.
 
-<a id="emails-to-you"></a>To you (what reaches you, and when, is set on **Communications → Email settings**):
+### Emails to you
+
+What reaches you, and when, is set on **Communications → Email settings**:
 
 - **The morning roll-up** — one email a day with everything new. It can be switched off, and each kind of news
   can be left out of it. See [operations.md](operations.md).

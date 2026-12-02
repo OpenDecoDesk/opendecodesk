@@ -54,6 +54,8 @@
       "files.js",
       "mailer.js",
       "r2-files-binding.mjs",
+      "mailer-binding.mjs",
+      "binding-key.js",
       "log.js",
       "version.js",
       "network-folder.js",

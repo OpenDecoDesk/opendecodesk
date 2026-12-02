@@ -8,10 +8,11 @@ const { readSources, migrate } = require("./desktop/migrate.js");
 // Either one in effect hands the program to whoever uses it: Reset sign-in voids every password and the window then
 // sets up the Admin account again; a restored backup brings back the passwords of its day. Both only asked "are you
 // sure?", so anyone at a shared computer — Production staff, say — could make themselves Admin in two clicks, and
-// nothing anywhere said so. Now:
-//   - both are refused while someone other than an Admin is signed in in the window (nobody signed in is allowed:
-//     that is the locked-out owner the menu item is for), asked of the server as Global settings already does;
-//   - on a Mac with Touch ID, the person at the computer confirms with it first; cancelled, nothing happens;
+// nothing anywhere said so. Now (owner's design, 2026-12-01; Back up and Open the data folder too, test500):
+//   - with "No login required" on (single-user) they just run;
+//   - with logins on they need an Admin signed in in the window, asked of the server as Global settings already
+//     does: nobody signed in, an ended session, anyone else, or no clear answer is refused, pointing to Start fresh;
+//   - no Touch ID: the Admin's own sign-in (two-step included) replaces it;
 //   - the next start writes each in the audit log (actor "desktop") and as a problem in the roll-up.
 // The decisions are desktop/menu-gate.js (no Electron needed); the record is desktop/server.js on a real database.
 
@@ -25,40 +26,36 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
 
   console.log("=== Who may use them ===");
   const me = (role, extra = {}) => ({ status: 200, body: Object.assign({ status: "ok", user: { id: 1, name: "Someone", role } }, extra) });
-  ok("nobody signed in in the window (no session cookie): allowed — the locked-out owner", gate.menuGateDecision(null).ok === true);
-  ok("a session that has ended (the server says 401): allowed, as nobody signed in", gate.menuGateDecision({ status: 401, body: { status: "error" } }).ok === true);
+  const signInFirst = (d) => d.ok === false && d.message === "Sign in as an Admin first." && /Start fresh/.test(d.detail);
+  ok("logins on, nobody signed in in the window (no session cookie): refused, pointing to Start fresh", signInFirst(gate.menuGateDecision(null)));
+  ok("…and a session that has ended (the server says 401): refused the same", signInFirst(gate.menuGateDecision({ status: 401, body: { status: "error" } })));
   ok("an Admin signed in: allowed", gate.menuGateDecision(me("admin")).ok === true);
   ok("…even one with a step still to finish", gate.menuGateDecision(me("admin", { pending: "2fa" })).ok === true);
   const refused = ["manager", "staff", "production", "a-custom-role"].map((r) => gate.menuGateDecision(me(r)));
   ok("a Manager, Back office, Production or a custom role signed in: refused", refused.every((d) => d.ok === false));
-  ok("…saying an Admin must be signed in, or the window signed out", refused.every((d) => d.message === "An Admin must be signed in to do this." && /sign out first/.test(d.detail)));
+  ok("…saying an Admin must be signed in, and pointing to Start fresh", refused.every((d) => d.message === "An Admin must be signed in to do this." && /sign in as an Admin/.test(d.detail) && /Start fresh/.test(d.detail)));
   ok("the server couldn't be asked: refused (never taken as nobody signed in)", gate.menuGateDecision({ error: true }).ok === false && /Couldn't check who is signed in/.test(gate.menuGateDecision({ error: true }).message));
   ok("…nor an answer that isn't a clear yes or no", [{ status: 500, body: {} }, { status: 403, body: { status: "error" } }, { status: 200, body: { status: "error" } }, { status: 200, body: { status: "ok" } }]
     .every((a) => gate.menuGateDecision(a).ok === false));
 
-  console.log("\n=== Touch ID on a Mac ===");
-  const asked = [];
-  const prefs = (can, answer) => ({ canPromptTouchID: () => can, promptTouchID: async (reason) => { asked.push(reason); if (answer !== "yes") throw new Error("cancelled"); } });
-  ok("a Mac with Touch ID asks for it, with what for, and goes on when it is given", await gate.confirmWithTouchId({ platform: "darwin", systemPreferences: prefs(true, "yes") }, "reset sign-in") === true && asked.join() === "reset sign-in");
-  ok("…and does nothing when it is cancelled or fails", await gate.confirmWithTouchId({ platform: "darwin", systemPreferences: prefs(true, "no") }, "restore a backup") === false && asked.length === 2);
-  ok("a Mac without Touch ID goes on without asking", await gate.confirmWithTouchId({ platform: "darwin", systemPreferences: prefs(false, "no") }, "reset sign-in") === true && asked.length === 2);
-  ok("Windows and Linux go on without asking", await gate.confirmWithTouchId({ platform: "win32", systemPreferences: prefs(true, "no") }, "reset sign-in") === true &&
-    await gate.confirmWithTouchId({ platform: "linux", systemPreferences: undefined }, "reset sign-in") === true && asked.length === 2);
+  ok("No login required on (single-user): allowed whoever, or nobody, is signed in", [null, { error: true }, { status: 401, body: {} }, me("staff"), me("admin")]
+    .every((a) => gate.menuGateDecision(a, { singleUser: true }).ok === true));
+  ok("there is no Touch ID step any more", !("confirmWithTouchId" in gate));
 
   console.log("\n=== The menu items use them ===");
   const main = read("desktop/main.js");
   const fn = (name) => main.slice(main.indexOf("async function " + name + "("), main.indexOf("\n}\n", main.indexOf("async function " + name + "(")));
   const reset = fn("resetSignInMenu"), restore = fn("restore");
-  ok("Reset sign-in asks who is signed in first, then Touch ID, before anything is changed",
-    /^async function resetSignInMenu\(\) \{\n  if \(!\(await menuActionMayRun\(\)\)\) return;/.test(reset) &&
-    reset.indexOf('confirmWithTouchId({ platform: process.platform, systemPreferences }, "reset sign-in")') > 0 &&
-    reset.indexOf("confirmWithTouchId") < reset.indexOf("resetSignIn(dataDir"));
-  ok("Restore a backup the same, and notes the restore for the next start",
-    /^async function restore\(\) \{\n  if \(!\(await menuActionMayRun\(\)\)\) return;/.test(restore) &&
-    restore.indexOf('confirmWithTouchId({ platform: process.platform, systemPreferences }, "restore a backup")') > 0 &&
-    restore.indexOf("confirmWithTouchId") < restore.indexOf("restoreState(dataDir") && restore.indexOf("restoreState(dataDir") < restore.indexOf("noteRestored(dataDir, crypt())"));
-  ok("who is signed in is asked of the server, as Global settings asks (a failure refuses)",
-    /const d = menuGateDecision\(answer\);/.test(main) && /answer = await askWhoIsSignedIn\(\);/.test(main) && /catch \(err\) \{[^}]*answer = \{ error: true \};/.test(main) &&
+  for (const [label, name] of [["Back up…", "backUp"], ["Restore a backup…", "restore"], ["Reset sign-in…", "resetSignInMenu"], ["Open the data folder", "openDataFolder"]]) {
+    ok(label + " asks who may use it first, before anything else", new RegExp("^async function " + name + "\\(\\) \\{\\n  if \\(!\\(await menuActionMayRun\\(\\)\\)\\) return;").test(fn(name)));
+  }
+  ok("the menu's Open the data folder goes through it", /\{ label: "Open the data folder", click: openDataFolder \}/.test(main));
+  ok("Reset sign-in changes nothing before its own question", reset.indexOf("ok.response !== 0") > 0 && reset.indexOf("ok.response !== 0") < reset.indexOf("resetSignIn(dataDir"));
+  ok("Restore notes the restore for the next start", restore.indexOf("restoreState(dataDir") > 0 && restore.indexOf("restoreState(dataDir") < restore.indexOf("noteRestored(dataDir, crypt())"));
+  ok("no Touch ID anywhere in the program", !/TouchID|confirmWithTouchId|systemPreferences/.test(main));
+  ok("who is signed in is asked of the server, as Global settings asks (a failure refuses), unless No login required is on",
+    /const d = menuGateDecision\(answer, \{ singleUser \}\);/.test(main) && /const singleUser = !!autoSignIn\(dataDir, crypt\(\)\);/.test(main) &&
+    /answer = await askWhoIsSignedIn\(\);/.test(main) && /catch \(err\) \{[^}]*answer = \{ error: true \};/.test(main) &&
     /const answer = await askWhoIsSignedIn\(\);/.test(fn("signedInMayEditSettings")));
   ok("the installed program carries menu-gate.js", JSON.parse(read("desktop/package.json")).build.files.includes("menu-gate.js"));
 
@@ -96,7 +93,9 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
     fs.writeFileSync(path.join(tmp, "desktop.json"), JSON.stringify({ port: 47832, secretsProtected: "not readable here" }));
     const before = fs.readFileSync(path.join(tmp, "desktop.json"), "utf8");
     server.noteRestored(tmp);
-    ok("a restore note never saves over secrets it couldn't read", fs.readFileSync(path.join(tmp, "desktop.json"), "utf8") === before);
+    const after = JSON.parse(fs.readFileSync(path.join(tmp, "desktop.json"), "utf8"));
+    ok("a restore note never saves over secrets it couldn't read (it keeps them as they were, and still marks the restore)",
+      after.secretsProtected === JSON.parse(before).secretsProtected && after.port === 47832 && after.restored === true && !("secrets" in after));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   ok("the Audit log screen names the two entries", /"security\.desktop_signin_reset": "Sign-in reset in the desktop program"/.test(read("public/admin.js")) &&
     /"security\.desktop_restore":\s+"Backup restored in the desktop program"/.test(read("public/admin.js")));

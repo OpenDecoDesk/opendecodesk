@@ -144,10 +144,10 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
   {
     const main = fs.readFileSync(__dirname + "/desktop/main.js", "utf8");
     const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
-    // Who may restore, and Touch ID, are test358's (desktop/menu-gate.js): here always yes, and the note for the next
-    // start's audit entry is counted.
+    // Who may restore is test358's and test500's (desktop/menu-gate.js): here always yes, and the note for the next
+    // start's audit entry (and the mark that ends the first-run setup) is counted.
     const build = new Function("d", "let { dialog, restoreState, log, stop, start, showPage, dataDir, win, server, noteRestored } = d; let busy = false;\n" +
-      "const menuActionMayRun = async () => true, confirmWithTouchId = async () => true, crypt = () => ({}), systemPreferences = null;\n" +
+      "const menuActionMayRun = async () => true, crypt = () => ({});\n" +
       fnSrc("whileStopped") + fnSrc("restore") + "\nreturn { restore };");
     const s = setUp();
     const seen = { errors: [], starts: 0, stops: 0, notes: 0 };

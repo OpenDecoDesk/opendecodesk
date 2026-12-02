@@ -115,7 +115,9 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
     const main = fs.readFileSync(__dirname + "/desktop/main.js", "utf8");
     const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
     // main.js's own two functions, with everything they reach for handed in.
+    // Who may back up is test358's and test500's (desktop/menu-gate.js): here always yes.
     const build = new Function("d", "let { dialog, copyState, recordBackup, log, stop, start, showPage, path, stamp, dataDir, crypt, win, server, fs } = d; let busy = false;\n" +
+      "const menuActionMayRun = async () => true;\n" +
       fnSrc("whileStopped") + fnSrc("backUp") + "\nreturn { backUp, setBusy: (b) => { busy = b; } };");
     const program = ({ data, folder, cp, cancel = false }) => {
       const seen = { errors: [], messages: [], logs: [], recorded: 0, stops: 0, starts: 0, reloads: 0 };

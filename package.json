@@ -41,7 +41,7 @@
     "@playwright/test": "1.64.1",
     "pdfjs-dist": "^6.5.438",
     "sql.js": "^1.14.2",
-    "wrangler": "4.116.0"
+    "wrangler": "4.110.0"
   },
   "overrides": {
     "ws": "^8.23.1",

@@ -2,7 +2,11 @@
 // the R2 API the code uses — put, get, head, delete, list — each turned into one request to the program
 // (env.STORE, a Miniflare service binding answered by FileStore#handle in desktop/files.js), which keeps
 // the files as ordinary files in the data folder. Wired by desktop/server.js as a Miniflare "wrapped
-// binding": this module's default export is called with { STORE, BUCKET } and returns the bucket.
+// binding": this module's default export is called with { STORE, BUCKET, BINDING_KEY } and returns the
+// bucket. Every request carries BINDING_KEY, this start's key (desktop/binding-key.js), which the store
+// asks for; it comes from the "files" worker's environment, so it is not among the app Worker's bindings.
+
+const KEY_HEADER = "X-Desktop-Binding-Key";
 
 const decodeMeta = (res) => {
   try { return JSON.parse(decodeURIComponent(res.headers.get("X-Meta") || "%7B%7D")); } catch (e) { return {}; }
@@ -30,6 +34,17 @@ const bytesOf = async (value) => {
   if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   return new Uint8Array(await new Response(value).arrayBuffer());   // a stream or Blob
 };
+
+// The store, with the key added to each request.
+class KeyedStore {
+  #store; #key;
+  constructor(store, key) { this.#store = store; this.#key = key; }
+  fetch(url, init = {}) {
+    const headers = new Headers(init.headers);
+    if (this.#key) headers.set(KEY_HEADER, this.#key);
+    return this.#store.fetch(url, { ...init, headers });
+  }
+}
 
 class FilesBucket {
   constructor(store, bucket) { this.store = store; this.bucket = bucket; }
@@ -85,5 +100,5 @@ class FilesBucket {
 }
 
 export default function (env) {
-  return new FilesBucket(env.STORE, env.BUCKET);
+  return new FilesBucket(new KeyedStore(env.STORE, env.BINDING_KEY), env.BUCKET);
 }

@@ -132,7 +132,8 @@ const ok = (d, c) => console.log(d + ":", !!c);
 
   console.log("\n=== Wired into the program ===");
   const serverSrc = fs.readFileSync(path.join(__dirname, "desktop/server.js"), "utf8");
-  ok("the program gives the Worker these buckets, not Miniflare's R2", /wrappedBindings: \{ IMAGES: bucket\("images"\), RECEIPTS: bucket\("receipts"\), DESIGNS: bucket\("designs"\) \}/.test(serverSrc) &&
+  ok("the program gives the Worker these buckets, not Miniflare's R2", /wrappedBindings: \{ IMAGES: bucket\("images"\), RECEIPTS: bucket\("receipts"\), DESIGNS: bucket\("designs"\)[, }]/.test(serverSrc) &&
+    /STORE: guard\(bindingKey, \(request\) => store\.handle\(request\)\)/.test(serverSrc) &&
     !/r2Persist: paths\.r2,\n/.test(serverSrc.split("async function copyOldR2_")[0]));
   ok("…keeps them under state/, so backups and restores carry them", /files: path\.join\(state, "files"\)/.test(serverSrc));
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "desktop/package.json"), "utf8"));

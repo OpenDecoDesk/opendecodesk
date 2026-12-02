@@ -123,7 +123,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); };
   fs.rmSync(tmp, { recursive: true, force: true });
   const serverSrc = read("desktop/server.js");
   ok("the Worker gets DESKTOP_EMAIL, the address and the MAILER binding — never the password — and only while email is on", /&& !cfg\.emailOff \? new Mailer/.test(serverSrc) && /\.\.\.withoutMailbox_\(secrets\)/.test(serverSrc) && /delete out\.SMTP_PASSWORD/.test(serverSrc) &&
-    /DESKTOP_EMAIL: "on", EMAIL_FROM: mailer\.settings\.from/.test(serverSrc) && /serviceBindings: \{ MAILER: \(request\) => mailer\.handle\(request\) \}/.test(serverSrc));
+    /DESKTOP_EMAIL: "on", EMAIL_FROM: mailer\.settings\.from/.test(serverSrc) && /MAILER: \{ scriptName: "mailer" \}/.test(serverSrc) && /SEND: guard\(bindingKey, \(request\) => mailer\.handle\(request\)\)/.test(serverSrc));
   const mainSrc = read("desktop/main.js");
   ok("the program tries a mailbox before Global settings saves anything (signs in, saves nothing)", /ipcMain\.handle\("odd:check-email"[\s\S]{0,600}const tried = await new Mailer\(clean, pass\)\.verify\(\);/.test(mainSrc));
   ok("…and takes its part of a save — key, mailbox, supplier switch — in one call, with one restart and no reload", /ipcMain\.handle\("odd:apply-settings"/.test(mainSrc) &&

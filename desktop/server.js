@@ -14,6 +14,7 @@ const crypto = require("crypto");
 const { readSources, migrate } = require("./migrate.js");
 const { FileStore, copyFromR2 } = require("./files.js");
 const { Mailer, cleanSmtpSettings } = require("./mailer.js");
+const { newBindingKey, guard } = require("./binding-key.js");
 const { displayVersion } = require("./version.js");
 
 // Pictures are stored with this address (R2_PUBLIC_BASE), whatever port the server is on, so they
@@ -29,7 +30,7 @@ const IMAGES_BASE = "https://" + IMAGES_HOST;
 // another machine at home or at work. This is the same network service Miniflare uses by default (workerd
 // resolves the name and checks every address it connects to, so a name that resolves to a private address
 // is refused too), minus the private ranges; the deny list adds blocks that aren't the public internet but
-// may not count as "private". Public requests go exactly as before. Service bindings (MAILER) and the
+// may not count as "private". Public requests go exactly as before. The MAILER binding and the
 // buckets aren't outbound requests and aren't affected. Windows needs the system's root certificates
 // listed, as Miniflare does for its default.
 const WORKER_OUTBOUND = {
@@ -206,7 +207,8 @@ function pruneUpdateCopies(dataDir, { keep = KEEP_UPDATE_COPIES, log = () => {} 
 //                 without it, Miniflare prints it to the terminal
 //   renderPdf     (html, pageSize) → a PDF Buffer, for invoices emailed with their PDF (main.js);
 //                 without it they go without one
-async function startServer({ dataDir, port, protect, unprotect, log = () => {}, onOutput, renderPdf } = {}) {
+//   mailTransport  stands in for the mail server (an object with sendMail), for the tests only
+async function startServer({ dataDir, port, protect, unprotect, log = () => {}, onOutput, renderPdf, mailTransport } = {}) {
   const { Miniflare } = require("miniflare");
   const root = appRoot();
   fs.mkdirSync(dataDir, { recursive: true });
@@ -230,13 +232,19 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const paths = statePaths(dataDir);
   const store = new FileStore(paths.files);
   await copyOldR2_(Miniflare, paths, store, dataDir, log);
+  // This start's key for the program's own services (binding-key.js): Miniflare answers the Node
+  // functions below through a web server of its own on 127.0.0.1, which any program on this computer
+  // could reach, so the store and the mail sender answer only requests carrying the key. Kept in memory
+  // only (not in desktop.json, the log or a backup) and given only to the "files" and "mailer"
+  // workers, whose wrapped bindings add it; the app Worker's own bindings don't include it.
+  const bindingKey = newBindingKey();
   // The Worker's buckets (IMAGES, RECEIPTS, DESIGNS) are files in state/files: each is a "wrapped
   // binding" made by desktop/r2-files-binding.mjs, whose requests the store answers here in Node.
   const bucket = (name) => ({ scriptName: "files", bindings: { BUCKET: name } });
   // Email through the owner's mailbox (Global settings → Email), once it is set up: the Worker's
-  // MAILER binding is answered here by mailer.js, which alone holds the password.
+  // MAILER binding (desktop/mailer-binding.mjs) is answered here by mailer.js, which alone holds the password.
   // Turned off (Global settings → Features → Email unticked) the mailbox is kept for next time, unused.
-  const mailer = cfg.smtp && secrets.SMTP_PASSWORD && !cfg.emailOff ? new Mailer(cfg.smtp, secrets.SMTP_PASSWORD, { log, renderPdf }) : null;
+  const mailer = cfg.smtp && secrets.SMTP_PASSWORD && !cfg.emailOff ? new Mailer(cfg.smtp, secrets.SMTP_PASSWORD, { log, renderPdf, transport: mailTransport }) : null;
   const options = (p) => ({
     host: "127.0.0.1",
     port: p,
@@ -262,7 +270,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
         assetConfig: { not_found_handling: "single-page-application", html_handling: "auto-trailing-slash", has_static_routing: true },
       },
       d1Databases: { DB: "desktop" },
-      wrappedBindings: { IMAGES: bucket("images"), RECEIPTS: bucket("receipts"), DESIGNS: bucket("designs") },
+      wrappedBindings: { IMAGES: bucket("images"), RECEIPTS: bucket("receipts"), DESIGNS: bucket("designs"), ...(mailer ? { MAILER: { scriptName: "mailer" } } : {}) },
       durableObjects: { AGENT_MAILBOX: "AgentMailbox" },
       // DESKTOP_SUPPLIERS: the owner turned on supplier connections (Global settings), which need the
       // internet — hostConfig.js desktopSuppliersOn. DESKTOP_EMAIL: email is set up (desktopEmailOn),
@@ -270,14 +278,20 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
       // DESKTOP_VERSION: the program's version (version.js), shown in the admin's header.
       bindings: { EDITION: "desktop", DESKTOP_VERSION: displayVersion(require("./package.json").version), R2_PUBLIC_BASE: IMAGES_BASE, ...withoutMailbox_(secrets), ...(cfg.supplierConnections ? { DESKTOP_SUPPLIERS: "on" } : {}),
         ...(mailer ? { DESKTOP_EMAIL: "on", EMAIL_FROM: mailer.settings.from } : {}) },
-      ...(mailer ? { serviceBindings: { MAILER: (request) => mailer.handle(request) } } : {}),
       outboundService: WORKER_OUTBOUND,
     }, {
       name: "files",
       modules: true,
       scriptPath: path.join(__dirname, "r2-files-binding.mjs"),
-      serviceBindings: { STORE: (request) => store.handle(request) },
-    }],
+      bindings: { BINDING_KEY: bindingKey },
+      serviceBindings: { STORE: guard(bindingKey, (request) => store.handle(request)) },
+    }, ...(mailer ? [{
+      name: "mailer",
+      modules: true,
+      scriptPath: path.join(__dirname, "mailer-binding.mjs"),
+      bindings: { BINDING_KEY: bindingKey },
+      serviceBindings: { SEND: guard(bindingKey, (request) => mailer.handle(request)) },
+    }] : [])],
   });
   let mf = null, used = null;
   for (const p of [...new Set([port, cfg.port].filter(n => Number.isInteger(n) && n > 0)), 0]) {

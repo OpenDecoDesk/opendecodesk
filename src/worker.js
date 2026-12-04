@@ -122,6 +122,16 @@ function desktopReady(env) {
   return desktopReady_;
 }
 
+// Every API answer says not to guess its type, and not to be kept unless its handler said how long (the catalog's
+// stock, an image, a download keep what they set).
+export function apiHeaders_(res) {
+  if (!res || !res.headers || res.status === 101) return res;
+  const out = new Response(res.body, res);
+  if (!out.headers.has("X-Content-Type-Options")) out.headers.set("X-Content-Type-Options", "nosniff");
+  if (!out.headers.has("Cache-Control")) out.headers.set("Cache-Control", "no-store");
+  return out;
+}
+
 export async function handleRequest(request, env, ctx) {
   const url = new URL(request.url);
   if (isDesktopEdition(env) && env.DB) {
@@ -139,7 +149,7 @@ export async function handleRequest(request, env, ctx) {
   if (!handler) return text("Method not allowed", 405);
   env = await withSigningSecret(env);
   try {
-    return await handler({
+    return apiHeaders_(await handler({
       request,
       env,
       params: {},
@@ -147,7 +157,7 @@ export async function handleRequest(request, env, ctx) {
       waitUntil: (p) => ctx.waitUntil(p),
       passThroughOnException: () => ctx.passThroughOnException(),
       next: (req) => (env.ASSETS ? env.ASSETS.fetch(req || request) : text("Not found", 404)),
-    });
+    }));
   } catch (e) {
     // A handler that throws (a bug, a database that refused a statement no one caught) would otherwise give
     // the runtime's bare 500 page, which the admin's and the shop's pages can't read, and leave the error only
@@ -161,7 +171,7 @@ export async function handleRequest(request, env, ctx) {
     else await record;
     const res = jsonResponse({ status: "error", message: "Something went wrong — it has been logged." }, 500);
     res.headers.set("Cache-Control", "no-store");
-    return res;
+    return apiHeaders_(res);
   }
 }
 

@@ -179,6 +179,27 @@ function fakeR2() {
   ok("…and the links don't open", (await get(newLink)).status === 403);
   d1._raw.exec(`DELETE FROM global_settings WHERE key = 'features'`);
 
+  console.log("\n=== Resumes aren't endless ===");
+  {
+    // The real rate limiter this time (the sections above stand it in), on the same database.
+    const limited = new Function(hostSrc + "\n" + httpSrc + "\n" + dbSrc + "\n" + emailSrc + "\n" + digitalSrc + "\n" + strip(read("functions/_lib/rateLimit.js")) + "\n" +
+      strip(read("functions/api/download.js")) + "\nreturn onRequestGet;")();
+    d1._raw.exec("UPDATE download_grants SET downloads = 0, maxDownloads = 2, revokedAt = NULL, expiresAt = NULL");
+    d1._raw.exec("DELETE FROM download_log");
+    const url = (await lib.downloadLink(env, "D-1", "acme")) + "&f=" + grants[0].id;
+    const ask = async (range) => (await limited({ env, request: { url, method: "GET", headers: { get: (h) => (h === "CF-Connecting-IP" ? "203.0.113.77" : h === "Range" ? range || null : null) } } })).status;
+    const used = () => (lib.listDownloadGrants(d1, "D-1")).then(all => all.find(x => x.id === grants[0].id).downloads);
+    await ask();
+    const ten = [];
+    for (let i = 0; i < 10; i++) ten.push(await ask("bytes=3-"));
+    ok("ten resumes of a counted download are free", ten.every(s => s === 200 || s === 206) && (await used()) === 1);
+    await ask("bytes=3-");
+    ok("the eleventh counts as a download", (await used()) === 2);
+    for (let i = 0; i < 10; i++) await ask("bytes=3-");
+    ok("…which has ten free resumes of its own", (await used()) === 2);
+    ok("…and after those, with the limit used, a resume gets nothing", (await ask("bytes=3-")) === 410 && (await used()) === 2);
+  }
+
   console.log("\n=== Card payments and the code paths ===");
   const co = read("functions/api/checkout.js"), wh = read("functions/api/stripe-webhook.js");
   ok("a card payment for an order with downloads returns to its download page", /orderDigitalLines\(env\.DB, orderId\)\)\.length\) downloadUrl = await downloadLink/.test(co) && /const successUrl = downloadUrl \? downloadUrl/.test(co));

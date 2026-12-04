@@ -438,8 +438,10 @@
 
     async function run(call, msg, keepId) {
       st.busy = true;
-      try { await call(); st.dirty = false; showToast(msg); await load(keepId); draw(); if (opts.onChange) opts.onChange(st.views); }
-      catch (e) { showToast("Couldn't do that: " + ((e && e.message) || "unknown error"), true); }
+      let done = false;
+      // The message comes once the window is ready again: said before the reload, ✕ pressed on seeing it did nothing.
+      try { await call(); done = true; st.dirty = false; await load(keepId); draw(); if (opts.onChange) opts.onChange(st.views); st.busy = false; showToast(msg); }
+      catch (e) { showToast((done ? msg + " The window couldn't reload: " : "Couldn't do that: ") + ((e && e.message) || "unknown error"), true); }
       finally { st.busy = false; }
     }
     async function save() {
@@ -458,12 +460,14 @@
       const body = { action: "saveBoardView", name: d.name.trim(), definition: def };
       if (d.id != null) body.viewId = d.id;
       st.busy = true;
+      let said = "";
       try {
         const r = await adminApi_(body);
         const id = (r.view && r.view.id) != null ? r.view.id : (r.viewId != null ? r.viewId : d.id);
-        st.dirty = false; showToast(d.id == null ? "View added." : "View saved.");
+        st.dirty = false; said = d.id == null ? "View added." : "View saved.";
         await load(id); draw(); if (opts.onChange) opts.onChange(st.views);
-      } catch (e) { showToast("Couldn't save the view: " + ((e && e.message) || "unknown error"), true); }
+        st.busy = false; showToast(said);
+      } catch (e) { showToast((said ? said + " The window couldn't reload: " : "Couldn't save the view: ") + ((e && e.message) || "unknown error"), true); }
       finally { st.busy = false; }
     }
     async function saveRoles() {

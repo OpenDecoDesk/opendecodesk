@@ -93,9 +93,13 @@ async function openViews(page) {
   await expect(win(page)).toBeVisible();
   await expect(win(page).locator(".bv-list")).toBeVisible();
 }
+// ✕ does nothing while the window is still reloading after a save ("View saved." shows before that reload is done),
+// so it is pressed again until the window is gone.
 async function closeViews(page) {
-  await win(page).locator("[data-modal-close]").click();
-  await expect(win(page)).toHaveCount(0);
+  await expect(async () => {
+    if (await win(page).count()) await win(page).locator("[data-modal-close]").click({ timeout: 1000 });
+    await expect(win(page)).toHaveCount(0, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 // ---- settings and data ------------------------------------------------------------------------------------

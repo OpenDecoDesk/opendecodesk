@@ -76,7 +76,8 @@ const EXPIRED = "This code has expired.";
 const USED_ONCE = "This code has already been used.";
 const LIMIT = "This code has reached its limit.";
 const ALREADY_YOURS = "You've already used this code.";
-const EMAIL_FIRST = "Enter your email address first — this code is for one person.";
+// No email typed reads like an unknown code, so a guesser learns nothing.
+const EMAIL_FIRST = "This code isn't valid. If it was sent to you, check the email address is the one it was sent to.";
 const ORDER_HAS_CODE = "This order already has a discount code.";
 
 (async () => {
@@ -136,7 +137,7 @@ const ORDER_HAS_CODE = "This order already has a discount code.";
   ok("an email-tied code with another address gets exactly the unknown code's sentence", r.ok === false && r.reason === INVALID_EMAIL);
   ok("…and nothing in the answer names the address it was for", !JSON.stringify(r).includes("pat@"));
   r = await check("PAT_ONLY");
-  ok("an email-tied code with no email yet asks for the email first", r.ok === false && r.reason === EMAIL_FIRST);
+  ok("an email-tied code with no email yet answers as an unknown code does", r.ok === false && r.reason === EMAIL_FIRST);
   ok("an unknown code with no email doesn't ask for one (only a real email-tied code does)", (await check("NOPE123")).reason === INVALID_EMAIL);
   r = await check("PAT_ONLY", { email: "  Pat@Example.COM " });
   ok("the email is compared trimmed and lower-case", r.ok === true && r.code.id === pat && r.discount === 3.99);
@@ -241,7 +242,7 @@ const ORDER_HAS_CODE = "This order already has a discount code.";
   r = await lib.claimDiscountCode(c2, { codeId: mine, orderId: "P1", email: "sam@example.com", amountCents: 1 });
   ok("an email-tied code claimed for another address is refused with the unknown code's sentence", r.ok === false && r.reason === INVALID_EMAIL && useRow(c2, "P1") === null);
   r = await lib.claimDiscountCode(c2, { codeId: mine, orderId: "P1", email: "", amountCents: 1 });
-  ok("an email-tied code claimed with no email is refused: enter your email first", r.ok === false && r.reason === EMAIL_FIRST && useRow(c2, "P1") === null);
+  ok("an email-tied code claimed with no email is refused as an unknown code is", r.ok === false && r.reason === EMAIL_FIRST && useRow(c2, "P1") === null);
   r = await lib.claimDiscountCode(c2, { codeId: mine, orderId: "P1", email: "Pat@Example.com ", amountCents: 321 });
   ok("an email-tied code claimed for its address (any case, spaces) is taken, the email stored lower-case",
     r.ok === true && useRow(c2, "P1").email === "pat@example.com" && useRow(c2, "P1").amountCents === 321);

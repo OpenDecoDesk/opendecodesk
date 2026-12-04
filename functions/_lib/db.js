@@ -14372,8 +14372,8 @@ export function combineDiscounts_(codes, { goodsCents = 0, shippingCents = 0 } =
 function discountRefusal_(row, { orgId, email, today, subtotalCents }) {
   if (!row) return DISCOUNT_CODE_INVALID_EMAIL_;
   if (row.email) {
-    if (!email) return "Enter your email address first — this code is for one person.";
-    if (email !== row.email) return DISCOUNT_CODE_INVALID_EMAIL_;
+    // No email yet reads like an unknown code: "this one is for one person" told a guesser they had found one.
+    if (!email || email !== row.email) return DISCOUNT_CODE_INVALID_EMAIL_;
   }
   if (!Number(row.active)) return DISCOUNT_CODE_INVALID_;
   if (row.orgId && row.orgId !== String(orgId || "")) return DISCOUNT_CODE_INVALID_;
@@ -14385,10 +14385,14 @@ function discountRefusal_(row, { orgId, email, today, subtotalCents }) {
   }
   return "";
 }
+// Once per email counts a person, not a spelling: name+anything@ is name@ (the mail goes to the same box). In SQL, for a
+// stored use's address, and in JavaScript, for the address being checked.
+const DISCOUNT_PERSON_SQL_ = "(CASE WHEN instr(u.email, '+') > 1 AND instr(u.email, '+') < instr(u.email, '@') THEN substr(u.email, 1, instr(u.email, '+') - 1) || substr(u.email, instr(u.email, '@')) ELSE u.email END)";
+const discountPerson_ = (email) => String(email || "").replace(/^([^+@]+)\+[^@]*(?=@)/, "$1");
 async function discountCodeRow_(db, { code, id, email }) {
   return db.prepare(`SELECT c.*, ${DISCOUNT_USED_SQL_} AS used_,
-                            (SELECT count(*) FROM discount_code_uses u WHERE u.codeId = c.id AND u.releasedAt IS NULL AND u.email = ?) AS usedByEmail_
-                       FROM discount_codes c WHERE ${id ? "c.id = ?" : "c.code = ?"}`).bind(email || "", id || code).first();
+                            (SELECT count(*) FROM discount_code_uses u WHERE u.codeId = c.id AND u.releasedAt IS NULL AND ${DISCOUNT_PERSON_SQL_} = ?) AS usedByEmail_
+                       FROM discount_codes c WHERE ${id ? "c.id = ?" : "c.code = ?"}`).bind(discountPerson_(email), id || code).first();
 }
 const discountCodeList_ = (codes) => [...new Set((Array.isArray(codes) ? codes : []).map(normalizeDiscountCode_).filter(Boolean))];
 
@@ -14423,7 +14427,8 @@ export async function checkDiscountCode(db, { code, orgId, email, subtotal, ship
   const p = parseDiscountCode_(row, today);
   // discount: with others given, this code's SHARE of what they take off together (perCode); alone, what it takes.
   const mine = other.length ? combined.perCode.find(x => x && Number(x.id) === Number(row.id)) : null;
-  return { ok: true, code: { id: p.id, code: p.code, label: p.label, kind: p.kind, percent: p.percent, amount: p.amount, maxDiscount: p.maxDiscount,
+  // personal: one person's code — the storefront also asks for the code emailed to that address (orders.js).
+  return { ok: true, personal: !!row.email, code: { id: p.id, code: p.code, label: p.label, kind: p.kind, percent: p.percent, amount: p.amount, maxDiscount: p.maxDiscount,
       minOrder: p.minOrder, freeShipping: p.freeShipping },
     discount: fromCents(mine ? mine.goodsOffCents : discountForCode_(row, subtotalCents)),
     combined, combinedOff: { goods: fromCents(combined.goodsOffCents), shipping: fromCents(combined.shippingOffCents) } };
@@ -14449,6 +14454,7 @@ export async function planDiscountCodes(db, { codes, goodsCents, shippingCents =
   }
   const combined = combineDiscounts_(rows, { goodsCents, shippingCents });
   return { ok: true, combined, goodsOffCents: combined.goodsOffCents, shippingOffCents: combined.shippingOffCents,
+    personal: rows.filter(r => r && r.email).map(r => ({ codeId: Number(r.id), code: r.code })),
     uses: combined.perCode.map(pc => ({ codeId: pc.id, code: pc.code, amountCents: pc.goodsOffCents + pc.shippingOffCents })),
     note: (list.length > 1 ? "Codes " : "Code ") + list.join(", ") };
 }
@@ -14472,12 +14478,12 @@ export async function claimDiscountCode(db, { codeId, orderId, email, amountCent
         SELECT c.id, ?, ?, ?, ? FROM discount_codes c
          WHERE c.id = ? AND c.active = 1 AND (c.email = '' OR c.email = ?)
            AND ${DISCOUNT_USED_SQL_} < c.maxUses
-           AND (c.oncePerEmail = 0 OR NOT EXISTS (SELECT 1 FROM discount_code_uses u WHERE u.codeId = c.id AND u.releasedAt IS NULL AND u.email = ?))
+           AND (c.oncePerEmail = 0 OR NOT EXISTS (SELECT 1 FROM discount_code_uses u WHERE u.codeId = c.id AND u.releasedAt IS NULL AND ${DISCOUNT_PERSON_SQL_} = ?))
            AND (? = 1 OR NOT EXISTS (SELECT 1 FROM discount_code_uses x WHERE x.orderId = ? AND x.releasedAt IS NULL AND x.codeId <> c.id))
         ON CONFLICT(orderId, codeId) DO UPDATE SET email = excluded.email, amountCents = excluded.amountCents,
                                            usedAt = excluded.usedAt, releasedAt = NULL
          WHERE discount_code_uses.releasedAt IS NOT NULL`)
-      .bind(oid, em, cents, now, id, em, em, multiple ? 1 : 0, oid).run();
+      .bind(oid, em, cents, now, id, em, discountPerson_(em), multiple ? 1 : 0, oid).run();
     if (r && r.meta && Number(r.meta.changes) > 0) return { ok: true };
     const same = await db.prepare("SELECT 1 AS x FROM discount_code_uses WHERE orderId = ? AND codeId = ? AND releasedAt IS NULL").bind(oid, id).first();
     if (same) return { ok: true, already: true };

@@ -472,10 +472,10 @@ const addUse = (d1, codeId, orderId, released = false) =>
     ok("(a refusal about the address)", /check the email address/.test(p.$("discountMsg").textContent));
     email("pat@example.co");
     ok("typing in the email field clears a refusal about the address", p.$("discountMsg").hidden && p.$("discountMsg").textContent === "");
-    answers.push({ status: 400, body: { status: "error", message: "Enter your email address first — this code is for one person." } });
+    answers.push({ status: 400, body: { status: "error", message: "This code isn't valid. If it was sent to you, check the email address is the one it was sent to." } });
     p.apply(); await pause(20);
     email("pat@example.com");
-    ok("…and \"Enter your email address first\"", p.$("discountMsg").hidden);
+    ok("…and the one for no email typed", p.$("discountMsg").hidden);
     answers.push({ status: 400, body: { status: "error", message: "This code has expired." } });
     p.apply(); await pause(20);
     email("pat@example.org");
@@ -493,6 +493,31 @@ const addUse = (d1, codeId, orderId, released = false) =>
     ok("…a code for one person refused for the new address comes off, with the reason", p.lineText() === null && /^PAT1 no longer applies: This code isn't valid\./.test(p.$("discountMsg").textContent));
     email("pat@example.com");
     ok("…and that reason clears as the address is typed again", p.$("discountMsg").hidden);
+  }
+
+  // ---- One person's code: the emailed number ----
+  {
+    const answers = [];
+    const p = await page({ server: { check: () => answers.shift() || { status: 200, body: { status: "ok", code: "PAT1", label: "$5.00 off", discount: 5, emailProof: "proof-1" } },
+      order: () => ({ status: 200, body: { status: "ok", checkoutToken: "tok-1", discount: 5, discountCode: "PAT1", total: 15, owed: 15 } }) } });
+    p.add(); p.$("custContact").value = "pat@example.com";
+    answers.push({ status: 200, body: { status: "verify", code: "PAT1", message: "We emailed a 6-digit number to that address. Type it here to apply the discount." } });
+    p.type("PAT1"); p.apply(); await pause(20);
+    ok("asked for the number: a box for it, the server's words, and no discount yet", !!p.$("discountNumberInput") && /We emailed a 6-digit number/.test(p.$("discountMsg").textContent) && p.lineText() === null);
+    p.$("discountNumberInput").value = "12"; p.ev(p.$("discountNumberInput"), "input");
+    p.d.querySelector('[data-action="discount-verify"]').click(); await pause(20);
+    ok("a number that isn't six digits isn't sent", p.checks().length === 1 && /6-digit number/.test(p.$("discountMsg").textContent));
+    p.$("discountNumberInput").value = "123 456"; p.ev(p.$("discountNumberInput"), "input");
+    p.d.querySelector('[data-action="discount-verify"]').click(); await pause(20);
+    ok("Confirm sends the code with the number, and the discount shows; the box goes", p.checks()[1].body.emailCode === "123456" && p.checks()[1].body.code === "PAT1" &&
+      p.lineText() !== null && !p.$("discountNumberInput"));
+    p.d.querySelector('.cart-line [data-action="qty"][data-d="1"]').click();
+    await pause(800);
+    ok("a later re-check sends the proof, not the number", p.checks()[2].body.discountProofs.join() === "proof-1" && p.checks()[2].body.emailCode === undefined);
+    answers.push({ status: 200, body: { status: "verify", code: "PAT1", message: "We emailed a 6-digit number to that address. Type it here to apply the discount." } });
+    p.d.querySelector('.cart-line [data-action="qty"][data-d="1"]').click();
+    await pause(800);
+    ok("a re-check that wants the number again (the proof ran out) takes the code off and asks", p.lineText() === null && !!p.$("discountNumberInput") && p.$("discountCodeInput").value === "PAT1");
   }
 
   // ---- Placing the order ----

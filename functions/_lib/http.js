@@ -46,6 +46,45 @@ export function verifyOrderToken(env, orderId, token){
     }));
 }
 
+// ---- A personal discount code's emailed code ------------------------------------------------------------------------
+// Typing an email at the storefront proves nothing about who typed it, so one person's code also takes a 6-digit code
+// sent to that address. Nothing is stored: the digits are an HMAC of the code, the address and the ten minutes they were
+// made in (good for those and the next ten). Typing them back earns a proof for that code and address, good for two
+// hours, which the page sends with later checks and with the order. How often either may be tried is orders.js's limit.
+const EMAIL_CODE_SECONDS = 10 * 60, EMAIL_PROOF_SECONDS = 2 * 60 * 60;
+const emailSubject_ = (codeId, email) => Number(codeId) + "|" + String(email || "").trim().toLowerCase();
+export function emailCodesReady(env){ return !!orderTokenSecret_(env); }
+async function emailCodeFor_(env, codeId, email, step = Math.floor(Date.now() / 1000 / EMAIL_CODE_SECONDS)){
+  const mac = await orderTokenMac_(orderTokenSecret_(env), emailSubject_(codeId, email) + "|" + step, "odd-discount-email-v1:");
+  return String(parseInt(mac.slice(0, 12), 16) % 1000000).padStart(6, "0");
+}
+export function emailCodeFor(env, codeId, email, step){ return emailCodeFor_(env, codeId, email, step); }
+async function checkEmailCode_(env, codeId, email, typed){
+  const t = String(typed || "").replace(/\s+/g, "");
+  if(!emailCodesReady(env) || !/^\d{6}$/.test(t)) return false;
+  const step = Math.floor(Date.now() / 1000 / EMAIL_CODE_SECONDS);
+  return t === await emailCodeFor_(env, codeId, email, step) || t === await emailCodeFor_(env, codeId, email, step - 1);
+}
+export function checkEmailCode(env, codeId, email, typed){ return checkEmailCode_(env, codeId, email, typed); }
+async function signEmailProof_(env, codeId, email){
+  const exp = Math.floor(Date.now() / 1000) + EMAIL_PROOF_SECONDS;
+  return exp + "." + await orderTokenMac_(orderTokenSecret_(env), emailSubject_(codeId, email) + "|" + exp, "odd-discount-proof-v1:");
+}
+export function signEmailProof(env, codeId, email){ return signEmailProof_(env, codeId, email); }
+async function hasEmailProof_(env, codeId, email, proofs){
+  if(!emailCodesReady(env)) return false;
+  for(const p of (Array.isArray(proofs) ? proofs : []).slice(0, 10)){
+    const m = /^(\d{9,12})\.([0-9a-f]{64})$/.exec(typeof p === "string" ? p : "");
+    if(!m || Number(m[1]) < Math.floor(Date.now() / 1000)) continue;
+    const expected = await orderTokenMac_(orderTokenSecret_(env), emailSubject_(codeId, email) + "|" + m[1], "odd-discount-proof-v1:");
+    let diff = 0;
+    for(let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ m[2].charCodeAt(i);
+    if(diff === 0) return true;
+  }
+  return false;
+}
+export function hasEmailProof(env, codeId, email, proofs){ return hasEmailProof_(env, codeId, email, proofs); }
+
 // ---- A marketing email's unsubscribe link (email campaigns, migrations/0117) ------------------------------------
 // /api/unsubscribe?e=<email>&t=<token>: an HMAC of the address under the install's signing secret. It never expires
 // (an old email's link must keep working) and only ever turns marketing email off for that one address.

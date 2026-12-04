@@ -50,11 +50,11 @@ import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib
 import { serviceKeysStatus, saveServiceKeyValue, removeServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
 import { checkCurrentPassword, actionConfirmed } from "../_lib/adminAuth.js";
 import { getUserById } from "../_lib/db.js";
-import { rateLimited, rateLimitResponse, rateLimitCheck, rateLimitHit } from "../_lib/rateLimit.js";
+import { rateLimited, rateLimitResponse, rateLimitCheck, rateLimitHit, rateLimitReserve, rateLimitRelease } from "../_lib/rateLimit.js";
 import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessToken, shopAccessCookieHeader, shopAccessDenied, normalizeShopAccessCode,
   shopAccessLimits } from "../_lib/db.js";
 import { readInvoiceWithAi } from "../_lib/invoiceAi.js";
-import { jsonResponse, featureOffResponse, signOrderToken, fetchWithTimeout } from "../_lib/http.js";
+import { jsonResponse, featureOffResponse, signOrderToken, emailCodesReady, emailCodeFor, checkEmailCode, signEmailProof, hasEmailProof, fetchWithTimeout } from "../_lib/http.js";
 import { isRealDay } from "../_lib/days.js";
 import {
   getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
@@ -159,6 +159,7 @@ import {
   buildOrderReceivedEmail, buildPaymentReceivedEmail, buildShippedEmail, buildInvoiceEmail, previewMessage, sendSampleMessage, orderPdfFile,
   emailCanSend, sendEstimateEmail, sendOwnerNewOrderEmail,
   sendReadyForPickupEmail, buildReadyForPickupEmail,   // migrations/0123: the pickup email
+  sendDiscountEmailCode,
   sendNet30ConfirmEmail,   // migrations/0128: the link that confirms a Net 30 order placed at the storefront
 } from "../_lib/email.js";
 import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
@@ -308,7 +309,36 @@ async function resolveDiscountCodes_(db, { codes, orgId, email, goodsCents, ship
     return { error: (r && r.reason) || "This code isn't valid." };
   }
   return { uses: r.uses, names: r.uses.map(u => u.code), note: r.note, goodsOffCents: Math.max(0, Math.round(Number(r.goodsOffCents) || 0)),
-    shippingOffCents: Math.max(0, Math.round(Number(r.shippingOffCents) || 0)) };
+    shippingOffCents: Math.max(0, Math.round(Number(r.shippingOffCents) || 0)), personal: r.personal || [] };
+}
+// Whether this install can send a personal code's emailed number at all. Without email (or a signing secret) a personal
+// code works on the typed address alone, and the order says the address wasn't confirmed.
+async function emailCodesOn_(env) {
+  try { return typeof emailCodesReady === "function" && emailCodesReady(env) && typeof emailCanSend === "function" && !!(await emailCanSend(env)); }
+  catch (_) { return false; }
+}
+const EMAIL_UNCONFIRMED_NOTE_ = " (email not confirmed: email isn't set up)";
+// The storefront's Apply, for one person's code that is otherwise good: null when this page has already confirmed the
+// address, or the answer to send instead of the discount. `body.emailCode` is the number typed back. Per code and 15
+// minutes: three emails, and five wrong numbers (six digits can't be walked through).
+async function emailCodeAnswer_(env, { codeId, code, email, body, orgName }) {
+  const em = String(email || "").trim().toLowerCase();
+  if (await hasEmailProof(env, codeId, em, body.discountProofs)) return null;
+  const ask = (message) => jsonResponse({ status: "verify", code, message });
+  if (typeof body.emailCode === "string" && body.emailCode.trim()) {
+    const slot = await rateLimitReserve(env, "discount_code_try", "code:" + codeId, 5, 15 * 60);
+    if (slot.blocked) { await rateLimitRelease(env, slot); return jsonResponse({ status: "error", message: "Too many wrong numbers for this code. Please wait 15 minutes and try again." }, 429); }
+    if (!(await checkEmailCode(env, codeId, em, body.emailCode))) return ask("That number isn't right, or it has run out. Check the newest email.");
+    await rateLimitRelease(env, slot);
+    return null;
+  }
+  const slot = await rateLimitReserve(env, "discount_code_send", "code:" + codeId, 3, 15 * 60);
+  if (slot.blocked) { await rateLimitRelease(env, slot); return ask("We've already emailed a number for this code. Type the newest one, or wait 15 minutes for another."); }
+  if (!(await sendDiscountEmailCode(env, { to: em, code, digits: await emailCodeFor(env, codeId, em), orgName }))) {
+    await rateLimitRelease(env, slot);
+    return jsonResponse({ status: "error", message: "We couldn't email you the number for this code just now. Please try again, or contact us." }, 502);
+  }
+  return ask("We emailed a 6-digit number to that address. Type it here to apply the discount.");
 }
 // One use of each code for the order, just before it is inserted (db.js claimDiscountCodes: all or none). `already` in
 // the answer: every one of these codes already held a live use of THIS order id before the call (the same order sent
@@ -11098,6 +11128,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     const r = await checkDiscountCode(env.DB, { code, orgId: checkOrgId, email, subtotal, shipping, today: await localToday(env), others });
     if (!r || r.notReady) return bad(DISCOUNTS_OFF_MSG);
     if (!r.ok) return bad(r.reason || "This code isn't valid.");
+    if (r.personal && (await emailCodesOn_(env))) {
+      const em = email.toLowerCase();
+      const ask = await emailCodeAnswer_(env, { codeId: r.code.id, code: r.code.code, email: em, body, orgName: orgRow.name || "" });
+      if (ask) return ask;
+      return jsonResponse(codeCheckAnswer_(r, { emailProof: await signEmailProof(env, r.code.id, em) }));
+    }
     return jsonResponse(codeCheckAnswer_(r));
   }
 
@@ -11664,6 +11700,18 @@ async function handleOrdersPost_(context, listBefore = null) {
       shippingCents: Math.round(serverShippingCost * 100), today: await localToday(env) });
     if (got.notReady) return jsonResponse({ status: "error", message: DISCOUNTS_OFF_MSG }, 400);
     if (got.error) return jsonResponse({ status: "error", message: got.error }, 400);
+    // One person's code: the page must have confirmed the address (checkDiscountCode's emailed number).
+    let emailUnconfirmed = false;
+    if (got.personal.length) {
+      if (await emailCodesOn_(env)) {
+        for (const p of got.personal) {
+          if (!(await hasEmailProof(env, p.codeId, contact, body.discountProofs))) {
+            return jsonResponse({ status: "error", code: "discount_email_code", discountCode: p.code,
+              message: `Confirm your email for code ${p.code}: remove it, press Apply and type the number we email you.` }, 400);
+          }
+        }
+      } else emailUnconfirmed = true;
+    }
     const claim = await claimResolvedCodes_(env.DB, orderId, contact, got);
     if (!claim || !claim.ok) {
       // The same order sent twice at once: the first try holds this order id's uses, so this is its repeat.
@@ -11673,7 +11721,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // `already`: this order id held live uses of these codes before this request (the same order sent twice at once),
     // so those uses are the other try's, not ours to give back if the insert fails.
     discountUse = { ...got, claimedHere: !claim.already };
-    order.discount = { cents: got.goodsOffCents, note: got.note, ...(got.shippingOffCents ? { shippingCents: got.shippingOffCents } : {}) };
+    order.discount = { cents: got.goodsOffCents, note: got.note + (emailUnconfirmed ? EMAIL_UNCONFIRMED_NOTE_ : ""), ...(got.shippingOffCents ? { shippingCents: got.shippingOffCents } : {}) };
   }
 
   // What the order comes to, as recorded (insertOrder works the tax out per line; with tax added

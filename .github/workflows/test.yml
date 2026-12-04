@@ -14,9 +14,16 @@ permissions:
   contents: read
 
 jobs:
+  # The unit tests, in four parts side by side (run-tests.sh TEST_SHARD). One part failing doesn't stop the others,
+  # so one run shows every failure.
   test:
+    name: test ${{ matrix.part }}/4
     runs-on: ubuntu-latest
-    timeout-minutes: 35   # the suite takes about 20; run-tests.sh also stops any one file after 5
+    timeout-minutes: 20   # a part takes about 7; run-tests.sh also stops any one file after 5
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (pinned to a commit, like the backup workflow)
         with:
@@ -26,13 +33,28 @@ jobs:
           node-version: 22
       - run: npm ci   # exact versions from package-lock.json
       - run: npm test
+        env:
+          TEST_SHARD: ${{ matrix.part }}/4
       - run: bash scripts/scan-private.sh --strict   # no keys or account ids in the tree
+        if: matrix.part == 1
 
   # The end-to-end suite (e2e/README.md): a fresh local install driven in Playwright's Chromium. It needs no
-  # keys and talks to no outside service. A desktop release runs this file, so it waits for this job too.
+  # keys and talks to no outside service. A desktop release runs this file, so it waits for these jobs too.
+  # Five jobs, each with an install of its own: the specs that can share one, in three parts; and the specs that
+  # each need the install to themselves (e2e/playwright.config.mjs ALONE), in two parts, one after another in each.
   e2e:
+    name: e2e ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: main 1/3, id: main-1, alone: "", args: "--project=chromium --shard=1/3" }
+          - { name: main 2/3, id: main-2, alone: "", args: "--project=chromium --shard=2/3" }
+          - { name: main 3/3, id: main-3, alone: "", args: "--project=chromium --shard=3/3" }
+          - { name: alone 1/2, id: alone-1, alone: "1", args: "--project=alone-* --shard=1/2" }
+          - { name: alone 2/2, id: alone-2, alone: "1", args: "--project=alone-* --shard=2/2" }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (pinned to a commit, like the backup workflow)
         with:
@@ -42,8 +64,12 @@ jobs:
           node-version: 22
       - run: npm ci   # exact versions from package-lock.json
       - run: npx playwright install --with-deps chromium   # the browser, and the system libraries it needs
-      - run: npm run e2e
+      - run: |
+          set -f   # "alone-*" is for Playwright, not a file pattern
+          npm run e2e -- $E2E_ARGS
         env:
+          E2E_ARGS: ${{ matrix.args }}
+          E2E_ALONE: ${{ matrix.alone }}
           CI: "1"            # a stray test.only fails the run
           E2E_WORKERS: "1"   # one file at a time: with two, the runner's one local server fell behind and a different test timed out each run
           E2E_STATE_DIR: ${{ runner.temp }}/e2e-state   # the local install, and the server's log kept below
@@ -51,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: failure()
         with:
-          name: e2e-report
+          name: e2e-report-${{ matrix.id }}
           path: |
             e2e/.report
             e2e/.results

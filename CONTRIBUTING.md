@@ -13,7 +13,8 @@ bash scripts/scan-private.sh --strict    # must exit 0
 ```
 
 GitHub runs the same three on every pull request and every push to main, and the end-to-end browser tests too
-(`npm run e2e`, see [e2e/README.md](e2e/README.md)). On Linux, so on GitHub, `npm test` stops any one test file
+(`npm run e2e`, see [e2e/README.md](e2e/README.md)), split into jobs that run side by side. `TEST_SHARD=2/4 npm test`
+runs the same quarter of the test files as the job `test 2/4`. On Linux, so on GitHub, `npm test` stops any one test file
 after 5 minutes and fails it as timed out (macOS has no `timeout` command, so a run there has no limit).
 
 You don't need a Cloudflare account to work on it. The tests run the real code against a real

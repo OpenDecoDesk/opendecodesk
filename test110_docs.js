@@ -212,16 +212,27 @@ ok("the test workflow runs the scan in strict mode", /scan-private\.sh --strict/
   ok("a desktop release can't be published unless the test suite passes on the same run", /^on:\n(?:  .*\n)*  workflow_call:/m.test(tw) &&
     /if: inputs\.release\n/.test(job("tests")) && /uses: \.\/\.github\/workflows\/test\.yml\n/.test(job("tests")) && /needs: \[version, build, tests\]/.test(job("release")));
 
-  // The end-to-end suite runs in test.yml as a second job, so every pull request and every push to main runs it, and a release
-  // (whose `tests` job waits for every job of test.yml) can't be published past a failing one. Both jobs have a
-  // time limit, so a hang ends the run instead of holding it for GitHub's six hours.
+  // The end-to-end suite runs in test.yml beside the unit tests, so every pull request and every push to main runs it,
+  // and a release (whose `tests` job waits for every job of test.yml) can't be published past a failing one. Both are
+  // split into jobs that run side by side, and every job has a time limit, so a hang ends the run instead of holding
+  // it for GitHub's six hours.
   const twJob = (name) => (tw.match(new RegExp("\\n  " + name + ":\\n((?:    .*\\n|\\s*\\n)+)")) || [])[1] || "";
   const unit = twJob("test"), e2e = twJob("e2e");
-  ok("the test job has a 35-minute limit", /^    timeout-minutes: 35\b/m.test(unit));
-  ok("an e2e job with a 60-minute limit installs Chromium with its system libraries and runs `npm run e2e` one file at a time with CI set",
-    /^    timeout-minutes: 60\b/m.test(e2e) && /^      - run: npm ci\b/m.test(e2e) && /^      - run: npx playwright install --with-deps chromium\b/m.test(e2e) &&
-    /^      - run: npm run e2e\n        env:\n(?:          .*\n)*?          E2E_WORKERS: "1"/m.test(e2e) && /^          CI: "1"/m.test(e2e) &&
+  const parts = ((unit.match(/^        part: \[([\d, ]+)\]$/m) || [])[1] || "").split(",").map(Number);
+  ok("the unit tests run as parts 1 to 4 of 4, all of them even when one fails, each within 20 minutes",
+    parts.join() === "1,2,3,4" && /^      - run: npm test\n        env:\n          TEST_SHARD: \$\{\{ matrix\.part \}\}\/4$/m.test(unit) &&
+    /^      fail-fast: false$/m.test(unit) && /^    timeout-minutes: 20\b/m.test(unit));
+  const jobs = [...e2e.matchAll(/^          - \{ name: [^,]+, id: ([\w-]+), alone: "(1?)", args: "--project=(\S+) --shard=(\d+)\/(\d+)" \}$/gm)].map(m => ({ id: m[1], alone: m[2], project: m[3], part: +m[4], of: +m[5] }));
+  const whole = (project, alone) => { const j = jobs.filter(x => x.project === project && x.alone === alone); return j.length > 0 && j.every(x => x.of === j.length) && j.map(x => x.part).sort().join() === j.map((_, i) => i + 1).join(); };
+  ok("the end-to-end jobs are every part of the shared specs and every part of the run-alone ones, with their own report names",
+    whole("chromium", "") && whole("alone-*", "1") && jobs.length === (e2e.match(/^          - \{/gm) || []).length && new Set(jobs.map(j => j.id)).size === jobs.length &&
+    /name: e2e-report-\$\{\{ matrix\.id \}\}\n/.test(e2e));
+  ok("an e2e job with a 30-minute limit installs Chromium with its system libraries and runs `npm run e2e` one file at a time with CI set",
+    /^    timeout-minutes: 30\b/m.test(e2e) && /^      fail-fast: false$/m.test(e2e) && /^      - run: npm ci\b/m.test(e2e) && /^      - run: npx playwright install --with-deps chromium\b/m.test(e2e) &&
+    /^          set -f .*\n          npm run e2e -- \$E2E_ARGS\n        env:\n(?:          .*\n)*?          E2E_WORKERS: "1"/m.test(e2e) && /^          E2E_ALONE: \$\{\{ matrix\.alone \}\}$/m.test(e2e) && /^          CI: "1"/m.test(e2e) &&
     e2e.indexOf("npm ci") < e2e.indexOf("playwright install") && e2e.indexOf("playwright install") < e2e.indexOf("npm run e2e"));
+  ok("…where the run-alone specs wait only for the setup, one at a time", /^const ALONE_ONLY = process\.env\.E2E_ALONE === "1";$/m.test(read("e2e/playwright.config.mjs")) &&
+    /dependencies: ALONE_ONLY \? \["setup"\] : /.test(read("e2e/playwright.config.mjs")) && /workers: ALONE_ONLY \? 1 : /.test(read("e2e/playwright.config.mjs")));
   ok("…on the same Node as the test job", (unit.match(/node-version: (\S+)/) || [])[1] === "22" && (e2e.match(/node-version: (\S+)/) || [])[1] === "22");
   ok("…and when it fails it keeps the report and the traces as an artifact", /- uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\n        if: failure\(\)\n/.test(e2e) &&
     /e2e\/\.report\n/.test(e2e) && /e2e\/\.results\n/.test(e2e) && /e2e-state\/wrangler-dev\.log\n/.test(e2e) && /include-hidden-files: true/.test(e2e));

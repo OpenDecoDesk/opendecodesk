@@ -37,10 +37,22 @@ Useful variables:
 
 A full run takes a little over two minutes on a recent Mac.
 
-GitHub runs the whole suite on every pull request and every push to main, as the `e2e` job of the test workflow
-(`.github/workflows/test.yml`), one file at a time (with two workers the runner's one local server fell behind);
-a desktop release waits for it too. When it fails, the run's Artifacts hold `e2e-report`: the HTML report, the
-traces and screenshots of the failed tests, and the local server's log.
+GitHub runs the whole suite on every pull request and every push to main, as the `e2e` jobs of the test workflow
+(`.github/workflows/test.yml`), each with an install of its own and one file at a time (with two workers the
+runner's one local server fell behind); a desktop release waits for them too. `e2e main 1/3` to `3/3` split the specs
+that can share an install; `e2e alone 1/2` and `2/2` split the ones that need it to themselves (`ALONE` in
+`playwright.config.mjs`). To run one job's tests here:
+
+```bash
+npm run e2e -- --project=chromium --shard=2/3
+```
+
+```bash
+E2E_ALONE=1 npm run e2e -- "--project=alone-*" --shard=1/2
+```
+
+When a job fails, the run's Artifacts hold its `e2e-report-…`: the HTML report, the traces and screenshots of the
+failed tests, and the local server's log.
 
 ## What a run does
 

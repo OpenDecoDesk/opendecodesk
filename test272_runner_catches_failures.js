@@ -54,6 +54,14 @@ try {
     ["test2_false.js", "test3_nocolon.js", "test4_zero.js", "test5_undef.js", "test6_empty.js", "test7_exit.js"].every(f => result(f) === "FAIL"));
   ok("…and the run as a whole fails", r.status === 1);
 
+  // TEST_SHARD=i/n: the parts together are every file, each once (test.yml runs them as separate jobs).
+  const part = (shard) => spawnSync("bash", ["run-tests.sh"], { cwd: dir, encoding: "utf8", env: Object.assign({}, process.env, { TEST_SHARD: shard }) });
+  const ran = (r) => [...r.stdout.matchAll(/^(?:PASS|FAIL)[^\n]*: (test\S+\.js)$/gm)].map(m => m[1]);
+  const split = [1, 2, 3, 4].map(i => ran(part(i + "/4")));
+  ok("TEST_SHARD splits the files into parts that hold each file exactly once", split.every(p => p.length >= 2) && split.flat().sort().join() === Object.keys(tests).sort().join());
+  ok("…a part fails when one of its files does", part("1/1").status === 1 && ran(part("1/1")).length === Object.keys(tests).length);
+  ok("…and a TEST_SHARD that names no part fails the run, running nothing", ["0/4", "5/4", "2", "a/b"].every(v => { const r = part(v); return r.status === 1 && ran(r).length === 0; }));
+
   // testlib/check.js: what new tests use. It prints a boolean whatever the condition is, and a false one
   // also fails the file by its exit code.
   ok("check.js prints `desc: false` for a falsy non-boolean, and exits non-zero", result("test8_check.js") === "FAIL" &&

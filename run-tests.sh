@@ -26,8 +26,28 @@ TIME_LIMIT=300
 run=(node)
 if command -v timeout >/dev/null 2>&1; then run=(timeout "$TIME_LIMIT" node); fi
 
+# TEST_SHARD=i/n runs one part of the files: every n-th one, starting at the i-th, in a fixed order, so the n parts
+# together are all of them, each once (.github/workflows/test.yml runs them side by side). Unset: every file.
+files=()
+if [ -n "${TEST_SHARD:-}" ]; then
+  if ! [[ "$TEST_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+    echo "FAIL: TEST_SHARD must be like 1/4 (this part / how many parts), not \"$TEST_SHARD\"."
+    exit 1
+  fi
+  part=${BASH_REMATCH[1]}; parts=${BASH_REMATCH[2]}; n=0
+  LC_ALL=C
+  for f in test*.js; do
+    if [ $((n % parts + 1)) -eq "$part" ]; then files+=("$f"); fi
+    n=$((n + 1))
+  done
+  unset LC_ALL
+  echo "Part $part of $parts: ${#files[@]} of $n test files."
+else
+  files=(test*.js)
+fi
+
 fail=0
-for f in test*.js; do
+for f in ${files[@]+"${files[@]}"}; do
   out=$("${run[@]}" "$f" 2>&1)
   code=$?
   if [ $code -eq 124 ] && [ "${run[0]}" = timeout ]; then

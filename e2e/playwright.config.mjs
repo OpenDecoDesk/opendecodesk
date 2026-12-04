@@ -14,6 +14,10 @@ const PORT = Number(process.env.E2E_PORT || 8897);
 const ALONE = ["gap-comms-problems", "gap-customers-tax-merge", "gap-quotes-tax", "gap-quotes-switch", "gap-discounts-switch", "gap-decoration-run-order", "gap-decoration-quotes", "gap-giftcards-flow", "gap-multi-codes-flow", "gap-giftcards-roles-reorder", "gap-net30-flow", "gap-unpaid-pos", "gap-own-garments", "gap-sales-profit", "gap-quickbooks", "gap-giftcard-tile", "gap-capacity", "gap-supplies-timeclock", "gap-job-ticket-menu", "gap-shop-access", "gap-pickup-minqty-tax", "gap-shop-rate-home", "gap-get-started-fresh", "gap-get-started-rerun", "gap-service-keys", "gap-board-flow", "gap-board-roles", "gap-board-views", "gap-board-presence"];
 const ALONE_RE = (name) => new RegExp("specs[\\\\/]" + name + "\\.spec\\.mjs$");
 const AFTER_SPECS = ALONE.map(ALONE_RE);
+// E2E_ALONE=1: only the ALONE specs are being run, on an install of their own (one of GitHub's parallel jobs,
+// .github/workflows/test.yml). There is nothing to wait for but the setup, so each depends on that alone, and
+// `--project="alone-*" --shard=1/2` can split them between jobs. One worker: no two run side by side.
+const ALONE_ONLY = process.env.E2E_ALONE === "1";
 
 export default defineConfig({
   testDir: here,
@@ -27,7 +31,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   // The tests share one install (one database). Each makes its own data with unique names, so files can
   // run side by side; tests inside a file run in order.
-  workers: Number(process.env.E2E_WORKERS || 3),
+  workers: ALONE_ONLY ? 1 : Number(process.env.E2E_WORKERS || 3),
   fullyParallel: false,
   timeout: 60_000,
   expect: { timeout: 10_000 },
@@ -58,7 +62,7 @@ export default defineConfig({
       name: "alone-" + name,
       workers: 1,
       testMatch: ALONE_RE(name),
-      dependencies: [i === 0 ? "chromium" : "alone-" + ALONE[i - 1]],
+      dependencies: ALONE_ONLY ? ["setup"] : [i === 0 ? "chromium" : "alone-" + ALONE[i - 1]],
       use: { ...devices["Desktop Chrome"], storageState: path.join(here, ".auth", "owner.json") },
     })),
   ],

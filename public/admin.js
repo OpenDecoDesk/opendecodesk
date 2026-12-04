@@ -6228,6 +6228,8 @@ function showSendInvoiceModal(orgId, orderId){
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Note to the customer <span style="font-weight:400;color:#666;">(optional)</span><br><textarea id="siMessage" rows="3" maxlength="3000" style="${inp}font-family:inherit;resize:vertical;"></textarea></label>
     <label style="font-size:13px;display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer;${adminDesktop_() ? "display:none;" : ""}"><input type="checkbox" id="siDelivery"${adminDesktop_() ? "" : " checked"} style="margin-top:3px;">
       <span>Let the customer choose how they'll get it <span style="color:#666;">— this shop's delivery &amp; pickup options, with shipping rates for their address. Their choice updates the order.</span></span></label>
+    ${o.invoice && !adminDesktop_() ? `<label style="font-size:13px;display:flex;gap:8px;align-items:flex-start;margin:6px 0;cursor:pointer;"><input type="checkbox" id="siNewLink" style="margin-top:3px;">
+      <span>Make a new link <span style="color:#666;">— the link sent before stops working. Use it if that link went to the wrong person.</span></span></label>` : ""}
     <div id="siErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div id="siDone" hidden style="border:1px solid #86efac;background:#f0fdf4;border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:10px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -6240,9 +6242,11 @@ function showSendInvoiceModal(orgId, orderId){
     const email = ov.querySelector("#siEmail").value.trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "Enter the customer's email address."; return; }
     err.textContent = ""; btn.disabled = true; btn.textContent = "Sending…";
-    const r = await sendInvoice_(orgId, orderId, { email, message: ov.querySelector("#siMessage").value.trim(), allowDelivery: ov.querySelector("#siDelivery").checked });
+    const fresh = ov.querySelector("#siNewLink");
+    const r = await sendInvoice_(orgId, orderId, { email, message: ov.querySelector("#siMessage").value.trim(), allowDelivery: ov.querySelector("#siDelivery").checked, newLink: !!(fresh && fresh.checked) });
     btn.disabled = false; btn.textContent = "Send again";
     if (!r.ok) { err.textContent = r.message; return; }
+    if (fresh) fresh.checked = false;   // "Send again" sends the link just made
     const done = ov.querySelector("#siDone");
     done.hidden = false;
     // The desktop program's invoice has no link (it is the email itself): just whether it went.
@@ -6261,12 +6265,12 @@ function showSendInvoiceModal(orgId, orderId){
 }
 
 // Sends (or re-sends) an order's invoice and updates its row. Returns {ok, url, emailSent, sentTo} or {ok:false, message}.
-async function sendInvoice_(orgId, orderId, { email, message, allowDelivery }){
+async function sendInvoice_(orgId, orderId, { email, message, allowDelivery, newLink }){
   if (!adminKey) adminKey = (await adminLogin()) || "";
   if (!adminKey) return { ok: false, message: "Sign-in required" };
   try {
     const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "sendInvoice", org: orgId, orderId, email, message, allowDelivery, key: adminKey }) });
+      body: JSON.stringify({ action: "sendInvoice", org: orgId, orderId, email, message, allowDelivery, ...(newLink ? { newLink: true } : {}), key: adminKey }) });
     const data = await res.json();
     if (!res.ok || data.status === "error") return { ok: false, message: (data && data.message) || "Couldn't send the invoice." };
     // The invoice is out. Redrawing its row is a nicety — a problem there must never read as a failed send.

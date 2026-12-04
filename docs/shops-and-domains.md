@@ -629,7 +629,8 @@ the product's form. It then needs no blank, no design and no shipping, and has o
   makes files a third bigger). Over that, the email says they're too large to attach and to use the link.
 - **Limits:** the link works for a number of days, and each file can be downloaded a number of times
   (7 days and 5 downloads unless you change them in Global settings → Features → Digital products, or
-  on the product). Blank means no limit. Emailed files don't use up downloads.
+  on the product). Blank means no limit. Emailed files don't use up downloads. A broken download can pick up where
+  it stopped without using another: up to ten times in the day after a download, from the same network.
 - **An order of only downloads** has no stages: there's nothing to make, pack or ship. It goes from
   received to paid to completed: once it's paid, its row offers **Mark completed**, with no stage list,
   shipping or rush. It isn't in Run order's backlog either. An order with downloads and other items
@@ -783,7 +784,8 @@ check (from Global settings → Business profile). Their delivery choice is writ
 comes from the shop's list or a signed carrier rate, never from the page, and the sales tax follows the
 address. "Shipping — cost to follow" is only offered when no box fits the order. The choice can't be
 changed once the order is paid, shipped or in a closed month, or when the invoice was sent with the
-delivery fixed. Sending again keeps the same link and renews it for 60 days; the customer's choice is
+delivery fixed. Sending again keeps the same link and renews it for 60 days (tick **Make a new link** to
+replace it, so a link that went to the wrong person stops working); the customer's choice is
 in the morning roll-up. On a Net 30 order the page shows the terms and takes the customer's PO number
 (see "Net 30 at checkout" below).
 
@@ -864,7 +866,7 @@ and neither does the tax rate ([sales-tax.md](sales-tax.md#quotes)).
 
 - **Once sent, a quote can't be edited** (only its internal note) — until the customer asks for changes. Their message is
   shown on the quote; change it, **Revise** (which saves it), and send it again. Sending again
-  keeps the same link. To change a sent quote they haven't answered, cancel it and make a new one.
+  keeps the same link; tick **Make a new link** to replace it, so the earlier one stops working. To change a sent quote they haven't answered, cancel it and make a new one.
 - **Accepted** — the customer's yes makes the order straight away and, when the site sends email,
   emails them its invoice ([Invoices](#invoices)) to choose delivery and pay. **Convert to order**
   does the same from the back office (tick the box to email the invoice), when the customer says
@@ -934,7 +936,8 @@ Discount codes feature is on. With none, there is no box. This is worked out on 
 code (or one switched off) shows at once, without [Publish](#publish).
 
 The customer types the code and presses **Apply**; the totals show the discount ("Discount (SAVE10)
-−$4.00") and the total less it. A code for one person needs the email typed first. Changing the cart
+−$4.00") and the total less it. A code for one person needs the email typed first, and where the site sends email, the six-digit number emailed to
+that address. Changing the cart
 checks the code again. The order is checked once more when it is placed, and the confirmation and the
 order-received email show the discount. With more than one code allowed (Global settings → Discount codes)
 there is an **Add another code** link, each code has a ×, and a free-shipping code shows as "Free shipping

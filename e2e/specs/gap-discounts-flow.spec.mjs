@@ -5,8 +5,8 @@
 //     that works;
 //   - a customer applies the percent code: the cart shows the code, a Discount line and the lower total; the order
 //     (pay later, by check) is placed with it, and the Orders page shows "Code …", the discount and the balance;
-//   - the code for one person: refused for another email with the generic sentence (never the address), asks for an
-//     email first, works for pat@example.com, then says it has already been used;
+//   - the code for one person: refused with no email typed and for another email with the generic sentence (never the
+//     address), works for pat@example.com, then says it has already been used;
 //   - a code with one use runs out (and the box goes when no code is left); an expired code is refused;
 //   - voiding an order gives its use back: Used drops, the code's window says "Given back", and the code works again;
 //   - a 100% code places an order with nothing to pay;
@@ -234,7 +234,7 @@ test("the owner makes a percent code and a code for one person on the page; the 
   expect(useCells[5]).toBe("");
 });
 
-test("a code for one person: refused for another email with the generic sentence, asks for an email first, works for pat@example.com, then says it's been used", async ({ api, as }) => {
+test("a code for one person: refused with no email and for another email with the generic sentence, works for pat@example.com, then says it's been used", async ({ api, as }) => {
   test.setTimeout(120_000);
   const shop = await makeShop(api, { prefix: "dcone", products: PRODUCTS });
   const code = codeOf("PAT");
@@ -245,8 +245,8 @@ test("a code for one person: refused for another email with the generic sentence
   const b = box(cp);
   let r = await apply(cp, code);
   expect(r.status).toBe(400);
-  expect(r.body.message).toBe("Enter your email address first — this code is for one person.");
-  await expect(b.msg).toHaveText("Enter your email address first — this code is for one person.");
+  expect(r.body.message).toBe(GENERIC);
+  await expect(b.msg).toHaveText(GENERIC);
   await expect(b.on).toBeHidden();
   // Typing an email clears a refusal about the email.
   await cp.getByLabel("Email address").fill("sam@example.com");

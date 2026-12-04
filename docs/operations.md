@@ -398,7 +398,9 @@ export](#quickbooks-export) below).
   before it is refused on its own. Past the site's budget or an account's, a sign-in is asked for a
   Turnstile check first — when the Turnstile keys are set; without them it waits for the window to
   end. An address that signed in here in the last 30 days is let past the site's budget, so the
-  people who work here keep signing in during a flood; it is never let past an account's own.
+  people who work here keep signing in during a flood. And an address that signed in to an account
+  in the last 30 days has its own 10 tries for that account, so someone failing on your email from
+  elsewhere doesn't lock you out. An owner account with no email counts every try as one account.
   Someone already signed in is never locked out by them. Against a flood from many addresses, add
   a Cloudflare rate-limiting rule (WAF → Rate limiting rules; the free plan includes one) for the
   path `/api/admin-session`.
@@ -1197,10 +1199,13 @@ Codes a customer types at checkout on a shop's page, made on the **Discount code
 codes). Each code is either:
 
 - **For one person** — tied to one email address. It works once, and only on an order placed with that
-  email (spaces and capitals don't matter). Anyone else typing it is told the code isn't valid; the
-  address is never shown.
+  email (spaces and capitals don't matter). Anyone else typing it, or typing no email, is told the code isn't
+  valid; the address is never shown. At checkout, where the site sends email, **Apply** also emails that address a
+  six-digit number to type back before the discount applies. Without email set up, the code works as typed and the
+  order's discount note says the email wasn't confirmed.
 - **For anyone** — it works a set number of times in all (1 to 100,000), by whoever has it. Tick
-  **Once per email address** to stop the same email using it twice.
+  **Once per email address** to stop the same email using it twice (an address with a `+tag` counts as the same
+  one).
 
 Either kind takes a **percent off** (0.01% to 100%) — with an optional **max discount**, the most it
 takes off one order (20% off, up to $25) — or an **amount off** ($0.01 to $10,000), or is a **Free

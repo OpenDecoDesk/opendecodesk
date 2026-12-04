@@ -13,7 +13,7 @@
 // e2e/playwright.config.mjs). Every shop, card, customer, order and role is this file's own.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, shopUrl, openAdmin, toast, callApi, apiContext, freshIp, slug, uniq, user, orderAction, openOrderMenu, orderMenu, orderMenuItem } from "../fixtures.mjs";
+import { voidOrderApi, test, expect, ADMIN, shopUrl, openAdmin, toast, callApi, apiContext, freshIp, slug, uniq, user, orderAction, openOrderMenu, orderMenu, orderMenuItem } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -585,7 +585,7 @@ test("Reorder on a customer's page (Back office): a button on each order but a v
   const c = await makeCustomer(api, { name: uniq("Alex Example"), email: emailOf("rc"), phone: "555-0163" });
   const kept = await apiSale(api, shop, { customerId: c.id, customerName: c.name, items: [{ productId: shop.products[1].productId, size: "", qty: 4 }] });
   const voided = await apiSale(api, shop, { customerId: c.id, customerName: c.name });
-  await api("voidOrder", { orderId: voided, reason: "Example void" });
+  await voidOrderApi(api, voided, "Example void");
 
   const sp = await as("staff");
   await openAdmin(sp, "customers/" + c.id);

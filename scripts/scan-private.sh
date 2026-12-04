@@ -20,8 +20,8 @@ files() {
 fail=0
 
 SECRETS='sk_live_[0-9A-Za-z]{10,}|rk_live_[0-9A-Za-z]{10,}|whsec_[0-9A-Za-z]{20,}|shippo_live_[0-9a-f]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[0-9A-Za-z-]{10,}|gh[pousr]_[0-9A-Za-z]{30,}|AIza[0-9A-Za-z_-]{30,}|(database_id|account_id|zone_id)[[:space:]]*=[[:space:]]*"[0-9a-f]{8}-?[0-9a-f]{4}'
-hits=$(files | xargs -0 grep -nIE "$SECRETS" 2>/dev/null)
-if [ -n "$hits" ]; then echo "SECRETS FOUND — remove them and rotate the keys:"; printf '%s\n' "$hits" | cut -c1-160; fail=1; else echo "secrets: none found"; fi
+hits=$(files | xargs -0 grep -HnIE "$SECRETS" 2>/dev/null)
+if [ -n "$hits" ]; then echo "SECRETS FOUND — remove them and rotate the keys:"; printf '%s\n' "$hits" | cut -d: -f1,2; fail=1; else echo "secrets: none found"; fi
 
 WORDS=scripts/scan-private.words
 if [ -f "$WORDS" ]; then

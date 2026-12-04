@@ -35,7 +35,8 @@ const adminAs = (role = "admin") => {
   const roles = {}, levels = {};
   for (const k of Object.keys(P.DEFAULT_ROLES)) { roles[k] = P.DEFAULT_ROLES[k]; levels[k] = P.effectivePermissions(P.DEFAULT_ROLES[k]); }
   const key = role && typeof role === "object" && role.roleFrom ? "(" + role.roleFrom + ")" : JSON.stringify(role);
-  return `const { adminUser, adminLevel, adminCan } = (() => {
+  return `const actionConfirmed = async () => true;
+const { adminUser, adminLevel, adminCan } = (() => {
   const ROLES = ${JSON.stringify(roles)}, LEVELS = ${JSON.stringify(levels)};
   const rank = (l) => l === "full" ? 3 : l === "edit" ? 2 : l === "read" ? 1 : 0;
   const adminUser = (request) => { const k = ${key}; const r = typeof k === "string" && Object.prototype.hasOwnProperty.call(ROLES, k) ? ROLES[k] : null;

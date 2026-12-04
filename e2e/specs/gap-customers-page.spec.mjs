@@ -11,7 +11,7 @@
 // Three branches can't be reached on a shared install (a list with no customer at all, a list the server couldn't
 // send, an answer that arrives after a newer one): for those alone the listCustomers answer is replaced in the browser.
 import crypto from "node:crypto";
-import { test, expect, openAdmin, uniq, slug, waitIdle, toast, ADMIN, apiContext, callApi } from "../fixtures.mjs";
+import { voidOrderApi, test, expect, openAdmin, uniq, slug, waitIdle, toast, ADMIN, apiContext, callApi } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -557,7 +557,7 @@ test("a voided order stays on the customer's list, greyed and tagged Voided, out
     items: [{ productId: shop.products[0].productId, qty: 1 }], paymentMethod: "Check", customerName: "Vic " + t, contact: email })).orderId;
   const kept = await sale();
   const voided = await sale();
-  await api("voidOrder", { orderId: voided, reason: "Example void" });
+  await voidOrderApi(api, voided, "Example void");
 
   await openCustomer(page, id);
   await expect(total(page, "Orders").locator("b")).toHaveText("1");

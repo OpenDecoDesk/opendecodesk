@@ -76,6 +76,8 @@ const ordersJs = read("functions/api/orders.js");
     strip(read("functions/_lib/setupStatus.js")) + "\n" + strip(read("functions/_lib/vendorCredentials.js")) + "\n" + strip(read("functions/_lib/smtp.js")) + "\n" +
     strip(read("functions/_lib/email.js")) + "\n" + strip(ordersJs) + "\nreturn onRequestPost;")(A.hits);
   const call = async (body, cookie) => {
+    // A void sends the proof the password check issues for that order and session (test230 checks the check).
+    if (body.action === "voidOrder" || body.action === "deleteOrder") body = { ...body, confirm: await A.lib.signActionConfirm(A.env, A.user("olive@example.com").id, cookie, "void:" + body.orderId) };
     const waits = [];
     const res = await post({ request: request("/api/orders", body, { cookie }), env: A.env, waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})) });
     await Promise.all(waits);

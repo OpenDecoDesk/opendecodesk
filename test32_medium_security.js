@@ -204,7 +204,9 @@ const SAME = { Origin: ADMIN, "CF-Connecting-IP": "203.0.113.7" };
     console.log("Audit records actor + IP:", !!a && a.actor === "owner@myshop.com" && a.ip === "203.0.113.7");
 
     console.log("\n=== Audit: order.voided keeps a full snapshot (items + payments) ===");
-    res = await O.onRequestPost(ctx({ action: "voidOrder", orderId: "ORD-1", reason: "duplicate" }));
+    // The proof the password check issues for this order and session (adminAuth.js; test230 checks the refusals).
+    const confirm = await load("functions/_lib/adminAuth.js", ["signActionConfirm"]).signActionConfirm({ PROXY_ADMIN_PASSPHRASE: "pw-long-enough-pass" }, 1, token, "void:ORD-1");
+    res = await O.onRequestPost(ctx({ action: "voidOrder", orderId: "ORD-1", reason: "duplicate", confirm }));
     const d = audits.find(x => x.action === "order.voided");
     console.log("Snapshot includes line items and payments:", !!d && Array.isArray(d.detail.items) && d.detail.items.length === 1 && Array.isArray(d.detail.payments));
 
@@ -215,7 +217,7 @@ const SAME = { Origin: ADMIN, "CF-Connecting-IP": "203.0.113.7" };
 
     console.log("\n=== Audit write fails → destructive action is REFUSED, nothing deleted ===");
     auditFails = true; deleted = { order: 0, payment: 0 };
-    const r1 = await O.onRequestPost(ctx({ action: "deleteOrder", orderId: "ORD-1" }));
+    const r1 = await O.onRequestPost(ctx({ action: "deleteOrder", orderId: "ORD-1", confirm }));
     const r2 = await O.onRequestPost(ctx({ action: "deletePayment", paymentId: 7 }));
     console.log("voidOrder (legacy deleteOrder name) → 503, order NOT voided:", r1.status === 503 && deleted.order === 0);
     console.log("voidPayment (legacy deletePayment name) → 503, payment NOT voided:", r2.status === 503 && deleted.payment === 0);

@@ -61,6 +61,9 @@ export function privateHost_(hostname) {
     if (g.slice(0, 6).every(x => x === 0)) return true;                // ::, ::1 and the old IPv4-compatible ::a.b.c.d
     if (g.slice(0, 5).every(x => x === 0) && g[5] === 0xffff) return privateV4_(v4());   // ::ffff:a.b.c.d (IPv4-mapped)
     if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every(x => x === 0)) return privateV4_(v4());   // 64:ff9b::a.b.c.d (NAT64)
+    if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;   // 64:ff9b:1::/48 NAT64 for a network's own use
+    if (g.slice(0, 4).every(x => x === 0) && g[4] === 0xffff && g[5] === 0) return privateV4_(v4());   // ::ffff:0:a.b.c.d (IPv4-translated)
+    if (g[0] === 0x2002) return privateV4_(((g[1] << 16) >>> 0) + g[2]);   // 2002:abcd:efgh:: (6to4: the IPv4 address is inside)
     if ((g[0] & 0xfe00) === 0xfc00) return true;                       // fc00::/7 unique local
     if ((g[0] & 0xffc0) === 0xfe80) return true;                       // fe80::/10 link-local
     if ((g[0] & 0xffc0) === 0xfec0) return true;                       // fec0::/10 the old site-local

@@ -70,6 +70,12 @@ async function openServer(dataDir, { timeoutMs = 120000, quiet = !process.env.PE
       }
       return r.body;
     },
+    // Voiding an order: the password check first (as the page asks it), for the proof voidOrder takes.
+    async voidOrder(orderId, body) {
+      const v = await call("/api/admin-session", { verify: true, email: OWNER.email, key: OWNER.pass, confirmFor: "void:" + orderId });
+      if (!v.body || !v.body.confirm) throw new Error("Password check failed: " + v.status + " " + JSON.stringify(v.body));
+      return this.must(Object.assign({ action: "voidOrder", orderId, confirm: v.body.confirm }, body));
+    },
     sqlitePath: () => sqlitePath(dataDir),
     async stop() { await s.stop(); },
   };

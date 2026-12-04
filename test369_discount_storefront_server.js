@@ -221,9 +221,9 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   ok("a code past its expiry: \"This code has expired.\"", await msg({ code: "OLDCODE", items: mugs }) === "400 This code has expired.");
   r = await check({ code: "LASTDAY", items: mugs });
   ok("…while one that expires today (the business's own day) still works", r.status === 200 && r.body.code === "LASTDAY");
-  ok("one person's code with no email typed yet: \"Enter your email address first — this code is for one person.\"",
-    await msg({ code: "PATONLY", items: mugs }) === "400 Enter your email address first — this code is for one person." &&
-    await msg({ code: "PATONLY", email: "   ", items: mugs }) === "400 Enter your email address first — this code is for one person.");
+  ok("one person's code with no email typed yet reads like an unknown code",
+    await msg({ code: "PATONLY", items: mugs }) === "400 This code isn't valid. If it was sent to you, check the email address is the one it was sent to." &&
+    await msg({ code: "PATONLY", email: "   ", items: mugs }) === "400 This code isn't valid. If it was sent to you, check the email address is the one it was sent to.");
   r = await check({ code: "PATONLY", email: "sam@example.com", items: mugs });
   ok("…with another email: the same sentence as an unknown code, and the code's own address appears nowhere in the answer",
     r.status === 400 && r.body.message === INVALID_EMAIL && !/pat@/.test(JSON.stringify(r.body)) && keys(r.body) === "message,status");
@@ -231,7 +231,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   ok("…with its own email (any case, spaces around): it works, and still says nothing of who it is for",
     r.status === 200 && r.body.discount === 5 && keys(r.body) === "code,combined,discount,freeShipping,label,status" && !/pat@/i.test(JSON.stringify(r.body)));
   r = await check({ code: "PATONLY", email: "x".repeat(300) + "@example.com", items: mugs });
-  ok("an email longer than an address can be counts as none typed: not this person's code (\"Enter your email address first …\")", r.status === 400 && r.body.message === "Enter your email address first — this code is for one person.");
+  ok("an email longer than an address can be counts as none typed: not this person's code (read as unknown)", r.status === 400 && r.body.message === "This code isn't valid. If it was sent to you, check the email address is the one it was sent to.");
 
   console.log("\n=== An order with a code: tax inside the prices ===");
   await S.setSalesTaxSettings(d1, { rateBps: 600, jurisdiction: "OH", taxMode: "inclusive" });

@@ -1658,6 +1658,22 @@ export async function sendNet30ConfirmEmail(env, args) {
   return send_(env, await buildNet30ConfirmEmail(env, args));
 }
 
+// The 6-digit code a personal discount code asks for at checkout (orders.js checkDiscountCode).
+export async function sendDiscountEmailCode(env, { to, code, digits, orgName }) {
+  const subject = `Your code to use discount ${code}: ${digits}`;
+  const lead = `Someone is checking out${orgName ? " at " + orgName : ""} with your email address and discount code ${code}. To apply it, type this number at checkout:`;
+  const ignore = "It works for about 10 minutes. If this wasn't you, you can ignore this email — without the number the discount isn't applied.";
+  const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto">
+    <h2 style="color:#1d4ed8">Your discount code check</h2>
+    <p>${escHtml(lead)}</p>
+    <p style="font-size:30px;font-weight:bold;letter-spacing:6px;text-align:center">${escHtml(digits)}</p>
+    <p style="font-size:14px">${escHtml(ignore)}</p>
+    %%FOOTER_HTML%%
+  </div>`;
+  const text = `${lead}\n\n${digits}\n\n${ignore}\n\n%%FOOTER_TEXT%%`;
+  return send_(env, { to, subject, html, text, noBcc: true });
+}
+
 // Sent to customer with a Stripe link to pay for shipping separately.
 export async function sendShippingPaymentEmail(env, { customerName, customerEmail, orderId, shippingCost, shippingMethod, paymentUrl, customBody }) {
   const subject = `Shipping payment for order ${orderId}`;

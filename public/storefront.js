@@ -2499,11 +2499,17 @@ let discountMsg_ = "";         // the server's refusal (or a note), shown under 
 let discountBusy_ = false, discountTimer_ = null, discountSeq_ = 0;
 let discountAdding_ = false;   // more than one code allowed: the box for another code is open
 const DISCOUNT_MAX_CODES_ = 5;
+// One person's code also takes the number emailed to that address (the server answers { status: "verify" }):
+// discountVerify_ is the code waiting for it; typing it back earns a proof that goes with later checks and the order.
+let discountVerify_ = null;    // null, or the code (as typed) waiting for its emailed number
+let discountNumber_ = "";      // what's typed in the number box
+let discountProofs_ = [];
 function discountBoxOn_(org){ return !!(org && org.discountCodes === true && featureOn_("discounts") && !org.preview); }
 function discountMulti_(org){ return !!(org && org.discountRules && org.discountRules.multiple === true); }
 // Takes the codes off (not the gift cards: those are a payment, kept when a code comes off).
 function discountClear_(){
   discountApplied_ = null; discountInput_ = ""; discountMsg_ = ""; discountBusy_ = false; discountAdding_ = false; discountSeq_++;
+  discountVerify_ = null; discountNumber_ = "";
   if(discountTimer_){ clearTimeout(discountTimer_); discountTimer_ = null; }
 }
 // Everything the checkout holds beyond the cart: the codes and the gift cards (a placed order, another shop).
@@ -2522,19 +2528,24 @@ function discountNow_(subtotal){
 function discountFreeShipping_(){ return !!discountApplied_ && discountApplied_.some(e => e.freeShipping); }
 function discountCodesOf_(pred){ return (discountApplied_ || []).filter(pred || (() => true)).map(e => e.code).join(", "); }
 // A refusal that's about the email address (a code for one person): typing another address makes it stale.
-function discountMsgAboutEmail_(m){ return /check the email address|Enter your email address first/i.test(String(m || "")); }
+function discountMsgAboutEmail_(m){ return /check the email address|emailed (a 6-digit number|a number)/i.test(String(m || "")); }
 function discountMsgEl_(text){
   discountMsg_ = text || "";
   const el = document.getElementById("discountMsg");
   if(el){ el.textContent = discountMsg_; el.hidden = !discountMsg_; }
 }
-async function askDiscountCode_(code, others){
+async function askDiscountCode_(code, others, emailCode){
   const contactEl = document.getElementById("custContact");
   const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "checkDiscountCode", orgId: currentOrg.orgId, code, others: others || [],
-      email: contactEl ? contactEl.value.trim() : "", items: cart.map(({ cdPreviews, ...line }) => line) }) });
+      email: contactEl ? contactEl.value.trim() : "", items: cart.map(({ cdPreviews, ...line }) => line),
+      ...(discountProofs_.length ? { discountProofs: discountProofs_ } : {}), ...(emailCode ? { emailCode } : {}) }) });
   const data = await res.json().catch(() => null);
-  if(res.ok && data && data.status === "ok") return { ok: true, data };
+  if(res.ok && data && data.status === "ok"){
+    if(data.emailProof) discountProofs_ = discountProofs_.concat(String(data.emailProof)).slice(-10);
+    return { ok: true, data };
+  }
+  if(res.ok && data && data.status === "verify") return { ok: false, verify: true, message: String(data.message || "Type the number we emailed you.") };
   if(shopRelockIf_(res, data)) return { ok: false, message: String(data.message || "This shop needs its access code.") };
   // A refusal the customer can act on comes back as the server's own sentence; anything else is a passing failure.
   if(res.status === 429) return { ok: false, message: "Too many tries — please wait a minute and try again." };
@@ -2579,7 +2590,7 @@ function discountApplyCombined_(list, d){
   }
   return list;
 }
-async function applyDiscountCode_(){
+async function applyDiscountCode_(emailCode){
   const code = discountInput_.trim();
   if(!code){ discountMsgEl_("Enter a discount code."); return; }
   if(!cart.length) return;
@@ -2590,7 +2601,7 @@ async function applyDiscountCode_(){
   discountBusy_ = true; discountMsg_ = "";
   renderTicket(currentOrg, currentOrgId);
   let r;
-  try{ r = await askDiscountCode_(code, list.map(e => e.code)); }
+  try{ r = await askDiscountCode_(code, list.map(e => e.code), emailCode); }
   catch(_){ r = { ok: false, failed: true, message: "We couldn't check that code — check your connection and try again." }; }
   if(seq !== discountSeq_) return;   // removed, or asked again, meanwhile
   discountBusy_ = false;
@@ -2601,8 +2612,14 @@ async function applyDiscountCode_(){
     discountInput_ = discountMulti_(currentOrg) ? "" : entry.code;
     discountAdding_ = false;
     discountMsg_ = "";
-  } else discountMsg_ = r.message;
+    discountVerify_ = null; discountNumber_ = "";
+  } else {
+    discountMsg_ = r.message;
+    if(r.verify){ discountVerify_ = code; discountNumber_ = ""; discountAdding_ = true; }
+    else if(!emailCode) discountVerify_ = null;   // a wrong-number limit or a lost connection keeps the box
+  }
   renderTicket(currentOrg, currentOrgId);
+  if(r.verify){ const f = document.getElementById("discountNumberInput"); if(f) f.focus(); }
   announceStatus(r.ok ? entry.code + " applied: " + (entry.label || "discount") + ". " : discountMsg_);
 }
 // × on one code (with several allowed) or Remove (the one code). Taking one off changes the others' shares (percent codes
@@ -2647,6 +2664,7 @@ async function recheckDiscountCode_(){
     if(seq !== discountSeq_ || discountApplied_ !== applied) return;
     if(r.ok){ kept.push(Object.assign(discountEntryFrom_(r.data, e.code, sig), { label: String(r.data.label || e.label) })); lastAnswer = r.data; }
     else if(r.failed) kept.push(Object.assign({}, e, { sig }));   // no answer: keep it — the order is checked anyway
+    else if(r.verify){ discountVerify_ = e.code; discountInput_ = e.code; discountNumber_ = ""; discountAdding_ = true; notes.push(e.code + ": " + r.message); }
     else notes.push(e.code + " no longer applies: " + r.message);
   }
   const next = discountApplyCombined_(kept, lastAnswer);
@@ -2765,6 +2783,24 @@ function marketingBoxHtml_(org){
         <span class="marketing-optin-note">We'll never sell your information or share it with anyone else. You can unsubscribe from any email.</span></span>
       </label>`;
 }
+// The number box under a personal code, while it waits for the number emailed to the address.
+function discountVerifyHtml_(){
+  if(!discountVerify_) return "";
+  return `<label class="shipping-section-label" for="discountNumberInput">Number from your email</label>
+      <div class="discount-row">
+        <input type="text" id="discountNumberInput" class="shipping-zip-input discount-input" maxlength="9" inputmode="numeric" autocomplete="one-time-code"
+          value="${escapeHtml(discountNumber_)}" aria-describedby="discountMsg">
+        <button type="button" class="discount-btn" data-action="discount-verify"${discountBusy_ ? " disabled" : ""}>${discountBusy_ ? "Checking…" : "Confirm"}</button>
+      </div>`;
+}
+// Confirm: the code again, with the number typed.
+function verifyDiscountCode_(){
+  if(!discountVerify_) return;
+  const n = discountNumber_.replace(/\s+/g, "");
+  if(!/^\d{6}$/.test(n)){ discountMsgEl_("Type the 6-digit number from the email."); return; }
+  discountInput_ = discountVerify_;
+  applyDiscountCode_(n);
+}
 // The box, above the totals: the code field with Apply, or (once applied) the code, its label and Remove. With several
 // codes allowed: each applied code with its ×, and "Add another code" (up to DISCOUNT_MAX_CODES_) that opens the field.
 function discountSectionHtml_(org){
@@ -2782,6 +2818,7 @@ function discountSectionHtml_(org){
           : `<button type="button" class="discount-btn" data-action="discount-apply"${discountBusy_ ? " disabled" : ""}>${discountBusy_ ? "Checking…" : "Apply"}</button>`}
       </div>
       <div class="discount-on" id="discountOn"${a ? "" : " hidden"}>${a ? escapeHtml(a.code + (a.label ? " — " + a.label : "")) : ""}</div>
+      ${discountVerifyHtml_()}
       <div class="discount-msg" id="discountMsg" aria-live="polite"${discountMsg_ ? "" : " hidden"}>${escapeHtml(discountMsg_)}</div>
     </div>`;
   }
@@ -2800,6 +2837,7 @@ function discountSectionHtml_(org){
         <button type="button" class="discount-btn" data-action="discount-apply"${discountBusy_ ? " disabled" : ""}>${discountBusy_ ? "Checking…" : "Apply"}</button>
       </div>`
       : list.length < DISCOUNT_MAX_CODES_ ? `<button type="button" class="discount-link" data-action="discount-add">Add another code</button>` : ""}
+      ${discountVerifyHtml_()}
       <div class="discount-msg" id="discountMsg" aria-live="polite"${discountMsg_ ? "" : " hidden"}>${escapeHtml(discountMsg_)}</div>
     </div>`;
 }
@@ -3033,6 +3071,7 @@ document.addEventListener("click", (e)=>{
   else if(a === "dismiss-unpaid"){ unpaidCardNotice = null; writePendingCard_(currentOrgId, null); const b = document.getElementById("unpaidBar"); if(b) b.remove(); }
   else if(a === "place-order") placeOrder(btn.dataset.org);
   else if(a === "discount-apply") applyDiscountCode_();
+  else if(a === "discount-verify") verifyDiscountCode_();
   else if(a === "discount-remove") removeDiscountCode_(btn.dataset.code);
   else if(a === "discount-add"){ discountAdding_ = true; renderTicket(currentOrg, currentOrgId); const f = document.getElementById("discountCodeInput"); if(f) f.focus(); }
   else if(a === "gift-open"){ giftOpen_ = true; renderTicket(currentOrg, currentOrgId); const f = document.getElementById("giftCardInput"); if(f) f.focus(); }
@@ -3052,6 +3091,7 @@ document.addEventListener("click", (e)=>{
 
 document.addEventListener("keydown", (e)=>{
   if(e.key === "Enter" && e.target && e.target.id === "discountCodeInput" && !e.target.readOnly && !discountBusy_){ e.preventDefault(); applyDiscountCode_(); }
+  if(e.key === "Enter" && e.target && e.target.id === "discountNumberInput" && !discountBusy_){ e.preventDefault(); verifyDiscountCode_(); }
   if(e.key === "Enter" && e.target && e.target.id === "giftCardInput" && !giftBusy_){ e.preventDefault(); if(giftChecked_) applyGiftCard_(); else checkGiftCard_(); }
 });
 
@@ -3103,6 +3143,7 @@ document.addEventListener("change", (e)=>{
 
 document.addEventListener("input", (e)=>{
   if(e.target.id === "discountCodeInput"){ discountInput_ = e.target.value; if(discountMsg_) discountMsgEl_(""); return; }
+  if(e.target.id === "discountNumberInput"){ discountNumber_ = e.target.value; if(discountMsg_) discountMsgEl_(""); return; }
   if(e.target.id === "giftCardInput"){
     giftInput_ = e.target.value; if(giftMsg_) giftMsgEl_("");
     // Another number than the one checked: back to Check (in place, so the customer keeps typing).
@@ -3999,6 +4040,7 @@ async function placeOrder(orgId){
     // uses. One code goes as `discountCode` (as ever), more than one as the list `discountCodes`.
     ...(discountCodeList.length === 1 ? { discountCode, discount: discountNow_(cartSubtotal) } : {}),
     ...(discountCodeList.length > 1 ? { discountCodes: discountCodeList, discount: discountNow_(cartSubtotal) } : {}),
+    ...(discountCodeList.length && discountProofs_.length ? { discountProofs: discountProofs_ } : {}),
     // Gift cards (migrations/0120): number and the amount the page showed it paying (dollars).
     ...(giftPlanNow.length ? { giftCards: giftPlanNow.map(p => ({ code: p.card.code, amount: p.take })) } : {}),
     // Shop news and discounts (migrations/0117): only sent when the box was shown.

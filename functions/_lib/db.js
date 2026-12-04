@@ -15799,7 +15799,24 @@ export async function expireCheckoutSession(env, orderId) {
 // money on a paid order) }.
 // Returns { url, sessionId, reused } or { error: "paid" | "unknown" | "stripe", message }.
 export const CHECKOUT_LINK_SECONDS = 23 * 60 * 60;
-export async function createCheckoutSession(env, p) {
+// Looking at the last page and making the next one is one request's job at a time for an order: two arriving together
+// would both find no page and both make one, and both could be paid. A short lock in rate_limits (it lapses by itself if
+// a request dies holding it; the table's sweep removes it). A database that can't take it never stops a payment: the
+// webhook still flags a second one for the owner.
+const CHECKOUT_LOCK_SECONDS = 45, CHECKOUT_LOCK_TRIES = 40, CHECKOUT_LOCK_WAIT_MS = 250;
+async function lockCheckout_(db, orderId) {
+  const key = "lock:checkout:" + orderId, now = Math.floor(Date.now() / 1000);
+  try {
+    const r = await db.prepare("INSERT INTO rate_limits (key, count, expiresAt) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET expiresAt = excluded.expiresAt WHERE rate_limits.expiresAt <= ?")
+      .bind(key, now + CHECKOUT_LOCK_SECONDS, now).run();
+    if (r && r.meta && Number(r.meta.changes) === 0) return null;   // someone else holds it
+  } catch (e) { console.error("Could not take the card page lock for", orderId, e); return async () => {}; }
+  return async () => {
+    try { await db.prepare("DELETE FROM rate_limits WHERE key = ?").bind(key).run(); }
+    catch (e) { console.error("Could not give back the card page lock for", orderId, e); }
+  };
+}
+async function createCheckoutSession_(env, p) {
   const orderId = String(p.orderId);
   const amountCents = Math.max(0, Math.round(Number(p.amountCents) || 0));
   const paid = () => ({ error: "paid", message: "A card payment for this order has just gone through — it can take a minute to show. Please don't pay again." });
@@ -15853,6 +15870,15 @@ export async function createCheckoutSession(env, p) {
   try { if (session.id) await saveCheckoutSession(env.DB, orderId, session.id, amountCents, new Date(expiresAt * 1000).toISOString()); }
   catch (e) { console.error("Could not remember the card page for", orderId, e); }
   return { url: session.url, sessionId: session.id || "", reused: false };
+}
+export async function createCheckoutSession(env, p) {
+  if (!(env && env.DB)) return createCheckoutSession_(env, p);
+  for (let i = 0; i < CHECKOUT_LOCK_TRIES; i++) {
+    const unlock = await lockCheckout_(env.DB, String(p.orderId));
+    if (unlock) { try { return await createCheckoutSession_(env, p); } finally { await unlock(); } }
+    await new Promise((r) => setTimeout(r, CHECKOUT_LOCK_WAIT_MS));
+  }
+  return { error: "unknown", message: "A card payment page for this order is being made right now. Please try again in a minute." };
 }
 
 export async function getOrderTotal(db, orderId) {

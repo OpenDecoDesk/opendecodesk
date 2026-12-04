@@ -4,6 +4,10 @@ const os = require("os");
 const { spawnSync } = require("child_process");
 const { ok } = require("./testlib/check");
 
+// This file starts the runner on folders of its own. On CI it is itself run with TEST_SHARD set, which those
+// runs must not inherit: each one picks its own part, or none.
+delete process.env.TEST_SHARD;
+
 // run-tests.sh is what turns a failed check into a failed build: the tests print "description: true/false"
 // rather than throw. It used to catch only a line ending ": false", so a check whose description had no colon,
 // or one written `"desc:", a && b` (which prints a's own falsy value — 0, "", undefined, null — not false),

@@ -4,9 +4,9 @@ const { makeAuth, request, answer, read } = require("./testlib/auth-harness");
 // An address that signed in here in the last 30 days used to skip BOTH the install-wide budget and the account's
 // own: everyone behind an office's or a phone carrier's shared address — and any user, about any other user — could
 // guess at one account's password held up only by the address's own share. Now such an address still skips the
-// install-wide budget (the people who work here keep signing in while someone floods the sign-in page), and never
-// the account's: once ten sign-ins for one account have failed in 15 minutes, that account is held up from every
-// address, known or not (a Turnstile check where the keys are set, a wait where they aren't).
+// install-wide budget (the people who work here keep signing in while someone floods the sign-in page), and not
+// another account's: once ten sign-ins for one account have failed in 15 minutes, that account is held up from every
+// address that hasn't signed in to it (test504), known or not (a Turnstile check where the keys are set, a wait where they aren't).
 // The real sign-in code (testlib/auth-harness.js) with the real rate limiter on real SQL. Invented data only.
 
 let failed = 0, passed = 0;
@@ -107,7 +107,8 @@ const ok = (label, cond) => { cond ? passed++ : failed++; console.log(label + ":
   // stands in for its answer.
   ok("…the mark only stands in for the install-wide check", /const all = known \? \{ blocked: false \} : everyone;/.test(fn) &&
     /const everyone = await rateLimitReserve\(env, ADMIN_AUTH_GLOBAL_BUCKET/.test(fn));
-  ok("…and the account's budget is looked at for every address", /const acct = account \? await rateLimitReserve\(env, ADMIN_AUTH_ACCOUNT_BUCKET/.test(fn) && fn.indexOf("const acct") > fn.indexOf("const known"));
+  ok("…and the account's budget is looked at for every address, trusted only for the account it signed in to", /: await rateLimitReserve\(env, ADMIN_AUTH_ACCOUNT_BUCKET/.test(fn) &&
+    /rateLimitMarked\(env, ADMIN_KNOWN_ACCOUNT_BUCKET, request, account\)/.test(fn) && fn.indexOf("const acct") > fn.indexOf("const known"));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;

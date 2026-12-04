@@ -46,7 +46,7 @@ import { sealTotp } from "./totp.js";
 import {
   insertAdminSession, deleteAdminSession, getSettingRaw, setSettingRaw, getAdminSession, setAdminSessionPending,
   deleteAllAdminSessions, getBootstrapState, insertFirstAdmin, updateUser, replaceRecoveryCodes, deleteUserSessions,
-  recordFailedAdminLogin,
+  recordFailedAdminLogin, getUserByEmail,
 } from "./db.js";
 
 const ADMIN_AUTH_BUCKET = "admin_auth";
@@ -87,20 +87,39 @@ async function accountKey_(email){
   return e ? (await sha256Hex_("odd-signin-account:" + e)).slice(0, 32) : "";
 }
 // An address that signed in here (a right password) in the last 30 days is let past a spent install-wide budget
-// without a check: the people who work here keep signing in while someone else floods the sign-in page. It is NOT
-// let past an account's own budget: the mark belongs to the address, not to an account, so everyone behind an
-// office's or a phone carrier's shared address would otherwise guess at any account without that limit.
+// without a check: the people who work here keep signing in while someone else floods the sign-in page. That mark
+// alone does NOT touch an account's own budget: everyone behind an office's or a phone carrier's shared address
+// would otherwise guess at any account without that limit. An address that signed in to THIS account in those 30
+// days is counted for it separately — the same number of failures, its own counter — so a stranger who knows the
+// email can't lock its owner out from where they usually are.
 const ADMIN_KNOWN_BUCKET = "admin_known";
+const ADMIN_KNOWN_ACCOUNT_BUCKET = "admin_known_acct";
+const ADMIN_AUTH_TRUSTED_BUCKET = "admin_auth_trusted";
 const ADMIN_KNOWN_SECONDS = 30 * 24 * 60 * 60;
-export async function noteSignInAddress(env, request){
+// The owner adopted from before there were users has no email, and any email typed finds them (admin-session.js):
+// every such try is one account's, or a new email each time would get a fresh budget. (`~` can't start an email
+// anyone could register here.)
+const NO_EMAIL_ACCOUNT = "~owner-without-email";
+async function signInName_(env, email){
+  const typed = String(email || "").trim().toLowerCase();
+  if(!env.DB) return typed;
+  try{
+    if(typed && await getUserByEmail(env.DB, typed)) return typed;
+    if(await getUserByEmail(env.DB, "")) return NO_EMAIL_ACCOUNT;
+  }catch(e){ console.error("could not look up the account to count against:", e); }
+  return typed;
+}
+export async function noteSignInAddress(env, request, user){
   await rateLimitMark(env, ADMIN_KNOWN_BUCKET, request, ADMIN_KNOWN_SECONDS);
+  if(user) await rateLimitMark(env, ADMIN_KNOWN_ACCOUNT_BUCKET, request, ADMIN_KNOWN_SECONDS, await accountKey_(user.email || NO_EMAIL_ACCOUNT));
 }
 // The Turnstile check needs both halves: the secret to verify it, the site key for the page to show it.
 const turnstileReady_ = (env) => !!(env && env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY);
 const askForCheck_ = (env, message) => jsonResponse({ status: "error", code: "turnstile_required", siteKey: env.TURNSTILE_SITE_KEY,
   message: message || "There have been many failed sign-ins on this site just now. Complete the check to go on." }, 429);
 // Before checking a credential sent without a session (/api/admin-session): this address's share (refused past
-// it), then the whole budget — unless the address signed in here lately — and, from every address, this account's.
+// it), then the whole budget — unless the address signed in here lately — and this account's (counted apart for an
+// address that signed in to it lately).
 // Past either, a Turnstile check (`turnstileToken`) is needed instead; a site without Turnstile keys refuses as before.
 // Returns null, or the answer to send back.
 // Each budget is spent FIRST, one slot each, in one atomic step per counter (rateLimitReserve): checking first and
@@ -121,8 +140,11 @@ export async function signInBudgetBlocked(env, request, { email = "", turnstileT
     const everyone = await rateLimitReserve(env, ADMIN_AUTH_GLOBAL_BUCKET, null, adminAuthGlobalLimit(env), ADMIN_AUTH_GLOBAL_WINDOW);
     taken.push(everyone);
     const all = known ? { blocked: false } : everyone;
-    const account = await accountKey_(email);
-    const acct = account ? await rateLimitReserve(env, ADMIN_AUTH_ACCOUNT_BUCKET, "acct:" + account, adminAuthAccountLimit(env), ADMIN_AUTH_GLOBAL_WINDOW) : { blocked: false };
+    const account = await accountKey_(await signInName_(env, email));
+    const trusted = !!account && await rateLimitMarked(env, ADMIN_KNOWN_ACCOUNT_BUCKET, request, account);
+    const acct = !account ? { blocked: false }
+      : trusted ? await rateLimitReserve(env, ADMIN_AUTH_TRUSTED_BUCKET, request, adminAuthAccountLimit(env), ADMIN_AUTH_GLOBAL_WINDOW, account)
+      : await rateLimitReserve(env, ADMIN_AUTH_ACCOUNT_BUCKET, "acct:" + account, adminAuthAccountLimit(env), ADMIN_AUTH_GLOBAL_WINDOW);
     if(account) taken.push(acct);
     let refused = null;
     if(all.blocked || acct.blocked){

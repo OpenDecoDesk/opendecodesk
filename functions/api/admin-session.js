@@ -24,7 +24,7 @@
  *
  * Too many failed sign-ins (adminAuth.js signInBudgetBlocked): one address is refused past its share; past the
  * whole site's budget, or one account's, an address that hasn't signed in here in the last 30 days is asked for a
- * Turnstile check first — { status:"error", code:"turnstile_required", siteKey } (429), answered by posting again
+ * Turnstile check first (an address that signed in to that very account has its own count for it) — { status:"error", code:"turnstile_required", siteKey } (429), answered by posting again
  * with { turnstileToken } — or, on a site without Turnstile keys, refused until the window ends.
  *
  * Two-step flow:
@@ -92,7 +92,7 @@ export async function onRequestPost(context){
 
   // …this address's share of the install-wide budget of FAILED sign-ins, that budget and this account's
   // (adminAuth.js): past them, a Turnstile check. An address that signed in here lately skips the install-wide
-  // budget, never the account's. A slot of each is taken now, before anything is checked, so requests sent at the
+  // budget; one that signed in to this account is counted for it apart, up to the same number. A slot of each is taken now, before anything is checked, so requests sent at the
   // same moment can't all get past; only a wrong password or code keeps them (refuse() below). Every other answer —
   // signed in, a code still needed, Access refused, the service unavailable — gives back exactly the slots taken.
   const held = { slots: [], kept: false };
@@ -228,7 +228,7 @@ async function checkAndSignIn_(context, body, held){
   }
   // This address got in: for 30 days it isn't asked for a check when the site's failure budget is spent. Never a
   // reason to refuse the sign-in.
-  try{ await noteSignInAddress(env, request); }
+  try{ await noteSignInAddress(env, request, user); }
   catch(e){ console.error("admin-session: could not note the address:", e); }
 
   // A sign-in on admin.<root domain> (not the workers.dev address) proves the domain works: noted

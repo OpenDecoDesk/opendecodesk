@@ -154,7 +154,8 @@ function makeD1(){
       },
       run: async () => {
         if(sql.startsWith("DELETE FROM rate_limits")){ for(const [k, v] of rows) if(v.expiresAt < a[0]) rows.delete(k); }
-        return { meta: { changes: 0 } };
+        // As D1 does: a write that stored a row says so (the card page's lock reads "nothing changed" as held).
+        return { meta: { changes: sql.startsWith("INSERT INTO rate_limits") ? 1 : 0 } };
       },
     }; } }; },
   };

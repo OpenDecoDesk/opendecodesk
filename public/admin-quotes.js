@@ -1123,7 +1123,7 @@
   }
 
   // Send… / Send again…: to the customer's email (or another), with an optional message. The customer gets a link to
-  // see the quote and accept it or ask for changes. Sending fixes the prices; sending again keeps the same link.
+  // see the quote and accept it or ask for changes. Sending fixes the prices; sending again keeps the same link unless a new one is asked for.
   function showSend(d, reload) {
     const e = d.estimate, c = d.customer || {};
     const number = e.number || "Quote " + e.id;
@@ -1133,6 +1133,7 @@
         <div class="cust-note">${again ? "The customer gets the same link again." : "The customer gets a link to see the quote, and to accept it or ask for changes. From now on its prices are fixed."}</div>
         <label class="cust-field"><span>Email</span><input type="email" id="qtSendEmail" maxlength="200" autocomplete="off" value="${escapeHtml(e.sentTo || c.email || "")}" placeholder="pat@example.com"></label>
         <label class="cust-field"><span>Note to the customer (on the quote and in the email)</span><textarea id="qtSendMsg" rows="3" maxlength="3000">${escapeHtml(e.message || "")}</textarea></label>
+        ${again ? `<label class="cust-note" style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="qtSendNewLink"> <span>Make a new link — the link sent before stops working. Use it if that link went to the wrong person.</span></label>` : ""}
         <div id="qtSendLinkWrap" hidden>
           <div class="cust-note" id="qtSendLinkNote" role="status"></div>
           <label class="cust-field"><span>The quote's link</span><input type="text" id="qtSendLink" readonly></label>
@@ -1155,7 +1156,8 @@
       if (!email || !looksLikeEmail(email)) { err.textContent = "Enter the email address to send the quote to."; $("#qtSendEmail").focus(); return; }
       $("#qtSendGo").disabled = true; err.textContent = "";
       let a;
-      try { a = await adminApi_({ action: "sendEstimate", id: e.id, email, message: $("#qtSendMsg").value.trim() }); }
+      const fresh = $("#qtSendNewLink");
+      try { a = await adminApi_({ action: "sendEstimate", id: e.id, email, message: $("#qtSendMsg").value.trim(), ...(fresh && fresh.checked ? { newLink: true } : {}) }); }
       catch (ex) { err.textContent = ex.message; $("#qtSendGo").disabled = false; return; }
       if (a && a.emailSent) { close(); showToast("Quote " + number + " sent to " + (a.sentTo || email) + "."); reload(); return; }
       // Marked sent, but the email didn't go: the link is shown so it can be sent another way.

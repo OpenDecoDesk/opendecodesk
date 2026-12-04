@@ -5120,13 +5120,15 @@ async function handleOrdersPost_(context, listBefore = null) {
         const message = String(body.message == null ? "" : body.message).slice(0, 3000);
         if (message !== (est.message || "")) { const r = await setEstimateFields(env.DB, id, { message }); if (r && r.error) return jsonResponse({ status: "error", message: r.error }, 409); }
       }
-      // 32 hex characters (122 random bits), as an invoice's link has: unguessable, and kept when sent again.
-      const token = est.token || crypto.randomUUID().replace(/-/g, "").toLowerCase();
+      // 32 hex characters (122 random bits), as an invoice's link has: unguessable, and kept when sent again unless
+      // staff ask for a new link (the earlier one then stops working).
+      const newLink = body.newLink === true;
+      const token = (!newLink && est.token) || crypto.randomUUID().replace(/-/g, "").toLowerCase();
       // The tax it goes out with: getEstimate's, which is today's for a draft or a revision and, for a quote sent
       // again unchanged, what it was first sent with.
       const taxMode = (got.totals && got.totals.taxMode) || "inclusive";
       const taxRateBps = Number(got.totals && got.totals.taxRateBps) || 0;
-      const r = await markEstimateSent(env.DB, id, { sentTo: email, token, taxMode, taxRateBps });
+      const r = await markEstimateSent(env.DB, id, { sentTo: email, token, taxMode, taxRateBps, newLink });
       if (r && r.error) return jsonResponse({ status: "error", message: r.error }, 409);
       const sent = await getEstimate(env.DB, id);
       const base = org.subdomain ? `https://${org.subdomain}.${rootDomain(env)}` : new URL(request.url).origin;
@@ -5136,7 +5138,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const customerName = String((sent.customer && (sent.customer.name || sent.customer.company)) || "");
       const emailSent = !!(await sendEstimateEmail(env, { estimate: sent.estimate, items: sent.items, totals: sent.totals, orgName: org.name || "", link, message, customerName }));
       audit({ orgId: est.orgId, orderId: null, action: "estimate.sent",
-        detail: { estimateId: id, number: est.number, to: email, emailSent, total: sent.totals ? sent.totals.total : null, sendCount: Number(sent.estimate.sendCount) || 1 } });
+        detail: { estimateId: id, number: est.number, to: email, emailSent, total: sent.totals ? sent.totals.total : null, sendCount: Number(sent.estimate.sendCount) || 1, ...(newLink ? { newLink: true } : {}) } });
       return jsonResponse({ status: "ok", sentTo: email, emailSent, link });
     });
   }
@@ -10827,13 +10829,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     // the whole invoice and how to pay, and the customer can't choose delivery online.
     const desktop = isDesktopEdition(env);
     const allowDelivery = !desktop && body.allowDelivery !== false;
-    const inv = await sendOrderInvoice(env.DB, { orderId, orgId: order.orgId, sentTo: email, message: body.message, allowDelivery });
+    const newLink = body.newLink === true;
+    const inv = await sendOrderInvoice(env.DB, { orderId, orgId: order.orgId, sentTo: email, message: body.message, allowDelivery, newLink });
     const base = org.subdomain ? `https://${org.subdomain}.${rootDomain(env)}` : new URL(request.url).origin;
     const url = desktop ? "" : `${base}/?invoice=${inv.token}`;
     const emailSent = await sendInvoiceEmail(env, { order: { ...order, manualShipping: inv.deliveryChoice === "shipping-quote" },
       orgName: org.name || "", invoiceUrl: url, message: inv.message, allowDelivery });
     audit({ orgId: order.orgId, orderId, action: "order.invoice_sent",
-      detail: { to: email, emailSent: !!emailSent, balanceDue: order.balanceDue, allowDelivery, sendCount: inv.sendCount } });
+      detail: { to: email, emailSent: !!emailSent, balanceDue: order.balanceDue, allowDelivery, sendCount: inv.sendCount, ...(newLink ? { newLink: true } : {}) } });
     return jsonResponse({ status: "ok", url, emailSent: !!emailSent, sentTo: email, invoice: (await getOrderById(env.DB, orderId)).invoice });
   }
 

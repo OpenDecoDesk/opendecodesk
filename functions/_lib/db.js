@@ -13809,9 +13809,10 @@ export async function saveEstimateItems(db, id, items) {
 // Sends a quote (or sends it again): status sent, sentAt / sentTo, one more send, and the tax it goes out with
 // (taxMode / taxRateBps; worked out now when not given). Its prices are FROZEN from here: nothing reprices its lines,
 // and the order it becomes takes them as they are. The link's token is made on the first send (or `token`, when the
-// caller made one) and kept after that, so an earlier email's link still works. { ok, token, sendCount, taxMode,
+// caller made one) and kept after that, so an earlier email's link still works — unless `newLink`, which replaces it, so
+// the earlier link stops working. { ok, token, sendCount, taxMode,
 // taxRateBps } or { error } with nothing changed.
-export async function markEstimateSent(db, id, { sentTo, token, taxMode, taxRateBps } = {}) {
+export async function markEstimateSent(db, id, { sentTo, token, taxMode, taxRateBps, newLink = false } = {}) {
   const row = await estimateRow_(db, id);
   if (!row) return { error: ESTIMATE_NOT_FOUND_ };
   if (!["draft", "sent", "changes"].includes(row.status)) return { error: estimateLocked_(row) };
@@ -13824,7 +13825,7 @@ export async function markEstimateSent(db, id, { sentTo, token, taxMode, taxRate
   // 32 hex characters (122 random bits), as an invoice's: unguessable.
   const newToken = typeof token === "string" && ESTIMATE_LINK_RE_.test(token) ? token : crypto.randomUUID().replace(/-/g, "").toLowerCase();
   const now = new Date().toISOString();
-  const r = await db.prepare(`UPDATE estimates SET status = 'sent', token = COALESCE(token, ?), sentAt = ?, sentTo = ?, sendCount = sendCount + 1,
+  const r = await db.prepare(`UPDATE estimates SET status = 'sent', token = ${newLink ? "?" : "COALESCE(token, ?)"}, sentAt = ?, sentTo = ?, sendCount = sendCount + 1,
       taxMode = ?, taxRateBps = ?, updatedAt = ? WHERE id = ? AND status IN ('draft', 'sent', 'changes')`)
     .bind(newToken, now, String(sentTo == null ? "" : sentTo).trim().slice(0, 200), tax.taxMode, tax.taxRateBps, now, row.id).run();
   if (!(r && r.meta && Number(r.meta.changes) > 0)) return { error: "This quote was answered or cancelled meanwhile. Reload it to see where it stands." };
@@ -16307,7 +16308,8 @@ export async function approvePendingDesignVerifications(db, orderId, respondedAt
 
 // ---- Order invoices (migrations/0053) — a link the customer opens to choose delivery and pay ----
 // One row per order; the token is the credential (the emailed link is /?invoice=<token>). Sending
-// again keeps the token, so an earlier email's link keeps working, and renews the 60 days.
+// again keeps the token, so an earlier email's link keeps working, and renews the 60 days — unless staff ask for a new
+// link (`newLink`), which replaces the token, so a link that got out stops working.
 export const INVOICE_LINK_TTL_DAYS = 60;
 const parseInvoice_ = (r) => r ? ({ token: r.token, orderId: r.orderId, orgId: r.orgId, sentTo: r.sentTo || "", message: r.message || "",
   allowDelivery: !!Number(r.allowDelivery), sentAt: r.sentAt || "", sendCount: Number(r.sendCount) || 1,
@@ -16324,13 +16326,14 @@ export async function getOrderInvoiceByOrder(db, orderId) {
 }
 // Creates the order's invoice, or — if it has one — updates who it went to, the note and whether
 // delivery can be chosen, counts the send and renews it. Returns the row (with its token).
-export async function sendOrderInvoice(db, { orderId, orgId, sentTo, message, allowDelivery }) {
+export async function sendOrderInvoice(db, { orderId, orgId, sentTo, message, allowDelivery, newLink = false }) {
   const now = new Date().toISOString();
   const msg = String(message || "").slice(0, 3000), to = String(sentTo || "").slice(0, 200);
   const existing = await getOrderInvoiceByOrder(db, orderId);
   if (existing) {
-    await db.prepare("UPDATE order_invoices SET sentTo=?, message=?, allowDelivery=?, sentAt=?, sendCount=sendCount+1 WHERE orderId=?")
-      .bind(to, msg, allowDelivery === false ? 0 : 1, now, orderId).run();
+    const token = newLink ? crypto.randomUUID().replace(/-/g, "").toLowerCase() : existing.token;
+    await db.prepare("UPDATE order_invoices SET token=?, sentTo=?, message=?, allowDelivery=?, sentAt=?, sendCount=sendCount+1 WHERE orderId=?")
+      .bind(token, to, msg, allowDelivery === false ? 0 : 1, now, orderId).run();
   } else {
     // 32 hex characters (122 random bits) — unguessable, like the design-verification tokens.
     const token = crypto.randomUUID().replace(/-/g, "").toLowerCase();

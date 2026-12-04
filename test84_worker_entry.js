@@ -57,6 +57,11 @@ const path = require("path");
     w.ROUTES["image-proxy"] = saved;
     console.log("HEAD is served by the GET handler:", hr.status === 200);
     console.log("an API answer says not to guess its type or keep it:", hr.headers.get("X-Content-Type-Options") === "nosniff" && hr.headers.get("Cache-Control") === "no-store");
+    w.ROUTES["image-proxy"] = { onRequestPost: async () => new Response("saved") };
+    const pr = await w.handleRequest(req("/api/image-proxy", "POST"), {}, ctx());
+    w.ROUTES["image-proxy"] = saved;
+    // Marked no-store, a POST answer the page never reads (signing out) would leave its request open in the browser.
+    console.log("a POST answer has nosniff and no cache header of the Worker's own:", pr.headers.get("X-Content-Type-Options") === "nosniff" && !pr.headers.has("Cache-Control"));
     w.ROUTES["image-proxy"] = { onRequestGet: async () => new Response("kept", { headers: { "Cache-Control": "private, max-age=300", "Content-Type": "image/png" } }) };
     const kept = await w.handleRequest(req("/api/image-proxy"), {}, ctx());
     w.ROUTES["image-proxy"] = saved;

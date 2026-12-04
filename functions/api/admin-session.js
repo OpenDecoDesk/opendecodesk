@@ -49,7 +49,7 @@ import {
   sessionCookieHeader, clearSessionCookieHeader, SESSION_COOKIE, SESSION_TTL_SEC, readSessionCookie,
   bootstrapState, rememberSecret, verifyUserPassword, pendingFor, revokeAllSessions, weakSetupPassword,
   looksLikeRecoveryCode, spendRecoveryCode, revokeUserSessionsFor, sessionUserId,
-  signInBudgetBlocked, releaseSignInSlots, noteSignInAddress,
+  signInBudgetBlocked, releaseSignInSlots, noteSignInAddress, signActionConfirm, CONFIRM_FOR_RE,
 } from "../_lib/adminAuth.js";
 import { accessEnabled, verifyAccess } from "../_lib/access.js";
 import { verifyTOTP, sealTotp, openTotp, totpIsSealed } from "../_lib/totp.js";
@@ -185,7 +185,10 @@ async function checkAndSignIn_(context, body, held){
     catch(e){ return unavailable("could not read the session", e); }
     if(current == null) return jsonResponse({status:"error", code:"no_session", message:"Your session ended — sign in again."}, 401);
     if(!user || user.id !== current) return refuse("passphrase");
-    const res = jsonResponse({status:"ok", verified:true});
+    // For a step the server itself checks (voidOrder), the proof it will ask for (adminAuth.js signActionConfirm).
+    const confirmFor = String(body.confirmFor || "");
+    const res = jsonResponse({status:"ok", verified:true,
+      ...(CONFIRM_FOR_RE.test(confirmFor) ? { confirm: await signActionConfirm(env, current, readSessionCookie(request, env), confirmFor) } : {})});
     res.headers.set("Cache-Control", "no-store");
     return res;
   }

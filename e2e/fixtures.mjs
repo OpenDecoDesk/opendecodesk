@@ -117,6 +117,13 @@ export async function callApi(ctx, action, body = {}, opts = {}) {
   return opts.withStatus ? { status: res.status(), data } : data;
 }
 
+// Voiding an order through the API: the owner's password check first, as the page asks it, for the proof voidOrder takes.
+export async function voidOrderApi(api, orderId, reason, role = "owner") {
+  const u = user(role);
+  const v = await api("verify", { verify: true, email: u.email, key: u.password, confirmFor: "void:" + orderId }, { path: "/api/admin-session" });
+  return api("voidOrder", { orderId, reason, confirm: v.confirm });
+}
+
 // ---- Signing in through the page ----------------------------------------------------------------------
 // Fills the sign-in window (and the two-step code window when asked). Leaves the page where the app goes.
 export async function signInThroughPage(page, { email, password, totpSecret = null, lastStep = -1 }) {

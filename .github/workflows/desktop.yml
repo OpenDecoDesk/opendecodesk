@@ -76,6 +76,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (pinned to a commit, like the other workflows)
+        with:
+          persist-credentials: false   # npm ci runs packages' own install steps: no token left for them to read
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
@@ -139,6 +141,8 @@ jobs:
           cp "built/OpenDecoDesk-windows-x64/OpenDecoDesk-$SEMVER-windows-x64.zip" release/OpenDecoDesk-Windows.zip
           cp "built/OpenDecoDesk-mac-arm64/OpenDecoDesk-$SEMVER-mac-arm64.zip" release/OpenDecoDesk-macOS-AppleSilicon.zip
           cp "built/OpenDecoDesk-mac-x64/OpenDecoDesk-$SEMVER-mac-x64.zip" release/OpenDecoDesk-macOS-Intel.zip
+          (cd release && sha256sum *.zip > SHA256SUMS.txt)   # for checking a download is the file released
+          cat release/SHA256SUMS.txt
           ls -l release
       - name: Publish the release
         env:

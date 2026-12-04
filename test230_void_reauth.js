@@ -30,6 +30,25 @@ const wait = async (f) => { for (let i = 0; i < 200 && !f(); i++) await tick(5);
   r = await verify("", "max@myshop.com", "manager password 1");
   ok("with no session it says so (code no_session), so the page signs in the ordinary way", r.status === 401 && r.body.code === "no_session");
 
+  console.log("\n=== Server: voidOrder itself takes only the proof of that check, for that order and session ===");
+  r = await verify(admin, "olive@myshop.com", "correct horse battery", { confirmFor: "void:ORD-7" });
+  const proof = r.body.confirm;
+  ok("a check that names the step answers with a proof", r.body.verified === true && typeof proof === "string");
+  ok("…a step the server doesn't know gets none", (await verify(admin, "olive@myshop.com", "correct horse battery", { confirmFor: "anything:1" })).body.confirm === undefined);
+  const confirmed = async (cookie, purpose, p) => { const req = request("/api/orders", {}, { cookie }); await A.lib.requireAdmin(A.env, { kind: "admin" }, "", req, "no", "staff"); return A.lib.actionConfirmed(A.env, req, purpose, p); };
+  ok("the proof holds for that session and order", (await confirmed(admin, "void:ORD-7", proof)) === true);
+  ok("…not for another order", (await confirmed(admin, "void:ORD-8", proof)) === false);
+  ok("…not for another person's session", (await confirmed(staff, "void:ORD-7", proof)) === false);
+  ok("…not when its time is changed, or past", (await confirmed(admin, "void:ORD-7", "9999999999." + proof.split(".")[1])) === false && (await confirmed(admin, "void:ORD-7", "1000000000." + proof.split(".")[1])) === false);
+  const direct = await A.orders({ action: "voidOrder", orderId: "ORD-NONE", reason: "x" }, admin);
+  ok("a void of an order that isn't there still says so", direct.status === 404);
+  A.d1._raw.exec("INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('shop','shop','Shop','t','t'); INSERT INTO orders (orderId, orgId, customerName, contact, placedAt) VALUES ('ORD-9','shop','Pat Example','p@example.com','2026-01-05T00:00:00Z')");
+  const bare = await A.orders({ action: "voidOrder", orderId: "ORD-9", reason: "x" }, admin);
+  ok("voidOrder without the proof is refused and the order stays", bare.status === 403 && bare.body.code === "confirm_needed" && !A.d1.q("SELECT voidedAt FROM orders WHERE orderId='ORD-9'")[0].voidedAt);
+  const good = (await verify(admin, "olive@myshop.com", "correct horse battery", { confirmFor: "void:ORD-9" })).body.confirm;
+  const done = await A.orders({ action: "voidOrder", orderId: "ORD-9", reason: "x", confirm: good }, admin);
+  ok("…and with it, the order is voided", done.status === 200 && !!A.d1.q("SELECT voidedAt FROM orders WHERE orderId='ORD-9'")[0].voidedAt);
+
   console.log("\n=== Page: Cancel or a wrong password at the check keeps the user signed in ===");
   const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
   const adminJs = read("public/admin.js"), indexHtml = storefrontPage();
@@ -74,11 +93,11 @@ const wait = async (f) => { for (let i = 0; i < 200 && !f(); i++) await tick(5);
   ok("a wrong password asks again in the same flow, saying why", /don't match/.test(d.querySelector(".admin-pass-error").textContent));
   ok("…still signed in (no sign-out request)", !calls.some(c => c.method === "DELETE") && w.eval("adminKey") === "cookie");
   ok("…the check is a verify, not a new sign-in", calls.some(c => c.url.includes("/api/admin-session") && c.body && c.body.verify === true));
-  verifyAnswer = { status: "ok", verified: true };
+  verifyAnswer = { status: "ok", verified: true, confirm: "proof-from-the-check" };
   d.getElementById("adminPassInput").value = "manager password 1";
   d.getElementById("adminPassForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
   await p;
-  ok("the right password voids the order, still with the same session", calls.some(c => c.body && c.body.action === "voidOrder" && c.body.reason === "Duplicate order") &&
+  ok("the right password voids the order, still with the same session", calls.some(c => c.body && c.body.action === "voidOrder" && c.body.reason === "Duplicate order" && c.body.confirm === "proof-from-the-check") && calls.some(c => c.body && c.body.verify === true && c.body.confirmFor === "void:ORD-7") &&
     !calls.some(c => c.method === "DELETE") && w.eval("adminKey") === "cookie");
   ok("the row button says Void…, not Delete", /data-admin-action="deleteTransaction" style="margin-top:6px;">Void…<\/button>/.test(adminJs) && /deleteTransaction\(\)\{ deleteTransaction\(this\.dataset\.org, this\.dataset\.order\); \}/.test(adminJs));
   process.exit(0);

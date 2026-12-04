@@ -1593,9 +1593,11 @@ function promptTOTPCode(){
 // signing them out first: Cancel keeps the session, and a wrong password is simply asked again. The server checks
 // the password belongs to the user of this session (POST /api/admin-session with verify). Resolves true when
 // confirmed. A session that has already ended falls back to the ordinary sign-in.
-async function adminConfirmIdentity_(heading){
+// confirmFor ("void:<orderId>"): a step the server checks too — resolves its proof, to send with the step. A sign-in
+// that was needed first doesn't count as that check, so the question follows it.
+async function adminConfirmIdentity_(heading, confirmFor){
   if(!adminKey){ adminKey = (await adminLogin()) || ""; return !!adminKey; }
-  const post = (body) => adminSessionPost_(Object.assign({ verify: true }, body));
+  const post = (body) => adminSessionPost_(Object.assign({ verify: true }, confirmFor ? { confirmFor } : {}, body));
   let error = "";
   for(let tries = 0; tries < 5; tries++){
     const key = await promptAdminPassphrase({ heading: heading || "Confirm it's you", error,
@@ -1611,12 +1613,13 @@ async function adminConfirmIdentity_(heading){
         data = await post({ email, key, totpCode: code });
       }
     }catch(e){ showToast("Couldn't reach the server.", true); return false; }
-    if(data && data.status === "ok" && data.verified) return true;
+    if(data && data.status === "ok" && data.verified) return data.confirm || true;
     if(data && data.code === "cancelled") return false;
     if(data && data.code === "no_session"){
       clearAdminAuth();
       showToast("Your session ended — sign in again.", true);
       adminKey = (await adminLogin()) || "";
+      if(adminKey && confirmFor){ error = ""; continue; }
       return !!adminKey;
     }
     error = data && data.message && data.message !== "Unauthorized" ? data.message : "That email and password don't match. Try again.";
@@ -6285,13 +6288,14 @@ async function deleteTransaction(orgId, orderId){
 
   // Step 2 — the person's own password (and code) again. The session is kept: Cancel or a wrong password never
   // signs them out.
-  if(!(await adminConfirmIdentity_("Confirm it's you to void " + orderId))) return;
+  const confirm = await adminConfirmIdentity_("Confirm it's you to void " + orderId, "void:" + orderId);
+  if(!confirm) return;
 
   // Step 3 — execute delete
   try{
     const res = await fetch("/api/orders", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({action: "voidOrder", key: adminKey, org: orgId, orderId, reason})
+      body: JSON.stringify({action: "voidOrder", key: adminKey, org: orgId, orderId, reason, confirm})
     });
     const data = await res.json();
     if(!res.ok || data.status === "error"){
@@ -11191,7 +11195,7 @@ function exportCsv(orgId){
       out += [
         adminDate_(o.placedAt),
         csvSafe(o.customerName), csvSafe(o.contact||""), csvSafe(o.orderId), csvSafe(it.name),
-        itemHasSize_(it) ?it.size:"OSFA", it.qty,
+        itemHasSize_(it) ? csvSafe(it.size) : "OSFA", it.qty,
         it.personalized ? csvSafe(it.persName||"yes") : "",
         it.lineTotal == null ? "" : Number(it.lineTotal).toFixed(2),
         it.lineTotal == null ? "" : Number(it.tax || 0).toFixed(2),

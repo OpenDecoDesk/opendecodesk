@@ -98,7 +98,7 @@ async function makeTemplateOrders(S, shops, catalogs, { perShop = 14 } = {}) {
       for (const stage of STAGES.slice(0, stagesTo)) await tryAction({ action: "setFulfillmentStage", org: orgId, orderId, stage, at: after(placedAt, day++) });
       if (kind === "complete" || kind === "refunded") await tryAction({ action: "setOrderCompleted", orderIds: [orderId], completed: true, at: after(placedAt, day++) });
       if (kind === "refunded") await tryAction({ action: "recordRefund", orderId, amount: 5, method: "cash", date: after(placedAt, day++).slice(0, 10) });
-      if (kind === "voided") await S.must({ action: "voidOrder", org: orgId, orderId, reason: "duplicate" });
+      if (kind === "voided") await S.voidOrder(orderId, { org: orgId, reason: "duplicate" });
       // An invoice and a PDF, as the owner opens them (invoices get their token row).
       if (i % 2 === 0) { await S.orders({ action: "getInvoiceDocument", org: orgId, orderId }); await S.orders({ action: "getOrderPdf", org: orgId, orderId }); }
       if (i % 5 === 0) await S.orders({ action: "updateCustomerInfo", org: orgId, orderIds: [orderId], contact: pick(r, "email") });

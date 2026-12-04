@@ -48,7 +48,7 @@ import { pendingMigrations, pendingMigrationsNote } from "../_lib/migrationCheck
 import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib/cloudflareSetup.js";
 // Service keys set from the app (Get started, phase 11): checked with each service, saved as Worker secrets, never in D1.
 import { serviceKeysStatus, saveServiceKeyValue, removeServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
-import { checkCurrentPassword } from "../_lib/adminAuth.js";
+import { checkCurrentPassword, actionConfirmed } from "../_lib/adminAuth.js";
 import { getUserById } from "../_lib/db.js";
 import { rateLimited, rateLimitResponse, rateLimitCheck, rateLimitHit } from "../_lib/rateLimit.js";
 import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessToken, shopAccessCookieHeader, shopAccessDenied, normalizeShopAccessCode,
@@ -4267,6 +4267,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     // first (or refund in Stripe) so the books show the money going back.
     if (Math.round(existing.netReceived * 100) > 0) {
       return jsonResponse({ status: "error", message: `$${existing.netReceived.toFixed(2)} was received on this order. If that payment was entered by mistake, open 💰 Payments and click Void on it, then void the order. If the customer really paid, record the refund (or refund it in Stripe) first.` }, 400);
+    }
+    // The password again, checked here and not only on the page: the proof the check issued for this order.
+    if (!(await actionConfirmed(env, request, "void:" + orderId, body.confirm))) {
+      return jsonResponse({ status: "error", code: "confirm_needed", message: "Confirm your password to void this order. If you just did, reload the page and void it again." }, 403);
     }
     // A card page still open for this order (migrations/0093) is closed first, so the customer can't pay a
     // cancelled order. One paid moments ago (its webhook not in yet) stops the void: refund it first.

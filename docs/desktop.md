@@ -73,7 +73,9 @@ A cloud install never sets `EDITION`, so none of this changes it.
 From the project's **Releases** page on GitHub (the website's download buttons point at the latest
 one): `OpenDecoDesk-Windows.zip`,
 `OpenDecoDesk-macOS-AppleSilicon.zip` or `OpenDecoDesk-macOS-Intel.zip`. Every build is also
-under its **Desktop builds** workflow run → Artifacts, named with its version, as below.
+under its **Desktop builds** workflow run → Artifacts, named with its version, as below. A release also has
+`SHA256SUMS.txt`: compare a download with its line there (`shasum -a 256 <file>` on a Mac,
+`certutil -hashfile <file> SHA256` on Windows) to know it is the file that was released.
 
 **The version** is the date of the release and that day's build number, `YYYY.MM.DD.NN`
 (`2026.11.01.01`, and `2026.11.01.02` for a second release that day; the date is UTC). The window's

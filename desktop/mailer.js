@@ -39,7 +39,7 @@ function cleanSmtpSettings(s) {
   const security = s.security === "tls" ? "tls" : "starttls";
   const from = String(s.from || "").trim();
   const user = String(s.user || "").trim() || from;
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host)) throw new Error("Enter the mail server's name, like smtp.gmail.com.");
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host) || !/\.[a-z][a-z0-9-]*$/.test(host)) throw new Error("Enter the mail server's name, like smtp.gmail.com.");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("The port is a number, usually 587 or 465.");
   if (port === 25) throw new Error("Port 25 is for servers passing mail between them, and most internet providers block it. Use 587 or 465.");
   if (!EMAIL_RE.test(from)) throw new Error("Enter the mailbox's email address.");

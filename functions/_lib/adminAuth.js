@@ -604,6 +604,28 @@ async function readSession_(env, token){
   }
 }
 
+// ---- Proof of "the password again" for a step that can't be undone (voiding an order) --------------
+// The page asks the signed-in person for their password (and code) and posts it to /api/admin-session with `verify`.
+// For a step named there (`confirmFor`, e.g. "void:<orderId>") the answer carries this proof: an expiry and an HMAC
+// over the user, this session, the step and that expiry. The endpoint doing the step takes only a proof that checks,
+// so a borrowed session can't skip the question by calling the API itself. Good for 5 minutes, for that one step.
+const CONFIRM_PROOF_TTL_SECONDS = 5 * 60;
+export const CONFIRM_FOR_RE = /^void:[A-Za-z0-9._-]{1,64}$/;
+function confirmMac_(env, userId, tokenHash, purpose, exp){
+  return hmacHex_(env.PROXY_ADMIN_PASSPHRASE, "confirm-v1:" + userId + "|" + tokenHash + "|" + purpose + "|" + exp);
+}
+export async function signActionConfirm(env, userId, sessionToken, purpose){
+  const exp = Math.floor(Date.now() / 1000) + CONFIRM_PROOF_TTL_SECONDS;
+  return exp + "." + await confirmMac_(env, userId, await sha256Hex_(sessionToken), purpose, exp);
+}
+// For a request that passed requireAdmin(): is `proof` the one for this user, session and step, still in time?
+export async function actionConfirmed(env, request, purpose, proof){
+  const me = _users.get(request);
+  const m = /^(\d{9,12})\.([0-9a-f]{64})$/.exec(typeof proof === "string" ? proof : "");
+  if(!me || !me.tokenHash || !m || Number(m[1]) < Math.floor(Date.now() / 1000)) return false;
+  return timingSafeEqual(m[2], await confirmMac_(env, me.id, me.tokenHash, purpose, Number(m[1])));
+}
+
 // The audit-log actor for a request that passed requireAdmin(): the user's email (their name
 // until they have one).
 export function adminActor(request){

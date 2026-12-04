@@ -104,6 +104,23 @@ async function stop() {
 }
 const isOurs = (u) => { try { const x = new URL(u); return x.hostname === "localhost" && server && Number(x.port) === server.port; } catch (e) { return false; } };
 
+// A window shows this program's own pages only: links to anywhere else open in the person's browser. The same for
+// every window it opens (printing, a receipt or a design file), and any window one of those opens.
+function guardNavigation(contents) {
+  // Links to anywhere else open in the person's browser, not in this window.
+  contents.setWindowOpenHandler(({ url }) => {
+    // Printing labels and packing slips opens an empty window the page writes into; a receipt or
+    // design file opens from this server.
+    if (isOurs(url) || url === "" || url === "about:blank") return { action: "allow" };
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  contents.on("will-navigate", (e, url) => {
+    if (!isOurs(url)) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); }
+  });
+  contents.on("did-create-window", (child) => guardNavigation(child.webContents));
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 860, title: "OpenDecoDesk " + VERSION,
@@ -111,17 +128,7 @@ function createWindow() {
     ...(process.platform === "darwin" ? {} : { icon: path.join(__dirname, "icons", "icon.png") }),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: !app.isPackaged },
   });
-  // Links to anywhere else open in the person's browser, not in this window.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    // Printing labels and packing slips opens an empty window the page writes into; a receipt or
-    // design file opens from this server.
-    if (isOurs(url) || url === "" || url === "about:blank") return { action: "allow" };
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (e, url) => {
-    if (!isOurs(url)) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); }
-  });
+  guardNavigation(win.webContents);
   // The title bar keeps the program's name and version: the page's own title (the business, the
   // admin page open) would otherwise replace it.
   win.on("page-title-updated", (e) => e.preventDefault());

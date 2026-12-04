@@ -262,12 +262,15 @@ test("orders from a sheet are grouped by order number, previewed, and imported",
   const tee = shop.products[0];
   const tag = slug("o").slice(-6).toUpperCase();
   const a = "A-" + tag, b = "B-" + tag, c = "C-" + tag;
+  // Recent days: the Orders page opens on the last 30, so a fixed date would drop off the list a month later.
+  const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const first = daysAgo(5), second = daysAgo(4);
   const head = ["order", "date", "customer", "email", "sku", "item", "size", "qty", "price", "shipping", "paid"];
   const file = csvFile("orders-" + tag.toLowerCase() + ".csv", [
     head,
-    [a, "2026-11-02", "Pat Example", "pat@example.test", tee.productId, "", "", "2", "20.00", "0", "yes"],
-    [a, "2026-11-02", "Pat Example", "pat@example.test", "", "Sample Sticker", "", "1", "3.00", "", "yes"],
-    [b, "2026-11-03", "Lee Example", "lee@example.test", "", "Sample Patch", "", "1", "5.00", "", "no"],
+    [a, first, "Pat Example", "pat@example.test", tee.productId, "", "", "2", "20.00", "0", "yes"],
+    [a, first, "Pat Example", "pat@example.test", "", "Sample Sticker", "", "1", "3.00", "", "yes"],
+    [b, second, "Lee Example", "lee@example.test", "", "Sample Patch", "", "1", "5.00", "", "no"],
     [c, "", "Sam Example", "sam@example.test", "", "Sample Patch", "", "1", "5.00", "", "no"],
   ]);
 

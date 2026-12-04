@@ -14,7 +14,7 @@
 import { verifyDownloadToken, featureIsOff } from "../_lib/http.js";
 import { listDownloadGrants, grantBlocked, recordDownload, getOrderById, getOrgById } from "../_lib/db.js";
 import { deliverOrderDownloads } from "../_lib/digital.js";
-import { rateLimited } from "../_lib/rateLimit.js";
+import { rateLimited, rateLimitReserve } from "../_lib/rateLimit.js";
 
 const ORDER_ID_RE = /^[A-Za-z0-9\-]{1,64}$/;
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -42,8 +42,16 @@ td,th{padding:10px;border-bottom:1px solid #eee;text-align:left;font-size:14px}a
 }
 const notFound = () => page("Link not found", `<h1>This download link doesn't work</h1><p>Check you used the whole link from your email. If it still doesn't work, reply to that email and the shop will send a new one.</p>`, { status: 404 });
 
-// How long after a counted download the same network may resume it (a Range past byte 0) without counting again.
+// How long after a counted download the same network may resume it (a Range past byte 0) without counting again, and how
+// many times: enough for a dropped connection or a download manager's pieces, not for fetching the file over and over.
 const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
+const FREE_RESUMES = 10;
+// One of the counted download's free resumes (`logId`: its row in download_log).
+async function freeResume_(env, logId) {
+  if (typeof rateLimitReserve !== "function") return true;   // the older tests' stand-ins
+  const slot = await rateLimitReserve(env, "download_resume", "log:" + logId, FREE_RESUMES, 7 * 24 * 60 * 60);
+  return !slot.blocked;
+}
 function networkOf_(request) {
   const ip = String((request.headers && request.headers.get && request.headers.get("CF-Connecting-IP")) || "");
   if (ip.includes(".")) return ip.split(".").slice(0, 3).join(".") + ".0/24";
@@ -93,13 +101,14 @@ export async function onRequestGet(context) {
   const range = request.headers && request.headers.get && request.headers.get("Range");
   const head = request.method === "HEAD";
   // A Range that doesn't start at 0 is free only as a resume: this network counted a download of this file in the
-  // last day. Otherwise it is counted like any other, so asking for "the rest" can't get around the limit.
+  // last day, and that download still has free resumes. Otherwise it is counted like any other, so asking for "the
+  // rest" can't get around the limit.
   let resumed = false;
   if (range && !head && !/^bytes=0-/.test(range)) {
     const since = new Date(Date.now() - RESUME_WINDOW_MS).toISOString();
-    const recent = await env.DB.prepare("SELECT 1 AS hit FROM download_log WHERE grantId = ? AND network = ? AND at > ? LIMIT 1")
+    const recent = await env.DB.prepare("SELECT rowid AS logId FROM download_log WHERE grantId = ? AND network = ? AND at > ? ORDER BY rowid DESC LIMIT 1")
       .bind(Number(g.id), networkOf_(request), since).first().catch(() => null);
-    resumed = !!recent;
+    resumed = !!recent && await freeResume_(env, recent.logId);
   }
   const obj = await env.DESIGNS.get(g.fileKey, range && !head ? { range: request.headers } : undefined).catch(() => null);
   if (!obj) return page("Not available", `<h1>This file is missing</h1><p>Reply to your order email and ${esc(shop)} will sort it out.</p>`, { status: 404 });

@@ -56,6 +56,11 @@ const path = require("path");
     const hr = await w.handleRequest(req("/api/image-proxy", "HEAD"), {}, ctx());
     w.ROUTES["image-proxy"] = saved;
     console.log("HEAD is served by the GET handler:", hr.status === 200);
+    console.log("an API answer says not to guess its type or keep it:", hr.headers.get("X-Content-Type-Options") === "nosniff" && hr.headers.get("Cache-Control") === "no-store");
+    w.ROUTES["image-proxy"] = { onRequestGet: async () => new Response("kept", { headers: { "Cache-Control": "private, max-age=300", "Content-Type": "image/png" } }) };
+    const kept = await w.handleRequest(req("/api/image-proxy"), {}, ctx());
+    w.ROUTES["image-proxy"] = saved;
+    console.log("…unless its handler said how long, which stays:", kept.headers.get("Cache-Control") === "private, max-age=300" && kept.headers.get("Content-Type") === "image/png" && (await kept.text()) === "kept");
   }
 
   console.log("\n=== Digest schedule: exactly one of the hourly UTC ticks runs, all year ===");

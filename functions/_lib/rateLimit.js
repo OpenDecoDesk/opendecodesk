@@ -77,13 +77,14 @@ function memCount(w){ const cur = _memCount.get(w.key); return cur ? cur.count :
 
 // `request` null = one counter for the whole install (see the *Global functions below); a string instead of a
 // request = a counter for that (an account's hashed email, say: adminAuth.js), wherever the request comes from.
-function windowInfo(bucket, request, windowSeconds){
+// `also` narrows an address's counter or mark to one thing at that address (an account, adminAuth.js).
+function windowInfo(bucket, request, windowSeconds, also){
   const span = windowSeconds || WINDOW_SECONDS;
   const nowSeconds = Math.floor(Date.now() / 1000);
   const windowIndex = Math.floor(nowSeconds / span);
   const windowEnd = (windowIndex + 1) * span;
   return {
-    key: "rl:" + bucket + ":" + (typeof request === "string" ? request : request ? clientIp(request) : "*") + ":" + windowIndex,
+    key: "rl:" + bucket + ":" + (typeof request === "string" ? request : request ? clientIp(request) : "*") + (also ? "|" + also : "") + ":" + windowIndex,
     retryAfter: Math.max(windowEnd - nowSeconds, 1),
     expiresAt: windowEnd + span, // keep one extra window, then sweep
     nowSeconds,
@@ -158,9 +159,9 @@ export async function rateLimitHit(env, bucket, request, windowSeconds){
 // a string (an account's key) or null (the whole install). The answer carries the exact key and where it was
 // counted, so the give-back hits the same window even if the clock has moved on to the next one. It neither reads
 // nor fills the per-isolate "already blocked" cache: a slot given back can bring the count under the limit again.
-export async function rateLimitReserve(env, bucket, who, limit, windowSeconds){
+export async function rateLimitReserve(env, bucket, who, limit, windowSeconds, also){
   if(!hasDb(env)) return { blocked: false, retryAfter: 0, key: null, where: "none" };
-  const w = windowInfo(bucket, who, windowSeconds);
+  const w = windowInfo(bucket, who, windowSeconds, also);
   let count, where = "db";
   try{ count = await increment(env.DB, w); }
   catch(err){
@@ -208,18 +209,18 @@ export async function rateLimitHitGlobal(env, bucket, windowSeconds){
 // A mark on this request's address that lasts `seconds` (an address that signed in, adminAuth.js), kept in the same
 // table: the sweep above removes it once it has run out. rateLimitMarked: is there one still? A database error
 // reads as no mark — never as a pass.
-export async function rateLimitMark(env, bucket, request, seconds){
+export async function rateLimitMark(env, bucket, request, seconds, also){
   if(!hasDb(env)) return;
-  const key = "rl:" + bucket + ":" + clientIp(request), until = Math.floor(Date.now() / 1000) + seconds;
+  const key = "rl:" + bucket + ":" + clientIp(request) + (also ? "|" + also : ""), until = Math.floor(Date.now() / 1000) + seconds;
   try{
     await env.DB.prepare("INSERT INTO rate_limits (key, count, expiresAt) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = count + 1, expiresAt = excluded.expiresAt")
       .bind(key, until).run();
   }catch(err){ console.error("Rate limiter mark error (bucket=" + bucket + "):", err); }
 }
-export async function rateLimitMarked(env, bucket, request){
+export async function rateLimitMarked(env, bucket, request, also){
   if(!hasDb(env)) return false;
   try{
-    const row = await env.DB.prepare("SELECT 1 AS x FROM rate_limits WHERE key = ? AND expiresAt > ?").bind("rl:" + bucket + ":" + clientIp(request), Math.floor(Date.now() / 1000)).first();
+    const row = await env.DB.prepare("SELECT 1 AS x FROM rate_limits WHERE key = ? AND expiresAt > ?").bind("rl:" + bucket + ":" + clientIp(request) + (also ? "|" + also : ""), Math.floor(Date.now() / 1000)).first();
     return !!row;
   }catch(err){ console.error("Rate limiter mark check error (bucket=" + bucket + "):", err); return false; }
 }

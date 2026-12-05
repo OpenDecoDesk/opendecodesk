@@ -4,47 +4,28 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 **This is an early release.** Make backups (File → Back up…).
 
-**New since 2026.11.27.01** (2026.11.30.01 shipped these too, under the earlier notes):
+**New since 2026.12.01.01:**
 
 - **Update button:** from this release on, when a newer one is out a **Click Here to Update to …**
   button appears under the menu (also **Help → Check for updates…**). It downloads the release, checks
-  it, replaces the program and opens it again; your data is not touched. Updating *to* this release is
-  still a download by hand.
-- **Setup questions on first open:** a new install asks about your business, what you make, how you
-  take payment and your sales tax, then turns on just the features your shop needs. Run them again
-  any time (Settings → Setup questions); every answer can be changed later in Global settings.
-- **No login required** (at first setup, or Global settings → Sign-in on this computer): the
-  program opens signed in as you, with no password to type. Anyone who can use your computer
-  account can then open it. **Start fresh…** on the sign-in screen, for anyone, starts the program
-  over: for handing the computer on, or for getting back in when you're locked out of every Admin
-  account. Choose **Back up and keep my passwords** (a whole backup in the program's data folder
-  that, restored on this computer, signs in with the passwords it had) or
-  **Delete everything, no backup** (asked twice, as it can't be undone).
+  it, replaces the program and opens it again; your data is not touched. **Getting this release is
+  still a download by hand.**
+- **Start fresh…** on the sign-in screen, for anyone, starts the program over: for handing the
+  computer on, or for getting back in when you're locked out of every Admin account. Choose
+  **Back up and keep my passwords** (a whole backup in the program's data folder that, restored on
+  this computer, signs in with the passwords it had) or **Delete everything, no backup** (asked
+  twice, as it can't be undone).
 - **Back up, Restore, Reset sign-in and Open the data folder** just run with No login required on.
-  With logins on, they need an Admin signed in in the program's window; nobody signed in isn't
-  enough any more. There are no Touch ID prompts. After a restore, the program never offers the
-  first-run setup again: if no Admin in the backup can sign in on this computer, the sign-in screen
-  points to Start fresh.
-- **The orders board** (Sales → Orders → Board): every order as a card in its step, dragged from one
-  step to the next, with views per role, swim lanes and a limit per step.
-- **Shop floor:** a **Capacity calendar** that plans the work in 10-, 15- or 20-minute chunks for
-  your people and machines and flags late jobs; printed **job tickets** with a barcode to scan on
-  the Run order (one, or every ticked order at once); a **time clock** with time per job;
-  **supplies** (backing, needles, ink, film) used up as pieces are made, with reorder levels; and
-  machine maintenance by stitch count or run time.
-- **Every decoration type** in one Run order: screen print, vinyl, DTG and sublimation beside
-  embroidery and DTF.
-- **Gift cards:** issue them and take them as payment on a Local sale, with a Gift card liability
-  report.
-- **Money:** Net 30 terms with a PO number and an **Unpaid POs** report; **Profit per job**;
-  **Sales by…** customer, product, shop or decoration; a **QuickBooks export** (Online as CSV, or
-  Desktop as .iif) with account mapping; designs sent to an outside digitizer, tracked with their
-  cost.
-- **Easier to use:** the Orders list is one row per order with its Key dates and what's next, and
-  one action button plus the board's ⋯ menu; with orders ticked, one **Move to step ▾** and a
-  **More ▾** menu instead of a row of buttons; search on every long list; windows ask before
-  throwing away what you typed; the quote editor saves like the other pages; messages read as
-  plain sentences.
+  With logins on, they need an Admin signed in in the program's window; nobody signed in isn't enough
+  any more. There are no Touch ID prompts.
+- **Sizes and colors on lines** in the Capacity calendar, the Run order, the order design window and
+  the printed job ticket.
+- **Money on your business's own days:** reports go by its time zone, not UTC.
+- **Supplies:** pieces made for stock use them up, and Blanks to order lists the ones running low.
+- **QR cards and sheets** for your shops, to print.
+- **Email settings** for what you're told about are together under Communications; the daily roll-up
+  can be switched off, and some news can be sent right away.
+- Dates that don't exist (30 February) are refused, and a round of security fixes and updated parts.
 
 ## Downloads
 

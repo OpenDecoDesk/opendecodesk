@@ -25,6 +25,7 @@ const { Mailer, cleanSmtpSettings, cleanPdf } = require("./mailer.js");
 const { createLog } = require("./log.js");
 const { displayVersion } = require("./version.js");
 const { networkFolder, networkFolderMessage } = require("./network-folder.js");
+const { createUpdater } = require("./updater.js");
 
 const SOURCE_URL = "https://github.com/opendecodesk/opendecodesk";
 // The release's date and build number (version.js), or "dev" when run from the source.
@@ -284,6 +285,20 @@ async function openDataFolder() {
   shell.openPath(dataDir);
 }
 
+// The update button in the admin and Help → Check for updates… (updater.js): a newer release from GitHub, put in
+// this copy's place. The same rule as Back up for who may install it.
+const updater = createUpdater({
+  version: VERSION, packaged: app.isPackaged, dialog, shell, log, logFile: logFile.file,
+  getWindow: () => win, mayRun: menuActionMayRun,
+  fetch: (url, options) => net.fetch(url, { ...options, bypassCustomProtocolHandlers: true }),
+  downloads: app.getPath("downloads"), args: argData ? ["--data-dir=" + dataDir] : [],
+  stopServer: async () => { if (busy) return false; busy = true; await stop(); return true; },
+  startAgain: async () => { try { await start(); if (win) showPage(server.url); } finally { busy = false; } },
+  releaseLock: () => app.releaseSingleInstanceLock(), quit: () => app.quit(),
+});
+ipcMain.handle("odd:update-status", async (e) => (isOurs(e.senderFrame && e.senderFrame.url) ? updater.status() : null));
+ipcMain.handle("odd:install-update", async (e) => (isOurs(e.senderFrame && e.senderFrame.url) ? updater.install() : { ok: false }));
+
 function buildMenu() {
   const mac = process.platform === "darwin";
   const template = [
@@ -309,6 +324,7 @@ function buildMenu() {
     { role: "help", submenu: [
       { label: "Locked out? Reset sign-in…", click: resetSignInMenu },
       { label: "Open the log", click: () => shell.openPath(logFile.file) },
+      { label: "Check for updates…", click: () => updater.checkFromMenu() },
       { type: "separator" },
       { label: "Source code and licence (AGPL-3.0)", click: () => shell.openExternal(SOURCE_URL) },
     ] },
@@ -616,6 +632,7 @@ app.whenReady().then(async () => {
     }
   }
   setUpSession();
+  updater.begin();
   buildMenu();
   createWindow();
   startTrackingChecks();

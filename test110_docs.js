@@ -219,9 +219,9 @@ ok("the test workflow runs the scan in strict mode", /scan-private\.sh --strict/
   const twJob = (name) => (tw.match(new RegExp("\\n  " + name + ":\\n((?:    .*\\n|\\s*\\n)+)")) || [])[1] || "";
   const unit = twJob("test"), e2e = twJob("e2e");
   const parts = ((unit.match(/^        part: \[([\d, ]+)\]$/m) || [])[1] || "").split(",").map(Number);
-  ok("the unit tests run as parts 1 to 4 of 4, all of them even when one fails, each within 20 minutes",
-    parts.join() === "1,2,3,4" && /^      - run: npm test\n        env:\n          TEST_SHARD: \$\{\{ matrix\.part \}\}\/4$/m.test(unit) &&
-    /^      fail-fast: false$/m.test(unit) && /^    timeout-minutes: 20\b/m.test(unit));
+  ok("the unit tests run as parts 1 to 4 of 4, all of them even when one fails, each within 25 minutes",
+    parts.join() === "1,2,3,4" && /^      - run: npm run coverage -- --collect part-\$\{\{ matrix\.part \}\}\n        env:\n          TEST_SHARD: \$\{\{ matrix\.part \}\}\/4$/m.test(unit) &&
+    /^      fail-fast: false$/m.test(unit) && /^    timeout-minutes: 25\b/m.test(unit));
   const jobs = [...e2e.matchAll(/^          - \{ name: [^,]+, id: ([\w-]+), alone: "(1?)", args: "--project=(\S+) --shard=(\d+)\/(\d+)" \}$/gm)].map(m => ({ id: m[1], alone: m[2], project: m[3], part: +m[4], of: +m[5] }));
   const whole = (project, alone) => { const j = jobs.filter(x => x.project === project && x.alone === alone); return j.length > 0 && j.every(x => x.of === j.length) && j.map(x => x.part).sort().join() === j.map((_, i) => i + 1).join(); };
   ok("the end-to-end jobs are every part of the shared specs and every part of the run-alone ones, with their own report names",

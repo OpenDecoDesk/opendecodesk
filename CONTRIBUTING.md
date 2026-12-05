@@ -17,6 +17,20 @@ GitHub runs the same three on every pull request and every push to main, and the
 runs the same quarter of the test files as the job `test 2/4`. On Linux, so on GitHub, `npm test` stops any one test file
 after 5 minutes and fails it as timed out (macOS has no `timeout` command, so a run there has no limit).
 
+### Coverage: new lines need tests
+
+```bash
+npm run coverage                         # every test, then line coverage and the check on your new lines
+```
+
+A pull request needs at least **80% of its new and changed code lines run by the unit tests** (the `coverage` job).
+The report names the lines that weren't run. It measures `functions/`, `src/`, the scripts at the top of `public/`,
+`desktop/` and `scripts/`, uncommitted work included, against where your branch left `origin/main` (`--base` names
+another). Only the `test*.js` files count: the browser tests don't. It measures lines that ran, not whether a check
+would catch a mistake in them. Most tests paste source into `new Function`, which ordinary coverage tools can't see,
+so `testlib/coverage/` matches what ran back to the files by their text; a changed line inside a block that appears
+word for word in two places can be reported as not run.
+
 You don't need a Cloudflare account to work on it. The tests run the real code against a real
 SQLite database in memory (`sql.js`) and the real pages in `jsdom`.
 

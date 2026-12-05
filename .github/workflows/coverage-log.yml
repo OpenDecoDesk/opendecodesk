@@ -1,0 +1,67 @@
+name: Coverage log
+
+# Records what the test suite's coverage job measured: a comment on the pull request, and for main a line in
+# coverage-history.csv on the coverage-log branch. It is a workflow of its own so that the suite can stay read-only.
+# This one runs from main's copy of this file after the suite has finished, checks out main (never the code that was
+# tested) and takes only numbers from what that run saved (testlib/coverage/log.js).
+on:
+  workflow_run:
+    workflows: [Test suite]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    name: comment on the pull request
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # to fetch the finished run's summary
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (pinned to a commit, like the other workflows)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # No summary: the unit tests failed before anything was measured.
+          if ! gh run download "$RUN_ID" --repo "$REPO" --name coverage-summary --dir "$RUNNER_TEMP/summary"; then exit 0; fi
+          SUMMARY="$RUNNER_TEMP/summary/coverage-summary.json" node testlib/coverage/log.js comment
+
+  history:
+    name: add to the history
+    if: >-
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write        # pushes the coverage-log branch; main itself only takes pull requests
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (keeps its token: this job pushes, and installs no packages)
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_DATE: ${{ github.event.workflow_run.created_at }}
+        run: |
+          if ! gh run download "$RUN_ID" --repo "$REPO" --name coverage-summary --dir "$RUNNER_TEMP/summary"; then exit 0; fi
+          SUMMARY="$RUNNER_TEMP/summary/coverage-summary.json" node testlib/coverage/log.js history

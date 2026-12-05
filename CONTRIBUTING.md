@@ -31,6 +31,9 @@ would catch a mistake in them. Most tests paste source into `new Function`, whic
 so `testlib/coverage/` matches what ran back to the files by their text; a changed line inside a block that appears
 word for word in two places can be reported as not run.
 
+After the suite finishes, `coverage-log.yml` puts the numbers in a comment on the pull request, and for each merge to
+main adds a line to `coverage-history.csv` on the `coverage-log` branch.
+
 You don't need a Cloudflare account to work on it. The tests run the real code against a real
 SQLite database in memory (`sql.js`) and the real pages in `jsdom`.
 

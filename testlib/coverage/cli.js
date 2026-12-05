@@ -3,13 +3,14 @@
 // npm run coverage -- --check          report and check what is saved in coverage-data/, without running tests
 // --base REF   what "new" is measured from (default: where this branch left origin/main)
 // --min N      the share of new code lines that must run (default 80)
+// --summary F  also write the numbers to F (what CI records, testlib/coverage/log.js)
 // --root DIR   the project to measure (default: this one)
 //
 // Only the unit tests count; the browser tests (npm run e2e) do not.
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { sourceFiles, codeLines } = require("./lines");
+const { sourceFiles, codeLines, AREAS, areaOf } = require("./lines");
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : fallback; };
@@ -66,18 +67,14 @@ function load() {
 
 const share = (covered, total) => (total ? (100 * covered) / total : 100);
 const percent = (covered, total) => share(covered, total).toFixed(1) + "%";
-const area = (file) => file.startsWith("functions/") ? "Server (functions/)" : file.startsWith("src/") ? "Worker entry (src/)"
-  : file.startsWith("public/admin") ? "Admin pages (public/admin*)" : file.startsWith("public/") ? "Storefront and other pages"
-  : file.startsWith("desktop/") ? "Desktop app (desktop/)" : "Scripts (scripts/)";
-
 function report(hits) {
-  const areas = new Map(), files = [];
+  const areas = new Map(AREAS.map((name) => [name, [0, 0]])), files = [];
   let covered = 0, total = 0;
   for (const file of sourceFiles(ROOT)) {
     const code = codeLines(fs.readFileSync(path.join(ROOT, file), "utf8"));
     const ran = [...code].filter((i) => hits.get(file) && hits.get(file).has(i)).length;
-    const a = areas.get(area(file)) || [0, 0];
-    areas.set(area(file), [a[0] + ran, a[1] + code.size]);
+    const a = areas.get(areaOf(file));
+    areas.set(areaOf(file), [a[0] + ran, a[1] + code.size]);
     files.push({ file, missing: code.size - ran, ran, total: code.size });
     covered += ran; total += code.size;
   }
@@ -88,6 +85,7 @@ function report(hits) {
   for (const f of files.sort((a, b) => b.missing - a.missing).slice(0, 10).filter((f) => f.missing)) {
     console.log("  " + String(f.missing).padStart(6) + "   " + percent(f.ran, f.total).padStart(7) + "   " + f.file);
   }
+  return Object.fromEntries(areas);
 }
 
 function git(...a) {
@@ -124,7 +122,7 @@ const ranges = (numbers) => {
   return out.map(([a, b]) => (a === b ? String(a) : a + "-" + b)).join(", ");
 };
 
-// True when enough of the new code lines ran.
+// Whether enough of the new code lines ran, and how many did.
 function check(hits, base) {
   const added = newLines(base);
   if (!added) stop("can't compare with " + base + ". Fetch it, or name another with --base.");
@@ -140,11 +138,11 @@ function check(hits, base) {
     if (not.length) missed.push("  " + file + ": " + ranges(not.map((i) => i + 1)));
   }
   console.log("\nNew and changed lines since " + base);
-  if (!total) { console.log("  no new code lines in the measured files — passes"); return true; }
+  if (!total) { console.log("  no new code lines in the measured files — passes"); return { pass: true, covered, total }; }
   const pass = share(covered, total) >= MIN;
   console.log("  " + percent(covered, total) + " run by the unit tests (" + covered + " of " + total + "); at least " + MIN + "% needed — " + (pass ? "passes" : "TOO LOW"));
   if (missed.length) console.log("Not run:\n" + missed.join("\n"));
-  return pass;
+  return { pass, covered, total };
 }
 
 const defaultBase = () => (git("rev-parse", "--verify", "--quiet", "origin/main") ? "origin/main" : "");
@@ -163,11 +161,14 @@ if (args.includes("--collect")) {
     fs.rmSync(DATA, { recursive: true, force: true });
     save("local", hits);
   }
-  report(hits);
+  const areas = report(hits);
   const base = BASE || defaultBase();
-  if (base) { if (!check(hits, base)) status = 1; }
+  let fresh = null;
+  if (base) { fresh = check(hits, base); if (!fresh.pass) status = 1; }
   else if (args.includes("--check")) stop("no origin/main here: say what to compare with, using --base.");
   else console.log("\nNo origin/main here, so new lines weren't checked (--base names another).");
+  const summary = option("--summary", "");
+  if (summary) fs.writeFileSync(summary, JSON.stringify({ areas, fresh: fresh && { covered: fresh.covered, total: fresh.total, min: MIN } }) + "\n");
   if (!args.includes("--check") && status) console.log("\ncoverage: failed (a test failed above, or too few new lines ran).");
   process.exitCode = status;
 }

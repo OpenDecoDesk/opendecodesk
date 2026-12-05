@@ -1,0 +1,2 @@
+date_utc,commit,all_percent,lines_run,lines,server_percent,worker_entry_percent,admin_pages_percent,storefront_and_other_pages_percent,desktop_app_percent,scripts_percent
+2026-12-05T13:18:26Z,bdedd3c9b84485af9a4170bc2d0689e602a8f5d1,91.3,75938,83164,97.7,91.4,86.3,90.9,70.0,76.9

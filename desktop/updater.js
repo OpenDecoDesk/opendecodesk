@@ -1,0 +1,104 @@
+// The program's side of updating (update.js does the work): asking GitHub once when the program
+// opens, what the admin's update button and Help → Check for updates… do, and the dialogs. Everything
+// Electron is handed in by main.js, so it can be tested without it.
+
+const realUpdate = require("./update.js");
+
+function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, stopServer, startAgain, quit, releaseLock, downloads, fetch, args = [], logFile = "", log = () => {},
+  update = realUpdate, platform = process.platform, arch = process.arch, exe = process.execPath }) {
+  let found = null, asking = null, installing = false;
+  // Only an installed release can update itself: a copy run from the source, or a build that isn't a release, can't.
+  const canUpdate = () => !!packaged && !!update.releaseVersion(version) && !!update.assetName(platform, arch);
+
+  // Asks GitHub; one question at a time. Resolves to the newer release or null; throws when GitHub can't be asked.
+  function ask() {
+    if (!canUpdate()) return Promise.resolve(null);
+    if (!asking) asking = update.check(version, { fetch, platform, arch, log }).then((info) => (found = info)).finally(() => { asking = null; });
+    return asking;
+  }
+  const quietly = () => ask().catch((e) => { log("Update check failed: " + ((e && e.message) || e)); return null; });
+
+  let first = Promise.resolve(null);
+  function begin() {
+    if (packaged) update.removeLeftovers({ exe, platform });
+    first = quietly();
+    return first;
+  }
+  // For the admin page: { version } of a newer release, or null. Waits for the question asked at start.
+  async function status() {
+    await first;
+    return found ? { version: found.version } : null;
+  }
+
+  const box = (o) => dialog.showMessageBox(getWindow(), o);
+  const progress = (text) => {
+    const w = getWindow();
+    if (w && !w.isDestroyed()) w.webContents.send("odd:update-progress", text);
+  };
+
+  // The button: { ok: true } once the program is closing for the new version (or the new one is saved
+  // in Downloads), { ok: false } when nothing was changed.
+  async function install() {
+    if (installing) return { ok: false };
+    installing = true;
+    try { return await install_(); }
+    finally { installing = false; }
+  }
+  async function install_() {
+    if (!found) await quietly();
+    if (!found) return { ok: false };
+    if (!(await mayRun())) return { ok: false };
+    const info = found;
+    const sure = await box({ type: "question", buttons: ["Update", "Cancel"], defaultId: 0, cancelId: 1, noLink: true,
+      message: "Update to version " + info.version + "?",
+      detail: "OpenDecoDesk downloads it (about " + Math.round(info.size / 1048576) + " MB), then closes and opens again as the new version. Save anything you are typing first.\n\nYour data stays where it is. If the new version changes the database, it copies it first." });
+    if (sure.response !== 0) return { ok: false };
+    let ready;
+    try {
+      log("Downloading version " + info.version + ".");
+      ready = await update.prepare(info, { exe, platform, downloads, fetch, progress });
+    } catch (e) { return failed(e); }
+    if (!ready.replace) {
+      log("Version " + info.version + " saved as " + ready.saved + ": this copy can't be replaced.");
+      await box({ message: "Version " + info.version + " is in your Downloads folder.", detail: "This copy is in a place the program can't change, so it was left as it is. Quit OpenDecoDesk, move the new one where you keep it, and open it:\n\n" + ready.saved });
+      shell.showItemInFolder(ready.saved);
+      return { ok: true };
+    }
+    progress("Installing the update…");
+    if (!(await stopServer())) return failed(new Error("OpenDecoDesk is busy with something else. Try again in a moment."));
+    try {
+      releaseLock();                  // the new copy starts while this one is still closing
+      update.finish(ready, { platform, args, logFile });
+    } catch (e) {
+      // The program is either still the old one (go on with it) or already the new one (close).
+      if (update.isInPlace(ready, { platform })) { await failed(e); quit(); return { ok: true }; }
+      await startAgain();
+      return failed(e);
+    }
+    log("Closing for version " + info.version + ".");
+    quit();
+    return { ok: true };
+  }
+  async function failed(e) {
+    const why = String((e && e.message) || e);
+    log("Update failed: " + why);
+    await box({ type: "warning", message: "The update didn't happen.", detail: why + "\n\nYou can also download it from the project's Releases page on GitHub." });
+    return { ok: false };
+  }
+
+  // Help → Check for updates…
+  async function checkFromMenu() {
+    if (!canUpdate()) return box({ message: "This copy can't update itself.", detail: "Only an installed release does. This one is " + version + "." });
+    try { await ask(); }
+    catch (e) {
+      log("Update check failed: " + ((e && e.message) || e));
+      return box({ type: "warning", message: "Couldn't check for updates.", detail: "GitHub couldn't be asked. Check the internet connection and try again." });
+    }
+    if (!found) return box({ message: "You have the latest version.", detail: "OpenDecoDesk " + version });
+    return install();
+  }
+
+  return { begin, status, install, checkFromMenu };
+}
+
+module.exports = { createUpdater };

@@ -6,6 +6,10 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 **New since 2026.11.27.01** (2026.11.30.01 shipped these too, under the earlier notes):
 
+- **Update button:** from this release on, when a newer one is out a **Click Here to Update to …**
+  button appears under the menu (also **Help → Check for updates…**). It downloads the release, checks
+  it, replaces the program and opens it again; your data is not touched. Updating *to* this release is
+  still a download by hand.
 - **Setup questions on first open:** a new install asks about your business, what you make, how you
   take payment and your sales tax, then turns on just the features your shop needs. Run them again
   any time (Settings → Setup questions); every answer can be changed later in Global settings.

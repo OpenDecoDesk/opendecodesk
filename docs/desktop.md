@@ -100,6 +100,23 @@ name at the top of the admin. A copy run from the source, or a build that wasn't
 The warnings go away once the builds are signed (an Apple Developer ID and a Windows code-signing
 certificate, both paid). Signing can be added to the workflow later without changing the program.
 
+**Updating.** When the installed program opens it asks GitHub for the project's latest release;
+that is the only thing it sends, and nothing is downloaded yet. If there is a newer one, a **Click
+Here to Update to …** button appears under the admin's menu, and **Help → Check for updates…** asks
+again at any time. With logins on, an Admin has to be signed in to install it. The download is used
+only if its size and SHA-256 match what GitHub lists for the release. Then the program closes and
+opens as the new version:
+
+- **Mac**: the new app takes the place of the one running. If that one can't be changed (it was
+  never moved out of Downloads, or you can't write to its folder), the new one is saved in
+  Downloads instead and you are shown where.
+- **Windows**: once the program has closed, a short PowerShell script moves the new files into the
+  program's folder (other files there are left alone) and starts it. If a file can't be moved, the
+  old version is put back and started, and the log says why.
+
+A copy run from the source, or a build that isn't a release, doesn't check. Releases older than the
+button are updated by downloading, as below.
+
 **A newer download** uses the same data folder ([Where your data is](#where-your-data-is)), so
 nothing needs moving. On a Mac, an unsigned copy can be asked by macOS whether it may use the
 "OpenDecoDesk Safe Storage" item in the keychain, where the program's secrets are encrypted: choose

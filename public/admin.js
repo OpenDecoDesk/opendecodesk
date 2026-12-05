@@ -1841,6 +1841,7 @@ async function loadAdminOrgList(){
     renderAdminNav();
     if (adminFeatureOn_("shipping")) fetchBoxPresets(); // warm cache in background; sync loadBoxPresets() reads from it
     adminDesktopBackupNudge_();
+    adminDesktopUpdateButton_();
     // Only an admin can change what the setup list complains about, so only an admin is sent to it.
     if (_adminJustSignedIn) {
       _adminJustSignedIn = false;
@@ -3213,6 +3214,37 @@ async function adminDesktopBackupNudge_(){
   if (nav && nav.parentNode) nav.parentNode.insertBefore(bar, nav.nextSibling); else document.body.prepend(bar);
   bar.querySelector("#desktopBackupNow").onclick = () => { window.oddDesktop.backUp(); };
   bar.querySelector("#desktopBackupLater").onclick = () => { try { sessionStorage.setItem("oddBackupLater", "1"); } catch (e) {} bar.remove(); };
+}
+
+// Desktop version: when a newer release is out (the program asks GitHub as it opens, desktop/updater.js), a button
+// under the menu downloads it, puts it in this copy's place and opens it, as in the other OpenDecoDesk desktop apps.
+let _desktopUpdateListening = false;
+async function adminDesktopUpdateButton_(){
+  if (!adminDesktop_() || !window.oddDesktop || typeof window.oddDesktop.updateStatus !== "function") return;
+  let found = null;
+  try { found = await window.oddDesktop.updateStatus(); } catch (e) { return; }
+  if (!found || !found.version || document.getElementById("desktopUpdateNote")) return;
+  const nav = document.getElementById("adminNav"), bar = document.createElement("div");
+  bar.id = "desktopUpdateNote";
+  bar.setAttribute("role", "status");
+  bar.style.cssText = "display:flex;justify-content:flex-end;max-width:1180px;margin:8px auto;padding:0 12px;";
+  const label = `Click Here to Update to ${found.version}`;
+  bar.innerHTML = `<button type="button" class="admin-btn" id="desktopUpdateNow" style="padding:6px 14px;font-size:13px;">${escapeHtml(label)}</button>`;
+  if (nav && nav.parentNode) nav.parentNode.insertBefore(bar, nav.nextSibling); else document.body.prepend(bar);
+  const button = bar.querySelector("#desktopUpdateNow");
+  if (!_desktopUpdateListening) {
+    _desktopUpdateListening = true;
+    window.oddDesktop.onUpdateProgress((text) => { const b = document.getElementById("desktopUpdateNow"); if (b && b.disabled) b.textContent = text; });
+  }
+  button.onclick = async () => {
+    button.disabled = true;
+    let r = null;
+    try { r = await window.oddDesktop.installUpdate(); } catch (e) { r = null; }
+    // Done: the program is closing (or has said where the new version is). Not done: it has said why, if there is more to say than Cancel.
+    if (r && r.ok) return;
+    button.disabled = false;
+    button.textContent = label;
+  };
 }
 
 function renderDesktopOff_(app, hash){

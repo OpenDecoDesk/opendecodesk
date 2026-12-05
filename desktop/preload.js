@@ -39,6 +39,11 @@ contextBridge.exposeInMainWorld("oddDesktop", {
   // The sign-in screen → Start fresh…: the program asks "Back up and keep my passwords" (a whole backup into the data
   // folder first) or "Delete everything, no backup", then starts as new. Anyone may use it. { ok }.
   backupAndWipe: () => ipcRenderer.invoke("odd:backup-and-wipe"),
+  // Updating (updater.js). updateStatus: { version } of a newer release, or null. installUpdate: the update button —
+  // { ok }. onUpdateProgress: what the download is doing, as text.
+  updateStatus: () => ipcRenderer.invoke("odd:update-status"),
+  installUpdate: () => ipcRenderer.invoke("odd:install-update"),
+  onUpdateProgress: (show) => { ipcRenderer.on("odd:update-progress", (e, text) => show(String(text))); },
   // The sign-in screen's note: { startFresh: true } when a restored backup has no Admin who can sign in on this
   // computer (the setup passphrase is never offered after a restore), else null.
   signInHelp: () => ipcRenderer.invoke("odd:sign-in-help"),

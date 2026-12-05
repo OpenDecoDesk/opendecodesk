@@ -64,10 +64,12 @@ jobs:
             os: windows-latest
             builder: --win zip --x64
             npm_flags: ""
+            try_update: true
           - name: mac-arm64
             os: macos-latest
             builder: --mac zip --arm64
             npm_flags: ""
+            try_update: true
           # An Intel Mac build from the same (Apple silicon) runner: npm installs the x64 workerd.
           - name: mac-x64
             os: macos-latest
@@ -103,6 +105,13 @@ jobs:
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"   # unsigned (no certificate is set up)
+      # The update button on the real program (desktop/update.js): the build is installed, started, updated
+      # from its own zip and started again. Not for the Intel build: this runner isn't an Intel Mac.
+      - name: Try the update button's work on this build
+        if: matrix.try_update
+        shell: bash
+        timeout-minutes: 10
+        run: node testlib/try-desktop-update.js desktop/dist/*.zip
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: OpenDecoDesk-${{ matrix.name }}

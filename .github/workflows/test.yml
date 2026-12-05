@@ -70,10 +70,16 @@ jobs:
           pattern: coverage-part-*
           path: coverage-data
           merge-multiple: true
-      - run: npm run coverage -- --check --base HEAD^1 --min 80
+      - run: npm run coverage -- --check --base HEAD^1 --min 80 --summary coverage-summary.json
         if: github.event_name == 'pull_request'
-      - run: npm run coverage -- --check --base HEAD --min 80   # elsewhere: the report only (nothing is new)
+      - run: npm run coverage -- --check --base HEAD --min 80 --summary coverage-summary.json   # elsewhere: the report only (nothing is new)
         if: github.event_name != 'pull_request'
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: ${{ !cancelled() }}   # a run that was too low is recorded too
+        with:
+          name: coverage-summary   # coverage-log.yml records it
+          path: coverage-summary.json
+          if-no-files-found: ignore
 
   # The end-to-end suite (e2e/README.md): a fresh local install driven in Playwright's Chromium. It needs no
   # keys and talks to no outside service. A desktop release runs this file, so it waits for these jobs too.

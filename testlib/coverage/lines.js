@@ -38,4 +38,7 @@ function codeLines(text) {
   return out;
 }
 
-module.exports = { sourceFiles, codeLines };
+const AREAS = ["Server (functions/)", "Worker entry (src/)", "Admin pages (public/admin*)", "Storefront and other pages", "Desktop app (desktop/)", "Scripts (scripts/)"];
+const areaOf = (file) => AREAS[file.startsWith("functions/") ? 0 : file.startsWith("src/") ? 1 : file.startsWith("public/admin") ? 2 : file.startsWith("public/") ? 3 : file.startsWith("desktop/") ? 4 : 5];
+
+module.exports = { sourceFiles, codeLines, AREAS, areaOf };

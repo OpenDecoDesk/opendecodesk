@@ -20,6 +20,7 @@ node_modules
 
 # What `npm run coverage` saves
 coverage-data/
+coverage-summary.json
 
 # Build artifacts
 *.zip

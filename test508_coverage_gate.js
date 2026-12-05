@@ -55,6 +55,9 @@ try {
     'console.log("three hats:", new Function(src + "\\nreturn Hats;")()(3) === 36);\n');
   const tested = coverage("--base", start);
   ok("once a test runs them it passes", tested.status === 0 && /100\.0% run by the unit tests/.test(tested.stdout));
+  coverage("--check", "--base", start, "--summary", path.join(dir, "summary.json"));
+  const summary = require("./testlib/coverage/log.js").parseSummary(fs.readFileSync(path.join(dir, "summary.json"), "utf8"));
+  ok("…and the numbers it saves are what the coverage log reads", summary.all[0] === summary.all[1] && summary.all[1] > 0 && summary.fresh.total === summary.fresh.covered && summary.fresh.min === 80);
 
   write("functions/more.js", fn("Mugs"));
   ok("a new file not yet committed counts as new lines", coverage("--check", "--base", start).status === 1);

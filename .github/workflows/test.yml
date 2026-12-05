@@ -19,7 +19,7 @@ jobs:
   test:
     name: test ${{ matrix.part }}/4
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # a part takes about 7; run-tests.sh also stops any one file after 5
+    timeout-minutes: 25   # a part takes about 10 with coverage; run-tests.sh also stops any one file after 5
     strategy:
       fail-fast: false
       matrix:
@@ -32,11 +32,48 @@ jobs:
         with:
           node-version: 22
       - run: npm ci   # exact versions from package-lock.json
-      - run: npm test
+      # `npm run coverage` runs `npm test` and notes which lines ran, for the coverage job below.
+      - run: npm run coverage -- --collect part-${{ matrix.part }}
         env:
           TEST_SHARD: ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: coverage-part-${{ matrix.part }}
+          path: coverage-data
+          retention-days: 7
+          if-no-files-found: error
       - run: bash scripts/scan-private.sh --strict   # no keys or account ids in the tree
         if: matrix.part == 1
+
+  # Line coverage from the four parts together. On a pull request, at least 80% of the new and changed code lines
+  # must have run in the unit tests. It fails, rather than being skipped, when a part failed: GitHub counts a
+  # skipped required check as passed.
+  coverage:
+    name: coverage
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: test "$TEST_RESULT" = success
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (pinned to a commit, like the backup workflow)
+        with:
+          persist-credentials: false
+          fetch-depth: 2   # a pull request is checked out as its merge into main: the first parent is main
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: coverage-part-*
+          path: coverage-data
+          merge-multiple: true
+      - run: npm run coverage -- --check --base HEAD^1 --min 80
+        if: github.event_name == 'pull_request'
+      - run: npm run coverage -- --check --base HEAD --min 80   # elsewhere: the report only (nothing is new)
+        if: github.event_name != 'pull_request'
 
   # The end-to-end suite (e2e/README.md): a fresh local install driven in Playwright's Chromium. It needs no
   # keys and talks to no outside service. A desktop release runs this file, so it waits for these jobs too.

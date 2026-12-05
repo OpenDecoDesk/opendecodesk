@@ -64,6 +64,6 @@ console.log("\n=== Workflows: no token left in the checkout while packages insta
 const desktop = read(".github/workflows/desktop.yml"), tests = read(".github/workflows/test.yml");
 const build = desktop.slice(desktop.indexOf("\n  build:"), desktop.indexOf("\n  tests:"));
 ok("the desktop build's checkout keeps no credentials", /persist-credentials: false/.test(build));
-ok("…nor either test job's", (tests.match(/persist-credentials: false/g) || []).length === 2);
+ok("…nor any test job's", (tests.match(/persist-credentials: false/g) || []).length === (tests.match(/uses: actions\/checkout@/g) || []).length && /persist-credentials/.test(tests));
 ok("the release publishes SHA256SUMS.txt with the builds", /sha256sum \*\.zip > SHA256SUMS\.txt/.test(desktop) && /gh release create "desktop-v\$VERSION" release\/\*/.test(desktop));
 process.exit(process.exitCode || 0);

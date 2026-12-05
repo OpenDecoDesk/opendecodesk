@@ -18,6 +18,9 @@ scripts/scan-private.words
 # Node
 node_modules
 
+# What `npm run coverage` saves
+coverage-data/
+
 # Build artifacts
 *.zip
 *.log

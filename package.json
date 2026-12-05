@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "test": "bash run-tests.sh",
+    "coverage": "node testlib/coverage/cli.js",
     "setup": "node scripts/setup.mjs",
     "deploy": "node scripts/deploy.mjs",
     "db:migrate": "npx wrangler d1 migrations apply DB --remote",

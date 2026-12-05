@@ -96,11 +96,13 @@ function macCopy(name) {
   let spawned = null, let_go = false;
   const w = { replace: true, version: info.version, target: path.join(tmp, "w", "app"), work: path.join(tmp, "w", "app", ".opendecodesk-update-1"), fresh: path.join(tmp, "w", "app", ".opendecodesk-update-1", "new") };
   update.finish(w, { platform: "win32", pid: 4321, logFile: "log.txt", args: ["--data-dir=C:\\My \"Shop\""], spawn: (cmd, args, o) => { spawned = { cmd, args, o }; return { unref: () => { let_go = true; } }; } });
-  const script = Buffer.from(spawned.args[spawned.args.length - 1], "base64").toString("utf16le");
-  ok("a PowerShell script is left running on its own, to move the files once the program has gone", /powershell\.exe$/.test(spawned.cmd) && spawned.o.detached && let_go && script === update.WINDOWS_SWAP && /Wait-Process/.test(script));
+  const line = spawned.args[spawned.args.length - 1];
+  const script = Buffer.from((/-EncodedCommand ([A-Za-z0-9+/=]+)"$/.exec(line) || [])[1] || "", "base64").toString("utf16le");
+  ok("a PowerShell script is left running on its own, to move the files once the program has gone", /cmd\.exe$/.test(spawned.cmd) && /start "" \/min ".*powershell\.exe" /.test(line) && spawned.o.windowsVerbatimArguments && spawned.o.detached && let_go && script === update.WINDOWS_SWAP && /Wait-Process/.test(script));
   ok("…the paths are handed to it in the environment, never written into it", spawned.o.env.ODD_UPDATE_TARGET === w.target && spawned.o.env.ODD_UPDATE_FRESH === w.fresh && spawned.o.env.ODD_UPDATE_PID === "4321" &&
     spawned.o.env.ODD_UPDATE_ARGS === "\"--data-dir=C:\\My Shop\"" && !script.includes(w.target));
   ok("…it only moves what the new version brings, and puts the old files back if one fails", !/Remove-Item/.test(script) && /putting the old version back/.test(script));
+  ok("…and its command line fits in what cmd allows", line.length < 8000);
   const calls = [];
   await update.unzip("a.zip", path.join(tmp, "u1"), "win32", (cmd, args, o, cb) => { calls.push([cmd, ...args]); cb(null); });
   await update.unzip("a.zip", path.join(tmp, "u2"), "darwin", (cmd, args, o, cb) => { calls.push([cmd, ...args]); cb(null); });

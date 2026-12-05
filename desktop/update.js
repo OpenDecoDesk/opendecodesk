@@ -171,6 +171,7 @@ const WINDOWS_SWAP = [
   "$ErrorActionPreference = 'Stop'",
   "$log = $env:ODD_UPDATE_LOG",
   "function Say($m) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format s) + ' update: ' + $m) } catch {} }",
+  "Say 'waiting for the program to close'",
   "try { Wait-Process -Id ([int]$env:ODD_UPDATE_PID) -Timeout 120 } catch {}",
   "$target = $env:ODD_UPDATE_TARGET; $fresh = $env:ODD_UPDATE_FRESH; $old = Join-Path $env:ODD_UPDATE_WORK 'old'",
   "New-Item -ItemType Directory -Force -Path $old | Out-Null",
@@ -214,11 +215,15 @@ function finish(ready, { platform = process.platform, args = [], pid = process.p
   catch (e) { throw new Error("Version " + ready.version + " is installed but couldn't be started. Open OpenDecoDesk again."); }
 }
 
+// PowerShell started straight from here as a process of its own (detached) gets no console and never runs its
+// script, so cmd's `start` launches it, with a console of its own that stays hidden.
 function finishWindows(ready, { args, pid, logFile, spawn }) {
   const quoted = args.map((a) => '"' + String(a).replace(/"/g, "") + '"').join(" ");
-  const shell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const child = spawn(shell, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(WINDOWS_SWAP, "utf16le").toString("base64")], {
-    detached: true, stdio: "ignore", windowsHide: true, cwd: path.dirname(ready.target),
+  const system = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
+  const shell = path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
+  const line = 'start "" /min "' + shell + '" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + Buffer.from(WINDOWS_SWAP, "utf16le").toString("base64");
+  const child = spawn(path.join(system, "cmd.exe"), ["/d", "/s", "/c", '"' + line + '"'], {
+    detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true, cwd: path.dirname(ready.target),
     env: { ...process.env, ODD_UPDATE_PID: String(pid), ODD_UPDATE_TARGET: ready.target, ODD_UPDATE_FRESH: ready.fresh, ODD_UPDATE_WORK: ready.work, ODD_UPDATE_LOG: logFile, ODD_UPDATE_ARGS: quoted },
   });
   child.unref();

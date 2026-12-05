@@ -62,6 +62,7 @@ const killAll = () => {
     console.log("The update replaced the running copy and started it again: true");
   } catch (e) {
     console.log("--- program log ---\n" + read(logFile));
+    try { console.log("--- the program's folder ---\n" + fs.readdirSync(target).join("\n")); } catch (x) {}
     console.error(e);
     process.exitCode = 1;
   } finally {

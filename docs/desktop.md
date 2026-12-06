@@ -111,8 +111,10 @@ opens as the new version:
   never moved out of Downloads, or you can't write to its folder), the new one is saved in
   Downloads instead and you are shown where.
 - **Windows**: once the program has closed, a short PowerShell script moves the new files into the
-  program's folder (other files there are left alone) and starts it. If a file can't be moved, the
-  old version is put back and started, and the log says why.
+  program's folder and starts it. If a file can't be moved, the old version is put back and started,
+  and the log says why. This only happens in a folder of the program's own: if the folder also holds
+  other things (it was unpacked onto the Desktop, say), or can't be written (Program Files), the new
+  version is saved in Downloads instead and you are shown where.
 
 A copy run from the source, or a build that isn't a release, doesn't check. Releases older than the
 button are updated by downloading, as below.

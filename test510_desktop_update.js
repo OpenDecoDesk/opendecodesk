@@ -93,6 +93,20 @@ function macCopy(name) {
   console.log("=== Windows ===");
   // runningCopy uses Windows' own path rules; the rest runs on this system's paths.
   ok("what is replaced is the folder holding OpenDecoDesk.exe", update.runningCopy("C:\\Shop\\OpenDecoDesk\\OpenDecoDesk.exe", "win32") === "C:\\Shop\\OpenDecoDesk");
+  const win = path.join(tmp, "win", "OpenDecoDesk"), winExe = path.join(win, update.WINDOWS_EXE);
+  for (const n of [update.WINDOWS_EXE, "ffmpeg.dll", "resources.pak", "icudtl.dat", "LICENSE.electron.txt", "LICENSES.chromium.html", "vk_swiftshader_icd.json", "resources/app.asar", "locales/en-US.pak", ".opendecodesk-update-x/old/a"]) write(path.join(win, n), "old");
+  ok("a folder of the program's own files (and an earlier update's leftovers) is the program's", update.notTheProgram(win).length === 0);
+  const unpackWin = async (archive, into) => { write(path.join(into, update.WINDOWS_EXE), "new"); write(path.join(into, "resources", "app.asar"), "new"); };
+  const winDl = path.join(tmp, "win", "Downloads"), winOpts = { exe: winExe, downloads: winDl, platform: "win32", fetch: github(release()), unpack: unpackWin };
+  const rw = await update.prepare(info, winOpts);
+  ok("…so it is updated in place", rw.replace === true && fs.existsSync(path.join(rw.fresh, update.WINDOWS_EXE)) && fs.readFileSync(winExe, "utf8") === "old");
+  fs.rmSync(rw.work, { recursive: true, force: true });
+  write(path.join(win, "Budget 2026.xlsx"), "mine"); write(path.join(win, "Photos", "a.jpg"), "mine");
+  ok("a folder shared with other things is not the program's: those are named", update.notTheProgram(win).sort().join() === "Budget 2026.xlsx,Photos");
+  const rs = await update.prepare(info, winOpts);
+  ok("…so the new version goes to Downloads and nothing in the folder is moved", rs.replace === false && rs.saved === path.join(winDl, "OpenDecoDesk 2026.12.09.01") && fs.existsSync(path.join(rs.saved, update.WINDOWS_EXE)) &&
+    rs.others.length === 2 && fs.readFileSync(winExe, "utf8") === "old" && fs.readFileSync(path.join(win, "Budget 2026.xlsx"), "utf8") === "mine" && fs.readdirSync(win).filter((n) => n.startsWith(update.WORK_PREFIX)).join() === ".opendecodesk-update-x");
+  ok("a folder that can't be read names nothing (the write check decides)", update.notTheProgram(path.join(tmp, "nowhere")).length === 0);
   let spawned = null, let_go = false;
   const w = { replace: true, version: info.version, target: path.join(tmp, "w", "app"), work: path.join(tmp, "w", "app", ".opendecodesk-update-1"), fresh: path.join(tmp, "w", "app", ".opendecodesk-update-1", "new") };
   update.finish(w, { platform: "win32", pid: 4321, logFile: "log.txt", args: ["--data-dir=C:\\My \"Shop\""], spawn: (cmd, args, o) => { spawned = { cmd, args, o }; return { unref: () => { let_go = true; } }; } });
@@ -146,7 +160,9 @@ function macCopy(name) {
   t = program({ finish: () => { throw new Error("couldn't be started"); }, inPlace: true });
   ok("in place but not startable: said, then closed", (await t.p.install()).ok === true && t.events.includes("quit") && !t.events.includes("started again"));
   t = program({ prepare: async () => ({ replace: false, saved: "/d/new.app" }), noWindow: true });
-  ok("saved to Downloads: shown, and this copy stays open", (await t.p.install()).ok === true && t.events.join() === "shown /d/new.app");
+  ok("saved to Downloads: shown, and this copy stays open", (await t.p.install()).ok === true && t.events.join() === "shown /d/new.app" && /can't change/.test(t.boxes[1].detail));
+  t = program({ prepare: async () => ({ replace: false, saved: "/d/OpenDecoDesk 2", others: ["Budget.xlsx", "Photos", "a.txt", "b.txt"] }) });
+  ok("…a shared folder: says what else is in it, and to give the program a folder of its own", (await t.p.install()).ok === true && /Budget\.xlsx, Photos, a\.txt, …/.test(t.boxes[1].detail) && /folder of its own/.test(t.boxes[1].detail) && t.log.some((l) => /also holds Budget\.xlsx, Photos, a\.txt, b\.txt/.test(l)));
   let release_;
   t = program({ prepare: () => new Promise((res) => { release_ = res; }) });
   const first = t.p.install();

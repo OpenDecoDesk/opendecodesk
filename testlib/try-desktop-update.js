@@ -33,7 +33,7 @@ const killAll = () => {
   const target = path.join(home, mac ? update.MAC_APP : "OpenDecoDesk");
   const exe = mac ? path.join(target, "Contents", "MacOS", "OpenDecoDesk") : path.join(target, update.WINDOWS_EXE);
   const marker = mac ? path.join(target, "Contents", "old-copy.txt") : path.join(target, "resources", "old-copy.txt");
-  const mine = path.join(target, "a file of mine.txt");
+  const mine = path.join(target, "left-from-an-older-version.dll");   // the program's kind of file, not in this version
   fs.writeFileSync(marker, "old");
   if (!mac) fs.writeFileSync(mine, "kept");
   const starts = () => (read(logFile).match(/ starting \(Electron /g) || []).length;
@@ -46,7 +46,7 @@ const killAll = () => {
     const bytes = fs.readFileSync(zip);
     const info = { version: "2999.01.01.01", name: update.assetName(), url: update.DOWNLOAD_PREFIX + "x", size: bytes.length, sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
     const ready = await update.prepare(info, { exe, fetch: async () => new Response(bytes), downloads: path.join(root, "Downloads") });
-    if (!ready.replace) throw new Error("It didn't take this copy as one it can replace.");
+    if (!ready.replace) throw new Error("It didn't take this copy as one it can replace." + (ready.others && ready.others.length ? " Not the program's, it says: " + ready.others.join(", ") + " (update.js OWN_NAMES)." : ""));
     if (mac) {
       old.kill(); await wait(3000);                       // the program stops its server before this; here it just goes
       update.finish(ready, { args, logFile });
@@ -58,7 +58,7 @@ const killAll = () => {
     }
     await until("the new files to take the old ones' place", 120, () => !fs.existsSync(marker) && fs.existsSync(exe));
     await until("the new version to start", 120, () => starts() >= 2);
-    if (!mac && read(mine) !== "kept") throw new Error("A file that isn't the program's was lost.");
+    if (!mac && read(mine) !== "kept") throw new Error("A file the new version doesn't bring was lost.");
     console.log("The update replaced the running copy and started it again: true");
   } catch (e) {
     console.log("--- program log ---\n" + read(logFile));

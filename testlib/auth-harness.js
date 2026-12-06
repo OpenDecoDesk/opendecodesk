@@ -33,7 +33,7 @@ const prelude = (realLimits, realDomains, webVersion) => strip(read("functions/_
   "const accessEnabled = () => false, verifyAccess = async () => ({ ok: true }); const getCatalogData = async () => ({ subdomainMap: {}, business: {} });\n" +
   strip(read("functions/_lib/permissions.js")) + "\n" + strip(read("functions/_lib/adminAuth.js")) + "\n" + strip(read("functions/_lib/cloudflareSetup.js")) + "\n" +
   (realDomains ? strip(read("functions/_lib/customDomain.js")) + "\n" : "const ensureWorkerHostname = async () => ({ steps: [] }), ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({});\n") +
-  strip(read("functions/_lib/version.js")).replace('WEB_VERSION = "dev"', "WEB_VERSION = " + JSON.stringify(webVersion || "dev")) + "\n" + strip(read("functions/_lib/updateCheck.js")) + "\n";
+  strip(read("functions/_lib/version.js")).replace(/WEB_VERSION = "[^"]*"/, "WEB_VERSION = " + JSON.stringify(webVersion || "dev")) + "\n" + strip(read("functions/_lib/updateCheck.js")) + "\n";
 
 function request(path, body, { cookie = "", origin = ORIGIN, headers = {} } = {}) {
   const h = Object.assign({ origin, cookie: cookie ? "__Host-odd_admin=" + cookie : "", "cf-connecting-ip": "203.0.113.9" }, Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])));

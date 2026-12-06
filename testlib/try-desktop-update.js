@@ -1,7 +1,9 @@
 // The updater on the real thing, run by the Desktop builds workflow on Windows and on a Mac (it needs the
 // built program, so it isn't one of the unit tests): the build's own zip is unpacked as an installed copy,
 // that copy is started, and then updated from the same zip served as "the latest release". It passes when
-// the new files are in place of the old ones and the program that was started again is running.
+// the new files are in place of the old ones and the program that was started again is running. On Windows it
+// then tries again with one of the program's files held open (as antivirus does while it scans one): the old
+// version must be put back and started, and the person told.
 //
 //   node testlib/try-desktop-update.js <the build's zip>
 
@@ -60,6 +62,24 @@ const killAll = () => {
     await until("the new version to start", 120, () => starts() >= 2);
     if (!mac && read(mine) !== "kept") throw new Error("A file the new version doesn't bring was lost.");
     console.log("The update replaced the running copy and started it again: true");
+    if (!mac) {
+      const held = path.join(target, "LICENSE.electron.txt");
+      if (!fs.existsSync(held)) throw new Error("No " + held + " to hold open.");
+      killAll(); await wait(3000);
+      fs.writeFileSync(marker, "old");
+      const holder = spawn("powershell.exe", ["-NoProfile", "-Command", "$f = [IO.File]::Open($env:ODD_HELD, 'Open', 'Read', 'None'); Start-Sleep 600"],
+        { env: { ...process.env, ODD_HELD: held }, stdio: "ignore" });
+      await wait(4000);
+      const before = starts();
+      const again = await update.prepare(info, { exe, fetch: async () => new Response(bytes), downloads: path.join(root, "Downloads") });
+      update.finish(again, { args, logFile, pid: old.pid, hint: "TRIAL HINT" });
+      await until("the update to give up and put the old version back", 150, () => / update: failed, putting the old version back/.test(read(logFile)));
+      await until("the old version to start again", 90, () => starts() > before);
+      await until("the person to be told", 30, () => / update: telling the person it failed/.test(read(logFile)));
+      holder.kill();
+      if (read(marker) !== "old" || read(mine) !== "kept" || !fs.existsSync(exe) || !fs.existsSync(held)) throw new Error("The old version wasn't all put back.");
+      console.log("A blocked update put the old version back, started it and said so: true");
+    }
   } catch (e) {
     console.log("--- program log ---\n" + read(logFile));
     try { console.log("--- the program's folder ---\n" + fs.readdirSync(target).join("\n")); } catch (x) {}

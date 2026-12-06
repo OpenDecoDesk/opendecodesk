@@ -5,7 +5,7 @@ const crypto = require("crypto");
 const Module = require("module");
 const { ok } = require("./testlib/check");
 const update = require("./desktop/update.js");
-const { createUpdater } = require("./desktop/updater.js");
+const { createUpdater, readCheckAtStart, writeCheckAtStart, BLOCKED_HINT } = require("./desktop/updater.js");
 
 // The desktop program's update button: a newer release on GitHub is downloaded, checked, put where this copy is and
 // started (desktop/update.js), asked for from the admin page or Help → Check for updates… (desktop/updater.js).
@@ -109,7 +109,7 @@ function macCopy(name) {
   ok("a folder that can't be read names nothing (the write check decides)", update.notTheProgram(path.join(tmp, "nowhere")).length === 0);
   let spawned = null, let_go = false;
   const w = { replace: true, version: info.version, target: path.join(tmp, "w", "app"), work: path.join(tmp, "w", "app", ".opendecodesk-update-1"), fresh: path.join(tmp, "w", "app", ".opendecodesk-update-1", "new") };
-  update.finish(w, { platform: "win32", pid: 4321, logFile: "log.txt", args: ["--data-dir=C:\\My \"Shop\""], spawn: (cmd, args, o) => { spawned = { cmd, args, o }; return { unref: () => { let_go = true; } }; } });
+  update.finish(w, { platform: "win32", pid: 4321, logFile: "log.txt", hint: "Antivirus? Pause it.", args: ["--data-dir=C:\\My \"Shop\""], spawn: (cmd, args, o) => { spawned = { cmd, args, o }; return { unref: () => { let_go = true; } }; } });
   const line = spawned.args[spawned.args.length - 1];
   const script = Buffer.from((/-EncodedCommand ([A-Za-z0-9+/=]+)"$/.exec(line) || [])[1] || "", "base64").toString("utf16le");
   ok("a PowerShell script is left running on its own, to move the files once the program has gone", /cmd\.exe$/.test(spawned.cmd) && /start "" \/min ".*powershell\.exe" /.test(line) && spawned.o.windowsVerbatimArguments && spawned.o.detached && let_go && script === update.WINDOWS_SWAP && /Wait-Process/.test(script));
@@ -117,6 +117,8 @@ function macCopy(name) {
     spawned.o.env.ODD_UPDATE_ARGS === "\"--data-dir=C:\\My Shop\"" && !script.includes(w.target));
   ok("…it only moves what the new version brings, and puts the old files back if one fails", !/Remove-Item/.test(script) && /putting the old version back/.test(script));
   ok("…and its command line fits in what cmd allows", line.length < 8000);
+  ok("…if it fails, a message says so after the old version starts, with what may have blocked it", /if \(\$failed\)/.test(script) && /WScript\.Shell\)\.Popup/.test(script) &&
+    script.indexOf("Popup") > script.indexOf("Start-Process @start") && spawned.o.env.ODD_UPDATE_VERSION === info.version && spawned.o.env.ODD_UPDATE_HINT === "Antivirus? Pause it." && !script.includes("Antivirus"));
   const calls = [];
   await update.unzip("a.zip", path.join(tmp, "u1"), "win32", (cmd, args, o, cb) => { calls.push([cmd, ...args]); cb(null); });
   await update.unzip("a.zip", path.join(tmp, "u2"), "darwin", (cmd, args, o, cb) => { calls.push([cmd, ...args]); cb(null); });
@@ -138,7 +140,7 @@ function macCopy(name) {
       shell: { showItemInFolder: (f) => events.push("shown " + f) },
       getWindow: () => over.noWindow ? null : { isDestroyed: () => false, webContents: { send: (ch, t) => sent.push(ch + " " + t) } },
       mayRun: async () => over.mayRun !== false, stopServer: async () => { events.push("stopped"); return over.idle !== false; }, startAgain: async () => events.push("started again"),
-      quit: () => events.push("quit"), releaseLock: () => events.push("lock released"), log: (m) => log.push(m),
+      quit: () => events.push("quit"), releaseLock: () => events.push("lock released"), log: (m) => log.push(m), settingsFile: over.settingsFile || "",
     });
     return { p, log, boxes, sent, events };
   }
@@ -153,10 +155,15 @@ function macCopy(name) {
   ok("not allowed (logins on and no Admin signed in): nothing happens", (await t.p.install()).ok === false && t.boxes.length === 0 && t.events.length === 0);
   t = program({ prepare: async () => { throw new Error("The download didn't match"); } });
   ok("a bad download: said, and the program carries on", (await t.p.install()).ok === false && t.events.length === 0 && /didn't match/.test(t.boxes[1].detail));
+  ok("…with what may be blocking it", t.boxes[1].detail.endsWith(BLOCKED_HINT) && /antivirus/.test(BLOCKED_HINT) && /turn it back on/.test(BLOCKED_HINT));
   t = program({ idle: false });
   ok("busy (a backup running): not now", (await t.p.install()).ok === false && !t.events.includes("quit") && /busy/.test(t.boxes[1].detail));
   t = program({ finish: () => { throw new Error("denied"); } });
-  ok("it can't be put in place: the server starts again", (await t.p.install()).ok === false && t.events.join() === "stopped,lock released,started again");
+  t = program({ finish: (ready, o) => { t.events.push("hint " + (o.hint === BLOCKED_HINT)); } });
+  await t.p.install();
+  ok("the Windows script is given the same words, for when it can't move the files", t.events.includes("hint true"));
+  t = program({ finish: () => { throw new Error("denied"); } });
+  ok("it can't be put in place: the server starts again", (await t.p.install()).ok === false && t.events.join() === "stopped,lock released,started again" && t.boxes[1].detail.endsWith(BLOCKED_HINT));
   t = program({ finish: () => { throw new Error("couldn't be started"); }, inPlace: true });
   ok("in place but not startable: said, then closed", (await t.p.install()).ok === true && t.events.includes("quit") && !t.events.includes("started again"));
   t = program({ prepare: async () => ({ replace: false, saved: "/d/new.app" }), noWindow: true });
@@ -185,6 +192,19 @@ function macCopy(name) {
   await t.p.begin();
   await t.p.checkFromMenu();
   ok("a copy run from the source never asks, and says why from the menu", /can't update itself/.test(t.boxes[0].message) && t.log.length === 0);
+
+  const prefs = path.join(tmp, "updates.json");
+  ok("the startup check is on when nothing was saved, or what was saved can't be read", readCheckAtStart(prefs) === true && (write(prefs, "{not json"), readCheckAtStart(prefs)) === true);
+  let asked = 0;
+  writeCheckAtStart(prefs, false);
+  t = program({ settingsFile: prefs, check: async () => { asked++; return { ...info }; } });
+  ok("turned off: at start it tidies up but doesn't ask", (await t.p.begin()) === null && asked === 0 && t.p.checksAtStart() === false && t.events.join() === "tidied" && t.log.some((l) => /turned off/.test(l)));
+  await t.p.setCheckAtStart(true);
+  ok("turned on again: remembered, and it asks now", readCheckAtStart(prefs) === true && asked === 1 && (await t.p.status()).version === info.version);
+  await t.p.setCheckAtStart(false);
+  ok("…turned off: remembered, and not asked again", readCheckAtStart(prefs) === false && asked === 1);
+  await t.p.checkFromMenu();
+  ok("…Help → Check for updates… still asks when told to", t.events.includes("quit"));
 
   console.log("=== The page's button ===");
   const calls_ = [];
@@ -225,6 +245,7 @@ function macCopy(name) {
   const main = read("desktop/main.js"), files = JSON.parse(read("desktop/package.json")).build.files;
   ok("the installed program carries the updater", files.includes("update.js") && files.includes("updater.js"));
   ok("it asks as it opens, from Help too, and installing takes the same Admin as a backup", /updater\.begin\(\)/.test(main) && /Check for updates…/.test(main) && /mayRun: menuActionMayRun/.test(main));
+  ok("the Help menu has the startup check as a tick, kept in the data folder", /label: "Check for updates when OpenDecoDesk opens", type: "checkbox", checked: updater\.checksAtStart\(\)/.test(main) && /settingsFile: path\.join\(dataDir, "updates\.json"\)/.test(main));
   ok("only the program's own page may ask", /odd:update-status", async \(e\) => \(isOurs\(/.test(main) && /odd:install-update", async \(e\) => \(isOurs\(/.test(main));
   ok("the build tries a real update on Windows and on a Mac", (read(".github/workflows/desktop.yml").match(/try_update: true/g) || []).length === 2);
 

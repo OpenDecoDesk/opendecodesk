@@ -10,6 +10,9 @@ inventory and cost of goods, and the books, with everything kept on your own com
   button appears under the menu (also **Help → Check for updates…**). It downloads the release, checks
   it, replaces the program and opens it again; your data is not touched. A copy older than
   2026.12.05.01 gets this release by hand.
+- **Help → Check for updates when OpenDecoDesk opens:** a tick that turns the check at start-up off (on
+  unless you untick it). A failed update now says that antivirus software may be blocking it and what
+  to do; on Windows, if the new files can't be moved in, the old version opens again and says so.
 - **Start fresh…** on the sign-in screen, for anyone, starts the program over: for handing the
   computer on, or for getting back in when you're locked out of every Admin account. Choose
   **Back up and keep my passwords** (a whole backup in the program's data folder that, restored on

@@ -180,8 +180,8 @@ async function prepare(info, { exe = process.execPath, platform = process.platfo
 // Windows won't move a program's files while it runs, so a small PowerShell script does it once the
 // program has closed: each file and folder the new version brings takes the place of the one of the same
 // name (anything else in the folder is left alone), and the program is started again. If one can't be
-// moved, the ones already moved go back and the old version starts. Paths arrive in the environment,
-// never in the script's text.
+// moved, the ones already moved go back, the old version starts and a message says what may have blocked
+// it. Paths (and the message's words) arrive in the environment, never in the script's text.
 const WINDOWS_SWAP = [
   "$ErrorActionPreference = 'Stop'",
   "$log = $env:ODD_UPDATE_LOG",
@@ -190,7 +190,7 @@ const WINDOWS_SWAP = [
   "try { Wait-Process -Id ([int]$env:ODD_UPDATE_PID) -Timeout 120 } catch {}",
   "$target = $env:ODD_UPDATE_TARGET; $fresh = $env:ODD_UPDATE_FRESH; $old = Join-Path $env:ODD_UPDATE_WORK 'old'",
   "New-Item -ItemType Directory -Force -Path $old | Out-Null",
-  "$done = @()",
+  "$done = @(); $failed = $false",
   "function Move-Patiently($from, $to) { for ($i = 0; ; $i++) { try { Move-Item -LiteralPath $from -Destination $to; return } catch { if ($i -ge 60) { throw }; Start-Sleep -Milliseconds 500 } } }",
   "try {",
   "  foreach ($item in Get-ChildItem -LiteralPath $fresh -Force) {",
@@ -202,6 +202,7 @@ const WINDOWS_SWAP = [
   "  }",
   "  Say 'the new version is in place'",
   "} catch {",
+  "  $failed = $true",
   "  Say ('failed, putting the old version back: ' + $_)",
   "  foreach ($d in $done) {",
   "    $here = Join-Path $target $d[0]; $was = Join-Path $old $d[0]",
@@ -212,14 +213,20 @@ const WINDOWS_SWAP = [
   "$start = @{ FilePath = (Join-Path $target 'OpenDecoDesk.exe'); WorkingDirectory = $target }",
   "if ($env:ODD_UPDATE_ARGS) { $start.ArgumentList = $env:ODD_UPDATE_ARGS }",
   "Start-Process @start",
+  // Told, not only logged: otherwise it looks as if the update did nothing.
+  "if ($failed) {",
+  "  Say 'telling the person it failed'",
+  "  $m = 'The update to version ' + $env:ODD_UPDATE_VERSION + ' could not be installed, so the version you had was opened again.' + [Environment]::NewLine + [Environment]::NewLine + $env:ODD_UPDATE_HINT",
+  "  try { (New-Object -ComObject WScript.Shell).Popup($m, 0, 'OpenDecoDesk', 48 + 4096) | Out-Null } catch {}",
+  "}",
 ].join("\n");
 
 // Puts the new version in place and gets it started. Call with the server stopped, then quit.
 //   args   what this copy was started with that the new one should be too (--data-dir=…)
 //   Mac: the running app is renamed aside, the new one takes its name, and `open -n` starts it.
 //   Windows: the script above is left running; it does the rest once this program (pid) has gone.
-function finish(ready, { platform = process.platform, args = [], pid = process.pid, logFile = "", spawn = childProcess.spawn, run = childProcess.execFileSync } = {}) {
-  if (platform === "win32") return finishWindows(ready, { args, pid, logFile, spawn });
+function finish(ready, { platform = process.platform, args = [], pid = process.pid, logFile = "", hint = "", spawn = childProcess.spawn, run = childProcess.execFileSync } = {}) {
+  if (platform === "win32") return finishWindows(ready, { args, pid, logFile, hint, spawn });
   const old = ready.target + OLD_SUFFIX;
   remove(old);
   fs.renameSync(ready.target, old);
@@ -232,14 +239,15 @@ function finish(ready, { platform = process.platform, args = [], pid = process.p
 
 // PowerShell started straight from here as a process of its own (detached) gets no console and never runs its
 // script, so cmd's `start` launches it, with a console of its own that stays hidden.
-function finishWindows(ready, { args, pid, logFile, spawn }) {
+function finishWindows(ready, { args, pid, logFile, hint, spawn }) {
   const quoted = args.map((a) => '"' + String(a).replace(/"/g, "") + '"').join(" ");
   const system = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
   const shell = path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
   const line = 'start "" /min "' + shell + '" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + Buffer.from(WINDOWS_SWAP, "utf16le").toString("base64");
   const child = spawn(path.join(system, "cmd.exe"), ["/d", "/s", "/c", '"' + line + '"'], {
     detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true, cwd: path.dirname(ready.target),
-    env: { ...process.env, ODD_UPDATE_PID: String(pid), ODD_UPDATE_TARGET: ready.target, ODD_UPDATE_FRESH: ready.fresh, ODD_UPDATE_WORK: ready.work, ODD_UPDATE_LOG: logFile, ODD_UPDATE_ARGS: quoted },
+    env: { ...process.env, ODD_UPDATE_PID: String(pid), ODD_UPDATE_TARGET: ready.target, ODD_UPDATE_FRESH: ready.fresh, ODD_UPDATE_WORK: ready.work, ODD_UPDATE_LOG: logFile, ODD_UPDATE_ARGS: quoted,
+      ODD_UPDATE_VERSION: String(ready.version || ""), ODD_UPDATE_HINT: hint },
   });
   child.unref();
   return child;

@@ -5,4 +5,4 @@
 // from git, so a copy made with the Deploy button (fresh history, no link back) still knows what it runs.
 // Global settings → Updates shows it; the daily update check (functions/_lib/updateCheck.js) compares it with the
 // newest web release, and a "dev" build never asks.
-export const WEB_VERSION = "2026.12.06.01";
+export const WEB_VERSION = "2026.12.06.02";

@@ -154,19 +154,28 @@ then **Settings → Variables and Secrets → Add**, type **Secret**, using the 
 ## Updates
 
 The button's copy has no link back to this repository, so a newer version doesn't reach it by
-itself, and updating a one-click install isn't built yet. Cloudflare rebuilds the site whenever the
-copy in your GitHub account changes, and every build applies new database changes before it deploys,
-keeping your data (a rebuild has been tested; an update to a newer version hasn't).
+itself. Cloudflare rebuilds the site whenever the copy in your GitHub account changes, and every
+build applies new database changes before it deploys, keeping your data.
 
 **Knowing there is one.** A one-click install checks for updates like any other: once a day it asks
 GitHub for the list of releases (it sends nothing about your shop), and when a newer web version is
-out, Admins see **Version X is available** under the menu, with its release notes and **How to
-update**. That link goes to [Upgrading to a newer version](operations.md#upgrading-to-a-newer-version),
-which is the manual way: for a one-click copy, that means bringing the new code into the copy in your
-GitHub account yourself (for example, downloading the release and committing its files over yours,
-keeping your `wrangler.toml`); Cloudflare then rebuilds and deploys it. A button that does this for
-you is not built yet. Global settings → Updates shows the version you run and turns the check off
-([operations.md](operations.md#which-version-you-run-and-the-update-check)).
+out, Admins see **Version X is available** under the menu, with its release notes, **How to update**
+and **Update now** ([operations.md](operations.md#which-version-you-run-and-the-update-check)).
+
+**Updating it.** **Global settings → Updates → Update now** does it for you
+([operations.md](operations.md#update-now)). Connect your copy on GitHub once, with a token for that one
+repository; your Cloudflare key needs D1 permission. Then Update now:
+
+1. saves a full backup of the database to R2, switching nothing else on (R2 has to be on for your
+   Cloudflare account; it says how if it isn't);
+2. commits the new release into your copy, leaving your `wrangler.toml` and files you changed alone
+   unless you say to replace them;
+3. lets Cloudflare's build apply the database changes and deploy.
+
+You can also do it by hand: download the release and commit its files over yours in the copy,
+keeping your `wrangler.toml`, and Cloudflare rebuilds and deploys it. Global settings → Updates also
+shows the version you run and turns the check off. This has been tested against a stand-in for
+GitHub and Cloudflare, not yet on a real install.
 
 ## Removing it
 

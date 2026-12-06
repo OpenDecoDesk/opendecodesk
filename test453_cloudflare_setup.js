@@ -77,8 +77,8 @@ const callsOf = (cf) => cf.calls.map(c => c.method + " " + c.path + c.search);
 
   console.log("=== What the key asks for and the names it uses ===");
   const perms = JSON.parse(new URL(S.cloudflareTokenLink()).searchParams.get("permissionGroupKeys"));
-  ok("the key's link now also asks to edit Turnstile widgets, after the five it asked for before", perms.map(p => p.key + ":" + p.type).join() ===
-    "workers_scripts:edit,workers_routes:edit,zone:read,dns:edit,workers_r2:edit,challenge_widgets:edit");
+  ok("the key's link now also asks to edit Turnstile widgets, after the five it asked for before, and D1 (for the one-click update) last", perms.map(p => p.key + ":" + p.type).join() ===
+    "workers_scripts:edit,workers_routes:edit,zone:read,dns:edit,workers_r2:edit,challenge_widgets:edit,d1:edit");
   ok("the key step on its own saves the key, the account, the Worker and (on a domain) the zone", S.CF_TOKEN_SECRET_NAMES.join() === "CF_API_TOKEN,CF_ACCOUNT_ID,CF_WORKER_NAME,CF_ZONE_ID");
   ok("the three buckets have the names wrangler.toml binds", JSON.stringify(S.R2_BUCKET_NAMES) === '{"IMAGES":"opendecodesk-images","RECEIPTS":"opendecodesk-receipts","DESIGNS":"opendecodesk-designs"}');
   ok("the bot check's widget is named for the app", S.TURNSTILE_WIDGET_NAME === "OpenDecoDesk");

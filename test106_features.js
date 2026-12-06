@@ -479,6 +479,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     "getSetupWizard", "saveSetupWizard",
     // …and the service keys it can set on the server (Stripe, Shippo, email, Turnstile, R2), with any feature set
     "getServiceKeysStatus", "saveServiceKey", "removeServiceKey",
+    "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate",   // Update now (selfUpdate.js)
     // Phase 12: the Orders board (its cards, its views, and taking back your own step) belongs to no feature, as Orders
     "getBoardOrders", "listBoardViews", "saveBoardView", "deleteBoardView", "setBoardViewRoles", "resetBoardView", "undoFulfillmentStage",
     // Phase 13: who has an order open, shown on the board's cards (as the board, no feature)

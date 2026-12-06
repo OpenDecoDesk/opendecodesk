@@ -9,6 +9,9 @@ import { WEB_VERSION } from "./version.js";
 import { isDesktopEdition } from "./hostConfig.js";
 
 export const RELEASES_URL = "https://api.github.com/repos/OpenDecoDesk/opendecodesk/releases?per_page=50";
+// GitHub's public Atom feed of the same releases (the newest 10): asked when the API refuses. Unsigned API requests are
+// limited to 60 an hour per IP address, and a Worker shares its addresses with others, so the API often answers 403.
+export const RELEASES_FEED_URL = "https://github.com/OpenDecoDesk/opendecodesk/releases.atom";
 export const RELEASE_PAGE_PREFIX = "https://github.com/OpenDecoDesk/opendecodesk/releases/";
 export const HOW_TO_UPDATE_URL = "https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version";
 export const UPDATE_TAG_PREFIX = "web-v";
@@ -57,6 +60,20 @@ export function newestWebRelease(list) {
   return best;
 }
 
+// The Atom feed → the same shape as the API's list ({ tag_name, html_url, published_at }); only this repository's
+// release pages count. The feed has no drafts (they aren't public), and says nothing of pre-releases.
+export function releasesFromFeed(xml) {
+  const out = [];
+  for (const m of String(xml || "").matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
+    const href = /<link[^>]*rel="alternate"[^>]*href="([^"]+)"/.exec(m[1]) || /<link[^>]*href="([^"]+)"[^>]*rel="alternate"/.exec(m[1]);
+    const t = href && /^https:\/\/github\.com\/OpenDecoDesk\/opendecodesk\/releases\/tag\/([A-Za-z0-9._-]+)$/.exec(href[1]);
+    if (!t) continue;
+    const updated = /<updated>([^<]{1,40})<\/updated>/.exec(m[1]);
+    out.push({ tag_name: t[1], html_url: href[1], published_at: updated ? updated[1] : null, draft: false, prerelease: false });
+  }
+  return out;
+}
+
 const readJson_ = async (db, key) => {
   try {
     const row = await db.prepare("SELECT value FROM global_settings WHERE key = ?").bind(key).first();
@@ -103,12 +120,28 @@ export async function runUpdateCheck(env, { now = Date.now(), fetchImpl = (typeo
     let timer = null;
     try {
       if (!fetchImpl) throw new Error("no fetch");
-      const asked = fetchImpl(RELEASES_URL, { method: "GET", headers: { "Accept": "application/vnd.github+json", "User-Agent": "OpenDecoDesk" }, signal: ctrl ? ctrl.signal : undefined });
       const late = new Promise((_, no) => { timer = setTimeout(() => { no(new Error("no answer in " + Math.round(timeoutMs / 1000) + " seconds")); if (ctrl) ctrl.abort(); }, timeoutMs); });
-      const res = await Promise.race([asked, late]);
-      if (!res || !res.ok) throw new Error("GitHub answered " + (res ? res.status : "nothing"));
-      const list = await Promise.race([res.json(), late]);
-      if (!Array.isArray(list)) throw new Error("GitHub's answer wasn't a list of releases");
+      late.catch(() => {});
+      const ask = (url, accept, auth) => Promise.race([fetchImpl(url, { method: "GET", headers: Object.assign({ "Accept": accept, "User-Agent": "OpenDecoDesk" }, auth ? { "Authorization": "Bearer " + auth } : {}), signal: ctrl ? ctrl.signal : undefined }), late]);
+      // The API first: with the one-click update's token (selfUpdate.js) when there is one, which has its own,
+      // larger limit; nothing else goes with it.
+      const token = String((env && env.GITHUB_UPDATE_TOKEN) || "").trim();
+      let list = null, apiError = "";
+      try {
+        const res = await ask(RELEASES_URL, "application/vnd.github+json", token);
+        if (!res || !res.ok) throw new Error("GitHub answered " + (res ? res.status : "nothing"));
+        list = await Promise.race([res.json(), late]);
+        if (!Array.isArray(list)) throw new Error("GitHub's answer wasn't a list of releases");
+      } catch (e) {
+        if (/^no answer in/.test(String(e && e.message))) throw e;
+        apiError = String((e && e.message) || e);
+        // Then the public feed of releases, which isn't held to the API's hourly limit.
+        const res = await ask(RELEASES_FEED_URL, "application/atom+xml", "");
+        if (!res || !res.ok) throw new Error(apiError + "; the releases feed answered " + (res ? res.status : "nothing"));
+        const xml = await Promise.race([res.text(), late]);
+        if (!/<feed[\s>]/.test(String(xml))) throw new Error(apiError + "; the releases feed wasn't a feed");
+        list = releasesFromFeed(xml);
+      }
       latest = newestWebRelease(list);
     } catch (e) { error = String((e && e.message) || e).slice(0, 200); }
     finally { if (timer) clearTimeout(timer); }

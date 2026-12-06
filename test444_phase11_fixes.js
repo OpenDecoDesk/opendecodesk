@@ -145,7 +145,7 @@ function world() {
   ok("Cloudflare refusing the delete is said, and nothing is audited", r.status === 400 && /Couldn't remove SHIPPO_API_KEY/.test(r.body.message) && removed().length === 5);
   global.fetch = W.fetch;
   const perms = read("functions/_lib/permissions.js");
-  ok("permissions: removeServiceKey is settings.global full, beside saveServiceKey", /full: \["saveServiceKey", "removeServiceKey"\] \}/.test(perms));
+  ok("permissions: removeServiceKey is settings.global full, beside saveServiceKey", /full: \["saveServiceKey", "removeServiceKey"[,\]]/.test(perms));
 
   console.log("\n=== 1, 2. The key panels' Remove, and D0's Open the full settings (jsdom, admin.js + admin-getstarted.js) ===");
   const d1 = await createD1();

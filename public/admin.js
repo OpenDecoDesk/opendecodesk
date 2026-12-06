@@ -3237,9 +3237,11 @@ function adminWebUpdateBanner_(){
   bar.style.cssText = "display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:1180px;margin:8px auto;padding:8px 12px;background:#eff6ff;border:1px solid #93c5fd;border-radius:6px;font-size:13px;color:#1e3a8a;";
   bar.innerHTML = `<span style="flex:1 1 auto;"><strong>Version ${escapeHtml(found.version)} is available.</strong>
       ${notes ? `<a href="${escapeHtml(notes)}" target="_blank" rel="noopener noreferrer">Release notes</a>` : ""}
-      ${howTo ? `${notes ? " · " : ""}<a href="${escapeHtml(howTo)}" target="_blank" rel="noopener noreferrer">How to update</a>` : ""}</span>
+      ${howTo ? `${notes ? " · " : ""}<a href="${escapeHtml(howTo)}" target="_blank" rel="noopener noreferrer">How to update</a>` : ""}
+      · <a href="#settings" id="webUpdateNow">Update now</a></span>
     <button type="button" class="admin-btn admin-btn-secondary" id="webUpdateClose" aria-label="Hide until a newer version comes out" title="Hide until a newer version comes out" style="padding:2px 9px;font-size:13px;">&#x2715;</button>`;
   if (nav && nav.parentNode) nav.parentNode.insertBefore(bar, nav.nextSibling); else document.body.prepend(bar);
+  bar.querySelector("#webUpdateNow").onclick = () => { try { sessionStorage.setItem("oddShowUpdateNow", "1"); } catch (e) {} };
   bar.querySelector("#webUpdateClose").onclick = async () => {
     bar.remove();
     adminWebUpdate = null;
@@ -13741,6 +13743,160 @@ async function drawDesktopSignInBox_(){
 }
 
 // Global settings → Updates (web version): the version, "Check for updates" and what the last check found.
+// One-click update (functions/_lib/selfUpdate.js; Global settings at Full, as service keys: Admin by default — the server refuses anyone else, and then the box
+// stays empty). Connect the site's copy on GitHub once; "Update now" backs the database up to R2, copies the release
+// into the copy and commits it, and Cloudflare's build of the copy deploys it. Each step is its own request: the page
+// drives them, and a closed tab can carry on from Global settings later.
+const SELF_UPDATE_PHASES_ = [["backup", "Restore point and R2 bucket"], ["export", "Full database export saved to R2"], ["plan", "Working out the changed files"],
+  ["copy", "Copying the files into your copy"], ["commit", "Committing to your copy"], ["deploying", "Cloudflare building and deploying"]];
+let _selfUpdateDriving = false;
+async function selfUpdatePost_(body){
+  if (!adminKey) return { ok: false, data: { message: "Your session ended. Sign in again." } };
+  try {
+    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({}, body, { key: adminKey })) });
+    const data = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
+    if (r.status === 401 && data.code !== "wrong_password") { adminSessionEnded_(r); return { ok: false, status: 401, data: { message: "Your session ended. Sign in again." } }; }
+    if (data.code === "wrong_password") return { ok: false, status: 401, data: { message: "That password isn't right. Try again." } };
+    return { ok: r.ok && data.status !== "error", status: r.status, data };
+  } catch (e) { return { ok: false, status: 0, data: { message: "Couldn't reach the server. Try again." } }; }
+}
+function selfUpdateAskPassword_(what, button){
+  return new Promise((resolve) => {
+    const { ov, close } = inventoryModal_("Type your password", `<form id="suPwForm" autocomplete="off">
+        <p style="margin:0 0 8px;font-size:14px;">To ${escapeHtml(what)}, type your own password again. You stay signed in either way.</p>
+        <label class="wiz-field" for="suPw">Password<input class="wiz-input" type="password" id="suPw" autocomplete="current-password"></label>
+        <div class="wiz-nav" style="border:none;padding-top:8px;"><button type="button" class="admin-btn admin-btn-secondary" id="suPwCancel">Cancel</button><button type="submit" class="admin-btn">${escapeHtml(button)}</button></div>
+      </form>`, 420, { onClose: () => resolve("") });
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; close(); resolve(v); };
+    ov.querySelector("#suPwCancel").addEventListener("click", () => finish(""));
+    ov.querySelector("#suPwForm").addEventListener("submit", (e) => { e.preventDefault(); finish(ov.querySelector("#suPw").value); });
+    const f = ov.querySelector("#suPw"); if (f) f.focus();
+  });
+}
+function selfUpdateRunHtml_(run){
+  const at = SELF_UPDATE_PHASES_.findIndex(p => p[0] === (run.phase === "conflicts" ? "plan" : run.phase === "failed" ? "" : run.phase));
+  const doneAll = run.phase === "done";
+  const rows = SELF_UPDATE_PHASES_.map(([key, label], i) => {
+    const mark = doneAll || (at >= 0 && i < at) ? "&#x2713;" : (at === i && run.phase !== "cancelled") ? "&#x2026;" : "&middot;";
+    const extra = key === "copy" && run.files ? ` (${run.copied} of ${run.files})` : key === "export" && run.backup ? ` — <code>${escapeHtml(run.backup.bucket + "/" + run.backup.key)}</code>` : "";
+    return `<li data-phase="${key}"><span style="display:inline-block;width:1.2em;">${mark}</span>${escapeHtml(label)}${extra}</li>`;
+  }).join("");
+  let tail = "";
+  if (run.phase === "conflicts") tail = `<div class="admin-note" style="margin-top:8px;color:#92400e;">You (or someone) changed ${run.conflictCount} file${run.conflictCount === 1 ? "" : "s"} in your copy that version ${escapeHtml(run.target)} changes too:
+      <ul style="margin:4px 0 4px 18px;">${run.conflicts.map(p => `<li><code>${escapeHtml(p)}</code></li>`).join("")}${run.conflictCount > run.conflicts.length ? "<li>…</li>" : ""}</ul>
+      Replacing them puts the release's version in their place (yours stay in your copy's history on GitHub). A copy made with the Deploy button between two releases shows files like these too.
+      <div style="margin-top:6px;"><button type="button" class="admin-btn" id="suReplace">Replace them and go on</button> <button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div></div>`;
+  else if (run.phase === "failed") tail = `<div class="admin-error" role="alert" style="margin-top:8px;">${escapeHtml(run.error || "The update stopped.")}</div>
+      <div style="margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Close</button></div>`;
+  else if (run.phase === "deploying") tail = `<div class="admin-note" style="margin-top:8px;">Committed to your copy${run.commit ? ` (<a href="${escapeHtml(run.commit.url)}" target="_blank" rel="noopener noreferrer">the commit</a>)` : ""}. Cloudflare now builds it, applies any database changes and deploys it; this usually takes a few minutes, and this page notices when the site runs ${escapeHtml(run.target)}. If it doesn't within 20 minutes, open Cloudflare → Workers &amp; Pages → your Worker → Deployments (or Builds) to see why.</div>`;
+  else if (run.phase === "done") tail = `<div class="admin-note" style="margin-top:8px;color:#166534;"><strong>The site now runs ${escapeHtml(run.target)}.</strong> Reload the page to use it.</div>`;
+  else if (run.phase === "cancelled") tail = `<div class="admin-note" style="margin-top:8px;">Cancelled. Nothing in your copy changed.</div>`;
+  const restore = run.bookmark && !["cancelled"].includes(run.phase) ? `<details style="margin-top:8px;font-size:13px;"><summary>If you need to go back</summary>
+      <p style="margin:6px 0;">The database as it was before the update: the full export ${run.backup ? `<code>${escapeHtml(run.backup.key)}</code> in the R2 bucket <code>${escapeHtml(run.backup.bucket)}</code>` : "(not saved)"}, and this D1 Time Travel restore point:</p>
+      <pre style="white-space:pre-wrap;font-size:12px;">npx wrangler d1 time-travel restore opendecodesk-db --bookmark=${escapeHtml(run.bookmark)}</pre>
+      <p style="margin:6px 0;">Restoring also undoes everything saved after it. To go back to the old code, revert the update's commit in your copy on GitHub; Cloudflare deploys that too.</p></details>` : "";
+  return `<div id="suRun" style="margin-top:8px;"><strong>Updating ${escapeHtml(run.from)} → ${escapeHtml(run.target)}</strong>
+    <ul style="list-style:none;margin:6px 0 0;padding:0;font-size:14px;">${rows}</ul>${tail}${restore}</div>`;
+}
+function selfUpdateHtml_(s){
+  const run = s.run && s.run.phase !== "cancelled" ? s.run : null;
+  const head = `<h3 class="admin-h3" style="margin-top:14px;">Update now</h3>`;
+  if (s.blocker === "dev") return head + `<div class="admin-note">A development build has no release to update from: update it by hand.</div>`;
+  if (s.blocker === "no_cloudflare") return head + `<div class="admin-note">To update from this page, connect your Cloudflare account first (Get started → Cloudflare): the update saves a database backup there and keeps its GitHub token with your site's other keys.</div>`;
+  const busy = run && (run.next || run.phase === "conflicts" || run.phase === "deploying");
+  let body = "";
+  if (!s.copy || !s.tokenSet) {
+    body = `<div class="admin-note">Updates come from your site's own copy on GitHub (the one the Deploy button made): this page commits the new release into it, and Cloudflare builds and deploys it, as it does after any change there. Connect the copy once:</div>
+      <ol style="font-size:14px;margin:6px 0 6px 18px;">
+        <li><a href="${escapeHtml(s.tokenLink)}" target="_blank" rel="noopener noreferrer">Make a GitHub token</a>. Under <strong>Repository access</strong> choose <strong>Only select repositories</strong> and pick your copy; <strong>Contents</strong> is already set to Read and write. Generate it and copy it.</li>
+        <li>Paste it here${s.copy ? ` (the copy was ${escapeHtml(s.copy.repo)}; its token is no longer on the site)` : ""}:</li>
+      </ol>
+      <label class="wiz-field" for="suToken">GitHub token<input class="wiz-input" type="password" id="suToken" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
+      <label class="wiz-field" for="suRepo">Your copy <span style="font-weight:normal;">(owner/name — leave empty when the token has just the one)</span><input class="wiz-input" id="suRepo" autocomplete="off" spellcheck="false" placeholder="your-name/opendecodesk" value="${s.copy ? escapeHtml(s.copy.repo) : ""}"></label>
+      <button type="button" class="admin-btn" id="suConnect">Connect</button>`;
+  } else {
+    body = `<div class="admin-note">Connected to <a href="https://github.com/${escapeHtml(s.copy.repo)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.copy.repo)}</a> (branch ${escapeHtml(s.copy.branch)}, token ending ${escapeHtml(s.copy.last4)}). <button type="button" class="admin-btn admin-btn-secondary" id="suDisconnect" style="padding:2px 9px;font-size:13px;">Disconnect</button></div>`;
+    if (s.available && !busy) body += `<div class="admin-note" style="margin-top:6px;"><strong>Update now</strong> first makes a Time Travel restore point and saves a full export of the database in the R2 bucket <code>${escapeHtml(s.bucket)}</code> (making the bucket if needed; R2 must be switched on for your Cloudflare account). Then it commits version ${escapeHtml(s.available)} into your copy, leaving <code>wrangler.toml</code> and any file you changed alone unless you say so, and Cloudflare builds and deploys it. Read the <a href="https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v${escapeHtml(s.available)}" target="_blank" rel="noopener noreferrer">release notes</a> first.</div>
+      <button type="button" class="admin-btn" id="suStart" style="margin-top:6px;">Update to ${escapeHtml(s.available)} now</button>`;
+    else if (!s.available && !busy) body += `<div class="admin-note" style="margin-top:6px;">${s.blocker === "up_to_date" ? "No newer version is known: the check runs once a day (Check for updates above must be on)." : ""}</div>`;
+  }
+  return head + body + (s.run ? selfUpdateRunHtml_(s.run) : "") + `<div id="suMsg" role="alert" class="admin-error" style="margin-top:6px;"></div>`;
+}
+function selfUpdateDraw_(s){
+  const box = document.getElementById("selfUpdateBox");
+  if (!box) return;
+  if (!s || s.blocker === "desktop") { box.innerHTML = ""; return; }
+  box.innerHTML = selfUpdateHtml_(s);
+  const msg = (t) => { const m = document.getElementById("suMsg"); if (m) m.textContent = t || ""; };
+  const on = (id, fn) => { const b = document.getElementById(id); if (b) b.onclick = async () => { b.disabled = true; try { await fn(b); } finally { b.disabled = false; } }; };
+  on("suConnect", async () => {
+    const token = (document.getElementById("suToken") || {}).value || "", repo = (document.getElementById("suRepo") || {}).value || "";
+    if (!token.trim()) { msg("Paste the GitHub token first."); return; }
+    const password = await selfUpdateAskPassword_("connect your copy", "Connect");
+    if (!password) return;
+    const r = await selfUpdatePost_({ action: "connectSelfUpdate", token: token.trim(), repo: repo.trim(), password });
+    if (!r.ok) { msg(r.data.message || "That didn't work."); return; }
+    selfUpdateDraw_(r.data.selfUpdate);
+  });
+  on("suDisconnect", async () => {
+    const password = await selfUpdateAskPassword_("disconnect the copy and remove its token from the site", "Disconnect");
+    if (!password) return;
+    const r = await selfUpdatePost_({ action: "disconnectSelfUpdate", password });
+    if (!r.ok) { msg(r.data.message || "That didn't work."); return; }
+    selfUpdateDraw_(r.data.selfUpdate);
+  });
+  on("suStart", async () => {
+    const password = await selfUpdateAskPassword_("back up the database and update the site", "Update now");
+    if (!password) return;
+    const r = await selfUpdatePost_({ action: "startSelfUpdate", password });
+    if (!r.ok) { msg(r.data.message || "That didn't work."); return; }
+    selfUpdateDraw_(r.data.selfUpdate);
+    selfUpdateDrive_(r.data.selfUpdate);
+  });
+  on("suReplace", async () => {
+    const r = await selfUpdatePost_({ action: "stepSelfUpdate", id: s.run.id, replace: true });
+    if (!r.ok) { msg(r.data.message || "That didn't work."); return; }
+    selfUpdateDraw_(r.data.selfUpdate);
+    selfUpdateDrive_(r.data.selfUpdate);
+  });
+  on("suCancel", async () => {
+    const r = await selfUpdatePost_({ action: "cancelSelfUpdate" });
+    if (!r.ok) { msg(r.data.message || "That didn't work."); return; }
+    selfUpdateDraw_(r.data.selfUpdate);
+  });
+}
+// Take the run's steps one request at a time while this page is open; then wait for the site to report the new version.
+async function selfUpdateDrive_(s, opts = {}){
+  if (_selfUpdateDriving || !s || !s.run) return;
+  _selfUpdateDriving = true;
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const pause = opts.pauseMs == null ? 3000 : opts.pauseMs, poll = opts.pollMs == null ? 15000 : opts.pollMs;
+  try {
+    let run = s.run;
+    for (let i = 0; run && run.next && i < 400 && document.getElementById("selfUpdateBox"); i++) {
+      const r = await selfUpdatePost_({ action: "stepSelfUpdate", id: run.id });
+      if (r.ok) { s = r.data.selfUpdate; run = s.run; selfUpdateDraw_(s); continue; }
+      if (r.status === 409 || r.status === 0 || r.status >= 500) { await wait(pause); continue; }   // busy or unreachable: try again
+      const m = document.getElementById("suMsg"); if (m) m.textContent = r.data.message || "The update stopped.";
+      return;
+    }
+    const until = Date.now() + (opts.deployWaitMs == null ? 20 * 60 * 1000 : opts.deployWaitMs);
+    while (run && run.phase === "deploying" && Date.now() < until && document.getElementById("selfUpdateBox")) {
+      await wait(poll);
+      const r = await selfUpdatePost_({ action: "getSelfUpdate" });
+      if (r.ok && r.data.selfUpdate) { s = r.data.selfUpdate; run = s.run; selfUpdateDraw_(s); }
+    }
+  } finally { _selfUpdateDriving = false; }
+}
+async function loadSelfUpdate_(){
+  if (adminDesktop_() || !document.getElementById("selfUpdateBox")) return;
+  const r = await selfUpdatePost_({ action: "getSelfUpdate" });
+  if (!r.ok || !r.data.selfUpdate) return;   // not the Admin role (forbidden), or the server unreachable: no box
+  selfUpdateDraw_(r.data.selfUpdate);
+  if (r.data.selfUpdate.run && (r.data.selfUpdate.run.next || r.data.selfUpdate.run.phase === "deploying")) selfUpdateDrive_(r.data.selfUpdate);
+  try { if (sessionStorage.getItem("oddShowUpdateNow")) { sessionStorage.removeItem("oddShowUpdateNow"); const h = document.getElementById("gs-updates"); if (h && h.scrollIntoView) h.scrollIntoView(); } } catch (e) {}
+}
 function updatesSettingsHtml_(u){
   const when = u.lastCheck && u.lastCheck.checkedAt ? new Date(u.lastCheck.checkedAt) : null;
   const whenText = when && !isNaN(when) ? when.toLocaleString() : "";
@@ -13751,8 +13907,9 @@ function updatesSettingsHtml_(u){
   return `<h2 id="gs-updates" class="admin-h2">Updates</h2>
         <div class="admin-note" style="margin-bottom:10px;">This site runs OpenDecoDesk <strong id="gVersion">${escapeHtml(u.version)}</strong>${u.dev ? " — a development build, which has no release to compare with, so it never checks for updates" : ""}.</div>
         <label class="checkbox-row"><input type="checkbox" id="gUpdateCheck" ${u.on ? "checked" : ""}> Check for updates</label>
-        <div class="admin-note" style="margin-top:6px;">Once a day the server asks GitHub for OpenDecoDesk's list of releases — a plain request that sends nothing about your shop — and when a newer web version is out, Admins see a line under the menu with its release notes and how to update. Updating is still done by you; see <a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version" target="_blank" rel="noopener noreferrer">Upgrading to a newer version</a>.</div>
-        ${last ? `<div class="admin-note" id="gUpdateLast" style="margin-top:6px;">${last}</div>` : ""}`;
+        <div class="admin-note" style="margin-top:6px;">Once a day the server asks GitHub for OpenDecoDesk's list of releases — a plain request that sends nothing about your shop — and when a newer web version is out, Admins see a line under the menu with its release notes and how to update. Update by hand (<a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version" target="_blank" rel="noopener noreferrer">Upgrading to a newer version</a>) or, for an install made with the Deploy button, with <strong>Update now</strong> below.</div>
+        ${last ? `<div class="admin-note" id="gUpdateLast" style="margin-top:6px;">${last}</div>` : ""}
+        ${u.dev || u.desktop ? "" : `<div id="selfUpdateBox" data-no-dirty></div>`}`;
 }
 async function renderGlobalSettings(app){
   adminSetHash("settings");
@@ -14116,6 +14273,7 @@ async function renderGlobalSettings(app){
     `;
     wireRushRule_("gRush");
     wireGlobalFeatures_(ctx);
+    loadSelfUpdate_();   // Updates → Update now: drawn once the server says this account may (the Admin role)
     if(decoInfo) decorationSettingsWire_();
     // Unsaved changes (review #110): typing or ticking anything in the form marks the page, so leaving it (the
     // menu, a link, back, closing the tab) asks first, as the product and shop forms do. A part that saves on its

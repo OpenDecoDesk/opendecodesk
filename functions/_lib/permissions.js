@@ -325,7 +325,10 @@ const BY_FN = {
       "saveSetupWizard"],   // Settings → Setup questions (phase 11): the draft; its Apply is saveGlobalSettingsAll
     // Set service keys (phase 11): Stripe, Shippo, Resend, Turnstile, R2, the mailbox key and the Cloudflare key, saved
     // as Worker secrets after the password is asked again, and removed the same way. Full only: Admin by default.
-    full: ["saveServiceKey", "removeServiceKey"] },
+    full: ["saveServiceKey", "removeServiceKey",
+      // Global settings → Updates → Update now (selfUpdate.js): the site's GitHub copy, its token and the one-click
+      // update, which backs up the database and commits a release. Full only, as keys are: Admin by default.
+      "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate"] },
   "settings.vendors": {
     read: ["vendorDirectorySearch", "vendorDirectoryEndpoints"],
     edit: ["saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks"],

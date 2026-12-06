@@ -245,6 +245,30 @@ Match what's around you.
 If you change behaviour that `README.md` or `docs/` describes, change them in the same commit.
 Only write down what the code does — if you haven't checked it, don't claim it.
 
+## Releases
+
+The desktop program's releases are described in [docs/desktop.md](docs/desktop.md#a-release).
+
+**A web release** (the Cloudflare version; tags `web-v<version>`). Its version, `YYYY.MM.DD.NN` like the
+desktop program's, is written into the code, in `functions/_lib/version.js`, so every copy knows what it
+runs, including one made with the Deploy button (fresh history, no link back) — a build without a
+version says `dev` and never checks for updates. Main only takes changes through a pull request, so the
+version goes in with the release notes:
+
+1. On a branch, run `npm run web:version`. It writes today's UTC date and the day's next build number
+   (`01` unless a `web-v<today>.NN` tag exists) into `functions/_lib/version.js`.
+2. Write what's new in `WEB_RELEASE_NOTES.md`, with that version in its heading, and anything a shop
+   has to do by hand. Open the pull request and merge it once its checks pass.
+3. On GitHub: **Actions → Web release → Run workflow**, on `main`, with **Publish a release** ticked.
+   It checks the version is a real one, isn't released yet, is newer than every web release and is
+   named in the notes, runs the whole test suite, then tags that commit `web-v<version>` and publishes
+   the release **OpenDecoDesk web <version>** with the notes. Unticked, it only does the checks. A
+   web release is never marked as GitHub's "latest" release: the website's desktop download buttons
+   follow that one.
+
+Installs on the web then see the new release within a day (Global settings → Updates;
+[docs/operations.md](docs/operations.md#which-version-you-run-and-the-update-check)).
+
 ## Licence
 
 Contributions are accepted under the project's licence, AGPL-3.0 (see `LICENSE`).

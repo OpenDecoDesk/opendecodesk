@@ -1,0 +1,271 @@
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { ok } = require("./testlib/check");
+const { createD1 } = require("./testlib/d1-shim.js");
+const { makeAuth } = require("./testlib/auth-harness");
+
+// The web version's update check (owner's request, 2026-12-06): a version written into the code (functions/_lib/version.js,
+// stamped by scripts/web-version.mjs, released by .github/workflows/web-release.yml), a daily check done by the Worker
+// (functions/_lib/updateCheck.js, from src/worker.js's hourly cron), Global settings → Updates (the version and "Check for
+// updates"), and a banner for Admins only (admin-users "me" → public/admin.js adminWebUpdateBanner_), whose ✕ is kept on
+// the Admin's account. The desktop program never checks this way. GitHub is a stand-in; real SQL (sql.js). Invented people.
+const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
+const release = (tag, over = {}) => ({ tag_name: tag, html_url: "https://github.com/OpenDecoDesk/opendecodesk/releases/tag/" + tag, published_at: "2026-12-06T12:00:00Z", draft: false, prerelease: false, ...over });
+const LIST = [release("desktop-v2026.12.09.01"), release("web-v2026.12.06.01"), release("web-v2026.12.08.02"), release("web-v2026.12.08.01"),
+  release("web-v2026.12.30.01", { draft: true }), release("web-v2026.12.31.01", { prerelease: true }), release("web-vnonsense")];
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.parse("2026-12-10T05:00:00Z");
+
+(async () => {
+  const U = await import("./functions/_lib/updateCheck.js");
+  const V = await import("./functions/_lib/version.js");
+
+  console.log("=== Versions ===");
+  ok("the repository's code says dev until a release is stamped into it", V.WEB_VERSION === "dev");
+  ok("YYYY.MM.DD.NN reads with or without web-v / v", JSON.stringify(U.parseWebVersion("2026.12.06.01")) === "[2026,12,6,1]" &&
+    JSON.stringify(U.parseWebVersion("web-v2026.12.06.01")) === "[2026,12,6,1]" && JSON.stringify(U.parseWebVersion(" v2026.12.06.01 ")) === "[2026,12,6,1]");
+  ok("dev, empty, a desktop tag, a short form, month 13, day 0 or build 00 is no version",
+    ["dev", "", null, undefined, "desktop-v2026.12.06.01", "2026.12.6.1", "2026.13.01.01", "2026.12.00.01", "2026.12.06.00", "2026.12.06.01.01"].every(v => U.parseWebVersion(v) === null));
+  ok("newer, older and the same compare as they should", U.compareWebVersions("2026.12.08.01", "2026.12.06.01") > 0 && U.compareWebVersions("2026.12.06.01", "2026.12.08.01") < 0 &&
+    U.compareWebVersions("web-v2026.12.06.01", "2026.12.06.01") === 0 && U.compareWebVersions("2026.12.06.02", "2026.12.06.01") > 0 && U.compareWebVersions("2027.01.01.01", "2026.12.31.99") > 0);
+  ok("…a second build the same day is newer than the first, and month 10 newer than month 9 (numbers, not text)", U.compareWebVersions("2026.10.01.01", "2026.09.30.99") > 0);
+  ok("anything is newer than no version, and dev is older than every release", U.compareWebVersions("2026.12.06.01", "dev") > 0 && U.compareWebVersions("dev", "2026.12.06.01") < 0 && U.compareWebVersions("dev", "x") === 0);
+  ok("the plain form", U.webVersionText("web-v2026.12.06.01") === "2026.12.06.01" && U.webVersionText("dev") === null);
+  const newest = U.newestWebRelease(LIST);
+  ok("the newest release is the newest published web-v one: drafts, pre-releases, desktop and broken tags don't count", newest && newest.version === "2026.12.08.02" &&
+    newest.url === "https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.08.02" && newest.publishedAt === "2026-12-06T12:00:00Z");
+  ok("…a link to anywhere else is replaced by the release's own page", U.newestWebRelease([release("web-v2026.12.08.02", { html_url: "https://example.com/x" })]).url === "https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.08.02");
+  ok("…no web release, or not a list: none", U.newestWebRelease([release("desktop-v2026.12.09.01")]) === null && U.newestWebRelease(null) === null && U.newestWebRelease({}) === null);
+
+  console.log("=== The daily check ===");
+  const d1 = await createD1();
+  d1._raw.exec(read("schema.sql"));
+  const env = { DB: d1 };
+  const asked = [];
+  const github = (answer = LIST, status = 200) => async (url, init) => { asked.push({ url, init }); return new Response(JSON.stringify(answer), { status }); };
+  const quiet = async (fn) => { const w = console.warn, l = console.log, said = []; console.warn = console.log = (...a) => said.push(a.join(" ")); try { return { r: await fn(), said }; } finally { console.warn = w; console.log = l; } };
+  let { r, said } = await quiet(() => U.runUpdateCheck(env, { now: T0, fetchImpl: github(), version: "dev" }));
+  ok("a dev build asks nothing", r.ran === false && r.reason === "dev" && asked.length === 0);
+  ({ r } = await quiet(() => U.runUpdateCheck({ DB: d1, EDITION: "desktop" }, { now: T0, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("the desktop program asks nothing (it has its own updater)", r.ran === false && r.reason === "desktop" && asked.length === 0);
+  ({ r, said } = await quiet(() => U.runUpdateCheck(env, { now: T0, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("on (never saved = on): one request", r.ran === true && r.ok === true && asked.length === 1 && r.latest.version === "2026.12.08.02");
+  ok("…a plain GET of the public releases list, with no body and nothing about the shop", asked[0].url === "https://api.github.com/repos/OpenDecoDesk/opendecodesk/releases?per_page=50" &&
+    asked[0].init.method === "GET" && asked[0].init.body === undefined && JSON.stringify(Object.keys(asked[0].init.headers).sort()) === '["Accept","User-Agent"]' && asked[0].init.headers["User-Agent"] === "OpenDecoDesk");
+  ok("…the answer is kept in the database", (() => { const v = JSON.parse(d1.q("SELECT value FROM global_settings WHERE key = 'webUpdateCheck'")[0].value); return v.ok === true && v.latest.version === "2026.12.08.02" && v.checkedAt === new Date(T0).toISOString(); })());
+  ok("…and the log says which version runs and what was found", said.some(l => /OpenDecoDesk web 2026\.12\.06\.01: the newest web release is 2026\.12\.08\.02 — an update is available\./.test(l)));
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 60 * 60 * 1000, fetchImpl: github(), version: "2026.12.06.01" })));
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 23 * 60 * 60 * 1000, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("at most once a day: the hourly ticks after it ask nothing", r.ran === false && r.reason === "checked today" && asked.length === 1);
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + DAY, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("…the tick a day later asks again", r.ran === true && asked.length === 2);
+  ({ r, said } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 2 * DAY, fetchImpl: github(LIST, 503), version: "2026.12.06.01" })));
+  const kept = JSON.parse(d1.q("SELECT value FROM global_settings WHERE key = 'webUpdateCheck'")[0].value);
+  ok("GitHub refusing: logged, nothing thrown, the release found before is kept, and no retry until a day later", r.ran === true && r.ok === false && /503/.test(r.error) &&
+    said.some(l => /update check failed \(GitHub answered 503\); trying again tomorrow/.test(l)) && kept.ok === false && kept.latest.version === "2026.12.08.02");
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 2 * DAY + 60000, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("…(that next hour asks nothing)", r.ran === false && asked.length === 3);
+  const started = Date.now();
+  ({ r, said } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 3 * DAY, fetchImpl: (url, init) => new Promise((_, no) => { init.signal.addEventListener("abort", () => no(new Error("aborted"))); }), version: "2026.12.06.01", timeoutMs: 50 })));
+  ok("GitHub not answering: given up after the time limit, logged", r.ran === true && r.ok === false && /no answer in/.test(r.error) && Date.now() - started < 2000);
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 4 * DAY, fetchImpl: async () => { throw new Error("offline"); }, version: "2026.12.06.01" })));
+  ok("no network: logged", r.ran === true && r.ok === false && r.error === "offline");
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 5 * DAY, fetchImpl: github({ message: "rate limited" }), version: "2026.12.06.01" })));
+  ok("an answer that isn't a list: logged", r.ran === true && r.ok === false && /wasn't a list/.test(r.error));
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 6 * DAY, fetchImpl: null, version: "2026.12.06.01" })));
+  ok("no fetch at all: logged", r.ran === true && r.ok === false);
+  const broken = { prepare: () => { throw new Error("database down"); } };
+  ({ r } = await quiet(() => U.runUpdateCheck({ DB: broken }, { now: T0, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("a database that refuses: nothing thrown", r && r.ran === true);
+  ({ r } = await quiet(() => U.runUpdateCheck({}, { now: T0, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("no database: nothing asked", r.ran === false && r.reason === "no database");
+
+  console.log("=== The switch ===");
+  ok("on until it is turned off", (await U.getUpdateCheckSetting(d1)).on === true);
+  let threw = ""; try { U.buildUpdateCheckSetting(d1, { on: "yes" }); } catch (e) { threw = e.userFacing ? e.message : ""; }
+  ok("only true or false is saved", /on or off/.test(threw));
+  for (const s of U.buildUpdateCheckSetting(d1, { on: false }).stmts) await s.run();
+  const before = asked.length;
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 30 * DAY, fetchImpl: github(), version: "2026.12.06.01" })));
+  ok("off: nothing is asked", r.ran === false && r.reason === "off" && asked.length === before);
+  ok("…and no banner", (await U.webUpdateNotice(env, {}, "2026.12.06.01")) === null);
+  const st = await U.updateCheckStatus(env, "2026.12.06.01");
+  ok("Global settings → Updates: the version, the switch and the last check", st.version === "2026.12.06.01" && st.dev === false && st.on === false && st.lastCheck && st.lastCheck.latest === "2026.12.08.02");
+  for (const s of U.buildUpdateCheckSetting(d1, { on: true }).stmts) await s.run();
+  const sd = await U.updateCheckStatus(env);
+  ok("…a dev build says dev and has nothing available", sd.version === "dev" && sd.dev === true && !sd.available);
+  ok("…the desktop program: no last check", (await U.updateCheckStatus({ DB: d1, EDITION: "desktop" }, "2026.12.06.01")).lastCheck === null);
+  ok("…with no database: on, nothing checked", (await U.updateCheckStatus({}, "2026.12.06.01")).lastCheck === null);
+
+  console.log("=== The notice ===");
+  const n = await U.webUpdateNotice(env, {}, "2026.12.06.01");
+  ok("an older install: version, release notes and how to update", n && n.version === "2026.12.08.02" && n.url === "https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.08.02" &&
+    n.howTo === "https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version");
+  ok("the newest or a newer one: nothing", (await U.webUpdateNotice(env, {}, "2026.12.08.02")) === null && (await U.webUpdateNotice(env, {}, "2026.12.09.01")) === null);
+  ok("closed for that version (or a newer one): nothing", (await U.webUpdateNotice(env, { webUpdate: { dismissed: "2026.12.08.02" } }, "2026.12.06.01")) === null);
+  ok("closed for an older one: shown again", !!(await U.webUpdateNotice(env, { webUpdate: { dismissed: "2026.12.08.01" } }, "2026.12.06.01")));
+  ok("the desktop program or a dev build: nothing", (await U.webUpdateNotice({ DB: d1, EDITION: "desktop" }, {}, "2026.12.06.01")) === null && (await U.webUpdateNotice(env, {}, "dev")) === null);
+  d1.q("UPDATE global_settings SET value = ? WHERE key = 'webUpdateCheck'", JSON.stringify({ checkedAt: "x", ok: true, latest: { version: "2026.12.08.02", url: "javascript:alert(1)" } }));
+  ok("a stored link that isn't the release page is replaced", (await U.webUpdateNotice(env, {}, "2026.12.06.01")).url === "https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.08.02");
+
+  console.log("=== Admins only, from the sign-in's own request ===");
+  const A = await makeAuth({ webVersion: "2026.12.06.01" });
+  const admin = await A.firstAdmin("Olive Owner", "olive@example.test");
+  const second = await A.addUser(admin, "admin", "Ada Admin", "ada@example.test");
+  const manager = await A.addUser(admin, "manager", "Max Manager", "max@example.test");
+  const staff = await A.addUser(admin, "staff", "Sam Staff", "sam@example.test");
+  let me = await A.users({ action: "me" }, admin);
+  ok("nothing found yet: no banner", me.status === 200 && me.body.update === null);
+  A.d1.q("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('webUpdateCheck', ?)", JSON.stringify({ checkedAt: new Date(T0).toISOString(), ok: true, latest: U.newestWebRelease(LIST) }));
+  me = await A.users({ action: "me" }, admin);
+  ok("a newer version found: an Admin's next page gets it", me.body.update && me.body.update.version === "2026.12.08.02" && /releases\/tag\/web-v2026\.12\.08\.02$/.test(me.body.update.url));
+  ok("a Manager or Back office user gets nothing", (await A.users({ action: "me" }, manager)).body.update === null && (await A.users({ action: "me" }, staff)).body.update === null);
+  let p = await A.users({ action: "savePrefs", prefs: { webUpdate: { dismissed: "2026.12.08.02" } } }, admin);
+  ok("✕: kept on that Admin's account", p.status === 200 && p.body.prefs.webUpdate.dismissed === "2026.12.08.02" && JSON.parse(A.user("olive@example.test").prefs).webUpdate.dismissed === "2026.12.08.02");
+  ok("…their next page has no banner, in any browser", (await A.users({ action: "me" }, admin)).body.update === null);
+  ok("…another Admin still sees it", (await A.users({ action: "me" }, second)).body.update.version === "2026.12.08.02");
+  p = await A.users({ action: "savePrefs", prefs: { webUpdate: { dismissed: "soon" } } }, admin);
+  ok("…only a version can be saved", p.status === 400);
+  p = await A.users({ action: "savePrefs", prefs: { home: { hidden: [] } } }, admin);
+  ok("…saving other settings keeps it", JSON.parse(A.user("olive@example.test").prefs).webUpdate.dismissed === "2026.12.08.02");
+  A.d1.q("UPDATE global_settings SET value = ? WHERE key = 'webUpdateCheck'", JSON.stringify({ checkedAt: new Date(T0).toISOString(), ok: true, latest: U.newestWebRelease([...LIST, release("web-v2026.12.20.01")]) }));
+  ok("a still newer version: the banner is back for them", (await A.users({ action: "me" }, admin)).body.update.version === "2026.12.20.01");
+
+  console.log("=== Global settings → Updates ===");
+  let g = await A.orders({ action: "getUpdateCheck" }, admin);
+  ok("the version and the switch", g.status === 200 && g.body.updates.version === "2026.12.06.01" && g.body.updates.on === true && g.body.updates.available === "2026.12.20.01");
+  g = await A.orders({ action: "getUpdateCheck" }, staff);
+  ok("…Back office (no Global settings) can't read it", g.status === 403);
+  g = await A.orders({ action: "saveGlobalSettingsAll", settings: { updates: { on: false } } }, admin);
+  ok("Save turns it off", g.status === 200 && g.body.settings.updates.on === false && (await U.getUpdateCheckSetting(A.d1)).on === false &&
+    A.audit("settings.update_check_set").some(a => JSON.parse(a.detail).to === false));
+  ok("…and then no Admin gets the banner", (await A.users({ action: "me" }, second)).body.update === null);
+  g = await A.orders({ action: "saveGlobalSettingsAll", settings: { updates: { on: "maybe" } } }, admin);
+  ok("…a value that isn't on or off is refused, naming the section", g.status === 400 && g.body.section === "Updates");
+  g = await A.orders({ action: "updateUpdateCheck", on: true }, admin);
+  ok("its own action turns it back on, audited", g.status === 200 && g.body.updates.on === true && A.audit("settings.update_check_set").length === 2);
+  g = await A.orders({ action: "updateUpdateCheck" }, admin);
+  ok("…and refuses no value", g.status === 400);
+  g = await A.orders({ action: "updateUpdateCheck", on: false }, manager);
+  ok("…a Manager (Global settings read only) can't change it", g.status === 403);
+  const orders = read("functions/api/orders.js");
+  ok("the desktop program refuses it (its own updater has the Help menu's tick)", /DESKTOP_REFUSED_ACTIONS = new Set\(\[[\s\S]*?"updateUpdateCheck"[\s\S]*?\]\);/.test(orders));
+
+  console.log("=== The Worker runs it on the web only ===");
+  const worker = read("src/worker.js");
+  const iDesk = worker.indexOf("if (isDesktopEdition(env)) {", worker.indexOf("export async function handleScheduled")), iCheck = worker.indexOf("await runUpdateCheck(env");
+  ok("the hourly cron calls it after the desktop program's own runs have returned", iDesk > 0 && iCheck > iDesk && /return out;\n  \}\n  const when = [^\n]*\n[\s\S]{0,300}await runUpdateCheck\(env, \{ now: when\.getTime\(\) \}\)/.test(worker));
+  const w = await import("./src/worker.js");
+  const realFetch = globalThis.fetch, hits = [];
+  globalThis.fetch = async (url) => { hits.push(String(url)); return new Response("[]"); };
+  try {
+    const dd = await createD1(); dd._raw.exec(read("schema.sql"));
+    await quiet(() => w.handleScheduled({ cron: "0 * * * *", scheduledTime: T0 }, { DB: dd, EDITION: "desktop", SIGNING_SECRET: "s".repeat(40) }));
+    await quiet(() => w.handleScheduled({ cron: "0 * * * *", scheduledTime: T0 }, { DB: dd, SIGNING_SECRET: "s".repeat(40) }));
+  } finally { globalThis.fetch = realFetch; }
+  ok("neither the desktop program nor a dev build on the web asks GitHub", !hits.some(u => /api\.github\.com/.test(u)));
+  ok("the housekeeping logs the version once a day", /console\.log\("OpenDecoDesk web " \+ WEB_VERSION/.test(worker));
+
+  console.log("=== The banner (admin.js) ===");
+  const { JSDOM } = require("jsdom");
+  const adminJs = read("public/admin.js");
+  const from = adminJs.indexOf("function adminWebUpdateBanner_"), to = adminJs.indexOf("// Desktop version: when a newer release is out");
+  const page = (update, desktop = false) => {
+    const dom = new JSDOM('<div id="adminNav"></div><div id="app"></div>');
+    const sent = [];
+    const fetchStub = async (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return { ok: true, json: async () => ({ status: "ok" }) }; };
+    const make = new Function("window", "document", "fetch", "adminDesktop_", "escapeHtml", "__state",
+      "let adminWebUpdate = __state.update, adminPrefs = __state.prefs, adminKey = 'cookie';\n" + adminJs.slice(from, to) +
+      "\nreturn { show: adminWebUpdateBanner_, state: () => ({ update: adminWebUpdate, prefs: adminPrefs }) };");
+    const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return { dom, sent, ...make(dom.window, dom.window.document, fetchStub, () => desktop, esc, { update, prefs: { home: { hidden: [] } } }) };
+  };
+  const up = { version: "2026.12.08.02", url: "https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.08.02", howTo: "https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version" };
+  const b = page(up);
+  b.show(); b.show();
+  const bars = b.dom.window.document.querySelectorAll("#webUpdateNote");
+  const links = [...b.dom.window.document.querySelectorAll("#webUpdateNote a")];
+  ok("one line under the menu: Version X is available", bars.length === 1 && /Version 2026\.12\.08\.02 is available\./.test(bars[0].textContent) && b.dom.window.document.getElementById("adminNav").nextSibling === bars[0]);
+  ok("…with its release notes and how to update, opening apart from the admin", links.length === 2 && links[0].href === up.url && /Release notes/.test(links[0].textContent) &&
+    links[1].href === up.howTo && /How to update/.test(links[1].textContent) && links.every(a => a.target === "_blank" && /noopener/.test(a.rel)));
+  await b.dom.window.document.getElementById("webUpdateClose").onclick();
+  ok("✕ hides it and saves the version on the account", !b.dom.window.document.getElementById("webUpdateNote") && b.sent.length === 1 && b.sent[0].url === "/api/admin-users" &&
+    b.sent[0].body.action === "savePrefs" && b.sent[0].body.prefs.webUpdate.dismissed === "2026.12.08.02" && b.state().update === null && b.state().prefs.home && b.state().prefs.webUpdate.dismissed === "2026.12.08.02");
+  b.show();
+  ok("…and it stays hidden on this visit", !b.dom.window.document.getElementById("webUpdateNote"));
+  const none = page(null); none.show();
+  ok("nothing found (or not an Admin): no line", !none.dom.window.document.getElementById("webUpdateNote"));
+  const desk = page(up, true); desk.show();
+  ok("never in the desktop program", !desk.dom.window.document.getElementById("webUpdateNote"));
+  const odd = page({ version: "2026.12.08.02<b>", url: "javascript:alert(1)", howTo: "https://example.com/" }); odd.show();
+  ok("links that aren't the project's are left out, and the version is shown as text", odd.dom.window.document.querySelectorAll("#webUpdateNote a").length === 0 && !odd.dom.window.document.querySelector("#webUpdateNote b") && /2026\.12\.08\.02<b>/.test(odd.dom.window.document.getElementById("webUpdateNote").textContent));
+  const failing = page(up); failing.show();
+  const failFetch = new Function("window", "document", "fetch", "adminDesktop_", "escapeHtml", "let adminWebUpdate = " + JSON.stringify(up) + ", adminPrefs = null, adminKey = 'k';\n" + adminJs.slice(from, to) + "\nreturn adminWebUpdateBanner_;");
+  const fd = new JSDOM('<div id="adminNav"></div>');
+  failFetch(fd.window, fd.window.document, async () => { throw new Error("offline"); }, () => false, String)();
+  await fd.window.document.getElementById("webUpdateClose").onclick();
+  ok("✕ with the server out of reach: hidden all the same", !fd.window.document.getElementById("webUpdateNote"));
+  ok("the sign-in's request keeps it, and every page load draws it after the menu", /adminWebUpdate = data\.update && typeof data\.update === "object"/.test(adminJs) && /adminDesktopUpdateButton_\(\);\n    adminWebUpdateBanner_\(\);/.test(adminJs));
+
+  console.log("=== Global settings page ===");
+  const hFrom = adminJs.indexOf("function updatesSettingsHtml_"), hTo = adminJs.indexOf("async function renderGlobalSettings");
+  const html = new Function("escapeHtml", adminJs.slice(hFrom, hTo) + "\nreturn updatesSettingsHtml_;")(String);
+  const at = "2026-12-10T05:00:00.000Z";
+  ok("the version and the switch, ticked when on", /OpenDecoDesk <strong id="gVersion">2026\.12\.06\.01<\/strong>\./.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })) && /id="gUpdateCheck" checked/.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })));
+  ok("…what it sends, in plain words", /sends nothing about your shop/.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })));
+  ok("…not checked yet / found one / up to date / failed", /Not checked yet/.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })) &&
+    /version 2026\.12\.08\.02 is available/.test(html({ version: "2026.12.06.01", on: true, available: "2026.12.08.02", lastCheck: { checkedAt: at, ok: true, latest: "2026.12.08.02" } })) &&
+    /this is the newest version\./.test(html({ version: "2026.12.08.02", on: true, lastCheck: { checkedAt: at, ok: true, latest: "2026.12.08.02" } })) &&
+    /no web release has been published yet/.test(html({ version: "2026.12.08.02", on: true, lastCheck: { checkedAt: at, ok: true, latest: null } })) &&
+    /didn't reach GitHub/.test(html({ version: "2026.12.06.01", on: true, lastCheck: { checkedAt: at, ok: false, latest: null } })));
+  ok("…off: unticked, no last check line; a dev build says it never checks", !/id="gUpdateCheck" checked/.test(html({ version: "2026.12.06.01", on: false, lastCheck: { checkedAt: at, ok: true } })) &&
+    !/gUpdateLast/.test(html({ version: "2026.12.06.01", on: false, lastCheck: { checkedAt: at, ok: true } })) && /never checks for updates/.test(html({ version: "dev", dev: true, on: true, lastCheck: null })));
+  ok("Save sends the switch with the other sections, and the desktop program doesn't draw it", /if\(\$g\("gUpdateCheck"\) && adminCan_\("settings\.global", "edit"\)\) settings\.updates = \{ on: \$g\("gUpdateCheck"\)\.checked \};/.test(adminJs) &&
+    /if\(!adminDesktop_\(\)\) try\{\n      const ur = await hoopApi_\(\{ action: "getUpdateCheck" \}\);/.test(adminJs));
+
+  console.log("=== Stamping a release, and the workflow ===");
+  const S = await import("./scripts/web-version.mjs");
+  const now = new Date("2026-12-08T23:30:00Z");
+  ok("the next version: today's UTC date and the day's next build", S.nextWebVersion(["web-v2026.12.06.01"], now) === "2026.12.08.01" &&
+    S.nextWebVersion(["web-v2026.12.08.01", "web-v2026.12.08.02", "desktop-v2026.12.08.05", "web-v2026.12.08.xx"], now) === "2026.12.08.03");
+  let e99 = ""; try { S.nextWebVersion(["web-v2026.12.08.99"], now); } catch (e) { e99 = e.message; }
+  ok("…not past 99 a day", /99 web releases/.test(e99));
+  ok("tag names from git ls-remote", JSON.stringify(S.tagNames("abc\trefs/tags/web-v2026.12.08.01\ndef\trefs/tags/desktop-v1\n\n")) === '["web-v2026.12.08.01","desktop-v1"]');
+  const src = read("functions/_lib/version.js");
+  ok("stamping changes only the version line", S.readStampedVersion(src) === "dev" && S.stampSource(src, "2026.12.08.01") === src.replace('export const WEB_VERSION = "dev";', 'export const WEB_VERSION = "2026.12.08.01";'));
+  let es = ""; try { S.stampSource(src, "soon"); } catch (e) { es = e.message; } let en = ""; try { S.stampSource("// nothing", "2026.12.08.01"); } catch (e) { en = e.message; }
+  ok("…refuses a bad version, or a file without the line", /isn't a version/.test(es) && /no WEB_VERSION line/.test(en));
+  const notes = "# OpenDecoDesk web 2026.12.08.02\n";
+  ok("the release check: a dev build, a released or older version, or notes without it are refused",
+    /not a release version/.test(S.releaseProblem("dev", [], notes)) && /already released/.test(S.releaseProblem("2026.12.08.02", ["web-v2026.12.08.02"], notes)) &&
+    /is newer than/.test(S.releaseProblem("2026.12.08.02", ["web-v2026.12.09.01"], notes)) && /doesn't name/.test(S.releaseProblem("2026.12.08.02", [], "# notes\n")) &&
+    S.releaseProblem("2026.12.08.02", ["web-v2026.12.08.01", "desktop-v2026.12.09.01"], notes) === "");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "odd-webver-"));
+  fs.mkdirSync(path.join(root, "functions/_lib"), { recursive: true });
+  fs.writeFileSync(path.join(root, "functions/_lib/version.js"), src);
+  const out = [];
+  let code = S.main(["check"], root, { stdin: () => "", log: (l) => out.push(l) });
+  ok("`check` on a dev build fails with the reason", code === 1 && /::error::.*not a release version/.test(out.pop()));
+  code = S.main(["stamp"], root, { lsRemote: () => "a\trefs/tags/web-v2026.12.08.01\n", now, log: (l) => out.push(l) });
+  ok("`npm run web:version` stamps the next version into the file", code === 0 && S.readStampedVersion(fs.readFileSync(path.join(root, "functions/_lib/version.js"), "utf8")) === "2026.12.08.02" && /2026\.12\.08\.02/.test(out.pop()));
+  fs.writeFileSync(path.join(root, "WEB_RELEASE_NOTES.md"), notes);
+  code = S.main(["check"], root, { stdin: () => "a\trefs/tags/web-v2026.12.08.01\n", log: (l) => out.push(l) });
+  ok("`check` then passes and gives the workflow the version", code === 0 && out.pop() === "version=2026.12.08.02");
+  ok("anything else: how to use it", S.main(["what"], root, { log: (l) => out.push(l) }) === 2 && /Use:/.test(out.pop()));
+  fs.rmSync(root, { recursive: true, force: true });
+  ok("package.json has npm run web:version", JSON.parse(read("package.json")).scripts["web:version"] === "node scripts/web-version.mjs stamp");
+  const wf = read(".github/workflows/web-release.yml");
+  ok("the workflow: on main only, checks the stamped version, runs the whole suite, then tags and publishes with the notes",
+    /refs\/heads\/main/.test(wf) && /node scripts\/web-version\.mjs check/.test(wf) && /uses: \.\/\.github\/workflows\/test\.yml/.test(wf) && /needs: \[version, tests\]/.test(wf) &&
+    /gh release create "web-v\$VERSION"[\s\S]*--notes-file WEB_RELEASE_NOTES\.md/.test(wf));
+  ok("…never as GitHub's latest release (the website's desktop downloads follow that one), and writing only in the release job",
+    /--latest=false/.test(wf) && /^permissions:\n  contents: read/m.test(wf) && (wf.match(/contents: write/g) || []).length === 1);
+  ok("the notes file is there", fs.existsSync(path.join(__dirname, "WEB_RELEASE_NOTES.md")));
+
+  console.log("=== Docs ===");
+  const ops = read("docs/operations.md"), one = read("docs/install-one-click.md"), contrib = read("CONTRIBUTING.md");
+  ok("operations.md: what the check sends, turning it off, the banner", /### Which version you run, and the update check/.test(ops) && /What it sends/.test(ops) && /Turning it off/.test(ops) && /\*\*The banner\.\*\*/.test(ops));
+  ok("install-one-click.md: the banner and the manual way", /Knowing there is one/.test(one) && /operations\.md#upgrading-to-a-newer-version/.test(one));
+  ok("CONTRIBUTING.md: how to make a web release", /## Releases/.test(contrib) && /npm run web:version/.test(contrib) && /Actions → Web release/.test(contrib));
+})().catch((e) => { console.log("crashed:", false); console.error(e); process.exitCode = 1; });

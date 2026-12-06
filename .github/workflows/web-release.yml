@@ -1,0 +1,78 @@
+name: Web release
+
+# A release of the web (Cloudflare) version: the tag web-v<version> and a GitHub release whose notes are
+# WEB_RELEASE_NOTES.md. Installs on the web ask for the newest web release once a day (functions/_lib/updateCheck.js)
+# and show their Admins "Version X is available".
+#
+# The version, YYYY.MM.DD.NN (the UTC date and that day's build, like the desktop program's), is written into the
+# code by `npm run web:version` (scripts/web-version.mjs) in the pull request that writes the notes: main only takes
+# changes through a pull request, so this workflow can't write it there, and a copy made with the Deploy button
+# copies main. Once that is merged, run this on main with "Publish a release" ticked: it checks the stamped version
+# (a real one, not released yet, newer than every web release, named in the notes), runs the whole test suite, then
+# tags that commit and publishes the release. Unticked, it only does the checks. See CONTRIBUTING.md → Releases.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a release (from main only): web-v<the version in functions/_lib/version.js>, with the notes in WEB_RELEASE_NOTES.md"
+        type: boolean
+        default: false
+
+# The checks only read the repo; only the release job below may write (it publishes the release).
+permissions:
+  contents: read
+
+# Two releases at once would both try the same version: one waits for the other.
+concurrency:
+  group: web-release
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (pinned to a commit, like the other workflows)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - id: v
+        env:
+          RELEASE: ${{ inputs.release && 'true' || 'false' }}
+        run: |
+          if [ "$RELEASE" = "true" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases are made from main. Run the workflow on main, or leave \"Publish a release\" unticked."
+            exit 1
+          fi
+          git ls-remote --tags --refs "https://github.com/$GITHUB_REPOSITORY.git" | node scripts/web-version.mjs check | tee -a "$GITHUB_OUTPUT"
+          test "${PIPESTATUS[1]}" = 0
+
+  # A release runs the whole test suite (test.yml) on the commit it publishes, as the desktop release does.
+  tests:
+    if: inputs.release
+    needs: version
+    uses: ./.github/workflows/test.yml
+    permissions:
+      contents: read
+
+  release:
+    if: inputs.release && github.ref == 'refs/heads/main'
+    needs: [version, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to create the release (and its tag)
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -n "$VERSION"
+          gh release create "web-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "OpenDecoDesk web $VERSION" --notes-file WEB_RELEASE_NOTES.md --latest=false

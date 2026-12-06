@@ -12,7 +12,9 @@
  *   - scheduled(): the daily roll-up, at the configured local hour (functions/_lib/schedule.js), and an
  *     hour before it the daily housekeeping: Stripe fees still to fill in, old vendor web-service logs,
  *     customers' design uploads no order used (functions/api/customer-design.js), and receipts and
- *     design / order / digital files whose form was never saved (functions/_lib/unsavedUploads.js).
+ *     design / order / digital files whose form was never saved (functions/_lib/unsavedUploads.js). On the web
+ *     (not the desktop program) it also asks GitHub, at most once a day, whether a newer web release is out
+ *     (functions/_lib/updateCheck.js, Global settings → Updates).
  */
 
 import * as adminTwoFa from "../functions/api/admin-2fa.js";
@@ -51,6 +53,8 @@ import { ensureDesktopReady } from "../functions/_lib/desktop.js";
 import { fillMissingCardFees } from "../functions/_lib/stripeFees.js";
 import { checkShippedDeliveries, checkBlankShipments } from "../functions/_lib/deliveryCheck.js";
 import { checkSupplierShipments } from "../functions/_lib/supplierOrders.js";
+import { runUpdateCheck } from "../functions/_lib/updateCheck.js";
+import { WEB_VERSION } from "../functions/_lib/version.js";
 
 // The send-agent relay's mailbox is a Durable Object (one globally consistent instance); the class must be
 // exported from the Worker entry for the AGENT_MAILBOX binding in wrangler.toml.
@@ -193,6 +197,7 @@ async function desktopRollUpDue_(env, when) {
 // later reports it.
 async function runHousekeeping_(env, { firstTry = true } = {}) {
   const out = {};
+  console.log("OpenDecoDesk web " + WEB_VERSION + ": daily housekeeping");   // which version is running, once a day in the log
   // Safety net: fill in Stripe fees the webhook couldn't read yet (see functions/_lib/stripeFees.js). Stripe refusing
   // (a revoked or restricted key) is one problem for the roll-up, however many payments it stopped, and only on the
   // day's first try: a retry an hour later would only meet the same refused key again.
@@ -298,6 +303,9 @@ export async function handleScheduled(event, env) {
     return out;
   }
   const when = new Date(event && event.scheduledTime ? event.scheduledTime : Date.now());
+  // Is a newer web release out? At most once a day, with a short time limit; a failure is only logged
+  // (functions/_lib/updateCheck.js). Off in Global settings → Updates, or a "dev" build: nothing is asked.
+  await runUpdateCheck(env, { now: when.getTime() });
   const timeZone = await resolveTimeZone(env);
   // Each job runs at its hour or, if that try failed or its tick never came, at a later tick the same day, up
   // to 3 tries (functions/_lib/schedule.js scheduledJobDue). The record is the scheduled runs' own: a roll-up

@@ -63,7 +63,7 @@ const harness = (d1) => {
   const call = async (url, body) => {
     const waits = [];
     const res = await S.post({ env: { DB: d1, ...ENV }, waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})),
-      request: { url, json: async () => body, headers: { get: () => null } } });
+      request: { url, json: async () => body, headers: { get: (h) => (h === "CF-Connecting-IP" ? globalThis.__ip505 || null : null) } } });
     await Promise.all(waits);
     return { status: res.status, body: JSON.parse(await res.text()) };
   };
@@ -143,6 +143,17 @@ const INVALID_EMAIL = "This code isn't valid. If it was sent to you, check the e
   for (let i = 0; i < 5; i++) await sam({ emailCode: bad });
   r = await sam({ emailCode: good });
   ok("after five wrong numbers even the right one waits", r.status === 429 && /Too many wrong numbers/.test(r.body.message));
+  // Wrong numbers are counted per visitor as well as per code (review, 2026-12-06): one count per code let anyone who
+  // knew the code and its owner's address lock the owner out for 15 minutes with five wrong numbers.
+  globalThis.__ip505 = "198.51.100.9";
+  r = await sam({ emailCode: good });
+  ok("…but only for that visitor: the owner, from their own address, still applies the code with the right number", r.status === 200 && r.body.status === "ok" && r.body.discount === 5);
+  clearLimits();
+  for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"]) { globalThis.__ip505 = ip; for (let i = 0; i < 5; i++) await sam({ emailCode: bad }); }
+  globalThis.__ip505 = "198.51.100.5";
+  r = await sam({ emailCode: good });
+  ok("twenty wrong numbers from everyone together stop the code for 15 minutes (guessing stays limited across visitors)", r.status === 429 && /Too many wrong numbers/.test(r.body.message));
+  globalThis.__ip505 = null;
   clearLimits(); globalThis.__mailFail505 = true;
   r = await sam();
   ok("an email that can't be sent says so, and no discount is given", r.status === 502 && /couldn't email/.test(r.body.message));

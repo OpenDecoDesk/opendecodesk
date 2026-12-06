@@ -815,6 +815,7 @@ export async function orderPdfFile(env, order, opts = {}) {
   return { filename: doc.filename, contentBase64: pdfBase64(doc.bytes) };
 }
 // { filename, bytes } — `kind` "invoice" | "receipt" (default: receipt when nothing is owed).
+const NET30_HELD_NOTE_ = "Net 30 terms are for approved accounts, so we confirm them before we start: if this address is on an approved account, we'll email you a link to confirm the order. If it isn't, we'll be in touch about payment.";
 export async function orderPdf(env, order, { kind = "", orgName = "", message = "", payUrl = "" } = {}) {
   const p = await businessProfile_(env);
   let country = "US";
@@ -826,7 +827,10 @@ export async function orderPdf(env, order, { kind = "", orgName = "", message = 
   const isReceipt = kind ? kind === "receipt" : !(due > 0);
   const title = isReceipt ? "RECEIPT" : "INVOICE";
   const b = businessLines_(p, env);
-  const pay = !isReceipt && due > 0 ? await howToPay_(env, order, { inEmail: false, payUrl, profile: p }) : null;
+  // Net 30 asked for at checkout and held until it is confirmed (migrations/0128): nothing to pay yet, so no balance due
+  // and no ways to pay — the order emails say the same (buildOrderReceivedEmail's heldNote).
+  const held = !isReceipt && due > 0 && !!order.net30HeldAt && !Number(order.net30);
+  const pay = !isReceipt && due > 0 && !held ? await howToPay_(env, order, { inEmail: false, payUrl, profile: p }) : null;
   // Net 30 (migrations/0121): "Terms  Net 30 · PO 1001 · Due Dec 31, 2026" with the details while money is owed.
   const terms = due > 0 ? (pay && pay.terms) || await net30Terms_(env, order, { inEmail: false }) : null;
   const doc = pdfDocument({ pageSize: country === "US" ? "Letter" : "A4", title: `${isReceipt ? "Receipt" : "Invoice"} ${order.orderId}` });
@@ -909,6 +913,13 @@ export async function orderPdf(env, order, { kind = "", orgName = "", message = 
     doc.rect(M, y, R - M, 26, { stroke: "#15803d", width: 1.5 });
     doc.text(W / 2, y + 17, due > 0 ? `Payment received — balance due ${fmt$(due)}` : "Paid in full — thank you", { size: 12, bold: true, color: "#15803d", align: "center" });
     y += 42;
+  } else if (held && !r.tbd) {
+    ensure(34);
+    doc.rect(M, y, R - M, 26, { stroke: BLUE, width: 1.5 });
+    doc.text(W / 2, y + 17, "Net 30 to be confirmed — nothing to pay yet", { size: 12, bold: true, align: "center" });
+    y += 42;
+    for (const l of pdfWrap(NET30_HELD_NOTE_, R - M, 10)) { ensure(14); doc.text(M, y, l, { size: 10 }); y += 13; }
+    y += 8;
   } else if (due > 0 && !r.tbd) {
     ensure(34);
     doc.rect(M, y, R - M, 26, { stroke: BLUE, width: 1.5 });
@@ -962,7 +973,7 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
   // ways to pay listed — the order waits for the confirmation, and says so.
   const held = !terms && !!order.net30HeldAt && due > 0;
   const pay = !r.tbd && due > 0 && !terms && !held ? await howToPay_(env, order, { profile: p }) : null;
-  const heldNote = held ? "Net 30 terms are for approved accounts, so we confirm them before we start: if this address is on an approved account, we'll email you a link to confirm the order. If it isn't, we'll be in touch about payment." : "";
+  const heldNote = held ? NET30_HELD_NOTE_ : "";
   const attachment = pdf && !r.tbd ? await orderPdfAttachment_(env, order, { kind: due > 0 ? "invoice" : "receipt" }) : null;
   const biz = businessBlock_(p, env);
   const termsNext = !terms ? "" : !terms.po ? "Please send us your PO number (reply to this email) — we'll start on your order once we have it."
@@ -980,7 +991,7 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
     : "";
   const paidNow = due <= 0 && !r.tbd;
   const gcNote = giftCardOrderNote_(order);
-  const attachedLine = paidNow ? " Your receipt is attached as a PDF." : terms ? " A copy of your order is attached as a PDF." : " Your invoice is attached as a PDF.";
+  const attachedLine = paidNow ? " Your receipt is attached as a PDF." : terms || held ? " A copy of your order is attached as a PDF." : " Your invoice is attached as a PDF.";
   const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto">
     <h2 style="color:#1d4ed8">Order received${paidNow ? " — paid" : ""}</h2>
     <p>Hi ${escHtml(order.customerName)}, thank you — we received your order${paidNow ? " and your payment" : terms ? "" : due > 0 && !r.tbd ? " and will start on it once it's paid" : ""}.${terms ? " " + escHtml(termsLead) : ""}${attachment ? attachedLine : ""}</p>

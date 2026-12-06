@@ -320,16 +320,21 @@ async function emailCodesOn_(env) {
 const EMAIL_UNCONFIRMED_NOTE_ = " (email not confirmed: email isn't set up)";
 // The storefront's Apply, for one person's code that is otherwise good: null when this page has already confirmed the
 // address, or the answer to send instead of the discount. `body.emailCode` is the number typed back. Per code and 15
-// minutes: three emails, and five wrong numbers (six digits can't be walked through).
-async function emailCodeAnswer_(env, { codeId, code, email, body, orgName }) {
+// minutes: three emails, and wrong numbers — five from one visitor (their address), twenty from everyone together (six
+// digits can't be walked through either way). Counted per visitor too (review, 2026-12-06): with one count per code,
+// anyone who knew a personal code and its owner's address could type five wrong numbers and lock the owner out.
+const CODE_TRIES_PER_VISITOR_ = 5, CODE_TRIES_ALL_ = 20;
+async function emailCodeAnswer_(env, { codeId, code, email, body, orgName, request }) {
   const em = String(email || "").trim().toLowerCase();
   if (await hasEmailProof(env, codeId, em, body.discountProofs)) return null;
   const ask = (message) => jsonResponse({ status: "verify", code, message });
   if (typeof body.emailCode === "string" && body.emailCode.trim()) {
-    const slot = await rateLimitReserve(env, "discount_code_try", "code:" + codeId, 5, 15 * 60);
-    if (slot.blocked) { await rateLimitRelease(env, slot); return jsonResponse({ status: "error", message: "Too many wrong numbers for this code. Please wait 15 minutes and try again." }, 429); }
+    const mine = await rateLimitReserve(env, "discount_code_try", request, CODE_TRIES_PER_VISITOR_, 15 * 60, "code:" + codeId);
+    const all = await rateLimitReserve(env, "discount_code_try_all", "code:" + codeId, CODE_TRIES_ALL_, 15 * 60);
+    const giveBack = async () => { await rateLimitRelease(env, mine); await rateLimitRelease(env, all); };
+    if (mine.blocked || all.blocked) { await giveBack(); return jsonResponse({ status: "error", message: "Too many wrong numbers for this code. Please wait 15 minutes and try again." }, 429); }
     if (!(await checkEmailCode(env, codeId, em, body.emailCode))) return ask("That number isn't right, or it has run out. Check the newest email.");
-    await rateLimitRelease(env, slot);
+    await giveBack();
     return null;
   }
   const slot = await rateLimitReserve(env, "discount_code_send", "code:" + codeId, 3, 15 * 60);
@@ -4192,6 +4197,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!before || (body.org && String(body.org) !== before.orgId)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     if (!before.net30HeldAt) return jsonResponse({ status: "error", message: "This order isn't waiting for its Net 30 to be confirmed." }, 409);
+    // Paid in full while held (a database before migrations/0129, whose payment didn't end the hold): nothing to put on terms.
+    if (confirm && before.paid) return jsonResponse({ status: "error", message: "This order is already paid in full." }, 409);
     if (confirm && !(await net30AllowedFor_(env.DB, await getOrgById(env.DB, before.orgId)))) return jsonResponse({ status: "error", message: NET30_OFF_MSG_ }, 409);
     const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: confirm ? "order.net30_confirmed" : "order.net30_refused",
       detail: { by: "staff", contact: before.contact || "", poNumber: before.poNumber || "", heldAt: before.net30HeldAt, linkSentAt: before.net30ConfirmSentAt || null } });
@@ -11142,7 +11149,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!r.ok) return bad(r.reason || "This code isn't valid.");
     if (r.personal && (await emailCodesOn_(env))) {
       const em = email.toLowerCase();
-      const ask = await emailCodeAnswer_(env, { codeId: r.code.id, code: r.code.code, email: em, body, orgName: orgRow.name || "" });
+      const ask = await emailCodeAnswer_(env, { codeId: r.code.id, code: r.code.code, email: em, body, orgName: orgRow.name || "", request });
       if (ask) return ask;
       return jsonResponse(codeCheckAnswer_(r, { emailProof: await signEmailProof(env, r.code.id, em) }));
     }

@@ -4187,13 +4187,14 @@ export async function checkNet30ConfirmToken(db, token, now = Date.now()) {
 // Confirms a held order: it goes on Net 30 with its customer's own days (when the order has none of its own); the PO
 // the customer typed stays as typed (waiting for Accept PO, as any customer's PO does), and the hold and any link are
 // cleared. `hash`: only while the stored link hash is still that one (the customer's link), so two clicks confirm once.
+// Never a paid order (paid in full: nothing to put on terms) — paying ends the hold anyway (migrations/0129).
 // { ok } or { already } (not held any more) or { error }.
 export async function confirmNet30Hold(db, orderId, { hash = null } = {}) {
   let r;
   try {
     r = await db.prepare(`UPDATE orders SET net30 = 1, net30HeldAt = NULL, net30ConfirmHash = '',
         termsDays = COALESCE(termsDays, (SELECT c.termsDays FROM customers c WHERE c.id = orders.customerId))
-      WHERE orderId = ? AND net30HeldAt IS NOT NULL AND voidedAt IS NULL${hash != null ? " AND net30ConfirmHash = ?" : ""}`)
+      WHERE orderId = ? AND net30HeldAt IS NOT NULL AND voidedAt IS NULL AND paid = 0${hash != null ? " AND net30ConfirmHash = ?" : ""}`)
       .bind(...[String(orderId || "")].concat(hash != null ? [String(hash)] : [])).run();
   } catch (e) { if (noNet30HoldYet_(e)) return { error: NET30_HOLD_NOT_READY_ }; throw e; }
   return tookRow_(r) ? { ok: true } : { already: true };

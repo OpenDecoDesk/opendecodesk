@@ -4,6 +4,19 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 **This is an early release.** Make backups (File → Back up…).
 
+**New since 2026.12.06.01:**
+
+- **Restoring a backup turns No login required off.** The restored data has its own users, so one of
+  its Admins signs in and can turn it on again. Before, the setting carried over, so Reset sign-in
+  could be used without signing in.
+- **Closed months follow your business's time zone** when an order's dates are changed, a board step
+  is undone, finished stock is used, and in a few other places. An order from the evening of the
+  last day of a closed month can no longer be moved out of it.
+- **Dates typed without a time** count on that day for businesses at UTC+12 and later.
+- **A held Net 30 order's PDF** no longer shows a balance due or how to pay, and paying the order in
+  full ends the hold.
+- **A "right away" email that failed to send** is included in the next roll-up instead of being lost.
+
 **New since 2026.12.01.01:**
 
 - **Update button:** from this release on, when a newer one is out a **Click Here to Update to …**

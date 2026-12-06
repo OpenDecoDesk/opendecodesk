@@ -293,7 +293,14 @@ const updater = createUpdater({
   fetch: (url, options) => net.fetch(url, { ...options, bypassCustomProtocolHandlers: true }),
   downloads: app.getPath("downloads"), args: argData ? ["--data-dir=" + dataDir] : [],
   stopServer: async () => { if (busy) return false; busy = true; await stop(); return true; },
-  startAgain: async () => { try { await start(); if (win) showPage(server.url); } finally { busy = false; } },
+  // A failed install carries on as this copy: the single-instance lock was let go for the new one, so it is taken back
+  // first. If another copy took it meanwhile, that one has the data folder now and this one closes.
+  startAgain: async () => {
+    try {
+      if (!app.requestSingleInstanceLock()) { log("Another copy started during the update; this one closes."); app.quit(); return; }
+      await start(); if (win) showPage(server.url);
+    } finally { busy = false; }
+  },
   releaseLock: () => app.releaseSingleInstanceLock(), quit: () => app.quit(),
 });
 ipcMain.handle("odd:update-status", async (e) => (isOurs(e.senderFrame && e.senderFrame.url) ? updater.status() : null));

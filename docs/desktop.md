@@ -26,6 +26,9 @@ window.
 The database is SQLite and the files (pictures, receipts, design files) are kept on disk, both in
 your user folder. Nothing is sent anywhere, unless you set up [email](#email), add a Shippo key for
 carrier shipping ([Shipping](#shipping)) or turn on [supplier connections](#supplier-connections).
+The one exception is the update check: an installed release asks GitHub for the project's latest
+release when it opens, sending nothing about you or your data (**Updating** under [Getting it](#getting-it),
+which also says how to turn it off).
 
 | | Cloud install | Desktop version |
 |---|---|---|
@@ -112,7 +115,9 @@ opens as the new version:
   Downloads instead and you are shown where.
 - **Windows**: once the program has closed, a short PowerShell script moves the new files into the
   program's folder and starts it. If a file can't be moved, the old version is put back and started,
-  the log says why, and a message says the update couldn't be installed. This only happens in a folder of the program's own: if the folder also holds
+  the log says why, and a message says the update couldn't be installed. If Windows doesn't let the
+  script start at all (antivirus or a company policy can block it), the program notices within a few
+  seconds, stays open as it was, and says so. This only happens in a folder of the program's own: if the folder also holds
   other things (it was unpacked onto the Desktop, say), or can't be written (Program Files), the new
   version is saved in Downloads instead and you are shown where.
 

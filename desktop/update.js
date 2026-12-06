@@ -124,7 +124,9 @@ function canReplace(target, platform) {
 // Desktop, say) could hold someone's own "resources" or "locales". So any name that isn't the program's (as
 // electron-builder lays it out: these names, and runtime files ending .dll .pak .bin .dat) means the new version goes
 // to Downloads instead. The Desktop builds workflow tries a real build's folder, so a name a new Electron adds shows.
-const OWN_NAMES = new Set(["opendecodesk.exe", "locales", "resources", "license.electron.txt", "licenses.chromium.html", "vk_swiftshader_icd.json", "debug.log"]);
+// .wrangler is the local Worker's cache, made in the folder the program is started in (its own, when opened from there
+// or started again by an update): left out, the update after next would always go to Downloads.
+const OWN_NAMES = new Set(["opendecodesk.exe", "locales", "resources", "license.electron.txt", "licenses.chromium.html", "vk_swiftshader_icd.json", "debug.log", ".wrangler"]);
 const OWN_RUNTIME = /^[\w.-]+\.(dll|pak|bin|dat)$/i;
 function notTheProgram(folder) {
   let names;
@@ -186,8 +188,12 @@ const WINDOWS_SWAP = [
   "$ErrorActionPreference = 'Stop'",
   "$log = $env:ODD_UPDATE_LOG",
   "function Say($m) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format s) + ' update: ' + $m) } catch {} }",
+  // The program waits for this mark before it closes (helperStarted); without it, it stays open and says so.
+  "try { Set-Content -LiteralPath $env:ODD_UPDATE_STARTED -Value 'started' } catch {}",
   "Say 'waiting for the program to close'",
   "try { Wait-Process -Id ([int]$env:ODD_UPDATE_PID) -Timeout 120 } catch {}",
+  // Too late: the program gave up waiting for the mark above and carried on, so nothing is moved.
+  "if (Test-Path -LiteralPath $env:ODD_UPDATE_CANCEL) { Say 'cancelled: the program carried on without this update'; exit }",
   "$target = $env:ODD_UPDATE_TARGET; $fresh = $env:ODD_UPDATE_FRESH; $old = Join-Path $env:ODD_UPDATE_WORK 'old'",
   "New-Item -ItemType Directory -Force -Path $old | Out-Null",
   "$done = @(); $failed = $false",
@@ -247,10 +253,25 @@ function finishWindows(ready, { args, pid, logFile, hint, spawn }) {
   const child = spawn(path.join(system, "cmd.exe"), ["/d", "/s", "/c", '"' + line + '"'], {
     detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true, cwd: path.dirname(ready.target),
     env: { ...process.env, ODD_UPDATE_PID: String(pid), ODD_UPDATE_TARGET: ready.target, ODD_UPDATE_FRESH: ready.fresh, ODD_UPDATE_WORK: ready.work, ODD_UPDATE_LOG: logFile, ODD_UPDATE_ARGS: quoted,
-      ODD_UPDATE_VERSION: String(ready.version || ""), ODD_UPDATE_HINT: hint },
+      ODD_UPDATE_VERSION: String(ready.version || ""), ODD_UPDATE_HINT: hint, ODD_UPDATE_STARTED: startedMark(ready), ODD_UPDATE_CANCEL: cancelMark(ready) },
   });
   child.unref();
   return child;
+}
+
+// Windows: the PowerShell script marks that it has started. Antivirus or a company policy can stop it from
+// running at all, and then the program would close and nothing would open again. So the program waits for the
+// mark before it closes; without it, it leaves a cancel mark (in case the script starts late) and carries on.
+const startedMark = (ready) => path.join(ready.work, "helper-started");
+const cancelMark = (ready) => path.join(ready.work, "helper-cancelled");
+async function helperStarted(ready, { platform = process.platform, seconds = 15, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  if (platform !== "win32") return true;
+  for (let i = 0; i < seconds * 4; i++) {
+    if (fs.existsSync(startedMark(ready))) return true;
+    await wait(250);
+  }
+  try { fs.writeFileSync(cancelMark(ready), "cancelled"); } catch (e) {}
+  return fs.existsSync(startedMark(ready)) && !fs.existsSync(cancelMark(ready));
 }
 
 // True once finish has put the new Mac app under the old one's name (even if it then couldn't be started).
@@ -270,4 +291,4 @@ function removeLeftovers({ exe = process.execPath, platform = process.platform }
   } catch (e) {}
 }
 
-module.exports = { REPO, LATEST_URL, DOWNLOAD_PREFIX, ASSETS, MAC_APP, WINDOWS_EXE, OLD_SUFFIX, WORK_PREFIX, releaseVersion, assetName, check, download, runningCopy, canReplace, notTheProgram, unzip, prepare, finish, WINDOWS_SWAP, isInPlace, removeLeftovers };
+module.exports = { REPO, LATEST_URL, DOWNLOAD_PREFIX, ASSETS, MAC_APP, WINDOWS_EXE, OLD_SUFFIX, WORK_PREFIX, releaseVersion, assetName, check, download, runningCopy, canReplace, notTheProgram, unzip, prepare, finish, helperStarted, WINDOWS_SWAP, isInPlace, removeLeftovers };

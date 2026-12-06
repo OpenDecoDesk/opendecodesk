@@ -3240,7 +3240,8 @@ async function adminDesktopUpdateButton_(){
     button.disabled = true;
     let r = null;
     try { r = await window.oddDesktop.installUpdate(); } catch (e) { r = null; }
-    // Done: the program is closing (or has said where the new version is). Not done: it has said why, if there is more to say than Cancel.
+    // Done: the program is closing, or (saved) it stays open and has said where the new version is. Not done: it has said why, if there is more to say than Cancel.
+    if (r && r.ok && r.saved) { button.textContent = `Version ${found.version} is in your Downloads folder`; return; }
     if (r && r.ok) return;
     button.disabled = false;
     button.textContent = label;

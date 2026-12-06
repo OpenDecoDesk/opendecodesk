@@ -89,13 +89,14 @@ function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, st
         : "This copy is in a place the program can't change, so it was left as it is. Quit OpenDecoDesk, move the new one where you keep it, and open it:";
       await box({ message: "Version " + info.version + " is in your Downloads folder.", detail: why + "\n\n" + ready.saved });
       shell.showItemInFolder(ready.saved);
-      return { ok: true };
+      return { ok: true, saved: true };
     }
     progress("Installing the update…");
     if (!(await stopServer())) return failed(new Error("OpenDecoDesk is busy with something else. Try again in a moment."));
     try {
       releaseLock();                  // the new copy starts while this one is still closing
       update.finish(ready, { platform, args, logFile, hint: BLOCKED_HINT });
+      if (!(await update.helperStarted(ready, { platform }))) throw new Error("Windows didn't let the update's helper (PowerShell) start, so nothing was changed.");
     } catch (e) {
       // The program is either still the old one (go on with it) or already the new one (close).
       if (update.isInPlace(ready, { platform })) { await failed(e); quit(); return { ok: true }; }

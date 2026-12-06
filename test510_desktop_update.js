@@ -106,6 +106,8 @@ function macCopy(name) {
   const rs = await update.prepare(info, winOpts);
   ok("…so the new version goes to Downloads and nothing in the folder is moved", rs.replace === false && rs.saved === path.join(winDl, "OpenDecoDesk 2026.12.09.01") && fs.existsSync(path.join(rs.saved, update.WINDOWS_EXE)) &&
     rs.others.length === 2 && fs.readFileSync(winExe, "utf8") === "old" && fs.readFileSync(path.join(win, "Budget 2026.xlsx"), "utf8") === "mine" && fs.readdirSync(win).filter((n) => n.startsWith(update.WORK_PREFIX)).join() === ".opendecodesk-update-x");
+  fs.mkdirSync(path.join(win, ".wrangler", "state"), { recursive: true });
+  ok("the local Worker's cache (.wrangler, made where the program starts) is the program's own", !update.notTheProgram(win).includes(".wrangler"));
   ok("a folder that can't be read names nothing (the write check decides)", update.notTheProgram(path.join(tmp, "nowhere")).length === 0);
   let spawned = null, let_go = false;
   const w = { replace: true, version: info.version, target: path.join(tmp, "w", "app"), work: path.join(tmp, "w", "app", ".opendecodesk-update-1"), fresh: path.join(tmp, "w", "app", ".opendecodesk-update-1", "new") };
@@ -117,6 +119,14 @@ function macCopy(name) {
     spawned.o.env.ODD_UPDATE_ARGS === "\"--data-dir=C:\\My Shop\"" && !script.includes(w.target));
   ok("…it only moves what the new version brings, and puts the old files back if one fails", !/Remove-Item/.test(script) && /putting the old version back/.test(script));
   ok("…and its command line fits in what cmd allows", line.length < 8000);
+  ok("…it marks that it started, and stops if the program has given up on it", /ODD_UPDATE_STARTED/.test(script) && script.indexOf("ODD_UPDATE_STARTED") < script.indexOf("Wait-Process") &&
+    /Test-Path -LiteralPath \$env:ODD_UPDATE_CANCEL\) \{ Say 'cancelled[^']*'; exit \}/.test(script) && spawned.o.env.ODD_UPDATE_STARTED.startsWith(w.work) && spawned.o.env.ODD_UPDATE_CANCEL.startsWith(w.work));
+  fs.mkdirSync(w.work, { recursive: true });
+  const noWait = { platform: "win32", seconds: 1, wait: async () => {} };
+  ok("the program goes on once the mark is there", (fs.writeFileSync(spawned.o.env.ODD_UPDATE_STARTED, "started"), await update.helperStarted(w, noWait)) === true && !fs.existsSync(spawned.o.env.ODD_UPDATE_CANCEL));
+  fs.rmSync(spawned.o.env.ODD_UPDATE_STARTED);
+  ok("…without it, it gives up and leaves the cancel mark", (await update.helperStarted(w, noWait)) === false && fs.existsSync(spawned.o.env.ODD_UPDATE_CANCEL));
+  ok("…and on a Mac there is nothing to wait for", (await update.helperStarted(w, { platform: "darwin" })) === true);
   ok("…if it fails, a message says so after the old version starts, with what may have blocked it", /if \(\$failed\)/.test(script) && /WScript\.Shell\)\.Popup/.test(script) &&
     script.indexOf("Popup") > script.indexOf("Start-Process @start") && spawned.o.env.ODD_UPDATE_VERSION === info.version && spawned.o.env.ODD_UPDATE_HINT === "Antivirus? Pause it." && !script.includes("Antivirus"));
   const calls = [];
@@ -133,6 +143,7 @@ function macCopy(name) {
       check: over.check || (async () => ({ ...info })),
       prepare: over.prepare || (async (i, o) => { o.progress("Downloading…"); return { replace: true, version: i.version }; }),
       finish: over.finish || (() => events.push("finished")), isInPlace: () => !!over.inPlace,
+      helperStarted: async () => over.helper !== false,
     };
     const p = createUpdater({
       version: over.version || "2026.12.01.01", packaged: over.packaged !== false, platform: "darwin", arch: "arm64", exe: "/x", downloads: "/d", update: fake,
@@ -164,10 +175,13 @@ function macCopy(name) {
   ok("the Windows script is given the same words, for when it can't move the files", t.events.includes("hint true"));
   t = program({ finish: () => { throw new Error("denied"); } });
   ok("it can't be put in place: the server starts again", (await t.p.install()).ok === false && t.events.join() === "stopped,lock released,started again" && t.boxes[1].detail.endsWith(BLOCKED_HINT));
+  t = program({ helper: false });
+  ok("Windows doesn't let the helper start: the server starts again, it stays open and says why", (await t.p.install()).ok === false && t.events.join() === "stopped,lock released,finished,started again" &&
+    /PowerShell/.test(t.boxes[1].detail) && t.boxes[1].detail.endsWith(BLOCKED_HINT));
   t = program({ finish: () => { throw new Error("couldn't be started"); }, inPlace: true });
   ok("in place but not startable: said, then closed", (await t.p.install()).ok === true && t.events.includes("quit") && !t.events.includes("started again"));
   t = program({ prepare: async () => ({ replace: false, saved: "/d/new.app" }), noWindow: true });
-  ok("saved to Downloads: shown, and this copy stays open", (await t.p.install()).ok === true && t.events.join() === "shown /d/new.app" && /can't change/.test(t.boxes[1].detail));
+  ok("saved to Downloads: shown, and this copy stays open", (r = await t.p.install()).ok === true && r.saved === true && t.events.join() === "shown /d/new.app" && /can't change/.test(t.boxes[1].detail));
   t = program({ prepare: async () => ({ replace: false, saved: "/d/OpenDecoDesk 2", others: ["Budget.xlsx", "Photos", "a.txt", "b.txt"] }) });
   ok("…a shared folder: says what else is in it, and to give the program a folder of its own", (await t.p.install()).ok === true && /Budget\.xlsx, Photos, a\.txt, …/.test(t.boxes[1].detail) && /folder of its own/.test(t.boxes[1].detail) && t.log.some((l) => /also holds Budget\.xlsx, Photos, a\.txt, b\.txt/.test(l)));
   let release_;
@@ -236,6 +250,9 @@ function macCopy(name) {
   answer = { ok: true };
   await buttons[0].onclick();
   ok("…while the program closes for the new version it stays off", buttons[0].disabled === true);
+  answer = { ok: true, saved: true }; buttons[0].disabled = false;
+  await buttons[0].onclick();
+  ok("…saved to Downloads instead: the button says so and stays off", buttons[0].disabled === true && buttons[0].textContent === "Version 2026.12.09.01 is in your Downloads folder");
   const quiet = new JSDOM('<div id="adminNav"></div>');
   quiet.window.oddDesktop = { updateStatus: async () => null };
   await make(quiet.window, quiet.window.document, () => true, String)();
@@ -245,6 +262,7 @@ function macCopy(name) {
   const main = read("desktop/main.js"), files = JSON.parse(read("desktop/package.json")).build.files;
   ok("the installed program carries the updater", files.includes("update.js") && files.includes("updater.js"));
   ok("it asks as it opens, from Help too, and installing takes the same Admin as a backup", /updater\.begin\(\)/.test(main) && /Check for updates…/.test(main) && /mayRun: menuActionMayRun/.test(main));
+  ok("a failed install takes the single-instance lock back before starting again, or closes if another copy has it", /startAgain: async \(\) => \{[\s\S]{0,400}requestSingleInstanceLock\(\)\) \{[^}]*app\.quit\(\); return; \}[\s\S]{0,80}await start\(\)/.test(main));
   ok("the Help menu has the startup check as a tick, kept in the data folder", /label: "Check for updates when OpenDecoDesk opens", type: "checkbox", checked: updater\.checksAtStart\(\)/.test(main) && /settingsFile: path\.join\(dataDir, "updates\.json"\)/.test(main));
   ok("only the program's own page may ask", /odd:update-status", async \(e\) => \(isOurs\(/.test(main) && /odd:install-update", async \(e\) => \(isOurs\(/.test(main));
   ok("the build tries a real update on Windows and on a Mac", (read(".github/workflows/desktop.yml").match(/try_update: true/g) || []).length === 2);

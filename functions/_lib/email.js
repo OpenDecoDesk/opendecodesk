@@ -75,8 +75,9 @@ function fillTemplate_(msg, id) {
 
 // Owner notices are queued for the daily roll-up (see sendDailyDigestEmail), and also emailed right away when
 // Communications says so for their kind (db.js getOwnerEmailSettings: live[kind]). One emailed right away that the
-// roll-up doesn't list is marked sent at once; one that is also listed stays queued for the roll-up. A failed
-// right-away email leaves the notice queued whatever the settings say. Only if queueing fails (no DB binding, table
+// roll-up doesn't list (its kind left out, or roll-ups off) is marked sent at once; one that is also listed stays queued
+// for the roll-up. A failed right-away email leaves the notice queued whatever the settings say, and the next roll-up
+// (or problems-only email) lists it even when its kind is left out (daily-digest.js missedRightAway). Only if queueing fails (no DB binding, table
 // not migrated, D1 error) is the notice emailed right away instead, so nothing is ever lost.
 async function queueOwnerNotice_(env, notice, fallbackEmail) {
   if (env && env.DB) {
@@ -87,7 +88,8 @@ async function queueOwnerNotice_(env, notice, fallbackEmail) {
       const opts = await getOwnerEmailSettings(env.DB), key = ownerNoticeKey(notice);
       if (opts.live[key]) {
         const sent = await send_(env, fallbackEmail);
-        if (sent && id && !opts.inRollUp[key]) await markOwnerNoticesSent(env.DB, [id]);
+        // Roll-ups off: no roll-up will list it, so it is done too (the morning run lists only those still queued: daily-digest.js).
+        if (sent && id && (!opts.inRollUp[key] || !opts.rollUp)) await markOwnerNoticesSent(env.DB, [id]);
       }
     } catch (e) { console.error("The right-away owner email failed (the notice stays queued for the roll-up):", e); }
     return true;

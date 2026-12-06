@@ -248,6 +248,14 @@ const PLACED = "2026-03-15T17:00:00.000Z";
   const monthsAsked = [];
   r = await using({ isMonthClosed: (real, db, m) => { monthsAsked.push(m); return real(db, m); }, getOrderById: tweak({ placedAt: "" }) }, () => invGet(I.token));
   ok("an order with no placed date: the month isn't asked and the Remove shows", r.body.invoice.canRemoveCodes === true && monthsAsked.length === 0);
+  // The month is the business's (America/Chicago here), as the reports count it, not UTC's (review, 2026-12-06).
+  d1.q("INSERT INTO closed_periods (month, closedAt, closedBy) VALUES ('2026-03', '2026-04-02T15:00:00.000Z', 't')");
+  r = await using({ getOrderById: tweak({ placedAt: "2026-04-01T03:00:00.000Z" }) }, () => invGet(I.token));
+  const lateMarch = r.body.invoice.canRemoveCodes;
+  r = await using({ getOrderById: tweak({ placedAt: "2026-04-01T03:00:00.000Z" }) }, () => inv({ token: I.token, action: "removeCode", code: "SAVE10" }));
+  d1.q("DELETE FROM closed_periods WHERE month = '2026-03'");
+  ok("an order placed the evening of 31 March in Chicago (already 1 April in UTC) with March closed: no Remove, and a removal is refused",
+    lateMarch === false && r.status === 409 && live(I.orderId).length === 2);
   r = await invGet(I.token);
   ok("(back to normal: the Remove shows)", r.body.invoice.canRemoveCodes === true);
 

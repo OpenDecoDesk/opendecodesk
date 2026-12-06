@@ -1580,8 +1580,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (["addPayment", "recordRefund", "markPaidManual", "createLocalSale", "createTestTransaction", "convertEstimate", "redeemGiftCard", "refundToGiftCard"].includes(a)) months.push(nowMonth(tz));
     // A cancelled line's refund paid back other than by card goes into the ledger, dated when it was refunded.
     if (a === "setLineItemRefund" && b.method && String(b.method).toLowerCase() !== "card") { const t = actionTime(b); months.push(t && t.at ? monthOf(t.at, tz) : nowMonth(tz)); }
-    // A local sale dated into a closed month changes that month's sales (it was only checked against this month).
-    if (a === "createLocalSale" && /^\d{4}-\d{2}-\d{2}/.test(String(b.placedAt || ""))) months.push(String(b.placedAt).slice(0, 7));
+    // A local sale dated into a closed month changes that month's sales (it was only checked against this month). Its
+    // month is the business's, as the sale is saved and reported (a date and time; a bare date is noon UTC that day).
+    if (a === "createLocalSale" && b.placedAt) { const t = actionTime(b, "placedAt"); if (t && t.at) months.push(monthOf(t.at, tz)); }
     // Making things after the fact dates their blank use (cost of goods) in the month chosen.
     if (["setFulfillmentStage", "bulkSetFulfillmentStage"].includes(a) && b.stage === "manufactured" && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (["cancelLineItem", "bulkCancelLineItems", "markHoopingDone", "makeTransferLine", "makeDecoratedLine"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
@@ -1611,7 +1612,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (a === "importExpenses" && Array.isArray(b.rows)) for (const r of b.rows.slice(0, 500)) if (/^\d{4}-\d{2}-\d{2}$/.test(String(r && r.date || ""))) months.push(String(r.date).slice(0, 7));
     if (["receiveBlanks", "receiveBlankOrder"].includes(a) && /^\d{4}-\d{2}-\d{2}$/.test(String(b.receivedAt || ""))) months.push(String(b.receivedAt).slice(0, 7));
     if (a === "writeOffBlanks" && /^\d{4}-\d{2}-\d{2}$/.test(String(b.occurredAt || ""))) months.push(String(b.occurredAt).slice(0, 7));
-    if (["receiveTransferSheet", "writeOffTransfers"].includes(a) && /^\d{4}-\d{2}-\d{2}/.test(String(b.receivedAt || b.occurredAt || ""))) months.push(String(b.receivedAt || b.occurredAt).slice(0, 7));
+    if (a === "receiveTransferSheet" && /^\d{4}-\d{2}-\d{2}/.test(String(b.receivedAt || ""))) months.push(String(b.receivedAt).slice(0, 7));
+    // A transfer write-off takes a date and time (or a bare date): the business's month of it, as it is saved.
+    if (a === "writeOffTransfers" && b.occurredAt) { const t = actionTime(b, "occurredAt"); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (a === "createFromStatementLine" && b.lineId) { const l = await getStatementLine(env.DB, b.lineId); if (l) months.push(String(l.lineDate).slice(0, 7)); }
     if (["setDiscount", "applyOrderDiscountCode", "removeOrderDiscountCode", "editOrder", "setShippingInfo", "setShippingPaidAmount", "voidOrder", "deleteOrder", "updateOrderDate", "setRushFee"].includes(a) && b.orderId) months.push(await orderMonth(env.DB, String(b.orderId)));
     // A payment that waives the rest of the balance as a discount changes the ORDER's month (its sales and sales
@@ -1632,7 +1635,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (a === "makeForStock" && b.occurredAt) { const t = actionTime(b, "occurredAt"); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (a === "voidFinishedGoodsMovement" && b.movementId) {
       const r = await env.DB.prepare("SELECT occurredAt FROM finished_goods_movements WHERE id=?").bind(Number(b.movementId)).first().catch(() => null);
-      if (r) months.push(String(r.occurredAt).slice(0, 7));
+      if (r) months.push(monthOf(r.occurredAt, tz));
     }
     for (const m of [...new Set(months.filter(Boolean))]) {
       if (await isMonthClosed(env.DB, m)) {
@@ -2215,7 +2218,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!last || last.action !== "order.fulfillment_stage" || !me || me === "unknown" || last.actor !== me)
       return jsonResponse({ status: "error", message: `Only your own step can be taken back, within ${BOARD_UNDO_MINUTES} minutes. Ask a manager to change it with Dates….` }, 409);
     if ((stage === "shipped" || stage === "delivered") && await getSaleDateBasis(env.DB) === "shipped") {
-      const m = String(order[col]).slice(0, 7);
+      const m = monthOf(order[col], await bizZone_());
       if (await isMonthClosed(env.DB, m)) return jsonResponse({ status: "error", message: "That month is closed (already filed). Reopen it under Periods & Export first." }, 409);
     }
     const auditErr = await auditStrict({ orgId: order.orgId, orderId, action: "order.fulfillment_stage_undone", detail: { stage, from: order[col], undoes: last.id } });
@@ -10149,10 +10152,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "previewBlankCatchUp") {
       const plan = await planBlankCatchUp(env.DB);
-      const closed = new Set();
-      for (const l of plan.lines) { const m = String(l.useDate).slice(0, 7); if (!closed.has(m) && await isMonthClosed(env.DB, m)) closed.add(m); }
+      const closed = new Set(), tz = await bizZone_();
+      // The use is dated when the order was made (a date and time): the business's month of it, as the books count it.
+      for (const l of plan.lines) { const m = monthOf(l.useDate, tz); if (!closed.has(m) && await isMonthClosed(env.DB, m)) closed.add(m); }
       return jsonResponse(stripCosts_({ status: "ok", lines: plan.lines.map(l => ({ ...l, unitCost: l.unitCostCents / 100, cost: l.costCents / 100, oldCost: l.oldCostCents == null ? null : l.oldCostCents / 100,
-        locked: closed.has(String(l.useDate).slice(0, 7)) })),
+        locked: closed.has(monthOf(l.useDate, tz)) })),
         totalUnits: plan.totalUnits, total: plan.totalCents / 100, replacedEstimate: plan.replacedEstimateCents / 100, shortLines: plan.shortLines }, "inventory.blanks", "catchUp"));
     }
     if (body.action === "applyBlankCatchUp") {
@@ -10161,7 +10165,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       const plan = await planBlankCatchUp(env.DB);
       const chosen = plan.lines.filter(l => ids.includes(l.itemId));
       if (!chosen.length) return jsonResponse({ status: "error", message: "There's nothing to apply. Those lines were already done or no longer qualify." }, 400);
-      for (const m of [...new Set(chosen.map(l => String(l.useDate).slice(0, 7)))]) {
+      const tz = await bizZone_();
+      for (const m of [...new Set(chosen.map(l => monthOf(l.useDate, tz)))]) {
         if (await isMonthClosed(env.DB, m)) {
           const label = new Date(m + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
           return jsonResponse({ status: "error", message: `${label} is closed (already filed). Reopen it under Periods & Export, or untick those lines.` }, 409);
@@ -10899,9 +10904,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     // move the order's revenue and COGS, and its cost "made, not yet shipped" at each month's end, between months.
     const guarded = ["placedAt", "manufacturedAt"];
     if (["shippedAt", "deliveredAt", "completedAt"].some(c => c in changes) && await getSaleDateBasis(env.DB) === "shipped") guarded.push("shippedAt", "deliveredAt", "completedAt");
+    // Each date's month is the business's (its time zone), as the reports count it: an order placed the evening of
+    // 31 March in New York is in March there, though it is already April in UTC.
+    const tz = await bizZone_();
     for (const col of guarded) {
       if (!(col in changes)) continue;
-      for (const m of [order[col], changes[col]].filter(Boolean).map(v => String(v).slice(0, 7))) {
+      for (const m of [order[col], changes[col]].filter(Boolean).map(v => monthOf(v, tz))) {
         if (await isMonthClosed(env.DB, m)) {
           const label = new Date(m + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
           return jsonResponse({ status: "error", message: `${label} is closed (already filed) — ${NAMES[col].toLowerCase()} can't move into or out of it. Reopen it under Periods & Export first.` }, 409);

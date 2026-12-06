@@ -7,6 +7,7 @@
     "coverage": "node testlib/coverage/cli.js",
     "setup": "node scripts/setup.mjs",
     "deploy": "node scripts/deploy.mjs",
+    "web:version": "node scripts/web-version.mjs stamp",
     "db:migrate": "npx wrangler d1 migrations apply DB --remote",
     "db:pending": "npx wrangler d1 migrations list DB --remote",
     "db:backup:now": "bash scripts/d1-backup.sh",

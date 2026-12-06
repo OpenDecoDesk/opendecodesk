@@ -314,12 +314,14 @@ const BY_FN = {
     read: ["getGlobalSettings", "getFeatures", "getBusinessProfile", "getLocaleSettings", "getSalesTaxSettings", "getShipFromAddress", "getSetupStatus",
       "getRushSettings", "getEmailSettings", "getDecorationSettings", "getDigitalSettings", "getDiscountRules", "getGiftCardSettings", "previewCustomerEmail", "samplePdf", "getAccountingSettings",
       "getTermsSettings", "getSetupWizard",
+      "getUpdateCheck",   // Updates: the version, the switch and the last check (functions/_lib/updateCheck.js)
       "getServiceKeysStatus"],   // which service keys are set (mode and last 4 at most, never a key) — phase 11
     edit: ["saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
       "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
       "updateDecorationSettings", "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
       "updateDiscountRules", "updateGiftCardSettings", "updateTermsSettings",
       "updateCapacitySettings",   // Global settings → Scheduling (phase 9)
+      "updateUpdateCheck",   // Global settings → Updates: "Check for updates" on or off
       "saveSetupWizard"],   // Settings → Setup questions (phase 11): the draft; its Apply is saveGlobalSettingsAll
     // Set service keys (phase 11): Stripe, Shippo, Resend, Turnstile, R2, the mailbox key and the Cloudflare key, saved
     // as Worker secrets after the password is asked again, and removed the same way. Full only: Admin by default.

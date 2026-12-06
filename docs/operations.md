@@ -292,8 +292,41 @@ on you sign in with that email. You are the first admin; add the others under Se
 
 `npm run setup` is also safe to run again at any time: it changes nothing you don't re-enter.
 
-There are no numbered releases yet, and upgrading an install made from this repository has not
-been done by anyone. Treat the first upgrade with care.
+Web releases are tagged `web-v<version>` on GitHub, with notes saying what changed and anything to do
+by hand ([the releases](https://github.com/OpenDecoDesk/opendecodesk/releases); the `desktop-v…` ones
+are the desktop program's). Upgrading an install made from this repository has not been done by anyone
+yet, so treat the first upgrade with care.
+
+### Which version you run, and the update check
+
+**Settings → Global settings → Updates** shows the version the site runs, like `2026.12.06.01` (the
+date of its release and that day's build number). Code that isn't a release says `dev`. The Worker's
+log (Cloudflare dashboard → the Worker → Logs) has it too, once a day, with the daily housekeeping
+and with each update check.
+
+**Check for updates** (on unless you turn it off, on the same page) has the Worker ask GitHub once a
+day, on its hourly scheduled run, whether a newer web release is out:
+
+- **What it sends:** a plain `GET https://api.github.com/repos/OpenDecoDesk/opendecodesk/releases`,
+  the public list of releases. Nothing about your shop, your address, your users or your orders goes
+  with it, and nothing is sent to the OpenDecoDesk project. GitHub sees the request come from
+  Cloudflare, as it would for any visitor.
+- **What it keeps:** the newest `web-v…` release's version, link and date, and when it checked, in
+  the database (`global_settings`, key `webUpdateCheck`).
+- **When it fails** (GitHub slow, down or refusing): it gives up after 5 seconds, writes a line in the
+  Worker's log and tries again a day later. No page waits for it, and nothing else is affected.
+- **Turning it off:** untick **Check for updates** and save. Nothing is asked from then on, and the
+  banner below doesn't show. A `dev` build never checks. The desktop program doesn't use this: it has
+  its own (Help → Check for updates when OpenDecoDesk opens; [desktop.md](desktop.md)).
+
+**The banner.** When a newer version has been found, every **Admin** (the Admin role, not a role with
+Global settings) sees a line under the menu on their next page: **Version X is available**, with
+**Release notes** (the release's page on GitHub) and **How to update** (this section). Other roles
+and shop visitors never see it, and no page anyone opens asks GitHub anything. The **✕** hides it for
+that Admin until a still newer version comes out. It is kept on their account, not in the browser,
+so it stays hidden on every computer they sign in from, while the other Admins still see it until
+they close it themselves. The banner only tells you: updating is the steps above (or, for an install
+made with the Deploy button, [install-one-click.md](install-one-click.md#updates)).
 
 ## Users and roles
 

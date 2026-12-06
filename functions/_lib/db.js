@@ -4762,7 +4762,8 @@ export async function getUserPrefs(db, id) {
 // The Run order's "Order by" choices (admin.js RUN_SORTS_), kept on the account since migrations/0122.
 export const RUN_ORDER_SORTS = ["due", "order", "customer", "type", "blank"];
 // Only what we know is kept: { home: { hidden: [known block keys] }, runorder: { type: "all" | a decoration key,
-// sort: a RUN_ORDER_SORTS key }, board: the Orders board's (cleanBoardPrefs_) }. Returns the cleaned value, or null when `patch` isn't usable. Unknown top-level keys
+// sort: a RUN_ORDER_SORTS key }, board: the Orders board's (cleanBoardPrefs_), webUpdate: { dismissed: the web release an
+// Admin closed "Version X is available" for, YYYY.MM.DD.NN (functions/_lib/updateCheck.js) } }. Returns the cleaned value, or null when `patch` isn't usable. Unknown top-level keys
 // are dropped; keys it doesn't name keep their stored value (a runorder part left out keeps its stored value too).
 export function cleanUserPrefs(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null;
@@ -4783,6 +4784,11 @@ export function cleanUserPrefs(patch) {
     const b = cleanBoardPrefs_(patch.board);
     if (!b) return null;
     out.board = b;
+  }
+  if ("webUpdate" in patch) {
+    const w = patch.webUpdate, d = w && typeof w === "object" && !Array.isArray(w) ? String(w.dismissed || "") : "";
+    if (!/^\d{4}\.\d{2}\.\d{2}\.\d{2}$/.test(d)) return null;
+    out.webUpdate = { dismissed: d };
   }
   return out;
 }

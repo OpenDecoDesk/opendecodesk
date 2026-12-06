@@ -325,6 +325,9 @@ let adminMe = null;
 let adminPerms = null, adminAreas = null;
 // The signed-in user's own settings (admin-users "me" / savePrefs, kept on the account): { home: { hidden: [...] } }.
 let adminPrefs = null;
+// "Version X is available" ({ version, url, howTo }), from admin-users "me": only ever there for an Admin on the web version
+// (functions/_lib/updateCheck.js webUpdateNotice). null: nothing to show.
+let adminWebUpdate = null;
 // The business's time zone (Global settings → Region, else the TIMEZONE variable, else UTC), from the sign-in and
 // admin-users "me": every "today" and every date shown here is on its calendar (localToday_, adminDate_). "" while
 // not known — this computer's own zone stands in.
@@ -1785,6 +1788,7 @@ async function refreshAdminMe_(){
       if(data.permissions && typeof data.permissions === "object"){ adminPerms = data.permissions; adminApplyPerms_(document.body); }
       if(Array.isArray(data.areas)) adminAreas = data.areas;
       if(data.prefs && typeof data.prefs === "object") adminPrefs = data.prefs;
+      adminWebUpdate = data.update && typeof data.update === "object" && data.update.version ? data.update : null;
       setAdminTimeZone_(data.timeZone);
       updateStoredSession_();
     }
@@ -1842,6 +1846,7 @@ async function loadAdminOrgList(){
     if (adminFeatureOn_("shipping")) fetchBoxPresets(); // warm cache in background; sync loadBoxPresets() reads from it
     adminDesktopBackupNudge_();
     adminDesktopUpdateButton_();
+    adminWebUpdateBanner_();
     // Only an admin can change what the setup list complains about, so only an admin is sent to it.
     if (_adminJustSignedIn) {
       _adminJustSignedIn = false;
@@ -3214,6 +3219,36 @@ async function adminDesktopBackupNudge_(){
   if (nav && nav.parentNode) nav.parentNode.insertBefore(bar, nav.nextSibling); else document.body.prepend(bar);
   bar.querySelector("#desktopBackupNow").onclick = () => { window.oddDesktop.backUp(); };
   bar.querySelector("#desktopBackupLater").onclick = () => { try { sessionStorage.setItem("oddBackupLater", "1"); } catch (e) {} bar.remove(); };
+}
+
+// Web version, Admins only: when the daily check (functions/_lib/updateCheck.js) has found a newer web release, a line
+// under the menu says so, with its release notes and how to update. Its ✕ hides it for this Admin — kept on their
+// account (savePrefs webUpdate.dismissed), so it stays hidden in every browser they use and other Admins still see
+// it — until a newer version than the one closed comes out. Nothing here asks GitHub: the server already did.
+function adminWebUpdateBanner_(){
+  const found = adminWebUpdate, old = document.getElementById("webUpdateNote");
+  if (old) old.remove();
+  if (!found || !found.version || adminDesktop_()) return;
+  const safeUrl = (u) => /^https:\/\/github\.com\/OpenDecoDesk\/opendecodesk\//.test(String(u || "")) ? String(u) : "";
+  const notes = safeUrl(found.url), howTo = safeUrl(found.howTo);
+  const nav = document.getElementById("adminNav"), bar = document.createElement("div");
+  bar.id = "webUpdateNote";
+  bar.setAttribute("role", "status");
+  bar.style.cssText = "display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:1180px;margin:8px auto;padding:8px 12px;background:#eff6ff;border:1px solid #93c5fd;border-radius:6px;font-size:13px;color:#1e3a8a;";
+  bar.innerHTML = `<span style="flex:1 1 auto;"><strong>Version ${escapeHtml(found.version)} is available.</strong>
+      ${notes ? `<a href="${escapeHtml(notes)}" target="_blank" rel="noopener noreferrer">Release notes</a>` : ""}
+      ${howTo ? `${notes ? " · " : ""}<a href="${escapeHtml(howTo)}" target="_blank" rel="noopener noreferrer">How to update</a>` : ""}</span>
+    <button type="button" class="admin-btn admin-btn-secondary" id="webUpdateClose" aria-label="Hide until a newer version comes out" title="Hide until a newer version comes out" style="padding:2px 9px;font-size:13px;">&#x2715;</button>`;
+  if (nav && nav.parentNode) nav.parentNode.insertBefore(bar, nav.nextSibling); else document.body.prepend(bar);
+  bar.querySelector("#webUpdateClose").onclick = async () => {
+    bar.remove();
+    adminWebUpdate = null;
+    adminPrefs = Object.assign({}, adminPrefs, { webUpdate: { dismissed: found.version } });
+    try {
+      await fetch("/api/admin-users", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "savePrefs", key: adminKey, prefs: { webUpdate: { dismissed: found.version } } }) });
+    } catch (e) { /* hidden for this visit; it comes back on the next if the save didn't reach the server */ }
+  };
 }
 
 // Desktop version: when a newer release is out (the program asks GitHub as it opens, desktop/updater.js), a button
@@ -13705,6 +13740,20 @@ async function drawDesktopSignInBox_(){
   });
 }
 
+// Global settings → Updates (web version): the version, "Check for updates" and what the last check found.
+function updatesSettingsHtml_(u){
+  const when = u.lastCheck && u.lastCheck.checkedAt ? new Date(u.lastCheck.checkedAt) : null;
+  const whenText = when && !isNaN(when) ? when.toLocaleString() : "";
+  const last = u.dev ? "" : !u.on ? "" : !u.lastCheck ? "Not checked yet: the first check runs within the hour."
+    : !u.lastCheck.ok ? `The last check, ${escapeHtml(whenText)}, didn't reach GitHub; it tries again a day later.`
+    : u.available ? `Checked ${escapeHtml(whenText)}: version ${escapeHtml(u.available)} is available — see the banner under the menu, or <a href="https://github.com/OpenDecoDesk/opendecodesk/releases" target="_blank" rel="noopener noreferrer">the releases</a>.`
+    : `Checked ${escapeHtml(whenText)}: this is the newest version${u.lastCheck.latest ? "" : " (no web release has been published yet)"}.`;
+  return `<h2 id="gs-updates" class="admin-h2">Updates</h2>
+        <div class="admin-note" style="margin-bottom:10px;">This site runs OpenDecoDesk <strong id="gVersion">${escapeHtml(u.version)}</strong>${u.dev ? " — a development build, which has no release to compare with, so it never checks for updates" : ""}.</div>
+        <label class="checkbox-row"><input type="checkbox" id="gUpdateCheck" ${u.on ? "checked" : ""}> Check for updates</label>
+        <div class="admin-note" style="margin-top:6px;">Once a day the server asks GitHub for OpenDecoDesk's list of releases — a plain request that sends nothing about your shop — and when a newer web version is out, Admins see a line under the menu with its release notes and how to update. Updating is still done by you; see <a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version" target="_blank" rel="noopener noreferrer">Upgrading to a newer version</a>.</div>
+        ${last ? `<div class="admin-note" id="gUpdateLast" style="margin-top:6px;">${last}</div>` : ""}`;
+}
 async function renderGlobalSettings(app){
   adminSetHash("settings");
   document.title = adminTitle_("Global settings");
@@ -13822,6 +13871,13 @@ async function renderGlobalSettings(app){
         body: JSON.stringify({action: "getPricingSettings", key: adminKey}) });
       const pd = await pr.json();
       if(pr.ok && pd.status === "ok" && pd.pricing){ pricing = pd.pricing; pricingLoaded = true; }
+    }catch(e){}
+    // Updates (functions/_lib/updateCheck.js): the version this site runs and "Check for updates". Not in the desktop
+    // program, whose own updater has the Help menu's tick. Drawn, and so sent, only once read.
+    let updates = null;
+    if(!adminDesktop_()) try{
+      const ur = await hoopApi_({ action: "getUpdateCheck" });
+      if(ur && ur.updates && typeof ur.updates.on === "boolean") updates = ur.updates;
     }catch(e){}
     let rush = { rule: { mode: "off" }, taxable: false };   // migrations/0082
     try{ const rr = await hoopApi_({ action: "getRushSettings" }); if(rr && rr.rush) rush = rr.rush; }catch(e){}
@@ -14044,6 +14100,8 @@ async function renderGlobalSettings(app){
         <div class="admin-note" style="margin-bottom:14px;">What a customer pays to have an order rushed. Every shop uses this unless its own settings say otherwise (Shop settings → Rush orders). A <strong>fee to follow</strong> is for costs you can't know up front, like expedited shipping: the customer asks for rush, you work out the fee and set it on the order (Orders → Rush…), then send an invoice. The fee — known or to follow — can be changed on any order, and an unpaid rush fee never holds up production. Saving takes effect on every shop at once — no need to Publish.</div>
         <div id="gRushRule">${rushRuleFieldsHtml_("gRush", rush.rule, { allowOff: true })}</div>
         <label class="checkbox-row"><input type="checkbox" id="gRushTaxable" ${rush.taxable ? "checked" : ""}> Rush fee is taxable — it carries sales tax like the items (inside the fee when prices include tax, added to it when tax is added on top), except on tax-exempt and out-of-state orders</label>
+
+        ${updates ? updatesSettingsHtml_(updates) : ""}
 
 
         </div>
@@ -14411,6 +14469,8 @@ async function submitGlobalSettings(){
       if(cap.error) return { error: "Scheduling: " + cap.error };
       settings.capacity = cap.value;
     }
+    // Updates: sent only when the section was drawn (the web version, and it loaded).
+    if($g("gUpdateCheck") && adminCan_("settings.global", "edit")) settings.updates = { on: $g("gUpdateCheck").checked };
     const rushRule = readRushRule_("gRush");   // checked before anything was sent (globalSettingsProblem_)
     if(rushRule.error) return { error: "Rush fee: " + rushRule.error };
     settings.rush = { rule: rushRule.rule, taxable: $g("gRushTaxable").checked };

@@ -82,7 +82,9 @@ const SERVICE_PAGES = ["https://dash.cloudflare.com/sign-up", "https://dash.clou
   "https://dashboard.stripe.com/webhooks", "https://apps.goshippo.com/join", "https://portal.goshippo.com/api-config/api", "https://resend.com/domains", "https://resend.com/api-keys"];
 // The Deploy to Cloudflare button: its picture and its link to this repository.
 const BUTTON = ["https://deploy.workers.cloudflare.com/button", "https://deploy.workers.cloudflare.com/?url=https://github.com/OpenDecoDesk/opendecodesk",
-  "https://github.com/OpenDecoDesk/opendecodesk-machine-agent"];   // and the project's own machine agent
+  "https://github.com/OpenDecoDesk/opendecodesk-machine-agent",   // and the project's own machine agent
+  // …and this project's releases, and the list of them the update check asks GitHub for (functions/_lib/updateCheck.js)
+  "https://github.com/OpenDecoDesk/opendecodesk/releases", "https://api.github.com/repos/OpenDecoDesk/opendecodesk/releases"];
 const madeUp = urls.filter(u => !SERVICE_PAGES.includes(u) && !BUTTON.includes(u) && !/^https:\/\/(admin|images|league)?\.?(myshop\.com|<[^>]+>)|^https:\/\/(admin|images)\.<|^https:\/\/postalpro\.usps\.com\/ZIP_Locale_Detail$|^http:\/\/(localhost|127\.0\.0\.1):\d+|^https:\/\/…|^https:\/\/$/.test(u));
 if (madeUp.length) console.log("   URLs:", madeUp.join(" "));
 ok("no invented URLs: only example addresses on a made-up domain, localhost, the one real source the code cites, and the services' own sign-in pages", madeUp.length === 0);

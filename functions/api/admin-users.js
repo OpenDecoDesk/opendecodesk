@@ -6,6 +6,8 @@
  *                                          → { user: { id, name, email, role, roleName }, pending, require2fa,
  *                                              permissions: {fn: level}, areas, timeZone }   (functions/_lib/permissions.js;
  *                                          timeZone: the business's — resolveTimeZone in functions/_lib/db.js)
+ *                                          + update: { version, url, howTo } for an Admin while a newer web release is
+ *                                          known and they haven't closed it (functions/_lib/updateCheck.js), else null
  *   Everything else needs Users and roles (settings.users) on the caller's role — read to look, edit to change:
  *   { action: "savePrefs", prefs }         any signed-in user: their own settings (Home's hidden blocks), kept on
  *                                          the account → { prefs }. `me` returns them too.
@@ -53,6 +55,7 @@ import {
 import { insertAuditLog, listUsers, getUserById, getUserByEmail, insertUser, updateUser, setUserRoleAndStatus, deleteUserSessions,
   listRoles, getRoleRow, insertRole, updateRole, deleteRole, roleInUse, getUserPrefs, saveUserPrefs, resolveTimeZone, setUserHourlyRate } from "../_lib/db.js";
 import { resolveRole } from "../_lib/adminAuth.js";
+import { webUpdateNotice } from "../_lib/updateCheck.js";
 import { PERMISSION_AREAS, EVERYWHERE_FNS, PERM_FUNCTIONS, DEFAULT_ROLES, normalizePermissions, effectivePermissions, effectiveLevel, permRank } from "../_lib/permissions.js";
 
 const ROLE_NAME_MAX = 40;
@@ -99,10 +102,15 @@ export async function onRequestPost(context){
     }
     if(self){
       const ri = me && me.roleInfo;
+      const prefs = me && me.id != null ? await getUserPrefs(env.DB, me.id) : null;
+      // "Version X is available" (Global settings → Updates): for Admins only, from what the daily check stored — this
+      // asks GitHub nothing. Anything going wrong here leaves the banner out, never the answer.
+      let update = null;
+      if(me && me.id != null && !me.pending && ri && ri.key === "admin") try{ update = await webUpdateNotice(env, prefs); }catch(e){ update = null; }
       return jsonResponse({status:"ok", user: me && me.id != null ? { id: me.id, name: me.name, email: me.email, role: me.role, roleName: ri ? ri.name : "" } : null,
         pending: (me && me.pending) || null, require2fa: await require2fa(env),
         permissions: ri ? effectivePermissions(ri) : {}, areas: PERMISSION_AREAS,
-        prefs: me && me.id != null ? await getUserPrefs(env.DB, me.id) : null, timeZone: await resolveTimeZone(env)});
+        prefs, timeZone: await resolveTimeZone(env), update});
     }
     if(!me || me.id == null || me.bootstrap) return bad("Sign in through the admin page first.", 403);
 

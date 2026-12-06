@@ -12,6 +12,7 @@
  */
 
 import { classifyHost, rootDomain, adminSubdomains, isDesktopEdition, desktopLockedFeatures, desktopSuppliersOn, desktopEmailOn, DESKTOP_AUTO_OFF_FEATURES } from "../_lib/hostConfig.js";
+import { getUpdateCheckSetting, buildUpdateCheckSetting, updateCheckStatus } from "../_lib/updateCheck.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
@@ -795,6 +796,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "getTermsSettings", "updateTermsSettings",
   "getSalesTaxSettings", "updateSalesTaxSettings",
   "getAccountingSettings", "updateAccountingSettings",
+  "getUpdateCheck", "updateUpdateCheck",   // Global settings → Updates: the web version's daily update check (updateCheck.js)
   "saveGlobalSettingsAll",   // Global settings → Save: every section above in one request, all or nothing
   "getBoxPresets", "setBoxPresets",
   "getInventory", "createInventoryItem", "updateInventoryItem", "deleteInventoryItem",
@@ -941,6 +943,7 @@ const GLOBAL_SETTINGS_SECTIONS_ = {
   giftCards: { action: "updateGiftCardSettings", label: "Gift cards" },
   terms: { action: "updateTermsSettings", label: "Net 30 terms" },
   capacity: { action: "updateCapacitySettings", label: "Scheduling" },   // phase 9: chunks, minutes per type, ship days
+  updates: { action: "updateUpdateCheck", label: "Updates" },   // the web version's "Check for updates" (updateCheck.js)
   // Phase 11: Get started's Apply records { preset, answers } as applied, in the same write as the settings it sends.
   setupWizard: { action: "saveSetupWizard", label: "Setup questions" },
 };
@@ -1063,6 +1066,7 @@ const NO_MONTH_ACTIONS = new Set([
   // Settings
   "saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
   "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
+  "updateUpdateCheck",   // Global settings → Updates: whether the web version asks GitHub once a day for a newer release
   "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
   "saveServiceKey", "removeServiceKey",   // a key saved as (or removed from) a Worker secret (phase 11): no month's numbers change
   "saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "deleteVendorConnection", "deleteOrphanImages",
@@ -1227,6 +1231,7 @@ const DESKTOP_REFUSED_ACTIONS = new Set([
   "setupOrgDomain", "getOrgDomainStatus", "getPreviewLink",
   "checkMailbox",   // the program checks its mailbox itself (desktop/mailer.js)
   "sendEstimate",   // a quote is answered on the shop's web page (?estimate=), which the desktop program has none of
+  "updateUpdateCheck",   // the web version's update check: the program has its own (Help → Check for updates when OpenDecoDesk opens)
 ]);
 const DESKTOP_REFUSED_MSG = "This needs the internet, so it isn't part of the desktop version.";
 // …and sending email: refused until the owner sets up their mailbox in the program (hostConfig.js
@@ -7824,6 +7829,21 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", accounting });
     }
 
+    // ---- Updates (functions/_lib/updateCheck.js): the version this install runs, whether it asks GitHub once a day for
+    // a newer web release, and what the last check found. Saved on its own or with Global settings → Save.
+    if (body.action === "getUpdateCheck") {
+      return jsonResponse({ status: "ok", updates: await updateCheckStatus(env) });
+    }
+    if (body.action === "updateUpdateCheck") {
+      let built;
+      try { built = buildUpdateCheckSetting(env.DB, { on: body.on }); }
+      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
+      const before = await getUpdateCheckSetting(env.DB);
+      await writeSettingBuilds(env.DB, [built]);
+      audit({ orgId: null, orderId: null, action: "settings.update_check_set", detail: { from: before.on, to: built.value.on } });
+      return jsonResponse({ status: "ok", updates: await updateCheckStatus(env) });
+    }
+
     // ---- Global settings → Save: every section in one request, saved all together or not at all ----
     // `settings` holds the sections the page shows (GLOBAL_SETTINGS_SECTIONS_), each as its own action takes it:
     // locale, features (with shipFrom), payments (the enabledPayments boxes), salesTax, accounting ({ saleDate }),
@@ -7950,6 +7970,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         before.capacity = await getCapacitySettings(env.DB);
         if ((r = await build("capacity", () => buildCapacitySettings(env.DB, s.capacity)))) return r;
       }
+      // Updates: "Check for updates" on or off (updateCheck.js).
+      if (s.updates) {
+        before.updates = await getUpdateCheckSetting(env.DB);
+        if ((r = await build("updates", () => buildUpdateCheckSetting(env.DB, s.updates)))) return r;
+      }
       // Get started's Apply (phase 11): { preset, answers } recorded as applied — last, so it is only ever on record
       // in the same write as every section above (db.js buildSetupWizard).
       if (s.setupWizard && (r = await build("setupWizard", () => buildSetupWizard(env.DB, s.setupWizard, { by: adminActor(request) })))) return r;
@@ -7990,6 +8015,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (builds.giftCards) audit({ orgId: null, orderId: null, action: "settings.gift_cards_set", detail: { from: before.giftCards, to: v("giftCards") } });
       if (builds.terms) audit({ orgId: null, orderId: null, action: "settings.terms_set", detail: { from: before.terms, to: v("terms") } });
       if (builds.capacity) audit({ orgId: null, orderId: null, action: "settings.capacity_set", detail: { from: before.capacity, to: v("capacity") } });
+      if (builds.updates && before.updates.on !== v("updates").on) audit({ orgId: null, orderId: null, action: "settings.update_check_set", detail: { from: before.updates.on, to: v("updates").on } });
       if (builds.setupWizard) audit({ orgId: null, orderId: null, action: "settings.setup_wizard_applied",
         detail: { preset: v("setupWizard").preset || null, sectionsChanged: included.filter(k => k !== "setupWizard").map(label) } });
       if (decorationChanges && decorationChanges.prices) decorationAuditPrices_(decorationChanges);

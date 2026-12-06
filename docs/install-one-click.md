@@ -158,6 +158,16 @@ itself, and updating a one-click install isn't built yet. Cloudflare rebuilds th
 copy in your GitHub account changes, and every build applies new database changes before it deploys,
 keeping your data (a rebuild has been tested; an update to a newer version hasn't).
 
+**Knowing there is one.** A one-click install checks for updates like any other: once a day it asks
+GitHub for the list of releases (it sends nothing about your shop), and when a newer web version is
+out, Admins see **Version X is available** under the menu, with its release notes and **How to
+update**. That link goes to [Upgrading to a newer version](operations.md#upgrading-to-a-newer-version),
+which is the manual way: for a one-click copy, that means bringing the new code into the copy in your
+GitHub account yourself (for example, downloading the release and committing its files over yours,
+keeping your `wrangler.toml`); Cloudflare then rebuilds and deploys it. A button that does this for
+you is not built yet. Global settings → Updates shows the version you run and turns the check off
+([operations.md](operations.md#which-version-you-run-and-the-update-check)).
+
 ## Removing it
 
 In Cloudflare: **Workers & Pages** → delete the Worker; **D1** → delete `opendecodesk-db`; if you

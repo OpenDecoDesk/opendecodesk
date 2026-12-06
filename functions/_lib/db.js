@@ -3987,7 +3987,9 @@ export function orderPoStatus_(o) {
 function termsDay_(iso, tz) {
   const s = String(iso || "");
   if (!s) return "";
-  if (DATE_ONLY_NOON_.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s)) return s.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const stamped = stampDay_(s, tz);
+  if (stamped) return stamped;
   const d = new Date(s);
   return isNaN(d) ? "" : dateInTimeZone(d, tz);
 }
@@ -12633,19 +12635,20 @@ export function orderImportFormat(headers) {
 export const ORDER_IMPORT_KEY = { etsy: "order id", shopify: "name", csv: "order" };
 
 // "11/02/26", "11/02/2026", "2026-11-02", "2026-11-02 10:15:00 -0500" → ISO; "" → null; anything else → NaN.
-function importDate_(v) {
+function importDate_(v, tz) {
   const t = String(v || "").trim();
   if (!t) return null;
   let m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
   if (m) {
     const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
     const d = new Date(Date.UTC(y, Number(m[1]) - 1, Number(m[2]), 12));
-    return d.getUTCMonth() === Number(m[1]) - 1 ? d.toISOString() : NaN;
+    return d.getUTCMonth() === Number(m[1]) - 1 ? dayStamp_(d.toISOString().slice(0, 10), tz) : NaN;
   }
   m = t.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?)\s*(Z|[+-]\d{2}:?\d{2})?)?$/);
   if (m) {
     const zone = m[3] ? (m[3] === "Z" ? "Z" : m[3].replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2")) : "Z";
-    const d = new Date(m[2] ? `${m[1]}T${m[2].length === 5 ? m[2] + ":00" : m[2]}${zone}` : `${m[1]}T12:00:00Z`);
+    if (!m[2]) { const d = new Date(m[1] + "T12:00:00Z"); return Number.isNaN(d.getTime()) ? NaN : dayStamp_(d.toISOString().slice(0, 10), tz); }
+    const d = new Date(`${m[1]}T${m[2].length === 5 ? m[2] + ":00" : m[2]}${zone}`);
     return Number.isNaN(d.getTime()) ? NaN : d.toISOString();
   }
   return NaN;
@@ -12730,6 +12733,7 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
   const country = (await getLocaleSettings(db)).country;
   // Months already filed can't gain sales, payments or cost of goods (migrations/0010).
   const closed = new Set((await getClosedPeriods(db).catch(() => [])).map(p => p.month));
+  const importTz = await termsZone_(db).catch(() => "");   // a date with no time is stored for the business's day (dayStamp_)
   const org = orgId.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase() || "ORD";
   const out = [];
   let created = 0, skipped = 0;
@@ -12754,7 +12758,7 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
     const key = orderNo.toLowerCase();
     if (seen.has(key)) { res.problems.push("This order is in the file more than once"); skipped++; continue; }
     seen.add(key);
-    const placedAt = importDate_(first("date"));
+    const placedAt = importDate_(first("date"), importTz);
     if (placedAt == null) res.problems.push("No order date");
     else if (Number.isNaN(placedAt)) res.problems.push(`Order date "${first("date")}" isn't a date`);
     if (first("cancelled")) res.problems.push("Cancelled in " + ORDER_IMPORT_SOURCES[format]);
@@ -12810,12 +12814,12 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
     res.total = importMoneyText_(Math.max(0, subtotal + shipping - discount));
     res.paid = !!first("paid");
     res.shipped = !!first("shippedAt") && physical > 0;
-    const shippedAt = res.shipped ? importDate_(first("shippedAt")) : null;
-    const paidAt = res.paid ? (importDate_(first("paidAt")) || placedAt) : null;
+    const shippedAt = res.shipped ? importDate_(first("shippedAt"), importTz) : null;
+    const paidAt = res.paid ? (importDate_(first("paidAt"), importTz) || placedAt) : null;
     if (tax > 0) res.notes.push(`Sales tax ${importMoneyText_(tax)} was charged by ${ORDER_IMPORT_SOURCES[format] === "CSV" ? "the store" : ORDER_IMPORT_SOURCES[format]} — not added here`);
     if (discount > subtotal + shipping) res.problems.push("The discount is more than the order");
     for (const at of [placedAt, paidAt, shippedAt]) {
-      const m = typeof at === "string" ? at.slice(0, 7) : "";
+      const m = typeof at === "string" ? monthOf(at, importTz) : "";   // the business's month, as closed periods are
       if (m && closed.has(m)) { res.problems.push(`Falls in ${m}, a month that's closed`); break; }
     }
     if (res.problems.length) { skipped++; continue; }
@@ -14967,14 +14971,48 @@ function manufacturedPrereq_(o) {
 // refused, saying which. A date-only stamp (stored as noon UTC — an order date set by hand, a Sheets-era date)
 // counts as the whole of that day.
 const DATE_ONLY_NOON_ = /T12:00:00(\.000)?Z$/;
-export function timeFloor_(iso) { const s = String(iso || ""); return DATE_ONLY_NOON_.test(s) ? new Date(s.slice(0, 10) + "T00:00:00Z") : new Date(s); }
-function timeCeil_(iso) { const s = String(iso || ""); return DATE_ONLY_NOON_.test(s) ? new Date(Date.parse(s.slice(0, 10) + "T00:00:00Z") + 36 * 3600000 - 1) : new Date(s); }
+// A date typed with no time ("YYYY-MM-DD") as the time stored for it: noon UTC, as always — unless that is already the
+// next day where the business is (UTC+12 and on: New Zealand, Fiji, Tonga, Samoa, Kiribati), when it is noon there
+// instead, so the reports and closed months (which read the business's day of a time) put it on the day typed.
+// `tz` defaults to the install's zone as resolved for the request (orders.js onRequestPost); none → noon UTC.
+export function dayStamp_(ymd, tz = _shopTimeZone_) {
+  const day = String(ymd || "").slice(0, 10), noon = day + "T12:00:00.000Z";
+  if (!tz || !isValidTimeZone(tz) || dateInTimeZone(noon, tz) === day) return noon;
+  const t = Date.parse(noon);
+  // The zone's offset at that moment, in minutes ahead of UTC: noon there is that much before noon UTC.
+  const p = {};
+  for (const x of new Intl.DateTimeFormat("en-US", { timeZone: tz.trim(), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(t))) p[x.type] = x.value;
+  const ahead = (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - t) / 60000;
+  return new Date(t - ahead * 60000).toISOString();
+}
+// The day a date-only stamp stands for ("YYYY-MM-DD"), or "" for a real time: noon UTC (every stamp written before
+// dayStamp_, and every one in a zone behind UTC+12), or noon where the business is when dayStamp_ wrote that instead.
+function stampDay_(iso, tz = _shopTimeZone_) {
+  const s = String(iso || "");
+  if (DATE_ONLY_NOON_.test(s)) return s.slice(0, 10);
+  if (!tz || !isValidTimeZone(tz) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(s) || isNaN(Date.parse(s))) return "";
+  const day = dateInTimeZone(s, tz);
+  return Date.parse(dayStamp_(day, tz)) === Date.parse(s) ? day : "";
+}
+// A noon-UTC stamp spans its UTC day, to 36 hours on (zones behind UTC); one dayStamp_ wrote at noon where the business
+// is spans that day there, midnight to midnight.
+export function timeFloor_(iso) {
+  const s = String(iso || ""), day = stampDay_(s);
+  if (!day) return new Date(s);
+  return DATE_ONLY_NOON_.test(s) ? new Date(day + "T00:00:00Z") : new Date(Date.parse(localDayEndInstant(addDaysYmd_(day, -1), _shopTimeZone_)) + 1);
+}
+function timeCeil_(iso) {
+  const s = String(iso || ""), day = stampDay_(s);
+  if (!day) return new Date(s);
+  return DATE_ONLY_NOON_.test(s) ? new Date(Date.parse(day + "T00:00:00Z") + 36 * 3600000 - 1) : new Date(localDayEndInstant(day, _shopTimeZone_));
+}
 // A time in a refusal ("…can't be before it was delivered (Nov 5, 2026, 7:15 PM)"), on the shop's clock: the
 // install's time zone (Global settings → Region, resolved for the request by orders.js), else New York as before.
 export function shopTime_(iso, tz = _shopTimeZone_ || "America/New_York") {
   const s = String(iso || ""), d = new Date(s);
   if (isNaN(d)) return s;
-  return DATE_ONLY_NOON_.test(s) ? d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
+  const day = stampDay_(s, tz);
+  return day ? new Date(day + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
     : d.toLocaleString("en-US", { timeZone: tz, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 const STAGE_TIME_COL_ = { placed: "placedAt", blankOrdered: "blankOrderedAt", blankShipped: "blankShippedAt", blankReceived: "blankReceivedAt",

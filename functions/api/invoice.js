@@ -50,7 +50,7 @@
 import { getOrderInvoice, invoiceExpired, markInvoiceViewed, markInvoiceDeliveryChosen, getOrderById, getOrgById,
   getGlobalSettings, getProductsByOrg, productShipWeightOz, cleanShippingAddress, updateOrderShipping, isMonthClosed, insertAuditLog,
   getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, rushPayByMissed, localToday, resolveTimeZone,
-  getDiscountRules, applyOrderDiscountCode, removeOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms } from "../_lib/db.js";
+  getDiscountRules, applyOrderDiscountCode, removeOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms, monthOf, termsZone_ } from "../_lib/db.js";
 import { selectBox } from "../_lib/boxSize.js";
 import { sendInvoiceDeliveryNotification, lineDetailText } from "../_lib/email.js";
 import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
@@ -108,7 +108,7 @@ async function codesRemovable_(env, order) {
   if (!owing) return false;
   const features = await getFeatures(env.DB).catch(() => null);
   if (!features || features.discounts === false) return false;
-  if (order.placedAt && await isMonthClosed(env.DB, String(order.placedAt).slice(0, 7)).catch(() => true)) return false;
+  if (order.placedAt && await isMonthClosed(env.DB, await placedMonth_(env.DB, order)).catch(() => true)) return false;
   return true;
 }
 
@@ -145,12 +145,15 @@ async function deliveryOptions_(db, org) {
 }
 
 // Why the customer can't change delivery on this invoice any more ("" = they can).
+// The order's month as closed periods (and the reports) count it: the business's time zone, not UTC's — an order placed
+// the evening of 31 March in New York is a March sale there.
+async function placedMonth_(db, order) { return monthOf(order.placedAt, await termsZone_(db)); }
 async function deliveryLock_(db, inv, order) {
   if (!inv.allowDelivery) return "fixed";
   if (order.completedAt || order.deliveredAt) return "delivered";
   if (order.shippedAt || (order.labels || []).some(l => !l.voidedAt)) return "shipped";
   if (order.paid && Number(order.balanceDue) <= 0) return "paid";
-  if (order.placedAt && await isMonthClosed(db, String(order.placedAt).slice(0, 7))) return "closed";
+  if (order.placedAt && await isMonthClosed(db, await placedMonth_(db, order))) return "closed";
   return "";
 }
 
@@ -269,7 +272,7 @@ async function applyCode_(context, body, got, token) {
   if (code.length > 64) return jsonResponse({ status: "error", message: "This code isn't valid." }, 400);
   const add = await addOns_(env, order, org, await getGlobalSettings(env.DB).catch(() => ({})));
   if (!add.code) return jsonResponse({ status: "error", message: "A discount code can't be added to this order now." }, 409);
-  if (order.placedAt && await isMonthClosed(env.DB, String(order.placedAt).slice(0, 7))) return jsonResponse({ status: "error", message: INVOICE_CHANGE_CLOSED_ }, 409);
+  if (order.placedAt && await isMonthClosed(env.DB, await placedMonth_(env.DB, order))) return jsonResponse({ status: "error", message: INVOICE_CHANGE_CLOSED_ }, 409);
   let r;
   try { r = await applyOrderDiscountCode(env.DB, { orderId: order.orderId, code, today: await localToday(env), by: "customer-invoice" }); }
   catch (e) { console.error("A discount code on an invoice failed:", order.orderId, e); return jsonResponse({ status: "error", message: "We couldn't check that code just now. Please try again." }, 500); }
@@ -293,7 +296,7 @@ async function removeCode_(context, body, got, token) {
   if (!(Array.isArray(order.discountCodes) ? order.discountCodes : []).some(c => String(c).toUpperCase() === code)) {
     return jsonResponse({ status: "error", message: "That code isn't on this order." }, 400);
   }
-  if (order.placedAt && await isMonthClosed(env.DB, String(order.placedAt).slice(0, 7))) return jsonResponse({ status: "error", message: INVOICE_CHANGE_CLOSED_ }, 409);
+  if (order.placedAt && await isMonthClosed(env.DB, await placedMonth_(env.DB, order))) return jsonResponse({ status: "error", message: INVOICE_CHANGE_CLOSED_ }, 409);
   if (!(await codesRemovable_(env, order))) return jsonResponse({ status: "error", message: "A code can't be taken off this order now." }, 409);
   let r;
   try { r = await removeOrderDiscountCode(env.DB, { orderId: order.orderId, code }); }

@@ -140,7 +140,12 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   const recurringRecorded = inRoll.recurring ? rec.list : [];
   const allNotices = await getUnsentOwnerNotices(env.DB);
   // A notice the roll-up doesn't list is still marked handled below; one that needs attention (urgent) is always listed.
-  const notices = allNotices.filter(x => x.urgent || inRoll[ownerNoticeKey(x)]);
+  // So is one whose right-away email didn't go (email.js queueOwnerNotice_): a right-away email that went is marked
+  // sent at once unless the roll-up lists it too, so a notice of a kind emailed right away that is still queued here,
+  // though the roll-up leaves its kind out (or roll-ups are off), is one the owner never got. Marking it handled unsent
+  // would lose it; it rides this email instead.
+  const missedRightAway = (x) => !!opts.live[ownerNoticeKey(x)] && (!opts.rollUp || !inRoll[ownerNoticeKey(x)]);
+  const notices = allNotices.filter(x => x.urgent || inRoll[ownerNoticeKey(x)] || missedRightAway(x));
   // Failed admin sign-ins ride along with any roll-up; 5+ send one on their own.
   const security = await getFailedAdminLogins(env.DB);
   const securityAlert = !!security && security.count >= SECURITY_ALERT_THRESHOLD;
@@ -153,10 +158,10 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   const recurringThrough = (day) => (day ? { recurringThrough: day } : {});
 
   // Roll-ups switched off: the checks above have run; only problems are emailed — failed or 5+ failed sign-ins, a
-  // problem list, or a notice that needs attention. The day is then closed, so turning roll-ups back on never sends a
+  // problem list, a notice that needs attention, or a right-away email that failed. The day is then closed, so turning roll-ups back on never sends a
   // backlog: orders and notices are marked handled, and the problems emailed are cleared (only those; others stay).
   if (!opts.rollUp) {
-    const urgentNotices = allNotices.filter(x => x.urgent);
+    const urgentNotices = allNotices.filter(x => x.urgent || missedRightAway(x));
     const worth = securityAlert || issues.length || urgentNotices.length;
     if (worth) {
       const sentProblems = await sendDailyDigestEmail(env, { problemsOnly: true, notices: urgentNotices, orgNames, security: securityAlert ? security : null, issues });

@@ -398,6 +398,7 @@ function resetSignIn(dataDir, { protect, unprotect } = {}) {
   delete next.AUTO_SIGNIN_PASSWORD;
   const nextCfg = { ...cfg, signInResetAt: new Date().toISOString() };
   delete nextCfg.autoSignInEmail;
+  delete nextCfg.autoSignInSinceRestore;
   // A deliberate reset (an Admin signed in, or "No login required" on: menu-gate.js) sets the account up again even
   // on a restored install, so the setup passphrase is offered once more (firstRunKey).
   delete nextCfg.restored;
@@ -408,12 +409,33 @@ function resetSignIn(dataDir, { protect, unprotect } = {}) {
 // for good (restored: firstRunKey never offers the setup passphrase again). desktop.json isn't in a backup, so the
 // mark stays through later restores; Start fresh (wipeData) removes it with the rest. Only while stopped. The file is
 // rewritten as it was read, the saved secrets untouched, so a mark is kept even when they can't be read here.
-function noteRestored(dataDir) {
+//
+// "No login required" ends too (review, 2026-12-06). It was turned on by an Admin of the data that was here; the
+// restored data has its own users, and its own Admins who may not want the computer to open without a password. Left
+// on, the menu gate (menu-gate.js: single-user, so no sign-in asked) would let whoever is at the computer reset
+// sign-in over the restored data and make themselves its Admin: Start fresh keeping the passwords → a new account with
+// No login required → restore the before-wipe backup → Reset sign-in. So the email goes (autoSignIn is then off
+// whatever the secrets hold), and the kept password with it when the secrets can be read and saved again here.
+function noteRestored(dataDir, { protect, unprotect } = {}) {
   const file = path.join(dataDir, "desktop.json");
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { cfg = {}; }
+  const next = { ...cfg, restoredAt: new Date().toISOString(), restored: true };
+  delete next.autoSignInEmail;
+  delete next.autoSignInSinceRestore;
+  if (next.secrets && typeof next.secrets === "object") {
+    next.secrets = { ...next.secrets };
+    delete next.secrets.AUTO_SIGNIN_PASSWORD;
+  } else if (typeof next.secretsProtected === "string" && protect && unprotect) {
+    let secrets = null;
+    try { secrets = JSON.parse(unprotect(next.secretsProtected)); } catch (e) { secrets = null; }
+    if (secrets && "AUTO_SIGNIN_PASSWORD" in secrets) {
+      delete secrets.AUTO_SIGNIN_PASSWORD;
+      next.secretsProtected = protect(JSON.stringify(secrets));
+    }
+  }
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(file + ".tmp", JSON.stringify({ ...cfg, restoredAt: new Date().toISOString(), restored: true }, null, 2), { mode: 0o600 });
+  fs.writeFileSync(file + ".tmp", JSON.stringify(next, null, 2), { mode: 0o600 });
   fs.renameSync(file + ".tmp", file);
 }
 
@@ -475,13 +497,19 @@ function setAutoSignIn(dataDir, creds, { protect, unprotect } = {}) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   if (!secrets) throw new Error("The saved secrets couldn't be read, so the setting can't be saved with them.");
   const nextCfg = { ...cfg }, nextSecrets = { ...secrets };
-  if (creds && creds.email && creds.password) { nextCfg.autoSignInEmail = String(creds.email).trim().toLowerCase(); nextSecrets.AUTO_SIGNIN_PASSWORD = String(creds.password); }
-  else { delete nextCfg.autoSignInEmail; delete nextSecrets.AUTO_SIGNIN_PASSWORD; }
+  if (creds && creds.email && creds.password) {
+    nextCfg.autoSignInEmail = String(creds.email).trim().toLowerCase(); nextSecrets.AUTO_SIGNIN_PASSWORD = String(creds.password);
+    // Turned on over restored data, by one of its own Admins (autoSignIn).
+    if (cfg.restored) nextCfg.autoSignInSinceRestore = true; else delete nextCfg.autoSignInSinceRestore;
+  } else { delete nextCfg.autoSignInEmail; delete nextCfg.autoSignInSinceRestore; delete nextSecrets.AUTO_SIGNIN_PASSWORD; }
   saveConfig(dataDir, nextCfg, nextSecrets, { protect });
 }
-// { email, password } when it's on and readable, else null.
+// { email, password } when it's on and readable, else null. Never on restored data unless it was turned on after the
+// restore (autoSignInSinceRestore): a restore ends it (noteRestored), and an install restored by an older program,
+// which left it on, has it off until an Admin of the restored data turns it on again.
 function autoSignIn(dataDir, { unprotect } = {}) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+  if (cfg.restored && !cfg.autoSignInSinceRestore) return null;
   return cfg.autoSignInEmail && secrets && secrets.AUTO_SIGNIN_PASSWORD ? { email: cfg.autoSignInEmail, password: secrets.AUTO_SIGNIN_PASSWORD } : null;
 }
 

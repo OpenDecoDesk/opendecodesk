@@ -262,7 +262,8 @@ async function restore() {
   await whileStopped(async () => {
     restoreState(dataDir, r.filePaths[0]);
     // Written in the restored database's audit log at the start just after this (server.js recordDesktopEvents), and
-    // from now on the program never offers the first-run setup passphrase (server.js firstRunKey).
+    // from now on the program never offers the first-run setup passphrase (server.js firstRunKey). No login required
+    // ends here too: the restored data's own Admins sign in, so the menu gate asks for one again (menu-gate.js).
     noteRestored(dataDir, crypt());
   });
 }

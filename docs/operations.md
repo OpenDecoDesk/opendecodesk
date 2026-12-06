@@ -310,7 +310,12 @@ day, on its hourly scheduled run, whether a newer web release is out:
 - **What it sends:** a plain `GET https://api.github.com/repos/OpenDecoDesk/opendecodesk/releases`,
   the public list of releases. Nothing about your shop, your address, your users or your orders goes
   with it, and nothing is sent to the OpenDecoDesk project. GitHub sees the request come from
-  Cloudflare, as it would for any visitor.
+  Cloudflare, as it would for any visitor. GitHub answers at most 60 such requests an hour from one
+  address, and Cloudflare's addresses are shared with other sites, so the API often refuses (403).
+  The check then reads the same list from GitHub's public releases feed,
+  `https://github.com/OpenDecoDesk/opendecodesk/releases.atom`, with a plain `GET` too. When a GitHub
+  token is connected for [Update now](#update-now), the API request carries that token, which has a
+  limit of its own.
 - **What it keeps:** the newest `web-v…` release's version, link and date, and when it checked, in
   the database (`global_settings`, key `webUpdateCheck`).
 - **When it fails** (GitHub slow, down or refusing): it gives up after 5 seconds, writes a line in the
@@ -325,8 +330,79 @@ Global settings) sees a line under the menu on their next page: **Version X is a
 and shop visitors never see it, and no page anyone opens asks GitHub anything. The **✕** hides it for
 that Admin until a still newer version comes out. It is kept on their account, not in the browser,
 so it stays hidden on every computer they sign in from, while the other Admins still see it until
-they close it themselves. The banner only tells you: updating is the steps above (or, for an install
-made with the Deploy button, [install-one-click.md](install-one-click.md#updates)).
+they close it themselves. The banner's **Update now** opens Global settings → Updates; updating is
+either the steps above or, for an install made with the Deploy button, Update now (below).
+
+### Update now
+
+An install made with the Deploy button can update itself from **Global settings → Updates → Update
+now**. Like saving service keys, it needs Global settings at **Full**, which only the Admin role has
+unless you give it to another. It isn't in the desktop program, and not on a `dev` build.
+It works on the copy of OpenDecoDesk in your GitHub account that Cloudflare builds the site from: it
+commits the new release into that copy, and Cloudflare's build then applies the database changes (with
+its own Time Travel restore point) and deploys it, as after any change you push there yourself.
+
+**What it needs, once:**
+
+- **Your Cloudflare account connected** (Get started → Cloudflare), with a key made by the current
+  button: it now also asks for **Account → D1 → Edit**, for the backup. A key made before this
+  version doesn't have it. When the update says so, make the key again with the button and save it.
+- **A GitHub token for your copy.** Updates has a link that opens GitHub's form for a fine-grained
+  token, already named and with **Contents: Read and write**. Under **Repository access**, choose
+  **Only select repositories** and pick your copy. GitHub can't pick it for you. Paste the token in
+  Updates and type your password. It is checked against the copy and saved as the Worker secret
+  `GITHUB_UPDATE_TOKEN`, through the Cloudflare key, beside your other keys. It is never shown again
+  or written to the database or the log; only the copy's name and the token's last four characters
+  are. **Disconnect** removes it. The token expires after a year: then make a new one and connect again.
+
+**What Update now does**, after asking for your password again. Each step is its own request, and the
+page carries on from where it got to if you come back to it:
+
+1. **Backup.** It makes the R2 bucket `opendecodesk-db-backups` if it isn't there, asks D1 for a Time
+   Travel restore point, and has D1 export the whole database as SQL into that bucket, named
+   `opendecodesk-db-<time>-before-<version>.sql`. If **R2 isn't switched on** for your Cloudflare account,
+   it stops here and changes nothing. To switch it on, open **R2** in Cloudflare's menu and switch it
+   on (it asks for a payment method; a shop's backups fit in the free allowance), then press Update
+   now again. While the export runs (seconds for most shops), D1 answers other requests a little later.
+2. **Plan.** It compares three lists of files: the release this site runs, the new release, and your
+   copy. Only files the release changed are touched. It always leaves alone:
+   - `wrangler.toml`, which holds your site's own settings;
+   - `.github/`;
+   - files only your copy has.
+
+   It stops for you to decide when:
+   - **Files you changed** are also changed by the release. It lists them, and **Replace them and go
+     on** puts the release's version in their place (yours stay in the copy's history on GitHub).
+     **Cancel** stops with nothing changed. A copy made with the Deploy button between two releases
+     has a few such files too. Replacing them is right then.
+   - **The release changes `wrangler.toml`.** That release has to be done by hand (its release notes
+     say what to change), and nothing is committed.
+   - **Your copy isn't at the version the site runs.** A build may have failed or not run yet, and
+     nothing is committed.
+3. **Copy and commit.** It copies those files from the release into your copy, a few at a time, and
+   commits them in one commit, "OpenDecoDesk web &lt;version&gt;", on top of your branch. The commit
+   message names the backup and the restore point. If anything was pushed to the branch while it ran,
+   the commit doesn't go in, and you press Update now again.
+4. **Build.** Cloudflare builds and deploys the commit. The page waits for the site to report the new
+   version, usually a few minutes. If it doesn't within 20 minutes, open Cloudflare → Workers &
+   Pages → your Worker → **Deployments** (or **Builds**) to see why. The site keeps running the old
+   version until a build succeeds.
+
+**Going back.** Under **If you need to go back**, the page shows the backup's name and the restore
+command:
+
+```bash
+npx wrangler d1 time-travel restore opendecodesk-db --bookmark=<bookmark>
+```
+
+Restoring also undoes everything saved after it, so use it only when the new version can't run on the
+database. To go back to the old code, revert the update's commit in your copy on GitHub, and Cloudflare
+deploys that too. The export in R2 is a full SQL file that `npx wrangler d1 execute --file` can load
+into a new database. Old backups stay in the bucket until you delete them (Cloudflare → R2 →
+`opendecodesk-db-backups`).
+
+An install run from a clone with `npm run deploy` is updated by hand (the steps above), and a site
+that says `dev` has to be updated by hand once to a release before Update now can be used.
 
 ## Users and roles
 

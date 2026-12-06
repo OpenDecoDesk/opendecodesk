@@ -13,6 +13,7 @@
 
 import { classifyHost, rootDomain, adminSubdomains, isDesktopEdition, desktopLockedFeatures, desktopSuppliersOn, desktopEmailOn, DESKTOP_AUTO_OFF_FEATURES } from "../_lib/hostConfig.js";
 import { getUpdateCheckSetting, buildUpdateCheckSetting, updateCheckStatus } from "../_lib/updateCheck.js";
+import { selfUpdateStatus, connectSelfUpdate, disconnectSelfUpdate, startSelfUpdate, stepSelfUpdate, cancelSelfUpdate } from "../_lib/selfUpdate.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
@@ -797,6 +798,8 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "getSalesTaxSettings", "updateSalesTaxSettings",
   "getAccountingSettings", "updateAccountingSettings",
   "getUpdateCheck", "updateUpdateCheck",   // Global settings → Updates: the web version's daily update check (updateCheck.js)
+  // Global settings → Updates → Update now (selfUpdate.js): settings.global at full, as service keys are (Admin by default)
+  "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate",
   "saveGlobalSettingsAll",   // Global settings → Save: every section above in one request, all or nothing
   "getBoxPresets", "setBoxPresets",
   "getInventory", "createInventoryItem", "updateInventoryItem", "deleteInventoryItem",
@@ -1067,6 +1070,7 @@ const NO_MONTH_ACTIONS = new Set([
   "saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
   "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
   "updateUpdateCheck",   // Global settings → Updates: whether the web version asks GitHub once a day for a newer release
+  "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate",   // the one-click update: GitHub, D1 and R2 only
   "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
   "saveServiceKey", "removeServiceKey",   // a key saved as (or removed from) a Worker secret (phase 11): no month's numbers change
   "saveVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "deleteVendorConnection", "deleteOrphanImages",
@@ -1232,6 +1236,7 @@ const DESKTOP_REFUSED_ACTIONS = new Set([
   "checkMailbox",   // the program checks its mailbox itself (desktop/mailer.js)
   "sendEstimate",   // a quote is answered on the shop's web page (?estimate=), which the desktop program has none of
   "updateUpdateCheck",   // the web version's update check: the program has its own (Help → Check for updates when OpenDecoDesk opens)
+  "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate",   // …and its own updater
 ]);
 const DESKTOP_REFUSED_MSG = "This needs the internet, so it isn't part of the desktop version.";
 // …and sending email: refused until the owner sets up their mailbox in the program (hostConfig.js
@@ -7842,6 +7847,49 @@ async function handleOrdersPost_(context, listBefore = null) {
       await writeSettingBuilds(env.DB, [built]);
       audit({ orgId: null, orderId: null, action: "settings.update_check_set", detail: { from: before.on, to: built.value.on } });
       return jsonResponse({ status: "ok", updates: await updateCheckStatus(env) });
+    }
+
+    // ---- Update now (functions/_lib/selfUpdate.js): settings.global at full (Admin by default), as keys are. Connecting
+    // the copy and starting a run ask for the password again, as saving a key does; the steps carry the run's id. ----
+    if (body.action === "getSelfUpdate") {
+      return jsonResponse({ status: "ok", selfUpdate: await selfUpdateStatus(env, { hostname: new URL(request.url).hostname }) });
+    }
+    if (body.action === "connectSelfUpdate" || body.action === "disconnectSelfUpdate" || body.action === "startSelfUpdate" || body.action === "stepSelfUpdate" || body.action === "cancelSelfUpdate") {
+      const hostname = new URL(request.url).hostname;
+      const me = typeof adminUser === "function" ? adminUser(request) : null;
+      if (!me || me.id == null || me.bootstrap) return jsonResponse({ status: "error", code: "own_account", message: "Sign in with your own account first." }, 403);
+      if (body.action === "connectSelfUpdate" || body.action === "startSelfUpdate" || body.action === "disconnectSelfUpdate") {
+        let user = null;
+        try { user = await getUserById(env.DB, me.id); } catch (e) { console.error(body.action + ": could not read the user:", e && e.message); }
+        if (!user) return jsonResponse({ status: "error", message: "Your session ended. Sign in again." }, 401);
+        // No password at all isn't a guess: asked for, without counting against the sign-in failure budgets.
+        if (!String(body.password || "")) return jsonResponse({ status: "error", code: "password_needed", message: "Type your password." }, 400);
+        const wrongPassword = await checkCurrentPassword(env, request, user, String(body.password));
+        if (wrongPassword) return wrongPassword;
+      }
+      try {
+        if (body.action === "connectSelfUpdate") {
+          const done = await connectSelfUpdate(env, { token: body.token, repo: body.repo, hostname });
+          audit({ orgId: null, orderId: null, action: "settings.self_update_connected", detail: { repo: done.repo, branch: done.branch, last4: done.last4 } });
+        } else if (body.action === "disconnectSelfUpdate") {
+          await disconnectSelfUpdate(env, { hostname });
+          audit({ orgId: null, orderId: null, action: "settings.self_update_disconnected", detail: {} });
+        } else if (body.action === "startSelfUpdate") {
+          const run = await startSelfUpdate(env, { by: me.id, hostname });
+          audit({ orgId: null, orderId: null, action: "settings.self_update_started", detail: { from: run.from, to: run.target } });
+        } else if (body.action === "cancelSelfUpdate") {
+          const run = await cancelSelfUpdate(env);
+          audit({ orgId: null, orderId: null, action: "settings.self_update_cancelled", detail: { to: run.target } });
+        } else {
+          const run = await stepSelfUpdate(env, { id: String(body.id || ""), replace: body.replace === true, hostname });
+          if (run.phase === "failed") audit({ orgId: null, orderId: null, action: "settings.self_update_failed", detail: { to: run.target, code: run.code } });
+          else if (run.did === "commit" && run.phase === "deploying") audit({ orgId: null, orderId: null, action: "settings.self_update_committed", detail: { to: run.target, commit: run.commit && run.commit.sha, backup: run.backup && run.backup.key } });
+        }
+      } catch (e) {
+        if (!e || !e.userFacing) { console.error(body.action + " failed:", e && (e.message || e.name)); return jsonResponse({ status: "error", message: "That didn't work. Try again in a minute." }, 502); }
+        return jsonResponse({ status: "error", code: e.code || null, message: e.message }, e.code === "timeout" ? 504 : e.code === "busy" || e.code === "running" ? 409 : 400);
+      }
+      return jsonResponse({ status: "ok", selfUpdate: await selfUpdateStatus(env, { hostname }) });
     }
 
     // ---- Global settings → Save: every section in one request, saved all together or not at all ----

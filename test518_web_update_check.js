@@ -63,9 +63,29 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   ({ r, said } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 2 * DAY, fetchImpl: github(LIST, 503), version: "2026.12.06.01" })));
   const kept = JSON.parse(d1.q("SELECT value FROM global_settings WHERE key = 'webUpdateCheck'")[0].value);
   ok("GitHub refusing: logged, nothing thrown, the release found before is kept, and no retry until a day later", r.ran === true && r.ok === false && /503/.test(r.error) &&
-    said.some(l => /update check failed \(GitHub answered 503\); trying again tomorrow/.test(l)) && kept.ok === false && kept.latest.version === "2026.12.08.02");
+    said.some(l => /update check failed \(GitHub answered 503; the releases feed answered 503\); trying again tomorrow/.test(l)) && kept.ok === false && kept.latest.version === "2026.12.08.02");
   ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 2 * DAY + 60000, fetchImpl: github(), version: "2026.12.06.01" })));
-  ok("…(that next hour asks nothing)", r.ran === false && asked.length === 3);
+  ok("…(the API and then the feed were asked, and that next hour asks nothing)", r.ran === false && asked.length === 4 && asked[3].url === "https://github.com/OpenDecoDesk/opendecodesk/releases.atom");
+  const FEED = `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Release notes</title>
+  <entry><id>tag:github.com,2008:Repository/1/web-v2026.12.09.01</id><updated>2026-12-09T16:01:03Z</updated><link rel="alternate" type="text/html" href="https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.09.01"/><title>OpenDecoDesk web 2026.12.09.01</title></entry>
+  <entry><id>x</id><updated>2026-12-09T14:01:26Z</updated><link rel="alternate" type="text/html" href="https://github.com/OpenDecoDesk/opendecodesk/releases/tag/desktop-v2026.12.10.01"/></entry>
+  <entry><id>y</id><updated>2026-12-09T14:01:26Z</updated><link rel="alternate" type="text/html" href="https://example.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2027.01.01.01"/></entry>
+  <entry><id>z</id><link type="text/html" href="https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.07.01" rel="alternate"/></entry></feed>`;
+  const fromFeed = U.releasesFromFeed(FEED);
+  ok("the releases feed reads as the same list: this repository's release pages only", fromFeed.map(r => r.tag_name).join() === "web-v2026.12.09.01,desktop-v2026.12.10.01,web-v2026.12.07.01" &&
+    fromFeed[0].published_at === "2026-12-09T16:01:03Z" && fromFeed[2].published_at === null && U.releasesFromFeed("nonsense").length === 0 && U.releasesFromFeed(null).length === 0);
+  const feedAsked = [];
+  const limited = async (url, init) => { feedAsked.push({ url, init }); return /api\.github\.com/.test(url) ? new Response(JSON.stringify({ message: "API rate limit exceeded" }), { status: 403 }) : new Response(FEED, { status: 200 }); };
+  ({ r, said } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 2 * DAY + DAY, fetchImpl: limited, version: "2026.12.06.01" })));
+  ok("the API refusing (403: its hourly limit, shared with other sites on Cloudflare's addresses): the public feed is asked, and its newest web release kept", r.ran === true && r.ok === true && r.latest.version === "2026.12.09.01" &&
+    feedAsked.length === 2 && feedAsked[1].url === "https://github.com/OpenDecoDesk/opendecodesk/releases.atom" && feedAsked[1].init.headers.Accept === "application/atom+xml" && !feedAsked[1].init.headers.Authorization && feedAsked[1].init.body === undefined);
+  const notFeed = async (url) => /api\.github\.com/.test(url) ? new Response("{}", { status: 403 }) : new Response("<html>sign in</html>", { status: 200 });
+  ({ r } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 4 * DAY + DAY, fetchImpl: notFeed, version: "2026.12.06.01" })));
+  ok("…a page that isn't a feed: a failed check", r.ok === false && /wasn't a feed/.test(r.error));
+  const withToken = [];
+  ({ r } = await quiet(() => U.runUpdateCheck(Object.assign({}, env, { GITHUB_UPDATE_TOKEN: "github_pat_abc" }), { now: T0 + 5 * DAY + DAY, fetchImpl: async (url, init) => { withToken.push(init.headers); return new Response(JSON.stringify(LIST), { status: 200 }); }, version: "2026.12.06.01" })));
+  ok("with the one-click update's token connected, the API is asked with it (a limit of its own), and only the API", r.ok === true && withToken.length === 1 && withToken[0].Authorization === "Bearer github_pat_abc");
+  d1.q("UPDATE global_settings SET value = ? WHERE key = 'webUpdateCheck'", JSON.stringify(kept));
   const started = Date.now();
   ({ r, said } = await quiet(() => U.runUpdateCheck(env, { now: T0 + 3 * DAY, fetchImpl: (url, init) => new Promise((_, no) => { init.signal.addEventListener("abort", () => no(new Error("aborted"))); }), version: "2026.12.06.01", timeoutMs: 50 })));
   ok("GitHub not answering: given up after the time limit, logged", r.ran === true && r.ok === false && /no answer in/.test(r.error) && Date.now() - started < 2000);
@@ -196,8 +216,9 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   const bars = b.dom.window.document.querySelectorAll("#webUpdateNote");
   const links = [...b.dom.window.document.querySelectorAll("#webUpdateNote a")];
   ok("one line under the menu: Version X is available", bars.length === 1 && /Version 2026\.12\.08\.02 is available\./.test(bars[0].textContent) && b.dom.window.document.getElementById("adminNav").nextSibling === bars[0]);
-  ok("…with its release notes and how to update, opening apart from the admin", links.length === 2 && links[0].href === up.url && /Release notes/.test(links[0].textContent) &&
-    links[1].href === up.howTo && /How to update/.test(links[1].textContent) && links.every(a => a.target === "_blank" && /noopener/.test(a.rel)));
+  ok("…with its release notes and how to update, opening apart from the admin", links.length === 3 && links[0].href === up.url && /Release notes/.test(links[0].textContent) &&
+    links[1].href === up.howTo && /How to update/.test(links[1].textContent) && links.slice(0, 2).every(a => a.target === "_blank" && /noopener/.test(a.rel)));
+  ok("…and Update now, which opens Global settings → Updates in the admin itself", /Update now/.test(links[2].textContent) && /#settings$/.test(links[2].href) && !links[2].target);
   await b.dom.window.document.getElementById("webUpdateClose").onclick();
   ok("✕ hides it and saves the version on the account", !b.dom.window.document.getElementById("webUpdateNote") && b.sent.length === 1 && b.sent[0].url === "/api/admin-users" &&
     b.sent[0].body.action === "savePrefs" && b.sent[0].body.prefs.webUpdate.dismissed === "2026.12.08.02" && b.state().update === null && b.state().prefs.home && b.state().prefs.webUpdate.dismissed === "2026.12.08.02");
@@ -208,7 +229,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   const desk = page(up, true); desk.show();
   ok("never in the desktop program", !desk.dom.window.document.getElementById("webUpdateNote"));
   const odd = page({ version: "2026.12.08.02<b>", url: "javascript:alert(1)", howTo: "https://example.com/" }); odd.show();
-  ok("links that aren't the project's are left out, and the version is shown as text", odd.dom.window.document.querySelectorAll("#webUpdateNote a").length === 0 && !odd.dom.window.document.querySelector("#webUpdateNote b") && /2026\.12\.08\.02<b>/.test(odd.dom.window.document.getElementById("webUpdateNote").textContent));
+  ok("links that aren't the project's are left out, and the version is shown as text", [...odd.dom.window.document.querySelectorAll("#webUpdateNote a")].map(a => a.id).join() === "webUpdateNow" && !odd.dom.window.document.querySelector("#webUpdateNote b") && /2026\.12\.08\.02<b>/.test(odd.dom.window.document.getElementById("webUpdateNote").textContent));
   const failing = page(up); failing.show();
   const failFetch = new Function("window", "document", "fetch", "adminDesktop_", "escapeHtml", "let adminWebUpdate = " + JSON.stringify(up) + ", adminPrefs = null, adminKey = 'k';\n" + adminJs.slice(from, to) + "\nreturn adminWebUpdateBanner_;");
   const fd = new JSDOM('<div id="adminNav"></div>');
@@ -275,6 +296,6 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   console.log("=== Docs ===");
   const ops = read("docs/operations.md"), one = read("docs/install-one-click.md"), contrib = read("CONTRIBUTING.md");
   ok("operations.md: what the check sends, turning it off, the banner", /### Which version you run, and the update check/.test(ops) && /What it sends/.test(ops) && /Turning it off/.test(ops) && /\*\*The banner\.\*\*/.test(ops));
-  ok("install-one-click.md: the banner and the manual way", /Knowing there is one/.test(one) && /operations\.md#upgrading-to-a-newer-version/.test(one));
+  ok("install-one-click.md: the banner, Update now and the manual way", /Knowing there is one/.test(one) && /operations\.md#update-now/.test(one) && /by hand/.test(one));
   ok("CONTRIBUTING.md: how to make a web release", /## Releases/.test(contrib) && /npm run web:version/.test(contrib) && /Actions → Web release/.test(contrib));
 })().catch((e) => { console.log("crashed:", false); console.error(e); process.exitCode = 1; });

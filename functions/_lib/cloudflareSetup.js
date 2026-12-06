@@ -28,7 +28,8 @@ const CF_SETUP_API = "https://api.cloudflare.com/client/v4";
 
 // What the key may do. Workers Scripts: write this Worker's secrets and switch workers.dev off.
 // Workers Routes + DNS: attach hostnames. Zone: find the domain. R2: the file storage buckets.
-// Turnstile (challenge_widgets): make the bot check's widget (Get started → service keys).
+// Turnstile (challenge_widgets): make the bot check's widget (Get started → service keys). D1: the one-click update's
+// restore point and full export of the database before it updates (selfUpdate.js; Global settings → Updates).
 export const TOKEN_PERMISSIONS = [
   { key: "workers_scripts", type: "edit" },
   { key: "workers_routes", type: "edit" },
@@ -36,6 +37,7 @@ export const TOKEN_PERMISSIONS = [
   { key: "dns", type: "edit" },
   { key: "workers_r2", type: "edit" },
   { key: "challenge_widgets", type: "edit" },
+  { key: "d1", type: "edit" },
 ];
 export function cloudflareTokenLink() {
   return "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=" + encodeURIComponent(JSON.stringify(TOKEN_PERMISSIONS))
@@ -309,7 +311,8 @@ export async function connectCloudflareToken(token, opts = {}) {
 export async function ensureR2Buckets(cfg, opts = {}) {
   const f = cfTimedFetch_(opts.fetch, opts.timeoutMs);
   if (!cfg || !cfg.token || !cfg.accountId) throw setupError_("Connect your Cloudflare account first.", "needs_cloudflare");
-  const names = Object.assign({}, R2_BUCKET_NAMES, opts.names || {});
+  // opts.only: just these buckets ({ BINDING: name }), e.g. the one-click update's database backups (selfUpdate.js).
+  const names = opts.only ? Object.assign({}, opts.only) : Object.assign({}, R2_BUCKET_NAMES, opts.names || {});
   const buckets = [];
   for (const binding of Object.keys(names)) {
     const name = names[binding];

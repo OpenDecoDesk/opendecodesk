@@ -8,8 +8,8 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 - **Update button:** from this release on, when a newer one is out a **Click Here to Update to …**
   button appears under the menu (also **Help → Check for updates…**). It downloads the release, checks
-  it, replaces the program and opens it again; your data is not touched. **Getting this release is
-  still a download by hand.**
+  it, replaces the program and opens it again; your data is not touched. A copy older than
+  2026.12.05.01 gets this release by hand.
 - **Start fresh…** on the sign-in screen, for anyone, starts the program over: for handing the
   computer on, or for getting back in when you're locked out of every Admin account. Choose
   **Back up and keep my passwords** (a whole backup in the program's data folder that, restored on

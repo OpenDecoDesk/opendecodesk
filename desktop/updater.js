@@ -59,8 +59,12 @@ function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, st
       ready = await update.prepare(info, { exe, platform, downloads, fetch, progress });
     } catch (e) { return failed(e); }
     if (!ready.replace) {
-      log("Version " + info.version + " saved as " + ready.saved + ": this copy can't be replaced.");
-      await box({ message: "Version " + info.version + " is in your Downloads folder.", detail: "This copy is in a place the program can't change, so it was left as it is. Quit OpenDecoDesk, move the new one where you keep it, and open it:\n\n" + ready.saved });
+      const others = ready.others || [];
+      log("Version " + info.version + " saved as " + ready.saved + ": this copy can't be replaced" + (others.length ? " (its folder also holds " + others.join(", ") + ")." : "."));
+      const why = others.length
+        ? "OpenDecoDesk's folder also holds things that aren't the program (" + others.slice(0, 3).join(", ") + (others.length > 3 ? ", …" : "") + "), so the program wasn't replaced there. Quit OpenDecoDesk, put the new one in a folder of its own, and open it from there:"
+        : "This copy is in a place the program can't change, so it was left as it is. Quit OpenDecoDesk, move the new one where you keep it, and open it:";
+      await box({ message: "Version " + info.version + " is in your Downloads folder.", detail: why + "\n\n" + ready.saved });
       shell.showItemInFolder(ready.saved);
       return { ok: true };
     }

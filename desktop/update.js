@@ -119,6 +119,19 @@ function canReplace(target, platform) {
   } catch (e) { return false; }
 }
 
+// On Windows the program is a folder of files, and updating in place moves the new version's files over the ones of
+// the same name. That is only safe in a folder of the program's own: one shared with other things (unpacked onto the
+// Desktop, say) could hold someone's own "resources" or "locales". So any name that isn't the program's (as
+// electron-builder lays it out: these names, and runtime files ending .dll .pak .bin .dat) means the new version goes
+// to Downloads instead. The Desktop builds workflow tries a real build's folder, so a name a new Electron adds shows.
+const OWN_NAMES = new Set(["opendecodesk.exe", "locales", "resources", "license.electron.txt", "licenses.chromium.html", "vk_swiftshader_icd.json", "debug.log"]);
+const OWN_RUNTIME = /^[\w.-]+\.(dll|pak|bin|dat)$/i;
+function notTheProgram(folder) {
+  let names;
+  try { names = fs.readdirSync(folder); } catch (e) { return []; }
+  return names.filter((n) => !n.startsWith(WORK_PREFIX) && !OWN_NAMES.has(n.toLowerCase()) && !OWN_RUNTIME.test(n));
+}
+
 // ditto on a Mac (an app bundle has links and executable bits that have to survive); on Windows the
 // tar that comes with Windows 10 and 11, which reads zip files.
 function unzip(archive, into, platform = process.platform, run = childProcess.execFile) {
@@ -134,10 +147,12 @@ function unzip(archive, into, platform = process.platform, run = childProcess.ex
 // Downloads the release, unpacks it and gets it ready to take this copy's place. Nothing of this copy
 // is changed yet (finish does that, once the server is stopped). Returns
 //   { replace: true,  version, target, work, fresh }   fresh: the unpacked new app (Mac) or folder (Windows)
-//   { replace: false, version, saved }                 this copy can't be replaced: the new one is in Downloads
+//   { replace: false, version, saved, others }         this copy can't be replaced: the new one is in Downloads.
+//                                                      others: what in its folder (Windows) isn't the program's, if that's why
 async function prepare(info, { exe = process.execPath, platform = process.platform, downloads, fetch, progress = () => {}, unpack = unzip, stall } = {}) {
   const target = runningCopy(exe, platform);
-  const replace = canReplace(target, platform);
+  const others = platform === "win32" ? notTheProgram(target) : [];
+  const replace = !others.length && canReplace(target, platform);
   const home = !replace ? downloads : platform === "win32" ? target : path.dirname(target);
   let work;
   try {
@@ -158,7 +173,7 @@ async function prepare(info, { exe = process.execPath, platform = process.platfo
     const saved = path.join(home, platform === "darwin" ? "OpenDecoDesk " + info.version + ".app" : "OpenDecoDesk " + info.version);
     remove(saved);                                  // an earlier try at this same version
     fs.renameSync(fresh, saved);
-    return { replace: false, version: info.version, saved };
+    return { replace: false, version: info.version, saved, others };
   } finally { if (!keep) remove(work); }
 }
 
@@ -247,4 +262,4 @@ function removeLeftovers({ exe = process.execPath, platform = process.platform }
   } catch (e) {}
 }
 
-module.exports = { REPO, LATEST_URL, DOWNLOAD_PREFIX, ASSETS, MAC_APP, WINDOWS_EXE, OLD_SUFFIX, WORK_PREFIX, releaseVersion, assetName, check, download, runningCopy, canReplace, unzip, prepare, finish, WINDOWS_SWAP, isInPlace, removeLeftovers };
+module.exports = { REPO, LATEST_URL, DOWNLOAD_PREFIX, ASSETS, MAC_APP, WINDOWS_EXE, OLD_SUFFIX, WORK_PREFIX, releaseVersion, assetName, check, download, runningCopy, canReplace, notTheProgram, unzip, prepare, finish, WINDOWS_SWAP, isInPlace, removeLeftovers };

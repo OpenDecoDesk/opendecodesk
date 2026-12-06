@@ -64,7 +64,7 @@ import {
   getTerms, buildTermsSettings, setTerms, setOrderTerms, acceptOrderPo, getUnpaidPoReport, net30Cleared,
   net30HoldReady, newNet30ConfirmToken, clearNet30ConfirmLink, checkNet30ConfirmToken, confirmNet30Hold, refuseNet30Hold, NET30_CONFIRM_TTL_DAYS,
   checkInGarments, listGarmentCheckins, undoGarmentCheckin, OWN_GARMENTS_WAIVER_MAX, OWN_GARMENTS_OFF_MESSAGE, GARMENT_CONDITIONS,
-  getShipFromAddress, setShipFromAddress, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, setOrdersCompleted, getShippedAwaitingDelivery,
+  getShipFromAddress, setShipFromAddress, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, dayStamp_, setOrdersCompleted, getShippedAwaitingDelivery,
   getBoxPresets, setBoxPresets,
   addShippingPaidAmount, setShippingPaidAmount,
   getAllInventory, createInventoryItem, updateInventoryItem, deleteInventoryItem,
@@ -1331,7 +1331,8 @@ export async function onRequestPost(context) {
   }
   // A request naming when something happened (`at`, a Local sale's `placedAt`, Edit dates): the install's time
   // zone first, so a refusal names times as the shop's clock reads them (db.js shopTime_), not New York's.
-  if (asked && (asked.at || asked.placedAt || action === "setOrderDates") && typeof resolveTimeZone === "function") await resolveTimeZone(env).catch(() => {});
+  // So does a date typed with no time (`date`, `receivedAt`, `occurredAt`): it is stored for the business's day (db.js dayStamp_).
+  if (asked && (asked.at || asked.placedAt || asked.date || asked.receivedAt || asked.occurredAt || action === "setOrderDates") && typeof resolveTimeZone === "function") await resolveTimeZone(env).catch(() => {});
   if (!listCacheOn_()) action = null;
   const before = action && writesLists_(action) ? await listCacheVersions_(env.DB).catch(() => null) : null;
   const res = await handleOrdersPost_(context, before);
@@ -1530,7 +1531,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const today = new Date().toISOString().slice(0, 10);
     if (d > today) return { error: "The date can't be in the future." };
     if (d < "2020-01-01") return { error: "That date is too far back." };
-    return { receivedAt: d === today ? new Date().toISOString() : d + "T12:00:00.000Z" };
+    return { receivedAt: d === today ? new Date().toISOString() : dayStamp_(d) };
   };
   // The admin form's key for one Save (`b.requestId`, made when the form opens — migrations/0095), as stored on the
   // payment row: a double click, a retried request or a second tab sends the same key, so the money is booked once.
@@ -1568,7 +1569,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (raw == null || raw === "") return null;
     const v = String(raw).trim();
     if (/^\d{4}-\d{2}-\d{2}/.test(v) && !isRealDay(v.slice(0, 10))) return { error: "That date and time isn't valid." };
-    const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v + "T12:00:00.000Z" : v);
+    const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? dayStamp_(v) : v);
     if (isNaN(d)) return { error: "That date and time isn't valid." };
     if (d.getTime() > Date.now() + 5 * 60000) return { error: "That's in the future — pick when it happened." };
     if (d < new Date("2020-01-01T00:00:00Z")) return { error: "That date is too far back." };
@@ -1709,7 +1710,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     let wrote = false;
     for (const [n, g] of plan.groups.entries()) {
       const { ids, written } = await receiveBlanksOnce(env.DB, { blankId: g.blankId, lines: g.lines, vendor, vendorRef,
-        receivedAt: date + "T12:00:00.000Z", vendorChargedTax: plan.vendorChargedTax, accountId: paidPersonally ? null : accountId, paidPersonally,
+        receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax, accountId: paidPersonally ? null : accountId, paidPersonally,
         note: g.ship ? `Received (landed cost incl. $${(g.ship / 100).toFixed(2)} shipping & other costs)` : "Received",
         receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, requestKey: requestKey ? `${requestKey}:${n}` : null });
       if (written) { wrote = true; audit({ orgId: null, orderId: null, action: "inventory.received", detail: { blankId: g.blankId, lines: g.lines, extraCost: g.ship / 100, vendor, vendorRef, ...source } }); }
@@ -10040,7 +10041,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (lines.some(l => !(Number(l.unitCost) >= 0) || !Number.isInteger(Number(l.qty)) || Number(l.qty) > 10000)) {
         return jsonResponse({ status: "error", message: "Quantities must be whole numbers and costs zero or more." }, 400);
       }
-      const receivedAt = body.receivedAt && isRealDay(body.receivedAt) ? body.receivedAt + "T12:00:00.000Z" : undefined;
+      const receivedAt = body.receivedAt && isRealDay(body.receivedAt) ? dayStamp_(body.receivedAt) : undefined;
       const vendor = String(body.vendor || "").trim(), vendorRef = String(body.vendorRef || "").trim();
       const vendorChargedTax = body.vendorChargedTax === true;
       const paidPersonally = body.paidPersonally === true;
@@ -10079,7 +10080,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.occurredAt) {
         if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
         if (body.occurredAt > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "The date can't be in the future." }, 400);
-        occurredAt = body.occurredAt + "T12:00:00.000Z";
+        occurredAt = dayStamp_(body.occurredAt);
       }
       const note = String(body.note || "Write-off").trim().slice(0, 300);
       // The reason (migrations/0060) — testing use is reported apart from damage and loss. An older page

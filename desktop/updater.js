@@ -2,9 +2,23 @@
 // opens, what the admin's update button and Help → Check for updates… do, and the dialogs. Everything
 // Electron is handed in by main.js, so it can be tested without it.
 
+const fs = require("fs");
 const realUpdate = require("./update.js");
 
-function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, stopServer, startAgain, quit, releaseLock, downloads, fetch, args = [], logFile = "", log = () => {},
+// Said after any failed update: antivirus is the usual reason new files can't be put in place or started.
+const BLOCKED_HINT = "If the update keeps failing, antivirus software may be blocking it. Pause it for a moment, try the update again, then turn it back on. Or download the new version from the project's Releases page on GitHub.";
+
+// Help → Check for updates when OpenDecoDesk opens: on unless it was turned off. Kept in updates.json in the data folder.
+function readCheckAtStart(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")).checkAtStart !== false; }
+  catch (e) { return true; }
+}
+function writeCheckAtStart(file, on) {
+  try { fs.writeFileSync(file, JSON.stringify({ checkAtStart: !!on }, null, 2)); return true; }
+  catch (e) { return false; }
+}
+
+function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, stopServer, startAgain, quit, releaseLock, downloads, fetch, args = [], logFile = "", log = () => {}, settingsFile = "",
   update = realUpdate, platform = process.platform, arch = process.arch, exe = process.execPath }) {
   let found = null, asking = null, installing = false;
   // Only an installed release can update itself: a copy run from the source, or a build that isn't a release, can't.
@@ -19,9 +33,18 @@ function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, st
   const quietly = () => ask().catch((e) => { log("Update check failed: " + ((e && e.message) || e)); return null; });
 
   let first = Promise.resolve(null);
+  const checksAtStart = () => !settingsFile || readCheckAtStart(settingsFile);
   function begin() {
     if (packaged) update.removeLeftovers({ exe, platform });
-    first = quietly();
+    if (checksAtStart()) first = quietly();
+    else log("Not checking for updates: turned off (Help menu).");
+    return first;
+  }
+  // The Help menu's tick: remembered; turned on, it asks now (the admin's button shows once the page loads again).
+  function setCheckAtStart(on) {
+    if (settingsFile) writeCheckAtStart(settingsFile, on);
+    log("Check for updates when OpenDecoDesk opens: " + (on ? "on" : "off") + ".");
+    if (on && !found) first = quietly();
     return first;
   }
   // For the admin page: { version } of a newer release, or null. Waits for the question asked at start.
@@ -72,7 +95,7 @@ function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, st
     if (!(await stopServer())) return failed(new Error("OpenDecoDesk is busy with something else. Try again in a moment."));
     try {
       releaseLock();                  // the new copy starts while this one is still closing
-      update.finish(ready, { platform, args, logFile });
+      update.finish(ready, { platform, args, logFile, hint: BLOCKED_HINT });
     } catch (e) {
       // The program is either still the old one (go on with it) or already the new one (close).
       if (update.isInPlace(ready, { platform })) { await failed(e); quit(); return { ok: true }; }
@@ -86,7 +109,7 @@ function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, st
   async function failed(e) {
     const why = String((e && e.message) || e);
     log("Update failed: " + why);
-    await box({ type: "warning", message: "The update didn't happen.", detail: why + "\n\nYou can also download it from the project's Releases page on GitHub." });
+    await box({ type: "warning", message: "The update didn't happen.", detail: why + "\n\n" + BLOCKED_HINT });
     return { ok: false };
   }
 
@@ -102,7 +125,7 @@ function createUpdater({ version, packaged, dialog, shell, getWindow, mayRun, st
     return install();
   }
 
-  return { begin, status, install, checkFromMenu };
+  return { begin, status, install, checkFromMenu, checksAtStart, setCheckAtStart };
 }
 
-module.exports = { createUpdater };
+module.exports = { createUpdater, readCheckAtStart, writeCheckAtStart, BLOCKED_HINT };

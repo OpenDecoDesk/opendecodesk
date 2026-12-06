@@ -112,11 +112,15 @@ opens as the new version:
   Downloads instead and you are shown where.
 - **Windows**: once the program has closed, a short PowerShell script moves the new files into the
   program's folder and starts it. If a file can't be moved, the old version is put back and started,
-  and the log says why. This only happens in a folder of the program's own: if the folder also holds
+  the log says why, and a message says the update couldn't be installed. This only happens in a folder of the program's own: if the folder also holds
   other things (it was unpacked onto the Desktop, say), or can't be written (Program Files), the new
   version is saved in Downloads instead and you are shown where.
 
-A copy run from the source, or a build that isn't a release, doesn't check. Releases older than the
+If an update fails, the message also says that antivirus software may be blocking it: pause it for a
+moment, try the update again, then turn it back on, or download the new version from the Releases page.
+**Help → Check for updates when OpenDecoDesk opens** turns the question at start-up off (it is on
+unless you untick it, and kept in `updates.json` in the data folder); **Help → Check for updates…**
+still asks whenever you choose it. A copy run from the source, or a build that isn't a release, doesn't check. Releases older than the
 button are updated by downloading, as below.
 
 **A newer download** uses the same data folder ([Where your data is](#where-your-data-is)), so

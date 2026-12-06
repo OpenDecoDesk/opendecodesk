@@ -288,7 +288,7 @@ async function openDataFolder() {
 // The update button in the admin and Help → Check for updates… (updater.js): a newer release from GitHub, put in
 // this copy's place. The same rule as Back up for who may install it.
 const updater = createUpdater({
-  version: VERSION, packaged: app.isPackaged, dialog, shell, log, logFile: logFile.file,
+  version: VERSION, packaged: app.isPackaged, dialog, shell, log, logFile: logFile.file, settingsFile: path.join(dataDir, "updates.json"),
   getWindow: () => win, mayRun: menuActionMayRun,
   fetch: (url, options) => net.fetch(url, { ...options, bypassCustomProtocolHandlers: true }),
   downloads: app.getPath("downloads"), args: argData ? ["--data-dir=" + dataDir] : [],
@@ -325,6 +325,7 @@ function buildMenu() {
       { label: "Locked out? Reset sign-in…", click: resetSignInMenu },
       { label: "Open the log", click: () => shell.openPath(logFile.file) },
       { label: "Check for updates…", click: () => updater.checkFromMenu() },
+      { label: "Check for updates when OpenDecoDesk opens", type: "checkbox", checked: updater.checksAtStart(), click: (item) => updater.setCheckAtStart(item.checked) },
       { type: "separator" },
       { label: "Source code and licence (AGPL-3.0)", click: () => shell.openExternal(SOURCE_URL) },
     ] },

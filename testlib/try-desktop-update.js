@@ -72,6 +72,7 @@ const killAll = () => {
       await wait(4000);
       const before = starts();
       const again = await update.prepare(info, { exe, fetch: async () => new Response(bytes), downloads: path.join(root, "Downloads") });
+      if (!again.replace) throw new Error("After one update it no longer takes this copy as one it can replace." + (again.others && again.others.length ? " Not the program's, it says: " + again.others.join(", ") + " (update.js OWN_NAMES)." : ""));
       update.finish(again, { args, logFile, pid: old.pid, hint: "TRIAL HINT" });
       await until("the update to give up and put the old version back", 150, () => / update: failed, putting the old version back/.test(read(logFile)));
       await until("the old version to start again", 90, () => starts() > before);

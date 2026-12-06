@@ -26,6 +26,12 @@ TIME_LIMIT=300
 run=(node)
 if command -v timeout >/dev/null 2>&1; then run=(timeout "$TIME_LIMIT" node); fi
 
+# Every file also loads testlib/no-github.js (through NODE_OPTIONS, as npm run coverage loads its collector): no test
+# reaches GitHub, which the Worker's daily update check would once a release version is stamped into
+# functions/_lib/version.js.
+NO_GITHUB="$(cd "$(dirname "$0")" && pwd)/testlib/no-github.js"
+if [ -f "$NO_GITHUB" ]; then export NODE_OPTIONS="${NODE_OPTIONS:-} --require \"$NO_GITHUB\""; fi
+
 # TEST_SHARD=i/n runs one part of the files: every n-th one, starting at the i-th, in a fixed order, so the n parts
 # together are all of them, each once (.github/workflows/test.yml runs them side by side). Unset: every file.
 files=()

@@ -22,7 +22,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   const V = await import("./functions/_lib/version.js");
 
   console.log("=== Versions ===");
-  ok("the repository's code says dev until a release is stamped into it", V.WEB_VERSION === "dev");
+  ok("the code says dev, or the release stamped into it", V.WEB_VERSION === "dev" || U.parseWebVersion(V.WEB_VERSION) !== null);
   ok("YYYY.MM.DD.NN reads with or without web-v / v", JSON.stringify(U.parseWebVersion("2026.12.06.01")) === "[2026,12,6,1]" &&
     JSON.stringify(U.parseWebVersion("web-v2026.12.06.01")) === "[2026,12,6,1]" && JSON.stringify(U.parseWebVersion(" v2026.12.06.01 ")) === "[2026,12,6,1]");
   ok("dev, empty, a desktop tag, a short form, month 13, day 0 or build 00 is no version",
@@ -93,7 +93,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   const st = await U.updateCheckStatus(env, "2026.12.06.01");
   ok("Global settings → Updates: the version, the switch and the last check", st.version === "2026.12.06.01" && st.dev === false && st.on === false && st.lastCheck && st.lastCheck.latest === "2026.12.08.02");
   for (const s of U.buildUpdateCheckSetting(d1, { on: true }).stmts) await s.run();
-  const sd = await U.updateCheckStatus(env);
+  const sd = await U.updateCheckStatus(env, "dev");
   ok("…a dev build says dev and has nothing available", sd.version === "dev" && sd.dev === true && !sd.available);
   ok("…the desktop program: no last check", (await U.updateCheckStatus({ DB: d1, EDITION: "desktop" }, "2026.12.06.01")).lastCheck === null);
   ok("…with no database: on, nothing checked", (await U.updateCheckStatus({}, "2026.12.06.01")).lastCheck === null);
@@ -159,12 +159,21 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   const w = await import("./src/worker.js");
   const realFetch = globalThis.fetch, hits = [];
   globalThis.fetch = async (url) => { hits.push(String(url)); return new Response("[]"); };
+  const gh = () => hits.filter(u => /api\.github\.com/.test(u)).length;
+  let desktopAsked, webAsked, sameDay;
   try {
     const dd = await createD1(); dd._raw.exec(read("schema.sql"));
     await quiet(() => w.handleScheduled({ cron: "0 * * * *", scheduledTime: T0 }, { DB: dd, EDITION: "desktop", SIGNING_SECRET: "s".repeat(40) }));
+    desktopAsked = gh();
     await quiet(() => w.handleScheduled({ cron: "0 * * * *", scheduledTime: T0 }, { DB: dd, SIGNING_SECRET: "s".repeat(40) }));
+    webAsked = gh();
+    await quiet(() => w.handleScheduled({ cron: "0 * * * *", scheduledTime: T0 + 60 * 60 * 1000 }, { DB: dd, SIGNING_SECRET: "s".repeat(40) }));
+    sameDay = gh();
   } finally { globalThis.fetch = realFetch; }
-  ok("neither the desktop program nor a dev build on the web asks GitHub", !hits.some(u => /api\.github\.com/.test(u)));
+  ok("the desktop program's runs never ask GitHub", desktopAsked === 0);
+  ok("the web's hourly run asks once (a dev build never), and not again the same day", webAsked === (V.WEB_VERSION === "dev" ? 0 : 1) && sameDay === webAsked);
+  ok("no unit test reaches GitHub: the runner preloads testlib/no-github.js", /NODE_OPTIONS="\$\{NODE_OPTIONS:-\} --require \\"\$NO_GITHUB\\""/.test(read("run-tests.sh")) &&
+    /api\.github\.com/.test(read("testlib/no-github.js")));
   ok("the housekeeping logs the version once a day", /console\.log\("OpenDecoDesk web " \+ WEB_VERSION/.test(worker));
 
   console.log("=== The banner (admin.js) ===");
@@ -233,7 +242,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   ok("…not past 99 a day", /99 web releases/.test(e99));
   ok("tag names from git ls-remote", JSON.stringify(S.tagNames("abc\trefs/tags/web-v2026.12.08.01\ndef\trefs/tags/desktop-v1\n\n")) === '["web-v2026.12.08.01","desktop-v1"]');
   const src = read("functions/_lib/version.js");
-  ok("stamping changes only the version line", S.readStampedVersion(src) === "dev" && S.stampSource(src, "2026.12.08.01") === src.replace('export const WEB_VERSION = "dev";', 'export const WEB_VERSION = "2026.12.08.01";'));
+  ok("stamping changes only the version line", S.readStampedVersion(src) === V.WEB_VERSION && S.stampSource(src, "2026.12.08.01") === src.replace(/export const WEB_VERSION = "[^"]*";/, 'export const WEB_VERSION = "2026.12.08.01";'));
   let es = ""; try { S.stampSource(src, "soon"); } catch (e) { es = e.message; } let en = ""; try { S.stampSource("// nothing", "2026.12.08.01"); } catch (e) { en = e.message; }
   ok("…refuses a bad version, or a file without the line", /isn't a version/.test(es) && /no WEB_VERSION line/.test(en));
   const notes = "# OpenDecoDesk web 2026.12.08.02\n";
@@ -243,7 +252,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
     S.releaseProblem("2026.12.08.02", ["web-v2026.12.08.01", "desktop-v2026.12.09.01"], notes) === "");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "odd-webver-"));
   fs.mkdirSync(path.join(root, "functions/_lib"), { recursive: true });
-  fs.writeFileSync(path.join(root, "functions/_lib/version.js"), src);
+  fs.writeFileSync(path.join(root, "functions/_lib/version.js"), src.replace(/WEB_VERSION = "[^"]*"/, 'WEB_VERSION = "dev"'));
   const out = [];
   let code = S.main(["check"], root, { stdin: () => "", log: (l) => out.push(l) });
   ok("`check` on a dev build fails with the reason", code === 1 && /::error::.*not a release version/.test(out.pop()));

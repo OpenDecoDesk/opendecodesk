@@ -1,15 +1,18 @@
-# OpenDecoDesk web (next release)
+# OpenDecoDesk web 2026.12.06.01
 
-The notes for the next web release (the Cloudflare version). Before releasing, run `npm run web:version` and
-put the version it prints in the heading above, then merge and run Actions → Web release with "Publish a
-release" ticked (CONTRIBUTING.md → Releases).
+The first numbered release of the web (Cloudflare) version. It is the code on `main` as of 6 December 2026.
+Earlier installs were made from `main` without a version, and they show `dev`.
 
 **How to update:** [Upgrading to a newer version](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version).
-Back up first, then read below for anything to do by hand.
+Back up first. For an install made with the Deploy button, see
+[Updates](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/install-one-click.md#updates).
+Nothing in this release has to be done by hand: `npm run deploy` (or the Deploy-button build) applies the
+database changes.
 
 **New:**
 
-- **Update check.** Once a day the server asks GitHub whether a newer web release is out; Admins then see
-  "Version X is available" under the menu, with the release notes and how to update. Global settings →
-  Updates shows the version the site runs and has the "Check for updates" switch. It sends nothing about
-  your shop.
+- **Your version, and an update check.** Global settings → Updates shows which version the site runs.
+  Once a day the server asks GitHub for OpenDecoDesk's list of releases, and when a newer web version
+  is out, Admins see "Version X is available" under the menu, with its release notes and how to update.
+  The ✕ hides it until an even newer version comes out. It sends nothing about your shop. Untick
+  **Check for updates** to turn it off.

@@ -13897,19 +13897,40 @@ async function loadSelfUpdate_(){
   if (r.data.selfUpdate.run && (r.data.selfUpdate.run.next || r.data.selfUpdate.run.phase === "deploying")) selfUpdateDrive_(r.data.selfUpdate);
   try { if (sessionStorage.getItem("oddShowUpdateNow")) { sessionStorage.removeItem("oddShowUpdateNow"); const h = document.getElementById("gs-updates"); if (h && h.scrollIntoView) h.scrollIntoView(); } } catch (e) {}
 }
-function updatesSettingsHtml_(u){
+// The last check's line under "Check for updates" ("" when it's off or a dev build, which never checks).
+function updatesLastLine_(u){
   const when = u.lastCheck && u.lastCheck.checkedAt ? new Date(u.lastCheck.checkedAt) : null;
   const whenText = when && !isNaN(when) ? when.toLocaleString() : "";
-  const last = u.dev ? "" : !u.on ? "" : !u.lastCheck ? "Not checked yet: the first check runs within the hour."
+  return u.dev ? "" : !u.on ? "" : !u.lastCheck ? "Not checked yet: the first check runs within the hour."
     : !u.lastCheck.ok ? `The last check, ${escapeHtml(whenText)}, didn't reach GitHub; it tries again a day later.`
     : u.available ? `Checked ${escapeHtml(whenText)}: version ${escapeHtml(u.available)} is available — see the banner under the menu, or <a href="https://github.com/OpenDecoDesk/opendecodesk/releases" target="_blank" rel="noopener noreferrer">the releases</a>.`
     : `Checked ${escapeHtml(whenText)}: this is the newest version${u.lastCheck.latest ? "" : " (no web release has been published yet)"}.`;
+}
+function updatesSettingsHtml_(u){
+  const last = updatesLastLine_(u);
+  // Check now: on whenever the daily check is (not a dev build, not the desktop program), for a role that may change
+  // Global settings. Not part of the form: pressing it saves nothing and leaves unsaved changes alone.
+  const checkNow = u.dev || u.desktop || !u.on ? "" : ` <button type="button" class="admin-btn admin-btn-secondary" id="gUpdateCheckNow" data-no-dirty data-need="settings.global:edit" style="font-size:12px;padding:3px 10px;margin-left:6px;">Check now</button>`;
   return `<h2 id="gs-updates" class="admin-h2">Updates</h2>
         <div class="admin-note" style="margin-bottom:10px;">This site runs OpenDecoDesk <strong id="gVersion">${escapeHtml(u.version)}</strong>${u.dev ? " — a development build, which has no release to compare with, so it never checks for updates" : ""}.</div>
         <label class="checkbox-row"><input type="checkbox" id="gUpdateCheck" ${u.on ? "checked" : ""}> Check for updates</label>
-        <div class="admin-note" style="margin-top:6px;">Once a day the server asks GitHub for OpenDecoDesk's list of releases — a plain request that sends nothing about your shop — and when a newer web version is out, Admins see a line under the menu with its release notes and how to update. Update by hand (<a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version" target="_blank" rel="noopener noreferrer">Upgrading to a newer version</a>) or, for an install made with the Deploy button, with <strong>Update now</strong> below.</div>
-        ${last ? `<div class="admin-note" id="gUpdateLast" style="margin-top:6px;">${last}</div>` : ""}
+        <div class="admin-note" style="margin-top:6px;">Once a day the server asks GitHub for OpenDecoDesk's list of releases — a plain request that sends nothing about your shop — and when a newer web version is out, Admins see a line under the menu with its release notes and how to update. <strong>Check now</strong> asks at once. Update by hand (<a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version" target="_blank" rel="noopener noreferrer">Upgrading to a newer version</a>) or, for an install made with the Deploy button, with <strong>Update now</strong> below.</div>
+        ${last || checkNow ? `<div class="admin-note" style="margin-top:6px;"><span id="gUpdateLast">${last}</span>${checkNow}</div>` : ""}
         ${u.dev || u.desktop ? "" : `<div id="selfUpdateBox" data-no-dirty></div>`}`;
+}
+// Check now (orders.js checkUpdatesNow): the server asks GitHub, then the line shows what it found, and a newer version
+// brings up the banner (refreshAdminMe_: an Admin's, as on every page) without a reload.
+async function updatesCheckNow_(btn){
+  const line = document.getElementById("gUpdateLast");
+  btn.disabled = true; btn.textContent = "Checking…";
+  try {
+    const r = await hoopApi_({ action: "checkUpdatesNow" });
+    if (r && r.updates && line) line.innerHTML = updatesLastLine_(r.updates) + (r.reason === "just checked" ? " (Checked under a minute ago: try again in a minute.)" : "");
+    await refreshAdminMe_();
+    adminWebUpdateBanner_();
+  } catch (e) {
+    showToast("Couldn't check for updates: " + ((e && e.message) || "unknown error"), true);
+  } finally { btn.disabled = false; btn.textContent = "Check now"; }
 }
 async function renderGlobalSettings(app){
   adminSetHash("settings");
@@ -14274,6 +14295,7 @@ async function renderGlobalSettings(app){
     wireRushRule_("gRush");
     wireGlobalFeatures_(ctx);
     loadSelfUpdate_();   // Updates → Update now: drawn once the server says this account may (the Admin role)
+    { const cn = document.getElementById("gUpdateCheckNow"); if (cn) cn.onclick = () => updatesCheckNow_(cn); }
     if(decoInfo) decorationSettingsWire_();
     // Unsaved changes (review #110): typing or ticking anything in the form marks the page, so leaving it (the
     // menu, a link, back, closing the tab) asks first, as the product and shop forms do. A part that saves on its

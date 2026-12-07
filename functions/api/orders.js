@@ -12,7 +12,7 @@
  */
 
 import { classifyHost, rootDomain, adminSubdomains, isDesktopEdition, desktopLockedFeatures, desktopSuppliersOn, desktopEmailOn, DESKTOP_AUTO_OFF_FEATURES } from "../_lib/hostConfig.js";
-import { getUpdateCheckSetting, buildUpdateCheckSetting, updateCheckStatus } from "../_lib/updateCheck.js";
+import { getUpdateCheckSetting, buildUpdateCheckSetting, updateCheckStatus, updateCheckOff, runUpdateCheck } from "../_lib/updateCheck.js";
 import { selfUpdateStatus, connectSelfUpdate, disconnectSelfUpdate, startSelfUpdate, stepSelfUpdate, cancelSelfUpdate } from "../_lib/selfUpdate.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
@@ -797,7 +797,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "getTermsSettings", "updateTermsSettings",
   "getSalesTaxSettings", "updateSalesTaxSettings",
   "getAccountingSettings", "updateAccountingSettings",
-  "getUpdateCheck", "updateUpdateCheck",   // Global settings → Updates: the web version's daily update check (updateCheck.js)
+  "getUpdateCheck", "updateUpdateCheck", "checkUpdatesNow",   // Global settings → Updates: the web version's daily update check (updateCheck.js)
   // Global settings → Updates → Update now (selfUpdate.js): settings.global at full, as service keys are (Admin by default)
   "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate",
   "saveGlobalSettingsAll",   // Global settings → Save: every section above in one request, all or nothing
@@ -1070,6 +1070,7 @@ const NO_MONTH_ACTIONS = new Set([
   "saveGlobalSettingsAll", "updateGlobalSettings", "updateFeatures", "updateBusinessProfile", "updateLocaleSettings", "updateSalesTaxSettings", "updateShipFromAddress",
   "updateAccountingSettings", "updateMachineSettings", "updatePricingSettings", "updateRushSettings", "updateEmailSettings",
   "updateUpdateCheck",   // Global settings → Updates: whether the web version asks GitHub once a day for a newer release
+  "checkUpdatesNow",     // …and its Check now: only the last check's record changes
   "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate",   // the one-click update: GitHub, D1 and R2 only
   "sendSampleEmail", "sendTestEmail", "checkMailbox", "updateDigitalSettings", "getCloudflareSetup", "connectCloudflare", "backfillStripeFees",
   "saveServiceKey", "removeServiceKey",   // a key saved as (or removed from) a Worker secret (phase 11): no month's numbers change
@@ -1235,7 +1236,7 @@ const DESKTOP_REFUSED_ACTIONS = new Set([
   "setupOrgDomain", "getOrgDomainStatus", "getPreviewLink",
   "checkMailbox",   // the program checks its mailbox itself (desktop/mailer.js)
   "sendEstimate",   // a quote is answered on the shop's web page (?estimate=), which the desktop program has none of
-  "updateUpdateCheck",   // the web version's update check: the program has its own (Help → Check for updates when OpenDecoDesk opens)
+  "updateUpdateCheck", "checkUpdatesNow",   // the web version's update check: the program has its own (Help → Check for updates when OpenDecoDesk opens)
   "getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate",   // …and its own updater
 ]);
 const DESKTOP_REFUSED_MSG = "This needs the internet, so it isn't part of the desktop version.";
@@ -7847,6 +7848,15 @@ async function handleOrdersPost_(context, listBefore = null) {
       await writeSettingBuilds(env.DB, [built]);
       audit({ orgId: null, orderId: null, action: "settings.update_check_set", detail: { from: before.on, to: built.value.on } });
       return jsonResponse({ status: "ok", updates: await updateCheckStatus(env) });
+    }
+    // Check now: asks GitHub at once instead of waiting for the next day's check (not twice within a minute). A check
+    // that doesn't reach GitHub is still an answer: the page shows it as the last check, as it does the daily one's.
+    if (body.action === "checkUpdatesNow") {
+      const off = await updateCheckOff(env);
+      if (off === "off") return jsonResponse({ status: "error", message: "Check for updates is off. Tick it and save, then check." }, 400);
+      if (off) return jsonResponse({ status: "error", message: off === "dev" ? "This is a development build: it has no release to compare with, so it never checks." : "This install can't check for updates." }, 400);
+      const ran = await runUpdateCheck(env, { force: true });
+      return jsonResponse({ status: "ok", ran: ran.ran === true, reason: ran.reason || null, updates: await updateCheckStatus(env) });
     }
 
     // ---- Update now (functions/_lib/selfUpdate.js): settings.global at full (Admin by default), as keys are. Connecting

@@ -322,6 +322,7 @@ const BY_FN = {
       "updateDiscountRules", "updateGiftCardSettings", "updateTermsSettings",
       "updateCapacitySettings",   // Global settings → Scheduling (phase 9)
       "updateUpdateCheck",   // Global settings → Updates: "Check for updates" on or off
+      "checkUpdatesNow",     // …and Check now, which asks GitHub at once
       "saveSetupWizard"],   // Settings → Setup questions (phase 11): the draft; its Apply is saveGlobalSettingsAll
     // Set service keys (phase 11): Stripe, Shippo, Resend, Turnstile, R2, the mailbox key and the Cloudflare key, saved
     // as Worker secrets after the password is asked again, and removed the same way. Full only: Admin by default.

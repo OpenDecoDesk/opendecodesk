@@ -320,6 +320,11 @@ day, on its hourly scheduled run, whether a newer web release is out:
   the database (`global_settings`, key `webUpdateCheck`).
 - **When it fails** (GitHub slow, down or refusing): it gives up after 5 seconds, writes a line in the
   Worker's log and tries again a day later. No page waits for it, and nothing else is affected.
+- **Check now:** the button beside the last check's line asks GitHub at once, the same request, instead
+  of waiting for the next day's check. The line then shows what it found, and when a newer version is
+  out the banner below appears without reloading. The next daily check counts its day from this one.
+  Pressed again within a minute, it doesn't ask again. It needs Global settings at **Edit** (the Admin
+  role by default), and it isn't there while **Check for updates** is off.
 - **Turning it off:** untick **Check for updates** and save. Nothing is asked from then on, and the
   banner below doesn't show. A `dev` build never checks. The desktop program doesn't use this: it has
   its own (Help → Check for updates when OpenDecoDesk opens; [desktop.md](desktop.md)).

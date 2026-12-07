@@ -101,6 +101,21 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   ({ r } = await quiet(() => U.runUpdateCheck({}, { now: T0, fetchImpl: github(), version: "2026.12.06.01" })));
   ok("no database: nothing asked", r.ran === false && r.reason === "no database");
 
+  console.log("=== Check now ===");
+  const df = await createD1(); df._raw.exec(read("schema.sql"));
+  const envNow = { DB: df }, nowAsked = [];
+  const gh2 = async (url, init) => { nowAsked.push(url); return new Response(JSON.stringify(LIST), { status: 200 }); };
+  ({ r } = await quiet(() => U.runUpdateCheck(envNow, { now: T0, fetchImpl: gh2, version: "2026.12.06.01" })));
+  ({ r } = await quiet(() => U.runUpdateCheck(envNow, { now: T0 + 2 * 60 * 60 * 1000, fetchImpl: gh2, version: "2026.12.06.01", force: true })));
+  ok("Check now asks even when today's check has run", r.ran === true && r.ok === true && nowAsked.length === 2 &&
+    JSON.parse(df.q("SELECT value FROM global_settings WHERE key = 'webUpdateCheck'")[0].value).checkedAt === new Date(T0 + 2 * 60 * 60 * 1000).toISOString());
+  ({ r } = await quiet(() => U.runUpdateCheck(envNow, { now: T0 + 2 * 60 * 60 * 1000 + 30000, fetchImpl: gh2, version: "2026.12.06.01", force: true })));
+  ok("…but not twice within a minute", r.ran === false && r.reason === "just checked" && nowAsked.length === 2 && U.CHECK_NOW_GAP_MS === 60000);
+  ({ r } = await quiet(() => U.runUpdateCheck(envNow, { now: T0 + DAY + 60 * 60 * 1000, fetchImpl: gh2, version: "2026.12.06.01" })));
+  ok("…and the next daily check counts its day from it", r.ran === false && r.reason === "checked today" && nowAsked.length === 2);
+  ({ r } = await quiet(() => U.runUpdateCheck(envNow, { now: T0 + DAY, fetchImpl: gh2, version: "dev", force: true })));
+  ok("…a dev build still asks nothing", r.ran === false && r.reason === "dev" && nowAsked.length === 2);
+
   console.log("=== The switch ===");
   ok("on until it is turned off", (await U.getUpdateCheckSetting(d1)).on === true);
   let threw = ""; try { U.buildUpdateCheckSetting(d1, { on: "yes" }); } catch (e) { threw = e.userFacing ? e.message : ""; }
@@ -171,6 +186,26 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   ok("…a Manager (Global settings read only) can't change it", g.status === 403);
   const orders = read("functions/api/orders.js");
   ok("the desktop program refuses it (its own updater has the Help menu's tick)", /DESKTOP_REFUSED_ACTIONS = new Set\(\[[\s\S]*?"updateUpdateCheck"[\s\S]*?\]\);/.test(orders));
+  g = await A.orders({ action: "checkUpdatesNow" }, manager);
+  ok("Check now: a Manager (Global settings read only) can't", g.status === 403);
+  g = await A.orders({ action: "checkUpdatesNow" }, staff);
+  ok("…nor Back office", g.status === 403);
+  const realFetch0 = globalThis.fetch, nowHits = [];
+  globalThis.fetch = async (url) => { nowHits.push(String(url)); return new Response(JSON.stringify([...LIST, release("web-v2026.12.21.01")]), { status: 200 }); };
+  try {
+    g = await A.orders({ action: "checkUpdatesNow" }, admin);
+    ok("…an Admin's asks GitHub at once and answers with what it found", g.status === 200 && g.body.ran === true && nowHits.length === 1 && g.body.updates.available === "2026.12.21.01" &&
+      g.body.updates.lastCheck.ok === true);
+    ok("…and an Admin's next page has the banner for it", (await A.users({ action: "me" }, second)).body.update.version === "2026.12.21.01");
+    g = await A.orders({ action: "checkUpdatesNow" }, admin);
+    ok("…pressed again at once: not asked again, said so", g.status === 200 && g.body.ran === false && g.body.reason === "just checked" && nowHits.length === 1);
+    await A.orders({ action: "updateUpdateCheck", on: false }, admin);
+    g = await A.orders({ action: "checkUpdatesNow" }, admin);
+    ok("…with Check for updates off: refused, saying how to turn it on", g.status === 400 && /is off/.test(g.body.message) && nowHits.length === 1);
+    await A.orders({ action: "updateUpdateCheck", on: true }, admin);
+  } finally { globalThis.fetch = realFetch0; }
+  ok("…refused in the desktop program, and touches no month's numbers", /DESKTOP_REFUSED_ACTIONS = new Set\(\[[\s\S]*?"checkUpdatesNow"[\s\S]*?\]\);/.test(orders) &&
+    /NO_MONTH_ACTIONS = new Set\(\[[\s\S]*?"checkUpdatesNow"[\s\S]*?\]\);/.test(orders));
 
   console.log("=== The Worker runs it on the web only ===");
   const worker = read("src/worker.js");
@@ -239,8 +274,8 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   ok("the sign-in's request keeps it, and every page load draws it after the menu", /adminWebUpdate = data\.update && typeof data\.update === "object"/.test(adminJs) && /adminDesktopUpdateButton_\(\);\n    adminWebUpdateBanner_\(\);/.test(adminJs));
 
   console.log("=== Global settings page ===");
-  const hFrom = adminJs.indexOf("function updatesSettingsHtml_"), hTo = adminJs.indexOf("async function renderGlobalSettings");
-  const html = new Function("escapeHtml", adminJs.slice(hFrom, hTo) + "\nreturn updatesSettingsHtml_;")(String);
+  const hFrom = adminJs.indexOf("// The last check's line under"), hTo = adminJs.indexOf("// Check now (orders.js checkUpdatesNow)");
+  const html = new Function("escapeHtml", adminJs.slice(hFrom, hTo) + "\nupdatesSettingsHtml_.lastLine = updatesLastLine_; return updatesSettingsHtml_;")(String);
   const at = "2026-12-10T05:00:00.000Z";
   ok("the version and the switch, ticked when on", /OpenDecoDesk <strong id="gVersion">2026\.12\.06\.01<\/strong>\./.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })) && /id="gUpdateCheck" checked/.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })));
   ok("…what it sends, in plain words", /sends nothing about your shop/.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })));
@@ -251,6 +286,29 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
     /didn't reach GitHub/.test(html({ version: "2026.12.06.01", on: true, lastCheck: { checkedAt: at, ok: false, latest: null } })));
   ok("…off: unticked, no last check line; a dev build says it never checks", !/id="gUpdateCheck" checked/.test(html({ version: "2026.12.06.01", on: false, lastCheck: { checkedAt: at, ok: true } })) &&
     !/gUpdateLast/.test(html({ version: "2026.12.06.01", on: false, lastCheck: { checkedAt: at, ok: true } })) && /never checks for updates/.test(html({ version: "dev", dev: true, on: true, lastCheck: null })));
+  ok("Check now sits by the last check's line when the check is on, for a role that may change Global settings, outside the form",
+    /<span id="gUpdateLast">[^<]*<\/span> <button type="button" class="admin-btn admin-btn-secondary" id="gUpdateCheckNow" data-no-dirty data-need="settings\.global:edit"[^>]*>Check now<\/button>/.test(html({ version: "2026.12.06.01", on: true, lastCheck: null })) &&
+    !/gUpdateCheckNow/.test(html({ version: "2026.12.06.01", on: false, lastCheck: null })) && !/gUpdateCheckNow/.test(html({ version: "dev", dev: true, on: true, lastCheck: null })) &&
+    !/gUpdateCheckNow/.test(html({ version: "2026.12.06.01", desktop: true, on: true, lastCheck: null })));
+  const cFrom = adminJs.indexOf("// Check now (orders.js checkUpdatesNow)"), cTo = adminJs.indexOf("async function renderGlobalSettings");
+  const press = async (answer) => {
+    const dom = new JSDOM('<span id="gUpdateLast">old</span><button id="gUpdateCheckNow">Check now</button>');
+    const calls = [], toasts = [];
+    const fn = new Function("document", "hoopApi_", "refreshAdminMe_", "adminWebUpdateBanner_", "showToast", "updatesLastLine_", adminJs.slice(cFrom, cTo) + "\nreturn updatesCheckNow_;")(
+      dom.window.document, async (b) => { calls.push(b.action); if (answer instanceof Error) throw answer; return answer; }, async () => calls.push("me"), () => calls.push("banner"),
+      (m, bad) => toasts.push([m, bad]), html.lastLine);
+    const btn = dom.window.document.getElementById("gUpdateCheckNow");
+    await fn(btn);
+    return { dom, calls, toasts, btn, line: dom.window.document.getElementById("gUpdateLast").innerHTML };
+  };
+  let pr = await press({ status: "ok", ran: true, updates: { version: "2026.12.06.01", on: true, available: "2026.12.08.02", lastCheck: { checkedAt: at, ok: true, latest: "2026.12.08.02" } } });
+  ok("pressing it: the server checks, the line shows what was found, and the banner is brought up", pr.calls.join() === "checkUpdatesNow,me,banner" && /version 2026\.12\.08\.02 is available/.test(pr.line) &&
+    pr.btn.disabled === false && pr.btn.textContent === "Check now" && pr.toasts.length === 0);
+  pr = await press({ status: "ok", ran: false, reason: "just checked", updates: { version: "2026.12.08.02", on: true, lastCheck: { checkedAt: at, ok: true, latest: "2026.12.08.02" } } });
+  ok("…pressed again within a minute: says to wait a minute", /newest version/.test(pr.line) && /try again in a minute/.test(pr.line));
+  pr = await press(new Error("Check for updates is off. Tick it and save, then check."));
+  ok("…refused: a message, the line left as it was, the button back", pr.toasts.length === 1 && pr.toasts[0][1] === true && /is off/.test(pr.toasts[0][0]) && pr.line === "old" && pr.btn.disabled === false);
+  ok("…wired up when Global settings is drawn", /const cn = document\.getElementById\("gUpdateCheckNow"\); if \(cn\) cn\.onclick = \(\) => updatesCheckNow_\(cn\);/.test(adminJs));
   ok("Save sends the switch with the other sections, and the desktop program doesn't draw it", /if\(\$g\("gUpdateCheck"\) && adminCan_\("settings\.global", "edit"\)\) settings\.updates = \{ on: \$g\("gUpdateCheck"\)\.checked \};/.test(adminJs) &&
     /if\(!adminDesktop_\(\)\) try\{\n      const ur = await hoopApi_\(\{ action: "getUpdateCheck" \}\);/.test(adminJs));
 
@@ -296,6 +354,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   console.log("=== Docs ===");
   const ops = read("docs/operations.md"), one = read("docs/install-one-click.md"), contrib = read("CONTRIBUTING.md");
   ok("operations.md: what the check sends, turning it off, the banner", /### Which version you run, and the update check/.test(ops) && /What it sends/.test(ops) && /Turning it off/.test(ops) && /\*\*The banner\.\*\*/.test(ops));
+  ok("operations.md and install-one-click.md: Check now", /\*\*Check now:\*\* the button beside the last check's line asks GitHub at once/.test(ops) && /press \*\*Check now\*\* in Global settings → Updates/.test(one));
   ok("install-one-click.md: the banner, Update now and the manual way", /Knowing there is one/.test(one) && /operations\.md#update-now/.test(one) && /by hand/.test(one));
   ok("CONTRIBUTING.md: how to make a web release", /## Releases/.test(contrib) && /npm run web:version/.test(contrib) && /Actions → Web release/.test(contrib));
 })().catch((e) => { console.log("crashed:", false); console.error(e); process.exitCode = 1; });

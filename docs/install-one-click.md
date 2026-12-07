@@ -160,7 +160,8 @@ build applies new database changes before it deploys, keeping your data.
 **Knowing there is one.** A one-click install checks for updates like any other: once a day it asks
 GitHub for the list of releases (it sends nothing about your shop), and when a newer web version is
 out, Admins see **Version X is available** under the menu, with its release notes, **How to update**
-and **Update now** ([operations.md](operations.md#which-version-you-run-and-the-update-check)).
+and **Update now** ([operations.md](operations.md#which-version-you-run-and-the-update-check)). To ask
+at once instead of waiting a day, press **Check now** in Global settings → Updates.
 
 **Updating it.** **Global settings → Updates → Update now** does it for you
 ([operations.md](operations.md#update-now)). Connect your copy on GitHub once, with a token for that one

@@ -16315,19 +16315,22 @@ async function attachDecorations_(db, orgId, products, pre) {
   return products.map(p => {
     if (!has(p)) return p;
     const out = [];
-    const add = (kind, name, location, type) => {
+    // `design`: which design it is, for the shop page's design filter — "g<id>" a graphic (with its picture), "d<id>" an
+    // embroidery design (no picture of its own).
+    const add = (kind, name, location, type, design) => {
       name = String(name || "").trim().slice(0, 120); location = String(location || "").trim().slice(0, 80);
       if (!name || out.some(x => x.kind === kind && x.name === name && x.location === location)) return;
-      out.push({ kind, name, location, type });
+      out.push({ kind, name, location, type, ...design });
     };
-    const addType = (type, name, location) => { if (on.includes(type)) add(decorationMadeLabel(type), name, location, type); };
+    const addType = (type, name, location, design) => { if (on.includes(type)) add(decorationMadeLabel(type), name, location, type, design); };
+    const ofGraphic = (g) => ({ design: "g" + Number(g.id), imageUrl: g.imageUrl || "", thumbUrl: g.thumbUrl || "" });
     const mock = (p.mockupGraphics || []).filter(m => graphics[Number(m.graphicId)]);
-    for (const m of mock) addType("embroidery", graphics[Number(m.graphicId)].name, locs[Number(m.locationId)]);
+    for (const m of mock) { const g = graphics[Number(m.graphicId)]; addType("embroidery", g.name, locs[Number(m.locationId)], ofGraphic(g)); }
     if (!mock.length && !Number(p.noDesignNeeded)) {
       const ds = (p.designs || []).length ? p.designs : (p.designId ? [{ designId: p.designId, placement: "" }] : []);
-      for (const d of ds) { const x = designs[Number(d.designId)]; if (x) addType("embroidery", x.name, d.placement); }
+      for (const d of ds) { const x = designs[Number(d.designId)]; if (x) addType("embroidery", x.name, d.placement, { design: "d" + Number(x.id) }); }
     }
-    for (const f of p.fixedTransfers || []) { const g = graphics[Number(f.graphicId)]; if (g) addType(graphicDecoration(g), g.name, locs[Number(f.locationId)]); }
+    for (const f of p.fixedTransfers || []) { const g = graphics[Number(f.graphicId)]; if (g) addType(graphicDecoration(g), g.name, locs[Number(f.locationId)], ofGraphic(g)); }
     return out.length ? { ...p, decorations: out } : p;
   });
 }

@@ -323,6 +323,31 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
     ok("nothing to choose between (one type, size, color, design, all made to order): no bar", !flat.d.getElementById("shopFilter"));
   }
 
+  console.log("\n=== Versions with a category of their own ===");
+  {
+    // Short / long sleeve versions share one card, in the first version's section; the long-sleeve versions are also in
+    // Long Sleeve Polo Shirts, with a long-sleeve polo of their own.
+    const v = (id, type, group, label) => ({ ...base, id, type, name: "Polo " + group, versionGroup: group, versionLabel: label, sizePricing: { M: 30, L: 30 } });
+    const list = [v("p1", "polo", "a", "Short sleeve"), v("p1-ls", "lspolo", "a", "Long sleeve"), v("p2", "polo", "b", "Short sleeve"), v("p2-ls", "lspolo", "b", "Long sleeve"),
+      { ...base, id: "ls", type: "lspolo", name: "Long Sleeve Polo", sizePricing: { M: 30, L: 30 } }, { ...base, id: "t", type: "shirt", name: "Tee", sizePricing: { M: 20 } }];
+    const cats = [{ key: "polo", label: "Polo Shirts" }, { key: "lspolo", label: "Long Sleeve Polo Shirts" }, { key: "shirt", label: "Shirts" }];
+    const pg = await open({ ...answer, catalog: { ...answer.catalog, products: list, categories: cats } });
+    const D = pg.d, cardOf = (g) => D.querySelector(`#catalogArea .product[data-vgroup="${g}"]`);
+    ok("each pair is one card, in the Polo Shirts section", D.querySelectorAll("#catalogArea .product").length === 4 &&
+      cardOf("a").closest(".cat-section").id === "cat-polo" && cardOf("b").closest(".cat-section").id === "cat-polo" && cardOf("a").dataset.vactive === "p1");
+    D.getElementById("sfToggle").click();
+    ok("Type counts a card under each of its versions' categories", opts("type", D) === "PoloShirts2|LongSleevePoloShirts3|Shirts1");
+    tick("type", "lspolo", D);
+    const vis = () => [...D.querySelectorAll("#catalogArea .product")].filter(c => !c.hidden);
+    ok("Long Sleeve Polo Shirts: the long-sleeve polo and both pairs (3 of 4)", vis().length === 3 && /Showing 3 of 4 items/.test(text(D.getElementById("sfStatus"))));
+    ok("…each pair's card switched to its long-sleeve version", cardOf("a").dataset.vactive === "p1-ls" && cardOf("b").dataset.vactive === "p2-ls");
+    D.querySelector('.version-toggle button[data-vgroup="a"][data-vpid="p1"]').click();
+    ok("the customer can still switch a card back to short sleeve: it stays", cardOf("a").dataset.vactive === "p1" && !cardOf("a").hidden);
+    tick("type", "lspolo", D); tick("type", "polo", D);
+    ok("Polo Shirts: just the two pair cards", vis().length === 2 && !!cardOf("a") && !cardOf("a").hidden && !cardOf("b").hidden);
+    ok("…a card on its long-sleeve version goes back to the short sleeve", cardOf("b").dataset.vactive === "p2");
+  }
+
   console.log("\n=== Page rules ===");
   d.getElementById("sfToggle").click(); dd("color");
   ok("no inline handlers in the bar or an open list (the page runs no inline script)", !/\son[a-z]+=/i.test(d.getElementById("shopFilter").outerHTML));

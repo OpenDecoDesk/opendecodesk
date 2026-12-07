@@ -1759,13 +1759,19 @@ function renderOrgPage(app, orgId, org){
   const categories = (Array.isArray(org.categories) && org.categories.length) ? org.categories : DEFAULT_CATEGORIES;
   const CATEGORY_LABELS = {};
   for(const c of categories) CATEGORY_LABELS[c.key] = c.label;
-  const byCategory = {};
-  for(const p of org.products) (byCategory[p.type] = byCategory[p.type] || []).push(p);
-  const activeCategories = categories.map(c => c.key).filter(t => byCategory[t])
-    .concat(Object.keys(byCategory).filter(t => !Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, t)));
+  // A product's versions (short / long sleeve) share one card, in the section of the first version's category, even
+  // when a version has a category of its own (the filter's Type finds it there).
+  const byCategory = {}, groupType = {};
+  for(const p of org.products) if(p.versionGroup && !groupType[p.versionGroup]) groupType[p.versionGroup] = p.type;
+  for(const p of org.products){ const t = (p.versionGroup && groupType[p.versionGroup]) || p.type; (byCategory[t] = byCategory[t] || []).push(p); }
+  const known = (t) => Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, t);
+  const activeCategories = categories.map(c => c.key).filter(t => byCategory[t]).concat(Object.keys(byCategory).filter(t => !known(t)));
+  // The filter's Type list: every category a product (or a version) is in.
+  const usedTypes = new Set(org.products.map(p => p.type));
+  const filterCategories = categories.map(c => c.key).filter(t => usedTypes.has(t)).concat([...usedTypes].filter(t => !known(t)));
 
   // The filter bar (sfSetup_) takes the place of the "jump to category" row; a small shop keeps the row.
-  const filterHtml = sfSetup_(org, orgId, activeCategories, CATEGORY_LABELS);
+  const filterHtml = sfSetup_(org, orgId, filterCategories, CATEGORY_LABELS);
   // Only show the nav when there are at least 2 categories.
   const catNavHtml = filterHtml ? filterHtml : activeCategories.length > 1
     ? `<nav class="cat-nav" aria-label="Jump to category">${activeCategories.map(t =>
@@ -1912,7 +1918,8 @@ function versionCardHtml_(group, activeId, org){
     `<button type="button" class="cfg-swatch${m.id === active.id ? " sel" : ""}" role="radio" aria-checked="${m.id === active.id}" data-vgroup="${escapeHtml(group)}" data-vpid="${escapeHtml(m.id)}" data-action="version">${escapeHtml(m.versionLabel || m.name)}</button>`).join("")}</div>`;
   return renderProductRow(active, org).replace('<div class="product">', `<div class="product" data-vgroup="${escapeHtml(group)}" data-vactive="${escapeHtml(active.id)}">${toggle}`);
 }
-function versionSwitch_(group, pid){
+// `quiet` (the filter switching a card to the version it matches): no focus move, announcement or filter redraw.
+function versionSwitch_(group, pid, quiet){
   const card = [...document.querySelectorAll(".product[data-vgroup]")].find(el => el.dataset.vgroup === group);
   if(!card || card.dataset.vactive === pid) return;
   const was = card.dataset.vactive;
@@ -1929,9 +1936,10 @@ function versionSwitch_(group, pid){
     const sw = [...document.querySelectorAll("#gcolorwrap-" + pid + " .cfg-swatch")].find(b => b.dataset.color === keep.color);
     if(sw) cfgPickColor_(pid, sw); else cfgRefresh_(pid);
   } else if(typeof updateProductPrice === "function") updateProductPrice(pid);
+  if(quiet) return;
   const btn = [...document.querySelectorAll('.version-toggle button')].find(b => b.dataset.vgroup === group && b.dataset.vpid === pid);
   if(btn) btn.focus();
-  if(sf_) sfDraw_();
+  if(sf_) sfDraw_(true);   // the customer's own pick of a version stays, even one the filter would switch away from
   if(typeof announceStatus === "function") announceStatus(productCartName_(p));
 }
 
@@ -2143,9 +2151,18 @@ function sfBtnValue_(f){
   return name + (keys.length > 1 ? " +" + (keys.length - 1) : "");
 }
 // Draws the dropdown bar (the open list's counts follow the other picks) and the status line, then hides what doesn't match.
-function sfDraw_(){
+function sfDraw_(noSwap){
   if(!sf_ || !document.getElementById("shopFilter")) return;
-  const cards = sfCards_();
+  let cards = sfCards_();
+  // A card showing a version the filter rules out switches to a version it allows (Long Sleeve Polo Shirts picked: the
+  // polo's card shows its long-sleeve version).
+  const swaps = cards.filter(c => c.card.dataset.vgroup && c.products.length > 1).map(c => {
+    const act = c.products.find(p => p.id === c.active);
+    if(act && sfMatch_(act)) return null;
+    const to = c.products.find(p => sfMatch_(p));
+    return to ? [c.card.dataset.vgroup, to.id] : null;
+  }).filter(Boolean);
+  if(swaps.length && !noSwap){ for(const [g, id] of swaps) versionSwitch_(g, id, true); cards = sfCards_(); }
   const order = ["type", "avail", "size", "color", "brand", "deco", "design"].filter(f => sf_.rows[f]);
   if(!order.includes(sf_.panel)) sf_.panel = "";
   const bar = document.getElementById("sfRows");

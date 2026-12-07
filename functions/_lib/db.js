@@ -2560,12 +2560,8 @@ export async function getCatalogIssues(db, orgId = null) {
     if (belowMap[key]) list.push({ code: "belowMap", level: "error", text: belowMap[key].join("; ") + " — the vendor's minimum advertised price; raise the price (the product can't be saved below it)" });
     if (belowRule[key]) list.push({ code: "belowPriceRule", level: "warn", text: belowRule[key].join("; ") + " — your price rule (Catalog → Brand rules)" });
     if (belowTarget[key]) list.push({ code: "belowTarget", level: "warn", text: belowTarget[key].join("; ") + " — see the Pricing panel on the product (or Price analysis)" });
-    // Versions (migrations/0059) share one card on the shop page, which sits in ONE category section.
-    if (p.versionGroup) {
-      const others = products.filter(x => x.orgId === p.orgId && x.versionGroup === p.versionGroup && x.productId !== p.productId);
-      const split = others.filter(x => x.type !== p.type);
-      if (split.length) list.push({ code: "versionSplit", level: "warn", text: `Its other version${split.length === 1 ? "" : "s"} (${split.map(x => x.versionLabel || x.productId).join(", ")}) ${split.length === 1 ? "is" : "are"} in a different category, so the shop page can't show them on one card` });
-    }
+    // Versions (migrations/0059) in different categories are fine since 2026-12: they share one card, in the first
+    // version's section, and the shop's filter finds each version under its own category.
     if (!Number(p.visible)) list.forEach(x => { x.text += hiddenOnly ? " (hidden — fix before showing it)" : " (hidden, but on an open order)"; if (hiddenOnly && x.level === "error") { x.level = "warn"; x.wasError = true; } });
     if (list.length) orgOf(p.orgId).products[p.productId] = list;
   }

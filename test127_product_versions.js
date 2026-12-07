@@ -166,9 +166,13 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("…and leaves the long sleeve's own prices, colors and visibility alone", ls2.sizePricing.L === 28 && ls2.garmentColors.join() === "Navy,Royal" && ls2.visible && ls2.versionLabel === "Long sleeve");
   r = await call({ action: "copyProductVersionSettings", org: "club", productId: "tee-ls", fromProductId: "cap" });
   ok("…only from another version of the same product", r.status === 400);
+  // A version may have a category of its own (2026-12): the card stays in the first version's section, and the shop's
+  // filter finds the version under its own category.
   d1._raw.run("UPDATE products SET type='cap' WHERE productId='tee-ls'");
   const issues = await lib.getCatalogIssues(d1, "club");
-  ok("the catalog check warns when the versions are in different categories (they can't share a card)", ((issues.orgs.club.products.tee || []).some(x => x.code === "versionSplit")));
+  ok("versions in different categories are fine: no catalog warning", !((issues.orgs.club.products.tee || []).concat(issues.orgs.club.products["tee-ls"] || [])).some(x => /different category/.test(x.text || "")));
+  r = await call({ action: "copyProductVersionSettings", org: "club", productId: "tee-ls", fromProductId: "tee" });
+  ok("…and Copy settings keeps the version's own category", r.status === 200 && (await prod("tee-ls")).type === "cap");
   d1._raw.run("UPDATE products SET type='shirt' WHERE productId='tee-ls'");
 
   console.log("\n=== The admin ===");

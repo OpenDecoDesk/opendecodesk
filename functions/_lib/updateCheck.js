@@ -21,6 +21,9 @@ export const UPDATE_TIMEOUT_MS = 5000;
 // Once a day: a check this recent is not made again. A few minutes short of 24 hours, so the hourly tick that comes a
 // day later still counts as a day (cron ticks aren't to the second).
 export const UPDATE_CHECK_EVERY_MS = 24 * 60 * 60 * 1000 - 5 * 60 * 1000;
+// Global settings → Updates → Check now asks at once, whatever the day's check did, but not twice within this long, so
+// pressing it again and again doesn't use up GitHub's hourly limit for the address the Worker shares.
+export const CHECK_NOW_GAP_MS = 60 * 1000;
 
 // "2026.12.06.01", "web-v2026.12.06.01" or "v2026.12.06.01" → [2026, 12, 6, 1]; null for anything else ("dev" too).
 export function parseWebVersion(v) {
@@ -106,14 +109,16 @@ export async function updateCheckOff(env, version = WEB_VERSION) {
 }
 
 // The daily check, from the hourly cron. → { ran: false, reason } or { ran: true, ok, latest }. Never throws: GitHub
-// slow, down or answering nonsense, or the database refusing, is logged and that's all.
-export async function runUpdateCheck(env, { now = Date.now(), fetchImpl = (typeof fetch === "function" ? fetch : null), version = WEB_VERSION, timeoutMs = UPDATE_TIMEOUT_MS } = {}) {
+// slow, down or answering nonsense, or the database refusing, is logged and that's all. `force` is Check now: it asks
+// even if today's check has run, unless the last one was under a minute ago (CHECK_NOW_GAP_MS: reason "just checked").
+// The next daily check counts its day from this one.
+export async function runUpdateCheck(env, { now = Date.now(), fetchImpl = (typeof fetch === "function" ? fetch : null), version = WEB_VERSION, timeoutMs = UPDATE_TIMEOUT_MS, force = false } = {}) {
   try {
     const off = await updateCheckOff(env, version);
     if (off) return { ran: false, reason: off };
     const last = await getLastUpdateCheck(env.DB);
     const lastAt = last && Date.parse(last.checkedAt);
-    if (Number.isFinite(lastAt) && now - lastAt >= 0 && now - lastAt < UPDATE_CHECK_EVERY_MS) return { ran: false, reason: "checked today" };
+    if (Number.isFinite(lastAt) && now - lastAt >= 0 && now - lastAt < (force ? CHECK_NOW_GAP_MS : UPDATE_CHECK_EVERY_MS)) return { ran: false, reason: force ? "just checked" : "checked today" };
     const record = { checkedAt: new Date(now).toISOString(), ok: false, latest: (last && last.latest) || null };
     let latest = null, error = "";
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;

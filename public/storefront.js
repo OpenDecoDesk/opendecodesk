@@ -3276,16 +3276,16 @@ function discountSectionHtml_(org){
 
 // ---- Gift cards at checkout (migrations/0120) ----
 // A gift card is a payment, not a discount: it comes after the codes, the shipping and the tax, and it works alongside
-// codes even when only one code is allowed. "Have a gift card?" → the number → Check (the server says the balance, and
+// codes even when only one code is allowed. The number box (shown with the cart, no link to click first) → Check (the server says the balance, and
 // nothing else about the card) → Apply, up to GIFT_MAX_CARDS_. Each card pays up to its balance of what is still owed;
 // the order sends the numbers and the amounts the page showed, the server redeems each up to what is really due and
 // answers what each took. Card numbers are kept in this page's memory only (never in the saved cart or the attempt record).
 let giftCards_ = [];       // [{ code, last4, balance (dollars) }] — applied
 let giftChecked_ = null;   // { code, last4, balance } — checked, waiting for Apply
-let giftInput_ = "", giftMsg_ = "", giftBusy_ = false, giftOpen_ = false, giftSeq_ = 0;
+let giftInput_ = "", giftMsg_ = "", giftBusy_ = false, giftSeq_ = 0;
 const GIFT_MAX_CARDS_ = 3;
 function giftBoxOn_(org){ return !!(org && org.giftCardPay === true && !org.preview); }
-function giftReset_(){ giftCards_ = []; giftChecked_ = null; giftInput_ = ""; giftMsg_ = ""; giftBusy_ = false; giftOpen_ = false; giftSeq_++; }
+function giftReset_(){ giftCards_ = []; giftChecked_ = null; giftInput_ = ""; giftMsg_ = ""; giftBusy_ = false; giftSeq_++; }
 const giftNormalize_ = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 function giftMsgEl_(text){
   giftMsg_ = text || "";
@@ -3333,10 +3333,10 @@ function applyGiftCard_(){
   if(!c) return;
   if(giftCards_.length >= GIFT_MAX_CARDS_ || giftCards_.some(x => x.code === c.code)) return;
   giftCards_ = giftCards_.concat(c);
-  giftChecked_ = null; giftInput_ = ""; giftMsg_ = ""; giftOpen_ = false;
+  giftChecked_ = null; giftInput_ = ""; giftMsg_ = "";
   renderTicket(currentOrg, currentOrgId);
   announceStatus("Gift card ••" + c.last4 + " added.");
-  const f = document.querySelector('[data-action="gift-open"]'); if(f) f.focus();
+  const f = document.getElementById("giftCardInput"); if(f) f.focus();
 }
 function removeGiftCard_(idx){
   const c = giftCards_[idx];
@@ -3344,24 +3344,26 @@ function removeGiftCard_(idx){
   giftCards_ = giftCards_.filter((_, i) => i !== idx);
   renderTicket(currentOrg, currentOrgId);
   announceStatus("Gift card ••" + c.last4 + " removed.");
-  const f = document.querySelector('[data-action="gift-open"]'); if(f) f.focus();
+  const f = document.getElementById("giftCardInput"); if(f) f.focus();
 }
 function giftSectionHtml_(org){
   if(!giftBoxOn_(org) || !cart.length) return "";
   const room = giftCards_.length < GIFT_MAX_CARDS_;
   const chips = giftCards_.length ? `<ul class="discount-list" aria-label="Gift cards added">${giftCards_.map((c, i) => `<li class="discount-chip"><span>Gift card ••${escapeHtml(c.last4)} — $${c.balance.toFixed(2)} on it</span>
       <button type="button" class="discount-x" data-action="gift-remove" data-idx="${i}" aria-label="Remove gift card ending ${escapeHtml(c.last4)}">&times;</button></li>`).join("")}</ul>` : "";
-  const open = room && (giftOpen_ || giftBusy_ || giftChecked_ || giftMsg_);
+  // The number box and Check show as soon as there's something to pay for (the owner's call, 2026-12: no "Have a gift
+  // card?" link to click first), until the most cards are on.
+  const open = room;
   const field = open ? `<div class="discount-row">
         <input type="text" id="giftCardInput" class="shipping-zip-input discount-input gift-input" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"
           placeholder="XXXX-XXXX-XXXX-XXXX" value="${escapeHtml(giftInput_)}" aria-label="Gift card number" aria-describedby="giftMsg">
         ${giftChecked_ ? `<button type="button" class="discount-btn" data-action="gift-apply">Apply</button>`
           : `<button type="button" class="discount-btn" data-action="gift-check"${giftBusy_ ? " disabled" : ""}>${giftBusy_ ? "Checking…" : "Check"}</button>`}
       </div>`
-    : room ? `<button type="button" class="discount-link" data-action="gift-open">${giftCards_.length ? "Add another gift card" : "Have a gift card?"}</button>` : "";
+    : "";
   return `
     <div class="shipping-section gift-section">
-      ${giftCards_.length || open ? `<div class="shipping-section-label">Gift card</div>` : ""}
+      <div class="shipping-section-label">${giftCards_.length && room ? "Another gift card?" : "Gift card"}</div>
       ${chips}
       ${field}
       <div class="discount-msg gift-msg" id="giftMsg" aria-live="polite"${giftMsg_ ? "" : " hidden"}>${escapeHtml(giftMsg_)}</div>
@@ -3511,7 +3513,6 @@ document.addEventListener("click", (e)=>{
   else if(a === "discount-verify") verifyDiscountCode_();
   else if(a === "discount-remove") removeDiscountCode_(btn.dataset.code);
   else if(a === "discount-add"){ discountAdding_ = true; renderTicket(currentOrg, currentOrgId); const f = document.getElementById("discountCodeInput"); if(f) f.focus(); }
-  else if(a === "gift-open"){ giftOpen_ = true; renderTicket(currentOrg, currentOrgId); const f = document.getElementById("giftCardInput"); if(f) f.focus(); }
   else if(a === "gift-check") checkGiftCard_();
   else if(a === "gift-apply") applyGiftCard_();
   else if(a === "gift-remove") removeGiftCard_(Number(btn.dataset.idx));

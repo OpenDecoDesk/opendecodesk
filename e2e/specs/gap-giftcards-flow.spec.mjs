@@ -104,10 +104,8 @@ const placeIt = async (cp) => {
   await expect(cp.getByRole("heading", { level: 2, name: /^Order received/ })).toBeVisible();
   return { body, sent: JSON.parse(res.request().postData()) };
 };
-// The customer's checkout "Have a gift card?" → number → Check (the server's answer is returned).
+// The customer's checkout: the gift card number box → Check (the server's answer is returned).
 const checkCard = async (cp, code) => {
-  const open = cp.locator('[data-action="gift-open"]');
-  if (await open.isVisible()) await open.click();
   await cp.locator("#giftCardInput").fill(code);
   const ans = answerOf(cp, "checkGiftCard");
   await cp.locator('[data-action="gift-check"]').click();
@@ -418,8 +416,9 @@ test("a customer spends a gift card at checkout with a discount code while only 
     expect(JSON.stringify(second.body)).toContain("Only one discount code can be used on an order.");
     await expect(cp.locator('[data-action="discount-add"]')).toHaveCount(0);
 
-    // The gift card is a payment: allowed with the code. A short number and an unknown one first.
-    await cp.locator('[data-action="gift-open"]').click();
+    // The gift card is a payment: allowed with the code. The number box shows without a click. A short number and an
+    // unknown one first.
+    await expect(cp.locator('[data-action="gift-open"]')).toHaveCount(0);
     await cp.locator("#giftCardInput").fill("ABCD");
     await cp.locator('[data-action="gift-check"]').click();
     await expect(cp.locator("#giftMsg")).toHaveText("That gift card number isn't right.");
@@ -438,9 +437,8 @@ test("a customer spends a gift card at checkout with a discount code while only 
     await expect(cp.locator(".ticket-topay-line")).toContainText("$26.00");
     await expect(cp.locator(".ticket-discount-line").first()).toContainText("−$4.00");
     await expect(cp.locator(".ticket-total .t-amount")).toHaveText("$36.00");
-    await expect(cp.locator('[data-action="gift-open"]')).toHaveText("Add another gift card");
+    await expect(cp.locator(".gift-section .shipping-section-label")).toHaveText("Another gift card?");
     // The same card again: said at once, nothing asked.
-    await cp.locator('[data-action="gift-open"]').click();
     await cp.locator("#giftCardInput").fill(card.code);
     await cp.locator('[data-action="gift-check"]').click();
     await expect(cp.locator("#giftMsg")).toHaveText("That gift card is already added.");

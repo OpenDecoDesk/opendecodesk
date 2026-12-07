@@ -7206,6 +7206,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!["transfer", "embroideryGraphic", "design"].includes(kind) || !id) return jsonResponse({ status: "error", message: "Pick a design." }, 400);
       if (kind === "design" && !(await getFeatures(env.DB)).production) return jsonResponse({ status: "error", message: "Embroidery designs need Production switched on (Global settings → Features)." }, 400);
       const placement = String(body.placement || "").trim().slice(0, 60);
+      const asOption = kind !== "design" && !!body.asOption;
+      let optGraphics = null, optLocations = null;
       const products = await getProductsByIds(env.DB, body.org, ids);
       const out = { applied: [], unchanged: [], skipped: [] };
       for (const productId of ids) {
@@ -7218,6 +7220,25 @@ async function handleOrdersPost_(context, listBefore = null) {
           try { await setProductDesigns(env.DB, body.org, productId, list); }
           catch (e) { out.skipped.push({ productId, why: e.message }); continue; }
           audit({ orgId: body.org, orderId: null, action: "product.designs_set", detail: { productId, from: cur, to: list, bulk: true } });
+          out.applied.push(productId); continue;
+        }
+        // A customer's choice (`asOption`): the graphic joins the product's menu at that location (products.locationsJson,
+        // the form's "Graphics offered at each decoration location"), for a product that offers choices (configurable).
+        // `replace` makes it that location's only choice. The location's own settings (its add-on) stay as they are.
+        if (asOption) {
+          if (!before.configurable) { out.skipped.push({ productId, why: "It doesn't offer choices: tick “This is a configurable product” in its form first." }); continue; }
+          const g = (optGraphics || (optGraphics = new Map((await listGraphics(env.DB, body.org)).map(x => [Number(x.id), x])))).get(id);
+          if (!g) { out.skipped.push({ productId, why: "That graphic isn't one of this shop's." }); continue; }
+          const L = (optLocations || (optLocations = new Map((await listLocations(env.DB).catch(() => [])).map(l => [Number(l.id), l])))).get(Number(body.locationId));
+          if (!L) return jsonResponse({ status: "error", message: "Pick a location." }, 400);
+          const cur = (before.locations || []).map(l => ({ ...l, graphicIds: (l.graphicIds || []).map(Number) }));
+          const at = cur.find(l => Number(l.locationId) === L.id);
+          if (at && at.graphicIds.includes(id) && (!replace || at.graphicIds.length === 1)) { out.unchanged.push(productId); continue; }
+          const list = at ? cur.map(l => l === at ? { ...l, graphicIds: replace ? [id] : l.graphicIds.concat([id]) } : l)
+            : cur.concat([{ key: "loc" + L.id, label: L.name, locationId: L.id, graphicIds: [id] }]);
+          await setProductDecorLists(env.DB, body.org, productId, { locations: list });
+          audit({ orgId: body.org, orderId: null, action: "product.updated",
+            detail: { productId, changes: { locations: { from: before.locations || [], to: list } }, bulk: true } });
           out.applied.push(productId); continue;
         }
         const field = kind === "transfer" ? "fixedTransfers" : "mockupGraphics";

@@ -8,7 +8,8 @@ const { createD1 } = require("./testlib/d1-shim.js");
 // a printed transfer or an embroidered graphic (pictures) at a location, or an embroidery design at a placement.
 // Added to what each has, or in place of that kind. functions/api/orders.js applyDesignToProducts checks each product
 // the way its own form does (checkFixedTransfers_ / checkMockupGraphics_ / setProductDesigns), so one that can't take
-// it is skipped with the reason. public/admin.js prodPickWire_ / showApplyDesign_. Real db.js / orders.js on sql.js;
+// it is skipped with the reason. A graphic can instead be a customer's choice at the location (`asOption`): it joins the
+// menu there of a product that offers choices (configurable, products.locationsJson). public/admin.js prodPickWire_ / showApplyDesign_. Real db.js / orders.js on sql.js;
 // the admin window in jsdom. Invented data only.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
@@ -48,6 +49,8 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const did = (name) => Number(d1.q(`SELECT id FROM designs WHERE orgId='club' AND name='${name}'`)[0].id);
   const mk = (productId, name, extra) => lib.createProduct(d1, "club", Object.assign({ productId, type: "shirt", name, pricingMode: "flat", flatPrice: 20, visible: true }, extra));
   await mk("tee", "Tee"); await mk("polo", "Polo"); await mk("hood", "Hoodie"); await mk("cap", "Cap", { type: "cap" });
+  await mk("jersey", "Jersey", { type: "jacket" });
+  d1._raw.exec(`UPDATE products SET configurable=1, locationsJson='[{"key":"loc${front}","label":"Front","locationId":${front},"graphicIds":[${fox}],"customDesignPriceCents":500}]' WHERE productId='jersey'`);
   d1._raw.exec(`UPDATE products SET fixedTransfersJson='[{"locationId":${back},"graphicId":${fox},"ink":""}]' WHERE productId='polo'`);
   await lib.setProductDesigns(d1, "club", "cap", [{ designId: did("Star badge"), placement: "Front", isMain: true }]);
 
@@ -90,6 +93,28 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["cap"], kind: "design", id: did("Club logo"), placement: "Back", replace: true });
   ok("Replace: the cap's designs become just this one, as main", (await lib.listProductDesigns(d1, "club", "cap")).map(x => x.placement + (x.isMain ? "*" : "")).join() === "Back*");
 
+  console.log("\n=== A customer's choice at a location ===");
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey", "tee"], kind: "transfer", id: crest, locationId: front, asOption: true });
+  let jl = (await prod("jersey")).locations;
+  ok("the crest joins the jersey's choices at the front, after the fox", r.status === 200 && r.body.applied.join() === "jersey" && jl.length === 1 && jl[0].graphicIds.join() === [fox, crest].join());
+  ok("…the location keeps its own add-on, and nothing is always printed", jl[0].customDesignPriceCents === 500 && !(await prod("jersey")).fixedTransfers.length);
+  ok("a product that doesn't offer choices is skipped with the reason, and left as it was", r.body.skipped.length === 1 && r.body.skipped[0].productId === "tee" && /configurable product/.test(r.body.skipped[0].why) &&
+    !(await prod("tee")).locations.length);
+  await new Promise(res => setTimeout(res, 30));
+  ok("the change is in the audit log, marked as done in bulk", d1.q("SELECT detail FROM audit_log WHERE action='product.updated'").some(x => /"bulk":true/.test(x.detail) && /"locations"/.test(x.detail) && /jersey/.test(x.detail)));
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "transfer", id: crest, locationId: front, asOption: true });
+  ok("already a choice there: left as it is", r.body.unchanged.join() === "jersey");
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "embroideryGraphic", id: stitchG, locationId: back, asOption: true });
+  jl = (await prod("jersey")).locations;
+  ok("a location the product didn't offer yet is added, with the graphic as its choice", r.body.applied.length === 1 && jl.length === 2 &&
+    JSON.stringify(jl[1]) === JSON.stringify({ key: "loc" + back, label: "Back", locationId: back, graphicIds: [stitchG] }));
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "transfer", id: crest, locationId: front, asOption: true, replace: true });
+  ok("Replace: the crest becomes the only choice at the front; the back is untouched", (await prod("jersey")).locations.map(l => l.graphicIds.join("+")).join() === [crest, stitchG].join());
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "transfer", id: theirs, locationId: front, asOption: true });
+  ok("another shop's graphic is refused", r.body.skipped.length === 1 && /isn't one of this shop's/.test(r.body.skipped[0].why));
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "transfer", id: crest, locationId: 999, asOption: true });
+  ok("no such location: refused", r.status === 400);
+
   console.log("\n=== The Products list ===");
   const adminJs = read("public/admin.js");
   const sent = [];
@@ -107,7 +132,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   await until(() => d.querySelector("input.prod-pick"));
   const bar = () => d.getElementById("prodBulkBar");
   const pick = (id, on) => { const cb = d.querySelector(`input.prod-pick[data-product="${id}"]`); cb.checked = on; cb.dispatchEvent(new w.Event("change", { bubbles: true })); };
-  ok("each product has a Pick box, labelled with its name", d.querySelectorAll("input.prod-pick").length === 4 && d.querySelector('input.prod-pick[data-product="tee"]').getAttribute("aria-label") === "Pick Tee");
+  ok("each product has a Pick box, labelled with its name", d.querySelectorAll("input.prod-pick").length === 5 && d.querySelector('input.prod-pick[data-product="tee"]').getAttribute("aria-label") === "Pick Tee");
   ok("nothing picked: no bar", bar().hidden);
   pick("tee", true); pick("hood", true);
   ok("picking shows the bar with the count", !bar().hidden && /2 products picked/.test(d.getElementById("prodBulkCount").textContent));
@@ -158,6 +183,23 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("Done closes it without asking", !d.querySelector(".admin-modal"));
   d.getElementById("prodPickClear").click();
   ok("Clear unticks everything and hides the bar", bar().hidden && !d.querySelector("input.prod-pick:checked"));
+  // A product that offers choices: the window starts on "A choice for the customer", and a choice has no ink.
+  d1._raw.exec(`UPDATE products SET locationsJson='[]' WHERE productId='jersey'`);
+  pick("jersey", true);
+  d.getElementById("prodApplyDesignBtn").click();
+  await until(() => d.querySelector('input[name="adPick"]'));
+  choose("transfer:" + crest);
+  ok("picked products that all offer choices: it starts on the customer's choice", d.querySelector('input[name="adHow"][value="option"]').checked);
+  ok("…with no ink box (the customer picks), and Replace says what it does there", d.getElementById("adInkWrap").hidden && /only choice at that location/.test(d.getElementById("adReplaceLabel").textContent));
+  const always = d.querySelector('input[name="adHow"][value="always"]'); always.checked = true; always.dispatchEvent(new w.Event("change", { bubbles: true }));
+  ok("switching to Always shows the ink box again", !d.getElementById("adInkWrap").hidden && /printed transfers are taken off/.test(d.getElementById("adReplaceLabel").textContent));
+  const opt = d.querySelector('input[name="adHow"][value="option"]'); opt.checked = true; opt.dispatchEvent(new w.Event("change", { bubbles: true }));
+  d.getElementById("adLoc").value = String(front); d.getElementById("adLoc").dispatchEvent(new w.Event("change", { bubbles: true }));
+  d.getElementById("adApply").click();
+  await until(() => !d.querySelector(".admin-modal"));
+  const call2 = sent.filter(b => b.action === "applyDesignToProducts").pop();
+  ok("Apply sends it as a customer's choice, without an ink", call2.asOption === true && call2.ink === "" && call2.productIds.join() === "jersey");
+  ok("…and the jersey offers the crest at the front", (await prod("jersey")).locations.some(l => l.locationId === front && l.graphicIds.includes(crest)) && !(await prod("jersey")).fixedTransfers.length);
   ok("no inline handlers on the list (the page runs no inline script)", !/\son[a-z]+=/i.test(d.getElementById("adminPanel").innerHTML));
 
   console.log(`\n${fail ? "FAIL" : "PASS"} — ${pass} passed, ${fail} failed`);

@@ -2118,7 +2118,7 @@ function sfAction_(a, v, btn){
   if(a === "sf-size") sfPresetSizes_();
   // The row was redrawn: keep focus on the same choice (or the bar's toggle when a chip went away).
   const again = a === "sf-drop" || a === "sf-clear" ? document.getElementById("sfToggle")
-    : [...document.querySelectorAll('#sfRows [data-action="' + a + '"]')].find(b => b.dataset.v === v);
+    : [...document.querySelectorAll("#sfRows [data-action]")].find(b => b.dataset.action === a && b.dataset.v === v);
   if(again) again.focus();
   if(typeof announceStatus === "function") announceStatus(document.getElementById("sfStatus").textContent.replace(/×/g, ""));
 }
@@ -3295,7 +3295,7 @@ document.addEventListener("click", (e)=>{
   else if(a === "dv-choose") window.dvSelectAction(btn.dataset.choice);
   else if(a === "dv-submit") window.dvSubmitResponse(btn.dataset.token);
   else if(a === "net30-confirm") net30ConfirmSubmit_();
-  else if(a.startsWith("sf-")) sfAction_(a, btn.dataset.v || "", btn);
+  else if(a === "sf-toggle" || a === "sf-type" || a === "sf-avail" || a === "sf-size" || a === "sf-drop" || a === "sf-clear") sfAction_(a, btn.dataset.v || "", btn);
 });
 
 document.addEventListener("keydown", (e)=>{

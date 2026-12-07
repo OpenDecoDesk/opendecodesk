@@ -363,6 +363,11 @@ its own Time Travel restore point) and deploys it, as after any change you push 
 **What Update now does**, after asking for your password again. Each step is its own request, and the
 page carries on from where it got to if you come back to it:
 
+0. **A copy that is ahead.** First it checks that your copy doesn't already run code newer than the
+   release. That happens when you bring OpenDecoDesk's `main` branch into your copy yourself, between
+   releases. Update now would then put older versions of those files back, so it stops before doing
+   anything and says so. Keep updating such a copy the way you have been: merge in `main`, then deploy.
+   A copy made with the Deploy button, and one only ever updated with Update now, never stops here.
 1. **Backup.** It makes the R2 bucket `opendecodesk-db-backups` if it isn't there, asks D1 for a Time
    Travel restore point, and has D1 export the whole database as SQL into that bucket, named
    `opendecodesk-db-<time>-before-<version>.sql`. If **R2 isn't switched on** for your Cloudflare account,

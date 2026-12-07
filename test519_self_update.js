@@ -52,6 +52,8 @@ function fakeWorld() {
         const t = treeFor(m[1], u.searchParams.get("ref")), e = t && trees.get(t).get(decodeURIComponent(m[2]));
         return e ? json(200, { content: blobs.get(e.sha).toString("base64").replace(/(.{60})/g, "$1\n"), encoding: "base64" }) : json(404, { message: "Not Found" });
       }
+      if ((m = /^\/repos\/OpenDecoDesk\/opendecodesk\/compare\/(.+)\.\.\.main$/.exec(u.pathname))) return world.mainAhead ? json(200, { ahead_by: world.mainAhead.length, commits: world.mainAhead.map(sha => ({ sha })) }) : json(200, { ahead_by: 0, commits: [] });
+      if ((m = /^\/repos\/([^/]+\/[^/]+)\/commits$/.exec(u.pathname))) return json(200, (world.copyHistory || [repos[m[1]].refs[u.searchParams.get("sha")]]).map(sha => ({ sha })));
       if ((m = /^\/repos\/([^/]+\/[^/]+)\/git\/ref\/heads\/(.+)$/.exec(u.pathname))) return repos[m[1]] && repos[m[1]].refs[m[2]] ? json(200, { object: { sha: repos[m[1]].refs[m[2]] } }) : json(404, { message: "Not Found" });
       if ((m = /^\/repos\/([^/]+\/[^/]+)\/git\/commits\/(\w+)$/.exec(u.pathname)) && method === "GET") return commits.has(m[2]) ? json(200, { sha: m[2], tree: { sha: commits.get(m[2]).tree } }) : json(404, { message: "Not Found" });
       if ((m = /^\/repos\/([^/]+\/[^/]+)\/git\/trees\/(.+)$/.exec(u.pathname))) {
@@ -264,6 +266,18 @@ function fakeWorld() {
   ok("something pushed to the copy while it ran: the commit doesn't go in, and it says to start again", run.phase === "failed" && run.code === "branch_moved" && W.repos[COPY].refs.main === "cOther");
   run = await fresh((w) => { const r = w.repos[COPY]; r.refs.main = w.repos["OpenDecoDesk/opendecodesk"].refs["web-v" + NEW]; });
   ok("a copy that already has the new version: says the build may still be running", run.phase === "failed" && run.code === "copy_mismatch" && /already has version/.test(run.error));
+  run = await fresh((w) => { w.mainAhead = ["main-after-release-1", "main-after-release-2"]; w.copyHistory = ["merge-1", "main-after-release-2", "own-1"]; });
+  ok("a copy that already has commits of OpenDecoDesk's main newer than the release: refused before any backup, saying why and how to keep updating it",
+    run.phase === "failed" && run.code === "copy_ahead" && JSON.parse(d1.q("SELECT value FROM global_settings WHERE key = 'webUpdateRun'")[0].value).failedAt === "backup" && !run.backup && !run.bookmark && W.cf.buckets.size === 0 && /newer than version 2026\.12\.08\.02/.test(run.error) &&
+    /main-af/.test(run.error) && /bringing in OpenDecoDesk's main branch/.test(run.error) && /Nothing has changed/.test(run.error));
+  run = await fresh((w) => { w.mainAhead = ["main-after-release-1"]; w.copyHistory = ["own-1", "own-2"]; });
+  ok("…main ahead of the release but none of it in the copy (a Deploy-button copy, or one updated by releases): goes ahead", run.phase === "deploying");
+  W = fakeWorld(); W.cf.r2On = true; d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
+  run = await S.startSelfUpdate(env, {}, { version: OLD, now: T0 });
+  run = await S.stepSelfUpdate(env, { id: run.id }, { fetch: W.fetchImpl, version: OLD, exportWaitMs: 0, pollMs: 0, now: T0 });
+  ok("…(main at the release: one compare, and the copy's history isn't read)", W.calls.filter(c => /\/compare\//.test(c.path)).length === 1 && !W.calls.some(c => /\/repos\/[^/]+\/[^/]+\/commits\?/.test(c.path)) && JSON.parse(d1.q("SELECT value FROM global_settings WHERE key = 'webUpdateRun'")[0].value).aheadChecked === true);
+  run = await S.stepSelfUpdate(env, { id: run.id }, { fetch: W.fetchImpl, version: OLD, exportWaitMs: 0, pollMs: 0, now: T0 });
+  ok("…and it is asked once per run, not on every step", W.calls.filter(c => /\/compare\//.test(c.path)).length === 1);
   const noFiles = { "functions/_lib/version.js": vjs(OLD) };
   run = await fresh((w) => { const up = w.repos["OpenDecoDesk/opendecodesk"]; const r = w.repos[COPY]; const t = new Map(w.trees.get(w.commits.get(up.refs["web-v" + OLD]).tree)); w.trees.set("tS", t); w.commits.set("cS", { tree: "tS", parents: [] }); up.refs["web-v" + NEW] = "cS"; r.refs.main = "cS"; });
   ok("a release with nothing to bring over: says so", run.phase === "failed" && run.code === "nothing_to_do" && !!noFiles);
@@ -399,6 +413,7 @@ function fakeWorld() {
 
   console.log("=== Docs ===");
   const ops = read("docs/operations.md"), one = read("docs/install-one-click.md");
+  ok("operations.md: a copy that already has newer code from main is refused first, and how to keep updating it", /\*\*A copy that is ahead\.\*\*/.test(ops) && /merge in `main`, then deploy/.test(ops));
   ok("operations.md explains Update now: the token, the backup to R2 (and switching R2 on), what it leaves alone, going back", /### Update now/.test(ops) && /personal-access-tokens|fine-grained/.test(ops) &&
     /opendecodesk-db-backups/.test(ops) && /switch it on|Switch it on/.test(ops) && /wrangler\.toml/.test(ops) && /time-travel restore/.test(ops));
   ok("install-one-click.md's Updates points at it", /Update now/.test(one) && /operations\.md#update-now/.test(one));

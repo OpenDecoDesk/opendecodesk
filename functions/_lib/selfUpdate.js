@@ -348,7 +348,11 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   try {
     if (!cfg) throw suErr_("The site's Cloudflare key is gone. Connect Cloudflare again (Get started → Cloudflare).", "needs_cloudflare");
     if (!token) throw suErr_("The GitHub token is gone from the site. Connect the copy again.", "no_copy");
-    if (run.phase === "backup") next = await suStepBackup_(f, cfg, next, opts);
+    if (run.phase === "backup") {
+      // Before anything is done: a copy that already runs code newer than the release would lose it (checked once).
+      if (!next.aheadChecked) { await suCheckNotAhead_(f, token, next); next.aheadChecked = true; }
+      next = await suStepBackup_(f, cfg, next, opts);
+    }
     else if (run.phase === "export") next = await suStepExport_(f, cfg, next, opts, now);
     else if (run.phase === "plan") next = await suStepPlan_(f, token, next);
     else if (run.phase === "copy") next = await suStepCopy_(f, token, next);
@@ -364,6 +368,24 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   next.updatedAt = new Date(now()).toISOString();
   await suWrite_(env.DB, SELF_UPDATE_RUN_KEY, next);
   return Object.assign(runView(next, version), { did: run.phase });
+}
+
+// 0. A copy that takes OpenDecoDesk's main branch itself (merging it in, as a site run from the project's own code does)
+// can run changes newer than the release it would be updated to. Update now would then treat those files as the owner's
+// own changes, and "Replace them" would put the release's older versions back. So it refuses when the copy's recent
+// history has a commit of OpenDecoDesk's main that the release doesn't: two calls, one when main is at the release.
+// A copy made with the Deploy button has its own fresh history and is never refused for this.
+async function suCheckNotAhead_(f, token, run) {
+  const cmp = await suGh_(f, token, "GET", `/repos/${UPSTREAM_REPO}/compare/${encodeURIComponent(UPDATE_TAG_PREFIX + run.target)}...main`);
+  if (!cmp.ok || !cmp.data) throw suGhRefused_(cmp, "compare version " + run.target + " with OpenDecoDesk's main branch");
+  const newer = new Set((Array.isArray(cmp.data.commits) ? cmp.data.commits : []).map(c => c && c.sha).filter(Boolean));
+  if (!newer.size) return;
+  const list = await suGh_(f, token, "GET", `/repos/${run.repo}/commits?sha=${encodeURIComponent(run.branch)}&per_page=100`);
+  if (!list.ok || !Array.isArray(list.data)) throw suGhRefused_(list, "read the history of " + run.repo);
+  const hit = list.data.find(c => c && newer.has(c.sha));
+  if (hit) throw suErr_(`Your copy ${run.repo} already has changes from OpenDecoDesk's main branch that are newer than version ${run.target} ` +
+    `(commit ${String(hit.sha).slice(0, 7)}), so Update now would put older code back. Keep updating this copy the way you have been, ` +
+    `by bringing in OpenDecoDesk's main branch. Nothing has changed.`, "copy_ahead");
 }
 
 // 1. The bucket (R2 switched on), the database's id and a Time Travel restore point.

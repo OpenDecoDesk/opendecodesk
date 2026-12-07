@@ -10682,8 +10682,11 @@ function parseGraphic_(r) {
     tier: r.tier || null, inkColors: tryParse_(r.inkColorsJson, []) || [], imageUrl: r.imageUrl || "", thumbUrl: r.thumbUrl || "",
     allowedLocations: tryParse_(r.allowedLocationsJson, []) || [], allowedGarmentColors: tryParse_(r.allowedGarmentColorsJson, []) || [],
     visible: !!r.visible, sortOrder: Number(r.sortOrder) || 0, isGlobal: !!Number(r.isGlobal),
-    decoration: graphicDecoration(r) };   // migrations/0118: always a key — "embroidery", or what prints a transfer ("dtf" when unset)
+    decoration: graphicDecoration(r),   // migrations/0118: always a key — "embroidery", or what prints a transfer ("dtf" when unset)
+    showOn: GRAPHIC_SHOW_ON.includes(r.showOn) ? r.showOn : "" };   // migrations/0130: the shop filter's background
 }
+// A graphic's picture background in the shop page's design filter (migrations/0130): "" = the page works it out.
+export const GRAPHIC_SHOW_ON = ["", "light", "dark"];
 // A shop may use its own graphics and every global one (migrations/0078).
 const graphicUsableBy_ = (g, orgId) => !!g && (g.orgId === orgId || !!Number(g.isGlobal));
 
@@ -10750,8 +10753,11 @@ function graphicDecorationColumn_(g) {
   return d !== "dtf" && d !== "embroidery" && DECORATION_KEYS.includes(d) ? d : "";
 }
 // Written apart from the main save, like isGlobal: only when the caller sent `decoration` (or the kind became
-// embroidery), so a caller that doesn't know the column can't clear it. Safe before migrations/0118.
+// embroidery), so a caller that doesn't know the column can't clear it. Safe before migrations/0118. `showOn`
+// (migrations/0130) likewise: only when sent, and safe before that migration.
 async function setGraphicDecoration_(db, id, g) {
+  if (g.showOn !== undefined) await db.prepare("UPDATE graphics SET showOn=? WHERE id=?").bind(GRAPHIC_SHOW_ON.includes(g.showOn) ? g.showOn : "", Number(id)).run()
+    .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
   if (g.decoration === undefined && g.kind !== "embroidery") return;
   await db.prepare("UPDATE graphics SET decoration=? WHERE id=?").bind(graphicDecorationColumn_(g), Number(id)).run()
     .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
@@ -15972,6 +15978,7 @@ async function catalogShopFromRows_(db, rows, rushSettings, pre, liveOrgRow) {
   const graphics = (pre ? pre.graphicsFor(org.orgId) : await listGraphics(db, org.orgId)).filter(g => g.visible).map(g => ({
     id: g.id, name: g.name, kind: g.kind, tier: g.tier, addOnCents: g.tier ? (tiersCents[g.tier] || 0) : 0,
     decoration: g.decoration,   // what makes it (migrations/0118): the shop page leaves out a switched-off type's graphics
+    ...(g.showOn ? { showOn: g.showOn } : {}),   // the background its picture goes on in the design filter (migrations/0130)
     inkColors: g.inkColors, imageUrl: g.imageUrl, thumbUrl: g.thumbUrl,
     allowedLocations: g.allowedLocations, allowedGarmentColors: g.allowedGarmentColors,
   }));
@@ -16367,7 +16374,7 @@ async function attachDecorations_(db, orgId, products, pre) {
       out.push({ kind, name, location, type, ...design });
     };
     const addType = (type, name, location, design) => { if (on.includes(type)) add(decorationMadeLabel(type), name, location, type, design); };
-    const ofGraphic = (g) => ({ design: "g" + Number(g.id), imageUrl: g.imageUrl || "", thumbUrl: g.thumbUrl || "" });
+    const ofGraphic = (g) => ({ design: "g" + Number(g.id), imageUrl: g.imageUrl || "", thumbUrl: g.thumbUrl || "", ...(g.showOn ? { showOn: g.showOn } : {}) });
     const mock = (p.mockupGraphics || []).filter(m => graphics[Number(m.graphicId)]);
     for (const m of mock) { const g = graphics[Number(m.graphicId)]; addType("embroidery", g.name, locs[Number(m.locationId)], ofGraphic(g)); }
     if (!mock.length && !Number(p.noDesignNeeded)) {

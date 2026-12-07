@@ -268,6 +268,8 @@ function toClientProduct(p){
     ...(d.type ? { type: String(d.type) } : {}),
     // Which design it is (the shop page's design filter): "g<id>" a graphic, with its picture; "d<id>" an embroidery design.
     ...(/^[gd]\d+$/.test(String(d.design || "")) ? { design: String(d.design) } : {}),
+    // The background its picture goes on in the design filter (migrations/0130), when the owner picked one.
+    ...(d.showOn === "light" || d.showOn === "dark" ? { showOn: d.showOn } : {}),
     ...(d.thumbUrl || d.imageUrl ? { imageUrl: normImageUrl(d.imageUrl || d.thumbUrl), thumbUrl: normImageUrl(d.thumbUrl || d.imageUrl) } : {}) }));
   // The product's chosen decoration type ('' = worked out from its designs / transfers): the shop page offers a name to
   // embroider only on an embroidered product and words its custom-design hints by type. Only a set value is sent.

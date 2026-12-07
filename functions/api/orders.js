@@ -7087,8 +7087,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!from || !me.versionGroup || from.versionGroup !== me.versionGroup || from.productId === me.productId) {
         return jsonResponse({ status: "error", message: "That isn't another version of this product." }, 400);
       }
-      // The whole product as it is, with the shared settings taken from the other version.
-      await updateProduct(env.DB, body.org, Object.assign({}, me, versionSharedFrom_(from), { productId: me.productId }));
+      // The whole product as it is, with the shared settings taken from the other version. Its category stays its own
+      // (2026-12): a long-sleeve version may be listed under Long Sleeve Polo Shirts while its card sits with the polos.
+      await updateProduct(env.DB, body.org, Object.assign({}, me, versionSharedFrom_(from), { productId: me.productId, type: me.type }));
       try { await setProductDesigns(env.DB, body.org, me.productId, (await listProductDesigns(env.DB, body.org, from.productId)).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }))); }
       catch (e) { console.error("Copying designs between versions failed:", e); }
       audit({ orgId: body.org, orderId: null, action: "product.version_settings_copied", detail: { productId: me.productId, from: from.productId,

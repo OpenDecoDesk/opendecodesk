@@ -13321,7 +13321,7 @@ function wizFixStep_(code){
   if (code === "noWeight") return "details";
   if (["noPrice", "belowMap", "belowTarget", "blankPriceChanged"].includes(code)) return "pricing";
   if (["noBlankLink", "blankTypeMismatch"].includes(code)) return "colors";
-  if (code === "versionSplit" || code === "persHoop") return "details";
+  if (code === "persHoop") return "details";
   return "designs";
 }
 // "5.4 oz" / "4.2–6.1 oz" for the chosen colors + sizes of a blank, or "" when it has no weights.
@@ -16545,8 +16545,11 @@ function productPriceSummary(p){
 // as customers see them, and moving a product one place always changes the shop's page.
 function groupProductsByCategory_(products){
   const cats = productCategories_(), known = new Set(cats.map(c => c.key));
-  const byKey = {};
-  for (const p of products || []) (byKey[p.type] = byKey[p.type] || []).push(p);
+  // A product's versions stay together, in the first version's category, even when a version has its own (the shop
+  // page shows them as one card there; its filter finds the version under its own category).
+  const byKey = {}, groupType = {};
+  for (const p of products || []) if (p.versionGroup && !groupType[p.versionGroup]) groupType[p.versionGroup] = p.type;
+  for (const p of products || []) { const t = (p.versionGroup && groupType[p.versionGroup]) || p.type; (byKey[t] = byKey[t] || []).push(p); }
   return cats.map(c => c.key).filter(k => byKey[k]).concat(Object.keys(byKey).filter(k => !known.has(k)))
     .map(key => {
       const units = productUnits_(byKey[key]);
@@ -16591,7 +16594,7 @@ function renderProductListTable(orgId, products){
       ${canPick ? `<td data-label="Pick"><input type="checkbox" class="prod-pick" data-product="${escapeHtml(p.productId)}" aria-label="Pick ${escapeHtml(p.name)}${p.versionLabel ? " (" + escapeHtml(p.versionLabel) + ")" : ""}"${picks.has(p.productId) ? " checked" : ""} style="width:18px;height:18px;"></td>` : ""}
       <td data-label="Order" style="white-space:nowrap;">${k ? "" : `${arrow(p, -1, !productCanMove_(list, i, -1))} ${arrow(p, 1, !productCanMove_(list, i, 1))}`}</td>
       <td data-label="ID">${escapeHtml(p.productId)}</td>
-      <td data-label="Name" class="stack-title">${k ? `<span style="color:var(--ink-soft);">↳ </span>` : ""}<button type="button" class="list-name-link" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_" title="Edit this product">${escapeHtml(p.name)}</button>${p.versionGroup && p.versionLabel ? ` <span class="prod-version-label" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· ${escapeHtml(p.versionLabel)}</span>` : ""}<span class="prod-issue-badge" data-product="${escapeHtml(p.productId)}"></span>
+      <td data-label="Name" class="stack-title">${k ? `<span style="color:var(--ink-soft);">↳ </span>` : ""}<button type="button" class="list-name-link" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_" title="Edit this product">${escapeHtml(p.name)}</button>${p.versionGroup && p.versionLabel ? ` <span class="prod-version-label" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· ${escapeHtml(p.versionLabel)}</span>` : ""}${k && p.type !== list[i].members[0].type ? ` <span class="prod-version-cat" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· in ${escapeHtml(categoryPlural_(p.type))}</span>` : ""}<span class="prod-issue-badge" data-product="${escapeHtml(p.productId)}"></span>
         <div class="prod-issues" data-product="${escapeHtml(p.productId)}" style="font-weight:400;"></div>
         <div class="prod-ready" data-product="${escapeHtml(p.productId)}" style="font-weight:400;font-size:12px;color:#1e40af;"></div>
         <div class="prod-pricing" data-product="${escapeHtml(p.productId)}" style="font-weight:400;font-size:12px;"></div></td>
@@ -17635,7 +17638,7 @@ const PRODUCT_ISSUE_CARD_ = {
   mockupGraphicMissing: "prodCardEvery", graphicNoDesign: "prodCardOptions", pickUnmapped: "prodCardPers", persHoop: "prodCardPers",
   noPrice: "prodCardPrices", belowMap: "prodCardPrices", belowTarget: "prodCardPrices", blankPriceChanged: "prodCardPrices", belowPriceRule: "prodCardPrices",
   noWeight: "prodCardBlank", noBlankLink: "prodCardBlank", blankTypeMismatch: "prodCardBlank",
-  brandRule: "prodCardBasics", brandUndecorated: "prodCardEvery", versionSplit: "prodCardBasics",
+  brandRule: "prodCardBasics", brandUndecorated: "prodCardEvery",
 };
 function drawProductCardFlags_(list){
   document.querySelectorAll(".prod-card").forEach(c => { c.classList.remove("prod-card-warn", "prod-card-error");

@@ -156,6 +156,15 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   await w.renderProductList(app, "club");
   await settle(() => heads().length === 4);
   console.log("a product whose category was deleted still shows, in its own section at the end:", /^Mysterys? \(1\)/.test(heads()[3]) && rowsOf("mystery").join() === "Cap A");
+  // A version with a category of its own (2026-12) stays with its pair, in the first version's section, and says where it's listed.
+  d1._raw.run("UPDATE products SET type='shirt', versionGroup='pp', versionLabel='Short sleeve' WHERE orgId='club' AND productId='polo-a'");
+  d1._raw.run("UPDATE products SET type='cap', versionGroup='pp', versionLabel='Long sleeve' WHERE orgId='club' AND productId='polo-b'");
+  await w.renderProductList(app, "club");
+  await settle(() => app.querySelector('.prod-cat-table[data-category="shirt"] tr[data-product-row="polo-b"]'));
+  const pb = app.querySelector('tr[data-product-row="polo-b"]');
+  console.log("a version in another category stays with its pair, marked with its own category:", [...app.querySelectorAll('.prod-cat-table[data-category="shirt"] tr[data-product-row]')].map(tr => tr.dataset.productRow).join().includes("polo-a,polo-b") &&
+    !app.querySelector('.prod-cat-table[data-category="cap"] tr[data-product-row="polo-b"]') &&
+    /in Caps/.test((pb.querySelector(".prod-version-cat") || {}).textContent || ""));
   console.log("the Products screen and the shop's page group the same way (one helper each, same rule):",
     /function groupProductsByCategory_/.test(adminJs) && /Mirrors renderOrgPage/.test(adminJs));
 })().catch(e => { console.error(e); console.log("test119 ran to the end without crashing: false"); process.exitCode = 1; });

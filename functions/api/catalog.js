@@ -265,7 +265,10 @@ function toClientProduct(p){
   // What decorates it, in words (name + decoration location), so the shop page can say so with or without a picture.
   if(Array.isArray(p.decorations) && p.decorations.length) out.decorations = p.decorations.slice(0, 12).map(d => ({
     kind: String(d.kind || ""), name: String(d.name || ""), location: String(d.location || ""),
-    ...(d.type ? { type: String(d.type) } : {}) }));
+    ...(d.type ? { type: String(d.type) } : {}),
+    // Which design it is (the shop page's design filter): "g<id>" a graphic, with its picture; "d<id>" an embroidery design.
+    ...(/^[gd]\d+$/.test(String(d.design || "")) ? { design: String(d.design) } : {}),
+    ...(d.thumbUrl || d.imageUrl ? { imageUrl: normImageUrl(d.imageUrl || d.thumbUrl), thumbUrl: normImageUrl(d.thumbUrl || d.imageUrl) } : {}) }));
   // The product's chosen decoration type ('' = worked out from its designs / transfers): the shop page offers a name to
   // embroider only on an embroidered product and words its custom-design hints by type. Only a set value is sent.
   if(p.decorationType) out.decorationType = String(p.decorationType);

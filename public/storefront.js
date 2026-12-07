@@ -1764,8 +1764,10 @@ function renderOrgPage(app, orgId, org){
   const activeCategories = categories.map(c => c.key).filter(t => byCategory[t])
     .concat(Object.keys(byCategory).filter(t => !Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, t)));
 
+  // The filter bar (sfSetup_) takes the place of the "jump to category" row; a small shop keeps the row.
+  const filterHtml = sfSetup_(org, orgId, activeCategories, CATEGORY_LABELS);
   // Only show the nav when there are at least 2 categories.
-  const catNavHtml = activeCategories.length > 1
+  const catNavHtml = filterHtml ? filterHtml : activeCategories.length > 1
     ? `<nav class="cat-nav" aria-label="Jump to category">${activeCategories.map(t =>
         `<a class="cat-nav-link" href="#cat-${escapeHtml(t)}">${escapeHtml(CATEGORY_LABELS[t] || t)}</a>`
       ).join("")}</nav>`
@@ -1824,6 +1826,8 @@ function renderOrgPage(app, orgId, org){
     // Populate each configurable product's per-location option menus for the default color.
     // (Only the cards on the page: a product shown as the other version of a card isn't drawn yet.)
     (org.products || []).forEach(p => { if(p.configurable && document.getElementById("gcolor-" + p.id)) cfgRefresh_(p.id); });
+    // Picks kept from earlier in the visit apply straight away.
+    if(sf_){ sfDraw_(); sfPresetSizes_(); }
   }
 }
 
@@ -1927,7 +1931,209 @@ function versionSwitch_(group, pid){
   } else if(typeof updateProductPrice === "function") updateProductPrice(pid);
   const btn = [...document.querySelectorAll('.version-toggle button')].find(b => b.dataset.vgroup === group && b.dataset.vpid === pid);
   if(btn) btn.focus();
+  if(sf_) sfDraw_();
   if(typeof announceStatus === "function") announceStatus(productCartName_(p));
+}
+
+// ---- The shop page's filter bar (2026-12) -----------------------------------------------------------------
+// Type (the shop's categories), availability (in stock / made to order), size, and design (a picture of each design
+// with a checkbox under it; several may be ticked — a product matches with ANY of them). The filters combine. Filtering
+// only hides cards and empty sections (never redraws them), so picked sizes, colors, uploads and the cart stay put.
+// A version-group card (versionCardsHtml_) shows when any of its versions matches. Picks last for the visit, per shop.
+const SF_MIN_PRODUCTS_ = 4;   // a smaller shop needs no filter (it keeps the old "jump to category" row)
+let sf_ = null;               // { orgId, type, avail, size, designs:Set, open, cats:[[key,label]], sizes:[], designList:[], rows:{} }
+// The sizes a product comes in (its own price list and any color group's), or null for a one-size product.
+function sfSizesOf_(p){
+  const all = Object.assign({}, p.sizePricing || {});
+  for(const g of p.colorGroups || []) Object.assign(all, g.sizePricing || {});
+  return Object.keys(all).length ? productSizes_(all) : null;
+}
+// The sizes with anything on hand — finished pieces (stock / stockVariants) or blanks ready to decorate (blankStock),
+// the same counts readyBadgeHtml_ shows; "" for a one-size product. null = always available (sold as files).
+function sfStockSizes_(p){
+  if(p.digital) return null;
+  const s = new Set();
+  const add = (m) => { for(const k of Object.keys(m || {})) if(Number(m[k]) > 0) s.add(k); };
+  add(p.stock);
+  for(const v of Object.values(p.stockVariants || {})) add(v);
+  for(const v of Object.values(p.blankStock || {})) add(v);
+  return s;
+}
+// In stock — in the picked size when a size is picked and the product comes in sizes.
+function sfInStock_(p, size){
+  const s = sfStockSizes_(p);
+  if(!s) return true;
+  return size && sfSizesOf_(p) ? s.has(size) : s.size > 0;
+}
+// The designs on a product: { key → {name, full, thumb} }. Its decorations name them (with a picture when it's a graphic);
+// a product with choices can be made with any graphic its locations offer.
+function sfDesignsOf_(p, org){
+  const out = new Map();
+  for(const d of p.decorations || []){
+    if(!d.design || (d.type && !decorationOn_(d.type))) continue;
+    if(!out.has(d.design)) out.set(d.design, { name: d.name, full: d.imageUrl || "", thumb: d.thumbUrl || "" });
+  }
+  if(p.configurable){
+    const byId = {}; cfgGraphics_(org).forEach(g => { byId[g.id] = g; });
+    for(const loc of p.locations || []) for(const id of loc.graphicIds || []){
+      const g = byId[id];
+      if(g && (!g.decoration || decorationOn_(g.decoration)) && !out.has("g" + g.id))
+        out.set("g" + g.id, { name: g.name, full: g.imageUrl || g.thumbUrl || "", thumb: g.thumbUrl || "" });
+    }
+  }
+  return out;
+}
+function sfMatch_(p, o){
+  const st = Object.assign({}, sf_, o || {});
+  if(st.type !== "all" && p.type !== st.type) return false;
+  const sizes = sfSizesOf_(p);
+  if(st.size !== "all" && sizes && !sizes.includes(st.size)) return false;
+  if(st.avail !== "all" && (st.avail === "stock") !== sfInStock_(p, st.size === "all" ? "" : st.size)) return false;
+  if(st.designs.size){ const ds = sfDesignsOf_(p, currentOrg); if(![...st.designs].some(k => ds.has(k))) return false; }
+  return true;
+}
+// The product ids behind each card on the page (a version-group card stands for all its versions).
+function sfCards_(){
+  return [...document.querySelectorAll("#catalogArea .product")].map(card => {
+    const btn = card.querySelector('[data-action="add"][data-pid]');
+    const ids = card.dataset.vgroup ? (_versionGroups_[card.dataset.vgroup] || []) : (btn ? [btn.dataset.pid] : []);
+    return { card, active: card.dataset.vactive || (btn && btn.dataset.pid), products: ids.map(id => (activeCatalog.products || []).find(x => x.id === id)).filter(Boolean) };
+  }).filter(c => c.products.length);
+}
+function sfCount_(cards, o){ return cards.filter(c => c.products.some(p => sfMatch_(p, o))).length; }
+function sfSave_(){
+  try { sessionStorage.setItem("sf:" + sf_.orgId, JSON.stringify({ type: sf_.type, avail: sf_.avail, size: sf_.size, designs: [...sf_.designs], open: sf_.open })); } catch(e) {}
+}
+// Sets up the filter for a shop page and returns its bar's HTML ("" when the shop is too small or has nothing to filter by).
+function sfSetup_(org, orgId, activeCategories, labels){
+  sf_ = null;
+  const products = org.products || [];
+  if(products.length < SF_MIN_PRODUCTS_) return "";
+  const sizes = new Set(), designs = new Map();
+  let anyStock = false, anyMade = false;
+  for(const p of products){
+    for(const s of sfSizesOf_(p) || []) sizes.add(s);
+    for(const [k, d] of sfDesignsOf_(p, org)) if(!designs.has(k)) designs.set(k, d);
+    if(sfInStock_(p, "")) anyStock = true; else anyMade = true;
+  }
+  const st = { orgId, type: "all", avail: "all", size: "all", designs: new Set(), open: !(window.matchMedia && matchMedia("(max-width:600px)").matches),
+    cats: activeCategories.map(t => [t, labels[t] || t]), sizes: productSizes_(Object.fromEntries([...sizes].map(s => [s, 1]))),
+    designList: [...designs].map(([key, d]) => Object.assign({ key }, d)).sort((a, b) => a.name.localeCompare(b.name)) };
+  st.rows = { type: st.cats.length > 1, avail: anyStock && anyMade, size: st.sizes.length > 1, design: st.designList.length > 1 };
+  if(!st.rows.type && !st.rows.avail && !st.rows.size && !st.rows.design) return "";
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("sf:" + orgId) || "null");
+    if(saved){
+      if(st.cats.some(c => c[0] === saved.type)) st.type = saved.type;
+      if(["stock", "mto"].includes(saved.avail)) st.avail = saved.avail;
+      if(st.sizes.includes(saved.size)) st.size = saved.size;
+      for(const k of saved.designs || []) if(designs.has(k)) st.designs.add(k);
+      if(typeof saved.open === "boolean") st.open = saved.open;
+    }
+  } catch(e) {}
+  sf_ = st;
+  return `
+    <section class="shop-filter${st.open ? "" : " sf-closed"}" id="shopFilter" aria-label="Filter products">
+      <button type="button" class="sf-toggle" id="sfToggle" data-action="sf-toggle" aria-expanded="${st.open}" aria-controls="sfRows"><span class="sf-car" aria-hidden="true">&#9662;</span> Filters</button>
+      <div class="sf-rows" id="sfRows"${st.open ? "" : " hidden"}></div>
+      <div class="sf-status" id="sfStatus" aria-live="polite"></div>
+    </section>
+    <div class="sf-empty" id="sfEmpty" hidden>No items match all of these filters.<br><button type="button" class="sf-pill" data-action="sf-clear">Clear all filters</button></div>`;
+}
+// Draws the choice rows (their counts follow the other picks) and the status line, then hides what doesn't match.
+function sfDraw_(){
+  if(!sf_ || !document.getElementById("shopFilter")) return;
+  const cards = sfCards_();
+  const pill = (action, v, label, on, n) => `<button type="button" class="sf-pill" data-action="${action}" data-v="${escapeHtml(v)}" aria-pressed="${on}">${escapeHtml(label)}<span class="sf-n">${n}</span></button>`;
+  const row = (id, label, inner, extra) => `<div class="sf-row"><div class="sf-label" id="${id}">${label}${extra || ""}</div>${inner}</div>`;
+  let html = "";
+  if(sf_.rows.type) html += row("sfLt", "Type", `<div class="sf-pills" role="group" aria-labelledby="sfLt">${[["all", "All"]].concat(sf_.cats).map(([k, l]) => pill("sf-type", k, l, sf_.type === k, sfCount_(cards, { type: k }))).join("")}</div>`);
+  if(sf_.rows.avail) html += row("sfLa", "Availability", `<div class="sf-pills" role="group" aria-labelledby="sfLa">${[["all", "All"], ["stock", "In stock"], ["mto", "Made to order"]].map(([k, l]) => pill("sf-avail", k, l, sf_.avail === k, sfCount_(cards, { avail: k }))).join("")}</div>`);
+  if(sf_.rows.size) html += row("sfLs", "Size", `<div class="sf-pills" role="group" aria-labelledby="sfLs">${["all"].concat(sf_.sizes).map(s => pill("sf-size", s, s === "all" ? "All" : s, sf_.size === s, sfCount_(cards, { size: s }))).join("")}</div>`);
+  if(sf_.rows.design) html += row("sfLd", "Design", `<div class="sf-designs" role="group" aria-labelledby="sfLd">${sf_.designList.map(d => {
+      const on = sf_.designs.has(d.key);
+      const pic = d.full
+        ? `<a class="zoom-link sf-zoom" href="${escapeHtml(d.full)}" data-sf-design="${escapeHtml(d.key)}" title="View larger"><img src="${escapeHtml(d.thumb || thumbUrl(d.full))}" alt="${escapeHtml(d.name)} — click to view full size" loading="lazy"></a>`
+        : `<span class="sf-noimg" aria-hidden="true">${escapeHtml(d.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase())}</span>`;
+      return `<div class="sf-design${on ? " sf-on" : ""}">${pic}<label><input type="checkbox" data-sf-design="${escapeHtml(d.key)}"${on ? " checked" : ""}> ${escapeHtml(d.name)}</label></div>`;
+    }).join("")}</div>`, `<span class="sf-hint">pick one or more</span>`);
+  document.getElementById("sfRows").innerHTML = html;
+  // Hide what doesn't match; a section with nothing left goes too (the gift card section always stays).
+  let shown = 0;
+  for(const c of cards){
+    const ok = c.products.some(p => sfMatch_(p));
+    c.card.hidden = !ok; if(ok) shown++;
+    sfCardNote_(c, ok);
+  }
+  for(const sec of document.querySelectorAll("#catalogArea .cat-section:not(.gift-tile-section)"))
+    sec.hidden = !sec.querySelector(".product:not([hidden])") && !sec.querySelector(".gift-tile");
+  const chips = [];
+  if(sf_.type !== "all") chips.push(["type", (sf_.cats.find(c => c[0] === sf_.type) || [0, sf_.type])[1]]);
+  if(sf_.avail !== "all") chips.push(["avail", sf_.avail === "stock" ? "In stock" : "Made to order"]);
+  if(sf_.size !== "all") chips.push(["size", "Size " + sf_.size]);
+  for(const k of sf_.designs){ const d = sf_.designList.find(x => x.key === k); if(d) chips.push(["design:" + k, d.name]); }
+  document.getElementById("sfStatus").innerHTML = `<span>Showing <b>${shown}</b> of ${cards.length} items</span>` +
+    chips.map(([k, l]) => `<span class="sf-chip">${escapeHtml(l)}<button type="button" data-action="sf-drop" data-v="${escapeHtml(k)}" aria-label="Remove ${escapeHtml(l)}">&times;</button></span>`).join("") +
+    (chips.length ? `<button type="button" class="sf-clear" data-action="sf-clear">Clear all</button>` : "");
+  const empty = document.getElementById("sfEmpty"); if(empty) empty.hidden = shown > 0;
+}
+// With a size picked, a sized card says whether that size is on hand (and, if not, which sizes are).
+function sfCardNote_(c, shown){
+  let note = c.card.querySelector(".sf-note");
+  const p = c.products.find(x => x.id === c.active) || c.products[0];
+  const sizes = sfSizesOf_(p), stock = sfStockSizes_(p);
+  let text = "";
+  if(shown && sf_.size !== "all" && sizes && sizes.includes(sf_.size) && stock){
+    if(stock.has(sf_.size)) text = "In stock in " + sf_.size;
+    else { const have = sizes.filter(s => stock.has(s)); text = "Made to order in " + sf_.size + (have.length ? " · in stock in " + have.join(", ") : ""); }
+  }
+  if(!text){ if(note) note.remove(); return; }
+  if(!note){ note = document.createElement("div"); note.className = "sf-note"; const msg = c.card.querySelector(".card-msg"); c.card.insertBefore(note, msg); }
+  note.textContent = text;
+}
+// A size pick also sets each shown card's own size menu to it (the card's price and stock badge follow).
+function sfPresetSizes_(){
+  if(!sf_ || sf_.size === "all") return;
+  for(const c of sfCards_()){
+    if(c.card.hidden) continue;
+    const el = document.getElementById("size-" + c.active);
+    if(el && el.value !== sf_.size && [...el.options].some(o => o.value === sf_.size)){ el.value = sf_.size; el.dispatchEvent(new Event("change", { bubbles: true })); }
+  }
+}
+function sfAction_(a, v, btn){
+  if(!sf_) return;
+  if(a === "sf-toggle"){
+    sf_.open = !sf_.open;
+    document.getElementById("sfRows").hidden = !sf_.open;
+    document.getElementById("shopFilter").classList.toggle("sf-closed", !sf_.open);
+    btn.setAttribute("aria-expanded", String(sf_.open));
+    sfSave_(); return;
+  }
+  if(a === "sf-type") sf_.type = v;
+  else if(a === "sf-avail") sf_.avail = v;
+  else if(a === "sf-size") sf_.size = v;
+  else if(a === "sf-drop"){ if(v === "type") sf_.type = "all"; else if(v === "avail") sf_.avail = "all"; else if(v === "size") sf_.size = "all"; else sf_.designs.delete(v.slice(7)); }
+  else if(a === "sf-clear"){ sf_.type = sf_.avail = sf_.size = "all"; sf_.designs.clear(); }
+  sfSave_(); sfDraw_();
+  if(a === "sf-size") sfPresetSizes_();
+  // The row was redrawn: keep focus on the same choice (or the bar's toggle when a chip went away).
+  const again = a === "sf-drop" || a === "sf-clear" ? document.getElementById("sfToggle")
+    : [...document.querySelectorAll('#sfRows [data-action="' + a + '"]')].find(b => b.dataset.v === v);
+  if(again) again.focus();
+  if(typeof announceStatus === "function") announceStatus(document.getElementById("sfStatus").textContent.replace(/×/g, ""));
+}
+function sfDesignToggle_(input){
+  if(!sf_) return;
+  const k = input.dataset.sfDesign;
+  if(input.checked) sf_.designs.add(k); else sf_.designs.delete(k);
+  sfSave_(); sfDraw_();
+  if(!input.closest(".lb-overlay")){ const again = [...document.querySelectorAll("#sfRows input[data-sf-design]")].find(x => x.dataset.sfDesign === k); if(again) again.focus(); }
+}
+// The picture viewer, opened from a design picture: its caption carries the same checkbox.
+function sfViewerExtra_(link){
+  const k = link && link.dataset.sfDesign;
+  if(!sf_ || !k) return "";
+  return `<label class="lb-pick"><input type="checkbox" data-sf-design="${escapeHtml(k)}"${sf_.designs.has(k) ? " checked" : ""}> Show items with this design</label>`;
 }
 
 function renderProductRow(p, org){
@@ -2970,7 +3176,8 @@ function flashAdded_(pid){
 // picture is simply drawn bigger inside the scrolling stage, so it's moved with a finger, the
 // scroll wheel / trackpad, or by dragging with the mouse. Going to another picture returns to fit.
 const LB_ZOOM_STEPS = [1, 1.5, 2, 3, 4];
-function openImageViewer_(links, startIdx){
+// `extra` (optional): link → HTML put after the caption for that picture (the filter's "Show items with this design").
+function openImageViewer_(links, startIdx, extra){
   const items = links.map(a => { const img = a.querySelector("img"); const badge = a.parentElement && a.parentElement.querySelector(".cfg-prev-badge");
     return { src: a.getAttribute("href"), alt: (img && img.alt || "").replace(/\s*[—-]\s*click to view full size$/, ""), label: badge ? badge.textContent : "" }; }).filter(it => it.src);
   if (!items.length) return;
@@ -2978,7 +3185,7 @@ function openImageViewer_(links, startIdx){
   const opener = document.activeElement;
   const ov = document.createElement("div");
   ov.className = "lb-overlay"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", "Image viewer");
-  ov.innerHTML = `<div class="lb-box"><div class="lb-stage"><img class="lb-img" alt="" draggable="false"></div><div class="lb-cap"><span class="lb-text"></span><span class="lb-count"></span><span class="lb-zoom" aria-live="polite"></span></div>
+  ov.innerHTML = `<div class="lb-box"><div class="lb-stage"><img class="lb-img" alt="" draggable="false"></div><div class="lb-cap"><span class="lb-text"></span><span class="lb-count"></span><span class="lb-zoom" aria-live="polite"></span><span class="lb-extra"></span></div>
     <button type="button" class="lb-btn lb-prev" aria-label="Previous image">&#8249;</button>
     <button type="button" class="lb-btn lb-next" aria-label="Next image">&#8250;</button>
     <button type="button" class="lb-btn lb-zoom-out" aria-label="Zoom out" title="Zoom out">&minus;</button>
@@ -3017,6 +3224,7 @@ function openImageViewer_(links, startIdx){
     imgEl.src = it.src; imgEl.alt = it.alt || it.label || "Product image";
     textEl.textContent = [it.label, it.alt].filter(Boolean).filter((v, k, a) => a.indexOf(v) === k).join(" — ");
     countEl.textContent = items.length > 1 ? (i + 1) + " / " + items.length : "";
+    if (extra) ov.querySelector(".lb-extra").innerHTML = extra(links.filter(l => l.getAttribute("href"))[i]);
     setZoom(0); };
   prev.hidden = next.hidden = items.length < 2;
   const close = () => { document.removeEventListener("keydown", onKey, true); window.removeEventListener("resize", applyZoom); ov.remove(); document.body.style.overflow = prevOverflow; if (opener && opener.focus) try { opener.focus(); } catch (e) {} };
@@ -3027,7 +3235,7 @@ function openImageViewer_(links, startIdx){
     else if ((e.key === "+" || e.key === "=") && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setZoom(zi + 1); }
     else if ((e.key === "-" || e.key === "_") && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setZoom(zi - 1); }
     else if (e.key === "0" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setZoom(0); }
-    else if (e.key === "Tab") { const f = [zoomOutBtn, zoomInBtn, closeBtn, prev, next].filter(b => !b.disabled && !b.hidden); const k = f.indexOf(document.activeElement);
+    else if (e.key === "Tab") { const f = [zoomOutBtn, zoomInBtn, closeBtn, prev, next].concat([...ov.querySelectorAll(".lb-extra input")]).filter(b => !b.disabled && !b.hidden); const k = f.indexOf(document.activeElement);
       e.preventDefault(); f[(k + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
   };
   prev.onclick = () => show(i - 1); next.onclick = () => show(i + 1); closeBtn.onclick = close;
@@ -3054,9 +3262,9 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest("a.zoom-link"); if (!a) return;
   if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;   // let "open in new tab" shortcuts work
   e.preventDefault();
-  const scope = a.closest(".product, .design-preview") || a.parentElement;
+  const scope = a.closest(".product, .design-preview, .sf-designs") || a.parentElement;
   const links = Array.from(scope.querySelectorAll("a.zoom-link"));
-  openImageViewer_(links, links.indexOf(a));
+  openImageViewer_(links, links.indexOf(a), scope.classList.contains("sf-designs") ? sfViewerExtra_ : null);
 });
 
 document.addEventListener("click", (e)=>{
@@ -3087,6 +3295,7 @@ document.addEventListener("click", (e)=>{
   else if(a === "dv-choose") window.dvSelectAction(btn.dataset.choice);
   else if(a === "dv-submit") window.dvSubmitResponse(btn.dataset.token);
   else if(a === "net30-confirm") net30ConfirmSubmit_();
+  else if(a.startsWith("sf-")) sfAction_(a, btn.dataset.v || "", btn);
 });
 
 document.addEventListener("keydown", (e)=>{
@@ -3106,6 +3315,8 @@ document.addEventListener("change", (e)=>{
     else if(ch === "dv-upload") window.handleCustVerifyUpload(e.target);
     return;
   }
+  // The filter bar's design checkboxes (and the same box in the picture viewer).
+  if(e.target.dataset && e.target.dataset.sfDesign){ sfDesignToggle_(e.target); return; }
   // The customer's own design: a file was chosen.
   if(e.target.classList && e.target.classList.contains("cd-file")){ handleCustomDesignFile_(e.target); return; }
   // "Use my own design instead": show/hide its box.

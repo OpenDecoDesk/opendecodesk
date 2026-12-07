@@ -2061,10 +2061,11 @@ async function setProductConfig_(db, orgId, p) {
     .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
 }
 
-// A product's printed transfers and/or embroidered graphics for mockups, alone (Products → Apply a design, orders.js
-// applyDesignToProducts, after checkFixedTransfers_ / checkMockupGraphics_ have cleaned them).
-export async function setProductDecorLists(db, orgId, productId, { fixedTransfers, mockupGraphics } = {}) {
-  await setProductConfig_(db, orgId, { productId, fixedTransfers, mockupGraphics });
+// A product's printed transfers, embroidered graphics for mockups and/or the graphics offered at its locations, alone
+// (Products → Apply a design, orders.js applyDesignToProducts, after checkFixedTransfers_ / checkMockupGraphics_ have
+// cleaned them).
+export async function setProductDecorLists(db, orgId, productId, { fixedTransfers, mockupGraphics, locations } = {}) {
+  await setProductConfig_(db, orgId, { productId, fixedTransfers, mockupGraphics, locations });
   await db.prepare("UPDATE products SET updatedAt=? WHERE orgId=? AND productId=?").bind(new Date().toISOString(), orgId, productId).run();
 }
 

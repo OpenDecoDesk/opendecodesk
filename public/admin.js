@@ -16740,10 +16740,14 @@ function prodPickWire_(panel, orgId, products){
 // Products → Apply a design…: one design onto every picked product (orders.js applyDesignToProducts) — a printed
 // transfer or an embroidered graphic (for pictures) at a location, or (Production on) an embroidery design at a
 // placement; added to what each has, or in place of that kind. A product that can't take it is listed with the reason.
+// A graphic is either always on the product (a printed transfer, or an embroidered graphic for its pictures) or a
+// customer's choice at the location (the product's menu there, for products that offer choices — configurable).
 async function showApplyDesign_(orgId, productIds){
   if (!productIds.length) return;
   const all = ((window._adminProductRegistry || {})[orgId]) || [];
   const names = productIds.map(id => (all.find(p => p.productId === id) || {}).name || id);
+  // Start on "customer's choice" when every picked product offers choices.
+  const allChoice = productIds.every(id => (all.find(p => p.productId === id) || {}).configurable);
   const { ov, close, markClean } = inventoryModal_(`Apply a design to ${productIds.length} product${productIds.length === 1 ? "" : "s"}`, `
     <div style="font-size:13px;color:#555;margin:0 0 10px;">${escapeHtml(names.slice(0, 6).join(", "))}${names.length > 6 ? ` and ${names.length - 6} more` : ""}</div>
     <div id="adBody" style="font-size:13px;color:#777;">Loading designs…</div>`, 640, { guard: true });
@@ -16782,6 +16786,14 @@ async function showApplyDesign_(orgId, productIds){
   const $ = (sel) => ov.querySelector(sel);
   const picked = () => { const r = ov.querySelector('input[name="adPick"]:checked'); return r ? choices.find(c => c.value === r.value) : null; };
   const kindOf = (c) => c ? c.value.split(":")[0] : "";
+  // The Replace wording and the Ink box follow the kind and how it's offered (a customer picks their own ink).
+  const asOption = () => kindOf(picked()) !== "design" && (ov.querySelector('input[name="adHow"]:checked') || {}).value === "option";
+  const syncHow = () => {
+    const k = kindOf(picked());
+    const what = { transfer: "printed transfers", embroideryGraphic: "embroidered graphics", design: "embroidery designs" }[k];
+    $("#adReplaceLabel").textContent = asOption() ? "Replace — it becomes the only choice at that location" : "Replace — each product's other " + what + " are taken off";
+    const ink = $("#adInkWrap"); if (ink) ink.hidden = asOption();
+  };
   const ready = () => {
     const c = picked(), k = kindOf(c);
     $("#adApply").disabled = !c || (k !== "design" && !Number(($("#adLoc") || {}).value));
@@ -16793,15 +16805,20 @@ async function showApplyDesign_(orgId, productIds){
   $("#adPicks").addEventListener("change", () => {
     const c = picked(), k = kindOf(c);
     ov.querySelectorAll(".ad-choice").forEach(l => { const on = l.querySelector("input").checked; l.style.borderColor = on ? "var(--accent)" : "#ddd"; l.style.boxShadow = on ? "0 0 0 1px var(--accent)" : ""; });
-    const what = { transfer: "printed transfers", embroideryGraphic: "embroidered graphics", design: "embroidery designs" }[k];
-    $("#adReplaceLabel").textContent = "Replace — each product's other " + what + " are taken off";
+    const prevHow = (ov.querySelector('input[name="adHow"]:checked') || {}).value || (allChoice ? "option" : "always");
     $("#adWhere").innerHTML = k === "design"
       ? `<label style="display:block;font-weight:600;">Placement <span style="font-weight:400;color:#666;">(where it goes, e.g. Left chest — may be blank)</span>
           <input type="text" id="adPlace" maxlength="60" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;width:260px;"></label>`
       : `<div style="display:flex;gap:14px;flex-wrap:wrap;"><label style="font-weight:600;">Location
           <select id="adLoc" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;min-width:180px;"><option value="">— Pick a location —</option>${locations.map(l => `<option value="${Number(l.id)}">${escapeHtml(l.name)}</option>`).join("")}</select></label>
-          ${k === "transfer" && c.inks.length ? `<label style="font-weight:600;">Ink <select id="adInk" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;"><option value="">— None —</option>${c.inks.map(i => `<option>${escapeHtml(i)}</option>`).join("")}</select></label>` : ""}</div>`;
+          ${k === "transfer" && c.inks.length ? `<label id="adInkWrap" style="font-weight:600;">Ink <select id="adInk" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;"><option value="">— None —</option>${c.inks.map(i => `<option>${escapeHtml(i)}</option>`).join("")}</select></label>` : ""}</div>
+        <fieldset style="border:none;padding:0;margin:12px 0 0;"><legend style="font-weight:600;margin-bottom:4px;">How it's offered</legend>
+          <label style="display:flex;gap:6px;align-items:flex-start;margin-bottom:4px;"><input type="radio" name="adHow" value="option"${prevHow === "option" ? " checked" : ""} style="margin-top:2px;"> <span>A choice for the customer at this location<br><span style="font-weight:400;color:#666;">Added to the options the customer picks from there. Only for products that offer choices (configurable).</span></span></label>
+          <label style="display:flex;gap:6px;align-items:flex-start;"><input type="radio" name="adHow" value="always"${prevHow === "always" ? " checked" : ""} style="margin-top:2px;"> <span>Always on the product<br><span style="font-weight:400;color:#666;">${k === "transfer" ? "Printed on every piece, and part of its price." : "Shown on the product's pictures (an embroidered graphic)."}</span></span></label>
+        </fieldset>`;
     const loc = $("#adLoc"); if (loc) loc.addEventListener("change", ready);
+    ov.querySelectorAll('input[name="adHow"]').forEach(r => r.addEventListener("change", syncHow));
+    syncHow();
     ready();
   });
   $("#adCancel").onclick = () => close();
@@ -16812,8 +16829,9 @@ async function showApplyDesign_(orgId, productIds){
     let r;
     try {
       r = await adminApi_({ action: "applyDesignToProducts", org: orgId, productIds, kind: k, id: Number(c.value.split(":")[1]),
-        locationId: $("#adLoc") ? Number($("#adLoc").value) : undefined, ink: $("#adInk") ? $("#adInk").value : "",
-        placement: $("#adPlace") ? $("#adPlace").value : "", replace: (ov.querySelector('input[name="adMode"]:checked') || {}).value === "replace" });
+        locationId: $("#adLoc") ? Number($("#adLoc").value) : undefined, ink: $("#adInk") && !asOption() ? $("#adInk").value : "",
+        placement: $("#adPlace") ? $("#adPlace").value : "", replace: (ov.querySelector('input[name="adMode"]:checked') || {}).value === "replace",
+        asOption: asOption() });
     } catch (e) { $("#adMsg").innerHTML = `<span style="color:#b03a2e;">${escapeHtml(e.message)}</span>`; btn.disabled = false; return; }
     markClean();
     const nameOf = (id) => (all.find(p => p.productId === id) || {}).name || id;

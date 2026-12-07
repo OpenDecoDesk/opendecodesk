@@ -693,7 +693,7 @@ test("Gift cards switched off in Global settings: no menu item or page, the serv
   expect((await catalogOf(cust.request, shop)).giftCardPay).toBe(true);
   await openCart(cust, shop);
   await expect(cust.locator(".gift-section")).toBeVisible();
-  await expect(cust.getByRole("button", { name: "Have a gift card?" })).toBeVisible();
+  await expect(cust.getByLabel("Gift card number")).toBeVisible();
   let r = await checkAtShop(cust.request, shop, code);
   expect(r.data).toEqual({ status: "ok", ok: true, last4: code.slice(-4), balance: 50 });
   await giftOffered(true);
@@ -744,7 +744,7 @@ test("Gift cards switched off in Global settings: no menu item or page, the serv
     await openCart(cust, shop);
     await expect(cust.getByLabel("Email address")).toBeVisible();
     await expect(cust.locator(".gift-section")).toHaveCount(0);
-    await expect(cust.getByRole("button", { name: "Have a gift card?" })).toHaveCount(0);
+    await expect(cust.getByLabel("Gift card number")).toHaveCount(0);
     await giftOffered(false);
 
     // -- On again, through the page.
@@ -762,7 +762,7 @@ test("Gift cards switched off in Global settings: no menu item or page, the serv
     expect((await cardOf(api, card.id)).card).toMatchObject({ status: "active", balance: 50 });
     expect((await catalogOf(cust.request, shop)).giftCardPay).toBe(true);
     await openCart(cust, shop);
-    await expect(cust.getByRole("button", { name: "Have a gift card?" })).toBeVisible();
+    await expect(cust.getByLabel("Gift card number")).toBeVisible();
     r = await checkAtShop(cust.request, shop, code);
     expect(r.data).toMatchObject({ ok: true, balance: 50 });
     await giftOffered(true);

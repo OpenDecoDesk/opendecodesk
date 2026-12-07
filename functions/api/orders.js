@@ -79,7 +79,7 @@ import {
   listHoops, createHoop, updateHoop, deleteHoop,
   listLocations, saveLocation, deleteLocation,
   listProductGraphicImages, setProductGraphicImage, deleteProductGraphicImage, getProductLocationBaseImages,
-  listGraphics, getGraphic, createGraphic, updateGraphic, graphicGlobalProblem, setProductGraphicColorBlocked, deleteGraphic,
+  listGraphics, getGraphic, createGraphic, updateGraphic, GRAPHIC_SHOW_ON, graphicGlobalProblem, setProductGraphicColorBlocked, deleteGraphic,
   getTierPrices, setTierPrices, setOrgReorderQr, setOrgReorderQrTransfer,
   listTransfers, createTransfer, updateTransfer, deleteTransfer, receiveTransferSheetOnce, transferSheetShares, SHEET_PCT_TOLERANCE,
   getTransferSheet, editTransferSheet, transferSheetLabel,
@@ -9021,6 +9021,8 @@ async function handleOrdersPost_(context, listBefore = null) {
           if (g.decoration === "dtf") g.decoration = "";
         }
       }
+      // The picture's background in the shop page's design filter (migrations/0130): light, dark, or "" for worked out.
+      if (g.showOn !== undefined && (g.showOn === null ? (g.showOn = "", false) : !GRAPHIC_SHOW_ON.includes(g.showOn))) return jsonResponse({ status: "error", message: "Pick Auto, Light or Dark for the picture's background." }, 400);
       const globalChange = g.isGlobal !== undefined && !!g.isGlobal !== !!(cur ? cur.isGlobal : false);
       let id;
       if (g.id) { await updateGraphic(env.DB, Number(g.id), g); id = Number(g.id); audit({ orgId: body.org, orderId: null, action: "graphic.updated", detail: { id, name: g.name } }); }

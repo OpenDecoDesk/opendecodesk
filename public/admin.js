@@ -29757,6 +29757,11 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
           <span id="gfImgStatus" role="status" style="font-size:12px;color:#666;"></span>
         </div>
       </div>
+      <div style="grid-column:1/-1;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+        <label style="font-size:12px;font-weight:600;">Picture background on the shop's design filter<br><select id="gfShowOn" style="${inp}">${[["", "Auto (worked out from the picture)"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => `<option value="${v}" ${(f.showOn || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <span id="gfShowOnPrev" aria-hidden="true" style="display:inline-grid;place-items:center;width:56px;height:56px;border-radius:6px;border:1px solid #ddd;"><img id="gfShowOnImg" src="${escapeHtml(f.thumbUrl || f.imageUrl || "")}" alt="" style="width:44px;height:44px;object-fit:contain;${f.imageUrl ? "" : "display:none;"}"></span>
+        <span style="font-size:11px;color:var(--ink-soft);flex-basis:100%;">Pick Light or Dark when a design is hard to see on the shop page (a white design, say).</span>
+      </div>
       <label style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;grid-column:1/-1;"><input type="checkbox" id="gfVisible" ${f.visible !== false ? "checked" : ""}> Visible</label>
     </div>
     <div id="gfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
@@ -29775,6 +29780,10 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
     ov.querySelector("#gfInkWrap").style.display = emb ? "none" : "";
   };
   ov.querySelector("#gfKind").onchange = syncKind; ov.querySelector("#gfDecoration").onchange = syncKind; syncKind();
+  // The shop filter's picture background (migrations/0130), previewed beside the menu: Auto shows half light, half dark.
+  const syncShowOn = () => { const v = ov.querySelector("#gfShowOn").value;
+    ov.querySelector("#gfShowOnPrev").style.background = v === "dark" ? "#2b3038" : v === "light" ? "#f3f4f6" : "linear-gradient(135deg,#f3f4f6 50%,#2b3038 50%)"; };
+  ov.querySelector("#gfShowOn").onchange = syncShowOn; syncShowOn();
   // A global graphic may only use a global design and a transfer every shop can use (migrations/0078): the selects offer
   // only those while Global is ticked, and a pick that doesn't qualify is cleared with a note.
   let pickDesign = f.designId, pickTransfer = f.transferId;
@@ -29796,7 +29805,8 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
     const file = e.target.files[0]; if (!file) return;
     const st = ov.querySelector("#gfImgStatus"); st.textContent = "Uploading…";
     try { imageUrl = await uploadImage(file, orgId); thumbUrlV = (typeof thumbUrl === "function" ? thumbUrl(imageUrl) : imageUrl);
-      const img = ov.querySelector("#gfImg"); img.src = thumbUrlV || imageUrl; img.style.display = ""; st.textContent = "Uploaded"; }
+      const img = ov.querySelector("#gfImg"); img.src = thumbUrlV || imageUrl; img.style.display = ""; st.textContent = "Uploaded";
+      const prev = ov.querySelector("#gfShowOnImg"); prev.src = imageUrl; prev.style.display = ""; }
     catch (err) { st.textContent = err.message || "Couldn't upload it."; }
   };
   ov.querySelector("#gfCancel").onclick = close;
@@ -29810,7 +29820,7 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
       transferId: kind === "transfer" && (ov.querySelector("#gfDecoration").value || "dtf") === "dtf" ? (Number(ov.querySelector("#gfTransfer").value) || null) : null,
       designId: kind === "embroidery" ? (Number(ov.querySelector("#gfDesign").value) || null) : null,
       inkColors: kind === "transfer" ? list("#gfInk") : [],
-      imageUrl, thumbUrl: thumbUrlV,
+      imageUrl, thumbUrl: thumbUrlV, showOn: ov.querySelector("#gfShowOn").value,
       allowedLocations: [...ov.querySelectorAll("#gfLocs .gfLocChk:checked")].map(c => c.value),
       allowedGarmentColors: [...ov.querySelectorAll("#gfColors .gfColorChk:checked")].map(c => c.value),
       visible: ov.querySelector("#gfVisible").checked, isGlobal: ov.querySelector("#gfGlobal").checked };

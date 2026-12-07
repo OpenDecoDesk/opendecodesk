@@ -1936,14 +1936,20 @@ function versionSwitch_(group, pid){
 }
 
 // ---- The shop page's filter bar (2026-12) -----------------------------------------------------------------
-// Type (the shop's categories), availability (in stock / made to order), size, color, brand (the blanks'), decoration
-// (embroidered, printed… — it also narrows the designs listed) and design (a picture of each design, on a background
-// it shows up on, with a checkbox under it; several may be ticked — a product matches with ANY of them). The filters
-// combine. The bar starts folded; its status line always shows. Filtering
-// only hides cards and empty sections (never redraws them), so picked sizes, colors, uploads and the cart stay put.
-// A version-group card (versionCardsHtml_) shows when any of its versions matches. Picks last for the visit, per shop.
+// One row of dropdown buttons: Type (the shop's categories), Availability (in stock / made to order), Size, Color,
+// Brand (the blanks'), Decoration (embroidered, printed… — it also narrows the designs listed) and Designs (a picture
+// of each design on a background it shows up on, with a checkbox under it). Each button opens a checklist with live
+// counts; several choices may be ticked in one list (a product matches ANY of them) and the lists combine (ALL of
+// them). Availability is one choice. The bar starts folded; its status line always shows. Filtering only hides cards
+// and empty sections (never redraws them), so picked sizes, colors, uploads and the cart stay put. A version-group
+// card (versionCardsHtml_) shows when any of its versions matches. Picks last for the visit, per shop.
 const SF_MIN_PRODUCTS_ = 4;   // a smaller shop needs no filter (it keeps the old "jump to category" row)
-let sf_ = null;               // { orgId, type, avail, size, color, brand, deco, designs:Set, open, cats:[[key,label]], sizes:[], colors:[[key,label]], brands:[[key,label]], decos:[[key,label]], designList:[], rows:{} }
+const SF_FIELDS_ = ["type", "size", "color", "brand", "deco"];   // the multi-pick lists
+const SF_LABELS_ = { type: "Type", avail: "Availability", size: "Size", color: "Color", brand: "Brand", deco: "Decoration", design: "Designs" };
+const SF_SEARCH_AT_ = 10;     // a list longer than this gets a search box
+// { orgId, avail, pick:{type,size,color,brand,deco: Set of keys}, designs:Set, open, panel (the open list or ""),
+//   q:{field: search text}, lists:{field: [[key,label]]}, designList:[], rows:{} }
+let sf_ = null;
 // Colors and brands are matched by a key that ignores case, spaces and punctuation ("Heather Grey" = "heather-grey").
 const sfKey_ = (s) => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]/g, "");
 // The sizes a product comes in (its own price list and any color group's), or null for a one-size product.
@@ -1952,31 +1958,37 @@ function sfSizesOf_(p){
   for(const g of p.colorGroups || []) Object.assign(all, g.sizePricing || {});
   return Object.keys(all).length ? productSizes_(all) : null;
 }
+// The color a finished-stock combination key (stockVariantKey_: JSON [color, picks]) is in; "" when it names none.
+function sfVariantColor_(key){ try { const k = JSON.parse(key); return Array.isArray(k) ? String(k[0] || "") : ""; } catch(e) { return ""; } }
 // The sizes with anything on hand — finished pieces (stock / stockVariants) or blanks ready to decorate (blankStock),
 // the same counts readyBadgeHtml_ shows; "" for a one-size product. null = always available (sold as files).
-// With a color picked, a product with garment colors counts only that color's blanks (its blankStock is keyed by color).
-function sfStockSizes_(p, color){
+// `colors` (a Set of color keys, may be empty): count only stock in one of those colors. Finished pieces of a product
+// with choices are kept by color (stockVariants), and its blanks too (blankStock by color); a plain product is one
+// color (its stock and blanks are under "", which stands for that color).
+function sfStockSizes_(p, colors){
   if(p.digital) return null;
-  const s = new Set();
+  const s = new Set(), some = colors && colors.size;
   const add = (m) => { for(const k of Object.keys(m || {})) if(Number(m[k]) > 0) s.add(k); };
-  add(p.stock);
-  for(const v of Object.values(p.stockVariants || {})) add(v);
-  for(const [c, v] of Object.entries(p.blankStock || {})) if(!color || !c || sfKey_(c) === color) add(v);
+  const want = (c) => !some || !c || colors.has(sfKey_(c));
+  if(!p.configurable || !some) add(p.stock);
+  for(const [k, v] of Object.entries(p.stockVariants || {})) if(want(sfVariantColor_(k))) add(v);
+  for(const [c, v] of Object.entries(p.blankStock || {})) if(want(c)) add(v);
   return s;
 }
-// In stock — in the picked size when a size is picked and the product comes in sizes (and in the picked color).
-function sfInStock_(p, size, color){
-  const s = sfStockSizes_(p, color);
+// In stock — in one of the picked sizes when sizes are picked and the product comes in sizes (and in a picked color).
+function sfInStock_(p, sizes, colors){
+  const s = sfStockSizes_(p, colors);
   if(!s) return true;
-  return size && sfSizesOf_(p) ? s.has(size) : s.size > 0;
+  return sizes && sizes.size && sfSizesOf_(p) ? [...sizes].some(z => s.has(z)) : s.size > 0;
 }
-// The designs on a product: { key → {name, full, thumb, type} }. Its decorations name them (with a picture when it's a
-// graphic); a product with choices can be made with any graphic its locations offer. `type` is the decoration type.
+// The designs on a product: { key → {name, full, thumb, type, showOn} }. Its decorations name them (with a picture
+// when it's a graphic); a product with choices can be made with any graphic its locations offer. `type` is the
+// decoration type; `showOn` the owner's background for the picture ("light" / "dark", "" = work it out).
 function sfDesignsOf_(p, org){
   const out = new Map();
   for(const d of p.decorations || []){
     if(!d.design || (d.type && !decorationOn_(d.type))) continue;
-    if(!out.has(d.design)) out.set(d.design, { name: d.name, full: d.imageUrl || "", thumb: d.thumbUrl || "", type: d.type || "" });
+    if(!out.has(d.design)) out.set(d.design, { name: d.name, full: d.imageUrl || "", thumb: d.thumbUrl || "", type: d.type || "", showOn: d.showOn || "" });
   }
   if(p.configurable){
     const byId = {}; cfgGraphics_(org).forEach(g => { byId[g.id] = g; });
@@ -1985,7 +1997,7 @@ function sfDesignsOf_(p, org){
       // A graphic's decoration type, as the server works it out (graphicDecoration): embroidery, else its print type.
       const type = g ? (g.kind === "embroidery" ? "embroidery" : g.decoration && g.decoration !== "embroidery" ? g.decoration : "dtf") : "";
       if(g && decorationOn_(type) && !out.has("g" + g.id))
-        out.set("g" + g.id, { name: g.name, full: g.imageUrl || g.thumbUrl || "", thumb: g.thumbUrl || "", type });
+        out.set("g" + g.id, { name: g.name, full: g.imageUrl || g.thumbUrl || "", thumb: g.thumbUrl || "", type, showOn: g.showOn || "" });
     }
   }
   return out;
@@ -2001,16 +2013,22 @@ function sfDecosOf_(p, org){
   if(p.decorationType && decorationOn_(p.decorationType)) out.add(p.decorationType);
   return out;
 }
+// Does a product pass the filter? `o` swaps in other picks (for the counts): { avail } or { [field]: Set }.
 function sfMatch_(p, o){
-  const st = Object.assign({}, sf_, o || {});
-  if(st.type !== "all" && p.type !== st.type) return false;
+  const st = Object.assign({ avail: sf_.avail }, sf_.pick, { designs: sf_.designs }, o || {});
+  const any = (set, list) => !set.size || list.some(v => set.has(v));
+  if(!any(st.type, [p.type])) return false;
   const sizes = sfSizesOf_(p);
-  if(st.size !== "all" && sizes && !sizes.includes(st.size)) return false;
-  const color = st.color === "all" ? "" : st.color;
-  if(color && !sfColorsOf_(p).some(c => sfKey_(c) === color)) return false;
-  if(st.brand !== "all" && !(p.brands || []).some(b => sfKey_(b) === st.brand)) return false;
-  if(st.deco !== "all" && !sfDecosOf_(p, currentOrg).has(st.deco)) return false;
-  if(st.avail !== "all" && (st.avail === "stock") !== sfInStock_(p, st.size === "all" ? "" : st.size, p.configurable ? color : "")) return false;
+  if(sizes && !any(st.size, sizes)) return false;
+  const colors = sfColorsOf_(p).map(sfKey_);
+  if(!any(st.color, colors)) return false;
+  if(!any(st.brand, (p.brands || []).map(sfKey_))) return false;
+  if(!any(st.deco, [...sfDecosOf_(p, currentOrg)])) return false;
+  if(st.avail !== "all"){
+    // A plain product is one color: the color pick doesn't narrow its stock.
+    const inColors = p.configurable ? new Set([...st.color].filter(c => colors.includes(c))) : null;
+    if((st.avail === "stock") !== sfInStock_(p, st.size, inColors)) return false;
+  }
   if(st.designs.size){ const ds = sfDesignsOf_(p, currentOrg); if(![...st.designs].some(k => ds.has(k))) return false; }
   return true;
 }
@@ -2023,8 +2041,12 @@ function sfCards_(){
   }).filter(c => c.products.length);
 }
 function sfCount_(cards, o){ return cards.filter(c => c.products.some(p => sfMatch_(p, o))).length; }
+// How many items an option of a list would show (with the other lists' picks as they are).
+const sfOptCount_ = (cards, field, k) => sfCount_(cards, { [field]: new Set([k]) });
+const sfOne_ = (set) => set.size === 1 ? [...set][0] : "";
 function sfSave_(){
-  try { sessionStorage.setItem("sf:" + sf_.orgId, JSON.stringify({ type: sf_.type, avail: sf_.avail, size: sf_.size, color: sf_.color, brand: sf_.brand, deco: sf_.deco, designs: [...sf_.designs], open: sf_.open })); } catch(e) {}
+  const pick = {}; for(const f of SF_FIELDS_) pick[f] = [...sf_.pick[f]];
+  try { sessionStorage.setItem("sf:" + sf_.orgId, JSON.stringify({ v: 2, avail: sf_.avail, pick, designs: [...sf_.designs], open: sf_.open })); } catch(e) {}
 }
 // Sets up the filter for a shop page and returns its bar's HTML ("" when the shop is too small or has nothing to filter by).
 function sfSetup_(org, orgId, activeCategories, labels){
@@ -2032,34 +2054,36 @@ function sfSetup_(org, orgId, activeCategories, labels){
   const products = org.products || [];
   if(products.length < SF_MIN_PRODUCTS_) return "";
   const sizes = new Set(), designs = new Map(), colors = new Map(), brands = new Map(), decos = new Set();
-  const named = (m, list) => { for(const v of list) if(!m.has(sfKey_(v))) m.set(sfKey_(v), v); };
+  const named = (m, list) => { for(const v of list) if(sfKey_(v) && !m.has(sfKey_(v))) m.set(sfKey_(v), v); };
   let anyStock = false, anyMade = false;
   for(const p of products){
     for(const s of sfSizesOf_(p) || []) sizes.add(s);
     for(const [k, d] of sfDesignsOf_(p, org)) if(!designs.has(k)) designs.set(k, d);
     named(colors, sfColorsOf_(p)); named(brands, p.brands || []);
     for(const t of sfDecosOf_(p, org)) decos.add(t);
-    if(sfInStock_(p, "")) anyStock = true; else anyMade = true;
+    if(sfInStock_(p)) anyStock = true; else anyMade = true;
   }
   const byName = (a, b) => a[1].localeCompare(b[1]);
+  const lists = {
+    type: activeCategories.map(t => [t, labels[t] || t]),
+    size: productSizes_(Object.fromEntries([...sizes].map(s => [s, 1]))).map(s => [s, s]),
+    color: [...colors].sort(byName), brand: [...brands].sort(byName),
+    deco: Object.keys(DECORATION_MADE_LABELS_).filter(k => decos.has(k)).map(k => [k, DECORATION_MADE_LABELS_[k]]),
+  };
   // The bar starts folded (the owner's call, 2026-12); the status line under it still shows what's picked.
-  const st = { orgId, type: "all", avail: "all", size: "all", color: "all", brand: "all", deco: "all", designs: new Set(), open: false,
-    cats: activeCategories.map(t => [t, labels[t] || t]), sizes: productSizes_(Object.fromEntries([...sizes].map(s => [s, 1]))),
-    colors: [...colors].filter(([k]) => k).sort(byName), brands: [...brands].filter(([k]) => k).sort(byName),
-    decos: Object.keys(DECORATION_MADE_LABELS_).filter(k => decos.has(k)).map(k => [k, DECORATION_MADE_LABELS_[k]]),
+  const st = { orgId, avail: "all", pick: {}, designs: new Set(), open: false, panel: "", q: {}, lists,
     designList: [...designs].map(([key, d]) => Object.assign({ key }, d)).sort((a, b) => a.name.localeCompare(b.name)) };
-  st.rows = { type: st.cats.length > 1, avail: anyStock && anyMade, size: st.sizes.length > 1, color: st.colors.length > 1,
-    brand: st.brands.length > 1, deco: st.decos.length > 1, design: st.designList.length > 1 };
+  for(const f of SF_FIELDS_) st.pick[f] = new Set();
+  st.rows = { avail: anyStock && anyMade, design: st.designList.length > 1 };
+  for(const f of SF_FIELDS_) st.rows[f] = lists[f].length > 1;
   if(!Object.values(st.rows).some(Boolean)) return "";
   try {
     const saved = JSON.parse(sessionStorage.getItem("sf:" + orgId) || "null");
     if(saved){
-      if(st.cats.some(c => c[0] === saved.type)) st.type = saved.type;
+      // An older visit saved one value per list ("all" or a key): read it as a list of one.
+      const was = (f) => saved.v === 2 ? (saved.pick && saved.pick[f]) || [] : saved[f] && saved[f] !== "all" ? [saved[f]] : [];
+      for(const f of SF_FIELDS_) for(const k of was(f)) if(lists[f].some(c => c[0] === k)) st.pick[f].add(k);
       if(["stock", "mto"].includes(saved.avail)) st.avail = saved.avail;
-      if(st.sizes.includes(saved.size)) st.size = saved.size;
-      if(st.colors.some(c => c[0] === saved.color)) st.color = saved.color;
-      if(st.brands.some(c => c[0] === saved.brand)) st.brand = saved.brand;
-      if(st.decos.some(c => c[0] === saved.deco)) st.deco = saved.deco;
       for(const k of saved.designs || []) if(designs.has(k)) st.designs.add(k);
       if(typeof saved.open === "boolean") st.open = saved.open;
     }
@@ -2068,39 +2092,72 @@ function sfSetup_(org, orgId, activeCategories, labels){
   return `
     <section class="shop-filter${st.open ? "" : " sf-closed"}" id="shopFilter" aria-label="Filter products">
       <button type="button" class="sf-toggle" id="sfToggle" data-action="sf-toggle" aria-expanded="${st.open}" aria-controls="sfRows"><span class="sf-car" aria-hidden="true">&#9662;</span> Filters</button>
-      <div class="sf-rows" id="sfRows"${st.open ? "" : " hidden"}></div>
+      <div class="sf-bar" id="sfRows"${st.open ? "" : " hidden"}></div>
       <div class="sf-status" id="sfStatus" aria-live="polite"></div>
     </section>
     <div class="sf-empty" id="sfEmpty" hidden>No items match all of these filters.<br><button type="button" class="sf-pill" data-action="sf-clear">Clear all filters</button></div>`;
 }
-// Draws the choice rows (their counts follow the other picks) and the status line, then hides what doesn't match.
+// The options a list shows. With "In stock" picked, colors and brands with nothing on hand are left out (a ticked one stays).
+function sfShownOpts_(cards, f){
+  return sf_.lists[f].map(([k, l]) => [k, l, sfOptCount_(cards, f, k)])
+    .filter(([k, , n]) => n > 0 || sf_.pick[f].has(k) || !(sf_.avail === "stock" && (f === "color" || f === "brand")));
+}
+// One dropdown's panel: its checklist (radios for Availability, the picture strip for Designs), then Clear / Done.
+function sfPanelHtml_(cards, f){
+  const lab = SF_LABELS_[f];
+  let body;
+  if(f === "avail"){
+    body = `<div class="sf-opts" role="radiogroup" aria-label="${lab}">${[["all", "All"], ["stock", "In stock"], ["mto", "Made to order"]].map(([k, l]) => {
+      const n = sfCount_(cards, { avail: k });
+      return `<label class="sf-opt${n ? "" : " sf-zero"}"><input type="radio" name="sfAvail" data-sf-avail="${k}"${sf_.avail === k ? " checked" : ""}> <span>${l}</span><span class="sf-n">${n}</span></label>`;
+    }).join("")}</div>`;
+  } else if(f === "design"){
+    // The designs listed follow the Decoration pick (embroidered designs only, say).
+    const shown = sf_.designList.filter(d => !sf_.pick.deco.size || sf_.pick.deco.has(d.type));
+    body = shown.length ? `<div class="sf-designs" role="group" aria-label="Designs">${shown.map(d => {
+      const on = sf_.designs.has(d.key), bg = d.showOn || d.bg;
+      // The picture sits on a background it shows up on (the owner's pick, else sfContrast_ works it out).
+      const pic = d.full
+        ? `<a class="zoom-link sf-zoom${bg ? " sf-bg-" + bg : ""}" href="${escapeHtml(d.full)}" data-sf-design="${escapeHtml(d.key)}"${bg ? ` data-lb-bg="${bg}"` : ""} title="View larger"><img src="${escapeHtml(d.thumb || thumbUrl(d.full))}" alt="${escapeHtml(d.name)} — click to view full size" loading="lazy"></a>`
+        : `<span class="sf-noimg" aria-hidden="true">${escapeHtml(d.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase())}</span>`;
+      return `<div class="sf-design${on ? " sf-on" : ""}">${pic}<label><input type="checkbox" data-sf-design="${escapeHtml(d.key)}"${on ? " checked" : ""}> ${escapeHtml(d.name)}</label></div>`;
+    }).join("")}</div>` : `<p class="sf-none">No designs for this decoration.</p>`;
+  } else {
+    const opts = sfShownOpts_(cards, f), q = sf_.q[f] || "";
+    const search = sf_.lists[f].length > SF_SEARCH_AT_
+      ? `<input type="search" class="sf-search" data-sf-search="${f}" placeholder="Search ${lab.toLowerCase()}s" aria-label="Search ${lab.toLowerCase()}s" value="${escapeHtml(q)}">` : "";
+    body = search + `<div class="sf-opts${f === "size" ? " sf-grid" : ""}" role="group" aria-label="${lab}">${opts.map(([k, l, n]) =>
+      `<label class="sf-opt${n ? "" : " sf-zero"}"${q && !l.toLowerCase().includes(q.toLowerCase()) ? " hidden" : ""}><input type="checkbox" data-sf-pick="${f}" value="${escapeHtml(k)}"${sf_.pick[f].has(k) ? " checked" : ""}> <span>${escapeHtml(l)}</span><span class="sf-n">${n}</span></label>`
+    ).join("") || `<p class="sf-none">Nothing in stock.</p>`}</div>`;
+  }
+  const picked = f === "avail" ? sf_.avail !== "all" : f === "design" ? sf_.designs.size : sf_.pick[f].size;
+  return `<div class="sf-panel sf-panel-${f}" id="sfPanel-${f}" role="dialog" aria-label="${lab}">${body}
+    <div class="sf-pfoot">${picked ? `<button type="button" class="sf-clear" data-action="sf-fclear" data-v="${f}">Clear</button>` : "<span></span>"}<button type="button" class="sf-done" data-action="sf-close">Done</button></div></div>`;
+}
+// What a dropdown's button says: "Color", "Color: Navy", "Color: Navy +2".
+function sfBtnValue_(f){
+  if(f === "avail") return sf_.avail === "stock" ? "In stock" : sf_.avail === "mto" ? "Made to order" : "";
+  const keys = f === "design" ? [...sf_.designs] : [...sf_.pick[f]];
+  if(!keys.length) return "";
+  const name = f === "design" ? ((sf_.designList.find(d => d.key === keys[0]) || {}).name || "") : ((sf_.lists[f].find(c => c[0] === keys[0]) || [0, keys[0]])[1]);
+  return name + (keys.length > 1 ? " +" + (keys.length - 1) : "");
+}
+// Draws the dropdown bar (the open list's counts follow the other picks) and the status line, then hides what doesn't match.
 function sfDraw_(){
   if(!sf_ || !document.getElementById("shopFilter")) return;
   const cards = sfCards_();
-  const pill = (action, v, label, on, n) => `<button type="button" class="sf-pill" data-action="${action}" data-v="${escapeHtml(v)}" aria-pressed="${on}">${escapeHtml(label)}<span class="sf-n">${n}</span></button>`;
-  const row = (id, label, inner, extra) => `<div class="sf-row"><div class="sf-label" id="${id}">${label}${extra || ""}</div>${inner}</div>`;
-  let html = "";
-  if(sf_.rows.type) html += row("sfLt", "Type", `<div class="sf-pills" role="group" aria-labelledby="sfLt">${[["all", "All"]].concat(sf_.cats).map(([k, l]) => pill("sf-type", k, l, sf_.type === k, sfCount_(cards, { type: k }))).join("")}</div>`);
-  if(sf_.rows.avail) html += row("sfLa", "Availability", `<div class="sf-pills" role="group" aria-labelledby="sfLa">${[["all", "All"], ["stock", "In stock"], ["mto", "Made to order"]].map(([k, l]) => pill("sf-avail", k, l, sf_.avail === k, sfCount_(cards, { avail: k }))).join("")}</div>`);
-  if(sf_.rows.size) html += row("sfLs", "Size", `<div class="sf-pills" role="group" aria-labelledby="sfLs">${["all"].concat(sf_.sizes).map(s => pill("sf-size", s, s === "all" ? "All" : s, sf_.size === s, sfCount_(cards, { size: s }))).join("")}</div>`);
-  const pills = (id, label, action, list, cur, field) => row(id, label, `<div class="sf-pills" role="group" aria-labelledby="${id}">${[["all", "All"]].concat(list).map(([k, l]) => pill(action, k, l, cur === k, sfCount_(cards, { [field]: k }))).join("")}</div>`);
-  if(sf_.rows.color) html += pills("sfLc", "Color", "sf-color", sf_.colors, sf_.color, "color");
-  if(sf_.rows.brand) html += pills("sfLb", "Brand", "sf-brand", sf_.brands, sf_.brand, "brand");
-  if(sf_.rows.deco) html += pills("sfLk", "Decoration", "sf-deco", sf_.decos, sf_.deco, "deco");
-  // The designs listed follow the Decoration pick (embroidered designs only, say).
-  const shownDesigns = sf_.designList.filter(d => sf_.deco === "all" || d.type === sf_.deco);
-  if(sf_.rows.design && shownDesigns.length) html += row("sfLd", "Design", `<div class="sf-designs" role="group" aria-labelledby="sfLd">${shownDesigns.map(d => {
-      const on = sf_.designs.has(d.key);
-      // The picture sits on a background it shows up on (sfContrast_ picks dark for a light design once it loads).
-      const pic = d.full
-        ? `<a class="zoom-link sf-zoom${d.bg ? " sf-bg-" + d.bg : ""}" href="${escapeHtml(d.full)}" data-sf-design="${escapeHtml(d.key)}"${d.bg ? ` data-lb-bg="${d.bg}"` : ""} title="View larger"><img src="${escapeHtml(d.thumb || thumbUrl(d.full))}" alt="${escapeHtml(d.name)} — click to view full size" loading="lazy" data-sf-contrast="${escapeHtml(d.key)}"></a>`
-        : `<span class="sf-noimg" aria-hidden="true">${escapeHtml(d.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase())}</span>`;
-      return `<div class="sf-design${on ? " sf-on" : ""}">${pic}<label><input type="checkbox" data-sf-design="${escapeHtml(d.key)}"${on ? " checked" : ""}> ${escapeHtml(d.name)}</label></div>`;
-    }).join("")}</div>`, `<span class="sf-hint">pick one or more</span>`);
-  document.getElementById("sfRows").innerHTML = html;
-  for(const img of document.querySelectorAll("#sfRows img[data-sf-contrast]")){
-    if(img.complete && img.naturalWidth) sfContrast_(img); else img.addEventListener("load", () => sfContrast_(img), { once: true });
-  }
+  const order = ["type", "avail", "size", "color", "brand", "deco", "design"].filter(f => sf_.rows[f]);
+  if(!order.includes(sf_.panel)) sf_.panel = "";
+  const bar = document.getElementById("sfRows");
+  const keep = sf_.panel && bar.querySelector(".sf-panel .sf-opts, .sf-panel .sf-designs");
+  const scroll = keep ? keep.scrollTop : 0, scrollX = keep ? keep.scrollLeft : 0;
+  bar.innerHTML = order.map(f => {
+    const open = sf_.panel === f, val = sfBtnValue_(f);
+    return `<div class="sf-dd${f === "design" ? " sf-dd-wide" : ""}${open ? " sf-dd-open" : ""}"><button type="button" class="sf-ddbtn${val ? " sf-set" : ""}" data-action="sf-open" data-v="${f}" aria-expanded="${open}" aria-controls="sfPanel-${f}">${SF_LABELS_[f]}${val ? `<span class="sf-ddval">: ${escapeHtml(val)}</span>` : ""} <span class="sf-car" aria-hidden="true">&#9662;</span></button>${open ? sfPanelHtml_(cards, f) : ""}</div>`;
+  }).join("");
+  const now = sf_.panel && bar.querySelector(".sf-panel .sf-opts, .sf-panel .sf-designs");
+  if(now){ now.scrollTop = scroll; now.scrollLeft = scrollX; }
+  for(const img of bar.querySelectorAll(".sf-zoom img")) sfContrast_(img);
   // Hide what doesn't match; a section with nothing left goes too (the gift card section always stays).
   let shown = 0;
   for(const c of cards){
@@ -2111,110 +2168,176 @@ function sfDraw_(){
   for(const sec of document.querySelectorAll("#catalogArea .cat-section:not(.gift-tile-section)"))
     sec.hidden = !sec.querySelector(".product:not([hidden])") && !sec.querySelector(".gift-tile");
   const chips = [];
-  if(sf_.type !== "all") chips.push(["type", (sf_.cats.find(c => c[0] === sf_.type) || [0, sf_.type])[1]]);
-  if(sf_.avail !== "all") chips.push(["avail", sf_.avail === "stock" ? "In stock" : "Made to order"]);
-  if(sf_.size !== "all") chips.push(["size", "Size " + sf_.size]);
-  const labelOf = (list, k) => (list.find(c => c[0] === k) || [0, k])[1];
-  if(sf_.color !== "all") chips.push(["color", labelOf(sf_.colors, sf_.color)]);
-  if(sf_.brand !== "all") chips.push(["brand", labelOf(sf_.brands, sf_.brand)]);
-  if(sf_.deco !== "all") chips.push(["deco", labelOf(sf_.decos, sf_.deco)]);
+  for(const f of SF_FIELDS_) for(const k of sf_.pick[f]) chips.push([f + ":" + k, (f === "size" ? "Size " : "") + (sf_.lists[f].find(c => c[0] === k) || [0, k])[1]]);
+  if(sf_.avail !== "all") chips.splice(sf_.pick.type.size, 0, ["avail", sf_.avail === "stock" ? "In stock" : "Made to order"]);
   for(const k of sf_.designs){ const d = sf_.designList.find(x => x.key === k); if(d) chips.push(["design:" + k, d.name]); }
   document.getElementById("sfStatus").innerHTML = `<span>Showing <b>${shown}</b> of ${cards.length} items</span>` +
     chips.map(([k, l]) => `<span class="sf-chip">${escapeHtml(l)}<button type="button" data-action="sf-drop" data-v="${escapeHtml(k)}" aria-label="Remove ${escapeHtml(l)}">&times;</button></span>`).join("") +
     (chips.length ? `<button type="button" class="sf-clear" data-action="sf-clear">Clear all</button>` : "");
   const empty = document.getElementById("sfEmpty"); if(empty) empty.hidden = shown > 0;
 }
-// With a size picked, a sized card says whether that size is on hand (and, if not, which sizes are).
+// With one size picked, a sized card says whether that size is on hand (and, if not, which sizes are).
 function sfCardNote_(c, shown){
   let note = c.card.querySelector(".sf-note");
   const p = c.products.find(x => x.id === c.active) || c.products[0];
-  const sizes = sfSizesOf_(p), stock = sfStockSizes_(p, p.configurable && sf_.color !== "all" ? sf_.color : "");
+  const size = sfOne_(sf_.pick.size), color = sfOne_(sf_.pick.color);
+  const sizes = sfSizesOf_(p), stock = sfStockSizes_(p, p.configurable && color ? new Set([color]) : null);
   let text = "";
-  if(shown && sf_.size !== "all" && sizes && sizes.includes(sf_.size) && stock){
-    if(stock.has(sf_.size)) text = "In stock in " + sf_.size;
-    else { const have = sizes.filter(s => stock.has(s)); text = "Made to order in " + sf_.size + (have.length ? " · in stock in " + have.join(", ") : ""); }
+  if(shown && size && sizes && sizes.includes(size) && stock){
+    if(stock.has(size)) text = "In stock in " + size;
+    else { const have = sizes.filter(s => stock.has(s)); text = "Made to order in " + size + (have.length ? " · in stock in " + have.join(", ") : ""); }
   }
   if(!text){ if(note) note.remove(); return; }
   if(!note){ note = document.createElement("div"); note.className = "sf-note"; const msg = c.card.querySelector(".card-msg"); c.card.insertBefore(note, msg); }
   note.textContent = text;
 }
-// A size pick also sets each shown card's own size menu to it, and a color pick each card's garment color (the card's
-// price, picture and stock badge follow).
+// One size picked also sets each shown card's own size menu to it, and one color each card's garment color (the
+// card's price, picture and stock badge follow).
 function sfPresetSizes_(){
-  if(!sf_ || (sf_.size === "all" && sf_.color === "all")) return;
+  const size = sf_ ? sfOne_(sf_.pick.size) : "", color = sf_ ? sfOne_(sf_.pick.color) : "";
+  if(!size && !color) return;
   for(const c of sfCards_()){
     if(c.card.hidden) continue;
     const el = document.getElementById("size-" + c.active);
-    if(sf_.size !== "all" && el && el.value !== sf_.size && [...el.options].some(o => o.value === sf_.size)){ el.value = sf_.size; el.dispatchEvent(new Event("change", { bubbles: true })); }
-    if(sf_.color !== "all"){
-      const sw = [...document.querySelectorAll("#gcolorwrap-" + c.active + " .cfg-swatch")].find(b => sfKey_(b.dataset.color) === sf_.color);
+    if(size && el && el.value !== size && [...el.options].some(o => o.value === size)){ el.value = size; el.dispatchEvent(new Event("change", { bubbles: true })); }
+    if(color){
+      const sw = [...document.querySelectorAll("#gcolorwrap-" + c.active + " .cfg-swatch")].find(b => sfKey_(b.dataset.color) === color);
       if(sw && !sw.classList.contains("sel")) cfgPickColor_(c.active, sw);
     }
   }
 }
-// A design picture on a background it shows up on: its visible pixels' average lightness decides — a light (white)
-// design goes on dark, a dark one on light. A picture from another site can't be read (the canvas is tainted): it gets
-// the half-light, half-dark background, so either kind still shows. Remembered per design for the next redraw.
-function sfContrast_(img){
-  const d = sf_ && sf_.designList.find(x => x.key === img.dataset.sfContrast);
-  if(!d) return;
-  if(!d.bg){
-    try {
-      const n = 24, cv = document.createElement("canvas"); cv.width = cv.height = n;
-      const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0, n, n);
-      const px = cx.getImageData(0, 0, n, n).data;
-      let sum = 0, cnt = 0, clear = 0;
-      for(let i = 0; i < px.length; i += 4){
-        if(px[i + 3] < 40){ clear++; continue; }
-        sum += (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255; cnt++;
-      }
-      // An opaque picture brings its own background: leave it on the usual light tile.
-      const lum = cnt ? sum / cnt : 0.5;
-      d.bg = clear >= px.length / 16 && lum > 0.6 ? "dark" : "light";
-    } catch(e) { d.bg = "split"; }
+// The tile backgrounds a design picture can sit on (index.html .sf-bg-light / .sf-bg-dark).
+const SF_LIGHT_ = [243, 244, 246], SF_DARK_ = [43, 48, 56];
+const sfLum_ = (r, g, b) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+const sfRatio_ = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+// Which background a picture's pixels (RGBA) show up best on: each visible pixel counts toward the background it
+// stands out from (contrast 3:1 or more, by how solid it is). An opaque picture brings its own background and keeps
+// the light tile. Two near-even scores (a design half light, half dark) get the half-and-half tile.
+function sfPickBg_(px){
+  const lL = sfLum_(...SF_LIGHT_), lD = sfLum_(...SF_DARK_);
+  let onLight = 0, onDark = 0, seen = 0, clear = 0;
+  for(let i = 0; i < px.length; i += 4){
+    const a = px[i + 3] / 255;
+    if(a < 0.16){ clear++; continue; }
+    const l = sfLum_(px[i], px[i + 1], px[i + 2]);
+    seen += a;
+    if(sfRatio_(l, lL) >= 3) onLight += a;
+    if(sfRatio_(l, lD) >= 3) onDark += a;
   }
-  const a = img.closest("a");
-  if(!a) return;
-  a.classList.remove("sf-bg-light", "sf-bg-dark", "sf-bg-split");
-  a.classList.add("sf-bg-" + d.bg);
-  a.dataset.lbBg = d.bg;
+  if(!seen || clear < px.length / 4 / 16) return "light";
+  const L = onLight / seen, D = onDark / seen;
+  if(Math.abs(L - D) < 0.1) return Math.max(L, D) < 0.75 ? "split" : "light";
+  return D > L ? "dark" : "light";
+}
+// Works out a design picture's background once, from the full picture (a thumbnail is a JPEG, which loses the
+// see-through parts). A picture in the shop's own image store is read through the same-site image proxy (otherwise
+// the browser won't let the page read its pixels); one it can't read gets the half-light, half-dark background.
+// The owner's own pick for the graphic (showOn) wins and needs no reading.
+const sfBgWork_ = {};
+function sfContrast_(img){
+  const a = img.closest("a"), d = sf_ && a && sf_.designList.find(x => x.key === a.dataset.sfDesign);
+  if(!d) return;
+  const apply = (bg) => {
+    for(const el of document.querySelectorAll("#sfRows a.sf-zoom")) if(el.dataset.sfDesign === d.key){
+      el.classList.remove("sf-bg-light", "sf-bg-dark", "sf-bg-split"); el.classList.add("sf-bg-" + bg); el.dataset.lbBg = bg;
+    }
+  };
+  if(d.showOn || d.bg) return apply(d.showOn || d.bg);
+  if(sfBgWork_[d.key]) return;
+  const src = /^https?:\/\//i.test(d.full) ? "/api/image-proxy?src=" + encodeURIComponent(d.full) : d.full;
+  const probe = new Image();
+  sfBgWork_[d.key] = probe;
+  probe.onload = () => {
+    try {
+      const n = 48, cv = document.createElement("canvas"); cv.width = cv.height = n;
+      const cx = cv.getContext("2d"); cx.drawImage(probe, 0, 0, n, n);
+      d.bg = sfPickBg_(cx.getImageData(0, 0, n, n).data);
+    } catch(e) { d.bg = "split"; }
+    apply(d.bg);
+  };
+  probe.onerror = () => { d.bg = "split"; apply(d.bg); };
+  probe.src = src;
+}
+function sfOpen_(f, focusBtn){
+  sf_.panel = f; sfDraw_();
+  if(!f){ const b = focusBtn && document.querySelector(`#sfRows [data-action="sf-open"][data-v="${focusBtn}"]`); if(b) b.focus(); return; }
+  const first = document.querySelector(`#sfPanel-${f} .sf-search, #sfPanel-${f} input:checked, #sfPanel-${f} input, #sfPanel-${f} button`);
+  if(first) first.focus();
 }
 function sfAction_(a, v, btn){
   if(!sf_) return;
   if(a === "sf-toggle"){
-    sf_.open = !sf_.open;
+    sf_.open = !sf_.open; if(!sf_.open) sf_.panel = "";
     document.getElementById("sfRows").hidden = !sf_.open;
     document.getElementById("shopFilter").classList.toggle("sf-closed", !sf_.open);
     btn.setAttribute("aria-expanded", String(sf_.open));
-    sfSave_(); return;
+    sfSave_(); if(sf_.open) sfDraw_(); return;
   }
-  if(a === "sf-type") sf_.type = v;
-  else if(a === "sf-avail") sf_.avail = v;
-  else if(a === "sf-size") sf_.size = v;
-  else if(a === "sf-color") sf_.color = v;
-  else if(a === "sf-brand") sf_.brand = v;
-  else if(a === "sf-deco"){
-    sf_.deco = v;
-    // A ticked design of another decoration type isn't listed any more — it's let go rather than kept out of sight.
-    if(v !== "all") for(const k of [...sf_.designs]){ const d = sf_.designList.find(x => x.key === k); if(d && d.type !== v) sf_.designs.delete(k); }
+  if(a === "sf-open") return sfOpen_(sf_.panel === v ? "" : v, v);
+  if(a === "sf-close"){ const f = sf_.panel; return sfOpen_("", f); }
+  if(a === "sf-fclear"){
+    if(v === "avail") sf_.avail = "all"; else if(v === "design") sf_.designs.clear(); else sf_.pick[v].clear();
   }
-  else if(a === "sf-drop"){ if(["type", "avail", "size", "color", "brand", "deco"].includes(v)) sf_[v] = "all"; else sf_.designs.delete(v.slice(7)); }
-  else if(a === "sf-clear"){ sf_.type = sf_.avail = sf_.size = sf_.color = sf_.brand = sf_.deco = "all"; sf_.designs.clear(); }
+  else if(a === "sf-drop"){
+    const [f, ...rest] = v.split(":"), k = rest.join(":");
+    if(f === "avail") sf_.avail = "all"; else if(f === "design") sf_.designs.delete(k); else if(sf_.pick[f]) sf_.pick[f].delete(k);
+  }
+  else if(a === "sf-clear"){ sf_.avail = "all"; for(const f of SF_FIELDS_) sf_.pick[f].clear(); sf_.designs.clear(); }
   sfSave_(); sfDraw_();
-  if(a === "sf-size" || a === "sf-color") sfPresetSizes_();
-  // The row was redrawn: keep focus on the same choice (or the bar's toggle when a chip went away).
-  const again = a === "sf-drop" || a === "sf-clear" ? document.getElementById("sfToggle")
-    : [...document.querySelectorAll("#sfRows [data-action]")].find(b => b.dataset.action === a && b.dataset.v === v);
+  // The bar was redrawn: keep focus in the open list (or on the bar's toggle when a chip went away).
+  const again = a === "sf-fclear" ? document.querySelector(`#sfPanel-${v} input`) : document.getElementById("sfToggle");
   if(again) again.focus();
-  if(typeof announceStatus === "function") announceStatus(document.getElementById("sfStatus").textContent.replace(/×/g, ""));
+  sfAnnounce_();
 }
-function sfDesignToggle_(input){
+function sfAnnounce_(){ if(typeof announceStatus === "function") announceStatus(document.getElementById("sfStatus").textContent.replace(/×/g, "")); }
+// A box ticked in a list (data-sf-pick), the Availability choice (data-sf-avail) or a design (data-sf-design).
+function sfChange_(input){
   if(!sf_) return;
-  const k = input.dataset.sfDesign;
-  if(input.checked) sf_.designs.add(k); else sf_.designs.delete(k);
+  const ds = input.dataset;
+  let refocus;
+  if(ds.sfPick){
+    const set = sf_.pick[ds.sfPick]; if(!set) return;
+    if(input.checked) set.add(input.value); else set.delete(input.value);
+    refocus = (box) => box.dataset.sfPick === ds.sfPick && box.value === input.value;
+  } else if(ds.sfAvail){
+    sf_.avail = ds.sfAvail;
+    // With "In stock" picked, a ticked color or brand that has nothing on hand is let go (it isn't listed any more).
+    if(sf_.avail === "stock"){ const cards = sfCards_(); for(const f of ["color", "brand"]) for(const k of [...sf_.pick[f]]) if(!sfOptCount_(cards, f, k)) sf_.pick[f].delete(k); }
+    refocus = (box) => box.dataset.sfAvail === ds.sfAvail;
+  } else if(ds.sfDesign){
+    const k = ds.sfDesign;
+    if(input.checked) sf_.designs.add(k); else sf_.designs.delete(k);
+    if(input.closest(".lb-overlay")){ sfSave_(); sfDraw_(); return; }
+    refocus = (box) => box.dataset.sfDesign === k;
+  } else return;
+  if(ds.sfPick === "deco"){
+    // A ticked design of a decoration type that isn't picked any more isn't listed — it's let go rather than kept out of sight.
+    if(sf_.pick.deco.size) for(const k of [...sf_.designs]){ const d = sf_.designList.find(x => x.key === k); if(d && !sf_.pick.deco.has(d.type)) sf_.designs.delete(k); }
+  }
   sfSave_(); sfDraw_();
-  if(!input.closest(".lb-overlay")){ const again = [...document.querySelectorAll("#sfRows input[data-sf-design]")].find(x => x.dataset.sfDesign === k); if(again) again.focus(); }
+  if(ds.sfPick === "size" || ds.sfPick === "color") sfPresetSizes_();
+  const again = [...document.querySelectorAll("#sfRows input")].find(refocus);
+  if(again) again.focus();
+  sfAnnounce_();
 }
+// The search box over a long list: hides the options that don't match (as you type, without redrawing).
+function sfSearch_(input){
+  if(!sf_) return;
+  const f = input.dataset.sfSearch, q = input.value.trim().toLowerCase();
+  sf_.q[f] = input.value;
+  for(const l of document.querySelectorAll(`#sfPanel-${f} .sf-opt`)) l.hidden = !!q && !l.textContent.toLowerCase().includes(q);
+}
+// Escape or a click anywhere else closes the open list.
+document.addEventListener("keydown", (e) => {
+  if(e.key !== "Escape" || !sf_ || !sf_.panel || document.querySelector(".lb-overlay")) return;
+  if(!e.target.closest || !e.target.closest("#shopFilter")) return;
+  e.preventDefault(); const f = sf_.panel; sfOpen_("", f);
+});
+document.addEventListener("click", (e) => {
+  if(!sf_ || !sf_.panel || !e.target.closest || e.target.closest(".sf-dd-open, .lb-overlay")) return;
+  sf_.panel = ""; sfDraw_();
+});
+document.addEventListener("input", (e) => { if(e.target.dataset && e.target.dataset.sfSearch) sfSearch_(e.target); });
 // The picture viewer, opened from a design picture: its caption carries the same checkbox.
 function sfViewerExtra_(link){
   const k = link && link.dataset.sfDesign;
@@ -3384,7 +3507,7 @@ document.addEventListener("click", (e)=>{
   else if(a === "dv-choose") window.dvSelectAction(btn.dataset.choice);
   else if(a === "dv-submit") window.dvSubmitResponse(btn.dataset.token);
   else if(a === "net30-confirm") net30ConfirmSubmit_();
-  else if(a === "sf-toggle" || a === "sf-type" || a === "sf-avail" || a === "sf-size" || a === "sf-color" || a === "sf-brand" || a === "sf-deco" || a === "sf-drop" || a === "sf-clear") sfAction_(a, btn.dataset.v || "", btn);
+  else if(a === "sf-toggle" || a === "sf-open" || a === "sf-close" || a === "sf-fclear" || a === "sf-drop" || a === "sf-clear") sfAction_(a, btn.dataset.v || "", btn);
 });
 
 document.addEventListener("keydown", (e)=>{
@@ -3404,8 +3527,8 @@ document.addEventListener("change", (e)=>{
     else if(ch === "dv-upload") window.handleCustVerifyUpload(e.target);
     return;
   }
-  // The filter bar's design checkboxes (and the same box in the picture viewer).
-  if(e.target.dataset && e.target.dataset.sfDesign){ sfDesignToggle_(e.target); return; }
+  // The filter bar's checklists and design boxes (and the same box in the picture viewer).
+  if(e.target.dataset && (e.target.dataset.sfDesign || e.target.dataset.sfPick || e.target.dataset.sfAvail)){ sfChange_(e.target); return; }
   // The customer's own design: a file was chosen.
   if(e.target.classList && e.target.classList.contains("cd-file")){ handleCustomDesignFile_(e.target); return; }
   // "Use my own design instead": show/hide its box.

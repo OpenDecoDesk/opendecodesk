@@ -146,22 +146,42 @@
   }
   .cat-nav-link:hover{background:var(--org-accent,var(--card-line)); color:var(--org-accent-ink,#fff);}
 
-  /* The shop page's filter bar (storefront.js sfSetup_): type, availability, size, design. Collapsible; the status line stays. */
-  .shop-filter{border:1px solid var(--card-line); border-radius:6px; padding:12px 16px 14px; margin-bottom:22px; display:grid; gap:12px; background:rgba(255,255,255,.45);}
+  /* The shop page's filter bar (storefront.js sfSetup_): a row of dropdowns (type, availability, size, color, brand,
+     decoration, designs), each a checklist. Collapsible; the status line stays. */
+  .shop-filter{border:1px solid var(--card-line); border-radius:6px; padding:8px 16px 10px; margin-bottom:22px; display:grid; gap:10px; background:rgba(255,255,255,.45);}
   .sf-toggle{justify-self:start; border:0; background:none; color:var(--ink); font-family:'Fraunces',serif; font-size:18px; font-weight:600; min-height:44px; padding:0 6px 0 0; display:inline-flex; gap:8px; align-items:center;}
   .sf-car{display:inline-block; transition:transform .15s;}
   .sf-toggle[aria-expanded="false"] .sf-car{transform:rotate(-90deg);}
-  .sf-rows{display:grid; gap:12px;}
-  .sf-rows[hidden]{display:none;}
-  .sf-row{display:grid; grid-template-columns:104px minmax(0,1fr); gap:12px; align-items:center;}
-  .sf-label{font-size:13px; font-weight:600; color:var(--ink-soft);}
-  .sf-hint{display:block; font-weight:400; font-size:12px;}
-  .sf-pills{display:flex; flex-wrap:wrap; gap:8px;}
+  .sf-bar{display:flex; flex-wrap:wrap; gap:8px; position:relative;}
+  .sf-bar[hidden]{display:none;}
+  .sf-dd{position:relative;}
+  .sf-ddbtn{min-height:40px; padding:0 14px; border-radius:999px; border:1px solid var(--card-line); background:#fff; color:var(--ink); font-size:14px; display:inline-flex; align-items:center; gap:6px; max-width:280px; white-space:nowrap;}
+  .sf-ddbtn .sf-car{font-size:11px; opacity:.7;}
+  .sf-dd-open .sf-ddbtn .sf-car{transform:rotate(180deg);}
+  .sf-ddbtn.sf-set{border-color:var(--org-accent,var(--accent)); background:var(--accent-soft); font-weight:600;}
+  .sf-ddval{overflow:hidden; text-overflow:ellipsis; font-weight:400;}
+  .sf-panel{position:absolute; z-index:30; top:calc(100% + 6px); left:0; width:280px; max-width:calc(100vw - 32px); background:#fff; color:var(--ink); border:1px solid var(--card-line); border-radius:8px; box-shadow:0 10px 28px rgba(0,0,0,.18); padding:10px; display:grid; gap:8px;}
+  .sf-dd-wide{position:static;}
+  .sf-panel-design{right:0; width:auto;}
+  .sf-search{width:100%; min-height:40px; padding:0 10px; border:1px solid var(--card-line); border-radius:6px; font-size:14px; box-sizing:border-box;}
+  .sf-opts{display:grid; gap:2px; max-height:300px; overflow-y:auto;}
+  .sf-opts.sf-grid{grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;}
+  .sf-opt{display:flex; align-items:center; gap:8px; min-height:40px; padding:0 8px; border-radius:6px; font-size:14px; cursor:pointer;}
+  .sf-opt[hidden]{display:none;}
+  .sf-opt:hover{background:var(--accent-soft);}
+  .sf-opt input{width:18px; height:18px; margin:0; flex:none; accent-color:var(--org-accent,var(--accent));}
+  .sf-opt span:first-of-type{flex:1;}
+  .sf-grid .sf-opt{border:1px solid var(--card-line); justify-content:center; padding:0 4px; gap:4px;}
+  .sf-grid .sf-opt span:first-of-type{flex:none;}
+  .sf-opt.sf-zero{opacity:.45;}
+  .sf-none{margin:6px 8px; color:var(--ink-soft); font-size:13px;}
+  .sf-pfoot{display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--card-line); padding-top:6px;}
+  .sf-pfoot .sf-clear{margin-left:0;}
+  .sf-done{min-height:40px; padding:0 16px; border-radius:999px; border:0; background:var(--org-accent,var(--accent)); color:var(--org-accent-ink,#fff); font-weight:600; font-size:14px;}
   .sf-pill{min-height:40px; padding:0 14px; border-radius:999px; border:1px solid var(--card-line); background:transparent; color:var(--ink); font-size:14px;}
-  .sf-pill[aria-pressed="true"]{background:var(--org-accent,var(--accent)); border-color:var(--org-accent,var(--accent)); color:var(--org-accent-ink,#fff);}
   .sf-n{opacity:.7; font-size:12px; margin-left:5px;}
-  .sf-designs{display:flex; gap:10px; overflow-x:auto; padding:4px 2px 6px; scroll-snap-type:x proximity;}
-  .sf-design{flex:none; width:96px; scroll-snap-align:start; border:2px solid var(--card-line); border-radius:8px; background:#fff; padding:6px 4px 2px; text-align:center;}
+  .sf-designs{display:flex; flex-wrap:wrap; gap:10px; max-height:320px; overflow-y:auto; padding:4px 2px 6px;}
+  .sf-design{flex:none; width:96px; border:2px solid var(--card-line); border-radius:8px; background:#fff; padding:6px 4px 2px; text-align:center;}
   .sf-design.sf-on{border-color:var(--org-accent,var(--accent)); background:var(--accent-soft);}
   .sf-zoom{display:block; line-height:0; cursor:zoom-in; margin:0 auto; width:72px; padding:4px; border-radius:6px; background:#f3f4f6;}
   .sf-zoom.sf-bg-light{background:#f3f4f6;}
@@ -182,8 +202,8 @@
   .sf-note{font-size:12px; color:var(--ink-soft); margin-top:6px;}
   .lb-pick{display:inline-flex; gap:8px; align-items:center; margin-left:12px; min-height:44px; cursor:pointer;}
   .lb-pick input{width:20px; height:20px;}
-  .sf-toggle:focus-visible,.sf-pill:focus-visible,.sf-zoom:focus-visible,.sf-clear:focus-visible,.sf-chip button:focus-visible{outline:3px solid var(--org-accent,var(--accent)); outline-offset:2px;}
-  @media(max-width:600px){ .sf-row{grid-template-columns:1fr; gap:6px;} .sf-clear{margin-left:0;} }
+  .sf-toggle:focus-visible,.sf-pill:focus-visible,.sf-ddbtn:focus-visible,.sf-done:focus-visible,.sf-zoom:focus-visible,.sf-clear:focus-visible,.sf-chip button:focus-visible{outline:3px solid var(--org-accent,var(--accent)); outline-offset:2px;}
+  @media(max-width:600px){ .sf-bar{display:grid; grid-template-columns:1fr 1fr;} .sf-bar[hidden]{display:none;} .sf-dd{position:static;} .sf-ddbtn{width:100%; max-width:none; justify-content:space-between;} .sf-panel{left:0; right:0; width:auto; max-width:none;} .sf-clear{margin-left:0;} }
   @media(prefers-reduced-motion:reduce){ .sf-car{transition:none;} }
 
   .cat-section{margin-bottom:8px;}

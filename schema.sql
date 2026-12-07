@@ -1851,7 +1851,9 @@ CREATE TABLE IF NOT EXISTS graphics (
   -- migrations/0078: every shop can use it (its design must be global too).
   isGlobal                 INTEGER NOT NULL DEFAULT 0 CHECK (isGlobal IN (0, 1)),
   -- migrations/0118: what prints a transfer graphic; '' = DTF (and an embroidery graphic keeps '').
-  decoration               TEXT NOT NULL DEFAULT '' CHECK (decoration IN ('', 'dtf', 'screenprint', 'vinyl', 'dtg', 'sublimation'))
+  decoration               TEXT NOT NULL DEFAULT '' CHECK (decoration IN ('', 'dtf', 'screenprint', 'vinyl', 'dtg', 'sublimation')),
+  -- migrations/0130: the background its picture is shown on in the shop page's design filter; '' = worked out.
+  showOn                   TEXT NOT NULL DEFAULT '' CHECK (showOn IN ('', 'light', 'dark'))
 );
 CREATE INDEX IF NOT EXISTS idx_graphics_org ON graphics(orgId);
 

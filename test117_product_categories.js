@@ -181,8 +181,9 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
   console.log("the shop's answer lists only the categories it uses, in the managed order:", sent.catalog.categories.map(c => c.key).join() === "shirt,t-shirt,cap,patch");
   const heads = [...doc.querySelectorAll(".cat-heading")].map(h => h.textContent.trim());
   console.log("the page has a section per category, under its heading, in that order:", heads.join("|") === "Shirts|T Shirts|Caps|Patches");
-  // A shop this size gets the filter bar (test520) in place of the jump links: its Type row lists the same categories.
-  console.log("the filter's Type choices match:", [...doc.querySelectorAll('#sfRows [data-action="sf-type"]')].map(b => b.dataset.v + "=" + b.firstChild.textContent.trim()).join("|") === "all=All|shirt=Shirts|t-shirt=T Shirts|cap=Caps|patch=Patches");
+  // A shop this size gets the filter bar (test520) in place of the jump links: its Type list names the same categories.
+  doc.getElementById("sfToggle").click(); doc.querySelector('#sfRows [data-action="sf-open"][data-v="type"]').click();
+  console.log("the filter's Type choices match:", [...doc.querySelectorAll('#sfPanel-type input[data-sf-pick="type"]')].map(b => b.value + "=" + b.nextElementSibling.textContent.trim()).join("|") === "shirt=Shirts|t-shirt=T Shirts|cap=Caps|patch=Patches");
   const card = (name) => [...doc.querySelectorAll(".product")].find(p => p.textContent.includes(name));
   console.log("a flat-priced Patch shows its price and 'One size fits all' (no size list):", /\$5\.00/.test(card("Club Patch").textContent) && /One size fits all/.test(card("Club Patch").textContent) && !card("Club Patch").querySelector("select[id^='size-']"));
   console.log("a T Shirt priced by size shows its sizes:", [...card("Polo 2").querySelectorAll("select[id^='size-'] option")].map(o => o.value).join() === "S,M");

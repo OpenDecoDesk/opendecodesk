@@ -16583,8 +16583,12 @@ function renderProductListTable(orgId, products){
       aria-label="Move ${escapeHtml(p.name)} ${dir < 0 ? "up" : "down"}" title="Move ${dir < 0 ? "up" : "down"}"
       style="padding:2px 9px;font-size:13px;line-height:1.2;${off ? "opacity:.35;cursor:default;" : ""}">${dir < 0 ? "&uarr;" : "&darr;"}</button>`;
   // A unit's first product carries the unit's ↑ ↓; its other versions are listed under it, indented.
+  // Ticking products (2026-12) opens the bar above the list: Apply a design… to all of them at once (showApplyDesign_).
+  const canPick = adminCan_("catalog.products", "edit");
+  const picks = prodPicks_(orgId);
   const row = (p, i, list, k = 0) => `
     <tr data-product-row="${escapeHtml(p.productId)}"${p.visible ? "" : ' style="opacity:.6;"'}${k ? ' class="prod-version-row"' : ""}>
+      ${canPick ? `<td data-label="Pick"><input type="checkbox" class="prod-pick" data-product="${escapeHtml(p.productId)}" aria-label="Pick ${escapeHtml(p.name)}${p.versionLabel ? " (" + escapeHtml(p.versionLabel) + ")" : ""}"${picks.has(p.productId) ? " checked" : ""} style="width:18px;height:18px;"></td>` : ""}
       <td data-label="Order" style="white-space:nowrap;">${k ? "" : `${arrow(p, -1, !productCanMove_(list, i, -1))} ${arrow(p, 1, !productCanMove_(list, i, 1))}`}</td>
       <td data-label="ID">${escapeHtml(p.productId)}</td>
       <td data-label="Name" class="stack-title">${k ? `<span style="color:var(--ink-soft);">↳ </span>` : ""}<button type="button" class="list-name-link" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_" title="Edit this product">${escapeHtml(p.name)}</button>${p.versionGroup && p.versionLabel ? ` <span class="prod-version-label" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· ${escapeHtml(p.versionLabel)}</span>` : ""}<span class="prod-issue-badge" data-product="${escapeHtml(p.productId)}"></span>
@@ -16605,8 +16609,8 @@ function renderProductListTable(orgId, products){
       <h3 class="admin-h3 prod-cat-heading" data-category="${escapeHtml(g.key)}">${escapeHtml(g.label)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${g.products.length})</span></h3>
       <div class="admin-table-wrap" style="max-height:none;">
         <table class="admin-table stack-mobile prod-cat-table" data-category="${escapeHtml(g.key)}" style="table-layout:fixed;width:100%;">
-          <colgroup><col style="width:92px"><col style="width:17%"><col><col style="width:15%"><col style="width:11%"><col style="width:150px"></colgroup>
-          <thead><tr><th>Order</th><th>ID</th><th>Name</th><th>Price</th><th>Visibility</th><th>Actions</th></tr></thead>
+          <colgroup>${canPick ? `<col style="width:40px">` : ""}<col style="width:92px"><col style="width:17%"><col><col style="width:15%"><col style="width:11%"><col style="width:150px"></colgroup>
+          <thead><tr>${canPick ? `<th><input type="checkbox" class="prod-pick-all" data-category="${escapeHtml(g.key)}" aria-label="Pick every ${escapeHtml(g.label)} product" style="width:18px;height:18px;"></th>` : ""}<th>Order</th><th>ID</th><th>Name</th><th>Price</th><th>Visibility</th><th>Actions</th></tr></thead>
           <tbody>${g.units.map((u, i) => u.members.map((p, k) => row(p, i, g.units, k)).join("")).join("")}</tbody>
         </table>
       </div>
@@ -16631,6 +16635,10 @@ function renderProductListTable(orgId, products){
       <div class="admin-note" style="margin-bottom:4px;">${adminDesktop_() ? "Listed" : "Listed the way the shop's page shows them:"} a section per category, then the products in this order. Use &uarr; &darr; to rearrange a section; the sections' own order and headings are in Product categories ${manageCategoriesBtn_(`data-org="${escapeHtml(orgId)}" data-after="productListCategoriesChanged_"`)} ${adminDesktop_() ? "Hidden products are listed last in their section." : "Hidden products aren't shown to customers, and are listed last in their section."}</div>
       <div class="list-search-bar">${listSearchHtml_("prodQ", "Name, ID or category", pq)}</div>
       ${listSearchCountHtml_("prodQ")}
+      ${canPick ? `<div id="prodBulkBar" class="admin-note" role="region" aria-label="Picked products" hidden style="position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border:1px solid var(--card-line,#ddd);border-radius:8px;padding:8px 10px;margin:6px 0;">
+        <span id="prodBulkCount" aria-live="polite"></span>
+        <button type="button" class="admin-btn" id="prodApplyDesignBtn" data-need="catalog.products:edit">Apply a design&hellip;</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="prodPickClear">Clear</button></div>` : ""}
       ${sections}
       ${listSearchEmptyHtml_("prodQ")}
     `}
@@ -16653,6 +16661,7 @@ function renderProductListTable(orgId, products){
     listSearchWire_(document.getElementById("prodQ"), filter);
   }
   loadPublishStates_();
+  if (canPick && products.length) prodPickWire_(panel, orgId, products);
   panel.querySelector("#prodCopyBtn").onclick = () => showCopyProductsModal_(orgId);
   { const btn = panel.querySelector("#prodImportCsvBtn"), fileEl = panel.querySelector("#prodImportCsvFile");
     btn.onclick = () => fileEl.click();
@@ -16687,6 +16696,135 @@ function renderProductListTable(orgId, products){
       if (badge) badge.innerHTML = issueBadge_(list.length, [list], "Something is missing — see below");
     });
   });
+}
+
+// The products ticked on a shop's Products list, kept while the list is redrawn (a move, Hide / Show, after Apply).
+function prodPicks_(orgId){
+  const p = window._prodPicks_;
+  if (!p || p.orgId !== orgId) window._prodPicks_ = { orgId, ids: new Set() };
+  return window._prodPicks_.ids;
+}
+function prodPickWire_(panel, orgId, products){
+  const picks = prodPicks_(orgId);
+  // A product deleted since it was ticked is let go.
+  for (const id of [...picks]) if (!products.some(p => p.productId === id)) picks.delete(id);
+  const boxes = () => [...panel.querySelectorAll("input.prod-pick")];
+  const draw = () => {
+    const bar = panel.querySelector("#prodBulkBar");
+    if (!bar) return;
+    bar.hidden = !picks.size; bar.style.display = picks.size ? "flex" : "none";
+    panel.querySelector("#prodBulkCount").innerHTML = `<b>${picks.size}</b> product${picks.size === 1 ? "" : "s"} picked`;
+    panel.querySelectorAll("input.prod-pick-all").forEach(all => {
+      const mine = boxes().filter(b => b.closest("section") === all.closest("section") && !b.closest("tr").hidden);
+      const on = mine.filter(b => b.checked).length;
+      all.checked = !!mine.length && on === mine.length; all.indeterminate = on > 0 && on < mine.length;
+    });
+  };
+  panel.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.classList.contains("prod-pick")) { if (t.checked) picks.add(t.dataset.product); else picks.delete(t.dataset.product); draw(); }
+    else if (t.classList.contains("prod-pick-all")) {
+      // Every product the section shows (the Search box may hide some) — ticked or unticked together.
+      for (const b of boxes()) if (b.closest("section") === t.closest("section") && !b.closest("tr").hidden) {
+        b.checked = t.checked; if (t.checked) picks.add(b.dataset.product); else picks.delete(b.dataset.product);
+      }
+      draw();
+    }
+  });
+  const clear = panel.querySelector("#prodPickClear");
+  if (clear) clear.onclick = () => { picks.clear(); boxes().forEach(b => { b.checked = false; }); draw(); };
+  const apply = panel.querySelector("#prodApplyDesignBtn");
+  if (apply) apply.onclick = () => showApplyDesign_(orgId, [...picks]);
+  draw();
+}
+// Products → Apply a design…: one design onto every picked product (orders.js applyDesignToProducts) — a printed
+// transfer or an embroidered graphic (for pictures) at a location, or (Production on) an embroidery design at a
+// placement; added to what each has, or in place of that kind. A product that can't take it is listed with the reason.
+async function showApplyDesign_(orgId, productIds){
+  if (!productIds.length) return;
+  const all = ((window._adminProductRegistry || {})[orgId]) || [];
+  const names = productIds.map(id => (all.find(p => p.productId === id) || {}).name || id);
+  const { ov, close, markClean } = inventoryModal_(`Apply a design to ${productIds.length} product${productIds.length === 1 ? "" : "s"}`, `
+    <div style="font-size:13px;color:#555;margin:0 0 10px;">${escapeHtml(names.slice(0, 6).join(", "))}${names.length > 6 ? ` and ${names.length - 6} more` : ""}</div>
+    <div id="adBody" style="font-size:13px;color:#777;">Loading designs…</div>`, 640, { guard: true });
+  const body = ov.querySelector("#adBody");
+  let graphics = [], designs = [], locations = [];
+  const production = adminFeatureOn_("production");
+  try {
+    [graphics, locations, designs] = await Promise.all([
+      hoopApi_({ action: "listGraphics", org: orgId }).then(r => r.graphics || []),
+      hoopApi_({ action: "listLocations" }).then(r => r.locations || []),
+      production ? designApi_({ action: "listDesigns", org: orgId }).then(r => r.designs || []) : Promise.resolve([]),
+    ]);
+  } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
+  const choices = graphics.filter(g => g.kind === "transfer" || g.kind === "embroidery").map(g => ({ value: (g.kind === "transfer" ? "transfer:" : "embroideryGraphic:") + g.id,
+      name: g.name, note: g.kind === "transfer" ? "Printed transfer" : "Embroidered graphic (pictures)", img: g.thumbUrl || g.imageUrl || "", inks: g.inkColors || [] }))
+    .concat(designs.map(d => ({ value: "design:" + d.id, name: d.name, note: "Embroidery design", img: "", inks: [] })));
+  if (!choices.length) { body.innerHTML = `<div>This shop has no graphics${production ? " or embroidery designs" : ""} yet — add them under Graphics${production ? " or Designs" : ""} first.</div>`; return; }
+  // The pictures sit on a half-light, half-dark background, so a white (or black) design still shows.
+  body.innerHTML = `
+    <label style="display:block;font-weight:600;margin-bottom:4px;" for="adFind">Design</label>
+    <input type="search" id="adFind" data-no-dirty placeholder="Find a design by name" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ccc;border-radius:4px;margin-bottom:6px;">
+    <div id="adPicks" role="radiogroup" aria-label="Design" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;max-height:280px;overflow-y:auto;padding:2px;">
+      ${choices.map(c => `<label class="ad-choice" data-name="${escapeHtml(c.name.toLowerCase())}" style="display:flex;flex-direction:column;gap:4px;border:1px solid #ddd;border-radius:6px;padding:6px;cursor:pointer;font-size:12px;color:#1a1a1a;">
+        <span style="display:grid;place-items:center;height:64px;border-radius:4px;background:${c.img ? "linear-gradient(135deg,#f3f4f6 50%,#2b3038 50%)" : "#f3f4f6"};">${c.img ? `<img src="${escapeHtml(c.img)}" alt="" loading="lazy" style="max-width:100%;max-height:58px;object-fit:contain;">` : `<span aria-hidden="true" style="font-size:20px;color:#666;">${escapeHtml(c.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase())}</span>`}</span>
+        <span style="display:flex;gap:5px;align-items:flex-start;"><input type="radio" name="adPick" value="${escapeHtml(c.value)}" style="margin-top:2px;"><span><b>${escapeHtml(c.name)}</b><br><span style="color:#666;">${c.note}</span></span></span></label>`).join("")}
+    </div>
+    <div id="adWhere" style="margin-top:12px;"></div>
+    <fieldset style="border:none;padding:0;margin:12px 0 0;"><legend style="font-weight:600;margin-bottom:4px;">On each product</legend>
+      <label style="display:flex;gap:6px;align-items:center;margin-bottom:4px;"><input type="radio" name="adMode" value="add" checked> Add it — keep the designs each product already has</label>
+      <label style="display:flex;gap:6px;align-items:center;"><input type="radio" name="adMode" value="replace"> <span id="adReplaceLabel">Replace — this becomes each product's only design of its kind</span></label>
+    </fieldset>
+    <div id="adMsg" role="status" style="margin-top:10px;"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+      <button type="button" class="admin-btn admin-btn-secondary" id="adCancel">Cancel</button>
+      <button type="button" class="admin-btn" id="adApply" disabled>Apply to ${productIds.length} product${productIds.length === 1 ? "" : "s"}</button></div>`;
+  const $ = (sel) => ov.querySelector(sel);
+  const picked = () => { const r = ov.querySelector('input[name="adPick"]:checked'); return r ? choices.find(c => c.value === r.value) : null; };
+  const kindOf = (c) => c ? c.value.split(":")[0] : "";
+  const ready = () => {
+    const c = picked(), k = kindOf(c);
+    $("#adApply").disabled = !c || (k !== "design" && !Number(($("#adLoc") || {}).value));
+  };
+  $("#adFind").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    ov.querySelectorAll(".ad-choice").forEach(l => { l.hidden = !!q && !l.dataset.name.includes(q); l.style.display = l.hidden ? "none" : "flex"; });
+  });
+  $("#adPicks").addEventListener("change", () => {
+    const c = picked(), k = kindOf(c);
+    ov.querySelectorAll(".ad-choice").forEach(l => { const on = l.querySelector("input").checked; l.style.borderColor = on ? "var(--accent)" : "#ddd"; l.style.boxShadow = on ? "0 0 0 1px var(--accent)" : ""; });
+    const what = { transfer: "printed transfers", embroideryGraphic: "embroidered graphics", design: "embroidery designs" }[k];
+    $("#adReplaceLabel").textContent = "Replace — each product's other " + what + " are taken off";
+    $("#adWhere").innerHTML = k === "design"
+      ? `<label style="display:block;font-weight:600;">Placement <span style="font-weight:400;color:#666;">(where it goes, e.g. Left chest — may be blank)</span>
+          <input type="text" id="adPlace" maxlength="60" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;width:260px;"></label>`
+      : `<div style="display:flex;gap:14px;flex-wrap:wrap;"><label style="font-weight:600;">Location
+          <select id="adLoc" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;min-width:180px;"><option value="">— Pick a location —</option>${locations.map(l => `<option value="${Number(l.id)}">${escapeHtml(l.name)}</option>`).join("")}</select></label>
+          ${k === "transfer" && c.inks.length ? `<label style="font-weight:600;">Ink <select id="adInk" style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;"><option value="">— None —</option>${c.inks.map(i => `<option>${escapeHtml(i)}</option>`).join("")}</select></label>` : ""}</div>`;
+    const loc = $("#adLoc"); if (loc) loc.addEventListener("change", ready);
+    ready();
+  });
+  $("#adCancel").onclick = () => close();
+  $("#adApply").onclick = async () => {
+    const c = picked(), k = kindOf(c);
+    if (!c) return;
+    const btn = $("#adApply"); btn.disabled = true; $("#adMsg").textContent = "Applying…";
+    let r;
+    try {
+      r = await adminApi_({ action: "applyDesignToProducts", org: orgId, productIds, kind: k, id: Number(c.value.split(":")[1]),
+        locationId: $("#adLoc") ? Number($("#adLoc").value) : undefined, ink: $("#adInk") ? $("#adInk").value : "",
+        placement: $("#adPlace") ? $("#adPlace").value : "", replace: (ov.querySelector('input[name="adMode"]:checked') || {}).value === "replace" });
+    } catch (e) { $("#adMsg").innerHTML = `<span style="color:#b03a2e;">${escapeHtml(e.message)}</span>`; btn.disabled = false; return; }
+    markClean();
+    const nameOf = (id) => (all.find(p => p.productId === id) || {}).name || id;
+    const said = `${c.name} applied to ${r.applied.length} product${r.applied.length === 1 ? "" : "s"}` + (r.unchanged.length ? ` · ${r.unchanged.length} already had it` : "");
+    if (r.skipped.length) {
+      // Kept open: what couldn't take it, and why. Done closes it.
+      $("#adMsg").innerHTML = `<div>${escapeHtml(said)}.</div><div style="color:#b03a2e;margin-top:6px;">Skipped ${r.skipped.length}:</div><ul style="margin:4px 0 0 18px;">${r.skipped.map(x => `<li>${escapeHtml(nameOf(x.productId))} — ${escapeHtml(x.why)}</li>`).join("")}</ul>`;
+      btn.hidden = true; $("#adCancel").textContent = "Done";
+    } else { close(); showToast(said + "."); }
+    if (r.applied.length) refreshProductList_(orgId);
+  };
 }
 
 // Products → Copy from another shop…: pick the shop, tick its products and set each copy's ID, name,

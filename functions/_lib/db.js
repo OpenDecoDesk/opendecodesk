@@ -2061,6 +2061,13 @@ async function setProductConfig_(db, orgId, p) {
     .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
 }
 
+// A product's printed transfers and/or embroidered graphics for mockups, alone (Products → Apply a design, orders.js
+// applyDesignToProducts, after checkFixedTransfers_ / checkMockupGraphics_ have cleaned them).
+export async function setProductDecorLists(db, orgId, productId, { fixedTransfers, mockupGraphics } = {}) {
+  await setProductConfig_(db, orgId, { productId, fixedTransfers, mockupGraphics });
+  await db.prepare("UPDATE products SET updatedAt=? WHERE orgId=? AND productId=?").bind(new Date().toISOString(), orgId, productId).run();
+}
+
 // The three pricing-awareness numbers (migrations/0067), each only when sent; null / "" clears it. The caller
 // (orders.js checkCosting_) has already checked them.
 async function setProductCosting_(db, orgId, p) {
@@ -15959,6 +15966,7 @@ async function catalogShopFromRows_(db, rows, rushSettings, pre, liveOrgRow) {
   // Per-location mockups (0042) — any product's: a plain product can have mockups of its printed transfers (0067).
   products = await attachProductGraphicImages_(db, org.orgId, products, pre);
   products = await attachDecorations_(db, org.orgId, products, pre);
+  products = await attachBlankFacets_(db, org.orgId, products, pre);
   if (!products.some(p => p.configurable)) return { ...org, products };
   const { tiersCents } = pre ? tierPricesFromRow_(pre.liveOrgs[org.orgId]) : await getTierPrices(db, org.orgId);
   const graphics = (pre ? pre.graphicsFor(org.orgId) : await listGraphics(db, org.orgId)).filter(g => g.visible).map(g => ({
@@ -15996,7 +16004,7 @@ async function catalogPrefetch_(db) {
     const r = snapOf.get(org.orgId), rows = r ? await snapshotRows_(db, org.orgId, r.json, partsOf[org.orgId] || []) : null;
     if (rows) shopRows.push(rows); else { unpublished.push(org.orgId); shopRows.push({ org, products: null }); }
   }
-  const [liveProducts, productDesigns, weights, links, colors, mockups, locations, graphics, designs, decorationTypes] = await Promise.all([
+  const [liveProducts, productDesigns, weights, links, colors, mockups, locations, graphics, designs, decorationTypes, facets] = await Promise.all([
     unpublished.length ? all("SELECT * FROM products WHERE orgId IN (SELECT value FROM json_each(?)) ORDER BY productId", JSON.stringify(unpublished)) : [],
     orElse(all("SELECT * FROM product_designs ORDER BY sortOrder, id"), null),
     getBlankWeights(db, null),
@@ -16010,6 +16018,7 @@ async function catalogPrefetch_(db) {
     withFallback("SELECT * FROM graphics ORDER BY isGlobal, sortOrder, name", "SELECT * FROM graphics ORDER BY sortOrder, name").then(rows => rows.map(parseGraphic_), e => ({ error: e })),
     orElse(withFallback("SELECT id, orgId, name, isGlobal FROM designs ORDER BY isGlobal, name", "SELECT id, orgId, name FROM designs ORDER BY name"), null),
     getDecorationTypes(db),   // the decoration types switched on, read once for every shop (attachDecorations_)
+    orElse(withFallback(BLANK_FACETS_SQL_(true), BLANK_FACETS_SQL_(false)), null),
   ]);
   const liveOf = byOrg(liveProducts);
   for (const rows of shopRows) if (!rows.products) rows.products = liveOf[rows.org.orgId] || [];
@@ -16017,7 +16026,7 @@ async function catalogPrefetch_(db) {
     liveOrgs: Object.fromEntries(orgRows.map(o => [o.orgId, o])),
     productDesigns: productDesigns && byOrg(productDesigns), weights,
     blankLinkImages: links && colors ? byOrg(links) : null, blankColors: links && colors ? colors : null,
-    mockups: mockups && byOrg(mockups), locations, decorationTypes,
+    mockups: mockups && byOrg(mockups), locations, decorationTypes, blankFacets: facets && byOrg(facets),
     // A shop's own graphics and every global one (listGraphics), in its order.
     graphicsFor: (orgId) => { if (graphics.error) throw graphics.error; return graphics.filter(g => g.orgId === orgId || g.isGlobal); },
     // A shop's own designs and every global one (listDesigns), for their names.
@@ -16304,6 +16313,41 @@ async function attachProductGraphicImages_(db, orgId, products, pre) {
 // on in Global settings — shown whether or not there's a picture of it. The embroidered graphics placed for mockups name the
 // embroidery where it sits (else the product's own designs with their placement), and its printed transfers what's
 // printed where. A configurable product's options are the customer's picks, so they aren't listed here.
+// The shop page's Color and Brand filters (2026-12): each product's colors and its blanks' brands, from its blank links.
+// A plain product's color is the blank color it's linked to (its own color is ''); a product with choices names its
+// colors itself (garmentColors), so only its brands are added. Blanks kept for testing are left out.
+const BLANK_FACETS_SQL_ = (testing, oneShop) => {
+  const where = [oneShop ? "l.orgId = ?" : "", testing ? "COALESCE(b.forTesting, 0) = 0" : ""].filter(Boolean);
+  return `SELECT l.orgId, l.productId, l.productColor, l.blankColor, b.brand
+   FROM product_blank_links l JOIN blanks b ON b.id = l.blankId${where.length ? " WHERE " + where.join(" AND ") : ""}
+   ORDER BY l.orgId, l.productId, l.productColor, l.productSize`;
+};
+async function attachBlankFacets_(db, orgId, products, pre) {
+  let rows;
+  if (pre) { if (!pre.blankFacets) return products; rows = pre.blankFacets[orgId] || []; }
+  else {
+    const read = (testing) => db.prepare(BLANK_FACETS_SQL_(testing, true)).bind(orgId).all().then(r => r.results || []);
+    try { rows = await read(true).catch(e => { if (/no such column/i.test(String(e && e.message))) return read(false); throw e; }); }
+    catch (e) { return products; }
+  }
+  if (!rows.length) return products;
+  const key = (c) => String(c || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const by = {};
+  for (const r of rows) {
+    const e = by[r.productId] || (by[r.productId] = { colors: new Map(), brands: new Map() });
+    const c = String(r.productColor || r.blankColor || "").trim(), b = String(r.brand || "").trim();
+    if (c && !e.colors.has(key(c))) e.colors.set(key(c), c.slice(0, 60));
+    if (b && !e.brands.has(key(b))) e.brands.set(key(b), b.slice(0, 60));
+  }
+  return products.map(p => {
+    const e = by[p.productId];
+    if (!e) return p;
+    const out = { ...p };
+    if (!Number(p.configurable) && e.colors.size) out.blankColors = [...e.colors.values()].slice(0, 40);
+    if (e.brands.size) out.brands = [...e.brands.values()].slice(0, 10);
+    return out;
+  });
+}
 async function attachDecorations_(db, orgId, products, pre) {
   const has = (p) => (p.designs || []).length || p.designId || (p.fixedTransfers || []).length || (p.mockupGraphics || []).length;
   if (!products.some(has)) return products;

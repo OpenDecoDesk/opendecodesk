@@ -150,7 +150,7 @@ import {
   getEmailSettings, setEmailSettings, getEmailMailbox, setEmailMailbox, emailMailboxForBrowser,
   getDigitalSettings, setDigitalSettings, listProductFiles, addProductFile, deleteProductFile, listDownloadGrants, resetOrderDownloads, revokeOrderDownloads, getDownloadsEmailedAt, grantBlocked, splitTaxInclusive, addTaxExclusive, orderAmounts,
   writeSettingBuilds, buildLocaleSettings, buildFeatureSettings, buildShipFromAddress, buildGlobalSettings, buildSalesTaxSettings, buildAccountingSettings, buildBusinessProfile,
-  buildEmailSettings, buildDigitalSettings, buildMachineSettings, buildPricingSettings, buildRushSettings, auditLogStatement,
+  buildEmailSettings, buildDigitalSettings, buildMachineSettings, buildPricingSettings, buildRushSettings, auditLogStatement, setProductDecorLists,
 } from "../_lib/db.js";
 import { smtpCleanSettings, smtpVerify } from "../_lib/smtp.js";
 import { deliverOrderDownloads } from "../_lib/digital.js";
@@ -780,7 +780,7 @@ function sampleOrder_({ example = "shipping", method = "Check", paid = false, sa
 
 const CATALOG_ADMIN_ACTIONS = new Set([
   "createOrg", "updateOrg", "listOrgsAdmin", "setupOrgDomain", "getOrgDomainStatus",
-  "listProducts", "createProduct", "updateProduct", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion", "copyProductsFromOrg", "importProducts", "importBlanks", "getBlanksToOrder",
+  "listProducts", "createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion", "copyProductsFromOrg", "importProducts", "importBlanks", "getBlanksToOrder",
   "freeShippingSuggestions", "listVendors", "saveVendor", "deleteVendor", "recordRestockOrder", "cancelRestockOrder",
   "getGlobalSettings", "updateGlobalSettings", "getSetupStatus", "getCloudflareSetup", "connectCloudflare", "getMachineSettings", "updateMachineSettings",
   "getServiceKeysStatus", "saveServiceKey", "removeServiceKey",   // service keys set (and removed) from the app (Get started, phase 11)
@@ -1042,7 +1042,7 @@ const NO_MONTH_ACTIONS = new Set([
   // helper only works a price out. makeDecoratedLine dates blank use, as makeTransferLine does: periodGuard's.
   "updateDecorationSettings", "setDecorationStarted", "deleteDigitizingJob", "priceDecoration",
   // Catalog and shops
-  "createProduct", "updateProduct", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion",
+  "createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion",
   "copyProductsFromOrg", "importProducts", "setProductDesign", "setProductDesigns", "setProductGraphicImage", "setProductGraphicColorBlocked", "setTierPrices",
   "confirmProductPrices", "deleteProductGraphicImage", "addProductFileFromDesign", "deleteProductFile", "createOrg", "updateOrg", "setupOrgDomain", "publish",
   "setOrgReady", "saveShopWizard", "buildProductFromBlank", "previewDiscardShopChanges", "deleteShopWizard", "discardShopChanges", "saveDesign",
@@ -7191,6 +7191,49 @@ async function handleOrdersPost_(context, listBefore = null) {
       const pricing = seesPricing_() && (priceChanged || (beforeProduct && costKey(beforeProduct) !== costKey(afterProduct)))
         ? ((await analyzePricing(env.DB, { orgId: body.org, productId: body.productId }).catch(() => ({ products: [] }))).products[0] || null) : null;
       return jsonResponse({ status: "ok", pricing });
+    }
+
+    // Products → Apply a design (2026-12): one design onto several of a shop's products at once — a printed transfer
+    // or an embroidered graphic (pictures) at a location, or an embroidery design at a placement (Production on). Added
+    // to what each product has, or (`replace`) in place of that kind. Each product is checked and saved the way its own
+    // form saves it (checkFixedTransfers_ / checkMockupGraphics_ / setProductDesigns), so one that can't take it is
+    // skipped with the reason and the rest go ahead. → { applied, unchanged, skipped: [{productId, why}] }.
+    if (body.action === "applyDesignToProducts") {
+      const ids = Array.isArray(body.productIds) ? [...new Set(body.productIds.map(String))] : [];
+      if (!body.org || !ids.length) return jsonResponse({ status: "error", message: "Pick a shop and at least one product." }, 400);
+      if (ids.length > 200) return jsonResponse({ status: "error", message: "Apply a design to at most 200 products at a time." }, 400);
+      const kind = String(body.kind || ""), id = Number(body.id), replace = !!body.replace;
+      if (!["transfer", "embroideryGraphic", "design"].includes(kind) || !id) return jsonResponse({ status: "error", message: "Pick a design." }, 400);
+      if (kind === "design" && !(await getFeatures(env.DB)).production) return jsonResponse({ status: "error", message: "Embroidery designs need Production switched on (Global settings → Features)." }, 400);
+      const placement = String(body.placement || "").trim().slice(0, 60);
+      const products = await getProductsByIds(env.DB, body.org, ids);
+      const out = { applied: [], unchanged: [], skipped: [] };
+      for (const productId of ids) {
+        const before = products.find(p => p.productId === productId);
+        if (!before) { out.skipped.push({ productId, why: "That product wasn't found." }); continue; }
+        if (kind === "design") {
+          const cur = (await listProductDesigns(env.DB, body.org, productId)).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }));
+          if (!replace && cur.some(d => d.designId === id && d.placement === placement)) { out.unchanged.push(productId); continue; }
+          const list = (replace ? [] : cur).concat([{ designId: id, placement, isMain: replace || !cur.length }]);
+          try { await setProductDesigns(env.DB, body.org, productId, list); }
+          catch (e) { out.skipped.push({ productId, why: e.message }); continue; }
+          audit({ orgId: body.org, orderId: null, action: "product.designs_set", detail: { productId, from: cur, to: list, bulk: true } });
+          out.applied.push(productId); continue;
+        }
+        const field = kind === "transfer" ? "fixedTransfers" : "mockupGraphics";
+        const cur = before[field] || [];
+        const entry = kind === "transfer" ? { locationId: Number(body.locationId), graphicId: id, ink: String(body.ink || "") } : { locationId: Number(body.locationId), graphicId: id };
+        if (!replace && cur.some(f => Number(f.graphicId) === id && Number(f.locationId) === entry.locationId)) { out.unchanged.push(productId); continue; }
+        const b = { org: body.org, [field]: (replace ? [] : cur).concat([entry]) };
+        const why = kind === "transfer" ? await checkFixedTransfers_(b) : await checkMockupGraphics_(b);
+        if (why) { out.skipped.push({ productId, why }); continue; }
+        await setProductDecorLists(env.DB, body.org, productId, { [field]: b[field] });
+        const after = (await getProductsByIds(env.DB, body.org, [productId]))[0];
+        const changes = diff_(before, after, PRODUCT_AUDIT_FIELDS);
+        if (Object.keys(changes).length) audit({ orgId: body.org, orderId: null, action: "product.updated", detail: { productId, changes, bulk: true } });
+        out.applied.push(productId);
+      }
+      return jsonResponse({ status: "ok", ...out });
     }
 
     // Suggested color price groups from the blank prices behind each color (migrations/0064).

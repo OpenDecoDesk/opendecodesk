@@ -5,7 +5,9 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { shopOrigin } = require("./testlib/hosts.js");
 const { ok } = require("./testlib/check");
 
-// The shop page's filter bar (public/storefront.js sfSetup_ / sfDraw_, 2026-12): type, availability, size and design.
+// The shop page's filter bar (public/storefront.js sfSetup_ / sfDraw_, 2026-12): type, availability, size, color, brand,
+// decoration and design. Starts folded. Design pictures sit on a background they show up on (sfContrast_).
+//   functions/_lib/db.js attachBlankFacets_ — a plain product's colors (its linked blank colors) and its blanks' brands.
 //   functions/_lib/db.js attachDecorations_ + functions/api/catalog.js — each decoration names its design: "g<id>" a
 //     graphic, with its picture; "d<id>" an embroidery design, with none.
 //   public/storefront.js — the bar replaces the "jump to category" row (a shop under 4 products keeps the row); the
@@ -49,6 +51,11 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
   d1._raw.exec(`UPDATE products SET fixedTransfersJson='[{"locationId":1,"graphicId":${gCrest},"ink":"White"}]' WHERE productId='printed'`);
   await prod("stitched", { name: "Stitched Polo", noDesignNeeded: false });
   d1._raw.exec(`INSERT INTO product_designs (orgId, productId, designId, placement, sortOrder, createdAt) VALUES ('club', 'stitched', ${designId}, 'Left chest', 0, 't');`);
+  // Blank links: the printed tee is made in two colors of one brand's blank (testing blanks are left out).
+  d1._raw.exec(`INSERT INTO blanks (id, name, brand, createdAt, updatedAt) VALUES (70, 'Tee blank', 'Acme Wear', 't', 't'), (71, 'Test blank', 'Testing Co', 't', 't');
+    UPDATE blanks SET forTesting = 1 WHERE id = 71;
+    INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES
+      ('club', 'printed', '', '', 70, 'Navy', ''), ('club', 'stitched', '', '', 71, 'Red', '');`);
   await L.publishShop(d1, "club");
   const res = await L.catalogGet({ request: { url: shopOrigin("club") + "/api/catalog", headers: { get: () => null } }, env: { DB: d1 } });
   const answer = JSON.parse(await res.text());
@@ -57,6 +64,8 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
   console.log("\n=== The catalog names each decoration's design ===");
   ok("a graphic: its id as \"g<id>\" and its picture", JSON.stringify(P("printed").decorations) === JSON.stringify([{ kind: "Printed (DTF)", name: "Crest", location: "Front",
     type: "dtf", design: "g" + gCrest, imageUrl: "/uploads/crest.png", thumbUrl: "/uploads/crest-thumb.png" }]));
+  ok("a plain product's colors and brands come from its blank links", JSON.stringify(P("printed").colors) === '["Navy"]' && JSON.stringify(P("printed").brands) === '["Acme Wear"]');
+  ok("…a blank kept for testing adds neither", !P("stitched").colors && !P("stitched").brands);
   ok("an embroidery design: \"d<id>\", no picture", JSON.stringify(P("stitched").decorations) === JSON.stringify([{ kind: "Embroidered", name: "Oar Logo", location: "Left chest",
     type: "embroidery", design: "d" + designId }]));
 
@@ -66,10 +75,10 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
   const oar = { kind: "Embroidered", name: "Oar Logo", location: "Left chest", type: "embroidery", design: "d5" };
   const base = { sub: "", images: [], features: [], personalizationPrice: null };
   const products = [
-    { ...base, id: "tee", type: "shirt", name: "Crest Tee", sizePricing: { S: 20, M: 20, L: 20 }, stock: { M: 2 }, decorations: [crest] },
-    { ...base, id: "polo", type: "shirt", name: "Oar Polo", sizePricing: { S: 30, M: 30, L: 30 }, decorations: [oar] },
-    { ...base, id: "hood", type: "sweatshirt", name: "Fox Hoodie", sizePricing: { M: 40, L: 40, XL: 42 }, blankStock: { "": { L: 3 } }, decorations: [fox] },
-    { ...base, id: "cap", type: "cap", name: "Crest Cap", flatPrice: 22, stock: { "": 1 }, decorations: [crest] },
+    { ...base, id: "tee", type: "shirt", name: "Crest Tee", sizePricing: { S: 20, M: 20, L: 20 }, stock: { M: 2 }, decorations: [crest], colors: ["Navy"], brands: ["Acme Wear"] },
+    { ...base, id: "polo", type: "shirt", name: "Oar Polo", sizePricing: { S: 30, M: 30, L: 30 }, decorations: [oar], colors: ["Heather Grey"], brands: ["Bolt"] },
+    { ...base, id: "hood", type: "sweatshirt", name: "Fox Hoodie", sizePricing: { M: 40, L: 40, XL: 42 }, blankStock: { "": { L: 3 } }, decorations: [fox], colors: ["navy"], brands: ["Acme Wear"] },
+    { ...base, id: "cap", type: "cap", name: "Crest Cap", flatPrice: 22, stock: { "": 1 }, decorations: [crest], colors: ["Black"] },
     { ...base, id: "tote", type: "bag", name: "Plain Tote", flatPrice: 15 },
   ];
   const categories = [{ key: "shirt", label: "Shirts" }, { key: "sweatshirt", label: "Sweatshirts" }, { key: "cap", label: "Caps" }, { key: "bag", label: "Bags" }];
@@ -99,7 +108,11 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
 
   console.log("\n=== The bar ===");
   ok("a shop of 5 items gets the filter bar in place of the \"jump to category\" row", !!d.getElementById("shopFilter") && !d.querySelector(".cat-nav"));
-  ok("rows for type, availability, size and design", ["sfLt", "sfLa", "sfLs", "sfLd"].every(id => !!d.getElementById(id)));
+  ok("it starts folded: the rows hidden, the status line showing", d.getElementById("sfRows").hidden && d.getElementById("sfToggle").getAttribute("aria-expanded") === "false" &&
+    d.getElementById("shopFilter").classList.contains("sf-closed") && status() === "Showing 5 of 5 items");
+  d.getElementById("sfToggle").click();
+  ok("Filters opens it", !d.getElementById("sfRows").hidden && d.getElementById("sfToggle").getAttribute("aria-expanded") === "true");
+  ok("rows for type, availability, size, color, brand, decoration and design", ["sfLt", "sfLa", "sfLs", "sfLc", "sfLb", "sfLk", "sfLd"].every(id => !!d.getElementById(id)));
   ok("type: All and each category, with counts", text(d.querySelector('[aria-labelledby="sfLt"]')) === "All5Shirts2Sweatshirts1Caps1Bags1");
   ok("size: every size the shop's items come in, in size order", [...d.querySelectorAll('#sfRows [data-action="sf-size"]')].map(b => b.dataset.v).join(",") === "all,S,M,L,XL");
   ok("status: everything shown, nothing picked", status() === "Showing 5 of 5 items" && shown() === "cap,hood,polo,tee,tote");
@@ -152,6 +165,48 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
   ok("removing a chip drops that pick only", shown() === "polo" && d.querySelectorAll(".sf-chip").length === 1);
   d.querySelector('[data-action="sf-clear"]').click();
 
+  console.log("\n=== Color, brand and decoration ===");
+  ok("color: each color once, whatever its case, by name", text(d.querySelector('[aria-labelledby="sfLc"]')) === "All5Black1Heather Grey1Navy2");
+  pill("sf-color", "navy").click();
+  ok("Navy: the tee and the hoodie (\"navy\" is the same color)", shown() === "hood,tee" && /Navy×/.test(status().replace(/\s/g, "")));
+  ok("brand: each blank brand, with counts that follow the color pick", text(d.querySelector('[aria-labelledby="sfLb"]')) === "All2Acme Wear2Bolt0");
+  pill("sf-color", "all").click(); pill("sf-brand", "bolt").click();
+  ok("Brand Bolt: the polo", shown() === "polo");
+  pill("sf-brand", "all").click();
+  ok("decoration: the types the shop's items are made with, in the usual order", text(d.querySelector('[aria-labelledby="sfLk"]')) === "All5Embroidered1Printed (DTF)3");
+  d.querySelector('#sfRows input[data-sf-design="g1"]').click();
+  pill("sf-deco", "embroidery").click();
+  ok("Embroidered: the polo; the designs listed are the embroidered ones only", shown() === "polo" &&
+    [...d.querySelectorAll("#sfRows .sf-design input")].map(i => i.dataset.sfDesign).join() === "d5");
+  ok("…and a ticked printed design is let go (no chip for it)", [...d.querySelectorAll(".sf-chip")].map(c => text(c).replace("×", "").trim()).join("|") === "Embroidered");
+  d.querySelector('.sf-chip [data-v="deco"]').click();
+  ok("removing the Decoration chip lists every design again, Crest unticked", d.querySelectorAll("#sfRows .sf-design").length === 3 && shown() === "cap,hood,polo,tee,tote" &&
+    !d.querySelector('#sfRows input[data-sf-design="g1"]').checked);
+
+  console.log("\n=== A design picture shows up on its background ===");
+  {
+    const fake = (rgb, alphaShare) => { const px = new Uint8ClampedArray(24 * 24 * 4);
+      for (let i = 0; i < px.length; i += 4) { const on = (i / 4) < 576 * alphaShare; px.set(on ? [...rgb, 255] : [0, 0, 0, 0], i); } return px; };
+    let next = null;
+    w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {}, getImageData: () => ({ data: next }) });
+    const img = (k) => d.querySelector(`#sfRows img[data-sf-contrast="${k}"]`);
+    next = fake([255, 255, 255], 0.4);
+    w.sfContrast_(img("g1"));
+    ok("a white design on a see-through picture goes on dark", img("g1").closest("a").classList.contains("sf-bg-dark") && img("g1").closest("a").dataset.lbBg === "dark");
+    next = fake([20, 20, 20], 0.4);
+    w.sfContrast_(img("g2"));
+    ok("a dark design stays on light", img("g2").closest("a").classList.contains("sf-bg-light"));
+    pill("sf-size", "M").click(); pill("sf-size", "all").click();
+    ok("…kept through a redraw", img("g1").closest("a").classList.contains("sf-bg-dark"));
+    w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {}, getImageData() { throw new Error("tainted"); } });
+    w.sfContrast_(img("g2"));
+    ok("a design worked out once isn't read again", img("g2").closest("a").classList.contains("sf-bg-light"));
+    img("g1").closest("a").click();
+    const v = d.querySelector(".lb-overlay");
+    ok("the viewer shows it on the same dark background", /43, 48, 56|#2b3038/.test(v.querySelector(".lb-img").style.background));
+    v.querySelector(".lb-close").click();
+  }
+
   console.log("\n=== The picture viewer ===");
   d.querySelector('#sfRows a.zoom-link[data-sf-design="g1"]').click();
   const lb = d.querySelector(".lb-overlay");
@@ -181,15 +236,23 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
     ok("picks that no longer exist are dropped", [...stale.d.querySelectorAll("#catalogArea .product")].filter(c => !c.hidden).length === 5);
   }
 
+  {
+    const fresh = await open(shopAnswer(products));
+    fresh.w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {}, getImageData() { throw new Error("tainted"); } });
+    const im = fresh.d.querySelector('#sfRows img[data-sf-contrast="g2"]');
+    fresh.w.sfContrast_(im);
+    ok("a picture that can't be read (another site's) gets the half-light, half-dark background", im.closest("a").classList.contains("sf-bg-split"));
+  }
+
   console.log("\n=== Small shops keep the old row ===");
   {
     const small = await open(shopAnswer(products.slice(1, 4)));
     ok("under 4 items: no filter bar, the jump row as before", !small.d.getElementById("shopFilter") && !!small.d.querySelector(".cat-nav"));
   }
   {
-    const same = products.map(p => ({ ...p, type: "shirt", sizePricing: { M: 20 }, flatPrice: undefined, decorations: [crest], stock: null, blankStock: null }));
+    const same = products.map(p => ({ ...p, type: "shirt", sizePricing: { M: 20 }, flatPrice: undefined, decorations: [crest], stock: null, blankStock: null, colors: ["Navy"], brands: undefined }));
     const flat = await open(shopAnswer(same));
-    ok("nothing to choose between (one type, one size, one design, all made to order): no bar", !flat.d.getElementById("shopFilter"));
+    ok("nothing to choose between (one type, size, color, design, all made to order): no bar", !flat.d.getElementById("shopFilter"));
   }
 
   console.log("\n=== Page rules ===");

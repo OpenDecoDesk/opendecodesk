@@ -214,7 +214,7 @@ const BY_FN = {
   "transfer.mark": { edit: ["setTransferReceived", "setTransfersApplied", "makeTransferLine"] },
   "catalog.products": {
     read: ["listOrgsAdmin", "listProducts", "listProductDesigns", "listProductGraphicImages", "getTierPrices", "getCatalogIssues", "previewProductHoopings"],
-    edit: ["createProduct", "updateProduct", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion",
+    edit: ["createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion",
       "copyProductsFromOrg", "importProducts", "setProductDesign", "setProductDesigns", "setProductGraphicImage", "setProductGraphicColorBlocked", "setTierPrices",
       "confirmProductPrices"],
     full: ["deleteProductGraphicImage"] },

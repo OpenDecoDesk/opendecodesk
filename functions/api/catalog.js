@@ -272,6 +272,9 @@ function toClientProduct(p){
   // The product's chosen decoration type ('' = worked out from its designs / transfers): the shop page offers a name to
   // embroider only on an embroidered product and words its custom-design hints by type. Only a set value is sent.
   if(p.decorationType) out.decorationType = String(p.decorationType);
+  // The shop page's Color and Brand filters: a plain product's colors (its linked blank colors) and its blanks' brands.
+  if(Array.isArray(p.blankColors) && p.blankColors.length) out.colors = p.blankColors.map(String);
+  if(Array.isArray(p.brands) && p.brands.length) out.brands = p.brands.map(String);
   if(p.versionGroup){ out.versionGroup = String(p.versionGroup); out.versionLabel = String(p.versionLabel || ""); }
   // Configurable products (migrations/0036): per-location option menus + garment colors.
   if(p.configurable){

@@ -986,7 +986,16 @@ or slow blanks move the order to the next date, and the cart says why. Under the
 Dec 21 to have it at this meeting. Orders after that arrive at the Mon, Feb 1 meeting." The date the customer
 picks is saved on the order (the order shows "Meeting · Jan 4"; the email says which meeting), and the order's
 **due date** becomes the day it must be ready by, so it comes first on the run screens. The server checks the
-date again when the order is placed and refuses one that has passed its order-by day.
+date again when the order is placed. It refuses a date that has passed its order-by day, and a date earlier
+than the first one the cart's work can be ready for (the same plan the cart shows; a cart too big for the
+weeks the schedule plans gets no date at all).
+
+An order for a delivery date is brought there: the cart's Delivery says "At the meeting, Mon, Jan 4 — no
+shipping to pay", and the order has no shipping charge, no delivery option's fee and no ship-to address
+(sales tax is the shop's own, as for pickup). A customer who picks **Shipped** instead pays for shipping
+as usual. A shop that doesn't let customers choose shipping takes no order without a date: the cart says
+so, and the server refuses it too. These dates apply while the shop shows its ship date (**Show the
+soonest ship date**) and the Scheduling feature is on.
 
 ## Supplies
 

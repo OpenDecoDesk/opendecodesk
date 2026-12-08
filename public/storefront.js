@@ -462,6 +462,9 @@ function cartDigitalOnly_(org){
 }
 function currentDelivery_(org){
   if(cartDigitalOnly_(org)) return {kind:"digital", fee:0, label:"Instant download"};
+  // A set delivery date picked (migrations/0131): brought to the shop's meeting — no shipping, no address, no fee.
+  const meet = meetingDelivery_(org);
+  if(meet) return meet;
   if(offersShipping_(org) && shippingQuote) return {kind:"quote", fee:shippingQuote.amount, label:shippingQuote.provider + " " + shippingQuote.service};
   if(offersShipping_(org) && shippingManual && shippingManualPicked) return {kind:"manual", fee:0, label:"Shipping — quote to follow"};
   const choices = deliveryOptions_(org).filter(o => o.type !== "shipping");
@@ -3181,6 +3184,20 @@ function shipEstDeliveryHtml_(d){
     : orderBy ? `Order by ${orderBy} to have it at this ${label}.${next ? ` Orders after that arrive at the ${next} ${label}.` : ""}` : "";
   return { line: `At the ${escapeHtml(label)}: <b>${escapeHtml(day)}</b>`, hint: hint ? `<div class="ship-estimate-note">${escapeHtml(hint)}</div>` : "" };
 }
+// The shop's set delivery date as the order's delivery ({kind: "meeting"}), or null when none is picked.
+function meetingDelivery_(org){
+  if(!org || org.deliveryDates !== true) return null;
+  const day = shipEstDeliveryDate_();
+  if(!day) return null;
+  const label = String((shipEst_.delivery && shipEst_.delivery.label) || "delivery day");
+  return {kind:"meeting", fee:0, day, label:"At the " + label};
+}
+// A shop that only delivers on its set dates (catalog deliveryDatesOnly) can't take an order without one: why not yet.
+function meetingNeeded_(org){
+  if(!org || org.deliveryDatesOnly !== true || cartDigitalOnly_(org) || meetingDelivery_(org)) return "";
+  return shipEst_.state === "wait" ? "We're still working out your delivery date. Try again in a moment."
+    : "No delivery date is open for this order right now. Please contact the shop.";
+}
 // The delivery date the order asks for ("" = shipped as usual): only when one is shown and picked.
 function shipEstDeliveryDate_(){
   const d = shipEst_.state === "ok" ? shipEst_.delivery : null;
@@ -3210,7 +3227,8 @@ function shipEstInner_(){
 }
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if(t && t.name === "shipEstChoice" && (t.value === "ship" || t.value === "delivery")) shipEstChoice_ = t.value;
+  // The choice changes the delivery (no shipping at the meeting), so the cart is drawn again.
+  if(t && t.name === "shipEstChoice" && (t.value === "ship" || t.value === "delivery")){ shipEstChoice_ = t.value; renderTicket(currentOrg, currentOrgId); }
 });
 // Called by renderTicket on every redraw: starts a new ask when the cart's lines changed, and returns the line to show.
 function shipEstimateHtml_(org){
@@ -3254,9 +3272,11 @@ async function runShipEstimate_(){
   try{ r = await askShipEstimate_(org.orgId, items); }catch(_){ r = { ok: false }; }
   shipEstBusy_ = false;
   if(seq === shipEstSeq_ && currentOrg === org && shipEst_.sig === sig){
+    const hadMeeting = !!meetingDelivery_(org);
     shipEst_ = r.ok ? { sig, state: "ok", shipDay: r.shipDay, delivery: r.delivery || null } : { sig, state: "none", shipDay: "", delivery: null };
-    const el = document.getElementById("shipEstimate");
-    if(el) el.innerHTML = shipEstInner_();
+    // A delivery date that comes or goes changes the delivery (and its fee): the whole cart is drawn again.
+    if(hadMeeting !== !!meetingDelivery_(org)) renderTicket(currentOrg, currentOrgId);
+    else { const el = document.getElementById("shipEstimate"); if(el) el.innerHTML = shipEstInner_(); }
   }
   if(shipEstAgain_){
     shipEstAgain_ = false;
@@ -3702,6 +3722,12 @@ function renderShippingSection(org){
     <div class="shipping-section">
       <div class="shipping-section-label">Delivery</div>
       <div class="shipping-option">Instant download — paying by card takes you straight to the files; otherwise the shop sends them once your payment is in.</div>
+    </div>`;
+  const meet = meetingDelivery_(org);
+  if(meet) return `
+    <div class="shipping-section">
+      <div class="shipping-section-label">Delivery</div>
+      <div class="shipping-option shipping-meeting">${escapeHtml(meet.label)}, ${escapeHtml(shipEstDay_(meet.day))} — no shipping to pay.</div>
     </div>`;
   const options = deliveryOptions_(org);
   if(options.length === 1 && options[0].type === "pickup") return "";
@@ -4517,6 +4543,7 @@ async function placeOrder(orgId){
   let shippingAddress = null;
   let orderShippingCost = 0;
   const delivery = currentDelivery_(currentOrg);
+  { const why = meetingNeeded_(currentOrg); if(why){ checkoutError_(why); return; } }
   if(delivery.kind === "none"){
     // The shop only ships (no pickup, no options of its own) and no rate is chosen yet.
     checkoutError_(offersShipping_(currentOrg) ? `Enter your ${isUS_() ? "ZIP" : "postal code"} under Delivery and choose a shipping rate.` : "Please choose a delivery option.", "shippingZipInput");
@@ -4552,7 +4579,7 @@ async function placeOrder(orgId){
     subtotal: cartSubtotal,
     shippingCost: orderShippingCost,
     shippingAddress,
-    shippingMethod: delivery.kind === "quote" ? delivery.label : (delivery.kind === "option" && delivery.option.type === "custom" ? delivery.label : ""),
+    shippingMethod: delivery.kind === "quote" || delivery.kind === "meeting" ? delivery.label : (delivery.kind === "option" && delivery.option.type === "custom" ? delivery.label : ""),
     // Local pickup or one of the shop's own options; the server looks the fee up from the shop's list.
     deliveryOptionId: delivery.kind === "option" ? delivery.option.id : null,
     // The server ignores shippingCost above and charges only what this

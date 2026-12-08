@@ -620,7 +620,9 @@ export async function onRequestGet(context){
       // comes from /api/orders estimateShipDate, worked out on the work already in; it never blocks checkout.
       shipEstimate: org.showShipEstimate === true && features.scheduling !== false,
       // The shop promises set delivery dates (migrations/0131): the cart's line speaks of a delivery date. Only a flag.
-      ...(org.showShipEstimate === true && features.scheduling !== false && org.deliveryDates && org.deliveryDates.mode === "dates" ? { deliveryDates: true } : {}),
+      ...(org.showShipEstimate === true && features.scheduling !== false && org.deliveryDates && org.deliveryDates.mode === "dates" ? { deliveryDates: true,
+        // …and only on those dates: the cart can't be checked out without one (the server refuses it too).
+        ...(org.deliveryDates.allowShipping !== true ? { deliveryDatesOnly: true } : {}) } : {}),
       // The cart may ask for a large order discount (migrations/0132): the shipping surcharge is on and so is the
       // discount. Only a flag — never the surcharge itself; the server works the discount out (largeOrderDiscount).
       ...(catalogData.shipSurchargeCents > 0 && catalogData.largeOrderDiscount !== false ? { largeOrder: true } : {}),

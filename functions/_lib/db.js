@@ -11499,6 +11499,7 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
   const lk = priceLookups(), cartJobs = [], blankLines = [];
   let designCounts = null, stitchesBy = null, avg = null, machine = null, needsBlanks = false;
   const excludeOrderId = String((opts && opts.excludeOrderId) || "");
+  let known = 0;   // lines of a product the shop sells and ships (nothing to plan without one)
   const shelfTaken = new Map();   // pieces of one stock entry this cart has already counted
   const fromShelf_ = async (row, productId, size, cfg, qty) => {
     try {
@@ -11524,6 +11525,7 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
     if (!productId || productId === "__giftcard__" || !Number.isInteger(qty) || qty < 1 || qty > 10000) continue;
     const row = await publishedProductRow_(db, orgId, productId, lk);
     if (!row || Number(row.digital)) continue;
+    known++;
     if (!designCounts) {
       designCounts = new Map(); stitchesBy = new Map();
       try {
@@ -11638,7 +11640,7 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
       }
     } catch (e) { needsBlanks = true; blankLeads.push(null); addBuy("", false, 0, 0); }   // unsure: assume the blanks have to be bought
   }
-  return { cartJobs, needsBlanks, blankLeads, buys: [...buyAt.values()] };
+  return { cartJobs, needsBlanks, blankLeads, buys: [...buyAt.values()], known };
 }
 // The large order discount (migrations/0132): true only when the order has blanks to buy and EVERY vendor it buys from
 // reaches that vendor's own free shipping (Manage vendors: its amount, or its number of pieces). A blank with no linked

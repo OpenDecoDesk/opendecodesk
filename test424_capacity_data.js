@@ -624,11 +624,11 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
         ('club','CLUB-OLD',50,'2025-03-05T15:00:00Z','2025-03-05T15:03:00Z','done','${T}',1,1,1),
         ('club','CLUB-OLD',50,'2025-03-05T16:00:00Z','2025-03-05T16:05:00Z','done','${T}',2,1,1);`);
     const est = (items) => lib.getShipEstimateInputs(d1, "club", items);
-    ok("no items, or items that aren't a list: no jobs, no blanks to buy", same(await est([]), { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [] }) && same(await est(null), { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [] }) &&
-      same(await est("cap"), { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [] }));
+    ok("no items, or items that aren't a list: no jobs, no blanks to buy", same(await est([]), { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [], known: 0 }) && same(await est(null), { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [], known: 0 }) &&
+      same(await est("cap"), { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [], known: 0 }));
     const left = await est([{ productId: "nothing", qty: 1, size: "M" }, { productId: "file", qty: 1 }, { productId: "__giftcard__", qty: 1 }, { productId: "other", qty: 1, size: "M" },
       { productId: "cap", qty: 0 }, { productId: "cap", qty: 10001 }, { productId: "cap", qty: 2.5 }, { productId: 5, qty: 1 }, { qty: 1 }, null, { productId: "cap", qty: "many" }]);
-    ok("unknown, digital, gift card and other shops' products, and quantities outside 1–10,000 or not whole, are left out", same(left, { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [] }));
+    ok("unknown, digital, gift card and other shops' products, and quantities outside 1–10,000 or not whole, are left out", same(left, { cartJobs: [], needsBlanks: false, blankLeads: [], buys: [], known: 0 }));
     const r = await est([{ productId: "cap", qty: 10000, size: "OS" }, { productId: "tee", qty: "3", config: { size: "M" } }]);
     const [c, t] = r.cartJobs;
     ok("a cap: one embroidery job of the cart, numbered, at the quantity (10,000 is allowed)", c.id === "cart#1" && c.orderId === "cart" && c.itemId === 1 && c.qty === 10000 && c.type === "embroidery");
@@ -691,7 +691,7 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
       (await est([{ productId: "cap", qty: 5, size: "OS" }])).needsBlanks === false);
     ok("a linked size with no stock row: blanks are bought", (d1._raw.run("DELETE FROM blank_sizes WHERE color = 'Navy'"), (await est([{ productId: "hood", qty: 1, config: { size: "L", garmentColor: "Navy" } }])).needsBlanks === true));
     ok("an error reading the links: unsure, so blanks are bought", (await lib.getShipEstimateInputs(failing(d1, /FROM product_blank_links WHERE orgId/, "D1_ERROR: boom"), "club", [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
-    ok("nothing about other orders is answered", same(Object.keys(await est([{ productId: "cap", qty: 1, size: "OS" }])), ["cartJobs", "needsBlanks", "blankLeads", "buys"]));
+    ok("nothing about other orders is answered", same(Object.keys(await est([{ productId: "cap", qty: 1, size: "OS" }])), ["cartJobs", "needsBlanks", "blankLeads", "buys", "known"]));
 
     console.log("\n=== getShipEstimateInputs: each vendor's own shipping time (migrations/0131) ===");
     d1._raw.exec(`INSERT INTO vendors (id, name, forBlanks, createdAt, updatedAt, leadDays) VALUES (1,'Example Blanks Co',1,'${T}','${T}',7);

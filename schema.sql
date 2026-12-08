@@ -1212,6 +1212,16 @@ CREATE TRIGGER IF NOT EXISTS orders_set_inserted_at AFTER INSERT ON orders
 BEGIN
   UPDATE orders SET insertedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE orderId = NEW.orderId;
 END;
+-- migrations/0129 (and 0133): paying a held Net 30 order in full ends the hold — the hold, any emailed confirm link and
+-- the "Net 30" payment method go; the PO stays as typed.
+CREATE TRIGGER IF NOT EXISTS trg_orders_paid_ends_net30_hold
+AFTER UPDATE OF paid ON orders
+WHEN NEW.paid = 1 AND NEW.net30HeldAt IS NOT NULL
+BEGIN
+  UPDATE orders SET net30HeldAt = NULL, net30ConfirmHash = '', net30ConfirmSentAt = NULL,
+    paymentMethod = CASE WHEN paymentMethod = 'Net 30' THEN '' ELSE paymentMethod END
+  WHERE orderId = NEW.orderId;
+END;
 
 -- Payment records — one row per actual payment received (supports partial payments)
 CREATE TABLE IF NOT EXISTS order_payments (

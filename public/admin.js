@@ -18877,7 +18877,20 @@ async function loadProductConfigSection(orgId, product){
     if (!secs.length || !cols.length) { box.innerHTML = title + `<div style="font-size:12px;color:#777;">${!cols.length ? "Tick the colors to offer (under Blanks &amp; colors above) to build mockups here."
       : isOn() ? "Add a location and tick its graphics (or add a printed transfer or embroidered graphic above) to build mockups here."
       : "Add a printed transfer or an embroidered graphic above to build a mockup for each of its locations."}</div>`; return; }
-    box.innerHTML = title + `<div style="font-size:11px;color:#777;margin-bottom:8px;">For each location, place the graphic on the blank's photo${isOn() ? " for each color ticked above" : ""}. ${isOn()
+    // Pictures saved under a location this product no longer uses (its location was changed, say Front → Left Chest)
+    // are offered to move to one it does use (2026-12): each keeps its graphic, color and picture; a cell that already
+    // has a picture there keeps its own. Written with the rest on Save.
+    const usedLocs = new Set(secs.map(L => L.locationId)), orphans = {};
+    for (const k of new Set([...Object.keys(mockupMap), ...Object.keys(mockupChanged)])) {
+      const m = mockupAt(k); if (!m || m._delete || !m.imageUrl) continue;
+      const lid = Number(k.split("|")[0]); if (!usedLocs.has(lid)) (orphans[lid] = orphans[lid] || []).push(k);
+    }
+    const locNameOf = (id) => (locationList.find(x => x.id === Number(id)) || {}).name || "Decoration location " + id;
+    const moveHtml = Object.entries(orphans).map(([lid, keys]) => `<div class="cfgMockMove" data-from="${lid}" style="font-size:12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:8px 10px;margin:0 0 8px;">
+        ${keys.length} picture${keys.length === 1 ? " is" : "s are"} saved under <b>${escapeHtml(locNameOf(lid))}</b>, which this product doesn't use now.
+        <label style="margin-left:4px;">Move ${keys.length === 1 ? "it" : "them"} to <select class="cfgMockMoveTo" style="font-size:12px;padding:3px 6px;">${secs.map(L => `<option value="${L.locationId}">${escapeHtml(L.label)}</option>`).join("")}</select></label>
+        <button type="button" class="admin-btn cfgMockMoveBtn" data-from="${lid}" style="padding:2px 10px;font-size:12px;">Move pictures</button></div>`).join("");
+    box.innerHTML = title + moveHtml + `<div style="font-size:11px;color:#777;margin-bottom:8px;">For each location, place the graphic on the blank's photo${isOn() ? " for each color ticked above" : ""}. ${isOn()
         ? "The shop page shows the mockup for the color and graphics the customer picks, and the printed transfers' mockups with them."
         : "The shop page shows these first among the product's pictures."}</div>` +
       secs.map(L => `<div style="margin:8px 0;">
@@ -18897,6 +18910,19 @@ async function loadProductConfigSection(orgId, product){
               </td>`; }).join("")}
             </tr>`).join("")}</tbody></table></div></div>`).join("");
     box.querySelectorAll(".cfgMockBtn").forEach(b => b.onclick = () => openMockupEditor_(Number(b.dataset.loc), Number(b.dataset.gid), b.dataset.color, b.dataset.fixed === "1"));
+    box.querySelectorAll(".cfgMockMoveBtn").forEach(b => b.onclick = () => {
+      const from = Number(b.dataset.from), sel = b.closest(".cfgMockMove").querySelector(".cfgMockMoveTo"), to = Number(sel.value);
+      let moved = 0, kept = 0;
+      for (const k of orphans[from] || []) {
+        const m = mockupAt(k), [, gid, col] = k.split("|"), nk = `${to}|${gid}|${col}`, there = mockupAt(nk);
+        if (there && !there._delete && there.imageUrl) { kept++; continue; }
+        mockupChanged[nk] = { locationId: to, graphicId: Number(gid), garmentColor: col, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl || "", placement: m.placement || {} };
+        mockupChanged[k] = { locationId: from, graphicId: Number(gid), garmentColor: col, _delete: true };
+        moved++;
+      }
+      drawMockups();
+      showToast(`Moved ${moved} picture${moved === 1 ? "" : "s"} to ${locNameOf(to)}` + (kept ? ` — ${kept} left where that cell already has a picture` : "") + ". Save changes to keep them.");
+    });
   }
 
   function openMockupEditor_(locationId, graphicId, color, fixed){

@@ -501,7 +501,8 @@ CREATE TABLE IF NOT EXISTS estimate_items (
   taxable        INTEGER NOT NULL DEFAULT 1 CHECK (taxable IN (0,1)),
   lineTotalCents INTEGER NOT NULL DEFAULT 0
   -- migrations/0121 (written as its ALTER leaves it): the line is on the customer's own garment
-  , customerOwned INTEGER NOT NULL DEFAULT 0 CHECK (customerOwned IN (0, 1)));
+  -- and migrations/0132 (as its ALTER leaves it): the shipping surcharge inside the line's price, carried to the order's line
+  , customerOwned INTEGER NOT NULL DEFAULT 0 CHECK (customerOwned IN (0, 1)), surchargeCents INTEGER NOT NULL DEFAULT 0 CHECK (surchargeCents >= 0));
 CREATE INDEX IF NOT EXISTS idx_estimate_items_estimate ON estimate_items(estimateId, position);
 
 -- Discount codes (migrations/0115): a code a customer types at checkout, a percent (percentBps) or an amount

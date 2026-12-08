@@ -115,7 +115,7 @@ import {
   createDesignVerification, approvePendingDesignVerifications,
   getLatestVerificationsByOrg,
   updateOrderShipping,
-  addOrderPayment, getOrderPaymentById, setOrderDiscount,
+  addOrderPayment, getOrderPaymentById, setOrderDiscount, setOrderLargeDiscount, orderLargeOrderCentsNow,
   getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
   voidFinishedGoodsMovement, getFinishedGoodsValuation, getFinishedGoodsValuations, WRITEOFF_REASONS,
   updateOrderPlacedAt, setOrderDueDate,
@@ -508,6 +508,8 @@ export async function convertEstimateToOrder_(env, estimate, { actor = "", ip = 
       return { productId: String(it.productId || ""), name: String(it.name || it.productId || "").slice(0, 200), type: String(it.type || ""), size: String(it.size || "").slice(0, 40),
         qty, unitPrice, personalized: !!it.personalized, persName: String(it.persName || "").slice(0, 200),
         personalizationFee: Math.max(0, Number(it.personalizationFee) || 0), ...(config ? { config } : {}),
+        // The shipping surcharge in the quote's price (migrations/0132): the order line records it.
+        ...(Number(it.surchargeCents) > 0 ? { surchargeCents: Math.round(Number(it.surchargeCents)) } : {}),
         // The customer's own garment (phase 7): decorated on theirs, so the order line uses no blank.
         ...(it.customerOwned === true || Number(it.customerOwned) === 1 ? { customerOwned: true } : {}) };
     }
@@ -4974,7 +4976,10 @@ async function handleOrdersPost_(context, listBefore = null) {
         config: priced.config || null, personalized: custom === null ? !!it.personalized : false, persName: String(it.persName || "").slice(0, 200), feeKind: "", qty,
         unitPrice: custom === null ? Number(priced.unitPrice) || 0 : custom, listUnitPrice: custom === null ? list : custom,
         personalizationFee: custom === null ? Number(priced.personalizationFee) || 0 : 0, customPrice: custom !== null,
-        taxable: taxableOf.has(it.productId) ? taxableOf.get(it.productId) : true, customerOwned: it.customerOwned === true });
+        taxable: taxableOf.has(it.productId) ? taxableOf.get(it.productId) : true, customerOwned: it.customerOwned === true,
+        // The shipping surcharge in the price (migrations/0132), so the order it becomes counts it as shipping. A typed
+        // price is the shop's own: no surcharge is counted in it.
+        surchargeCents: custom === null ? (Number(priced.surchargeCents) || 0) * qty : 0 });
     }
     return { items };
   };
@@ -6156,6 +6161,17 @@ async function handleOrdersPost_(context, listBefore = null) {
   }
 
   // ---- cancelLineItem --------------------------------------------------------
+  // The large order discount after lines are cancelled (migrations/0132): an order that has one gets it worked out again
+  // from the lines left, as an edit does — none once they no longer reach every vendor's free shipping.
+  const reworkLargeOrder_ = async (orderId) => {
+    try {
+      const o = await getOrderById(env.DB, orderId);
+      if (o && Number(o.largeOrderDiscount) > 0) {
+        await setOrderLargeDiscount(env.DB, orderId, await orderLargeOrderCentsNow(env.DB, orderId));
+        await recalcOrderTotals(env.DB, orderId);
+      }
+    } catch (e) { console.error("Large order discount not worked out again for", orderId, e); }
+  };
   if (body.action === "cancelLineItem") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
@@ -6175,6 +6191,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const item = await getOrderItemById(env.DB, body.sheetRow);
     let emailSent = false;
     if (item) {
+      await reworkLargeOrder_(item.orderId);
       const order = await getOrderById(env.DB, item.orderId);
       if (order && order.contact) {
         emailSent = await sendCancellationEmail(env, order, [item], body.reason || "", lateCancel);
@@ -6214,6 +6231,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       results.push({ itemId, lateCancel });
     }
     for (const [orderId, items] of Object.entries(cancelledByOrder)) {
+      await reworkLargeOrder_(orderId);
       const order = await getOrderById(env.DB, orderId);
       if (order && order.contact) {
         const anyLate = items.some((it) => it.lateCancel);
@@ -6354,6 +6372,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         unitPrice, personalized: !!upd.personalized,
         persName: String(upd.persName || "").slice(0, 200),
         personalizationFee,
+        // The shipping surcharge in the new price (migrations/0132); none known when it couldn't be priced here.
+        surchargeCents: pricing ? (Number(pricing.surchargeCents) || 0) * (Number(upd.qty) || 1) : 0,
         ...(lineConfig ? { config: lineConfig } : {}),
         ...(typeof upd.customerOwned === "boolean" ? { customerOwned: upd.customerOwned } : {}),
       }]);
@@ -6382,6 +6402,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         unitPrice, personalized: !!add.personalized,
         persName: String(add.persName || "").slice(0, 200),
         personalizationFee,
+        surchargeCents: pricing ? (Number(pricing.surchargeCents) || 0) * (Number(add.qty) || 1) : 0,
         ...(lineConfig ? { config: lineConfig } : {}),
         ...(add.customerOwned === true ? { customerOwned: true } : {}),
       });
@@ -6416,6 +6437,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       // A refund refused because another one took the money first (recordLineRefund_): its own answer, not a crash.
       if (e && e.reply) return e.reply;
       throw e;
+    }
+
+    // The large order discount follows the edit (migrations/0132): an order that had one gets it worked out again from
+    // its lines as they are now — the whole of their surcharge while its blanks still reach every vendor's free
+    // shipping, none once they don't. Codes on the order then come off what is left.
+    if (Number(order.largeOrderDiscount) > 0) {
+      try { await setOrderLargeDiscount(env.DB, orderId, await orderLargeOrderCentsNow(env.DB, orderId)); }
+      catch (e) { console.error("editOrder: large order discount not worked out again for", orderId, e); }
     }
 
     // Recalculate order totals
@@ -11343,10 +11372,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     const lookups = priceLookups();
     const orgRow = await getPublishedOrg(env.DB, checkOrgId, lookups);
     if (!orgRow || !orgRow.ready) return jsonResponse({ status: "error", message: "This shop is not currently accepting orders." }, 403);
-    let subtotal;
+    let subtotal, pricedLines;
     try {
       const customByLine = await customDesignsForCart_(env.DB, checkOrgId, cart);
-      ({ subtotal } = await priceCart_(checkOrgId, cart, customByLine, lookups));
+      ({ subtotal, pricedItems: pricedLines } = await priceCart_(checkOrgId, cart, customByLine, lookups));
     } catch (e) {
       if (!e || !e.userFacing) console.error("Pricing a cart for a discount code failed:", e);
       return bad(e && e.userFacing ? e.message : "We couldn't price your cart — please refresh the page and try again.");
@@ -11359,7 +11388,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     // `shipping` (dollars, optional): the shipping charge at this checkout, so a free-shipping code can say what it takes off.
     const shipping = body.shipping == null || body.shipping === "" ? 0 : Number(body.shipping);
     if (!Number.isFinite(shipping) || shipping < 0 || shipping > 10000) return bad("The shipping charge isn't valid.");
-    const r = await checkDiscountCode(env.DB, { code, orgId: checkOrgId, email, subtotal, shipping, today: await localToday(env), others });
+    // The large order discount comes off first (migrations/0132): the code's discount is worked out on what is left.
+    let largeCents = 0;
+    try { largeCents = Math.min(await largeOrderCentsFor_(checkOrgId, cart, pricedLines), Math.round(subtotal * 100)); }
+    catch (e) { console.error("Large order discount for a code check failed:", e); largeCents = 0; }
+    const r = await checkDiscountCode(env.DB, { code, orgId: checkOrgId, email, subtotal, shipping, today: await localToday(env), others,
+      goodsCents: Math.round(subtotal * 100) - largeCents });
     if (!r || r.notReady) return bad(DISCOUNTS_OFF_MSG);
     if (!r.ok) return bad(r.reason || "This code isn't valid.");
     if (r.personal && (await emailCodesOn_(env))) {
@@ -11992,10 +12026,16 @@ async function handleOrdersPost_(context, listBefore = null) {
     order.net30Held = true;
     if (po.value) order.poNumber = po.value;
   }
+  // The large order discount (migrations/0132): the order's shipping surcharge back when its blanks to buy reach every
+  // vendor's free shipping. It comes off first; codes then work on what is left (a percent code never takes a share of
+  // the surcharge the large order discount gives back). Worked out here, never taken from the page.
+  let largeCents = 0;
+  try { largeCents = Math.min(await largeOrderCentsFor_(orgId, items, pricedItems), Math.round(subtotal * 100)); }
+  catch (e) { console.error("Large order discount failed:", e); largeCents = 0; }   // no discount rather than no order
   if (wantedCodes.codes.length) {
     if (!featureOn("discounts")) return jsonResponse({ status: "error", message: DISCOUNTS_OFF_MSG }, 400);
-    const got = await resolveDiscountCodes_(env.DB, { codes: wantedCodes.codes, orgId, email: contact.trim(), goodsCents: Math.round(subtotal * 100),
-      shippingCents: Math.round(serverShippingCost * 100), today: await localToday(env) });
+    const got = await resolveDiscountCodes_(env.DB, { codes: wantedCodes.codes, orgId, email: contact.trim(), goodsCents: Math.round(subtotal * 100) - largeCents,
+      minGoodsCents: Math.round(subtotal * 100), shippingCents: Math.round(serverShippingCost * 100), today: await localToday(env) });
     if (got.notReady) return jsonResponse({ status: "error", message: DISCOUNTS_OFF_MSG }, 400);
     if (got.error) return jsonResponse({ status: "error", message: got.error }, 400);
     // One person's code: the page must have confirmed the address (checkDiscountCode's emailed number).
@@ -12021,19 +12061,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     discountUse = { ...got, claimedHere: !claim.already };
     order.discount = { cents: got.goodsOffCents, note: got.note + (emailUnconfirmed ? EMAIL_UNCONFIRMED_NOTE_ : ""), ...(got.shippingOffCents ? { shippingCents: got.shippingOffCents } : {}) };
   }
-  // The large order discount (migrations/0132): the order's shipping surcharge back when its blanks to buy reach every
-  // vendor's free shipping. Booked with the order's discount (after any codes, never more than the goods), its note
-  // saying so, and kept apart in orders.largeOrderCents. Worked out here, never taken from the page.
-  try {
-    const large = await largeOrderCentsFor_(orgId, items, pricedItems);
-    const goodsCents = Math.round(subtotal * 100), codeCents = order.discount ? Math.round(Number(order.discount.cents) || 0) : 0;
-    const take = Math.min(large, Math.max(0, goodsCents - codeCents));
-    if (take > 0) {
-      const note = order.discount && order.discount.note ? order.discount.note + "; " + LARGE_ORDER_NOTE_ : LARGE_ORDER_NOTE_;
-      order.discount = { ...(order.discount || {}), cents: codeCents + take, note };
-      order.largeOrderCents = take;
-    }
-  } catch (e) { console.error("Large order discount failed:", e); }   // no discount rather than no order
+  // Booked with the order's discount, its note saying so first, and kept apart in orders.largeOrderCents.
+  if (largeCents > 0) {
+    const codeCents = order.discount ? Math.round(Number(order.discount.cents) || 0) : 0;
+    const note = order.discount && order.discount.note ? LARGE_ORDER_NOTE_ + "; " + order.discount.note : LARGE_ORDER_NOTE_;
+    order.discount = { ...(order.discount || {}), cents: largeCents + codeCents, note };
+    order.largeOrderCents = largeCents;
+  }
 
   // What the order comes to, as recorded (insertOrder works the tax out per line; with tax added
   // on top it's part of the total). The storefront shows these figures, never its own estimate.

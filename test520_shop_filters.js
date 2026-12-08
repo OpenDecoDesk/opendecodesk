@@ -348,6 +348,33 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
     ok("…a card on its long-sleeve version goes back to the short sleeve", cardOf("b").dataset.vactive === "p2");
   }
 
+  console.log("\n=== The filter's version switch keeps the name and the graphics picked ===");
+  {
+    // Review 2026-12-08: the switch kept color, size and quantity but dropped the name to embroider and the graphics.
+    const gs = [{ id: 901, name: "Wave", kind: "embroidery", inkColors: ["White", "Gold"] }, { id: 902, name: "Anchor", kind: "embroidery", inkColors: ["White"] }];
+    const cv = (id, type, label) => ({ ...base, id, type, name: "Club Polo", versionGroup: "c", versionLabel: label, configurable: true, garmentColors: ["Navy", "Black"],
+      sizePricing: { M: 30, L: 30 }, personalizationPrice: 5, locations: [{ key: "chest", label: "Left chest", graphicIds: [901, 902] }] });
+    const list = [cv("c1", "polo", "Short sleeve"), cv("c1-ls", "lspolo", "Long sleeve"),
+      { ...base, id: "t2", type: "shirt", name: "Tee", sizePricing: { M: 20 } }, { ...base, id: "t3", type: "shirt", name: "Tee two", sizePricing: { M: 20 } }];
+    const cats = [{ key: "polo", label: "Polo Shirts" }, { key: "lspolo", label: "Long Sleeve Polo Shirts" }, { key: "shirt", label: "Shirts" }];
+    const pg = await open({ ...answer, catalog: { ...answer.catalog, products: list, categories: cats, graphics: gs } });
+    const D = pg.d, cardC = () => D.querySelector('#catalogArea .product[data-vgroup="c"]');
+    const sel = D.getElementById("loc-c1-chest");
+    ok("(a configurable pair with a graphic list)", !!sel && [...sel.options].some(o => o.value === "902"));
+    sel.value = "901"; sel.dispatchEvent(new pg.w.Event("change", { bubbles: true }));
+    const ink = D.getElementById("ink-c1-chest"); ink.value = "Gold"; ink.dispatchEvent(new pg.w.Event("change", { bubbles: true }));
+    const pers = D.getElementById("pers-c1"); pers.click();
+    D.getElementById("pers-name-c1").value = "Sam";
+    D.querySelector('#gcolorwrap-c1 .cfg-swatch[data-color="Black"]').click();
+    D.getElementById("sfToggle").click(); tick("type", "lspolo", D);
+    ok("the filter switches the card to its long-sleeve version", cardC().dataset.vactive === "c1-ls");
+    const v = (id) => (D.getElementById(id) || {}).value;
+    ok("…with the graphic and its ink still picked", v("loc-c1-ls-chest") === "901" && v("ink-c1-ls-chest") === "Gold");
+    ok("…the name to embroider kept, its box showing", D.getElementById("pers-c1-ls").checked && v("pers-name-c1-ls") === "Sam" && D.getElementById("pers-name-c1-ls").style.display === "block");
+    ok("…and the color", v("gcolor-c1-ls") === "Black");
+    ok("…the price counts the name", /\$35\.00/.test(text(D.getElementById("price-c1-ls"))));
+  }
+
   console.log("\n=== Page rules ===");
   d.getElementById("sfToggle").click(); dd("color");
   ok("no inline handlers in the bar or an open list (the page runs no inline script)", !/\son[a-z]+=/i.test(d.getElementById("shopFilter").outerHTML));

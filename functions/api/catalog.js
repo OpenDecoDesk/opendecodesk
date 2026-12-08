@@ -232,7 +232,21 @@ function checkoutRules_(rows){
 // Maps a stored product (productId/pricingMode/flatPrice/sizePricing) to the
 // shape storefront.js's rendering expects (id, and sizePricing OR flatPrice —
 // no pricingMode field).
-function toClientProduct(p){
+// The shipping surcharge (Global settings → Pricing, migrations/0132), added to a dollar price the way priceItem adds
+// it: per piece, to a price above nothing, never to a download. Customers only ever see the result.
+function catalogSurcharged_(price, cents, digital){
+  if(!(cents > 0) || digital || price === null || price === undefined || price === "") return price;
+  const n = Number(price);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100 + cents) / 100 : price;
+}
+function catalogSurchargedSizes_(sizes, cents, digital){
+  if(!(cents > 0) || digital || !sizes || typeof sizes !== "object") return sizes;
+  const out = {};
+  for(const k of Object.keys(sizes)) out[k] = catalogSurcharged_(sizes[k], cents, digital);
+  return out;
+}
+function toClientProduct(p, surchargeCents = 0){
+  const sc = Math.round(Number(surchargeCents) || 0), dig = !!p.digital;
   const out = {
     id: p.productId, type: p.type, name: p.name, sub: p.sub,
     images: p.images.map(normImageUrl), features: p.features,
@@ -241,9 +255,9 @@ function toClientProduct(p){
     weightOz: p.shipWeightOz ?? p.weightOz ?? null
   };
   if(p.pricingMode === "flat"){
-    out.flatPrice = p.flatPrice;
+    out.flatPrice = catalogSurcharged_(p.flatPrice, sc, dig);
   } else {
-    out.sizePricing = p.sizePricing;
+    out.sizePricing = catalogSurchargedSizes_(p.sizePricing, sc, dig);
   }
   // Quantity breaks (migrations/0109): [{ minQty, off }] in dollars, fewest pieces first; [] when none. The shop page
   // shows them as a table and the cart mirrors them; the order is priced by the server (priceItem's breakQty).
@@ -288,7 +302,7 @@ function toClientProduct(p){
     if((p.fixedTransfers || []).length) out.hasFixedTransfers = true;
     // Color price groups (migrations/0064): a color in a group is priced by its group, else by sizePricing/flatPrice.
     if((p.colorGroups || []).length) out.colorGroups = p.colorGroups.map(g => ({ label: g.label, colors: g.colors || [],
-      ...(g.flatPrice != null ? { flatPrice: g.flatPrice } : { sizePricing: g.sizePricing || {} }) }));
+      ...(g.flatPrice != null ? { flatPrice: catalogSurcharged_(g.flatPrice, sc, dig) } : { sizePricing: catalogSurchargedSizes_(g.sizePricing || {}, sc, dig) }) }));
   }
   // Per-color images from the product's linked blank colors (migrations/0037); the storefront
   // prefers these over the product's own images. Image URLs re-normalised on the way out.
@@ -570,7 +584,7 @@ export async function onRequestGet(context){
       deliveryOptions: (org.deliveryOptions || []).filter(o => carrierShipping || o.type !== "shipping").map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee })),
       // The storefront's sections, in the managed order (migrations/0056) — only the ones this shop uses.
       categories: (catalogData.categories || []).filter(c => shownProducts.some(p => p.type === c.key)).map(c => ({ key: c.key, label: c.label })),
-      products: shownProducts.map(p => ({ ...toClientProduct(p), stock: stockByProduct[p.productId] || null,
+      products: shownProducts.map(p => ({ ...toClientProduct(p, catalogData.shipSurchargeCents), stock: stockByProduct[p.productId] || null,
         ...(stockByVariant[p.productId] ? { stockVariants: stockByVariant[p.productId] } : {}), blankStock: blankReady[p.productId] || null })),
       // Configurable-product option catalog + tier prices (migrations/0036); only present when the
       // org has configurable products. Image URLs re-normalised on the way out.
@@ -607,6 +621,9 @@ export async function onRequestGet(context){
       shipEstimate: org.showShipEstimate === true && features.scheduling !== false,
       // The shop promises set delivery dates (migrations/0131): the cart's line speaks of a delivery date. Only a flag.
       ...(org.showShipEstimate === true && features.scheduling !== false && org.deliveryDates && org.deliveryDates.mode === "dates" ? { deliveryDates: true } : {}),
+      // The cart may ask for a large order discount (migrations/0132): the shipping surcharge is on and so is the
+      // discount. Only a flag — never the surcharge itself; the server works the discount out (largeOrderDiscount).
+      ...(catalogData.shipSurchargeCents > 0 && catalogData.largeOrderDiscount !== false ? { largeOrder: true } : {}),
       // The shop's fundraiser (migrations/0110), only as the sentence under its heading and only when it's to be shown;
       // left out otherwise. It's inside the prices, so nothing in the cart depends on it.
       ...(fundraiserText ? { fundraiser: { text: fundraiserText } } : {}),

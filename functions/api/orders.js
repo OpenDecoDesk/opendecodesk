@@ -187,7 +187,7 @@ import { buildQuickBooksExport, qbSummary } from "../_lib/quickbooks.js";
 // data, capacity.js plans it: db.js can't import capacity.js), supplies stock, staff time and the job ticket.
 import {
   getCapacitySettings, buildCapacitySettings, setCapacitySettings, listCapacityResources, saveCapacityResource, deleteCapacityResource,
-  listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, slowestBlankLead,
+  listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, slowestBlankLead, largeOrderQualifies, getPricingSettings,
   listSupplies, saveSupply, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
   clockIn, clockOut, myTimeStatus, startJobTime_, stopJobTime_, listTimeEntries, saveTimeEntry, voidTimeEntry, getTimesheet,
   locationDecoration_,
@@ -920,11 +920,16 @@ function saleDateInput_(v) {
     : { error: "Choose when a sale counts: \"shipped\" (ships or is delivered) or \"placed\" (the order is placed)." };
 }
 // Pricing: the form's dollars and percent as cents and basis points (db.js buildPricingSettings checks the ranges).
+// The large order discount's words on the order (migrations/0132): its note, as the order's discount line shows it.
+const LARGE_ORDER_NOTE_ = "Large order discount";
 function pricingInput_(b) {
   b = b || {};
   const money = (v) => v === null || v === undefined || v === "" ? null : Math.round(Number(v) * 100);
   return { cardPctBps: b.cardPct === "" || b.cardPct == null ? null : Math.round(Number(b.cardPct) * 100), cardFixedCents: money(b.cardFixed),
-    suppliesCents: money(b.supplies), targetHourlyCents: money(b.targetHourly), targetIncomeCents: money(b.targetIncome) };
+    suppliesCents: money(b.supplies), targetHourlyCents: money(b.targetHourly), targetIncomeCents: money(b.targetIncome),
+    // migrations/0132: left undefined when the page doesn't send them, so the saved values stay.
+    shipSurchargeCents: b.shipSurcharge === undefined ? undefined : money(b.shipSurcharge),
+    largeOrderDiscount: b.largeOrderDiscount === undefined ? undefined : b.largeOrderDiscount !== false };
 }
 // Global settings → Save (saveGlobalSettingsAll): each section, the action that saves it on its own — whose
 // permission (ACTION_PERM) and feature switch (FEATURE_ACTIONS) the section needs — and its name in messages.
@@ -4471,6 +4476,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           if (isCustomItem && !String(it.name || "").trim()) {
             throw Object.assign(new Error("Custom items require a description."), { userFacing: true });
           }
+          let lineSurchargeCents = 0;
           let unitPrice, personalizationFee, lineConfig, catalogName = "", catalogType = "";
           // The customer's own design on a plain product (migrations/0054), ticked in the window: the line gets the
           // design's entry with no file yet (attached with Files on the order) and its add-on. On a product with
@@ -4491,6 +4497,7 @@ async function handleOrdersPost_(context, listBefore = null) {
             ({ unitPrice, personalizationFee } = priced);
             lineConfig = priced.config;
             catalogName = priced.name; catalogType = priced.type;
+            lineSurchargeCents = (Number(priced.surchargeCents) || 0) * qty;   // migrations/0132
           }
           const lineTotal = (unitPrice + personalizationFee) * qty;
           subtotal += lineTotal;
@@ -4502,6 +4509,7 @@ async function handleOrdersPost_(context, listBefore = null) {
             persName: String(it.persName || "").slice(0, 200),
             personalizationFee, lineTotal,
             ...(lineConfig ? { config: lineConfig } : {}),
+            ...(lineSurchargeCents > 0 ? { surchargeCents: lineSurchargeCents } : {}),
             // Custom lines choose their own taxability; catalog lines use the product's.
             ...(isCustomItem ? { taxable: it.taxable !== false } : {}),
             // The customer's own garment (phase 7): priced as any line (the price is the decoration), never a blank or stock.
@@ -7606,6 +7614,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       try { saved = await setPricingSettings(env.DB, pricingInput_(body.pricing)); }
       catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
       audit({ orgId: null, orderId: null, action: "settings.pricing_set", detail: saved });
+      // The shop pages' prices carry the shipping surcharge (migrations/0132): show the new ones straight away.
+      try { await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } catch (e) { console.error("catalog version bump failed:", e); }
       // A new fee, supplies cost or target re-flags products straight away: say which are now below a target.
       const all = await analyzePricing(env.DB);
       const below = belowFor_(all.products.filter(p => p.visible && p.belowTarget).map(p => ({ orgId: p.orgId, productId: p.productId, name: p.name, problems: p.problems })));
@@ -8188,9 +8198,9 @@ async function handleOrdersPost_(context, listBefore = null) {
           detail: { from: { ...rushRuleView(before.rush.rule), taxable: before.rush.taxable }, to: { ...rushRuleView(v("rush").rule), taxable: v("rush").taxable } } });
       }
       // The storefront reads the country, the switches, the tax rate and mode, the business's name and payment
-      // details and the rush rule from the cached catalog: one refresh for all of them. (The payment-method boxes
-      // wait for Publish, as they always have.)
-      if (["locale", "features", "salesTax", "business", "rush", "decoration", "discountRules", "giftCards"].some(k => builds[k])) {
+      // details, the rush rule and the shipping surcharge (Pricing) from the cached catalog: one refresh for all of
+      // them. (The payment-method boxes wait for Publish, as they always have.)
+      if (["locale", "features", "salesTax", "business", "rush", "decoration", "discountRules", "giftCards", "pricing"].some(k => builds[k])) {
         try { await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } catch (e) { console.error("catalog version bump failed:", e); }
       }
       // New fees, targets or a new tax rate re-check every product: which are now below a target.
@@ -11280,10 +11290,24 @@ async function handleOrdersPost_(context, listBefore = null) {
           ...(priced.config ? { config: priced.config } : {}),
           // The customer's files, recorded on the line (order_item_files, uploadedBy 'customer').
           customFiles: customFilesOf_(priced.config),
+          // The shipping surcharge inside the line's price (migrations/0132): per piece × pieces.
+          ...(priced.surchargeCents > 0 ? { surchargeCents: priced.surchargeCents * qty } : {}),
         };
       })
     );
     return { pricedItems, subtotal };
+  };
+  // The large order discount for a shop's cart (migrations/0132), in cents: the whole cart's shipping surcharge when the
+  // setting is on and the blanks the cart would have to buy reach free shipping at every vendor they come from
+  // (db.js largeOrderQualifies); 0 otherwise. `rawItems` as the cart sent them (size and color pick the blanks).
+  const largeOrderCentsFor_ = async (cartOrgId, rawItems, pricedLines) => {
+    const sur = (pricedLines || []).reduce((t, l) => t + (Number(l && l.surchargeCents) || 0), 0);
+    if (!(sur > 0)) return 0;
+    if ((await getPricingSettings(env.DB)).largeOrderDiscount === false) return 0;
+    const inputs = await getShipEstimateInputs(env.DB, cartOrgId, (rawItems || []).map(it => ({ productId: it.productId, qty: lineQty(it.qty),
+      ...(typeof it.size === "string" && it.size ? { size: it.size.slice(0, 40) } : {}),
+      ...(it.config && typeof it.config === "object" && !Array.isArray(it.config) ? { config: it.config } : {}) })));
+    return largeOrderQualifies(inputs && inputs.buys, await listVendors(env.DB)) ? sur : 0;
   };
   // A database without 0115 (deploys and migrations aren't atomic): no codes to check yet — db.js answers { notReady }.
   const DISCOUNTS_OFF_MSG = "Discount codes aren't available right now.";
@@ -11452,7 +11476,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       const qty = Number(it.qty);
       if (!Number.isInteger(qty) || qty < 1 || qty > 10000) return no();
       const config = it.config && typeof it.config === "object" && !Array.isArray(it.config) && JSON.stringify(it.config).length <= 20000 ? it.config : undefined;
-      items.push({ productId: it.productId, qty, ...(config ? { config } : {}) });
+      // The line's size (as checkout reads it, priceCart_): in-stock blanks are matched by size, so without it every line
+      // would count as blanks to buy.
+      const size = typeof it.size === "string" ? it.size.slice(0, 40) : "";
+      items.push({ productId: it.productId, qty, ...(size ? { size } : {}), ...(config ? { config } : {}) });
     }
     try {
       const orgRow = await getPublishedOrg(env.DB, shopId, priceLookups());
@@ -11490,6 +11517,39 @@ async function handleOrdersPost_(context, listBefore = null) {
     } catch (e) {
       console.error("Ship-date estimate failed:", e);
       return no();
+    }
+  }
+
+  // ---- largeOrderDiscount — the cart's large order discount (migrations/0132) ----
+  // The customer's side, like estimateShipDate: no sign-in, rate-limited, named by a constant so the back-office action
+  // lists leave it out. The cart is priced as the order will be; the answer is the discount in cents alone ({ ok, cents })
+  // — never the surcharge, the blanks or a vendor. The order works it out again when it is placed.
+  const STOREFRONT_LARGE_ORDER_ = "largeOrderDiscount";
+  if (body.action === STOREFRONT_LARGE_ORDER_) {
+    const none = () => jsonResponse({ status: "ok", ok: true, cents: 0 });
+    let shopId = body.orgId;
+    if (host.kind === "locked") shopId = host.orgId;
+    else {
+      const h = new URL(request.url).hostname;
+      if (h !== "localhost" && h !== "127.0.0.1") return jsonResponse({ status: "error", message: "Orders are placed from a shop's own page." }, 403);
+    }
+    const rl = await rateLimited(env, "large_order", request, 20);
+    if (rl.blocked) return rateLimitResponse(rl.retryAfter);
+    if (!featureOn("storefront")) return none();
+    if (typeof shopId !== "string" || !shopId || shopId.length > 100) return none();
+    const cart = body.items;
+    if (!Array.isArray(cart) || !cart.length || cart.length > 50) return none();
+    if (cart.some((it) => !it || typeof it !== "object" || Array.isArray(it) || typeof it.productId !== "string" || !it.productId || lineQty(it.qty) === null)) return none();
+    try {
+      const lookups = priceLookups();
+      const orgRow = await getPublishedOrg(env.DB, shopId, lookups);
+      if (!orgRow || !orgRow.ready) return none();
+      const customByLine = await customDesignsForCart_(env.DB, shopId, cart);
+      const { pricedItems } = await priceCart_(shopId, cart, customByLine, lookups);
+      return jsonResponse({ status: "ok", ok: true, cents: await largeOrderCentsFor_(shopId, cart, pricedItems) });
+    } catch (e) {
+      if (!e || !e.userFacing) console.error("Large order discount failed:", e);
+      return none();
     }
   }
 
@@ -11961,6 +12021,19 @@ async function handleOrdersPost_(context, listBefore = null) {
     discountUse = { ...got, claimedHere: !claim.already };
     order.discount = { cents: got.goodsOffCents, note: got.note + (emailUnconfirmed ? EMAIL_UNCONFIRMED_NOTE_ : ""), ...(got.shippingOffCents ? { shippingCents: got.shippingOffCents } : {}) };
   }
+  // The large order discount (migrations/0132): the order's shipping surcharge back when its blanks to buy reach every
+  // vendor's free shipping. Booked with the order's discount (after any codes, never more than the goods), its note
+  // saying so, and kept apart in orders.largeOrderCents. Worked out here, never taken from the page.
+  try {
+    const large = await largeOrderCentsFor_(orgId, items, pricedItems);
+    const goodsCents = Math.round(subtotal * 100), codeCents = order.discount ? Math.round(Number(order.discount.cents) || 0) : 0;
+    const take = Math.min(large, Math.max(0, goodsCents - codeCents));
+    if (take > 0) {
+      const note = order.discount && order.discount.note ? order.discount.note + "; " + LARGE_ORDER_NOTE_ : LARGE_ORDER_NOTE_;
+      order.discount = { ...(order.discount || {}), cents: codeCents + take, note };
+      order.largeOrderCents = take;
+    }
+  } catch (e) { console.error("Large order discount failed:", e); }   // no discount rather than no order
 
   // What the order comes to, as recorded (insertOrder works the tax out per line; with tax added
   // on top it's part of the total). The storefront shows these figures, never its own estimate.

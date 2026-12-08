@@ -346,6 +346,8 @@ CREATE TABLE IF NOT EXISTS orders (
   -- migrations/0131: the set delivery date picked in the cart ('' = shipped); dueDate is then its ready-by day.
   , deliveryDate        TEXT NOT NULL DEFAULT ''
   , deliveryLabel       TEXT NOT NULL DEFAULT ''
+  -- migrations/0132: the part of discountCents that's the large order discount (0 = none).
+  , largeOrderCents     INTEGER NOT NULL DEFAULT 0 CHECK (largeOrderCents >= 0)
 );
 CREATE INDEX IF NOT EXISTS idx_orders_net30 ON orders(net30) WHERE net30 = 1;
 CREATE INDEX IF NOT EXISTS idx_orders_net30_held ON orders(net30HeldAt) WHERE net30HeldAt IS NOT NULL;
@@ -407,6 +409,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   -- migrations/0121: the customer's own garment (no blank, no blank cost; production waits for ownReceivedAt).
   , customerOwned       INTEGER NOT NULL DEFAULT 0 CHECK (customerOwned IN (0, 1))
   , ownReceivedAt       TEXT
+  -- migrations/0132: the shipping surcharge inside the line's price, for all its pieces (0 = none).
+  , surchargeCents      INTEGER NOT NULL DEFAULT 0 CHECK (surchargeCents >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS design_verifications (

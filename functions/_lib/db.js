@@ -2912,6 +2912,10 @@ export async function priceItem(db, orgId, productId, size, qty, personalized, c
     const group = colorGroupBaseCents_(row, String((config || {}).garmentColor || (config || {}).color || ""), size);
     if (group != null) unitPriceCents = group;
   }
+  // The shipping surcharge (Global settings → Pricing, migrations/0132): a set amount per piece, inside the price the
+  // customer sees, added to the base before any break — as the shop page's prices have it (catalog.js toClientProduct).
+  const surchargeCents = shipSurchargeOn_(row, unitPriceCents, await looked_(lk, "shipSurcharge", () => getShipSurchargeCents(db)));
+  unitPriceCents += surchargeCents;
   // The break, off the base price alone (a snapshot published before 0109 has no breaks).
   const breakQty = opts && opts.breakQty != null ? opts.breakQty : qty;
   const breakOffCents = Math.min(unitPriceCents, qtyBreakOffCents(row.qtyBreaksJson, breakQty));
@@ -2925,7 +2929,7 @@ export async function priceItem(db, orgId, productId, size, qty, personalized, c
     const built = await priceConfigurable_(db, orgId, row, size, config, custom, lk);
     const cfgPersCents = personalized && row.personalizationPriceCents != null ? Number(row.personalizationPriceCents) : 0;
     return { unitPrice: fromCents(unitPriceCents + built.addOnCents), personalizationFee: fromCents(cfgPersCents),
-      listUnitPrice: fromCents(listBaseCents + built.addOnCents), breakOff: fromCents(breakOffCents),
+      listUnitPrice: fromCents(listBaseCents + built.addOnCents), breakOff: fromCents(breakOffCents), surchargeCents,
       name: productLineName(row, productId), type: row.type || "", config: built.snapshot,
       ...(built.needsCustomUpload ? { needsCustomUpload: true } : {}) };
   }
@@ -2949,7 +2953,7 @@ export async function priceItem(db, orgId, productId, size, qty, personalized, c
 
   const out = {
     unitPrice: fromCents(unitPriceCents), personalizationFee: fromCents(personalizationFeeCents),
-    listUnitPrice: fromCents(unitPriceCents + breakOffCents), breakOff: fromCents(breakOffCents),
+    listUnitPrice: fromCents(unitPriceCents + breakOffCents), breakOff: fromCents(breakOffCents), surchargeCents,
     name: productLineName(row, productId), type: row.type || "",
     ...(needsCustomUpload ? { needsCustomUpload: true } : {}),
   };
@@ -3116,7 +3120,23 @@ export async function suggestColorGroups(db, orgId, productId) {
 //   income    = price − all of the above;  hourly = income ÷ (runMinutes ÷ 60), only when a run time is typed
 // A configurable product's graphic add-ons are listed apart (`addOns`, per location its worst graphic: add-on
 // price − card − tax − its transfer's cost). Rows below a target (Global settings → Pricing) are flagged.
-const DEFAULT_PRICING_SETTINGS = { cardPctBps: 290, cardFixedCents: 30, suppliesCents: 0, targetHourlyCents: null, targetIncomeCents: null };
+// shipSurchargeCents / largeOrderDiscount (migrations/0132): the shipping surcharge per piece, inside every price (0 = off),
+// and whether a shop order whose blanks to buy reach every vendor's free shipping gets it back as a Large order discount.
+const DEFAULT_PRICING_SETTINGS = { cardPctBps: 290, cardFixedCents: 30, suppliesCents: 0, targetHourlyCents: null, targetIncomeCents: null,
+  shipSurchargeCents: 0, largeOrderDiscount: true };
+export const SHIP_SURCHARGE_MAX_CENTS = 5000;
+// The surcharge per piece in cents (0 = off).
+export async function getShipSurchargeCents(db) {
+  const c = Math.round(Number((await getPricingSettings(db)).shipSurchargeCents) || 0);
+  return c > 0 && c <= SHIP_SURCHARGE_MAX_CENTS ? c : 0;
+}
+// The surcharge one piece of a product carries at a base price: none on a download (nothing ships) or on a piece
+// priced at nothing. `product` is a stored row (digital 0/1) or a parsed product (digital true/false).
+export function shipSurchargeOn_(product, baseCents, surchargeCents) {
+  const c = Math.round(Number(surchargeCents) || 0);
+  if (c <= 0 || !product || Number(product.digital) || product.digital === true) return 0;
+  return Number(baseCents) > 0 ? c : 0;
+}
 export async function getPricingSettings(db) {
   const row = await db.prepare("SELECT value FROM global_settings WHERE key='pricing'").first().catch(() => null);
   return { ...DEFAULT_PRICING_SETTINGS, ...((row && tryParse_(row.value, {})) || {}) };
@@ -3125,6 +3145,7 @@ export async function getPricingSettings(db) {
 export async function getPricingSettingsView(db) {
   const s = await getPricingSettings(db), { rateBps } = await getSalesTaxSettings(db);
   return { ...s, cardPct: s.cardPctBps / 100, cardFixed: fromCents(s.cardFixedCents), supplies: fromCents(s.suppliesCents),
+    shipSurcharge: fromCents(Number(s.shipSurchargeCents) || 0), largeOrderDiscount: s.largeOrderDiscount !== false,
     targetHourly: s.targetHourlyCents == null ? null : fromCents(s.targetHourlyCents), targetIncome: s.targetIncomeCents == null ? null : fromCents(s.targetIncomeCents), taxRateBps: rateBps };
 }
 // Takes cents / basis points (orders.js converts what the form sends). A blank target turns that alert off.
@@ -3140,8 +3161,13 @@ export async function buildPricingSettings(db, s) {
     if (!Number.isFinite(x) || x < 0 || x > max) throw pricingError_("A pricing setting is out of range.");
     return x;
   };
+  // The surcharge and the large order discount keep their saved values when not sent (an older page, or a call that
+  // only changes the fees).
+  const before = (s.shipSurchargeCents === undefined || s.largeOrderDiscount === undefined) ? await getPricingSettings(db) : null;
   const next = { cardPctBps: n(s.cardPctBps, 2000), cardFixedCents: n(s.cardFixedCents, 1000), suppliesCents: n(s.suppliesCents, 100000),
-    targetHourlyCents: n(s.targetHourlyCents, 10000000, true), targetIncomeCents: n(s.targetIncomeCents, 10000000, true) };
+    targetHourlyCents: n(s.targetHourlyCents, 10000000, true), targetIncomeCents: n(s.targetIncomeCents, 10000000, true),
+    shipSurchargeCents: s.shipSurchargeCents === undefined ? (Number(before.shipSurchargeCents) || 0) : n(s.shipSurchargeCents === null ? 0 : s.shipSurchargeCents, SHIP_SURCHARGE_MAX_CENTS),
+    largeOrderDiscount: s.largeOrderDiscount === undefined ? before.largeOrderDiscount !== false : s.largeOrderDiscount !== false };
   return { value: next, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('pricing', ?)").bind(JSON.stringify(next))] };
 }
 
@@ -11483,6 +11509,8 @@ export async function getShipEstimateInputs(db, orgId, items) {
       designCount: designCounts.get(productId) || 0, noDesignNeeded: !!Number(row.noDesignNeeded), digital: false,
       fixedTransfers: tryParse_(row.fixedTransfersJson, []) || [] };
     const types = lineDecorations_({ config: cfg }, product);
+    // Its blanks count whether or not it's decorated (a plain blank still has to be bought).
+    if (!Number(row.noBlankNeeded)) blankLines.push({ productId, qty, size: String((it && it.size) || (cfg && cfg.size) || ""), color: cfg && cfg.garmentColor ? String(cfg.garmentColor) : "" });
     if (!types.length) continue;
     let stitchCount = 0;
     if (types.includes("embroidery")) {
@@ -11507,19 +11535,26 @@ export async function getShipEstimateInputs(db, orgId, items) {
       machineSpm: type === "embroidery" ? machine.machineSpm : null, heads: type === "embroidery" ? machine.heads : 1,
       dueDate: "", placedAt: "",
     }));
-    if (!Number(row.noBlankNeeded)) blankLines.push({ productId, qty, size: String((it && it.size) || (cfg && cfg.size) || ""), color: cfg && cfg.garmentColor ? String(cfg.garmentColor) : "" });
   }
   // blankLeads: for each blank that must be bought, its vendor's own shipping time (null = no vendor, or none set:
   // the caller uses the Scheduling setting's default). The slowest one sets the date.
-  const blankLeads = [];
+  // buys: what the order would have to buy, by vendor — [{vendor, known, qty, cents}] (migrations/0132's large order
+  // discount, largeOrderQualifies). vendor "" with known false is a line with no linked blank or a blank with no vendor.
+  const blankLeads = [], buyAt = new Map();
+  const addBuy = (vendor, known, qty, cents) => {
+    const k = known ? vendor.toLowerCase() : "\u0001" + vendor.toLowerCase();
+    const b = buyAt.get(k) || { vendor, known, qty: 0, cents: 0 };
+    b.qty += qty; b.cents += cents; buyAt.set(k, b);
+  };
   if (blankLines.length) {
     try {
       const { results: links } = await db.prepare("SELECT productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ?").bind(orgId).all();
       const linkAt = new Map((links || []).map(l => [[l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
       const want = new Map();
       for (const ln of blankLines) {
-        const link = ln.size ? linkAt.get([ln.productId, ln.color, ln.size].join("\u0001")) : null;
-        if (!link) { needsBlanks = true; blankLeads.push(null); continue; }
+        // An unsized product's line says "OSFA"; its link may have been saved with no size.
+        const link = ln.size ? (linkAt.get([ln.productId, ln.color, ln.size].join("\u0001")) || (ln.size === "OSFA" ? linkAt.get([ln.productId, ln.color, ""].join("\u0001")) : null)) : null;
+        if (!link) { needsBlanks = true; blankLeads.push(null); addBuy("", false, ln.qty, 0); continue; }
         const key = [Number(link.blankId), link.blankColor || "", link.blankSize || ""].join("\u0001");
         want.set(key, (want.get(key) || 0) + ln.qty);
       }
@@ -11539,29 +11574,49 @@ export async function getShipEstimateInputs(db, orgId, items) {
            GROUP BY l.blankId, l.blankColor, l.blankSize`).bind(blankIds).all();
         const usedAt = new Map((used || []).map(r => [[Number(r.blankId), r.blankColor || "", r.blankSize || ""].join("\u0001"), Number(r.n) || 0]));
         let vendors = null;
-        const leadOf = new Map();   // blankId → its vendor's shipping time (or null)
+        const leadOf = new Map(), vendorOf = new Map();   // blankId → its vendor's shipping time (or null), its vendor
         for (const [key, qty] of want) {
           const [blankId, color, size] = key.split("\u0001");
-          const sz = await db.prepare("SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(Number(blankId), color, size).first();
+          let sz = null;
+          try { sz = await db.prepare("SELECT quantity, vendorPriceCents, purchasePriceCents FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(Number(blankId), color, size).first(); }
+          catch (e) { sz = await db.prepare("SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(Number(blankId), color, size).first(); }
           const free = (sz ? Number(sz.quantity) || 0 : 0) - (usedAt.get(key) || 0);
           if (free >= qty) continue;
           needsBlanks = true;
           if (!leadOf.has(blankId)) {
-            let lead = null;
+            let lead = null, v = null;
             try {
               const b = await db.prepare("SELECT vendor FROM blanks WHERE id = ?").bind(Number(blankId)).first();
               if (!vendors) vendors = await listVendors(db);
-              const v = b ? findVendor_(vendors, b.vendor) : null;
+              v = b ? findVendor_(vendors, b.vendor) : null;
               lead = v && v.leadDays != null ? v.leadDays : null;
             } catch (e) { /* older database: the default */ }
-            leadOf.set(blankId, lead);
+            leadOf.set(blankId, lead); vendorOf.set(blankId, v);
           }
           blankLeads.push(leadOf.get(blankId));
+          // The pieces still to buy, at the vendor's price (else the average paid; else nothing known).
+          const toBuy = qty - Math.max(free, 0);
+          const each = sz && sz.vendorPriceCents != null ? Number(sz.vendorPriceCents) : sz && sz.purchasePriceCents != null ? Number(sz.purchasePriceCents) : 0;
+          const v = vendorOf.get(blankId);
+          addBuy(v ? v.name : "", !!v, toBuy, Math.max(0, Math.round(each * toBuy)) || 0);
         }
       }
-    } catch (e) { needsBlanks = true; blankLeads.push(null); }   // unsure: assume the blanks have to be bought
+    } catch (e) { needsBlanks = true; blankLeads.push(null); addBuy("", false, 0, 0); }   // unsure: assume the blanks have to be bought
   }
-  return { cartJobs, needsBlanks, blankLeads };
+  return { cartJobs, needsBlanks, blankLeads, buys: [...buyAt.values()] };
+}
+// The large order discount (migrations/0132): true only when the order has blanks to buy and EVERY vendor it buys from
+// reaches that vendor's own free shipping (Manage vendors: its amount, or its number of pieces). A blank with no linked
+// vendor, a vendor with no free shipping, or an order whose blanks are all in stock never qualifies.
+export function largeOrderQualifies(buys, vendors) {
+  const list = Array.isArray(buys) ? buys : [];
+  if (!list.length) return false;
+  return list.every(b => {
+    if (!b || !b.known) return false;
+    const fs = vendorShippingFor(vendors, b.vendor);
+    if (!fs) return false;
+    return (fs.overCents != null && (Number(b.cents) || 0) >= fs.overCents) || (fs.minQty != null && (Number(b.qty) || 0) >= fs.minQty);
+  });
 }
 // The business days blanks take to arrive for a cart (getShipEstimateInputs' blankLeads): the slowest vendor, a vendor
 // with no time of its own counting as the default. null when nothing has to be bought.
@@ -14818,6 +14873,8 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   if (order.rushRequested && order.rushPayBy && isRealDay(order.rushPayBy)) { extraCols.push("rushPayBy"); extraBinds.push(order.rushPayBy); }
   // The shop's set delivery date the customer picked (migrations/0131), named only when there is one.
   if (order.deliveryDate && isRealDay(order.deliveryDate)) { extraCols.push("deliveryDate", "deliveryLabel"); extraBinds.push(order.deliveryDate, String(order.deliveryLabel || "").slice(0, 60)); }
+  // The part of the order's discount that's the large order discount (migrations/0132), named only when there is one.
+  { const lc = Math.round(Number(order.largeOrderCents) || 0); if (lc > 0) { extraCols.push("largeOrderCents"); extraBinds.push(lc); } }
   // An imported order (migrations/0087): the store it came from and that store's order number.
   if (order.source) { extraCols.push("source", "externalOrderId"); extraBinds.push(order.source, order.externalOrderId || null); }
   // Its customer (migrations/0108), named only when there is one, so an older database still takes the order.
@@ -14908,6 +14965,8 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
     const lineCols = [], lineBinds = [];
     if (hasConfig) { lineCols.push("configJson"); lineBinds.push(it.config ? JSON.stringify(it.config) : ""); }
     if (raised > 0) { lineCols.push("fundraiserCents"); lineBinds.push(raised); }
+    // The shipping surcharge inside the line's price (migrations/0132), named only when there is one.
+    { const sc = Math.round(Number(it.surchargeCents) || 0); if (sc > 0) { lineCols.push("surchargeCents"); lineBinds.push(sc); } }
     if (it.customerOwned) { lineCols.push("customerOwned"); lineBinds.push(1); }   // migrations/0121: the customer's own garment
     stmts.push(db.prepare(`INSERT INTO order_items
       (orderId,orgId,productId,name,type,size,qty,unitPriceCents,personalized,persName,
@@ -16103,6 +16162,9 @@ async function catalogSiteParts_(db) {
     // shop's order deadline ends (functions/api/catalog.js orderClosesAt).
     locale: { country: locale.country, timeZone: locale.timeZone || "" },
     features,                                    // which optional parts of the site are on (Features)
+    // The shipping surcharge per piece (migrations/0132): catalog.js adds it to every price it sends, and never sends it.
+    shipSurchargeCents: await getShipSurchargeCents(db),
+    largeOrderDiscount: (await getPricingSettings(db)).largeOrderDiscount !== false,
     decorationTypes,                             // the kinds of decoration the shop does (Global settings → Decoration types)
     // The storefront's sections, in order (migrations/0056): key + heading only.
     categories: categories.map(c => ({ key: c.key, label: c.plural || c.name })),
@@ -16131,6 +16193,8 @@ export async function getPublicCatalogData(db) {
     business: site.business,
     locale: site.locale,
     features: site.features,
+    shipSurchargeCents: site.shipSurchargeCents,
+    largeOrderDiscount: site.largeOrderDiscount,
     decorationTypes: site.decorationTypes,
     categories: site.categories,
     version: "d1", // static — the cache is keyed by global_settings.catalogVersion
@@ -18941,6 +19005,8 @@ function parseOrder_(row, items, payments, labels) {
     // The shop's set delivery date picked in the cart (migrations/0131): '' = shipped or picked up as usual.
     deliveryDate: row.deliveryDate || "",
     deliveryLabel: row.deliveryLabel || "",
+    // The large order discount, part of the order's discount (migrations/0132): 0 = none.
+    largeOrderDiscount: fromCents(Number(row.largeOrderCents) || 0),
     paidForWork: !!row.paid || !!row.paidForWork,   // `paid` covers the work too
     payOnDelivery: !!row.payOnDelivery,             // migrations/0105: the steps go on before it's paid
     // Net 30 with a PO (migrations/0121): net30, poNumber, poAcceptedAt/By, poTypedAt, termsDays (null = the default),
@@ -19073,6 +19139,8 @@ function parseItem_(row) {
     // stored (fundraiserCents) and in dollars (fundraiser). 0 = none, and on a database from before 0110.
     fundraiserCents: Number(row.fundraiserCents) || 0,
     fundraiser: fromCents(row.fundraiserCents),
+    // The shipping surcharge inside the line's price (migrations/0132), in cents for all its pieces: 0 = none.
+    surchargeCents: Number(row.surchargeCents) || 0,
     blankCondition: row.blankCondition || "",
     blankConditionNote: row.blankConditionNote || "",
     // Per-line-item blank fulfillment (migrations/0039).
@@ -21552,7 +21620,12 @@ async function p8Profits_(db, orders, itemsBy) {
       goods -= off;
       if (off > 0) notes.add("Refunds not tied to a line are taken off the goods");
     }
-    const revenue = { goodsCents: goods, shippingCents: Math.max(0, a.shippingCents - shipRefunds), rushCents: a.rushNetCents };
+    // The shipping surcharge inside the lines' prices (migrations/0132), less what the large order discount gave back,
+    // is shipping the customer paid for, not the goods' income: moved from goods to shipping (the total is the same).
+    const surchargeKept = Math.max(0, p8Sum_(lines, l => Math.max(0, Number(l.surchargeCents) || 0)) - Math.max(0, Number(o.largeOrderCents) || 0));
+    const surchargeMoved = Math.min(Math.max(0, goods), surchargeKept);
+    if (surchargeMoved > 0) { goods -= surchargeMoved; notes.add("The shipping surcharge in the prices is counted as shipping"); }
+    const revenue = { goodsCents: goods, shippingCents: Math.max(0, a.shippingCents - shipRefunds) + surchargeMoved, rushCents: a.rushNetCents };
     // Costs.
     const c = Object.fromEntries(P8_COST_KEYS_.map(k => [k, 0]));
     c.blanksCents = (blanksBy.get(o.orderId) || 0) + (fgBy.get(o.orderId) || 0);

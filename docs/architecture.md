@@ -226,7 +226,13 @@ About fifty tables (`schema.sql`). The main groups:
   slowest wins), `orgs.deliveryJson` (a shop's set delivery dates: patterns, one-off dates, skipped months,
   minimum lead time and hand-off, read by `normalizeDeliverySettings`; `estimateDeliveryDate` picks the first
   date both open by its order-by day and reachable by the cart's planned finish) and `orders.deliveryDate` /
-  `deliveryLabel` (the date picked at checkout; the order's `dueDate` becomes its ready-by day). *Supplies:*
+  `deliveryLabel` (the date picked at checkout; the order's `dueDate` becomes its ready-by day). The cart sends each
+  line's size, so in-stock blanks are matched by size and color. Migration 0132 adds `order_items.surchargeCents` (the
+  shipping surcharge inside a line's price, from the `pricing` setting's `shipSurchargeCents`, added by `priceItem` and by
+  `catalog.js` `toClientProduct` alike) and `orders.largeOrderCents` (the part of the discount that's the large order
+  discount). `getShipEstimateInputs` also returns `buys` — the blanks to buy by vendor with pieces and cost — and
+  `largeOrderQualifies` says whether every vendor in it reaches its free shipping; the storefront's public
+  `largeOrderDiscount` action and checkout both use it. *Supplies:*
   `supplies` (quantity and average cost per unit), `supply_usage` (per piece and per 1,000 stitches, by
   decoration type and/or product) and `supply_movements` (purchase, consume, adjust, count; voided, never
   deleted). `makeItemPieces_` adds the consume movements in the same batch that uses the blanks; stock may

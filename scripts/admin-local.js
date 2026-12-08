@@ -66,7 +66,8 @@ const SHOP_MAP = "{ demo: 'demo' }";   // demo.example.com is the demo shop
 const buildTestEmail = () => new Function(strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/_lib/email.js")) + "\nreturn sendTestEmail;")();
 const buildHandler = () => new Function("sendTestEmail",
   strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
-  "const requireAdmin = async () => null; const adminActor = () => 'local';\n" +
+  // Sign-in is stubbed: the one using it is the owner, who may see and change everything (costs, Pricing included).
+  "const requireAdmin = async () => null; const adminActor = () => 'local'; const adminCan = () => true;\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async (env) => ({ subdomainMap: " + SHOP_MAP + ", features: await getFeatures(env.DB) });\n" +

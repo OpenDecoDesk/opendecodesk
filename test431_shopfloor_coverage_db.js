@@ -209,7 +209,7 @@ const nowish = (iso, before, after) => typeof iso === "string" && /^\d{4}-\d{2}-
       (await est(usedNull, [{ productId: "cap", qty: 12, size: "OS" }])).needsBlanks === false && (await est(usedNull, [{ productId: "cap", qty: 13, size: "OS" }])).needsBlanks === true);
     ok("an open order's use with no size on file is not the cart's blank: all 20 are free",
       (await est(tweak(d1, [[USED, mapRows(r => ({ ...r, blankSize: null }))]]), [{ productId: "cap", qty: 20, size: "OS" }])).needsBlanks === false);
-    const SZ = /SELECT quantity FROM blank_sizes WHERE blankId = \? AND color = \? AND size = \?/;
+    const SZ = /SELECT quantity(, vendorPriceCents, purchasePriceCents)? FROM blank_sizes WHERE blankId = \? AND color = \? AND size = \?/;
     ok("a stock row with no quantity on file has none free: blanks are bought", (await est(tweak(d1, [[SZ, { first: (r) => r && { ...r, quantity: null } }]]), [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
   }
 

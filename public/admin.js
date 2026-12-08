@@ -14279,7 +14279,16 @@ async function renderGlobalSettings(app){
           <label style="flex:0 0 220px;">Target income per item ($) (optional)
             <input type="number" id="gPriceTargetIncome" min="0" step="0.01" value="${pv(pricing.targetIncome)}">
           </label>
-        </div>` : ""}
+        </div>
+        <h3 class="admin-h3" style="margin-top:14px;">Shipping surcharge</h3>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <label style="flex:0 0 200px;">Surcharge per item ($)
+            <input type="number" id="gPriceShipSurcharge" min="0" max="50" step="0.01" value="${pv(pricing.shipSurcharge || 0)}">
+          </label>
+        </div>
+        <div class="admin-note" style="margin:-4px 0 10px;">Added to every item's price in every shop, and in local sales, quotes and order edits. Customers see only the total price, never the surcharge. Downloads and items priced at nothing don't get it. 0 turns it off. Saving shows the new prices on every shop at once — no need to Publish.</div>
+        <label class="checkbox-row"><input type="checkbox" id="gPriceLargeOrder" ${pricing.largeOrderDiscount !== false ? "checked" : ""}> Give a large order discount</label>
+        <div class="admin-note" style="margin:-4px 0 10px;">When the blanks a shop order must buy reach free shipping at <strong>every</strong> vendor they come from (Manage vendors), the whole order's surcharge comes off as "Large order discount". Blanks from a vendor with no free shipping, or not linked to a vendor, never qualify.</div>` : ""}
 
         <h2 id="gs-rush" class="admin-h2">Rush orders</h2>
         <div class="admin-note" style="margin-bottom:14px;">What a customer pays to have an order rushed. Every shop uses this unless its own settings say otherwise (Shop settings → Rush orders). A <strong>fee to follow</strong> is for costs you can't know up front, like expedited shipping: the customer asks for rush, you work out the fee and set it on the order (Orders → Rush…), then send an invoice. The fee — known or to follow — can be changed on any order, and an unpaid rush fee never holds up production. Saving takes effect on every shop at once — no need to Publish.</div>
@@ -14626,7 +14635,8 @@ async function submitGlobalSettings(){
     // The Machine files setting is saved only if its section was shown when the page loaded.
     if(($g("gMachineSection") || {dataset: {}}).dataset.loaded === "1" && stillOn("production")) settings.machine = { showDeleteButton: $g("gMachShowDelete").checked };
     // Pricing is sent only when its section was shown (a role with costs.view, and it loaded).
-    if($g("gPriceCardPct")) settings.pricing = { cardPct: gv("gPriceCardPct"), cardFixed: gv("gPriceCardFixed"), supplies: gv("gPriceSupplies"), targetHourly: gv("gPriceTargetHourly"), targetIncome: gv("gPriceTargetIncome") };
+    if($g("gPriceCardPct")) settings.pricing = { cardPct: gv("gPriceCardPct"), cardFixed: gv("gPriceCardFixed"), supplies: gv("gPriceSupplies"), targetHourly: gv("gPriceTargetHourly"), targetIncome: gv("gPriceTargetIncome"),
+      ...($g("gPriceShipSurcharge") ? { shipSurcharge: gv("gPriceShipSurcharge") === "" ? 0 : gv("gPriceShipSurcharge"), largeOrderDiscount: !!($g("gPriceLargeOrder") || {}).checked } : {}) };
     // Decoration types and their prices: sent only when the section was drawn (see renderGlobalSettings).
     if($g("gDecoration") && typeof decorationSettingsCollect_ === "function" && adminCan_("settings.global", "edit")){
       const dc = decorationSettingsCollect_();

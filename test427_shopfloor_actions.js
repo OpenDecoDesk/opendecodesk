@@ -742,6 +742,14 @@ async function freshDb(before) {
     d3._raw.run("UPDATE vendors SET leadDays = NULL");
     ok("the same vendor with no time of its own: the default 5 business days", (await shop({ items: [{ productId: "hood", qty: 10, config: { size: "M" } }] })).body.shipDay === "2026-12-08");
     d3._raw.run("UPDATE vendors SET leadDays = 7");
+    // The line's own size, as the cart sends it (top-level `size`, as checkout reads it).
+    r = await shop({ items: [{ productId: "hood", qty: 10, size: "M" }] });
+    ok("the size the cart sends is read: none in stock, so the vendor's 7 days", r.body.ok === true && r.body.shipDay === "2026-12-10");
+    d3._raw.run("UPDATE blank_sizes SET quantity = 10 WHERE blankId = 1");
+    r = await shop({ items: [{ productId: "hood", qty: 10, size: "M" }] });
+    ok("…with 10 in stock nothing has to be bought, so it ships sooner", r.body.ok === true && r.body.shipDay < "2026-12-08");
+    ok("…but 11 needs one more, so the vendor's time again", (await shop({ items: [{ productId: "hood", qty: 11, size: "M" }] })).body.shipDay === "2026-12-10");
+    d3._raw.run("UPDATE blank_sizes SET quantity = 0 WHERE blankId = 1");
     const meeting = { mode: "dates", rules: [{ kind: "monthly", nth: 1, weekday: "mon" }], label: "meeting", minLead: { n: 14, unit: "days" }, handoff: { kind: "bring", readyDaysBefore: 1 } };
     d3._raw.run("UPDATE orgs SET deliveryJson = ? WHERE orgId = 'club'", [JSON.stringify(meeting)]);
     r = await shop({ items: [{ productId: "hood", qty: 10, config: { size: "M" } }] });

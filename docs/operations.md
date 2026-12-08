@@ -937,6 +937,24 @@ other orders, it never stops a checkout, and when it can't be worked out (or for
 or gift cards) the line just isn't shown. It is not on the order confirmation: the firmer date comes from
 you once the order is accepted.
 
+### Shipping surcharge and large order discount
+
+Global settings → **Pricing** → **Surcharge per item** adds a set amount (for example $3.00) inside every
+item's price, to pay for getting blanks shipped to you. It is added in every shop and in local sales,
+quotes and order edits, but not to downloads or to items priced at nothing. Customers see only the total:
+a $22.00 cap shows as $25.00 on the shop page, in the cart and on the order. Products keep your own price
+on their forms. Saving shows the new prices on every shop at once; orders already placed keep theirs.
+The order's profit (Reports → Profit per job) counts the surcharge as shipping income, not as the product's.
+
+With **Give a large order discount** ticked, a shop order gets its surcharge back when its blanks are
+bought in bulk. The cart works out the blanks the order would have to buy (what isn't free in stock,
+by size and color, at each blank's vendor price) and groups them by vendor. If **every** vendor in that
+list reaches its own free shipping (Manage vendors: **Free shipping over** an amount or a number of
+pieces), the cart shows "Large order discount −$X" — the surcharge on every item in the order — and the
+order books it with its discount ("Large order discount" in the discount's note, after any code).
+A blank with no vendor, a vendor without free shipping, or an order whose blanks are all in stock never
+gets it. Orders you enter yourself don't get it automatically; type a discount on the order instead.
+
 ### Set delivery dates
 
 A shop for a group that meets on set days (a club that meets on the first Monday of each month, say) can promise those

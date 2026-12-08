@@ -109,6 +109,25 @@ const holdOf = (d1, id) => d1.q("SELECT net30HeldAt, net30ConfirmHash, net30Conf
   old._raw.run("UPDATE orders SET paid = 1, paidAt = ? WHERE orderId = 'P3'", [PLACED]);
   ok("…and from then on any write that marks it paid ends the hold", holdOf(old, "P3").net30HeldAt === null);
 
+  console.log("\n=== A new install, made from schema.sql (review, 2026-12-08) ===");
+  {
+    const trig = (db) => db.q("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_orders_paid_ends_net30_hold'").length === 1;
+    const fresh = await createD1();
+    fresh._raw.exec(read("schema.sql"));
+    ok("schema.sql makes the trigger too", trig(fresh));
+    fresh._raw.exec("DROP TRIGGER trg_orders_paid_ends_net30_hold");
+    fresh._raw.exec("INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt, ready) VALUES ('acme','acme','Example Club','t','t',1)");
+    await held(fresh, "S1");
+    fresh._raw.run("UPDATE orders SET paid = 1 WHERE orderId = 'S1'");
+    fresh.execFile(read("migrations/0133_net30_hold_trigger_again.sql"));
+    ok("an install made from the old schema.sql gets it from 0133, and an order paid while held meanwhile is let go", trig(fresh) && holdOf(fresh, "S1").net30HeldAt === null);
+    await held(fresh, "S2");
+    fresh._raw.run("UPDATE orders SET paid = 1 WHERE orderId = 'S2'");
+    ok("…and from then on paying ends the hold", holdOf(fresh, "S2").net30HeldAt === null && holdOf(fresh, "S2").paymentMethod === "");
+    fresh.execFile(read("migrations/0133_net30_hold_trigger_again.sql"));
+    ok("0133 on a database that has the trigger changes nothing", trig(fresh));
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail) process.exitCode = 1;
 })().catch((e) => { console.error(e); console.log("test517 ran to the end without crashing: false"); process.exitCode = 1; });

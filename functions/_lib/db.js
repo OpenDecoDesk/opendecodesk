@@ -16506,6 +16506,18 @@ function safePlacement_(p) {
   return out;
 }
 
+// One mockup picture moved to another location of the same product (the form's Move pictures). Only when that cell has
+// no picture yet: → true when moved, false when it was kept where it was (or there was none).
+export async function moveProductGraphicImage(db, m) {
+  const orgId = String(m.orgId || ""), productId = String(m.productId || "");
+  const from = Number(m.locationId) || 0, to = Number(m.toLocationId) || 0, graphicId = Number(m.graphicId) || 0, color = String(m.garmentColor || "");
+  if (!orgId || !productId || !from || !to || !graphicId || from === to) return false;
+  const r = await db.prepare(`UPDATE product_graphic_images SET locationId = ?, updatedAt = ?
+      WHERE orgId = ? AND productId = ? AND locationId = ? AND graphicId = ? AND garmentColor = ?
+        AND NOT EXISTS (SELECT 1 FROM product_graphic_images x WHERE x.orgId = ? AND x.productId = ? AND x.locationId = ? AND x.graphicId = ? AND x.garmentColor = ?)`)
+    .bind(to, new Date().toISOString(), orgId, productId, from, graphicId, color, orgId, productId, to, graphicId, color).run();
+  return !!(r && r.meta && r.meta.changes > 0);
+}
 export async function deleteProductGraphicImage(db, m) {
   await db.prepare(
     "DELETE FROM product_graphic_images WHERE orgId=? AND productId=? AND locationId=? AND graphicId=? AND garmentColor=?"

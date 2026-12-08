@@ -1928,6 +1928,14 @@ function versionSwitch_(group, pid, quiet){
   const was = card.dataset.vactive;
   const val = (id) => { const el = document.getElementById(id); return el ? el.value : ""; };
   const keep = { color: val("gcolor-" + was), size: val("size-" + was), qty: val("qty-" + was) };
+  // The name to embroider and the graphics picked go across too (review, 2026-12-08: the filter's own switch dropped
+  // them): personalization when the other version offers it; each location's graphic and ink when it has that
+  // location (by key, else by label) and offers that graphic there. The customer's own design upload isn't carried.
+  const persWas = document.getElementById("pers-" + was), persNameWas = document.getElementById("pers-name-" + was);
+  keep.pers = !!(persWas && persWas.checked); keep.persName = persNameWas ? persNameWas.value : "";
+  const wasP = activeCatalog.products.find(x => x.id === was);
+  keep.locs = ((wasP && wasP.locations) || []).map(loc => ({ key: loc.key, label: String(loc.label || loc.key).toLowerCase(),
+    g: val("loc-" + was + "-" + loc.key), ink: val("ink-" + was + "-" + loc.key) })).filter(x => x.g && x.g !== "custom");
   card.outerHTML = versionCardHtml_(group, pid, currentOrg);
   const p = activeCatalog.products.find(x => x.id === pid);
   if(!p) return;
@@ -1935,9 +1943,28 @@ function versionSwitch_(group, pid, quiet){
   if(sizeEl && keep.size && [...sizeEl.options].some(o => o.value === keep.size)) sizeEl.value = keep.size;
   const qtyEl = document.getElementById("qty-" + pid);
   if(qtyEl && keep.qty) qtyEl.value = keep.qty;
+  const persEl = document.getElementById("pers-" + pid), persNameEl = document.getElementById("pers-name-" + pid);
+  if(persEl && keep.pers){
+    persEl.checked = true;
+    if(persNameEl){ persNameEl.style.display = "block";
+      if(persNameEl.tagName !== "SELECT" || [...persNameEl.options].some(o => o.value === keep.persName)) persNameEl.value = keep.persName; }
+  }
   if(p.configurable){
     const sw = [...document.querySelectorAll("#gcolorwrap-" + pid + " .cfg-swatch")].find(b => b.dataset.color === keep.color);
     if(sw) cfgPickColor_(pid, sw); else cfgRefresh_(pid);
+    const at = (k) => { const L = (p.locations || []).find(l => l.key === k.key) || (p.locations || []).find(l => String(l.label || l.key).toLowerCase() === k.label);
+      return L ? L.key : null; };
+    let moved = false;
+    for(const k of keep.locs){
+      const key = at(k), sel = key && document.getElementById("loc-" + pid + "-" + key);
+      if(sel && [...sel.options].some(o => o.value === k.g)){ sel.value = k.g; moved = true; }
+    }
+    if(moved){
+      cfgRefresh_(pid);   // the inks for the graphics now picked
+      for(const k of keep.locs){ const key = at(k), ink = key && document.getElementById("ink-" + pid + "-" + key);
+        if(ink && [...ink.options].some(o => o.value === k.ink)) ink.value = k.ink; }
+      cfgRefresh_(pid);
+    }
   } else if(typeof updateProductPrice === "function") updateProductPrice(pid);
   if(quiet) return;
   const btn = [...document.querySelectorAll('.version-toggle button')].find(b => b.dataset.vgroup === group && b.dataset.vpid === pid);

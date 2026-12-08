@@ -13796,18 +13796,24 @@ function selfUpdateRunHtml_(run){
       <div style="margin-top:6px;"><button type="button" class="admin-btn" id="suReplace">Replace them and go on</button> <button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div></div>`;
   else if (run.phase === "failed") tail = `<div class="admin-error" role="alert" style="margin-top:8px;">${escapeHtml(run.error || "The update stopped.")}</div>
       <div style="margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Close</button></div>`;
-  else if (run.phase === "deploying") tail = `<div class="admin-note" style="margin-top:8px;">Committed to your copy${run.commit ? ` (<a href="${escapeHtml(run.commit.url)}" target="_blank" rel="noopener noreferrer">the commit</a>)` : ""}. Cloudflare now builds it, applies any database changes and deploys it; this usually takes a few minutes, and this page notices when the site runs ${escapeHtml(run.target)}. If it doesn't within 20 minutes, open Cloudflare → Workers &amp; Pages → your Worker → Deployments (or Builds) to see why.</div>`;
+  else if (run.phase === "deploying") tail = `<div class="admin-note" style="margin-top:8px;">Committed to your copy${run.commit ? ` (<a href="${escapeHtml(run.commit.url)}" target="_blank" rel="noopener noreferrer">the commit</a>)` : ""}. Cloudflare now builds it, applies any database changes and deploys it; this usually takes a few minutes, and this page notices when the site runs ${escapeHtml(run.target)}. If it doesn't within 20 minutes, open Cloudflare → Workers &amp; Pages → your Worker → Deployments (or Builds) to see why.</div>
+      <div style="margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Stop waiting</button> <span class="admin-note">The commit stays in your copy; you can start another update.</span></div>`;
+  else if (run.next) tail = run.cancelRequested
+    ? `<div class="admin-note" style="margin-top:8px;">Cancelling: the step under way finishes first. Nothing in your copy changes.</div>`
+    : `<div style="margin-top:8px;">${_selfUpdateDriving ? "" : `<button type="button" class="admin-btn" id="suKeepGoing">Keep going</button> `}<button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div>`;
+  else if (run.phase === "closed") tail = `<div class="admin-note" style="margin-top:8px;">Stopped waiting. Version ${escapeHtml(run.target)} was committed to your copy${run.commit ? ` (<a href="${escapeHtml(run.commit.url)}" target="_blank" rel="noopener noreferrer">the commit</a>)` : ""}; Cloudflare → Workers &amp; Pages → your Worker → Deployments shows whether it was deployed.</div>`;
   else if (run.phase === "done") tail = `<div class="admin-note" style="margin-top:8px;color:#166534;"><strong>The site now runs ${escapeHtml(run.target)}.</strong> Reload the page to use it.</div>`;
   else if (run.phase === "cancelled") tail = `<div class="admin-note" style="margin-top:8px;">Cancelled. Nothing in your copy changed.</div>`;
   const restore = run.bookmark && !["cancelled"].includes(run.phase) ? `<details style="margin-top:8px;font-size:13px;"><summary>If you need to go back</summary>
       <p style="margin:6px 0;">The database as it was before the update: the full export ${run.backup ? `<code>${escapeHtml(run.backup.key)}</code> in the R2 bucket <code>${escapeHtml(run.backup.bucket)}</code>` : "(not saved)"}, and this D1 Time Travel restore point:</p>
       <pre style="white-space:pre-wrap;font-size:12px;">npx wrangler d1 time-travel restore opendecodesk-db --bookmark=${escapeHtml(run.bookmark)}</pre>
+      <p style="margin:6px 0;">(<code>opendecodesk-db</code> is the database's name in a site made with the Deploy button: the one Update now backs up. Use your database's own name if you changed it.)</p>
       <p style="margin:6px 0;">Restoring also undoes everything saved after it. To go back to the old code, revert the update's commit in your copy on GitHub; Cloudflare deploys that too.</p></details>` : "";
   return `<div id="suRun" style="margin-top:8px;"><strong>Updating ${escapeHtml(run.from)} → ${escapeHtml(run.target)}</strong>
     <ul style="list-style:none;margin:6px 0 0;padding:0;font-size:14px;">${rows}</ul>${tail}${restore}</div>`;
 }
 function selfUpdateHtml_(s){
-  const run = s.run && s.run.phase !== "cancelled" ? s.run : null;
+  const run = s.run && s.run.phase !== "cancelled" && s.run.phase !== "closed" ? s.run : null;
   const head = `<h3 class="admin-h3" style="margin-top:14px;">Update now</h3>`;
   if (s.blocker === "dev") return head + `<div class="admin-note">A development build has no release to update from: update it by hand.</div>`;
   if (s.blocker === "no_cloudflare") return head + `<div class="admin-note">To update from this page, connect your Cloudflare account first (Get started → Cloudflare): the update saves a database backup there and keeps its GitHub token with your site's other keys.</div>`;
@@ -13871,7 +13877,11 @@ function selfUpdateDraw_(s){
     const r = await selfUpdatePost_({ action: "cancelSelfUpdate" });
     if (!r.ok) { msg(r.data.message || "That didn't work."); return; }
     selfUpdateDraw_(r.data.selfUpdate);
+    // Cancel asked for during a step: the run ends once the step is done, which the page's next step sees.
+    if (r.data.selfUpdate && r.data.selfUpdate.run && r.data.selfUpdate.run.cancelRequested) selfUpdateDrive_(r.data.selfUpdate);
   });
+  // A run left part-way (the page was closed, or a step failed to answer): take it on from where it got to.
+  on("suKeepGoing", async () => { selfUpdateDrive_(s); });
 }
 // Take the run's steps one request at a time while this page is open; then wait for the site to report the new version.
 async function selfUpdateDrive_(s, opts = {}){
@@ -13894,7 +13904,11 @@ async function selfUpdateDrive_(s, opts = {}){
       const r = await selfUpdatePost_({ action: "getSelfUpdate" });
       if (r.ok && r.data.selfUpdate) { s = r.data.selfUpdate; run = s.run; selfUpdateDraw_(s); }
     }
-  } finally { _selfUpdateDriving = false; }
+  } finally {
+    _selfUpdateDriving = false;
+    // Drawn again so a run still part-way shows Keep going (and Cancel) now that nothing is moving it.
+    if (s && s.run && s.run.next && document.getElementById("selfUpdateBox")) selfUpdateDraw_(s);
+  }
 }
 async function loadSelfUpdate_(){
   if (adminDesktop_() || !document.getElementById("selfUpdateBox")) return;

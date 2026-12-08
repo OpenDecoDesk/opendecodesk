@@ -374,6 +374,10 @@ page carries on from where it got to if you come back to it:
    it stops here and changes nothing. To switch it on, open **R2** in Cloudflare's menu and switch it
    on (it asks for a payment method; a shop's backups fit in the free allowance), then press Update
    now again. While the export runs (seconds for most shops), D1 answers other requests a little later.
+   The database is found by its name, **`opendecodesk-db`**, the name the Deploy button gives it. An
+   account with a second install, or a database you renamed or restored under another name, would have
+   the wrong one (or none) backed up: update such a site by hand, and back it up yourself first
+   (`npx wrangler d1 export <your database's name> --remote --output backup.sql`).
 2. **Plan.** It compares three lists of files: the release this site runs, the new release, and your
    copy. Only files the release changed are touched. It always leaves alone:
    - `wrangler.toml`, which holds your site's own settings;
@@ -389,7 +393,8 @@ page carries on from where it got to if you come back to it:
      say what to change), and nothing is committed.
    - **Your copy isn't at the version the site runs.** A build may have failed or not run yet, and
      nothing is committed.
-3. **Copy and commit.** It copies those files from the release into your copy, a few at a time, and
+3. **Copy and commit.** It copies those files from the release into your copy, a few at a time (up to
+   about 1 MB of files a request, so big files stay within the free plan's time per request), and
    commits them in one commit, "OpenDecoDesk web &lt;version&gt;", on top of your branch. The commit
    message names the backup and the restore point. If anything was pushed to the branch while it ran,
    the commit doesn't go in, and you press Update now again.
@@ -397,6 +402,12 @@ page carries on from where it got to if you come back to it:
    version, usually a few minutes. If it doesn't within 20 minutes, open Cloudflare → Workers &
    Pages → your Worker → **Deployments** (or **Builds**) to see why. The site keeps running the old
    version until a build succeeds.
+
+**Stopping, and picking up again.** While it runs, the page shows **Cancel the update**. Pressed during
+a step, the step finishes first and the update then stops as cancelled; the page says so meanwhile and
+nothing in your copy changes. The commit step can't be cancelled once it has started. If the page was
+closed, or a step stopped answering, **Keep going** carries on from where it got to. While Cloudflare
+builds the commit, **Stop waiting** closes the update (the commit stays) so another can be started.
 
 **Going back.** Under **If you need to go back**, the page shows the backup's name and the restore
 command:

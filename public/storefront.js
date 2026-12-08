@@ -3110,8 +3110,12 @@ async function recheckDiscountCode_(){
 // estimateShipDate {orgId, items} → { ok: true, shipDay } or { ok: false }. Asked ~600 ms after the cart changes, one
 // request at a time, a reply for an older cart dropped; no answer shows nothing. Never part of placing the order.
 // Digital products are left out (nothing to make); gift cards are bought on their own, never in this cart.
+// A shop with set delivery dates (migrations/0131) answers { delivery: { day, orderBy, nextDay, label, movedForCapacity } }
+// too — with shipDay only when customers may choose shipping instead, and then the two are offered as a choice
+// (shipEstChoice_). The picked delivery date goes with the order (deliveryDate); the server checks it again.
 const SHIP_EST_WAIT_MS_ = 600;
-let shipEst_ = { sig: "", state: "", shipDay: "" };   // state: "wait" (asking) | "ok" | "none"
+let shipEst_ = { sig: "", state: "", shipDay: "", delivery: null };   // state: "wait" (asking) | "ok" | "none"
+let shipEstChoice_ = "delivery";   // "delivery" | "ship", when both are offered
 let shipEstSeq_ = 0, shipEstTimer_ = null, shipEstBusy_ = false, shipEstAgain_ = false;
 function shipEstOn_(org){ return !!(org && !org.preview && org.shipEstimate === true); }
 // The cart's lines that need making, as the server takes them.
@@ -3127,24 +3131,58 @@ function shipEstDay_(day){
   const d = new Date(day + "T12:00:00Z");
   return isNaN(d) ? "" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 }
-function shipEstInner_(){
-  if(shipEst_.state === "wait") return `<div class="ship-estimate-wait">Working out a ship date…</div>`;
-  const nice = shipEst_.state === "ok" ? shipEstDay_(shipEst_.shipDay) : "";
-  if(!nice) return "";
-  return `<div>Soonest ship date: <b>${escapeHtml(nice)}</b></div>
-      <div class="ship-estimate-note">This is an estimate — you'll get a firmer date once we accept your order.</div>`;
+const SHIP_EST_NOTE_ = "This is an estimate — you'll get a firmer date once we accept your order.";
+// The set delivery date's line and the hint under it ("Order by …", or why it moved to a later date).
+function shipEstDeliveryHtml_(d){
+  const day = shipEstDay_(d.day), label = String(d.label || "delivery day");
+  const orderBy = shipEstDay_(d.orderBy), next = shipEstDay_(d.nextDay);
+  const hint = d.movedForCapacity
+    ? `Our schedule is too full for an earlier ${label}, so this order will be ready for this one.`
+    : orderBy ? `Order by ${orderBy} to have it at this ${label}.${next ? ` Orders after that arrive at the ${next} ${label}.` : ""}` : "";
+  return { line: `At the ${escapeHtml(label)}: <b>${escapeHtml(day)}</b>`, hint: hint ? `<div class="ship-estimate-note">${escapeHtml(hint)}</div>` : "" };
 }
+// The delivery date the order asks for ("" = shipped as usual): only when one is shown and picked.
+function shipEstDeliveryDate_(){
+  const d = shipEst_.state === "ok" ? shipEst_.delivery : null;
+  if(!d || !shipEstDay_(d.day)) return "";
+  return shipEstDay_(shipEst_.shipDay) && shipEstChoice_ === "ship" ? "" : String(d.day);
+}
+function shipEstInner_(){
+  if(shipEst_.state === "wait") return `<div class="ship-estimate-wait">Working out a ${currentOrg && currentOrg.deliveryDates === true ? "delivery" : "ship"} date…</div>`;
+  if(shipEst_.state !== "ok") return "";
+  const ship = shipEstDay_(shipEst_.shipDay), d = shipEst_.delivery && shipEstDay_(shipEst_.delivery.day) ? shipEst_.delivery : null;
+  const note = `<div class="ship-estimate-note">${escapeHtml(SHIP_EST_NOTE_)}</div>`;
+  if(d && ship){
+    const del = shipEstDeliveryHtml_(d), pick = shipEstChoice_ === "ship" ? "ship" : "delivery";
+    return `<fieldset class="ship-estimate-choice"><legend>How you'd like it</legend>
+      <label><input type="radio" name="shipEstChoice" value="delivery"${pick === "delivery" ? " checked" : ""}> ${del.line}</label>
+      ${del.hint}
+      <label><input type="radio" name="shipEstChoice" value="ship"${pick === "ship" ? " checked" : ""}> Shipped — soonest ship date: <b>${escapeHtml(ship)}</b></label>
+      </fieldset>
+      ${note}`;
+  }
+  if(d){ const del = shipEstDeliveryHtml_(d); return `<div>${del.line}</div>
+      ${del.hint}
+      ${note}`; }
+  if(!ship) return "";
+  return `<div>Soonest ship date: <b>${escapeHtml(ship)}</b></div>
+      ${note}`;
+}
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if(t && t.name === "shipEstChoice" && (t.value === "ship" || t.value === "delivery")) shipEstChoice_ = t.value;
+});
 // Called by renderTicket on every redraw: starts a new ask when the cart's lines changed, and returns the line to show.
 function shipEstimateHtml_(org){
   const items = shipEstOn_(org) ? shipEstItems_(org) : [];
   if(!items.length){
     if(shipEstTimer_){ clearTimeout(shipEstTimer_); shipEstTimer_ = null; }
-    if(shipEst_.sig){ shipEst_ = { sig: "", state: "", shipDay: "" }; shipEstSeq_++; }
+    if(shipEst_.sig){ shipEst_ = { sig: "", state: "", shipDay: "", delivery: null }; shipEstSeq_++; }
     return "";
   }
   const sig = shipEstSig_(org, items);
   if(sig !== shipEst_.sig){
-    shipEst_ = { sig, state: "wait", shipDay: "" };
+    shipEst_ = { sig, state: "wait", shipDay: "", delivery: null };
     shipEstSeq_++;
     if(shipEstTimer_) clearTimeout(shipEstTimer_);
     shipEstTimer_ = setTimeout(runShipEstimate_, SHIP_EST_WAIT_MS_);
@@ -3156,8 +3194,13 @@ async function askShipEstimate_(orgId, items){
     body: JSON.stringify({ action: "estimateShipDate", orgId, items }) });
   const data = await res.json().catch(() => null);
   shopRelockIf_(res, data);
-  if(!res.ok || !data || data.ok !== true || !shipEstDay_(data.shipDay)) return { ok: false };
-  return { ok: true, shipDay: String(data.shipDay) };
+  if(!res.ok || !data || data.ok !== true) return { ok: false };
+  const d = data.delivery && typeof data.delivery === "object" && shipEstDay_(data.delivery.day) ? {
+    day: String(data.delivery.day), orderBy: String(data.delivery.orderBy || ""), nextDay: String(data.delivery.nextDay || ""),
+    label: String(data.delivery.label || "").slice(0, 60), movedForCapacity: data.delivery.movedForCapacity === true } : null;
+  const shipDay = shipEstDay_(data.shipDay) ? String(data.shipDay) : "";
+  if(!d && !shipDay) return { ok: false };
+  return { ok: true, shipDay, delivery: d };
 }
 async function runShipEstimate_(){
   shipEstTimer_ = null;
@@ -3171,7 +3214,7 @@ async function runShipEstimate_(){
   try{ r = await askShipEstimate_(org.orgId, items); }catch(_){ r = { ok: false }; }
   shipEstBusy_ = false;
   if(seq === shipEstSeq_ && currentOrg === org && shipEst_.sig === sig){
-    shipEst_ = r.ok ? { sig, state: "ok", shipDay: r.shipDay } : { sig, state: "none", shipDay: "" };
+    shipEst_ = r.ok ? { sig, state: "ok", shipDay: r.shipDay, delivery: r.delivery || null } : { sig, state: "none", shipDay: "", delivery: null };
     const el = document.getElementById("shipEstimate");
     if(el) el.innerHTML = shipEstInner_();
   }
@@ -4488,6 +4531,7 @@ async function placeOrder(orgId){
     ...(marketingBoxOn_(currentOrg) ? { marketingOptIn: !!marketingOptIn_ } : {}),
     ...(rush ? { rush: true, rushFee: rush.fee, rushFeePending: rush.pending } : {}),
     ...(rush && rushNeededBy ? { neededBy: rushNeededBy } : {}),
+    ...(shipEstDeliveryDate_() ? { deliveryDate: shipEstDeliveryDate_() } : {}),
     // Net 30 (migrations/0121): the server checks the address allows it and saves the PO as typed by the customer —
     // staff accept it before the order counts as cleared for work.
     ...(net30Chosen && poNumber ? { poNumber } : {}),

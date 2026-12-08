@@ -732,6 +732,33 @@ async function freshDb(before) {
     r = await shop(tees(10000));
     ok("more work than the plan's 6 weeks hold: { ok: false }", same(r.body, { status: "ok", ok: false }));
 
+    console.log("    each vendor's own shipping time and a shop's set delivery dates (migrations/0131)");
+    d3._raw.exec(`INSERT INTO vendors (id, name, forBlanks, createdAt, updatedAt, leadDays) VALUES (1,'Example Blanks Co',1,'t','t',7);
+      INSERT INTO blanks (id, name, vendor, createdAt, updatedAt) VALUES (1,'Example hoodie blank','Example Blanks Co','t','t');
+      INSERT INTO blank_sizes (blankId, color, size, quantity) VALUES (1,'','M',0);
+      INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES ('club','hood','','M',1,'','M');`);
+    r = await shop({ items: [{ productId: "hood", qty: 10, config: { size: "M" } }] });
+    ok("blanks from a vendor that takes 7 business days: the work starts Wednesday 9 December, shipping Thursday", r.body.ok === true && r.body.shipDay === "2026-12-10");
+    d3._raw.run("UPDATE vendors SET leadDays = NULL");
+    ok("the same vendor with no time of its own: the default 5 business days", (await shop({ items: [{ productId: "hood", qty: 10, config: { size: "M" } }] })).body.shipDay === "2026-12-08");
+    d3._raw.run("UPDATE vendors SET leadDays = 7");
+    const meeting = { mode: "dates", rules: [{ kind: "monthly", nth: 1, weekday: "mon" }], label: "meeting", minLead: { n: 14, unit: "days" }, handoff: { kind: "bring", readyDaysBefore: 1 } };
+    d3._raw.run("UPDATE orgs SET deliveryJson = ? WHERE orgId = 'club'", [JSON.stringify(meeting)]);
+    r = await shop({ items: [{ productId: "hood", qty: 10, config: { size: "M" } }] });
+    ok("a shop meeting the first Monday, order 14 days before: December 7 is too soon, so January 4, order by December 21",
+      r.body.ok === true && same(r.body.delivery, { day: "2027-01-04", orderBy: "2026-12-21", nextDay: "2027-02-01", label: "meeting", movedForCapacity: false }));
+    ok("…with the note and no ship date (customers can't choose shipping)", r.body.note === "This is an estimate — you'll get a firmer date once we accept your order." && !("shipDay" in r.body) &&
+      same(Object.keys(r.body).sort(), ["delivery", "note", "ok", "status"]));
+    d3._raw.run("UPDATE orgs SET deliveryJson = ? WHERE orgId = 'club'", [JSON.stringify({ ...meeting, minLead: null, allowShipping: true })]);
+    r = await shop({ items: [{ productId: "hood", qty: 10, config: { size: "M" } }] });
+    ok("no minimum: December 7 would be open, but the blanks arrive too late for it, so it moves to January 4 and says why",
+      r.body.delivery.day === "2027-01-04" && r.body.delivery.movedForCapacity === true && r.body.delivery.orderBy === "");
+    ok("…customers who may choose shipping get the ship date too", r.body.shipDay === "2026-12-10");
+    r = await shop(tees());
+    ok("tees from stock, no minimum: ready in time for December 7", r.body.delivery.day === "2026-12-07" && r.body.delivery.movedForCapacity === false);
+    d3._raw.run("UPDATE orgs SET deliveryJson = '' WHERE orgId = 'club'");
+    ok("back to shipping: the ship date alone", same(Object.keys((await shop(tees())).body).sort(), ["note", "ok", "shipDay", "status"]));
+
     console.log("    the switches");
     globalThis.__f427 = { timeClock: true, scheduling: false };
     ok("Scheduling off: { ok: false }", await none(tees()));

@@ -150,12 +150,14 @@ is at the top of the page.
 | **Sales tax** | Rate, home state (or region), whether prices include the tax or it is added at checkout, and the other states you collect in, each with its own rate. | no rate: nothing is taxed; no other states | Applies to new orders. See [sales-tax.md](sales-tax.md). |
 | **Ship-from address** | The sender's name, address, phone and email for shipping quotes and labels. | blank | In the Shipping feature's panel. Every field is required while Shipping is on: nothing saves until it's complete. |
 | **Machine files** | Whether delete buttons are shown on the Machine files page. | off | In the Run order and production feature's panel. |
-| **Scheduling** | The chunk size work is planned in (10, 15 or 20 minutes; every job rounds up to whole chunks); for each decoration type that is on, the setup minutes per job and the machine minutes per piece; the handling minutes per piece for a product with no run time; the stitches per minute for a machine that hasn't said; the days to get blanks; the ship days; and how many weeks to plan (1 to 12). See [operations.md](operations.md#scheduling-settings). | 15-minute chunks; embroidery 10 setup / 0 per piece, DTF 5 / 0.5, screen print 30 / 0.5, vinyl 5 / 2, DTG 5 / 2, sublimation 5 / 1.5; 2 handling minutes; 700 stitches a minute; 5 days for blanks; Monday to Friday; 6 weeks | Shown with the Scheduling and capacity feature. Live as soon as saved; the plan is worked out again each time it is read. |
+| **Scheduling** | The chunk size work is planned in (10, 15 or 20 minutes; every job rounds up to whole chunks); for each decoration type that is on, the setup minutes per job and the machine minutes per piece; the handling minutes per piece for a product with no run time; the stitches per minute for a machine that hasn't said; the default vendor shipping time (each vendor can have its own, in Manage vendors); the ship days; and how many weeks to plan (1 to 12). See [operations.md](operations.md#scheduling-settings). | 15-minute chunks; embroidery 10 setup / 0 per piece, DTF 5 / 0.5, screen print 30 / 0.5, vinyl 5 / 2, DTG 5 / 2, sublimation 5 / 1.5; 2 handling minutes; 700 stitches a minute; 5 business days for a vendor's blanks; Monday to Friday; 6 weeks | Shown with the Scheduling and capacity feature. Live as soon as saved; the plan is worked out again each time it is read. |
 
 Settings kept elsewhere in the admin: **package sizes** (Catalog → Package sizes), the **accounts
 that postage is paid from and Stripe pays out to** (Finance → Accounts & money), and each shop's
 own settings (Manage catalog → Edit) — delivery options, payment methods (with the shop's own Net 30
-tick), the soonest-ship-date line in the cart, order deadline, tax exemption. People's and machines'
+tick), the soonest-date line in the cart and any set delivery dates (a group's meetings, see
+[operations.md](operations.md#set-delivery-dates)), order deadline, tax exemption. Each vendor's own
+shipping time is in Manage vendors. People's and machines'
 hours for planning are on the Capacity calendar (Production → Capacity calendar), a machine's stitches
 per minute and heads on its form (Production → Machines), and each user's hourly rate in their window
 (Settings → Users).

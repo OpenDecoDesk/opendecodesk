@@ -240,17 +240,19 @@ export function planCapacity({ jobs = [], resources = [], exceptions = [], setti
   };
 }
 
-// estimateShipDate({ plan, cartJobs, resources, exceptions, settings, today, needsBlanks }) → { shipDay, finishDay }
-// or { shipDay: "", reason }. The cart's jobs are placed on what the current plan leaves free (plan = planCapacity's
-// answer; its jobs' allocations are booked first), starting `today` plus the blank lead days (business days) when the
-// cart needs blanks the shop doesn't have. shipDay = the first ship day after the day the work finishes. Nothing about
-// other orders is in the answer.
-export function estimateShipDate({ plan = null, cartJobs = [], resources = [], exceptions = [], settings = null, today = "", needsBlanks = false } = {}) {
+// estimateShipDate({ plan, cartJobs, resources, exceptions, settings, today, needsBlanks, blankLeadDays })
+// → { shipDay, finishDay } or { shipDay: "", reason }. The cart's jobs are placed on what the current plan leaves free
+// (plan = planCapacity's answer; its jobs' allocations are booked first), starting `today` plus the blank lead days
+// (business days) when the cart needs blanks the shop doesn't have: blankLeadDays when given (the slowest vendor's own
+// shipping time, db.js getShipEstimateInputs), else the setting's default. shipDay = the first ship day after the day
+// the work finishes. Nothing about other orders is in the answer.
+export function estimateShipDate({ plan = null, cartJobs = [], resources = [], exceptions = [], settings = null, today = "", needsBlanks = false, blankLeadDays = null } = {}) {
   const s = normalizeCapacitySettings(settings);
   if (!DAY_RE_.test(today)) return { shipDay: "", reason: "No start day" };
   const active = (resources || []).filter(r => r && r.active !== 0 && r.active !== false);
   if (!active.length) return { shipDay: "", reason: "No people or machines set up" };
-  const start = addBusinessDays(today, needsBlanks ? s.blankLeadDays : 0);
+  const lead = typeof blankLeadDays === "number" && Number.isFinite(blankLeadDays) ? Math.min(60, Math.max(0, Math.floor(blankLeadDays))) : s.blankLeadDays;
+  const start = addBusinessDays(today, needsBlanks ? lead : 0);
   const end = addDays(start, s.planWeeks * 7 - 1);
   const bookFrom = today;
   const bookN = Math.min(MAX_PLAN_DAYS_, Math.round((Date.parse(end) - Date.parse(bookFrom)) / 86400000) + 1);
@@ -271,4 +273,105 @@ export function estimateShipDate({ plan = null, cartJobs = [], resources = [], e
   let shipDay = addDays(finishDay, 1);
   for (let i = 0; i < 7 && !s.shipDays.includes(weekdayOf(shipDay)); i++) shipDay = addDays(shipDay, 1);
   return { shipDay, finishDay };
+}
+
+// ---- Set delivery dates (migrations/0131) ----
+// A shop can promise set dates instead of a ship date (a group's monthly meeting, say): orgs.deliveryJson. The dates
+// come from rules (the Nth or last weekday of each month, or every week on a day), plus one-off dates, less any skipped
+// months (one-off dates are never skipped). minLead = how long before a date an order must be placed (none = only
+// capacity decides). handoff = how the order gets there: "bring" (ready readyDaysBefore business days before) or
+// "ship" (shipped transitDays business days before, on a ship day).
+export const DELIVERY_NTH = [1, 2, 3, 4, -1];
+const DELIVERY_MAX_DAYS_ = 400;   // how far ahead dates are looked for
+
+const deliveryInt_ = (v, lo, hi, d) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : d; };
+
+// Anything that isn't set delivery dates (or has no rule and no date) → null: the shop ships, as before.
+export function normalizeDeliverySettings(v) {
+  if (typeof v === "string") { if (!v.trim()) return null; try { v = JSON.parse(v); } catch (e) { return null; } }
+  if (!v || typeof v !== "object" || v.mode !== "dates") return null;
+  const rules = [];
+  for (const r of Array.isArray(v.rules) ? v.rules.slice(0, 10) : []) {
+    if (!r || typeof r !== "object" || !WEEKDAYS.includes(r.weekday)) continue;
+    if (r.kind === "weekly") rules.push({ kind: "weekly", weekday: r.weekday });
+    else if (r.kind === "monthly" && DELIVERY_NTH.includes(Number(r.nth))) rules.push({ kind: "monthly", nth: Number(r.nth), weekday: r.weekday });
+  }
+  const extraDates = [...new Set((Array.isArray(v.extraDates) ? v.extraDates : []).map(String).filter(d => DAY_RE_.test(d)))].sort().slice(0, 50);
+  if (!rules.length && !extraDates.length) return null;
+  const skipMonths = [...new Set((Array.isArray(v.skipMonths) ? v.skipMonths : []).map(Number).filter(m => Number.isInteger(m) && m >= 1 && m <= 12))].sort((a, b) => a - b);
+  const label = typeof v.label === "string" && v.label.trim() ? v.label.trim().slice(0, 60) : "delivery day";
+  const ml = v.minLead && typeof v.minLead === "object" ? deliveryInt_(v.minLead.n, 0, 120, 0) : 0;
+  const minLead = ml ? { n: ml, unit: v.minLead.unit === "business" ? "business" : "days" } : null;
+  const h = v.handoff && typeof v.handoff === "object" ? v.handoff : {};
+  const handoff = h.kind === "ship" ? { kind: "ship", transitDays: deliveryInt_(h.transitDays, 0, 30, 3) }
+    : { kind: "bring", readyDaysBefore: deliveryInt_(h.readyDaysBefore, 0, 30, 1) };
+  return { mode: "dates", rules, extraDates, skipMonths, label, minLead, handoff, allowShipping: v.allowShipping === true };
+}
+
+// n business days (Monday–Friday) before day; 0 = day itself.
+export function subtractBusinessDays(day, n) {
+  let d = day;
+  for (let left = Math.max(0, Math.floor(n || 0)); left > 0;) { d = addDays(d, -1); const w = weekdayOf(d); if (w !== "sat" && w !== "sun") left--; }
+  return d;
+}
+
+function deliveryRuleHits_(rule, day) {
+  if (weekdayOf(day) !== rule.weekday) return false;
+  if (rule.kind === "weekly") return true;
+  const dom = +day.slice(8, 10);
+  if (rule.nth === -1) return addDays(day, 7).slice(5, 7) !== day.slice(5, 7);
+  return Math.ceil(dom / 7) === rule.nth;
+}
+
+// The shop's delivery dates from fromDay to toDay (both included), sorted. settings: as normalizeDeliverySettings.
+export function deliveryDatesBetween(settings, fromDay, toDay) {
+  const s = normalizeDeliverySettings(settings);
+  if (!s || !DAY_RE_.test(fromDay) || !DAY_RE_.test(toDay) || toDay < fromDay) return [];
+  const out = new Set();
+  let d = fromDay;
+  for (let i = 0; i <= DELIVERY_MAX_DAYS_ && d <= toDay; i++, d = addDays(d, 1)) {
+    if (s.skipMonths.includes(+d.slice(5, 7))) continue;
+    if (s.rules.some(r => deliveryRuleHits_(r, d))) out.add(d);
+  }
+  for (const x of s.extraDates) if (x >= fromDay && x <= toDay) out.add(x);
+  return [...out].sort();
+}
+
+// The last day the shop's work on an order can finish for it to make delivery date `day`. bring: the ready-by day.
+// ship: the day before the latest ship day that still leaves transitDays business days (estimateShipDate ships the
+// first ship day AFTER the work finishes).
+export function deliveryWorkDoneBy(settings, day, shipDays) {
+  const h = (settings && settings.handoff) || { kind: "bring", readyDaysBefore: 1 };
+  if (h.kind !== "ship") return subtractBusinessDays(day, h.readyDaysBefore);
+  const ships = Array.isArray(shipDays) && shipDays.length ? shipDays : DEFAULT_CAPACITY_SETTINGS.shipDays;
+  let s = subtractBusinessDays(day, h.transitDays);
+  for (let i = 0; i < 7 && !ships.includes(weekdayOf(s)); i++) s = addDays(s, -1);
+  return addDays(s, -1);
+}
+
+// The last day to order for delivery date `day` by the shop's minimum lead time ("" = no minimum).
+export function deliveryOrderBy(settings, day) {
+  const m = settings && settings.minLead;
+  if (!m || !m.n) return "";
+  return m.unit === "business" ? subtractBusinessDays(day, m.n) : addDays(day, -m.n);
+}
+
+// estimateDeliveryDate({ finishDay, settings, today, shipDays }) → { deliveryDay, orderBy, doneBy, nextDay,
+// movedForCapacity } or { deliveryDay: "" }. finishDay = the day the cart's work would finish (estimateShipDate). The
+// first date after today that the order is still in time for (today on or before its order-by day) AND that the work
+// can be done for (finishDay on or before its done-by day). movedForCapacity: an earlier date was still open by the
+// lead time, but the schedule is too full for it. nextDay = the date after the answer ("" = none found).
+export function estimateDeliveryDate({ finishDay = "", settings = null, today = "", shipDays = null } = {}) {
+  const s = normalizeDeliverySettings(settings);
+  if (!s || !DAY_RE_.test(today) || !DAY_RE_.test(finishDay)) return { deliveryDay: "" };
+  const dates = deliveryDatesBetween(s, addDays(today, 1), addDays(today, DELIVERY_MAX_DAYS_));
+  let moved = false;
+  for (let i = 0; i < dates.length; i++) {
+    const d = dates[i], orderBy = deliveryOrderBy(s, d);
+    if (orderBy ? today > orderBy : today >= d) continue;
+    const doneBy = deliveryWorkDoneBy(s, d, shipDays);
+    if (finishDay > doneBy) { moved = true; continue; }
+    return { deliveryDay: d, orderBy, doneBy, nextDay: dates[i + 1] || "", movedForCapacity: moved };
+  }
+  return { deliveryDay: "" };
 }

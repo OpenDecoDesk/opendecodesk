@@ -232,7 +232,11 @@ About fifty tables (`schema.sql`). The main groups:
   `catalog.js` `toClientProduct` alike) and `orders.largeOrderCents` (the part of the discount that's the large order
   discount). `getShipEstimateInputs` also returns `buys` — the blanks to buy by vendor with pieces and cost — and
   `largeOrderQualifies` says whether every vendor in it reaches its free shipping; the storefront's public
-  `largeOrderDiscount` action and checkout both use it. *Supplies:*
+  `largeOrderDiscount` action and checkout both use it. Lines the shop's finished stock covers are left out
+  (`opts.excludeOrderId` counts an edited order's own set-aside stock and blank needs as free; `orderLargeOrderCentsNow`
+  and `setOrderLargeDiscount` work an edited order's discount out again). Codes are combined on the goods less
+  `largeOrderCents` (checkout, `checkDiscountCode`'s `goodsCents`, `applyCodesToOrder_`). 0132 also adds
+  `estimate_items.surchargeCents`, carried to the order line; `fundraiserLineCents_` leaves the surcharge out. *Supplies:*
   `supplies` (quantity and average cost per unit), `supply_usage` (per piece and per 1,000 stitches, by
   decoration type and/or product) and `supply_movements` (purchase, consume, adjust, count; voided, never
   deleted). `makeItemPieces_` adds the consume movements in the same batch that uses the blanks; stock may

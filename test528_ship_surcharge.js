@@ -12,7 +12,11 @@ const { ADMIN_ORIGIN, shopOrigin } = require("./testlib/hosts.js");
 //     own free shipping, or no discount;
 //   * the storefront's public largeOrderDiscount action, and a placed order: the surcharge on each line, the discount
 //     booked with the order's discount (after a code, never more than the goods), its note and the email;
-//   * the order's profit counts the surcharge as shipping.
+//   * the order's profit counts the surcharge as shipping;
+//   * codes come off after the large order discount (the owner's ruling, 2026-12-08: a percent code takes no share of the
+//     surcharge the discount gives back), at checkout, on the cart's Apply, and added to or taken off a placed order;
+//   * an edit works the surcharge and the discount out again; a quote records the surcharge and its order keeps it;
+//   * finished stock on the shelf needs no blanks; a percent fundraiser gets no share of the surcharge.
 // Invented shop, vendors and people only.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
@@ -21,13 +25,14 @@ global.fetch = async (url, init) => { if (captureMail(url, init, mail)) return M
 const M = new Function(
   strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
   strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/quoteToken.js")) + "\n" +
-  "const requireAdmin = async () => null; const adminActor = () => 'test'; const adminUser = () => null;\n" +
+  "const requireAdmin = async () => null; const adminActor = () => 'test'; const adminUser = () => null; const adminCan = () => true;\n" +
   "const rateLimited = async (env, bucket) => { (globalThis.__rl528 = globalThis.__rl528 || []).push(bucket); return { blocked: false }; }; const rateLimitResponse = () => null; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: { acme: 'acme' }, orgs: {} });\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({});\n" +
   "const ordersApi = (function(){\n" + strip(read("functions/_lib/capacity.js")) + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost; })();\n" +
   "return { ordersApi, createProduct, getOrderById, priceItem, priceLookups, setPricingSettings, getPricingSettings, getPricingSettingsView, listVendors, largeOrderQualifies, " +
-  "getShipEstimateInputs, setOrgDeliveryOptions, cleanDeliveryOptions, getProductsByOrg, saveDiscountCode, getOrderProfit, shipSurchargeOn_, getPublicCatalogMeta };")();
+  "getShipEstimateInputs, setOrgDeliveryOptions, cleanDeliveryOptions, getProductsByOrg, saveDiscountCode, getOrderProfit, shipSurchargeOn_, getPublicCatalogMeta, " +
+  "applyOrderDiscountCode, removeOrderDiscountCode, setOrderDiscount, orderLargeOrderCentsNow, fundraiserLineCents_, getEstimate };")();
 const toClientProduct = new Function(strip(read("functions/api/catalog.js")) + "\nreturn toClientProduct;")();
 let pass = 0, fail = 0;
 const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
@@ -144,7 +149,88 @@ const FEES = { cardPctBps: 290, cardFixedCents: 30, suppliesCents: 0, targetHour
   ok("the 10-cap order's $30.00 surcharge is counted as shipping, the revenue unchanged", plain.revenue.shippingCents === 3000 && plain.revenueCents === plain.revenue.goodsCents + 3000 + plain.revenue.rushCents);
   const five = await M.saveDiscountCode(d1, { code: "FIVE", kind: "amount", amount: 5, maxUses: 100 }, { actor: "test" });
   o = await order([{ productId: "cap", size: "OSFA", qty: 25 }], { discountCode: "FIVE" });
-  ok("with a $5.00 code too: $80.00 off, the code first", o.r.status === 200 && o.o.discountAmount === 80 && o.o.largeOrderDiscount === 75 && /FIVE/.test(o.o.discountNote) && /Large order discount/.test(o.o.discountNote) && !!five.code);
+  ok("with a $5.00 code too: $80.00 off, the large order discount first", o.r.status === 200 && o.o.discountAmount === 80 && o.o.largeOrderDiscount === 75 &&
+    o.o.discountNote === "Large order discount; Code FIVE" && !!five.code);
+
+  console.log("\n=== Codes come off after the large order discount ===");
+  await M.saveDiscountCode(d1, { code: "TENPCT", kind: "percent", percent: 10, maxUses: 100 }, { actor: "test" });
+  o = await order([{ productId: "cap", size: "OSFA", qty: 25 }], { discountCode: "TENPCT" });
+  ok("25 caps with 10% off: $75.00, then 10% of the $550.00 left ($55.00) — $130.00 in all", o.r.status === 200 && o.o.discountAmount === 130 && o.o.largeOrderDiscount === 75);
+  r = await shop({ action: "checkDiscountCode", orgId: "acme", code: "TENPCT", items: [{ productId: "cap", size: "OSFA", qty: 25 }] });
+  ok("the cart's Apply says the same $55.00", r.status === 200 && r.body.discount === 55);
+  r = await shop({ action: "checkDiscountCode", orgId: "acme", code: "TENPCT", items: [{ productId: "cap", size: "OSFA", qty: 10 }] });
+  ok("…and 10% of the whole $250.00 when there's no large order discount", r.status === 200 && r.body.discount === 25);
+  o = await order([{ productId: "cap", size: "OSFA", qty: 25 }]);
+  const bigId = o.orderId;
+  let g = await M.applyOrderDiscountCode(d1, { orderId: bigId, code: "TENPCT" });
+  ok("a code added to an order with only the large order discount: taken, $75.00 + $55.00", g.ok === true && g.discountCents === 13000 &&
+    g.discountNote === "Large order discount; Code TENPCT" && (await M.getOrderById(d1, bigId)).discountAmount === 130);
+  g = await M.removeOrderDiscountCode(d1, { orderId: bigId, code: "TENPCT" });
+  let big = await M.getOrderById(d1, bigId);
+  ok("taking it off again keeps the large order discount", g.ok === true && big.discountAmount === 75 && big.largeOrderDiscount === 75 && big.discountNote === "Large order discount");
+  const typed = await order([{ productId: "cap", size: "OSFA", qty: 25 }]);
+  await M.setOrderDiscount(d1, typed.orderId, 80, "Large order discount; Loyal customer");
+  g = await M.applyOrderDiscountCode(d1, { orderId: typed.orderId, code: "TENPCT" });
+  ok("an order with a typed discount on top still refuses a code", g.ok === false && /take it off first/.test(g.reason));
+  await M.setOrderDiscount(d1, typed.orderId, 50, "Smaller");
+  ok("a typed discount smaller than the large one: the large part is no more than it", (await M.getOrderById(d1, typed.orderId)).largeOrderDiscount === 50);
+
+  console.log("\n=== Editing an order ===");
+  const admin = (body) => post(ADMIN_ORIGIN + "/api/orders", body);
+  big = await M.getOrderById(d1, bigId);
+  r = await admin({ action: "editOrder", orderId: bigId, updates: [{ itemId: big.items[0].sheetRow, productId: "cap", size: "OSFA", qty: 1 }] });
+  big = await M.getOrderById(d1, bigId);
+  ok("cut to one cap: its surcharge is $3.00 and the large order discount goes", r.status === 200 && big.items[0].surchargeCents === 300 &&
+    big.largeOrderDiscount === 0 && !(big.discountAmount > 0) && big.discountNote === "");
+  r = await admin({ action: "editOrder", orderId: bigId, additions: [{ productId: "cap", size: "OSFA", qty: 29 }] });
+  big = await M.getOrderById(d1, bigId);
+  ok("…a line added records its surcharge ($87.00), but an order without the discount doesn't get one from an edit", r.status === 200 &&
+    big.items.find(i => i.qty === 29).surchargeCents === 8700 && big.largeOrderDiscount === 0);
+  o = await order([{ productId: "cap", size: "OSFA", qty: 25 }], { discountCode: "TENPCT" });
+  r = await admin({ action: "editOrder", orderId: o.orderId, additions: [{ productId: "cap", size: "OSFA", qty: 5 }] });
+  let ed = await M.getOrderById(d1, o.orderId);
+  ok("an order with the discount and a code, 5 caps added: $90.00 off, then 10% of the $660.00 left — $156.00", r.status === 200 &&
+    ed.largeOrderDiscount === 90 && ed.discountAmount === 156 && ed.discountNote === "Large order discount; Code TENPCT");
+  r = await admin({ action: "editOrder", orderId: o.orderId, removals: [{ itemId: ed.items.find(i => i.qty === 25).sheetRow, reason: "test" }] });
+  ed = await M.getOrderById(d1, o.orderId);
+  ok("…the 25 caps taken off: 5 caps left don't reach free shipping — only the code's $12.50", r.status === 200 && ed.largeOrderDiscount === 0 &&
+    ed.discountAmount === 12.5 && ed.discountNote === "Code TENPCT");
+  o = await order([{ productId: "cap", size: "OSFA", qty: 25 }, { productId: "cap", size: "OSFA", qty: 1, config: null, personalized: false, persName: "x" }]);
+  let can = await M.getOrderById(d1, o.orderId);
+  r = await admin({ action: "cancelLineItem", org: "acme", sheetRow: can.items.find(i => i.qty === 25).sheetRow, reason: "test" });
+  can = await M.getOrderById(d1, o.orderId);
+  ok("a large order's 25 caps cancelled: the discount goes with them", r.status === 200 && o.o.largeOrderDiscount === 78 && can.largeOrderDiscount === 0 && !(can.discountAmount > 0));
+  o = await order([{ productId: "cap", size: "OSFA", qty: 25 }, { productId: "cap", size: "OSFA", qty: 2, persName: "y" }]);
+  can = await M.getOrderById(d1, o.orderId);
+  r = await admin({ action: "bulkCancelLineItems", sheetRows: [can.items.find(i => i.qty === 2).sheetRow], reason: "test" });
+  can = await M.getOrderById(d1, o.orderId);
+  ok("…cancelling a small line by the batch: still large, the discount now $75.00", r.status === 200 && o.o.largeOrderDiscount === 81 && can.largeOrderDiscount === 75 && can.discountAmount === 75);
+  ok("an order's discount worked out on its own lines, its own needs counted as free", await M.orderLargeOrderCentsNow(d1, typed.orderId) === 7500);
+
+  console.log("\n=== Quotes ===");
+  const cust = (await admin({ action: "saveCustomer", name: "Pat Example", email: "pat@example.com", phone: "555-0101" })).body.id;
+  const q = await admin({ action: "createEstimate", org: "acme", customerId: cust, title: "Team caps", expiresOn: "2099-12-31" });
+  r = await admin({ action: "saveEstimate", id: q.body.id, items: [{ kind: "product", productId: "cap", size: "OSFA", qty: 4 }, { kind: "product", productId: "tee", size: "M", qty: 2, customUnitPrice: 15 }] });
+  const est = await M.getEstimate(d1, q.body.id);
+  ok("a quote's catalog-priced line records its $12.00 surcharge; a typed price none", r.status === 200 && est.items[0].unitPrice === 25 && est.items[0].surchargeCents === 1200 &&
+    est.items[1].surchargeCents === 0);
+  r = await admin({ action: "convertEstimate", id: q.body.id });
+  const fromQ = r.status === 200 ? await M.getOrderById(d1, r.body.orderId) : null;
+  ok("…and the order it becomes keeps it, so reports count it as shipping", !!fromQ && fromQ.items.find(i => i.productId === "cap").surchargeCents === 1200 &&
+    (await M.getOrderProfit(d1, r.body.orderId)).revenue.shippingCents === 1200);
+
+  console.log("\n=== Finished stock and fundraisers ===");
+  d1._raw.exec("INSERT INTO ready_to_ship (orgId, productId, size, quantity, updatedAt, variant) VALUES ('acme','cap','',500,'t','')");
+  inp = await M.getShipEstimateInputs(d1, "acme", [{ productId: "cap", size: "OSFA", qty: 25 }]);
+  ok("25 caps the shelf covers: nothing to buy, nothing to make", same(inp.buys, []) && inp.needsBlanks === false && inp.cartJobs.length === 0);
+  ok("…so no large order discount", (await shop({ action: "largeOrderDiscount", orgId: "acme", items: [{ productId: "cap", size: "OSFA", qty: 25 }] })).body.cents === 0);
+  inp = await M.getShipEstimateInputs(d1, "acme", [{ productId: "cap", size: "OSFA", qty: 300 }, { productId: "cap", size: "OSFA", qty: 300 }]);
+  ok("two lines the shelf can't both fill: the second still buys blanks", inp.buys.length === 1 && inp.buys[0].qty === 300);
+  d1._raw.exec("DELETE FROM ready_to_ship");
+  ok("a 10% fundraiser on 10 caps at $25.00 gets $22.00 — none of the $30.00 surcharge",
+    M.fundraiserLineCents_({ mode: "percent", percentBps: 1000 }, { qty: 10, unitCents: 2500, personalizationFeeCents: 0, taxMode: "exclusive", surchargeCents: 3000 }) === 2200);
+  ok("…the same with tax in the prices (on the pre-tax rest)",
+    M.fundraiserLineCents_({ mode: "percent", percentBps: 1000 }, { qty: 10, unitCents: 2500, personalizationFeeCents: 0, taxMode: "inclusive", taxRateBps: 1000, surchargeCents: 3000 }) === 2000);
   await M.setPricingSettings(d1, { ...FEES, shipSurchargeCents: 300, largeOrderDiscount: false });
   o = await order([{ productId: "cap", size: "OSFA", qty: 25 }]);
   ok("the discount unticked: the surcharge stays", o.r.status === 200 && !(o.o.discountAmount > 0) && o.o.items[0].surchargeCents === 7500);

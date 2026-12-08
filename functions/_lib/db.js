@@ -1389,10 +1389,13 @@ export async function setOrgFundraiser(db, orgId, fundraiser) {
 //             tax uses), so the group never gets a share of the sales tax.
 //   perPiece  cents × qty, but never more than that same pre-tax amount: a piece sold for less than the fundraiser
 //             amount (a deep discount, a free item) can't owe the group more than it brought in.
-export function fundraiserLineCents_(f, { qty, unitCents, personalizationFeeCents, taxRateBps, taxMode } = {}) {
+// surchargeCents: the shipping surcharge in the line's price (migrations/0132, per line) — not goods, so the group gets
+// no share of it (the owner's ruling, 2026-12-08).
+export function fundraiserLineCents_(f, { qty, unitCents, personalizationFeeCents, taxRateBps, taxMode, surchargeCents } = {}) {
   if (!f || typeof f !== "object") return 0;
   const q = Math.max(0, Math.floor(Number(qty) || 0));
-  const gross = q * (Math.max(0, Math.round(Number(unitCents) || 0)) + Math.max(0, Math.round(Number(personalizationFeeCents) || 0)));
+  const gross = q * (Math.max(0, Math.round(Number(unitCents) || 0)) + Math.max(0, Math.round(Number(personalizationFeeCents) || 0)))
+    - Math.max(0, Math.round(Number(surchargeCents) || 0));
   if (gross <= 0) return 0;
   const net = taxMode_(taxMode) === "exclusive" ? gross : splitTaxInclusive(gross, taxRateBps).netCents;
   if (f.mode === "percent") {
@@ -1426,12 +1429,15 @@ async function orgFundraiserStored_(db, orgId) {
 // NOW, at the tax rate the line was just given. Lines the edit didn't touch keep what they raised.
 async function storeLineFundraiser_(db, itemId) {
   try {
-    const row = await withTaxMode_((tm) => db.prepare(`SELECT oi.id, oi.orgId, oi.productId, oi.qty, oi.unitPriceCents, oi.personalizationFeeCents,
-        oi.taxRateBps, oi.fundraiserCents, ${tm} AS taxMode FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.id=?`).bind(Number(itemId)).first());
+    const read = (sur) => withTaxMode_((tm) => db.prepare(`SELECT oi.id, oi.orgId, oi.productId, oi.qty, oi.unitPriceCents, oi.personalizationFeeCents,
+        oi.taxRateBps, oi.fundraiserCents, ${sur} AS surchargeCents, ${tm} AS taxMode FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.id=?`).bind(Number(itemId)).first());
+    let row;
+    try { row = await read("oi.surchargeCents"); }
+    catch (e) { if (!/no such column: (oi\.)?surchargeCents/i.test(String(e && e.message))) throw e; row = await read("0"); }
     if (!row) return;
     const f = fundraiserLine_(row.productId) ? await orgFundraiserStored_(db, row.orgId) : null;
     const cents = fundraiserLineCents_(f, { qty: row.qty, unitCents: row.unitPriceCents, personalizationFeeCents: row.personalizationFeeCents,
-      taxRateBps: row.taxRateBps, taxMode: row.taxMode });
+      taxRateBps: row.taxRateBps, taxMode: row.taxMode, surchargeCents: row.surchargeCents });
     if (cents !== Number(row.fundraiserCents)) await db.prepare("UPDATE order_items SET fundraiserCents=? WHERE id=?").bind(cents, row.id).run();
   } catch (e) { if (noFundraiserYet_(e)) return; throw e; }
 }
@@ -5799,6 +5805,9 @@ export async function setOrderDiscount(db, orderId, amount, note) {
   // A discount also reduces the tax collected (backed out of it, or not added, per the order's mode).
   const discountCents = Math.max(0, toCents(amount));
   await db.prepare("UPDATE orders SET discountCents=?, discountNote=? WHERE orderId=?").bind(discountCents, note || "", orderId).run();
+  // The large order discount (migrations/0132) is part of the typed amount, never more than it.
+  try { await db.prepare("UPDATE orders SET largeOrderCents = MIN(largeOrderCents, ?) WHERE orderId = ?").bind(discountCents, orderId).run(); }
+  catch (e) { if (!/no such column: largeOrderCents/i.test(String(e && e.message))) throw e; }
   await recomputeOrderTax_(db, orderId);
   await refreshPaidStatus(db, orderId);
   return { ok: true };
@@ -11482,10 +11491,33 @@ export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true }
 // needsBlanks = some line's blanks can't come from stock (the free stock — on hand less what open orders, paid or not,
 // will use — doesn't cover it); true when unsure (no size, no blank linked). blankLeads = the shipping time of each
 // such blank's vendor (null = the default; slowestBlankLead). Nothing about other orders is returned.
-export async function getShipEstimateInputs(db, orgId, items) {
+// A line the shop's finished stock covers (what is on the shelf less what other orders have set aside — the same line
+// insertOrder's fillFromStock fills) needs no blanks and no work. opts.excludeOrderId: an order being edited, whose
+// own set-aside pieces and blank needs count as free (it is the order being looked at).
+export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
   const list = (Array.isArray(items) ? items : []).slice(0, 100);
   const lk = priceLookups(), cartJobs = [], blankLines = [];
   let designCounts = null, stitchesBy = null, avg = null, machine = null, needsBlanks = false;
+  const excludeOrderId = String((opts && opts.excludeOrderId) || "");
+  const shelfTaken = new Map();   // pieces of one stock entry this cart has already counted
+  const fromShelf_ = async (row, productId, size, cfg, qty) => {
+    try {
+      if (!(await hasFromStockColumn_(db))) return false;
+      const combo = stockVariantForLine_(row, { personalized: false, config: cfg });
+      if (!combo) return false;
+      const flat = row.pricingMode === "flat", sz = stockSize_(row.pricingMode, size);
+      if (!flat && !sz) return false;
+      const r = await db.prepare(`SELECT COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0)
+          - COALESCE((SELECT SUM(x.qty - COALESCE(x.manufacturedQty, 0)) FROM order_items x JOIN orders xo ON xo.orderId = x.orderId
+             WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND x.orgId = ? AND x.productId = ?
+               ${flat ? "" : "AND x.size = ?"} AND x.stockVariant = ? AND x.orderId <> ?), 0) AS free`)
+        .bind(orgId, productId, sz, combo.key, orgId, productId, ...(flat ? [] : [sz]), combo.key, excludeOrderId).first();
+      const k = JSON.stringify([productId, sz, combo.key]), taken = shelfTaken.get(k) || 0;
+      if ((Number(r && r.free) || 0) - taken < qty) return false;
+      shelfTaken.set(k, taken + qty);
+      return true;
+    } catch (e) { return false; }   // older database: no finished stock to count
+  };
   for (const it of list) {
     const productId = it && typeof it.productId === "string" ? it.productId : "";
     const qty = Number(it && it.qty);
@@ -11509,6 +11541,8 @@ export async function getShipEstimateInputs(db, orgId, items) {
       designCount: designCounts.get(productId) || 0, noDesignNeeded: !!Number(row.noDesignNeeded), digital: false,
       fixedTransfers: tryParse_(row.fixedTransfersJson, []) || [] };
     const types = lineDecorations_({ config: cfg }, product);
+    // Filled from the shelf: nothing to buy and nothing to make.
+    if (await fromShelf_(row, productId, String((it && it.size) || (cfg && cfg.size) || ""), cfg, qty)) continue;
     // Its blanks count whether or not it's decorated (a plain blank still has to be bought).
     if (!Number(row.noBlankNeeded)) blankLines.push({ productId, qty, size: String((it && it.size) || (cfg && cfg.size) || ""), color: cfg && cfg.garmentColor ? String(cfg.garmentColor) : "" });
     if (!types.length) continue;
@@ -11571,7 +11605,8 @@ export async function getShipEstimateInputs(db, orgId, items) {
            WHERE l.blankId IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
              AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL AND NOT ${nb("oi")}
              AND NOT (COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NULL AND COALESCE(oi.blankOrderedAt, o.blankOrderedAt) IS NOT NULL)
-           GROUP BY l.blankId, l.blankColor, l.blankSize`).bind(blankIds).all();
+             AND o.orderId <> ?
+           GROUP BY l.blankId, l.blankColor, l.blankSize`).bind(blankIds, excludeOrderId).all();
         const usedAt = new Map((used || []).map(r => [[Number(r.blankId), r.blankColor || "", r.blankSize || ""].join("\u0001"), Number(r.n) || 0]));
         let vendors = null;
         const leadOf = new Map(), vendorOf = new Map();   // blankId → its vendor's shipping time (or null), its vendor
@@ -13593,6 +13628,7 @@ function parseEstimateItem_(r) {
     personalizationFee: fromCents(r.personalizationFeeCents), customPrice: !!Number(r.customPrice), taxable: !!Number(r.taxable),
     lineTotal: fromCents(r.lineTotalCents),
     customerOwned: !!Number(r.customerOwned),   // migrations/0121: on the customer's own garments (carried to the order's line)
+    surchargeCents: Math.max(0, Number(r.surchargeCents) || 0),   // migrations/0132: the shipping surcharge in its price (carried too)
   };
 }
 // Subtotal, tax and total of a quote's lines (rows with lineTotalCents and taxable) at a mode and rate — per line,
@@ -13905,18 +13941,21 @@ export async function saveEstimateItems(db, id, items) {
       persName: kind === "product" && it.personalized ? String(it.persName == null ? "" : it.persName).slice(0, 200) : "",
       feeKind, qty, unitCents, listCents, persFeeCents, customPrice: kind === "product" && it.customPrice ? 1 : 0,
       taxable: taxable ? 1 : 0, lineCents: qty * (unitCents + persFeeCents), customerOwned: kind !== "fee" && it.customerOwned ? 1 : 0,
+      // migrations/0132: the shipping surcharge in a product line's price (the quote's pricing works it out), no more than the line.
+      surchargeCents: kind === "product" ? Math.max(0, Math.min(Math.round(Number(it.surchargeCents) || 0), qty * (unitCents + persFeeCents))) : 0,
     });
   }
   const now = new Date().toISOString();
   const editable = "EXISTS (SELECT 1 FROM estimates WHERE id = ? AND status IN ('draft', 'changes'))";
   const stmts = [
     db.prepare(`DELETE FROM estimate_items WHERE estimateId = ? AND ${editable}`).bind(row.id, row.id),
-    // customerOwned (migrations/0121) is named only on a line that is one, so an older database still takes the rest.
+    // customerOwned (migrations/0121) and surchargeCents (0132) are named only on a line that has one, so an older
+    // database still takes the rest.
     ...lines.map((l, i) => db.prepare(`INSERT INTO estimate_items (estimateId, position, kind, productId, name, type, size, configJson, personalized,
-        persName, feeKind, qty, unitPriceCents, listUnitCents, personalizationFeeCents, customPrice, taxable, lineTotalCents${l.customerOwned ? ", customerOwned" : ""})
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${l.customerOwned ? ", 1" : ""} WHERE ${editable}`)
+        persName, feeKind, qty, unitPriceCents, listUnitCents, personalizationFeeCents, customPrice, taxable, lineTotalCents${l.customerOwned ? ", customerOwned" : ""}${l.surchargeCents ? ", surchargeCents" : ""})
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${l.customerOwned ? ", 1" : ""}${l.surchargeCents ? ", ?" : ""} WHERE ${editable}`)
       .bind(row.id, i, l.kind, l.productId, l.name, l.type, l.size, l.configJson, l.personalized, l.persName, l.feeKind, l.qty,
-        l.unitCents, l.listCents, l.persFeeCents, l.customPrice, l.taxable, l.lineCents, row.id)),
+        l.unitCents, l.listCents, l.persFeeCents, l.customPrice, l.taxable, l.lineCents, ...(l.surchargeCents ? [l.surchargeCents] : []), row.id)),
     db.prepare("UPDATE estimates SET updatedAt = ? WHERE id = ? AND status IN ('draft', 'changes')").bind(now, row.id),
   ];
   const res = await db.batch(stmts);
@@ -14523,7 +14562,9 @@ const discountCodeList_ = (codes) => [...new Set((Array.isArray(codes) ? codes :
 // { ok: true, code: { id, code, label, kind, percent, amount, maxDiscount, minOrder, freeShipping }, discount,
 //   combined (combineDiscounts_ of all the codes, in cents), combinedOff: { goods, shipping } (dollars) }
 // or { ok: false, reason } — reasons a customer reads, which never give away a code's email address or its uses.
-export async function checkDiscountCode(db, { code, orgId, email, subtotal, shipping, today, others = [] } = {}) {
+// goodsCents (optional): what the codes take their discount from when that isn't the subtotal — the goods after the
+// large order discount (migrations/0132), which comes off first. The minimum order is still checked against subtotal.
+export async function checkDiscountCode(db, { code, orgId, email, subtotal, shipping, today, others = [], goodsCents } = {}) {
   const c = normalizeDiscountCode_(code);
   const em = normalizeCustomerEmail_(email);
   if (!c) return { ok: false, reason: DISCOUNT_CODE_INVALID_EMAIL_ };
@@ -14543,14 +14584,15 @@ export async function checkDiscountCode(db, { code, orgId, email, subtotal, ship
     if (r && !discountRefusal_(r, { orgId, email: em, today, subtotalCents })) rows.push(r);
   }
   rows.push(row);
-  const combined = combineDiscounts_(rows, { goodsCents: subtotalCents, shippingCents });
+  const baseCents = goodsCents == null ? subtotalCents : Math.max(0, Math.round(Number(goodsCents) || 0));
+  const combined = combineDiscounts_(rows, { goodsCents: baseCents, shippingCents });
   const p = parseDiscountCode_(row, today);
   // discount: with others given, this code's SHARE of what they take off together (perCode); alone, what it takes.
   const mine = other.length ? combined.perCode.find(x => x && Number(x.id) === Number(row.id)) : null;
   // personal: one person's code — the storefront also asks for the code emailed to that address (orders.js).
   return { ok: true, personal: !!row.email, code: { id: p.id, code: p.code, label: p.label, kind: p.kind, percent: p.percent, amount: p.amount, maxDiscount: p.maxDiscount,
       minOrder: p.minOrder, freeShipping: p.freeShipping },
-    discount: fromCents(mine ? mine.goodsOffCents : discountForCode_(row, subtotalCents)),
+    discount: fromCents(mine ? mine.goodsOffCents : discountForCode_(row, baseCents)),
     combined, combinedOff: { goods: fromCents(combined.goodsOffCents), shipping: fromCents(combined.shippingOffCents) } };
 }
 
@@ -14693,23 +14735,39 @@ const orderCodeRefusal_ = (reason) => ({ ok: false, reason, error: reason });
 const orderCodesNotReady_ = (e) => noDiscountCodesYet_(e) || /ON CONFLICT clause does not match|no such column: (\w+\.)?shippingDiscountCents/i.test(String(e && e.message));
 const orderCodesNotReadyAnswer_ = () => ({ ...orderCodeRefusal_(DISCOUNT_CODES_NOT_READY_), notReady: true });
 // The order and the codes it carries, for working out its discount from all of them: { order, goodsCents, rows }.
+// largeCents: the order's large order discount (migrations/0132; 0 before it), which comes off before the codes.
 async function orderCodeState_(db, orderId) {
-  const o = await db.prepare(`SELECT orderId, orgId, contact, voidedAt, completedAt, refundedAt, shippingCostCents, discountCents, discountNote,
+  const read = (large) => db.prepare(`SELECT orderId, orgId, contact, voidedAt, completedAt, refundedAt, shippingCostCents, discountCents, discountNote,
+                                     ${large} AS largeOrderCents,
                                      COALESCE((SELECT SUM(lineTotalCents) FROM order_items WHERE orderId = orders.orderId AND cancelDate IS NULL), 0) AS goodsCents
                                 FROM orders WHERE orderId = ?`).bind(String(orderId)).first();
+  let o;
+  try { o = await read("COALESCE(largeOrderCents, 0)"); }
+  catch (e) { if (!/no such column: largeOrderCents/i.test(String(e && e.message))) throw e; o = await read("0"); }
   if (!o) return null;
   const { results } = await db.prepare(`SELECT c.*, ${DISCOUNT_USED_SQL_} AS used_ FROM discount_code_uses u JOIN discount_codes c ON c.id = u.codeId
                                          WHERE u.orderId = ? AND u.releasedAt IS NULL ORDER BY u.id`).bind(String(orderId)).all();
-  return { order: o, goodsCents: Number(o.goodsCents) || 0, rows: results || [] };
+  return { order: o, goodsCents: Number(o.goodsCents) || 0, largeCents: Math.max(0, Number(o.largeOrderCents) || 0), rows: results || [] };
+}
+export const LARGE_ORDER_NOTE = "Large order discount";
+// The order's discount note: the large order discount first (it comes off first), then the codes.
+function orderDiscountNote_(largeCents, codes) {
+  const parts = [];
+  if (largeCents > 0) parts.push(LARGE_ORDER_NOTE);
+  if (codes.length) parts.push((codes.length > 1 ? "Codes " : "Code ") + codes.join(", "));
+  return parts.join("; ").slice(0, 300);
 }
 // Writes the order's discount from ALL its live codes (and what they took off shipping), then its tax share and paid
-// status. With no live code left the order has no discount at all. Each use's amountCents is its share.
+// status. The large order discount (migrations/0132) comes off first and the codes work on what is left; it stays when
+// the codes change. With no live code left the discount is the large order discount alone (or none). Each use's
+// amountCents is its share.
 async function applyCodesToOrder_(db, orderId, state, now) {
   const { order, goodsCents, rows } = state;
-  const combined = combineDiscounts_(rows, { goodsCents, shippingCents: Number(order.shippingCostCents) || 0 });
-  const note = !rows.length ? "" : ((rows.length > 1 ? "Codes " : "Code ") + rows.map(r => r.code).join(", ")).slice(0, 300);
+  const large = Math.min(Math.max(0, Number(state.largeCents) || 0), goodsCents);
+  const combined = combineDiscounts_(rows, { goodsCents: goodsCents - large, shippingCents: Number(order.shippingCostCents) || 0 });
+  const note = orderDiscountNote_(large, rows.map(r => r.code));
   const stmts = [db.prepare("UPDATE orders SET discountCents = ?, discountNote = ?, shippingDiscountCents = ? WHERE orderId = ?")
-    .bind(combined.goodsOffCents, note, combined.shippingOffCents, orderId)];
+    .bind(large + combined.goodsOffCents, note, combined.shippingOffCents, orderId)];
   for (const pc of combined.perCode) {
     stmts.push(db.prepare("UPDATE discount_code_uses SET amountCents = ? WHERE orderId = ? AND codeId = ? AND releasedAt IS NULL").bind(pc.goodsOffCents + pc.shippingOffCents, orderId, pc.id));
   }
@@ -14718,7 +14776,59 @@ async function applyCodesToOrder_(db, orderId, state, now) {
   // The stored total has the shipping discount taken off (recomputeOrderTax_ stores it only when tax is added on top).
   await storeOrderTotals_(db, orderId);
   await refreshPaidStatus(db, orderId);
-  return { ok: true, codes: rows.map(r => r.code), discountCents: combined.goodsOffCents, discountNote: note, shippingDiscountCents: combined.shippingOffCents, perCode: combined.perCode };
+  return { ok: true, codes: rows.map(r => r.code), discountCents: large + combined.goodsOffCents, discountNote: note, shippingDiscountCents: combined.shippingOffCents, perCode: combined.perCode };
+}
+// An order's large order discount set again (migrations/0132; an edit changed its lines): cents is what it is now (0 =
+// none). With codes on the order they are worked out again on what is left (applyCodesToOrder_); without, the rest of
+// the discount (a typed one) stays and the note says "Large order discount" only while there is one. Safe before 0132.
+export async function setOrderLargeDiscount(db, orderId, cents) {
+  const state = await orderCodeState_(db, orderId).catch((e) => { if (orderCodesNotReady_(e)) return null; throw e; });
+  let base = state;
+  if (!base) {
+    const o = await db.prepare(`SELECT orderId, discountCents, discountNote, COALESCE((SELECT SUM(lineTotalCents) FROM order_items
+        WHERE orderId = orders.orderId AND cancelDate IS NULL), 0) AS goodsCents FROM orders WHERE orderId = ?`).bind(String(orderId)).first();
+    if (!o) return { ok: false };
+    let large = 0;
+    try { const r = await db.prepare("SELECT largeOrderCents FROM orders WHERE orderId = ?").bind(String(orderId)).first(); large = Number(r && r.largeOrderCents) || 0; }
+    catch (e) { if (/no such column: largeOrderCents/i.test(String(e && e.message))) return { ok: false }; throw e; }
+    base = { order: o, goodsCents: Number(o.goodsCents) || 0, largeCents: large, rows: [] };
+  }
+  const now = Math.max(0, Math.min(Math.round(Number(cents) || 0), base.goodsCents));
+  if (now === base.largeCents) return { ok: true, largeOrderCents: now, changed: false };
+  try { await db.prepare("UPDATE orders SET largeOrderCents = ? WHERE orderId = ?").bind(now, String(orderId)).run(); }
+  catch (e) { if (/no such column: largeOrderCents/i.test(String(e && e.message))) return { ok: false }; throw e; }
+  if (state && state.rows.length) {
+    await applyCodesToOrder_(db, String(orderId), { ...state, largeCents: now }, new Date().toISOString());
+    return { ok: true, largeOrderCents: now, changed: true };
+  }
+  const other = Math.max(0, (Number(base.order.discountCents) || 0) - base.largeCents);
+  const rest = String(base.order.discountNote || "").split("; ").filter(p => p && p !== LARGE_ORDER_NOTE);
+  const note = (now > 0 ? [LARGE_ORDER_NOTE, ...rest] : rest).join("; ").slice(0, 300);
+  await db.prepare("UPDATE orders SET discountCents = ?, discountNote = ? WHERE orderId = ?").bind(other + now, note, String(orderId)).run();
+  await recomputeOrderTax_(db, String(orderId));
+  await refreshPaidStatus(db, String(orderId));
+  return { ok: true, largeOrderCents: now, changed: true };
+}
+// What an existing order's large order discount comes to now (migrations/0132), in cents: its active lines' surcharge
+// when the setting is on and the blanks those lines would have to buy (the order's own set-aside stock and blank needs
+// counted as free) reach free shipping at every vendor; 0 otherwise. The customer's own garments buy nothing.
+export async function orderLargeOrderCentsNow(db, orderId) {
+  const o = await db.prepare("SELECT orgId FROM orders WHERE orderId = ?").bind(String(orderId)).first();
+  if (!o) return 0;
+  let lines;
+  try {
+    ({ results: lines } = await db.prepare(`SELECT productId, qty, size, configJson, surchargeCents, COALESCE(customerOwned, 0) AS customerOwned
+        FROM order_items WHERE orderId = ? AND cancelDate IS NULL`).bind(String(orderId)).all());
+  } catch (e) { if (/no such column/i.test(String(e && e.message))) return 0; throw e; }
+  const sur = (lines || []).reduce((t, l) => t + Math.max(0, Number(l.surchargeCents) || 0), 0);
+  if (!(sur > 0)) return 0;
+  if ((await getPricingSettings(db)).largeOrderDiscount === false) return 0;
+  const items = (lines || []).filter(l => !Number(l.customerOwned)).map(l => {
+    const cfg = tryParse_(l.configJson, null);
+    return { productId: l.productId, qty: Number(l.qty) || 0, ...(l.size ? { size: String(l.size) } : {}), ...(cfg && typeof cfg === "object" && !Array.isArray(cfg) ? { config: cfg } : {}) };
+  });
+  const inputs = await getShipEstimateInputs(db, o.orgId, items, { excludeOrderId: String(orderId) });
+  return largeOrderQualifies(inputs && inputs.buys, await listVendors(db)) ? sur : 0;
 }
 // Adds a discount code to an existing order: checked against the order's goods, its shop and its email (and the rule
 // about more than one code), claimed, and the order's discount worked out again from all its codes. Refused on a void,
@@ -14728,9 +14838,10 @@ export async function applyOrderDiscountCode(db, { orderId, code, today = "", no
   try {
     const state = await orderCodeState_(db, orderId);
     if (!state) return orderCodeRefusal_("That order wasn't found.");
-    const { order, goodsCents, rows } = state;
+    const { order, goodsCents, rows, largeCents } = state;
     if (order.voidedAt || order.completedAt || order.refundedAt) return orderCodeRefusal_(ORDER_NO_CODE_NOW_);
-    if (!rows.length && Number(order.discountCents) > 0) return orderCodeRefusal_("This order has a discount; take it off first.");
+    // A typed discount is refused; the large order discount alone isn't one (the code comes off after it).
+    if (!rows.length && Number(order.discountCents) > largeCents) return orderCodeRefusal_("This order has a discount; take it off first.");
     const c = normalizeDiscountCode_(code);
     const em = normalizeCustomerEmail_(order.contact);
     if (!c) return orderCodeRefusal_(DISCOUNT_CODE_INVALID_EMAIL_);
@@ -14750,13 +14861,13 @@ export async function removeOrderDiscountCode(db, { orderId, code, now = new Dat
   try {
     const state = await orderCodeState_(db, orderId);
     if (!state) return orderCodeRefusal_("That order wasn't found.");
-    const { order, goodsCents, rows } = state;
+    const { order, rows } = state;
     if (order.voidedAt || order.completedAt || order.refundedAt) return orderCodeRefusal_(ORDER_NO_CODE_NOW_);
     const c = normalizeDiscountCode_(code);
     const gone = rows.find(r => r.code === c);
     if (!c || !gone) return orderCodeRefusal_("That code isn't on this order.");
     // The order's discount first, then the use given back: a write that can't be done (before 0120) gives back nothing.
-    const done = await applyCodesToOrder_(db, orderId, { order, goodsCents, rows: rows.filter(r => r.id !== gone.id) }, now);
+    const done = await applyCodesToOrder_(db, orderId, { ...state, rows: rows.filter(r => r.id !== gone.id) }, now);
     await releaseDiscountCodeUseFor_(db, orderId, gone.id, now);
     return { ...done, removed: gone.code };
   } catch (e) { if (orderCodesNotReady_(e)) return orderCodesNotReadyAnswer_(); throw e; }
@@ -14961,7 +15072,7 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
     ];
     // What it raises (migrations/0110), named only when it raises something: a shop with a fundraiser has had 0110,
     // and every other line takes the column's default 0 — so an older database still takes the order.
-    const raised = fundraiserLine_(it.productId) ? fundraiserLineCents_(fundraiser, { qty, unitCents, personalizationFeeCents: feeCents, taxRateBps: rate, taxMode: mode }) : 0;
+    const raised = fundraiserLine_(it.productId) ? fundraiserLineCents_(fundraiser, { qty, unitCents, personalizationFeeCents: feeCents, taxRateBps: rate, taxMode: mode, surchargeCents: it.surchargeCents }) : 0;
     const lineCols = [], lineBinds = [];
     if (hasConfig) { lineCols.push("configJson"); lineBinds.push(it.config ? JSON.stringify(it.config) : ""); }
     if (raised > 0) { lineCols.push("fundraiserCents"); lineBinds.push(raised); }
@@ -15686,7 +15797,8 @@ async function orderItemsHasConfigCol_(db) {
 // customerOwned (migrations/0121): true / false marks the line as the customer's own garment or not (undefined keeps
 // it); marking one needs the ownGarments switch (a userFacing error otherwise). A marked line is never filled from
 // stock, and the order's blank roll-up follows the change.
-export async function updateOrderItem(db, id, { productId, name, type, size, qty, unitPrice, personalized, persName, personalizationFee, taxable: taxableIn, config, customerOwned }) {
+// surchargeCents (migrations/0132): the shipping surcharge in the line's new price (per line, cents); undefined keeps it.
+export async function updateOrderItem(db, id, { productId, name, type, size, qty, unitPrice, personalized, persName, personalizationFee, taxable: taxableIn, config, customerOwned, surchargeCents }) {
   const q = Math.max(1, Math.floor(Number(qty) || 1));
   const unitCents = Math.max(0, toCents(unitPrice)), feeCents = Math.max(0, toCents(personalizationFee));
   const lineCents = q * (unitCents + feeCents);
@@ -15711,6 +15823,7 @@ export async function updateOrderItem(db, id, { productId, name, type, size, qty
   if (customerOwned !== undefined && await hasOwnGarmentColumn_(db)) {
     await db.prepare("UPDATE order_items SET customerOwned=? WHERE id=?").bind(customerOwned ? 1 : 0, Number(id)).run();
   }
+  if (surchargeCents !== undefined) await storeLineSurcharge_(db, id, surchargeCents);
   // A line filled from finished stock that hasn't been pulled yet is checked against stock again after
   // the edit (another product, size or quantity) — still filled from stock only if enough is available
   // (and never once it's the customer's own garment, migrations/0121).
@@ -15733,6 +15846,12 @@ export async function updateOrderItem(db, id, { productId, name, type, size, qty
   await storeLineFundraiser_(db, id);   // what the changed line raises now (migrations/0110), at its new tax rate
 }
 
+// The shipping surcharge in a line's price (migrations/0132), never more than the line's own total. Safe before 0132.
+async function storeLineSurcharge_(db, id, cents) {
+  const c = Math.max(0, Math.round(Number(cents) || 0));
+  try { await db.prepare("UPDATE order_items SET surchargeCents = MIN(?, MAX(lineTotalCents, 0)) WHERE id = ?").bind(c, Number(id)).run(); }
+  catch (e) { if (!/no such column: surchargeCents/i.test(String(e && e.message))) throw e; }
+}
 // A catalog product's taxable flag; for a custom line (no such product) the
 // caller's value, default taxable.
 async function productTaxable_(db, orgId, productId, fallback) {
@@ -15744,7 +15863,8 @@ async function productTaxable_(db, orgId, productId, fallback) {
 }
 
 // customerOwned (migrations/0121): the line is the customer's own garment — needs the ownGarments switch.
-export async function addOrderItem(db, orderId, orgId, { productId, name, type, size, qty, unitPrice, personalized, persName, personalizationFee, taxable: taxableIn, config, customerOwned }) {
+// surchargeCents (migrations/0132): the shipping surcharge in the line's price (per line, cents).
+export async function addOrderItem(db, orderId, orgId, { productId, name, type, size, qty, unitPrice, personalized, persName, personalizationFee, taxable: taxableIn, config, customerOwned, surchargeCents }) {
   const q = Math.max(1, Math.floor(Number(qty) || 1));
   const unitCents = Math.max(0, toCents(unitPrice)), feeCents = Math.max(0, toCents(personalizationFee));
   const lineCents = q * (unitCents + feeCents);
@@ -15767,6 +15887,7 @@ export async function addOrderItem(db, orderId, orgId, { productId, name, type, 
     await db.prepare("UPDATE order_items SET customerOwned=1 WHERE id=?").bind(newId).run();
     await recomputeOrderBlankStatus_(db, orderId);   // a line waiting for its garments holds the order's blank step
   }
+  if (Number(surchargeCents) > 0) await storeLineSurcharge_(db, newId, surchargeCents);
   await recomputeOrderTax_(db, orderId);
   await storeLineFundraiser_(db, newId);   // what the added line raises (migrations/0110), at its tax rate
   return newId;

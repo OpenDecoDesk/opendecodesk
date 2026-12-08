@@ -951,9 +951,15 @@ bought in bulk. The cart works out the blanks the order would have to buy (what 
 by size and color, at each blank's vendor price) and groups them by vendor. If **every** vendor in that
 list reaches its own free shipping (Manage vendors: **Free shipping over** an amount or a number of
 pieces), the cart shows "Large order discount −$X" — the surcharge on every item in the order — and the
-order books it with its discount ("Large order discount" in the discount's note, after any code).
-A blank with no vendor, a vendor without free shipping, or an order whose blanks are all in stock never
-gets it. Orders you enter yourself don't get it automatically; type a discount on the order instead.
+order books it with its discount ("Large order discount" first in the discount's note). Discount codes come
+off after it, on what is left, so a percent code takes no share of the surcharge given back. Adding or
+removing a code on the order keeps the large order discount. Items the shop's finished stock covers need
+no blanks. A blank with no vendor, a vendor without free shipping, or an order whose blanks are all in
+stock never gets it. Editing an order that has it works it out again from the order's lines (cutting a
+large order down, or cancelling its lines, can take it away). An edit never adds it to an order that
+doesn't have it, even one that has grown large: type a discount on the order instead. Orders you enter yourself don't get it automatically; type a discount
+on the order instead. Quotes record the surcharge in their prices, and the order a quote becomes keeps it.
+A percentage fundraiser is worked out on the price without the surcharge.
 
 ### Set delivery dates
 

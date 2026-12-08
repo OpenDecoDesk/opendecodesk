@@ -15,7 +15,7 @@
 // - Paid orders with due dates as jobs in due-date order (then the order date: two orders due the same day placed
 //   either side of the business's midnight in Chicago), a LATE flag on a job whose day's hours are too short, an unpaid
 //   order only with Include unpaid orders (tagged Unpaid).
-// - A shop's "Show the soonest ship date in the cart" ticked through the shop form and published: the cart's
+// - A shop's "Show the soonest date in the cart" ticked through the shop form and published: the cart's
 //   "Working out a ship date…", then "Soonest ship date: <day>" with the note — the day the planner gives for the cart on
 //   what the plan leaves free; none before the tick.
 // - Production opens the calendar read-only (no Add, Edit, Remove or day clicks) and the server refuses its changes;
@@ -443,7 +443,7 @@ test("A shop's Show the soonest ship date: none before the tick; then the cart's
 
   // The shop form: tick, Save (a draft), Publish.
   await openAdmin(page, "catalog/orgs/" + D.shop.orgId + "/edit");
-  const tick = page.getByLabel("Show the soonest ship date in the cart");
+  const tick = page.getByLabel("Show the soonest date in the cart");
   await expect(tick).not.toBeChecked();
   await tick.check();
   await page.getByRole("button", { name: "Save changes" }).click();

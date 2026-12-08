@@ -6101,6 +6101,13 @@ async function setPayOnDelivery_(orgId, orderId, on){
   } catch (e) { showToast("Couldn't change pay on delivery: " + (e.message || "unknown error"), true); }
 }
 
+// "Meeting · Jan 4" on an order's card: the shop's set delivery date the customer picked (migrations/0131). The order's
+// due date is the day it must be ready by.
+function deliveryDatePill_(o){
+  if(!o || !/^\d{4}-\d{2}-\d{2}$/.test(String(o.deliveryDate || ""))) return "";
+  const label = String(o.deliveryLabel || "delivery day");
+  return ` <span class="rush-pill rush-pill-pending" title="Wanted for the ${escapeHtml(label)}${o.dueDate ? " — ready by " + escapeHtml(adminDate_(o.dueDate)) : ""}">${escapeHtml(label.charAt(0).toUpperCase() + label.slice(1))} · ${escapeHtml(adminDate_(o.deliveryDate))}</span>`;
+}
 // "⚡ RUSH · needed by 11/20 · fee to follow" on an order's row and card (migrations/0082).
 function rushPill_(o){
   if(!o || !o.rushRequested) return "";
@@ -7367,7 +7374,7 @@ function orderRowsHtml_(shownOrders, getOrg, getVerif, showShop){
           <div class="ot-name">${orderCustomerNameHtml_(o)}${o.voidedAt ? ` <span class="oc-tag oc-tag-void" title="${escapeHtml(o.voidReason || "")}">VOID</span>` : ""}${o.isTest ? ` <span class="oc-tag oc-tag-test">TEST</span>` : ""}</div>
           <div class="ot-dim mono">${escapeHtml(o.orderId)}</div>
           ${showShop ? `<div class="ot-dim">${escapeHtml(org.name || org.orgId)}</div>` : ""}
-          ${importedPill_(o)}${brandReviewPills_(o)}${catalogDriftPill_(o)}${rushPill_(o)}${orderEstimatePill_(o)}${orderFundraiserPill_(o, org.orgId)}
+          ${importedPill_(o)}${brandReviewPills_(o)}${catalogDriftPill_(o)}${rushPill_(o)}${deliveryDatePill_(o)}${orderEstimatePill_(o)}${orderFundraiserPill_(o, org.orgId)}
         </td>
         <td class="ot-items">${orderItemsHtml_(o, org)}</td>
         <td class="ot-money" data-balance-td>${orderMoneyHtml_(o)}</td>
@@ -7558,7 +7565,7 @@ function orderCardHtml_(o, org, verif, showShop){
     <div class="oc-head">
       ${!showShop && active.length ? `<input type="checkbox" class="order-select" ${ids} data-keep-check="ord:${escapeHtml(org.orgId)}|${escapeHtml(o.orderId)}" data-admin-change="updateBulkBar" aria-label="Select order ${escapeHtml(o.orderId)}">` : ""}
       <div class="oc-who">
-        <div class="oc-name">${orderCustomerNameHtml_(o)}${o.voidedAt ? ` <span class="oc-tag oc-tag-void">VOID</span>` : ""}${o.isTest ? ` <span class="oc-tag oc-tag-test">TEST</span>` : ""}${importedPill_(o)}${brandReviewPills_(o)}${catalogDriftPill_(o)}${rushPill_(o)}${orderEstimatePill_(o)}${orderFundraiserPill_(o, org.orgId)}</div>
+        <div class="oc-name">${orderCustomerNameHtml_(o)}${o.voidedAt ? ` <span class="oc-tag oc-tag-void">VOID</span>` : ""}${o.isTest ? ` <span class="oc-tag oc-tag-test">TEST</span>` : ""}${importedPill_(o)}${brandReviewPills_(o)}${catalogDriftPill_(o)}${rushPill_(o)}${deliveryDatePill_(o)}${orderEstimatePill_(o)}${orderFundraiserPill_(o, org.orgId)}</div>
         <div class="oc-dim">${escapeHtml(o.orderId)} · ${adminDate_(o.placedAt)} <button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDate" title="Edit date" aria-label="Edit order date">✎</button></div>
         <div class="oc-dim">Due: ${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "—"} <button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDueDate" title="Set due date" aria-label="Set due date">✎</button></div>
         ${showShop ? `<div class="oc-dim">${escapeHtml(org.name || org.orgId)}</div>` : ""}
@@ -13639,7 +13646,7 @@ function capacitySettingsHtml_(c){
           </tr>`; }).join("")}</tbody></table>` : ""}
         <div class="admin-note" style="margin:-4px 0 10px;">Setup is people time once per job (hooping a run, burning a screen, loading a press). Machine time per piece is on the machines that do that type.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <label style="flex:0 0 200px;">Blank lead time (business days)
+          <label style="flex:0 0 200px;">Default vendor shipping time (business days)
             <input type="number" id="gCapLead" min="0" max="60" step="1" value="${v(c.blankLeadDays)}"></label>
           <label style="flex:0 0 200px;">Plan ahead (weeks)
             <input type="number" id="gCapWeeks" min="1" max="12" step="1" value="${v(c.planWeeks)}"></label>
@@ -13647,7 +13654,7 @@ function capacitySettingsHtml_(c){
         <fieldset style="border:none;padding:0;margin:4px 0 6px;"><legend style="font-weight:600;font-size:13px;margin-bottom:4px;">Days you ship</legend>
           ${CAP_WEEKDAYS_.map(([k, l]) => `<label class="checkbox-row" style="display:inline-flex;margin-right:12px;"><input type="checkbox" class="gCapShip" value="${k}"${ship.includes(k) ? " checked" : ""}> ${l}</label>`).join("")}
         </fieldset>
-        <div class="admin-note" style="margin-top:2px;">The cart's ship date adds the blank lead time when the shop's stock can't cover the cart, plans the cart after everything already in the queue, and picks the next day you ship. Each shop chooses whether to show it (the shop's settings).</div>`;
+        <div class="admin-note" style="margin-top:2px;">When the shop's stock can't cover the cart, the cart's ship date waits for the blanks: each vendor's own shipping time (Manage vendors), or this default for a vendor without one. The slowest vendor in the cart sets the date. It then plans the cart after everything already in the queue and picks the next day you ship. Each shop chooses whether to show it, and can promise set delivery dates instead (the shop's settings).</div>`;
 }
 // The section's values as { value } for saveGlobalSettingsAll, or { error } (checked here first; the server checks again).
 function capacitySettingsCollect_(){
@@ -15920,6 +15927,9 @@ function applyCloneOrg(){
   document.getElementById("orgFormPayOnDeliveryLocal").checked = pay.onDeliveryLocalOnly === true;
   if (document.getElementById("orgFormPayNet30")) document.getElementById("orgFormPayNet30").checked = pay.net30 !== false;
   if (document.getElementById("orgFormShipEstimate")) document.getElementById("orgFormShipEstimate").checked = !!src.showShipEstimate;
+  // Set delivery dates (migrations/0131): the other shop's patterns, as a start — a new group usually meets on other days.
+  { const wrap = document.getElementById("orgDelWrap");
+    if (wrap) { wrap.outerHTML = orgDeliveryDatesHtml_({ deliveryDates: src.deliveryDates || null }); wireOrgDeliveryDates_(); } }
 
   document.getElementById("orgFormOrderDeadline").value = src.orderDeadline || "";
   document.getElementById("orgFormClosedMessage").value = src.closedMessage || "";
@@ -16140,9 +16150,10 @@ function renderOrgForm(app, org){
         <div class="admin-note" style="margin-top:6px;">Only where Global settings → Payment methods allows payment on delivery: this shop can turn it off or limit it to the Local sale window on Orders, not turn it on when it's off there.</div>
         ${globalNet30On_() ? `<label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="orgFormPayNet30" ${orgPay.net30 !== false ? "checked" : ""}> Net 30 (with a PO)</label>
         <div class="admin-note" style="margin-top:6px;">Global settings → Payment methods has Net 30 on: untick to keep this shop's customers off invoice terms (orders here can't go on Net 30).</div>` : ""}
-        ${adminFeatureOn_("scheduling") ? `<h3 class="admin-h3">Ship date</h3>
-        <label class="checkbox-row"><input type="checkbox" id="orgFormShipEstimate" ${org && org.showShipEstimate ? "checked" : ""}> Show the soonest ship date in the cart</label>
-        <div class="admin-note" style="margin-top:6px;">Worked out from the capacity calendar (Production → Capacity calendar): the work already booked, the cart's items, and blanks still to order. Shown with “This is an estimate — you'll get a firmer date once we accept your order.” It never stops a checkout.</div>` : ""}
+        ${adminFeatureOn_("scheduling") ? `<h3 class="admin-h3">Ship date and delivery</h3>
+        <label class="checkbox-row"><input type="checkbox" id="orgFormShipEstimate" ${org && org.showShipEstimate ? "checked" : ""}> Show the soonest date in the cart</label>
+        <div class="admin-note" style="margin-top:6px;">Worked out from the capacity calendar (Production → Capacity calendar): the work already booked, the cart's items, and blanks still to order (each vendor's shipping time). Shown with “This is an estimate — you'll get a firmer date once we accept your order.” It never stops a checkout.</div>
+        ${orgDeliveryDatesHtml_(org)}` : ""}
         ${orgAccessSectionHtml_(org)}
 
         <label style="margin-top:16px;">Order deadline (optional)
@@ -16201,6 +16212,144 @@ function renderOrgForm(app, org){
   if (isEdit && !adminDesktop_()) loadOrgDomainBox_(org.orgId, "getOrgDomainStatus");
   if (isEdit) loadOrgTierBox_(org.orgId);
   wireOrgAccess_();
+  wireOrgDeliveryDates_();
+}
+
+// ---- The shop form's set delivery dates (migrations/0131) ----
+// A group that meets on set days (the first Monday of the month, say) gets its orders on those days instead of a ship
+// date. Patterns (the Nth or last weekday of each month, or every week on a day), one-off dates and skipped months
+// give the dates; "Order at least" is the promise ("order 2 weeks before a meeting"); the cart still checks the real
+// schedule and moves an order to the next date when it can't be ready (capacity.js estimateDeliveryDate). The server
+// checks everything; "Next dates" asks it (previewDeliveryDates) so the dates shown are the ones the cart will use.
+const ORG_DEL_NTH_ = [["1", "First"], ["2", "Second"], ["3", "Third"], ["4", "Fourth"], ["-1", "Last"], ["weekly", "Every"]];
+const ORG_DEL_WEEKDAYS_ = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"], ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"]];
+const ORG_DEL_MONTHS_ = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function orgDeliveryRuleRowHtml_(r){
+  const kind = r && r.kind === "weekly" ? "weekly" : String(r && r.nth != null ? r.nth : 1), wd = (r && r.weekday) || "mon";
+  return `<div class="org-del-rule" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
+    <select class="orgDelNth" aria-label="Which one" style="width:auto;">${ORG_DEL_NTH_.map(([v, l]) => `<option value="${v}"${v === kind ? " selected" : ""}>${l}</option>`).join("")}</select>
+    <select class="orgDelWd" aria-label="Day of the week" style="width:auto;">${ORG_DEL_WEEKDAYS_.map(([v, l]) => `<option value="${v}"${v === wd ? " selected" : ""}>${l}</option>`).join("")}</select>
+    <span class="orgDelOfMonth" style="font-size:13px;"${kind === "weekly" ? " hidden" : ""}>of the month</span>
+    <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-org-del-remove>Remove</button>
+  </div>`;
+}
+function orgDeliveryExtraHtml_(d){
+  return `<span class="org-del-extra" data-day="${escapeHtml(d)}" style="display:inline-flex;gap:4px;align-items:center;font-size:12px;background:#f3f4f6;border-radius:4px;padding:2px 6px;margin:0 6px 6px 0;">${escapeHtml(adminDate_(d + "T12:00:00", { month: "short", day: "numeric", year: "numeric" }))}
+    <button type="button" aria-label="Remove ${escapeHtml(d)}" data-org-del-extra-remove style="border:none;background:none;cursor:pointer;padding:0 2px;">×</button></span>`;
+}
+function orgDeliveryDatesHtml_(org){
+  const v = org && org.deliveryDates && org.deliveryDates.mode === "dates" ? org.deliveryDates : null;
+  const on = !!v, rules = v && Array.isArray(v.rules) && v.rules.length ? v.rules : (v ? [] : [{ kind: "monthly", nth: 1, weekday: "mon" }]);
+  const lead = v && v.minLead ? v.minLead : { n: 14, unit: "days" };
+  const h = v && v.handoff ? v.handoff : { kind: "bring", readyDaysBefore: 1 };
+  const skip = new Set(v && Array.isArray(v.skipMonths) ? v.skipMonths.map(Number) : []);
+  return `<div id="orgDelWrap" style="margin-top:10px;">
+        <div style="font-weight:600;font-size:13px;margin-bottom:4px;">How orders reach this shop's customers</div>
+        <label class="checkbox-row"><input type="radio" name="orgDelMode" value="ship"${on ? "" : " checked"}> Shipped or picked up as usual (the soonest ship date)</label>
+        <label class="checkbox-row"><input type="radio" name="orgDelMode" value="dates"${on ? " checked" : ""}> Delivered on set dates, such as a group's meetings</label>
+        <div id="orgDelBox" style="margin:6px 0 0 26px;"${on ? "" : " hidden"}>
+          <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Delivery dates</div>
+          <div id="orgDelRules">${rules.map(orgDeliveryRuleRowHtml_).join("")}</div>
+          <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 10px;font-size:12px;" id="orgDelAddRule">+ Add pattern</button>
+          <div style="font-size:13px;font-weight:600;margin:12px 0 4px;">One-off dates</div>
+          <div id="orgDelExtras">${(v && Array.isArray(v.extraDates) ? v.extraDates : []).map(orgDeliveryExtraHtml_).join("")}</div>
+          <div style="display:flex;gap:6px;align-items:center;"><input type="date" id="orgDelExtraNew" style="width:170px;" aria-label="One-off date"><button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 10px;font-size:12px;" id="orgDelAddExtra">Add date</button></div>
+          <div class="admin-note" style="margin-top:4px;">A special event, say. One-off dates are kept even in a skipped month.</div>
+          <fieldset style="border:none;padding:0;margin:12px 0 0;"><legend style="font-weight:600;font-size:13px;margin-bottom:4px;">Skip these months</legend>
+            ${ORG_DEL_MONTHS_.map((m, i) => `<label class="checkbox-row" style="display:inline-flex;margin-right:10px;"><input type="checkbox" class="orgDelSkip" value="${i + 1}"${skip.has(i + 1) ? " checked" : ""}> ${m}</label>`).join("")}
+          </fieldset>
+          <label style="margin-top:12px;">Name shown to customers
+            <input type="text" id="orgDelLabel" maxlength="60" value="${escapeHtml(v ? v.label || "" : "")}" placeholder="meeting" style="max-width:260px;"></label>
+          <div class="admin-note" style="margin-top:4px;">The cart says “At the meeting: Mon, Jan 4”.</div>
+          <div style="font-size:13px;font-weight:600;margin:12px 0 4px;">Order at least</div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px;">
+            <input type="number" id="orgDelLeadN" min="0" max="120" step="1" value="${v && !v.minLead ? "" : escapeHtml(String(lead.n))}" placeholder="0" style="width:80px;">
+            <select id="orgDelLeadUnit" style="width:auto;"><option value="days"${lead.unit === "business" ? "" : " selected"}>days</option><option value="business"${lead.unit === "business" ? " selected" : ""}>business days</option></select>
+            <span>before a date</span></div>
+          <div class="admin-note" style="margin-top:4px;">Your promise to customers, such as “order 2 weeks before a meeting”. Leave it empty to go by the schedule alone. When the schedule or a vendor's shipping time needs longer, the cart moves the order to the next date.</div>
+          <div style="font-size:13px;font-weight:600;margin:12px 0 4px;">How the order gets there</div>
+          <label class="checkbox-row"><input type="radio" name="orgDelHandoff" value="bring"${h.kind === "ship" ? "" : " checked"}> You bring it, ready
+            <input type="number" id="orgDelReady" min="0" max="30" step="1" value="${escapeHtml(String(h.kind === "ship" ? 1 : h.readyDaysBefore))}" style="max-width:64px;margin:0 4px;"> business days before</label>
+          <label class="checkbox-row"><input type="radio" name="orgDelHandoff" value="ship"${h.kind === "ship" ? " checked" : ""}> Shipped to the group, taking
+            <input type="number" id="orgDelTransit" min="0" max="30" step="1" value="${escapeHtml(String(h.kind === "ship" ? h.transitDays : 3))}" style="max-width:64px;margin:0 4px;"> business days</label>
+          <label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="orgDelAllowShip"${v && v.allowShipping ? " checked" : ""}> Also let customers choose shipping instead</label>
+          <div id="orgDelPreview" aria-live="polite" style="margin-top:10px;font-size:13px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;"></div>
+        </div>
+      </div>`;
+}
+// The form's set delivery dates as updateOrg takes them (the server checks them); undefined = not on this form.
+function readOrgDeliveryDates_(){
+  const box = document.getElementById("orgDelBox");
+  if (!box) return undefined;
+  const mode = (document.querySelector('input[name="orgDelMode"]:checked') || {}).value;
+  if (mode !== "dates") return { mode: "ship" };
+  const rules = [...box.querySelectorAll(".org-del-rule")].map(row => {
+    const k = row.querySelector(".orgDelNth").value, weekday = row.querySelector(".orgDelWd").value;
+    return k === "weekly" ? { kind: "weekly", weekday } : { kind: "monthly", nth: Number(k), weekday };
+  });
+  const leadN = Number(document.getElementById("orgDelLeadN").value || 0);
+  const bring = ((document.querySelector('input[name="orgDelHandoff"]:checked') || {}).value || "bring") !== "ship";
+  return { mode: "dates", rules,
+    extraDates: [...box.querySelectorAll(".org-del-extra")].map(el => el.dataset.day),
+    skipMonths: [...box.querySelectorAll(".orgDelSkip:checked")].map(el => Number(el.value)),
+    label: document.getElementById("orgDelLabel").value.trim(),
+    minLead: leadN > 0 ? { n: leadN, unit: document.getElementById("orgDelLeadUnit").value } : null,
+    handoff: bring ? { kind: "bring", readyDaysBefore: Number(document.getElementById("orgDelReady").value || 0) }
+      : { kind: "ship", transitDays: Number(document.getElementById("orgDelTransit").value || 0) },
+    allowShipping: document.getElementById("orgDelAllowShip").checked };
+}
+function wireOrgDeliveryDates_(){
+  const box = document.getElementById("orgDelBox");
+  if (!box) return;
+  const preview = document.getElementById("orgDelPreview");
+  let timer = null, seq = 0;
+  const refresh = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const mine = ++seq, v = readOrgDeliveryDates_();
+      if (!v || v.mode !== "dates") return;
+      preview.textContent = "Working out the next dates…";
+      try {
+        const r = await hoopApi_({ action: "previewDeliveryDates", deliveryDates: v });
+        if (mine !== seq) return;
+        const fmt = (d) => adminDate_(d + "T12:00:00", { weekday: "short", month: "short", day: "numeric" });
+        preview.innerHTML = r.message ? `<span style="color:#b03a2e;">${escapeHtml(r.message)}</span>`
+          : !r.dates.length ? "No dates in the next year." :
+          `<div style="color:#555;margin-bottom:2px;">Next dates</div>` + r.dates.map(d => `<div>${escapeHtml(fmt(d.day))}${d.orderBy ? ` · order by ${escapeHtml(fmt(d.orderBy))}` : ""}</div>`).join("");
+      } catch (e) { if (mine === seq) preview.textContent = ""; }
+    }, 400);
+  };
+  document.querySelectorAll('input[name="orgDelMode"]').forEach(el => el.addEventListener("change", () => {
+    box.hidden = (document.querySelector('input[name="orgDelMode"]:checked') || {}).value !== "dates";
+    refresh();
+  }));
+  box.addEventListener("change", (e) => {
+    if (e.target.classList.contains("orgDelNth")) {
+      const of = e.target.closest(".org-del-rule").querySelector(".orgDelOfMonth");
+      if (of) of.hidden = e.target.value === "weekly";
+    }
+    refresh();
+  });
+  box.addEventListener("input", refresh);
+  box.addEventListener("click", (e) => {
+    const t = e.target.closest("button"); if (!t || !box.contains(t)) return;
+    if (t.id === "orgDelAddRule") {
+      document.getElementById("orgDelRules").insertAdjacentHTML("beforeend", orgDeliveryRuleRowHtml_({ kind: "monthly", nth: 1, weekday: "mon" }));
+    } else if (t.hasAttribute("data-org-del-remove")) {
+      t.closest(".org-del-rule").remove();
+    } else if (t.id === "orgDelAddExtra") {
+      const inp = document.getElementById("orgDelExtraNew"), d = inp.value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { showToast("Pick a date to add.", true); return; }
+      const list = document.getElementById("orgDelExtras");
+      if (![...list.querySelectorAll(".org-del-extra")].some(el => el.dataset.day === d)) list.insertAdjacentHTML("beforeend", orgDeliveryExtraHtml_(d));
+      inp.value = "";
+    } else if (t.hasAttribute("data-org-del-extra-remove")) {
+      t.closest(".org-del-extra").remove();
+    } else return;
+    window._prodFormDirty = true;
+    refresh();
+  });
+  refresh();
 }
 
 // ---- The shop form's access code (migrations/0123) ----
@@ -16387,6 +16536,7 @@ async function submitOrgForm(isEdit){
       ...(document.getElementById("orgFormPayNet30") ? { net30: document.getElementById("orgFormPayNet30").checked } : {})
     },
     ...(document.getElementById("orgFormShipEstimate") ? { showShipEstimate: document.getElementById("orgFormShipEstimate").checked } : {}),
+    ...(readOrgDeliveryDates_() !== undefined ? { deliveryDates: readOrgDeliveryDates_() } : {}),
     orderDeadline: document.getElementById("orgFormOrderDeadline").value.trim() || null,
     closedMessage: document.getElementById("orgFormClosedMessage").value.trim() || null,
     allowOrdersAfterDeadline: document.getElementById("orgFormAllowOrdersAfterDeadline").checked,
@@ -29437,11 +29587,12 @@ async function mountVendorManager_(box, onChange){
     if (!rows.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:12px 0;">No vendors yet.</div>`; filter(); return; }
     const td = "padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top;";
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
-      <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${td}">Vendor</th><th style="${td}">For blanks</th><th style="${td}">Free shipping</th><th style="${td}">On records</th><th style="${td}"></th></tr></thead>
+      <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${td}">Vendor</th><th style="${td}">For blanks</th><th style="${td}">Free shipping</th><th style="${td}">Shipping time</th><th style="${td}">On records</th><th style="${td}"></th></tr></thead>
       <tbody>${rows.map(v => `<tr data-vendor-row="${v.id}"${v.hidden ? ' style="opacity:.6;"' : ""}>
         <td class="stack-title" style="${td}font-weight:600;">${escapeHtml(v.name)}${v.hidden ? ` <span style="font-weight:400;color:var(--ink-soft);">(hidden)</span>` : ""}${v.forDigitizing ? ` <span style="font-weight:400;color:#666;font-size:11px;">· digitizes designs</span>` : ""}</td>
         <td data-label="For blanks" style="${td}">${v.forBlanks ? "✓ Yes" : `<span style="color:var(--ink-soft);">No</span>`}</td>
         <td data-label="Free shipping" style="${td}">${v.forBlanks || v.freeShipping || v.noFreeShipping ? escapeHtml(vendorFreeShipLabel_(v)) : `<span style="color:#bbb;">—</span>`}</td>
+        <td data-label="Shipping time" style="${td}">${v.leadDays != null ? `${v.leadDays} business day${v.leadDays === 1 ? "" : "s"}` : v.forBlanks ? `<span style="color:var(--ink-soft);">Default</span>` : `<span style="color:#bbb;">—</span>`}</td>
         <td data-label="On records" style="${td}color:#666;">${escapeHtml(usedText(v)) || `<span style="color:var(--ink-soft);">none</span>`}</td>
         <td class="stack-actions" style="${td}text-align:right;white-space:nowrap;">${canEdit ? `
           <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-vd-edit="${v.id}">Edit</button>
@@ -29483,13 +29634,14 @@ function showVendorsModal_(onChange){
 // A vendor row → what saveVendor takes (dollars, pieces), so a change to one field keeps the rest.
 function vendorFormValues_(v){
   return { id: v.id, name: v.name, forBlanks: !!v.forBlanks, forDigitizing: !!v.forDigitizing, hidden: !!v.hidden, noFreeShipping: !!v.noFreeShipping,
-    over: v.freeShipOverCents == null ? "" : v.freeShipOverCents / 100, minQty: v.freeShipMinQty == null ? "" : v.freeShipMinQty };
+    over: v.freeShipOverCents == null ? "" : v.freeShipOverCents / 100, minQty: v.freeShipMinQty == null ? "" : v.freeShipMinQty,
+    leadDays: v.leadDays == null ? "" : v.leadDays };
 }
 // Add or edit one vendor: name, For blanks, free shipping (an amount — 0 = every order ships free — and / or a piece
 // count, or No free shipping), Hidden. onSaved(list, vendor).
 function showVendorFormModal_(vendor, onSaved){
   const isNew = !vendor;
-  const f = isNew ? { name: "", forBlanks: true, forDigitizing: false, hidden: false, noFreeShipping: false, over: "", minQty: "" } : vendorFormValues_(vendor);
+  const f = isNew ? { name: "", forBlanks: true, forDigitizing: false, hidden: false, noFreeShipping: false, over: "", minQty: "", leadDays: "" } : vendorFormValues_(vendor);
   const inp = "font-size:13px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
   const { ov, close } = inventoryModal_(isNew ? "New vendor" : `Edit vendor — ${escapeHtml(vendor.name)}`, `
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:10px;">Name<br><input id="vfmName" value="${escapeHtml(f.name)}" maxlength="100" placeholder="e.g. SanMar" style="${inp}width:100%;"></label>
@@ -29504,6 +29656,9 @@ function showVendorFormModal_(vendor, onSaved){
       <div style="font-size:12px;color:#666;margin:6px 0 8px;">Whichever is reached first. <b>0</b> = every order ships free. Leave a box empty if the vendor doesn't use it.</div>
       <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="vfmNone"${f.noFreeShipping ? " checked" : ""}> No free shipping — this vendor always charges for shipping</label>
     </fieldset>
+    <label style="font-size:12px;font-weight:600;display:block;margin-bottom:12px;">Shipping time (business days)<br>
+      <input type="number" id="vfmLead" min="0" max="60" step="1" value="${escapeHtml(String(f.leadDays))}" placeholder="Default" style="${inp}width:100px;">
+      <span style="display:block;font-weight:400;color:#666;margin-top:4px;">How long this vendor's blanks take to reach you. The cart's soonest date waits this long when blanks aren't in stock. Leave it empty to use the default in Settings → Global settings → Scheduling.</span></label>
     <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:6px;"><input type="checkbox" id="vfmHidden"${f.hidden ? " checked" : ""}> Hidden — no longer offered in the pickers (kept on its records)</label>
     ${isNew ? "" : `<div style="font-size:12px;color:#666;margin-bottom:6px;">Renaming changes the name on every blank, receipt, expense and order that names it.</div>`}
     <div id="vfmErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
@@ -29519,7 +29674,8 @@ function showVendorFormModal_(vendor, onSaved){
     const err = ov.querySelector("#vfmErr");
     const payload = { id: f.id, name: ov.querySelector("#vfmName").value.trim(), forBlanks: ov.querySelector("#vfmBlanks").checked, forDigitizing: ov.querySelector("#vfmDigitizes").checked,
       noFreeShipping: none.checked, hidden: ov.querySelector("#vfmHidden").checked,
-      over: none.checked ? "" : ov.querySelector("#vfmOver").value.trim(), minQty: none.checked ? "" : ov.querySelector("#vfmQty").value.trim() };
+      over: none.checked ? "" : ov.querySelector("#vfmOver").value.trim(), minQty: none.checked ? "" : ov.querySelector("#vfmQty").value.trim(),
+      leadDays: ov.querySelector("#vfmLead").value.trim() };
     if (!payload.name) { err.textContent = "Name the vendor."; return; }
     try {
       const r = await hoopApi_({ action: "saveVendor", vendor: payload });

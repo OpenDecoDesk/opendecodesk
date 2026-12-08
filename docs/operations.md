@@ -917,14 +917,15 @@ Settings → Global settings → **Scheduling** (Admin):
 - **Handling minutes per piece** — people time for a product with no run minutes and no measured average
   (2 to start).
 - **Stitches per minute** — for a machine that hasn't said (700 to start).
-- **Days to get blanks** — added before the work when a cart needs blanks you don't have (5 business
-  days to start).
+- **Default vendor shipping time** — added before the work when a cart needs blanks you don't have, for a
+  vendor without a time of its own (5 business days to start). Each vendor can have its own **Shipping
+  time** (Inventory → any vendor picker → Manage… → Edit); the slowest vendor in a cart sets the wait.
 - **Ship days** — the days you ship (Monday to Friday to start).
 - **Weeks to plan** — how far ahead the plan looks, 1 to 12 (6 to start).
 
 ### The ship date in the cart
 
-A shop can show its customers the soonest it could ship: tick **Show the soonest ship date in the cart**
+A shop can show its customers the soonest it could ship: tick **Show the soonest date in the cart**
 in the shop's settings (Manage catalog → the shop → Edit; offered while the Scheduling and capacity
 feature is on). The cart then shows "Soonest ship date: Tue, Dec 9" under the items, with the note "This
 is an estimate — you'll get a firmer date once we accept your order."
@@ -935,6 +936,33 @@ stock — and the date is the first ship day after the work would be done. It ne
 other orders, it never stops a checkout, and when it can't be worked out (or for a cart of only downloads
 or gift cards) the line just isn't shown. It is not on the order confirmation: the firmer date comes from
 you once the order is accepted.
+
+### Set delivery dates
+
+A shop for a group that meets on set days (a club that meets on the first Monday of each month, say) can promise those
+days instead of a ship date. In the shop's settings, under **Ship date and delivery**, choose **Delivered on
+set dates** and fill in:
+
+- **Delivery dates** — one or more patterns: the first, second, third, fourth or last weekday of each month,
+  or every week on a day. **One-off dates** add special days. **Skip these months** leaves out months the
+  group doesn't meet (one-off dates are always kept).
+- **Name shown to customers** — "meeting" makes the cart say "At the meeting: Mon, Jan 4".
+- **Order at least … before a date** — your promise, in days or business days: "order 2 weeks before a
+  meeting and it'll be there". Leave it empty to go by the schedule alone.
+- **How the order gets there** — you bring it, ready a number of business days before; or it is shipped to
+  the group, taking a number of business days (it then leaves on a ship day early enough).
+- **Also let customers choose shipping instead** — the cart offers both dates and the customer picks.
+
+**Next dates** under the form shows the next three dates and their order-by days. The settings reach the
+shop when you Publish.
+
+The cart picks the first date the order is still in time for **and** the work can be ready by: it plans the
+cart the same way as the ship date (the work already booked, each vendor's shipping time), so a full schedule
+or slow blanks move the order to the next date, and the cart says why. Under the date it says "Order by Mon,
+Dec 21 to have it at this meeting. Orders after that arrive at the Mon, Feb 1 meeting." The date the customer
+picks is saved on the order (the order shows "Meeting · Jan 4"; the email says which meeting), and the order's
+**due date** becomes the day it must be ready by, so it comes first on the run screens. The server checks the
+date again when the order is placed and refuses one that has passed its order-by day.
 
 ## Supplies
 

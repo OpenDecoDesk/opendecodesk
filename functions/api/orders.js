@@ -187,12 +187,12 @@ import { buildQuickBooksExport, qbSummary } from "../_lib/quickbooks.js";
 // data, capacity.js plans it: db.js can't import capacity.js), supplies stock, staff time and the job ticket.
 import {
   getCapacitySettings, buildCapacitySettings, setCapacitySettings, listCapacityResources, saveCapacityResource, deleteCapacityResource,
-  listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs,
+  listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, slowestBlankLead,
   listSupplies, saveSupply, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
   clockIn, clockOut, myTimeStatus, startJobTime_, stopJobTime_, listTimeEntries, saveTimeEntry, voidTimeEntry, getTimesheet,
   locationDecoration_,
 } from "../_lib/db.js";
-import { planCapacity, estimateShipDate, normalizeCapacitySettings } from "../_lib/capacity.js";
+import { planCapacity, estimateShipDate, normalizeCapacitySettings, normalizeDeliverySettings, estimateDeliveryDate, deliveryDatesBetween, deliveryOrderBy, deliveryWorkDoneBy } from "../_lib/capacity.js";
 // The Orders board (phase 12, migrations/0124): its cards, views and the narrow Undo. db.js reads; board.js checks a
 // view and places a card in a column; boardViews.js holds the built-in views (db.js can't import either).
 import { getBoardOrders, listBoardViews, getBoardView, saveBoardView, deleteBoardView, setBoardViewRoles, resetBoardView, getRecentStageChanges,
@@ -779,7 +779,7 @@ function sampleOrder_({ example = "shipping", method = "Check", paid = false, sa
 }
 
 const CATALOG_ADMIN_ACTIONS = new Set([
-  "createOrg", "updateOrg", "listOrgsAdmin", "setupOrgDomain", "getOrgDomainStatus",
+  "createOrg", "updateOrg", "listOrgsAdmin", "setupOrgDomain", "getOrgDomainStatus", "previewDeliveryDates",
   "listProducts", "createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion", "copyProductsFromOrg", "importProducts", "importBlanks", "getBlanksToOrder",
   "freeShippingSuggestions", "listVendors", "saveVendor", "deleteVendor", "recordRestockOrder", "cancelRestockOrder",
   "getGlobalSettings", "updateGlobalSettings", "getSetupStatus", "getCloudflareSetup", "connectCloudflare", "getMachineSettings", "updateMachineSettings",
@@ -6522,7 +6522,23 @@ async function handleOrdersPost_(context, listBefore = null) {
     const PRODUCT_AUDIT_FIELDS = ["name", "sub", "type", "pricingMode", "flatPrice", "sizePricing", "colorGroups", "personalizationPrice", "noDesignNeeded", "noBlankNeeded", "digital", "digitalDelivery", "runMinutes", "transferCost", "suppliesCost",
       "customDesign", "customDesignPrice", "personalizationOptions", "images", "features", "visible", "sortOrder", "weightOz", "taxable", "versionGroup", "versionLabel", "fixedTransfers", "mockupGraphics", "decorationType", "minQty"];
     const ORG_AUDIT_FIELDS = ["subdomain", "name", "eyebrow", "accent", "desc", "ready", "shippingEnabled", "deliveryOptions", "enabledPayments",
-      "orderDeadline", "closedMessage", "allowOrdersAfterDeadline", "designImageShirt", "designImageCap", "designImageDetail", "rushFee", "showShipEstimate", "accessMessage"];
+      "orderDeadline", "closedMessage", "allowOrdersAfterDeadline", "designImageShirt", "designImageCap", "designImageDetail", "rushFee", "showShipEstimate", "deliveryDates", "accessMessage"];
+    // The shop form's set delivery dates (migrations/0131): body.deliveryDates = {mode, rules, extraDates, …} or
+    // {mode: "ship"}. → { json } ('' = shipped), { skip } when the form doesn't send it, or { error } (checked before
+    // anything is written).
+    const shopDeliveryDatesOf_ = (b) => {
+      const v = b.deliveryDates;
+      if (v === undefined) return { skip: true };
+      if (!v || typeof v !== "object" || v.mode !== "dates") return { json: "" };
+      const extra = Array.isArray(v.extraDates) ? v.extraDates : [];
+      if (extra.length > 50) return { error: "A shop can have at most 50 one-off delivery dates." };
+      const bad = extra.find(d => !isRealDay(String(d)));
+      if (bad !== undefined) return { error: `The delivery date “${String(bad).slice(0, 20)}” isn't a date like 2027-01-04.` };
+      if (typeof v.label === "string" && v.label.trim().length > 60) return { error: "The delivery date's name can be at most 60 characters." };
+      const n = normalizeDeliverySettings(v);
+      if (!n) return { error: "Add a pattern or a date for the shop's delivery dates, or choose Shipped." };
+      return { json: JSON.stringify(n) };
+    };
     // The shop form's access code (migrations/0123), checked before anything is written. → { hash, message } where
     // undefined keeps what is saved — hash null removes the code, a string sets it (http.js: an HMAC under the signing
     // secret; the code itself is never kept) — or { error }. The code is only read when the form sends the field.
@@ -6649,6 +6665,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (newRush.error) return jsonResponse({ status: "error", message: newRush.error }, 400);
       const newAccess = await shopAccessOf_(body, body.orgId);
       if (newAccess.error) return jsonResponse({ status: "error", message: newAccess.error }, 400);
+      const newDates = shopDeliveryDatesOf_(body);
+      if (newDates.error) return jsonResponse({ status: "error", message: newDates.error }, 400);
       await createOrg(env.DB, {
         orgId: body.orgId, subdomain: body.subdomain, name: body.name,
         eyebrow: body.eyebrow || "", accent: body.accent || "#2563eb",
@@ -6663,6 +6681,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         designImageDetail: body.designImageDetailUrl || "",
         // "Show the soonest ship date in the cart" (phase 9); the cart shows it only while Scheduling is on (catalog.js).
         showShipEstimate: body.showShipEstimate === true,
+        ...(newDates.skip ? {} : { deliveryJson: newDates.json }),
       });
       if (newDelivery) await setOrgDeliveryOptions(env.DB, body.orgId, newDelivery);
       if (!newRush.skip) await setOrgRushFee(env.DB, body.orgId, newRush.value);
@@ -6698,6 +6717,24 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.action === "setupOrgDomain") return jsonResponse({ status: "ok", domain: await setUpDomain_(org.orgId, org.subdomain) });
       try { return jsonResponse({ status: "ok", domain: await getOrgDomainStatus(env, org.subdomain) }); }
       catch (e) { return jsonResponse({ status: "ok", domain: { configured: true, error: e.userFacing ? e.message : "Cloudflare couldn't be reached." } }); }
+    }
+
+    // The shop form's "Next dates" (migrations/0131): the next few set delivery dates the form's settings give, each with
+    // its order-by day — worked out by capacity.js, as the cart does, before anything is saved. Read-only.
+    if (body.action === "previewDeliveryDates") {
+      const checked = shopDeliveryDatesOf_({ deliveryDates: body.deliveryDates });
+      if (checked.error) return jsonResponse({ status: "ok", dates: [], message: checked.error });
+      const n = normalizeDeliverySettings(checked.json || "");
+      if (!n) return jsonResponse({ status: "ok", dates: [] });
+      const today = await localToday(env);
+      const out = [];
+      for (const d of deliveryDatesBetween(n, p9AddDays_(today, 1), p9AddDays_(today, 400))) {
+        const orderBy = deliveryOrderBy(n, d);
+        if (orderBy ? today > orderBy : false) continue;
+        out.push({ day: d, orderBy });
+        if (out.length >= 3) break;
+      }
+      return jsonResponse({ status: "ok", dates: out });
     }
 
     if (body.action === "updateOrg") {
@@ -6743,6 +6780,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (newRush.error) return jsonResponse({ status: "error", message: newRush.error }, 400);
       const newAccess = await shopAccessOf_(body, body.orgId);
       if (newAccess.error) return jsonResponse({ status: "error", message: newAccess.error }, 400);
+      const newDates = shopDeliveryDatesOf_(body);
+      if (newDates.error) return jsonResponse({ status: "error", message: newDates.error }, 400);
       // Tax exemption is only touched when the form sends it (see setOrgTaxExemption). It is checked
       // here, before anything is written, so a refused exemption leaves the whole form unsaved.
       let exemption = null;
@@ -6771,6 +6810,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         designImageDetail: body.designImageDetailUrl || "",
         // A form that doesn't send the tick (an older page) keeps what is saved.
         showShipEstimate: body.showShipEstimate === undefined ? !!existingOrg.showShipEstimate : body.showShipEstimate === true,
+        ...(newDates.skip ? {} : { deliveryJson: newDates.json }),
       });
       if (newDelivery) await setOrgDeliveryOptions(env.DB, body.orgId, newDelivery);
       if (!newRush.skip) await setOrgRushFee(env.DB, body.orgId, newRush.value);
@@ -8245,7 +8285,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "saveVendor") {
       try {
         const r = await saveVendor(env.DB, body.vendor || {});
-        const fsText = (v) => v ? { forBlanks: v.forBlanks, forDigitizing: v.forDigitizing, hidden: v.hidden, freeShipping: v.freeShipping, noFreeShipping: v.noFreeShipping } : null;
+        const fsText = (v) => v ? { forBlanks: v.forBlanks, forDigitizing: v.forDigitizing, hidden: v.hidden, freeShipping: v.freeShipping, noFreeShipping: v.noFreeShipping, leadDays: v.leadDays } : null;
         audit({ orgId: null, orderId: null, action: r.before ? "vendor.updated" : "vendor.created",
           detail: { id: r.vendor.id, name: r.vendor.name, ...(r.before && r.before.name !== r.vendor.name ? { renamedFrom: r.before.name, recordsRenamed: r.renamed } : {}),
             from: fsText(r.before), to: fsText(r.vendor) } });
@@ -11421,8 +11461,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!base || Date.now() - base.at > SHIP_ESTIMATE_BASE_MS_) {
         const today = await localToday(env);
         const settings = normalizeCapacitySettings(await getCapacitySettings(env.DB));
+        // The window covers the slowest vendor a cart could wait on (60 business days at most, migrations/0131).
         const [jobs, resources, exceptions] = await Promise.all([getCapacityJobs(env.DB, {}), listCapacityResources(env.DB),
-          listCapacityExceptions(env.DB, { from: today, to: p9AddDays_(today, settings.planWeeks * 7 + settings.blankLeadDays * 2 + 14) })]);
+          listCapacityExceptions(env.DB, { from: today, to: p9AddDays_(today, settings.planWeeks * 7 + 60 * 2 + 14) })]);
         const active = (resources || []).filter(p9Active_);
         // Only the work cleared to start holds the shop's time: an unpaid order may never come in.
         const plan = planCapacity({ jobs: (jobs || []).filter(j => j.cleared !== false), resources: active, exceptions, settings, startDay: today, days: settings.planWeeks * 7, today });
@@ -11432,9 +11473,19 @@ async function handleOrdersPost_(context, listBefore = null) {
       const inputs = await getShipEstimateInputs(env.DB, shopId, items);
       const cartJobs = (inputs && inputs.cartJobs) || [];
       if (!cartJobs.length) return no();
+      // The slowest vendor whose blanks must be bought (its own shipping time, else the default; migrations/0131).
       const est = estimateShipDate({ plan: base.plan, cartJobs, resources: base.resources, exceptions: base.exceptions, settings: base.settings,
-        today: base.today, needsBlanks: !!(inputs && inputs.needsBlanks) });
+        today: base.today, needsBlanks: !!(inputs && inputs.needsBlanks), blankLeadDays: slowestBlankLead(inputs && inputs.blankLeads, base.settings.blankLeadDays) });
       if (!est || !p9Day_(est.shipDay)) return no();
+      // A shop with set delivery dates (migrations/0131): the first date the order is still in time for and the work
+      // can be done by. The ship date goes with it only when customers may choose shipping instead.
+      const dates = normalizeDeliverySettings(orgRow.deliveryDates);
+      if (dates) {
+        const d = estimateDeliveryDate({ finishDay: est.finishDay, settings: dates, today: base.today, shipDays: base.settings.shipDays });
+        if (!p9Day_(d.deliveryDay)) return dates.allowShipping ? jsonResponse({ status: "ok", ok: true, shipDay: est.shipDay, note: SHIP_ESTIMATE_NOTE_ }) : no();
+        return jsonResponse({ status: "ok", ok: true, ...(dates.allowShipping ? { shipDay: est.shipDay } : {}), note: SHIP_ESTIMATE_NOTE_,
+          delivery: { day: d.deliveryDay, orderBy: d.orderBy, nextDay: d.nextDay, label: dates.label, movedForCapacity: d.movedForCapacity } });
+      }
       return jsonResponse({ status: "ok", ok: true, shipDay: est.shipDay, note: SHIP_ESTIMATE_NOTE_ });
     } catch (e) {
       console.error("Ship-date estimate failed:", e);
@@ -11806,6 +11857,22 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     dueDate = d < today ? today : d;
   }
+  // A shop's set delivery date (migrations/0131): one of the shop's own dates, still open by its order-by day. The order's
+  // due date becomes the day the work must be done by (the earlier of that and any "needed by" date).
+  let deliveryDate = "", deliveryLabel = "";
+  const deliveryDates = body.deliveryDate != null && body.deliveryDate !== "" && orgRow.deliveryDates ? normalizeDeliverySettings(orgRow.deliveryDates) : null;
+  if (deliveryDates) {
+    const d = String(body.deliveryDate), today = await localToday(env);
+    const open = isRealDay(d) && d > today && deliveryDatesBetween(deliveryDates, d, d).length === 1;
+    const orderBy = open ? deliveryOrderBy(deliveryDates, d) : "";
+    if (!open || (orderBy && today > orderBy)) {
+      return jsonResponse({ status: "error", message: "That delivery date is no longer open for orders. Refresh the page to see the next one." }, 400);
+    }
+    deliveryDate = d; deliveryLabel = deliveryDates.label;
+    const doneBy = deliveryWorkDoneBy(deliveryDates, d, (normalizeCapacitySettings(await getCapacitySettings(env.DB))).shipDays);
+    const due = doneBy < today ? today : doneBy;
+    if (!dueDate || due < dueDate) dueDate = due;
+  }
   const total = subtotal + serverShippingCost + (rush ? rush.cents / 100 : 0);
   // Full payment due by (migrations/0083): the rule's "days before" the needed-by date, never before today
   // (the business's own day — Region time zone).
@@ -11833,6 +11900,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     ...(rush ? { rushRequested: true, rushFee: rush.cents / 100, rushFeePending: rush.pending, rushFeeTaxable: rush.taxable } : {}),
     ...(dueDate ? { dueDate } : {}),
     ...(rushPayBy ? { rushPayBy } : {}),
+    ...(deliveryDate ? { deliveryDate, deliveryLabel } : {}),
   };
 
   // Discount codes (migrations/0115; more than one when the shop allows it, phase 6): each checked again here with this

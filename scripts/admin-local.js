@@ -85,6 +85,8 @@ const buildHandler = () => new Function("sendTestEmail",
   "const emailCanSend = async () => true;\n" +
   "const sendCampaignEmail = async (env, m) => { console.log('[local outbox] ' + m.to + ': ' + m.subject); return true; };\n" +
   read("public/campaign-render.js") + "\n" + strip(read("functions/_lib/campaigns.js").replace(/^import "[^"\n]+";\n/m, "")) + "\n" +
+  // The capacity planner (phase 9): the Capacity calendar, the cart's soonest date and a shop's set delivery dates.
+  strip(read("functions/_lib/capacity.js")) + "\n" +
   strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/_lib/digital.js")) + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")(buildTestEmail());
 // The shop page's catalog (functions/api/catalog.js) on the published catalog, as demo.example.com sees it.
 const buildCatalog = () => new Function(

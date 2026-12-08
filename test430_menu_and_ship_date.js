@@ -719,6 +719,70 @@ async function storefrontPart() {
     s.dom.window.close();
   }
   ok("the line is only in the cart: the order confirmation's source never draws it", (read("public/storefront.js").match(/shipEstimateHtml_\(/g) || []).length === 2);
+
+  console.log("\n=== A shop with set delivery dates (migrations/0131) ===");
+  const DEL = { day: "2027-01-04", orderBy: "2026-12-21", nextDay: "2027-02-01", label: "meeting", movedForCapacity: false };
+  const placeOrder = async (s) => {
+    s.d.getElementById("custName").value = "Pat Example";
+    s.d.getElementById("custContact").value = "pat@example.com";
+    s.d.getElementById("custPaymentMethod").value = "Check";
+    s.d.getElementById("placeOrderBtn").click();
+    await wait(() => !!s.d.querySelector(".confirmation"));
+    return s.calls.find(c => c.url.startsWith("/api/orders") && c.body && c.body.action !== "estimateShipDate");
+  };
+  {
+    const s = await shop(catalogOf({ shipEstimate: true, deliveryDates: true }));
+    s.est.queue.push({ gate: new Promise(() => {}) });
+    add(s.d, "cap");
+    ok("while asking, the line speaks of a delivery date", lineText(s.d) === "Working out a delivery date…");
+    s.dom.window.close();
+  }
+  {
+    const s = await shop(catalogOf({ shipEstimate: true, deliveryDates: true }));
+    s.est.queue.push({ body: { ok: true, note: NOTE, delivery: DEL } });
+    add(s.d, "cap");
+    await wait(() => /At the/.test(lineText(s.d) || ""));
+    ok("the delivery date: “At the meeting: Mon, Jan 4”, the date in bold", lineText(s.d).startsWith("At the meeting: Mon, Jan 4") && lineOf(s.d).querySelector("b").textContent === "Mon, Jan 4");
+    ok("…when to order by, and where a later order goes", /Order by Mon, Dec 21 to have it at this meeting\. Orders after that arrive at the Mon, Feb 1 meeting\./.test(lineText(s.d)));
+    ok("…with the estimate note, and no ship date or choice", lineText(s.d).endsWith(NOTE) && !/Soonest ship date/.test(lineText(s.d)) && !lineOf(s.d).querySelector("input"));
+    const order = await placeOrder(s);
+    ok("the order asks for that delivery date", !!order && order.body.deliveryDate === "2027-01-04");
+    s.dom.window.close();
+  }
+  {
+    const s = await shop(catalogOf({ shipEstimate: true, deliveryDates: true }));
+    s.est.queue.push({ body: { ok: true, note: NOTE, delivery: { ...DEL, day: "2027-02-01", orderBy: "2027-01-18", nextDay: "2027-03-01", movedForCapacity: true } } });
+    add(s.d, "cap");
+    await wait(() => /At the/.test(lineText(s.d) || ""));
+    ok("a schedule too full for an earlier date says so instead of the order-by day",
+      lineText(s.d).startsWith("At the meeting: Mon, Feb 1") && /too full for an earlier meeting, so this order will be ready for this one/.test(lineText(s.d)) && !/Order by/.test(lineText(s.d)));
+    s.dom.window.close();
+  }
+  {
+    const s = await shop(catalogOf({ shipEstimate: true, deliveryDates: true }));
+    s.est.queue.push({ body: { ok: true, note: NOTE, shipDay: "2026-12-18", delivery: { ...DEL, orderBy: "" } } });
+    add(s.d, "cap");
+    await wait(() => /At the/.test(lineText(s.d) || ""));
+    const radios = [...lineOf(s.d).querySelectorAll('input[name="shipEstChoice"]')];
+    ok("customers who may choose shipping see both, the delivery date picked first", radios.length === 2 && radios[0].value === "delivery" && radios[0].checked &&
+      /Shipped — soonest ship date: Fri, Dec 18/.test(lineText(s.d)));
+    ok("…with no order-by sentence when the shop sets no minimum", !/Order by/.test(lineText(s.d)));
+    radios[1].click();
+    radios[1].dispatchEvent(new s.w.Event("change", { bubbles: true }));
+    s.w.eval("renderTicket(currentOrg, currentOrgId)"); await pause(50);
+    ok("the pick survives the cart being drawn again", lineOf(s.d).querySelector('input[value="ship"]').checked);
+    const order = await placeOrder(s);
+    ok("shipping picked: the order asks for no delivery date", !!order && !("deliveryDate" in order.body));
+    s.dom.window.close();
+  }
+  for (const [what, del] of [["a delivery day that isn't a date", { ...DEL, day: "soon" }], ["no delivery and no ship day", null]]) {
+    const s = await shop(catalogOf({ shipEstimate: true, deliveryDates: true }));
+    s.est.queue.push({ body: { ok: true, note: NOTE, ...(del ? { delivery: del } : {}) } });
+    add(s.d, "cap");
+    await wait(() => estCalls(s.calls).length === 1); await pause(80);
+    ok(`${what}: nothing shown`, lineText(s.d) === "");
+    s.dom.window.close();
+  }
 }
 
 (async () => {

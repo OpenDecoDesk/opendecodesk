@@ -605,6 +605,8 @@ export async function onRequestGet(context){
       // The cart's "Soonest ship date" (phase 9): only when the shop has it ticked AND Scheduling is on. The date itself
       // comes from /api/orders estimateShipDate, worked out on the work already in; it never blocks checkout.
       shipEstimate: org.showShipEstimate === true && features.scheduling !== false,
+      // The shop promises set delivery dates (migrations/0131): the cart's line speaks of a delivery date. Only a flag.
+      ...(org.showShipEstimate === true && features.scheduling !== false && org.deliveryDates && org.deliveryDates.mode === "dates" ? { deliveryDates: true } : {}),
       // The shop's fundraiser (migrations/0110), only as the sentence under its heading and only when it's to be shown;
       // left out otherwise. It's inside the prices, so nothing in the cart depends on it.
       ...(fundraiserText ? { fundraiser: { text: fundraiserText } } : {}),

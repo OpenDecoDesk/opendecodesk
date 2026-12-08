@@ -1008,7 +1008,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     ok("with scheduling off there is no ship date tick", !f.ship && !/soonest ship date/.test(text(app)));
     w.eval("siteFeatures = {};");
     f = form(org);
-    ok("with scheduling on: 'Show the soonest ship date in the cart', unticked by default, with its note", f.ship && f.ship.checked === false && /Show the soonest ship date in the cart/.test(text(f.ship.closest("label"))) && /It never stops a checkout\./.test(text(app)));
+    ok("with scheduling on: 'Show the soonest date in the cart', unticked by default, with its note", f.ship && f.ship.checked === false && /Show the soonest date in the cart/.test(text(f.ship.closest("label"))) && /It never stops a checkout\./.test(text(app)));
     // Saving: the ticks are sent only when shown; the server merges the shop's payments.
     const saveForm = async () => { sent.length = 0; await w.submitOrgForm(true); await idle(); return of("updateOrg")[0]; };
     sql("UPDATE orgs SET enabledPayments=? WHERE orgId='club'", JSON.stringify({ card: true, venmo: false, giftCard: false }));

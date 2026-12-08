@@ -221,7 +221,12 @@ About fifty tables (`schema.sql`). The main groups:
   defaults, blank lead days, ship days, weeks to plan); `orgs.showShipEstimate`. **The plan is never
   stored**: `getCapacityJobs` in `db.js` reads the open lines as plain jobs and `planCapacity` in
   `functions/_lib/capacity.js` places them on every call; `estimateShipDate` plans a cart after them for the
-  storefront's public `estimateShipDate` action (rate-limited, answers only a date). *Supplies:*
+  storefront's public `estimateShipDate` action (rate-limited, answers only a date). Migration 0131 adds `vendors.leadDays`
+  (a vendor's own shipping time; `getShipEstimateInputs` lists the vendor time of each blank to buy and the
+  slowest wins), `orgs.deliveryJson` (a shop's set delivery dates: patterns, one-off dates, skipped months,
+  minimum lead time and hand-off, read by `normalizeDeliverySettings`; `estimateDeliveryDate` picks the first
+  date both open by its order-by day and reachable by the cart's planned finish) and `orders.deliveryDate` /
+  `deliveryLabel` (the date picked at checkout; the order's `dueDate` becomes its ready-by day). *Supplies:*
   `supplies` (quantity and average cost per unit), `supply_usage` (per piece and per 1,000 stitches, by
   decoration type and/or product) and `supply_movements` (purchase, consume, adjust, count; voided, never
   deleted). `makeItemPieces_` adds the consume movements in the same batch that uses the blanks; stock may

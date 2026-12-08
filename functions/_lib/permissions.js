@@ -220,7 +220,7 @@ const BY_FN = {
     full: ["deleteProductGraphicImage"] },
   "catalog.productFiles": { read: ["listProductFiles"], edit: ["addProductFileFromDesign"], full: ["deleteProductFile"] },
   "catalog.shops": {
-    read: ["getPublishState", "getPreviewLink", "getOrgDomainStatus", "getShopWizard", "listShopWizards"],
+    read: ["getPublishState", "getPreviewLink", "getOrgDomainStatus", "getShopWizard", "listShopWizards", "previewDeliveryDates"],
     edit: ["createOrg", "updateOrg", "setupOrgDomain", "publish", "createTestTransaction", "setOrgReady", "saveShopWizard", "buildProductFromBlank", "previewDiscardShopChanges",
       "setOrgFundraiser"],
     full: ["deleteShopWizard", "discardShopChanges"] },

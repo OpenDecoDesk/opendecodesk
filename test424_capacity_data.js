@@ -19,7 +19,7 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
 const NAMES = `{ FEATURES, normalizeFeatures, getFeatures, featureOnSql_, CAPACITY_SETTINGS_DEFAULTS, CAPACITY_CHUNKS, CAPACITY_WEEKDAYS,
   getCapacitySettings, buildCapacitySettings, setCapacitySettings, listCapacityResources, saveCapacityResource, deleteCapacityResource,
   listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, saveMachine, getMachine, listMachines,
-  createOrg, updateOrg, getOrgById, publishShop, DECORATION_KEYS }`;
+  createOrg, updateOrg, getOrgById, publishShop, DECORATION_KEYS, slowestBlankLead, saveVendor, listVendors }`;
 const lib = new Function(strip(read("functions/_lib/db.js")) + "\nreturn " + NAMES + ";")();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
@@ -624,11 +624,11 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
         ('club','CLUB-OLD',50,'2025-03-05T15:00:00Z','2025-03-05T15:03:00Z','done','${T}',1,1,1),
         ('club','CLUB-OLD',50,'2025-03-05T16:00:00Z','2025-03-05T16:05:00Z','done','${T}',2,1,1);`);
     const est = (items) => lib.getShipEstimateInputs(d1, "club", items);
-    ok("no items, or items that aren't a list: no jobs, no blanks to buy", same(await est([]), { cartJobs: [], needsBlanks: false }) && same(await est(null), { cartJobs: [], needsBlanks: false }) &&
-      same(await est("cap"), { cartJobs: [], needsBlanks: false }));
+    ok("no items, or items that aren't a list: no jobs, no blanks to buy", same(await est([]), { cartJobs: [], needsBlanks: false, blankLeads: [] }) && same(await est(null), { cartJobs: [], needsBlanks: false, blankLeads: [] }) &&
+      same(await est("cap"), { cartJobs: [], needsBlanks: false, blankLeads: [] }));
     const left = await est([{ productId: "nothing", qty: 1, size: "M" }, { productId: "file", qty: 1 }, { productId: "__giftcard__", qty: 1 }, { productId: "other", qty: 1, size: "M" },
       { productId: "cap", qty: 0 }, { productId: "cap", qty: 10001 }, { productId: "cap", qty: 2.5 }, { productId: 5, qty: 1 }, { qty: 1 }, null, { productId: "cap", qty: "many" }]);
-    ok("unknown, digital, gift card and other shops' products, and quantities outside 1–10,000 or not whole, are left out", same(left, { cartJobs: [], needsBlanks: false }));
+    ok("unknown, digital, gift card and other shops' products, and quantities outside 1–10,000 or not whole, are left out", same(left, { cartJobs: [], needsBlanks: false, blankLeads: [] }));
     const r = await est([{ productId: "cap", qty: 10000, size: "OS" }, { productId: "tee", qty: "3", config: { size: "M" } }]);
     const [c, t] = r.cartJobs;
     ok("a cap: one embroidery job of the cart, numbered, at the quantity (10,000 is allowed)", c.id === "cart#1" && c.orderId === "cart" && c.itemId === 1 && c.qty === 10000 && c.type === "embroidery");
@@ -691,7 +691,29 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
       (await est([{ productId: "cap", qty: 5, size: "OS" }])).needsBlanks === false);
     ok("a linked size with no stock row: blanks are bought", (d1._raw.run("DELETE FROM blank_sizes WHERE color = 'Navy'"), (await est([{ productId: "hood", qty: 1, config: { size: "L", garmentColor: "Navy" } }])).needsBlanks === true));
     ok("an error reading the links: unsure, so blanks are bought", (await lib.getShipEstimateInputs(failing(d1, /FROM product_blank_links WHERE orgId/, "D1_ERROR: boom"), "club", [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
-    ok("nothing about other orders is answered", same(Object.keys(await est([{ productId: "cap", qty: 1, size: "OS" }])), ["cartJobs", "needsBlanks"]));
+    ok("nothing about other orders is answered", same(Object.keys(await est([{ productId: "cap", qty: 1, size: "OS" }])), ["cartJobs", "needsBlanks", "blankLeads"]));
+
+    console.log("\n=== getShipEstimateInputs: each vendor's own shipping time (migrations/0131) ===");
+    d1._raw.exec(`INSERT INTO vendors (id, name, forBlanks, createdAt, updatedAt, leadDays) VALUES (1,'Example Blanks Co',1,'${T}','${T}',7);
+      INSERT INTO vendors (id, name, forBlanks, createdAt, updatedAt) VALUES (2,'Example Hats Co',1,'${T}','${T}');
+      INSERT INTO blanks (id, name, vendor, createdAt, updatedAt) VALUES (2,'Example tee blank','Example Blanks Co','${T}','${T}');
+      INSERT INTO blanks (id, name, vendor, createdAt, updatedAt) VALUES (3,'Example hat blank','Example Hats Co','${T}','${T}');
+      INSERT INTO blank_sizes (blankId, color, size, quantity) VALUES (2,'','M',0);
+      INSERT INTO blank_sizes (blankId, color, size, quantity) VALUES (3,'','OS',0);
+      INSERT INTO products (productId, orgId, type, name, pricingMode, flatPriceCents, createdAt, updatedAt) VALUES ('tee2','club','Tee','Club tee two','flat',1500,'${T}','${T}');
+      INSERT INTO products (productId, orgId, type, name, pricingMode, flatPriceCents, createdAt, updatedAt) VALUES ('hat2','club','Cap','Club hat two','flat',1500,'${T}','${T}');
+      INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES ('club','tee2','','M',2,'','M');
+      INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES ('club','hat2','','OS',3,'','OS');`);
+    ok("blanks from a vendor with its own time: that time", same((await est([{ productId: "tee2", qty: 1, size: "M" }])).blankLeads, [7]));
+    ok("a vendor with no time of its own: null (the default)", same((await est([{ productId: "hat2", qty: 1, size: "OS" }])).blankLeads, [null]));
+    const both = await est([{ productId: "tee2", qty: 1, size: "M" }, { productId: "hat2", qty: 1, size: "OS" }, { productId: "cap", qty: 1 }]);
+    ok("every blank to buy is listed, a line with no size as the default too", both.needsBlanks === true && both.blankLeads.length === 3 && both.blankLeads.includes(7) &&
+      both.blankLeads.filter(x => x === null).length === 2);
+    ok("blanks in stock list no vendor", same((await est([{ productId: "cap", qty: 1, size: "OS" }])).blankLeads, []));
+    ok("the slowest vendor sets the wait; a vendor without a time counts as the default", lib.slowestBlankLead([7, null], 5) === 7 && lib.slowestBlankLead([3, null], 5) === 5 &&
+      lib.slowestBlankLead([], 5) === null && lib.slowestBlankLead(null, 5) === null);
+    ok("an older database without vendor times: the default, no error", same((await lib.getShipEstimateInputs(failing(d1, /FROM vendors/, "D1_ERROR: no such column: leadDays"), "club", [{ productId: "tee2", qty: 1, size: "M" }])).blankLeads, [null]));
+    d1._raw.exec("DELETE FROM product_blank_links WHERE productId IN ('tee2','hat2'); DELETE FROM products WHERE productId IN ('tee2','hat2');");
 
     console.log("\n=== getShipEstimateInputs reads the published shop ===");
     await lib.publishShop(d1, "club", "pat@example.com");
@@ -700,6 +722,44 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
     const pub = await est([{ productId: "tee", qty: 1 }, { productId: "draft", qty: 1, size: "OS" }]);
     ok("a published product is planned as published, not as edited since", pub.cartJobs.length === 1 && pub.cartJobs[0].type === "screenprint" && pub.cartJobs[0].runMinutes === 1);
     ok("a product added since publishing isn't in the shop yet", !pub.cartJobs.some(j => j.itemId === 2));
+  }
+
+  console.log("\n=== migrations/0131: vendor shipping times and a shop's set delivery dates ===");
+  {
+    for (const [label, d1] of [["migrated", await migratedDb()], ["schema.sql", await schemaDb()]]) {
+      ok(`${label}: vendors.leadDays is a nullable whole number`, !!col(d1, "vendors", "leadDays") && col(d1, "vendors", "leadDays").type === "INTEGER" && !col(d1, "vendors", "leadDays").notnull);
+      ok(`${label}: orgs.deliveryJson, orders.deliveryDate and deliveryLabel default to ''`, ["orgs.deliveryJson", "orders.deliveryDate", "orders.deliveryLabel"].every(k => {
+        const [t, c] = k.split("."), x = col(d1, t, c); return x && x.type === "TEXT" && x.notnull === 1 && x.dflt_value === "''"; }));
+      d1._raw.run(`INSERT INTO vendors (id, name, createdAt, updatedAt) VALUES (9,'Example Vendor','${T}','${T}')`);
+      ok(`${label}: a vendor's shipping time is 0 to 60 business days, or none`, refused(d1, "UPDATE vendors SET leadDays = 61") && refused(d1, "UPDATE vendors SET leadDays = -1") &&
+        allowed(d1, "UPDATE vendors SET leadDays = 60") && allowed(d1, "UPDATE vendors SET leadDays = NULL"));
+    }
+    const d1 = await migratedDb();
+    const v = (await lib.saveVendor(d1, { name: "Example Vendor", forBlanks: true, leadDays: "7" })).vendor;
+    ok("a new vendor keeps its shipping time", v.leadDays === 7 && (await lib.listVendors(d1))[0].leadDays === 7);
+    const kept = (await lib.saveVendor(d1, { id: v.id, name: "Example Vendor", forBlanks: true })).vendor;
+    ok("a save that doesn't send it keeps the time", kept.leadDays === 7);
+    ok("an empty time means the default (none of its own)", (await lib.saveVendor(d1, { id: v.id, name: "Example Vendor", leadDays: "" })).vendor.leadDays === null);
+    const tooLong = await rejects(lib.saveVendor(d1, { id: v.id, name: "Example Vendor", leadDays: 61 }));
+    ok("more than 60 business days is refused in plain words", tooLong && tooLong.userFacing && /Shipping time/.test(tooLong.message));
+    const half = await rejects(lib.saveVendor(d1, { id: v.id, name: "Example Vendor", leadDays: 2.5 }));
+    ok("a part day is refused", half && /whole number/.test(half.message));
+    const old = await migratedDb("0131");
+    const oldV = await lib.saveVendor(old, { name: "Example Vendor", leadDays: 4 });
+    ok("before migrations/0131 a vendor still saves, with no time of its own", oldV.vendor.name === "Example Vendor" && oldV.vendor.leadDays === null);
+
+    const json = JSON.stringify({ mode: "dates", rules: [{ kind: "monthly", nth: 1, weekday: "mon" }], label: "meeting" });
+    const base = { subdomain: "club", name: "Example Club", ready: false, shippingEnabled: false };
+    await lib.updateOrg(d1, "club", { ...base, deliveryJson: json });
+    ok("a shop's set delivery dates are saved and read back", same((await lib.getOrgById(d1, "club")).deliveryDates, JSON.parse(json)));
+    await lib.updateOrg(d1, "club", { ...base });
+    ok("a save that doesn't send them keeps them", (await lib.getOrgById(d1, "club")).deliveryDates.label === "meeting");
+    await lib.updateOrg(d1, "club", { ...base, deliveryJson: "" });
+    ok("'' goes back to shipping", (await lib.getOrgById(d1, "club")).deliveryDates === null);
+    await lib.createOrg(d1, { orgId: "group", subdomain: "group", name: "Example Group", deliveryJson: json });
+    ok("a new shop can start with set delivery dates", (await lib.getOrgById(d1, "group")).deliveryDates.mode === "dates");
+    await lib.updateOrg(old, "club", { ...base, deliveryJson: json });
+    ok("before migrations/0131 a shop still saves (and ships as before)", (await lib.getOrgById(old, "club")).deliveryDates === null);
   }
 
   finished = true;

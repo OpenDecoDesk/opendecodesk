@@ -48,7 +48,9 @@ CREATE TABLE IF NOT EXISTS orgs (
   -- accessCodeSetAt changes with the code (part of the unlock cookie); accessMessage shows on the locked page.
   accessCodeHash       TEXT,
   accessCodeSetAt      TEXT,
-  accessMessage        TEXT NOT NULL DEFAULT ''
+  accessMessage        TEXT NOT NULL DEFAULT '',
+  -- migrations/0131: '' = shipped; else the group's set delivery dates (capacity.js normalizeDeliverySettings).
+  deliveryJson         TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS products (
@@ -341,6 +343,9 @@ CREATE TABLE IF NOT EXISTS orders (
   , net30HeldAt         TEXT
   , net30ConfirmHash    TEXT NOT NULL DEFAULT ''
   , net30ConfirmSentAt  TEXT
+  -- migrations/0131: the set delivery date picked in the cart ('' = shipped); dueDate is then its ready-by day.
+  , deliveryDate        TEXT NOT NULL DEFAULT ''
+  , deliveryLabel       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_orders_net30 ON orders(net30) WHERE net30 = 1;
 CREATE INDEX IF NOT EXISTS idx_orders_net30_held ON orders(net30HeldAt) WHERE net30HeldAt IS NOT NULL;
@@ -801,7 +806,8 @@ CREATE TABLE IF NOT EXISTS vendors (
   hidden            INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
   createdAt         TEXT    NOT NULL,
   updatedAt         TEXT    NOT NULL,
-  forDigitizing     INTEGER NOT NULL DEFAULT 0 CHECK (forDigitizing IN (0, 1))  -- digitizes designs (0118)
+  forDigitizing     INTEGER NOT NULL DEFAULT 0 CHECK (forDigitizing IN (0, 1)),  -- digitizes designs (0118)
+  leadDays          INTEGER CHECK (leadDays IS NULL OR leadDays BETWEEN 0 AND 60)  -- shipping time, business days (0131)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vendors_name ON vendors (name COLLATE NOCASE);
 

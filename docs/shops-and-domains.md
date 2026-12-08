@@ -171,9 +171,12 @@ Manage catalog → the shop → **Edit**:
   that is off site-wide. That includes Net 30: while **Net 30 (with a PO)** is on in Global settings, the
   shop's list has its own **Net 30 (with a PO)** tick (see "Net 30 at checkout" below). Saving the shop
   keeps the methods its form doesn't list (Gift card) as they were.
-- **Soonest ship date** — **Show the soonest ship date in the cart**, offered while the Scheduling and
+- **Ship date and delivery** — **Show the soonest date in the cart**, offered while the Scheduling and
   capacity feature is on: the cart shows an estimated ship date worked out from the work already planned,
   with a note that a firmer date follows once the order is accepted ([operations.md](operations.md#the-ship-date-in-the-cart)).
+  A shop for a group that meets on set days can choose **Delivered on set dates** instead: patterns such as
+  the first Monday of the month, a minimum time to order before, and how the order gets there
+  ([operations.md](operations.md#set-delivery-dates)).
 - **Payment on delivery** — follows Global settings: a shop can turn it off, or limit it to the
   Local sale window on Orders, but can't turn it on when it's off site-wide.
 - **Order deadline** — a date, a message for afterwards, and whether orders are still accepted

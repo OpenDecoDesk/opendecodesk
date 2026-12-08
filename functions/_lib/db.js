@@ -956,6 +956,14 @@ export async function createOrg(db, o) {
       now, now
     ).run();
   if (o.showShipEstimate) await db.prepare("UPDATE orgs SET showShipEstimate=1 WHERE orgId=?").bind(o.orgId).run();   // migrations/0122
+  if (o.deliveryJson) await setOrgDeliveryJson_(db, o.orgId, o.deliveryJson);
+}
+
+// migrations/0131: the shop's set delivery dates, as text the API has already checked (capacity.js
+// normalizeDeliverySettings; '' = shipped). A database from before 0131 keeps shipping.
+async function setOrgDeliveryJson_(db, orgId, json) {
+  try { await db.prepare("UPDATE orgs SET deliveryJson=? WHERE orgId=?").bind(String(json || ""), orgId).run(); }
+  catch (e) { if (!/no such column/i.test(String(e && e.message))) throw e; }
 }
 
 // Written separately from updateOrg on purpose: updateOrg overwrites every
@@ -1120,6 +1128,7 @@ export async function updateOrg(db, orgId, o) {
     ).run();
   // migrations/0122: only when the form sends it, so a caller that doesn't know the tick never clears it.
   if (o.showShipEstimate !== undefined) await db.prepare("UPDATE orgs SET showShipEstimate=? WHERE orgId=?").bind(o.showShipEstimate ? 1 : 0, orgId).run();
+  if (o.deliveryJson !== undefined) await setOrgDeliveryJson_(db, orgId, o.deliveryJson);
 }
 
 // ---- Delivery / pickup options per shop (migrations/0045) ---------------------------------------
@@ -1455,6 +1464,8 @@ function parseOrg_(row) {
     fundraiser: parseFundraiser_(row.fundraiserJson),
     // migrations/0122: the cart shows the soonest predicted ship date (only with the scheduling feature on).
     showShipEstimate: !!Number(row.showShipEstimate),
+    // migrations/0131: the set delivery dates as saved (null = shipped); capacity.js normalizeDeliverySettings reads it.
+    deliveryDates: row.deliveryJson ? tryParse_(row.deliveryJson, null) : null,
     // migrations/0123: whether the shop asks for an access code, when it was last set, and its locked-page message.
     // Never the code or its hash (accessCodeHash stays in the database).
     accessCodeSet: !!row.accessCodeHash,
@@ -11443,7 +11454,8 @@ export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true }
 // The cart's lines as planner jobs, for the shop's ship-date estimate: items [{ productId, qty, size?, config? }] from
 // the PUBLISHED shop (unknown, digital and gift card products, and quantities outside 1–10,000, are left out).
 // needsBlanks = some line's blanks can't come from stock (the free stock — on hand less what open orders, paid or not,
-// will use — doesn't cover it); true when unsure (no size, no blank linked). Nothing about other orders is returned.
+// will use — doesn't cover it); true when unsure (no size, no blank linked). blankLeads = the shipping time of each
+// such blank's vendor (null = the default; slowestBlankLead). Nothing about other orders is returned.
 export async function getShipEstimateInputs(db, orgId, items) {
   const list = (Array.isArray(items) ? items : []).slice(0, 100);
   const lk = priceLookups(), cartJobs = [], blankLines = [];
@@ -11497,6 +11509,9 @@ export async function getShipEstimateInputs(db, orgId, items) {
     }));
     if (!Number(row.noBlankNeeded)) blankLines.push({ productId, qty, size: String((it && it.size) || (cfg && cfg.size) || ""), color: cfg && cfg.garmentColor ? String(cfg.garmentColor) : "" });
   }
+  // blankLeads: for each blank that must be bought, its vendor's own shipping time (null = no vendor, or none set:
+  // the caller uses the Scheduling setting's default). The slowest one sets the date.
+  const blankLeads = [];
   if (blankLines.length) {
     try {
       const { results: links } = await db.prepare("SELECT productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ?").bind(orgId).all();
@@ -11504,11 +11519,11 @@ export async function getShipEstimateInputs(db, orgId, items) {
       const want = new Map();
       for (const ln of blankLines) {
         const link = ln.size ? linkAt.get([ln.productId, ln.color, ln.size].join("\u0001")) : null;
-        if (!link) { needsBlanks = true; break; }
+        if (!link) { needsBlanks = true; blankLeads.push(null); continue; }
         const key = [Number(link.blankId), link.blankColor || "", link.blankSize || ""].join("\u0001");
         want.set(key, (want.get(key) || 0) + ln.qty);
       }
-      if (!needsBlanks) {
+      if (want.size) {
         // What open orders (paid or not) will take out of stock: their unmade pieces whose blanks aren't on a supplier
         // order still to arrive (those come with their own blanks) — the same lines as getBlanksToOrder's need/received.
         const nb = await noBlankLine_(db);
@@ -11523,16 +11538,37 @@ export async function getShipEstimateInputs(db, orgId, items) {
              AND NOT (COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NULL AND COALESCE(oi.blankOrderedAt, o.blankOrderedAt) IS NOT NULL)
            GROUP BY l.blankId, l.blankColor, l.blankSize`).bind(blankIds).all();
         const usedAt = new Map((used || []).map(r => [[Number(r.blankId), r.blankColor || "", r.blankSize || ""].join("\u0001"), Number(r.n) || 0]));
+        let vendors = null;
+        const leadOf = new Map();   // blankId → its vendor's shipping time (or null)
         for (const [key, qty] of want) {
           const [blankId, color, size] = key.split("\u0001");
           const sz = await db.prepare("SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(Number(blankId), color, size).first();
           const free = (sz ? Number(sz.quantity) || 0 : 0) - (usedAt.get(key) || 0);
-          if (free < qty) { needsBlanks = true; break; }
+          if (free >= qty) continue;
+          needsBlanks = true;
+          if (!leadOf.has(blankId)) {
+            let lead = null;
+            try {
+              const b = await db.prepare("SELECT vendor FROM blanks WHERE id = ?").bind(Number(blankId)).first();
+              if (!vendors) vendors = await listVendors(db);
+              const v = b ? findVendor_(vendors, b.vendor) : null;
+              lead = v && v.leadDays != null ? v.leadDays : null;
+            } catch (e) { /* older database: the default */ }
+            leadOf.set(blankId, lead);
+          }
+          blankLeads.push(leadOf.get(blankId));
         }
       }
-    } catch (e) { needsBlanks = true; }   // unsure: assume the blanks have to be bought
+    } catch (e) { needsBlanks = true; blankLeads.push(null); }   // unsure: assume the blanks have to be bought
   }
-  return { cartJobs, needsBlanks };
+  return { cartJobs, needsBlanks, blankLeads };
+}
+// The business days blanks take to arrive for a cart (getShipEstimateInputs' blankLeads): the slowest vendor, a vendor
+// with no time of its own counting as the default. null when nothing has to be bought.
+export function slowestBlankLead(blankLeads, defaultDays) {
+  const list = Array.isArray(blankLeads) ? blankLeads : [];
+  if (!list.length) return null;
+  return Math.max(...list.map(n => (typeof n === "number" && Number.isFinite(n) ? n : Number(defaultDays) || 0)));
 }
 
 // Everything the Run order page lists, in one answer. `today` is accepted for callers that pass it (the page works
@@ -11825,7 +11861,9 @@ function vendorFreeShipping_(v) {
 function vendorView_(r) {
   return { id: Number(r.id), name: r.name, forBlanks: !!Number(r.forBlanks), forDigitizing: !!Number(r.forDigitizing), hidden: !!Number(r.hidden), noFreeShipping: !!Number(r.noFreeShipping),
     freeShipOverCents: r.freeShipOverCents == null ? null : Number(r.freeShipOverCents), freeShipMinQty: r.freeShipMinQty == null ? null : Number(r.freeShipMinQty),
-    freeShipping: vendorFreeShipping_(r) };
+    freeShipping: vendorFreeShipping_(r),
+    // Shipping time in business days (migrations/0131); null = the Scheduling setting's default.
+    leadDays: r.leadDays == null ? null : Number(r.leadDays) };
 }
 // The list, by name. withUse: how many records name each vendor ({blanks: 3, expenses: 1, …}) for Manage vendors.
 export async function listVendors(db, { withUse = false } = {}) {
@@ -11901,6 +11939,8 @@ export async function saveVendor(db, input = {}) {
   };
   const over = blankOr(input.over, 100000, "Free shipping at ($)", 0);
   const minQty = blankOr(input.minQty, 100000, "Free shipping at (pieces)", 1);
+  const leadDays = blankOr(input.leadDays, 60, "Shipping time (business days)", 0);
+  if (leadDays != null && !Number.isInteger(leadDays)) throw vendorErr_("Shipping time must be a whole number of business days.");
   const noFree = !!input.noFreeShipping;
   const id = Number(input.id) || 0;
   const before = id ? await db.prepare("SELECT * FROM vendors WHERE id=?").bind(id).first() : null;
@@ -11926,6 +11966,9 @@ export async function saveVendor(db, input = {}) {
       .bind(...vals, now, now).first();
     newId = Number(r.id);
   }
+  // Shipping time (migrations/0131): written apart, as forDigitizing is, so a caller that doesn't send it keeps it.
+  if (input.leadDays !== undefined) await db.prepare("UPDATE vendors SET leadDays=? WHERE id=?").bind(leadDays, newId).run()
+    .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
   // Digitizes designs (migrations/0118): written apart so a caller that doesn't send it keeps the vendor's setting.
   if (input.forDigitizing !== undefined) await db.prepare("UPDATE vendors SET forDigitizing=? WHERE id=?").bind(input.forDigitizing ? 1 : 0, newId).run()
     .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
@@ -14773,6 +14816,8 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   }
   if (order.dueDate && isRealDay(order.dueDate)) { extraCols.push("dueDate"); extraBinds.push(order.dueDate); }
   if (order.rushRequested && order.rushPayBy && isRealDay(order.rushPayBy)) { extraCols.push("rushPayBy"); extraBinds.push(order.rushPayBy); }
+  // The shop's set delivery date the customer picked (migrations/0131), named only when there is one.
+  if (order.deliveryDate && isRealDay(order.deliveryDate)) { extraCols.push("deliveryDate", "deliveryLabel"); extraBinds.push(order.deliveryDate, String(order.deliveryLabel || "").slice(0, 60)); }
   // An imported order (migrations/0087): the store it came from and that store's order number.
   if (order.source) { extraCols.push("source", "externalOrderId"); extraBinds.push(order.source, order.externalOrderId || null); }
   // Its customer (migrations/0108), named only when there is one, so an older database still takes the order.
@@ -18893,6 +18938,9 @@ function parseOrder_(row, items, payments, labels) {
     rushFeeTaxable: !!row.rushFeeTaxable,
     rushFeeTax: fromCents(amounts.rushTaxCents),
     rushPayBy: row.rushPayBy || "",   // full payment due by, to keep the rush date (migrations/0083)
+    // The shop's set delivery date picked in the cart (migrations/0131): '' = shipped or picked up as usual.
+    deliveryDate: row.deliveryDate || "",
+    deliveryLabel: row.deliveryLabel || "",
     paidForWork: !!row.paid || !!row.paidForWork,   // `paid` covers the work too
     payOnDelivery: !!row.payOnDelivery,             // migrations/0105: the steps go on before it's paid
     // Net 30 with a PO (migrations/0121): net30, poNumber, poAcceptedAt/By, poTypedAt, termsDays (null = the default),

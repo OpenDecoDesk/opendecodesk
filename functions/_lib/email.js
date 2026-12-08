@@ -965,6 +965,12 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
   const subject = orderReceivedSubject_(order);
   const p = await businessProfile_(env);
   const rushNotice = rushPayByNotice_(order);
+  // The shop's set delivery date the customer picked (migrations/0131): "Your order is planned for the meeting on …".
+  const deliveryNote = /^\d{4}-\d{2}-\d{2}$/.test(String(order.deliveryDate || "")) ? (() => {
+    const day = new Date(order.deliveryDate + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+    const t = `Your order is planned for the ${String(order.deliveryLabel || "delivery day")} on ${day}.`;
+    return { text: t, html: `<p style="margin:12px 0">${escHtml(t)}</p>` };
+  })() : null;
   const r = receiptLines_(order);
   const due = order.balanceDue != null ? Number(order.balanceDue) || 0 : r.totalCents / 100;
   // Net 30 (migrations/0121): nothing to pay now — the terms and the PO instead of how to pay; the invoice comes later.
@@ -996,6 +1002,7 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
     <h2 style="color:#1d4ed8">Order received${paidNow ? " — paid" : ""}</h2>
     <p>Hi ${escHtml(order.customerName)}, thank you — we received your order${paidNow ? " and your payment" : terms ? "" : due > 0 && !r.tbd ? " and will start on it once it's paid" : ""}.${terms ? " " + escHtml(termsLead) : ""}${attachment ? attachedLine : ""}</p>
     ${rushNotice ? rushNotice.html : ""}
+    ${deliveryNote ? deliveryNote.html : ""}
     <p><strong>Order number:</strong> ${escHtml(order.orderId)}${order.paymentMethod ? ` &nbsp;·&nbsp; <strong>Payment:</strong> ${escHtml(order.paymentMethod)}` : ""}</p>
     ${itemsTableHtml_(r)}
     ${totalsHtml_(r.rows)}
@@ -1006,7 +1013,7 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
     ${pay && pay.any ? pay.html : ""}
     ${biz.html}
   </div>`;
-  const text = `Order received${paidNow ? " — paid" : ""} — ${order.orderId}\n\nHi ${order.customerName},\nThank you — we received your order${paidNow ? " and your payment" : ""}.${terms ? " " + termsLead : ""}${attachment ? attachedLine : ""}\n${rushNotice ? "\n" + rushNotice.text + "\n" : ""}` +
+  const text = `Order received${paidNow ? " — paid" : ""} — ${order.orderId}\n\nHi ${order.customerName},\nThank you — we received your order${paidNow ? " and your payment" : ""}.${terms ? " " + termsLead : ""}${attachment ? attachedLine : ""}\n${rushNotice ? "\n" + rushNotice.text + "\n" : ""}${deliveryNote ? "\n" + deliveryNote.text + "\n" : ""}` +
     `\nOrder number: ${order.orderId}${order.paymentMethod ? "\nPayment: " + order.paymentMethod : ""}\n\n${itemsText_(r)}\n\n${totalsText_(r, r.rows)}\n` +
     (gcNote ? "\n" + gcNote.text + "\n" : "") + (termsText ? "\n" + termsText + "\n" : "") + (heldNote ? "\n" + heldNote + "\n" : "") + (pay && pay.any ? "\n" + pay.text + "\n" : "") + `\n${biz.text}`;
   return { to: order.contact, subject, html, text, ...(attachment ? { attachments: [attachment] } : {}) };

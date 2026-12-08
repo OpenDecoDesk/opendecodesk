@@ -497,6 +497,8 @@ async function storefrontPart() {
             if (s.badJson) return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token"); }, text: async () => "<html>" };
             return reply(s.status || 200, s.body);
           }
+          // The large order discount (migrations/0132): what the test sets, else nothing off.
+          if (String(u).startsWith("/api/orders") && body && body.action === "largeOrderDiscount") return reply(200, est.large || { status: "ok", ok: true, cents: 0 });
           if (String(u).startsWith("/api/orders")) return reply(200, { status: "ok", checkoutToken: "tok-1" });
           return reply(200, {});
         };
@@ -553,8 +555,8 @@ async function storefrontPart() {
   ok("…and waits: nothing asked 350 ms later", estCalls(calls).length === 0);
   await wait(() => estCalls(calls).length === 1);
   await pause(20);
-  ok("about 600 ms after the change it asks once: estimateShipDate with the shop and the cart's lines (productId, qty)",
-    estCalls(calls).length === 1 && same(estCalls(calls)[0].body, { action: "estimateShipDate", orgId: "o1", items: [{ productId: "cap", qty: 1 }] }) && estCalls(calls)[0].url === "/api/orders");
+  ok("about 600 ms after the change it asks once: estimateShipDate with the shop and the cart's lines (productId, qty, size)",
+    estCalls(calls).length === 1 && same(estCalls(calls)[0].body, { action: "estimateShipDate", orgId: "o1", items: [{ productId: "cap", qty: 1, size: "OSFA" }] }) && estCalls(calls)[0].url === "/api/orders");
   await wait(() => /Soonest/.test(lineText(d) || ""));
   ok("the answer: “Soonest ship date: Tue, Dec 8”, the date in bold", lineText(d).startsWith("Soonest ship date: Tue, Dec 8") && lineOf(d).querySelector("b").textContent === "Tue, Dec 8");
   ok("…the day as the server named it, in any time zone (here UTC+14)", process.env.TZ === "Pacific/Kiritimati" && new Date("2026-12-08T12:00:00Z").getDate() === 9 && !/Dec 9/.test(lineText(d)));
@@ -566,7 +568,7 @@ async function storefrontPart() {
   plus(d); await pause(150); plus(d); await pause(150); plus(d);
   ok("three quick + clicks: “Working out a ship date…” again", lineText(d) === "Working out a ship date…");
   await wait(() => estCalls(calls).length === 2); await pause(700);
-  ok("…one question after the last of them, for 4 caps", estCalls(calls).length === 2 && same(estCalls(calls)[1].body.items, [{ productId: "cap", qty: 4 }]));
+  ok("…one question after the last of them, for 4 caps", estCalls(calls).length === 2 && same(estCalls(calls)[1].body.items, [{ productId: "cap", qty: 4, size: "OSFA" }]));
   await wait(() => /Soonest/.test(lineText(d) || ""));
   { const h = held();
     est.queue.push({ gate: h.gate, body: { ok: true, shipDay: "2026-12-08" } });
@@ -580,7 +582,7 @@ async function storefrontPart() {
     h.release();
     await wait(() => estCalls(calls).length === 4); await pause(50);
     ok("the first answer (for 5 caps) is dropped: the line still says it's working it out", lineText(d) === "Working out a ship date…");
-    ok("…and the next question goes as soon as it's back, for 6 caps", same(estCalls(calls)[3].body.items, [{ productId: "cap", qty: 6 }]));
+    ok("…and the next question goes as soon as it's back, for 6 caps", same(estCalls(calls)[3].body.items, [{ productId: "cap", qty: 6, size: "OSFA" }]));
     h2.release();
     await wait(() => /Soonest/.test(lineText(d) || ""));
     ok("…its answer is the one shown: Tue, Dec 15", lineText(d).startsWith("Soonest ship date: Tue, Dec 15") && !/Dec 8/.test(lineText(d))); }
@@ -613,13 +615,13 @@ async function storefrontPart() {
   ok("a cart changed under a waiting question (not drawn again): that question isn't sent", estCalls(calls).length === 7);
   w.eval("renderTicket(currentOrg, currentOrgId)");
   await wait(() => estCalls(calls).length === 8); await wait(() => /Soonest/.test(lineText(d) || ""));
-  ok("…once drawn, the cart as it is now is asked about", same(estCalls(calls)[7].body.items, [{ productId: "cap", qty: 3 }]));
+  ok("…once drawn, the cart as it is now is asked about", same(estCalls(calls)[7].body.items, [{ productId: "cap", qty: 3, size: "OSFA" }]));
   w.eval("currentOrg = Object.assign({}, currentOrg, { shipEstimate: false }); cart[0].qty = 2; renderTicket(currentOrg, currentOrgId);");
   await pause(900);
   ok("the shop stops showing it (catalog.shipEstimate false): the line goes and nothing is asked", !lineOf(d) && estCalls(calls).length === 8);
   w.eval("currentOrg = Object.assign({}, currentOrg, { shipEstimate: true }); renderTicket(currentOrg, currentOrgId);");
   await wait(() => estCalls(calls).length === 9); await wait(() => /Soonest/.test(lineText(d) || ""));
-  ok("…and back on, it asks again", same(estCalls(calls)[8].body.items, [{ productId: "cap", qty: 2 }]));
+  ok("…and back on, it asks again", same(estCalls(calls)[8].body.items, [{ productId: "cap", qty: 2, size: "OSFA" }]));
 
   console.log("\n=== Nothing shown when there is no answer ===");
   const failCases = [
@@ -673,7 +675,7 @@ async function storefrontPart() {
     ok("a cart of downloads brought back on a new visit: no line and nothing asked", s.w.eval("cart.length") === 1 && !lineOf(s.d) && estCalls(s.calls).length === 0);
     add(s.d, "tee");
     await wait(() => estCalls(s.calls).length === 1);
-    ok("…a tee added: only the tee is asked about (M, its first size, as one piece)", same(estCalls(s.calls)[0].body.items, [{ productId: "tee", qty: 1 }]));
+    ok("…a tee added: only the tee is asked about (M, its first size, as one piece)", same(estCalls(s.calls)[0].body.items, [{ productId: "tee", qty: 1, size: "M" }]));
     s.dom.window.close();
   }
   {
@@ -775,6 +777,31 @@ async function storefrontPart() {
     ok("shipping picked: the order asks for no delivery date", !!order && !("deliveryDate" in order.body));
     s.dom.window.close();
   }
+  console.log("\n=== The large order discount (migrations/0132) ===");
+  {
+    const largeCalls = (calls) => calls.filter(c => c.body && c.body.action === "largeOrderDiscount");
+    const large = (d) => d.querySelector(".ticket-large-order-line");
+    let s = await shop(catalogOf({}));
+    add(s.d, "cap"); await pause(900);
+    ok("a shop without the flag: nothing asked, no line", largeCalls(s.calls).length === 0 && !large(s.d));
+    s.dom.window.close();
+    s = await shop(catalogOf({ largeOrder: true }));
+    s.est.large = { status: "ok", ok: true, cents: 0 };
+    add(s.d, "tee"); await pause(900);
+    ok("with the flag: the cart is asked about once it settles, with each line's size", largeCalls(s.calls).length === 1 &&
+      same(largeCalls(s.calls)[0].body, { action: "largeOrderDiscount", orgId: "o1", items: [{ productId: "tee", qty: 1, size: "M" }] }));
+    ok("…nothing off: no line", !large(s.d));
+    s.est.large = { status: "ok", ok: true, cents: 300 };
+    plus(s.d); await pause(900);
+    ok("the cart changed: asked again, and $3.00 off shows as Large order discount", largeCalls(s.calls).length === 2 && !!large(s.d) &&
+      /Large order discount\s*−\$3\.00/.test(large(s.d).textContent.replace(/\s+/g, " ")));
+    ok("…and comes off the total ($40.00 of tees, $37.00 to pay)", /\$37\.00/.test(s.d.querySelector(".t-amount").textContent));
+    s.est.large = { status: "ok", ok: true, cents: 0 };
+    plus(s.d); await pause(900);
+    ok("the next cart gets nothing off: the line goes", largeCalls(s.calls).length === 3 && !large(s.d) && /\$60\.00/.test(s.d.querySelector(".t-amount").textContent));
+    s.dom.window.close();
+  }
+
   for (const [what, del] of [["a delivery day that isn't a date", { ...DEL, day: "soon" }], ["no delivery and no ship day", null]]) {
     const s = await shop(catalogOf({ shipEstimate: true, deliveryDates: true }));
     s.est.queue.push({ body: { ok: true, note: NOTE, ...(del ? { delivery: del } : {}) } });

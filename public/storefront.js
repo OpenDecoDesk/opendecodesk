@@ -2950,10 +2950,50 @@ function discountReset_(){ discountClear_(); giftReset_(); }
 // an amount capped at it).
 function discountCartSig_(){ return JSON.stringify(cart.map(c => [c.productId, c.size || "", c.qty, c.lineTotal])); }
 // The discount the cart shows now: the server's answers added up, never more than the goods subtotal.
+// The codes' discount plus the large order discount (largeOrderOff_), never more than the goods.
 function discountNow_(subtotal){
-  if(!discountApplied_) return 0;
-  const cents = discountApplied_.reduce((s, e) => s + Math.max(0, Math.round(Number(e.discount || 0) * 100)), 0);
+  const cents = discountCodesCents_() + Math.round(largeOrderOff_() * 100);
   return Math.min(cents, Math.round(subtotal * 100)) / 100;
+}
+function discountCodesCents_(){
+  return discountApplied_ ? discountApplied_.reduce((s, e) => s + Math.max(0, Math.round(Number(e.discount || 0) * 100)), 0) : 0;
+}
+// ---- Large order discount (migrations/0132) ----
+// A shop with the flag (catalog largeOrder) asks the server, a moment after the cart settles, whether this cart gets
+// the large order discount and how much (action largeOrderDiscount, worked out from the blanks it would have to buy).
+// Only the answer for the cart as it is now counts; the server works it out again when the order is placed.
+const LARGE_ORDER_WAIT_MS_ = 600;
+let largeOrder_ = { sig: "", cents: 0, asking: "" }, largeOrderTimer_ = null, largeOrderSeq_ = 0;
+function largeOrderOn_(org){ return !!(org && !org.preview && org.largeOrder === true); }
+function largeOrderItems_(org){
+  return cart.filter(c => Number(c.qty) > 0).map(c => Object.assign({ productId: c.productId, qty: Number(c.qty) }, c.size ? { size: String(c.size) } : {}, c.config ? { config: c.config } : {}));
+}
+function largeOrderOff_(){
+  const org = currentOrg;
+  if(!largeOrderOn_(org) || !cart.length) return 0;
+  return largeOrder_.sig === shipEstSig_(org, largeOrderItems_(org)) ? largeOrder_.cents / 100 : 0;
+}
+// Called with every redraw of the cart: asks again when the cart has changed.
+function largeOrderCheck_(org){
+  if(!largeOrderOn_(org) || !cart.length) return;
+  const sig = shipEstSig_(org, largeOrderItems_(org));
+  if(sig === largeOrder_.sig || sig === largeOrder_.asking) return;
+  largeOrder_ = { sig: "", cents: 0, asking: sig };
+  const seq = ++largeOrderSeq_;
+  if(largeOrderTimer_) clearTimeout(largeOrderTimer_);
+  largeOrderTimer_ = setTimeout(async () => {
+    largeOrderTimer_ = null;
+    let cents = 0;
+    try{
+      const res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "largeOrderDiscount", orgId: org.orgId, items: largeOrderItems_(org) }) });
+      const data = await res.json().catch(() => null);
+      if(res.ok && data && data.ok === true) cents = Math.max(0, Math.round(Number(data.cents) || 0));
+    }catch(_){ cents = 0; }
+    if(seq !== largeOrderSeq_ || currentOrg !== org) return;
+    largeOrder_ = { sig, cents, asking: "" };
+    if(cents > 0) renderTicket(currentOrg, currentOrgId);
+  }, LARGE_ORDER_WAIT_MS_);
 }
 // A code (or codes) that makes shipping free: the delivery fee shows as $0.00 and the total drops it. The server
 // takes it off the order's shipping when the order is placed.
@@ -3122,7 +3162,7 @@ function shipEstOn_(org){ return !!(org && !org.preview && org.shipEstimate === 
 function shipEstItems_(org){
   const prods = (org && org.products) || [];
   return cart.filter(c => { const p = prods.find(x => x.id === c.productId); return !!(p && !p.digital) && Number(c.qty) > 0; })
-    .map(c => Object.assign({ productId: c.productId, qty: Number(c.qty) }, c.config ? { config: c.config } : {}));
+    .map(c => Object.assign({ productId: c.productId, qty: Number(c.qty) }, c.size ? { size: String(c.size) } : {}, c.config ? { config: c.config } : {}));
 }
 const shipEstSig_ = (org, items) => String(org && org.orgId || "") + "|" + JSON.stringify(items);
 // "Tue, Dec 9" (the date is a plain YYYY-MM-DD day, so it is read in UTC and never shifts).
@@ -4213,7 +4253,11 @@ function renderTicket(org, orgId){
   // A discount code: off the goods only (not delivery, not the rush fee). Not shown for a shop without the box.
   if(!discountBoxOn_(org) || !cart.length){ if(discountApplied_) discountApplied_ = null; }
   else if(discountApplied_ && discountApplied_.some(e => e.sig !== discountCartSig_())) scheduleDiscountRecheck_();
+  largeOrderCheck_(org);
   const discount = discountNow_(cartSubtotal);
+  // The part of it that's the large order discount (the codes' part first, as the server books it).
+  const codesOff = Math.min(discountCodesCents_(), Math.round(cartSubtotal * 100)) / 100;
+  const largeOff = Math.round((discount - codesOff) * 100) / 100;
   // A free-shipping code: the delivery fee is not charged (the line below says so); the server does the same.
   const shippingFull = delivery.fee;
   const freeShip = discountFreeShipping_() && shippingFull > 0;
@@ -4259,7 +4303,8 @@ function renderTicket(org, orgId){
   const breakdownHtml = (shippingCost > 0 || freeShip || cartTax.tax > 0 || rush || discount > 0) ? `
     <div class="ticket-breakdown">
       <div class="ticket-breakdown-line"><span>Merchandise</span><span>$${cartSubtotal.toFixed(2)}</span></div>
-      ${discount > 0 ? `<div class="ticket-breakdown-line ticket-discount-line"><span>Discount (${escapeHtml(discountCodesOf_(e => e.discount > 0) || discountCodesOf_())})</span><span>&minus;$${discount.toFixed(2)}</span></div>` : ""}
+      ${codesOff > 0 ? `<div class="ticket-breakdown-line ticket-discount-line"><span>Discount (${escapeHtml(discountCodesOf_(e => e.discount > 0) || discountCodesOf_())})</span><span>&minus;$${codesOff.toFixed(2)}</span></div>` : ""}
+      ${largeOff > 0 ? `<div class="ticket-breakdown-line ticket-discount-line ticket-large-order-line"><span>Large order discount</span><span>&minus;$${largeOff.toFixed(2)}</span></div>` : ""}
       ${freeShip ? `<div class="ticket-breakdown-line ticket-discount-line ticket-freeship-line"><span>Free shipping (${escapeHtml(discountCodesOf_(e => e.freeShipping))})</span><span>$0.00</span></div>` : ""}
       ${shippingCost > 0 ? `<div class="ticket-breakdown-line">
         <span>${escapeHtml(delivery.label)}</span>

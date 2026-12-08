@@ -114,6 +114,14 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("another shop's graphic is refused", r.body.skipped.length === 1 && /isn't one of this shop's/.test(r.body.skipped[0].why));
   r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "transfer", id: crest, locationId: 999, asOption: true });
   ok("no such location: refused", r.status === 400);
+  // A graphic limited to the back (review, 2026-12-08): replacing the front's choices with it left shoppers none there.
+  const backOnly = await lib.createGraphic(d1, "club", { name: "Back Only", kind: "transfer", imageUrl: "/uploads/b.png", allowedLocations: ["loc" + back] });
+  const beforeLoc = JSON.stringify((await prod("jersey")).locations);
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "transfer", id: backOnly, locationId: front, asOption: true, replace: true });
+  ok("a graphic not allowed at the location: skipped, saying why, the choices there kept", r.status === 200 && r.body.skipped.length === 1 &&
+    /isn't allowed at Front/.test(r.body.skipped[0].why) && JSON.stringify((await prod("jersey")).locations) === beforeLoc);
+  r = await call({ action: "applyDesignToProducts", org: "club", productIds: ["jersey"], kind: "transfer", id: backOnly, locationId: back, asOption: true });
+  ok("…at a location it is allowed at: added", r.body.applied.length === 1 && (await prod("jersey")).locations.find(l => l.locationId === back).graphicIds.includes(backOnly));
 
   console.log("\n=== The Products list ===");
   const adminJs = read("public/admin.js");
@@ -194,7 +202,12 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const always = d.querySelector('input[name="adHow"][value="always"]'); always.checked = true; always.dispatchEvent(new w.Event("change", { bubbles: true }));
   ok("switching to Always shows the ink box again", !d.getElementById("adInkWrap").hidden && /printed transfers are taken off/.test(d.getElementById("adReplaceLabel").textContent));
   const opt = d.querySelector('input[name="adHow"][value="option"]'); opt.checked = true; opt.dispatchEvent(new w.Event("change", { bubbles: true }));
+  choose("transfer:" + backOnly);
   d.getElementById("adLoc").value = String(front); d.getElementById("adLoc").dispatchEvent(new w.Event("change", { bubbles: true }));
+  ok("the window: a graphic not allowed at the picked location says so, and Apply waits", d.getElementById("adApply").disabled && /isn't allowed at that location/.test(d.getElementById("adLocWarn").textContent));
+  choose("transfer:" + crest);
+  d.getElementById("adLoc").value = String(front); d.getElementById("adLoc").dispatchEvent(new w.Event("change", { bubbles: true }));
+  ok("…one allowed anywhere: no warning", !d.getElementById("adApply").disabled && !d.getElementById("adLocWarn").textContent);
   d.getElementById("adApply").click();
   await until(() => !d.querySelector(".admin-modal"));
   const call2 = sent.filter(b => b.action === "applyDesignToProducts").pop();

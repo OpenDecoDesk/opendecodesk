@@ -16939,7 +16939,8 @@ async function showApplyDesign_(orgId, productIds){
     ]);
   } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
   const choices = graphics.filter(g => g.kind === "transfer" || g.kind === "embroidery").map(g => ({ value: (g.kind === "transfer" ? "transfer:" : "embroideryGraphic:") + g.id,
-      name: g.name, note: g.kind === "transfer" ? "Printed transfer" : "Embroidered graphic (pictures)", img: g.thumbUrl || g.imageUrl || "", inks: g.inkColors || [] }))
+      name: g.name, note: g.kind === "transfer" ? "Printed transfer" : "Embroidered graphic (pictures)", img: g.thumbUrl || g.imageUrl || "", inks: g.inkColors || [],
+      allowed: Array.isArray(g.allowedLocations) ? g.allowedLocations.map(String) : [] }))
     .concat(designs.map(d => ({ value: "design:" + d.id, name: d.name, note: "Embroidery design", img: "", inks: [] })));
   if (!choices.length) { body.innerHTML = `<div>This shop has no graphics${production ? " or embroidery designs" : ""} yet — add them under Graphics${production ? " or Designs" : ""} first.</div>`; return; }
   // The pictures sit on a half-light, half-dark background, so a white (or black) design still shows.
@@ -16971,9 +16972,18 @@ async function showApplyDesign_(orgId, productIds){
     $("#adReplaceLabel").textContent = asOption() ? "Replace — it becomes the only choice at that location" : "Replace — each product's other " + what + " are taken off";
     const ink = $("#adInkWrap"); if (ink) ink.hidden = asOption();
   };
+  // A customer's choice at a location the graphic isn't allowed at would be hidden from shoppers (and with Replace leave
+  // them none): said here, and Apply waits for another location (the server refuses it too).
+  const notAllowed = () => {
+    const c = picked(), locId = Number(($("#adLoc") || {}).value);
+    return !!(c && asOption() && locId && c.allowed && c.allowed.length && !c.allowed.includes("loc" + locId));
+  };
   const ready = () => {
     const c = picked(), k = kindOf(c);
-    $("#adApply").disabled = !c || (k !== "design" && !Number(($("#adLoc") || {}).value));
+    const bad = notAllowed();
+    const w = $("#adLocWarn");
+    if (w) w.textContent = bad ? `${c.name} isn't allowed at that location (Graphics → ${c.name} → where it may go), so shoppers wouldn't see it there. Pick another location, or offer it as always on the product.` : "";
+    $("#adApply").disabled = !c || (k !== "design" && !Number(($("#adLoc") || {}).value)) || bad;
   };
   $("#adFind").addEventListener("input", (e) => {
     const q = e.target.value.trim().toLowerCase();
@@ -16993,8 +17003,8 @@ async function showApplyDesign_(orgId, productIds){
           <label style="display:flex;gap:6px;align-items:flex-start;margin-bottom:4px;"><input type="radio" name="adHow" value="option"${prevHow === "option" ? " checked" : ""} style="margin-top:2px;"> <span>A choice for the customer at this location<br><span style="font-weight:400;color:#666;">Added to the options the customer picks from there. Only for products that offer choices (configurable).</span></span></label>
           <label style="display:flex;gap:6px;align-items:flex-start;"><input type="radio" name="adHow" value="always"${prevHow === "always" ? " checked" : ""} style="margin-top:2px;"> <span>Always on the product<br><span style="font-weight:400;color:#666;">${k === "transfer" ? "Printed on every piece, and part of its price." : "Shown on the product's pictures (an embroidered graphic)."}</span></span></label>
         </fieldset>`;
-    const loc = $("#adLoc"); if (loc) loc.addEventListener("change", ready);
-    ov.querySelectorAll('input[name="adHow"]').forEach(r => r.addEventListener("change", syncHow));
+    const loc = $("#adLoc"); if (loc) { loc.addEventListener("change", ready); loc.insertAdjacentHTML("afterend", `<div id="adLocWarn" role="alert" style="color:#b03a2e;font-size:12px;margin-top:4px;max-width:420px;"></div>`); }
+    ov.querySelectorAll('input[name="adHow"]').forEach(r => r.addEventListener("change", () => { syncHow(); ready(); }));
     syncHow();
     ready();
   });

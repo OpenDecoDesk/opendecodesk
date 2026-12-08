@@ -7311,6 +7311,12 @@ async function handleOrdersPost_(context, listBefore = null) {
           if (!L) return jsonResponse({ status: "error", message: "Pick a location." }, 400);
           const cur = (before.locations || []).map(l => ({ ...l, graphicIds: (l.graphicIds || []).map(Number) }));
           const at = cur.find(l => Number(l.locationId) === L.id);
+          // A graphic limited to some locations (Graphics → where it may go) isn't offered anywhere else: the shop page
+          // hides it there and an order is refused, so with Replace the location would be left with no choices at all.
+          const allowed = Array.isArray(g.allowedLocations) ? g.allowedLocations.map(String) : [];
+          if (allowed.length && !allowed.includes(String(at ? at.key : "loc" + L.id))) {
+            out.skipped.push({ productId, why: `${g.name} isn't allowed at ${L.name} (Graphics → ${g.name} → where it may go). Nothing was changed.` }); continue;
+          }
           if (at && at.graphicIds.includes(id) && (!replace || at.graphicIds.length === 1)) { out.unchanged.push(productId); continue; }
           const list = at ? cur.map(l => l === at ? { ...l, graphicIds: replace ? [id] : l.graphicIds.concat([id]) } : l)
             : cur.concat([{ key: "loc" + L.id, label: L.name, locationId: L.id, graphicIds: [id] }]);

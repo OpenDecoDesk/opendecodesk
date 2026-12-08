@@ -1545,16 +1545,22 @@ async function handleOrdersPost_(context, listBefore = null) {
   const bizZone_ = async () => { try { return await termsZone_(env.DB); } catch (e) { return ""; } };
   // Optional "date received" (YYYY-MM-DD) on a payment: noon UTC that day, or
   // now if it's today. Null = not given; {error} = invalid.
-  const paymentDate = (b) => {
+  // The latest day it is now for the people using the admin: the business's day (its Region's zone) or UTC's,
+  // whichever is later. A "can't be in the future" check against UTC alone refused today's date east of UTC in the
+  // morning (review, 2026-12-08); the admin forms fill in the browser's own day.
+  const latestToday_ = async () => { const utc = new Date().toISOString().slice(0, 10); let local = utc;
+    try { local = await localToday(env); } catch (e) {} return local > utc ? local : utc; };
+  const paymentDate = async (b) => {
     // A date and time (`at`, 2026-10) — or the older date-only `date` below.
     if (b.at) { const t = actionTime(b); return t.error ? t : { receivedAt: t.at }; }
     const d = String(b.date || "").trim();
     if (!d) return null;
     if (!isRealDay(d)) return { error: "Enter a date like 2026-12-31." };
-    const today = new Date().toISOString().slice(0, 10);
+    const today = await latestToday_(), utcToday = new Date().toISOString().slice(0, 10);
     if (d > today) return { error: "The date can't be in the future." };
     if (d < "2020-01-01") return { error: "That date is too far back." };
-    return { receivedAt: d === today ? new Date().toISOString() : dayStamp_(d) };
+    // Today (the business's or UTC's): now, so the payment isn't stamped noon UTC — a time still to come.
+    return { receivedAt: d === today || d === utcToday ? new Date().toISOString() : dayStamp_(d) };
   };
   // The admin form's key for one Save (`b.requestId`, made when the form opens — migrations/0095), as stored on the
   // payment row: a double click, a retried request or a second tab sends the same key, so the money is booked once.
@@ -2891,7 +2897,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       const x = body.entry || {};
       const id = x.id ? Number(x.id) : 0;
-      if (!ymd(x.date) || x.date > new Date().toISOString().slice(0, 10)) return bad("Enter a date (not in the future).");
+      if (!ymd(x.date) || x.date > await latestToday_()) return bad("Enter a date (not in the future).");
       const amount = Number(x.amount);
       if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Enter an amount more than 0.");
       const entry = { date: x.date, amount };
@@ -3016,7 +3022,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "saveExpense") {
       const x = body.expense || {};
       const id = x.id ? Number(x.id) : 0;
-      const today = new Date().toISOString().slice(0, 10);
+      const today = await latestToday_();
       if (!ymd(x.date)) return bad("Enter a date like 2026-12-31.");
       if (x.date > today) return bad("The date can't be in the future.");
       const description = String(x.description || "").trim().slice(0, 300);
@@ -3072,7 +3078,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "previewExpenseImport" || body.action === "importExpenses") {
       const raw = Array.isArray(body.rows) ? body.rows : [];
       if (!raw.length || raw.length > 500) return bad("There's nothing to import (or more than 500 rows).");
-      const today = new Date().toISOString().slice(0, 10);
+      const today = await latestToday_();
       const rows = [];
       for (const [i, r] of raw.entries()) {
         const amount = Math.round(Number(r.amount) * 100) / 100;
@@ -3676,14 +3682,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.amount === "" || body.amount === null || typeof body.amount === "boolean" || !Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Enter an amount more than 0.");
     const date = String(body.date || "").trim();
     if (!fundraisingYmd_(date)) return bad("Enter a date like 2026-12-31.");
-    if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future.");
+    if (date > await latestToday_()) return bad("The date can't be in the future.");
     if (date < "2020-01-01") return bad("That date is too far back.");
     const acct = body.accountId ? await getAccount(env.DB, body.accountId) : null;
     if (!acct || !acct.active) return bad("Choose which account paid it.");
     const note = String(body.note == null ? "" : body.note).trim().slice(0, 200);
     { const locked = await periodGuard(body); if (locked) return locked; }
     return fundraisingReady_(async () => {
-      const r = await recordFundraiserPayout(env.DB, { orgId: org.orgId, amount, date, accountId: acct.id, note, actor: adminActor(request) });
+      const r = await recordFundraiserPayout(env.DB, { orgId: org.orgId, amount, date, accountId: acct.id, note, actor: adminActor(request), today: await latestToday_() });
       if (r && r.notReady) return fundraisingNotReady_();
       if (!r || r.error) return bad((r && r.error) || "The payout couldn't be recorded.");
       audit({ orgId: org.orgId, orderId: null, action: "fundraiser.payout_recorded", detail: { expenseId: r.id, amount, date, accountId: acct.id, note,
@@ -3812,7 +3818,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "The payment method must be one of: " + PAYMENT_METHODS.join(", ") + "." }, 400);
     }
     const reference = String(body.reference || "").trim().slice(0, 100);
-    const when = paymentDate(body);
+    const when = await paymentDate(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     let accountId;
     if (body.accountId) {
@@ -3889,7 +3895,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!Number.isFinite(shipping) || shipping < 0) return jsonResponse({ status: "error", message: "The shipping part must be $0 or more." }, 400);
     if (Math.round(shipping * 100) > Math.round(amount * 100)) return jsonResponse({ status: "error", message: "The shipping part can't be more than the refund." }, 400);
     // The date and the account are checked before the audit entry, so a refused refund leaves no audit row.
-    const when = paymentDate(body);
+    const when = await paymentDate(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     let accountId;
     if (body.accountId) {
@@ -4040,7 +4046,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     { const locked = await periodGuard(body); if (locked) return locked; }
     const paymentId = Number(body.paymentId);
     if (!paymentId || !Number.isInteger(paymentId)) return jsonResponse({ status: "error", message: "That payment isn't valid." }, 400);
-    const when = paymentDate(body);
+    const when = await paymentDate(body);
     if (!when) return jsonResponse({ status: "error", message: "Enter the date." }, 400);
     if (when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     const payment = await getOrderPaymentById(env.DB, paymentId);
@@ -8770,7 +8776,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const maxQty = body.maxQty === "" || body.maxQty == null ? null : Number(body.maxQty);
       if (!org || !productIds.length) return jsonResponse({ status: "error", message: "Which products does the approval cover?" }, 400);
       if (!brandRuleFor_(await getBrandRules(env.DB), brand)) return jsonResponse({ status: "error", message: "That brand isn't on the brand rules list." }, 400);
-      if (!isRealDay(approvedOn) || approvedOn > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "Enter the date the supplier approved it (not in the future)." }, 400);
+      if (!isRealDay(approvedOn) || approvedOn > await latestToday_()) return jsonResponse({ status: "error", message: "Enter the date the supplier approved it (not in the future)." }, 400);
       if (maxQty !== null && !(Number.isInteger(maxQty) && maxQty > 0 && maxQty <= 1000000)) return jsonResponse({ status: "error", message: "The approved quantity must be a whole number, or blank for any amount." }, 400);
       // The supplier's reply is required: a file already uploaded to the private receipts bucket (receipt.js).
       if (!/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(key)) return jsonResponse({ status: "error", message: "Attach the supplier's approval (a PDF of the email, or a picture of it)." }, 400);
@@ -10261,7 +10267,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const bad = (message) => jsonResponse({ status: "error", message }, 400);
       const date = String(body.receivedAt || "");
       if (!isRealDay(date)) return bad("Enter a date like 2026-12-31.");
-      if (date > new Date().toISOString().slice(0, 10)) return bad("The date can't be in the future.");
+      if (date > await latestToday_()) return bad("The date can't be in the future.");
       const paidPersonally = body.paidPersonally === true;
       // Without Bookkeeping there are no accounts to pay from, and the R&D / personal parts (an
       // expense and an owner draw) can't be recorded: the order is received as stock only.
@@ -10338,7 +10344,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       let occurredAt;
       if (body.occurredAt) {
         if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
-        if (body.occurredAt > new Date().toISOString().slice(0, 10)) return jsonResponse({ status: "error", message: "The date can't be in the future." }, 400);
+        if (body.occurredAt > await latestToday_()) return jsonResponse({ status: "error", message: "The date can't be in the future." }, 400);
         occurredAt = dayStamp_(body.occurredAt);
       }
       const note = String(body.note || "Write-off").trim().slice(0, 300);

@@ -78,7 +78,7 @@ import {
   sendOrderInvoice, getOrderInvoiceByOrder,
   listHoops, createHoop, updateHoop, deleteHoop,
   listLocations, saveLocation, deleteLocation,
-  listProductGraphicImages, setProductGraphicImage, deleteProductGraphicImage, getProductLocationBaseImages,
+  listProductGraphicImages, setProductGraphicImage, deleteProductGraphicImage, moveProductGraphicImage, getProductLocationBaseImages,
   listGraphics, getGraphic, createGraphic, updateGraphic, GRAPHIC_SHOW_ON, graphicGlobalProblem, setProductGraphicColorBlocked, deleteGraphic,
   getTierPrices, setTierPrices, setOrgReorderQr, setOrgReorderQrTransfer,
   listTransfers, createTransfer, updateTransfer, deleteTransfer, receiveTransferSheetOnce, transferSheetShares, SHEET_PCT_TOLERANCE,
@@ -819,7 +819,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "listHoops", "saveHoop", "deleteHoop",
   "listLocations", "saveLocation", "deleteLocation",
   "listProductCategories", "saveProductCategory", "deleteProductCategory",
-  "listProductGraphicImages", "setProductGraphicImage", "deleteProductGraphicImage",
+  "listProductGraphicImages", "setProductGraphicImage", "deleteProductGraphicImage", "moveProductGraphicImages",
   "listDesigns", "getDesign", "saveDesign", "deleteDesign", "saveDesignVersion", "updateDesignVersionColors", "setProductDesign",
   "listProductDesigns", "setProductDesigns", "getOrderItemDesigns", "saveOrderItemDesign", "getCatalogIssues", "getBlankReadyCounts",
   "getOrderItemFiles", "saveOrderItemFile", "deleteOrderItemFile",
@@ -1051,7 +1051,7 @@ const NO_MONTH_ACTIONS = new Set([
   // Catalog and shops
   "createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion",
   "copyProductsFromOrg", "importProducts", "setProductDesign", "setProductDesigns", "setProductGraphicImage", "setProductGraphicColorBlocked", "setTierPrices",
-  "confirmProductPrices", "deleteProductGraphicImage", "addProductFileFromDesign", "deleteProductFile", "createOrg", "updateOrg", "setupOrgDomain", "publish",
+  "confirmProductPrices", "deleteProductGraphicImage", "moveProductGraphicImages", "addProductFileFromDesign", "deleteProductFile", "createOrg", "updateOrg", "setupOrgDomain", "publish",
   "setOrgReady", "saveShopWizard", "buildProductFromBlank", "previewDiscardShopChanges", "deleteShopWizard", "discardShopChanges", "saveDesign",
   "saveDesignVersion", "updateDesignVersionColors", "setDesignVersionStitches", "fillDesignStitchCounts", "deleteDesign", "saveGraphic", "deleteGraphic",
   "saveProductCategory", "deleteProductCategory", "saveLocation", "deleteLocation", "updateBrandRules", "addBrandApproval", "applyRulePrices",
@@ -9090,6 +9090,22 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!body.org) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
       try { await setProductGraphicImage(env.DB, { ...m, orgId: body.org }); return jsonResponse({ status: "ok" }); }
       catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "The mockup wasn't saved." }, e.userFacing ? 400 : 500); }
+    }
+    // The form's Move pictures (pictures saved under a location the product no longer uses): each moved to the new
+    // location, keeping its graphic, color, picture and placement. A move, not a delete, so Edit on products is enough
+    // (review, 2026-12-08: copying then deleting needed Full and left a copy behind for the Back office role). A cell
+    // that already has a picture there keeps it, and the moved one stays where it was. → { moved, kept }.
+    if (body.action === "moveProductGraphicImages") {
+      if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
+      const moves = Array.isArray(body.moves) ? body.moves.slice(0, 1000) : [];
+      let moved = 0, kept = 0;
+      for (const mv of moves) {
+        if (!mv || typeof mv !== "object") continue;
+        const done = await moveProductGraphicImage(env.DB, { orgId: body.org, productId: String(body.productId), locationId: mv.locationId, graphicId: mv.graphicId,
+          garmentColor: mv.garmentColor, toLocationId: mv.toLocationId });
+        done ? moved++ : kept++;
+      }
+      return jsonResponse({ status: "ok", moved, kept });
     }
     if (body.action === "deleteProductGraphicImage") {
       const m = body.mockup || {};

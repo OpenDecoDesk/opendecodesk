@@ -216,8 +216,8 @@ const BY_FN = {
     read: ["listOrgsAdmin", "listProducts", "listProductDesigns", "listProductGraphicImages", "getTierPrices", "getCatalogIssues", "previewProductHoopings"],
     edit: ["createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion",
       "copyProductsFromOrg", "importProducts", "setProductDesign", "setProductDesigns", "setProductGraphicImage", "setProductGraphicColorBlocked", "setTierPrices",
-      "confirmProductPrices"],
-    full: ["deleteProductGraphicImage"] },
+      "confirmProductPrices", "moveProductGraphicImages"],
+    full: ["deleteProductGraphicImage"] },   // moveProductGraphicImages is a move, not a delete: Edit (below)
   "catalog.productFiles": { read: ["listProductFiles"], edit: ["addProductFileFromDesign"], full: ["deleteProductFile"] },
   "catalog.shops": {
     read: ["getPublishState", "getPreviewLink", "getOrgDomainStatus", "getShopWizard", "listShopWizards", "previewDeliveryDates"],

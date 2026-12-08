@@ -19110,16 +19110,21 @@ async function loadProductConfigSection(orgId, product){
     box.querySelectorAll(".cfgMockBtn").forEach(b => b.onclick = () => openMockupEditor_(Number(b.dataset.loc), Number(b.dataset.gid), b.dataset.color, b.dataset.fixed === "1"));
     box.querySelectorAll(".cfgMockMoveBtn").forEach(b => b.onclick = () => {
       const from = Number(b.dataset.from), sel = b.closest(".cfgMockMove").querySelector(".cfgMockMoveTo"), to = Number(sel.value);
-      let moved = 0, kept = 0;
+      // Only pictures of a graphic the new location shows: any other would drop out of sight there (2026-12-08).
+      const L = secs.find(x => x.locationId === to), shown = new Set(((L && L.rows) || []).map(r => Number(r.g.id)));
+      let moved = 0, kept = 0, notThere = 0;
       for (const k of orphans[from] || []) {
         const m = mockupAt(k), [, gid, col] = k.split("|"), nk = `${to}|${gid}|${col}`, there = mockupAt(nk);
+        if (!shown.has(Number(gid))) { notThere++; continue; }
         if (there && !there._delete && there.imageUrl) { kept++; continue; }
-        mockupChanged[nk] = { locationId: to, graphicId: Number(gid), garmentColor: col, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl || "", placement: m.placement || {} };
-        mockupChanged[k] = { locationId: from, graphicId: Number(gid), garmentColor: col, _delete: true };
+        mockupChanged[nk] = { locationId: to, graphicId: Number(gid), garmentColor: col, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl || "", placement: m.placement || {}, _movedFrom: from };
+        // Saved as a move (moveProductGraphicImages), which Edit on products allows; a delete needs Full.
+        mockupChanged[k] = { locationId: from, graphicId: Number(gid), garmentColor: col, _delete: true, _movedTo: to };
         moved++;
       }
       drawMockups();
-      showToast(`Moved ${moved} picture${moved === 1 ? "" : "s"} to ${locNameOf(to)}` + (kept ? ` — ${kept} left where that cell already has a picture` : "") + ". Save changes to keep them.");
+      showToast(`Moved ${moved} picture${moved === 1 ? "" : "s"} to ${locNameOf(to)}` + (kept ? ` — ${kept} left where that cell already has a picture` : "") +
+        (notThere ? ` — ${notThere} left under ${locNameOf(from)}: ${locNameOf(to)} doesn't offer ${notThere === 1 ? "its graphic" : "their graphics"}` : "") + ". Save changes to keep them.", moved === 0);
     });
   }
 
@@ -19186,7 +19191,13 @@ async function loadProductConfigSection(orgId, product){
     try {
       for (const k of Object.keys(blockChanged)) { const i = k.indexOf("|");
         await hoopApi_({ action: "setProductGraphicColorBlocked", org: orgId, productId: product.productId, graphicId: Number(k.slice(0, i)), color: k.slice(i + 1), blocked: blockChanged[k] }); }
+      // Moves first (Move pictures): each picture is moved on the server, so no delete (Full) is needed; the moved
+      // picture's own entry then writes it again at its new place (the same picture, or one edited since).
+      const moves = Object.values(mockupChanged).filter(m => m._delete && m._movedTo)
+        .map(m => ({ locationId: m.locationId, graphicId: m.graphicId, garmentColor: m.garmentColor, toLocationId: m._movedTo }));
+      if (moves.length) await hoopApi_({ action: "moveProductGraphicImages", org: orgId, productId: product.productId, moves });
       for (const m of Object.values(mockupChanged)) {
+        if (m._delete && m._movedTo) continue;
         if (m._delete || !m.imageUrl) await hoopApi_({ action: "deleteProductGraphicImage", org: orgId, mockup: { productId: product.productId, locationId: m.locationId, graphicId: m.graphicId, garmentColor: m.garmentColor } });
         else await hoopApi_({ action: "setProductGraphicImage", org: orgId, mockup: { productId: product.productId, locationId: m.locationId, graphicId: m.graphicId, garmentColor: m.garmentColor, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl || "", placement: m.placement || {} } });
       }

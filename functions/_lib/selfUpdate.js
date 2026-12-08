@@ -31,6 +31,9 @@ export const DATABASE_NAME = "opendecodesk-db";          // wrangler.toml's data
 export const SKIPPED_PATHS = ["wrangler.toml"];          // the copy's own settings (its database id is in it)
 export const SKIPPED_PREFIXES = [".github/"];             // the Deploy button's copy has no .github folder
 export const FILES_PER_STEP = 15;                        // two calls each: read from the release, write to the copy
+// …and no more than about this many bytes of files in one step (always at least one file), so a step of big files
+// stays within a Worker request's CPU time on the free plan (public/admin.js alone is a few MB).
+export const COPY_BYTES_PER_STEP = 1000000;
 export const EXPORT_WAIT_MS = 20000;
 export const EXPORT_MOVE_MS = 120000;                    // the time limit for downloading the export and saving it to R2                     // how long one request waits for D1's export before handing back
 export const STEP_LOCK_MS = 90000;                       // a step taken longer than this is treated as abandoned
@@ -62,13 +65,10 @@ function suTimed_(f, ms) {
 const suSleep_ = (ms) => new Promise(r => setTimeout(r, ms));
 
 // ---- GitHub ----------------------------------------------------------------------------------------------------------
+const suGhHeaders_ = (token, json) => Object.assign({ "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "OpenDecoDesk" },
+  token ? { "Authorization": "Bearer " + token } : {}, json ? { "Content-Type": "application/json" } : {});
 async function suGh_(f, token, method, path, body) {
-  const res = await f(GITHUB_API + path, {
-    method,
-    headers: Object.assign({ "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "OpenDecoDesk" },
-      token ? { "Authorization": "Bearer " + token } : {}, body ? { "Content-Type": "application/json" } : {}),
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const res = await f(GITHUB_API + path, { method, headers: suGhHeaders_(token, !!body), body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => null);
   return { status: res.status, ok: res.ok, data };
 }
@@ -107,7 +107,8 @@ async function suTreeFiles_(f, token, repo, treeish) {
   }
   if (r.data.truncated) throw suErr_("GitHub sent only part of the file list. Update by hand this time.", "truncated");
   const files = new Map();
-  for (const e of r.data.tree) if (e && e.type === "blob" && typeof e.path === "string" && typeof e.sha === "string") files.set(e.path, { mode: String(e.mode || "100644"), sha: e.sha });
+  for (const e of r.data.tree) if (e && e.type === "blob" && typeof e.path === "string" && typeof e.sha === "string")
+    files.set(e.path, { mode: String(e.mode || "100644"), sha: e.sha, ...(Number(e.size) >= 0 ? { size: Number(e.size) } : {}) });
   return { files, sha: r.data.sha };
 }
 
@@ -129,7 +130,7 @@ export function planFiles(oldFiles, newFiles, copyFiles) {
     if (suSame_(o, n)) continue;                     // the release didn't change it
     if (suSkipped_(path)) { if (SKIPPED_PATHS.includes(path)) settingsChanged = true; continue; }
     if (suSame_(c, n)) continue;                     // the copy has it already
-    const change = { path, mode: n ? n.mode : (o ? o.mode : "100644"), sha: n ? n.sha : null };
+    const change = { path, mode: n ? n.mode : (o ? o.mode : "100644"), sha: n ? n.sha : null, ...(n && n.size != null ? { size: n.size } : {}) };
     if (suSame_(c, o)) changes.push(change);
     else conflicts.push(change);
   }
@@ -192,6 +193,8 @@ export function runView(run, version = WEB_VERSION) {
     conflicts: Array.isArray(run.conflicts) ? run.conflicts.slice(0, 50) : [], conflictCount: Array.isArray(run.conflicts) ? run.conflicts.length : 0,
     replace: run.replace === true, commit: run.commit || null, error: run.error || null, code: run.code || null,
     next: ["backup", "export", "plan", "copy", "commit"].includes(run.phase),
+    // Cancel was pressed while a step was running: the run stops as cancelled when that step ends.
+    cancelRequested: run.cancelRequested === true,
   };
 }
 
@@ -307,11 +310,26 @@ export async function startSelfUpdate(env, req = {}, opts = {}) {
 }
 
 // Cancel a run that hasn't committed yet (nothing in the copy has changed; the backup stays in the bucket).
+//   While a step is running it can't be stopped halfway: the run is marked (cancelRequested) and stepSelfUpdate ends
+//   it as cancelled when that step is done — so the answer never says "cancelled" while the step goes on. The commit
+//   step can't be cancelled once it has started (it may already have moved the copy's branch).
+//   A run waiting for Cloudflare to deploy (deploying) is closed instead: the commit stays, the page stops waiting
+//   and a new update can be started.
 export async function cancelSelfUpdate(env, opts = {}) {
+  const now = opts.now || Date.now();
   const raw = await suReadRaw_(env.DB, SELF_UPDATE_RUN_KEY);
   const run = suParse_(raw);
-  if (!run || !["backup", "export", "plan", "conflicts", "copy", "commit", "failed"].includes(run.phase)) throw suErr_("There is no update to cancel.", "no_run");
-  const next = Object.assign({}, run, { phase: "cancelled", updatedAt: new Date(opts.now || Date.now()).toISOString() });
+  if (!run || !["backup", "export", "plan", "conflicts", "copy", "commit", "failed", "deploying"].includes(run.phase)) throw suErr_("There is no update to cancel.", "no_run");
+  const stamp = new Date(now).toISOString();
+  let next;
+  if (run.phase === "deploying") next = Object.assign({}, run, { phase: "closed", updatedAt: stamp });
+  else if (run.busyUntil && Date.parse(run.busyUntil) > now) {
+    if (run.phase === "commit") throw suErr_("The update is being committed to your copy right now, so it can't be cancelled. Wait a moment.", "committing");
+    next = Object.assign({}, run, { cancelRequested: true });
+  } else {
+    next = Object.assign({}, run, { phase: "cancelled", updatedAt: stamp });
+    delete next.busyUntil; delete next.cancelRequested;
+  }
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, next))) throw suErr_("The update moved on meanwhile. Reload the page.", "busy");
   return runView(next, opts.version || WEB_VERSION);
 }
@@ -338,6 +356,13 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   }
   if (!["backup", "export", "plan", "copy", "commit"].includes(run.phase)) return runView(run, version);
   if (run.busyUntil && Date.parse(run.busyUntil) > now()) throw suErr_("That step is still running. Wait a moment.", "busy");
+  if (run.cancelRequested) {
+    // Cancel was pressed during a step that was then abandoned: it ends here, cancelled.
+    const done = Object.assign({}, run, { phase: "cancelled", updatedAt: new Date(now()).toISOString() });
+    delete done.busyUntil; delete done.cancelRequested;
+    if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, done))) throw suErr_("That step is still running. Wait a moment.", "busy");
+    return runView(done, version);
+  }
   const claimed = Object.assign({}, run, { busyUntil: new Date(now() + STEP_LOCK_MS).toISOString() });
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, claimed))) throw suErr_("That step is still running. Wait a moment.", "busy");
 
@@ -366,7 +391,16 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   }
   delete next.busyUntil;
   next.updatedAt = new Date(now()).toISOString();
-  await suWrite_(env.DB, SELF_UPDATE_RUN_KEY, next);
+  // Saved only over the run as this step claimed it: if Cancel marked it meanwhile, the run ends cancelled instead
+  // (nothing in the copy changed — only the commit step changes it, and that one can't be cancelled once started).
+  if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, JSON.stringify(claimed), next))) {
+    const cur = suParse_(await suReadRaw_(env.DB, SELF_UPDATE_RUN_KEY));
+    if (cur && cur.id === next.id && cur.cancelRequested && next.phase !== "deploying") {
+      next = Object.assign({}, next, { phase: "cancelled" });
+      delete next.cancelRequested;
+    }
+    await suWrite_(env.DB, SELF_UPDATE_RUN_KEY, next);
+  }
   return Object.assign(runView(next, version), { did: run.phase });
 }
 
@@ -476,19 +510,47 @@ async function suStepPlan_(f, token, run) {
   return run;
 }
 
-// 4. Copy a few files' contents from the release into the copy (blob for blob: the ids must match).
+// 4. Copy a few files' contents from the release into the copy (blob for blob: the ids must match). Up to FILES_PER_STEP
+// files and about COPY_BYTES_PER_STEP bytes a step. A file's content is moved as text — read out of GitHub's answer and
+// written into the request — never parsed into an object and written out again, which costs a big file most of a
+// request's CPU time.
 async function suStepCopy_(f, token, run) {
-  const todo = (run.changes || []).filter(c => c.sha && !c.done).slice(0, FILES_PER_STEP);
+  const left = (run.changes || []).filter(c => c.sha && !c.done);
+  const todo = [];
+  let bytes = 0;
+  for (const c of left) {
+    if (todo.length >= FILES_PER_STEP || (todo.length && bytes + (Number(c.size) || 0) > COPY_BYTES_PER_STEP)) break;
+    todo.push(c); bytes += Number(c.size) || 0;
+  }
   for (const c of todo) {
-    const src = await suGh_(f, token, "GET", `/repos/${UPSTREAM_REPO}/git/blobs/${c.sha}`);
-    if (!src.ok || !src.data || typeof src.data.content !== "string") throw suGhRefused_(src, "read " + c.path + " from the release");
-    const made = await suGh_(f, token, "POST", `/repos/${run.repo}/git/blobs`, { content: String(src.data.content).replace(/\s+/g, ""), encoding: "base64" });
+    const content = await suReadBlob_(f, token, c);
+    const made = await suGhText_(f, token, "POST", `/repos/${run.repo}/git/blobs`, '{"content":"' + content + '","encoding":"base64"}');
     if (!made.ok || !made.data) throw suGhRefused_(made, "write to " + run.repo);
     if (made.data.sha !== c.sha) throw suErr_(`${c.path} came out different in the copy. Nothing has been committed. Try again.`, "blob_mismatch");
     c.done = true;
   }
   if (!(run.changes || []).some(c => c.sha && !c.done)) run.phase = "commit";
   return run;
+}
+
+// A release blob's base64 content, line breaks taken out, cut from GitHub's answer as text (base64 needs no escaping).
+async function suReadBlob_(f, token, c) {
+  const res = await f(GITHUB_API + `/repos/${UPSTREAM_REPO}/git/blobs/${c.sha}`, { method: "GET", headers: suGhHeaders_(token, false) });
+  const text = await res.text().catch(() => "");
+  const refuse = () => { let data = null; try { data = JSON.parse(text); } catch (_) {} return suGhRefused_({ status: res.status, ok: res.ok, data }, "read " + c.path + " from the release"); };
+  if (!res.ok) throw refuse();
+  const key = '"content":"', at = text.indexOf(key);
+  const end = at < 0 ? -1 : text.indexOf('"', at + key.length);
+  if (at < 0 || end < 0) throw refuse();
+  const content = text.slice(at + key.length, end).split("\\n").join("");
+  if (!/^[A-Za-z0-9+/=]*$/.test(content.slice(0, 200)) || !/^[A-Za-z0-9+/=]*$/.test(content.slice(-200))) throw refuse();
+  return content;
+}
+// suGh_ with a body already written as JSON text.
+async function suGhText_(f, token, method, path, bodyText) {
+  const res = await f(GITHUB_API + path, { method, headers: suGhHeaders_(token, true), body: bodyText });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, ok: res.ok, data };
 }
 
 // 5. One commit with every change, on top of the commit the plan was made from. If something else was pushed meanwhile,

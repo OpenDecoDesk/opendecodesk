@@ -298,6 +298,25 @@ function fakeWorld() {
   ok("…cancelling twice: nothing to cancel", e && e.code === "no_run");
   e = await fails(S.stepSelfUpdate(env, { id: run.id }, { fetch: W.fetchImpl, version: OLD, now: T0 }));
   ok("…and a cancelled run takes no more steps", !e);
+
+  // Cancel pressed while a step is running: the answer says so, and the run ends cancelled when the step is done.
+  d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
+  run = await S.startSelfUpdate(env, {}, { version: OLD, now: T0 });
+  let midCancel = null;
+  const cancelling = async (url, init) => { if (!midCancel) midCancel = await S.cancelSelfUpdate(env, { version: OLD, now: T0 + 1 }); return W.fetchImpl(url, init); };
+  run = await S.stepSelfUpdate(env, { id: run.id }, { fetch: cancelling, version: OLD, now: T0, exportWaitMs: 0, pollMs: 0 });
+  ok("cancel during a step: answered as asked for, not done", !!midCancel && midCancel.cancelRequested === true && midCancel.phase === "backup");
+  ok("…and the step, once done, ends the run cancelled instead of moving it on", run.phase === "cancelled" && S.runView(await S.getSelfUpdateRun(d1)).phase === "cancelled");
+  d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
+  run = await S.startSelfUpdate(env, {}, { version: OLD, now: T0 });
+  const raw2 = JSON.parse(d1.q("SELECT value FROM global_settings WHERE key = 'webUpdateRun'")[0].value);
+  d1.q("UPDATE global_settings SET value = ? WHERE key = 'webUpdateRun'", JSON.stringify(Object.assign(raw2, { phase: "commit", busyUntil: new Date(Date.now() + 60000).toISOString() })));
+  e = await fails(S.cancelSelfUpdate(env, { version: OLD }));
+  ok("cancel while the commit step runs: refused, saying why", e && e.code === "committing");
+  d1.q("UPDATE global_settings SET value = ? WHERE key = 'webUpdateRun'", JSON.stringify(Object.assign(raw2, { phase: "copy", busyUntil: new Date(Date.now() - 1000).toISOString(), cancelRequested: true })));
+  run = await S.stepSelfUpdate(env, { id: raw2.id }, { fetch: W.fetchImpl, version: OLD });
+  ok("a cancel asked for during a step that was then abandoned: the next step ends it cancelled", run.phase === "cancelled");
+  d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
   const view = S.runView(null);
   ok("no run: nothing to show", view === null);
   const gone = await S.disconnectSelfUpdate(env, { hostname: "admin.example.com" }, { fetch: W.fetchImpl });
@@ -343,7 +362,10 @@ function fakeWorld() {
     g = await A.orders({ action: "stepSelfUpdate", id: "nope" }, admin);
     ok("a step for another run: refused", g.status === 400 && g.body.code === "no_run");
     g = await A.orders({ action: "cancelSelfUpdate" }, admin);
-    ok("cancelling after the commit: nothing to cancel", g.status === 400);
+    ok("closing a run that waits for Cloudflare's deploy: closed, the commit kept", g.status === 200 && g.body.selfUpdate.run.phase === "closed" &&
+      W.copyFiles().get("functions/_lib/version.js").toString() === vjs(NEW));
+    g = await A.orders({ action: "cancelSelfUpdate" }, admin);
+    ok("…then there is nothing to cancel", g.status === 400);
     g = await A.orders({ action: "disconnectSelfUpdate", password: "correct horse battery" }, admin);
     ok("disconnect removes the token from the Worker, audited", g.status === 200 && !("GITHUB_UPDATE_TOKEN" in W.cf.secrets) && A.audit("settings.self_update_disconnected").length === 1);
     const ordersJs = read("functions/api/orders.js");

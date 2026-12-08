@@ -18708,7 +18708,19 @@ async function loadProductConfigSection(orgId, product){
     const imgs = bc ? (bc.images || []).map(im => (im && typeof im === "object") ? im : { url: im, locationId: null }).filter(im => im && im.url) : [];
     return [].concat(imgs.filter(im => Number(im.locationId) === Number(locationId)), imgs.filter(im => !im.locationId), imgs).map(im => im.url);
   };
-  el.addEventListener("change", (e) => { if (e.target && e.target.matches && e.target.matches(".cfgLocPick, .cfgLocGraphic")) { sync(); drawMockups(); } });
+  // A design ticked at a location its graphic doesn't allow (Graphics screen → Locations) never shows on the shop
+  // there (storefront cfgOptionsForLocation_), so say so under the row and name where it may go.
+  const locName_ = (key) => { const L = locationList.find(x => "loc" + x.id === String(key)); return L ? L.name : String(key); };
+  const notAllowedHere_ = (g, key) => !!(g && key && Array.isArray(g.allowedLocations) && g.allowedLocations.length && !g.allowedLocations.includes(key));
+  const drawLocWarn_ = (d) => {
+    const w = d.querySelector(".cfgLocWarn"); if (!w) return;
+    const key = rowToLoc(d).key;
+    const bad = [...d.querySelectorAll(".cfgLocGraphic:checked")].map(c => graphics.find(g => g.id === Number(c.value))).filter(g => notAllowedHere_(g, key));
+    w.hidden = !bad.length;
+    w.innerHTML = bad.length ? `&#9888; Not shown on the shop here — ${bad.map(g => `<b>${escapeHtml(g.name)}</b> is only allowed at ${escapeHtml(g.allowedLocations.map(locName_).join(", "))}`).join("; ")}. Untick it, or add this location to the graphic on the Graphics screen.` : "";
+  };
+  const drawLocWarns_ = () => el.querySelectorAll(".cfgLoc").forEach(drawLocWarn_);
+  el.addEventListener("change", (e) => { if (e.target && e.target.matches && e.target.matches(".cfgLocPick, .cfgLocGraphic")) { sync(); drawLocWarn_(e.target.closest(".cfgLoc")); drawMockups(); } });
   function draw(){
     const inp = "font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;";
     const headHtml = `<label class="checkbox-row cfg-on-row"><input type="checkbox" id="cfgOn" ${product.configurable ? "checked" : ""}> This is a configurable product (the customer picks a color, and a graphic at each location)</label>
@@ -18727,6 +18739,7 @@ async function loadProductConfigSection(orgId, product){
               <input type="number" class="cfgLocCustomPrice" min="0" max="1000" step="0.01" value="${escapeHtml(String(locCustomPrice(loc)))}" placeholder="product's" style="${inp}width:120px;"></label>
             <div style="font-size:11px;color:#666;">Options offered here:</div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;">${graphics.map(g => `<label class="pick-row" style="font-size:13px;font-weight:400;display:flex;gap:4px;align-items:center;"><input type="checkbox" class="cfgLocGraphic" value="${g.id}" ${(loc.graphicIds || []).map(Number).includes(g.id) ? "checked" : ""}> ${g.isGlobal ? "🌐 " : ""}${escapeHtml(g.name)}</label>`).join("") || `<em style="color:var(--ink-soft);">No graphics yet — add some on the Graphics screen.</em>`}</div>
+            <div class="cfgLocWarn" role="status" hidden style="font-size:12px;color:#b45309;margin-top:6px;"></div>
           </div>`).join("")}</div>
         <button type="button" class="admin-btn" id="cfgAddLoc" style="padding:2px 10px;">+ Add decoration location</button>
         ${locationList.length ? "" : `<div style="font-size:11px;color:#b45309;margin-top:4px;">No decoration locations yet — add them with Manage&hellip;</div>`}
@@ -18755,6 +18768,7 @@ async function loadProductConfigSection(orgId, product){
     const addBtn = el.querySelector("#cfgAddLoc");
     if (addBtn) addBtn.onclick = () => { sync(); locations.push({ key: "", label: "", locationId: null, graphicIds: [] }); draw(); };
     el.querySelectorAll(".cfgLocRm").forEach(b => b.onclick = () => { sync(); locations.splice(Number(b.closest(".cfgLoc").dataset.i), 1); draw(); });
+    drawLocWarns_();
     drawMockups();
     drawFixed();
     drawEmb();

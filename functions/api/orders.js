@@ -11518,6 +11518,26 @@ async function handleOrdersPost_(context, listBefore = null) {
     try {
       const orgRow = await getPublishedOrg(env.DB, shopId, priceLookups());
       if (!orgRow || !orgRow.ready || !orgRow.showShipEstimate) return no();
+      const got = await cartDeliveryPlan_(shopId, orgRow, items);
+      if (!got || got.full) return no();
+      const { est, dates, d } = got;
+      if (dates) {
+        if (!p9Day_(d.deliveryDay)) return dates.allowShipping ? jsonResponse({ status: "ok", ok: true, shipDay: est.shipDay, note: SHIP_ESTIMATE_NOTE_ }) : no();
+        return jsonResponse({ status: "ok", ok: true, ...(dates.allowShipping ? { shipDay: est.shipDay } : {}), note: SHIP_ESTIMATE_NOTE_,
+          delivery: { day: d.deliveryDay, orderBy: d.orderBy, nextDay: d.nextDay, label: dates.label, movedForCapacity: d.movedForCapacity } });
+      }
+      return jsonResponse({ status: "ok", ok: true, shipDay: est.shipDay, note: SHIP_ESTIMATE_NOTE_ });
+    } catch (e) {
+      console.error("Ship-date estimate failed:", e);
+      return no();
+    }
+  }
+  // The cart's plan (shared by the estimate above and checkout's check of a delivery date): the cart's work placed after
+  // the shop's current queue → { est: { shipDay, finishDay }, dates (the shop's set delivery dates, or null), d (the
+  // first date the order can make: estimateDeliveryDate) } or null when it can't be planned. items: [{ productId, qty,
+  // size?, config? }]. A cart with nothing to make (all from finished stock, say) is ready as soon as its blanks are.
+  async function cartDeliveryPlan_(shopId, orgRow, items) {
+    {
       let base = SHIP_ESTIMATE_BASE_.get(env.DB);
       if (!base || Date.now() - base.at > SHIP_ESTIMATE_BASE_MS_) {
         const today = await localToday(env);
@@ -11533,24 +11553,22 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       const inputs = await getShipEstimateInputs(env.DB, shopId, items);
       const cartJobs = (inputs && inputs.cartJobs) || [];
-      if (!cartJobs.length) return no();
+      // Nothing known to make or buy (no product the shop sells): nothing to plan.
+      if (!inputs || !inputs.known) return null;
       // The slowest vendor whose blanks must be bought (its own shipping time, else the default; migrations/0131).
       const est = estimateShipDate({ plan: base.plan, cartJobs, resources: base.resources, exceptions: base.exceptions, settings: base.settings,
         today: base.today, needsBlanks: !!(inputs && inputs.needsBlanks), blankLeadDays: slowestBlankLead(inputs && inputs.blankLeads, base.settings.blankLeadDays) });
-      if (!est || !p9Day_(est.shipDay)) return no();
+      if (!est || !p9Day_(est.shipDay)) {
+        // The schedule has no room for it in the planning window: no date can be promised (full). Anything else (no
+        // people or machines set up) leaves nothing to go on.
+        if (est && /Not enough time/.test(String(est.reason || ""))) return { est, dates: normalizeDeliverySettings(orgRow.deliveryDates), d: { deliveryDay: "" }, full: true };
+        return null;
+      }
       // A shop with set delivery dates (migrations/0131): the first date the order is still in time for and the work
       // can be done by. The ship date goes with it only when customers may choose shipping instead.
       const dates = normalizeDeliverySettings(orgRow.deliveryDates);
-      if (dates) {
-        const d = estimateDeliveryDate({ finishDay: est.finishDay, settings: dates, today: base.today, shipDays: base.settings.shipDays });
-        if (!p9Day_(d.deliveryDay)) return dates.allowShipping ? jsonResponse({ status: "ok", ok: true, shipDay: est.shipDay, note: SHIP_ESTIMATE_NOTE_ }) : no();
-        return jsonResponse({ status: "ok", ok: true, ...(dates.allowShipping ? { shipDay: est.shipDay } : {}), note: SHIP_ESTIMATE_NOTE_,
-          delivery: { day: d.deliveryDay, orderBy: d.orderBy, nextDay: d.nextDay, label: dates.label, movedForCapacity: d.movedForCapacity } });
-      }
-      return jsonResponse({ status: "ok", ok: true, shipDay: est.shipDay, note: SHIP_ESTIMATE_NOTE_ });
-    } catch (e) {
-      console.error("Ship-date estimate failed:", e);
-      return no();
+      const d = dates ? estimateDeliveryDate({ finishDay: est.finishDay, settings: dates, today: base.today, shipDays: base.settings.shipDays }) : null;
+      return { est, dates, d };
     }
   }
 
@@ -11832,6 +11850,42 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (empty) return jsonResponse({ status: "error", message: `“${empty.name || "A download"}” isn't available right now — please remove it from your cart.` }, 400);
   }
 
+  // A shop's set delivery dates (migrations/0131), in force while the shop shows its date and Scheduling is on (as the
+  // cart offers them, catalog.js). A date picked is "At the <label>": the order is brought there, so it has no carrier
+  // shipping, no ship-to address and no delivery option's fee. It must be one of the shop's dates, still open by its
+  // order-by day, and one the cart's work can be ready for (the same plan the cart's estimate shows). A shop whose
+  // customers can't choose shipping instead takes no order without a date.
+  const shopDates = !digitalOnly && orgRow.showShipEstimate && featureOn("scheduling") && orgRow.deliveryDates
+    ? normalizeDeliverySettings(orgRow.deliveryDates) : null;
+  let deliveryDate = "", deliveryLabel = "";
+  if (shopDates && body.deliveryDate != null && body.deliveryDate !== "") {
+    const d = String(body.deliveryDate), today = await localToday(env);
+    const open = isRealDay(d) && d > today && deliveryDatesBetween(shopDates, d, d).length === 1;
+    const orderBy = open ? deliveryOrderBy(shopDates, d) : "";
+    if (!open || (orderBy && today > orderBy)) {
+      return jsonResponse({ status: "error", message: "That delivery date is no longer open for orders. Refresh the page to see the next one." }, 400);
+    }
+    let plan = null;
+    try {
+      plan = await cartDeliveryPlan_(orgId, orgRow, items.filter(it => it && !digitalIds.has(String(it.productId))).map(it => ({ productId: it.productId, qty: lineQty(it.qty),
+        ...(typeof it.size === "string" && it.size ? { size: it.size.slice(0, 40) } : {}),
+        ...(it.config && typeof it.config === "object" && !Array.isArray(it.config) ? { config: it.config } : {}) })));
+    } catch (e) { console.error("Planning a delivery date failed:", e); plan = null; }   // unsure: the date's own checks stand
+    if (plan) {
+      const first = plan.d && p9Day_(plan.d.deliveryDay) ? plan.d.deliveryDay : "";
+      if (!first || d < first) {
+        return jsonResponse({ status: "error", code: "delivery_date_too_soon", message: first
+          ? `This order can't be ready for the ${shopDates.label} on ${d}. The first one it can make is ${first}. Refresh the page to see it.`
+          : plan.full ? `Our schedule is too full to plan this order for a ${shopDates.label} right now. Please contact the shop.`
+          : `This order can't be ready for any ${shopDates.label} on our calendar yet. Please contact the shop.` }, 400);
+      }
+    }
+    deliveryDate = d; deliveryLabel = shopDates.label;
+  } else if (shopDates && !shopDates.allowShipping) {
+    return jsonResponse({ status: "error", code: "delivery_date_needed", message: `Please pick the ${shopDates.label} you'd like this order at. Refresh the page if none shows.` }, 400);
+  }
+  const atMeeting = !!deliveryDate;
+
   // Shipping: a carrier rate is only accepted via a signed quote bound to
   // this org, this cart and this ZIP. No token = no carrier charge (either
   // local pickup, or a manual quote the admin bills separately later).
@@ -11854,8 +11908,8 @@ async function handleOrdersPost_(context, listBefore = null) {
   const offersShipping = country === "US" && featureOn("shipping") && delivery.some(o => o.type === "shipping");
   // "Shipping, quote to follow": the cart fits no box, so there is no carrier rate to sign and the
   // shop sets the shipping afterwards. Only the server decides that (below) — the request merely asks.
-  const manualShipping = !digitalOnly && !shippingQuoteToken && !!body.manualShipping && !!cleanAddr;
-  if ((shippingQuoteToken || manualShipping) && !offersShipping) {
+  const manualShipping = !digitalOnly && !atMeeting && !shippingQuoteToken && !!body.manualShipping && !!cleanAddr;
+  if (!atMeeting && (shippingQuoteToken || manualShipping) && !offersShipping) {
     return jsonResponse({ status: "error", message: country === "US" ? "This shop doesn't offer shipping — please choose another delivery option."
       : "Carrier shipping isn't available for this shop's region — please choose another delivery option." }, 400);
   }
@@ -11896,7 +11950,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     serverShippingMethod = "Digital delivery";
     cleanAddr = null;
   }
-  if (!digitalOnly && !shippingQuoteToken && !manualShipping) {
+  if (atMeeting) {
+    // Brought to the shop's delivery date: nothing to ship, no fee, and no address kept (the tax is the shop's own, as
+    // for pickup).
+    serverShippingMethod = ("At the " + deliveryLabel).slice(0, 100);
+    cleanAddr = null;
+  }
+  if (!digitalOnly && !atMeeting && !shippingQuoteToken && !manualShipping) {
     const wanted = body.deliveryOptionId == null ? "" : String(body.deliveryOptionId);
     const choices = delivery.filter(o => o.type !== "shipping");
     // No id = a page loaded before the list existed: it could only mean local pickup.
@@ -11912,7 +11972,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // kept: a made-up out-of-state address on a pickup order would otherwise drop the order's tax.
     cleanAddr = null;
   }
-  if (shippingQuoteToken && !digitalOnly) {
+  if (shippingQuoteToken && !digitalOnly && !atMeeting) {
     const q = await verifyQuote(env, shippingQuoteToken);
     if (!q.ok) return jsonResponse({ status: "error", message: q.reason }, 400);
     const cartKey = canonicalItems(items);
@@ -11951,19 +12011,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     dueDate = d < today ? today : d;
   }
-  // A shop's set delivery date (migrations/0131): one of the shop's own dates, still open by its order-by day. The order's
-  // due date becomes the day the work must be done by (the earlier of that and any "needed by" date).
-  let deliveryDate = "", deliveryLabel = "";
-  const deliveryDates = body.deliveryDate != null && body.deliveryDate !== "" && orgRow.deliveryDates ? normalizeDeliverySettings(orgRow.deliveryDates) : null;
-  if (deliveryDates) {
-    const d = String(body.deliveryDate), today = await localToday(env);
-    const open = isRealDay(d) && d > today && deliveryDatesBetween(deliveryDates, d, d).length === 1;
-    const orderBy = open ? deliveryOrderBy(deliveryDates, d) : "";
-    if (!open || (orderBy && today > orderBy)) {
-      return jsonResponse({ status: "error", message: "That delivery date is no longer open for orders. Refresh the page to see the next one." }, 400);
-    }
-    deliveryDate = d; deliveryLabel = deliveryDates.label;
-    const doneBy = deliveryWorkDoneBy(deliveryDates, d, (normalizeCapacitySettings(await getCapacitySettings(env.DB))).shipDays);
+  // The delivery date picked (above): the order's due date becomes the day the work must be done by (the earlier of that
+  // and any "needed by" date).
+  if (deliveryDate) {
+    const today = await localToday(env);
+    const doneBy = deliveryWorkDoneBy(shopDates, deliveryDate, (normalizeCapacitySettings(await getCapacitySettings(env.DB))).shipDays);
     const due = doneBy < today ? today : doneBy;
     if (!dueDate || due < dueDate) dueDate = due;
   }

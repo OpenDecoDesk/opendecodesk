@@ -54,7 +54,7 @@ const bizBack = (day, n) => { let d = day; while (n > 0) { d = addDays(d, -1); i
   r = await admin({ action: "updateOrg", orgId: "acme", ready: true, deliveryDates: { ...SETTINGS, label: "x".repeat(61) } });
   ok("a name over 60 characters is refused", r.status === 400 && /60 characters/.test(r.body.message));
   ok("…and nothing was saved", (await M.getOrgById(d1, "acme")).deliveryDates === null);
-  r = await admin({ action: "updateOrg", orgId: "acme", ready: true, deliveryDates: SETTINGS });
+  r = await admin({ action: "updateOrg", orgId: "acme", ready: true, showShipEstimate: true, deliveryDates: SETTINGS });
   const saved = (await M.getOrgById(d1, "acme")).deliveryDates;
   ok("good settings are saved, tidied", r.status === 200 && saved.mode === "dates" && saved.label === "meeting" && JSON.stringify(saved.extraDates) === JSON.stringify([CLOSED, OPEN]));
   const aud = d1.q("SELECT detail FROM audit_log WHERE action='org.updated' ORDER BY id DESC LIMIT 1")[0];
@@ -67,6 +67,9 @@ const bizBack = (day, n) => { let d = day; while (n > 0) { d = addDays(d, -1); i
   ok("…a setting that can't be saved says why instead", r.status === 200 && r.body.dates.length === 0 && /Add a pattern/.test(r.body.message));
 
   console.log("\n=== Ordering for a delivery date ===");
+  // Someone to do the work, so a cart can be planned (the plan is kept a short while, so this comes first).
+  d1._raw.exec("INSERT INTO capacity_resources (kind, name, createdAt) VALUES ('person', 'Pat', 't')");
+  d1._raw.exec(`UPDATE capacity_resources SET weekJson = '{"mon":480,"tue":480,"wed":480,"thu":480,"fri":480}'`);
   let seq = 0;
   const order = async (extra = {}) => { const orderId = "P-" + (++seq);
     const res = await post(shopOrigin("acme") + "/api/orders", Object.assign({ orderId, orgId: "acme", customerName: "Alex Sample", contact: "alex@example.com", paymentMethod: "Venmo",
@@ -88,8 +91,41 @@ const bizBack = (day, n) => { let d = day; while (n > 0) { d = addDays(d, -1); i
   o = await order({ deliveryDate: "soon" });
   ok("something that isn't a date is refused", o.r.status === 400);
   o = await order({});
+  ok("a shop that only delivers on its dates: no date asked for is refused, saying to pick one", o.r.status === 400 && o.r.body.code === "delivery_date_needed" && /meeting/.test(o.r.body.message));
+  await admin({ action: "updateOrg", orgId: "acme", ready: true, deliveryDates: { ...SETTINGS, allowShipping: true } });
+  o = await order({});
   ord = await M.getOrderById(d1, o.orderId);
-  ok("no delivery date asked for: an ordinary order", o.r.status === 200 && ord.deliveryDate === "" && !ord.dueDate);
+  ok("one whose customers may choose shipping instead: no delivery date asked for is an ordinary order", o.r.status === 200 && ord.deliveryDate === "" && !ord.dueDate);
+
+  console.log("\n=== At the meeting: no shipping ===");
+  await M.setOrgDeliveryOptions(d1, "acme", M.cleanDeliveryOptions([{ type: "custom", label: "Courier", fee: 10 }]).options);
+  const courier = (await M.getOrgById(d1, "acme")).deliveryOptions.find(x => x.type === "custom");
+  const backToPickup = async () => M.setOrgDeliveryOptions(d1, "acme", M.cleanDeliveryOptions([{ type: "pickup" }]).options);
+  o = await order({ deliveryDate: OPEN, deliveryOptionId: courier.id, shippingAddress: { name: "Alex Sample", line1: "1 Example St", city: "Springfield", state: "IL", zip: "62701" } });
+  ord = await M.getOrderById(d1, o.orderId);
+  ok("a meeting order in a shop whose only option has a fee: no fee, said as the meeting, no address kept", o.r.status === 200 && ord.shippingCost === 0 &&
+    ord.shippingMethod === "At the meeting" && !ord.shippingAddress && ord.total === 25);
+  o = await order({ deliveryOptionId: courier.id });
+  ord = await M.getOrderById(d1, o.orderId);
+  ok("…chosen to be shipped instead: the option's fee as before", o.r.status === 200 && ord.shippingCost === 10);
+  await backToPickup();
+
+  console.log("\n=== A date the work can't be ready for ===");
+  d1._raw.exec(`INSERT INTO vendors (id, name, forBlanks, createdAt, updatedAt, leadDays) VALUES (1,'Example Blanks Co',1,'t','t',60);
+    INSERT INTO blanks (id, name, vendor, createdAt, updatedAt) VALUES (1,'Example cap blank','Example Blanks Co','t','t');
+    INSERT INTO blank_sizes (blankId, color, size, quantity) VALUES (1,'','OSFA',0);
+    INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES ('acme','cap','','OSFA',1,'','OSFA');`);
+  o = await order({ deliveryDate: OPEN, items: [{ productId: "cap", size: "OSFA", qty: 50 }] });
+  ok("blanks 60 business days away: the meeting a month out is refused, saying so", o.r.status === 400 && o.r.body.code === "delivery_date_too_soon" && /can't be ready/.test(o.r.body.message));
+  d1._raw.exec("UPDATE blank_sizes SET quantity = 500");
+  o = await order({ deliveryDate: OPEN, items: [{ productId: "cap", size: "OSFA", qty: 50 }] });
+  ok("…with the blanks in stock it can be, and is taken", o.r.status === 200);
+  const tooFull = o;
+  d1._raw.exec("UPDATE products SET runMinutes = 60 WHERE productId = 'cap'");
+  o = await order({ deliveryDate: OPEN, items: Array.from({ length: 8 }, () => ({ productId: "cap", size: "OSFA", qty: 50 })) });
+  ok("a cart the schedule has no room for in the weeks it plans: refused, saying so", o.r.status === 400 && o.r.body.code === "delivery_date_too_soon" && /too full/.test(o.r.body.message));
+  d1._raw.exec("UPDATE products SET runMinutes = NULL WHERE productId = 'cap'");
+  o = tooFull;
 
   await admin({ action: "updateOrg", orgId: "acme", ready: true, deliveryDates: { mode: "ship" } });
   ok("Shipped on the form clears the dates", (await M.getOrderById(d1, o.orderId)) && (await M.getOrgById(d1, "acme")).deliveryDates === null);

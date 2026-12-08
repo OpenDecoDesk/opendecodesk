@@ -747,8 +747,21 @@ async function storefrontPart() {
     ok("the delivery date: “At the meeting: Mon, Jan 4”, the date in bold", lineText(s.d).startsWith("At the meeting: Mon, Jan 4") && lineOf(s.d).querySelector("b").textContent === "Mon, Jan 4");
     ok("…when to order by, and where a later order goes", /Order by Mon, Dec 21 to have it at this meeting\. Orders after that arrive at the Mon, Feb 1 meeting\./.test(lineText(s.d)));
     ok("…with the estimate note, and no ship date or choice", lineText(s.d).endsWith(NOTE) && !/Soonest ship date/.test(lineText(s.d)) && !lineOf(s.d).querySelector("input"));
+    ok("…and the cart's Delivery says so", !!s.d.querySelector(".shipping-meeting") && /At the meeting, Mon, Jan 4 — no shipping to pay/.test(s.d.querySelector(".shipping-meeting").textContent));
     const order = await placeOrder(s);
     ok("the order asks for that delivery date", !!order && order.body.deliveryDate === "2027-01-04");
+    ok("…brought to the meeting: no shipping, no address, no delivery option, said as the meeting", !!order && order.body.shippingCost === 0 &&
+      order.body.shippingAddress === null && order.body.deliveryOptionId === null && order.body.shippingQuoteToken === null && order.body.shippingMethod === "At the meeting");
+    s.dom.window.close();
+  }
+  {
+    const s = await shop(catalogOf({ shipEstimate: true, deliveryDates: true, deliveryDatesOnly: true }));
+    s.est.queue.push({ body: { ok: false } });
+    add(s.d, "cap");
+    await pause(900);
+    const order = await placeOrder(s);
+    ok("a shop that only delivers on its dates, with no date for this cart: no order is sent, and the shopper is told why",
+      !order && /No delivery date is open for this order/.test(s.d.body.textContent));
     s.dom.window.close();
   }
   {

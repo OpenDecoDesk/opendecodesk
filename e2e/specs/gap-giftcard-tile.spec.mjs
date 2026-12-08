@@ -264,7 +264,9 @@ test("The shop's Gift card tile: first in the one Products section, the price ra
   expect(cart.length).toBe(1);
   expect(JSON.stringify(cart)).not.toMatch(/gift/i);
   await expect(cp.locator("#ticketPanel")).toContainText("Club Tee");
-  await expect(cp.locator("#ticketPanel")).not.toContainText("Gift card");
+  // The cart's lines (not its gift card number box, which is headed "Gift card"): just the tee.
+  await expect(cp.locator("#ticketPanel .cart-line")).toHaveCount(1);
+  await expect(cp.locator("#ticketPanel .cart-line")).not.toContainText("Gift card");
   // The tile still opens the form with a cart, and the cart is unchanged after.
   await tileBtn.click();
   await expect(formHeading).toBeVisible();

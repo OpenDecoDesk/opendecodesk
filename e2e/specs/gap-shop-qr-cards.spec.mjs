@@ -1,7 +1,7 @@
 // The shop QR cards (Manage catalog → Print shop QR cards…, public/admin.js showShopQrCards_ / printShopQrCards_):
 // the prompt lists the live shops only, each with a count of cards; Print opens business-card-sized cards (3.5" × 2")
 // ten to a letter sheet, the shops mixed in the order listed, each with the shop's name, "by" the business,
-// "Scan to reorder", a QR code, the shop's full web address and the business's Support email, and a faint dotted line
+// "Scan to order from our custom website", a QR code, the shop's full web address and the business's Support email, and a faint dotted line
 // along its edge. The print pop-up is caught (window.open is replaced before the page loads) so what would be
 // printed can be read; nothing is sent to a printer.
 // The shops are made with the owner's API (unique names); the cards are printed through the page.
@@ -55,10 +55,10 @@ test("Print shop QR cards: pick live shops and how many of each, and get busines
   expect(got.dotted).toBe(true);
   expect(got.names).toEqual([...Array(3).fill(a.name), ...Array(9).fill(b.name)]);
   expect(got.by.every(x => x === "by " + got.biz)).toBe(true);
-  expect(got.scan.every(x => x === "Scan to reorder")).toBe(true);
+  expect(got.scan.every(x => x === "Scan to order from our custom website")).toBe(true);
   expect(got.urls).toEqual([...Array(3).fill("https://" + a.subdomain + ".localhost"), ...Array(9).fill("https://" + b.subdomain + ".localhost")]);
   expect(got.emails.every(x => x === (got.support || null))).toBe(true);
   expect(got.qr).toBe(true);
   expect(got.body).not.toContain(off.name);
-  expect(got.body).not.toMatch(/\border\b/i);
+  expect(got.body.split("Scan to order from our custom website").join("")).not.toMatch(/\border\b/i);
 });

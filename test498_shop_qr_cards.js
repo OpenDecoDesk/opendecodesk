@@ -13,7 +13,7 @@ const roles = require("./testlib/roles");
 //   2. The prompt lists only the live shops, each with a count; the total and sheets follow the counts; Print waits for
 //      a card; too many is refused; a half or a negative count isn't a card.
 //   3. The sheets: letter size, two across and five down, cards 3.5" × 2", the shops mixed in the order listed.
-//   4. Each card: the shop's name, "by" the business, "Scan to reorder", a QR code, the full web address, the email —
+//   4. Each card: the shop's name, "by" the business, "Scan to order from our custom website", a QR code, the full web address, the email —
 //      and a faint dotted line along every card's edge. No customer or order.
 //   5. Each shop's QR code holds its own web address, drawn on the page (no other site asked).
 //   6. No Support email: no email line. A name with markup is shown as text.
@@ -133,12 +133,12 @@ const SHOPS = [
   const c0 = cards[0], c3 = cards[3];
   ok("the shop's name", t(c0, ".qc-name") === "Example Club");
   ok("\"by\" the business, as on the label", t(c0, ".qc-by") === "by Example Embroidery Co");
-  ok("\"Scan to reorder\", as on the label", t(c0, ".qc-scan") === "Scan to reorder");
+  ok("\"Scan to order from our custom website\" on the card", t(c0, ".qc-scan") === "Scan to order from our custom website");
   ok("the full web address", t(c0, ".qc-url") === "https://club404.example.com" && t(c3, ".qc-url") === "https://team7.example.com");
   ok("the business's email (Global settings → Support email)", t(c0, ".qc-email") === "hello@example.com");
   ok("bigger than the label's: the QR code 1.1\" (the label's is 0.75\")", /\.qc-qr\{[^}]*width:1\.1in;height:1\.1in;/.test(html) && !!c0.querySelector(".qc-qr svg"));
   ok("a faint dotted cut line along every card's edge", /\.qc\{[^}]*border-right:1px dotted #b8b8b8;border-bottom:1px dotted #b8b8b8;/.test(html) && /\.qc:nth-child\(odd\)\{border-left:1px dotted/.test(html) && /\.qc:nth-child\(-n\+2\)\{border-top:1px dotted/.test(html));
-  ok("no customer, order number or items", !doc.querySelector(".bl-customer, .bl-orderid, .bl-items") && !/\border\b/i.test(doc.body.textContent));
+  ok("no customer, order number or items", !doc.querySelector(".bl-customer, .bl-orderid, .bl-items") && !/\border\b/i.test(doc.body.textContent.split("Scan to order from our custom website").join("")));
 
   console.log("\n=== 5. Each shop's QR code ===");
   const pathOf = (s) => (String(s).match(/ d="([^"]+)"/) || [])[1];

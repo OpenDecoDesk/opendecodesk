@@ -1619,7 +1619,7 @@ reorder of.
 pick, ten to a letter sheet (8.5" × 11", two across and five down). A prompt lists only the **live** shops
 (open for orders), each with a number of cards, so one sheet can mix shops; it shows the total and the
 sheets as you type. Each card has what a branded label's top half has, only bigger — the shop's name, "by"
-your business, **Scan to reorder** and a QR code to the shop's page — plus the shop's full web address and
+your business, **Scan to order from our custom website** and a QR code to the shop's page — plus the shop's full web address and
 your email (Global settings → Business → Support email; left off when that's blank). There's no customer or
 order on it. A faint dotted line runs along every card's edge to cut by. At most 100 cards of a shop, and
 300 in one go; print the rest in a second go. The QR codes are drawn by the app itself, not by another

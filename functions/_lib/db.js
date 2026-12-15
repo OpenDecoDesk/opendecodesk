@@ -15422,7 +15422,9 @@ function manufacturedPrereq_(o) {
   if (!needsApproval && needsDigitizing && !o.digitizingCompleteAt) return [false, "digitizing isn't complete yet"];
   // The customer's own garments (migrations/0121) must be checked in first, like a blank.
   if (o.ownGarments && Number(o.ownGarments.waiting) > 0) return [false, "the customer's garments haven't been checked in yet"];
-  return [o.needsBlanks === false || !!o.blankReceivedAt, "the blank hasn't been received yet"];
+  // With no blank to wait for, payment is checked here: a received blank was only ordered once the order was cleared.
+  if (o.needsBlanks === false) return [workCleared(o), "the order isn't paid yet"];
+  return [!!o.blankReceivedAt, "the blank hasn't been received yet"];
 }
 
 // ---- When things happened (2026-10) -------------------------------------------------------------------------

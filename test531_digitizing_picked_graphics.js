@@ -9,7 +9,7 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src
   .replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "")
   .replace(/export (async function|function|const)/g, "$1");
-const lib = new Function(strip(read("functions/_lib/db.js")) + "\nreturn { insertOrder, getOrderById, createProduct };")();
+const lib = new Function(strip(read("functions/_lib/db.js")) + "\nreturn { insertOrder, getOrderById, createProduct, stagePrereqError };")();
 const ok = (label, cond) => console.log(label + ":", !!cond);
 
 (async () => {
@@ -41,4 +41,12 @@ const ok = (label, cond) => console.log(label + ":", !!cond);
   ok("…the reorder QR alone isn't a pick", await needs("bare", [{ location: "reorderqr", kind: "transfer", auto: true }]) === true);
   ok("a typed-in name still needs digitizing", await needs("logo", [pick("chest", "embroidery", 7)], { personalized: true, persName: "SAM" }) === true &&
     await needs("plain", null, { personalized: true, persName: "SAM" }) === true);
+
+  // With neither a blank nor digitizing to wait for, payment is what holds Mark made.
+  await lib.createProduct(d1, "club", { productId: "own", type: "shirt", name: "own", pricingMode: "flat", flatPrice: 20, visible: true, noDesignNeeded: true, noBlankNeeded: true });
+  await lib.insertOrder(d1, { orderId: "U-1", orgId: "club", customerName: "Pat Example", contact: "pat@example.com", placedAt: "2026-05-01T12:00:00.000Z" },
+    [{ productId: "own", name: "own", type: "shirt", size: "M", qty: 1, unitPrice: 20 }]);
+  const unpaid = await lib.getOrderById(d1, "U-1");
+  ok("an unpaid order with no blank and no design can't be marked made", lib.stagePrereqError(unpaid, "manufactured") === "the order isn't paid yet");
+  ok("…and can once it's paid", lib.stagePrereqError({ ...unpaid, paid: true }, "manufactured") === "");
 })().catch((e) => { console.log("crashed: " + (e && e.stack || e) + ":", false); process.exit(1); });

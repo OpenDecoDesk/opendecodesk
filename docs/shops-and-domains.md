@@ -476,6 +476,29 @@ was made, a sheet received), its correction is refused and the row is marked: co
 Corrections are audited as "Blank / Transfer stock count corrected". Writing off and correcting need
 full access to Blanks or Transfers, like a plain write-off.
 
+## Stand-in blanks: one listing, different garments
+
+Some things you sell by description — a "black dress shirt" — and fill with whatever fits: a different maker each
+time, or a few pieces you could only buy once. Keep the product linked to one general blank, and record the real
+garment on the order.
+
+1. On Blanks, open the general blank's ⋯ menu and choose **Add stand-in**. It starts with the same colors and sizes
+   and nothing in stock. (Any blank can also be set as a stand-in with **Stands in for** on its Edit window, where you can tick several general
+   blanks if the garment fills more than one.)
+2. Receive the garments under the stand-in, as for any blank.
+3. On the order's line, choose **Choose garment** and pick it. **Change garment** swaps it or goes back to the
+   product's blank.
+
+The pick then counts for stock and cost, the blank's history, Blanks to order, Blanks from stock and Run order.
+Prices and the product's blank link don't change. For a one-off with no stand-in, the order's ⋯ menu offers Choose
+garment with any blank.
+
+- Blanks to order shows "3 free in …" under a general blank when a stand-in has that size. Nothing is assigned until
+  you pick it.
+- One garment per line: to fill a quantity from two garments, put them on two lines.
+- The garment can't be changed once a piece of the line has been made.
+- One level only: a stand-in can't have stand-ins of its own.
+
 ## Blanks from vendors, and their prices
 
 **Vendor prices** are kept apart from what your stock cost. On a blank's form each color and size has a

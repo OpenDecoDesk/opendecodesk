@@ -1797,6 +1797,42 @@ async function hasFromStockColumn_(db) {
   try { await db.prepare("SELECT fromStock FROM order_items LIMIT 0").all(); _hasFromStockColumn.add(db); return true; }
   catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
 }
+// order_items.blankPick* (migrations/0134) and blank_stand_ins (migrations/0135) — only a "yes" is remembered, like the checks here.
+const _hasStandInColumns = new WeakSet();
+async function hasStandInColumns_(db) {
+  if (_hasStandInColumns.has(db)) return true;
+  try {
+    await db.prepare("SELECT o.blankPickId, o.blankPickColor, o.blankPickSize, s.generalBlankId FROM order_items o, blank_stand_ins s LIMIT 0").all();
+    _hasStandInColumns.add(db); return true;
+  } catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
+}
+// Which blank an order line uses: the garment picked for the line (migrations/0134) wins, else its product's link.
+// Every per-line lookup goes through this (lineBlank_) or its SQL twin (lineBlankSql_), so stock, cost, what to buy and
+// the work lists always agree. Lookups about a LISTING (pricing, MAP, weights) stay on the link.
+function lineBlank_(line, link) {
+  return line && line.blankPickId != null
+    ? { blankId: Number(line.blankPickId), blankColor: line.blankPickColor || "", blankSize: line.blankPickSize || "" }
+    : (link || null);
+}
+// SQL over an order line (alias `a`) and its joined product_blank_links row (alias `l`): the columns to select for
+// lineBlank_, the line's effective blank id / color / size, and "this line has a picked garment". Before the migration,
+// plain link columns and a constant "no".
+async function lineBlankSql_(db) {
+  const on = await hasStandInColumns_(db);
+  return {
+    cols: (a) => on ? `${a}.blankPickId, ${a}.blankPickColor, ${a}.blankPickSize` : "NULL AS blankPickId, '' AS blankPickColor, '' AS blankPickSize",
+    id: (a, l) => on ? `COALESCE(${a}.blankPickId, ${l}.blankId)` : `${l}.blankId`,
+    color: (a, l) => on ? `(CASE WHEN ${a}.blankPickId IS NULL THEN ${l}.blankColor ELSE ${a}.blankPickColor END)` : `${l}.blankColor`,
+    size: (a, l) => on ? `(CASE WHEN ${a}.blankPickId IS NULL THEN ${l}.blankSize ELSE ${a}.blankPickSize END)` : `${l}.blankSize`,
+    picked: (a) => on ? `(${a}.blankPickId IS NOT NULL)` : "(0)",
+    // For the order screens: the picked garment's name, and whether the line's linked blank has stand-ins.
+    order: (a) => on ? `, (SELECT pb.name FROM blanks pb WHERE pb.id = ${a}.blankPickId) AS blankPickName,
+      EXISTS (SELECT 1 FROM product_blank_links sl JOIN blank_stand_ins si ON si.generalBlankId = sl.blankId
+        JOIN blanks sb ON sb.id = si.blankId AND sb.archivedAt IS NULL
+        WHERE sl.orgId = ${a}.orgId AND sl.productId = ${a}.productId AND sl.productSize = ${a}.size
+          AND sl.productColor = (CASE WHEN ${a}.configJson LIKE '{%' THEN COALESCE(json_extract(${a}.configJson,'$.garmentColor'),'') ELSE '' END)) AS hasStandIns` : "",
+  };
+}
 // SQL for "this line (alias) is filled from finished stock", or a constant "no" before the migration.
 async function fromStockLine_(db) {
   return (await hasFromStockColumn_(db)) ? (alias) => `COALESCE(${alias}.fromStock, 0) = 1` : () => "0";
@@ -2357,7 +2393,7 @@ export function brandReviewsForLines_(ctx, lines) {
   const byOrder = new Map();
   for (const ln of lines || []) {
     if (ln.cancelDate || !ln.productId) continue;
-    const blankId = ctx.linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001"));
+    const blankId = ln.blankPickId != null ? Number(ln.blankPickId) : ctx.linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001"));
     const b = blankId ? ctx.blankAt.get(blankId) : null;
     const rule = b ? brandRuleFor_(ctx.rules, b.brand) : null;
     if (!rule || !rule.largeNeedsApproval) continue;
@@ -5907,6 +5943,12 @@ function normBlankImage_(x) {
   return url ? { url, locationId: null } : null;
 }
 
+// The general blanks a blank stands in for, from a row read with generalIdsSql_.
+const generalIds_ = (row) => row && row.generalIds != null ? String(row.generalIds).split(",").map(Number).sort((a, b) => a - b) : [];
+// The column to add to "SELECT … FROM blanks" for generalIds_ (nothing before the migration).
+const GENERAL_IDS_SQL = ", (SELECT GROUP_CONCAT(si.generalBlankId) FROM blank_stand_ins si WHERE si.blankId = blanks.id) AS generalIds";
+const generalIdsSql_ = async (db) => (await hasStandInColumns_(db)) ? GENERAL_IDS_SQL : "";
+
 function parseBlank_(row, sizeRows, colorRows, needleTypeNames) {
   const needleTypeId = row.needleTypeId == null ? null : Number(row.needleTypeId);
   const sizes = (sizeRows || []).map(s => ({
@@ -5947,6 +5989,7 @@ function parseBlank_(row, sizeRows, colorRows, needleTypeNames) {
     // migrations/0104 — retired: off the Blanks screen, product linking and vendor matching unless asked for. Its
     // stock, history and reports are unchanged. "" = in use.
     archivedAt:  row.archivedAt  || "",
+    standsInForIds: generalIds_(row),   // migrations/0135 — the general blanks it fills
     createdAt:   row.createdAt   || "",
     updatedAt:   row.updatedAt   || "",
     colors,
@@ -5999,13 +6042,16 @@ export async function removeBlankColorImages(db, blankId, removals) {
 // screens leave the archived ones out of their pickers.
 export async function getAllBlanks(db, { includeArchived = false } = {}) {
   let blankRows;
-  try {
-    ({ results: blankRows } = await db.prepare(
-      `SELECT * FROM blanks${includeArchived ? "" : " WHERE archivedAt IS NULL"} ORDER BY productType, brand, name, color`
-    ).all());
-  } catch (e) {
-    if (!/no such column/i.test(String(e && e.message))) throw e;   // before migrations/0104: nothing is archived
-    ({ results: blankRows } = await db.prepare("SELECT * FROM blanks ORDER BY productType, brand, name, color").all());
+  // With the general blanks each stands in for (migrations/0135). No column check first: the stock count's answer
+  // includes this list and has a fixed budget of queries. An older database falls back on the error.
+  const where = includeArchived ? "" : " WHERE archivedAt IS NULL";
+  for (const [generals, only] of [[GENERAL_IDS_SQL, where], ["", where], ["", ""]]) {   // the last: before migrations/0104
+    try {
+      ({ results: blankRows } = await db.prepare(`SELECT *${generals} FROM blanks${only} ORDER BY productType, brand, name, color`).all());
+      break;
+    } catch (e) {
+      if (!/no such (column|table)/i.test(String(e && e.message))) throw e;
+    }
   }
   if (!blankRows.length) return [];
   const [{ results: sizeRows }, { results: colorRows }, needleTypes] = await Promise.all([
@@ -6829,6 +6875,7 @@ export async function createBlank(db, fields, sizes, opts = {}) {
     now, now
   ).run();
   const id = Number(result.meta.last_row_id);
+  await setBlankStandsIn_(db, id, fields);
   await setBlankNeedleType_(db, id, fields);
   await setBlankForTesting_(db, id, fields);
   await setBlankContent_(db, id, fields);
@@ -6855,6 +6902,7 @@ export async function updateBlank(db, id, fields, sizes, opts = {}) {
     String(fields.notes       || "").slice(0, 500),
     now, Number(id)
   ).run();
+  await setBlankStandsIn_(db, Number(id), fields);
   await setBlankNeedleType_(db, Number(id), fields);
   await setBlankForTesting_(db, Number(id), fields);
   await setBlankContent_(db, Number(id), fields);
@@ -6888,6 +6936,35 @@ export async function addBlankSizes(db, blankId, list) {
   return res.slice(-want.length).reduce((n, r) => n + (tookRow_(r) ? 1 : 0), 0);
 }
 
+
+// Which general blanks this one stands in for (migrations/0135). Written only when the caller sends the list. One
+// level only: a general one must not itself be a stand-in, and a blank that has stand-ins can't become one.
+const wantedGenerals_ = (v) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter(Boolean))];
+export async function blankStandsInProblem_(db, id, standsInForIds) {
+  const to = wantedGenerals_(standsInForIds);
+  if (!to.length) return "";
+  if (!(await hasStandInColumns_(db))) return "Stand-in blanks need the latest database update.";
+  if (to.includes(Number(id))) return "A blank can't stand in for itself.";
+  for (const g of to) {
+    const general = await db.prepare("SELECT (SELECT COUNT(*) FROM blank_stand_ins WHERE blankId = blanks.id) AS stands FROM blanks WHERE id = ?").bind(g).first();
+    if (!general) return "That blank wasn't found.";
+    if (Number(general.stands)) return "That blank stands in for another one — choose the general blank instead.";
+  }
+  if (id && await db.prepare("SELECT 1 AS x FROM blank_stand_ins WHERE generalBlankId = ? LIMIT 1").bind(Number(id)).first())
+    return "Other blanks stand in for this one, so it can't stand in for another.";
+  return "";
+}
+async function setBlankStandsIn_(db, id, fields) {
+  if (!fields || fields.standsInForIds === undefined) return;
+  const to = wantedGenerals_(fields.standsInForIds);
+  if (!to.length && !(await hasStandInColumns_(db))) return;
+  const problem = await blankStandsInProblem_(db, id, to);
+  if (problem) throw pricingError_(problem);
+  await db.batch([
+    db.prepare("DELETE FROM blank_stand_ins WHERE blankId = ?").bind(Number(id)),
+    ...to.map(g => db.prepare("INSERT INTO blank_stand_ins (blankId, generalBlankId) VALUES (?, ?)").bind(Number(id), g)),
+  ]);
+}
 
 // For testing / shop use (migrations/0060). Written only when the caller sends it, like the needle type.
 async function setBlankForTesting_(db, id, fields) {
@@ -6924,7 +7001,12 @@ export async function setBlankArchived(db, id, archived) {
 }
 
 export async function deleteBlank(db, id) {
+  const standIn = (await hasStandInColumns_(db)) ? [
+    db.prepare("DELETE FROM blank_stand_ins WHERE blankId = ?1 OR generalBlankId = ?1").bind(Number(id)),
+    db.prepare("UPDATE order_items SET blankPickId = NULL, blankPickColor = '', blankPickSize = '' WHERE blankPickId = ?").bind(Number(id)),
+  ] : [];
   await db.batch([
+    ...standIn,
     db.prepare("DELETE FROM product_blank_links WHERE blankId=?").bind(Number(id)),
     db.prepare("DELETE FROM blank_sizes WHERE blankId=?").bind(Number(id)),
     db.prepare("DELETE FROM blank_colors WHERE blankId=?").bind(Number(id)),
@@ -6957,6 +7039,19 @@ export async function mergeBlanks(db, { targetId, sourceIds }) {
       have.add(c.color || "");
     }
     await db.prepare("UPDATE OR IGNORE product_blank_links SET blankId=? WHERE blankId=?").bind(target, src).run();
+    if (await hasStandInColumns_(db)) {
+      // Picked garments and stand-ins (migrations/0134, 0135) follow the target. One level only: the source's
+      // stand-ins go to whatever the target itself stands in for, when it does.
+      await db.prepare("UPDATE order_items SET blankPickId = ? WHERE blankPickId = ?").bind(target, src).run();
+      await db.prepare("DELETE FROM blank_stand_ins WHERE (blankId = ?1 AND generalBlankId = ?2) OR (blankId = ?2 AND generalBlankId = ?1)").bind(target, src).run();
+      // The target takes over what the source stood in for, unless other blanks stand in for the target.
+      await db.prepare(`INSERT OR IGNORE INTO blank_stand_ins (blankId, generalBlankId) SELECT ?1, generalBlankId FROM blank_stand_ins
+        WHERE blankId = ?2 AND NOT EXISTS (SELECT 1 FROM blank_stand_ins WHERE generalBlankId = ?1)`).bind(target, src).run();
+      await db.prepare(`INSERT OR IGNORE INTO blank_stand_ins (blankId, generalBlankId)
+        SELECT s.blankId, COALESCE(t.generalBlankId, ?1) FROM blank_stand_ins s LEFT JOIN blank_stand_ins t ON t.blankId = ?1
+        WHERE s.generalBlankId = ?2 AND s.blankId <> COALESCE(t.generalBlankId, ?1)`).bind(target, src).run();
+      await db.prepare("DELETE FROM blank_stand_ins WHERE blankId = ?1 OR generalBlankId = ?1").bind(src).run();
+    }
     // Reorder points (migrations/0074) move to the target's same color + size — the larger one wins.
     await db.prepare(`INSERT INTO blank_sizes (blankId, color, size, purchasePriceCents, quantity, reorderPoint)
       SELECT ?, color, size, 0, 0, reorderPoint FROM blank_sizes WHERE blankId=? AND reorderPoint IS NOT NULL
@@ -7816,7 +7911,8 @@ const NEEDS_DESIGN_APPROVAL_SQL_ = `(${featureOnSql_("designVerification")} AND 
 
 // Digitizing is needed when the order has free-form personalization text (the typed name has to be
 // digitized), or some active line's product has no design linked (products.designId), or a line has
-// no product at all (a custom local-sale line) — except a gift card sold online (GIFT_CARD_PRODUCT_ID), which has no
+// no product at all (a custom local-sale line) — unless nothing on that line is left to digitize (stillToDigitizeSql_),
+// and except a gift card sold online (GIFT_CARD_PRODUCT_ID), which has no
 // product row and nothing to stitch, like a digital line. Only when every product already has a design AND
 // nothing is typed in is the "digitizing complete" step skipped. Feeds order.needsDigitizing,
 // stagePrereqError and getProductionQueue.
@@ -7834,6 +7930,19 @@ const customEmbroideryLineSql_ = (a) => `(${a}.configJson LIKE '%"custom":true%'
     WHERE json_extract(cj.value, '$.custom') = 1 AND json_extract(cj.value, '$.kind') = 'embroidery'))`;
 const CUSTOM_EMBROIDERY_SQL_ = `EXISTS (SELECT 1 FROM order_items cx WHERE cx.orderId = o.orderId AND cx.cancelDate IS NULL AND ${customEmbroideryLineSql_("cx")})`;
 
+// A line whose product has no design of its own can still have nothing to digitize: the graphics picked on the line
+// already have their designs (or are all printed), or the product is ticked "No embroidery design needed". Still to
+// digitize: an embroidery pick with no design, and any personalized line. `a` is the order_items alias, `p` its product.
+const stillToDigitizeSql_ = (a, p) => {
+  const picks = `json_each(CASE WHEN json_valid(${a}.configJson) THEN ${a}.configJson ELSE '{}' END, '$.locations') dj`;
+  const is = (key) => `COALESCE(json_extract(dj.value, '$.${key}'), 0) = 1`;
+  return `(${a}.personalized = 1
+    OR EXISTS (SELECT 1 FROM ${picks} WHERE json_extract(dj.value, '$.kind') = 'embroidery' AND NOT ${is("custom")}
+      AND COALESCE(json_extract(dj.value, '$.designId'), 0) = 0)
+    OR NOT (COALESCE(${p}.noDesignNeeded, 0) = 1 OR EXISTS (SELECT 1 FROM ${picks}
+      WHERE NOT ${is("auto")} AND NOT ${is("fixed")} AND COALESCE(json_extract(dj.value, '$.location'), '') <> 'reorderqr')))`;
+};
+
 // The approval and digitizing expressions for THIS database. A line's copy of its options
 // (order_items.configJson) arrived in migrations/0036; an older database gets the expressions without
 // the custom-design part. Checked once per database (orderItemsHasConfigCol_).
@@ -7849,19 +7958,19 @@ async function stageSql_(db) {
   if (!(await orderItemsHasConfigCol_(db))) return { approval: skipStock(NEEDS_DESIGN_APPROVAL_SQL_), digitizing: skipStock(NEEDS_DIGITIZING_SQL_) };
   return {
     approval: `(${featureOnSql_("designVerification")} AND (${skipStock(FREE_FORM_TEXT_SQL_)} OR ${CUSTOM_EMBROIDERY_SQL_}))`,
-    digitizing: `(${skipStock(NEEDS_DIGITIZING_SQL_)} OR (${featureOnSql_("production")} AND ${CUSTOM_EMBROIDERY_SQL_}))`,
+    digitizing: `(${skipStock(NEEDS_DIGITIZING_SQL_).replace("pdx.designId IS NULL", `pdx.designId IS NULL AND ${stillToDigitizeSql_("dx", "pdx")}`)} OR (${featureOnSql_("production")} AND ${CUSTOM_EMBROIDERY_SQL_}))`,
   };
 }
 
 export async function getProductionQueue(db) {
   const stage = await stageSql_(db);
-  const nb = await noBlankLine_(db), fs = await fromStockLine_(db), dg = await digitalLine_(db), cleared = await workClearedSql_(db), og = await ownGarmentSql_(db);
+  const nb = await noBlankLine_(db), fs = await fromStockLine_(db), dg = await digitalLine_(db), cleared = await workClearedSql_(db), og = await ownGarmentSql_(db), lb = await lineBlankSql_(db);
   const { results } = await db.prepare(`
     SELECT oi.id AS itemId, oi.orderId, oi.orgId, o.customerName, o.placedAt, o.dueDate, oi.qty,
            COALESCE(oi.manufacturedQty,0) AS manufacturedQty, oi.productId,
            oi.name AS itemName, oi.size AS itemSize, oi.configJson, oi.transfersAppliedAt,
            org.name AS orgName,
-           pbl.blankId, pbl.blankColor, pbl.blankSize,
+           ${lb.id("oi", "pbl")} AS blankId, ${lb.color("oi", "pbl")} AS blankColor, ${lb.size("oi", "pbl")} AS blankSize,
            b.name AS blankName, b.brand AS blankBrand, b.productType AS blankProductType,
            p.designId, d.name AS designName, d.stabilizer, d.hoopId, h.name AS hoopName,
            dv.threadColorsJson, dv.machineFileKey, dv.machineFileName,
@@ -7873,7 +7982,7 @@ export async function getProductionQueue(db) {
     LEFT JOIN product_blank_links pbl ON pbl.orgId = oi.orgId AND pbl.productId = oi.productId
            AND pbl.productColor = (CASE WHEN oi.configJson LIKE '{%' THEN COALESCE(json_extract(oi.configJson,'$.garmentColor'),'') ELSE '' END)
            AND pbl.productSize = oi.size
-    LEFT JOIN blanks b ON b.id = pbl.blankId
+    LEFT JOIN blanks b ON b.id = ${lb.id("oi", "pbl")}
     LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
     LEFT JOIN designs d ON d.id = p.designId
     LEFT JOIN hoops h ON h.id = d.hoopId
@@ -8760,9 +8869,11 @@ async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
   const id = Number(item.id);
   const productColor = String(item.color || "");
   const stillAt = "(SELECT COALESCE(manufacturedQty,0) FROM order_items WHERE id = ? AND cancelDate IS NULL) = ?";
-  const link = await db.prepare(
+  const picked = (await hasStandInColumns_(db))
+    ? await db.prepare("SELECT blankPickId, blankPickColor, blankPickSize FROM order_items WHERE id = ?").bind(id).first() : null;
+  const link = lineBlank_(picked, await db.prepare(
     "SELECT blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ? AND productId = ? AND productColor = ? AND productSize = ?"
-  ).bind(item.orgId, item.productId, productColor, item.size).first();
+  ).bind(item.orgId, item.productId, productColor, item.size).first());
   const stmts = [];
   // A line filled from finished stock (migrations/0060) is PULLED instead: the pieces leave finished stock
   // at its average cost — that's the line's cost of goods — and no blank is used.
@@ -8847,6 +8958,7 @@ async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
 // config.garmentColor, else '' (a classic single-color product). Used to resolve the color-aware
 // product_blank_links row (migrations/0037).
 export const itemColorOf_ = (row) => itemColor_(row);   // for supplierOrders.js
+export const lineBlankIdOf_ = (row, linkedId) => row && row.blankPickId != null ? Number(row.blankPickId) : linkedId;   // for supplierOrders.js
 function itemColor_(row) {
   const cfg = tryParse_(row.configJson, null);
   return cfg && cfg.garmentColor ? String(cfg.garmentColor) : "";
@@ -9572,19 +9684,19 @@ export async function getRunReportByDesign(db, { from, to, before = null } = {})
 // preview and for the apply, so what you approve is what gets written.
 export async function planBlankCatchUp(db) {
   const fs = await fromStockLine_(db);   // a line filled from finished stock used no blank of its own (0060)
-  const og = await ownGarmentSql_(db);   // nor did one on the customer's own garment (0121)
+  const og = await ownGarmentSql_(db), lb = await lineBlankSql_(db);   // nor did one on the customer's own garment (0121)
   // The link is resolved by the item's color too (migrations/0037): a configurable line's
   // config.garmentColor, else '' for a classic product.
   const ITEM_COLOR_SQL = "(CASE WHEN i.configJson LIKE '{%' THEN COALESCE(json_extract(i.configJson,'$.garmentColor'),'') ELSE '' END)";
   const { results: cands } = await db.prepare(
     `SELECT i.id AS itemId, i.orderId, i.orgId, i.name, i.size, i.qty, i.cogsCents, i.cogsSource,
-            l.blankId, l.blankColor, l.blankSize, o.customerName,
+            ${lb.id("i", "l")} AS blankId, ${lb.color("i", "l")} AS blankColor, ${lb.size("i", "l")} AS blankSize, o.customerName,
             COALESCE(o.manufacturedAt, o.shippedAt, o.deliveredAt) AS useDate
      FROM order_items i
      JOIN orders o ON o.orderId = i.orderId
-     JOIN product_blank_links l ON l.orgId = i.orgId AND l.productId = i.productId
+     LEFT JOIN product_blank_links l ON l.orgId = i.orgId AND l.productId = i.productId
             AND l.productColor = ${ITEM_COLOR_SQL} AND l.productSize = i.size
-     WHERE i.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
+     WHERE ${lb.id("i", "l")} IS NOT NULL AND i.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
        AND COALESCE(o.manufacturedAt, o.shippedAt, o.deliveredAt) IS NOT NULL
        AND (i.cogsCents IS NULL OR i.cogsSource = 'estimate') AND NOT ${fs("i")} AND NOT ${og.own("i")}
      ORDER BY useDate, i.id`).all();
@@ -10092,7 +10204,7 @@ export async function getCogsReport(db, dateFrom, dateTo, { basis } = {}) {
     `SELECT i.orderId, i.name, i.size, i.qty, i.productId, o.orgId,
             EXISTS (SELECT 1 FROM product_blank_links l WHERE l.orgId = i.orgId AND l.productId = i.productId
                       AND l.productColor = (CASE WHEN i.configJson LIKE '{%' THEN COALESCE(json_extract(i.configJson,'$.garmentColor'),'') ELSE '' END)
-                      AND l.productSize = i.size) AS linkedNow
+                      AND l.productSize = i.size) OR ${(await lineBlankSql_(db)).picked("i")} AS linkedNow
      FROM order_items i JOIN orders o ON o.orderId = i.orderId
      WHERE ${sale} >= ? AND ${sale} <= ? AND o.manufacturedAt IS NOT NULL AND i.cancelDate IS NULL AND i.cogsCents IS NULL
        AND +o.isTest = 0 AND +o.voidedAt IS NULL AND NOT ${nb("i")} ORDER BY ${sale}`
@@ -10924,13 +11036,14 @@ function resolveReorderQr_(productReorderQr, orgDefault) {
 //     embroidery is done, until the order ships. `embroideryDone` says where the other half is.
 export async function getTransferQueue(db) {
   const nb = await noBlankLine_(db), fs = await fromStockLine_(db), cleared = await workClearedSql_(db), og = await ownGarmentSql_(db);
+  const lb = await lineBlankSql_(db);
   const { results } = await db.prepare(
     `SELECT i.id AS itemId, i.orderId, i.orgId, i.name AS itemName, i.size AS itemSize, i.qty, i.configJson,
             COALESCE(i.manufacturedQty,0) AS manufacturedQty, i.transfersAppliedAt, o.manufacturedAt AS orderMadeAt,
             i.transferReceivedAt, COALESCE(i.blankReceivedAt, o.blankReceivedAt) AS blankReceivedAt, ${nb("i")} AS noBlank,
             ${og.own("i")} AS ownGarment, ${og.waiting("i")} AS ownWaiting,
             org.name AS orgName, o.customerName, o.dueDate, o.placedAt,
-            l.blankId, l.blankSize, b.name AS blankName, b.productType AS blankProductType, COALESCE(NULLIF(l.blankColor, ''), b.color) AS blankColor
+            ${lb.id("i", "l")} AS blankId, ${lb.size("i", "l")} AS blankSize, b.name AS blankName, b.productType AS blankProductType, COALESCE(NULLIF(${lb.color("i", "l")}, ''), b.color) AS blankColor
      FROM order_items i
      JOIN orders o ON o.orderId = i.orderId
      JOIN orgs org ON org.orgId = i.orgId
@@ -10938,7 +11051,7 @@ export async function getTransferQueue(db) {
      -- per color matched one row per color, so each line was listed once for every color it comes in.
      LEFT JOIN product_blank_links l ON l.orgId = i.orgId AND l.productId = i.productId AND l.productSize = i.size
             AND l.productColor = (CASE WHEN i.configJson LIKE '{%' THEN COALESCE(json_extract(i.configJson,'$.garmentColor'),'') ELSE '' END)
-     LEFT JOIN blanks b ON b.id = l.blankId
+     LEFT JOIN blanks b ON b.id = ${lb.id("i", "l")}
      WHERE i.cancelDate IS NULL AND ${cleared()} AND o.isTest = 0 AND o.voidedAt IS NULL AND i.configJson <> '' AND NOT ${fs("i")}
        -- An order that has shipped, been delivered or been completed has nothing left to press, even if it
        -- was never marked made (production had a delivered + completed order listed with 30 pieces).
@@ -11129,6 +11242,7 @@ const OTHER_DECORATIONS_ = DECORATION_KEYS.filter(k => k !== "embroidery" && k !
 // made, or is also embroidered and its printing hasn't been marked made.
 async function getOtherDecorationCards_(db) {
   const nb = await noBlankLine_(db), fs = await fromStockLine_(db), cleared = await workClearedSql_(db), og = await ownGarmentSql_(db);
+  const lb = await lineBlankSql_(db);
   let results;
   try {
     ({ results } = await db.prepare(
@@ -11137,14 +11251,14 @@ async function getOtherDecorationCards_(db) {
               COALESCE(i.blankReceivedAt, o.blankReceivedAt) AS blankReceivedAt, ${nb("i")} AS noBlank,
               ${og.own("i")} AS ownGarment, ${og.waiting("i")} AS ownWaiting,
               org.name AS orgName, o.customerName, o.dueDate, o.placedAt, ${PRODUCT_DECORATION_COLS_},
-              l.blankId, l.blankSize, b.name AS blankName, b.productType AS blankProductType, COALESCE(NULLIF(l.blankColor, ''), b.color) AS blankColor
+              ${lb.id("i", "l")} AS blankId, ${lb.size("i", "l")} AS blankSize, b.name AS blankName, b.productType AS blankProductType, COALESCE(NULLIF(${lb.color("i", "l")}, ''), b.color) AS blankColor
        FROM order_items i
        JOIN orders o ON o.orderId = i.orderId
        JOIN orgs org ON org.orgId = i.orgId
        LEFT JOIN products p ON p.orgId = i.orgId AND p.productId = i.productId
        LEFT JOIN product_blank_links l ON l.orgId = i.orgId AND l.productId = i.productId AND l.productSize = i.size
               AND l.productColor = (CASE WHEN i.configJson LIKE '{%' THEN COALESCE(json_extract(i.configJson,'$.garmentColor'),'') ELSE '' END)
-       LEFT JOIN blanks b ON b.id = l.blankId
+       LEFT JOIN blanks b ON b.id = ${lb.id("i", "l")}
        WHERE i.cancelDate IS NULL AND ${cleared()} AND o.isTest = 0 AND o.voidedAt IS NULL AND NOT ${fs("i")}
          AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL
        ORDER BY (o.dueDate IS NULL), o.dueDate, o.placedAt, i.id`).all());
@@ -11597,18 +11711,18 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
       if (want.size) {
         // What open orders (paid or not) will take out of stock: their unmade pieces whose blanks aren't on a supplier
         // order still to arrive (those come with their own blanks) — the same lines as getBlanksToOrder's need/received.
-        const nb = await noBlankLine_(db);
+        const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
         const blankIds = JSON.stringify([...new Set([...want.keys()].map(k => Number(k.split("\u0001")[0])))]);
         const { results: used } = await db.prepare(
-          `SELECT l.blankId, l.blankColor, l.blankSize, SUM(MAX(oi.qty - COALESCE(oi.manufacturedQty, 0), 0)) AS n
+          `SELECT ${lb.id("oi", "l")} AS blankId, ${lb.color("oi", "l")} AS blankColor, ${lb.size("oi", "l")} AS blankSize, SUM(MAX(oi.qty - COALESCE(oi.manufacturedQty, 0), 0)) AS n
            FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
-           JOIN product_blank_links l ON l.orgId = oi.orgId AND l.productId = oi.productId AND l.productSize = oi.size
+           LEFT JOIN product_blank_links l ON l.orgId = oi.orgId AND l.productId = oi.productId AND l.productSize = oi.size
              AND l.productColor = (CASE WHEN oi.configJson LIKE '{%' THEN COALESCE(json_extract(oi.configJson, '$.garmentColor'), '') ELSE '' END)
-           WHERE l.blankId IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
+           WHERE ${lb.id("oi", "l")} IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
              AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL AND NOT ${nb("oi")}
              AND NOT (COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NULL AND COALESCE(oi.blankOrderedAt, o.blankOrderedAt) IS NOT NULL)
              AND o.orderId <> ?
-           GROUP BY l.blankId, l.blankColor, l.blankSize`).bind(blankIds, excludeOrderId).all();
+           GROUP BY 1, 2, 3`).bind(blankIds, excludeOrderId).all();
         const usedAt = new Map((used || []).map(r => [[Number(r.blankId), r.blankColor || "", r.blankSize || ""].join("\u0001"), Number(r.n) || 0]));
         let vendors = null;
         const leadOf = new Map(), vendorOf = new Map();   // blankId → its vendor's shipping time (or null), its vendor
@@ -11773,18 +11887,19 @@ export async function deleteBlankLink(db, orgId, productId, a, b) {
 // Lines with no blank link are returned separately rather than silently dropped. Read-only.
 export async function getBlanksToOrder(db, { includeUnpaid = false } = {}) {
   const nb = await noBlankLine_(db), cleared = await workClearedSql_(db);   // pay on delivery (0105) counts as paid here
+  const lb = await lineBlankSql_(db);
   const [{ results: lines }, { results: links }, { results: blanks }, { results: sizes }] = await Promise.all([
     db.prepare(
       `SELECT oi.id, oi.orderId, oi.orgId, oi.productId, oi.name, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson,
               COALESCE(oi.blankOrderedAt, o.blankOrderedAt) AS orderedAt, COALESCE(oi.blankReceivedAt, o.blankReceivedAt) AS receivedAt,
-              ${cleared()} AS paid, o.customerName
+              ${cleared()} AS paid, o.customerName, ${lb.cols("oi")}
        FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
        WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
          AND NOT ${nb("oi")}   -- made with no blank (migrations/0057): nothing to buy
        ORDER BY o.placedAt, oi.id`).all(),
     db.prepare("SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links").all(),
     // SELECT * so a database without the later columns (vendorConnectionId 0064, vendorPriceCents 0061) still works.
-    db.prepare("SELECT * FROM blanks").all(),
+    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks`).all()),
     db.prepare("SELECT * FROM blank_sizes").all(),
   ]);
   const linkAt = new Map(links.map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
@@ -11799,7 +11914,7 @@ export async function getBlanksToOrder(db, { includeUnpaid = false } = {}) {
     if (state === "onOrder") { onOrderPieces += left; continue; }
     if (state === "need" && !ln.paid && !includeUnpaid) { unpaidPieces += left; unpaidOrders.add(ln.orderId); continue; }
     const color = itemColor_(ln);
-    const link = ln.productId ? linkAt.get([ln.orgId, ln.productId, color, ln.size || ""].join("\u0001")) : null;
+    const link = lineBlank_(ln, ln.productId ? linkAt.get([ln.orgId, ln.productId, color, ln.size || ""].join("\u0001")) : null);
     const blank = link ? blankAt.get(Number(link.blankId)) : null;
     if (!blank) {
       if (state === "need") unlinked.push({ orderId: ln.orderId, orgId: ln.orgId, customerName: ln.customerName || "", name: ln.name || "", color, size: ln.size || "", qty: left,
@@ -11840,6 +11955,10 @@ export async function getBlanksToOrder(db, { includeUnpaid = false } = {}) {
     row.reorderPoint = Number(sz.reorderPoint);
     row.restockOnOrder = inbound.get(key) || 0;
   }
+  // Stand-ins (migrations/0134): what's free of the same size among the blanks that stand in for a row's blank — shown
+  // on the row, never counted by itself (the garment is picked on the order line).
+  const standIns = standInFree_(blanks, sizes, await getBlankReservations(db));
+  for (const row of rows.values()) row.standIns = standIns(row.blankId, row.color, row.size);
   // Restricted brands (migrations/0075): the rule, and per product the line's pieces are for, its supplier approval —
   // {"<orgId>|<productId>": maxQty (null = any amount) | false (none)}. The screen totals the pieces per style.
   const brandRules = await getBrandRules(db).catch(() => null);
@@ -11863,6 +11982,26 @@ export async function getBlanksToOrder(db, { includeUnpaid = false } = {}) {
   const suppliers = [...bySupplier].map(([vendor, list]) => ({ vendor, rows: list }))
     .sort((a, b) => (a.vendor === "") - (b.vendor === "") || a.vendor.localeCompare(b.vendor));
   return { suppliers, unlinked, onOrderPieces, unpaidPieces, unpaidOrders: unpaidOrders.size, includeUnpaid: !!includeUnpaid, generatedAt: new Date().toISOString() };
+}
+
+// For a general blank's color + size: the blanks standing in for it (migrations/0134) with pieces of that size free —
+// [{blankId, name, color, size, free}]. Sizes match ignoring case and spaces; so do colors, except that a stand-in with
+// one color of that size matches whatever the general one calls it.
+function standInFree_(blanks, sizes, reserved) {
+  const norm = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, "");
+  const of = new Map();
+  for (const b of blanks) if (!b.archivedAt) for (const g of generalIds_(b)) (of.get(g) || of.set(g, []).get(g)).push(b);
+  return (blankId, color, size) => {
+    const out = [];
+    for (const b of of.get(Number(blankId)) || []) {
+      const same = sizes.filter(z => Number(z.blankId) === Number(b.id) && norm(z.size) === norm(size));
+      for (const z of same.length === 1 ? same : same.filter(z => norm(z.color) === norm(color))) {
+        const free = (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0);
+        if (free > 0) out.push({ blankId: Number(b.id), name: b.name || "", color: z.color || "", size: z.size || "", free });
+      }
+    }
+    return out;
+  };
 }
 
 // How far a Blanks to order row is below its reorder point once its waiting orders are filled from stock: keep −
@@ -12149,14 +12288,14 @@ export async function cancelRestockOrder(db, id) {
 export async function getBlankReservations(db, { blankIds } = {}) {
   const only = Array.isArray(blankIds) ? JSON.stringify([...new Set(blankIds.map(Number))]) : null;
   if (only === "[]") return {};
-  const nb = await noBlankLine_(db);
+  const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
   const [{ results: lines }, { results: links }] = await Promise.all([
     db.prepare(
-      `SELECT oi.orgId, oi.productId, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson
+      `SELECT oi.orgId, oi.productId, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson, ${lb.cols("oi")}
        FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
        WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
          AND COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NOT NULL AND NOT ${nb("oi")}${only ? `
-         AND EXISTS (SELECT 1 FROM product_blank_links bl WHERE bl.orgId = oi.orgId AND bl.productId = oi.productId AND bl.blankId IN (SELECT value FROM json_each(?)))` : ""}`)
+         AND (EXISTS (SELECT 1 FROM product_blank_links bl WHERE bl.orgId = oi.orgId AND bl.productId = oi.productId AND bl.blankId IN (SELECT value FROM json_each(?1)))${lb.picked("oi") === "(0)" ? "" : " OR oi.blankPickId IN (SELECT value FROM json_each(?1))"})` : ""}`)
       .bind(...(only ? [only] : [])).all(),
     db.prepare(`SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links${only ? " WHERE blankId IN (SELECT value FROM json_each(?))" : ""}`)
       .bind(...(only ? [only] : [])).all(),
@@ -12165,8 +12304,8 @@ export async function getBlankReservations(db, { blankIds } = {}) {
   const out = {};
   for (const ln of lines) {
     const left = (Number(ln.qty) || 0) - (Number(ln.made) || 0);
-    const link = left > 0 && ln.productId ? linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001")) : null;
-    if (!link) continue;
+    const link = left > 0 ? lineBlank_(ln, ln.productId ? linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001")) : null) : null;
+    if (!link || (only && !blankIds.map(Number).includes(Number(link.blankId)))) continue;
     const key = [link.blankId, link.blankColor || "", link.blankSize || ""].join("|");
     out[key] = (out[key] || 0) + left;
   }
@@ -12184,17 +12323,17 @@ export async function getBlankReservations(db, { blankIds } = {}) {
 export async function getBlankStockCoverage(db, orderIds) {
   const want = [...new Set((orderIds || []).map(String))];
   if (!want.length) return {};
-  const nb = await noBlankLine_(db);
+  const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
   const [{ results: lines }, { results: links }, { results: blanks }, { results: sizes }, reserved] = await Promise.all([
     db.prepare(
-      `SELECT oi.id, oi.orderId, oi.orgId, oi.productId, oi.name, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson
+      `SELECT oi.id, oi.orderId, oi.orgId, oi.productId, oi.name, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson, ${lb.cols("oi")}
        FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
        WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
          AND COALESCE(oi.blankOrderedAt, o.blankOrderedAt) IS NULL AND COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NULL
          AND NOT ${nb("oi")}
        ORDER BY oi.id`).all(),
     db.prepare("SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links").all(),
-    db.prepare("SELECT id, name FROM blanks").all(),
+    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks`).all()),
     db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes").all(),
     getBlankReservations(db),
   ]);
@@ -12207,10 +12346,11 @@ export async function getBlankStockCoverage(db, orderIds) {
   for (const ln of lines) {   // lines still waiting on their blank: not ordered, not received
     const left = (Number(ln.qty) || 0) - (Number(ln.made) || 0);
     if (left <= 0) continue;
-    const link = ln.productId ? linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001")) : null;
+    const link = lineBlank_(ln, ln.productId ? linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001")) : null);
     const key = link ? [link.blankId, link.blankColor || "", link.blankSize || ""].join("|") : null;
     (waiting[ln.orderId] = waiting[ln.orderId] || []).push({ ln, link, key, left });
   }
+  const standIns = standInFree_(blanks, sizes, reserved);
   const out = {};
   for (const orderId of want) {
     const list = waiting[orderId];
@@ -12221,10 +12361,30 @@ export async function getBlankStockCoverage(db, orderIds) {
     const covered = !unlinked && [...need].every(([k, n]) => (free.get(k) || 0) >= n);
     out[orderId] = { covered, unlinked, lines: list.map(w => ({ itemId: Number(w.ln.id), name: w.ln.name || "", qty: w.left,
       blank: w.link ? blankName.get(Number(w.link.blankId)) || "" : "", color: w.link ? w.link.blankColor || "" : "", size: w.link ? w.link.blankSize || "" : "",
-      free: w.key ? Math.max(0, free.get(w.key) || 0) : 0 })) };
+      free: w.key ? Math.max(0, free.get(w.key) || 0) : 0,
+      standIns: w.link ? standIns(w.link.blankId, w.link.blankColor || "", w.link.blankSize || "") : [] })) };
     if (covered) for (const [k, n] of need) free.set(k, free.get(k) - n);   // these are this order's now
   }
   return out;
+}
+
+// Sets blanksInStock on the orders whose waiting blanks are all on the shelf, so the Orders list and the board offer
+// Use blanks from stock instead of ordering them. Served soonest due first across every waiting order (the Run order
+// page's rule), so two orders are never both told the same stock is theirs. `waits(o)` picks which of `orders` could be
+// waiting: with none, nothing is read. Only a hint: a failure leaves the orders as they were.
+export async function markBlanksInStock(db, orders, waits = o => o.needsBlanks !== false && !o.blankOrderedAt && !o.manufacturedAt
+  && !o.shippedAt && !o.deliveredAt && !o.completedAt && !o.voidedAt && !o.isTest && workCleared(o)) {
+  const want = (orders || []).filter(o => o && waits(o));
+  if (!want.length) return orders;
+  try {
+    const { results } = await db.prepare(
+      `SELECT o.orderId FROM orders o WHERE ${(await workClearedSql_(db))()} AND o.isTest = 0 AND o.voidedAt IS NULL AND o.blankOrderedAt IS NULL
+         AND o.manufacturedAt IS NULL AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL
+       ORDER BY (o.dueDate IS NULL), o.dueDate, o.placedAt`).all();
+    const cov = await getBlankStockCoverage(db, results.map(r => r.orderId));
+    for (const o of want) if (cov[o.orderId] && cov[o.orderId].covered) o.blanksInStock = true;
+  } catch (e) { console.error("blank stock check failed:", e); }
+  return orders;
 }
 
 // Orders → stage "Blanks from stock" / Run order → "Use from stock": the order's waiting lines are
@@ -12239,8 +12399,9 @@ export async function useBlanksFromStock(db, orderId, at = null) {
   if (cov.unlinked) throw pricingError_(`${cov.unlinked} item${cov.unlinked === 1 ? " isn't" : "s aren't"} linked to a blank — link ${cov.unlinked === 1 ? "it" : "them"} on the product, or mark the blanks ordered.`);
   if (!cov.covered) {
     const need = {};
-    for (const l of cov.lines) { const k = [l.blank, l.color, l.size].join(" · "); need[k] = need[k] || { n: 0, free: l.free }; need[k].n += l.qty; }
-    const short = Object.entries(need).filter(([, v]) => v.n > v.free).map(([k, v]) => `${k}: need ${v.n}, ${v.free} free in stock`);
+    for (const l of cov.lines) { const k = [l.blank, l.color, l.size].join(" · "); need[k] = need[k] || { n: 0, free: l.free, standIns: l.standIns }; need[k].n += l.qty; }
+    const short = Object.entries(need).filter(([, v]) => v.n > v.free).map(([k, v]) => `${k}: need ${v.n}, ${v.free} free in stock` +
+      (v.standIns.length ? ` (${v.standIns.map(x => `${x.free} free in ${x.name}`).join(", ")} — choose it on the order line)` : ""));
     throw pricingError_("Not enough in stock — " + short.join("; ") + ". Order the rest instead.");
   }
   const now = at || new Date().toISOString();
@@ -12251,6 +12412,71 @@ export async function useBlanksFromStock(db, orderId, at = null) {
   return { lines: cov.lines };
 }
 
+
+// ---- The garment picked for an order line (migrations/0134) ------------------------------------
+// A line normally uses its product's blank link. A pick names the actual garment instead: stock, cost, history, what to
+// buy and the work lists follow it (lineBlank_). Only while nothing on the line has been made.
+const lineBlankRow_ = async (db, orderId, itemId) => {
+  if (!(await hasStandInColumns_(db))) throw pricingError_("Stand-in blanks need the latest database update.");
+  const line = await db.prepare(
+    `SELECT oi.*, o.voidedAt, ${(await noBlankLine_(db))("oi")} AS noBlank FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.id = ? AND oi.orderId = ?`
+  ).bind(Number(itemId), String(orderId)).first();
+  if (!line) throw pricingError_("That line wasn't found.");
+  if (line.voidedAt) throw pricingError_("That order is voided.");
+  if (line.cancelDate) throw pricingError_("That line item is cancelled.");
+  if (Number(line.noBlank)) throw pricingError_("That line uses no blank.");
+  return line;
+};
+const lineLink_ = (db, line) => db.prepare(
+  "SELECT blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ? AND productId = ? AND productColor = ? AND productSize = ?"
+).bind(line.orgId, line.productId, itemColor_(line), line.size || "").first();
+
+// What can be picked for a line: {name, size, qty, made, general, current, choices: [{blankId, name, brand, standIn,
+// sizes: [{color, size, free}]}]} — the general (linked) blank's stand-ins first, most free first, then every other
+// blank in use.
+export async function getLineBlankChoices(db, orderId, itemId) {
+  const line = await lineBlankRow_(db, orderId, itemId);
+  const [link, { results: blanks }, { results: sizes }, reserved] = await Promise.all([
+    lineLink_(db, line),
+    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks WHERE archivedAt IS NULL ORDER BY name`).all()),
+    db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes ORDER BY color, id").all(),
+    getBlankReservations(db),
+  ]);
+  const generalId = link ? Number(link.blankId) : null;
+  const choices = blanks.filter(b => Number(b.id) !== generalId).map(b => ({
+    blankId: Number(b.id), name: b.name || "", brand: b.brand || "", standIn: generalId != null && generalIds_(b).includes(generalId),
+    sizes: sizes.filter(z => Number(z.blankId) === Number(b.id)).map(z => ({ color: z.color || "", size: z.size || "",
+      free: Math.max(0, (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0)) })),
+  })).filter(c => c.sizes.length);
+  const free = (c) => c.sizes.reduce((n, z) => n + z.free, 0);
+  choices.sort((a, b) => (b.standIn - a.standIn) || (a.standIn ? free(b) - free(a) : 0) || a.name.localeCompare(b.name));
+  const general = generalId == null ? null : blanks.find(b => Number(b.id) === generalId);
+  return { name: line.name || "", size: line.size || "", qty: Number(line.qty) || 1, made: Number(line.manufacturedQty) || 0,
+    general: link ? { blankId: generalId, name: (general && general.name) || "", color: link.blankColor || "", size: link.blankSize || "" } : null,
+    current: lineBlank_(line, null), choices };
+}
+
+// Picks a line's garment ({blankId, color, size}), or with null goes back to the product's blank. Returns
+// {from, to} (names) for the audit row.
+export async function setLineBlank(db, orderId, itemId, pick) {
+  const line = await lineBlankRow_(db, orderId, itemId);
+  if (Number(line.manufacturedQty) > 0) throw pricingError_("Pieces of this line are already made, so its garment can't be changed.");
+  const link = await lineLink_(db, line);
+  let to = null;
+  if (pick && pick.blankId) {
+    to = { blankId: Number(pick.blankId), color: String(pick.color || "").slice(0, 80), size: String(pick.size || "").slice(0, 20) };
+    const have = await db.prepare("SELECT 1 AS x FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(to.blankId, to.color, to.size).first();
+    if (!have) throw pricingError_("That blank doesn't come in that color and size.");
+    if (link && Number(link.blankId) === to.blankId && (link.blankColor || "") === to.color && (link.blankSize || "") === to.size) to = null;
+  }
+  const r = await db.prepare("UPDATE order_items SET blankPickId = ?, blankPickColor = ?, blankPickSize = ? WHERE id = ? AND COALESCE(manufacturedQty,0) = 0")
+    .bind(to ? to.blankId : null, to ? to.color : "", to ? to.size : "", Number(itemId)).run();
+  if (!r.meta || !r.meta.changes) throw pricingError_("This line is being updated by another request — refresh and try again.");
+  const label = async (x) => x ? [await blankName_(db, x.blankId), x.color, x.size].filter(Boolean).join(" · ") : "";
+  const general = link ? { blankId: Number(link.blankId), color: link.blankColor || "", size: link.blankSize || "" } : null;
+  const was = line.blankPickId != null ? { blankId: Number(line.blankPickId), color: line.blankPickColor, size: line.blankPickSize } : general;
+  return { from: await label(was), to: await label(to || general), name: line.name || "" };
+}
 
 // ---- CSV import: blanks and products ------------------------------------------------------------
 // Blanks → Import CSV (one row per vendor style, a cost column per size) and a shop's Products →
@@ -13160,10 +13386,10 @@ async function loadOrders_(db, where, binds, orderBy, limit) {
   // The orders' lines, payments, labels, blank shipments and invoices don't depend on each other: asked for together,
   // so a page waits for one round trip to D1, not one after another. (Brand reviews and catalog changes need the
   // lines, so they follow, together too.)
-  const [nb, dg, terms] = await Promise.all([noBlankLine_(db), digitalLine_(db), getTerms(db)]);
+  const [nb, dg, terms, lb] = await Promise.all([noBlankLine_(db), digitalLine_(db), getTerms(db), lineBlankSql_(db)]);
   const [missing, { results: itemRows }, { results: paymentRows }, { results: labelRows }, shipmentsByOrder, invoices, estimates, discountCodes] = await Promise.all([
     orderDesignsMissingBy_(db, sub, binds),
-    db.prepare(`SELECT oi.*, ${nb("oi")} AS noBlank, ${dg("oi")} AS digital FROM order_items oi WHERE oi.orderId IN (${sub}) ORDER BY oi.id`).bind(...binds).all(),
+    db.prepare(`SELECT oi.*, ${nb("oi")} AS noBlank, ${dg("oi")} AS digital${lb.order("oi")} FROM order_items oi WHERE oi.orderId IN (${sub}) ORDER BY oi.id`).bind(...binds).all(),
     db.prepare(`SELECT * FROM order_payments WHERE orderId IN (${sub}) ORDER BY receivedAt ASC`).bind(...binds).all(),
     db.prepare(`SELECT * FROM shipping_labels WHERE orderId IN (${sub}) ORDER BY purchasedAt ASC`).bind(...binds).all(),
     // Blank (garment) shipments per order (migrations/0039) — the Blank Shipped cell links them and the edit modal
@@ -13221,10 +13447,10 @@ export async function getOrderById(db, orderId) {
   const row = await db.prepare(`SELECT o.*, ${stage.approval} AS needsDesignApproval, ${stage.digitizing} AS needsDigitizing FROM orders o WHERE o.orderId=?`).bind(orderId).first();
   if (!row) return null;
   // The order's parts, asked for together (as loadOrders_ does).
-  const [nb, dg, terms] = await Promise.all([noBlankLine_(db), digitalLine_(db), getTerms(db)]);
+  const [nb, dg, terms, lb] = await Promise.all([noBlankLine_(db), digitalLine_(db), getTerms(db), lineBlankSql_(db)]);
   const [missing, { results: itemRows }, { results: paymentRows }, { results: labelRows }, blankShipments, invoices, discountCodes] = await Promise.all([
     orderDesignsMissingBy_(db, "?", [orderId]),
-    db.prepare(`SELECT oi.*, ${nb("oi")} AS noBlank, ${dg("oi")} AS digital FROM order_items oi WHERE oi.orderId=? ORDER BY oi.id`).bind(orderId).all(),
+    db.prepare(`SELECT oi.*, ${nb("oi")} AS noBlank, ${dg("oi")} AS digital${lb.order("oi")} FROM order_items oi WHERE oi.orderId=? ORDER BY oi.id`).bind(orderId).all(),
     db.prepare("SELECT * FROM order_payments WHERE orderId=? ORDER BY receivedAt ASC").bind(orderId).all(),
     db.prepare("SELECT * FROM shipping_labels WHERE orderId=? ORDER BY purchasedAt ASC").bind(orderId).all(),
     Promise.resolve().then(() => getBlankShipmentsForOrder(db, orderId)).catch(() => []),
@@ -19251,6 +19477,10 @@ function parseItem_(row) {
     // The customer's own garment (migrations/0121): no blank (noBlank is true too); ownReceivedAt = checked in.
     customerOwned: !!Number(row.customerOwned),
     ownReceivedAt: row.ownReceivedAt || "",
+    // The garment picked for the line (migrations/0134; null = its product's blank), and whether that blank has stand-ins.
+    blankPick: row.blankPickId == null ? null : { blankId: Number(row.blankPickId), name: row.blankPickName || "", color: row.blankPickColor || "", size: row.blankPickSize || "" },
+    hasStandIns: !!Number(row.hasStandIns),
+    piecesMade: Number(row.manufacturedQty) || 0,   // once any is made, the garment can't be changed
     name: row.name,
     type: row.type,
     size: row.size || "",

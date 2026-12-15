@@ -6,7 +6,7 @@
 // in our database, finds the supplier's part for its color + size with a live getProduct, and (when the
 // connection has the Inventory service) checks the supplier's stock.
 import { getVendorConnectionRow, listVendorConnections, getBlanksForSupplierOrder, supplierOrdersAwaitingShipment, recordSupplierShipments, getShipFromAddress,
-  brandContext_, brandRuleFor_, brandApprovalCovers_, itemColorOf_ } from "./db.js";
+  brandContext_, brandRuleFor_, brandApprovalCovers_, itemColorOf_, lineBlankIdOf_ } from "./db.js";
 import { psGetParts, psPartFor_, psNorm_, psSizeKey_, psGetInventory, psGetShipments, PS_OVERRIDES } from "./promostandards.js";
 import { decryptVendorCredentials } from "./vendorCredentials.js";
 import { vendorLogFetch } from "./vendorLog.js";
@@ -175,7 +175,7 @@ export async function supplierOrderApprovalCheck(env, planLines, itemIds) {
   const lines = [];
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90);
-    const { results } = await env.DB.prepare(`SELECT oi.orgId, oi.productId, oi.size, oi.configJson, p.name FROM order_items oi LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
+    const { results } = await env.DB.prepare(`SELECT oi.*, p.name AS productName FROM order_items oi LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
       WHERE oi.id IN (${chunk.map(() => "?").join(",")}) AND oi.cancelDate IS NULL`).bind(...chunk).all();
     lines.push(...results);
   }
@@ -183,8 +183,8 @@ export async function supplierOrderApprovalCheck(env, planLines, itemIds) {
     const products = new Map();
     for (const ln of lines) {
       if (!ln.productId) continue;
-      if (ctx.linkAt.get([ln.orgId, ln.productId, itemColorOf_(ln), ln.size || ""].join("\u0001")) !== Number(blankId)) continue;
-      products.set(ln.orgId + "|" + ln.productId, { orgId: ln.orgId, productId: ln.productId, name: ln.name || ln.productId });
+      if (lineBlankIdOf_(ln, ctx.linkAt.get([ln.orgId, ln.productId, itemColorOf_(ln), ln.size || ""].join("\u0001"))) !== Number(blankId)) continue;
+      products.set(ln.orgId + "|" + ln.productId, { orgId: ln.orgId, productId: ln.productId, name: ln.productName || ln.productId });
     }
     if (!products.size) { out.restockOnly.push({ brand: e.brand, style: e.style, pieces: e.pieces, threshold: e.threshold }); continue; }
     const missing = [...products.values()].filter(p => !brandApprovalCovers_(ctx.approvals, p.orgId, p.productId, e.brand, e.pieces));

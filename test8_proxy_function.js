@@ -65,6 +65,7 @@ global.setProductVisible = async () => {};
 global.getGlobalSettings = async () => ({});
 global.setGlobalSettings = async () => {};
 global.getOrdersByOrg = async () => [];
+global.markBlanksInStock = async (db, orders) => orders;
 global.getOrderById = async () => ({ orderId:"X1", orgId:"league-101", contact:"c@x.com", paid:0, items:[] });
 global.insertOrder = async () => {};
 global.setOrderPaid = async () => {};

@@ -94,11 +94,12 @@ import {
   getOrderItemFiles, addOrderItemFile, deleteOrderItemFile,
   listMachines, getMachine, saveMachine, deleteMachine, setMachineHoop, setMachineNeedle, setMachineNeedles,
   recordMachineDiscovery, getProductionQueue, getOrdersAwaitingBlanks, getPaidUnrunOrders, markItemPieceManufactured, pullStockLines, useBlanksFromStock, getBlankReservations,
+  getLineBlankChoices, setLineBlank, blankStandsInProblem_,
   addBlankShipment, updateBlankShipment, deleteBlankShipment, getBlankShipmentsForOrder,
   listAbortReasons, createAbortReason, updateAbortReason, deleteAbortReason,
   listActiveRuns, startProductionRun, startHooping, markHoopingDone, completeProductionRun, getRunStats, RUN_ISSUE_KINDS, abortProductionRun, getRunReportByDesign,
   getBlankLinks, setBlankLink, deleteBlankLink,
-  getOrdersByOrg, getOpenOrders, getOpenOrderStages, getOrdersByIds, HOME_STAGES, getOrderById, insertOrder,
+  getOrdersByOrg, getOpenOrders, getOpenOrderStages, getOrdersByIds, markBlanksInStock, HOME_STAGES, getOrderById, insertOrder,
   settleOrderBalance, settleOrderBalanceOnce, getOrderItemById, setOrderEmailTimestamp, setRefundShipping,
   setFulfillmentStage, setTrackingNumbers, getOrderInvoiceToken,
   cancelLineItemWithReason, setLineItemRefund,
@@ -1013,7 +1014,7 @@ const NO_MONTH_ACTIONS = new Set([
   "listVendors",
   // Orders: details, files, steps that don't date stock, shipping, messages, downloads
   "updateCustomerInfo", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog", "saveOrderItemFile", "saveOrderItemDesign",
-  "sendDesignVerification", "deleteOrderItemFile", "useBlanksFromStock", "addBlankShipment", "updateBlankShipment", "checkBlankShipments",
+  "sendDesignVerification", "deleteOrderItemFile", "useBlanksFromStock", "getLineBlankChoices", "setLineBlank", "addBlankShipment", "updateBlankShipment", "checkBlankShipments",
   "deleteBlankShipment", "setOrderCompleted", "checkDeliveries", "recordTracking", "bulkRecordTracking", "createShippingPaymentLink", "sendInvoice",
   "resendEmail", "resendDownloads", "resetDownloads", "revokeDownloads", "importOrders",
   "setPayOnDelivery",   // pay on delivery (migrations/0105): no money moves, only whether the steps wait for it
@@ -1981,6 +1982,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       (async () => ({ allowed: await net30AllowedFor_(env.DB, await getOrgById(env.DB, org)), defaultDays: (await getTerms(env.DB)).defaultDays }))()
         .catch(() => ({ allowed: false, defaultDays: 30 }))]);
     const more = orders.length > ORDERS_LIST_MAX;
+    await markBlanksInStock(env.DB, orders);
     // payOnDelivery: whether this shop's orders may be set to pay on delivery ({ allowed, localSaleOnly }), so the page
     // offers it only where the server would take it (setPayOnDelivery, createLocalSale). net30 (migrations/0121): whether
     // they may be put on Net 30 terms ({ allowed, defaultDays }: setOrderTerms, createLocalSale, convertEstimate).
@@ -2006,6 +2008,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       (async () => getPayOnDeliveryRule(env.DB, org))().catch(() => ({ allowed: false, localSaleOnly: false })),
       (async () => ({ allowed: await net30AllowedFor_(env.DB, await getOrgById(env.DB, org)), defaultDays: (await getTerms(env.DB)).defaultDays }))()
         .catch(() => ({ allowed: false, defaultDays: 30 }))]);
+    await markBlanksInStock(env.DB, orders);
     return jsonResponse({ status: "ok", orders: orderCostsFor_(orders), max: ORDERS_BY_IDS_MAX, payOnDelivery: podRule, net30: net30Rule });
   }
 
@@ -2079,6 +2082,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       o.column = boardColumnOf(view.definition, o) || (view.definition.catchAll ? BOARD_OTHER_COLUMN_ : "");
       if (!o.column && !["completed", "cancelled", "voided"].includes(o.step)) notOnViewIds.push(o.orderId);
     }
+    await markBlanksInStock(env.DB, got.orders, o => o.step === "blanksToOrder");
     return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules,
       ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
   }
@@ -2270,6 +2274,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const all = orgs.length ? await getOrdersByOrg(env.DB, orgs.map(o => o.orgId), range, { limit: ORDERS_LIST_MAX + 1 }) : [];
     const more = all.length > ORDERS_LIST_MAX;
     const byOrg = byId_();
+    await markBlanksInStock(env.DB, all);
     for (const o of (more ? all.slice(0, ORDERS_LIST_MAX) : all)) (byOrg[o.orgId] = byOrg[o.orgId] || []).push(o);
     // Net 30 terms (migrations/0121): each shop's rule, as getOrders gives it, so the page offers Net 30… where it may.
     let n30Global = false, n30Days = 30;
@@ -6042,6 +6047,21 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "ok", lines: res.lines });
   }
 
+  // Orders → a line's "Choose garment" (migrations/0134): the actual garment for one line, in place of its product's
+  // blank. Stock, cost, what to buy and the work lists follow it.
+  if (body.action === "getLineBlankChoices" || body.action === "setLineBlank") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const order = body.orderId ? await getOrderById(env.DB, String(body.orderId)) : null;
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    try {
+      if (body.action === "getLineBlankChoices") return jsonResponse({ status: "ok", ...(await getLineBlankChoices(env.DB, order.orderId, Number(body.itemId))) });
+      const res = await setLineBlank(env.DB, order.orderId, Number(body.itemId), body.blankId ? { blankId: body.blankId, color: body.color, size: body.size } : null);
+      audit({ orgId: order.orgId, orderId: order.orderId, action: "order.line_garment_changed", detail: { itemId: Number(body.itemId), item: res.name, from: res.from, to: res.to } });
+      return jsonResponse({ status: "ok", from: res.from, to: res.to });
+    } catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+  }
+
   // ---- Blank shipments (migrations/0039): multiple tracking numbers per blank order ----------
   if (body.action === "addBlankShipment") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
@@ -8430,6 +8450,12 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!(await needleTypeExists(env.DB, body.needleTypeId))) {
         return jsonResponse({ status: "error", message: "That needle type no longer exists — pick another." }, 400);
       }
+    }
+
+    // Stands in for (migrations/0134): checked before anything is written.
+    if ((body.action === "createBlank" || body.action === "updateBlank") && body.standsInForIds !== undefined) {
+      const problem = await blankStandsInProblem_(env.DB, body.action === "updateBlank" ? Number(body.id) : 0, body.standsInForIds);
+      if (problem) return jsonResponse({ status: "error", message: problem }, 400);
     }
 
     if (body.action === "createBlank") {

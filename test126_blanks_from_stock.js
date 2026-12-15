@@ -26,7 +26,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
   "const sendOrderReceivedEmail = async () => false, sendPaymentConfirmedEmail = async () => false, sendCancellationEmail = async () => false, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false, sendShippedEmail = async () => false, sendInvoiceEmail = async () => false;\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({ configured: false });\n" +
-  dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
+  dbSrc + "\n" + strip(read("functions/_lib/board.js")) + "\n" + strip(read("functions/_lib/boardViews.js")) + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
 let pass = 0, fail = 0;
 const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
 
@@ -70,6 +70,15 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
     !(await lib.getBlankStockCoverage(d1, ["N"])).N);
   const cov = await lib.getBlankStockCoverage(d1, ["B"]);
   ok("(asked about alone, B would be covered — 14 on hand)", cov.B.covered && cov.B.lines[0].free === 14);
+
+  console.log("\n=== What the Orders list and the board are told ===");
+  let listed = (await call({ action: "getOrders" }, { role: "admin" })).body.orders;
+  const li = (id) => listed.find(o => o.orderId === id);
+  ok("the Orders list's order says its blanks are in stock", li("A").blanksInStock === true && !li("B").blanksInStock && !li("X").blanksInStock && !li("U").blanksInStock && !li("N").blanksInStock);
+  const byIds = (await call({ action: "getOrdersByIds", orderIds: ["A", "B"] }, { role: "admin" })).body.orders;
+  ok("…and so does the redraw after an action", byIds.find(o => o.orderId === "A").blanksInStock === true && !byIds.find(o => o.orderId === "B").blanksInStock);
+  const cards = (await call({ action: "getBoardOrders" }, { role: "admin" })).body.orders;
+  ok("…and the board's card", cards.find(o => o.orderId === "A").blanksInStock === true && !cards.find(o => o.orderId === "B").blanksInStock);
 
   console.log("\n=== Use blanks from stock ===");
   let r = await call({ action: "useBlanksFromStock", orderId: "U" });
@@ -123,6 +132,10 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const steps = (o) => w.orderActionList_({ orgId: "club" }, o, false).filter(a => a && a.act === "setOrderStage_" && a.enabled);
   const opts = (o) => steps(o).map(a => a.data.stage);
   const b = await lib.getOrderById(d1, "B");
+  const shelf = Object.assign(await lib.getOrderById(d1, "B"), { blanksInStock: true });
+  ok("in stock: Next says to use the blanks from stock, not to order them", /Use blanks from stock/.test(w.orderNextHtml_(shelf)) && !/Order blanks/.test(w.orderNextHtml_(shelf)));
+  ok("…and the row's button is that step", /data-stage="blanksFromStock"[^>]*>Use blanks from stock/.test(w.adminActionCell({ orgId: "club" }, shelf).replace(/class="[^"]*"/g, "")));
+  ok("not in stock: Order blanks, as before", /Order blanks/.test(w.orderNextHtml_(b)) && /data-stage="blankOrdered"/.test(w.adminActionCell({ orgId: "club" }, b)));
   ok("the Orders stage menu offers 'Use blanks from stock' on a paid order waiting for its blanks", opts(b).includes("blanksFromStock") && steps(b).some(a => a.data.stage === "blanksFromStock" && /Use blanks from stock/.test(a.label)));
   ok("…but not once its blanks are ordered", !opts(await lib.getOrderById(d1, "A")).includes("blanksFromStock"));
   unrun = await lib.getPaidUnrunOrders(d1);

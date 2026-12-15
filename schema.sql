@@ -411,6 +411,10 @@ CREATE TABLE IF NOT EXISTS order_items (
   , ownReceivedAt       TEXT
   -- migrations/0132: the shipping surcharge inside the line's price, for all its pieces (0 = none).
   , surchargeCents      INTEGER NOT NULL DEFAULT 0 CHECK (surchargeCents >= 0)
+  -- migrations/0134: the garment picked for this line (NULL = none: the product's blank link).
+  , blankPickId         INTEGER
+  , blankPickColor      TEXT NOT NULL DEFAULT ''
+  , blankPickSize       TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS design_verifications (
@@ -759,6 +763,16 @@ CREATE TABLE IF NOT EXISTS blanks (
   vendorConnectionId INTEGER,
   -- migrations/0104: when it was archived (retired) — off the Blanks screen, product linking and vendor matching.
   archivedAt TEXT
+  -- migrations/0134: not read since 0135 (blank_stand_ins).
+  , standsInForId INTEGER
+);
+
+-- migrations/0135: the general blanks a garment can stand in for. One level only: a general blank never stands in
+-- for another.
+CREATE TABLE IF NOT EXISTS blank_stand_ins (
+  blankId        INTEGER NOT NULL,
+  generalBlankId INTEGER NOT NULL,
+  PRIMARY KEY (blankId, generalBlankId)
 );
 
 -- A blank's colors (migrations/0037): authoritative per-color record — name,

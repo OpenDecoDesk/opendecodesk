@@ -631,7 +631,10 @@ Ready for pickup) → shipped → delivered → completed. A downloads-only orde
 "Digital, to close". **In production** means a piece started or made, or transfers applied, on the Run
 order. A switched-off feature skips its steps: no proof steps without Design approval, no digitizing
 without Run order and production, no garments step without Customer-supplied garments. A column whose
-steps can't happen is hidden.
+steps can't happen is hidden. An order also skips digitizing when nothing on it is left to digitize: each product has
+a design of its own, the graphics picked on the line have theirs (or are printed), or the product is ticked **No
+embroidery design needed**. A typed-in name, a customer's uploaded design or a picked graphic with no design still
+asks for it.
 
 **Views.** A view sets the columns (each a list of steps, optionally only for some orders: rush, late,
 pay on delivery, Net 30, a balance due…), rows (by shop, due date, decoration, rush, payment or customer),

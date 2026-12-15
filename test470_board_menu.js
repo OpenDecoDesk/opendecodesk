@@ -413,7 +413,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   m = await openMore("NEW1");
   const seqNew = itemsOf(m).map(labelOf).join(" | ");
   ok("a Unpaid order: " + seqNew, seqNew === "Move to | — | Send design proof… | — | Mark as paid | Pay on delivery | Net 30… | + Rush… | 💰 Payments | — | Add tracking… | — | " +
-    "Send “Order received” | Send invoice… | Invoice PDF | Print job ticket | — | Open in Orders list | Edit items | Dates… | Digitizing… | Unlink customer | Reorder | Copy order # | — | Cancel a line | Void…");
+    "Send “Order received” | Send invoice… | Invoice PDF | Print job ticket | — | Open in Orders list | Edit items | Dates… | Digitizing… | Unlink customer | Reorder | Choose garment | Copy order # | — | Cancel a line | Void…");
   ok("…the separators are role=separator, never two in a row, none first or last", itemsOf(m)[0].getAttribute("role") === "menuitem" && itemsOf(m).slice(-1)[0].getAttribute("role") === "menuitem" &&
     !/— \| —/.test(seqNew) && m.querySelectorAll("[role=separator].bd-menu-sep").length === 6);
   ok("…Void… and Cancel a line are red (danger), last", m.querySelector('[data-admin-action="deleteTransaction"]').classList.contains("bd-menu-danger") && [...m.querySelectorAll("[data-bd-sub]")].pop().classList.contains("bd-menu-danger") &&
@@ -425,7 +425,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   r = await itemsFor("acme", "RUN1");
   const seqRun = r.items.map(x => x.sep ? "—" : x.label).join(" | ");
   ok("a Ready to run order: " + seqRun, seqRun === "Move to | — | Send design proof… | Mark blank shipped… | Mark manufactured | Open in Run order | — | + Rush… | 💰 Payments | — | Edit shipping | Add tracking… | Ship | — | " +
-    "Send “Payment received” | Send invoice… | Invoice PDF | Print job ticket | — | Open in Orders list | Edit items | Dates… | Digitizing… | Unlink customer | Reorder | Copy order # | — | Void…");
+    "Send “Payment received” | Send invoice… | Invoice PDF | Print job ticket | — | Open in Orders list | Edit items | Dates… | Digitizing… | Unlink customer | Reorder | Choose garment | Copy order # | — | Void…");
   // A completed order: Reopen under Close out (the board shows completed orders for 14 days; asked for by its row here).
   r = await itemsFor("acme", "SHIP1", { completedAt: STEP, deliveredAt: STEP, shippedAt: STEP });
   const closeOut = r.items.map(x => x.sep ? "—" : x.label).join(" | ");

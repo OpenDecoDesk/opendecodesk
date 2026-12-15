@@ -11559,7 +11559,7 @@ function showLabelFontSettings(current){
 
 // The shop QR cards (Manage catalog → Print shop QR cards…): business-card-sized cards (3.5" × 2"), ten to a letter
 // sheet (8.5" × 11", two across, five down), each with a branded label's top half made bigger and no customer or
-// order on it — the shop's name, "by" the business, "Scan to reorder", a QR code to the shop's page — plus the shop's
+// order on it — the shop's name, "by" the business, "Scan to order from our custom website", a QR code to the shop's page — plus the shop's
 // full web address and the business's email (Global settings → Business → Support email). The person picks which
 // live shops and how many cards of each, so one sheet can mix shops; a faint dotted line marks every card's edge to
 // cut along. The QR codes are drawn here (admin-qr.js), not fetched from another site.
@@ -11570,7 +11570,7 @@ function shopQrCardHtml_(c){
   <div class="qc-text">
     <div class="qc-name">${escapeHtml(c.orgName)}</div>
     ${c.bizName ? `<div class="qc-by">by ${escapeHtml(c.bizName)}</div>` : ""}
-    <div class="qc-scan">Scan to reorder</div>
+    <div class="qc-scan">Scan to order from our custom website</div>
   </div>
   <div class="qc-qr">${c.qrSvg}</div>
   <div class="qc-foot"><div class="qc-url">${escapeHtml(c.url)}</div>${email ? `<div class="qc-email">${escapeHtml(email)}</div>` : ""}</div>
@@ -11591,14 +11591,14 @@ body{margin:0;padding:0;background:#fff;color:#000;}
 .qc:nth-child(odd){border-left:1px dotted #b8b8b8;}
 .qc:nth-child(-n+2){border-top:1px dotted #b8b8b8;}
 .qc-text{padding-right:1.22in;}
-.qc-name{font-family:'Fraunces',serif;font-size:15pt;font-weight:700;line-height:1.12;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
-.qc-by{font-family:'IBM Plex Sans',sans-serif;font-size:9.5pt;font-weight:700;color:#555;margin-top:3pt;}
-.qc-scan{font-family:'IBM Plex Sans',sans-serif;font-size:10pt;font-weight:700;color:#444;letter-spacing:.02em;margin-top:5pt;}
+.qc-name{font-family:'Fraunces',serif;font-size:14pt;font-weight:700;line-height:1.12;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
+.qc-by{font-family:'IBM Plex Sans',sans-serif;font-size:9.5pt;font-weight:700;color:#555;margin-top:2pt;}
+.qc-scan{font-family:'IBM Plex Sans',sans-serif;font-size:9pt;font-weight:700;color:#444;letter-spacing:.02em;line-height:1.15;margin-top:2pt;}
 .qc-qr{position:absolute;top:0.12in;right:0.14in;width:1.1in;height:1.1in;}
 .qc-qr svg{display:block;width:100%;height:100%;}
 .qc-foot{position:absolute;left:0.14in;right:0.14in;bottom:0.1in;}
-.qc-url{font-family:'IBM Plex Mono',monospace;font-size:8.5pt;font-weight:700;line-height:1.25;overflow-wrap:anywhere;}
-.qc-email{font-family:'IBM Plex Sans',sans-serif;font-size:8.5pt;font-weight:700;color:#333;line-height:1.25;margin-top:1pt;overflow-wrap:anywhere;}`;
+.qc-url{font-family:'IBM Plex Mono',monospace;font-size:8pt;font-weight:700;line-height:1.2;overflow-wrap:anywhere;}
+.qc-email{font-family:'IBM Plex Sans',sans-serif;font-size:8pt;font-weight:700;color:#333;line-height:1.2;margin-top:1pt;overflow-wrap:anywhere;}`;
 // The live shops (open for orders), each with how many cards: the prompt. Print opens the sheets.
 function showShopQrCards_(){
   const live = (window._adminOrgRegistry || adminOrgs || []).filter(o => o && o.ready === true);

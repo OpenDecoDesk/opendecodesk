@@ -15,7 +15,7 @@
 //   shops, and after Publish.
 //
 // Every test makes its own shops, blanks and uploads, and only looks at those.
-import { test, expect, openAdmin, waitIdle, toast, confirmDialog, uniq, pngBytes, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, openAdmin, waitIdle, toast, confirmDialog, uniq, pngBytes, apiContext, callApi, shopPicker } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // The bodies of the admin API requests the page sends for one action, as they go out.
@@ -165,7 +165,7 @@ test("the shop bar shows the right publish state for the shop on screen, among s
   const fresh = await makeShop(api, { prefix: "bard", publish: false, products: [{ name: uniq("Bar Tee D"), price: 23 }] });
   const asked = recordActions(page, "getPublishState");
   const bar = page.getByRole("navigation", { name: "Shop" });
-  const open = async (shop) => { await openAdmin(page, "catalog/orgs/" + shop.orgId + "/products"); await expect(bar.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId); };
+  const open = async (shop) => { await openAdmin(page, "catalog/orgs/" + shop.orgId + "/products"); await expect(shopPicker(page)).toHaveValue(shop.orgId); };
 
   await open(b);
   await expect(bar.getByRole("button", { name: "✓ Published" })).toBeDisabled();
@@ -184,7 +184,7 @@ test("the shop bar shows the right publish state for the shop on screen, among s
 
   // The picker moves to another shop: the bar shows THAT shop's state.
   asked.length = 0;
-  await bar.getByRole("combobox", { name: "Shop" }).selectOption(a.orgId);
+  await shopPicker(page).selectOption(a.orgId);
   await expect(page).toHaveURL(new RegExp("#catalog/orgs/" + a.orgId + "/products$"));
   await waitIdle(page);
   await expect(bar.getByRole("button", { name: "✓ Published" })).toBeDisabled();
@@ -192,13 +192,13 @@ test("the shop bar shows the right publish state for the shop on screen, among s
   expect(asked.length).toBeGreaterThan(0);
   for (const body of asked) expect(body.orgs).toEqual([a.orgId]);
   // …the one never published offers Publish (and nothing to discard)…
-  await bar.getByRole("combobox", { name: "Shop" }).selectOption(fresh.orgId);
+  await shopPicker(page).selectOption(fresh.orgId);
   await expect(page).toHaveURL(new RegExp("#catalog/orgs/" + fresh.orgId + "/products$"));
   await waitIdle(page);
   await expect(bar.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
   await expect(bar.getByRole("button", { name: "Discard changes…" })).toHaveCount(0);
   // …and back on B it still has changes to publish.
-  await bar.getByRole("combobox", { name: "Shop" }).selectOption(b.orgId);
+  await shopPicker(page).selectOption(b.orgId);
   await expect(page).toHaveURL(new RegExp("#catalog/orgs/" + b.orgId + "/products$"));
   await waitIdle(page);
   await expect(bar.getByRole("button", { name: "Publish changes" })).toBeEnabled();

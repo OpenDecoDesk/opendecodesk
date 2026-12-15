@@ -11,7 +11,7 @@
 // Every shop, customer, quote and role here is this file's own.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, shopUrl, openAdmin, toast, confirmDialog, signInThroughPage, callApi, apiContext, freshIp, slug, uniq } from "../fixtures.mjs";
+import { test, expect, ADMIN, shopUrl, openAdmin, toast, confirmDialog, signInThroughPage, callApi, apiContext, freshIp, slug, uniq, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -323,6 +323,7 @@ test("Read only: opens the list and a quote to read; no New, Save, Send, Convert
   const before = await api("getEstimate", { id: q.id });
 
   const vp = await as("viewer");
+  await workingShop(vp, "all");   // the list shows every shop, this test's own among the install's others
   await openAdmin(vp, "home");
   await expect(navBtn(vp)).toHaveCount(1);
   await clickNav(vp);

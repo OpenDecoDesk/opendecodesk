@@ -147,7 +147,10 @@ const api = new Function(
   const w = dom.window, d = w.document;
   const text = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : "";
   const as = (role) => { globalThis.__role = role; w.eval(roles.asRole(role, { id: 1, name: "Pat " + role, email: "pat@example.com" }) + " adminPrefs = {};"); };
-  const go = async (hash) => { w.location.hash = hash; await pause(5); await w.adminRoute(); await pause(60); };
+  // Opening an order from the board goes to its shop's Orders list, which makes that shop the menu bar's: the board is
+  // opened again on All shops unless the test is about the menu bar's shop.
+  let keepShop = false;
+  const go = async (hash) => { if (/^#orders\/board/.test(hash) && !keepShop) w.adminSetWorkingShop_("all"); w.location.hash = hash; await pause(5); await w.adminRoute(); await pause(60); };
   const card = (id) => d.querySelector(`[data-board-card][data-order="${id}"]`);
   const cardsIn = (col) => [...d.querySelectorAll(`[data-board-col="${col}"] [data-board-card]`)].map(el => el.dataset.order);
   const head = (col) => d.querySelector(`[data-board-col-head="${col}"]`);
@@ -164,6 +167,7 @@ const api = new Function(
   await w.loadAdminScript();
   w.eval('adminKey = "cookie";');
   w.eval("adminOrgs = " + JSON.stringify([{ orgId: "club", name: "Example Club" }, { orgId: "district", name: "Example School District" }]) + ";");
+  w.adminSetWorkingShop_("all");   // the menu bar's Shop picker on All shops: the board shows every shop
   w.eval('setAdminTimeZone_("America/Chicago");');
   ok("the page's day is the business's (Chicago: Nov 9), not the machine's (UTC: Nov 10)", w.eval("localToday_()") === "2026-11-09");
 
@@ -193,8 +197,7 @@ const api = new Function(
     viewOpts.join("|") === "All steps|Payments to chase|Back office|Production|Coming up|Ship & pick up" && viewSel.selectedOptions[0].textContent === "All steps" && viewSel.closest("label").style.display === "");
   ok("a Search box, a Refresh button and ⚙ Views (an admin may change views)", !!d.getElementById("bdSearch") && text(d.getElementById("bdRefresh")) === "Refresh" && /Views/.test(text(d.getElementById("bdViews"))));
   const filterNames = [...d.querySelectorAll("#bdFilters [data-bd-filter]")].map(el => el.dataset.bdFilter);
-  ok("the filters: Shop (two shops), Decoration, Due, Payment, Rush only, Show cancelled", filterNames.join(",") === "orgId,deco,due,payment,rushOnly,showCancelled");
-  ok("…Shop lists both shops after All shops", [...d.querySelector('[data-bd-filter="orgId"]').options].map(o => o.textContent).join("|") === "All shops|Example Club|Example School District");
+  ok("the filters: Decoration, Due, Payment, Rush only, Show cancelled (the Shop is the menu bar's picker)", filterNames.join(",") === "deco,due,payment,rushOnly,showCancelled");
   ok("Updated at the server's time, on the business's clock (11:30 PM in Chicago)", text(d.getElementById("bdUpdated")) === "Updated 11:30 PM");
   const count0 = (col) => text(head(col) && head(col).querySelector(".bd-count"));
   const labels = heads().map(h => text(h.querySelector(".bd-col-label")));
@@ -251,11 +254,11 @@ const api = new Function(
   const allCards = () => [...d.querySelectorAll("#bdBoard [data-board-card]")].map(el => el.dataset.order).sort();
   const filt = (k) => d.querySelector(`[data-bd-filter="${k}"]`);
   let before = boards().length;
-  await setSel(filt("orgId"), "district");
-  ok("Shop: Example School District's cards only: " + allCards().join(" "), allCards().join(" ") === "M1 N2 R04 R08 R12 R16");
+  keepShop = true; w.adminSetWorkingShop_("district"); await go("#orders/board"); await settle(); before = boards().length - 1;   // the menu bar's shop; the board is read again for it
+  ok("The menu bar's shop, Example School District: its cards only: " + allCards().join(" "), allCards().join(" ") === "M1 N2 R04 R08 R12 R16");
   ok("…no shop line on the cards (one shop shown)", !card("M1").querySelector(".bd-shop"));
-  ok("…and nothing asked of the server again", boards().length === before);
-  await setSel(filt("orgId"), "");
+  ok("…and the board was asked for once more, no more", boards().length === before + 1);
+  keepShop = false; await go("#orders/board"); await settle();
   await setSel(filt("due"), "0");
   ok("Due today or late (on the business's day): " + allCards().join(" "), allCards().join(" ") === "N1 N2 R04 R05");
   await setSel(filt("due"), "7");
@@ -476,10 +479,10 @@ const api = new Function(
     filters: { orgIds: ["district"], decorations: ["embroidery"], dueWithinDays: 7, payment: ["paid"], rushOnly: false } } })).body.viewId;
   tweak.listBoardViews = (b, a) => { for (const v of a.views || []) v.definition = JSON.stringify(v.definition); };
   await go("#orders/board/" + fview);
-  await waitFor(() => d.querySelector('[data-bd-filter="orgId"]') && d.querySelector('[data-bd-filter="orgId"]').value === "district"); await settle();
-  ok("the view's shop, decoration, due and payment start the filters", d.querySelector('[data-bd-filter="orgId"]').value === "district" && d.querySelector('[data-bd-filter="deco"]').value === "embroidery" &&
+  await waitFor(() => d.querySelector('[data-bd-filter="deco"]') && d.querySelector('[data-bd-filter="deco"]').value === "embroidery"); await settle();
+  ok("the view's decoration, due and payment start the filters", d.querySelector('[data-bd-filter="deco"]').value === "embroidery" &&
     d.querySelector('[data-bd-filter="due"]').value === "7" && d.querySelector('[data-bd-filter="payment"]').value === "paid");
-  ok("…and narrow the cards: " + allCards().join(" "), allCards().join(" ") === "R04 R08");
+  ok("…and with the menu bar on All shops the view's own shop narrows the cards: " + allCards().join(" "), allCards().join(" ") === "R04 R08");
   delete tweak.listBoardViews;
   // The views window saves new starting filters for this view: the board starts from them, not this visit's old ones.
   {
@@ -492,15 +495,12 @@ const api = new Function(
     await changed();
     await settle();
     w.openBoardViewsEditor = keep;
-    const shopSel = d.querySelector('[data-bd-filter="orgId"]');
     ok("after the views window saves new filters, the board starts from them (no decoration, due or payment left over)",
       d.querySelector('[data-bd-filter="deco"]').value === "" && d.querySelector('[data-bd-filter="due"]').value === "" && d.querySelector('[data-bd-filter="payment"]').value === "");
-    ok("a view's Shops filter of two shops is kept: only their cards (" + allCards().join(" ") + ")", allCards().join(" ") === "M1 R04 R08 R12 R16" &&
-      shopSel.value === "" && shopSel.selectedOptions[0].textContent === "This view's shops (2)");
-    await setSel(shopSel, "*");
-    ok("…All shops shows the rest too", allCards().length === 18 && allCards().includes("R01"));
-    await setSel(d.querySelector('[data-bd-filter="orgId"]'), "club");
-    ok("…and one shop just that shop's", allCards().length === 13 && !allCards().includes("M1"));
+    ok("a view's Shops filter of two shops is kept: only their cards (" + allCards().join(" ") + ")", allCards().join(" ") === "M1 R04 R08 R12 R16");
+    keepShop = true; w.adminSetWorkingShop_("club"); await go("#orders/board/" + fview); await settle();
+    ok("…and a shop picked in the menu bar shows just that shop's, whatever the view names", allCards().length === 13 && !allCards().includes("M1"));
+    keepShop = false; await go("#orders/board/" + fview); await settle();
   }
 
   console.log("\n=== Coming up: folded columns, and a step a switched-off feature can't reach ===");

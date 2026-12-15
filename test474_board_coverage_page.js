@@ -136,6 +136,7 @@ let ORDERS = clone(BASE);
   await w.loadAdminScript();
   w.eval('adminKey = "cookie";');
   w.eval("adminOrgs = " + JSON.stringify([{ orgId: "club", name: "Example Club" }, { orgId: "district", name: "Example School District" }]) + ";");
+  w.adminSetWorkingShop_("all");   // the menu bar's Shop picker on All shops: the board shows every shop
   w.eval('setAdminTimeZone_("America/Chicago");');
   ok("the page's day is the business's (Chicago: Nov 9)", w.eval("localToday_()") === "2026-11-09");
 

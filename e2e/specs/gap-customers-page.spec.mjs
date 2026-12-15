@@ -11,7 +11,7 @@
 // Three branches can't be reached on a shared install (a list with no customer at all, a list the server couldn't
 // send, an answer that arrives after a newer one): for those alone the listCustomers answer is replaced in the browser.
 import crypto from "node:crypto";
-import { voidOrderApi, test, expect, openAdmin, uniq, slug, waitIdle, toast, ADMIN, apiContext, callApi } from "../fixtures.mjs";
+import { voidOrderApi, test, expect, openAdmin, uniq, slug, waitIdle, toast, ADMIN, apiContext, callApi, shopPicker } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -538,7 +538,7 @@ test("a customer's page: name, company and since when, the totals, and their ord
   // An order's number opens that order on its shop's Orders page.
   await orderRow(owed).getByRole("link", { name: owed, exact: true }).click();
   await expect(page).toHaveURL(new RegExp("#orders/" + shop.orgId + "$"));
-  await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
+  await expect(shopPicker(page)).toHaveValue(shop.orgId);   // the menu bar's picker
   await expect(page.locator(`tr[data-order="${owed}"]`).first()).toBeVisible();
 
   // The list counts those orders for the customer.

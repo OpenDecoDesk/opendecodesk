@@ -118,6 +118,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   const w = dom.window, d = w.document;
   await pause(150);
   await w.loadAdminScript();
+  w.localStorage.setItem("odd_working_shop", "all");   // the menu bar's Shop picker on All shops: the lists and reports cover every shop
   w.showToast = (m, isErr) => toasts.push({ m: String(m), err: !!isErr });
   w.eval('adminKey = "cookie"; setAdminTimeZone_("UTC");');
   // Today on the page is fixed; a day offset still works from it.
@@ -134,6 +135,8 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
   const typeIn = (el, v) => { el.value = v; fire(el, "input"); };
   const choose = (el, v) => { el.value = v; fire(el, "change"); };
+  // The menu bar's Shop picker (admin.js navShopPick_): the working shop, and the page drawn again for it.
+  const pickShop = async (v) => { w.adminSetWorkingShop_(v || "all"); w.adminRoute(); await idle(); };
   const tick = (el, v) => { el.checked = v; fire(el, "change"); };
   const levelsOf = (role) => roles.effectivePermissions(roles.DEFAULT_ROLES[role]);
   const asRoles = (pageRole, serverRole) => { globalThis.__role406 = serverRole || pageRole; w.eval(roles.asRole(pageRole, { name: "Tester", email: "tester@example.test" })); };
@@ -963,7 +966,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   await goAr();
   ok("the tab says Unpaid POs and the address is #unpaidpos", d.title.includes("Unpaid POs") && hashNow() === "unpaidpos");
   ok("as of today by default, asked for that day with no shop or customer", id("arAsOf").value === TODAY && same(of("getUnpaidPoReport"), [{ action: "getUnpaidPoReport", asOf: TODAY }]));
-  ok("the Shop filter: All shops, then each shop by name", same([...id("arOrg").options].map(o => o.value + "=" + text(o)), ["=All shops", "club=Example Club", "school=Example School Shop"]));
+  ok("no Shop filter on the page: the menu bar's Shop picker narrows it (All shops here)", !id("arOrg") && w.adminWorkingShop_() === "all");
   ok("the Customer filter: All customers, then each customer record owing (not walk-ins)", same([...id("arCustomer").options].map(o => o.value + "=" + text(o)), ["=All customers", "2=Example School District", "1=Pat Example"]));
   const totals = () => qa("#arTotals .gc-total").map(c => [text(c.querySelector(".gc-total-l")), text(c.querySelector(".gc-total-n")), text(c.querySelector(".gc-total-note")), c.classList.contains("ar-total-warn")]);
   ok("the totals: $120.00 owed on 10 orders, $50.00 late (in red), 1 PO to check (in red)", same(totals(), [
@@ -1062,14 +1065,14 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   reset(); id("arToday").click(); await idle();
   ok("Today goes back to today", id("arAsOf").value === TODAY && same(of("getUnpaidPoReport").map(b => b.asOf), [TODAY]));
   q('#arGroups [data-ar-group="notdue"]').click(); await idle();
-  reset(); choose(id("arOrg"), "school"); await idle();
-  ok("a shop picked: asked for that shop alone, the group cleared", same(of("getUnpaidPoReport"), [{ action: "getUnpaidPoReport", asOf: TODAY, orgId: "school" }]) && arRows().length === 1 && !!rowFor(oSchool) &&
+  reset(); await pickShop("school");
+  ok("a shop picked in the menu bar: asked for that shop alone, the group cleared", same(of("getUnpaidPoReport"), [{ action: "getUnpaidPoReport", asOf: TODAY, orgId: "school" }]) && arRows().length === 1 && !!rowFor(oSchool) &&
     !q("#arGroups .ar-group.on"));
   ok("…one customer owing, but no customer picked: By customer is still shown", custRows().length === 1 && custRows()[0][0] === "Example School District");
   ok("…the Customer filter now lists that shop's customers", same([...id("arCustomer").options].map(o => o.value), ["", "2"]));
   reset(); choose(id("arCustomer"), "2"); await idle();
   ok("a customer picked: asked for the shop and that customer (a number)", same(of("getUnpaidPoReport"), [{ action: "getUnpaidPoReport", asOf: TODAY, orgId: "school", customerId: 2 }]) && !q("#arBody table.ar-customers"));
-  reset(); choose(id("arOrg"), ""); await idle();
+  reset(); await pickShop("");
   ok("changing the shop clears the customer", same(of("getUnpaidPoReport"), [{ action: "getUnpaidPoReport", asOf: TODAY }]) && id("arCustomer").value === "" && arRows().length === 10);
   reset(); q('#arBody table.ar-customers [data-ar-cust="0"]').click(); await idle();
   ok("a customer's name in By customer shows only their orders", same(of("getUnpaidPoReport"), [{ action: "getUnpaidPoReport", asOf: TODAY, customerId: 2 }]) && id("arCustomer").value === "2" && arRows().length === 4);
@@ -1145,7 +1148,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     ok("the older read, answering last, is dropped: the page shows today's", !rowFor("OLD-1") && arRows().length === 10 && text(id("arBasis")).startsWith("As of " + w.adminDate_(TODAY) + ".")); }
   w.location.hash = "#home"; await idle();
   await goAr();
-  ok("coming back finds the same view (today, every shop)", id("arAsOf").value === TODAY && id("arOrg").value === "");
+  ok("coming back finds the same view (today, every shop)", id("arAsOf").value === TODAY && w.adminWorkingShop_() === "all");
 
   // ==============================================================================================================
   console.log("\n=== A customer's page: Allow Net 30 and Terms (days) ===");

@@ -118,6 +118,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const w = dom.window, d = w.document;
   await pause(150);
   await w.loadAdminScript();
+  w.localStorage.setItem("odd_working_shop", "all");   // the menu bar's Shop picker on All shops: the lists and reports cover every shop
   w.showToast = (m, isErr) => toasts.push({ m: String(m), err: !!isErr });
   // Export CSV: the file the page hands the browser (its name and text), instead of a download.
   const blobs = new Map();
@@ -398,7 +399,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const results = () => id("frResults");
   const drawn = () => !!results() && !/Loading…/.test(results().textContent) && results().textContent.trim() !== "";
   const go = async () => { const old = results(); w.location.hash = "#home"; await wait(() => !results()); await idle(); reset(); w.location.hash = "#fundraising"; await wait(() => results() && results() !== old && drawn()); await idle(); };
-  const generate = async (from, to, org) => { if (from != null) id("frFrom").value = from; if (to != null) id("frTo").value = to; if (org != null) id("frOrg").value = org;
+  const generate = async (from, to, org) => { if (from != null) id("frFrom").value = from; if (to != null) id("frTo").value = to; if (org != null) w.adminSetWorkingShop_(org || "all");   // the menu bar's shop narrows the report
     reset(); id("frFilters").dispatchEvent(new w.Event("submit", { cancelable: true })); await wait(() => drawn()); await idle(); };
   await go();
   const y = Number(w.localToday_().slice(0, 4));
@@ -412,8 +413,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   { const btns = qa("#frFilters button[data-admin-action='fundraisingShowRange_']").map(b => b.textContent + "=" + b.dataset.from + ".." + b.dataset.to);
     ok("there are buttons for this year's four quarters, this year and last year", same(btns, ["Q1 " + y + "=" + y + "-01-01.." + y + "-03-31", "Q2 " + y + "=" + y + "-04-01.." + y + "-06-30",
       "Q3 " + y + "=" + y + "-07-01.." + y + "-09-30", "Q4 " + y + "=" + y + "-10-01.." + y + "-12-31", y + "=" + y + "-01-01.." + y + "-12-31", (y - 1) + "=" + (y - 1) + "-01-01.." + (y - 1) + "-12-31"])); }
-  ok("the Shop filter: All shops, then every shop by name, written as text", q('label[for="frOrg"]').textContent === "Shop" &&
-    same([...id("frOrg").options].map(o => o.value + "=" + o.textContent), ["=All shops", "band=" + BAND_NAME, "club=Example Club", "old=Example Old Shop", "plain=Example Plain"]) && !id("frOrg").querySelector("b"));
+  ok("there is no Shop filter on the page: the menu bar's Shop picker narrows the report (All shops here)", !id("frOrg") && !q('label[for="frOrg"]') && w.adminWorkingShop_() === "all");
   ok("the note says a fundraiser is inside the prices and what Raised counts", /A fundraiser is inside the shop's prices: customers pay the same/.test(app.textContent) &&
     /Raised counts paid orders only; a cancelled item raises nothing, and a refund takes its share back\./.test(app.textContent));
   { reset();
@@ -502,7 +502,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
 
   console.log("\n=== One shop (the Shop filter) ===");
   reset();
-  id("frOrg").value = "club"; fire(id("frOrg"), "change");
+  w.adminSetWorkingShop_("club"); w.frLoad_();
   await wait(() => of("getFundraisingReport").length === 1 && drawn()); await idle();
   ok("choosing a shop asks again, for that shop", same(of("getFundraisingReport")[0], { action: "getFundraisingReport", dateFrom: "2024-01-01", dateTo: "2024-12-31", org: "club", key: "cookie" }) &&
     of("listFundraiserPayouts")[0].org === "club");
@@ -560,10 +560,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== A slower, older answer is never drawn over a newer one ===");
   { let release; hold = { action: "getFundraisingReport", gate: new Promise(r => { release = r; }) };
     reset();
-    id("frOrg").value = "band"; fire(id("frOrg"), "change");
+    w.adminSetWorkingShop_("band"); w.frLoad_();
     await wait(() => of("getFundraisingReport").length === 1);
     ok("while it is on its way the results say “Loading…”", /Loading…/.test(results().textContent));
-    id("frOrg").value = "club"; fire(id("frOrg"), "change");
+    w.adminSetWorkingShop_("club"); w.frLoad_();
     await wait(() => of("getFundraisingReport").length === 2 && drawn()); await idle();
     ok("the newer answer (the club) is drawn", shopRows().length === 1 && /Example Club/.test(text(shopRows()[0])));
     release(); await pause(50); await idle();
@@ -574,7 +574,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     ok("…Export CSV uses the report on the screen, not the dropped one", downloads[0].name === "fundraising-club-2024-01-01-to-2024-12-31.csv"); }
   { let release; hold = { action: "getFundraisingReport", gate: new Promise(r => { release = r; }) };
     reset();
-    id("frOrg").value = "band"; fire(id("frOrg"), "change");
+    w.adminSetWorkingShop_("band"); w.frLoad_();
     await wait(() => of("getFundraisingReport").length === 1);
     w.location.hash = "#home";
     await wait(() => !results()); await idle();
@@ -835,9 +835,9 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     await generate("2024-01-01", "2024-12-31", "");
     let fail; hold = { action: "getFundraisingReport", gate: new Promise((_, rej) => { fail = rej; }) };
     reset();
-    id("frOrg").value = "band"; fire(id("frOrg"), "change");
+    w.adminSetWorkingShop_("band"); w.frLoad_();
     await wait(() => of("getFundraisingReport").length === 1);
-    id("frOrg").value = "club"; fire(id("frOrg"), "change");
+    w.adminSetWorkingShop_("club"); w.frLoad_();
     await wait(() => of("getFundraisingReport").length === 2 && drawn()); await idle();
     fail(new Error("offline")); await pause(50); await idle();
     ok("an older request that fails after a newer answer was drawn shows no error over it", shopRows().length === 1 && /Example Club/.test(text(shopRows()[0])) &&

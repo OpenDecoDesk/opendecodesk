@@ -17,7 +17,7 @@
 // Every test makes its own shop (codes are made for that shop only, so no other spec's checkout ever shows the box)
 // and its own codes, with this run's tag in every code, so the tests are independent of each other and of the files
 // running beside this one. No install-wide setting is changed.
-import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, user, orderAction, balanceLine } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, user, orderAction, balanceLine, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import fs from "node:fs";
 
@@ -105,6 +105,7 @@ const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).
 test("the owner makes a percent code and a code for one person on the page; the checkout box appears; a customer's order with the percent code shows it on the Orders page", async ({ page, api, as }) => {
   test.setTimeout(120_000);
   const shop = await makeShop(api, { prefix: "dcflow", products: PRODUCTS });
+  await workingShop(page, "all");   // this test's own shop among the install's others: the list shows every shop
   // Both start with F and this run's tag, so the list can be searched for exactly these two.
   const pct = "F" + TAG + "10", amt = "F" + TAG + "PAT", mine = "F" + TAG;
 
@@ -290,6 +291,7 @@ test("a code for one person: refused with no email and for another email with th
 test("a code with one use runs out; an expired code is refused", async ({ page, api, as }) => {
   test.setTimeout(120_000);
   const shop = await makeShop(api, { prefix: "dcout", products: PRODUCTS });
+  await workingShop(page, "all");   // this test's own shop among the install's others: the list shows every shop
   const once = codeOf("ONCE"), old = codeOf("OLD");
   await apiCode(api, shop, { code: once, kind: "amount", amount: 3, maxUses: 1 });
 
@@ -408,6 +410,7 @@ test("a 100% code places an order with nothing to pay", async ({ page, api, as }
 test("bulk codes for three emails: each email's code is listed, a bad address is skipped, and Download CSV saves them", async ({ page, api }) => {
   test.setTimeout(90_000);
   const shop = await makeShop(api, { prefix: "dcbulk", products: PRODUCTS });
+  await workingShop(page, "all");   // this test's own shop among the install's others: the list shows every shop
   const low = TAG.toLowerCase();
   const emails = [`ann-${low}@example.com`, `ben-${low}@example.com`, `cy-${low}@example.com`];
   const prefix = ("B" + TAG).slice(0, 10) + "-";
@@ -464,6 +467,7 @@ test("bulk codes for three emails: each email's code is listed, a bad address is
 test("a used code's window locks its fixed fields; its uses, expiry and note still save", async ({ page, api, as }) => {
   test.setTimeout(90_000);
   const shop = await makeShop(api, { prefix: "dclock", products: PRODUCTS });
+  await workingShop(page, "all");   // this test's own shop among the install's others: the list shows every shop
   const used = codeOf("USED"), fresh = codeOf("FRESH");
   const made = await apiCode(api, shop, { code: used, percent: 15, maxUses: 10, oncePerEmail: true });
   await apiCode(api, shop, { code: fresh, maxUses: 10 });

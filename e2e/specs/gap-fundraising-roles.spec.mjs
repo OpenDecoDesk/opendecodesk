@@ -15,7 +15,7 @@
 // the payouts (expenses) are deleted again at the end of each test.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, openAdmin, toast, waitIdle, signInThroughPage, callApi, apiContext, freshIp, slug, uniq } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, waitIdle, signInThroughPage, callApi, apiContext, freshIp, slug, uniq, shopPicker } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -84,7 +84,7 @@ async function openReport(page, shop) {
   await openAdmin(page, "fundraising");
   await expect(page).toHaveTitle(/Fundraising/);
   await expect(page.locator("#frFilters")).toBeVisible();
-  await page.locator("#frOrg").selectOption(shop.orgId);
+  await shopPicker(page).selectOption(shop.orgId);   // the menu bar's Shop picker narrows the report
   const row = page.locator("#frShops tbody tr", { hasText: shop.name });
   await expect(row).toBeVisible();
   await expect(page.locator("#frShops tbody tr")).toHaveCount(1);

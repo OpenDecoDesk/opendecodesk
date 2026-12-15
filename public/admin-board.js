@@ -21,7 +21,7 @@
 //
 // A classic script like admin-capacity.js: it uses admin.js's helpers as they are (adminApi_, adminSetHash, adminTitle_,
 // adminPageHead_, adminCan_, adminFeatureOn_, adminIsMobile_, adminDate_, adminDateTime_, adminMoney_, localToday_,
-// addDays_, ordersViewToggle_, runTypeChip_, runTypeLabel_, rushPill_, paidLabel_, net30Status_, openOrderFromDashboard_, adminLastShop_,
+// addDays_, ordersViewToggle_, runTypeChip_, runTypeLabel_, rushPill_, paidLabel_, net30Status_, openOrderFromDashboard_, adminLastShop_, adminWorkingOrgFilter_,
 // inventoryModal_, homeHasAccount_, adminOrgs, adminPrefs, adminKey, _currentAdminHash) and storefront.js's (escapeHtml,
 // showToast). It adds renderOrdersBoard(app, viewKey) and window.__board, the hooks the moves and the menu
 // (public/admin-board-moves.js) and the views editor use. No data-admin-action here: listeners sit on the page's root.
@@ -215,8 +215,13 @@
   }
   function passes(o, f) {
     if (!f.showCancelled && (o.step === "cancelled" || o.step === "voided")) return false;
-    if (f.orgId && f.orgId !== "*" && o.orgId !== f.orgId) return false;
-    if (!f.orgId && f.orgIds && f.orgIds.length && !f.orgIds.includes(o.orgId)) return false;
+    // The menu bar's working shop narrows the board to that shop; on All shops the view's own shops (one or several) apply.
+    const bar = adminWorkingOrgFilter_();
+    if (bar) { if (o.orgId !== bar) return false; }
+    else {
+      if (f.orgId && f.orgId !== "*" && o.orgId !== f.orgId) return false;
+      if (!f.orgId && f.orgIds && f.orgIds.length && !f.orgIds.includes(o.orgId)) return false;
+    }
     if (f.deco && !(Array.isArray(o.decorations) && o.decorations.includes(f.deco))) return false;
     if (f.rushOnly && !(fact(o, "rush") || o.rushRequested)) return false;
     if (f.payment && payKind(o) !== f.payment) return false;
@@ -498,7 +503,6 @@
     const decos = typeof decorationTypesOn_ === "function" ? decorationTypesOn_() : [];
     const opt = (v, l, cur) => `<option value="${escapeHtml(v)}"${String(cur) === String(v) ? " selected" : ""}>${escapeHtml(l)}</option>`;
     S.root.querySelector("#bdFilters").innerHTML = `
-      ${shops.length > 1 ? `<label class="bd-field">Shop<select data-bd-filter="orgId">${f.orgIds && f.orgIds.length ? opt("", "This view's shops (" + f.orgIds.length + ")", f.orgId) + opt("*", "All shops", f.orgId) : opt("", "All shops", f.orgId)}${shops.map(o => opt(o.orgId, o.name, f.orgId)).join("")}</select></label>` : ""}
       ${decos.length > 1 ? `<label class="bd-field">Decoration<select data-bd-filter="deco">${opt("", "All types", f.deco)}${decos.map(k => opt(k, typeof runTypeLabel_ === "function" ? runTypeLabel_(k) : k, f.deco)).join("")}</select></label>` : ""}
       <label class="bd-field">Due<select data-bd-filter="due">${DUE_FILTERS.map(([v, l]) => opt(v, l, f.due)).join("")}</select></label>
       <label class="bd-field">Payment<select data-bd-filter="payment">${PAY_FILTERS.map(([v, l]) => opt(v, l, f.payment)).join("")}</select></label>
@@ -538,7 +542,7 @@
     const sort = sorter(S.view.sort);
     byCol.forEach(list => list.sort(sort));
     S._byCol = byCol; S._off = off;
-    const showShop = (adminOrgs || []).length > 1 && !f.orgId && S.view.lanes !== "shop";
+    const showShop = (adminOrgs || []).length > 1 && !f.orgId && !adminWorkingOrgFilter_() && S.view.lanes !== "shop";
     const collapsed = collapsedCols(), lanesShut = collapsedLanes();
     const mobile = typeof adminIsMobile_ === "function" && adminIsMobile_();
     const vk = viewPrefKey();

@@ -289,7 +289,7 @@ const at = (day) => day + "T12:00:00.000Z";
   await route("#home/nonsense");
   console.log("an unknown step goes back to Home:", w.location.hash === "#home");
   await route("#orders");
-  await wait(() => w.document.getElementById("ordFilterOrg"));
+  await wait(() => w.document.getElementById("ordFilterFrom"));
   console.log("Orders is still one click away and opens on the first shop:", w.location.hash === "#orders/prime");
 
   console.log("\n=== Which step an order is waiting on (db.js homeOrderStage) ===");

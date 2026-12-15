@@ -12,7 +12,7 @@
 // checkout sees it.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, shopUrl, openAdmin, toast, confirmDialog, signInThroughPage, callApi, apiContext, freshIp, slug, uniq } from "../fixtures.mjs";
+import { test, expect, ADMIN, shopUrl, openAdmin, toast, confirmDialog, signInThroughPage, callApi, apiContext, freshIp, slug, uniq, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -101,6 +101,7 @@ test("Manager: Discount codes right after Quotes; makes, changes, switches off a
   test.setTimeout(120_000);
   const shop = await makeShop(api, { prefix: "drm", products: [{ name: "Sample Tee", price: 20 }] });
   const mp = await as("manager");
+  await workingShop(mp, "all");   // the list shows every shop, this test's own among the install's others
   await openAdmin(mp, "home");
   const tops = await topButtons(mp);
   expect(tops.indexOf("discounts"), "Discount codes sits right after Quotes, in Leads").toBe(tops.indexOf("quotes") + 1);
@@ -247,6 +248,7 @@ test("Back office: reads the list and a code's window with every field greyed ou
   expect(single).toMatchObject({ email: "pat.example@example.com", maxUses: 1 });
 
   const sp = await as("staff");
+  await workingShop(sp, "all");   // the list shows every shop, this test's own among the install's others
   await openAdmin(sp, "home");
   const tops = await topButtons(sp);
   expect(tops.indexOf("discounts"), "after Quotes for Back office too").toBe(tops.indexOf("quotes") + 1);
@@ -367,6 +369,7 @@ test("A role with Discount codes at Edit makes, changes and switches off codes, 
     // -- The page: New code and the list-of-emails button, a code made and switched off, no Delete.
     const cp = await as(null);
     await cp.goto(ADMIN + "/#discounts");
+    await workingShop(cp, "all");
     await signInThroughPage(cp, who);
     await expect(nav(cp)).toBeVisible();
     await openAdmin(cp, "discounts");

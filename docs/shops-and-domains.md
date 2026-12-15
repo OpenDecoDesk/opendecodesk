@@ -53,8 +53,9 @@ setup**):
    designs, sizes and prices, and name and details.
 3. **Check everything**, then **Go live** — the shop is ready and published.
 
-Every catalog screen has the **shop bar** at the top: ← Manage catalog, the shop picker, Shop setup,
-Shop settings (the shop's own form), Products, Designs and Graphics, and Publish. Products can also be
+Every catalog screen has the **shop bar** at the top: ← Manage catalog, Shop setup, Shop settings (the shop's
+own form), Products, Designs and Graphics, and Publish, for the shop chosen in the **Shop picker** of the menu
+row (one picker for the whole admin, remembered in the browser; see [operations.md](operations.md#the-shop-picker)). Products can also be
 added later with **+ New Product**, **Import CSV** or **Copy from another shop…**. Attach the shop's
 hostname (below).
 

@@ -18,7 +18,7 @@
 // filtered to that shop, so other specs running beside this one never change what is checked. Dates come from the
 // page itself (the business's today), so nothing depends on this computer's clock or time zone. No install-wide
 // setting is changed: Bookkeeping is on and the sale date is "shipped" on a fresh install.
-import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, shopUrl, waitIdle, orderAction, openOrderMenu, orderMenu, shopPicker } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 import fs from "node:fs";
 
@@ -127,7 +127,7 @@ const report = {
     await page.keyboard.press("Escape");
     await expect(page).toHaveTitle(/Fundraising/);
     const mine = answerOf(page, "getFundraisingReport");
-    await page.locator("#frOrg").selectOption(shop.orgId);
+    await shopPicker(page).selectOption(shop.orgId);   // the menu bar's Shop picker narrows the report
     const body = await (await mine).json();
     expect(body.status).toBe("ok");
     expect(body.orgId).toBe(shop.orgId);

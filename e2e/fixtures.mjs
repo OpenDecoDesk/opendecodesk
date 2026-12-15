@@ -180,6 +180,15 @@ export async function navTo(page, menu, item) {
   await waitIdle(page);
 }
 
+// The menu bar's Shop picker (admin.js navShopHtml_): the working shop is kept in this browser's localStorage, and a page
+// that lists or totals by shop follows it. A test that wants a list to hold every shop (its own shop among the install's
+// others) or one particular shop sets it before the page loads: `await workingShop(page, "all")` / `(page, shop.orgId)`.
+export const WORKING_SHOP_KEY = "odd_working_shop";
+export const shopPicker = (page) => page.locator("#adminNav .admin-nav-row .admin-nav-shop-sel");
+export async function workingShop(page, value) {
+  await page.addInitScript(([k, v]) => { try { localStorage.setItem(k, v); } catch (e) {} }, [WORKING_SHOP_KEY, value]);
+}
+
 // The toast the app shows after most actions.
 export const toast = (page) => page.locator("#toastRegion");
 

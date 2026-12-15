@@ -11,7 +11,7 @@
 // Every /api/orders POST the page sends is recorded (page.on("request")) and the actions read from its body. Every
 // test makes its own shops and orders and only looks at those: other specs use the same install at the same time.
 import crypto from "node:crypto";
-import { test, expect, openAdmin, toast, uniq, user, ADMIN, waitIdle, orderAction, openOrderMenu, orderMenu, balanceLine, bulkAction } from "../fixtures.mjs";
+import { test, expect, openAdmin, toast, uniq, user, ADMIN, waitIdle, orderAction, openOrderMenu, orderMenu, balanceLine, bulkAction, shopPicker, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -355,7 +355,7 @@ test("on All shops, Mark as paid asks for that one order of its shop and reloads
   const other = await unpaidOrder(api, shop);
   if (page.url().startsWith(ADMIN)) await page.goto("about:blank");
   await openAdmin(page, "orders/all");
-  await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue("");   // "" is All shops
+  await expect(shopPicker(page)).toHaveValue("all");   // the menu bar's picker: All shops
   await expect(orderRow(page, id)).toBeVisible();
   const sent = recordOrders(page);
   await markRow(page, other);

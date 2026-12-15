@@ -59,11 +59,11 @@
   }
   function datesHtml(view, kind, withShop, extra) {
     const shops = shopsSorted();
-    if (view.org != null && view.org && !shops.some(o => o.orgId === view.org)) view.org = "";
+    // The shop is the menu bar's working shop (remembered; "" = every shop): the page redraws when it is picked there.
+    if (view.org != null) view.org = adminWorkingOrgFilter_();
     return `<form class="cust-bar sr-bar" novalidate>
         <label class="cust-field"><span>From</span><input type="date" class="sr-from" value="${escapeHtml(view.from)}" max="9999-12-31"></label>
         <label class="cust-field"><span>To</span><input type="date" class="sr-to" value="${escapeHtml(view.to)}" max="9999-12-31"></label>
-        ${withShop ? `<label class="cust-field"><span>Shop</span><select class="sr-org"><option value="">All shops</option>${shops.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === view.org ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}</select></label>` : ""}
         ${extra || ""}
         <button type="submit" class="admin-btn">Show</button>
         <button type="button" class="admin-btn admin-btn-secondary sr-csv" data-perm-keep disabled>Download CSV</button>
@@ -80,12 +80,11 @@
     root.querySelectorAll(".sr-preset").forEach(b => b.classList.toggle("on", b.dataset.srFrom === f && b.dataset.srTo === t));
     return null;
   }
-  // Wires the dates, the shop and the quick ranges of a page to its load().
+  // Wires the dates and the quick ranges of a page to its load().
   function wireDates(root, view, load) {
     root.querySelector(".sr-bar").addEventListener("submit", (e) => { e.preventDefault(); load(); });
     root.addEventListener("change", (e) => {
-      if (e.target.classList.contains("sr-org")) { view.org = e.target.value; load(); }
-      else if (e.target.classList.contains("sr-from") || e.target.classList.contains("sr-to")) load();
+      if (e.target.classList.contains("sr-from") || e.target.classList.contains("sr-to")) load();
     });
     root.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-sr-from]");

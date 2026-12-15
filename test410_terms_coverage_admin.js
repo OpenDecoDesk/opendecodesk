@@ -121,6 +121,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   const w = dom.window, d = w.document;
   await pause(150);
   await w.loadAdminScript();
+  w.localStorage.setItem("odd_working_shop", "all");   // the menu bar's Shop picker on All shops: the lists and reports cover every shop
   w.showToast = (m, isErr) => toasts.push({ m: String(m), err: !!isErr });
   w.eval('adminKey = "cookie"; setAdminTimeZone_("UTC");');
   // Today on the page is fixed; a day offset still works from it.
@@ -494,6 +495,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   const csv = [];
   w.downloadCsv_ = (name, rows, cols) => { csv.push({ name, rows, cols }); };
   w.eval("adminOrgs = " + JSON.stringify([{ orgId: "zeta" }, { orgId: "club", name: "Example Club" }, { orgId: "alpha" }]) + ";");
+  w.adminSetWorkingShop_("all");
   const R1 = { asOf: TODAY, startsAt: "invoice", totals: { count: "x", toCheck: 0 },
     rows: [{ orderId: "R-1", orgId: "club", group: "1-30", poNumber: "1001", daysLate: 5, owedCents: 1500, termsDays: null },
       { orderId: "R-2", group: "tocheck", poStatus: "PO to check", poNumber: "", owedCents: 500 },
@@ -502,7 +504,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     customers: [{ customerId: 7 }, { customerId: null }] };
   report(R1);
   await goAr();
-  ok("the Shop filter lists shops by name, a shop with none by its id", same([...id("arOrg").options].map(o => text(o)), ["All shops", "alpha", "Example Club", "zeta"]));
+  ok("the page has no Shop filter: the menu bar's Shop picker narrows it, and it is on All shops", !id("arOrg") && w.adminWorkingShop_() === "all" && !("orgId" in of("getUnpaidPoReport")[0]));
   ok("a total count that isn't a number: “0 orders”", /0 orders/.test(text(id("arTotals"))));
   ok("no late money in the totals: worked out from the rows (R-1, 5 days late, $15.00)", /\$15\.00\s*Late/.test(text(id("arTotals"))));
   const rowEl = (oid) => qa("#arBody tr[data-ar-row]").find(tr => text(tr.querySelector(".stack-title")).startsWith(oid));
@@ -527,25 +529,26 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
     asked = await answer(false); await p;
     ok("Accept PO on a row with no PO number asks about “the PO”", /^Accept the PO for order R-2\?/.test(asked) && of("acceptOrderPo").length === 0); }
   // The Shop filter: a shop picked, the page drawn again with it still there, then with it gone.
-  report(R1);
-  reset(); choose(id("arOrg"), "zeta"); await idle();
-  ok("picking a shop asks for that shop's orders", of("getUnpaidPoReport").length === 1 && of("getUnpaidPoReport")[0].orgId === "zeta");
-  { id("arCsv").click(); const c = csv.pop();
-    ok("…and its CSV is named for the shop too", !!c && c.name === "unpaid-pos-" + TODAY + "-zeta.csv"); }
   // Drawn again straight away (the route would read the shops from the server first).
   const redraw = async () => { reset(); w.renderUnpaidPos(app); await wait(() => drawn() && of("getUnpaidPoReport").length > 0); await idle(); };
   report(R1);
+  w.adminSetWorkingShop_("zeta"); await redraw();
+  ok("the menu bar's shop asks for that shop's orders", of("getUnpaidPoReport").length === 1 && of("getUnpaidPoReport")[0].orgId === "zeta");
+  { id("arCsv").click(); const c = csv.pop();
+    ok("…and its CSV is named for the shop too", !!c && c.name === "unpaid-pos-" + TODAY + "-zeta.csv"); }
+  report(R1);
   await redraw();
-  ok("drawn again: the shop is still picked", id("arOrg").value === "zeta" && id("arOrg").selectedOptions[0].hasAttribute("selected") && of("getUnpaidPoReport")[0].orgId === "zeta");
+  ok("drawn again: the shop is still the menu bar's", w.adminWorkingShop_() === "zeta" && of("getUnpaidPoReport")[0].orgId === "zeta");
   w.eval("adminOrgs = " + JSON.stringify([{ orgId: "club", name: "Example Club" }]) + ";");
   report(R1);
   await redraw();
-  ok("drawn again once that shop is gone: “All shops”, and the shop dropped from the question", same([...id("arOrg").options].map(o => o.value), ["", "club"]) && id("arOrg").value === "" && !("orgId" in of("getUnpaidPoReport")[0]));
+  ok("drawn again once that shop is gone (one shop left): the shop dropped from the question", w.adminWorkingShop_() === "club" && !("orgId" in of("getUnpaidPoReport")[0]));
   w.eval("adminOrgs = null;");
   report(R1);
   await redraw();
-  ok("no shop list at all: only “All shops”", same([...id("arOrg").options].map(o => o.value), [""]));
+  ok("no shop list at all: no shop in the question", !id("arOrg") && !("orgId" in of("getUnpaidPoReport")[0]));
   w.eval("adminOrgs = " + JSON.stringify([{ orgId: "school", name: "Example School Shop" }, { orgId: "club", name: "Example Club" }]) + ";");
+  w.adminSetWorkingShop_("all");
   // Nothing but the status: no rows, no customers, no groups.
   report({ asOf: TODAY });
   await goAr();

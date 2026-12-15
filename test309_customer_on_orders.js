@@ -459,19 +459,19 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("…closing the form records nothing", !saleForm() && of("createLocalSale").length === 0);
 
   setShops(SHOPS);
-  w._adminLastShop = "rec";
+  w.adminSetWorkingShop_("rec");   // the menu bar's shop
   reset();
   going = w.adminNewSaleForCustomer_(pat);
   await wait(() => shopForm());
   ok("with several shops it asks \"Which shop is the sale in?\" first, naming the customer", text(shopForm().querySelector("[data-dialog-title]")) === "Which shop is the sale in?" && /For Pat <Example>\./.test(text(shopForm())) &&
     !saleForm() && of("listProducts").length === 0 && shopForm().getAttribute("role") === "dialog");
   const shopPick = () => d.getElementById("saleShopPick");
-  ok("…a labelled Shop list of every shop, starting on the shop last worked in, with Cancel and Continue", text(shopForm().querySelector('label[for="saleShopPick"]')) === "Shop" &&
+  ok("…a labelled Shop list of every shop, starting on the menu bar's shop, with Cancel and Continue", text(shopForm().querySelector('label[for="saleShopPick"]')) === "Shop" &&
     [...shopPick().options].map(o => o.value + "=" + o.textContent).join() === "acme=Example Club,rec=Rec League" && shopPick().value === "rec" && d.activeElement === shopPick() &&
     text(shopForm().querySelector(".admin-pass-cancel")) === "Cancel" && text(shopForm().querySelector(".admin-pass-submit")) === "Continue");
   shopForm().querySelector(".admin-pass-cancel").click();
   await going; await pause(40);
-  ok("…Cancel there does nothing: no form, nothing asked of the server, no message, the shop last worked in unchanged", !shopForm() && !saleForm() && sent.length === 0 && toasts.length === 0 && w._adminLastShop === "rec");
+  ok("…Cancel there does nothing: no form, nothing asked of the server, no message, the menu bar's shop unchanged", !shopForm() && !saleForm() && sent.length === 0 && toasts.length === 0 && w.adminWorkingShop_() === "rec");
   going = w.adminNewSaleForCustomer_(pat);
   await wait(() => shopForm());
   key(d, "Escape");
@@ -482,8 +482,8 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   shopPick().value = "acme";
   shopForm().querySelector(".admin-pass-submit").click();
   await wait(() => saleForm());
-  ok("…Continue opens the Local sale form for the shop chosen, with the customer picked, and remembers that shop", !shopForm() && of("listProducts").length === 1 && of("listProducts")[0].org === "acme" &&
-    text(d.getElementById("lsCustomerPickedText")) === "Picked: Pat <Example> · pat@example.com" && w._adminLastShop === "acme" &&
+  ok("…Continue opens the Local sale form for the shop chosen, with the customer picked; the menu bar's shop stays", !shopForm() && of("listProducts").length === 1 && of("listProducts")[0].org === "acme" &&
+    text(d.getElementById("lsCustomerPickedText")) === "Picked: Pat <Example> · pat@example.com" && w.adminWorkingShop_() === "rec" &&
     [...d.getElementById("lsProduct").options].some(o => o.value === "cap"));
   await closeSale(going);
   going = w.adminNewSaleForCustomer_({ id: clubId, name: "", company: "Example Boosters", email: "", phone: "" });

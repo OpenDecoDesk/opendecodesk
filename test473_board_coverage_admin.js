@@ -113,7 +113,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   const w = dom.window, d = w.document;
   const text = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : "";
   const as = (role) => { globalThis.__role = role; w.eval(roles.asRole(role, { id: 1, name: "Tester " + role })); };
-  const go = async (hash) => { w.location.hash = hash; await pause(5); await w.adminRoute(); await pause(120); };
+  const go = async (hash) => { if (/^#orders\/board/.test(hash)) w.adminSetWorkingShop_("all"); w.location.hash = hash; await pause(5); await w.adminRoute(); await pause(120); };
   const card = (id) => d.querySelector(`[data-board-card][data-order="${id}"]`);
   const menu = () => d.querySelector(".bd-menu:not([data-parent-index])");
   const key = (el, k) => el.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
@@ -133,7 +133,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   autoConfirm(w, () => true);
   w.eval('adminKey = "cookie"; adminTimeZone = "America/Chicago";');
   const ORGS = [{ orgId: "acme", name: "Example Club" }, { orgId: "solo", name: "Example School District" }];
-  const setOrgs = (list) => w.eval("adminOrgs = " + (list === undefined ? "undefined" : JSON.stringify(list)) + ";");
+  const setOrgs = (list) => { w.eval("adminOrgs = " + (list === undefined ? "undefined" : JSON.stringify(list)) + ";"); if (list) w.adminSetWorkingShop_("all"); };   // the menu bar's shop on All shops: the board shows every shop
   w._ordersFilter = { from: "2026-10-01", to: "2026-12-31" }; w._ordersFilterAuto_ = { from: null, to: null };
   const sentOf = (action) => sent.filter(b => b.action === action);
 

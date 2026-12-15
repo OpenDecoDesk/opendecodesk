@@ -93,6 +93,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const w = dom.window, d = w.document;
   await pause(150);
   await w.loadAdminScript();
+  w.localStorage.setItem("odd_working_shop", "all");   // the menu bar's Shop picker on All shops: the lists and reports cover every shop
   w.showToast = (m, isErr) => toasts.push({ m: String(m), err: !!isErr });
   const blobs = new Map();
   w.URL.createObjectURL = (blob) => { const k = "blob:t/" + blobs.size; blobs.set(k, blob); return k; };
@@ -198,10 +199,9 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…lit in the menu", w.adminNavActive_() === "discounts" && rowButtons().find(b => b.dataset.h === "discounts").classList.contains("active"));
   ok("it asked for the first page: every status, every shop, 50 at a time", same(of("listDiscountCodes"), [{ action: "listDiscountCodes", q: "", org: "", status: "all", limit: 50, offset: 0 }]));
   ok("with none at all: “No discount codes yet. Make one with “+ New code”.”, no count, no pager", text(id("dcBody")) === "No discount codes yet. Make one with “+ New code”." && id("dcCount").textContent === "" && id("dcPager").innerHTML === "");
-  ok("the toolbar: Search (code, email or note), Shop (All shops, then each shop by name, as text), Status",
+  ok("the toolbar: Search (code, email or note), Status — no Shop filter of its own: the menu bar's Shop picker narrows the list",
     id("dcQ").type === "search" && id("dcQ").placeholder === "Code, email or note" && id("dcQ").maxLength === 200 &&
-    same([...id("dcShop").options].map(o => o.value + "=" + o.textContent), ["=All shops", "club=Example Club", "band=" + BAND_NAME].sort((a, b) => a === "=All shops" ? -1 : b === "=All shops" ? 1 : a.split("=")[1].localeCompare(b.split("=")[1]))) &&
-    !id("dcShop").querySelector("b"));
+    !id("dcShop"));
   ok("…Status: Active, Switched off, Expired, Used up, All — All chosen", same([...id("dcStatus").options].map(o => o.value + "=" + o.textContent), ["active=Active", "off=Switched off", "expired=Expired", "usedUp=Used up", "all=All"]) && id("dcStatus").value === "all");
   ok("…and “+ New code” and “Codes for a list of emails…”, needing Edit", text(id("dcNew")) === "+ New code" && id("dcNew").getAttribute("data-need") === "discounts.codes:edit" && !off(id("dcNew")) &&
     text(id("dcBulk")) === "Codes for a list of emails…" && id("dcBulk").getAttribute("data-need") === "discounts.codes:edit" && !off(id("dcBulk")));
@@ -214,8 +214,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   setShops([{ orgId: "club", name: "Example Club" }]);
   w.eval('_dcView.org = "band";');
   await go();
-  ok("with one shop there is no Shop filter, and a filter for a shop not in the list is let go", !id("dcShop") && w.eval("_dcView.org") === "" && of("listDiscountCodes").pop().org === "");
-  setShops(shopList);
+  ok("with one shop the list is never narrowed, and a filter for a shop not in the list is let go", !id("dcShop") && w.eval("_dcView.org") === "" && of("listDiscountCodes").pop().org === "");
+  setShops(shopList); w.adminSetWorkingShop_("all");
 
   // ---- The codes ------------------------------------------------------------------------------------------------
   const mk = async (c) => (await must({ action: "saveDiscountCode", code: c })).code;
@@ -285,16 +285,16 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   reset();
   pick(id("dcStatus"), "all"); await idle();
   reset();
-  pick(id("dcShop"), "band");
+  w.adminSetWorkingShop_("band"); await go();
   await wait(() => of("listDiscountCodes").length === 1 && listDrawn()); await idle();
-  ok("Shop → the band asks for its codes (its own and every-shop ones), not the club's",
+  ok("the menu bar's shop → the band asks for its codes (its own and every-shop ones), not the club's",
     of("listDiscountCodes")[0].org === "band" && rows().some(tr => text(tr.children[0]) === "PAT-ONE") && rows().some(tr => text(tr.children[0]) === "SAVE10") && !rows().some(tr => text(tr.children[0]) === "FIVEOFF"));
   reset();
   await go();
-  ok("drawn again (left and come back), the Shop filter still has the band chosen and asks for its codes",
-    id("dcShop").value === "band" && id("dcShop").querySelector('option[value="band"]').hasAttribute("selected") && of("listDiscountCodes").pop().org === "band");
+  ok("drawn again (left and come back), the band is still the menu bar's shop and the list asks for its codes",
+    w.adminWorkingShop_() === "band" && of("listDiscountCodes").pop().org === "band");
   reset();
-  pick(id("dcShop"), ""); await idle();
+  w.adminSetWorkingShop_("all"); await go(); await idle();
   reset();
   type(id("dcQ"), "  sav");
   await pause(80);
@@ -533,6 +533,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     $("#dcCancel").click(); await wait(() => !win()); }
 
   console.log("\n=== One person's unused code (PAT-ONE) ===");
+  w.adminSetWorkingShop_("all"); await go();   // an order's link opened its shop's Orders, which made that shop the menu bar's: back to every shop
   await openRow("PAT-ONE");
   ok("nothing locked, no locked line, “Make one” there", !win().querySelector(".dc-locked") && !$("#dcCode").disabled && !$("#dcKind").disabled && !$("#dcOrg").disabled && !!$("#dcMake"));
   ok("filled in: One person, their email, the band chosen (named as text), 15 percent", win().querySelector('input[name="dcWho"]:checked').value === "one" && $("#dcEmail").value === "pat@example.com" &&
@@ -646,7 +647,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== A new code ===");
   // ==============================================================================================================
   const openNew = async () => { id("dcNew").click(); await wait(() => !!win()); return win(); };
-  reset();
+  w.adminSetWorkingShop_("all"); reset();
   await openNew();
   ok("“+ New code” opens “New discount code” without asking the server", text(win().querySelector("[data-dialog-title]")) === "New discount code" && sent.length === 0);
   ok("…empty: the code (blank = make one), Percent off, All shops, Anyone, no Active tick, no orders, no Delete",
@@ -751,6 +752,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const b$ = (sel) => bulk() && bulk().querySelector(sel);
   await go();
   reset();
+  w.adminSetWorkingShop_("all");
   id("dcBulk").click(); await wait(() => !!bulk());
   ok("“Codes for a list of emails…” opens its window without asking the server", text(bulk().querySelector("[data-dialog-title]")) === "Codes for a list of emails" && sent.length === 0);
   ok("…saying each code works once, for its address, and that nothing is sent", /One single-use code for each address: it works once, and only on an order placed with that email\. Nothing is sent — copy or download the list afterwards and send the codes yourself\./.test(text(bulk())));

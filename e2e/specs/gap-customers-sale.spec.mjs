@@ -15,7 +15,7 @@
 // install-wide, so each search here is for a tag only this test's customers carry.
 import crypto from "node:crypto";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, ADMIN, openAdmin, toast, uniq, slug, user, apiContext, callApi, freshIp, signInThroughPage, orderAction, openOrderMenu, orderMenu } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, slug, user, apiContext, callApi, freshIp, signInThroughPage, orderAction, openOrderMenu, orderMenu, workingShop } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
 
 const USERS = { path: "/api/admin-users" };
@@ -506,6 +506,7 @@ test("New sale for this customer asks which shop, opens the Local sale window wi
   const tag = tagOf();
   const c = await makeCustomer(api, { name: "Jo Regular " + tag, company: "Example Club " + tag, email: emailOf("jo"), phone: "555-0107" });
   const sales = countRequests(page, "createLocalSale");
+  await workingShop(page, shopB.orgId);   // the menu bar's shop: the sale window starts on it
 
   await openCustomer(page, c);
   await expect(page.locator("#custPage")).toContainText("No orders yet.");
@@ -517,6 +518,7 @@ test("New sale for this customer asks which shop, opens the Local sale window wi
   await expect(which).toContainText("For " + c.name + ".");
   const shopPick = which.getByLabel("Shop");
   await expect(shopPick).toBeFocused();
+  await expect(shopPick).toHaveValue(shopB.orgId);
   // Both shops are offered, by name.
   await expect(shopPick.locator(`option[value="${shopA.orgId}"]`)).toHaveText(shopA.name);
   await expect(shopPick.locator(`option[value="${shopB.orgId}"]`)).toHaveText(shopB.name);
@@ -551,7 +553,7 @@ test("New sale for this customer asks which shop, opens the Local sale window wi
   expect([cells[1], cells[3], cells[4], cells[5]]).toEqual([shopB.name, "$60.00", "$60.00", "$0.00"]);
   expect((await orderOf(api, shopB, sale.orderId)).customerId).toBe(c.id);
 
-  // Asked again, the list starts on the shop just used; cancelling the sale window records nothing.
+  // Asked again, the list starts on the menu bar's shop; cancelling the sale window records nothing.
   await page.getByRole("button", { name: "New sale for this customer" }).click();
   await expect(which.getByLabel("Shop")).toHaveValue(shopB.orgId);
   await which.getByLabel("Shop").selectOption(shopA.orgId);

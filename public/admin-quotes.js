@@ -108,7 +108,8 @@
     const hash = "quotes";
     adminSetHash(hash);
     document.title = adminTitle_("Quotes");
-    if (listView.org && !(adminOrgs || []).some(o => o.orgId === listView.org)) listView.org = "";
+    { const was = listView.org; listView.org = adminWorkingOrgFilter_();   // the menu bar's working shop; the list redraws when it changes
+      if (listView.org !== was) listView.offset = 0; }
     app.innerHTML = `
       ${adminPageHead_("Quotes")}
       <div class="admin-panel cust-page qt-page" id="qtPage" style="--org-accent:var(--accent);">
@@ -120,11 +121,6 @@
               <option value="">Any status</option>
               ${Object.keys(STATUS).map(k => `<option value="${k}"${listView.status === k ? " selected" : ""}>${STATUS[k]}</option>`).join("")}
             </select></label>
-          ${manyShops() ? `<label class="cust-field qt-filter"><span>Shop</span>
-            <select id="qtShop">
-              <option value="">All shops</option>
-              ${(adminOrgs || []).map(o => `<option value="${escapeHtml(o.orgId)}"${listView.org === o.orgId ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}
-            </select></label>` : ""}
           <button type="button" class="admin-btn" id="qtNew" data-need="${FN}:edit">+ New quote</button>
         </div>
         <div class="cust-count" id="qtCount" role="status" aria-live="polite"></div>
@@ -186,7 +182,6 @@
     });
     root.addEventListener("change", (e) => {
       if (e.target.id === "qtStatus") { listView.status = e.target.value; listView.offset = 0; load(); }
-      else if (e.target.id === "qtShop") { listView.org = e.target.value; listView.offset = 0; load(); }
     });
     root.addEventListener("click", (e) => {
       const btn = e.target.closest("button");
@@ -260,7 +255,6 @@
       try {
         const d = await adminApi_({ action: "createEstimate", org, customerId: Number(picked.id), title: ov.querySelector("#qtNewTitle").value.trim(), expiresOn });
         close();
-        adminNoteShop_(org);
         showToast("Quote " + (d.number || "") + " started.");
         location.hash = "#quotes/" + encodeURIComponent(d.id);
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }

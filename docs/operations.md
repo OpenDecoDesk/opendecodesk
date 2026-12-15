@@ -615,6 +615,25 @@ for that role isn't shown at all (Production, for example, has no Leads menu).
 gone). Old bookmarks still work: `#discounts/campaigns…` opens the same campaign at `#campaigns…`, and
 `#orders`, `#quotes`, `#giftcards`, `#customers` and `#runtransfer` open as before.
 
+### The shop picker
+
+At the right of the menu row (on a phone, beside the **☰ Menu** button) is one **Shop** picker, shown whenever
+the signed-in person can see more than one shop. It holds the **working shop**: one shop, or **All shops** if
+you chose it. It is never All shops until you pick it: the first time on a browser it is the first shop in the
+list. The choice is kept in that browser (it is not per user), so a reload, a new tab or tomorrow opens on the
+same shop. A shop the person can no longer see is replaced by the first shop they can.
+
+The pages that list or total by shop follow it: Orders (list and board), Quotes, Unpaid POs, Sales by…, Profit
+per job, Discount codes and the Fundraising report. They have no Shop dropdown of their own any more. A form
+that says where a *new* record goes (a new quote, a new discount code, a local sale, sending a design to a
+machine) still asks for the shop, starting on the working shop. Email campaign audiences, the board's saved
+views with several shops, and the Audit log's own filters are unchanged. Home is always every shop.
+
+Pages that need one shop (a shop's Products, Designs, Graphics, Shop setup and settings) use the working shop,
+or the last single shop while All shops is picked, and show that shop in the picker without an All shops choice.
+A link with a shop in it (`#orders/<shop>`, `#catalog/orgs/<shop>/products`) opens that shop and makes it the
+working shop; `#orders/all` is All shops. Picking a shop in the picker opens the same page for it.
+
 ## The orders board
 
 **Sales → Orders** starts its filter bar with a **List | Board** switch. **Board** (`#orders/board`) shows

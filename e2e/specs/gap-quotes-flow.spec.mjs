@@ -13,7 +13,7 @@
 //
 // Every test makes its own shops, customer and quotes, with names no other test has. Dates are fixed (an expiry far
 // in the future, or long past) so nothing depends on today's date or this computer's time zone.
-import { test, expect, ADMIN, openAdmin, toast, slug, shopUrl, confirmDialog } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, slug, shopUrl, confirmDialog, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 const FAR = "2099-12-31";            // an expiry that never comes
@@ -620,6 +620,7 @@ test("The customer asks for changes; Back office revises the quote, sends it aga
 // =========================================================================================================
 test("An expired quote can't be accepted or sent again, and a link that isn't a quote's says so", async ({ page, api, as }) => {
   const shop = await makeShop(api, { prefix: "qte", products: PRODUCTS });
+  await workingShop(page, "all");   // the list shows every shop, this test's own among the install's others
   const tag = tagOf();
   const c = await makeCustomer(api, { name: "Sam Example " + tag, email: emailOf("sam") });
   const q = await sentQuote(api, shop, c, { title: "Late order " + tag });
@@ -674,6 +675,7 @@ test("An expired quote can't be accepted or sent again, and a link that isn't a 
 // =========================================================================================================
 test("Cancelling a quote: it asks first, the customer's link stops accepting it, and the list finds it by number and status", async ({ page, api, as }) => {
   const shop = await makeShop(api, { prefix: "qtx", products: PRODUCTS });
+  await workingShop(page, "all");   // the list shows every shop, this test's own among the install's others
   const tag = tagOf();
   const c = await makeCustomer(api, { name: "Lee Example " + tag, email: emailOf("lee") });
   const q = await sentQuote(api, shop, c, { title: "Spare hats " + tag });

@@ -116,6 +116,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const w = dom.window, d = w.document;
   await pause(150);
   await w.loadAdminScript();
+  w.localStorage.setItem("odd_working_shop", "all");   // the menu bar's Shop picker on All shops: the lists and reports cover every shop
   w.showToast = (m, isErr) => toasts.push({ m: String(m), err: !!isErr });
   const twoShops = [{ orgId: "acme", name: "Example Club" }, { orgId: "rec", name: "Rec <i>League</i>" }];
   const setShops = (list) => w.eval("adminOrgs = " + JSON.stringify(list) + ";");
@@ -248,8 +249,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("the search box is labelled “Search” and says what it finds", q("#qtQ").closest("label").querySelector("span").textContent === "Search" && q("#qtQ").placeholder === "Quote number, title or customer" && q("#qtQ").type === "search");
   ok("the status filter is labelled “Status”: Any status, then every status by name", q("#qtStatus").closest("label").querySelector("span").textContent === "Status" &&
     same([...q("#qtStatus").options].map(o => o.value + "=" + o.textContent), ["=Any status", "draft=Draft", "sent=Sent", "changes=Changes asked", "accepted=Accepted", "converted=Converted", "cancelled=Cancelled"]));
-  ok("with two shops, a “Shop” filter: All shops, then each shop by name, shown as text", q("#qtShop").closest("label").querySelector("span").textContent === "Shop" &&
-    same([...q("#qtShop").options].map(o => o.value + "=" + o.textContent), ["=All shops", "acme=Example Club", "rec=Rec <i>League</i>"]) && !q("#qtShop i"));
+  ok("with two shops there is no Shop filter on the page: the menu bar's Shop picker is the one, and it is on All shops here", !q("#qtShop") && w.adminWorkingShop_() === "all");
   ok("“+ New quote” is there, and needs Edit on Quotes", q("#qtNew").textContent === "+ New quote" && q("#qtNew").getAttribute("data-need") === "quotes.estimates:edit" && shown("#qtNew"));
   ok("the count under the bar is announced", q("#qtCount").getAttribute("role") === "status" && q("#qtCount").getAttribute("aria-live") === "polite");
 
@@ -304,13 +304,14 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await wait(() => q("#qtCount").textContent.startsWith("Showing 51"));
   // The page being looked at empties meanwhile: the list goes back to the first page.
   d1._raw.run("UPDATE estimates SET orgId = 'rec' WHERE id IN (SELECT id FROM estimates WHERE title LIKE 'Bulk%' ORDER BY id LIMIT 20)");
-  q("#qtShop").value = "acme"; reset();
-  q("#qtShop").dispatchEvent(new w.Event("change", { bubbles: true }));
+  w.adminSetWorkingShop_("acme"); reset();
+  await go("quotes");
   await wait(() => of("listEstimates").length === 1 && q("#qtCount").textContent === "35 quotes");
-  ok("picking a shop asks for that shop's quotes from the first page", of("listEstimates")[0].org === "acme" && of("listEstimates")[0].offset === 0 && q("#qtCount").textContent === "35 quotes" && !q("#qtPager button"));
+  ok("the menu bar's shop asks for that shop's quotes from the first page", of("listEstimates")[0].org === "acme" && of("listEstimates")[0].offset === 0 && q("#qtCount").textContent === "35 quotes" && !q("#qtPager button"));
   ok("…a list that fits on one page has no Previous or Next", q("#qtPager").innerHTML.trim() === "");
   d1._raw.run("UPDATE estimates SET orgId = 'acme' WHERE title LIKE 'Bulk%'");
-  q("#qtShop").value = ""; q("#qtShop").dispatchEvent(new w.Event("change", { bubbles: true }));
+  w.adminSetWorkingShop_("all");
+  await go("quotes");
   await wait(() => q("#qtCount").textContent === "Showing 1–50 of 56 quotes");
   pagerBtn("next").click();
   await wait(() => q("#qtCount").textContent.startsWith("Showing 51"));
@@ -365,13 +366,13 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await go("quotes");
   ok("with one shop there is no Shop filter or column", !q("#qtShop") && same(heads(), ["Quote", "Customer", "Title", "Status", "Total", "Expires", "Updated"]) && rowOf(Q1).children.length === 7);
   setShops(twoShops);
-  q("#qtShop") || await go("quotes");
-  q("#qtShop").value = "rec"; q("#qtShop").dispatchEvent(new w.Event("change", { bubbles: true }));
+  w.adminSetWorkingShop_("rec");
+  await go("quotes");
   await wait(() => q("#qtCount").textContent === "1 quote");
   setShops([{ orgId: "acme", name: "Example Club" }, { orgId: "other", name: "Other Example" }]);
   reset(); await go("quotes");
-  ok("a shop picked earlier that the admin no longer has is dropped from the filter", of("listEstimates")[0].org === undefined && q("#qtShop").value === "");
-  setShops(twoShops);
+  ok("a shop remembered that the admin no longer has falls back to the first shop they have", of("listEstimates")[0].org === "acme" && w.adminWorkingShop_() === "acme");
+  setShops(twoShops); w.adminSetWorkingShop_("all");
   await go("quotes");
 
   console.log("\n=== + New quote ===");
@@ -418,10 +419,10 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   const QNEW = Number(hashNow().split("/")[1]);
   ok("Create quote sends the shop, the customer, the title trimmed and no last day (blank)", same(of("createEstimate")[0], { action: "createEstimate", org: "rec", customerId: ROBIN, title: "Spring <hats>", expiresOn: null, key: "cookie" }));
   ok("…closes the window, says “Quote Q-… started.” and opens the new quote", !modal() && lastToast().m === "Quote " + est(QNEW).number + " started." && !lastToast().err && est(QNEW).customerId === ROBIN && est(QNEW).orgId === "rec" && est(QNEW).expiresOn == null);
-  ok("…and the shop becomes the one last used", w.adminLastShop_() === "rec");
+  ok("…and the menu bar's shop is left as it was (the form's shop only says where this quote goes)", w.adminWorkingShop_() === "all");
   await go("quotes");
   reset(); await nqOpen();
-  ok("the next New quote starts in that shop", nq().querySelector("#qtNewShop").value === "rec");
+  ok("the next New quote starts on the menu bar's shop (the last single one while All shops is picked)", nq().querySelector("#qtNewShop").value === w.adminLastShop_());
   nq().querySelector("#qtNewTitle").value = "x"; nq().querySelector("#qtNewTitle").dispatchEvent(new w.Event("input", { bubbles: true }));
   nq().querySelector("#qtNewCancel").click();
   { const asked = await answer(false);

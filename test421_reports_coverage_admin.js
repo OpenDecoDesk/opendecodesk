@@ -68,6 +68,7 @@ const TODAY = "2026-12-15";
   const w = dom.window, d = w.document;
   await pause(150);
   await w.loadAdminScript();
+  w.localStorage.setItem("odd_working_shop", "all");   // the menu bar's Shop picker on All shops: the lists and reports cover every shop
   w.showToast = (m, isErr) => toasts.push({ m: String(m), err: !!isErr });
   w.eval('adminKey = "cookie"; setAdminTimeZone_("America/Chicago");');
   w.eval(`localToday_ = function (off) { const t = "${TODAY}"; return off ? addDays_(t, off) : t; };`);
@@ -133,29 +134,30 @@ const TODAY = "2026-12-15";
   const goTo = async (hash, page) => { const old = page(); reset(); if (hashNow() === hash) w.adminRoute(); else w.location.hash = "#" + hash; await wait(() => page() && page() !== old && drawn(page())); await idle(); };
   const sales = (report) => ({ body: { status: "ok", report } });
   answers.getSalesReport = () => sales({ rows: [], totals: {} });
-  const opts = (root) => [...root.querySelectorAll(".sr-org option")].map(o => text(o));
-  const selShop = (root) => root.querySelector(".sr-org").value;
+  // The menu bar's Shop picker: the working shop, and the page drawn again for it.
+  const pickShop = async (v, hash, page) => { w.adminSetWorkingShop_(v || "all"); await goTo(hash, page); };
   setShops([{ orgId: "zeta-shop" }, { orgId: "club", name: "Example Club" }, { orgId: "aaa", name: "" }]);
+  w.adminSetWorkingShop_("all");
   await goTo("salesby", srPage);
-  ok("shops without a name are listed by their id and sorted with the rest: All shops, aaa, Example Club, zeta-shop",
-    same(opts(srPage()), ["All shops", "aaa", "Example Club", "zeta-shop"]) && srPage().querySelector('.sr-org option[value="zeta-shop"]').textContent === "zeta-shop");
+  ok("shops without a name are listed by their id in the menu bar's picker (admin.js navShopHtml_); the page has no Shop box", !srPage().querySelector(".sr-org") &&
+    /value="zeta-shop"[^>]*>zeta-shop</.test(w.navShopHtml_("x")));
   // With no shop list the router shows the sign-in picker, so the page is drawn straight (as a redraw after the list
   // was dropped would).
   const drawStraight = async (fn, page) => { reset(); const old = page(); w[fn](app); await wait(() => page() && page() !== old && drawn(page())); await idle(); };
   setShops(null);
   await drawStraight("renderSalesBy", srPage);
-  ok("no shop list at all: the Shop box has only All shops, and the report is still asked for", same(opts(srPage()), ["All shops"]) && of("getSalesReport").length === 1);
+  ok("no shop list at all: the report is still asked for, for every shop", !srPage().querySelector(".sr-org") && of("getSalesReport").length === 1 && !("orgId" in of("getSalesReport")[0]));
   setShops([{ orgId: "school", name: "Example School Shop" }, { orgId: "club", name: "Example Club" }]);
-  await goTo("salesby", srPage);
-  reset(); choose(srPage().querySelector(".sr-org"), "club"); await idle();
+  w.adminSetWorkingShop_("all");
+  await pickShop("club", "salesby", srPage);
   ok("a shop chosen: the report is asked for that shop", of("getSalesReport").length === 1 && of("getSalesReport")[0].orgId === "club");
   await goTo("salesby", srPage);
-  ok("coming back: Example Club is still chosen and asked for", selShop(srPage()) === "club" && srPage().querySelector(".sr-org option:checked").textContent === "Example Club" && of("getSalesReport")[0].orgId === "club");
+  ok("coming back: Example Club is still the menu bar's shop and asked for", w.adminWorkingShop_() === "club" && of("getSalesReport")[0].orgId === "club");
   setShops([{ orgId: "school", name: "Example School Shop" }]);
   await goTo("salesby", srPage);
-  ok("…and when that shop is no longer in the list: back to All shops, and the report is asked for every shop",
-    selShop(srPage()) === "" && of("getSalesReport").length === 1 && !("orgId" in of("getSalesReport")[0]));
-  setShops([{ orgId: "school", name: "Example School Shop" }, { orgId: "club", name: "Example Club" }]);
+  ok("…and when that shop is no longer in the list (one shop left): the report is asked for every shop",
+    w.adminWorkingShop_() === "school" && of("getSalesReport").length === 1 && !("orgId" in of("getSalesReport")[0]));
+  setShops([{ orgId: "school", name: "Example School Shop" }, { orgId: "club", name: "Example Club" }]); w.adminSetWorkingShop_("all");
 
   scripted = [{ action: "getSalesReport", body: "not an object" }];
   await goTo("salesby", srPage);
@@ -214,7 +216,7 @@ const TODAY = "2026-12-15";
     ok("a sort the page doesn't know (an option added to the page): asked once as is, and the page opened again sorts by Lowest margin first",
       asked.length === 1 && asked[0].sort === "bogus" && of("getProfitReport")[0].sort === "margin" && prPage().querySelector(".sr-sort-sel").value === "margin"); }
   answers.getProfitReport = () => ({ body: { status: "ok", report: { rows: [prRow({ orderId: "EX-1", orgName: "Club From Server" }), prRow({ orderId: "EX-2" }), prRow({ orderId: "EX-3", orgId: "gone" }), prRow({ orderId: "EX-4", orgId: "" })] } } });
-  reset(); choose(prPage().querySelector(".sr-org"), "club"); await idle();
+  await pickShop("club", "profit", prPage);
   const subs = () => [...prPage().querySelectorAll("#srProfitTable .ar-sub")].map(text);
   ok("a shop chosen: Profit per job is asked for that shop", of("getProfitReport").length === 1 && of("getProfitReport")[0].orgId === "club");
   ok("each order's shop: the name the server sent, else the shop list's name, else its id, else nothing",

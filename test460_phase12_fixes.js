@@ -153,6 +153,7 @@ const moneyIn = (o) => ORDER_MONEY.filter(k => k in o).concat((o.items || []).fl
   await w.loadAdminScript();
   w.eval('adminKey = "cookie";');
   w.eval("adminOrgs = " + JSON.stringify([{ orgId: "acme", name: "Example Club" }, { orgId: "rec", name: "Rec League" }]) + ";");
+  w.adminSetWorkingShop_("all");   // the menu bar's Shop picker on All shops: the board shows every shop
 
   console.log("\n=== 1. …and in the browser: no amounts, no $NaN, no $0 for Production ===");
   as("production");
@@ -185,6 +186,7 @@ const moneyIn = (o) => ORDER_MONEY.filter(k => k in o).concat((o.items || []).fl
   console.log("\n=== 2. The board's menu offers Pay on delivery and Net 30… without the Orders list ===");
   w.eval("window._ordersPod = {}; window._ordersNet30 = {}; window._ordersCache = {};");
   as("admin");
+  w.adminSetWorkingShop_("all");   // the Orders list above made its shop the menu bar's
   await go("#orders/board");
   await waitFor(() => card("NEW1"));
   const menuOf = async (id) => {

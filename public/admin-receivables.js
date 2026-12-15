@@ -56,13 +56,13 @@
     document.title = adminTitle_("Unpaid POs");
     if (!view.asOf) view.asOf = localToday_();
     const shops = (adminOrgs || []).slice().sort((a, b) => String(a.name || a.orgId).localeCompare(String(b.name || b.orgId)));
-    if (view.org && !shops.some(o => o.orgId === view.org)) view.org = "";
+    { const was = view.org; view.org = adminWorkingOrgFilter_();   // the menu bar's working shop ("" = every shop); the page redraws when it changes
+      if (view.org !== was) { view.customerId = ""; view.group = ""; } }
     app.innerHTML = `
       ${adminPageHead_("Unpaid POs")}
       <div class="admin-panel cust-page ar-page" id="arPage" style="--org-accent:var(--accent);">
         <form class="cust-bar" id="arFilters" novalidate>
           <label class="cust-field ar-filter"><span>As of</span><input type="date" id="arAsOf" value="${escapeHtml(view.asOf)}" max="9999-12-31"></label>
-          <label class="cust-field ar-filter"><span>Shop</span><select id="arOrg"><option value="">All shops</option>${shops.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === view.org ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}</select></label>
           <label class="cust-field ar-filter ar-filter-wide"><span>Customer</span><select id="arCustomer"><option value="">All customers</option></select></label>
           <button type="button" class="admin-btn admin-btn-secondary" id="arToday">Today</button>
           <button type="button" class="admin-btn admin-btn-secondary" id="arCsv" data-perm-keep disabled>Download CSV</button>
@@ -214,7 +214,6 @@
     root.addEventListener("change", (e) => {
       const id = e.target.id;
       if (id === "arAsOf") { if (!/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) return; view.asOf = e.target.value; load(); }
-      else if (id === "arOrg") { view.org = e.target.value; view.customerId = ""; view.group = ""; load(); }
       else if (id === "arCustomer") { view.customerId = e.target.value; view.group = ""; load(); }
     });
     root.addEventListener("click", (e) => {

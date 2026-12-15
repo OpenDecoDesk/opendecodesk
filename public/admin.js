@@ -44,7 +44,7 @@ const ADMIN_ACTIONS_ = {
   shopBarPublish_(){ shopBarPublish_(this.dataset.org); },
   shopBarDiscard_(){ shopBarDiscard_(this.dataset.org); },
   shopBarLive_(){ shopBarLive_(this.dataset.org, this.getAttribute('aria-checked') !== 'true'); },
-  shopBarPick_(){ shopBarPick_(this.value); },
+  navShopPick_(){ navShopPick_(this.value); },
   handleDvImageUpload(){ handleDvImageUpload(this); },
   removeRow_(){ this.closest("tr").remove(); },
   deleteTransaction(){ deleteTransaction(this.dataset.org, this.dataset.order); },
@@ -88,7 +88,6 @@ const ADMIN_ACTIONS_ = {
   cancelLineItem(){ cancelLineItem(this.dataset.org,this.dataset.row,this.dataset.name,this.dataset.total); },
   setLineItemRefund(){ setLineItemRefund(this.dataset.org,this.dataset.row,this.dataset.amount,this.dataset.pay); },
   ordersShowMore_(){ ordersShowMore_(); },
-  onOrdersOrgChange(){ onOrdersOrgChange(this.value); },
   onOrdersDateChange(){ onOrdersDateChange(); },
   ordersIncludeCompleted_(){ ordersSetInclude('completed', this.checked); },
   ordersIncludeCancelled_(){ ordersSetInclude('cancelled', this.checked); },
@@ -696,14 +695,71 @@ function routeId_(part) {
   return /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : null;
 }
 
-// Dispatches to the right render function based on location.hash.
-// Called on load (after admin.js loads) and on hashchange (browser back/forward).
-// The shop last opened on a per-shop page (Orders, Products, Designs, Graphics), for pages reached from the menu.
+// ---- The working shop (remembered) ----
+// One shop (or "all", only if the person picked it) chosen in the menu bar's Shop picker and kept in this browser's
+// localStorage (one key, not per user), so a reload, a new tab or tomorrow opens on the same shop. It is never
+// defaulted to All shops: with nothing remembered it is the first shop in the list. It is checked against the shops the
+// signed-in person can see; one that is gone or not allowed falls back to the first shop (and the key is rewritten).
+// A page that needs one concrete shop (Products, Designs, Graphics, Shop setup, a new record) uses adminLastShop_().
+const WORKING_SHOP_KEY_ = "odd_working_shop";
+// Pure: the working shop for what was remembered (`stored`) and the shop ids this person can see.
+function workingShopResolve_(stored, ids){
+  ids = Array.isArray(ids) ? ids : [];
+  if (!ids.length) return "";
+  if (stored === "all" && ids.length > 1) return "all";
+  return ids.includes(stored) ? stored : ids[0];
+}
+function workingShopStored_(){ try { return localStorage.getItem(WORKING_SHOP_KEY_) || ""; } catch (e) { return ""; } }
+function workingShopSave_(v){ try { localStorage.setItem(WORKING_SHOP_KEY_, v); } catch (e) { /* private mode: kept for this tab only */ } }
+function adminWorkingShop_(){
+  const ids = (adminOrgs || []).map(o => o.orgId);
+  if (!ids.length) return "";
+  // Read once per page load: a change made in another tab shows in a tab opened (or reloaded) afterwards.
+  if (window._adminWorkingShop === undefined) window._adminWorkingShop = workingShopStored_();
+  const v = workingShopResolve_(window._adminWorkingShop, ids);
+  if (v !== window._adminWorkingShop || workingShopStored_() !== v) { window._adminWorkingShop = v; workingShopSave_(v); }
+  if (v !== "all") window._adminLastShop = v;
+  return v;
+}
+// Picks the working shop ("all" or a shop id; anything else is ignored), remembers it and tells the page (a "shopchange"
+// event on window). Returns the working shop.
+function adminSetWorkingShop_(v){
+  const ids = (adminOrgs || []).map(o => o.orgId);
+  const was = adminWorkingShop_();
+  if (!ids.length || (v !== "all" && !ids.includes(v))) return was;
+  const next = workingShopResolve_(v, ids);
+  window._adminWorkingShop = next;
+  workingShopSave_(next);
+  if (next !== "all") window._adminLastShop = next;
+  if (next !== was) {
+    // The menu bar's picker (drawn before a page set the shop) shows it at once.
+    if (typeof navShopSync_ === "function") navShopSync_();
+    try { window.dispatchEvent(new CustomEvent("shopchange", { detail: { shop: next, was } })); } catch (e) { /* no CustomEvent */ }
+  }
+  return next;
+}
+// The one concrete shop for a page that needs one: the working shop, or — while that is "all" — the last one worked on.
 function adminLastShop_(){
   const ids = (adminOrgs || []).map(o => o.orgId);
+  const w = adminWorkingShop_();
+  if (w && w !== "all") return w;
   return ids.includes(window._adminLastShop) ? window._adminLastShop : (ids[0] || "");
 }
-function adminNoteShop_(orgId){ if (orgId && orgId !== "all") window._adminLastShop = orgId; }
+// "" for All shops, else the working shop's id: the shop a list or report is narrowed to.
+function adminWorkingOrgFilter_(){ const w = adminWorkingShop_(); return w === "all" || (adminOrgs || []).length < 2 ? "" : w; }
+// A shop's page was opened (its address names the shop): that shop is the working one.
+function adminNoteShop_(orgId){ if (orgId && orgId !== "all") adminSetWorkingShop_(orgId); }
+// The part of an address that names a shop: "orders/<id>", "designs/<id>", "catalog/orgs/<id>/…" and so on; "all" for
+// "orders/all"; null when the address names none.
+function adminAddressShop_(raw){
+  const m = String(raw || "").match(/^(?:orders|designs|graphics|setup|wizard)\/([^/?]+)/) || String(raw || "").match(/^catalog\/orgs\/([^/?]+)/);
+  if (!m) return null;
+  const id = routeId_(m[1]);
+  if (!id || id === "board" || id === "new") return null;
+  return id;
+}
+// Dispatches to the right render function based on location.hash.
+// Called on load (after admin.js loads) and on hashchange (browser back/forward).
 async function adminRoute() {
   const app = document.getElementById("app");
   // `let`: the menu's Designs / Graphics / Shop setup add the shop to it below (a const threw there).
@@ -738,8 +794,14 @@ async function adminRoute() {
   // A page this user's role can't use: say so (the server would refuse every request it makes).
   if (!adminCanOpenPage_(raw)) { renderRoleOff_(app, raw); return; }
 
-  // The Orders page opens on the first shop (the top of the Shop dropdown); "All shops" is #orders/all
-  // ("all" is reserved, never a shop's id). #picker and an empty hash land on the first shop too.
+  // An address that names a shop opens it and makes it the working shop (the menu bar's picker, remembered in this
+  // browser); "orders/all" is All shops. A shop-less address (#orders, #quotes, #reports…) follows the working shop.
+  { const named = adminAddressShop_(raw);
+    if (named && (named === "all" || (adminOrgs || []).some(o => o.orgId === named))) adminSetWorkingShop_(named); }
+  adminWorkingShop_();
+  renderAdminNav();
+
+  // "All shops" is #orders/all ("all" is reserved, never a shop's id).
   if (raw === "orders/all") { renderOrdersPage(app); return; }
   // The Orders board (phase 12): #orders/board, or #orders/board/<view> for one of the role's views. Its own script
   // (public/admin-board.js), loaded the first time, like Quotes. Ahead of the one-shop route below: "board" is no shop.
@@ -764,8 +826,9 @@ async function adminRoute() {
   const homeStage = raw.match(/^home\/([a-z]+)$/);
   if (homeStage) { renderHomeStage(app, homeStage[1]); return; }
   if (raw === "orders") {
-    const first = (adminOrgs || [])[0];
-    if (first) renderAdminOrders(app, first); else renderOrdersPage(app);
+    const w = adminWorkingShop_();
+    const org = (adminOrgs || []).find(o => o.orgId === w);
+    if (org) renderAdminOrders(app, org); else renderOrdersPage(app);
     return;
   }
 
@@ -775,7 +838,7 @@ async function adminRoute() {
     const orgId = decodeURIComponent(ordersMatch[1]);
     const org = adminOrgs.find(o => o.orgId === orgId);
     if (org) renderAdminOrders(app, org);
-    else renderOrdersPage(app);
+    else { const w = (adminOrgs || []).find(o => o.orgId === adminWorkingShop_()); if (w) renderAdminOrders(app, w); else renderOrdersPage(app); }
     return;
   }
 
@@ -3617,10 +3680,12 @@ function renderAdminNav(){
       ${topGroups.map(groupHtml).join("")}
       ${after.map(topBtn).join("")}
       ${navGroups.map(groupHtml).join("")}
+      ${navShopHtml_("admin-nav-shop-row")}
     </div>
     <div class="admin-nav-mobile admin-nav-group">
       <button type="button" class="admin-nav-btn admin-nav-menu-btn" aria-label="Menu" data-admin-action="toggleNavDropdown">☰ Menu</button>
       <span class="admin-nav-current">${escapeHtml(currentLabel)}</span>
+      ${navShopHtml_("admin-nav-shop-mobile")}
       <div class="admin-nav-menu admin-nav-sheet">
         <div class="admin-nav-sheet-top">${top.map(sheetItem).join("")}</div>
         ${topGroups.map(sheetGroup).join("")}
@@ -3800,11 +3865,6 @@ function shopBarHtml_(ctx){
       title="${reg.ready ? "Open for orders — click to show “Coming soon” instead" : "Shoppers see “Coming soon” — click to open the shop for orders"}"><span class="shop-bar-knob"></span>${reg.ready ? "Live" : "Coming soon"}</button>`;
   return `
     ${adminCanOpen_("catalog") ? (ctx.page === "catalog" ? `<span class="shop-bar-title">Manage catalog</span>` : `<a class="shop-bar-back" href="#catalog">&larr; Manage catalog</a>`) : ""}
-    <label class="shop-bar-pick"><span class="sr-only">Shop</span>
-      <select aria-label="Shop" data-admin-change="shopBarPick_">
-        ${shop ? "" : `<option value="" selected>Choose a shop&hellip;</option>`}
-        ${orgs.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === shop ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}
-      </select></label>
     ${shop ? `<span class="shop-bar-links">
       ${adminCanOpen_(shopBarHash_("setup", shop)) ? link("setup", wiz && !wiz.done ? "Resume shop setup" : "Shop setup") : ""}
       ${adminCanOpen_(shopBarHash_("edit", shop)) ? link("edit", "Shop settings") : ""}
@@ -3850,12 +3910,55 @@ function drawShopBar_(){
     if (now && window._shopBarCtx === ctx) now.innerHTML = shopBarHtml_(ctx);
   });
 }
-// Picking a shop opens the same page for it (a catalog-wide list opens the shop's products).
-function shopBarPick_(orgId){
-  if (!orgId) return;
-  const ctx = window._shopBarCtx || { page: "products" };
-  const page = ["setup", "products", "edit", "designs", "graphics"].includes(ctx.page) ? ctx.page : (adminCan_("catalog.products", "read") ? "products" : "designs");
-  location.hash = "#" + shopBarHash_(page, orgId);
+// ---- The menu bar's Shop picker ----
+// One picker for the whole admin: it shows the working shop (adminWorkingShop_) and, when picked, remembers the choice and
+// redraws the page for it. Hidden when this person can see only one shop. A page that needs one concrete shop (Products,
+// Designs, Graphics, Shop setup) shows the shop it is on and has no "All shops" choice.
+function navShopState_(){
+  const raw = location.hash.replace(/^#\/?/, "");
+  const named = adminAddressShop_(raw);
+  const onePage = named && named !== "all" && !/^orders\//.test(raw);   // a shop's own page, not its orders
+  const ids = (adminOrgs || []).map(o => o.orgId);
+  const value = onePage && ids.includes(named) ? named : adminWorkingShop_();
+  return { value, allowAll: !onePage };
+}
+function navShopHtml_(cls){
+  const orgs = adminOrgs || [];
+  if (orgs.length < 2) return "";
+  const st = navShopState_();
+  return `<label class="admin-nav-shop ${cls}${st.value === "all" ? "" : " narrow"}"><span class="admin-nav-shop-label">Shop</span>
+    <select class="admin-nav-shop-sel" aria-label="Shop" data-admin-change="navShopPick_" title="${escapeHtml(st.value === "all" ? "Showing every shop" : "Showing one shop: pick All shops to see them together")}">
+      ${st.allowAll ? `<option value="all"${st.value === "all" ? " selected" : ""}>All shops</option>` : ""}
+      ${orgs.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === st.value ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}
+    </select></label>`;
+}
+// Puts the working shop on the picker(s) already drawn (no redraw of the menu).
+function navShopSync_(){
+  const st = navShopState_();
+  document.querySelectorAll("#adminNav .admin-nav-shop").forEach(box => {
+    const sel = box.querySelector("select");
+    if (sel && Array.from(sel.options).some(o => o.value === st.value)) sel.value = st.value;
+    box.classList.toggle("narrow", st.value !== "all");
+  });
+}
+async function navShopPick_(v){
+  if (!v) return;
+  const back = () => { renderAdminNav(); };
+  if (window._prodFormDirty) {
+    if (!(await askConfirm_("Leave without saving?\n\nYou have changes on this page that aren't saved.", { confirmLabel: "Leave", cancelLabel: "Stay", danger: true }))) { back(); return; }
+    window._prodFormDirty = false;
+  }
+  const raw = location.hash.replace(/^#\/?/, "");
+  const next = adminSetWorkingShop_(v);
+  const named = adminAddressShop_(raw);
+  if (/^orders\/(?!board)/.test(raw) && named) { location.hash = "#orders/" + (next === "all" ? "all" : encodeURIComponent(next)); return; }
+  const ctx = shopBarContext_();
+  if (ctx && next !== "all" && (ctx.shop || ctx.page === "catalog")) {
+    const page = ["setup", "products", "edit", "designs", "graphics"].includes(ctx.page) ? ctx.page : (adminCan_("catalog.products", "read") ? "products" : "designs");
+    location.hash = "#" + shopBarHash_(page, next);
+    return;
+  }
+  await adminRoute();   // a page that follows the working shop: drawn again for it
 }
 async function shopBarPublish_(orgId){
   const name = ((adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId;
@@ -7164,14 +7267,11 @@ function ordersDateFilter_(orders){
 // shop only) the shop-specific create buttons. selectedOrgId = "" means "All shops".
 function ordersFilterBar_(selectedOrgId){
   const f = window._ordersFilter || {};
-  const opts = `<option value="" ${selectedOrgId ? "" : "selected"}>All shops</option>` +
-    (adminOrgs || []).map(o => `<option value="${escapeHtml(o.orgId)}" ${o.orgId === selectedOrgId ? "selected" : ""}>${escapeHtml(o.name)}</option>`).join("");
   const lbl = "font-size:11px;font-weight:600;color:var(--ink-soft);";
   const inp = "font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;";
   return `
     <div class="orders-filter-bar" style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;margin:8px 0 14px;">
       ${ordersViewToggle_("list")}
-      <label style="${lbl}">Shop<br><select id="ordFilterOrg" data-admin-change="onOrdersOrgChange" style="${inp}min-width:150px;">${opts}</select></label>
       <label style="${lbl}">From<br><input type="date" id="ordFilterFrom" value="${escapeHtml(f.from || "")}" data-admin-change="onOrdersDateChange" style="${inp}"></label>
       <label style="${lbl}">To<br><input type="date" id="ordFilterTo" value="${escapeHtml(f.to || "")}" data-admin-change="onOrdersDateChange" style="${inp}"></label>
       <div class="orders-search">${listSearchHtml_("ordQ", "Customer, order #, email or item", window._orderView.q || "", 'data-admin-input="ordersSearchInput_"')}${listSearchCountHtml_("ordQ")}</div>
@@ -7184,12 +7284,6 @@ function ordersFilterBar_(selectedOrgId){
         ${adminCan_("orders.import", "edit") ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(selectedOrgId)}" data-need="orders.import:edit" data-admin-action="pickOrderImportFile_" title="Orders from Etsy, Shopify or a sheet">Import orders…</button>` : ""}
         ${adminCan_("catalog.shops", "edit") ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(selectedOrgId)}" data-need="catalog.shops:edit" data-admin-action="createTestTransaction">Create test transaction</button>` : ""}` : ""}
     </div>`;
-}
-function onOrdersOrgChange(v){
-  // Navigating by hash lets adminRoute render the right view (single shop vs. the All-shops page).
-  if(v) selectAdminOrg(v);
-  else if(location.hash.replace(/^#\/?/, "") === "orders/all") renderOrdersPage(document.getElementById("app"));
-  else location.hash = "#orders/all";
 }
 function onOrdersDateChange(){
   const from = document.getElementById("ordFilterFrom"), to = document.getElementById("ordFilterTo");
@@ -9123,7 +9217,8 @@ async function renderDiscountCodes(app){
   adminSetHash(hash);
   document.title = adminTitle_("Discount codes");
   const shops = (adminOrgs || []).slice().sort((a, b) => String(a.name || a.orgId).localeCompare(String(b.name || b.orgId)));
-  if (_dcView.org && !shops.some(o => o.orgId === _dcView.org)) _dcView.org = "";
+  { const was = _dcView.org; _dcView.org = adminWorkingOrgFilter_();   // the menu bar's working shop; the list redraws when it changes
+    if (_dcView.org !== was) _dcView.offset = 0; }
   // Its own page (phase 9): Email campaigns, once its tab here, is the menu's Leads → Email campaigns (#campaigns).
   app.innerHTML = `
     ${adminPageHead_("Discount codes")}
@@ -9131,10 +9226,6 @@ async function renderDiscountCodes(app){
       <div class="cust-bar">
         <label class="cust-field cust-search"><span>Search</span>
           <input type="search" id="dcQ" autocomplete="off" maxlength="200" placeholder="Code, email or note" value="${escapeHtml(_dcView.q)}"></label>
-        ${shops.length > 1 ? `<label class="cust-field dc-filter"><span>Shop</span>
-          <select id="dcShop"><option value="">All shops</option>
-            ${shops.map(o => `<option value="${escapeHtml(o.orgId)}"${_dcView.org === o.orgId ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}
-          </select></label>` : ""}
         <label class="cust-field dc-filter"><span>Status</span>
           <select id="dcStatus">
             ${Object.keys(DC_STATUS_).map(k => `<option value="${k}"${_dcView.status === k ? " selected" : ""}>${DC_STATUS_[k]}</option>`).join("")}
@@ -9213,8 +9304,7 @@ async function renderDiscountCodes(app){
     timer = setTimeout(() => { _dcView.q = e.target.value.trim(); _dcView.offset = 0; load(); }, 250);
   });
   root.addEventListener("change", (e) => {
-    if (e.target.id === "dcShop") { _dcView.org = e.target.value; _dcView.offset = 0; load(); }
-    else if (e.target.id === "dcStatus") { _dcView.status = e.target.value; _dcView.offset = 0; load(); }
+    if (e.target.id === "dcStatus") { _dcView.status = e.target.value; _dcView.offset = 0; load(); }
   });
   root.addEventListener("click", (e) => {
     const btn = e.target.closest("button");
@@ -9344,7 +9434,7 @@ async function dcShowCode_(c, onChanged){
         ${locked ? "" : `<button type="button" class="admin-btn admin-btn-secondary" id="dcMake">Make one</button>`}</span></label>
       <div class="cust-note dc-hint">3–32 letters, digits, “-” or “_”. Customers can type it in any case.</div>
       ${dcValueHtml_(code, locked)}
-      ${dcShopHtml_(isNew ? "" : code.orgId || "", locked)}
+      ${dcShopHtml_(isNew ? adminWorkingOrgFilter_() : code.orgId || "", locked)}
       <fieldset class="cust-exempt dc-who"><legend>Who can use it</legend>
         <label class="cust-check"><input type="radio" name="dcWho" value="one"${single ? " checked" : ""}${lockAttr}> One person (single use)</label>
         <label class="cust-field dc-indent" data-dc-for="one"><span>Their email address</span>
@@ -9481,7 +9571,7 @@ function dcShowBulk_(onChanged){
       <label class="cust-field"><span>Start each code with (optional)</span>
         <input type="text" id="dcPrefix" class="dc-code" maxlength="12" autocomplete="off" spellcheck="false" placeholder="e.g. SPRING-"></label>
       ${dcValueHtml_(null)}
-      ${dcShopHtml_("")}
+      ${dcShopHtml_(adminWorkingOrgFilter_())}
       <div class="cust-grid">
         <label class="cust-field"><span>Expires (blank = never)</span><input type="date" id="dcExpires"></label>
         <label class="cust-field"><span>Note (only you see it)</span><input type="text" id="dcNote" maxlength="200" autocomplete="off"></label>
@@ -10112,7 +10202,6 @@ function lsDiscountRules_(){
 async function adminReorderOrder_(orgId, orderId, customer){
   if (!orgId || !orderId) return;
   if (!adminCan_("orders.details", "edit")) { showToast("Your role can't record a sale.", true); return; }
-  adminNoteShop_(orgId);
   await createLocalSale(orgId, { reorder: orderId, ...(customer ? { customer } : {}),
     onRecorded: (data) => { if (/^#\/?customers(\/|$)/.test(location.hash)) adminRoute(); else refreshOrderRows_(orgId, [data.orderId]); } });
 }
@@ -10125,7 +10214,6 @@ async function adminNewSaleForCustomer_(customer){
   if (!(adminOrgs || []).length) { showToast("Add a shop first — a sale is recorded in a shop.", true); return; }
   const orgId = await askSaleShop_("For " + (customer.name || customer.company || "this customer") + ".");
   if (!orgId) return;
-  adminNoteShop_(orgId);
   await createLocalSale(orgId, { customer, onRecorded: () => { if (/^#\/?customers(\/|$)/.test(location.hash)) adminRoute(); } });
 }
 
@@ -12327,7 +12415,7 @@ function drawOrgListRows_(){
   const hits = v.orgs.filter(o => listSearchHit_(terms, [o.name, o.orgId, o.subdomain]));
   // The shop last worked on (back from its Edit page or setup) is always drawn, in its place, even past the first lot
   // — like an order opened from Home on the Orders list.
-  const last = window._adminLastShop;
+  const last = adminLastShop_();
   const drawn = hits.filter((o, i) => i < v.limit || o.orgId === last);
   body.innerHTML = drawn.map(orgListRowHtml_).join("");
   const table = document.getElementById("orgListWrap"), empty = document.getElementById("orgQEmpty"), more = document.getElementById("orgListMore");
@@ -15848,7 +15936,6 @@ function renderCreateOrgForm(app){
 }
 
 async function renderEditOrgForm(app, orgId){
-  adminNoteShop_(orgId);   // back on Manage catalog, this shop's row is drawn whatever the list's first lot holds
   let org = (window._adminOrgRegistry || []).find(o => o.orgId === orgId);
   if(!org){
     // Registry not loaded yet (e.g. a stale/direct call) — fetch fresh.
@@ -16742,7 +16829,6 @@ function copiedProductsHtml_(copied){
 // opts.soft: refill the table in place (refreshProductList_) — no page rebuild, the scroll stays.
 async function renderProductList(app, orgId, opts){
   adminSetHash("catalog/orgs/" + encodeURIComponent(orgId) + "/products");
-  adminNoteShop_(orgId);
   document.title = adminTitle_("Products");
   const orgName = ((window._adminOrgRegistry || []).find(o => o.orgId === orgId) || {}).name || orgId;
   if (!(opts && opts.soft && document.querySelector("#adminPanel .prod-issue-badge"))) app.innerHTML = `
@@ -20038,8 +20124,6 @@ async function renderFundraisingReport(app){
       <form id="frFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:14px;">
         <div><label style="${lbl}" for="frFrom">From</label><input type="date" id="frFrom" value="${y}-01-01" style="${inp}"></div>
         <div><label style="${lbl}" for="frTo">To</label><input type="date" id="frTo" value="${reportToDay_()}" style="${inp}"></div>
-        <div><label style="${lbl}" for="frOrg">Shop</label><select id="frOrg" style="${inp}max-width:240px;">
-          <option value="">All shops</option>${shops.map(o => `<option value="${escapeHtml(o.orgId)}">${escapeHtml(o.name || o.orgId)}</option>`).join("")}</select></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-self:flex-end;">
           <button type="submit" class="admin-pass-submit" style="padding:6px 18px;font-size:13px;">Generate</button>
           ${[0, 1, 2, 3].map(n => `<button type="button" data-from="${q(n)[0]}" data-to="${q(n)[1]}" data-admin-action="fundraisingShowRange_" style="${quick}">Q${n + 1} ${y}</button>`).join("")}
@@ -20050,7 +20134,6 @@ async function renderFundraisingReport(app){
       <div id="frResults"></div>
     </div>`;
   document.getElementById("frFilters").addEventListener("submit", (e) => { e.preventDefault(); frLoad_(); });
-  document.getElementById("frOrg").addEventListener("change", () => frLoad_());
   await frLoad_();
 }
 
@@ -20058,7 +20141,7 @@ async function frLoad_(){
   const el = document.getElementById("frResults");
   if (!el) return;
   const dateFrom = document.getElementById("frFrom").value, dateTo = document.getElementById("frTo").value;
-  const org = document.getElementById("frOrg").value;
+  const org = adminWorkingOrgFilter_();   // the menu bar's working shop ("" = every shop)
   if (!dateFrom || !dateTo) { el.innerHTML = `<div class="admin-error" role="alert" style="display:block;">Choose both dates.</div>`; return; }
   if (dateFrom > dateTo) { el.innerHTML = `<div class="admin-error" role="alert" style="display:block;">The From date is after the To date.</div>`; return; }
   el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
@@ -30002,7 +30085,6 @@ async function renderRunReport(app){
 const TIER_LABEL_ = { small: "Small", medium: "Medium", large: "Large" };
 async function renderGraphics(app, orgId){
   adminSetHash("graphics/" + orgId);
-  adminNoteShop_(orgId);
   document.title = adminTitle_("Graphics");
   app.innerHTML = `
     ${adminPageHead_("Graphics", { crumbs: [{label:"Manage catalog", hash:"catalog"}, {label: ((window._adminOrgRegistry || adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId}, {label:"Graphics"}] })}
@@ -31143,7 +31225,6 @@ async function renderDesigns(app, orgId, openDesignId){
   adminSetHash("designs/" + encodeURIComponent(orgId) + (openDesignId ? "/" + openDesignId : ""));
   const orgName = ((window._adminOrgRegistry || []).find(o => o.orgId === orgId) || {}).name || orgId;
   document.title = adminTitle_("Designs — " + orgName);
-  adminNoteShop_(orgId);
   app.innerHTML = `
     ${adminPageHead_("Designs", { crumbs: adminCan_("catalog.products", "read") ? [{label:"Manage catalog", hash:"catalog"}, {label: orgName}, {label:"Designs"}] : [{label:"Catalog"}, {label: orgName}, {label:"Designs"}] })}
     <h2 class="shop-page-h">Designs — ${escapeHtml(orgName)}</h2>
@@ -33594,6 +33675,7 @@ async function drawMachineFilesBody_(){
 
   const orgSel = document.getElementById("mfOrgSelect");
   orgSel.innerHTML = `<option value="">— pick a shop —</option>` + window._mfCtx.orgs.map(o => `<option value="${escapeHtml(o.orgId)}">${escapeHtml(o.name)}</option>`).join("");
+  { const pre = adminLastShop_(); if (pre && window._mfCtx.orgs.some(o => o.orgId === pre)) orgSel.value = pre; }   // the bar's shop, still changeable
   const designSel = document.getElementById("mfDesignSelect");
   const versionSel = document.getElementById("mfVersionSelect");
   const sendBtn = document.getElementById("mfSendBtn");
@@ -33622,6 +33704,7 @@ async function drawMachineFilesBody_(){
       designSel.disabled = !designs.length;
     } catch (e) { designSel.innerHTML = `<option value="">Error loading designs</option>`; }
   };
+  if (orgSel.value) orgSel.onchange();   // the bar's shop came pre-picked: its designs are listed at once
 
   designSel.onchange = async () => {
     versionSel.innerHTML = `<option value="">Loading&hellip;</option>`; versionSel.disabled = true; sendBtn.disabled = true;

@@ -33,9 +33,10 @@ const ok = (m, c) => console.log(m + ":", !!c);
     !labels.some(l => /\b(Report|Log|Order|Files|Times|Export)\b/.test(l.replace(/^Run order$/, ""))));
   // OpenDecoDesk: a worker manages catalog content, graphics included (saveGraphic is a staff action there).
   ok("a worker can open Designs and Graphics from the menu", pageLowest("designs") === "staff" && pageLowest("graphics") === "staff");
-  w.eval(`adminOrgs = [{orgId: "acme", name: "Acme"}, {orgId: "northside", name: "Northside"}]; window._adminLastShop = "northside";`);
+  w.eval(`adminOrgs = [{orgId: "acme", name: "Acme"}, {orgId: "northside", name: "Northside"}]; window._adminWorkingShop = undefined; localStorage.clear();`);
+  w.adminSetWorkingShop_("northside");
   ok("Designs / Graphics from the menu open the shop last worked on", w.adminLastShop_() === "northside");
-  w.eval(`window._adminLastShop = "gone";`);
+  w.eval(`window._adminWorkingShop = "gone"; window._adminLastShop = "gone";`);
   ok("…or the first shop when that one isn't there", w.adminLastShop_() === "acme");
 
   console.log("\n=== The shop bar ===");
@@ -47,15 +48,15 @@ const ok = (m, c) => console.log(m + ":", !!c);
   ok("…and pages outside the catalog get no bar", ctxAt("#orders/acme") === null && ctxAt("#runorder") === null && ctxAt("#catalog/settings") === null);
   w.eval(`window._shopBarData = { at: Date.now(), wizards: [{ orgId: "northside", done: false }], publish: { northside: { state: "changed" }, acme: { state: "current" } } };`);
   const bar = w.shopBarHtml_({ shop: "northside", page: "designs" });
-  ok("the bar: ← Manage catalog, the shop picker (this shop chosen), Shop setup / Products / Designs / Graphics, Publish",
-    /href="#catalog">&larr; Manage catalog/.test(bar) && /value="northside" selected/.test(bar) && /value="acme"/.test(bar) &&
+  ok("the bar: ← Manage catalog, Shop setup / Products / Designs / Graphics, Publish",
+    /href="#catalog">&larr; Manage catalog/.test(bar) && !/<select/.test(bar) &&   // the one shop picker is in the menu bar now (admin.js navShopHtml_)
     /href="#catalog\/orgs\/northside\/products"/.test(bar) && /href="#designs\/northside"[^>]*aria-current="page"/.test(bar) && /href="#graphics\/northside"/.test(bar) &&
     /shop-bar-pub"[^>]*>Publish changes</.test(bar));
   ok("…and Shop settings (the shop's own form), marked when it's the page open", /href="#catalog\/orgs\/northside\/edit">Shop settings</.test(bar) &&
     /href="#catalog\/orgs\/acme\/edit"[^>]*aria-current="page">Shop settings</.test(w.shopBarHtml_({ shop: "acme", page: "edit" })));
   ok("…an unfinished setup reads Resume shop setup; a finished or unstarted one Shop setup", /Resume shop setup/.test(bar) && /Shop setup</.test(w.shopBarHtml_({ shop: "acme", page: "products" })));
   ok("…a shop shoppers already see as it is shows ✓ Published, not a button to press", /disabled[^>]*>✓ Published</.test(w.shopBarHtml_({ shop: "acme", page: "products" })));
-  ok("…on Manage catalog itself it's titled, with the picker asking for a shop", /shop-bar-title">Manage catalog</.test(w.shopBarHtml_({ shop: null, page: "catalog" })) && /Choose a shop/.test(w.shopBarHtml_({ shop: null, page: "catalog" })));
+  ok("…on Manage catalog itself it's titled, with no shop picker of its own", /shop-bar-title">Manage catalog</.test(w.shopBarHtml_({ shop: null, page: "catalog" })) && !/<select/.test(w.shopBarHtml_({ shop: null, page: "catalog" })));
   w.eval((asRole("staff")));
   const staffBar = w.shopBarHtml_({ shop: "northside", page: "designs" });
   // OpenDecoDesk: a worker manages products, designs and graphics; Shop setup and Publish stay a manager's.
@@ -65,10 +66,10 @@ const ok = (m, c) => console.log(m + ":", !!c);
   ok("…and Designs leaves the bar while the Production feature is off", !/>Designs</.test(w.shopBarHtml_({ shop: "northside", page: "products" })));
   w.eval(`siteFeatures = Object.assign({}, siteFeatures, { production: true });`);
   w.eval(asRole(null));
-  w.location.hash = "#designs/northside"; w.eval(`window._shopBarCtx = { shop: "northside", page: "designs" };`); w.shopBarPick_("acme");
-  ok("picking another shop opens the same page for it", w.location.hash === "#designs/acme");
-  w.eval(`window._shopBarCtx = { shop: null, page: "categories" };`); w.shopBarPick_("acme");
-  ok("…from a catalog-wide list it opens that shop's products", w.location.hash === "#catalog/orgs/acme/products");
+  w.location.hash = "#designs/northside"; await w.navShopPick_("acme");
+  ok("picking another shop in the menu bar opens the same page for it", w.location.hash === "#designs/acme" && w.adminWorkingShop_() === "acme");
+  w.location.hash = "#catalog"; await w.navShopPick_("northside");
+  ok("…from the Manage catalog list it opens that shop's products", w.location.hash === "#catalog/orgs/northside/products");
   ok("the old per-page back buttons and shop switches are gone from Products, Designs, Graphics and the shop form",
     !/adminShopSwitch_/.test(adminJs) && !/&larr; All shops/.test(adminJs) && !/data-admin-action="goCatalog_">&larr; Manage catalog/.test(adminJs));
   ok("catalog screens are one max-width light column under a black bar", /#shopBar\{[^}]*background:#000/.test(indexHtml) && /body\.shop-mgmt #app\{max-width:1200px;[^}]*background:var\(--card\)/.test(indexHtml));

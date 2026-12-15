@@ -373,6 +373,9 @@
     .admin-nav-mobile{display:flex; align-items:center; gap:10px; position:relative;}
     .admin-nav-menu-btn{font-size:14px; padding:8px 14px;}
     .admin-nav-current{font-family:'IBM Plex Mono',monospace; font-size:13px; font-weight:600; color:var(--ink);}
+    .admin-nav-shop-mobile{display:inline-flex; flex:1 1 0; justify-content:flex-end;}
+    .admin-nav-shop-mobile .admin-nav-shop-label{display:none;}
+    .admin-nav-shop-mobile .admin-nav-shop-sel{max-width:100%; width:100%; font-size:13px; padding:7px 8px;}
     .admin-nav-sheet{left:0; right:0; min-width:0; max-height:75vh; overflow-y:auto; padding:8px;}
     .admin-nav-sheet .admin-nav-btn{font-size:14px; padding:10px 12px; white-space:normal;}
     .admin-nav-sheet-group{border-top:1px solid #eee; margin-top:6px; padding-top:6px;}
@@ -1054,6 +1057,12 @@
 .print-doc.jt-compact .jt-head{padding-bottom:5pt; margin-bottom:6pt;}
 .print-doc.jt-compact .jt-title{font-size:13pt; margin:1pt 0 3pt;}
 .print-doc.jt-compact .jt-line{padding:5pt; margin:0 0 6pt;}
+/* The menu bar's Shop picker (admin.js navShopHtml_): one remembered shop for every page; hidden for a one-shop user. */
+.admin-nav-shop{display:inline-flex; align-items:center; gap:6px; margin-left:auto; min-width:0;}
+.admin-nav-shop-label{font-family:'IBM Plex Mono',monospace; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-soft);}
+.admin-nav-shop-sel{font-family:'IBM Plex Mono',monospace; font-size:12px; font-weight:600; max-width:175px; min-width:0; text-overflow:ellipsis; background:#fff; color:var(--ink); border:1px solid #bbb; border-radius:var(--radius); padding:5px 8px;}
+.admin-nav-shop.narrow .admin-nav-shop-sel{border-color:var(--accent); background:var(--accent-soft);}
+.admin-nav-shop + .admin-nav-clock{margin-left:0;}
 /* Phase 9 (migrations/0122): the shop floor — the Capacity calendar (admin-capacity.js), Supplies (admin-supplies.js),
    Timesheets (admin-timeclock.js) and the menu bar's Clock in button (admin.js drawNavClock_). */
 .admin-nav-clock{margin-left:auto; display:inline-flex;}

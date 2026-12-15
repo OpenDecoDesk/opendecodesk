@@ -103,7 +103,7 @@ async function adminPart() {
   const freshCampaigns = () => w.eval("_campaignsStatus = null; window._campaignsReady = undefined; window._campaignsNavAsked = false;");
   const draw = () => w.renderAdminNav();
   // The row as it reads: page buttons by name, dropdowns as "Name ▾".
-  const rowSeq = () => [...(q("#adminNav .admin-nav-row") || { children: [] }).children].map(el => el.classList.contains("admin-nav-group")
+  const rowSeq = () => [...(q("#adminNav .admin-nav-row") || { children: [] }).children].filter(el => !el.classList.contains("admin-nav-shop")).map(el => el.classList.contains("admin-nav-group")
     ? text(el.querySelector(":scope > .admin-nav-drop")) + " ▾" : text(el)).filter(Boolean);
   const drop = (label) => qa("#adminNav .admin-nav-row > .admin-nav-group").find(g => text(g.querySelector(":scope > .admin-nav-drop")) === label) || null;
   const dropItems = (label) => { const g = drop(label); return g ? [...g.querySelectorAll(".admin-nav-menu > button")].map(b => text(b)) : null; };

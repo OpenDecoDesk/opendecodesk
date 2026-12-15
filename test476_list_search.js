@@ -160,12 +160,13 @@ const pause = (ms) => new Promise(x => setTimeout(x, ms));
   await wait(() => orgRows().length === 122);
   ok("…and all 122, no more button", orgRows().length === 122 && !d.getElementById("orgListMoreBtn"));
   // Back from a shop's Edit page: that shop's row is drawn even when it's past the first lot.
-  w._adminLastShop = "s119";
+  w.eval('adminOrgs = Array.from({ length: 122 }, (_, i) => ({ orgId: "s" + i, name: "Shop " + i }));');
+  w.adminSetWorkingShop_("s119");   // the menu bar's shop (set by opening its Edit page)
   await w.renderAdminOrgList(app);
   await wait(() => d.querySelector("#orgListBody tr"));
   ok("the shop last worked on is drawn too, in its place after the first 50", orgRows().length === 51 && orgRows()[50].dataset.orgRow === "s119" &&
     /Show 50 more/.test(d.getElementById("orgListMore").textContent));
-  w._adminLastShop = null;
+  w.adminSetWorkingShop_("s0");
   await w.renderAdminOrgList(app);
   await wait(() => d.querySelector("#orgListBody tr"));
   await wait(() => d.querySelector("#orgListBody [data-publish-state] .pub-state"));

@@ -127,6 +127,7 @@ const TODAY = "2026-12-15";
   const w = dom.window, d = w.document;
   await pause(150);
   await w.loadAdminScript();
+  w.localStorage.setItem("odd_working_shop", "all");   // the menu bar's Shop picker on All shops: the lists and reports cover every shop
   w.showToast = (m, isErr) => toasts.push({ m: String(m), err: !!isErr });
   w.eval('adminKey = "cookie"; setAdminTimeZone_("America/Chicago");');
   w.eval(`localToday_ = function (off) { const t = "${TODAY}"; return off ? addDays_(t, off) : t; };`);
@@ -276,15 +277,17 @@ const TODAY = "2026-12-15";
   // ==============================================================================================================
   // (The views are kept while the admin is open: start from a fresh this-month view.)
   const goSales = () => goTo("salesby", srPage);
+  // The menu bar's Shop picker: the working shop, and the page drawn again for it.
+  const pickShop = async (v) => { w.adminSetWorkingShop_(v || "all"); await goSales(); };
   await goSales();
   const s$ = (sel) => srPage().querySelector(sel);
   const rowsOf = (tableId) => qa(`#${tableId} tbody tr`).map(tr => [...tr.children].map(text));
   const footOf = (tableId) => qa(`#${tableId} tfoot tr td`).map(text);
   ok("the tab says Sales by… and the address is #salesby", d.title.includes("Sales by…") && hashNow() === "salesby" && text(q("#app h1")) === "Sales by…");
   ok("this month to date by default, grouped by customer, all shops: asked once as such",
-    s$(".sr-from").value === "2026-12-01" && s$(".sr-to").value === TODAY && s$(".sr-org").value === "" &&
+    s$(".sr-from").value === "2026-12-01" && s$(".sr-to").value === TODAY && !s$(".sr-org") && w.adminWorkingShop_() === "all" &&
     same(of("getSalesReport"), [{ action: "getSalesReport", dateFrom: "2026-12-01", dateTo: TODAY, by: "customer" }]));
-  ok("the Shop list: All shops, then each shop by name", same([...s$(".sr-org").options].map(o => o.value + "=" + text(o)), ["=All shops", "club=Example Club", "school=Example School Shop"]));
+  ok("no Shop list on the page: the menu bar's Shop picker narrows it", !s$(".sr-org"));
   const presetsOf = (root) => [...root.querySelectorAll(".sr-preset")].map(b => [text(b), b.dataset.srFrom, b.dataset.srTo, b.classList.contains("on")]);
   ok("the quick ranges: This month (on), Q1–Q4 2026, 2026 and 2025", same(presetsOf(srPage()), [["This month", "2026-12-01", TODAY, true], ["Q1 2026", "2026-01-01", "2026-03-31", false],
     ["Q2 2026", "2026-04-01", "2026-06-30", false], ["Q3 2026", "2026-07-01", "2026-09-30", false], ["Q4 2026", "2026-10-01", "2026-12-31", false], ["2026", "2026-01-01", "2026-12-31", false], ["2025", "2025-01-01", "2025-12-31", false]]));
@@ -330,12 +333,12 @@ const TODAY = "2026-12-15";
   ok("…and the note isn't there for customers", !/two kinds of decoration/.test(text(srPage())));
 
   console.log("\n--- Dates and shop ---");
-  reset(); choose(s$(".sr-org"), "school"); await idle();
-  ok("a shop picked: asked with its orgId, only its sales", same(of("getSalesReport"), [{ action: "getSalesReport", dateFrom: "2026-12-01", dateTo: TODAY, by: "customer", orgId: "school" }]) &&
+  await pickShop("school");
+  ok("a shop picked in the menu bar: asked with its orgId, only its sales", same(of("getSalesReport"), [{ action: "getSalesReport", dateFrom: "2026-12-01", dateTo: TODAY, by: "customer", orgId: "school" }]) &&
     same(rowsOf("srSalesTable").map(r => r[0]), ["Example School District"]));
   s$(".sr-csv").click(); await idle();
   ok("…its CSV is named for the shop too", downloads[downloads.length - 1] === "sales-by-customer-2026-12-01-to-2026-12-15-school.csv");
-  reset(); choose(s$(".sr-org"), ""); await idle();
+  await pickShop("");
   reset(); s$('.sr-preset[data-sr-from="2026-10-01"]').click(); await idle();
   ok("Q4 2026: asked for October to December, the button marked and This month not",
     same(of("getSalesReport"), [{ action: "getSalesReport", dateFrom: "2026-10-01", dateTo: "2026-12-31", by: "customer" }]) && s$(".sr-from").value === "2026-10-01" && s$(".sr-to").value === "2026-12-31" &&
@@ -439,7 +442,7 @@ const TODAY = "2026-12-15";
     same(of("getProfitReport"), [{ action: "getProfitReport", dateFrom: "2026-12-01", dateTo: TODAY, sort: "margin" }]));
   ok("Sort: Lowest margin first, Highest profit, Most revenue, Newest", same([...p$(".sr-sort-sel").options].map(o => o.value + "=" + text(o)),
     ["margin=Lowest margin first", "profit=Highest profit", "revenue=Most revenue", "date=Newest"]) && p$(".sr-sort-sel").value === "margin");
-  ok("the same quick ranges and Shop list as Sales by…", presetsOf(prPage()).length === 7 && presetsOf(prPage())[0][3] === true && [...p$(".sr-org").options].length === 3);
+  ok("the same quick ranges as Sales by…, and no Shop list either", presetsOf(prPage()).length === 7 && presetsOf(prPage())[0][3] === true && !p$(".sr-org"));
   const prRows = () => qa("#srProfitTable tbody tr.sr-prow");
   ok("the same orders as Sales by…: the two sold on Chicago's December 1–15", same(prRows().map(tr => text(tr.querySelector("[data-sr-open]"))).sort(), [oDec1, oDec15].sort()));
   ok("…each with its revenue, from the real figures", prRows().some(tr => text(tr.querySelector("[data-sr-open]")) === oDec1 && text(tr.children[4]) === "$20.00") &&

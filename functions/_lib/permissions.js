@@ -148,7 +148,9 @@ const BY_FN = {
     full: ["deleteOrderItemFile", "cancelLineItem", "bulkCancelLineItems", "deleteOrder", "voidOrder"] },
   // Customer-supplied garments (phase 7) are checked in where an order's blanks are received: the early steps. A re-count
   // replaces the last one (Edit); undoing a check-in voids its rows, as deleting a blank shipment removes one (Full).
-  "orders.stepsEarly": { read: ["getBlankShipments", "listGarmentCheckins"], edit: ["useBlanksFromStock", "addBlankShipment", "updateBlankShipment", "checkBlankShipments", "checkInGarments"],
+  "orders.stepsEarly": { read: ["getBlankShipments", "listGarmentCheckins"], edit: ["useBlanksFromStock", "addBlankShipment", "updateBlankShipment", "checkBlankShipments", "checkInGarments",
+    // The garment picked for one line (migrations/0134): the choices and saving the pick.
+    "getLineBlankChoices", "setLineBlank"],
     full: ["deleteBlankShipment", "undoGarmentCheckin"] },
   "orders.stepsLate": { edit: ["setOrderCompleted", "checkDeliveries"] },
   "orders.shipping": { read: ["getOrderForShipping"], edit: ["recordTracking", "bulkRecordTracking", "setShippingInfo"] },

@@ -84,8 +84,8 @@ const visibleLabels = (root) => [...root.children].filter(el => el.style.display
   const rowButtons = [...row.querySelectorAll("td:last-child > button")].map(b => b.textContent.trim());
   ok("a row shows Edit and History", JSON.stringify(rowButtons) === JSON.stringify(["Edit", "History"]));
   const rowMenu = row.querySelector(".admin-menu");
-  ok("…and a ⋯ menu with Write off, Merge, Clone, Archive and (set apart, in red) Delete", rowMenu && rowMenu.querySelector(":scope > button").textContent.trim() === "⋯" &&
-    JSON.stringify([...rowMenu.querySelectorAll(".admin-menu-item")].map(b => b.textContent.trim())) === JSON.stringify(["Write off…", "Merge…", "Clone", "Archive", "Delete…"]) &&
+  ok("…and a ⋯ menu with Write off, Merge, Clone, Add stand-in, Archive and (set apart, in red) Delete", rowMenu && rowMenu.querySelector(":scope > button").textContent.trim() === "⋯" &&
+    JSON.stringify([...rowMenu.querySelectorAll(".admin-menu-item")].map(b => b.textContent.trim())) === JSON.stringify(["Write off…", "Merge…", "Clone", "Add stand-in", "Archive", "Delete…"]) &&
     rowMenu.querySelector(".admin-menu-sep") && rowMenu.querySelector(".admin-menu-item:last-child").classList.contains("danger"));
   ok("…the ⋯ button is named for screen readers", rowMenu.querySelector(":scope > button").getAttribute("aria-label") === "More for Gildan 5000");
   let wrote = null;

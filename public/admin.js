@@ -63,6 +63,7 @@ const ADMIN_ACTIONS_ = {
   showOrderTerms_(){ showOrderTerms_(this.dataset.org, this.dataset.order); },
   acceptOrderPoRow_(){ acceptOrderPoRow_(this.dataset.org, this.dataset.order); },
   showGarmentCheckinFor_(){ showGarmentCheckinFor_(this.dataset.org, this.dataset.order, this.dataset.item); },
+  chooseGarment_(){ showChooseGarment_(this.dataset.org, this.dataset.order, this.dataset.item); },
   resendEmail(){ resendEmail(this.dataset.org, this.dataset.order); },
   resendPickupEmail_(){ resendPickupEmail_(this.dataset.org, this.dataset.order); },
   editOrder(){ editOrder(this.dataset.org,this.dataset.order); },
@@ -254,6 +255,7 @@ const ADMIN_ACTIONS_ = {
     document.getElementById("auditFilters").dispatchEvent(new Event("submit"));
   },
   blankEdit(){ blankEdit(this.dataset.blankId); },
+  blankAddStandIn(){ blankAddStandIn(this.dataset.blankId); },
   blankHistory(){ blankHistory(this.dataset.blankId); },
   blankWriteOff(){ blankWriteOff(this.dataset.blankId); },
   blankMerge(){ blankMerge(this.dataset.blankId); },
@@ -5858,6 +5860,77 @@ function ownGarmentLineHtml_(o, it, orgId){
     ? ` <button type="button" class="admin-btn admin-btn-secondary og-btn" data-org="${escapeHtml(orgId)}" data-order="${escapeHtml(o.orderId)}" data-item="${escapeHtml(String(itemId))}" data-admin-action="showGarmentCheckinFor_">${it.ownReceivedAt ? "Garments…" : "Check in garments…"}</button>` : "";
   return ` ${tag}${btn}`;
 }
+// An order line's garment (migrations/0134): the one picked for it, and Choose / Change garment while nothing is made.
+// Shown when the line has a pick or its blank has stand-ins; `always` gives the button for any line that uses a blank
+// (the order's ⋯ menu), for a one-off.
+function lineGarmentHtml_(o, it, orgId, always){
+  if(!it || it.cancelDate || it.noBlank) return "";
+  const pick = it.blankPick;
+  const tag = pick ? ` <span class="ot-dim lg-garment">· Garment: ${escapeHtml([pick.name, pick.color, pick.size].filter(Boolean).join(" "))}</span>` : "";
+  const itemId = it.sheetRow != null ? it.sheetRow : it.id;
+  const open = !o.voidedAt && !o.completedAt && !o.shippedAt && !o.deliveredAt && !o.manufacturedAt && !it.piecesMade && itemId != null;
+  const btn = open && (pick || it.hasStandIns || always) && adminCan_("orders.stepsEarly", "edit")
+    ? ` <button type="button" class="admin-btn admin-btn-secondary og-btn" data-org="${escapeHtml(orgId)}" data-order="${escapeHtml(o.orderId)}" data-item="${escapeHtml(String(itemId))}" data-admin-action="chooseGarment_">${pick ? "Change garment…" : "Choose garment…"}</button>` : "";
+  return tag + btn;
+}
+// Choose garment: the stand-ins for the line's blank first, then every other blank (a one-off).
+async function showChooseGarment_(orgId, orderId, itemId){
+  const { ov, close } = inventoryModal_("Choose garment", `<div id="cgBody" style="font-size:13px;color:#666;">Loading…</div>`, 520);
+  const body = ov.querySelector("#cgBody");
+  let d;
+  try { d = await hoopApi_({ action: "getLineBlankChoices", org: orgId, orderId, itemId: Number(itemId) }); }
+  catch (e) { body.textContent = e.message; return; }
+  const cur = d.current, sel = "width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;";
+  const opt = (c) => `<option value="${c.blankId}"${cur && cur.blankId === c.blankId ? " selected" : ""}>${escapeHtml(c.name || "Blank #" + c.blankId)} — ${c.sizes.reduce((n, z) => n + z.free, 0)} free</option>`;
+  const group = (label, list) => list.length ? `<optgroup label="${label}">${list.map(opt).join("")}</optgroup>` : "";
+  const general = d.general ? [d.general.name, d.general.color, d.general.size].filter(Boolean).join(" ") : "";
+  body.style.color = "#1a1a1a";
+  body.innerHTML = `<div style="margin-bottom:10px;">${d.qty} × ${escapeHtml(d.name)}${d.size ? " · " + escapeHtml(d.size) : ""}<br>
+      <span style="color:#666;">${general ? "Normally: " + escapeHtml(general) : "Its product isn't linked to a blank."}</span></div>
+    <label style="display:block;font-weight:600;margin-bottom:4px;" for="cgBlank">Garment</label>
+    <select id="cgBlank" style="${sel}"><option value="">Pick a garment…</option>${group("Stand-ins", d.choices.filter(c => c.standIn))}${group("Other blanks", d.choices.filter(c => !c.standIn))}</select>
+    <label style="display:block;font-weight:600;margin:10px 0 4px;" for="cgSize">Color and size</label>
+    <select id="cgSize" style="${sel}"></select>
+    <div id="cgNote" style="color:#b45309;min-height:18px;margin-top:4px;"></div>
+    <div id="cgErr" role="alert" style="color:#b03a2e;min-height:18px;margin:4px 0 8px;"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+      ${cur ? `<button type="button" id="cgClear" class="admin-btn admin-btn-secondary">Use the product's blank</button>` : ""}
+      <button type="button" id="cgSave" class="admin-btn">Use this garment</button></div>`;
+  const blankSel = body.querySelector("#cgBlank"), sizeSel = body.querySelector("#cgSize"), note = body.querySelector("#cgNote");
+  const norm = (v) => String(v || "").toLowerCase().replace(/\s+/g, "");
+  const chosen = () => d.choices.find(c => c.blankId === Number(blankSel.value));
+  const warn = () => {
+    const z = chosen() && chosen().sizes[Number(sizeSel.value)];
+    note.textContent = z && z.free < d.qty ? `Only ${z.free} free in stock — receive the rest before it's made.` : "";
+  };
+  const fill = () => {
+    const c = chosen();
+    sizeSel.innerHTML = c ? c.sizes.map((z, i) => `<option value="${i}">${escapeHtml([z.color, z.size].filter(Boolean).join(" · "))} — ${z.free} free</option>`).join("") : "";
+    if (c) {
+      const size = norm(d.general ? d.general.size : d.size);
+      let i = cur && cur.blankId === c.blankId ? c.sizes.findIndex(z => z.color === cur.color && z.size === cur.size) : -1;
+      if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size && d.general && norm(z.color) === norm(d.general.color));
+      if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size);
+      sizeSel.value = String(Math.max(0, i));
+    }
+    warn();
+  };
+  blankSel.onchange = fill; sizeSel.onchange = warn; fill();
+  const save = async (pick) => {
+    try {
+      await hoopApi_(Object.assign({ action: "setLineBlank", org: orgId, orderId, itemId: Number(itemId) }, pick || {}));
+      close(); showToast(pick ? "Garment chosen." : "Back to the product's blank.");
+      await refreshOrderRows_(orgId, [orderId]);
+    } catch (e) { body.querySelector("#cgErr").textContent = e.message; }
+  };
+  body.querySelector("#cgSave").onclick = () => {
+    const c = chosen(), z = c && c.sizes[Number(sizeSel.value)];
+    if (!z) { body.querySelector("#cgErr").textContent = "Pick a garment."; return; }
+    save({ blankId: c.blankId, color: z.color, size: z.size });
+  };
+  const clear = body.querySelector("#cgClear");
+  if (clear) clear.onclick = () => save(null);
+}
 function podRule_(orgId){ return ((window._ordersPod || {})[orgId]) || { allowed: false, localSaleOnly: false }; }
 
 // Fulfillment stages in strict progression order.
@@ -5904,7 +5977,9 @@ function adminActionCell(org, o){
     || (o.completedAt ? null : (() => {
       const steps = list.filter(a => usable(a) && a.act === "setOrderStage_" && (!(o.shippedAt || o.deliveredAt || o.readyForPickupAt) || a.data.stage === "delivered"));
       // Blank shipped is a step a vendor's shipment may skip: with Blank received there too, that is the next one (as "Next" says).
-      return steps.find(a => a.data.stage !== "blankShipped") || steps[0];
+      // With the blanks already on the shelf, taking them from stock is the next step, not ordering them.
+      return (o.blanksInStock && steps.find(a => a.data.stage === "blanksFromStock"))
+        || steps.find(a => a.data.stage !== "blankShipped") || steps[0];
     })());
   // The primary as a button of its own markup, without the stacked layout's margins and inline colours.
   const primaryHtml = !primary ? "" : primary.html
@@ -5960,6 +6035,7 @@ function orderActionList_(org, o, cellOnly){
     ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="addTrackingFor_" title="Type in a tracking number for this order">Add tracking…</button>` : "";
   const extras = () => cellOnly ? [] : [A(proofBtn, "steps", { cell: "menu" }), A(trackBtn, "shipping", { cell: "menu" })].concat(trackingCellParts_(org, o).map(h => A(h, "shipping", { cell: "tracking" }))).concat((o.items || []).flatMap(it => [
     A((/<button[\s\S]*?<\/button>/.exec(ownGarmentLineHtml_(o, it, org.orgId)) || [""])[0], "steps", { cell: "line" }),
+    typeof lineGarmentHtml_ === "function" ? A((/<button[\s\S]*?<\/button>/.exec(lineGarmentHtml_(o, it, org.orgId, true)) || [""])[0], "steps", { cell: it.blankPick || it.hasStandIns ? "line" : "menu", label: (it.blankPick ? "Change" : "Choose") + " garment: " + it.name }) : null,
     A(/data-admin-action=/.test(cancelCell(it, o, org.orgId)) ? cancelCell(it, o, org.orgId) : "", "danger", { cell: "line", label: "Cancel " + it.qty + " × " + it.name, danger: true }),
     A(/data-admin-action=/.test(refundCell(it, o, org.orgId)) ? refundCell(it, o, org.orgId) : "", "danger", { cell: "line", label: "Record refund: " + it.name, danger: true }),
   ]));
@@ -7395,7 +7471,7 @@ function orderItemsHtml_(o, org){
     const refund = refundCell(it, o, org.orgId);
     const detail = lineDetail_(it);
     return `<li class="${canceled ? "ot-line-cancelled" : ""}">
-      <span class="ot-line-what">${it.qty} × ${escapeHtml(it.name)} <span class="ot-dim">· ${itemHasSize_(it) ? escapeHtml(it.size) : "OSFA"}</span>${detail ? ` <span class="ot-dim">· ${escapeHtml(detail)}</span>` : ""}${ownGarmentLineHtml_(o, it, org.orgId)}</span>
+      <span class="ot-line-what">${it.qty} × ${escapeHtml(it.name)} <span class="ot-dim">· ${itemHasSize_(it) ? escapeHtml(it.size) : "OSFA"}</span>${detail ? ` <span class="ot-dim">· ${escapeHtml(detail)}</span>` : ""}${ownGarmentLineHtml_(o, it, org.orgId)}${typeof lineGarmentHtml_ === "function" ? lineGarmentHtml_(o, it, org.orgId) : ""}</span>
       <span class="ot-num">${!orderMoneyOk_() ? "" : canceled ? `<s>${adminMoney_(Number(it.lineTotal))}</s>` : adminMoney_(Number(it.lineTotal))}</span>
       ${canceled ? `<div class="ot-line-note">${cancelCell(it, o, org.orgId)}</div>` : ""}${refund && !/data-admin-action=/.test(refund) ? `<div class="ot-line-note">${refund}</div>` : ""}
     </li>`;
@@ -7473,12 +7549,14 @@ function orderNextHtml_(o, verif){
     return say("—", "");
   }
   const word = (st) => st === "delivered" && o.pickup ? "Pickup" : st === "manufactured" && o.allFromStock ? "Pull from stock" : ORDER_NEXT_WORDS_[st];
+  const inStock = o.blanksInStock && steps[0] === "blankOrdered";   // the blanks are on the shelf: nothing to order
   const waitsUpload = steps.some(st => (st === "digitizingComplete" || st === "designApproved") && Number(o.orderDesignsMissing) > 0);
   const hint = waitsUpload ? "Upload the order design"
+    : inStock ? "The blanks are in stock"
     : steps[0] === "designApproved" && verif && verif.sentAt && verif.status !== "revision" ? "Proof sent — waiting on the customer"
     : steps[0] === "designApproved" && verif && verif.status === "revision" ? "The customer asked for changes"
     : steps[0] === "blankReceived" && o.blankShippedAt ? "Shipped by the vendor" : "";
-  return say(steps.slice(0, 2).map(word).join(" · "), hint);
+  return say(steps.slice(0, 2).map(st => inStock && st === "blankOrdered" ? "Use blanks from stock" : word(st)).join(" · "), hint);
 }
 
 // ---- Orders on a phone: one card per order instead of the 31-column table ----------------------
@@ -7541,7 +7619,7 @@ function orderCardHtml_(o, org, verif, showShop){
     const cancel = cancelCell(it, o, org.orgId), refund = refundCell(it, o, org.orgId);
     const extra = (canceled || !/muted-cell/.test(cancel) ? cancel : "") + (refund ? " " + refund : "");
     return `<li class="${canceled ? "oc-item-cancelled" : ""}">
-      <div class="oc-item-main"><span>${it.qty} × ${escapeHtml(it.name)} <span class="oc-dim">· ${escapeHtml(size || "")}</span>${ownGarmentLineHtml_(o, it, org.orgId)}${it.personalized ? ` <span class="oc-dim">· “${escapeHtml(it.persName || "yes")}”</span>` : ""}${cfgSummary_(it) ? ` <span class="oc-dim">· ${escapeHtml(cfgSummary_(it))}</span>` : ""}</span>
+      <div class="oc-item-main"><span>${it.qty} × ${escapeHtml(it.name)} <span class="oc-dim">· ${escapeHtml(size || "")}</span>${ownGarmentLineHtml_(o, it, org.orgId)}${typeof lineGarmentHtml_ === "function" ? lineGarmentHtml_(o, it, org.orgId) : ""}${it.personalized ? ` <span class="oc-dim">· “${escapeHtml(it.persName || "yes")}”</span>` : ""}${cfgSummary_(it) ? ` <span class="oc-dim">· ${escapeHtml(cfgSummary_(it))}</span>` : ""}</span>
         <span class="oc-num">${!orderMoneyOk_() ? "" : canceled ? `<s>${money(it.lineTotal)}</s>` : money(it.lineTotal)}</span></div>
       ${extra ? `<div class="oc-item-extra">${extra}</div>` : ""}
     </li>`;
@@ -22247,7 +22325,7 @@ async function renderBlanksToOrder(app){
           <thead><tr><th class="admin-th">Blank</th><th class="admin-th">Brand</th><th class="admin-th">SKU</th><th class="admin-th">Color</th><th class="admin-th">Size</th>${stockCols}
             <th class="admin-th" style="${num}">To order</th>${costs ? `<th class="admin-th" style="${num}">Price</th><th class="admin-th" style="${num}">Cost</th>` : ""}</tr></thead>
           <tbody>${s.shown.map(r => `<tr${r.toOrder ? "" : ` class="bto-restock-out" style="opacity:.55;"`}>
-            <td style="${td}">${escapeHtml(r.blank)}${r.brandRule ? ` <span class="pill pill-warn bto-brand" title="${escapeHtml(r.brandRule.note || "")}">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
+            <td style="${td}">${escapeHtml(r.blank)}${(r.standIns || []).map(x => `<div class="bto-standin" style="font-size:11px;color:#166534;" title="A stand-in in stock: choose it on the order line">${x.free} free in ${escapeHtml(x.name)}</div>`).join("")}${r.brandRule ? ` <span class="pill pill-warn bto-brand" title="${escapeHtml(r.brandRule.note || "")}">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
             <td style="${td}">${escapeHtml(r.color || "—")}</td><td style="${td}">${escapeHtml(r.size || "—")}</td>
             ${view.useStock ? `<td style="${td}${num}">${r.needed}</td><td style="${td}${num}" title="${r.reserved ? r.onHand + " on hand, " + r.reserved + " of them for orders whose blanks are already in" : ""}">${r.free}${r.reserved ? `<span style="color:var(--ink-soft);"> of ${r.onHand}</span>` : ""}</td>` : ""}
             <td style="${td}${num}font-weight:700;">${r.toOrder}${restockCellHtml_(r)}</td>
@@ -27043,7 +27121,7 @@ function drawBlanks_(app) {
   const uses = (b) => (window._blankProducts || {})[b.id] || [];
   // Archived blanks (migrations/0104) only with Show archived.
   const inGroup = all.filter(b => view.archived || !b.archivedAt).filter(b => !grp ? true : grp === "testing" ? b.forTesting : grp === "sale" ? !b.forTesting
-    : grp === "onsale" ? uses(b).some(p => p.visible) : grp === "unlinked" ? !uses(b).length
+    : grp === "onsale" ? uses(b).some(p => p.visible) : grp === "unlinked" ? !uses(b).length && !(b.standsInForIds || []).length
     : grp === "low" ? Object.keys(window._blanksLow || {}).some(k => k.split("|")[0] === String(b.id)) : true);
   const shown = !q ? inGroup : inGroup.filter(b => [b.name, b.vendor, b.brand, b.sku, b.color, b.productType, b.needleType,
       ...(b.colors || []).map(c => c.color), ...(b.sizes || []).map(z => z.size), ...uses(b).map(p => p.name)]
@@ -27133,7 +27211,7 @@ function renderBlanksTable(panel, app, blanks, query) {
       if (b.forTesting) { testingValue += totalValue; testingStock += totalStock; }
       html += `
         <tr data-blank-row="${b.id}" style="border-bottom:1px solid var(--card-line);">
-          <td style="padding:8px 10px;font-weight:600;vertical-align:top;">${escapeHtml(b.name || "—")}${b.forTesting ? ` <span class="pill pill-info blank-testing-badge" title="For testing / shop use — still inventory (it could be sold), reported as its own group">TESTING</span>` : ""}${b.archivedAt ? ` <span class="pill pill-off blank-archived-badge" title="Archived ${escapeHtml(adminDate_(b.archivedAt))}: off product linking and vendor matching; its stock and history stay">ARCHIVED</span>` : ""}${b.needleType ? `<div style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">Needle: ${escapeHtml(b.needleType)}</div>` : ""}${blankUsesHtml_(b)}${costs && (window._blanksPriceCheck || []).includes(b.id) ? `<div class="blank-price-check" title="Used by products on sale — check the vendor's prices (Edit → enter any change, or Prices are current)" style="font-weight:400;font-size:11px;color:#b45309;margin-top:2px;">💲 ${escapeHtml(blankPricesCheckedLabel_(b))}</div>` : ""}</td>
+          <td style="padding:8px 10px;font-weight:600;vertical-align:top;">${escapeHtml(b.name || "—")}${b.forTesting ? ` <span class="pill pill-info blank-testing-badge" title="For testing / shop use — still inventory (it could be sold), reported as its own group">TESTING</span>` : ""}${b.archivedAt ? ` <span class="pill pill-off blank-archived-badge" title="Archived ${escapeHtml(adminDate_(b.archivedAt))}: off product linking and vendor matching; its stock and history stay">ARCHIVED</span>` : ""}${b.needleType ? `<div style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">Needle: ${escapeHtml(b.needleType)}</div>` : ""}${typeof blankStandInHtml_ === "function" ? blankStandInHtml_(b) : ""}${b.standsInForId ? "" : blankUsesHtml_(b)}${costs && (window._blanksPriceCheck || []).includes(b.id) ? `<div class="blank-price-check" title="Used by products on sale — check the vendor's prices (Edit → enter any change, or Prices are current)" style="font-weight:400;font-size:11px;color:#b45309;margin-top:2px;">💲 ${escapeHtml(blankPricesCheckedLabel_(b))}</div>` : ""}</td>
           <td style="padding:8px 10px;color:var(--ink-soft);vertical-align:top;">${escapeHtml(b.vendor)}</td>
           <td style="padding:8px 10px;font-family:monospace;font-size:12px;vertical-align:top;">${escapeHtml(b.brand)}${b.sku ? " / " + escapeHtml(b.sku) : ""}</td>
           <td style="padding:8px 10px;vertical-align:top;">${colorBlocks}<div style="font-size:11px;color:var(--ink-soft);margin-top:3px;">${totalStock} units${totalHeld ? ` · ${totalHeld} set aside` : ""}${costs ? ` · ${adminMoney_(totalValue)} value` : ""}</div></td>
@@ -27144,6 +27222,7 @@ function renderBlanksTable(panel, app, blanks, query) {
               adminMenuItem_(`data-blank-id="${b.id}" data-need="inventory.blanks:full" data-admin-action="blankWriteOff" title="Damaged, lost, or used for testing/samples/shop scrap"`, "Write off&hellip;"),
               adminMenuItem_(`data-blank-id="${b.id}" data-need="inventory.blanks:full" data-admin-action="blankMerge" title="Fold other blanks (old per-color rows) into this one"`, "Merge&hellip;"),
               adminMenuItem_(`data-blank-id="${b.id}" data-admin-action="blankClone" title="Start a new blank from this one: its colors, sizes, prices and photos, with no stock"`, "Clone"),
+              (b.standsInForIds || []).length ? "" : adminMenuItem_(`data-blank-id="${b.id}" data-admin-action="blankAddStandIn" title="A real garment that can fill this general one, picked on an order line"`, "Add stand-in"),
               b.archivedAt
                 ? adminMenuItem_(`data-blank-id="${b.id}" data-admin-action="blankUnarchive" title="Back on the Blanks list, product linking and vendor matching"`, "Unarchive")
                 : adminMenuItem_(`data-blank-id="${b.id}" data-admin-action="blankArchive" title="Retire it: off the Blanks list, product linking and vendor matching. Its stock, history and reports stay"`, "Archive"),
@@ -27193,6 +27272,13 @@ function renderBlanksTable(panel, app, blanks, query) {
     };
     showBlankModal(clone, () => refreshBlanks_(app));
   };
+  // Add stand-in (migrations/0134): a new blank with the general one's colors and sizes, nothing in stock and no prices.
+  window.blankAddStandIn = function(idStr) {
+    const src = (window._blanksCache || []).find(x => x.id === Number(idStr));
+    if (!src) return;
+    showBlankModal({ productType: src.productType, needleTypeId: src.needleTypeId, standsInForIds: [src.id],
+      colors: (src.colors || []).map(c => ({ color: c.color, images: [], sizes: (c.sizes || []).map(s => ({ size: s.size, quantity: 0 })) })) }, () => refreshBlanks_(app));
+  };
   window.blankMerge = function(idStr) {
     const target = (window._blanksCache || []).find(x => x.id === Number(idStr));
     if (target) showMergeBlanksModal_(target, () => refreshBlanks_(app));
@@ -27223,6 +27309,21 @@ function renderBlanksTable(panel, app, blanks, query) {
   };
 }
 
+// Under a blank's name: what it stands in for, or the blanks standing in for it (migrations/0134).
+function blankStandInHtml_(b) {
+  const all = window._blanksCache || [];
+  const name = (x) => escapeHtml(x.name || "Blank #" + x.id);
+  const line = (t) => `<div class="blank-standin" style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">${t}</div>`;
+  const generals = all.filter(x => (b.standsInForIds || []).includes(x.id));
+  if (generals.length) return line("Stand-in for " + generals.map(name).join(", "));
+  const ins = all.filter(x => (x.standsInForIds || []).includes(b.id) && !x.archivedAt);
+  return ins.length ? line("Stand-ins: " + ins.map(name).join(", ")) : "";
+}
+// The "Stands in for" dropdown's closed face: the ticked blanks' names.
+function blankStandsInLabel_(box) {
+  const names = [...box.querySelectorAll("input:checked")].map(c => c.parentNode.textContent.trim());
+  box.querySelector("summary").textContent = names.join(", ") || "Nothing";
+}
 // Under a blank's name on the Blanks list: an ON SALE flag with a link to each visible product that uses it
 // (hidden ones listed after, muted), or NOT LINKED when no product uses it at all.
 function blankUsesHtml_(b) {
@@ -27314,6 +27415,11 @@ async function showBlankModal(blank, onSave) {
 
   const inp = (val, placeholder, id, type = "text") =>
     `<input id="${id}" type="${type}" value="${escapeHtml(String(val || ""))}" placeholder="${escapeHtml(placeholder)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">`;
+  // The general blanks it could stand in for: none once other blanks stand in for it (one level only).
+  const others = window._blanksCache || [];
+  const standsFor = f.standsInForIds || [];
+  const standInChoices = f.id && others.some(x => (x.standsInForIds || []).includes(f.id)) ? []
+    : others.filter(x => x.id !== f.id && !(x.standsInForIds || []).length && (!x.archivedAt || standsFor.includes(x.id)));
 
   await new Promise(resolve => {
 
@@ -27424,6 +27530,10 @@ async function showBlankModal(blank, onSave) {
         </div>
         <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:-4px 0 14px;cursor:pointer;"><input type="checkbox" id="blkForTesting"${f.forTesting ? " checked" : ""} style="margin-top:2px;">
           <span><b>For testing / shop use</b> <span style="color:#666;">— bought to try designs and settings on; still inventory (one could be sold), but the Inventory &amp; COGS report shows it as its own group. Use Write off → testing when one is used up.</span></span></label>
+        ${standInChoices.length ? `<div style="margin-bottom:14px;"><div id="blkStandsInLabel" style="font-size:13px;font-weight:600;margin-bottom:4px;">Stands in for <span style="font-weight:400;color:#666;">(general blanks this garment can fill; you pick it on the order line)</span></div>
+          <details id="blkStandsIn" style="border:1px solid #ccc;border-radius:4px;font-size:14px;"><summary aria-labelledby="blkStandsInLabel blkStandsInNow" id="blkStandsInNow" style="padding:7px 9px;cursor:pointer;">${escapeHtml(standInChoices.filter(x => standsFor.includes(x.id)).map(x => x.name || "Blank #" + x.id).join(", ") || "Nothing")}</summary>
+            <div style="max-height:180px;overflow:auto;border-top:1px solid #eee;padding:4px 9px;">${standInChoices.map(x => `<label style="display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer;"><input type="checkbox" value="${x.id}"${standsFor.includes(x.id) ? " checked" : ""}> ${escapeHtml(x.name || "Blank #" + x.id)}</label>`).join("")}</div>
+          </details></div>` : ""}
         <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Colors</div>
         <div style="font-size:12px;color:#555;margin-bottom:8px;line-height:1.45;"><b>Vendor price</b> is what the vendor charges for one, before shipping — enter it when you check their prices; product prices are set from it. <b>Avg cost</b> is what the pieces on hand really cost, shipping and fees included, worked out from what you received; cost of goods uses it, so it isn't typed here.</div>
         ${isNew ? "" : `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;margin-bottom:10px;">
@@ -27501,6 +27611,7 @@ async function showBlankModal(blank, onSave) {
     });
 
     ov.addEventListener("change", async e => {
+      if (e.target.closest("#blkStandsIn")) { blankStandsInLabel_(ov.querySelector("#blkStandsIn")); return; }
       const inputEl = e.target;
       if (inputEl.dataset.imgAdd == null) return;
       const ci = Number(inputEl.dataset.imgAdd), file = inputEl.files && inputEl.files[0];
@@ -27539,6 +27650,7 @@ async function showBlankModal(blank, onSave) {
         notes:       ov.querySelector("#blkNotes").value.trim(),
         needleTypeId: ov.querySelector("#blkNeedleType").value ? Number(ov.querySelector("#blkNeedleType").value) : null,
         forTesting:  ov.querySelector("#blkForTesting").checked,
+        ...(ov.querySelector("#blkStandsIn") ? { standsInForIds: [...ov.querySelectorAll("#blkStandsIn input:checked")].map(c => Number(c.value)) } : {}),
         description: ov.querySelector("#blkDescription").value.trim(),
         features:    ov.querySelector("#blkFeatures").value.split("\n").map(x => x.trim()).filter(Boolean),
         color:       (cleanColors[0] && cleanColors[0].color) || "",

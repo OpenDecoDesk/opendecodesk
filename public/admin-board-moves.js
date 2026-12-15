@@ -876,7 +876,7 @@
     let list = [];
     try { list = orderActionList_(org, fo, false); } catch (e) { console.error("Board menu:", e); list = []; }
     const groups = Object.fromEntries(GROUPS.map(g => [g, []]));
-    const cancels = [], refunds = [];
+    const cancels = [], refunds = [], garments = [];
     const itemName = (id) => { const it = (fo.items || []).find(x => String(x.sheetRow != null ? x.sheetRow : x.id) === String(id)); return it ? it.name : ""; };
     for (const a of list) {
       if (!a || !a.act || (a.need && !adminPermOk_(a.need))) continue;
@@ -903,6 +903,8 @@
         } else groups.payment.push(sub[0]);
         continue;
       }
+      // Choose / Change garment (migrations/0134) is one submenu however many lines there are, as Cancel a line is.
+      if (a.act === "chooseGarment_") { garments.push({ label: a.label.replace(/^(Choose|Change) garment: /, ""), act: a.act, data: a.data }); continue; }
       (groups[a.group] || groups.order).push(it);
     }
     // Move to ▸: the columns it can go to, then those it can't, each with why.
@@ -919,6 +921,7 @@
     const own = listMode ? null : mine(orgId, orderId);
     if (own) groups.steps.unshift({ label: "Undo: " + (own.kind === "pod" ? "pay on delivery" : lower1(STAGE_WORDS[own.kind] || own.kind)), fn: () => runUndo(orgId, orderId) });
     if (!listMode) groups.order.unshift({ label: "Open in Orders list", fn: () => api.openOrder(orgId, orderId) });
+    if (garments.length) groups.order.push({ label: "Choose garment", sub: garments });
     groups.order.push({ label: "Copy order #", fn: () => {
       try { navigator.clipboard.writeText(orderId).then(() => showToast("Copied " + orderId + "."), () => showToast("Couldn't copy.", true)); } catch (e) { showToast("Couldn't copy.", true); }
     } });

@@ -135,4 +135,6 @@ export const MIGRATIONS = [
   "0131_delivery_dates.sql",
   "0132_ship_surcharge.sql",
   "0133_net30_hold_trigger_again.sql",
+  "0134_stand_in_blanks.sql",
+  "0135_stand_in_many.sql",
 ];

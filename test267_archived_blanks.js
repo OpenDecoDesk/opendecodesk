@@ -41,7 +41,7 @@ const tick = (ms = 40) => new Promise(r => setTimeout(r, ms));
 
   console.log("=== The column ===");
   ok("migration 0104 adds blanks.archivedAt; schema.sql has it for new installs", d1.q("SELECT 1 FROM pragma_table_info('blanks') WHERE name = 'archivedAt'").length === 1 &&
-    /archivedAt TEXT\s*\n\);/.test(read("schema.sql").slice(read("schema.sql").indexOf("CREATE TABLE IF NOT EXISTS blanks ("))));
+    /archivedAt TEXT\s*\n/.test(read("schema.sql").slice(read("schema.sql").indexOf("CREATE TABLE IF NOT EXISTS blanks ("))));
 
   const old = await lib.createBlank(d1, { name: "Old cap", brand: "Generic", color: "Navy", productType: "cap", vendor: "Example Supply", sku: "OC1" }, [{ size: "OSFA", quantity: 5, purchasePrice: 3 }]);
   const cur = await lib.createBlank(d1, { name: "New cap", brand: "Generic", color: "Navy", productType: "cap", vendor: "Example Supply", sku: "NC1" }, [{ size: "OSFA", quantity: 7, purchasePrice: 4 }]);

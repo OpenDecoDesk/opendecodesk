@@ -358,6 +358,7 @@
       else if (proof === "pending") { const d = o.verificationSentAt ? Math.floor((Date.now() - new Date(o.verificationSentAt).getTime()) / 86400000) : null; out.push(d != null && d >= 0 ? `Proof out ${d}d` : "Proof out"); }
     }
     if (o.step === "proofOut" && o.verificationSentAt) { const d = Math.floor((Date.now() - new Date(o.verificationSentAt).getTime()) / 86400000); if (d >= 1) out.push(`Proof out ${d}d`); }
+    if (o.step === "blanksToOrder" && o.blanksInStock) out.push("Blanks are in stock");
     if (o.step === "blanksOrdered" && o.blankEstDelivery) out.push("Blanks due " + adminDate_(String(o.blankEstDelivery).slice(0, 10), { month: "numeric", day: "numeric" }));
     if (fact(o, "labelCreated") && !["shipped", "deliveredOpen", "completed"].includes(o.step)) out.push("Label created, not shipped");
     const bal = balanceOf(o);

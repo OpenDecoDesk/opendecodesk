@@ -545,6 +545,9 @@
      solid red one for the few that can't be undone from the same screen. */
   .admin-btn-danger, .admin-btn.admin-btn-danger{background:#fff;color:#b03a2e;border:1px solid #fca5a5;border-radius:4px;cursor:pointer;}
   .admin-btn-danger:hover, .admin-btn.admin-btn-danger:hover{background:#fee2e2;}
+  /* A button that can't be pressed looks it (greyed), whatever its style. */
+  .admin-btn:disabled, .admin-btn-sm:disabled, .admin-btn-danger:disabled, .admin-btn.admin-btn-danger:disabled{opacity:.45;cursor:default;}
+  .admin-btn-danger:disabled:hover, .admin-btn.admin-btn-danger:disabled:hover{background:#fff;}
   .admin-btn-danger.admin-btn-danger-solid{background:#b03a2e;color:#fff;border-color:#b03a2e;}
   .admin-btn-danger.admin-btn-danger-solid:hover{background:#962f25;}
   .req{color:#b03a2e;font-weight:700;}

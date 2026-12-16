@@ -627,7 +627,9 @@ The pages that list or total by shop follow it: Orders (list and board), Quotes,
 per job, Discount codes and the Fundraising report. They have no Shop dropdown of their own any more. A form
 that says where a *new* record goes (a new quote, a new discount code, a local sale, sending a design to a
 machine) still asks for the shop, starting on the working shop. Email campaign audiences, the board's saved
-views with several shops, and the Audit log's own filters are unchanged. Home is always every shop.
+views with several shops, and the Audit log's own filters are unchanged. Home is always every shop: there the
+picker reads **All shops** and is greyed out, and the other pages go back to the shop you had. The Sales by… and
+Profit per job headers name the shop they cover, or All shops.
 
 Pages that need one shop (a shop's Products, Designs, Graphics, Shop setup and settings) use the working shop,
 or the last single shop while All shops is picked, and show that shop in the picker without an All shops choice.
@@ -1295,7 +1297,8 @@ rows. **Download CSV** downloads the rows.
 ### Profit per job
 
 **Reports → Profit per job** shows, for each order in the range, what it brought in, what it cost and
-what it left, lowest margin first to start (or highest profit, most revenue, newest). The strip at the top
+what it left, lowest margin first to start (or highest profit, most revenue, newest). When orders are counted on
+the day they ship or are delivered (Global settings → Bookkeeping), an order not there yet isn't listed. The strip at the top
 totals them and says how many use estimates; a row opens to show its costs part by part, and **Export
 CSV** has each part as a column. The order window shows the same figures in a **Profit** box under its
 money table.

@@ -3926,6 +3926,9 @@ function navShopState_(){
   const named = adminAddressShop_(raw);
   const onePage = named && named !== "all" && !/^orders\//.test(raw);   // a shop's own page, not its orders
   const ids = (adminOrgs || []).map(o => o.orgId);
+  // Home always covers every shop: the picker says All shops there, and can't be changed; the remembered shop is kept
+  // for the other pages.
+  if (/^(home(\/.*)?|picker)?$/.test(raw)) return { value: "all", allowAll: true, locked: true };
   const value = onePage && ids.includes(named) ? named : adminWorkingShop_();
   return { value, allowAll: !onePage };
 }
@@ -3934,7 +3937,7 @@ function navShopHtml_(cls){
   if (orgs.length < 2) return "";
   const st = navShopState_();
   return `<label class="admin-nav-shop ${cls}${st.value === "all" ? "" : " narrow"}"><span class="admin-nav-shop-label">Shop</span>
-    <select class="admin-nav-shop-sel" aria-label="Shop" data-admin-change="navShopPick_" title="${escapeHtml(st.value === "all" ? "Showing every shop" : "Showing one shop: pick All shops to see them together")}">
+    <select class="admin-nav-shop-sel" aria-label="Shop" data-admin-change="navShopPick_"${st.locked ? " disabled" : ""} title="${escapeHtml(st.locked ? "Home always covers every shop" : st.value === "all" ? "Showing every shop" : "Showing one shop: pick All shops to see them together")}">
       ${st.allowAll ? `<option value="all"${st.value === "all" ? " selected" : ""}>All shops</option>` : ""}
       ${orgs.map(o => `<option value="${escapeHtml(o.orgId)}"${o.orgId === st.value ? " selected" : ""}>${escapeHtml(o.name || o.orgId)}</option>`).join("")}
     </select></label>`;

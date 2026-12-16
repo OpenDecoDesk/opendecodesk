@@ -289,12 +289,15 @@ const TODAY = "2026-12-15";
     same(of("getSalesReport"), [{ action: "getSalesReport", dateFrom: "2026-12-01", dateTo: TODAY, by: "customer" }]));
   ok("no Shop list on the page: the menu bar's Shop picker narrows it", !s$(".sr-org"));
   const presetsOf = (root) => [...root.querySelectorAll(".sr-preset")].map(b => [text(b), b.dataset.srFrom, b.dataset.srTo, b.classList.contains("on")]);
+  await pickShop("club");
+  ok("one shop picked in the menu bar: the report's header names it", text(s$(".sr-basis")).startsWith("Example Club · "));
+  reset(); await pickShop("");
   ok("the quick ranges: This month (on), Q1–Q4 2026, 2026 and 2025", same(presetsOf(srPage()), [["This month", "2026-12-01", TODAY, true], ["Q1 2026", "2026-01-01", "2026-03-31", false],
     ["Q2 2026", "2026-04-01", "2026-06-30", false], ["Q3 2026", "2026-07-01", "2026-09-30", false], ["Q4 2026", "2026-10-01", "2026-12-31", false], ["2026", "2026-01-01", "2026-12-31", false], ["2025", "2025-01-01", "2025-12-31", false]]));
   const byBtns = () => [...srPage().querySelectorAll(".sr-by-btn")].map(b => [b.dataset.srBy, text(b), b.getAttribute("aria-pressed"), b.classList.contains("on")]);
   ok("Group by: Customer (pressed), Product, Shop, Decoration", same(byBtns(), [["customer", "Customer", "true", true], ["product", "Product", "false", false], ["shop", "Shop", "false", false], ["decoration", "Decoration", "false", false]]));
   ok("the basis line: the dates, orders counted on the day placed, on the business's own calendar",
-    text(s$(".sr-basis")) === `${day("2026-12-01")} – ${day(TODAY)} · orders counted on the date they were placed, each day on the business's own calendar.`);
+    text(s$(".sr-basis")) === `All shops · ${day("2026-12-01")} – ${day(TODAY)} · orders counted on the date they were placed, each day on the business's own calendar.`);
   ok("only the sales made on Chicago's December 1–15: 00:30 on the 1st and 23:59 on the 15th are in; 23:30 on Nov 30 and midnight on the 16th aren't",
     same(rowsOf("srSalesTable").map(r => r[0]), ["Example School District", "Pat Example"]));
   ok("a row: customer, orders, qty, gross, “—” for no discount or refund, net sales, its share", same(rowsOf("srSalesTable"), [
@@ -525,6 +528,12 @@ const TODAY = "2026-12-15";
   ok("…Export CSV pressed anyway: “There are no orders to export.”", lastToast().m === "There are no orders to export." && lastToast().err);
   scripted = [{ action: "getProfitReport", body: PROFIT }];
   choose(p$(".sr-sort-sel"), "margin"); await idle();
+  scripted = [{ action: "getProfitReport", body: Object.assign({}, PROFIT, { basis: "shipped" }) }];
+  choose(p$(".sr-sort-sel"), "profit"); await idle();
+  ok("counting on the shipped day, Profit per job says an unshipped order isn't listed", /each day on the business's own calendar\. An order not shipped or delivered yet isn't listed\.$/.test(text(p$(".sr-basis"))));
+  scripted = [{ action: "getProfitReport", body: PROFIT }];
+  choose(p$(".sr-sort-sel"), "margin"); await idle();
+  ok("…not said when orders are counted on the day placed", !/isn't listed/.test(text(p$(".sr-basis"))));
   scripted = [{ action: "getProfitReport", status: 403, body: { status: "error", code: "forbidden", message: "You can't see costs." } }];
   choose(p$(".sr-sort-sel"), "profit"); await idle();
   ok("refused (“You can't see costs.”): the words in an alert, the totals and basis cleared, nothing to export", text(bodyOf(prPage())) === "You can't see costs." && text(p$(".sr-totals")) === "" &&

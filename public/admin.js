@@ -5994,7 +5994,8 @@ async function showChooseGarment_(orgId, orderId, itemId){
   try { d = await hoopApi_({ action: "getLineBlankChoices", org: orgId, orderId, itemId: Number(itemId) }); }
   catch (e) { body.textContent = e.message; return; }
   const cur = d.current, sel = "width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;";
-  const opt = (c) => `<option value="${c.blankId}"${cur && cur.blankId === c.blankId ? " selected" : ""}>${escapeHtml(c.name || "Blank #" + c.blankId)} — ${c.sizes.reduce((n, z) => n + z.free, 0)} free</option>`;
+  // No counts here: stock is only said for the one color and size chosen below.
+  const opt = (c) => `<option value="${c.blankId}"${cur && cur.blankId === c.blankId ? " selected" : ""}>${escapeHtml(c.name || "Blank #" + c.blankId)}</option>`;
   const group = (label, list) => list.length ? `<optgroup label="${label}">${list.map(opt).join("")}</optgroup>` : "";
   const general = d.general ? [d.general.name, d.general.color, d.general.size].filter(Boolean).join(" ") : "";
   body.style.color = "#1a1a1a";
@@ -6004,7 +6005,7 @@ async function showChooseGarment_(orgId, orderId, itemId){
     <select id="cgBlank" style="${sel}"><option value="">Pick a garment…</option>${group("Stand-ins", d.choices.filter(c => c.standIn))}${group("Other blanks", d.choices.filter(c => !c.standIn))}</select>
     <label style="display:block;font-weight:600;margin:10px 0 4px;" for="cgSize">Color and size</label>
     <select id="cgSize" style="${sel}"></select>
-    <div id="cgNote" style="color:#b45309;min-height:18px;margin-top:4px;"></div>
+    <div id="cgNote" role="status" style="min-height:18px;margin-top:4px;"></div>
     <div id="cgErr" role="alert" style="color:#b03a2e;min-height:18px;margin:4px 0 8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
       ${cur ? `<button type="button" id="cgClear" class="admin-btn admin-btn-secondary">Use the product's blank</button>` : ""}
@@ -6013,18 +6014,20 @@ async function showChooseGarment_(orgId, orderId, itemId){
   const norm = (v) => String(v || "").toLowerCase().replace(/\s+/g, "");
   const chosen = () => d.choices.find(c => c.blankId === Number(blankSel.value));
   const warn = () => {
-    const z = chosen() && chosen().sizes[Number(sizeSel.value)];
-    note.textContent = z && z.free < d.qty ? `Only ${z.free} free in stock — receive the rest before it's made.` : "";
+    const z = chosen() && sizeSel.value !== "" ? chosen().sizes[Number(sizeSel.value)] : null;
+    const short = !!z && z.free < d.qty;
+    note.style.color = short ? "#b45309" : "#166534";
+    note.textContent = !z ? "" : short ? `Only ${z.free} free in stock — receive the rest before it's made.` : `${z.free} free in stock.`;
   };
   const fill = () => {
     const c = chosen();
-    sizeSel.innerHTML = c ? c.sizes.map((z, i) => `<option value="${i}">${escapeHtml([z.color, z.size].filter(Boolean).join(" · "))} — ${z.free} free</option>`).join("") : "";
+    sizeSel.innerHTML = c ? `<option value="">Pick a color and size…</option>` + c.sizes.map((z, i) => `<option value="${i}">${escapeHtml([z.color, z.size].filter(Boolean).join(" · ") || "One size")}</option>`).join("") : "";
     if (c) {
       const size = norm(d.general ? d.general.size : d.size);
       let i = cur && cur.blankId === c.blankId ? c.sizes.findIndex(z => z.color === cur.color && z.size === cur.size) : -1;
       if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size && d.general && norm(z.color) === norm(d.general.color));
       if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size);
-      sizeSel.value = String(Math.max(0, i));
+      sizeSel.value = i < 0 ? "" : String(i);   // no match for the line's size: nothing is chosen for them
     }
     warn();
   };
@@ -6037,8 +6040,8 @@ async function showChooseGarment_(orgId, orderId, itemId){
     } catch (e) { body.querySelector("#cgErr").textContent = e.message; }
   };
   body.querySelector("#cgSave").onclick = () => {
-    const c = chosen(), z = c && c.sizes[Number(sizeSel.value)];
-    if (!z) { body.querySelector("#cgErr").textContent = "Pick a garment."; return; }
+    const c = chosen(), z = c && sizeSel.value !== "" ? c.sizes[Number(sizeSel.value)] : null;
+    if (!z) { body.querySelector("#cgErr").textContent = c ? "Pick a color and size." : "Pick a garment."; return; }
     save({ blankId: c.blankId, color: z.color, size: z.size });
   };
   const clear = body.querySelector("#cgClear");
@@ -22427,7 +22430,7 @@ async function renderBlanksToOrder(app){
           <thead><tr><th class="admin-th">Blank</th><th class="admin-th">Brand</th><th class="admin-th">SKU</th><th class="admin-th">Color</th><th class="admin-th">Size</th>${stockCols}
             <th class="admin-th" style="${num}">To order</th>${costs ? `<th class="admin-th" style="${num}">Price</th><th class="admin-th" style="${num}">Cost</th>` : ""}</tr></thead>
           <tbody>${s.shown.map(r => `<tr${r.toOrder ? "" : ` class="${r.suggestedRestock ? "bto-restock-out" : "bto-covered"}" style="opacity:.55;"`}>
-            <td style="${td}">${escapeHtml(r.blank)}${(r.standIns || []).map(x => `<div class="bto-standin" style="font-size:11px;color:#166534;" title="A stand-in in stock: choose it on the order line">${x.free} free in ${escapeHtml(x.name)}</div>`).join("")}${r.brandRule ? ` <span class="pill pill-warn bto-brand" title="${escapeHtml(r.brandRule.note || "")}">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
+            <td style="${td}">${escapeHtml(r.blank)}${(r.standIns || []).map(x => `<div class="bto-standin" style="font-size:11px;color:#166534;" title="A stand-in in stock: choose it on the order line">${x.free} free in ${escapeHtml(x.name)}${x.color && x.color.toLowerCase() !== String(r.color || "").toLowerCase() ? ` (${escapeHtml(x.color)})` : ""}</div>`).join("")}${r.brandRule ? ` <span class="pill pill-warn bto-brand" title="${escapeHtml(r.brandRule.note || "")}">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
             <td style="${td}">${escapeHtml(r.color || "—")}</td><td style="${td}">${escapeHtml(r.size || "—")}</td>
             ${view.useStock ? `<td style="${td}${num}">${r.needed}</td><td style="${td}${num}" title="${r.reserved ? r.onHand + " on hand, " + r.reserved + " of them for orders whose blanks are already in" : ""}">${r.free}${r.reserved ? `<span style="color:var(--ink-soft);"> of ${r.onHand}</span>` : ""}</td>` : ""}
             <td style="${td}${num}font-weight:700;">${r.toOrder}${!r.toOrder && !r.suggestedRestock ? `<div style="font-size:11px;font-weight:400;white-space:nowrap;">covered by stock</div>` : ""}${restockCellHtml_(r)}</td>

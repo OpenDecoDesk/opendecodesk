@@ -440,6 +440,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await generate();
   ok("the server out of reach: the problem is shown in place of the report", !!results().querySelector(".admin-error") && !id("frShops") && text(results()) !== "");
 
+  await generate("2024-01-01", "2024-06-30");
+  w.adminSetWorkingShop_("club"); reset(); await w.renderFundraisingReport(w.document.getElementById("app")); await wait(() => drawn()); await idle();
+  ok("drawn again for another shop, the dates asked for are kept and asked again", id("frFrom").value === "2024-01-01" && id("frTo").value === "2024-06-30" && of("getFundraisingReport").pop().dateTo === "2024-06-30");
+  w.adminSetWorkingShop_("all");
+
   console.log("\n=== The per-shop table, 2024, every shop ===");
   await generate("2024-01-01", "2024-12-31", "");
   const server = (await call({ action: "getFundraisingReport", dateFrom: "2024-01-01", dateTo: "2024-12-31" })).body;

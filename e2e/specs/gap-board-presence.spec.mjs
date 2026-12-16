@@ -7,7 +7,7 @@
 //     window; Cancel there too leaves it unpaid.
 //   - The owner closes Edit items: the Manager's next refresh shows no one.
 // In ALONE: two people on one order's card at once, and the Manager's board read while the owner's window is open.
-import { test, expect, openAdmin, slug, uniq, waitIdle } from "../fixtures.mjs";
+import { test, expect, openAdmin, slug, uniq, waitIdle, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -16,6 +16,7 @@ const S = {};
 const card = (page, orderId) => page.locator(`[data-board-card][data-order="${orderId}"]`);
 const badge = (page, orderId) => card(page, orderId).locator(".bd-presence");
 async function openBoard(page) {
+  await workingShop(page, "all");   // the menu bar's Shop picker starts on the first shop
   await openAdmin(page, "orders/board");
   await expect(page.locator("#boardPage")).toBeVisible();
   await expect(page.locator("#bdUpdated")).toHaveText(/^Updated /);

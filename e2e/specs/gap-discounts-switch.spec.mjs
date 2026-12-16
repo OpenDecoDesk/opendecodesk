@@ -5,7 +5,7 @@
 // saving a code brings it without a Publish, switching it off takes it away.
 // It switches Discount codes off for the whole install, and switches off every-shop codes other specs left on for a
 // while, so it runs alone, after every other spec (ALONE in e2e/playwright.config.mjs).
-import { test, expect, shopUrl, openAdmin, toast, callApi, apiContext, slug, uniq } from "../fixtures.mjs";
+import { test, expect, shopUrl, openAdmin, toast, callApi, apiContext, slug, uniq, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -94,6 +94,7 @@ async function everyShopCodesOff(api) {
 
 // ---- The switch ----------------------------------------------------------------------------------------------
 test("Discount codes switched off in Global settings: no menu item or page, the server refuses the actions, the checkout has no code box and refuses a code; on again, all back", async ({ page, api, as }, testInfo) => {
+  await workingShop(page, "all");   // the shop picker starts on the first shop; this test reads across shops
   test.setTimeout(150_000);
   const shop = await makeShop(api, { prefix: "dsw", products: [{ name: "Sample Tee", price: 20 }] });
   const c = await makeCode(api, shop);

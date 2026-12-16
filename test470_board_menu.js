@@ -436,6 +436,8 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   r = await itemsFor("acme", "CAN1", { digitizingCompleteAt: null, needsDigitizing: true, orderDesignsMissing: 1 });
   const wait = flat(r.items).find(x => /digitizing complete/.test(x.label));
   ok("a step waiting for the order design: on the menu with \"Upload the order design first\"", !!wait && wait.why === "Upload the order design first" && !wait.fn && !wait.act);
+  // The server sends no proof for it either, so Send design proof… is not offered until the design is uploaded.
+  ok("…and Send design proof… is not offered before the order design is uploaded", flat(r.items).length > 0 && !flat(r.items).some(x => /design proof/i.test(x.label)));
   const cache = await BM().ensureFull("acme", "CAN1", w.__board.order("acme", "CAN1").fingerprint);
   const keep = { digitizingCompleteAt: cache.digitizingCompleteAt, needsDigitizing: cache.needsDigitizing, orderDesignsMissing: cache.orderDesignsMissing };
   Object.assign(cache, { digitizingCompleteAt: null, needsDigitizing: true, orderDesignsMissing: 1 });

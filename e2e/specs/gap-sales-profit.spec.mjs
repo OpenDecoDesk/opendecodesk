@@ -378,7 +378,7 @@ test("Sales by…: dates, quick ranges, shop, each Group by with every column, t
   await pickShop(page, root, "getSalesReport", D.s1.orgId);
 
   // By customer: one record, every column, the link to the customer.
-  await expect(root.locator(".sr-basis")).toHaveText("3/1/2021 – 3/10/2021 · orders counted when they ship or are delivered, each day on the business's own calendar.");
+  await expect(root.locator(".sr-basis")).toHaveText(`${D.s1.name} · 3/1/2021 – 3/10/2021 · orders counted when they ship or are delivered, each day on the business's own calendar.`);
   await expect(root.locator("#srSalesTable thead th")).toHaveText(["Customer", "Orders", "Qty", "Gross", "Discount", "Refunds", "Net sales", "Share"]);
   await expect(salesRows(page)).toHaveCount(1);
   expect(await cellsOf(salesRows(page).first())).toEqual(salesCells(D.custA.name, S.custA, 100));
@@ -445,7 +445,7 @@ test("Sales by…: placed basis, the empty state, a load error, and an older ans
     const ans = answerOf(page, "getSalesReport");
     await root.getByRole("button", { name: "Show" }).click();
     await ans;
-    await expect(root.locator(".sr-basis")).toHaveText("3/1/2021 – 3/10/2021 · orders counted on the date they were placed, each day on the business's own calendar.");
+    await expect(root.locator(".sr-basis")).toHaveText(`${D.s1.name} · 3/1/2021 – 3/10/2021 · orders counted on the date they were placed, each day on the business's own calendar.`);
     expect(await cellsOf(salesRows(page).first())).toEqual(salesCells(D.custA.name, { orders: 3, qty: 6, gross: 10000, disc: 550, ref: 500 }, 100));
   } finally { await api("updateAccountingSettings", { saleDate: "shipped" }); }
 

@@ -127,6 +127,15 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     [...detail.querySelectorAll("button")].find(b2 => b2.textContent.trim() === "Edit").click();
     console.log("the design form has the Global checkbox, ticked for a global design:", w.document.getElementById("dsgfGlobal").checked === true);
     w.document.querySelector("#dsgfCancel").click();
+    // The shop list isn't loaded yet: the heading says "Designs", never the address slug; it names the shop once the list is there.
+    w.eval('adminOrgs = [];');
+    const pending = w.renderDesigns(app, "league2", null);
+    console.log("before the shop list loads the heading is neutral, not the address:", w.document.getElementById("dsgShopHead").textContent === "Designs" &&
+      !/league2/.test(app.querySelector(".admin-hero").textContent));
+    w.eval('adminOrgs = [{orgId:"league1", name:"League 1"}, {orgId:"league2", name:"League 2"}];');
+    await pending;
+    console.log("…and shows the shop's name once it is known:", w.document.getElementById("dsgShopHead").textContent === "Designs — League 2" &&
+      /League 2/.test(app.querySelector(".admin-hero").textContent));
     console.log("design pickers mark global designs:", /x\.isGlobal \? " 🌐" : ""/.test(adminJs) && /d\.isGlobal \? " 🌐 global" : ""/.test(adminJs));
   } catch (e) {
     console.log("test72 crashed:", false);

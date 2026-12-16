@@ -9270,7 +9270,11 @@ async function renderDiscountCodes(app){
     if (!codes.length) {
       count.textContent = ""; pager.innerHTML = "";
       const filtered = _dcView.q || _dcView.org || _dcView.status !== "all";
-      body.innerHTML = `<div class="cust-note">${filtered ? "No code matches." : "No discount codes yet." + (adminCan_(DC_FN_, "edit") ? " Make one with “+ New code”." : "")}</div>`;
+      // The shop comes from the menu bar, not from a filter on this page: with nothing else narrowing, say which shop has none.
+      const shopOnly = !_dcView.q && _dcView.status === "all" && _dcView.org ? shops.find(o => o.orgId === _dcView.org) : null;
+      const make = adminCan_(DC_FN_, "edit") ? " Make one with “+ New code”." : "";
+      body.innerHTML = `<div class="cust-note">${shopOnly ? "No discount codes for " + escapeHtml(shopOnly.name || shopOnly.orgId) + " yet." + make
+        : filtered ? "No code matches." : "No discount codes yet." + make}</div>`;
       return;
     }
     const from = _dcView.offset + 1, to = _dcView.offset + codes.length;

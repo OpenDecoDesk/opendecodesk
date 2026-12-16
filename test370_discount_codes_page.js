@@ -327,6 +327,12 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await go();
   ok("the server refuses: its message in place of the list, as text", text(id("dcBody")) === "Discount codes aren't <ready> yet." && !!id("dcBody").querySelector(".cust-err[role=alert]") && !id("dcBody").querySelector("ready") && id("dcCount").textContent === "");
 
+  w.adminSetWorkingShop_("club");
+  scripted.push({ action: "listDiscountCodes", body: { status: "ok", codes: [], total: 0 } });
+  await go();
+  ok("a shop picked in the menu bar with no codes of its own says so by name", /^No discount codes for .+ yet\. Make one with “\+ New code”\.$/.test(text(id("dcBody"))));
+  w.adminSetWorkingShop_("all"); await go();
+
   console.log("\n=== Paging ===");
   { // 55 more codes (single use, for a list of addresses), all with one prefix.
     const emails = Array.from({ length: 55 }, (_, i) => `p${String(i).padStart(2, "0")}@example.com`);

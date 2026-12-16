@@ -203,7 +203,7 @@
         ok: (s) => !workCleared_(s) && !s.voidedAt && net30Status_(s) !== "PO to check" && (!!s.net30 || !!(((window._ordersNet30 || {})[s.orgId]) || {}).allowed),
         why: () => "", apply: (s) => { s.net30 = true; s.poNumber = String(s.poNumber || "").trim() || "PO"; s.poAcceptedAt = now(); }, run: (g, i) => showOrderTerms_(g, i), warn: () => "" },
       { id: "sendProof", need: "orders.details:edit", label: (s) => s.proofStatus === "revision" ? "Send a new design proof" : "Send the design proof",
-        ok: (s) => adminFeatureOn_("designVerification") && s.needsDesignApproval === true && !s.designApprovedAt && s.proofStatus !== "pending" && designPending(s) === "approval",
+        ok: (s) => adminFeatureOn_("designVerification") && s.needsDesignApproval === true && !s.designApprovedAt && !(Number(s.designsMissing) > 0) && s.proofStatus !== "pending" && designPending(s) === "approval",
         why: () => "", apply: (s) => { s.proofStatus = "pending"; }, run: (g, i) => sendDesignVerificationFor_(g, i), warn: () => "The customer is emailed the proof." },
       { id: "checkIn", need: "orders.stepsEarly:edit", label: () => "Check in the customer's garments", ok: (s) => ownGarmentsOn_() && Number(s.ownWaiting) > 0,
         why: (s) => waitingLine(s) ? "" : "Open the order to check in its garments",

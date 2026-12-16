@@ -6139,7 +6139,8 @@ function orderActionList_(org, o, cellOnly){
   // verification and Add tracking for just this order (sendDesignVerificationFor_, addTrackingFor_), on a live order
   // with something to make: the proof until the design is approved, tracking until there's a number (not for pickup).
   const live = !o.voidedAt && !o.completedAt && !o.digitalOnly && (o.items || []).some(it => !it.cancelDate);
-  const proofBtn = live && !o.designApprovedAt && featureOn_("designVerification")
+  // Not offered while an order design is still to be uploaded: the server sends no proof then.
+  const proofBtn = live && !o.designApprovedAt && !(Number(o.orderDesignsMissing) > 0) && featureOn_("designVerification")
     ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.details:edit" data-admin-action="sendDesignVerificationFor_" title="Email the customer the design to approve">Send design proof…</button>` : "";
   const trackBtn = live && !o.pickup && !o.trackingNumber && !o.deliveredAt
     ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="addTrackingFor_" title="Type in a tracking number for this order">Add tracking…</button>` : "";

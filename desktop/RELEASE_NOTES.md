@@ -4,6 +4,23 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 **This is an early release.** Make backups (File → Back up…).
 
+**New since 2026.12.06.02:**
+
+- **One Shop picker in the menu bar**, remembered, when you have more than one shop. Pages follow it in
+  place of their own Shop dropdowns.
+- **Stand-in blanks:** a blank can stand in for general ones, and **Choose garment** records what was
+  actually used, showing stock for the chosen color and size.
+- **Shipping surcharge** per item (Global settings → Pricing) and a **large order discount**, on local
+  sales and quotes.
+- **Shipping time per vendor** (Manage vendors).
+- A line with nothing to digitize skips that step, and **Use blanks from stock** is the next step when
+  an order's blanks are all on the shelf.
+- **Scrolling over a number box** no longer changes the number typed in it.
+- **Dates** east of UTC: today is no longer treated as a future date. A paid order's **Net 30 hold** now
+  ends on newer installs too.
+- **Mark made** asks for payment on an order with no blank and no design to wait for.
+- Disabled buttons are greyed, report headings name the shop, and smaller fixes.
+
 **New since 2026.12.06.01:**
 
 - **Restoring a backup turns No login required off.** The restored data has its own users, so one of

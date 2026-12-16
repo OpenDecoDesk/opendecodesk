@@ -639,7 +639,9 @@ working shop; `#orders/all` is All shops. Picking a shop in the picker opens the
 ## The orders board
 
 **Sales → Orders** starts its filter bar with a **List | Board** switch. **Board** (`#orders/board`) shows
-the open orders of every shop as cards, one column per step, left to right. It is another way of looking at
+the open orders as cards, one column per step, left to right: the shop in the [Shop picker](#the-shop-picker), or
+every shop with **All shops** picked there (a browser that has never picked opens on one shop, which keeps the
+board quick). It is another way of looking at
 the same orders: nothing is stored for the board, and each card's place is worked out from the order's own
 dates and payments every time the board loads, so it agrees with the Orders list, Home and the Run order.
 It refreshes every 90 seconds while it is on screen, and after anything you do on it. It needs "Order

@@ -417,6 +417,28 @@ const bucket = () => { const m = new Map(); const o = { m, deletes: 0, put: asyn
   }
 
   // ---- The shop page (jsdom) ----
+  console.log("\n=== A configurable product with a design of its own: Use my own design instead ===");
+  await cfg("club", "embroidery", [{ key: "back", label: "Back", graphicIds: [gArt] }], { customDesignPrice: 4 });
+  await lib.setProductDesign(d1, "league", "club", design);
+  ok("the catalog says the upload can replace its design; a product without one doesn't", (await lib.getProductsByOrg(d1, "league", false)).find(p => p.productId === "club").customDesignReplaces === true &&
+    !(await lib.getProductsByOrg(d1, "league", false)).find(p => p.productId === "cap").customDesignReplaces);
+  const upClub = (await post(png(800, 800), { product: "club" })).body.uploadId;
+  const back = { garmentColor: "Navy", locations: [{ location: "back", graphicId: gArt }] };
+  r = await place("R1", [{ productId: "club", size: "OSFA", qty: 1, config: back, customUploadId: upClub }]);
+  o = await lib.getOrderById(d1, "R1");
+  const own = o.items[0].config.locations.find(l => l.location === "customdesign");
+  ok("priced with the product's add-on ($20 + $4), the upload kept beside the picks", r.status === 200 && o.items[0].unitPrice === 24 && !!own && own.custom === true && own.fileKey === keyOf(upClub) &&
+    o.items[0].config.locations.length === 2);
+  for (const [col, v] of Object.entries({ paid: 1, blankReceivedAt: "2026-10-03", designApprovedAt: "2026-10-04", digitizingCompleteAt: "2026-10-03" })) d1._raw.run(`UPDATE orders SET ${col}=? WHERE orderId='R1'`, [v]);
+  const plan = (await lib.getProductionQueue(d1)).filter(x => x.orderId === "R1");
+  const stepNames = plan.flatMap(j => j.steps).map(st => st.designName);
+  ok("Run order plans the customer's design (waiting for its stitch file), not the product's own", stepNames.join() === "Customer design" && /Upload the digitized stitch file/.test(plan[0].steps[0].blocked));
+  r = await place("R2", [{ productId: "club", size: "OSFA", qty: 1, config: { garmentColor: "Navy", locations: [] }, customUploadId: upClub }]);
+  ok("it doesn't stand in for a pick at a location", r.status === 400 && /Pick at least one graphic/.test(r.body.message));
+  const upCap2 = (await post(png(800, 800), { product: "cap" })).body.uploadId;
+  r = await place("R3", [{ productId: "cap", size: "OSFA", qty: 1, config: { garmentColor: "Navy", locations: [{ location: "front", custom: true, uploadId: upCap2 }] }, customUploadId: upCap2 }]);
+  ok("refused on a product with no design of its own to replace", r.status === 400 && /no design of its own/.test(r.body.message));
+
   console.log("\n=== The shop page ===");
   const shopCatalog = { status: "ok", orgId: "league", catalog: { name: "League", eyebrow: "", accent: "#123456", ready: true, desc: "", designImages: { shirt: "", cap: "", detail: "" },
     enabledPayments: [], salesTaxRate: 0, deliveryOptions: [{ id: "pickup", type: "pickup", label: "Local pickup", fee: 0 }],
@@ -428,6 +450,8 @@ const bucket = () => { const m = new Map(); const o = { m, deletes: 0, put: asyn
         locations: [{ key: "front", label: "Front", locationId: 1, graphicIds: [] }], customDesign: { kind: "embroidery", price: 3, required: false } },
       { id: "hat", type: "cap", name: "Hat", sub: "", images: [], features: [], configurable: true, garmentColors: ["Navy"], flatPrice: 10,
         locations: [{ key: "front", label: "Front", locationId: 1, graphicIds: [1], customDesignPriceCents: 250 }, { key: "back", label: "Back", locationId: 2, graphicIds: [1] }], customDesign: { kind: "embroidery", price: null, required: false } },
+      { id: "club", type: "shirt", name: "Club", sub: "", images: [], features: [], configurable: true, garmentColors: ["Navy"], flatPrice: 20,
+        locations: [{ key: "back", label: "Back", locationId: 2, graphicIds: [1] }], customDesign: { kind: "embroidery", price: 4, required: false, replaces: true } },
     ] } };
   const uploads = [], orders = [], revoked = [];
   let nUrl = 0, bitmap = null;
@@ -515,6 +539,18 @@ const bucket = () => { const m = new Map(); const o = { m, deletes: 0, put: asyn
   d.getElementById("loc-hat-back").value = "custom"; d.getElementById("loc-hat-back").dispatchEvent(new w.Event("change", { bubbles: true }));
   ok("stitched: Custom can be picked at every location, each with its own upload box", d.getElementById("loc-hat-front").value === "custom" && d.getElementById("loc-hat-back").value === "custom" &&
     !box("hat", "front").hidden && !box("hat", "back").hidden && !d.getElementById("loc-hat-back").querySelector('option[value="custom"]').disabled);
+
+  const sw = d.getElementById("cdon-club");
+  ok("a configurable product with its own design offers Use my own design instead; one without doesn't", !!sw && /Use my own design instead \(\+\$4\.00\)/.test(sw.closest("label").textContent) && !d.getElementById("cdon-cap") && box("club", "customdesign").hidden);
+  sw.click();
+  ok("ticked: the box opens, the price includes it, and Add waits for the upload", !box("club", "customdesign").hidden && d.getElementById("price-club").textContent === "$24.00" &&
+    /Your own design[\s\S]*\+\$4\.00/.test(d.getElementById("cbd-club").textContent) && d.getElementById("cadd-club").disabled === true);
+  await choose(box("club", "customdesign").querySelector(".cd-file"), "club.png");
+  await until(() => d.getElementById("cadd-club").disabled === false);
+  d.getElementById("cadd-club").click();
+  const clubLine = w.eval("cart").slice(-1)[0];
+  ok("the cart line sends the upload beside its picks", clubLine.productId === "club" && clubLine.customUploadId === "a".repeat(32) && clubLine.unitPrice === 24 && /Your own design/.test(clubLine.cfgText));
+  w.eval("cart.pop()");
 
   // Placing the order: previews stay in the page.
   d.getElementById("custName").value = "Pat"; d.getElementById("custContact").value = "pat@x.com";

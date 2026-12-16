@@ -273,6 +273,7 @@ function toClientProduct(p, surchargeCents = 0){
   // (null = free), and whether the product can only be ordered with one.
   if(p.customDesign){
     out.customDesign = { kind: p.customDesign, price: p.customDesignPrice ?? null, required: !!p.customDesignRequired };
+    if(p.customDesignReplaces) out.customDesign.replaces = true;
   }
   // Versions of a product (migrations/0059): the shop page shows products sharing a versionGroup as one
   // card with a toggle labelled by versionLabel ("Short sleeve | Long sleeve").

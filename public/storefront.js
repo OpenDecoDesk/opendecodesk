@@ -2531,6 +2531,7 @@ function renderConfigurableProduct(p, org){
       ${(p.colorGroups || []).length ? `<div class="cfg-color-note" style="font-size:12px;color:var(--ink-soft);margin-top:4px;">Some colors are priced differently — the price follows the color you pick.</div>` : ""}
       ${(p.locations || []).length ? `<div class="cfg-field-label" style="margin-top:8px;">Designs</div>` : ""}
       <div class="cfg-locs">${locBlocks}</div>
+      ${p.customDesign && p.customDesign.replaces ? plainCustomDesignHtml_(p) : ""}
       ${personalizeHtml_(p)}
       <div class="cfg-preview" id="cpreview-${p.id}"></div>
       <div class="cfg-breakdown" id="cbd-${p.id}"></div>
@@ -2621,13 +2622,17 @@ function cfgUpdate_(pid){
   const addOns = picks.reduce((s, x) => s + (x.graphic.addOnCents || 0), 0) / 100;
   const persEl = document.getElementById("pers-" + pid);
   const persFee = (persEl && persEl.checked && p.personalizationPrice != null) ? p.personalizationPrice : 0;
-  const total = base + addOns + persFee;
+  // "Use my own design instead": the upload in place of the product's own design, at the product's add-on.
+  const ownOn = plainCustomOn_(p);
+  const ownFee = ownOn ? customDesignAddOnCents_(p) / 100 : 0;
+  const total = base + addOns + ownFee + persFee;
   const priceEl = document.getElementById("price-" + pid); if (priceEl) priceEl.textContent = "$" + total.toFixed(2);
   const stockWrap = document.getElementById("stock-" + pid);
-  if (stockWrap) stockWrap.innerHTML = readyBadgeHtml_(p, color, isSized && sizeEl ? sizeEl.value : "", stockVariantKey_(color, picks));
+  if (stockWrap) stockWrap.innerHTML = readyBadgeHtml_(p, color, isSized && sizeEl ? sizeEl.value : "", stockVariantKey_(color, ownOn ? [...picks, { custom: true }] : picks));
   const bd = document.getElementById("cbd-" + pid);
   if (bd) bd.innerHTML = `<div class="cfg-bd-row"><span>Garment${group ? " (" + escapeHtml(color) + ")" : ""}</span><span>$${base.toFixed(2)}</span></div>` +
     picks.map(x => `<div class="cfg-bd-row"><span>${escapeHtml(x.label)}: ${escapeHtml(x.graphic.name)}${x.ink ? " (" + escapeHtml(x.ink) + ")" : ""}</span><span>${x.graphic.addOnCents ? "+$" + (x.graphic.addOnCents / 100).toFixed(2) : "Included"}</span></div>`).join("") +
+    (ownOn ? `<div class="cfg-bd-row"><span>Your own design</span><span>${ownFee ? "+$" + ownFee.toFixed(2) : "Included"}</span></div>` : "") +
     (persFee ? `<div class="cfg-bd-row"><span>Personalization</span><span>+$${persFee.toFixed(2)}</span></div>` : "");
   // One preview image per location: the composed mockup (the graphic ON the garment in this color,
   // migrations/0042) when one exists for this color+location+graphic, else the graphic's own image.
@@ -2650,6 +2655,8 @@ function cfgUpdate_(pid){
     if (box) box.hidden = !picks.some(x => x.custom && x.location === loc.key);
   }
   const waiting = picks.filter(x => x.custom && !(x.upload && x.upload.status === "done"));
+  const ownUp = ownOn ? customDesignUploads_[pid + "|" + CUSTOM_PLAIN_LOC] : null;
+  if (ownOn && !(ownUp && ownUp.status === "done")) waiting.push({ upload: ownUp });
   const add = document.getElementById("cadd-" + pid), hint = document.getElementById("chint-" + pid);
   // Printed transfers (0067) decorate it already; a product offering no options at all (colors only) needs no pick.
   const nonePicked = picks.length === 0 && !p.hasFixedTransfers && (p.locations || []).length > 0;
@@ -2713,7 +2720,7 @@ function plainCustomDesignHtml_(p){
 }
 // Is an ordinary product's own-design box in use? (Required, or the switch is on.)
 function plainCustomOn_(p){
-  if(!p || !p.customDesign || p.configurable) return false;
+  if(!p || !p.customDesign || (p.configurable && !p.customDesign.replaces)) return false;
   if(p.customDesign.required) return true;
   const el = document.getElementById("cdon-" + p.id);
   return !!(el && el.checked);
@@ -4030,11 +4037,15 @@ function addToCart(productId){
     if(pending.length){ cardMsg_(productId, pending.some(x => x.upload && x.upload.status === "uploading") ? "Your design is still uploading — please wait a moment." : "Upload your design to add this to your cart."); return; }
     const isSized = productIsSized_(product);
     const base = cfgBasePrice_(product, color, isSized ? size : "");
-    const unitPrice = base + picks.reduce((s, x) => s + (x.graphic.addOnCents || 0), 0) / 100;
+    const ownOn = plainCustomOn_(product);
+    const ownUp = ownOn ? customDesignUploads_[productId + "|" + CUSTOM_PLAIN_LOC] : null;
+    if(ownOn && !(ownUp && ownUp.status === "done")){ cardMsg_(productId, ownUp && ownUp.status === "uploading" ? "Your design is still uploading — please wait a moment." : "Upload your design, or untick “Use my own design instead”."); return; }
+    const unitPrice = base + picks.reduce((s, x) => s + (x.graphic.addOnCents || 0), 0) / 100 + (ownOn ? customDesignAddOnCents_(product) / 100 : 0);
     const config = { garmentColor: color, locations: picks.map(x => x.custom ? { location: x.location, custom: true, uploadId: x.upload.uploadId }
       : ({ location: x.location, graphicId: x.graphic.id, ink: x.ink || "" })) };
-    const cdPreviews = cartDesignPreviews_(productId, picks.filter(x => x.custom).map(x => x.location), loc => (picks.find(x => x.location === loc) || {}).label || loc);
-    const summary = (color ? color + " · " : "") + picks.map(x => `${x.label}: ${x.graphic.name}${x.ink ? " (" + x.ink + ")" : ""}`).join(" · ");
+    const cdPreviews = cartDesignPreviews_(productId, picks.filter(x => x.custom).map(x => x.location), loc => (picks.find(x => x.location === loc) || {}).label || loc)
+      .concat(ownOn ? cartDesignPreviews_(productId, [CUSTOM_PLAIN_LOC], () => "Your design") : []);
+    const summary = (color ? color + " · " : "") + picks.map(x => `${x.label}: ${x.graphic.name}${x.ink ? " (" + x.ink + ")" : ""}`).concat(ownOn ? ["Your own design"] : []).join(" · ");
     // Optional personalization (typed name, or one of the product's preset words) on top of the graphics.
     const cPersEl = document.getElementById("pers-"+productId), cPersNameEl = document.getElementById("pers-name-"+productId);
     const cPersonalized = !!(cPersEl && cPersEl.checked);
@@ -4043,7 +4054,10 @@ function addToCart(productId){
     const cPersFee = cPersonalized ? (product.personalizationPrice || 0) : 0;
     cart.push({ productId, name: productCartName_(product), type: product.type, size: isSized ? size : "OSFA",
       qty, unitPrice, listUnitPrice: unitPrice, basePrice: base, personalized: cPersonalized, persName: cPersName, cfgText: summary, personalizationFee: cPersFee, lineTotal: (unitPrice + cPersFee) * qty, config,
+      ...(ownOn ? { customUploadId: ownUp.uploadId } : {}),
       ...(cdPreviews.length ? { cdPreviews } : {}) });
+    const ownBox = document.getElementById("cdon-" + productId);
+    if(ownBox && ownBox.checked) cfgUpdate_(productId);
     if(cPersEl){ cPersEl.checked = false; }
     if(cPersNameEl){ cPersNameEl.value = ""; cPersNameEl.style.display = "none"; }
     qtyEl.value = 1;

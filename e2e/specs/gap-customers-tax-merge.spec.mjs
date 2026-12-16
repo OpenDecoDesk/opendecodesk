@@ -62,7 +62,7 @@ const totalTile = (page, label) => page.locator(".cust-total").filter({ hasText:
 // box and picked from the list. Recorded while the tax rate is set. Returns { body (what the page sent), orderId }.
 async function pickedSale(page, api, shop, find, { pickedText } = {}) {
   await openAdmin(page, "orders/" + shop.orgId);
-  await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
+  await expect(page).toHaveURL(new RegExp("#orders/" + shop.orgId));   // that shop is the one worked in
   await page.getByRole("button", { name: "+ Local sale" }).click();
   const form = page.locator("#localSaleForm");
   await expect(form).toBeVisible();

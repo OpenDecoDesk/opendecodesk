@@ -13,7 +13,7 @@
 // it (withTax below) and put back at once, with rates no other spec uses. The shops here are made taxable (makeShop's
 // are exempt unless asked). No date in this file depends on today or on this computer's time zone: the quotes have no
 // expiry, and the exempt customer's certificate has none either.
-import { test, expect, shopUrl, openAdmin, toast, uniq, slug, orderAction } from "../fixtures.mjs";
+import { test, expect, shopUrl, openAdmin, toast, uniq, slug, orderAction, workingShop } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 // Rates only this file uses. 7.25% on $60.00: $4.06 inside the price (inclusive), $4.35 on top (exclusive); on $12.00:
@@ -150,6 +150,7 @@ async function openPayments(page, shop, orderId) {
 const pmRow = (pm, label) => pm.locator("tr").filter({ has: pm.page().locator("td:first-child", { hasText: label }) }).first().locator("td").nth(1);
 
 test("A quote in prices-include-tax mode: tax on the taxable lines only, kept once sent, and the accepted order carries it", async ({ page, api, as }) => {
+  await workingShop(page, "all");   // the shop picker starts on the first shop; this test reads across shops
   test.setTimeout(180_000);
   const shop = await taxableShop(api, "qta");
   const pat = { name: uniq("Pat Quoted"), email: email("pat") };

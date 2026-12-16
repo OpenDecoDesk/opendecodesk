@@ -35,7 +35,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { test, expect, openAdmin, navTo, uniq, apiContext, callApi, orderAction } from "../fixtures.mjs";
+import { test, expect, openAdmin, navTo, uniq, apiContext, callApi, orderAction, workingShop, shopPicker } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { CONFIG, STATE_DIR, REPO } from "../lib/install.mjs";
 
@@ -99,7 +99,7 @@ async function setRange(page, root, action, from, to) {
 }
 async function pickShop(page, root, action, orgId) {
   const ans = answerOf(page, action, b => (b.orgId || "") === orgId);
-  await root.getByLabel("Shop").selectOption(orgId);
+  await shopPicker(page).selectOption(orgId || "all");   // the menu bar's Shop picker ("" = All shops)
   const r = await ans;
   await expect(root.locator(".sr-body")).not.toContainText("Loading…");
   return r;
@@ -336,6 +336,7 @@ test("The server counts sales on business days in Chicago, on the install's sale
 
 // ---- Sales by… --------------------------------------------------------------------------------------------------------
 test("Sales by…: dates, quick ranges, shop, each Group by with every column, the totals, and the sale-date note", async ({ page }) => {
+  await workingShop(page, "all");   // the shop picker starts on the first shop; this test reads across shops
   const S = D.sales;
   await openAdmin(page, "home");
   const first = answerOf(page, "getSalesReport");

@@ -24,7 +24,7 @@
 // with placedAt) and the report is read "as of" a given day, so neither the machine's date nor its zone matters. Home's
 // "late" uses the real today: every order here is placed in 2025, so all but the one invoiced today are late by then.
 import fs from "node:fs";
-import { test, expect, openAdmin, leaveAdmin, toast, uniq, slug, ADMIN, shopUrl, apiContext, callApi, freshIp } from "../fixtures.mjs";
+import { test, expect, openAdmin, leaveAdmin, toast, uniq, slug, ADMIN, shopUrl, apiContext, callApi, freshIp, workingShop, shopPicker } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { request as playwrightRequest } from "@playwright/test";
 
@@ -75,6 +75,7 @@ async function asApi(role, workerIndex, fn) {
 }
 // Opens the report as of `asOf`, narrowed to `orgId` (both optional), and waits for its answer.
 async function openReport(page, { asOf = AS_OF, orgId } = {}) {
+  await workingShop(page, "all");   // the menu bar's Shop picker starts on the first shop
   await openAdmin(page, "unpaidpos");
   await expect(page.locator("#arPage")).toBeVisible();
   await expect(page).toHaveTitle(/Unpaid POs/);
@@ -82,7 +83,7 @@ async function openReport(page, { asOf = AS_OF, orgId } = {}) {
   if (asOf) await setAsOf(page, asOf);
   if (orgId) {
     const ans = answerOf(page, "getUnpaidPoReport");
-    await report(page).getByLabel("Shop").selectOption(orgId);
+    await shopPicker(page).selectOption(orgId);
     const body = JSON.parse((await ans).request().postData());
     expect(body).toMatchObject({ orgId, asOf: asOf || body.asOf });
     expect(body.customerId).toBeUndefined();
@@ -473,9 +474,10 @@ test("A failed load shows its error; a slower, older answer never replaces a new
     if (first && body.asOf !== AS_OF) { first = false; await held; return route.continue(); }
     return route.continue();
   });
+  await workingShop(page, "all");
   await page.goto(ADMIN + "/#unpaidpos");
   await expect(report(page).locator("#arBody")).toContainText("Loading…");
-  await report(page).getByLabel("Shop").selectOption(D.shop.orgId);   // a second ask, answered at once
+  await shopPicker(page).selectOption(D.shop.orgId);   // a second ask, answered at once
   await report(page).getByLabel("As of").fill(AS_OF);                  // and a third
   await expect(report(page).locator(".cust-h-row h3")).toHaveText("Orders (9)");
   const stale = page.waitForResponse(r => r.url().endsWith("/api/orders") && JSON.parse(r.request().postData() || "{}").action === "getUnpaidPoReport" && JSON.parse(r.request().postData()).asOf !== AS_OF);

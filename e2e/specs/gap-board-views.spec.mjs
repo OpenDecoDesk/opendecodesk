@@ -23,7 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { test, expect, ADMIN, openAdmin, toast, uniq, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, toast, uniq, apiContext, callApi, workingShop, shopPicker } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 
 const ZONE = "America/Chicago";
@@ -84,6 +84,7 @@ const confirmIn = async (page, text, button) => {
 
 // The board (a fresh load), then the window from its ⚙ Views.
 async function openBoard(page) {
+  await workingShop(page, "all");   // the menu bar's Shop picker starts on the first shop
   await openAdmin(page, "orders/board");
   await expect(page.locator("#boardPage")).toBeVisible();
   await expect(page.locator("#bdUpdated")).toContainText("Updated");
@@ -382,7 +383,7 @@ test("WIP limits: over the limit the column's head turns amber, for the owner an
   expect(S.viewId, "the view was made").toBeTruthy();
   await openAdmin(page, "orders/board/" + S.viewId);
   await expect(page.locator("#bdView option:checked")).toHaveText(S.name);
-  await page.locator('#bdFilters select[data-bd-filter="orgId"]').selectOption(S.shopA.orgId);
+  await shopPicker(page).selectOption(S.shopA.orgId);
   await expect(head(page, "to-be-paid").locator(".bd-count")).toHaveText("2");
   await expect(head(page, "to-be-paid")).not.toHaveClass(/bd-over/);
 
@@ -434,7 +435,7 @@ test("WIP limits: over the limit the column's head turns amber, for the owner an
   const staff = await asRole(as, "staff");
   await openBoard(staff);
   await expect(staff.locator("#bdView option:checked")).toHaveText(S.name);
-  await staff.locator('#bdFilters select[data-bd-filter="orgId"]').selectOption(S.shopA.orgId);
+  await shopPicker(staff).selectOption(S.shopA.orgId);
   await expect(head(staff, "to-be-paid").locator(".bd-count")).toHaveText("2 / 1");
   await expect(head(staff, "to-be-paid")).toHaveClass(/bd-over/);
   await expect(head(staff, "paid-to-make")).not.toHaveClass(/bd-over/);

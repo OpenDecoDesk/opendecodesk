@@ -19,7 +19,7 @@
 // today (one long past, one far ahead), so nothing depends on this computer's date or zone. This spec changes the time
 // zone and the Production switch (install-wide), so it is in ALONE in playwright.config.mjs, and puts both back. It
 // changes no board view. Every test uses this spec's own shop and orders, and the board is narrowed to that shop.
-import { test, expect, ADMIN, openAdmin, navTo, toast, uniq, waitIdle, apiContext, callApi } from "../fixtures.mjs";
+import { test, expect, ADMIN, openAdmin, navTo, toast, uniq, waitIdle, apiContext, callApi, workingShop, shopPicker } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { stubFramePrint, printFrame, framePrints, frameAfterprint } from "../lib/print-frame.mjs";
 import crypto from "node:crypto";
@@ -67,10 +67,9 @@ const fullOf = async (api, orderId) => {
 
 // Opens the board (a fresh page load) and narrows it to this spec's shop.
 async function openBoard(page) {
+  await workingShop(page, S.shop.orgId);   // the menu bar's Shop picker narrows the board to this spec's shop
   await openAdmin(page, "orders/board");
   await expect(page.locator("#boardPage")).toBeVisible();
-  const shopSel = page.locator('#bdFilters select[data-bd-filter="orgId"]');
-  await shopSel.selectOption(S.shop.orgId);
   await expect(card(page, S.unpaid)).toBeVisible();
 }
 // Drags a card with the mouse to the middle of a column's cell; `during` runs while it is held over it.
@@ -166,6 +165,7 @@ test("the data: the server puts each order at its one step — design before bla
 });
 
 test("Sales → Orders → Board: All steps, the columns in board order, each order in its column (design before blanks)", async ({ page, pageErrors }) => {
+  await workingShop(page, S.shop.orgId);   // Orders, then the board, follow the menu bar's Shop picker
   await openAdmin(page, "home");
   await navTo(page, "Sales", "Orders");
   const toggle = page.getByRole("group", { name: "Show orders as" });
@@ -186,7 +186,7 @@ test("Sales → Orders → Board: All steps, the columns in board order, each or
   await expect(head(page, "design").getByRole("button", { name: "Fold Design" })).toHaveAttribute("aria-expanded", "true");
 
   // Only this shop's orders.
-  await page.locator('#bdFilters select[data-bd-filter="orgId"]').selectOption(S.shop.orgId);
+  await expect(shopPicker(page)).toHaveValue(S.shop.orgId);
   const inCol = { "not-paid": [S.unpaid, S.other], design: [S.design, S.designBlanks], "blanks-to-order": [S.toOrder], "blanks-ordered": [],
     ready: [], "in-production": [], made: [], packed: [S.packed], shipped: [], delivered: [] };
   for (const [col, ids] of Object.entries(inCol)) {
@@ -493,6 +493,6 @@ test("Refresh reads the orders again: a change made elsewhere shows", async ({ p
   await expect(cell(page, "not-paid").locator("[data-board-card]")).toHaveCount(0);
   await expect(head(page, "not-paid").locator(".bd-count")).toHaveText("0");
   await expect(page.locator("#bdUpdated")).toHaveText(/^Updated \d/);
-  // The Shop filter is kept for this visit.
-  await expect(page.locator('#bdFilters select[data-bd-filter="orgId"]')).toHaveValue(S.shop.orgId);
+  // The shop stays the working shop for this visit.
+  await expect(shopPicker(page)).toHaveValue(S.shop.orgId);
 });

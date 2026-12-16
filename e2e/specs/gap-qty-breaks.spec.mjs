@@ -516,3 +516,16 @@ test("the costs panel and Price analysis show the deepest break's price and what
   const saved = await api("analyzePricing", { org: shop.orgId, productId: pid });
   expect(saved.products[0].deepestBreak).toMatchObject({ minQty: 12, off: 5, unitPrice: 95 });
 });
+
+test("the mouse wheel over a typed amount scrolls the page and leaves the amount as typed", async ({ page, api }) => {
+  const shop = await makeShop(api, { prefix: "qbwheel", products: [TEE(uniq("Sample Tee"))] });
+  await editProduct(page, shop, shop.products[0].productId);
+  await page.locator("#qtyBreaksSection").getByRole("button", { name: "+ Add a break" }).click();
+  await breakOff(page, 1).click();
+  await page.keyboard.type("3.00");
+  await breakOff(page, 1).hover();
+  const before = await page.evaluate(() => window.scrollY);
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 30);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before);
+  await expect(breakOff(page, 1)).toHaveValue("3.00");
+});

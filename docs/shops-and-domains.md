@@ -488,7 +488,7 @@ garment on the order.
    blanks if the garment fills more than one.)
 2. Receive the garments under the stand-in, as for any blank.
 3. On the order's line, choose **Choose garment** and pick it. **Change garment** swaps it or goes back to the
-   product's blank.
+   product's blank. The window shows how many are free only once a color and size is chosen, for that one.
 
 The pick then counts for stock and cost, the blank's history, Blanks to order, Blanks from stock and Run order.
 Prices and the product's blank link don't change. For a one-off with no stand-in, the order's ⋯ menu offers Choose

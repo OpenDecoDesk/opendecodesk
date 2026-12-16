@@ -115,6 +115,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
       win.fetch = async (url, init) => {
         const u = String(url), body = init && typeof init.body === "string" ? JSON.parse(init.body) : {};
         if (!u.includes("/api/orders")) return reply(200, { status: "ok" });
+        if (win.__choices488 && body.action === "getLineBlankChoices") return reply(200, { status: "ok", ...win.__choices488 });
         if (win.__report488 && body.action === "getBlanksToOrder") return reply(200, { status: "ok", ...win.__report488 });
         const x = await call(body);
         return reply(x.status, x.body);
@@ -190,6 +191,25 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
   const t = w.blanksToOrderTotals_({ suppliers: [{ vendor: "Example Supply", rows: [Object.assign({}, bto, { standIns: [] })] }] }, true);
   ok("a covered row with no stand-in is still left out", t.suppliers.length === 0);
   w.__report488 = null;
+
+  console.log("\n=== Choose garment: stock is said only for the color and size chosen ===");
+  w.__choices488 = { name: "Dress Shirt", size: "M", qty: 2, general: { blankId: 1, name: "Black dress shirt", color: "Black", size: "M" }, current: null,
+    choices: [{ blankId: 2, name: "Example maker shirt", standIn: true, sizes: [{ color: "Black", size: "M", free: 0 }, { color: "Black", size: "L", free: 6 }] },
+      { blankId: 3, name: "Other shirt", standIn: false, sizes: [{ color: "White", size: "XS", free: 4 }] }] };
+  await w.showChooseGarment_("club", "O-1", "1");
+  await wait(() => !!d.getElementById("cgBlank"));
+  const pickIn = (id, v) => { const el = d.getElementById(id); el.value = v; el.dispatchEvent(new w.Event("change")); };
+  const note = () => text(d.getElementById("cgNote")), optionsOf = (id) => [...d.getElementById(id).querySelectorAll("option")].map(o => text(o)).join("|");
+  ok("no count on the Garment list, and none before a garment is picked", !/free/.test(optionsOf("cgBlank")) && note() === "");
+  pickIn("cgBlank", "2");
+  ok("the line's own color and size is chosen for them: that combination's count, including 0", /Only 0 free in stock/.test(note()) && !/free/.test(optionsOf("cgSize")));
+  pickIn("cgSize", "1");
+  ok("another size: its own count", note() === "6 free in stock.");
+  pickIn("cgBlank", "3");
+  ok("a garment without the line's size: nothing chosen, no count", d.getElementById("cgSize").value === "" && note() === "");
+  d.getElementById("cgSave").click();
+  ok("…and saving asks for a color and size", text(d.getElementById("cgErr")) === "Pick a color and size.");
+  w.__choices488 = null;
 
   finished = true;
 })();

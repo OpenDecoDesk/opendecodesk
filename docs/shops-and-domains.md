@@ -495,7 +495,8 @@ Prices and the product's blank link don't change. For a one-off with no stand-in
 garment with any blank.
 
 - Blanks to order shows "3 free in …" under a general blank when a stand-in has that size. Nothing is assigned until
-  you pick it.
+  you pick it. With **Use stock on hand first**, a line the general blank's own stock covers stays listed (faded, 0
+  to order) while a stand-in is free for it.
 - One garment per line: to fill a quantity from two garments, put them on two lines.
 - The garment can't be changed once a piece of the line has been made.
 - One level only: a stand-in can't have stand-ins of its own.

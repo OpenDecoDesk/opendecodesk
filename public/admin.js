@@ -22319,7 +22319,8 @@ function blanksToOrderTotals_(report, useStock, includeRestock = true, edits = n
     covered += rows.filter(r => r.toOrder === 0).reduce((n, r) => n + r.needed, 0);
     const byName = (a, b) => a.blank.localeCompare(b.blank) || a.color.localeCompare(b.color) || rank(a.size) - rank(b.size) || a.size.localeCompare(b.size);
     // `shown` also keeps a row whose restock was left out (to add it back); `rows` is only what's being ordered.
-    const shown = rows.filter(r => r.toOrder > 0 || r.suggestedRestock > 0).sort(byName);
+    // …and a row stock on hand covers, when a stand-in is free for it: it can still be picked on the order line.
+    const shown = rows.filter(r => r.toOrder > 0 || r.suggestedRestock > 0 || (r.needed > 0 && (r.standIns || []).length)).sort(byName);
     const list = shown.filter(r => r.toOrder > 0);
     const qty = list.reduce((n, r) => n + r.toOrder, 0), cost = Math.round(list.reduce((n, r) => n + r.cost, 0) * 100) / 100;
     grandCost += cost; grandQty += qty;
@@ -22408,9 +22409,9 @@ async function renderBlanksToOrder(app){
       <div class="bto-supplier" data-supplier="${escapeHtml(s.vendor)}" style="margin-bottom:22px;">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
           <h2 class="admin-h2 admin-h-row">${escapeHtml(s.vendor || "No vendor set")}</h2>
-          ${s.vendor && costs ? freeShipHeaderHtml_(s, si) : ""}
+          ${s.vendor && costs && s.rows.length ? freeShipHeaderHtml_(s, si) : ""}
           <span style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;">${orderableRows_(s).length ? `<button type="button" class="admin-btn bto-order" data-need="inventory.supplierOrders:edit" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Check the supplier's stock and place the order through its web service">Order from ${escapeHtml(s.vendor || "supplier")}…</button>` : ""}
-          <button type="button" class="admin-btn bto-copy" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Copy this supplier's list to paste into a spreadsheet or their order form">Copy list</button></span>
+          ${s.rows.length ? `<button type="button" class="admin-btn bto-copy" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Copy this supplier's list to paste into a spreadsheet or their order form">Copy list</button>` : ""}</span>
         </div>
         ${s.vendor ? "" : `<div style="font-size:12px;color:#92400e;margin-bottom:4px;">These blanks have no vendor — set it on the blank (Inventory → Blanks → Edit) to group them by vendor.</div>`}
         ${supplierNotOrderableHtml_(s, supplier)}
@@ -22418,11 +22419,11 @@ async function renderBlanksToOrder(app){
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;">
           <thead><tr><th class="admin-th">Blank</th><th class="admin-th">Brand</th><th class="admin-th">SKU</th><th class="admin-th">Color</th><th class="admin-th">Size</th>${stockCols}
             <th class="admin-th" style="${num}">To order</th>${costs ? `<th class="admin-th" style="${num}">Price</th><th class="admin-th" style="${num}">Cost</th>` : ""}</tr></thead>
-          <tbody>${s.shown.map(r => `<tr${r.toOrder ? "" : ` class="bto-restock-out" style="opacity:.55;"`}>
+          <tbody>${s.shown.map(r => `<tr${r.toOrder ? "" : ` class="${r.suggestedRestock ? "bto-restock-out" : "bto-covered"}" style="opacity:.55;"`}>
             <td style="${td}">${escapeHtml(r.blank)}${(r.standIns || []).map(x => `<div class="bto-standin" style="font-size:11px;color:#166534;" title="A stand-in in stock: choose it on the order line">${x.free} free in ${escapeHtml(x.name)}</div>`).join("")}${r.brandRule ? ` <span class="pill pill-warn bto-brand" title="${escapeHtml(r.brandRule.note || "")}">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
             <td style="${td}">${escapeHtml(r.color || "—")}</td><td style="${td}">${escapeHtml(r.size || "—")}</td>
             ${view.useStock ? `<td style="${td}${num}">${r.needed}</td><td style="${td}${num}" title="${r.reserved ? r.onHand + " on hand, " + r.reserved + " of them for orders whose blanks are already in" : ""}">${r.free}${r.reserved ? `<span style="color:var(--ink-soft);"> of ${r.onHand}</span>` : ""}</td>` : ""}
-            <td style="${td}${num}font-weight:700;">${r.toOrder}${restockCellHtml_(r)}</td>
+            <td style="${td}${num}font-weight:700;">${r.toOrder}${!r.toOrder && !r.suggestedRestock ? `<div style="font-size:11px;font-weight:400;white-space:nowrap;">covered by stock</div>` : ""}${restockCellHtml_(r)}</td>
             ${costs ? `<td style="${td}${num}">${Number(r.price) > 0 ? money(r.price) : `<span style="color:#b03a2e;" title="This size has no cost on the blank">no price</span>`}</td>
             <td style="${td}${num}">${money(r.cost)}</td>` : ""}</tr>`).join("")}</tbody>
           <tfoot><tr><td colspan="${view.useStock ? 7 : 5}" style="${td}font-weight:700;border-top:2px solid #ccc;">Total for ${escapeHtml(s.vendor || "no vendor")}</td>
@@ -22441,7 +22442,7 @@ async function renderBlanksToOrder(app){
       ${notes.length ? `<div style="font-size:12px;color:#666;margin-bottom:12px;">${notes.map(escapeHtml).join(" ")}</div>` : ""}
       ${t.suppliers.length ? supplierHtml + `
         <div id="btoGrand" style="display:flex;justify-content:flex-end;gap:24px;align-items:baseline;border-top:2px solid var(--ink,#222);padding-top:10px;font-size:15px;">
-          <span>${t.suppliers.length} supplier${t.suppliers.length === 1 ? "" : "s"} · ${t.grandQty} piece${t.grandQty === 1 ? "" : "s"}</span>${costs ? `<strong>Total ${money(t.grandCost)}</strong>` : ""}</div>`
+          <span>${t.suppliers.filter(s => s.rows.length).length} supplier${t.suppliers.filter(s => s.rows.length).length === 1 ? "" : "s"} · ${t.grandQty} piece${t.grandQty === 1 ? "" : "s"}</span>${costs ? `<strong>Total ${money(t.grandCost)}</strong>` : ""}</div>`
         : `<div class="admin-empty">Nothing to order${(report.suppliers || []).length ? " — stock on hand covers every open order." : report.unpaidPieces ? " for paid orders." : " — no open order is waiting on blanks."}</div>`}
       ${unlinkedHtml}
       ${suppliesLowHtml_(report.suppliesLow)}

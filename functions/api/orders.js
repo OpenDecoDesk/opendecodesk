@@ -1356,7 +1356,9 @@ export async function onRequestPost(context) {
   // A request naming when something happened (`at`, a Local sale's `placedAt`, Edit dates): the install's time
   // zone first, so a refusal names times as the shop's clock reads them (db.js shopTime_), not New York's.
   // So does a date typed with no time (`date`, `receivedAt`, `occurredAt`): it is stored for the business's day (db.js dayStamp_).
-  if (asked && (asked.at || asked.placedAt || asked.date || asked.receivedAt || asked.occurredAt || action === "setOrderDates") && typeof resolveTimeZone === "function") await resolveTimeZone(env).catch(() => {});
+  // And a report's range (`dateFrom` / `dateTo`): its days are cut on the business's clock, which db.js only knows from the
+  // TIMEZONE variable once it has been resolved — else a new worker's first report would cut them in UTC.
+  if (asked && (asked.at || asked.placedAt || asked.date || asked.receivedAt || asked.occurredAt || asked.dateFrom || asked.dateTo || action === "setOrderDates") && typeof resolveTimeZone === "function") await resolveTimeZone(env).catch(() => {});
   if (!listCacheOn_()) action = null;
   const before = action && writesLists_(action) ? await listCacheVersions_(env.DB).catch(() => null) : null;
   const res = await handleOrdersPost_(context, before);

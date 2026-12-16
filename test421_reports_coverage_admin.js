@@ -163,7 +163,7 @@ const TODAY = "2026-12-15";
   await goTo("salesby", srPage);
   ok("an answer that isn't an object: “No sales in these dates.”, the dates asked for (Dec 1 – Dec 15) with no basis note, CSV off",
     text(srPage().querySelector(".sr-body")) === "No sales in these dates." &&
-    text(srPage().querySelector(".sr-basis")) === `${day("2026-12-01")} – ${day("2026-12-15")}, each day on the business's own calendar.` &&
+    text(srPage().querySelector(".sr-basis")) === `All shops · ${day("2026-12-01")} – ${day("2026-12-15")}, each day on the business's own calendar.` &&
     srPage().querySelector(".sr-csv").disabled === true);
   reset(); { const csv = srPage().querySelector(".sr-csv"); csv.disabled = false; click(csv); }
   ok("…its Export CSV forced on: “There are no sales to export.”, nothing saved", lastToast().m === "There are no sales to export." && lastToast().err && saves.length === 0);
@@ -223,7 +223,7 @@ const TODAY = "2026-12-15";
     same(subs(), ["Club From Server", "Example Club", "gone", ""]));
   ok("no totals or basis in the answer: the strip reads $0.00 and 0 orders, the dates with no basis note",
     same([...prPage().querySelectorAll(".sr-totals .gc-total")][0].children.length && [...[...prPage().querySelectorAll(".sr-totals .gc-total")][0].children].map(text), [$m(0), "Revenue", "0 orders"]) &&
-    text(prPage().querySelector(".sr-basis")) === `${day("2026-12-01")} – ${day("2026-12-15")}, each day on the business's own calendar.`);
+    text(prPage().querySelector(".sr-basis")) === `Example Club · ${day("2026-12-01")} – ${day("2026-12-15")}, each day on the business's own calendar.`);
   reset(); saves.length = 0; click(prPage().querySelector(".sr-csv")); await pause(10);
   ok("…its CSV is named for the chosen shop", saves[0] === "profit-per-job-2026-12-01-to-2026-12-15-club.csv");
   { const lines = await csvLines();

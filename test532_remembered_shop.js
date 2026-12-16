@@ -121,6 +121,15 @@ const KEY = "odd_working_shop";
   ok("someone who sees one shop gets no picker", sels().length === 0 && !d.querySelector("#adminNav .admin-nav-shop"));
   setShops(SHOPS); w.renderAdminNav();
 
+  w.adminSetWorkingShop_("team");
+  for (const home of ["#home", "#home/paid", ""]) {
+    w.history.replaceState(null, "", home || "#"); w.renderAdminNav();
+    ok(`on Home ("${home}") the picker reads All shops and can't be changed`, sels()[0].value === "all" && sels()[0].disabled && !d.querySelector("#adminNav .admin-nav-shop.narrow"));
+  }
+  ok("…and the remembered shop is kept", w.localStorage.getItem(KEY) === "team");
+  w.history.replaceState(null, "", "#quotes"); w.renderAdminNav();
+  ok("leaving Home, the picker shows the remembered shop again", sels()[0].value === "team" && !sels()[0].disabled);
+
   console.log("\n=== 8. The page is told ===");
   w.adminSetWorkingShop_("club");
   const heard = [];

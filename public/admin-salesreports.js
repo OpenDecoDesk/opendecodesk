@@ -98,6 +98,11 @@
     const f = d.dateFrom || view.from, t = d.dateTo || view.to;
     return `${escapeHtml(adminDate_(f))} – ${escapeHtml(adminDate_(t))}`;
   }
+  // Whose figures these are: the menu bar's shop narrows the report without a control on the page, so it is named.
+  function shopText(view) {
+    const shops = shopsSorted(), id = view.org || (shops.length === 1 ? shops[0].orgId : "");
+    return escapeHtml(id ? shopName(id) : "All shops");
+  }
   const errHtml = (msg) => `<div class="cust-err" role="alert">${escapeHtml(msg || "Couldn't load the report.")}</div>`;
   const unwrap = (d, key) => d && typeof d === "object" ? (d[key] && typeof d[key] === "object" ? d[key] : d) : {};
 
@@ -126,7 +131,7 @@
       const d = report || {};
       const rows = Array.isArray(d.rows) ? d.rows : [];
       const t = d.totals || {};
-      $(".sr-basis").innerHTML = `${rangeText(d, view)}${d.basis ? " · " + escapeHtml(saleDateNote_(d.basis)) : ""}, each day on the business's own calendar.`;
+      $(".sr-basis").innerHTML = `${shopText(view)} · ${rangeText(d, view)}${d.basis ? " · " + escapeHtml(saleDateNote_(d.basis)) : ""}, each day on the business's own calendar.`;
       $(".sr-csv").disabled = !rows.length;
       if (!rows.length) { $(".sr-body").innerHTML = `<div class="cust-note sr-empty">No sales in these dates.</div>`; return; }
       const byLabel = (BY.find(b => b[0] === (d.by || view.by)) || BY[0])[1];
@@ -243,7 +248,7 @@
       const d = report || {};
       const rows = Array.isArray(d.rows) ? d.rows : [];
       const t = d.totals || {};
-      $(".sr-basis").innerHTML = `${rangeText(d, view)}${d.basis ? " · " + escapeHtml(saleDateNote_(d.basis)) : ""}, each day on the business's own calendar.`;
+      $(".sr-basis").innerHTML = `${shopText(view)} · ${rangeText(d, view)}${d.basis ? " · " + escapeHtml(saleDateNote_(d.basis)) : ""}, each day on the business's own calendar.${d.basis && d.basis !== "placed" ? " An order not shipped or delivered yet isn't listed." : ""}`;
       $(".sr-csv").disabled = !rows.length;
       const cell = (label, v, note, warn) => `<div class="gc-total${warn ? " ar-total-warn" : ""}"><div class="gc-total-n">${v}</div><div class="gc-total-l">${escapeHtml(label)}</div>${note ? `<div class="gc-total-note">${escapeHtml(note)}</div>` : ""}</div>`;
       const est = num(t.estimatedCount);

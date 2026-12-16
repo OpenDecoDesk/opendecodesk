@@ -30879,11 +30879,11 @@ function wireRunCards_(body){
 async function runGangSheet_(){
   let rows = []; try { rows = (await hoopApi_({ action: "getGangSheet" })).rows || []; } catch (e) { showToast("Couldn't load the gang sheet: " + e.message, true); return; }
   const gangNote = `<div style="font-size:12px;color:#666;margin-bottom:8px;">What still has to be printed — transfers already in stock, used or marked received are left out.</div>`;
-  inventoryModal_("Gang sheet totals", rows.length ? gangNote + `<div style="margin-bottom:10px;"><button type="button" class="admin-btn" id="rtGangCsv">Download CSV</button></div>
-    <div style="max-height:60vh;overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
+  const csv = `<div style="margin-bottom:10px;"><button type="button" class="admin-btn" id="rtGangCsv"${rows.length ? "" : ` disabled title="Nothing to print"`}>Download CSV</button></div>`;
+  inventoryModal_("Gang sheet totals", rows.length ? gangNote + csv + `<div style="max-height:60vh;overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
     <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Graphic</th><th style="padding:5px 6px;">Ink</th><th style="padding:5px 6px;">Size</th><th style="padding:5px 6px;">Count</th></tr></thead>
     <tbody>${rows.map(r => `<tr style="border-bottom:1px solid #eee;"><td style="padding:5px 6px;">${escapeHtml(r.graphic)}</td><td style="padding:5px 6px;">${escapeHtml(r.ink)}</td><td style="padding:5px 6px;">${escapeHtml(r.size)}</td><td style="padding:5px 6px;font-weight:600;">${r.count}</td></tr>`).join("")}</tbody></table></div>`
-    : gangNote + `<div style="color:var(--ink-soft);">Nothing to print — every queued transfer is in stock or already in hand.</div>`, 520);
+    : gangNote + csv + `<div style="color:var(--ink-soft);">Nothing to print — every queued transfer is in stock or already in hand.</div>`, 520);
   const csvBtn = document.getElementById("rtGangCsv");
   if (csvBtn) csvBtn.onclick = () => downloadCsv_(`odd-gang-sheet-${localToday_()}.csv`, rows,
     [["graphic", "Graphic"], ["ink", "Ink"], ["size", "Size"], ["count", "Count"]]);

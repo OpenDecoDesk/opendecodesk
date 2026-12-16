@@ -732,7 +732,7 @@ button on) is one list of every piece of work still to do, each card tagged with
 - **Embroidery** cards are the same job cards as before: piece by hooping, machine, needles, timed runs.
 - **DTF** cards are the same transfer cards as before, with **Mark transfer received**, **Mark transfers
   applied** and **Mark made**; with the DTF or All button on and DTF cards to print, the toolbar shows
-  **Gang sheet totals** and its CSV.
+  **Gang sheet totals** and its CSV (**Download CSV** is greyed out when nothing is left to print).
 - **Screen print, vinyl, DTG and sublimation** cards show the garment, blank, locations with pictures,
   quantity and due date. **Start** marks the work begun (with **Undo**) and **Mark made** marks every
   piece made, using up the blanks as Mark manufactured does. A line that is also embroidered says

@@ -497,7 +497,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== Gang sheet when nothing is left to print ===");
   await load("dtf", "due");
   q("#rtGang").click();
-  ok("it says so when every queued transfer is in hand", await wait(() => /Nothing to print — every queued transfer is in stock or already in hand\./.test(text(q(".admin-modal")))) && !q("#rtGangCsv"));
+  ok("it says so when every queued transfer is in hand", await wait(() => /Nothing to print — every queued transfer is in stock or already in hand\./.test(text(q(".admin-modal")))) && !!q("#rtGangCsv") && q("#rtGangCsv").disabled);
   q(".admin-modal [data-modal-close]").click();
   scripted.push({ action: "getGangSheet", status: 500, body: { status: "error", message: "Gang sheet is unavailable" } });
   q("#rtGang").click();

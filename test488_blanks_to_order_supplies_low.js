@@ -115,6 +115,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
       win.fetch = async (url, init) => {
         const u = String(url), body = init && typeof init.body === "string" ? JSON.parse(init.body) : {};
         if (!u.includes("/api/orders")) return reply(200, { status: "ok" });
+        if (win.__report488 && body.action === "getBlanksToOrder") return reply(200, { status: "ok", ...win.__report488 });
         const x = await call(body);
         return reply(x.status, x.body);
       };
@@ -178,6 +179,17 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
   d1._raw.exec("UPDATE supplies SET quantity = 1000 WHERE active = 1");
   await open();
   ok("nothing low: no section", !section() && !/Supplies running low/.test(text(app)));
+
+  console.log("\n=== A stand-in free for a blank that stock already covers ===");
+  const bto = { key: "1|Black|M", blankId: 1, blank: "Black dress shirt", brand: "", sku: "", color: "Black", size: "M", needed: 1, onHand: 5, reserved: 0, price: 8, standIns: [{ blankId: 2, name: "Example maker shirt", free: 3 }] };
+  w.__report488 = { suppliers: [{ vendor: "Example Supply", vendorId: 1, rows: [bto] }], vendors: [], unlinked: [], suppliesLow: [], restockOrders: [] };
+  await open();
+  const coveredRow = () => d.querySelector("#btoBody tr.bto-covered");
+  ok("with “Use stock on hand first” the covered row is still listed, with its stand-in", !!coveredRow() && /3 free in Example maker shirt/.test(text(coveredRow())) && /0 ?covered by stock/.test(text(coveredRow())));
+  ok("…nothing of it is ordered: 0 pieces, and no Copy list", /0 suppliers · 0 pieces/.test(text(d.getElementById("btoGrand"))) && !d.querySelector("#btoBody .bto-copy"));
+  const t = w.blanksToOrderTotals_({ suppliers: [{ vendor: "Example Supply", rows: [Object.assign({}, bto, { standIns: [] })] }] }, true);
+  ok("a covered row with no stand-in is still left out", t.suppliers.length === 0);
+  w.__report488 = null;
 
   finished = true;
 })();

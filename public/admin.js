@@ -20119,6 +20119,8 @@ async function renderRevenueReport(app) {
 // built-in "Fundraiser payouts" category tied to the shop (Bookkeeping), so it is in Expenses and the books as well.
 // The last report drawn, for Download CSV and Record payout… (they use what is on the screen, not a new request).
 let _fundraising = null, _fundraisingSeq = 0;
+// The dates last asked for, kept while the admin is open: the page is drawn again when the Shop picker changes.
+let _frRange = null;
 async function renderFundraisingReport(app){
   adminSetHash("fundraising");
   document.title = adminTitle_("Fundraising");
@@ -20133,8 +20135,8 @@ async function renderFundraisingReport(app){
     ${adminPageHead_("Fundraising")}
     <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
       <form id="frFilters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface-alt,#f6f6f6);padding:14px 16px;border-radius:8px;margin-bottom:14px;">
-        <div><label style="${lbl}" for="frFrom">From</label><input type="date" id="frFrom" value="${y}-01-01" style="${inp}"></div>
-        <div><label style="${lbl}" for="frTo">To</label><input type="date" id="frTo" value="${reportToDay_()}" style="${inp}"></div>
+        <div><label style="${lbl}" for="frFrom">From</label><input type="date" id="frFrom" value="${(_frRange && _frRange.from) || y + "-01-01"}" style="${inp}"></div>
+        <div><label style="${lbl}" for="frTo">To</label><input type="date" id="frTo" value="${(_frRange && _frRange.to) || reportToDay_()}" style="${inp}"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-self:flex-end;">
           <button type="submit" class="admin-pass-submit" style="padding:6px 18px;font-size:13px;">Generate</button>
           ${[0, 1, 2, 3].map(n => `<button type="button" data-from="${q(n)[0]}" data-to="${q(n)[1]}" data-admin-action="fundraisingShowRange_" style="${quick}">Q${n + 1} ${y}</button>`).join("")}
@@ -20155,6 +20157,7 @@ async function frLoad_(){
   const org = adminWorkingOrgFilter_();   // the menu bar's working shop ("" = every shop)
   if (!dateFrom || !dateTo) { el.innerHTML = `<div class="admin-error" role="alert" style="display:block;">Choose both dates.</div>`; return; }
   if (dateFrom > dateTo) { el.innerHTML = `<div class="admin-error" role="alert" style="display:block;">The From date is after the To date.</div>`; return; }
+  _frRange = { from: dateFrom, to: dateTo };
   el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
   // A newer Generate (another range or shop picked meanwhile) wins over an answer still on its way.
   const seq = ++_fundraisingSeq;

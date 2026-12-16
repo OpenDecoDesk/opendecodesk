@@ -341,6 +341,13 @@ function setAdminTimeZone_(tz){
   try { new Intl.DateTimeFormat("en-US", { timeZone: z }); } catch (e) { return; }
   adminTimeZone = z;
 }
+// A browser steps a focused number box up or down when the mouse wheel turns over it, so scrolling the page after typing
+// a price would change it unseen ($3.00 saved as $2.90). The wheel lets go of the box instead, and the page scrolls.
+function adminWheelLeavesNumber_(e){
+  const el = e.target;
+  if (el && el.type === "number" && el === document.activeElement) el.blur();
+}
+if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("wheel", adminWheelLeavesNumber_, { capture: true, passive: true });
 const ADMIN_ROLE_LABELS = { staff: "Back office", manager: "Manager", admin: "Admin", production: "Production" };
 const ADMIN_LEVEL_RANK_ = { none: 0, read: 1, edit: 2, full: 3 };
 function adminLevel_(fn){ if (!adminPerms) return "full"; const l = Object.prototype.hasOwnProperty.call(adminPerms, fn) ? adminPerms[fn] : "none"; return ADMIN_LEVEL_RANK_[l] != null ? l : "none"; }

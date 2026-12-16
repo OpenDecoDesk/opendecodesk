@@ -31223,11 +31223,17 @@ function designThreadRowsHtml_(threads){
 
 async function renderDesigns(app, orgId, openDesignId){
   adminSetHash("designs/" + encodeURIComponent(orgId) + (openDesignId ? "/" + openDesignId : ""));
-  const orgName = ((window._adminOrgRegistry || []).find(o => o.orgId === orgId) || {}).name || orgId;
-  document.title = adminTitle_("Designs — " + orgName);
+  // The shop's name, "" until the shop list has loaded: the page says only "Designs" until then, never the address slug.
+  const knownShopName_ = () => (((window._adminOrgRegistry || []).find(o => o.orgId === orgId) || (adminOrgs || []).find(o => o.orgId === orgId)) || {}).name || "";
+  let orgName = knownShopName_();
+  const designsHead_ = () => {
+    const shown = orgName || "Shop";
+    document.title = adminTitle_(orgName ? "Designs — " + orgName : "Designs");
+    return adminPageHead_("Designs", { crumbs: adminCan_("catalog.products", "read") ? [{label:"Manage catalog", hash:"catalog"}, {label: shown}, {label:"Designs"}] : [{label:"Catalog"}, {label: shown}, {label:"Designs"}] });
+  };
   app.innerHTML = `
-    ${adminPageHead_("Designs", { crumbs: adminCan_("catalog.products", "read") ? [{label:"Manage catalog", hash:"catalog"}, {label: orgName}, {label:"Designs"}] : [{label:"Catalog"}, {label: orgName}, {label:"Designs"}] })}
-    <h2 class="shop-page-h">Designs — ${escapeHtml(orgName)}</h2>
+    ${designsHead_()}
+    <h2 class="shop-page-h" id="dsgShopHead">${orgName ? "Designs — " + escapeHtml(orgName) : "Designs"}</h2>
     <div class="admin-panel dsg-layout${openDesignId ? " dsg-has-open" : ""}" style="--org-accent:var(--accent);max-width:1000px;margin:8px auto 60px;">
       <div class="dsg-list-col">
         <button type="button" class="admin-btn" id="dsgNewBtn" data-need="catalog.designs:edit" style="width:100%;margin-bottom:10px;">+ New design</button>
@@ -31246,6 +31252,12 @@ async function renderDesigns(app, orgId, openDesignId){
     const [d, h, t] = await Promise.all([designApi_({ action: "listDesigns", org: orgId }), hoopApi_({ action: "listHoops" }), threadApi_({ action: "listThreads" })]);
     designs = d.designs || []; hoops = h.hoops || []; threads = t.threads || [];
   } catch (e) { document.getElementById("dsgList").innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
+  // The shop list has loaded by now if it is going to: show the name (the address only if the shop isn't in the list).
+  if (!orgName) {
+    orgName = knownShopName_() || orgId;
+    const hero = app.querySelector(".admin-hero"), head = document.getElementById("dsgShopHead");
+    if (hero && head) { hero.outerHTML = designsHead_(); head.textContent = "Designs — " + orgName; }
+  }
   window._dsgCtx = { orgId, orgName, designs, hoops, threads, issues: null };
   window._dsgCtx.refreshIssues = () => fetchCatalogIssues_(orgId).then(issues => {
     if (!issues || !window._dsgCtx) return;

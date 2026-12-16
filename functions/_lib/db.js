@@ -1520,6 +1520,8 @@ async function productsFromRows_(db, orgId, results, onlyIds, pre) {
     p.designs = byProduct[p.productId] || [];
     p.decoration = productDecoration_(p);   // migrations/0118
     if (p.customDesign) p.customDesignRequired = customDesignRequired(p);   // migrations/0054
+    // A configurable product with a design of its own: the upload can take that design's place on a line.
+    if (p.customDesign && p.configurable && (p.designId != null || p.designs.length)) p.customDesignReplaces = true;
   });
   // Shipping weight (migrations/0077): the product's own weightOz is an override; otherwise its linked blank sizes'.
   const weights = pre ? pre.weights : await getBlankWeights(db, orgId, onlyIds);
@@ -3962,6 +3964,21 @@ async function priceConfigurable_(db, orgId, productRow, size, config, custom = 
   // with the New shop setup wizard) needs no pick.
   if (!snapLocs.length && !fixedLocs.length && productLocations.length) throw pricingError_("Pick at least one graphic — a blank garment can't be ordered.");
   snapLocs.push(...fixedLocs);
+
+  // "Use my own design instead": the customer's upload in place of the product's own design(s) on this line, at the
+  // product's add-on. It doesn't stand in for a pick at a location (checked above).
+  if (Object.prototype.hasOwnProperty.call(custom, CUSTOM_PLAIN_LOCATION)) {
+    let own = productRow.designId != null;
+    if (!own) {
+      try { own = Number((await looked_(lk, "designs\u0001" + orgId + "\u0001" + productRow.productId, () => db.prepare("SELECT count(*) AS n FROM product_designs WHERE orgId=? AND productId=?").bind(orgId, productRow.productId).first())).n) > 0; }
+      catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; }
+    }
+    if (!own) throw pricingError_(`${productRow.name || "This product"} has no design of its own to replace — please remove it from your cart and add it again.`);
+    const entry = customDesignEntry_(productRow, CUSTOM_PLAIN_LOCATION, "Design", custom[CUSTOM_PLAIN_LOCATION]);
+    if (!custom[CUSTOM_PLAIN_LOCATION]) needsCustomUpload = true;
+    addOnCents += entry.addOnCents;
+    snapLocs.push(entry);
+  }
 
   // Reorder QR: an automatic, unpriced transfer application (COGS only), appended to the snapshot.
   // It's a TRANSFER linked directly (migrations/0047) — no graphic in between (see reorderQrEntry_).
@@ -7718,7 +7735,8 @@ function orderDesignsMissingOnLine_(line, have) {
   const freeText = Number(line.personalized) === 1 && !options.includes(line.persName);
   let n = 0;
   for (const l of customs) if (!have.has(String(l.location)) && !(customs.length === 1 && have.has(""))) n++;
-  if (freeText && !(cfg && cfg.plain && customs.length) && !have.has("")) n++;
+  const replaced = customs.length && (cfg.plain || customs.some(l => l.location === CUSTOM_PLAIN_LOCATION));
+  if (freeText && !replaced && !have.has("")) n++;
   return n;
 }
 
@@ -8150,9 +8168,10 @@ function lineIsEmbroidered_(it, steps) {
   return steps.some(st => st.designId != null || st.kind === "itemDesign" || st.blocked) || !it.noDesignNeeded;
 }
 const lineTransfers_ = (it) => it && it.config ? (it.config.locations || []).filter(l => l.kind === "transfer") : [];
-// The customer's own design on an ordinary (not configurable-picked) line, or null.
-const plainCustom_ = (it) => it && it.config && (it.config.plain || !it.configurable)
-  ? (it.config.locations || []).find(l => l && l.custom) || null : null;
+// The customer's own design standing in for the product's designs, or null: the upload on an ordinary line, or "Use my
+// own design instead" on a configurable one (not the upload picked at one of its locations).
+const plainCustom_ = (it) => it && it.config && (it.config.locations || []).find(l => l && l.custom
+  && (it.config.plain || !it.configurable || l.location === CUSTOM_PLAIN_LOCATION)) || null;
 
 const legacyStep_ = (design) => ({ stepNo: 1, label: design ? design.name : "", kind: "design",
   designId: design ? design.id : null, designName: design ? design.name : "", versionId: null, itemDesignId: null,
@@ -8195,6 +8214,7 @@ function planHoopings_(ctx, it) {
   if (cfgPicked) {
     const steps = optionSteps;
     for (const l of (it.config.locations || [])) {
+      if (l.location === CUSTOM_PLAIN_LOCATION) continue;   // planned below, in place of the product's designs
       if (l.custom && l.kind === "embroidery") { steps.push(customStep("Customer design: " + (l.label || l.location), [], String(l.location), l.label || l.location)); continue; }
       if (l.kind !== "embroidery") continue;
       // A graphic can be sold before its stitch file exists; the piece just can't be run until one is linked.

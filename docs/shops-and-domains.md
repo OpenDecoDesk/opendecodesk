@@ -1069,7 +1069,10 @@ On an ordinary product with no design of its own the upload is **required** (and
 doesn't flag the product for having no design). On one with a design the customer can choose
 **Use my own design instead**, which replaces that design on that item. A configurable product
 offers **Custom — upload your own** at each location, and the customer can use it at as many
-locations as they like. Stitched, each of those locations gets its own order design: Files shows
+locations as they like. A configurable product that also has a design of its own offers **Use my own design
+instead** too: the upload replaces the product's own design (not the graphic picked at a location), at the product's
+add-on. This is a choice on the shop page; the Local sale window and Edit items offer the upload per location only.
+Stitched, each of those locations gets its own order design: Files shows
 an **Order design** slot per location, and each one's hooping on Run order waits for its stitch file.
 
 What the shop page accepts: PNG, JPG or WebP, up to 10 MB, at least 500 px on the long side and at

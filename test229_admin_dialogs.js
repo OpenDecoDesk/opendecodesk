@@ -122,7 +122,7 @@ const tick = (ms) => new Promise(r => setTimeout(r, ms || 5));
   d.body.insertAdjacentHTML("beforeend", `<div id="pageX"><label>Reference</label><input id="refX"></div>`);
   await tick(20);
   ok("…on pages too, as they are drawn", d.querySelector("#pageX label").htmlFor === "refX");
-  ok("Home's order rows (both lists) carry a real button for the order, so Tab + Enter opens it", (adminJs.match(/\$\{dashOpenBtn_\(o\)\}/g) || []).length === 2 &&
+  ok("Home's order rows (all three lists) carry a real button for the order, so Tab + Enter opens it", (adminJs.match(/\$\{dashOpenBtn_\(o\)\}/g) || []).length === 3 &&
     /function dashOpenBtn_\(o\)\{\n  return `<button type="button" class="dash-open" aria-label="Open order/.test(adminJs));
   d.body.insertAdjacentHTML("beforeend", `<table><tr class="dash-row" id="rowX">${"<td>" + w.dashOpenBtn_({ orderId: "ORD-9" }) + "</td>"}</tr></table>`);
   let opened = 0; d.getElementById("rowX").onclick = () => opened++;

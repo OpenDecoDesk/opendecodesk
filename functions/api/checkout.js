@@ -114,12 +114,13 @@ export async function onRequestPost(context){
   // Both real orders and the admin "Create test transaction" button write
   // the order row BEFORE calling this endpoint, so this lookup covers both.
   const state = await getOrderCheckoutState(env.DB, String(orderId));
+  // `done`: nothing is left to pay here, so the shop page drops its "payment wasn't finished" notice.
   // A voided order can't be paid (it would have to be refunded straight back).
   if(state && state.voided){
-    return jsonResponse({status:"error", message:"This order was cancelled."}, 409);
+    return jsonResponse({status:"error", message:"This order was cancelled.", done:true}, 409);
   }
   if(state && state.paid){
-    return jsonResponse({status:"error", message:"This order is already paid."}, 409);
+    return jsonResponse({status:"error", message:"This order is already paid.", done:true}, 409);
   }
   // A cart no box fits is placed with its shipping still to be quoted (orders.js). Paying it by card
   // now would charge the items alone and leave the order reading Paid with the postage still owed,
@@ -140,6 +141,8 @@ export async function onRequestPost(context){
   if(host.kind === "locked" && host.orgId !== state.orgId){
     return jsonResponse({status:"error", message:"That order isn't from this shop."}, 403);
   }
+  // The shop page asking only whether the order is still to be paid (the same proof as paying it): no card page is made.
+  if(body.checkOnly === true) return jsonResponse({status:"ok", unpaid:true});
   const total = state.total;
   const orderOrgId = state.orgId;
   // Name/email come from the order row, not the request — Stripe metadata and the receipt email
@@ -185,7 +188,7 @@ export async function onRequestPost(context){
     customerEmail: orderContact,
     successUrl, cancelUrl, expiresInSec: CHECKOUT_PAGE_SECONDS,
   });
-  if(page.error === "paid") return jsonResponse({status:"error", message: page.message}, 409);
+  if(page.error === "paid") return jsonResponse({status:"error", message: page.message, done:true}, 409);
   if(page.error === "unknown") return jsonResponse({status:"error", message: page.message}, 502);
   if(page.error) return jsonResponse({status:"error", message:"The payment page couldn't be opened: " + page.message}, 500);
   return jsonResponse({status:"ok", url: page.url});

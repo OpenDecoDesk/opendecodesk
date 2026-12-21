@@ -134,7 +134,8 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   ({ w, d } = await shop("https://acme.example.com/?stripe=success&orderId=" + placed.orderId + "&org=o1", { "pendingCard:o1": pending, "cart:o1": saved }));
   const okText = d.querySelector(".confirmation").textContent;
   ok("the success page says the payment went through, not that the order is 'marked paid'", /your payment went through/.test(okText) && !/marked paid/.test(okText));
-  ok("…and forgets the pending order and the cart", !w.sessionStorage.getItem("pendingCard:o1") && !w.sessionStorage.getItem("cart:o1"));
+  ok("…forgets the pending order, and keeps a cart started since (the paid order's own was emptied on the way to Stripe)",
+    !w.sessionStorage.getItem("pendingCard:o1") && JSON.parse(w.sessionStorage.getItem("cart:o1")).length === 1);
 
   console.log("\n=== Shopper-facing words ===");
   ok("blank stock reads 'Ships faster — in stock'", /Ships faster — in stock/.test(w.readyBadgeHtml_({ blankStock: { "": { M: 3 } } }, "", "M")) && !/decorate/.test(w.readyBadgeHtml_({ blankStock: { "": { M: 3 } } }, "", "M")));

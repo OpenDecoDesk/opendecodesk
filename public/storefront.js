@@ -4057,11 +4057,9 @@ function collectShippingAddress(quotedZip){
     overlay.setAttribute("aria-label", "Shipping address");
     // Carry the shop's accent onto the overlay (it lives outside .layout), with a text colour that's
     // readable on it — a light accent (e.g. orange) gets dark text instead of white.
-    const acc = String((currentOrg && currentOrg.accent) || "").trim();
-    if (/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(acc)) {
-      overlay.style.setProperty("--org-accent", acc);
-      overlay.style.setProperty("--org-accent-ink", readableInkOn(acc));
-    }
+    overlay.setAttribute("style", orgAccentVars(currentOrg && currentOrg.accent));
+    // Focus goes back here when the box closes (a phone doesn't focus a button that is tapped: then to Place order).
+    const opener = document.activeElement;
 
     const last = lastShipAddr_ || {};
     const prefillName = last.name || (document.getElementById("custName") || {}).value || "";
@@ -4071,16 +4069,16 @@ function collectShippingAddress(quotedZip){
       <div class="ship-addr-box">
         <h2>Shipping address</h2>
         <div class="ship-addr-fields">
-          <input type="text" id="shipName" placeholder="Full name" aria-label="Full name" autocomplete="name" value="${escapeHtml(prefillName)}">
-          <input type="text" id="shipLine1" placeholder="Address line 1" aria-label="Address line 1" autocomplete="address-line1" value="${escapeHtml(last.line1 || "")}">
+          <input type="text" id="shipName" aria-required="true" placeholder="Full name" aria-label="Full name" autocomplete="name" value="${escapeHtml(prefillName)}">
+          <input type="text" id="shipLine1" aria-required="true" placeholder="Address line 1" aria-label="Address line 1" autocomplete="address-line1" value="${escapeHtml(last.line1 || "")}">
           <input type="text" id="shipLine2" placeholder="Apt, suite, etc. (optional)" aria-label="Address line 2" autocomplete="address-line2" value="${escapeHtml(last.line2 || "")}">
           <div class="ship-addr-row">
-            <input type="text" id="shipCity" placeholder="City" aria-label="City" autocomplete="address-level2" class="ship-addr-city" value="${escapeHtml(last.city || "")}">
+            <input type="text" id="shipCity" aria-required="true" placeholder="City" aria-label="City" autocomplete="address-level2" class="ship-addr-city" value="${escapeHtml(last.city || "")}">
             ${isUS_()
-              ? `<input type="text" id="shipState" placeholder="ST" aria-label="State (2 letters)" autocomplete="address-level1" maxlength="2" class="ship-addr-state" value="${escapeHtml(last.state || "")}">
-            <input type="text" id="shipZip" placeholder="ZIP" aria-label="ZIP code" inputmode="numeric" maxlength="5" autocomplete="postal-code" class="ship-addr-zip" value="${escapeHtml(prefillZip)}">`
+              ? `<input type="text" id="shipState" aria-required="true" placeholder="ST" aria-label="State (2 letters)" autocomplete="address-level1" maxlength="2" class="ship-addr-state" value="${escapeHtml(last.state || "")}">
+            <input type="text" id="shipZip" aria-required="true" placeholder="ZIP" aria-label="ZIP code" inputmode="numeric" maxlength="5" autocomplete="postal-code" class="ship-addr-zip" value="${escapeHtml(prefillZip)}">`
               : `<input type="text" id="shipState" placeholder="State / region" aria-label="State / region" autocomplete="address-level1" maxlength="50" class="ship-addr-city" value="${escapeHtml(last.state || "")}">
-            <input type="text" id="shipZip" placeholder="Postal code" aria-label="Postal code" maxlength="20" autocomplete="postal-code" class="ship-addr-zip" style="flex:0 0 130px;width:130px;" value="${escapeHtml(prefillZip)}">`}
+            <input type="text" id="shipZip" aria-required="true" placeholder="Postal code" aria-label="Postal code" maxlength="20" autocomplete="postal-code" class="ship-addr-zip" style="flex:0 0 130px;width:130px;" value="${escapeHtml(prefillZip)}">`}
           </div>
           <div class="ship-addr-error" id="shipAddrError" role="alert"></div>
         </div>
@@ -4098,53 +4096,73 @@ function collectShippingAddress(quotedZip){
       const v = (id) => { const el = overlay.querySelector(id); return el ? el.value.trim() : ""; };
       lastShipAddr_ = { name: v("#shipName"), line1: v("#shipLine1"), line2: v("#shipLine2"), city: v("#shipCity"), state: v("#shipState"), zip: v("#shipZip") };
     }
-    function close(result){ remember(); overlay.remove(); resolve(result); }
+    function close(result){
+      remember();
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      const back = (opener && opener !== document.body && opener.isConnected ? opener : null)
+        || (opener && opener.id && document.getElementById(opener.id)) || document.getElementById("placeOrderBtn");
+      if(back) back.focus();
+      resolve(result);
+    }
+    // As in the image viewer: Escape closes, and Tab goes round inside the box, wherever focus is.
+    function onKey(e){
+      if(e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); close(null); return; }
+      if(e.key !== "Tab") return;
+      const f = [...overlay.querySelectorAll("input, button")], at = f.indexOf(document.activeElement);
+      const next = at < 0 ? (e.shiftKey ? f.length - 1 : 0) : at + (e.shiftKey ? -1 : 1);
+      if(at < 0 || next < 0 || next >= f.length){ e.preventDefault(); f[(next + f.length) % f.length].focus(); }
+    }
+    document.addEventListener("keydown", onKey, true);
 
     overlay.querySelector("#shipCancelBtn").addEventListener("click", () => close(null));
-    overlay.addEventListener("keydown", e => { if(e.key === "Escape") close(null); });
 
-
+    // Says what is wrong, marks the boxes it is about (the message is read out with each) and goes to the first.
+    function wrong(msg, ids){
+      overlay.querySelector("#shipAddrError").textContent = msg;
+      const els = ids.map(id => overlay.querySelector("#" + id));
+      els.forEach(el => { el.setAttribute("aria-invalid", "true"); el.setAttribute("aria-describedby", "shipAddrError"); });
+      els[0].focus();
+    }
     function confirm(){
-      const errEl = overlay.querySelector("#shipAddrError");
       const name  = overlay.querySelector("#shipName").value.trim();
       const line1 = overlay.querySelector("#shipLine1").value.trim();
       const line2 = overlay.querySelector("#shipLine2").value.trim();
       const city  = overlay.querySelector("#shipCity").value.trim();
       const us = isUS_();
       const state = us ? overlay.querySelector("#shipState").value.trim().toUpperCase() : overlay.querySelector("#shipState").value.trim();
-      const zipEl = overlay.querySelector("#shipZip");
-      const zip   = zipEl.value.trim();
-      errEl.textContent = "";
-      zipEl.removeAttribute("aria-invalid");
+      const zip   = overlay.querySelector("#shipZip").value.trim();
+      overlay.querySelector("#shipAddrError").textContent = "";
+      overlay.querySelectorAll("input").forEach(el => { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); });
       // Outside the US the region is optional (not every country has one) and neither it nor the
       // postal code has a fixed format.
-      if(!name || !line1 || !city || (us && !state) || !zip){
-        errEl.textContent = "Please fill in all required fields.";
+      const missed = [["shipName", "full name", name], ["shipLine1", "address line 1", line1], ["shipCity", "city", city],
+        ["shipState", "state", state || !us], ["shipZip", us ? "ZIP code" : "postal code", zip]].filter(f => !f[2]);
+      if(missed.length){
+        wrong("Please fill in: " + missed.map(f => f[1]).join(", ") + ".", missed.map(f => f[0]));
         return;
       }
       // The shipping rate was priced for one ZIP; the server refuses an address with another. Say so
       // here, with everything typed still in the box, rather than after the order is sent.
       if(quotedZip && zip !== quotedZip){
         const word = us ? "ZIP" : "postal code";
-        errEl.textContent = `Shipping was priced for ${word} ${quotedZip}. To ship to ${zip}, press Cancel, change the ${word} under Delivery and pick a new rate. Your address will still be here.`;
-        zipEl.setAttribute("aria-invalid", "true");
-        zipEl.focus();
+        wrong(`Shipping was priced for ${word} ${quotedZip}. To ship to ${zip}, press Cancel, change the ${word} under Delivery and pick a new rate. Your address will still be here.`, ["shipZip"]);
         return;
       }
       if(!us){ close({ name, line1, line2: line2 || null, city, state, zip }); return; }
       if(!/^[A-Z]{2}$/.test(state)){
-        errEl.textContent = "State must be a 2-letter abbreviation (e.g. NY).";
+        wrong("State must be a 2-letter abbreviation (e.g. NY).", ["shipState"]);
         return;
       }
       if(!/^\d{5}$/.test(zip)){
-        errEl.textContent = "ZIP must be 5 digits.";
+        wrong("ZIP must be 5 digits.", ["shipZip"]);
         return;
       }
       // The server refuses a state that contradicts the ZIP (the state decides sales tax), so catch
       // it here first.
       const zipSt = zipStates_(zip);
       if(zipSt.length && !zipSt.includes(state)){
-        errEl.textContent = `ZIP ${zip} is in ${zipSt.join(" or ")}, but the state says ${state}. Please check the address.`;
+        wrong(`ZIP ${zip} is in ${zipSt.join(" or ")}, but the state says ${state}. Please check the address.`, ["shipState", "shipZip"]);
         return;
       }
       close({ name, line1, line2: line2 || null, city, state, zip });
@@ -4551,8 +4569,8 @@ function renderTicket(org, orgId){
     </div>` : ""}
     ${taxNote}
     <div class="checkout-fields">
-      <input type="text" id="custName" placeholder="Your name" aria-label="Your name" value="${escapeHtml(savedName)}">
-      <input type="email" id="custContact" required placeholder="Email address" aria-label="Email address" value="${escapeHtml(savedContact)}">
+      <label class="co-field">Your name<input type="text" id="custName" autocomplete="name" value="${escapeHtml(savedName)}"></label>
+      <label class="co-field">Email address<input type="email" id="custContact" required autocomplete="email" placeholder="name@example.com" value="${escapeHtml(savedContact)}"></label>
       ${marketingBoxHtml_(currentOrg)}
       ${(function(){
         // Net 30 joins the shop's methods at a shop that takes it (for every address: the order is confirmed after).
@@ -5042,7 +5060,7 @@ function showConfirmation(orgId, order){
   app.innerHTML = `
     <div class="confirmation" style="${orgAccentVars(org.accent)}">
       <div class="stitch"></div>
-      <h2>Order received, ${escapeHtml(order.customerName.split(" ")[0])}.</h2>
+      <h2 id="confirmationTitle" tabindex="-1">Order received, ${escapeHtml(order.customerName.split(" ")[0])}.</h2>
       <div class="order-number">${order.orderId} &middot; $${order.total.toFixed(2)}</div>
       <p>${escapeHtml(confirmationPaymentText_(order))}</p>
       ${confirmationSummaryHtml_(order)}
@@ -5055,6 +5073,11 @@ function showConfirmation(orgId, order){
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>
   `;
+  // The whole page just changed: go to the heading, so it is in view and read out. A jump, not a glide, so there is
+  // no motion for anyone who asked for less of it.
+  const title = document.getElementById("confirmationTitle");
+  if(title.scrollIntoView) title.scrollIntoView({ block: "start" });
+  title.focus({ preventScroll: true });
 }
 
 (async function boot(){

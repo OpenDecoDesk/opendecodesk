@@ -146,7 +146,7 @@ const tick = () => new Promise(r => setTimeout(r, 30));
 
   console.log("\n=== Phones ===");
   ok("inputs and selects are 16px on a phone (no iOS zoom), and the small buttons are 44px",
-    /@media\(max-width:760px\)\{\s*\.product-controls select, \.product-controls input, \.checkout-fields input, \.checkout-fields select[^}]*font-size:16px;\}/.test(html) && /\.remove-x, \.qty-step\{min-width:44px;min-height:44px;\}/.test(html));
+    /@media\(max-width:760px\)\{[^{}]*\.shell:not\(\.admin-wide\) input, \.shell:not\(\.admin-wide\) select, [^{}]*\{font-size:16px;\}/.test(html) && /\.remove-x, \.qty-step\{min-width:44px;min-height:44px;\}/.test(html));
   ok("the cart bar only shows on a phone", /\.cart-bar\{display:none;\}/.test(html) && /\.cart-bar\{display:block;position:fixed;/.test(html));
   process.exit(0);
 })().catch(e => { console.error(e); console.log("test crashed: false"); process.exit(1); });

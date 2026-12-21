@@ -121,8 +121,8 @@ function makeStorageMock(){
   console.log("Size select has aria-label:", window.document.getElementById("size-A").getAttribute("aria-label") === "Size for Option A — Budget Performance");
   console.log("Quantity input has aria-label:", window.document.getElementById("qty-A").hasAttribute("aria-label"));
   console.log("Payment method select has aria-label:", window.document.getElementById("custPaymentMethod").getAttribute("aria-label") === "Payment method");
-  console.log("Name field has aria-label:", window.document.getElementById("custName").getAttribute("aria-label") === "Your name");
-  console.log("Contact field has aria-label:", window.document.getElementById("custContact").getAttribute("aria-label") === "Email address");
+  console.log("Name field has a label in sight:", window.document.getElementById("custName").labels[0].textContent.trim() === "Your name");
+  console.log("Contact field has a label in sight:", window.document.getElementById("custContact").labels[0].textContent.trim() === "Email address");
 
   console.log("\n=== Accessibility: color contrast token applied to previously-failing elements ===");
   const getColor = (el) => window.getComputedStyle(el).color;

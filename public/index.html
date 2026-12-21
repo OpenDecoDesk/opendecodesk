@@ -331,7 +331,8 @@
 
   .checkout-fields{margin-top:20px; display:flex; flex-direction:column; gap:10px;}
   .checkout-fields input{background:#0f1012; border:1px solid #3a3a38; color:#F6F3EC;}
-  .checkout-fields input::placeholder{color:#6b6a63;}
+  .checkout-fields input::placeholder{color:var(--dim); opacity:1;}
+  .co-field{display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:600; color:#F6F3EC;}
   .place-order-btn{
     margin-top:16px; background:var(--org-accent); color:var(--org-accent-ink,#fff); border:none; padding:14px; border-radius:var(--radius);
     font-family:'IBM Plex Mono',monospace; font-weight:600; font-size:13px; text-transform:uppercase; letter-spacing:.08em;
@@ -447,7 +448,7 @@
     border:1px solid #3a3a38; color:#F6F3EC; padding:6px 10px; border-radius:var(--radius);
     width:88px;
   }
-  .shipping-zip-input::placeholder{color:#6b6a63;}
+  .shipping-zip-input::placeholder{color:var(--dim); opacity:1;}
   .shipping-manual-notice{margin:8px 0 4px;padding:8px 12px;background:#2a2506;border:1px solid #856b00;border-radius:4px;font-size:12px;color:#e6cc5a;line-height:1.5;font-family:'IBM Plex Mono',monospace;}
   .shipping-loading{font-size:11px; color:#8b8a82; font-family:'IBM Plex Mono',monospace;}
   /* Rush my order (migrations/0082) */
@@ -517,6 +518,8 @@
   .ship-addr-box h2{font-size:16px; margin:0 0 16px;}
   .ship-addr-fields{display:flex; flex-direction:column; gap:10px;}
   .ship-addr-fields input{font-family:'IBM Plex Mono',monospace; font-size:13px; border:1px solid var(--card-line); background:var(--bg); color:var(--ink); padding:8px 10px; border-radius:var(--radius); width:100%; box-sizing:border-box;}
+  .ship-addr-fields input::placeholder{color:var(--ink-soft); opacity:1;}
+  .ship-addr-fields input[aria-invalid="true"]{border-color:#b3261e;}
   .ship-addr-row{display:flex; gap:8px;}
   .ship-addr-row .ship-addr-state{flex:0 0 70px; width:70px;}
   .ship-addr-row .ship-addr-zip{flex:0 0 100px; width:100px;}
@@ -661,7 +664,9 @@
   .conf-items .row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed var(--card-line,#ddd);}
   .conf-items .row.total{font-weight:700;border-bottom:none;}
   @media(max-width:760px){
-    .product-controls select, .product-controls input, .checkout-fields input, .checkout-fields select, .cfg-loc select, .personalize-row ~ input, .personalize-row ~ select, #shipZip, .shipping-zip-input{font-size:16px;}
+    /* Every box a shopper types in or picks from: an iPhone zooms the page in on one with smaller text. The admin's
+       screens (.admin-wide) keep their own sizes. */
+    .shell:not(.admin-wide) input, .shell:not(.admin-wide) select, .shell:not(.admin-wide) textarea, .ship-addr-overlay input{font-size:16px;}
     .remove-x, .qty-step{min-width:44px;min-height:44px;}
     .cfg-swatch{min-height:44px;padding:8px 14px;}
     .cat-nav-link{min-height:44px;display:inline-flex;align-items:center;}

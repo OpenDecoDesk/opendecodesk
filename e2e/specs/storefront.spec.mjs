@@ -80,6 +80,11 @@ test("the cart adds, counts and removes items and keeps the total", async ({ as 
   await page.getByRole("button", { name: "One fewer Sample Tee" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Your order (1 item)" })).toBeVisible();
   await expect(cartTotal(page)).toHaveText("$20.00");
+  // On a phone the cart fits the screen: its quantity row wraps rather than making the page wider.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await page.setViewportSize(size);
   // A sized product: the XL price.
   await page.getByLabel("Size for Sample Hoodie").selectOption("XL");
   await card(page, "Sample Hoodie").getByRole("button", { name: "Add to cart" }).click();

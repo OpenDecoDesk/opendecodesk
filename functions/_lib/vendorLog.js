@@ -127,6 +127,8 @@ export async function cleanUpVendorApiLog(env, days = VENDOR_LOG_DAYS) {
     const { results } = await env.DB.prepare("SELECT id, payloadKey FROM vendor_api_log WHERE at < ? ORDER BY id LIMIT 500").bind(before).all();
     if (!results.length) break;
     for (let i = 0; i < results.length; i += VENDOR_LOG_DELETE_CHUNK) {
+      // Room is left for the housekeeping's other jobs when queries are counted (db.js runDatabase); the rest go tomorrow.
+      if (typeof env.DB.queriesLeft === "function" && env.DB.queriesLeft() < 18) return { deleted };
       const chunk = results.slice(i, i + VENDOR_LOG_DELETE_CHUNK);
       await env.DB.prepare(`DELETE FROM vendor_api_log WHERE id IN (${chunk.map(() => "?").join(",")})`).bind(...chunk.map(r => r.id)).run();
       deleted += chunk.length;

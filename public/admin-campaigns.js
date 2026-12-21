@@ -31,6 +31,27 @@
   const canEdit = () => adminCan_(FN, "edit"), canSend = () => adminCan_(FN, "full");
   const shops = () => (adminOrgs || []).slice().sort((a, b) => String(a.name || a.orgId).localeCompare(String(b.name || b.orgId)));
   const statusTag = (s) => `<span class="cust-tag cmp-st-${esc(s)}">${esc(STATUS[s] || s)}</span>`;
+  // Where a campaign stands for the tag: one whose list of people is still being written is "Getting ready".
+  const campaignTag = (c) => c.preparing ? `<span class="cust-tag cmp-st-sending">Getting ready</span>` : statusTag(c.status);
+  // What to expect of a campaign that is getting ready or sending (the server's `outlook`): when it should be done with
+  // this page closed, whether the open page is faster, and what it is waiting for when the email service won't take more.
+  function outlookText(c) {
+    const o = c.outlook, desktop = adminDesktop_();
+    const parts = [c.preparing ? "Getting the list of people ready. Sending starts by itself when it's done." : "Sending a few at a time" + (desktop ? " while the program is open" : "") + ". You can leave this page; it carries on."];
+    if (!o) return parts[0];
+    if (o.paused && o.paused.why !== "soon") {
+      parts[0] = o.paused.why === "day" ? "Waiting: your email service's limit for today is reached. The rest go when it allows more."
+        : o.paused.why === "month" ? "Waiting: your email service's limit for the month is reached. The rest go when it allows more, or when you move to a bigger plan there."
+        : "Waiting: your email service is refusing to send. Check the email settings (Global settings → Email). The rest go once it's fixed.";
+      const left = c.counts.queued + c.counts.sending;
+      if (o.paused.why === "day" && o.sentToday > 0 && left > 0) parts.push(`At the ${o.sentToday.toLocaleString("en-US")} sent in the last day, that takes about ${plural(Math.ceil(left / o.sentToday), "more day", "more days")}.`);
+      return parts.join(" ");
+    }
+    if (o.finishAt) parts.push(`${desktop ? "It should finish" : "With this page closed it should finish"} around ${when(o.finishAt)} (up to ${o.perRun} emails ${o.everyMinutes === 1 ? "a minute" : "an hour"}).`);
+    if (o.pageFaster && canEdit()) parts.push("Keeping this page open is faster.");
+    if (o.resendDays > 1) parts.push(`On Resend's free plan (100 emails a day) it takes about ${o.resendDays} days either way.`);
+    return parts.join(" ");
+  }
   const when = (iso) => { try { return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); } catch (e) { return iso; } };
   const sampleVars = (c, codeText) => ({ name: "Sam Lee", firstName: "Sam", business: (typeof bizName_ === "function" ? bizName_() : ""), shop: (typeof bizName_ === "function" ? bizName_() : ""),
     code: codeText || "", codeLabel: codeText ? discountLabel(c.discount) : "", expires: c.discount && c.discount.expiresOn ? adminDate_(c.discount.expiresOn) : "" });
@@ -80,13 +101,13 @@
           <thead><tr><th>Campaign</th><th>Discount</th><th class="cust-num">People</th><th>Status</th><th>Result</th></tr></thead>
           <tbody>${rows.map((c, i) => {
             const th = R().theme(c.theme);
-            const result = c.status === "draft" ? "Edited " + adminDate_(c.updatedAt) : c.status === "scheduled" ? "Sends " + when(c.scheduledAt)
-              : `${plural(c.counts.sent, "sent")}${c.counts.failed ? " · " + c.counts.failed + " failed" : ""}${c.counts.queued ? " · " + c.counts.queued + " to go" : ""}${c.discount.mode !== "none" ? " · " + plural(c.codesUsed || 0, "code used", "codes used") : ""}`;
+            const result = c.preparing ? "Getting the list ready" : c.status === "draft" ? "Edited " + adminDate_(c.updatedAt) : c.status === "scheduled" ? "Sends " + when(c.scheduledAt)
+              : `${plural(c.counts.sent, "sent")}${c.counts.failed ? " · " + c.counts.failed + " failed" : ""}${c.counts.queued + c.counts.sending ? " · " + (c.counts.queued + c.counts.sending) + " to go" : ""}${c.discount.mode !== "none" ? " · " + plural(c.codesUsed || 0, "code used", "codes used") : ""}`;
             return `<tr class="cust-row" data-cmp-row="${i}">
               <td class="stack-title"><span class="cmp-swatch" style="background:${esc(th.bg)}"></span><a class="cust-link" href="#campaigns/${c.id}">${esc(c.name || c.subject || "Untitled campaign")}</a></td>
               <td>${esc(discountText(c))}</td>
               <td class="cust-num">${c.counts.total ? c.counts.total.toLocaleString("en-US") : "—"}</td>
-              <td>${statusTag(c.status)}</td>
+              <td>${campaignTag(c)}</td>
               <td>${esc(result)}</td></tr>`;
           }).join("")}</tbody></table></div>`;
       } catch (e) {
@@ -142,15 +163,16 @@
       app.innerHTML = `${head(c.name || c.subject || "Campaign")}
         <div class="admin-panel cust-page cmp-page" id="cmpStatus" style="--org-accent:var(--accent);">
           <div class="cmp-status-head"><div><h2 class="cmp-h">${esc(c.name || c.subject || "Untitled campaign")}</h2>
-            <div class="cust-note" style="margin:4px 0 0;">Subject: ${esc(c.subject)}</div></div>${statusTag(c.status)}</div>
-          ${c.status === "scheduled" ? `<div class="cust-note">Sends ${esc(when(c.scheduledAt))}${adminDesktop_() ? " — the program needs to be open then (or it sends the next time it opens)" : ""}.</div>` : ""}
-          ${k.total ? `<div class="cmp-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
+            <div class="cust-note" style="margin:4px 0 0;">Subject: ${esc(c.subject)}</div></div>${campaignTag(c)}</div>
+          ${c.status === "scheduled" && !c.preparing ? `<div class="cust-note">Sends ${esc(when(c.scheduledAt))}${adminDesktop_() ? " — the program needs to be open then (or it sends the next time it opens)" : ""}.</div>` : ""}
+          ${k.total && !c.preparing ? `<div class="cmp-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
             <div class="cmp-counts"><span><b>${k.sent.toLocaleString("en-US")}</b> sent</span><span><b>${k.queued + k.sending}</b> to go</span><span><b>${k.failed}</b> failed</span><span><b>${k.skipped}</b> skipped</span>
             ${c.discount.mode !== "none" ? `<span><b>${c.codesUsed || 0}</b> ${c.codesUsed === 1 ? "code" : "codes"} used</span>` : ""}</div>` : ""}
-          ${c.status === "sending" ? `<div class="cust-note" id="cmpSendingNote">Sending a few at a time${adminDesktop_() ? " while the program is open" : ""}. You can leave this page; it carries on.</div>` : ""}
+          ${c.status === "sending" || c.preparing ? `<div class="cust-note" id="cmpSendingNote">${esc(outlookText(c))}</div>` : ""}
+          ${k.unsure ? `<div class="cust-note" id="cmpUnsure">Sending was cut off for ${plural(k.unsure, "person", "people")}, so they may or may not have got it. To avoid emailing anyone twice, it wasn't sent to them again (they're counted as failed): ${esc((c.unsure || []).join(", "))}${k.unsure > (c.unsure || []).length ? "…" : ""}</div>` : ""}
           <div class="cust-dialog-actions cmp-actions">
-            ${c.status === "scheduled" && canEdit() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpUnschedule">Unschedule and edit</button>` : ""}
-            ${(c.status === "scheduled" || c.status === "sending") && canSend() ? `<button type="button" class="admin-btn admin-btn-danger" id="cmpCancel">${c.status === "sending" ? "Stop sending" : "Cancel"}</button>` : ""}
+            ${c.status === "scheduled" && !c.preparing && canEdit() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpUnschedule">Unschedule and edit</button>` : ""}
+            ${(c.status === "scheduled" || c.status === "sending") && canSend() ? `<button type="button" class="admin-btn admin-btn-danger" id="cmpCancel">${c.status === "sending" || c.preparing ? "Stop sending" : "Cancel"}</button>` : ""}
             ${canEdit() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpCopy">Copy to a new campaign</button>` : ""}
             ${!c.startedAt && canSend() && c.status !== "sending" ? `<button type="button" class="admin-btn admin-btn-danger" id="cmpDelete">Delete</button>` : ""}
           </div>
@@ -167,7 +189,7 @@
       const r = root(); if (!r) return;
       const on = (id, f) => { const b = r.querySelector("#" + id); if (b) b.onclick = f; };
       on("cmpCancel", async () => {
-        if (!(await askConfirm_(c.status === "sending" ? "Stop sending this campaign? The emails not sent yet won't go." : "Cancel this scheduled campaign?", { confirmLabel: c.status === "sending" ? "Stop sending" : "Cancel campaign", danger: true }))) return;
+        if (!(await askConfirm_(c.status === "sending" || c.preparing ? "Stop sending this campaign? The emails not sent yet won't go." : "Cancel this scheduled campaign?", { confirmLabel: c.status === "sending" || c.preparing ? "Stop sending" : "Cancel campaign", danger: true }))) return;
         try { c = (await adminApi_({ action: "cancelCampaign", id: c.id })).campaign; showToast("Campaign canceled."); draw(); } catch (e) { showToast("Couldn't cancel the campaign: " + e.message, true); }
       });
       on("cmpUnschedule", async () => {
@@ -185,7 +207,7 @@
     // carry on when no one is watching).
     async function tick() {
       if (_currentAdminHash !== hash || !root()) return;
-      if (c.status !== "sending") return;
+      if (c.status !== "sending" && !c.preparing) return;
       try {
         const d = await adminApi_({ action: canEdit() ? "runCampaignQueue" : "getCampaign", id: c.id });
         if (d.campaign) { c = d.campaign; draw(); }
@@ -193,7 +215,7 @@
       timer = setTimeout(tick, 4000);
     }
     draw();
-    if (c.status === "sending") timer = setTimeout(tick, 1500);
+    if (c.status === "sending" || c.preparing) timer = setTimeout(tick, 1500);
   }
 
   function fullPreview(c) {

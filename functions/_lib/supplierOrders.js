@@ -140,6 +140,8 @@ export async function checkSupplierShipments(env, opts = {}) {
   const out = { checked: 0, added: 0, errors: [] };
   const conns = new Map();
   for (const o of orders) {
+    // A counted database (db.js runDatabase) that can't make many more queries on top of the `keep` the caller needs.
+    if (typeof env.DB.queriesLeft === "function" && env.DB.queriesLeft() - (opts.keep || 0) < 8) { out.more = true; break; }
     if (!conns.has(o.connectionId)) conns.set(o.connectionId, await supplierConnection(env, o.connectionId, { context: opts.context || "shipment-check", actor: opts.actor || "" }));
     const c = conns.get(o.connectionId);
     if (c.error) { out.errors.push({ poNumber: o.poNumber, message: c.error }); continue; }

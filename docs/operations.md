@@ -10,12 +10,17 @@ the roll-up off, have some kinds of news emailed right away as well, and choose 
 `crons = ["0 * * * *"]`). Cron runs on UTC, so each hour the Worker checks whether it is now the
 roll-up's hour in **your** time zone — `DIGEST_HOUR` (default 6) in the zone set under Global
 settings → Region (else the `TIMEZONE` variable, else UTC). Two ticks a day do something: the
-roll-up's, and the daily housekeeping an hour before it; the other 22 do one small database read and
-stop. This keeps the roll-up at the same local hour through daylight-saving changes.
+roll-up's, and the daily housekeeping an hour before it; the other 22 do a few small database reads, send
+the next [campaign emails](#email-campaigns) if there are any, and stop. This keeps the roll-up at the same local hour through daylight-saving changes.
 
 **The housekeeping tick** (an hour before the roll-up) runs on its own, so its requests never come out
 of the roll-up's allowance (Cloudflare limits how many outside requests one run can make: 50 on the
 Free plan). A clean-up that fails is recorded and reported in the roll-up an hour later.
+
+**The Free plan's limits.** One run may make 50 outside requests and 50 database queries on the Free plan, and
+every kind of run keeps to both. When a busy morning has more tracking to look up than fits, the roll-up goes
+out on time with what it has, and the next hours look up the rest; what they find is in the next roll-up. On the
+Workers Paid plan, set `WORKERS_PLAN` to `paid` ([configuration.md](configuration.md)) and more is done at once.
 
 - Fills in Stripe fees that weren't available when a card payment was first recorded.
 - Deletes vendor web-service logs older than 30 days.
@@ -1710,6 +1715,29 @@ time: the website sends with its hourly run and while the campaign's page is ope
 sends every minute while it's open (a time that passes while it's closed sends when it next opens). A
 campaign that is sending can be stopped; the emails not yet sent are skipped. A sent campaign can be
 copied to start a new one.
+
+**How long it takes.** The campaign's page says when it should finish. Keeping that page open is always
+faster than leaving it. With the page closed, the website's hourly run sends:
+
+| Email goes through | Emails an hour | With `WORKERS_PLAN` set to `paid` |
+|---|---|---|
+| Resend | up to 100 | up to 500 |
+| Cloudflare Email Service | up to 40 | up to 200 |
+| Your own mailbox | up to 20 | up to 20 |
+
+So 1,000 people take about half a day through Resend. The limits keep each run inside what Cloudflare's
+Free plan allows; on the Workers Paid plan, set `WORKERS_PLAN` ([configuration.md](configuration.md)).
+Campaigns wait during the roll-up's hour and the housekeeping's, and an hour spent finishing the
+morning's tracking lookups. If you changed the cron trigger to run only at those hours, campaigns send
+only while their page is open. Your email service has limits of its own: Resend's free plan sends 100
+emails a day, order emails included. When a limit is reached the campaign waits, says so on its page, and
+carries on by itself.
+
+**If sending is cut off.** A campaign says **Getting ready** until its whole list of people is written
+down, and is only marked sent once everyone on it is dealt with; a run that stops partway is carried on by
+a later one. Emails that were on their way out at that moment are the exception. Resend can be asked again
+without sending twice, so they are. Other services can't, so those people (at most five at a time) are not
+emailed again: the campaign's page lists them as **may or may not have got it**, and the roll-up mentions it.
 
 **Saying yes, and unsubscribing.** The checkout and the Local sale window have a box, ticked to start
 with, **Email me shop news and discounts**, with the note that the customer's information is never

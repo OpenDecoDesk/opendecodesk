@@ -27,7 +27,8 @@ const roles = require("./testlib/roles");
 //      (a frozen copy below), and the actions its stacked Action cell offered are all still there (orderActionList_'s
 //      cell pieces, byte for byte, and each on the row's ⋯ menu), for every order and role. The Action cell itself is now
 //      the order's state notes, one primary (Mark as paid, else Mark completed, else the next step) and a ⋯ that opens
-//      the board's menu in list mode. The only other change is the money rule.
+//      the board's menu in list mode. The only other changes are the money rule, and that a role without payments at Read
+//      has no invoice or receipt button.
 
 const ROOT = __dirname;
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
@@ -188,18 +189,19 @@ function frozenTrackingCell_(org, o){
 }
 function frozenInvoiceCell_(org, o){
   const inv = o.invoice || null, owes = Number(o.balanceDue) > 0 && !o.voidedAt;
+  const mayOpen = adminCan_("orders.payments", "read");   // changed since, on purpose: invoices and receipts need payments at Read
   // M/D on the business's calendar (the ISO text's own date is the UTC day: tomorrow, on a US evening).
   const day = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ? adminDay_(iso) : ""); return m ? `${+m[2]}/${+m[3]}` : ""; };
   // (The desktop program's invoice is the email itself, with no page to open: no "opened" to report.)
   const status = inv ? `<div class="mono invoice-status" style="font-size:11px;color:var(--ink-soft);margin-top:4px;line-height:1.35;">Invoice sent ${escapeHtml(day(inv.sentAt))}` +
     `${adminDesktop_() ? "" : inv.viewedAt ? " · opened" : " · not opened yet"}${inv.deliveryChosenAt ? " · delivery chosen" : ""}</div>` : "";
-  const btn = owes && !adminDesktopNoEmail_() ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.invoices:edit" data-admin-action="showSendInvoiceModal" title="${adminDesktop_() ? "Email the customer the invoice (with a PDF of it) and how to pay" : "Email the customer a link to choose delivery and pay online"}" style="margin-top:4px;">${inv ? "Resend invoice…" : "Send invoice…"}</button>` : "";
+  const btn = mayOpen && owes && !adminDesktopNoEmail_() ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.invoices:edit" data-admin-action="showSendInvoiceModal" title="${adminDesktop_() ? "Email the customer the invoice (with a PDF of it) and how to pay" : "Email the customer a link to choose delivery and pay online"}" style="margin-top:4px;">${inv ? "Resend invoice…" : "Send invoice…"}</button>` : "";
   // The desktop program can save the invoice as a PDF (to print, or hand over) — email or not, and
   // for a paid order too (it then says "Paid in full").
-  const pdfBtn = adminDesktop_() && !o.voidedAt && window.oddDesktop && typeof window.oddDesktop.saveInvoicePdf === "function"
+  const pdfBtn = mayOpen && adminDesktop_() && !o.voidedAt && window.oddDesktop && typeof window.oddDesktop.saveInvoicePdf === "function"
     ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-admin-action="saveInvoicePdf_" title="Save this order's invoice as a PDF, to print or send yourself" style="margin-top:4px;">Save invoice PDF…</button>` : "";
   // On the web: the same PDF the customer's emails carry — an invoice while something is owed, a receipt once paid.
-  const webPdfBtn = !adminDesktop_() && !o.voidedAt
+  const webPdfBtn = mayOpen && !adminDesktop_() && !o.voidedAt
     ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-admin-action="downloadOrderPdf_" title="Download this order's ${owes ? "invoice" : "receipt"} as a PDF" style="margin-top:4px;">${owes ? "Invoice PDF" : "Receipt PDF"}</button>` : "";
   return btn + pdfBtn + webPdfBtn + status;
 }

@@ -457,6 +457,14 @@ without it: set it under Settings → Users → Roles and permissions. What a cu
 (each order's total, paid and balance, and the customer's totals) shows only to a role with "Payments,
 discounts and refunds" at the read level: Production sees which orders they are and how many.
 
+**Invoices and receipts** show every price and payment, so opening, saving or emailing one (**Invoice
+PDF**, **Receipt PDF**, **Send invoice…**, **Resend email**, and the invoice a quote or a local sale can
+send) needs two permissions: "Invoices and receipts", and "Payments, discounts and refunds" at the read
+level. Production, as it comes, doesn't have the second, so it isn't offered them; nor is a role you made
+yourself until you give it both. Customers open their own invoice from their link as before. The
+suppliers' invoices kept with expenses and stock are something else, and follow the permissions of
+those pages.
+
 **A design approval's link** opens the customer's own page, where the design is approved. Only a role with
 the edit level of order details is given it on the Orders page; other roles see the dates, the answer and
 what the customer wrote.

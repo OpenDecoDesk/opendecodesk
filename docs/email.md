@@ -147,7 +147,8 @@ To customers, as things happen:
 - **A PDF**: an invoice while something is owed, a receipt once it's paid ("Invoice <order>.pdf" /
   "Receipt <order>.pdf"). It's made by the site itself (no browser, nothing to pay for) and attached
   on every provider. Turn it off on Communications → Emails to customers → "Attach a PDF to order
-  emails". Orders → **Invoice PDF** / **Receipt PDF** downloads the same file.
+  emails". Orders → **Invoice PDF** / **Receipt PDF** downloads the same file, for a role that can see
+  payments ([Users and roles](operations.md#users-and-roles)).
 - **Free shipping by code**: when a code made shipping free, the receipt row names it — "Free
   shipping (code SHIPFREE)" — in the email, the PDF, the admin receipt and the customer's invoice
   page.

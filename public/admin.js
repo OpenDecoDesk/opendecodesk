@@ -16560,7 +16560,7 @@ function wireOrgDeliveryDates_(){
 }
 
 // ---- The shop form's access code (migrations/0123) ----
-// "Require an access code to see this shop": a code box (4–64 characters) and the locked page's message. The saved
+// "Require an access code to see this shop": a code box (6–64 characters) and the locked page's message. The saved
 // code is never sent back — the form only says one is set, and when — so it offers Replace (type a new one) and
 // Remove (untick). The code box is filled only while typing; Save sends it, and the server keeps only its hash.
 function orgAccessSectionHtml_(org){
@@ -16576,7 +16576,7 @@ function orgAccessSectionHtml_(org){
             <button type="button" class="admin-btn admin-btn-sm admin-btn-danger" id="orgFormAccessRemove">Remove</button>
           </div>` : ""}
           <label id="orgFormAccessCodeRow" ${set ? 'style="display:none;"' : ""}>${set ? "New access code" : "Access code"}
-            <input type="text" id="orgFormAccessCode" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="4 to 64 characters, e.g. tigers2026">
+            <input type="text" id="orgFormAccessCode" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="6 to 64 characters, e.g. tigers2026">
           </label>
           <div class="admin-note" id="orgFormAccessCodeNote" ${set ? 'style="display:none;"' : ""}>Not case-sensitive. It isn't shown again after you save, so keep a note of it.</div>
           <label>Message on the locked page (optional)
@@ -16610,7 +16610,7 @@ function readOrgAccess_(){
   if (!on.checked) return had ? { accessCode: null, accessMessage: message } : { accessMessage: message };
   const code = codeEl ? codeEl.value.trim() : "";
   if (!code) return had ? { accessMessage: message } : { error: "Type the access code, or untick “Require an access code”." };
-  if (code.length < 4 || code.length > 64) return { error: "The access code needs 4 to 64 characters." };
+  if (code.length < 6 || code.length > 64) return { error: "The access code needs 6 to 64 characters." };
   return { accessCode: code, accessMessage: message };
 }
 

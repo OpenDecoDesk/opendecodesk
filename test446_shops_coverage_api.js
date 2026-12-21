@@ -52,7 +52,7 @@ const L = new Function(
   "const vendorCredentialsReady = () => false;\n" +
   "const smtpSend = async () => ({ ok: false, message: 'no smtp here' }); const decryptVendorCredentials = async () => null;\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
-  "const rateLimitCheck = async () => ({ blocked: false }); const rateLimitHit = async () => {};\n" +
+  "const rateLimitReserve = async () => ({ blocked: false }), rateLimitRelease = async () => {};\n" +
   "const requireAdmin = async (env, host, key, request, msg, need) => roleAllows(DEFAULT_ROLES[globalThis.__role446] || null, need) ? null : jsonResponse({ status: 'error', message: 'Your role can\\'t do that here.' }, 403);\n" +
   "const adminActor = () => 'pat@example.com';\n" + roles.adminAs({ roleFrom: "globalThis.__role446" }) + "\n" +
   "const verifyTurnstile = async () => ({ ok: true });\n" +

@@ -3,7 +3,7 @@
 // public/storefront.js renderShopLocked_ and shopRelockIf_). What's checked:
 //
 // - The shop form's "Access code" section: off and hidden at first; ticking it shows the code box; Save refuses an
-//   empty code and one under 4 characters (nothing saved); a code and a locked-page message are saved, live at once
+//   empty code and one under 6 characters (nothing saved); a code and a locked-page message are saved, live at once
 //   without Publish; the server says a code is set and when, never the code or its hash; the audit log names it.
 //   Opened again, the form says "A code is set (changed <date at the business>)" with Replace and Remove.
 // - A fresh visitor sees only the locked page: the shop's name, the message, the code box. The catalog answer is
@@ -121,7 +121,7 @@ test("Access code: set on the shop form, a visitor sees only the locked page, wr
   await expect(page.locator("#orgFormError")).toHaveText("Type the access code, or untick “Require an access code”.");
   await codeBox(page).fill("abc");
   await save(page);
-  await expect(page.locator("#orgFormError")).toHaveText("The access code needs 4 to 64 characters.");
+  await expect(page.locator("#orgFormError")).toHaveText("The access code needs 6 to 64 characters.");
   await expect(page).toHaveURL(/\/edit$/);
   expect((await orgOf(api, shop.orgId)).accessCodeSet).toBe(false);
   // Unticking hides the box; ticking again brings it back with what was typed.
@@ -312,7 +312,7 @@ test("Access code by role: Back office and Production are refused by the server 
   // Too short is refused by the server too.
   const short = await callApi(mgr, "updateOrg", { ...body, accessCode: " ab  " }, { allowError: true, withStatus: true });
   expect(short.status).toBe(400);
-  expect(short.data.message).toBe("The access code needs 4 to 64 characters.");
+  expect(short.data.message).toBe("The access code needs 6 to 64 characters.");
   await callApi(mgr, "updateOrg", { ...body, accessCode: null });
   expect((await orgOf(api, shop.orgId)).accessCodeSet).toBe(false);
   await mgr.dispose();

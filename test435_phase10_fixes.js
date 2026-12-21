@@ -33,7 +33,7 @@ const L = new Function(
   strip(read("functions/_lib/boxSize.js")) + "\n" + strip(read("functions/_lib/catalogCache.js")) + "\n" +
   "const requireAdmin = async () => null; const adminActor = () => 'pat@example.com';\n" + roles.adminAs({ roleFrom: "globalThis.__role || 'admin'" }) + "\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
-  "const rateLimitCheck = async () => ({ blocked: false }); const rateLimitHit = async () => {};\n" +
+  "const rateLimitReserve = async () => ({ blocked: false }), rateLimitRelease = async () => {};\n" +
   "const verifyTurnstile = async () => ({ ok: true });\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({ configured: false });\n" +
   "const ordersApi = (function(){\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost; })();\n" +

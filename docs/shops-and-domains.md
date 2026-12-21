@@ -196,7 +196,7 @@ Manage catalog → the shop → **Edit**:
 ## A shop with an access code
 
 A shop for one team, school or company can be closed to everyone who doesn't have its code. On the
-shop's form, tick **Require an access code to see this shop**, type the code (4 to 64 characters) and,
+shop's form, tick **Require an access code to see this shop**, type the code (6 to 64 characters) and,
 if you like, a message for the locked page — "Ask your coach for the code" (up to 300 characters).
 
 - **The code is never shown again.** It is stored only as a one-way hash; the form says "A code is set
@@ -205,14 +205,17 @@ if you like, a message for the locked page — "Ask your coach for the code" (up
 - **What a visitor sees.** Until they type the code, the shop's address shows only its name, colour,
   your message and a box for the code with **Open the shop**. No products and no prices are sent to the
   browser before the code is right; a wrong one says "That code isn't right.", and repeated wrong
-  guesses from one address are slowed down (about ten in 15 minutes per shop).
+  guesses are slowed down: after ten wrong codes in 15 minutes from one address, that address has to
+  wait; after 100 wrong codes in 5 minutes from everyone together, new visitors wait up to 5 minutes.
+  A right code never counts, and visitors who have already opened the shop aren't held up. A code of 4
+  or 5 characters set before the minimum was 6 keeps working; **Replace** it with a longer one.
 - **How long it lasts.** A right code sets a cookie for that shop, good for **30 days** on that browser;
   after that, or on another device, the code is asked for again.
 - **Changing the code signs everyone out.** The cookie carries the time the code was set, so a new
   code (or removing and setting one again) makes every earlier unlock stop working at once. Removing
   the code opens the shop to everyone.
 - **What is locked.** The catalog, placing an order, checking a discount code, a gift card or Net 30,
-  the ship-date estimate, buying a gift card, shipping rates and customers' design uploads. **Not
+  the ship-date estimate, the large order discount, buying a gift card, shipping rates and customers' design uploads. **Not
   locked:** links you send — invoices, quotes, design proofs and download links work without the code,
   since the link itself is the customer's key. Your admin preview isn't locked either.
 - **Caching.** A shop with a code is never cached for everyone: each visitor's catalog is fetched

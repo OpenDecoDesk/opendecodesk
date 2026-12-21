@@ -132,9 +132,9 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     let b = await save();
     ok("ticked with no code typed: Save stops, saying to type one or untick", !b && /Type the access code, or untick/.test($("orgFormError").textContent));
     type($("orgFormAccessCode"), "abc"); b = await save();
-    ok("3 characters: refused on the page (4 to 64), nothing sent", !b && /needs 4 to 64 characters/.test($("orgFormError").textContent));
+    ok("3 characters: refused on the page (6 to 64), nothing sent", !b && /needs 6 to 64 characters/.test($("orgFormError").textContent));
     type($("orgFormAccessCode"), "x".repeat(65)); b = await save();
-    ok("65 characters: refused too", !b && /needs 4 to 64 characters/.test($("orgFormError").textContent));
+    ok("65 characters: refused too", !b && /needs 6 to 64 characters/.test($("orgFormError").textContent));
     type($("orgFormAccessCode"), "Lions 2026"); $("orgFormAccessMessage").value = "y".repeat(301); b = await save();
     ok("a locked-page message over 300 characters: refused, saying so", !b && /up to 300 characters/.test($("orgFormError").textContent));
     $("orgFormAccessMessage").value = "  Ask your coach — " + NASTY + "  ";

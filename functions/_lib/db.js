@@ -995,7 +995,8 @@ export async function setOrgAccess(db, orgId, { hash, message } = {}) {
 // not the code, its hash or the token. (Kept here, not in http.js, because the older tests paste catalog.js and http.js
 // together with only some of their imports and exports unwrapped.)
 const SHOP_ACCESS_TTL_SECONDS_ = 30 * 24 * 60 * 60;
-const SHOP_ACCESS_LIMITS_ = Object.freeze({ codeMin: 4, codeMax: 64, messageMax: 300 });
+// codeMin is for a code being set: a shorter one from before (4 or more then) still opens its shop.
+const SHOP_ACCESS_LIMITS_ = Object.freeze({ codeMin: 6, codeMax: 64, messageMax: 300 });
 // The limits the shop form and createOrg / updateOrg check: the code's length (after tidying) and the message's.
 export function shopAccessLimits() { return SHOP_ACCESS_LIMITS_; }
 export const SHOP_LOCKED_MESSAGE = "This shop needs its access code.";

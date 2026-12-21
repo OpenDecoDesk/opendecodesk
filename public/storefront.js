@@ -445,6 +445,11 @@ let shippingManual = false; // true when order doesn't fit a known box — no ra
 // deliveryOptId = the picked pickup/custom option (null = the first one offered); a carrier rate lives
 // in shippingQuote and wins while set; shippingManualPicked = "ship it, quote to follow" is chosen.
 let deliveryOptId = null;
+// Shipping was chosen but there is no rate for it now (the cart or ZIP changed and that service isn't offered, or the
+// rates couldn't be fetched): the {provider, service} chosen, or {} after "quote to follow". While set nothing is
+// chosen (currentDelivery_ "none") — never the free pickup in its place — and the same service is picked again when it
+// comes back. Any choice the customer makes clears it.
+let shippingLost = null;
 // Rush (migrations/0082): asked for, and the optional "needed by" date. The fee itself is the server's.
 let rushOn = false, rushNeededBy = "";
 let shippingManualPicked = false;
@@ -467,6 +472,7 @@ function currentDelivery_(org){
   if(meet) return meet;
   if(offersShipping_(org) && shippingQuote) return {kind:"quote", fee:shippingQuote.amount, label:shippingQuote.provider + " " + shippingQuote.service};
   if(offersShipping_(org) && shippingManual && shippingManualPicked) return {kind:"manual", fee:0, label:"Shipping — quote to follow"};
+  if(offersShipping_(org) && shippingLost) return {kind:"none", fee:0, label:""};
   const choices = deliveryOptions_(org).filter(o => o.type !== "shipping");
   const o = choices.find(x => x.id === deliveryOptId) || choices[0];
   return o ? {kind:"option", option:o, fee:Number(o.fee) || 0, label:o.label} : {kind:"none", fee:0, label:""};
@@ -551,7 +557,7 @@ function render(){
     discountReset_();
     currentOrgId = currentOrg.orgId;
     restoreCart_();
-    shippingZip = ""; shippingRates = []; shippingQuote = null; shippingLoading = false; shippingManual = false; deliveryOptId = null; shippingManualPicked = false;
+    shippingZip = ""; shippingRates = []; shippingQuote = null; shippingLoading = false; shippingManual = false; deliveryOptId = null; shippingManualPicked = false; shippingLost = null;
     if(shippingDebounce){ clearTimeout(shippingDebounce); shippingDebounce = null; }
   }
   renderOrgPage(app, currentOrg.orgId, currentOrg);
@@ -3706,6 +3712,7 @@ document.addEventListener("change", (e)=>{
   // Shipping delivery option: update selected quote and re-render totals.
   if(e.target.name === "shippingChoice"){
     const val = e.target.value;
+    shippingLost = null;
     if(val.startsWith("o:")){            // local pickup or one of the shop's own options
       deliveryOptId = val.slice(2); shippingQuote = null; shippingManualPicked = false;
     }else if(val === "manual"){          // ship it — the quote follows by email
@@ -3813,14 +3820,21 @@ function renderShippingSection(org){
     </div>`;
 }
 
+// The shipping the customer has chosen, as shippingLost keeps it; null when they chose something else (or nothing).
+function shippingChosen_(){
+  if(shippingQuote) return { provider: shippingQuote.provider, service: shippingQuote.service };
+  return shippingManual && shippingManualPicked ? {} : shippingLost;
+}
+
 // Debounces shipping quote fetches — called whenever the zip changes or
 // the cart changes while a zip is already set. Cancels if zip is not yet
-// 5 digits; resets to local delivery if it was previously a carrier rate.
+// 5 digits; a carrier rate chosen before then has to be chosen again (shippingLost).
 function scheduleShippingUpdate(){
   if(!currentOrg || !offersShipping_(currentOrg)) return;
   if(shippingDebounce) clearTimeout(shippingDebounce);
   if(isUS_() ? !/^\d{5}$/.test(shippingZip) : !shippingZip.trim()){
     const had = shippingQuote !== null || shippingManual;
+    shippingLost = shippingChosen_();
     shippingRates = []; shippingManual = false; shippingManualPicked = false; shippingQuote = null;
     if(had) renderTicket(currentOrg, currentOrgId);
     return;
@@ -3839,6 +3853,7 @@ async function fetchShippingQuote(){
   });
 
   const reqZip = shippingZip;
+  let wanted = shippingChosen_();
   try{
     const res = await fetch("/api/shipping", {
       method: "POST",
@@ -3847,6 +3862,7 @@ async function fetchShippingQuote(){
     });
     const data = await res.json();
     shopRelockIf_(res, data);
+    wanted = shippingChosen_();   // as it is now: they may have chosen another while the rates were fetched
     if(data.status === "ok"){
       shippingQuotedZip = reqZip;
       shippingManual = !!data.manualShipping;
@@ -3854,22 +3870,21 @@ async function fetchShippingQuote(){
       // customer can still switch back to pickup or another option.
       shippingManualPicked = shippingManual;
       shippingRates = data.rates || [];
-      shippingQuote = null; // clear selection whenever rates refresh
-      // If the previously selected carrier is no longer in the returned set,
-      // fall back to local delivery so there's never a stale/hidden selection.
-      if(!shippingManual && shippingQuote !== null){
-        const stillPresent = shippingRates.find(
-          r => r.provider === shippingQuote.provider && r.service === shippingQuote.service
-        );
-        if(!stillPresent) shippingQuote = null;
-      }
+      // The service chosen before keeps its place, at its new price (each rate's signed quote is for this cart and
+      // ZIP, so the old one can't be kept). Not offered any more: the customer is told and chooses again.
+      const same = !shippingManual && wanted && shippingRates.find(r => r.provider === wanted.provider && r.service === wanted.service);
+      const was = shippingQuote;
+      shippingQuote = same || null;
+      shippingLost = wanted && !same && !shippingManual ? wanted : null;
+      if(shippingLost) showToast("The shipping you chose isn't available for this cart now. Please choose delivery again.", true);
+      else if(same && was && was.amount !== same.amount) announceStatus("Shipping is now $" + same.amount.toFixed(2) + ".");
     }else{
-      shippingRates = [];
+      shippingRates = []; shippingQuote = null; shippingLost = wanted;
       shippingManual = false; shippingManualPicked = false;
       showToast(isUS_() ? "Could not get shipping rates — check the ZIP and try again." : (data.message || "Could not get shipping rates."), true);
     }
   }catch(e){
-    shippingRates = [];
+    shippingRates = []; shippingQuote = null; shippingLost = wanted;
     shippingManual = false; shippingManualPicked = false;
     showToast("Could not reach the shipping service.", true);
   }
@@ -4583,16 +4598,24 @@ async function placeOrder(orgId){
   // collect their full address before submission so the admin knows where to ship.
   let shippingAddress = null;
   let orderShippingCost = 0;
-  const delivery = currentDelivery_(currentOrg);
+  let delivery = currentDelivery_(currentOrg);
   { const why = meetingNeeded_(currentOrg); if(why){ checkoutError_(why); return; } }
   if(delivery.kind === "none"){
     // The shop only ships (no pickup, no options of its own) and no rate is chosen yet.
-    checkoutError_(offersShipping_(currentOrg) ? `Enter your ${isUS_() ? "ZIP" : "postal code"} under Delivery and choose a shipping rate.` : "Please choose a delivery option.", "shippingZipInput");
+    checkoutError_(shippingLost ? "The shipping you chose isn't available for this cart now. Please choose delivery again."
+      : offersShipping_(currentOrg) ? `Enter your ${isUS_() ? "ZIP" : "postal code"} under Delivery and choose a shipping rate.` : "Please choose a delivery option.", "shippingZipInput");
     return;
   }
   if(delivery.kind === "quote" || delivery.kind === "manual"){
     shippingAddress = await collectShippingAddress(delivery.kind === "quote" ? (shippingQuotedZip || shippingZip) : "");
     if(!shippingAddress) return; // user cancelled the address modal
+    // Rates asked for just before the address box opened may have come in meanwhile: another price, or none.
+    const now = currentDelivery_(currentOrg);
+    if(now.kind !== delivery.kind || now.label !== delivery.label || now.fee !== delivery.fee){
+      checkoutError_("The shipping for your order just changed. Check it under Delivery, then press Place order again.");
+      return;
+    }
+    delivery = now;
   }
   orderShippingCost = delivery.fee;
   const manualNow = delivery.kind === "manual";

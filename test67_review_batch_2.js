@@ -112,7 +112,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     const rj = JSON.parse(await res.text());
     console.log("the 6 AM run sends for problems even with nothing else new:", rj.sent === true && mail.length === 1);
     console.log("…and clears them once sent:", (await L.getSystemIssues(d1)) === null);
-    console.log("Communications shows them too:", /Problems since the last roll-up/.test(adminJs) && /issues: issues \|\| \[\]/.test(read("functions/api/orders.js")));
+    console.log("Communications shows them too:", /Problems since the last roll-up/.test(adminJs) && /const issuesFor_ = \(issues \|\| \[\]\)[\s\S]{0,400}issues: issuesFor_/.test(read("functions/api/orders.js")));
 
     console.log("\n=== P2: the Orders page loads only its date window ===");
     const mk = async (id, placedAt) => L.insertOrder(d1, { orderId: id, orgId: "prime", customerName: "C", contact: "c@x.com", placedAt },

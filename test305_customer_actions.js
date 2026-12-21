@@ -165,8 +165,8 @@ const ordersJs = read("functions/api/orders.js");
       custRow(victim).mergedIntoId === null && auditRows("customer.merged").length === 0);
     r = await call({ action: "listCustomers", q: "Refused" }, prod);
     const g = await call({ action: "getCustomer", id: patId }, prod);
-    ok("Production reads the list and a customer, with the orders' money as the Orders page shows it", r.status === 200 && r.body.customers.length === 1 && g.status === 200 &&
-      g.body.orders[0].total === 20 && g.body.orders[0].balanceDue === 20 && g.body.orders[0].paidAmount === 0 && g.body.totals.totalSpent === 20 && g.body.totals.balanceDue === 20);
+    ok("Production reads the list and a customer, without the orders' money, as on the Orders page (test550)", r.status === 200 && r.body.customers.length === 1 && g.status === 200 &&
+      g.body.orders[0].orderId === "O-1" && !["total", "balanceDue", "paidAmount"].some(k => k in g.body.orders[0]) && same(g.body.totals, { orderCount: 1 }));
     r = await call({ action: "saveCustomer", id: victim, name: "Renamed Example" }, staff);
     ok("Back office changes a customer", r.status === 200 && custRow(victim).name === "Renamed Example");
     r = await logged({ action: "mergeCustomers", fromId: victim, intoId: other }, manager);

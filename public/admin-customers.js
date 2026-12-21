@@ -296,8 +296,8 @@
             <td>${[o.voided ? `<span class="cust-tag cust-tag-warn">Voided</span>` : "", o.isTest ? `<span class="cust-tag">Test</span>` : "", o.completed ? `<span class="cust-tag">Completed</span>` : "",
               canReorder && !o.voided ? `<button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" data-cust-reorder="${i}" data-need="orders.details:edit" title="Start a new Local sale with this order's items">Reorder</button>` : ""].join(" ")}</td>
           </tr>`).join("")}</tbody></table></div>
-          ${orders.length >= ORDERS_SHOWN_MAX ? `<div class="cust-note">The ${ORDERS_SHOWN_MAX} most recent orders are listed. The totals above count every order.</div>` : ""}
-          ${orders.some(o => o.voided || o.isTest) ? `<div class="cust-note">Voided and test orders are listed but not counted in the totals.</div>` : ""}`
+          ${orders.length >= ORDERS_SHOWN_MAX ? `<div class="cust-note">The ${ORDERS_SHOWN_MAX} most recent orders are listed. The ${showMoney ? "totals above count" : "number above counts"} every order.</div>` : ""}
+          ${orders.some(o => o.voided || o.isTest) ? `<div class="cust-note">Voided and test orders are listed but not counted in the ${showMoney ? "totals" : "number of orders"}.</div>` : ""}`
           : `<div class="cust-note">No orders yet.</div>`}
         ${quotes == null ? "" : `<div class="cust-h-row"><h3 class="cust-h">Quotes</h3>
           ${c.archived ? "" : `<button type="button" class="admin-btn admin-btn-secondary" id="custNewQuote" data-need="${QUOTES_FN}:edit">New quote for this customer</button>`}</div>

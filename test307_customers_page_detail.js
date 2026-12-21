@@ -334,7 +334,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("…and New sale, as it can record a sale", lvl("staff", "orders.details") !== "read" && lvl("staff", "orders.details") !== "none" && shown("#custNewSale"));
   asRoles("production");
   await open(A);
-  ok("Production (Read) still sees the customer, the totals and the orders", q(".cust-name").textContent === "Pat Example" && tiles().length === 3 && orderRows().length === 5);
+  ok("Production (Read) still sees the customer, how many orders and the orders, without their money (test551)", q(".cust-name").textContent === "Pat Example" && tiles().length === 1 && !/\$/.test(q("#custPage").textContent) && orderRows().length === 5);
   ok("…every field is read-only, the exemption (and Net 30 terms) included", qa("#custForm input, #custForm textarea").length === 15 && qa("#custForm input, #custForm textarea").every(f => f.disabled));
   ok("…and it is offered neither Save, Archive nor Merge", off("#custSave") && off("#custArchive") && off("#custMerge"));
   ok("…New sale only if the role may record one (Production may not)", lvl("production", "orders.details") === "read" ? off("#custNewSale") : shown("#custNewSale"));

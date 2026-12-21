@@ -1435,6 +1435,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (Array.isArray(o.items)) out.items = o.items.map(it => { const c = { ...it }; for (const k of LINE_MONEY_FIELDS_) delete c[k]; return c; });
     return out;
   }
+  // One customer's orders and totals (getCustomer) by the same rule: without orders.payments Read, which orders and how
+  // many, and no amounts.
+  const customerMoneyFor_ = ({ orders, totals }) => can_("orders.payments", "read") ? { orders, totals }
+    : { orders: orders.map(({ total, paidAmount, balanceDue, ...o }) => o), totals: { orderCount: totals.orderCount } };
   // An order's payments as a payment action sends them back (add, refund, void, a date or account change): the same
   // rule as orderCostsFor_ — without costs.view, no processor fee on any of them.
   const paymentsFor_ = (payments) => !Array.isArray(payments) || seesPricing_() ? payments : payments.map(({ fee, ...p }) => p);
@@ -4716,9 +4720,8 @@ async function handleOrdersPost_(context, listBefore = null) {
   }
 
   // ---- getCustomer — one customer, their orders (every shop's) and what they come to ----
-  // The orders' totals, payments and balances go to every role that may open Customers, as the Orders page shows
-  // them to every role that may open it (orderCostsFor_ leaves out only cost of goods and processor fees, and
-  // neither is in this answer).
+  // The orders' totals, payments and balances follow the Orders page's rule: only for a role with orders.payments Read
+  // (customerMoneyFor_).
   if (body.action === "getCustomer") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
@@ -4733,7 +4736,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       catch (e) { marketing = { optedOut: false }; }
       let defaultDays = 30;   // as listCustomers: the "Net N" tag's days for a customer with none of their own
       try { defaultDays = (await getTerms(env.DB)).defaultDays; } catch (_) { /* the usual 30 */ }
-      return jsonResponse({ status: "ok", customer: got.customer, orders: got.orders, totals: got.totals, marketing, defaultDays });
+      return jsonResponse({ status: "ok", customer: got.customer, ...customerMoneyFor_(got), marketing, defaultDays });
     });
   }
 
@@ -5441,7 +5444,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // ---- getOrderForReorder — a past order as the Local sale window's starting point (phase 6) ----
   // Needs orders.details Edit (ACTION_PERM): it reads the order to start a Local sale, which is Edit's (createLocalSale). Cancelled lines, gift card lines and fee lines are left out (db.js orderForReorder_); the lines
   // carry what they cost then (`priceThen`) so the window can say which prices changed. The customer's record is only
-  // named for a role that may pick a customer for a sale.
+  // named for a role that may pick a customer for a sale, and those old prices only sent to one with orders.payments Read.
   if (body.action === "getOrderForReorder") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
@@ -5453,6 +5456,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Every line cancelled (or only gift cards and fees): there is nothing to copy, so no empty sale is opened.
     if (!Array.isArray(got.lines) || !got.lines.length) return jsonResponse({ status: "error", message: "Nothing on this order can be reordered." }, 409);
     const reorder = can_("customers.records", "read") ? got : (({ customerId, ...rest }) => rest)(got);
+    if (!can_("orders.payments", "read")) reorder.lines = reorder.lines.map(({ priceThen, customUnitPrice, ...l }) => l);
     return jsonResponse({ status: "ok", ...reorder, reorder });
   }
 

@@ -295,6 +295,7 @@ test("Production signs in and lands on its board: four columns, due lanes on Chi
   expect(list.items[0]).not.toHaveProperty("unitPrice");
   // …while the owner's list shows the money.
   const ownerPage = await as("owner");
+  await ownerPage.clock.install({ time: NOW });   // the list opens on the last 30 days, and these orders are dated
   await openAdmin(ownerPage, "orders/" + D.shop.orgId);
   await expect(ownerPage.locator(`tr[data-order="${D.D}"]`).first()).toContainText("$20.00");
 });

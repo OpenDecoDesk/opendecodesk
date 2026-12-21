@@ -328,6 +328,10 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
   **voided** — kept, marked, and left out of every total.
 - **A closed month is locked.** Once a month is closed, the admin can't make a change that would
   alter that month's numbers.
+- **Only an order cleared to start holds stock.** `stockHeldSql_` in `db.js` is the one rule for what
+  counts as set aside: the order is cleared (`workClearedSql_`), or staff set stock aside for it
+  (`useBlanksFromStock`), or its pieces are pulled. Whatever clears an order runs `stockOnClearing_`'s
+  statements in the same batch, so finished pieces are taken then, once, and only while they're free.
 - **Stock changes are movements.** The quantity on hand is the sum of a blank's movements; the
   count stored on the blank is a cache of that sum.
 - **One customer per email.** Placing an order (`insertOrder` in `db.js`) links it to the customer

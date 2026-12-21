@@ -111,6 +111,7 @@ const quietly = async (fn) => { const err = console.error; console.error = () =>
   got = await order(o.orderId);
   ok("…the order adds its lines up: fundraiserRaised $3.00", got.fundraiserRaised === 3);
   o = await shop([{ productId: "mug", qty: 4 }]);
+  await admin({ action: "markPaidManual", orderId: o.orderId });   // stock is taken once the order is paid
   ok("a storefront line filled from finished stock raises like any other: 4 mugs ($40, tax included) raise $3.64",
     o.status === 200 && q1("SELECT fromStock FROM order_items WHERE orderId = ?", o.orderId).fromStock === 1 && raisedRows(o.orderId) === "mug:364");
   d1._raw.exec("UPDATE orgs SET taxExempt = 1 WHERE orgId = 'acme'");

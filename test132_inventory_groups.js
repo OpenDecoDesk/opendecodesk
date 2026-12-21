@@ -123,10 +123,11 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   const shopOrder = (orderId, items) => call({ orderId, orgId: "club", customerName: "Cust", contact: "c@x.com", paymentMethod: "Venmo", deliveryOptionId: "pickup", items }, { host: "club" });
   r = await shopOrder("S-1", [{ productId: "tee", size: "M", qty: 2 }]);
   let o = await lib.getOrderById(d1, "S-1");
-  ok("it's filled from stock when placed", r.status === 200 && o.items[0].fromStock === true && o.allFromStock === true);
-  ok("…the shop's badge now shows 5 available (7 on hand, 2 set aside)", (await avail("tee", "M")) === 5 && rts("tee", "M").quantity === 7);
+  ok("placed and not paid yet, it holds no stock: all 7 are still available", r.status === 200 && !o.items[0].fromStock && (await avail("tee", "M")) === 7);
   await lib.settleOrderBalance(d1, "S-1", "paid");
   o = await lib.getOrderById(d1, "S-1");
+  ok("it's filled from stock when it's paid", o.items[0].fromStock === true && o.allFromStock === true);
+  ok("…the shop's badge now shows 5 available (7 on hand, 2 set aside)", (await avail("tee", "M")) === 5 && rts("tee", "M").quantity === 7);
   ok("…it skips the blank, digitizing and approval steps: it can be marked made as soon as it's paid", o.needsBlanks === false && o.needsDigitizing === false && o.needsDesignApproval === false && lib.stagePrereqError(o, "manufactured") === "");
   ok("…it's not on Run order, Blanks to order or the blanks set aside", !(await lib.getProductionQueue(d1)).some(j => j.orderId === "S-1") &&
     !(await lib.getBlanksToOrder(d1)).suppliers.some(sp => sp.rows.some(x => x.orders.includes("S-1"))) && !(await lib.getBlankReservations(d1))[`${gildan}|Navy|M`]);
@@ -140,6 +141,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
 
   console.log("\n=== A mixed order, the last piece, cancels and voids ===");
   r = await shopOrder("S-2", [{ productId: "tee", size: "M", qty: 1 }, { productId: "tee", size: "S", qty: 3 }]);
+  await lib.settleOrderBalance(d1, "S-2", "paid");
   o = await lib.getOrderById(d1, "S-2");
   const mLine = o.items.find(i => i.size === "M"), sLine = o.items.find(i => i.size === "S");
   ok("in a mixed order only the stocked line is from stock (S has 2, the order wants 3)", mLine.fromStock && !sLine.fromStock && !o.allFromStock && o.needsBlanks === true);
@@ -148,6 +150,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   ok("finishing the made line on Run order pulls the stock line and completes the order", !!o.manufacturedAt && rts("tee", "M").quantity === 4 && o.items.find(i => i.size === "M").cogs === 4);
   await call({ action: "setReadyToShipQty", productId: "tee", size: "M", quantity: 1 });
   const race = await Promise.all([shopOrder("R-1", [{ productId: "tee", size: "M", qty: 1 }]), shopOrder("R-2", [{ productId: "tee", size: "M", qty: 1 }])]);
+  await Promise.all(["R-1", "R-2"].map(id => lib.settleOrderBalance(d1, id, "paid")));
   const got = [(await lib.getOrderById(d1, "R-1")).items[0].fromStock, (await lib.getOrderById(d1, "R-2")).items[0].fromStock];
   ok("two orders for the last piece: only one gets it, the other is made as usual", race.every(x => x.status === 200) && got.filter(Boolean).length === 1 && (await avail("tee", "M")) === 0);
   const holder = got[0] ? "R-1" : "R-2";
@@ -155,6 +158,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   ok("cancelling a line before it's pulled releases the piece", (await avail("tee", "M")) === 1);
   await call({ action: "setReadyToShipQty", productId: "tee", size: "M", quantity: 5 });
   await shopOrder("V-1", [{ productId: "tee", size: "M", qty: 2 }]);
+  await lib.settleOrderBalance(d1, "V-1", "paid");
   await lib.setFulfillmentStage(d1, "V-1", "manufactured");
   ok("(V-1 pulled: 5 → 3)", rts("tee", "M").quantity === 3);
   await lib.voidOrder(d1, "V-1", "customer changed their mind");
@@ -163,6 +167,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   await lib.voidOrder(d1, "V-1", "again");
   ok("…only once", rts("tee", "M").quantity === 5);
   await shopOrder("V-2", [{ productId: "tee", size: "M", qty: 1 }]);
+  await lib.settleOrderBalance(d1, "V-2", "paid");
   await lib.setFulfillmentStage(d1, "V-2", "manufactured");
   d1._raw.run("UPDATE orders SET shippedAt='2026-10-10T00:00:00Z' WHERE orderId='V-2'");
   await lib.voidOrder(d1, "V-2", "lost in the mail");
@@ -260,7 +265,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   // Versions of a product (migrations/0059): each version is its own product, with its own stock.
   r = await call({ action: "createProductVersion", productId: "cap", newProductId: "cap-v2", label: "Classic", newLabel: "Trucker" }, { role: "staff" });
   const place = (orderId, it) => lib.insertOrder(d1, { orderId, orgId: "club", customerName: "Cust", contact: "c@x.com", paymentMethod: "Venmo", placedAt: new Date().toISOString() },
-    [Object.assign({ name: "x", type: "cap", qty: 1, unitPrice: 22 }, it)], { fillFromStock: true });
+    [Object.assign({ name: "x", type: "cap", qty: 1, unitPrice: 22 }, it)], { fillFromStock: true }).then(() => lib.settleOrderBalance(d1, orderId, "paid"));
   await place("VS-1", { productId: "cap-v2", size: "" });
   await place("VS-2", { productId: "cap", size: "" });
   ok("a version of a product never takes the other version's stock", r.status === 200 && !(await lib.getOrderById(d1, "VS-1")).items[0].fromStock &&

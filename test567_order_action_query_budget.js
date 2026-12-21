@@ -38,6 +38,21 @@ const { budgetShop, MAX_CART, BUDGET } = require("./testlib/budget-shop.js");
   const [voided, sent, edited, imported] = await S.placed(4, MAX_CART);
   await act("an order of 20 lines voided", { action: "voidOrder", orderId: voided, reason: "Never paid", confirm: await S.confirm("void:" + voided) });
   ok("…is void", count("orders WHERE voidedAt IS NOT NULL AND orderId = ?", voided) === 1);
+  const old = await S.placed(20, 3);
+  d1._raw.exec("UPDATE orders SET placedAt = '2026-01-15T12:00:00.000Z' WHERE " + inList(old));
+  const page = d1.prepare("INSERT INTO checkout_sessions (orderId, sessionId, createdAt, expiresAt) VALUES (?, ?, 't', '2999-01-01T00:00:00.000Z')");
+  for (const id of old) await page.bind(id, "cs_" + id).run();
+  let more = old, turns = 0;
+  while (more.length && turns++ < 9) {
+    const from = S.stripe.length, v = await act(`${more.length} old unpaid orders voided together, each with a card page open`, { action: "bulkVoidOrders", orderIds: more, reason: "Never paid", confirm: await S.confirm("void-unpaid") });
+    ok(`…with its ${S.stripe.length - from} calls to Stripe, under the 50 a request may make`, v.trips + S.stripe.length - from < 50);
+    more = v.body.left || [];
+  }
+  ok("…as many as fit, the rest named and sent again until all are void", turns > 1 && count("orders WHERE voidedAt IS NOT NULL AND " + inList(old)) === 20);
+  await act("the list of them", { action: "getStaleUnpaidOrders" });
+  const [aside] = await S.placed(1, MAX_CART);
+  await act("stock set aside for an unpaid order of 20 lines", { action: "useBlanksFromStock", orderId: aside });
+  ok("…finished pieces for some, blanks for the rest", count("order_items WHERE blankReceivedAt IS NOT NULL AND orderId = ?", aside) === MAX_CART && count("order_items WHERE fromStock = 1 AND orderId = ?", aside) > 0);
   await act("its invoice emailed", { action: "sendInvoice", orderId: sent });
   await act("20 design approvals emailed", { action: "sendDesignVerification", orderIds: (await S.placed(18, 1)).concat(sent, edited), message: "Please check" });
   await act("an order brought up to date with the catalog", { action: "refreshOrderFromCatalog", orderId: sent });
@@ -73,6 +88,13 @@ const { budgetShop, MAX_CART, BUDGET } = require("./testlib/budget-shop.js");
     made += r.body.created; todo = r.body.left ? todo.slice(-r.body.left) : [];
   }
   ok("…as many as fit, the rest sent again: each is made once", made === 3 && times > 1 && count("orders WHERE source = 'csv' AND shippedAt IS NOT NULL AND paid = 1") === 3);
+  d1._raw.exec("UPDATE ready_to_ship SET quantity = quantity + 40");
+  todo = orders(3, 20).map(o => ({ ...o, order: "N" + o.order, lines: o.lines.map(l => ({ ...l, order: "N" + l.order, sku: "p0", size: "M", shipped: "" })) })); times = 0;
+  while (todo.length && times++ < 9) {
+    r = await act(`${todo.length} orders to import, paid and not shipped yet`, { action: "importOrders", rows: todo });
+    todo = r.body.left ? todo.slice(-r.body.left) : [];
+  }
+  ok("…paid as they come in, so their lines are taken from stock", count("order_items i JOIN orders o ON o.orderId = i.orderId WHERE o.source = 'csv' AND o.shippedAt IS NULL AND i.fromStock = 1") > 0);
   S.env.WORKERS_PLAN = "paid";
   r = await S.admin({ org: "club", action: "importOrders", rows: orders(10, 2) });
   ok("on the paid plan ten go in one request", r.body.created === 10 && !r.body.left);

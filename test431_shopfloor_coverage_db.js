@@ -171,7 +171,7 @@ const nowish = (iso, before, after) => typeof iso === "string" && /^\d{4}-\d{2}-
       INSERT INTO blanks (id, name, createdAt, updatedAt) VALUES (1,'Example cap blank','${T}','${T}');
       INSERT INTO blank_sizes (blankId, color, size, quantity) VALUES (1,'','OS',20);
       INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES ('club','cap','','OS',1,'','OS');
-      INSERT INTO orders (orderId, orgId, customerName, contact, placedAt, paid) VALUES ('CLUB-1','club','Example Club','pat@example.com','2026-11-02T12:00:00Z',0);
+      INSERT INTO orders (orderId, orgId, customerName, contact, placedAt, paid) VALUES ('CLUB-1','club','Example Club','pat@example.com','2026-11-02T12:00:00Z',1);
       INSERT INTO order_items (id, orderId, orgId, productId, name, type, size, qty, manufacturedQty, configJson) VALUES (1,'CLUB-1','club','cap','Club cap','Cap','OS',8,0,'');`);
     const est = (db, items) => L.getShipEstimateInputs(db, "club", items);
     ok("the real answer: a cap of 4,000 stitches; 20 on hand less 8 for an open order leaves 12",

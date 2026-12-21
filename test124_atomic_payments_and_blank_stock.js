@@ -73,7 +73,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   await mk("A-4", [[1, 20]]);
   const realBatch = d1.batch.bind(d1);
   const src = lib.addOrderPayment.toString();
-  ok("the row and the flag go to the database in a single batch (no write between them)", /const results = await db\.batch\(stmts\);/.test(src) && !/await refreshPaidStatus/.test(src) && /stmts\.push\(await paidRefreshStmt_\(db, orderId\)\);/.test(src));
+  ok("the row and the flag go to the database in a single batch (no write between them)", /const results = await db\.batch\(stmts\);/.test(src) && !/await refreshPaidStatus/.test(src) && /stmts\.push\(\.\.\.\(opts\.collect \? \[await paidRefreshStmt_\(db, orderId\)\] : await paidRefreshStmts_\(db, orderId\)\)\);/.test(src));
   d1.batch = async (stmts) => { throw new Error("D1 unavailable"); };
   let threw = false; try { await lib.addOrderPayment(d1, "A-4", 20, "Stripe", "pi_4"); } catch (e) { threw = true; }
   d1.batch = realBatch;
@@ -84,7 +84,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   await mk("A-6", [[1, 20]], { shippingCost: 6 });
   await lib.addOrderPayment(d1, "A-6", 20, "goods", "pi_6");
   await lib.addShippingPayment(d1, "A-6", 6, "Shipping payment", "pi_6s", 40);
-  ok("a shipping payment that completes the balance marks the order paid in its own batch", flag("A-6").paid === 1 && /paidRefreshStmt_\(db, orderId\),/.test(lib.addShippingPayment.toString()));
+  ok("a shipping payment that completes the balance marks the order paid in its own batch", flag("A-6").paid === 1 && /\.\.\.\(await paidRefreshStmts_\(db, orderId\)\)/.test(lib.addShippingPayment.toString()));
 
   console.log("\n=== Saving the blank form ===");
   const blankId = (await lib.createBlank(d1, { name: "Polo", productType: "shirt", colors: [{ color: "Navy", images: [], sizes: [{ size: "M", purchasePrice: 6, quantity: 10 }, { size: "L", purchasePrice: 6, quantity: 10 }] }] })).id;

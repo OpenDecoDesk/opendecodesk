@@ -209,7 +209,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("no open orders: \"No open orders — everything is completed.\"", /No open orders — everything is completed\./.test(dash().textContent));
   w._dashFilter = "shippedAt"; w._dashOrders = [{ orgId: "acme", orgName: "Example Club", orderId: "Z1", placedAt: daysAgo(2), items: [], paid: true, balanceDue: 0, effectiveTotal: 5 }]; w._dashMore = 1;
   w.drawOpenOrdersDashboard_();
-  ok("a filter no order has any more falls back to All; and a cut list says only the oldest were loaded", /All \(1\)/.test(dash().textContent) && dashRows() === "Z1" && /only the oldest 1 open orders were loaded/.test(dash().textContent));
+  ok("a filter no order has any more falls back to All; and a cut list says so", /All \(1\)/.test(dash().textContent) && dashRows() === "Z1" && /only 1 open orders were loaded; the oldest unpaid ones are left out/.test(dash().textContent));
   panel.remove();
 
   console.log("\n=== A design version's stitch count (setVersionStitches_) ===");

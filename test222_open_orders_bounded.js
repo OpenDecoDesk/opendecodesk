@@ -64,7 +64,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
     light.every((s, i) => s.stage === lib.homeOrderStage(full[i])) && light.find(s => s.orderId === "NOBLANK1").stage === "run" && light.find(s => s.orderId === "DIGI1").stage === "ship");
   const dash = await lib.getDashboard(d1, { today: daysAgo(0).slice(0, 10), blocks: ["orders"], fresh: true });
   ok("Home's tiles count them", dash.open === 11 && dash.stages.new === 1 && dash.stages.qa === 3 && dash.stages.run === 2 && dash.stages.ship === 2 && dash.onTheWay === 1);
-  ok("getOpenOrders takes a limit: the oldest that many", (await lib.getOpenOrders(d1, { limit: 2 })).map(o => o.orderId).join(",") === "NEW1,PAID1");
+  ok("getOpenOrders takes a limit: that many, the oldest of those cleared for work before any unpaid one", (await lib.getOpenOrders(d1, { limit: 2 })).map(o => o.orderId).join(",") === "PAID1,BLK1");
 
   console.log("\n=== getOpenOrders: one step, a limit ===");
   const call = async (fn, body) => {
@@ -80,7 +80,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   r = await call(apiSmall, { action: "getOpenOrders", stage: "qa" });
   ok("past the limit: the oldest that many, the full count, and more", r.body.orders.map(o => o.orderId).join(",") === "QA1,QA2" && r.body.count === 3 && r.body.more === true && r.body.max === 2);
   r = await call(apiSmall, { action: "getOpenOrders" });
-  ok("no step: every open order up to the limit, the oldest, and more", r.body.orders.map(o => o.orderId).join(",") === "NEW1,PAID1" && r.body.more === true);
+  ok("no step: every open order up to the limit, an old unpaid one left out first, and more", r.body.orders.map(o => o.orderId).join(",") === "PAID1,BLK1" && r.body.more === true);
   r = await call(api, { action: "getOpenOrders" });
   ok("…under the limit, all of them and more is false", r.body.orders.length === 11 && r.body.more === false);
 

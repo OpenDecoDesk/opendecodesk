@@ -632,7 +632,8 @@ async function readSession_(env, token){
 // over the user, this session, the step and that expiry. The endpoint doing the step takes only a proof that checks,
 // so a borrowed session can't skip the question by calling the API itself. Good for 5 minutes, for that one step.
 const CONFIRM_PROOF_TTL_SECONDS = 5 * 60;
-export const CONFIRM_FOR_RE = /^void:[A-Za-z0-9._-]{1,64}$/;
+// "void-unpaid": voiding several long-unpaid orders together (orders.js bulkVoidOrders), one proof for the lot.
+export const CONFIRM_FOR_RE = /^(void:[A-Za-z0-9._-]{1,64}|void-unpaid)$/;
 function confirmMac_(env, userId, tokenHash, purpose, exp){
   return hmacHex_(env.PROXY_ADMIN_PASSPHRASE, "confirm-v1:" + userId + "|" + tokenHash + "|" + purpose + "|" + exp);
 }

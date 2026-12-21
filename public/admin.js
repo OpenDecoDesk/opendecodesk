@@ -2045,6 +2045,7 @@ const DASH_STATUSES_ = [
 function dashOrderStatus_(o){
   // Downloads only (migrations/0086): no stages — once it's paid, it's ready to complete.
   if (o.digitalOnly) return o.paid ? "digitalPaid" : "unpaid";
+  if (!workCleared_(o) && o.blankVendor === "In stock" && !o.manufacturedAt) return "unpaid";   // stock set aside for it, nothing more
   for (let i = DASH_STATUSES_.length - 1; i >= 3; i--) if (o[DASH_STATUSES_[i][0]]) return DASH_STATUSES_[i][0];
   return workCleared_(o) ? "notStarted" : "unpaid";   // pay on delivery (migrations/0105) goes on like a paid one
 }
@@ -2113,7 +2114,7 @@ function drawOpenOrdersDashboard_(){
     <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th class="admin-th">Placed</th><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th><th class="admin-th" style="text-align:right;">Total</th><th class="admin-th" style="text-align:right;">Balance due</th><th class="admin-th">Status</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-    <div style="${sub}margin-top:6px;">Oldest first${window._dashMore ? ` — only the oldest ${window._dashMore} open orders were loaded` : ""}. Click an order to open it in its shop's orders list.</div>`;
+    <div style="${sub}margin-top:6px;">Oldest first${window._dashMore ? ` — only ${window._dashMore} open orders were loaded; the oldest unpaid ones are left out` : ""}. Click an order to open it in its shop's orders list.</div>`;
   el.querySelectorAll(".dash-chip").forEach(b => b.onclick = () => { window._dashFilter = b.dataset.status; drawOpenOrdersDashboard_(); });
   el.querySelectorAll(".dash-row").forEach(tr => tr.onclick = () => openOrderFromDashboard_(tr.dataset.org, tr.dataset.order, tr.dataset.placed));
 }
@@ -2219,7 +2220,8 @@ async function renderHome(app){
       ${shown.includes("orders") ? `<div data-home-block="orders">
       <h3 class="home-h">Orders</h3>
       <div id="homeStages" class="home-tiles">${HOME_STAGES_.map(s => homeTileHtml_(s)).join("")}</div>
-      <div id="homeStagesNote" role="status" class="home-note"></div></div>` : ""}
+      <div id="homeStagesNote" role="status" class="home-note"></div>
+      <div id="homeUnpaidOld" class="home-flag" hidden></div></div>` : ""}
       ${shown.some(k => k !== "orders") ? `<div id="homeMoney"></div>` : ""}
     </div>`;
   document.getElementById("homeCog").onclick = () => homeLayoutModal_(app);
@@ -2296,6 +2298,12 @@ async function loadHome_(fresh){
   if (newHint) newHint.textContent = HOME_STAGES_[0].hint + (poCheck ? ` · ${poCheck} PO${poCheck === 1 ? "" : "s"} to check` : "");
   const open = Number(d.open) || 0;
   if (document.getElementById("homeStagesNote")) document.getElementById("homeStagesNote").textContent = `${open} open order${open === 1 ? "" : "s"}` + (d.onTheWay ? ` · ${d.onTheWay} shipped and on the way` : "");
+  // Orders still unpaid a week after they were placed: only sent to a role that may void them.
+  const flag = document.getElementById("homeUnpaidOld"), old = d.unpaidOld || {}, n = Number(old.count) || 0;
+  if (flag) {
+    flag.hidden = !n;
+    flag.innerHTML = n ? `<span>${n} order${n === 1 ? " has" : "s have"} been unpaid for more than ${Number(old.days) || 7} days.</span> <a href="#home/unpaid">See ${n === 1 ? "it" : "them"} or void ${n === 1 ? "it" : "them"} →</a>` : "";
+  }
   if (document.getElementById("homeMoney")) drawHomeMoney_(d);
 }
 
@@ -2544,6 +2552,7 @@ function homeUnpaidPos_(p){
 
 // #home/<stage>: the open orders waiting on that step, every shop, oldest first. A row opens the order in its shop.
 async function renderHomeStage(app, key){
+  if (key === "unpaid" && adminCan_("orders.details", "full")) return renderHomeUnpaid_(app);
   const st = HOME_STAGES_.find(s => s.key === key);
   if (!st) { renderHome(app); return; }
   adminSetHash("home/" + key);
@@ -2562,7 +2571,7 @@ async function renderHomeStage(app, key){
   const el = document.getElementById("homeStageBody");
   let orders, data;
   // Live, not the hour-old counts: this is the list to work from. The server picks this step's orders (`count` of
-  // them in all) and sends the oldest of them, up to its limit (`more`).
+  // them in all) and sends them up to its limit (`more`): the oldest, or for unpaid ones the newest.
   try { data = await hoopApi_({ action: "getOpenOrders", stage: key }); orders = (data.orders || []).filter(o => o.homeStage === key); }
   catch (e) { el.textContent = "Couldn't load the orders: " + (e.message || "unknown error"); return; }
   const total = data.count != null ? Number(data.count) : orders.length;
@@ -2591,8 +2600,88 @@ async function renderHomeStage(app, key){
   el.innerHTML = `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th class="admin-th">Placed</th><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th><th class="admin-th" style="text-align:right;">Total</th><th class="admin-th" style="text-align:right;">Balance due</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-    <div style="${sub}margin-top:6px;">${data.more ? `Showing the oldest ${orders.length} of ${total}. ` : ""}Click an order to open it in its shop's orders list.</div>`;
+    <div style="${sub}margin-top:6px;">${data.more ? `Showing the ${key === "new" ? "newest" : "oldest"} ${orders.length} of ${total}. ` : ""}Click an order to open it in its shop's orders list.</div>`;
   el.querySelectorAll(".dash-row").forEach(tr => tr.onclick = () => openOrderFromDashboard_(tr.dataset.org, tr.dataset.order, tr.dataset.placed));
+}
+
+// #home/unpaid: the orders behind Home's flag — unpaid for more than a week, every shop, oldest first — to tick and void
+// together. One with money on it, or already begun, can't be ticked and says why: it is voided on its own. Nothing here
+// is voided without being ticked and confirmed.
+async function renderHomeUnpaid_(app, note){
+  adminSetHash("home/unpaid");
+  document.title = adminTitle_("Unpaid orders");
+  app.innerHTML = `
+    ${adminPageHead_("Unpaid orders", { crumbs: [{ label: "Home", hash: "home" }, { label: "Unpaid orders" }] })}
+    <div class="admin-panel panel-read" style="--org-accent:var(--accent);">
+      <a href="#home" style="font-size:13px;">← Home</a><h2 style="font-size:20px;margin:4px 0 0;">Unpaid orders <span id="unpaidOldCount" style="color:var(--ink-soft);font-weight:400;"></span></h2>
+      <div id="unpaidOldHint" style="font-size:13px;color:var(--ink-soft);margin-bottom:12px;">Placed more than 7 days ago and still not paid · all shops, oldest first. Orders on Net 30 or pay on delivery aren't here.</div>
+      <div id="unpaidOldNote" role="status" style="font-size:13px;white-space:pre-line;margin-bottom:10px;">${escapeHtml(note || "")}</div>
+      <div id="unpaidOldBody" class="admin-summary">Loading&hellip;</div>
+    </div>`;
+  const el = document.getElementById("unpaidOldBody");
+  let data;
+  try { data = await hoopApi_({ action: "getStaleUnpaidOrders" }); }
+  catch (e) { el.textContent = "Couldn't load the orders: " + (e.message || "unknown error"); return; }
+  const orders = data.orders || [], total = Number(data.count) || 0, money = orderMoneyOk_();
+  document.getElementById("unpaidOldCount").textContent = "(" + total + ")";
+  if (!orders.length) { el.innerHTML = `<div style="color:var(--ink-soft);">No orders have been unpaid that long.</div>`; return; }
+  const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;", sub = "color:#666;font-size:12px;";
+  const rows = orders.map(o => {
+    const active = (o.items || []).filter(it => !it.cancelDate);
+    const lines = active.slice(0, 3).map(it => escapeHtml(`${it.qty}× ${it.name}${it.size ? ` (${it.size})` : ""}`)).join("<br>") + (active.length > 3 ? `<br><span style="${sub}">+${active.length - 3} more</span>` : "");
+    const days = Math.floor((Date.now() - new Date(o.placedAt).getTime()) / 86400000);
+    return `<tr data-org="${escapeHtml(o.orgId)}" data-order="${escapeHtml(o.orderId)}" data-placed="${escapeHtml(o.placedAt || "")}">
+      <td style="${td}">${o.cantVoid ? "" : `<input type="checkbox" class="unpaid-pick" value="${escapeHtml(o.orderId)}" aria-label="Select order ${escapeHtml(o.orderId)}, ${escapeHtml(o.customerName || "no name")}" style="width:18px;height:18px;">`}</td>
+      <td style="${td}white-space:nowrap;">${escapeHtml(adminDate_(o.placedAt))}<br><span style="${sub}">${days} days ago</span></td>
+      <td style="${td}font-family:monospace;font-size:12px;">${dashOpenBtn_(o)}</td>
+      <td style="${td}">${escapeHtml(o.orgName)}</td>
+      <td style="${td}">${escapeHtml(o.customerName || "")}${o.net30HeldAt ? " " + net30Tag_(o) : ""}${o.cantVoid ? `<br><span class="unpaid-why" style="${sub}">Can't be ticked: ${escapeHtml(o.cantVoid)}</span>` : ""}</td>
+      <td style="${td}font-size:13px;">${lines}</td>
+      ${money ? `<td style="${td}text-align:right;white-space:nowrap;font-weight:600;">${adminMoney_(Number(o.balanceDue) || 0)}</td>` : ""}
+    </tr>`;
+  }).join("");
+  const can = orders.filter(o => !o.cantVoid).length;
+  el.innerHTML = `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-bottom:10px;">
+      <label style="display:flex;align-items:center;gap:8px;font-size:14px;"><input type="checkbox" id="unpaidOldAll" ${can ? "" : "disabled"} style="width:18px;height:18px;"> Select all ${can}</label>
+      <button type="button" class="admin-btn admin-btn-danger admin-btn-danger-solid" id="unpaidOldVoid" data-need="orders.details:full" disabled>Void selected…</button>
+    </div>
+    <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr><th class="admin-th">Select</th><th class="admin-th">Placed</th><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th>${money ? `<th class="admin-th" style="text-align:right;">Balance due</th>` : ""}</tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    ${data.more ? `<div style="${sub}margin-top:6px;">Showing the oldest ${orders.length} of ${total}. The rest show once these are dealt with.</div>` : ""}`;
+  const picks = [...el.querySelectorAll(".unpaid-pick")], all = document.getElementById("unpaidOldAll"), btn = document.getElementById("unpaidOldVoid");
+  const picked = () => picks.filter(p => p.checked).map(p => p.value);
+  const sync = () => {
+    const n = picked().length;
+    all.checked = n > 0 && n === picks.length; all.indeterminate = n > 0 && n < picks.length;
+    btn.disabled = !n; btn.textContent = n ? `Void ${n} order${n === 1 ? "" : "s"}…` : "Void selected…";
+  };
+  all.onchange = () => { picks.forEach(p => { p.checked = all.checked; }); sync(); };
+  picks.forEach(p => { p.onchange = sync; });
+  el.querySelectorAll(".dash-open").forEach(b => { const tr = b.closest("tr"); b.onclick = () => openOrderFromDashboard_(tr.dataset.org, tr.dataset.order, tr.dataset.placed); });
+  btn.onclick = async () => {
+    const said = await voidUnpaidOrders_(picked(), (t) => { btn.disabled = true; btn.textContent = t; });
+    if (location.hash !== "#home/unpaid" || !document.body.contains(btn)) { if (said) showToast(said.split("\n")[0]); return; }
+    if (said) { await renderHomeUnpaid_(app, said); const n = document.getElementById("unpaidOldNote"); n.tabIndex = -1; n.focus(); }
+    else { sync(); btn.focus(); }
+  };
+}
+// Voids the ticked orders: one question saying how many, the password once, then a group at a time. Answers what
+// happened, in words ("" = nothing was sent).
+async function voidUnpaidOrders_(ids, busy){
+  if (!ids.length) return "";
+  const n = ids.length, many = n === 1 ? "this order" : `these ${n} orders`;
+  const a = await confirmModal_({ title: `⚠ Void ${many}?`,
+    text: `${n} unpaid order${n === 1 ? "" : "s"} will be marked void. This can't be undone. ${n === 1 ? "It stays" : "They stay"} on record but ${n === 1 ? "is" : "are"} left out of every sales, tax and revenue report. The customer${n === 1 ? " isn't" : "s aren't"} emailed.\n\nNext you'll type your password again to confirm. You stay signed in either way.`,
+    reason: "required", reasonLabel: "Reason (required)", defaultReason: "Never paid", reasonMaxLength: 300, confirmLabel: `Void ${n} order${n === 1 ? "" : "s"}`, cancelLabel: "Cancel", danger: true });
+  if (!a.ok) return "";
+  const confirm = await adminConfirmIdentity_(`Confirm it's you to void ${many}`, "void-unpaid");
+  if (!confirm) return "";
+  busy("Voiding…");
+  const r = await postOrdersInGroups_({ action: "bulkVoidOrders", reason: a.reason, confirm }, ids, BULK_STAGE_GROUP_);
+  const voided = r.replies.flatMap(x => x.voided || []), skipped = r.replies.flatMap(x => x.skipped || []);
+  return [`${voided.length} order${voided.length === 1 ? "" : "s"} voided.` + (r.error ? ` It stopped before the end: ${r.error} Select the rest and try again.` : "")]
+    .concat(skipped.map(s => `${s.orderId} was left out: ${s.reason}`)).join("\n");
 }
 
 // Persistent admin header, shown on every admin page once signed in. One line: Orders, then a
@@ -6101,7 +6190,7 @@ const FULFILLMENT_STAGES = [
   // (o.needsDesignApproval). Both flags come from the server (stagePrereqError applies the same rules).
   { stage: "digitizingComplete", label: "Mark digitizing complete",  prereqField: "paid",                 prereqCheck: v => v === true, prereqMet: o => workCleared_(o), prereq2: o => o.needsDigitizing !== false },
   { stage: "designApproved",     label: "Mark design approved",      prereqField: "paid",                 prereqCheck: v => v === true, prereqMet: o => workCleared_(o), prereq2: o => o.needsDesignApproval !== false && (o.needsDigitizing === false || !!o.digitizingCompleteAt) },
-  { stage: "manufactured",       label: "Mark manufactured",         prereqField: "blankReceivedAt",      prereqCheck: v => !!v, prereqMet: o => o.needsBlanks === false ? workCleared_(o) : !!o.blankReceivedAt, prereq2: o => o.needsDesignApproval !== false ? !!o.designApprovedAt : (o.needsDigitizing === false || !!o.digitizingCompleteAt) },
+  { stage: "manufactured",       label: "Mark manufactured",         prereqField: "blankReceivedAt",      prereqCheck: v => !!v, prereqMet: o => o.needsBlanks === false ? workCleared_(o) : !!o.blankReceivedAt && (workCleared_(o) || o.blankVendor !== "In stock"), prereq2: o => o.needsDesignApproval !== false ? !!o.designApprovedAt : (o.needsDigitizing === false || !!o.digitizingCompleteAt) },
   { stage: "qaPacked",           label: "Mark QA and packed",        prereqField: "manufacturedAt",       prereqCheck: v => !!v },
   // A pickup order (o.pickup — db.js isPickupOrder_, migrations/0123): Ready for pickup (emails the customer) instead of
   // Shipped, and Delivered reads "Picked up".
@@ -6262,8 +6351,11 @@ function orderActionList_(org, o, cellOnly){
   // Paid for everything but a rush fee (migrations/0082) counts as paid for the work: the stages go on — and so does
   // an order set to pay on delivery (migrations/0105).
   if(!workCleared_(o)){
+    // An unpaid order holds no stock until staff say so here (db.js useBlanksFromStock).
+    const holdBtn = live && !o.isTest && !o.shippedAt && !o.manufacturedAt && !o.blankOrderedAt && can("orders.stepsEarly", "edit") && o.items.some(it => !it.cancelDate && !it.digital && !it.customerOwned && !it.blankReceivedAt && !it.piecesMade)
+      ? `<button class="admin-btn" ${dataAttrs} data-stage="blanksFromStock" data-need="orders.stepsEarly:edit" data-admin-action="setOrderStage_" title="An unpaid order holds no stock. This sets finished pieces or blanks aside for it now, before it's paid" style="margin-top:4px;">Set aside stock…</button>` : "";
     return list([A(can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Unpaid</span>`, can("orders.payments", "edit") ? "payment" : "status"),
-      A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"),
+      A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"), A(holdBtn, "steps", { cell: "menu" }),
       A(adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
       ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
       A(can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "", "order"),
@@ -32970,14 +33062,16 @@ function showShipmentHistoryModal_(id){
 // the shelf instead of from a supplier — marked ordered and received now; they come out of stock when
 // the order is made. The server checks the stock covers them and says what's short when it doesn't.
 async function useBlanksFromStock_(orgId, orderId){
-  const at = await askWhen_(`Use blanks from stock for order ${orderId}? They're marked received, and come out of stock when the order is made.`, { whenLabel: "When were they taken from stock?" });
+  const o = ((window._ordersCache || {})[orgId] || []).find(x => x.orderId === orderId), unpaid = !!o && !workCleared_(o);
+  const at = await askWhen_(unpaid ? `Set stock aside for order ${orderId}? It isn't paid yet. Finished pieces are used where there are enough, and blanks from stock for the rest. They're held for this order until it's made, cancelled or voided.`
+    : `Use blanks from stock for order ${orderId}? They're marked received, and come out of stock when the order is made.`, { whenLabel: "When were they taken from stock?" });
   if (!at) return false;
   try {
     const d = await hoopApi_({ action: "useBlanksFromStock", org: orgId, orderId, at });
-    const what = (d.lines || []).map(l => `${l.qty} × ${l.blank}${l.color ? " " + l.color : ""}${l.size && l.size !== "OSFA" ? " " + l.size : ""}`).join(", ");
-    showToast(`Blanks from stock: ${what}.`);
+    const what = (d.lines || []).map(l => l.finished ? `${l.qty} × ${l.name}${l.size && l.size !== "OSFA" ? " " + l.size : ""} (finished)` : `${l.qty} × ${l.blank}${l.color ? " " + l.color : ""}${l.size && l.size !== "OSFA" ? " " + l.size : ""}`).join(", ");
+    showToast(`${unpaid ? "Set aside" : "Blanks from stock"}: ${what}.`);
     return true;
-  } catch (e) { showToast("Couldn't take the blanks from stock: " + e.message, true); return false; }
+  } catch (e) { showToast((unpaid ? "Couldn't set stock aside: " : "Couldn't take the blanks from stock: ") + e.message, true); return false; }
 }
 async function paidUnrunUseStock_(btn){
   btn.disabled = true;

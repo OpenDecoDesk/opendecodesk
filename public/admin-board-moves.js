@@ -383,7 +383,9 @@
       if (opts.hopId) {
         const s = simOf(fresh, fo);
         const h = hops().find(x => x.id === opts.hopId);
-        if (!h || !h.ok(s)) { showToast("That step isn't open for order " + orderId + " any more.", true); return; }
+        // ("Set aside stock…" on an unpaid order is the same step, taken from the menu only: a card isn't dragged into it.)
+        const setAside = h && h.id === "blanksFromStock" && !workCleared_(s) && !s.blankOrderedAt;
+        if (!h || !(h.ok(s) || setAside)) { showToast("That step isn't open for order " + orderId + " any more.", true); return; }
         const why = h.why(s) || (!can(h.need) ? "Your role can't " + (VERB[h.id] || "do that") : "");
         if (why) { showToast(why, true); return; }
         const next = Object.assign({}, s); next.items = s.items; h.apply(next);

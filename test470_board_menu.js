@@ -414,7 +414,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   await waitFor(() => card("NEW1"));
   m = await openMore("NEW1");
   const seqNew = itemsOf(m).map(labelOf).join(" | ");
-  ok("a Unpaid order: " + seqNew, seqNew === "Move to | — | Send design proof… | — | Mark as paid | Pay on delivery | Net 30… | + Rush… | 💰 Payments | — | Add tracking… | — | " +
+  ok("a Unpaid order: " + seqNew, seqNew === "Move to | — | Set aside stock… | Send design proof… | — | Mark as paid | Pay on delivery | Net 30… | + Rush… | 💰 Payments | — | Add tracking… | — | " +
     "Send “Order received” | Send invoice… | Invoice PDF | Print job ticket | — | Open in Orders list | Edit items | Dates… | Digitizing… | Unlink customer | Reorder | Choose garment | Copy order # | — | Cancel a line | Void…");
   ok("…the separators are role=separator, never two in a row, none first or last", itemsOf(m)[0].getAttribute("role") === "menuitem" && itemsOf(m).slice(-1)[0].getAttribute("role") === "menuitem" &&
     !/— \| —/.test(seqNew) && m.querySelectorAll("[role=separator].bd-menu-sep").length === 6);
@@ -898,6 +898,15 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   ok("Payment totals: shown with it, not without", /Payment totals/.test(w.renderOrderBreakdown(acmeOrders, [], [])) && !/Payment totals/.test(breakWithout));
   ok("the money rule is orders.payments Read: admin yes, Back office yes, Production no",
     (as("admin"), w.orderMoneyOk_()) && (as("staff"), w.orderMoneyOk_()) && !(as("production"), w.orderMoneyOk_()));
+
+  console.log("\n=== Set aside stock… on an unpaid card ===");
+  as("admin");
+  await go("#orders/board");
+  await waitFor(() => card("NEW1"));
+  w.eval("window.__aside = []; useBlanksFromStock_ = async (g, i) => { window.__aside.push(g + ' ' + i); return false; };");
+  itemsOf(await openMore("NEW1")).find(x => /Set aside stock/.test(x.textContent)).click();
+  await waitFor(() => w.__aside.length);
+  ok("the card's menu runs the same step as the Orders list", w.__aside.join() === "acme NEW1");
   finished = true;
   w.close();
   process.exit();

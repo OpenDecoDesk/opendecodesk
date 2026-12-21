@@ -145,7 +145,7 @@ const BY_FN = {
       "saveOrderItemFile", "saveOrderItemDesign", "createLocalSale", "checkLocalSaleCode", "sendDesignVerification",
       // Reorder (phase 6) reads a past order to start a new Local sale from it: reading the order AND making a sale, so Edit.
       "getOrderForReorder"],
-    full: ["deleteOrderItemFile", "cancelLineItem", "bulkCancelLineItems", "deleteOrder", "voidOrder"] },
+    full: ["deleteOrderItemFile", "cancelLineItem", "bulkCancelLineItems", "deleteOrder", "voidOrder", "getStaleUnpaidOrders", "bulkVoidOrders"] },
   // Customer-supplied garments (phase 7) are checked in where an order's blanks are received: the early steps. A re-count
   // replaces the last one (Edit); undoing a check-in voids its rows, as deleting a blank shipment removes one (Full).
   "orders.stepsEarly": { read: ["getBlankShipments", "listGarmentCheckins"], edit: ["useBlanksFromStock", "addBlankShipment", "updateBlankShipment", "checkBlankShipments", "checkInGarments",

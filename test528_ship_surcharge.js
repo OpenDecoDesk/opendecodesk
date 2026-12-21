@@ -225,7 +225,7 @@ const FEES = { cardPctBps: 290, cardFixedCents: 30, suppliesCents: 0, targetHour
   ok("25 caps the shelf covers: nothing to buy, nothing to make", same(inp.buys, []) && inp.needsBlanks === false && inp.cartJobs.length === 0);
   ok("…so no large order discount", (await shop({ action: "largeOrderDiscount", orgId: "acme", items: [{ productId: "cap", size: "OSFA", qty: 25 }] })).body.cents === 0);
   inp = await M.getShipEstimateInputs(d1, "acme", [{ productId: "cap", size: "OSFA", qty: 300 }, { productId: "cap", size: "OSFA", qty: 300 }]);
-  ok("two lines the shelf can't both fill: the second still buys blanks", inp.buys.length === 1 && inp.buys[0].qty === 300);
+  ok("two lines the shelf can't both fill: the second still buys blanks (all but the 5 on the shelf, which no unpaid order holds)", inp.buys.length === 1 && inp.buys[0].qty === 295);
   d1._raw.exec("DELETE FROM ready_to_ship");
   ok("a 10% fundraiser on 10 caps at $25.00 gets $22.00 — none of the $30.00 surcharge",
     M.fundraiserLineCents_({ mode: "percent", percentBps: 1000 }, { qty: 10, unitCents: 2500, personalizationFeeCents: 0, taxMode: "exclusive", surchargeCents: 3000 }) === 2200);

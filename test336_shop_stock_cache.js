@@ -12,7 +12,7 @@ const { shopOrigin } = require("./testlib/hosts.js");
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
 const L = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/db.js")) + "\n" +
-  strip(read("functions/_lib/catalogCache.js")) + "\n" + strip(read("functions/api/catalog.js")) + `\nreturn { createProduct, createBlank, setBlankLink, insertOrder, publishShop, addProductFile,
+  strip(read("functions/_lib/catalogCache.js")) + "\n" + strip(read("functions/api/catalog.js")) + `\nreturn { createProduct, createBlank, setBlankLink, insertOrder, settleOrderBalance, publishShop, addProductFile,
   _resetCatalogCacheState, _resetShopStock, catalogGet: onRequestGet };`)();
 let pass = 0, fail = 0;
 const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
@@ -111,7 +111,8 @@ function spying(d1) {
   ok("the page shows 2 caps in stock and keeps that", v.cap === 2);
   await L.insertOrder(d1, { orderId: "OAK-1", orgId: "oak", customerName: "Pat Example", contact: "pat@example.test", placedAt: "2026-11-20T12:00:00.000Z" },
     [{ productId: "cap", name: "Cap", type: "cap", size: "OSFA", qty: 2, unitPrice: 15 }], { fillFromStock: true });
-  ok("an order takes both from stock", d1.q("SELECT fromStock FROM order_items WHERE orderId='OAK-1'")[0].fromStock === 1);
+  await L.settleOrderBalance(d1, "OAK-1", "paid");
+  ok("an order takes both from stock once it's paid", d1.q("SELECT fromStock FROM order_items WHERE orderId='OAK-1'")[0].fromStock === 1);
   ok("…the page still shows the kept 2 (within 30 seconds)", (await page("oak")).cap === 2);
   await L.insertOrder(d1, { orderId: "OAK-2", orgId: "oak", customerName: "Sam Example", contact: "sam@example.test", placedAt: "2026-11-20T12:00:05.000Z" },
     [{ productId: "cap", name: "Cap", type: "cap", size: "OSFA", qty: 1, unitPrice: 15 }], { fillFromStock: true });

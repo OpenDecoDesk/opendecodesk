@@ -118,6 +118,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
     const priced = await lib.priceItem(d1, "acme", "polo", size, qty, false, { garmentColor: color, locations });
     await lib.insertOrder(d1, { orderId, orgId: "acme", customerName: "Alex Sample", contact: "", paymentMethod: "Card", placedAt: new Date().toISOString() },
       [{ productId: "polo", name: priced.name, type: "shirt", size, qty, unitPrice: priced.unitPrice, config: priced.config, ...extra }], { fillFromStock: true });
+    await lib.settleOrderBalance(d1, orderId, "paid");   // stock is taken once the order is paid
     return d1.q(`SELECT id, fromStock, stockVariant FROM order_items WHERE orderId='${orderId}'`)[0];
   };
   let line = await place("A-1", "M", 2, "Navy", [{ location: "lc", graphicId: 11 }]);
@@ -162,6 +163,7 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   await lib.insertOrder(d1, { orderId: "B-1", orgId: "acme", customerName: "Alex Sample", contact: "", paymentMethod: "Card", placedAt: new Date().toISOString() },
     [{ productId: "tee", name: "Plain Tee", type: "shirt", size: "M", qty: 1, unitPrice: 20, config: { garmentColor: "", size: "M", plain: true,
       locations: [{ location: "reorderqr", kind: "transfer", transferId: 1, graphicName: "QR", auto: true, addOnCents: 0 }] } }], { fillFromStock: true });
+  await lib.settleOrderBalance(d1, "B-1", "paid");
   ok("a plain line carrying only the reorder QR is filled from stock too", d1.q("SELECT fromStock, stockVariant FROM order_items WHERE orderId='B-1'").map(x => x.fromStock + "|" + x.stockVariant).join() === "1|");
 
   console.log("\n=== Transfers used making stock (migrations/0081) ===");

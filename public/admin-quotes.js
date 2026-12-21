@@ -1172,7 +1172,8 @@
     const number = e.number || "Quote " + e.id;
     const hasEmail = !!(c.email || e.sentTo);
     // Emailing the invoice is Send invoice's own permission; a role without it makes the order and nothing more.
-    const mayInvoice = adminCan_("orders.invoices", "edit");
+    // The invoice shows the order's money, so it needs payments at Read too.
+    const mayInvoice = adminCan_("orders.invoices", "edit") && adminCan_("orders.payments", "read");
     const { ov, close } = inventoryModal_(escapeHtml("Convert " + number + " to an order"), `
       <form id="qtConvForm" class="cust-form" novalidate>
         <div class="cust-merge-text">An order is recorded for ${escapeHtml(custLabel(c))}${manyShops() ? " in " + escapeHtml(shopName(e.orgId)) : ""}, at the quote's prices (${escapeHtml(adminMoneyOr_((d.totals || {}).total))}), not yet paid. The quote is then marked converted.</div>

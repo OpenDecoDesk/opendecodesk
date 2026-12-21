@@ -1020,6 +1020,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   q("#qtConvert").click(); await wait(() => modal());
   ok("…and may email the invoice", !!cm().querySelector("#qtConvInvoice"));
   cm().querySelector("#qtConvCancel").click(); await wait(() => !modal());
+  signInWith(withLevels("admin", { "orders.payments": "none" }));
+  await openQ(QBIG);
+  q("#qtConvert").click(); await wait(() => modal());
+  ok("a role that isn't shown order payments gets no invoice box", !cm().querySelector("#qtConvInvoice"));
+  cm().querySelector("#qtConvCancel").click(); await wait(() => !modal());
   signInWith(withLevels("admin", { "orders.invoices": "read" }));
   await openQ(QBIG);
   q("#qtConvert").click(); await wait(() => modal());

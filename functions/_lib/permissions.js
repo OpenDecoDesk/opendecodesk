@@ -29,7 +29,7 @@ export const PERMISSION_AREAS = [
       ["orders.payments", "Payments, discounts and refunds"],
       ["orders.payOnDelivery", "Set orders to pay on delivery"],
       ["orders.terms", "Net 30 terms and PO numbers"],
-      ["orders.invoices", "Invoices and receipts"],
+      ["orders.invoices", "Invoices and receipts (also needs payments at Read)"],
       ["orders.downloads", "Digital downloads"],
       ["orders.import", "Import orders"],
       ["orders.boardViews", "Board views: create, edit and assign"]] } ] },
@@ -167,6 +167,8 @@ const BY_FN = {
   // typed. No money moves, but an accepted PO lets the order's work go on unpaid (db.js net30Cleared), so it is its own
   // function: Manager and Admin full, Back office edit, Production none.
   "orders.terms": { edit: ["setOrderTerms", "acceptOrderPo", "confirmNet30Hold", "refuseNet30Hold"] },
+  // An invoice or receipt shows every price and payment: orders.js also asks for orders.payments Read (invoiceDenied_).
+  // "Send the pickup email again" (resendEmail) is the one that doesn't.
   "orders.invoices": { read: ["getInvoiceDocument", "getOrderPdf"], edit: ["sendInvoice", "resendEmail"] },
   "orders.downloads": { read: ["getOrderDownloads"], edit: ["resendDownloads", "resetDownloads"], full: ["revokeDownloads"] },
   "orders.import": { edit: ["importOrders"] },

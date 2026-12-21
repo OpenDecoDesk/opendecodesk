@@ -6221,7 +6221,7 @@ function orderActionList_(org, o, cellOnly){
   if(!workCleared_(o)){
     return list([A(can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Unpaid</span>`, can("orders.payments", "edit") ? "payment" : "status"),
       A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"),
-      A(adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
+      A(adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
       ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
       A(can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "", "order"),
       A(datesBtn, "order"), A(digitizingBtn, "order"), A(ticketBtn, "documents"), A(rushBtn, "payment"), A(dlBtn, "documents"), A(customerBtn, "order"), A(reorderBtn, "order"), A(paymentsBtn, "payment"), A(deleteBtn, "danger")]);
@@ -6243,7 +6243,7 @@ function orderActionList_(org, o, cellOnly){
         ${eligible.map(s => `<option value="${escapeHtml(s.stage)}">${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.stage === "delivered" && o.pickup ? "Picked up" : s.label.replace(/^Mark /, "").replace(/^ready/, "Ready"))}</option>`).join("")}
         ${waiting.map(s => `<option value="" disabled>${escapeHtml(s.label.replace(/^Mark /, ""))} — upload the order design first</option>`).join("")}
       </select>`;
-  const emailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`;
+  const emailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`;
   // The pickup email again (migrations/0123), once the pickup order is marked ready and until it's picked up.
   const pickupEmailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !o.readyForPickupAt || o.deliveredAt || o.voidedAt || o.isTest ? ""
     : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendPickupEmail_" title="${o.readyEmailAt ? "Last sent " + escapeHtml(adminDate_(o.readyEmailAt)) : "Not sent yet"}" style="margin-top:4px;">Send the pickup email again</button>`;
@@ -6428,18 +6428,20 @@ function invoiceCell_(org, o){ return invoiceCellParts_(org, o).join(""); }
 // Its pieces, one element each (empty ones left out) — orderActionList_ lists them.
 function invoiceCellParts_(org, o){
   const inv = o.invoice || null, owes = Number(o.balanceDue) > 0 && !o.voidedAt;
+  // An invoice or receipt shows every price and payment: without payments at Read, only when it was sent (the server refuses too).
+  const mayOpen = adminCan_("orders.payments", "read");
   // M/D on the business's calendar (the ISO text's own date is the UTC day: tomorrow, on a US evening).
   const day = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ? adminDay_(iso) : ""); return m ? `${+m[2]}/${+m[3]}` : ""; };
   // (The desktop program's invoice is the email itself, with no page to open: no "opened" to report.)
   const status = inv ? `<div class="mono invoice-status" style="font-size:11px;color:var(--ink-soft);margin-top:4px;line-height:1.35;">Invoice sent ${escapeHtml(day(inv.sentAt))}` +
     `${adminDesktop_() ? "" : inv.viewedAt ? " · opened" : " · not opened yet"}${inv.deliveryChosenAt ? " · delivery chosen" : ""}</div>` : "";
-  const btn = owes && !adminDesktopNoEmail_() ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.invoices:edit" data-admin-action="showSendInvoiceModal" title="${adminDesktop_() ? "Email the customer the invoice (with a PDF of it) and how to pay" : "Email the customer a link to choose delivery and pay online"}" style="margin-top:4px;">${inv ? "Resend invoice…" : "Send invoice…"}</button>` : "";
+  const btn = mayOpen && owes && !adminDesktopNoEmail_() ? `<button class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.invoices:edit" data-admin-action="showSendInvoiceModal" title="${adminDesktop_() ? "Email the customer the invoice (with a PDF of it) and how to pay" : "Email the customer a link to choose delivery and pay online"}" style="margin-top:4px;">${inv ? "Resend invoice…" : "Send invoice…"}</button>` : "";
   // The desktop program can save the invoice as a PDF (to print, or hand over) — email or not, and
   // for a paid order too (it then says "Paid in full").
-  const pdfBtn = adminDesktop_() && !o.voidedAt && window.oddDesktop && typeof window.oddDesktop.saveInvoicePdf === "function"
+  const pdfBtn = mayOpen && adminDesktop_() && !o.voidedAt && window.oddDesktop && typeof window.oddDesktop.saveInvoicePdf === "function"
     ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-admin-action="saveInvoicePdf_" title="Save this order's invoice as a PDF, to print or send yourself" style="margin-top:4px;">Save invoice PDF…</button>` : "";
   // On the web: the same PDF the customer's emails carry — an invoice while something is owed, a receipt once paid.
-  const webPdfBtn = !adminDesktop_() && !o.voidedAt
+  const webPdfBtn = mayOpen && !adminDesktop_() && !o.voidedAt
     ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-admin-action="downloadOrderPdf_" title="Download this order's ${owes ? "invoice" : "receipt"} as a PDF" style="margin-top:4px;">${owes ? "Invoice PDF" : "Receipt PDF"}</button>` : "";
   return [btn, pdfBtn, webPdfBtn, status].filter(Boolean);
 }
@@ -10583,7 +10585,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
             <input type="checkbox" id="lsPod" style="width:auto;margin:0;"> Pay on delivery
           </label>` : ""}
         </div>
-        <div style="margin:-4px 0 14px;${adminDesktop_() ? "display:none;" : ""}">
+        <div style="margin:-4px 0 14px;${adminDesktop_() || !adminCan_("orders.invoices", "edit") || !adminCan_("orders.payments", "read") ? "display:none;" : ""}">
           <label style="font-size:14px;display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
             <input type="checkbox" id="lsInvoice" style="width:auto;margin:3px 0 0;">
             <span>Email the customer an invoice <span style="color:var(--ink-soft,#888);font-size:13px;">— a link where they choose pickup or delivery and pay online. Needs their email (under Customer info); the order is recorded unpaid.</span></span>

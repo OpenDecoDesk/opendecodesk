@@ -1439,6 +1439,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // many, and no amounts.
   const customerMoneyFor_ = ({ orders, totals }) => can_("orders.payments", "read") ? { orders, totals }
     : { orders: orders.map(({ total, paidAmount, balanceDue, ...o }) => o), totals: { orderCount: totals.orderCount } };
+  // An order's invoice or receipt shows every price and payment, so opening or emailing one asks for orders.payments Read
+  // on top of the action's own orders.invoices (owner, 2026-12). A vendor's bill is /api/receipt's, with its own rule.
+  const invoiceDenied_ = () => can_("orders.payments", "read") ? null : forbidden_("Your role can't see order payments, so it can't open or send invoices and receipts. Ask an admin.");
   // The customer's design approvals: the link's token answers for the customer, so only a role that can edit orders gets
   // it. Everyone else gets the status, the dates and what the customer wrote.
   const proofsFor_ = (rows) => can_("orders.details", "edit") ? rows : rows.map(({ token, ...v }) => v);
@@ -3776,6 +3779,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
+    // The order and payment emails carry the invoice or receipt; the pickup email doesn't.
+    if (body.which !== "readyForPickup") { const no = invoiceDenied_(); if (no) return no; }
 
     const order = await getOrderById(env.DB, body.orderId);
     if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
@@ -5209,6 +5214,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     if (!can_("orders.details", "edit")) return forbidden_("Your role can't make orders. Ask an admin.");
     if (body.sendInvoice && !can_("orders.invoices", "edit")) return forbidden_("Your role can't send invoices. Ask an admin.");
+    if (body.sendInvoice) { const no = invoiceDenied_(); if (no) return no; }
     // Net 30 with a PO (phase 7): staff may put the new order on terms as they convert (the quote itself keeps nothing of it).
     const convNet30 = body.net30 === true;
     const convDays = termsDaysOf_(body.termsDays), convPo = poNumberOf_(body.poNumber);
@@ -11095,6 +11101,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!isDesktopEdition(env)) return jsonResponse({ status: "error", message: "Saving an invoice as a PDF is part of the desktop program." }, 400);
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
+    { const no = invoiceDenied_(); if (no) return no; }
     const order = await getOrderById(env.DB, orderId);
     if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided — there's nothing to invoice." }, 400);
@@ -11110,6 +11117,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
+    { const no = invoiceDenied_(); if (no) return no; }
     const order = await getOrderById(env.DB, orderId);
     if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (!(order.items || []).some(it => !it.cancelDate)) return jsonResponse({ status: "error", message: "Every item on this order is cancelled — there's nothing to print." }, 400);
@@ -11122,6 +11130,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
+    { const no = invoiceDenied_(); if (no) return no; }
     let order = await getOrderById(env.DB, orderId);
     if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided — there's nothing to invoice." }, 400);

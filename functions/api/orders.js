@@ -3245,17 +3245,23 @@ async function handleOrdersPost_(context, listBefore = null) {
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name]));
     // Recorded on a business day since the last one listed, up to yesterday: each is listed once, the morning after (db.js).
     const recurring = await getRecurringExpensesForDigest(env, state && state.recurringThrough).catch(() => ({ list: [] }));
-    return jsonResponse({ status: "ok", ownerEmail: await getOwnerEmailSettings(env.DB), lastSentAt: (state && state.sentAt) || "", firstRun: !state, security, issues: issues || [], moreOrders: more || 0,
+    // Order money only for a role with orders.payments Read: no totals or rush fees, and no amounts in what the payment,
+    // refund, dispute and gift card notices and the problems say ("Stripe payment $20.00").
+    const seesMoney = can_("orders.payments", "read");
+    const noAmounts_ = (t) => String(t || "").replace(/was only \$\d[\d,]*(\.\d+)?/g, "was less").replace(/(:|\s—)?\s*[−-]?\$\d[\d,]*(\.\d+)?/g, "");
+    const noticeFor_ = (x) => seesMoney || !["payment", "refund", "dispute", "gift_card"].includes(x.kind) ? x : { ...x, summary: noAmounts_(x.summary), detail: noAmounts_(x.detail) };
+    const issuesFor_ = (issues || []).map(x => seesMoney ? x : { ...x, samples: (x.samples || []).map(noAmounts_) });
+    return jsonResponse({ status: "ok", ownerEmail: await getOwnerEmailSettings(env.DB), lastSentAt: (state && state.sentAt) || "", firstRun: !state, security, issues: issuesFor_, moreOrders: more || 0,
       lastRun: await getDigestRun(env.DB).catch(() => null),
       priceReminder: priceReminder && { ...priceReminder, products: priceReminder.products.map(p => ({ ...p, orgName: names[p.orgId] || p.orgId })),
         blanks: priceReminder.blanks.map(b => ({ ...b, products: b.products.map(p => ({ ...p, orgName: names[p.orgId] || p.orgId })) })) },
       awaitingBlanks: (awaitingBlanks || []).map(o => ({ ...o, orgName: names[o.orgId] || o.orgId })),
       orders: orders.map(o => ({ orderId: o.orderId, orgId: o.orgId, orgName: names[o.orgId] || o.orgId, placedAt: o.placedAt,
-        customerName: o.customerName, contact: o.contact, paymentMethod: o.paymentMethod, paid: !!o.paid, total: o.total,
-        rushRequested: !!o.rushRequested, rushFee: o.rushFee || 0, rushFeePending: !!o.rushFeePending, dueDate: o.dueDate || "", rushPayBy: o.rushPayBy || "",
+        customerName: o.customerName, contact: o.contact, paymentMethod: o.paymentMethod, paid: !!o.paid, ...(seesMoney ? { total: o.total, rushFee: o.rushFee || 0 } : {}),
+        rushRequested: !!o.rushRequested, rushFeePending: !!o.rushFeePending, dueDate: o.dueDate || "", rushPayBy: o.rushPayBy || "",
         items: (o.items || []).map(it => ({ name: it.name, size: it.size || "", qty: it.qty, personalized: !!it.personalized,
           persName: it.persName || "", cancelled: !!it.cancelDate })) })),
-      notices: notices.map(x => ({ ...x, ownerKey: ownerNoticeKey(x), orgName: names[x.orgId] || x.orgId })),
+      notices: notices.map(x => ({ ...noticeFor_(x), ownerKey: ownerNoticeKey(x), orgName: names[x.orgId] || x.orgId })),
       inTransit: (deliveries.inTransit || []).map(x => ({ ...x, orgName: names[x.orgId] || x.orgId })),
       awaitingPickup: (deliveries.awaitingPickup || []).map(x => ({ ...x, orgName: names[x.orgId] || x.orgId })),
       // Machine maintenance that's due (migrations/0071) — the roll-up lists it.

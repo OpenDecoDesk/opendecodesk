@@ -632,7 +632,7 @@ test("Global settings → Gift cards: without Stripe the sell-online tick is dis
     await expect(pay).toBeEnabled();
 
     // With the order and Checkout answered by stubs, the page goes to the Checkout address it is given (here the
-    // shop's own success address, as Stripe would send the buyer back) and says the card goes to the recipient.
+    // shop's own success address, as Stripe would send the buyer back) and, as this install can't email, says how to get the card.
     const fakeId = (shop.orgId.slice(0, 4).toUpperCase()) + "-GC-E2E" + TAG.slice(0, 6);
     await bp.route("**/api/orders", async (route) => {
       if (actionOf(route.request()) !== "buyGiftCard") return route.fallback();
@@ -645,7 +645,7 @@ test("Global settings → Gift cards: without Stripe the sell-online tick is dis
     await bp.waitForURL(/stripe=success/);
     expect(checkoutBody).toEqual({ orderId: fakeId, orgId: shop.orgId, checkoutToken: "stub-token" });
     await expect(bp.getByRole("heading", { level: 2, name: "Thank you — your payment went through." })).toBeVisible();
-    await expect(bp.locator(".confirmation")).toContainText("Your gift card for Sam Example is on its way: we're emailing it to sam@example.com now.");
+    await expect(bp.locator(".confirmation")).toContainText("Your gift card for Sam Example is paid for, but this shop can't email it.");
     await bp.unroute("**/api/orders");
     await bp.unroute("**/api/checkout");
 

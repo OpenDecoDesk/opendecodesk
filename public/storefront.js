@@ -568,9 +568,11 @@ function render(){
 
 function renderStripeSuccess(app, orgId, org, orderId){
   document.title = org.name + " — Payment received";
-  // Paid: forget the pending card order and the cart it came from.
+  // Whether this install can email (the order's answer, remembered with the pending order). Not known, as in another
+  // tab: no email is promised.
+  const emailOn = (readPendingCard_(orgId) || {}).emailOn;
+  // Paid: forget the pending card order. Its cart was emptied on the way to Stripe, so anything there now is new: kept.
   writePendingCard_(orgId, null); unpaidCardNotice = null;
-  clearCart_(); try{ sessionStorage.removeItem("cart:" + orgId); }catch(_){}
   // Back from buying a gift card (giftBuySubmit_ left a note in this tab): the card goes to the recipient.
   let gift = null;
   try{ gift = JSON.parse(sessionStorage.getItem("giftCardBuy:" + orgId) || "null"); if(gift && orderId && gift.orderId !== orderId) gift = null; }catch(_){}
@@ -580,9 +582,12 @@ function renderStripeSuccess(app, orgId, org, orderId){
       <div class="stitch"></div>
       <h2>Thank you — your payment went through.</h2>
       <div class="order-number">${escapeHtml(orderId || "")}</div>
-      ${gift ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is on its way: we're emailing it to ${escapeHtml(gift.recipientEmail || "them")} now. Stripe emails you a receipt for the card payment. A gift card never expires.</p>`
-      : `<p>Your order for ${escapeHtml(org.name)} is in. Stripe emails you a receipt for the card payment, and we'll email you once we've confirmed your order.</p>`}
-      <p>Questions about your order? Reply to your order email.</p>
+      ${gift && emailOn === false ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is paid for, but this shop can't email it. Save your order number and contact the shop to get the gift card. A gift card never expires.</p>`
+      : gift ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is on its way: we're emailing it to ${escapeHtml(gift.recipientEmail || "them")} now. Stripe emails you a receipt for the card payment. A gift card never expires.</p>`
+      : emailOn === true ? `<p>Your order for ${escapeHtml(org.name)} is in. Stripe emails you a receipt for the card payment, and we'll email you once we've confirmed your order.</p>`
+      : `<p>Your order for ${escapeHtml(org.name)} is in. ${emailOn === false ? "This shop doesn't send order emails, so please save your order number." : "Please save your order number."}</p>`}
+      <p>Questions about your order? ${emailOn === true ? "Reply to your order email."
+        : `${business.supportEmail ? `Email <a href="mailto:${escapeHtml(business.supportEmail)}">${escapeHtml(business.supportEmail)}</a>` : "Contact the shop"} and give your order number.`}</p>
       <br>
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>
@@ -730,9 +735,9 @@ async function giftBuySubmit_(){
     try{
       sessionStorage.setItem("giftCardBuy:" + org.orgId, JSON.stringify({ orderId: data.orderId, recipientName: body.recipientName, recipientEmail: body.recipientEmail }));
     }catch(_){}
-    writePendingCard_(org.orgId, { orderId: data.orderId, token: data.checkoutToken || null, total: cents / 100 });
+    writePendingCard_(org.orgId, { orderId: data.orderId, token: data.checkoutToken || null, total: cents / 100, emailOn: data.emailOn });
     gb_.attempt = null;
-    window.location.href = url;
+    goToCardPage_(url);
   }catch(err){
     console.error("Gift card order failed:", err);
     done("We couldn't reach the server — check your connection and try again.");
@@ -1703,6 +1708,7 @@ function renderShopLocked_(app, shop){
     currentOrg = resolved;
     route = {view:"org", org: currentOrg.orgId};
     render();
+    checkPendingCard_();
     const h = document.querySelector("#app h1, h1");
     if(h){ if(!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1"); h.focus(); }
   });
@@ -2964,21 +2970,63 @@ function changeCartQty_(idx, delta){
   scheduleShippingUpdate();
   announceStatus(c.name + ": " + q + ". " + cartSummaryText());
 }
-// A card order sent to Stripe is remembered (this tab) until it's paid, so coming back with Cancel offers
-// to pay that order again instead of leaving the shopper to order twice.
+// A card order sent to Stripe is remembered (this tab) until it's paid, so coming back, with Cancel or the
+// browser's Back button, offers to pay that order again instead of leaving the shopper to order twice.
 function pendingCardKey_(orgId){ return "pendingCard:" + orgId; }
 function readPendingCard_(orgId){ try{ return JSON.parse(sessionStorage.getItem(pendingCardKey_(orgId)) || "null"); }catch(_){ return null; } }
 function writePendingCard_(orgId, v){ try{ if(v) sessionStorage.setItem(pendingCardKey_(orgId), JSON.stringify(v)); else sessionStorage.removeItem(pendingCardKey_(orgId)); }catch(_){} }
-let unpaidCardNotice = null;   // {orderId, token?, total?} after a cancelled card payment
+let unpaidCardNotice = null;   // {orderId, token?, total?, emailOn?} after a card payment that wasn't finished
 function unpaidCardBannerHtml_(){
   const u = unpaidCardNotice; if(!u) return "";
   const amount = Number.isFinite(Number(u.total)) ? " ($" + Number(u.total).toFixed(2) + ")" : "";
   return `<div class="unpaid-bar" id="unpaidBar" role="alert">
     <strong>Your card payment wasn't finished.</strong> Order <span class="mono">${escapeHtml(u.orderId)}</span>${amount} is saved but not paid — you don't need to order again.
     ${u.token ? `<div><button type="button" data-action="retry-card">Pay${amount ? " $" + Number(u.total).toFixed(2) : ""} by card</button><button type="button" class="link" data-action="dismiss-unpaid">Close</button></div>` : `<div><button type="button" class="link" data-action="dismiss-unpaid">Close</button></div>`}
-    <div style="font-size:13px;margin-top:6px;">To pay another way or change the order, contact the shop — your order email has the details.</div>
+    <div style="font-size:13px;margin-top:6px;">To pay another way or change the order, contact the shop${u.emailOn === false ? " and give this order number" : " — your order email has the details"}.</div>
   </div>`;
 }
+let leftForCard_ = false;   // this page sent the shopper to Stripe; Back can show it again just as it was left
+function goToCardPage_(url){ leftForCard_ = true; window.location.href = url; }
+function forgetPendingCard_(orgId){
+  writePendingCard_(orgId, null); unpaidCardNotice = null;
+  const b = document.getElementById("unpaidBar"); if(b) b.remove();
+}
+// Back from Stripe without its Cancel link: shows the notice for the order remembered here, unless the server says it
+// is paid or cancelled. With no clear answer it is shown: paying twice is refused by the server, ordering twice isn't.
+async function checkPendingCard_(){
+  if(route.view !== "org" || !currentOrg || currentOrg.preview) return;
+  const orgId = currentOrg.orgId, p = readPendingCard_(orgId);
+  if(!p || !p.orderId || !p.token) return;
+  let status = 0, data = null;
+  try{
+    const res = await fetch("/api/checkout", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ orderId: p.orderId, orgId, checkoutToken: p.token, checkOnly: true }) });
+    status = res.status;
+    data = await res.json().catch(() => null);
+  }catch(_){}
+  // Closed, paid or replaced by another order while the server was asked; or the notice is about another order.
+  const now = readPendingCard_(orgId);
+  if(!now || now.orderId !== p.orderId || (unpaidCardNotice && unpaidCardNotice.orderId !== p.orderId)) return;
+  if(data && data.done === true){ forgetPendingCard_(orgId); return; }
+  if(unpaidCardNotice) return;
+  // The proof has run out (a day): whether it was paid can't be told any more, and it can't be paid from here.
+  if(status === 403){ writePendingCard_(orgId, null); return; }
+  unpaidCardNotice = p;
+  const hero = route.view === "org" && document.querySelector("#app .org-hero");
+  if(hero) hero.insertAdjacentHTML("afterend", unpaidCardBannerHtml_());
+}
+// Back can bring this page out of the browser's memory without loading it again.
+window.addEventListener("pageshow", (e) => {
+  if(!e.persisted || route.view !== "org" || !currentOrg) return;
+  if(leftForCard_){
+    // It still shows the order being sent: draw the shop afresh, with the cart as this tab last saved it.
+    leftForCard_ = false; gb_.busy = false;
+    if(!readPendingCard_(currentOrg.orgId)) unpaidCardNotice = null;   // paid since
+    clearCart_(); restoreCart_();
+    render();
+  }
+  checkPendingCard_();
+});
 async function retryCardPayment_(btn){
   const u = unpaidCardNotice; if(!u || !u.token || !currentOrg) return;
   if(btn){ btn.disabled = true; btn.textContent = "Opening checkout…"; }
@@ -2986,7 +3034,8 @@ async function retryCardPayment_(btn){
     const res = await fetch("/api/checkout", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ orderId: u.orderId, orgId: currentOrg.orgId, checkoutToken: u.token }) });
     const data = await res.json().catch(() => ({}));
-    if(data.url){ window.location.href = data.url; return; }
+    if(data.url){ writePendingCard_(currentOrg.orgId, u); goToCardPage_(data.url); return; }
+    if(data.done === true) forgetPendingCard_(currentOrg.orgId);
     showToast(data.message || "Could not start the card payment. Please contact the shop.", true);
   }catch(_){ showToast("Could not start the card payment. Check your connection and try again.", true); }
   if(btn){ btn.disabled = false; btn.textContent = "Pay by card"; }
@@ -4801,21 +4850,22 @@ async function placeOrder(orgId){
       if(data.url){
         // The order exists now: remember it (so Cancel on Stripe offers to pay it, not to order again) and
         // empty the cart, then hand off to Stripe's hosted payment page.
-        writePendingCard_(orgId, { orderId: order.orderId, token: (saved && saved.checkoutToken) || null, total: payDue_(order) });
+        writePendingCard_(orgId, { orderId: order.orderId, token: (saved && saved.checkoutToken) || null, total: payDue_(order), emailOn: saved && saved.emailOn });
         clearCart_(); saveCart_(); discountReset_();
-        window.location.href = data.url;
+        rushOn = false; rushNeededBy = "";   // the page may be shown again as it is (Back)
+        goToCardPage_(data.url);
         return;
       }
       console.error("Stripe checkout session failed:", data);
       // The order is saved; only the card step failed. Show it as placed, with how to pay.
       clearCart_(); saveCart_(); discountReset_();
-      unpaidCardNotice = (saved && saved.checkoutToken) ? { orderId: order.orderId, token: saved.checkoutToken, total: payDue_(order) } : null;
+      unpaidCardNotice = (saved && saved.checkoutToken) ? { orderId: order.orderId, token: saved.checkoutToken, total: payDue_(order), emailOn: saved.emailOn } : null;
       showConfirmation(orgId, Object.assign({}, order, { cardStartFailed: true }));
       return;
     }catch(err){
       console.error("Stripe checkout error:", err);
       clearCart_(); saveCart_(); discountReset_();
-      unpaidCardNotice = (saved && saved.checkoutToken) ? { orderId: order.orderId, token: saved.checkoutToken, total: payDue_(order) } : null;
+      unpaidCardNotice = (saved && saved.checkoutToken) ? { orderId: order.orderId, token: saved.checkoutToken, total: payDue_(order), emailOn: saved.emailOn } : null;
       showConfirmation(orgId, Object.assign({}, order, { cardStartFailed: true }));
       return;
     }
@@ -5075,4 +5125,5 @@ function showConfirmation(orgId, order){
   }
 
   render();
+  checkPendingCard_();
 })();

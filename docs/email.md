@@ -5,7 +5,8 @@ fails it is not retried somewhere else; it is recorded as a problem, shown on th
 **Communications** page and reported in the next morning roll-up.
 
 With **no provider set up, no email is sent at all.** Orders still work; customers just get no
-confirmation, and each attempted email is listed as a problem.
+confirmation, and each attempted email is listed as a problem. The shop's pages after an order or a
+card payment then ask the customer to keep their order number instead of promising an email.
 
 ## Choosing a provider
 

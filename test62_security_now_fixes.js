@@ -160,7 +160,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
       // The password asked for again when two-step is turned on, and the proof that the secret is the server's
       // own, are test286's; here the password is always right and the proof is made with the real signer.
       "const checkCurrentPassword = async () => null;\n" +
-      "const rateLimitCheck = async () => ({ blocked: false }), rateLimitHit = async () => {}, rateLimitResponse = () => null, deleteUserSessions = async () => {};\n" +
+      "const rateLimitReserve = async () => ({ blocked: false }), rateLimitRelease = async () => {}, rateLimitResponse = () => null, deleteUserSessions = async () => {};\n" +
       "const generateRecoveryCodes = () => ['aaaaa-bbbbb']; const saveRecoveryCodes = async () => {}; const recoveryCodesLeft = () => 0;\n" +
       "const looksLikeRecoveryCode = () => false; const spendRecoveryCode = async () => false;\n" +
       "const getUserById = async () => ({ id: 1, email: 'owner@myshop.com', totpSecret: __s.activeSecret() });\n" +

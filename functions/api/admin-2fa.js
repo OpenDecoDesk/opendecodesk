@@ -41,7 +41,7 @@ import {
   looksLikeRecoveryCode, spendRecoveryCode, checkCurrentPassword,
 } from "../_lib/adminAuth.js";
 import { insertAuditLog, getUserById, updateUser, claimUserTotpCounter, deleteUserSessions } from "../_lib/db.js";
-import { rateLimitCheck, rateLimitHit, rateLimitResponse } from "../_lib/rateLimit.js";
+import { rateLimitReserve, rateLimitRelease, rateLimitResponse } from "../_lib/rateLimit.js";
 
 // Wrong codes typed here (turning two-step on or off, new recovery codes) per address per minute. A
 // signed-in session is needed to get this far, but the code is what stands between a borrowed session
@@ -112,14 +112,21 @@ export async function onRequestPost(context){
       return jsonResponse({status:"error", message:"The change wasn't recorded. Try again."}, 503);
     }
   };
-  // A wrong code counts against this address's budget; past it, codes aren't even checked.
-  const codeBudget = async () => { const rl = await rateLimitCheck(env, CODE_BUCKET, request, CODE_LIMIT); return rl.blocked ? rateLimitResponse(rl.retryAfter) : null; };
-  const wrongCode = async (message) => { await rateLimitHit(env, CODE_BUCKET, request); return jsonResponse({status:"error", message}, 400); };
+  // A wrong code counts against this address's budget; past it, codes aren't even checked. The budget is spent before
+  // `check` runs and given back unless it answers wrongCode (as at sign-in, adminAuth.js signInBudgetBlocked): codes
+  // sent at the same moment are all counted.
+  const withCodeBudget = async (check) => {
+    const slot = await rateLimitReserve(env, CODE_BUCKET, request, CODE_LIMIT);
+    let wrong = false;
+    try{
+      if(slot.blocked) return rateLimitResponse(slot.retryAfter);
+      return await check((message) => { wrong = true; return jsonResponse({status:"error", message}, 400); });
+    }finally{ if(!wrong) await rateLimitRelease(env, slot); }
+  };
   // A code that proves the user still has their second factor: from the app, or a recovery code
   // (which is spent). Returns a Response when it isn't one. An app code is claimed like a sign-in's,
   // so a code already used (to sign in, say) can't be used again here.
-  const proveSecondFactor = async (code) => {
-    const limited = await codeBudget(); if(limited) return limited;
+  const proveSecondFactor = (code) => withCodeBudget(async (wrongCode) => {
     if(looksLikeRecoveryCode(code)){
       if(await spendRecoveryCode(env, user, code)){ user = await getUserById(env.DB, user.id); return null; }
       return wrongCode("That recovery code is not right, or was already used.");
@@ -136,7 +143,7 @@ export async function onRequestPost(context){
     // A secret stored before sealing is sealed now that a code has matched it.
     if(!totpIsSealed(user.totpSecret)) await updateUser(env.DB, user.id, { totpSecret: await sealTotp(env, secret) });
     return null;
-  };
+  });
   // Turning two-step on or off ends this user's OTHER sessions (this one stays signed in).
   const endOtherSessions = () => deleteUserSessions(env.DB, user.id, me.tokenHash || "");
   const makeRecoveryCodes = async () => {
@@ -182,9 +189,12 @@ export async function onRequestPost(context){
       const refused = await checkCurrentPassword(env, request, user, current);
       if(refused) return refused;
     }
-    const limited = await codeBudget(); if(limited) return limited;
-    const result = await verifyTOTP(proposedSecret, code);
-    if(!result.valid) return wrongCode("Invalid code — check your device and try again.");
+    let result;
+    const badCode = await withCodeBudget(async (wrongCode) => {
+      result = await verifyTOTP(proposedSecret, code);
+      return result.valid ? null : wrongCode("Invalid code — check your device and try again.");
+    });
+    if(badCode) return badCode;
     const auditErr = await auditFirst("security.2fa_enabled");
     if(auditErr) return auditErr;
     let recoveryCodes = null, pending = null;

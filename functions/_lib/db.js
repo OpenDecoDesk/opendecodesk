@@ -316,9 +316,13 @@ export async function setAccountingSettings(db, p) {
 }
 // The SQL for an order's sale date. The "shipped" expression is exactly the one indexed by
 // idx_orders_sale_date (migrations/0088), so a range on it can use that index; keep them identical.
+// A query with a range on it writes its other order tests with a plus (+o.isTest = 0, +o.voidedAt IS NULL): SQLite
+// otherwise picks an index on those, which nearly every order matches, and reads every order ever. GROUP BY +o.orderId
+// for the same reason. One shop's orders (saleShopSql_): by shop and order date when that's the sale date, else as above.
 export function saleDateSql_(basis, o = "o") {
   return saleDateBasis_(basis) === "placed" ? `${o}.placedAt` : `COALESCE(${o}.shippedAt, ${o}.deliveredAt, ${o}.completedAt)`;
 }
+const saleShopSql_ = (sale, o = "o") => ` AND ${sale === o + ".placedAt" ? "" : "+"}${o}.orgId = ?`;
 // A stock movement of one of `kinds` made for an order that exists: it counts on that order's sale date.
 function orderLinked_(m, kinds) {
   return `(${m}.orderId IS NOT NULL AND ${m}.kind IN (${kinds.map(k => `'${k}'`).join(", ")}) AND EXISTS (SELECT 1 FROM orders ox WHERE ox.orderId = ${m}.orderId))`;
@@ -10993,16 +10997,17 @@ export async function getOrderCostsNotYetSold(db, asOf, { basis } = {}) {
 // Used-on-orders minus sold, without reading all history: what was used by a moment on an order not sold by then,
 // less what was sold by a moment but only used after it. The first sum reads only orders not sold at the earliest
 // moment (by the sale-date index) and their movements (by orderId); the second only movements after the earliest
-// moment. The same cents as summing everything used and everything sold since the first movement.
+// moment. (CROSS JOIN: SQLite otherwise starts from every movement ever.) The same cents as summing everything used and everything sold since the first movement.
 export async function getOrderCostsNotYetSoldAt(db, asOfList, { basis } = {}) {
   const sale = saleDateSql_(basis || await getSaleDateBasis(db), "o");
   const first = earliestMoment_(asOfList), last = latestMoment_(asOfList);
+  const unsoldAt = sale === "o.placedAt" ? `${sale} > ?` : `(${sale} IS NULL OR ${sale} > ?)`;   // every order has a placed date
   const sums = (cond) => asOfList.map((_, i) => `COALESCE(SUM(CASE WHEN ${cond} THEN -m.qtyDelta * m.unitCostCents ELSE 0 END), 0) AS c${i}`).join(", ");
   const two = async (table, kinds) => {
     const k = kinds.map(x => `'${x}'`).join(", ");
     try {
-      const unsold = await db.prepare(`SELECT ${sums(`m.occurredAt <= ? AND (${sale} IS NULL OR ${sale} > ?)`)} FROM orders o JOIN ${table} m ON m.orderId = o.orderId
-        WHERE (${sale} IS NULL OR ${sale} > ?) AND m.occurredAt <= ? AND m.kind IN (${k}) AND m.voidedAt IS NULL`)
+      const unsold = await db.prepare(`SELECT ${sums(`m.occurredAt <= ? AND ${unsoldAt}`)} FROM orders o CROSS JOIN ${table} m ON m.orderId = o.orderId
+        WHERE ${unsoldAt} AND m.occurredAt <= ? AND m.kind IN (${k}) AND m.voidedAt IS NULL`)
         .bind(...asOfList.flatMap(a => [a, a]), first, last).first();
       const soldFirst = await db.prepare(`SELECT ${sums(`m.occurredAt > ? AND ${sale} <= ?`)} FROM ${table} m JOIN orders o ON o.orderId = m.orderId
         WHERE m.occurredAt > ? AND ${sale} <= ? AND m.kind IN (${k}) AND m.voidedAt IS NULL`)
@@ -20395,8 +20400,8 @@ export async function getRevenueData(db, dateFrom, dateTo, { basis } = {}) {
     FROM orders o
     LEFT JOIN order_items oi ON oi.orderId = o.orderId
     WHERE ${sale} >= ? AND ${sale} <= ?
-      AND o.isTest = 0 AND o.voidedAt IS NULL AND NOT ${GIFT_ONLY_ORDER_SQL_}
-    GROUP BY o.orderId
+      AND +o.isTest = 0 AND +o.voidedAt IS NULL AND NOT ${GIFT_ONLY_ORDER_SQL_}
+    GROUP BY +o.orderId
   `)).bind(dateFrom, dateTo).all());
   // Dollars out; effectiveTotal is what the order's SALES come to (orderAmounts, gift card lines left out), shipping what
   // it charges. owedTotal is what the customer owes in all, gift cards included — a balance (received against it) uses it.
@@ -20455,8 +20460,8 @@ export async function getFundraisingReport(db, { dateFrom, dateTo, orgId = null,
           COALESCE(SUM(CASE WHEN oi.cancelDate IS NULL AND oi.productId <> '__giftcard__' THEN ${FUNDRAISER_SALES_SQL_("oi", tm)} ELSE 0 END), 0) AS salesCents,
           COALESCE(SUM(CASE WHEN oi.cancelDate IS NULL AND oi.productId <> '__giftcard__' THEN ${FUNDRAISER_RAISED_SQL_("oi")} ELSE 0 END), 0) AS raisedCents
         FROM orders o LEFT JOIN order_items oi ON oi.orderId = o.orderId
-        WHERE ${sale} >= ? AND ${sale} <= ? AND ${paidSql} AND o.isTest = 0 AND o.voidedAt IS NULL AND NOT ${GIFT_ONLY_ORDER_SQL_}${orgFilter}
-        GROUP BY o.orderId ORDER BY ${sale}, o.orderId`).bind(fromIso, toIso, ...orgBinds).all()).then(r => r.results || []),
+        WHERE ${sale} >= ? AND ${sale} <= ? AND ${paidSql} AND +o.isTest = 0 AND +o.voidedAt IS NULL AND NOT ${GIFT_ONLY_ORDER_SQL_}${only ? saleShopSql_(sale) : ""}
+        GROUP BY +o.orderId ORDER BY ${sale}, o.orderId`).bind(fromIso, toIso, ...orgBinds).all()).then(r => r.results || []),
       // Everything raised up to dateTo, per shop — for what's owed.
       db.prepare(`SELECT o.orgId, COALESCE(SUM(${FUNDRAISER_RAISED_SQL_("oi")}), 0) AS c
         FROM orders o JOIN order_items oi ON oi.orderId = o.orderId
@@ -22163,7 +22168,7 @@ const p8HasProduct_ = (i) => !!i.productId && i.productId !== "__custom__" && !p
 async function p8Orders_(db, { fromIso, toIso, basis, orgId = null, giftOnly = false }) {
   const sale = saleDateSql_(basis, "o");
   const { results } = await db.prepare(`SELECT o.*, ${sale} AS saleAt, ${GIFT_ONLY_ORDER_SQL_} AS giftOnly FROM orders o
-    WHERE ${sale} >= ? AND ${sale} <= ? AND o.isTest = 0 AND o.voidedAt IS NULL${giftOnly ? "" : ` AND NOT ${GIFT_ONLY_ORDER_SQL_}`}${orgId ? " AND o.orgId = ?" : ""}
+    WHERE ${sale} >= ? AND ${sale} <= ? AND +o.isTest = 0 AND +o.voidedAt IS NULL${giftOnly ? "" : ` AND NOT ${GIFT_ONLY_ORDER_SQL_}`}${orgId ? saleShopSql_(sale) : ""}
     ORDER BY ${sale}, o.orderId`).bind(fromIso, toIso, ...(orgId ? [String(orgId)] : [])).all();
   return results || [];
 }
@@ -22658,7 +22663,7 @@ export async function getQuickBooksData(db, { dateFrom, dateTo } = {}) {
   const paySql = (gc) => `SELECT p.id, p.orderId, p.receivedAt, p.method, p.accountId, p.amountCents, p.feeCents, p.kind, p.reference, ${gc ? "p.giftCardId" : "NULL AS giftCardId"},
       o.orgId, o.customerId, o.customerName, o.contact, ${net30 ? "o.net30" : "0"} AS net30
     FROM order_payments p JOIN orders o ON o.orderId = p.orderId
-    WHERE p.receivedAt >= ? AND p.receivedAt <= ? AND p.voidedAt IS NULL AND o.isTest = 0 AND o.voidedAt IS NULL ORDER BY p.receivedAt, p.id`;
+    WHERE p.receivedAt >= ? AND p.receivedAt <= ? AND p.voidedAt IS NULL AND +o.isTest = 0 AND +o.voidedAt IS NULL ORDER BY p.receivedAt, p.id`;
   let payRows;
   try { ({ results: payRows } = await db.prepare(paySql(true)).bind(range.fromIso, range.toIso).all()); }
   catch (e) { if (!noGiftCardsYet_(e)) throw e; ({ results: payRows } = await db.prepare(paySql(false)).bind(range.fromIso, range.toIso).all()); }
@@ -22670,7 +22675,7 @@ export async function getQuickBooksData(db, { dateFrom, dateTo } = {}) {
   // Postage: live shipping labels bought in the range (orders not test or void), from the account each was paid from.
   const { results: labelRows } = await db.prepare(`SELECT l.id, l.orderId, l.purchasedAt, l.accountId, l.amountCents, l.carrier, l.service, l.trackingNumber
     FROM shipping_labels l JOIN orders o ON o.orderId = l.orderId
-    WHERE l.voidedAt IS NULL AND l.purchasedAt >= ? AND l.purchasedAt <= ? AND o.isTest = 0 AND o.voidedAt IS NULL ORDER BY l.purchasedAt, l.id`)
+    WHERE l.voidedAt IS NULL AND l.purchasedAt >= ? AND l.purchasedAt <= ? AND +o.isTest = 0 AND +o.voidedAt IS NULL ORDER BY l.purchasedAt, l.id`)
     .bind(range.fromIso, range.toIso).all().catch((e) => { if (/no such (table|column)/i.test(String(e && e.message))) return { results: [] }; throw e; });
   const postage = (labelRows || []).map(l => ({ id: Number(l.id), date: businessDay_(l.purchasedAt, tz), accountId: l.accountId == null ? null : Number(l.accountId),
     amountCents: Number(l.amountCents) || 0, orderId: l.orderId, memo: [l.carrier, l.service, l.trackingNumber].filter(Boolean).join(" ") }));

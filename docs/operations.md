@@ -457,6 +457,10 @@ without it: set it under Settings → Users → Roles and permissions. What a cu
 (each order's total, paid and balance, and the customer's totals) shows only to a role with "Payments,
 discounts and refunds" at the read level: Production sees which orders they are and how many.
 
+**A design approval's link** opens the customer's own page, where the design is approved. Only a role with
+the edit level of order details is given it on the Orders page; other roles see the dates, the answer and
+what the customer wrote.
+
 
 **Quotes** is a permission of its own too, "Quotes". Back office can open, make, edit, send and
 convert quotes; Manager and Admin can also cancel one (the full level); Production can't open them.

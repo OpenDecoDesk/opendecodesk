@@ -101,7 +101,7 @@ const ok = (label, cond) => { if (!cond) failed++; console.log(label + ": " + !!
   if (!ordersSrc.includes("const ORDERS_LIST_MAX = 2000;")) throw new Error("ORDERS_LIST_MAX not found in orders.js");
   const api = new Function(
     strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" +
-    "const requireAdmin = async (env, host) => host.kind === 'admin' ? null : jsonResponse({ status: 'error', message: 'Admin only' }, 403); const adminActor = () => 'test';\n" +
+    "const requireAdmin = async (env, host) => host.kind === 'admin' ? null : jsonResponse({ status: 'error', message: 'Admin only' }, 403); const adminActor = () => 'test';\n" + require("./testlib/roles").adminAs() + "\n" +
     "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
     "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
     "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +

@@ -1439,6 +1439,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // many, and no amounts.
   const customerMoneyFor_ = ({ orders, totals }) => can_("orders.payments", "read") ? { orders, totals }
     : { orders: orders.map(({ total, paidAmount, balanceDue, ...o }) => o), totals: { orderCount: totals.orderCount } };
+  // The customer's design approvals: the link's token answers for the customer, so only a role that can edit orders gets
+  // it. Everyone else gets the status, the dates and what the customer wrote.
+  const proofsFor_ = (rows) => can_("orders.details", "edit") ? rows : rows.map(({ token, ...v }) => v);
   // An order's payments as a payment action sends them back (add, refund, void, a date or account change): the same
   // rule as orderCostsFor_ — without costs.view, no processor fee on any of them.
   const paymentsFor_ = (payments) => !Array.isArray(payments) || seesPricing_() ? payments : payments.map(({ fee, ...p }) => p);
@@ -2289,7 +2292,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const orders = byOrg[o.orgId] || [];
       // The latest proof of each order loaded: the shop's newest that many in the window, the same orders.
       const verifications = orders.length ? await getLatestVerificationsByOrg(env.DB, o.orgId, range, { limit: orders.length }).catch(() => []) : [];
-      return { orgId: o.orgId, name: o.name || o.orgId, orders: orderCostsFor_(orders), more: false, verifications,
+      return { orgId: o.orgId, name: o.name || o.orgId, orders: orderCostsFor_(orders), more: false, verifications: proofsFor_(verifications),
         net30: { allowed: n30Global && !(o.enabledPayments && o.enabledPayments.net30 === false), defaultDays: n30Days } };
     }));
     return jsonResponse({ status: "ok", shops, more, max: ORDERS_LIST_MAX });
@@ -10936,7 +10939,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!orgId) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
     // The orders getOrders returns for the same dates (the page sends both), not the shop's whole history.
     const rows = await getLatestVerificationsByOrg(env.DB, orgId, { from: body.dateFrom, to: body.dateTo }, { limit: ORDERS_LIST_MAX + 1 });
-    return jsonResponse({ status: "ok", verifications: rows });
+    return jsonResponse({ status: "ok", verifications: proofsFor_(rows) });
   }
 
   // ---- setShippingInfo — admin adds/updates address + weight on an order ------

@@ -6623,6 +6623,9 @@ function changeRequestCell(verif, rowspan, org){
     return `<td rowspan="${rowspan}"><span style="color:var(--dim)">—</span></td>`;
   }
   const d = adminShortDate_(verif.respondedAt);
+  // The link opens the customer's own page, where the proof is answered: the server sends its token only to a role that
+  // can edit orders. Anyone else sees the date and what the customer wrote.
+  if(!verif.token) return `<td rowspan="${rowspan}">${d}${verif.customerNote ? `<br><span style="font-size:11px;color:var(--ink-soft)">${escapeHtml(verif.customerNote)}</span>` : ""}</td>`;
   const orgSubdomain = (org && org.subdomain) || (window._adminOrgRegistry||[]).find(o=>o.orgId===verif.orgId)?.subdomain;
   const verifyUrl = orgSubdomain && siteRootDomain_()
     ? `https://${orgSubdomain}.${siteRootDomain_()}/?verify=${encodeURIComponent(verif.token)}`

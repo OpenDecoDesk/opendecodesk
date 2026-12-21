@@ -64,10 +64,12 @@ export async function onRequestPost(context) {
   if (!token) return jsonResponse({ status: "error", message: "This link isn't complete." }, 400);
 
   const action = body.action === "approved" ? "approved" : "revision";
-  const note = String(body.note || "").slice(0, 2000);
-  const imageUrls = Array.isArray(body.imageUrls)
-    ? body.imageUrls.filter(u => isOwnVerifyImage(env, u)).slice(0, 3)
-    : [];
+  // Pictures uploaded here are shown to the shop. A link to anywhere else is never opened or shown as a picture: it
+  // goes on the end of the note as plain text, so the shop still gets it.
+  const given = Array.isArray(body.imageUrls) ? body.imageUrls.filter(u => typeof u === "string" && u.trim()) : [];
+  const imageUrls = given.filter(u => isOwnVerifyImage(env, u)).slice(0, 3);
+  const links = given.filter(u => !isOwnVerifyImage(env, u)).slice(0, 3).map(u => "Link: " + u.trim().slice(0, 500));
+  const note = [String(body.note || "").slice(0, 2000), ...links].filter(Boolean).join("\n");
 
   const row = await getDesignVerification(env.DB, token);
   if (!row) return jsonResponse({ status: "error", message: "That link wasn't found." }, 404);

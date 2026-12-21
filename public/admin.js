@@ -11144,7 +11144,8 @@ function showLocalSaleModal(products, blanks, opts = {}){
         if (l.customerOwned && f(line, "customerOwned")) f(line, "customerOwned").checked = true;   // migrations/0121
         if (isCustom) {
           f(line, "customDesc").value = String(l.name || "").slice(0, 200);
-          f(line, "customUnitPrice").value = (Number(l.customUnitPrice) || 0).toFixed(2);
+          // A role that isn't shown order money types the price: the old one isn't sent.
+          f(line, "customUnitPrice").value = l.customUnitPrice == null && !adminCan_("orders.payments", "read") ? "" : (Number(l.customUnitPrice) || 0).toFixed(2);
           f(line, "customTaxable").checked = l.taxable !== false;
         } else {
           if (isCfg_(p) && l.config && typeof l.config === "object") {
@@ -11177,7 +11178,9 @@ function showLocalSaleModal(products, blanks, opts = {}){
         }
       }
       renumber(); updatePricePreview();
-      const bits = [`Reordered from ${escapeHtml(ro.reorderOf || "an earlier order")}. Prices are today's${changed.length ? `; ${changed.length} changed since the original order: ${changed.map(escapeHtml).join("; ")}.` : "; none changed since the original order."}`];
+      // Without order money (payments at Read) the old prices aren't sent, so there is nothing to compare.
+      const noOld = !adminCan_("orders.payments", "read");
+      const bits = [`Reordered from ${escapeHtml(ro.reorderOf || "an earlier order")}. Prices are today's${noOld ? "." : changed.length ? `; ${changed.length} changed since the original order: ${changed.map(escapeHtml).join("; ")}.` : "; none changed since the original order."}`];
       if (missing.length) bits.push(`Left out because the shop doesn't sell ${missing.length === 1 ? "it" : "them"} now: ${missing.map(escapeHtml).join(", ")}.`);
       note.innerHTML = bits.join("<br>");
       note.style.display = "";

@@ -405,7 +405,9 @@ for (const [role, label] of [["production", "Production"], ["viewer", "Read only
     await expect(p.locator("#custArchive")).toBeHidden();
     await expect(p.locator("#custMerge")).toBeHidden();
     await expect(p.locator("#custNewSale")).toBeHidden();
-    await expect(p.locator(".cust-totals")).toContainText("$20.00");
+    // Order money goes only to a role with Payments at Read: the suite's Read only role, not Production.
+    if (role === "viewer") await expect(p.locator(".cust-totals")).toContainText("$20.00");
+    else await expect(p.locator(".cust-totals")).toHaveText(/^\s*1\s*Orders\s*$/);
     await expect(p.locator(".cust-table a.cust-link", { hasText: orderId })).toBeVisible();
 
     // The Orders page: the name opens the customer; no Link or Unlink on either order.
@@ -433,7 +435,8 @@ for (const [role, label] of [["production", "Production"], ["viewer", "Read only
       r = await tryApi(ctx, "getCustomer", { id });
       expect(r.status).toBe(200);
       expect(r.data.customer.name).toBe(name);
-      expect(r.data.totals).toMatchObject({ orderCount: 1, totalSpent: 20 });
+      if (role === "viewer") expect(r.data.totals).toMatchObject({ orderCount: 1, totalSpent: 20 });
+      else expect(r.data.totals).toEqual({ orderCount: 1 });
 
       refused(await tryApi(ctx, "saveCustomer", { name: "Never Made " + tag }), NO_ROLE, "adding a customer");
       refused(await tryApi(ctx, "saveCustomer", { id, phone: "555-0199" }), NO_ROLE, "changing a customer");

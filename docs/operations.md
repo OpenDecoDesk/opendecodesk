@@ -453,7 +453,10 @@ them, and Production can look at them. Changing a customer's tax exemption and m
 customers need the full level, which Manager and Admin have. A role without the permission sees
 no Customers button, no customer search on a local sale, and no link from an order to its
 customer. A role you made yourself, or a built-in one whose permissions you have changed, starts
-without it: set it under Settings → Users → Roles and permissions.
+without it: set it under Settings → Users → Roles and permissions. What a customer's orders come to
+(each order's total, paid and balance, and the customer's totals) shows only to a role with "Payments,
+discounts and refunds" at the read level: Production sees which orders they are and how many.
+
 
 **Quotes** is a permission of its own too, "Quotes". Back office can open, make, edit, send and
 convert quotes; Manager and Admin can also cancel one (the full level); Production can't open them.

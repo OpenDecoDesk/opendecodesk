@@ -181,7 +181,8 @@ a free GitHub account. It copies the code into your GitHub account, makes the da
 You sign in on the `workers.dev` address it gives with a setup password you choose on Cloudflare's
 page, then connect your domain from **Global settings → Your domain** with one Cloudflare key.
 Card payments, shipping, email, the bot check and file storage are then set up from the app with that
-key (not yet tried on a real account); updates aren't built yet. Step by
+key (not yet tried on a real account). Newer versions install from the app too, with **Update now** (not
+yet tried on a real install). Step by
 step, with what has and hasn't been tested: [docs/install-one-click.md](docs/install-one-click.md).
 
 ## Requirements

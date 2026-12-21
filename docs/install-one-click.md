@@ -24,7 +24,8 @@ account and runs it on your Cloudflare account.
 > bot check and file storage from the app (see [After the domain](#after-the-domain)). It has been run
 > only against stand-ins for Cloudflare's, Stripe's, Shippo's and Resend's APIs.
 >
-> **Not built yet:** updating a one-click install to a newer version (see [Updates](#updates)).
+> **Not yet tested on a real install:** updating to a newer version from the app with **Update now** (see
+> [Updates](#updates)). It has been run only against stand-ins for GitHub and Cloudflare.
 
 The command-line installer ([setup.md](setup.md)) is still the way to get every service set up in
 one go, and the path for anyone comfortable with a terminal.

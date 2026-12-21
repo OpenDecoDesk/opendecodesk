@@ -735,7 +735,8 @@ stops saying so (a browser closed mid-edit, say). Moving a card someone is editi
 its menu, asks first ("Sam is editing this order. Move it anyway?"); looking doesn't. Any role that can read orders sends and sees it,
 and what's kept is only who, which order and when: the hourly scheduled job deletes anything a day old.
 
-**What can't be undone.** **Made** uses up the blanks and transfers and can never be taken back.
+**What can't be undone.** **Made** uses up the blanks and transfers and can never be taken back; the
+board, the Orders list and Run order all say so before you confirm.
 **Shipped** and **Ready for pickup** email the customer, so the board offers no Undo for them (Dates…
 still clears the date, but not the email). A bought label is
 paid for. Payments are changed in 💰 Payments, not on the board. Otherwise, **a step you set yourself

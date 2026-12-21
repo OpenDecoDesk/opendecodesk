@@ -43,7 +43,7 @@ import * as upload from "../functions/api/upload.js";
 import * as verify from "../functions/api/verify.js";
 import * as unsubscribe from "../functions/api/unsubscribe.js";
 import { runCampaignQueue } from "../functions/_lib/campaigns.js";
-import { recordSystemIssue, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence } from "../functions/_lib/db.js";
+import { recordSystemIssue, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence, runDatabase, workersQueryLimit } from "../functions/_lib/db.js";
 import { getSettingRaw, setSettingRaw, dropStoredSigningSecret } from "../functions/_lib/db.js";
 import { localHour, localDay, digestHour, housekeepingHour, scheduledJobDue, scheduledAttempt } from "../functions/_lib/schedule.js";
 import { pendingMigrations } from "../functions/_lib/migrationCheck.js";
@@ -247,19 +247,41 @@ async function saveScheduledEntry_(env, key, entry) {
   catch (e) { console.error("Could not save the scheduled run's record", key, e); }
 }
 
+const TRACKING_HOURS = 4;   // at most this many hours a day go to it, so campaigns always get their turn
+// The rest of a morning's tracking checks (deliveries, suppliers' shipment notices, blanks on their way), in an hour of
+// their own. Each keeps to the requests and database queries one run may make; `more` when there is still some left.
+async function finishTrackingChecks_(env) {
+  const out = { requests: 0, more: false };
+  const run = async (what, f) => {
+    try { const r = await f(); out.requests += r.requests != null ? r.requests : (r.checked || 0) + (Array.isArray(r.errors) ? r.errors.length : 0); out.more = out.more || !!r.more; }
+    catch (e) { console.error(what + " failed:", e); }
+  };
+  await run("Tracking check", () => checkShippedDeliveries(env, { limit: 30, keep: 4 }));
+  await run("Supplier shipment check", () => checkSupplierShipments(env, { limit: 5, keep: 4 }));
+  if (out.requests < 38) await run("Blank shipment check", () => checkBlankShipments(env, { limit: 38 - out.requests, keep: 4 }));
+  return out;
+}
+
 // The scheduled roll-up. The cron wakes the Worker every hour (UTC); the tick that lands on the
 // configured local hour runs it, so it goes out once a day at the same local time all year (and the
 // tick an hour before runs the housekeeping above); a failed run is tried again on the next ticks. The
 // time zone is the install's one zone: Global settings → Region, else TIMEZONE, else UTC.
+//
+// Email campaigns (migrations/0117): scheduled ones that are due start, and the next emails go. On the web only on a
+// tick with neither job to do (22 of the day's 24), so campaign emails never use up the requests and database queries
+// one run may make (50 of each on Cloudflare's Free plan) that the roll-up or the housekeeping needs.
 export async function handleScheduled(event, env) {
   env = await withSigningSecret(env);
-  // Email campaigns (migrations/0117): scheduled ones that are due start, and the next few emails go. Every tick, on
-  // the web and in the desktop program (whose timer also calls this with cron "campaigns", every minute while open,
-  // for this alone). Never stops the jobs below.
-  let campaigns = null;
-  try { campaigns = await runCampaignQueue(env, { limit: 20 }); }
-  catch (e) { console.error("Email campaigns run failed:", e); campaigns = { error: String(e && e.message) }; }
-  if (event && event.cron === "campaigns") return { ran: true, campaigns };
+  // The queries this run makes are counted from here (withSigningSecret may have made three).
+  if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { max: workersQueryLimit(env) - 3 }) };
+  const runCampaigns = async () => {
+    try { return await runCampaignQueue(env); }
+    catch (e) { console.error("Email campaigns run failed:", e); return { error: String(e && e.message) }; }
+  };
+  // The desktop program has no such limits: its timer calls this with cron "campaigns", every minute while it is open,
+  // for the campaigns alone, and its other runs send too.
+  if (event && event.cron === "campaigns") return { ran: true, campaigns: await runCampaigns() };
+  if (isDesktopEdition(env)) await runCampaigns();
   // Who has an order open (migrations/0126): rows a day old go, on every hourly tick (the desktop program's runs too).
   // One cheap statement; failing never stops the jobs below.
   if (env.DB) try { await cleanUpOrderPresence(env.DB); }
@@ -317,7 +339,16 @@ export async function handleScheduled(event, env) {
     // An hour before the roll-up: the housekeeping, on its own tick, so its requests (up to 20 to Stripe, the
     // clean-ups' storage and database calls) never come out of the roll-up's per-run allowance.
     const hkEntry = await scheduledEntry_(env, HOUSEKEEPING_SCHEDULE_KEY);
-    if (!scheduledJobDue(hkEntry, { hour, jobHour: housekeepingHour(env), day })) return { ran: false, reason: "not the digest hour" };
+    if (!scheduledJobDue(hkEntry, { hour, jobHour: housekeepingHour(env), day })) {
+      // Tracking the morning's roll-up had no queries left to look up: this hour is for that, and what it finds is
+      // queued for the next roll-up like any other news. Campaigns carry on in the next hour.
+      if (rollUpEntry && rollUpEntry.day === day && rollUpEntry.ok && rollUpEntry.more) {
+        const checks = await finishTrackingChecks_(env);
+        await saveScheduledEntry_(env, DIGEST_SCHEDULE_KEY, { ...rollUpEntry, more: checks.more ? rollUpEntry.more - 1 : 0 });
+        return { ran: true, checks };
+      }
+      return { ran: false, reason: "not the digest hour", campaigns: await runCampaigns() };
+    }
     const attempt = scheduledAttempt(hkEntry, day);
     await saveScheduledEntry_(env, HOUSEKEEPING_SCHEDULE_KEY, attempt);
     const housekeeping = await runHousekeeping_(env, { firstTry: attempt.attempts === 1 });
@@ -329,7 +360,8 @@ export async function handleScheduled(event, env) {
   await saveScheduledEntry_(env, DIGEST_SCHEDULE_KEY, attempt);
   // Done as soon as the email is out (runDailyDigest's onSent), before the roll-up saves its progress: if
   // saving that fails, a retry would send the same email again.
-  const markDone = () => saveScheduledEntry_(env, DIGEST_SCHEDULE_KEY, { ...attempt, ok: true });
+  let checksLeft = false;
+  const markDone = () => saveScheduledEntry_(env, DIGEST_SCHEDULE_KEY, { ...attempt, ok: true, ...(checksLeft ? { more: TRACKING_HOURS } : {}) });
   // Database updates this code needs that the database hasn't had (code deployed without its migrations, or one
   // that failed partway — functions/_lib/migrationCheck.js): reported in this roll-up, every day until applied
   // (once a day: a retry's roll-up still has the first try's report to send).
@@ -338,7 +370,7 @@ export async function handleScheduled(event, env) {
     if (pending && pending.length) await recordSystemIssue(env.DB, "migrations_pending", pending.length + " not applied, starting with " + pending[0]);
   } catch (e) { console.error("Checking for database updates failed (continuing with the roll-up):", e); }
   try {
-    const res = await dailyDigest.runDailyDigest(env, "scheduled", { onSent: markDone });
+    const res = await dailyDigest.runDailyDigest(env, "scheduled", { onSent: markDone, onChecksLeft: () => { checksLeft = true; } });
     const body = await res.clone().json().catch(() => ({}));
     if (!res.ok) {
       console.error("Daily roll-up did not complete:", res.status, JSON.stringify(body).slice(0, 300));

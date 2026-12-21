@@ -85,6 +85,8 @@ const buildHandler = () => new Function("sendTestEmail",
   // in this terminal (to, subject), never sent. The campaign code and its renderer are the real ones.
   "const emailCanSend = async () => true;\n" +
   "const sendCampaignEmail = async (env, m) => { console.log('[local outbox] ' + m.to + ': ' + m.subject); return true; };\n" +
+  "const campaignMailer = async () => ({ via: 'smtp', businessName: '', batchMax: 0, one: async (m) => { console.log('[local outbox] ' + m.to + ': ' + m.subject); return { ok: true }; } });\n" +
+  strip(read("functions/_lib/schedule.js")) + "\n" +
   read("public/campaign-render.js") + "\n" + strip(read("functions/_lib/campaigns.js").replace(/^import "[^"\n]+";\n/m, "")) + "\n" +
   // The capacity planner (phase 9): the Capacity calendar, the cart's soonest date and a shop's set delivery dates.
   strip(read("functions/_lib/capacity.js")) + "\n" +

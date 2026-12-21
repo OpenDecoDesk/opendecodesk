@@ -270,7 +270,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   const shipEnv = { ...env, SHIPPO_API_KEY: "shippo_test_x" };
   let chk = await lib.checkShippedDeliveries(shipEnv), chkB = await lib.checkBlankShipments(shipEnv);
   ok("off: the roll-up's delivery and blank-shipment checks skip their tracking lookups", shippoCalls === 0 && chk.checked === 0 && /turned off/.test(chk.skipped) && /turned off/.test(chkB.skipped) && chk.inTransit.length === 0);
-  ok("the roll-up and Communications both go through those two checks", /checkShippedDeliveries\(env, \{ limit: TRACKING_LOOKUP_BUDGET \}\)/.test(read("functions/api/daily-digest.js")) && /checkBlankShipments\(env, \{ limit: blankBudget \}\)/.test(read("functions/api/daily-digest.js")));
+  ok("the roll-up and Communications both go through those two checks", /checkShippedDeliveries\(env, \{ limit: TRACKING_LOOKUP_BUDGET, keep: DIGEST_QUERY_RESERVE \}\)/.test(read("functions/api/daily-digest.js")) && /checkBlankShipments\(env, \{ limit: blankBudget, keep: DIGEST_QUERY_RESERVE \}\)/.test(read("functions/api/daily-digest.js")));
   // The "shipped" email.
   await place("MAIL-OFF", { deliveryOptionId: handId }); await admin({ action: "markPaidManual", org: "acme", orderId: "MAIL-OFF" });
   d1._raw.exec(`UPDATE orders SET qaPackedAt='2026-01-01T00:00:00.000Z', manufacturedAt='2026-01-01T00:00:00.000Z' WHERE orderId IN ('MAIL-OFF','PICK-OFF')`);

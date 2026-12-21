@@ -277,9 +277,16 @@ About fifty tables (`schema.sql`). The main groups:
   the design as blocks or HTML, who it's for, its discount, and draft → scheduled → sending → sent or
   canceled) and `email_campaign_recipients` (who it went to, each person's own code, and whether it was
   sent). `functions/_lib/campaigns.js` does the work; `public/campaign-render.js` makes the email for
-  both the editor's preview and the send. A recipient row is taken by one conditional UPDATE before its
-  email goes, so two runners never send it twice. The hourly cron, the desktop program's one-minute
-  timer and the admin page (while it shows a sending campaign) each send the next few.
+  both the editor's preview and the send. While its recipient list is being written a campaign is
+  `scheduled` with `startedAt` set, and becomes `sending` only once the list is complete, so a start that
+  was cut off is resumed. Recipient rows are taken in groups by one conditional UPDATE before their emails
+  go, so two runners never send one twice; while a row is `sending`, `sentAt` is when it was taken and
+  `error` its group's send key. Resend gets 50 emails in one request with that key as its idempotency key,
+  so a group left behind can be asked for again; through other services it is marked as unsure instead.
+  The hourly cron (on hours with no roll-up or housekeeping), the desktop program's one-minute timer and
+  the admin page (while it shows a sending campaign) each send the next few. `runDatabase` in `db.js`
+  counts a run's queries, reads the settings once and sends reads asked for together as one batch, which
+  keeps each run inside the Free plan's 50.
 - **Inventory** — `blanks`, `blank_colors`, `blank_sizes`, `inventory_movements`; `transfers`,
   `transfer_movements`.
 - **Production** — `threads`, `hoops`, `designs`, `design_versions`, `machines`, `production_runs`.

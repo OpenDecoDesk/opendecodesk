@@ -169,7 +169,7 @@ import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
 import { selectBox } from "../_lib/boxSize.js";
 import { verifyTurnstile } from "../_lib/turnstile.js";
 import { setMarketingChoice, getMarketingChoice, campaignAudience, listCampaigns, getCampaign, saveCampaign, copyCampaign, deleteCampaign, scheduleCampaign,
-  cancelCampaign, sendCampaignTest, runCampaignQueue, cleanDiscount, AUDIENCE_MAX, CAMPAIGNS_NOT_READY } from "../_lib/campaigns.js";
+  cancelCampaign, sendCampaignTest, runCampaignQueue, campaignOutlook, campaignPageEnv, cleanDiscount, AUDIENCE_MAX, CAMPAIGNS_NOT_READY } from "../_lib/campaigns.js";
 // Phase 6 (migrations/0120): more than one discount code, gift cards, reorder — kept apart from the long lists above.
 import {
   planDiscountCodes, claimDiscountCodes, applyOrderDiscountCode, removeOrderDiscountCode, getDiscountRules, buildDiscountRules, setDiscountRules, setEstimateDiscountCodes,
@@ -5725,6 +5725,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "getCampaign") {
       const c = await getCampaign(env.DB, campaignIdOf_(body.id));
+      if (c) c.outlook = await campaignOutlook(env, c).catch(() => null);
       return c ? jsonResponse({ status: "ok", campaign: c }) : campaignNotFound_();
     }
     // Who matches (the count, and the first 200 for "See the list"), without saving anything.
@@ -5777,11 +5778,13 @@ async function handleOrdersPost_(context, listBefore = null) {
       const id = campaignIdOf_(body.id);
       if (!(await emailCanSend(env).catch(() => false))) return jsonResponse({ status: "error", message: "Email isn't set up yet, so nothing can be sent." }, 409);
       const at = body.at == null || body.at === "" ? null : String(body.at);
-      const r = await scheduleCampaign(env, id, at);
+      const penv = campaignPageEnv(env);
+      const r = await scheduleCampaign(penv, id, at);
       if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "That campaign wasn't found." ? 404 : 409);
       let run = null;
-      if (!at) { try { run = await runCampaignQueue(env, { campaignId: id, limit: 10 }); } catch (e) { console.error("Campaign queue failed:", e); } }
-      const c = run ? await getCampaign(env.DB, id) : r.campaign;
+      if (!at) { try { run = await runCampaignQueue(penv, { campaignId: id, limit: 10 }); } catch (e) { console.error("Campaign queue failed:", e); } }
+      const c = run ? await getCampaign(penv.DB, id) : r.campaign;
+      c.outlook = await campaignOutlook(penv, c).catch(() => null);
       audit({ orgId: null, orderId: null, action: at ? "campaign.scheduled" : "campaign.started",
         detail: { id, name: c.name, subject: c.subject, ...(at ? { at: c.scheduledAt } : { recipients: c.counts.total }), discount: c.discount.mode } });
       return jsonResponse({ status: "ok", campaign: c });
@@ -5797,8 +5800,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     // program's timer do the same when no one is watching).
     if (body.action === "runCampaignQueue") {
       const id = campaignIdOf_(body.id) || null;
-      const r = await runCampaignQueue(env, { campaignId: id, limit: 15 });
-      return jsonResponse({ status: "ok", ...r, ...(id ? { campaign: await getCampaign(env.DB, id) } : {}) });
+      const penv = campaignPageEnv(env);
+      const r = await runCampaignQueue(penv, { campaignId: id, page: true });
+      const c = id ? await getCampaign(penv.DB, id) : null;
+      if (c) c.outlook = await campaignOutlook(penv, c).catch(() => null);
+      return jsonResponse({ status: "ok", ...r, ...(c ? { campaign: c } : {}) });
     }
     // The customer page's "No marketing email" tick (and recording a reply asking to stop).
     if (body.action === "setMarketingOptOut") {

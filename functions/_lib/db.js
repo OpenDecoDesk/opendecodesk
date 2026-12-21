@@ -15938,10 +15938,10 @@ export async function getLabeledAwaitingShipment(db, limit = 40, { now = new Dat
     shippingMethod: r.shippingMethod || "", paid: !!r.paid, tracking: r.tracking, labelCarrier: r.labelCarrier || "" }));
 }
 
-// Stamps an order's tracking lookup (migrations/0111), whatever it found — a lookup that failed too, so
+// Stamps the tracking lookup of an order, or a list of them (migrations/0111), whatever it found — a lookup that failed too, so
 // one tracking number that always errors can't hold the front of the queue.
-export async function markTrackingChecked(db, orderId, at = new Date().toISOString()) {
-  await db.prepare("UPDATE orders SET trackingCheckedAt = ? WHERE orderId = ?").bind(at, orderId).run();
+export async function markTrackingChecked(db, orderIds, at = new Date().toISOString()) {
+  await db.prepare("UPDATE orders SET trackingCheckedAt = ? WHERE orderId IN (SELECT value FROM json_each(?))").bind(at, JSON.stringify([].concat(orderIds))).run();
 }
 
 // Shipments the check has stopped looking up (TRACKING_CHECK_DAYS after they shipped, or after their label
@@ -17682,7 +17682,7 @@ export async function deleteRecurringExpense(db, id) {
 // inactive (or that has no account and isn't paid personally) is skipped and stays where it is, so it's recorded once
 // fixed. At most `max` expenses a run. Returns {recorded: [{id, ruleId, date, amount, description}], skipped: [{ruleId,
 // description, reason}]}.
-export async function recordDueRecurringExpenses(db, today, { ids = null, max = 400 } = {}) {
+export async function recordDueRecurringExpenses(db, today, { ids = null, max = 400, keep = 0 } = {}) {
   const out = { recorded: [], skipped: [] };
   if (!isRealDay(String(today || ""))) return out;
   let rows;
@@ -17696,6 +17696,8 @@ export async function recordDueRecurringExpenses(db, today, { ids = null, max = 
   if (ids) { const want = new Set(ids.map(Number)); rows = rows.filter(r => want.has(Number(r.id))); }
   for (const r of rows) {
     if (out.recorded.length >= max) break;
+    // A run that can't make many more queries (runDatabase) leaves the rest: they are still due the next time.
+    if (typeof db.queriesLeft === "function" && db.queriesLeft() - keep < 3) break;
     const dates = recurringDueDates(r, today, max - out.recorded.length);
     if (!dates.length) continue;
     if (!Number(r.paidPersonally) && (r.accountId == null || !Number(r.accountActive))) {
@@ -19044,6 +19046,7 @@ export async function clearFailedAdminLogins(db, seen) {
 // Read as [{kind, label, count, first, last, samples[<=5], upToId}].
 export const SYSTEM_ISSUE_LABELS = {
   email_failed: "Emails that couldn't be sent at all",
+  campaign_failed: "Email campaigns that need a look",
   webhook_failed: "Stripe webhook updates that failed (Stripe retries these)",
   payment_needs_review: "Card payments that need a look — more than the order owed, or on a voided order (refund in Stripe if needed)",
   digest_failed: "Daily roll-ups that did not complete (the scheduled run tries again the next hour, up to 3 times a day)",
@@ -22862,4 +22865,78 @@ export async function getTimesheet(db, { from, to, userId = null } = {}) {
   const totals = ppl.reduce((s, p) => ({ shiftMinutes: s.shiftMinutes + p.shiftMinutes, jobMinutes: s.jobMinutes + p.jobMinutes, laborCents: s.laborCents + p.laborCents }),
     { shiftMinutes: 0, jobMinutes: 0, laborCents: 0 });
   return { from, to, days, people: ppl, totals };
+}
+
+// ---- A run's own view of the database: how many queries it has made, and the saved settings read once --------------
+// Cloudflare allows one run of the Worker 50 database queries on the Free plan and 1,000 on the paid one (a batch
+// counts as one). The site can't ask which plan it is on, so it is Free unless the WORKERS_PLAN variable says "paid".
+export function workersQueryLimit(env) {
+  if (String((env && env.EDITION) || "").trim().toLowerCase() === "desktop") return Infinity;
+  return String((env && env.WORKERS_PLAN) || "").trim().toLowerCase() === "paid" ? 1000 : 50;
+}
+// The same database for one short run (a scheduled run, a few campaign emails): `queriesLeft()` says how many more of
+// `max` it may make, so a long job can stop in time and carry on in a later run (nothing is refused here), and settings
+// read one at a time by key come from a single read of the settings, kept up to date with what the run saves.
+// Reads asked for together (Promise.all) go as one batch, which counts as one query; if one of them fails, each is asked
+// again on its own, so a missing table or column fails only the read that names it.
+const RUN_SETTING_RE_ = /^SELECT value FROM global_settings WHERE key\s*=\s*(?:'([^']+)'|\?)$/;
+const RUN_SETTING_SET_RE_ = /^INSERT OR REPLACE INTO global_settings \(key, value\) VALUES \((?:'([^']+)'|\?), \?\)$/;
+export function runDatabase(db, { max = 50 } = {}) {
+  if (!db || typeof db.prepare !== "function" || typeof db.queriesLeft === "function") return db;
+  let used = 0, settings = null;
+  const loadSettings = async () => {
+    if (!settings) {
+      used++;
+      // A long value (a cached page of figures, say) isn't fetched here; it is read on its own when asked for.
+      settings = db.prepare("SELECT key, CASE WHEN length(value) <= 20000 THEN value END AS value FROM global_settings").all()
+        .then(r => new Map((r.results || []).map(x => [x.key, x.value])));
+    }
+    try { return await settings; } catch (e) { settings = null; return null; }
+  };
+  const wrote = async (sql, params, ok) => {
+    if (!settings || !/global_settings/.test(sql) || /^\s*SELECT/i.test(sql)) return;
+    const m = ok ? RUN_SETTING_SET_RE_.exec(sql.trim()) : null, all = m ? await settings.catch(() => null) : null;
+    if (all) all.set(m[1] || String(params[0]), String(params[params.length - 1])); else settings = null;
+  };
+  let waiting = [];
+  const flush = async () => {
+    const list = waiting; waiting = [];
+    if (list.length > 1) {
+      used++;
+      let res = null;
+      try { res = await db.batch(list.map(x => x.st)); } catch (e) { /* one by one below */ }
+      if (res) return list.forEach((x, i) => x.done(res[i]));
+    }
+    for (const x of list) { used++; x.st.all().then(x.done, x.fail); }
+  };
+  const read = (st) => new Promise((done, fail) => { if (waiting.push({ st, done, fail }) === 1) setTimeout(flush, 0); });
+  const wrap = (st, sql, params) => {
+    const call = (how) => async (...a) => {
+      const m = how === "first" && !a.length ? RUN_SETTING_RE_.exec(sql.trim()) : null;
+      if (m) {
+        const key = m[1] || String(params[0]), all = await loadSettings();
+        if (all && !all.has(key)) return null;
+        if (all && all.get(key) != null) return { value: all.get(key) };
+      }
+      if (how !== "run" && /^\s*(SELECT|WITH|PRAGMA table_info)\b/i.test(sql)) {
+        const r = await read(st);
+        if (how === "all") return r;
+        const row = (r.results || [])[0];
+        return row === undefined ? null : a.length ? row[a[0]] : row;
+      }
+      used++;
+      let ok = false;
+      try { const r = await st[how](...a); ok = true; return r; } finally { await wrote(sql, params, ok); }
+    };
+    return { runInner_: st, runSql_: sql, bind: (...p) => wrap(st.bind(...p), sql, p), first: call("first"), all: call("all"), run: call("run") };
+  };
+  return {
+    prepare: (sql) => wrap(db.prepare(sql), String(sql), []),
+    async batch(list) {
+      used++;
+      try { return await db.batch(list.map(s => s.runInner_ || s)); } finally { for (const s of list) await wrote(String(s.runSql_ || ""), [], false); }
+    },
+    queriesUsed: () => used,
+    queriesLeft: () => max - used,
+  };
 }

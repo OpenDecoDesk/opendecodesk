@@ -124,6 +124,15 @@ export async function sendOwnerNewOrderEmail(env, order) {
   return send_(env, { to: ORDER_NOTIFICATION_EMAIL, subject, html, text });
 }
 
+// A non-production install can mark every subject (EMAIL_SUBJECT_TAG, e.g. "[TEST]") so its emails
+// can't be mistaken for the real site's when both send to the same inboxes. Unset by default.
+function tagSubject_(env, msg) {
+  const tag = env && env.EMAIL_SUBJECT_TAG ? String(env.EMAIL_SUBJECT_TAG).trim().slice(0, 30) : "";
+  return tag && !String(msg.subject || "").startsWith(tag) ? { ...msg, subject: `${tag} ${msg.subject || ""}`.trim() } : msg;
+}
+const mailVia_ = (env, mailbox) => desktopEmail_(env) === "on" ? "mailbox" : mailbox ? "smtp" : env && env.RESEND_API_KEY ? "resend" : "cloudflare";
+const cloudflareMailSet_ = (env) => !!(env && ((env.EMAIL && typeof env.EMAIL.send === "function") || (env.CF_EMAIL_API_TOKEN && env.CF_ACCOUNT_ID)));
+
 async function send_(env, msg) {
   if (!msg || !msg.to) return false;
   if (desktopEmail_(env) === "off") return false;
@@ -132,20 +141,17 @@ async function send_(env, msg) {
   if (msg.noBcc) id.bcc = "";
   msg = fillTemplate_(msg, id);
   if (!String(msg.to).includes("@")) return false;
-  // A non-production install can mark every subject (EMAIL_SUBJECT_TAG, e.g. "[TEST]") so its emails
-  // can't be mistaken for the real site's when both send to the same inboxes. Unset by default.
-  const tag = env && env.EMAIL_SUBJECT_TAG ? String(env.EMAIL_SUBJECT_TAG).trim().slice(0, 30) : "";
-  if (tag && !String(msg.subject || "").startsWith(tag)) msg = { ...msg, subject: `${tag} ${msg.subject || ""}`.trim() };
+  msg = tagSubject_(env, msg);
   // One provider per install: the owner's mailbox in the desktop program; on a cloud install the
   // owner's mailbox when Global settings → Email says so, else Resend when RESEND_API_KEY is set,
   // otherwise Cloudflare Email Service. Never two — a failed send is a failure, not a reason to try
   // somewhere else.
   const mailbox = await webMailbox_(env);
-  const via = desktopEmail_(env) === "on" ? "mailbox" : mailbox ? "smtp" : env && env.RESEND_API_KEY ? "resend" : "cloudflare";
+  const via = mailVia_(env, mailbox);
   // No provider set up at all (no Cloudflare binding or API token either — emailCanSend says no): nothing is
   // sent, and it isn't recorded as a failed send — every email would be one, and the list of problems would
   // only ever say what Setup status already does ("Email isn't set up").
-  if (via === "cloudflare" && !(env && ((env.EMAIL && typeof env.EMAIL.send === "function") || (env.CF_EMAIL_API_TOKEN && env.CF_ACCOUNT_ID)))) {
+  if (via === "cloudflare" && !cloudflareMailSet_(env)) {
     console.error("No email provider is set up — not sent:", msg.subject);
     return false;
   }
@@ -203,19 +209,23 @@ async function sendViaSmtp_(env, { to, subject, html, text, attachments, listUns
 // the sender is still EMAIL_FROM. Returns true (accepted) or false. Unlike Cloudflare's API, Resend
 // reports a bounce later (by webhook), so a permanently bouncing address isn't detected here.
 // `report` (optional, the test send on the Communications page): filled with what the provider said.
-async function sendViaResend_(env, { to, subject, html, text, attachments, listUnsubscribe }, id, report) {
+// `msg.sendKey` (campaigns): Resend sends a request with a key it has had in the last 24 hours only once.
+function resendBody_(env, { to, subject, html, text, attachments, listUnsubscribe }, id) {
   const from = String(env.EMAIL_FROM || ("orders@" + siteRoot_(env))).trim();
   const bcc = id.bcc && id.bcc.toLowerCase() !== String(to).trim().toLowerCase() ? [id.bcc] : [];
+  return {
+    from: `${String(id.name).replace(/[<>"\r\n]/g, "")} <${from}>`, to: [to], reply_to: id.owner,
+    ...(bcc.length ? { bcc } : {}), subject, html: html || undefined, text: text || "(no plain-text body)",
+    ...(listUnsubscribe ? { headers: { "List-Unsubscribe": listUnsubscribe } } : {}),
+    ...(mailAttachments_(attachments).length ? { attachments: mailAttachments_(attachments).map(x => ({ filename: x.filename, content: x.contentBase64, content_type: x.contentType })) } : {}),
+  };
+}
+async function sendViaResend_(env, msg, id, report) {
   try {
     const res = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
-      headers: { "Authorization": `Bearer ${String(env.RESEND_API_KEY).trim()}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: `${String(id.name).replace(/[<>"\r\n]/g, "")} <${from}>`, to: [to], reply_to: id.owner,
-        ...(bcc.length ? { bcc } : {}), subject, html: html || undefined, text: text || "(no plain-text body)",
-        ...(listUnsubscribe ? { headers: { "List-Unsubscribe": listUnsubscribe } } : {}),
-        ...(mailAttachments_(attachments).length ? { attachments: mailAttachments_(attachments).map(x => ({ filename: x.filename, content: x.contentBase64, content_type: x.contentType })) } : {}),
-      }),
+      headers: { "Authorization": `Bearer ${String(env.RESEND_API_KEY).trim()}`, "Content-Type": "application/json", ...(msg.sendKey ? { "Idempotency-Key": msg.sendKey } : {}) },
+      body: JSON.stringify(resendBody_(env, msg, id)),
     });
     const data = await res.json().catch(() => ({}));
     if (report) Object.assign(report, { httpStatus: res.status, providerId: data.id || "",
@@ -288,6 +298,7 @@ async function sendViaCloudflare_(env, { to, subject, html, text, attachments },
     return true;
   } catch (e) {
     console.error("Cloudflare email error:", e);
+    if (report) report.providerName = String((e && e.code) || "");
     if (report) report.providerMessage = "Couldn't send through Cloudflare: " + String((e && e.message) || e).slice(0, 300);
     return false;
   }
@@ -308,6 +319,59 @@ export async function sendCampaignEmail(env, msg) {
   const lu = String(msg.listUnsubscribe || "").replace(/[\r\n]+/g, " ").slice(0, 900);
   return send_(env, { to: msg.to, subject: msg.subject, html: msg.html, text: msg.text, noBcc: true,
     ...(Array.isArray(msg.attachments) && msg.attachments.length ? { attachments: msg.attachments } : {}), ...(lu ? { listUnsubscribe: lu } : {}) });
+}
+// Many marketing emails in one run (campaigns.js runCampaignQueue): who the business is and how it sends are read once.
+// null when email isn't set up. { via, businessName, batchMax, one(msg, key), many(msgs, key) }; batchMax is how many
+// `many` takes in one request (Resend only, else 0). Both answer with one of:
+//   { ok }         accepted (or, by its key, accepted already the first time it was asked)
+//   { error }      refused, so it didn't go
+//   { wait, error} nothing went and nothing will for now: "day" / "month" (a sending limit), "soon" (too fast),
+//                  "refused" (the key or the sending domain)
+//   { unknown }    no clear answer; asking again with the same key can't send it twice (Resend)
+//   { unsure }     no clear answer, and asking again could send it twice (Cloudflare)
+export async function campaignMailer(env) {
+  if (desktopEmail_(env) === "off") return null;
+  const mailbox = await webMailbox_(env), via = mailVia_(env, mailbox);
+  if (via === "cloudflare" && !cloudflareMailSet_(env)) return null;
+  const id = { ...(await mailIdentity_(env)), bcc: "" };
+  const ready = (msg) => tagSubject_(env, fillTemplate_({ ...msg, listUnsubscribe: String(msg.listUnsubscribe || "").replace(/[\r\n]+/g, " ").slice(0, 900) }, id));
+  const one = async (msg, key) => {
+    const m = { ...ready(msg), ...(key ? { sendKey: key } : {}) }, report = {};
+    const r = via === "mailbox" ? await sendViaMailer_(env, m, id, report) : via === "smtp" ? await sendViaSmtp_(env, m, id, report, mailbox)
+      : via === "resend" ? await sendViaResend_(env, m, id, report) : await sendViaCloudflare_(env, m, id, report);
+    return r === true ? { ok: true } : r === "bounced" ? { error: "The address doesn't accept email." } : mailRefusal_(via, report);
+  };
+  const many = async (msgs, key) => {
+    const report = {};
+    try {
+      const res = await fetchWithTimeout("https://api.resend.com/emails/batch", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${String(env.RESEND_API_KEY).trim()}`, "Content-Type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify(msgs.map(m => resendBody_(env, ready(m), id))),
+      }, 30000);
+      if (res.ok) return { ok: true };
+      const data = await res.json().catch(() => ({}));
+      Object.assign(report, { httpStatus: res.status, providerName: data.name || "", providerMessage: String(data.message || "").slice(0, 500) });
+      console.error(`Resend HTTP ${res.status} (batch):`, JSON.stringify(data).slice(0, 500));
+    } catch (e) { console.error("Resend error (batch):", e); }
+    return mailRefusal_(via, report);
+  };
+  return { via, businessName: (id.profile && id.profile.name) || "", batchMax: via === "resend" ? 50 : 0, one, many };
+}
+function mailRefusal_(via, { httpStatus = 0, providerName = "", providerMessage = "" }) {
+  const error = providerMessage.slice(0, 200) || "The email service didn't accept it.";
+  if (via !== "resend" && via !== "cloudflare") return { error };
+  if (httpStatus === 429 || /^E_(DAILY|RATE)_LIMIT/.test(providerName)) {
+    return { error, wait: /monthly/i.test(providerName) ? "month" : /daily/i.test(providerName + " " + providerMessage) ? "day" : "soon" };
+  }
+  if (httpStatus === 401 || httpStatus === 403) return { error, wait: "refused" };
+  if (via === "resend") {
+    // The key was used with other contents (someone unsubscribed since, a changed business address): the first one went.
+    if (httpStatus === 409) return /invalid_idempotent/.test(providerName) ? { ok: true } : { unknown: true };
+    return !httpStatus || httpStatus >= 500 || httpStatus < 300 ? { unknown: true } : { error };
+  }
+  // The binding names why it refused; without a name or an answer from the API the email may have gone.
+  return (!httpStatus && !providerName) || httpStatus >= 500 ? { unsure: true } : { error };
 }
 export async function emailCanSend(env) {
   const desktop = desktopEmail_(env);

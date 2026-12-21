@@ -25,6 +25,10 @@ const SECURITY_ALERT_THRESHOLD = 5;
 // with room to spare for anything not counted. Of these, DIGEST_EMAIL_RESERVE are kept for the email.
 const DIGEST_REQUEST_BUDGET = 40;
 const DIGEST_EMAIL_RESERVE = 2;
+// Database queries kept back for the roll-up itself while the checks before it run, and while recurring expenses are
+// recorded: a run may make 50 on the Free plan (db.js runDatabase; test564 counts them).
+const DIGEST_QUERY_RESERVE = 34;
+const DIGEST_REPORT_QUERIES = 31;
 
 export async function onRequestPost({ request, env }) {
   const rl = await rateLimited(env, "daily_digest", request, 10);
@@ -45,14 +49,15 @@ export async function onRequestPost({ request, env }) {
 // `trigger`: "scheduled" (the Worker's cron) or "manual" (the POST above). Returns the JSON Response.
 // `onSent`: called once the email is out, before the run saves its progress (src/worker.js marks the
 // scheduled try done there, so a failure after the send can't make a retry send it twice).
-export async function runDailyDigest(env, trigger = "manual", { onSent } = {}) {
+// `onChecksLeft`: called when the tracking checks stopped before they were done (a run may make only so many database queries).
+export async function runDailyDigest(env, trigger = "manual", { onSent, onChecksLeft } = {}) {
   const record = async (fields) => {
     try { await setDigestRun(env.DB, { at: new Date().toISOString(), trigger, ...fields }); }
     catch (e) { console.error("Could not record the roll-up run:", e); }
   };
   let res;
   const sentHook = async () => { if (onSent) { try { await onSent(); } catch (e) { console.error("onSent failed:", e); } } };
-  try { res = await runDailyDigestInner_(env, trigger, sentHook); }
+  try { res = await runDailyDigestInner_(env, trigger, sentHook, onChecksLeft); }
   catch (e) { await record({ ok: false, sent: false, message: String((e && e.message) || e).slice(0, 300) }); throw e; }
   const body = await res.clone().json().catch(() => ({}));
   await record({ ok: res.ok, sent: !!body.sent, heartbeat: body.heartbeat || "", reason: res.ok ? String(body.reason || "") : "", orders: Number(body.orders) || 0, notices: Number(body.notices) || 0,
@@ -61,7 +66,7 @@ export async function runDailyDigest(env, trigger = "manual", { onSent } = {}) {
   return res;
 }
 
-async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
+async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChecksLeft = null) {
 
   // Check tracking for shipped orders first: delivered ones are marked delivered
   // and queued as "delivered" notices, so they land in THIS email. In-transit
@@ -83,7 +88,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   // sections below are simply empty; with Design approval off no approval notices are ever queued.
   const TRACKING_LOOKUP_BUDGET = DIGEST_REQUEST_BUDGET - DIGEST_EMAIL_RESERVE;
   let deliveries = { delivered: [], inTransit: [], pickedUp: [], awaitingPickup: [], checked: 0, requests: null };
-  try { deliveries = await checkShippedDeliveries(env, { limit: TRACKING_LOOKUP_BUDGET }); }
+  try { deliveries = await checkShippedDeliveries(env, { limit: TRACKING_LOOKUP_BUDGET, keep: DIGEST_QUERY_RESERVE }); }
   catch (e) { console.error("Delivery check failed — sending the roll-up without it:", e); }
   // Poll blank (garment) shipments with the remaining budget (migrations/0039): stores scan history
   // + updates each shipment's status, which the "Blanks ordered, not yet received" section then
@@ -92,27 +97,30 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   // blank shipments (one supplier call per order, from the same budget, at most 10), so the Shippo check below
   // follows them the same morning.
   // (A failed check spent an unknown share: whatever it may have used, nothing is left for the others.)
+  let checksLeft = !!deliveries.more;   // stopped for the queries it may make: src/worker.js carries on in a later hour
   let afterDeliveries = Math.max(0, TRACKING_LOOKUP_BUDGET - (deliveries.requests != null ? deliveries.requests : TRACKING_LOOKUP_BUDGET));
   // (Not in the desktop program while supplier connections are off there: nothing goes to suppliers —
   // hostConfig.js desktopSuppliersOn, repeated so this file needs no other import.)
   const suppliersOff = String(env.EDITION || "").trim().toLowerCase() === "desktop" && String(env.DESKTOP_SUPPLIERS || "") !== "on";
   if (afterDeliveries > 0 && !suppliersOff) {
     const supplierLimit = Math.min(10, afterDeliveries);
-    try { const r = await checkSupplierShipments(env, { limit: supplierLimit }); afterDeliveries -= (r.checked || 0) + (r.errors || []).length; }
+    try { const r = await checkSupplierShipments(env, { limit: supplierLimit, keep: DIGEST_QUERY_RESERVE }); checksLeft = checksLeft || !!r.more; afterDeliveries -= (r.checked || 0) + (r.errors || []).length; }
     catch (e) { afterDeliveries -= supplierLimit; console.error("Supplier-shipment check failed — sending the roll-up without it:", e); }
   }
   const blankBudget = Math.max(0, afterDeliveries);
   if (blankBudget > 0) {
-    try { await checkBlankShipments(env, { limit: blankBudget }); }
+    try { const r = await checkBlankShipments(env, { limit: blankBudget, keep: DIGEST_QUERY_RESERVE }); checksLeft = checksLeft || !!r.more; }
     catch (e) { console.error("Blank-shipment check failed — sending the roll-up without it:", e); }
   }
+
+  if (checksLeft && onChecksLeft) onChecksLeft();
 
   // Recurring expenses that came due (migrations/0085) are recorded first, so this email lists them. A rule that can't be
   // recorded (its account was made inactive) is a problem for this roll-up; it's recorded once fixed.
   // Not while the bookkeeping feature is switched off (the Expenses screen is hidden then).
   const booksOn = (await getFeatures(env.DB).catch(() => ({ bookkeeping: true }))).bookkeeping !== false;
   try {
-    const rec = booksOn ? await recordDueRecurringExpenses(env.DB, await localToday(env)) : { recorded: [], skipped: [] };
+    const rec = booksOn ? await recordDueRecurringExpenses(env.DB, await localToday(env), { keep: DIGEST_REPORT_QUERIES }) : { recorded: [], skipped: [] };
     for (const x of rec.recorded) await insertAuditLog(env.DB, { orgId: null, orderId: null, action: "expense.created", actor: "recurring",
       detail: { id: x.id, recurringId: x.ruleId, date: x.date, amount: x.amount, description: x.description } }).catch(() => {});
     for (const x of rec.skipped) await recordSystemIssue(env.DB, "recurring_expense_skipped", `${x.description} — ${x.reason}`);
@@ -147,14 +155,15 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   const missedRightAway = (x) => !!opts.live[ownerNoticeKey(x)] && (!opts.rollUp || !inRoll[ownerNoticeKey(x)]);
   const notices = allNotices.filter(x => x.urgent || inRoll[ownerNoticeKey(x)] || missedRightAway(x));
   // Failed admin sign-ins ride along with any roll-up; 5+ send one on their own.
-  const security = await getFailedAdminLogins(env.DB);
+  // (These four are asked for together: with queries counted, together is one.)
+  const [security, issueRows, alerts, orgRows] = await Promise.all([getFailedAdminLogins(env.DB), getSystemIssues(env.DB).catch(() => null),
+    getNewPricingAlerts(env.DB).catch((e) => { console.error("getNewPricingAlerts failed:", e); return { products: [], commit: async () => {} }; }), getAllOrgs(env.DB)]);
   const securityAlert = !!security && security.count >= SECURITY_ALERT_THRESHOLD;
   // Email/webhook failures since the last roll-up: always worth an email.
-  const issues = (await getSystemIssues(env.DB).catch(() => null)) || [];
-  // Products that slipped below a pricing target since the last roll-up (migrations/0067) — a blank's cost, a fee
+  const issues = issueRows || [];
+  // `alerts`: products that slipped below a pricing target since the last roll-up (migrations/0067) — a blank's cost, a fee
   // or a target changed. Each is reported once; a reason to send on its own (when listed).
-  const alerts = await getNewPricingAlerts(env.DB).catch((e) => { console.error("getNewPricingAlerts failed:", e); return { products: [], commit: async () => {} }; });
-  const orgNames = Object.fromEntries((await getAllOrgs(env.DB)).map(o => [o.orgId, o.name]));
+  const orgNames = Object.fromEntries(orgRows.map(o => [o.orgId, o.name]));
   const recurringThrough = (day) => (day ? { recurringThrough: day } : {});
 
   // Roll-ups switched off: the checks above have run; only problems are emailed — failed or 5+ failed sign-ins, a
@@ -180,7 +189,16 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   // surfaces every morning with its status instead of being silently forgotten. Overdue ones
   // (past the expected date) are a reason to send the roll-up on their own.
   const today = await localToday(env);   // the business's own calendar day (Region time zone)
-  const awaitingBlanks = !inRoll.blanksInTransit ? [] : ((await getOrdersAwaitingBlanks(env.DB).catch(() => [])) || []).map(o => {
+  // What the rest of the email lists, asked for together (each is explained where it is used, below).
+  const [blanksRows, reminder, tasks, rushToSet, unconfirmed, unpaidPos] = await Promise.all([
+    !inRoll.blanksInTransit ? [] : getOrdersAwaitingBlanks(env.DB).catch(() => []),
+    !inRoll.priceCheck ? null : getBlankPriceReminder(env.DB).catch((e) => { console.error("getBlankPriceReminder failed:", e); return null; }),
+    !inRoll.maintenance ? [] : getFeatures(env.DB).catch(() => ({ production: true })).then(f => f.production ? listMaintenanceTasks(env.DB).catch(() => []) : []),
+    !inRoll.rushToSet ? [] : getRushFeesToSet(env.DB).catch(() => []),
+    !inRoll.inTransit ? { count: 0, orders: [] } : getUnconfirmedShipments(env.DB).catch((e) => { console.error("getUnconfirmedShipments failed:", e); return { count: 0, orders: [] }; }),
+    !inRoll.unpaidPos ? null : unpaidPosForDigest_(env, today, state && state.sentAt ? state.sentAt : ""),
+  ]);
+  const awaitingBlanks = (blanksRows || []).map(o => {
     const orderedDate = o.blankOrderedAt ? String(o.blankOrderedAt).slice(0, 10) : "";
     const expected = o.blankEstDelivery ? String(o.blankEstDelivery).slice(0, 10) : "";
     const overdue = !!expected && expected < today;
@@ -195,22 +213,17 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}) {
   // Every 30 days (migrations/0062): blanks for sale on visible products whose vendor prices haven't
   // been checked in 30 days, and products priced on blank prices that have since changed. A reason to
   // send on its own when due; once sent, the next one is 30 days later. Left unmarked while it isn't listed.
-  const reminder = !inRoll.priceCheck ? null : await getBlankPriceReminder(env.DB).catch((e) => { console.error("getBlankPriceReminder failed:", e); return null; });
   const priceReminder = reminder && reminder.due && (reminder.blanks.length || reminder.products.length) ? reminder : null;
   const belowTarget = inRoll.belowTarget ? alerts.products : [];
   // Machine maintenance that's due (migrations/0071): listed whenever an email goes out, never a reason on its own.
   // (Not while the production feature is switched off.)
-  const maintenanceDue = inRoll.maintenance && (await getFeatures(env.DB).catch(() => ({ production: true }))).production
-    ? (await listMaintenanceTasks(env.DB).catch(() => [])).filter(t => t.status === "due") : [];
-  // Rush orders with the fee still to follow (migrations/0082): listed, never a reason to send on their own.
-  const rushToSet = inRoll.rushToSet ? await getRushFeesToSet(env.DB).catch(() => []) : [];
-  // Shipments the tracking check has stopped looking up (90 days on, still not delivered): listed for a person
+  const maintenanceDue = tasks.filter(t => t.status === "due");
+  // `rushToSet`: rush orders with the fee still to follow (migrations/0082): listed, never a reason to send on their own.
+  // `unconfirmed`: shipments the tracking check has stopped looking up (90 days on, still not delivered): listed for a person
   // to check, the oldest 20 and how many in all; never a reason to send on their own.
-  const unconfirmed = inRoll.inTransit ? await getUnconfirmedShipments(env.DB).catch((e) => { console.error("getUnconfirmedShipments failed:", e); return { count: 0, orders: [] }; }) : { count: 0, orders: [] };
-  // Net 30 orders still owed (migrations/0121): POs the customer typed that staff haven't accepted, and POs past
+  // `unpaidPos`: Net 30 orders still owed (migrations/0121): POs the customer typed that staff haven't accepted, and POs past
   // their due date — those due since the last roll-up marked newly late. Listed, never a reason to send on their own;
   // the quiet-morning email counts them among what's being watched.
-  const unpaidPos = inRoll.unpaidPos ? await unpaidPosForDigest_(env, today, state && state.sentAt ? state.sentAt : "") : null;
   const inTransit = inRoll.inTransit ? (deliveries.inTransit || []) : [];
   // Picked up by the carrier is news: each pickup is a queued owner notice (kind 'picked_up', deliveryCheck.js), so
   // it is in `notices` above, including one from a run whose email failed or a day email wasn't set up, and it is

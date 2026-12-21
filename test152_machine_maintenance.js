@@ -244,7 +244,7 @@ function dsb(records) {
     "saveMaintenanceTask", "deleteMaintenanceTask", "recordMaintenance", "getMaintenanceLog", "setDesignVersionStitches", "fillDesignStitchCounts"].every(a => prodList.includes(`"${a}"`)));
   const commsOff = (await call({ action: "getPendingCommunications" })).body;
   ok("…and Communications lists no maintenance", commsOff.status === "ok" && (commsOff.maintenanceDue || []).length === 0);
-  ok("…nor does the roll-up (it checks the feature)", /getFeatures\(env\.DB\)[\s\S]{0,120}\.production\s*\?\s*\(await listMaintenanceTasks/.test(read("functions/api/daily-digest.js")));
+  ok("…nor does the roll-up (it checks the feature)", /getFeatures\(env\.DB\)[\s\S]{0,120}\.production\s*\?\s*listMaintenanceTasks/.test(read("functions/api/daily-digest.js")));
   ok("…and the Machine maintenance page belongs to production", /maintenance: "production"/.test(read("public/admin.js")));
   await lib.setFeatures(d1, { production: true });
 

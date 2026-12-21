@@ -2035,7 +2035,7 @@ CREATE TABLE IF NOT EXISTS catalog_snapshots (
   publishedAt  TEXT    NOT NULL,
   publishedBy  TEXT    NOT NULL DEFAULT ''
 );
--- …and, for a shop published since migrations/0101, its products rows in parts of up to about 1 MB (D1 limits one value).
+-- …and, for a shop published since migrations/0101, its products rows in parts of up to about 50 KB (a backup writes each as one statement).
 CREATE TABLE IF NOT EXISTS catalog_snapshot_parts (
   orgId  TEXT    NOT NULL,
   part   INTEGER NOT NULL,

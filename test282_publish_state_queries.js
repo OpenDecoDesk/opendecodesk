@@ -25,7 +25,7 @@ const dbSrc = strip(read("functions/_lib/db.js"));
 const names = "createProduct, updateProduct, getPublishState, publishShop, getCatalogSnapshot, liveShopRows_, createBlank, setBlankLink, setBrandRules, getBrandRules";
 const lib = new Function(dbSrc + `\nreturn { ${names} };`)();
 // The same code publishing in parts of 600 bytes, so a three-product shop's snapshot is in several parts.
-const smallParts = new Function(dbSrc.replace("const SNAPSHOT_PART_BYTES_ = 1000000;", "const SNAPSHOT_PART_BYTES_ = 600;") + `\nreturn { ${names} };`)();
+const smallParts = new Function(dbSrc.replace("const SNAPSHOT_PART_BYTES_ = 50000;", "const SNAPSHOT_PART_BYTES_ = 600;") + `\nreturn { ${names} };`)();
 const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" + strip(read("functions/_lib/setupStatus.js")) + "\n" +
   "const requireAdmin = async () => null; const adminActor = () => 'owner@example.test'; " + require("./testlib/roles").adminAs() + "\n" + strip(read("functions/_lib/permissions.js")) + "\n" +
   "const copyVendorImage = async () => ({ ok: false });\n" +

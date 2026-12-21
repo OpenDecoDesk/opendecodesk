@@ -15,7 +15,7 @@ const exportsList = `\nreturn { priceItem, priceLookups, publishShop, getCatalog
 const dbSrc = strip(read("functions/_lib/db.js"));
 const lib = new Function(dbSrc + exportsList)();
 // The same code with small parts (2 KB), so a handful of products spreads over several.
-const smallParts = new Function(dbSrc.replace("const SNAPSHOT_PART_BYTES_ = 1000000;", "const SNAPSHOT_PART_BYTES_ = 2000;") + exportsList)();
+const smallParts = new Function(dbSrc.replace("const SNAPSHOT_PART_BYTES_ = 50000;", "const SNAPSHOT_PART_BYTES_ = 2000;") + exportsList)();
 
 let pass = 0, fail = 0;
 const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
@@ -120,16 +120,16 @@ const counting = (d1) => {
   ok("the whole shop in one value, and it reads and prices", Array.isArray(one.products) && one.products.length === 1 &&
     (await lib.priceItem(d0, "maple", "tee", "OSFA", 1, false)).unitPrice === 20);
 
-  console.log("\n=== A large catalog: no value near D1's 2 MB limit ===");
+  console.log("\n=== A large catalog: every part fits in one backup statement (D1's limit is 100,000 bytes) ===");
   const big = await freshDb();
   big._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt, ready) VALUES ('north','north','North Team','t','t',1);`);
   for (let i = 0; i < 40; i++) {
     await lib.createProduct(big, "north", { productId: "p" + i, type: "shirt", name: "Item " + i, pricingMode: "flat", flatPrice: 15, visible: true, noDesignNeeded: true, reorderQr: "none" });
   }
-  big._raw.exec(`UPDATE products SET sub='${"x".repeat(80000)}'`);   // 40 × 80 KB ≈ 3.2 MB of products
+  big._raw.exec(`UPDATE products SET sub='${"it''s ".repeat(4000)}'`);   // 40 × 20 KB = 800 KB of products, with quotes (doubled in SQL)
   await lib.publishShop(big, "north");
-  const sizes = big.q("SELECT length(json) AS n FROM catalog_snapshot_parts WHERE orgId='north'").map(r => r.n);
-  ok("the catalog (over 3 MB) is published in parts of at most 1 MB", sizes.reduce((a, b) => a + b, 0) > 3000000 && sizes.every(n => n <= 1000000) && sizes.length >= 4);
+  const sizes = big.q("SELECT length(quote(json)) AS n FROM catalog_snapshot_parts WHERE orgId='north'").map(r => r.n);
+  ok("the catalog (over 800 KB) is published in parts of at most 50 KB each as SQL", sizes.reduce((a, b) => a + b, 0) > 800000 && sizes.every(n => n <= 50002) && sizes.length >= 16);
   ok("…the shop's own value is small", big.q("SELECT length(json) AS n FROM catalog_snapshots WHERE orgId='north'")[0].n < 5000);
   ok("…and every product reads back", (await lib.getCatalogSnapshot(big, "north")).products.length === 40 && (await lib.priceItem(big, "north", "p39", "OSFA", 1, false)).unitPrice === 15);
 

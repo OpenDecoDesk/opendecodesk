@@ -158,10 +158,19 @@ npx wrangler r2 object get opendecodesk-db-backups/opendecodesk-db/daily/<file>.
 # (or …/opendecodesk-db/monthly/<YYYY-MM>.sql.gz for an older one)
 gunzip backup.sql.gz
 
-# 2. Load it into a new database
+# 2. Make it loadable (writes backup.restore.sql)
+node scripts/prepare-restore.mjs backup.sql
+
+# 3. Load that into a new database
 npx wrangler d1 create opendecodesk-db-restore
-npx wrangler d1 execute opendecodesk-db-restore --remote --file backup.sql
+npx wrangler d1 execute opendecodesk-db-restore --remote --file backup.restore.sql
 ```
+
+Step 2 is needed: a backup doesn't load as D1 writes it. D1 puts each table's rows before the next table, so a shop's row
+stops the load with `no such table: main.transfers`; and it refuses any SQL statement over 100 KB, so a row with a long
+value (a published catalog, a large campaign email) stops it with `statement too long: SQLITE_TOOBIG`. The script makes
+every table first and splits the long rows. It works on every backup, old ones and the ones **Update now** saves included,
+and leaves the backup file as it is.
 
 To switch the site to the restored database, put its id in `database_id` (and its name in
 `database_name`) in `wrangler.toml` and run `npm run deploy`. Keep the old database until you
@@ -418,9 +427,9 @@ npx wrangler d1 time-travel restore opendecodesk-db --bookmark=<bookmark>
 
 Restoring also undoes everything saved after it, so use it only when the new version can't run on the
 database. To go back to the old code, revert the update's commit in your copy on GitHub, and Cloudflare
-deploys that too. The export in R2 is a full SQL file that `npx wrangler d1 execute --file` can load
-into a new database. Old backups stay in the bucket until you delete them (Cloudflare → R2 →
-`opendecodesk-db-backups`).
+deploys that too. The export in R2 is a full SQL file that loads into a new database once
+`scripts/prepare-restore.mjs` has been run on it ([Restoring](#restoring)). Old backups
+stay in the bucket until you delete them (Cloudflare → R2 → `opendecodesk-db-backups`).
 
 An install run from a clone with `npm run deploy` is updated by hand (the steps above), and a site
 that says `dev` has to be updated by hand once to a release before Update now can be used.

@@ -684,8 +684,10 @@ async function liveShopRows_(db, orgId) {
   return { org, products };
 }
 // The products rows of a shop published since migrations/0101 are kept in parts (catalog_snapshot_parts) of up to
-// this many bytes of JSON each, so no one value comes near D1's limit of about 2 MB however large the catalog grows.
-const SNAPSHOT_PART_BYTES_ = 1000000;
+// this many bytes of JSON each, a ' counted twice (as SQL writes it). A backup is SQL with one INSERT per row, and D1
+// refuses a statement over 100,000 bytes, so a bigger part (they were 1 MB) made a backup that couldn't be loaded.
+// One product bigger than this is a part of its own; scripts/prepare-restore.mjs splits whatever is still too long.
+const SNAPSHOT_PART_BYTES_ = 50000;
 // {org, products} from a catalog_snapshots row's json. One published before 0101 holds its products itself and is read
 // as it is; a newer one says how many parts hold them — `partRows` ({part, json}, in order) when the caller has them.
 // null = not a snapshot. Parts missing (never expected: Publish writes them in one batch) is an error, not "never
@@ -729,7 +731,7 @@ export async function publishShop(db, orgId, by = "") {
   const enc = new TextEncoder(), parts = [];
   let cur = [], bytes = 2;
   for (const p of rows.products) {
-    const one = JSON.stringify(p), n = enc.encode(one).length + 1;
+    const one = JSON.stringify(p), n = enc.encode(one).length + (one.split("'").length - 1) + 1;
     if (cur.length && bytes + n > SNAPSHOT_PART_BYTES_) { parts.push(cur); cur = []; bytes = 2; }
     cur.push(one); bytes += n;
   }

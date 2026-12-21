@@ -1788,6 +1788,29 @@ async function adminLoginOnce_(){
   return "";
 }
 
+// The orders of an answer asked for with `lean: true` (orders.js leanOrders_), whole again, field for field and in the
+// same order: a field a row left out has the usual value in data.lean, or is a copy of the order's or the line's id.
+// Each row gets its own copy of a list or object, as rows are changed in place. An answer without `lean` is whole.
+function fullOrders_(data, orders){
+  const lean = data && data.lean;
+  if(!lean || !Array.isArray(orders)) return orders;
+  const whole = (row, { fields, usual }, copies) => {
+    const out = {};
+    for(const k of fields){
+      if(k in row) out[k] = row[k];
+      else if(k in usual) out[k] = usual[k] && typeof usual[k] === "object" ? JSON.parse(JSON.stringify(usual[k])) : usual[k];
+      else if(k in copies) out[k] = copies[k];
+    }
+    return out;
+  };
+  return orders.map(o => {
+    const out = whole(o, lean.order, {});
+    out.items = o.items.map(it => whole(it, lean.item, { orderId: o.orderId, sheetRow: it.id }));
+    if(o.payments) out.payments = o.payments.map(p => whole(p, lean.payment, { orderId: o.orderId }));
+    return out;
+  });
+}
+
 async function fetchOrders(orgId, retried){
   if(!adminKey){
     adminKey = (await adminLogin()) || "";
@@ -1798,7 +1821,7 @@ async function fetchOrders(orgId, retried){
       headers: {"Content-Type": "application/json"},
       // Only the filter's date window comes back (the server pads it a day each side; the exact range
       // is applied here by ordersDateFilter_). Changing the dates re-fetches.
-      body: JSON.stringify({action: "getOrders", org: orgId, key: adminKey,
+      body: JSON.stringify({action: "getOrders", org: orgId, lean: true, key: adminKey,
         dateFrom: (window._ordersFilter || {}).from || "", dateTo: (window._ordersFilter || {}).to || ""})
     });
     if(res.status === 401 && adminSessionEnded_(res)){
@@ -1814,7 +1837,7 @@ async function fetchOrders(orgId, retried){
       clearAdminAuth();
       return {error: data.message || "Unauthorized"};
     }
-    const rows = Array.isArray(data) ? data : (data.orders || []);
+    const rows = Array.isArray(data) ? data : fullOrders_(data, data.orders || []);
     rows.sort((a,b)=> new Date(b.placedAt) - new Date(a.placedAt));
     (window._ordersMore = window._ordersMore || {})[orgId] = data && data.more ? rows.length : 0;
     (window._ordersPod = window._ordersPod || {})[orgId] = (data && data.payOnDelivery) || { allowed: false, localSaleOnly: false };
@@ -7846,7 +7869,7 @@ async function renderOrdersPage(app, opts){
     // One server-merged request instead of 2×N per-org fetches. The server returns each
     // shop's orders + design verifications for the current date window; filtering/sorting stay here.
     const res = await fetch("/api/orders", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ action:"getOrdersAllShops", key:adminKey,
+      body: JSON.stringify({ action:"getOrdersAllShops", lean:true, key:adminKey,
         dateFrom: (window._ordersFilter || {}).from || "", dateTo: (window._ordersFilter || {}).to || "" }) });
     const data = await res.json().catch(() => ({ status:"error" }));
     if(!res.ok || data.status !== "ok"){ panel.innerHTML = `<div class="admin-empty">${adminSessionEnded_(res) ? SESSION_ENDED_ : "Couldn't load orders."}</div>`; return; }
@@ -7856,7 +7879,7 @@ async function renderOrdersPage(app, opts){
     window._ordersMore = window._ordersMore || {};
     for(const shop of (data.shops || [])){
       const org = (adminOrgs || []).find(x => x.orgId === shop.orgId) || { orgId: shop.orgId, name: shop.name };
-      const orders = Array.isArray(shop.orders) ? shop.orders : [];
+      const orders = Array.isArray(shop.orders) ? fullOrders_(data, shop.orders) : [];
       window._ordersMore[shop.orgId] = shop.more ? orders.length : 0;
       window._ordersCache[shop.orgId] = orders;
       // Net 30 terms (migrations/0121): the shop's rule, when the server sends it with the shop (net30Rule_).

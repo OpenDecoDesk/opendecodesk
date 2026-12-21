@@ -472,7 +472,8 @@ those pages.
 
 **A design approval's link** opens the customer's own page, where the design is approved. Only a role with
 the edit level of order details is given it on the Orders page; other roles see the dates, the answer and
-what the customer wrote.
+what the customer wrote. A quote's link is the same: the server gives it only to a role with the edit level
+of "Quotes".
 
 **Your own price on a local sale** (Override price) needs the edit level of "Payments, discounts and
 refunds". Without it a product sells at the shop's price. A custom item has no price of its own, so

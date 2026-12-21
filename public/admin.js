@@ -25844,6 +25844,7 @@ async function renderCommunications(app, opts){
   const inTransit = d.inTransit || [];
   const awaitingPickup = d.awaitingPickup || [];
   const awaitingBlanks = d.awaitingBlanks || [];
+  const showMoney = adminCan_("orders.payments", "read");   // the server sends no order money without it
   const total = d.orders.reduce((s, o) => s + Math.round(Number(o.total) * 100), 0) / 100;
   const since = d.firstRun ? "No roll-up has been sent yet — the first one covers the last 24 hours."
     : d.lastSentAt ? `Since the last roll-up email, sent ${escapeHtml(when(d.lastSentAt))}.` : "Since the last roll-up (none has needed sending yet).";
@@ -25873,14 +25874,14 @@ async function renderCommunications(app, opts){
 
   const itemLine = (it) => `${it.qty}× ${it.name}${it.size ? ` (${it.size})` : ""}${it.personalized ? ` [${it.persName}]` : ""}${it.cancelled ? " — cancelled" : ""}`;
   const ordersHtml = d.orders.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
-      <thead><tr><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th><th class="admin-th">Payment</th><th class="admin-th" style="text-align:right;">Total</th></tr></thead>
+      <thead><tr><th class="admin-th">Order</th><th class="admin-th">Shop</th><th class="admin-th">Customer</th><th class="admin-th">Items</th><th class="admin-th">Payment</th>${showMoney ? `<th class="admin-th" style="text-align:right;">Total</th>` : ""}</tr></thead>
       <tbody>${d.orders.map(o => `<tr>
         <td style="${td}white-space:nowrap;">${escapeHtml(o.orderId)}<br><span style="${sub}">${escapeHtml(when(o.placedAt))}</span></td>
         <td style="${td}">${escapeHtml(o.orgName)}</td>
         <td style="${td}">${escapeHtml(o.customerName)}<br><span style="${sub}">${escapeHtml(o.contact || "")}</span></td>
         <td style="${td}font-size:13px;">${o.items.map(it => escapeHtml(itemLine(it))).join("<br>")}</td>
         <td style="${td}white-space:nowrap;">${escapeHtml(o.paymentMethod || "")}<br><span style="font-size:12px;color:${o.paid ? "#15803d" : "#b45309"};">${o.paid ? "Paid" : "Unpaid"}</span></td>
-        <td style="${td}text-align:right;white-space:nowrap;">${fmt(o.total)}</td>
+        ${showMoney ? `<td style="${td}text-align:right;white-space:nowrap;">${fmt(o.total)}</td>` : ""}
       </tr>`).join("")}</tbody></table></div>${d.moreOrders ? `<div style="margin-top:6px;font-size:13px;color:#555;">…and ${Number(d.moreOrders)} more order${Number(d.moreOrders) === 1 ? "" : "s"} — see <a href="#orders">Orders</a>. A roll-up lists 200 at most; the rest are in the next one.</div>` : ""}` : `<div style="color:var(--ink-soft);">No new orders.</div>`;
 
   const inTransitHtml = inTransit.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
@@ -25949,7 +25950,7 @@ async function renderCommunications(app, opts){
       <h2 class="admin-h2 admin-h-flush" style="color:#b91c1c;">⚠️ Needs attention</h2>${noticeTable(urgent)}</div>` : ""}
     <h2 class="comms-group">As it happens</h2>
     <div class="comms-group-note">News from customers and payments, since the last roll-up. Each can be emailed right away, or listed in the roll-up (see the settings above).</div>
-    <h2 class="admin-h2 admin-h-flush">New orders${d.orders.length ? ` — ${d.orders.length}, ${fmt(total)}` : ""}</h2>
+    <h2 class="admin-h2 admin-h-flush">New orders${d.orders.length ? ` — ${d.orders.length}${showMoney ? ", " + fmt(total) : ""}` : ""}</h2>
     ${ordersHtml}
     <h2 class="admin-h2">Payments, refunds &amp; customer responses${activity.length ? ` — ${activity.length}` : ""}</h2>
     ${activity.length ? noticeTable(activity) : `<div style="color:var(--ink-soft);">Nothing in this period.</div>`}

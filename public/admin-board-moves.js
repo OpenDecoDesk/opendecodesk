@@ -182,11 +182,11 @@
       why: (s) => (st === "digitizingComplete" || st === "designApproved") && Number(s.designsMissing) > 0
         ? Number(s.designsMissing) + " order design" + (Number(s.designsMissing) === 1 ? " hasn't" : "s haven't") + " been uploaded yet (Edit items → Files → Order design)" : "",
       apply: (s) => { if (st === "blanksFromStock") { s.blankOrderedAt = s.blankOrderedAt || now(); s.blankReceivedAt = now(); } else s[field] = now(); if (st === "manufactured") s.started = true; },
-      warn: (s) => st === "manufactured" ? "Marking it made uses up the blanks and transfers. It can't be taken back."
+      warn: (s) => st === "manufactured" ? madeWarning_(false, !!s.allFromStock)
         : st === "designApproved" && s.needsDesignApproval === true && s.proofStatus !== "approved" ? "The customer hasn't approved the proof."
         : st === "shipped" ? "The customer is emailed that it shipped." : st === "readyForPickup" ? "The customer is emailed that it's ready." : "",
       // A 409 already_done (someone else set the same step between the read and this): "already" — no error, no Undo.
-      run: async (orgId, orderId) => { let already = false; await setFulfillmentStage(orgId, orderId, st, { onAlreadyDone: () => { already = true; } }); return already ? "already" : undefined; },
+      run: async (orgId, orderId) => { let already = false; await setFulfillmentStage(orgId, orderId, st, { warned: true, onAlreadyDone: () => { already = true; } }); return already ? "already" : undefined; },
       undo: UNDO_STAGES.includes(st) ? st : "",
     };
   }

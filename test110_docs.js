@@ -30,7 +30,7 @@ for (const f of DOCS) for (const m of text[f].matchAll(/\]\(([^)\s]+)\)/g)) {
 if (broken.length) console.log("   broken:", broken.join("; "));
 ok("every link between the documents points at a file (and heading) that exists", broken.length === 0);
 ok("the Deploy to Cloudflare button points at this repository, in the README and the one-click guide, and both say what has been tested", [readme, text["docs/install-one-click.md"] || ""].every(t => t.includes("](https://deploy.workers.cloudflare.com/?url=https://github.com/OpenDecoDesk/opendecodesk)") && /has(n't| not) been tried on a real account|Not yet tested on a real account/.test(t)) &&
-  readme.includes("docs/install-one-click.md") && /\*\*Tested:\*\*/.test(text["docs/install-one-click.md"]) && /\*\*Not built yet:\*\*/.test(text["docs/install-one-click.md"]));
+  readme.includes("docs/install-one-click.md") && /\*\*Tested:\*\*/.test(text["docs/install-one-click.md"]) && /\*\*Not yet tested on a real install:\*\* updating/.test(text["docs/install-one-click.md"]));
 ok("the README links to every guide", ["setup", "accounts-and-keys", "configuration", "shops-and-domains", "email", "sales-tax", "operations", "architecture"].every(n => readme.includes("docs/" + n + ".md")) && /CONTRIBUTING\.md/.test(readme) && /SECURITY\.md/.test(readme));
 
 console.log("\n=== The configuration reference is complete ===");

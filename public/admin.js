@@ -3591,10 +3591,16 @@ function adminMenuKey_(e){
 function toggleNavDropdown(btn){
   const group = btn.parentNode, wasOpen = group.classList.contains("open");
   closeNavDropdowns();
-  if(!wasOpen){ group.classList.add("open"); navAskCampaigns_(); }
+  if(!wasOpen){ navGroupOpen_(group, true); navAskCampaigns_(); }
+}
+// Opens or closes one dropdown, and says so on its button for screen readers.
+function navGroupOpen_(group, open){
+  group.classList.toggle("open", open);
+  const btn = group.querySelector(":scope > button");
+  if(btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
 }
 function closeNavDropdowns(){
-  document.querySelectorAll("#adminNav .admin-nav-group.open").forEach(g => g.classList.remove("open"));
+  document.querySelectorAll("#adminNav .admin-nav-group.open").forEach(g => navGroupOpen_(g, false));
 }
 function navGo(hash){ closeNavDropdowns(); location.hash = "#" + hash; }
 // The two dropdowns of the top row (phase 9). Sales: Orders, Gift cards, Customers. Leads: Quotes, Discount codes, Email
@@ -3627,7 +3633,7 @@ function navRedrawKeepOpen_(){
   renderAdminNav();
   if (!which) return;
   const again = [...document.querySelectorAll("#adminNav .admin-nav-group")].find(g => which === "mobile" ? g.classList.contains("admin-nav-mobile") : (g.querySelector(":scope > .admin-nav-drop") || {}).textContent === which);
-  if (again) again.classList.add("open");
+  if (again) navGroupOpen_(again, true);
 }
 function renderAdminNav(){
   let nav = document.getElementById("adminNav");
@@ -3654,14 +3660,17 @@ function renderAdminNav(){
     }
   }
   const active = adminNavActive_();
+  const here = (h) => active === h ? ' aria-current="page"' : "";
+  let menus = 0;   // numbers the dropdowns, for aria-controls
   const groupHtml = (g) => {
+    const menuId = "adminNavMenu" + (++menus);
     const groupActive = g.items.some(it => Array.isArray(it) && it[0] === active);
     const itemHtml = (it) => Array.isArray(it)
-      ? `<button type="button" class="admin-nav-btn${active === it[0] ? " active" : ""}" data-h="${escapeHtml(it[0])}" data-admin-action="navGo">${escapeHtml(it[1])}</button>`
+      ? `<button type="button" class="admin-nav-btn${active === it[0] ? " active" : ""}"${here(it[0])} data-h="${escapeHtml(it[0])}" data-admin-action="navGo">${escapeHtml(it[1])}</button>`
       : `<button type="button" class="admin-nav-btn" data-admin-action="${escapeHtml(it.action)}">${escapeHtml(it.label)}</button>`;
     return `<div class="admin-nav-group">
-      <button type="button" class="admin-nav-btn admin-nav-drop${groupActive ? " active" : ""}" data-admin-action="toggleNavDropdown">${escapeHtml(g.label)}</button>
-      <div class="admin-nav-menu">${g.items.map(itemHtml).join("")}</div>
+      <button type="button" class="admin-nav-btn admin-nav-drop${groupActive ? " active" : ""}" aria-expanded="false" aria-controls="${menuId}" data-admin-action="toggleNavDropdown">${escapeHtml(g.label)}</button>
+      <div class="admin-nav-menu" id="${menuId}">${g.items.map(itemHtml).join("")}</div>
     </div>`;
   };
   // Phones get a "☰ Menu" bar instead of the button row (CSS swaps them below 760px): the sheet lists
@@ -3676,9 +3685,9 @@ function renderAdminNav(){
   const current = top.concat(...topGroups.map(g => g.items), after, ...ADMIN_NAV_GROUPS.map(g => g.items.filter(Array.isArray))).find(it => it[0] === active);
   const currentLabel = current ? current[1] : "";
   const sheetItem = (it) => Array.isArray(it)
-    ? `<button type="button" class="admin-nav-btn${active === it[0] ? " active" : ""}" data-h="${escapeHtml(it[0])}" data-admin-action="navGo">${escapeHtml(it[1])}</button>`
+    ? `<button type="button" class="admin-nav-btn${active === it[0] ? " active" : ""}"${here(it[0])} data-h="${escapeHtml(it[0])}" data-admin-action="navGo">${escapeHtml(it[1])}</button>`
     : `<button type="button" class="admin-nav-btn" data-admin-action="${escapeHtml(it.action)}">${escapeHtml(it.label)}</button>`;
-  const topBtn = ([h, label]) => `<button type="button" class="admin-nav-btn${active === h ? " active" : ""}" data-h="${h}" data-admin-action="navGo">${escapeHtml(label)}</button>`;
+  const topBtn = ([h, label]) => `<button type="button" class="admin-nav-btn${active === h ? " active" : ""}"${here(h)} data-h="${h}" data-admin-action="navGo">${escapeHtml(label)}</button>`;
   const sheetGroup = (g) => `<div class="admin-nav-sheet-group"><div class="admin-nav-label">${escapeHtml(g.label)}</div>${g.items.map(sheetItem).join("")}</div>`;
   // The phone sheet follows the row: Home and Run order, the Sales and Leads groups, Manage catalog, then the other groups.
   nav.innerHTML = `
@@ -3690,10 +3699,10 @@ function renderAdminNav(){
       ${navShopHtml_("admin-nav-shop-row")}
     </div>
     <div class="admin-nav-mobile admin-nav-group">
-      <button type="button" class="admin-nav-btn admin-nav-menu-btn" aria-label="Menu" data-admin-action="toggleNavDropdown">☰ Menu</button>
+      <button type="button" class="admin-nav-btn admin-nav-menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="adminNavSheet" data-admin-action="toggleNavDropdown">☰ Menu</button>
       <span class="admin-nav-current">${escapeHtml(currentLabel)}</span>
       ${navShopHtml_("admin-nav-shop-mobile")}
-      <div class="admin-nav-menu admin-nav-sheet">
+      <div class="admin-nav-menu admin-nav-sheet" id="adminNavSheet">
         <div class="admin-nav-sheet-top">${top.map(sheetItem).join("")}</div>
         ${topGroups.map(sheetGroup).join("")}
         ${after.length ? `<div class="admin-nav-sheet-group admin-nav-sheet-catalog">${after.map(sheetItem).join("")}</div>` : ""}
@@ -4298,7 +4307,9 @@ async function bulkSetFulfillmentStage(orgId, stage){
     extraFields = { at: r.at, ...(r.tn ? { trackingNumber: r.tn } : {}) };
   } else {
     // One date and time for all of them (an order it doesn't fit is skipped, saying why).
-    const at = await askWhen_("Mark " + orderIds.length + " order" + (orderIds.length === 1 ? "" : "s") + " as " + label + "?");
+    const made = stage === "manufactured";
+    const at = await askWhen_("Mark " + orderIds.length + " order" + (orderIds.length === 1 ? "" : "s") + " as " + label + "?" + (made ? " " + madeWarning_(orderIds.length > 1) : ""),
+      made ? { modal: { danger: true } } : {});
     if(!at) return;
     extraFields = { at };
   }
@@ -6076,6 +6087,12 @@ const FULFILLMENT_STAGES = [
 const FULFILLMENT_LATE_ = ["manufactured", "qaPacked", "readyForPickup", "shipped", "delivered", "completed"];
 const FULFILLMENT_FIELD = { blankOrdered:"blankOrderedAt", blankShipped:"blankShippedAt", blankReceived:"blankReceivedAt", manufactured:"manufacturedAt", digitizingComplete:"digitizingCompleteAt", designApproved:"designApprovedAt", qaPacked:"qaPackedAt", readyForPickup:"readyForPickupAt", shipped:"shippedAt", delivered:"deliveredAt" };
 
+// What marking something made does, said before every way of doing it: the Orders list, the bulk bar, Run order and the
+// board (admin-board-moves.js). many: more than one order. fromStock: every line comes from finished stock, so making it
+// uses nothing up.
+function madeWarning_(many, fromStock){
+  return (fromStock ? "" : `Marking ${many ? "them" : "it"} made uses up the blanks and transfers. `) + (many ? "They" : "It") + " can't be taken back.";
+}
 // Builds the Action-column cell for one order row (and a phone card's actions): what the order's state is, ONE primary
 // action — Mark as paid while it waits for payment, Complete once it can be closed out, else its next step — and a ⋯
 // button that opens the same menu as the board's cards (openOrderMenu_), with everything else the role may do to it.
@@ -8197,6 +8214,7 @@ function applyOrderUpdate(orgId, orderId, fields, org){
   return true;
 }
 
+// opts.warned: the board's — it has already said that made can't be taken back.
 // opts.onAlreadyDone: the board's — a 409 already_done (someone else set this step meanwhile) calls it instead of the
 // error toast.
 async function setFulfillmentStage(orgId, orderId, stage, opts){
@@ -8229,9 +8247,11 @@ async function setFulfillmentStage(orgId, orderId, stage, opts){
     extraFields = { at: r.at, ...(r.tn ? { trackingNumber: r.tn } : {}) };
   } else {
     const cachedO = ((window._ordersCache && window._ordersCache[orgId]) || []).find(x => x.orderId === orderId);
+    const warnMade = stage === "manufactured" && !(opts && opts.warned);
     const at = await askWhen_(stage === "delivered" && cachedO && cachedO.pickup ? "Mark order " + orderId + " as picked up?"
       : stage === "readyForPickup" ? "Mark order " + orderId + " as ready for pickup? The customer gets the “ready for pickup” email (unless it's switched off on Communications)."
-      : "Mark order " + orderId + " as " + label + "?");
+      : "Mark order " + orderId + " as " + label + "?" + (warnMade ? " " + madeWarning_(false, !!(cachedO && cachedO.allFromStock)) : ""),
+      warnMade ? { modal: { danger: true } } : {});
     if(!at) return;
     extraFields = { at };
   }
@@ -18482,13 +18502,17 @@ async function reopenProduct_(orgId, productId){
   else location.hash = target;
 }
 async function versionGoTo_(orgId, productId){
-  if (window._prodFormDirty && !await askConfirm_("You have changes on this version that aren't saved. Leave without saving them?")) return;
+  if (window._prodFormDirty) {
+    if (!await askConfirm_("Leave without saving?\n\nYou have changes on this version that aren't saved.", { confirmLabel: "Leave", cancelLabel: "Stay", danger: true })) return;
+    window._prodFormDirty = false;   // answered: the page's own leave question isn't asked too
+  }
   location.hash = "#catalog/orgs/" + encodeURIComponent(orgId) + "/products/" + encodeURIComponent(productId) + "/edit";
 }
 async function showAddVersionModal_(orgId, productId){
   const p = ((window._adminProductRegistry || {})[orgId] || []).find(x => x.productId === productId);
   if (!p) { showToast("Still loading the product — try again in a moment."); return; }
-  if (window._prodFormDirty && !await askConfirm_("Save your changes first? Adding a version leaves this page without saving them. Press OK to continue anyway.")) return;
+  if (window._prodFormDirty && !await askConfirm_("Add a version without saving?\n\nYou have changes on this page that aren't saved, and adding a version leaves the page. To keep them, go back and press Save changes first.",
+    { confirmLabel: "Continue without saving", cancelLabel: "Go back", danger: true })) return;
   const inp = "width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:14px;margin-top:3px;";
   const suggestedId = String(p.productId).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 37) + "-ls";
   const { ov, close } = inventoryModal_("Add a version of " + escapeHtml(p.name || p.productId), `
@@ -18507,6 +18531,7 @@ async function showAddVersionModal_(orgId, productId){
       const r = await designApi_({ action: "createProductVersion", org: orgId, productId, newProductId: ov.querySelector("#avId").value.trim(),
         label: ov.querySelector("#avThis").value.trim(), newLabel: ov.querySelector("#avNew").value.trim() });
       close();
+      window._prodFormDirty = false;   // asked before this window opened
       showToast("Version added — set its sizes and prices, blanks and colors, then tick Visible.");
       await reopenProduct_(orgId, r.productId);
     } catch (e) { err.textContent = e.message; btn.disabled = false; }
@@ -18520,7 +18545,7 @@ async function copyVersionSettings_(orgId, productId, fromId){
   catch (e) { showToast("Couldn't copy the settings: " + e.message, true); }
 }
 async function separateVersion_(orgId, productId){
-  if (!await askConfirm_("Separate this from its other version? Both stay as they are, but the shop page shows them as two separate cards.")) return;
+  if (!await askConfirm_("Separate this from its other version? Both stay as they are, but the shop page shows them as two separate cards." + (window._prodFormDirty ? " Unsaved changes on this page are lost." : ""))) return;
   try { await designApi_({ action: "separateProductVersion", org: orgId, productId }); showToast("Separated."); await reopenProduct_(orgId, productId); }
   catch (e) { showToast("Couldn't separate the versions: " + e.message, true); }
 }
@@ -30879,7 +30904,7 @@ function wireRunCards_(body){
     try { await hoopApi_(Object.assign({ action: "setTransfersApplied", applied: true, at }, arg_(b))); showToast("Transfers marked applied."); await refreshRunOrder_(); }
     catch (e) { showToast("Couldn't mark the transfers applied: " + e.message, true); } });
   body.querySelectorAll(".rtMake").forEach(b => b.onclick = async () => {
-    const at = await askWhen_("Mark this line made? Consumes the blank and the transfer applications.", { whenLabel: "When was it made?" });
+    const at = await askWhen_("Mark this line made? " + madeWarning_(), { whenLabel: "When was it made?", modal: { danger: true } });
     if (!at) return;
     try { const r = await hoopApi_(Object.assign({ action: "makeTransferLine", at }, arg_(b))); showToast(r.orderComplete ? "Order complete." : "Marked made."); await refreshRunOrder_(); }
     catch (e) { showToast("Couldn't mark the line made: " + e.message, true); } });
@@ -30891,7 +30916,7 @@ function wireRunCards_(body){
   body.querySelectorAll(".roDecUndo").forEach(b => b.onclick = startStop_(false));
   body.querySelectorAll(".roDecMake").forEach(b => b.onclick = async () => {
     const also = /Mark done/.test(b.textContent);
-    const at = await askWhen_(also ? "Mark this decoration done? The piece is made when its embroidery is finished too." : "Mark this line made? Consumes the blanks.", { whenLabel: "When was it made?" });
+    const at = await askWhen_(also ? "Mark this decoration done? The piece is made when its embroidery is finished too. It can't be taken back." : "Mark this line made? " + madeWarning_(), { whenLabel: "When was it made?", modal: { danger: true } });
     if (!at) return;
     try { const r = await hoopApi_(Object.assign({ action: "makeDecoratedLine", at }, arg_(b))); showToast(r.orderComplete ? "Order complete." : also ? "Marked done." : "Marked made."); await refreshRunOrder_(); }
     catch (e) { showToast((also ? "Couldn't mark it done: " : "Couldn't mark the line made: ") + e.message, true); } });
@@ -33471,7 +33496,9 @@ function wireRunOrderHandlers_(body, queue){
     const machine = resolveSelectedMachine_(card.step, btn.dataset.pkey);
     const count = (card.job.steps || []).length || 1;
     const what = count > 1 ? `hooping ${btn.dataset.step} (${card.step.label}) of ` : card.job.qty > 1 ? "this piece of " : "";
-    const at = await askWhen_(`Mark ${what}${btn.dataset.orderid} done?`, { whenLabel: "When was it done?" });
+    // The piece's last hooping makes the piece.
+    const last = Number(btn.dataset.step) >= count;
+    const at = await askWhen_(`Mark ${what}${btn.dataset.orderid} done?${last ? " " + madeWarning_() : ""}`, { whenLabel: "When was it done?", ...(last ? { modal: { danger: true } } : {}) });
     if (!at) return;
     btn.disabled = true; btn.textContent = "Working…";
     try {
@@ -33504,6 +33531,7 @@ function wireRunOrderHandlers_(body, queue){
     const card = cardFor_(btn);
     showRunFinishModal_({ runId: Number(btn.dataset.runid), orgId: btn.dataset.orgid, orderId: btn.dataset.orderid, pressedAt: new Date().toISOString(),
       doneLabel: btn.textContent.trim() || "Mark done",
+      makesPiece: !card || Number(btn.dataset.step) >= ((card.job.steps || []).length || 1),
       onDone: async (r) => { showToast(card ? doneToast_(r, card) : "Done."); await rerender_(); } });
   });
   body.querySelectorAll(".run-abort-btn").forEach(btn => btn.onclick = () =>
@@ -33577,6 +33605,7 @@ async function showRunFinishModal_(opts){
         <textarea id="rfNote" rows="2" maxlength="500" style="width:100%;box-sizing:border-box;font-size:15px;padding:8px;border:1px solid #bbb;border-radius:8px;margin-top:3px;"></textarea></label>
     </div>
     <div id="rfFoot" style="position:sticky;bottom:-22px;background:#fff;margin:0 -22px -22px;padding:0 22px 22px;border-top:1px solid #eee;">
+    ${opts.makesPiece ? `<div id="rfMade" style="font-size:13px;margin-top:8px;">${madeWarning_()}</div>` : ""}
     <div id="rfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px;">
       <button class="admin-btn admin-btn-secondary" type="button" id="rfCancel" style="min-height:52px;">Cancel — still running</button>

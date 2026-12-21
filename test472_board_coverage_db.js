@@ -249,7 +249,7 @@ const NOT_READY = /Board views can't be saved yet: the database needs its latest
   as("admin");
   let x = await call({ action: "getOrdersByIds", org: "club", orderIds: ["CLUB1"] });
   ok("CLUB1's shop allows pay on delivery and Net 30 with 45-day terms (the real database)", x.status === 200 && x.body.payOnDelivery.allowed === true && same(x.body.net30, { allowed: true, defaultDays: 45 }));
-  x = await callOn(S, rig(d1, { fail: (sql) => /^SELECT \* FROM orgs WHERE orgId = \?/.test(sql) ? "D1_ERROR: database is locked" : null }))({ action: "getOrdersByIds", org: "club", orderIds: ["CLUB1"] });
+  x = await callOn(S, rig(d1, { fail: (sql) => /^SELECT \* FROM orgs WHERE orgId ?= ?\?/.test(sql) ? "D1_ERROR: database is locked" : null }))({ action: "getOrdersByIds", org: "club", orderIds: ["CLUB1"] });
   ok("when the shop can't be read the orders still come, with pay on delivery and Net 30 not offered (30 days as the fall back)", x.status === 200 && x.body.orders.length === 1 &&
     same(x.body.payOnDelivery, { allowed: false, localSaleOnly: false }) && same(x.body.net30, { allowed: false, defaultDays: 30 }));
 

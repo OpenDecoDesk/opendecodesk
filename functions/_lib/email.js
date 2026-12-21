@@ -106,7 +106,7 @@ export async function sendOwnerNewOrderEmail(env, order) {
   try { opts = await getOwnerEmailSettings(env && env.DB); } catch (e) { return false; }
   if (!opts.live.orders) return false;
   let shop = order.orgId || "";
-  try { const org = await getOrgById(env.DB, order.orgId); if (org && org.name) shop = org.name; } catch (e) { /* the id will do */ }
+  try { const org = order.shop || await getOrgById(env.DB, order.orgId); if (org && org.name) shop = org.name; } catch (e) { /* the id will do */ }
   const tz = await timeZone_(env);
   const when = new Date(order.placedAt || Date.now()).toLocaleString("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const items = (order.items || []).map(it => `${it.qty}× ${it.name}${it.size ? ` (${it.size})` : ""}${lineDetail_(it) ? ` [${lineDetail_(it)}]` : ""}${it.cancelDate ? " — cancelled" : ""}`);
@@ -765,7 +765,7 @@ const methodKey_ = (m) => { const s = String(m || "").toLowerCase(); return PAY_
 async function paymentsAllowed_(env, order) {
   let g = null, o = null;
   try { if (typeof getGlobalSettings === "function") g = (await getGlobalSettings(env && env.DB)).enabledPayments; } catch (e) { g = null; }
-  try { if (typeof getOrgById === "function" && order && order.orgId) { const org = await getOrgById(env.DB, order.orgId); o = org && org.enabledPayments; } } catch (e) { o = null; }
+  try { if (typeof getOrgById === "function" && order && order.orgId) { const org = order.shop || await getOrgById(env.DB, order.orgId); o = org && org.enabledPayments; } } catch (e) { o = null; }
   return (k) => (!g || g[k] !== false) && (!o || o[k] !== false);
 }
 // ---- Net 30 terms (migrations/0121) --------------------------------------------------------------------------

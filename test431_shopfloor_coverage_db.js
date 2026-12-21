@@ -191,16 +191,16 @@ const nowish = (iso, before, after) => typeof iso === "string" && /^\d{4}-\d{2}-
     d1._raw.exec(`INSERT INTO design_versions (designId, uploadedAt, createdAt, stitchCount) VALUES (6,'2026-06-01T00:00:00Z','${T}',3000);`);
     ok("once it has one, its stitches", (await est(d1, [{ productId: "polo", qty: 1 }])).cartJobs[0].stitchCount === 3000);
     ok("an older database that can't read it: no stitches, no error",
-      (await est(failing(d1, /SELECT stitchCount FROM design_versions WHERE designId = \?/, "D1_ERROR: no such column: stitchCount"), [{ productId: "polo", qty: 1 }])).cartJobs[0].stitchCount === 0);
-    const LINKS = /SELECT productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = \?/;
+      (await est(failing(d1, /FROM json_each\(\?\) d$/, "D1_ERROR: no such column: stitchCount"), [{ productId: "polo", qty: 1 }])).cartJobs[0].stitchCount === 0);
+    const LINKS = /FROM product_blank_links l LEFT JOIN blanks b ON b\.id = l\.blankId\s+LEFT JOIN blank_sizes bs/;
     ok("a links answer with no rows: nothing linked, so blanks are bought", (await est(tweak(d1, [[LINKS, noRows]]), [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
-    const nullColor = tweak(d1, [[LINKS, mapRows(l => ({ ...l, productColor: null, blankColor: null }))]]);
+    const nullColor = tweak(d1, [[LINKS, mapRows(l => ({ ...l, productColor: null }))]]);
     ok("a link with no colors on file is the plain blank: 12 free covers 12, not 13",
       (await est(nullColor, [{ productId: "cap", qty: 12, size: "OS" }])).needsBlanks === false && (await est(nullColor, [{ productId: "cap", qty: 13, size: "OS" }])).needsBlanks === true);
     ok("a link with no product size on file matches no sized line: blanks are bought",
       (await est(tweak(d1, [[LINKS, mapRows(l => ({ ...l, productSize: null }))]]), [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
     ok("a link with no blank size on file finds no stock: blanks are bought",
-      (await est(tweak(d1, [[LINKS, mapRows(l => ({ ...l, blankSize: null }))]]), [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
+      (await est(tweak(d1, [[LINKS, mapRows(l => ({ ...l, linkSize: "", blankId: null, quantity: null }))]]), [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
     const USED = /SUM\(MAX\(oi.qty - COALESCE\(oi.manufacturedQty, 0\), 0\)\) AS n/;
     ok("an open-orders answer with no rows: all 20 on hand are free", (await est(tweak(d1, [[USED, noRows]]), [{ productId: "cap", qty: 20, size: "OS" }])).needsBlanks === false);
     ok("an open order's use with no count on file takes none", (await est(tweak(d1, [[USED, mapRows(r => ({ ...r, n: null }))]]), [{ productId: "cap", qty: 20, size: "OS" }])).needsBlanks === false);
@@ -209,8 +209,7 @@ const nowish = (iso, before, after) => typeof iso === "string" && /^\d{4}-\d{2}-
       (await est(usedNull, [{ productId: "cap", qty: 12, size: "OS" }])).needsBlanks === false && (await est(usedNull, [{ productId: "cap", qty: 13, size: "OS" }])).needsBlanks === true);
     ok("an open order's use with no size on file is not the cart's blank: all 20 are free",
       (await est(tweak(d1, [[USED, mapRows(r => ({ ...r, blankSize: null }))]]), [{ productId: "cap", qty: 20, size: "OS" }])).needsBlanks === false);
-    const SZ = /SELECT quantity(, vendorPriceCents, purchasePriceCents)? FROM blank_sizes WHERE blankId = \? AND color = \? AND size = \?/;
-    ok("a stock row with no quantity on file has none free: blanks are bought", (await est(tweak(d1, [[SZ, { first: (r) => r && { ...r, quantity: null } }]]), [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
+    ok("a stock row with no quantity on file has none free: blanks are bought", (await est(tweak(d1, [[LINKS, mapRows(l => ({ ...l, quantity: null }))]]), [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
   }
 
   console.log("=== Profit: supplies noted without a piece count, at no cost, and labor at no rate ===");

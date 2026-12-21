@@ -4250,11 +4250,12 @@ function clearBulkSelection(){
 // it didn't), unreachable: the server couldn't be reached }.
 // `field`: the request's list name (bulk cancel sends line numbers as `sheetRows`); `groups`: groups already made
 // (bulk cancel keeps each order's lines in one request, so its customer gets one email), else `size` at a time.
+// A server that did only part of a group names the rest in `left`: it is sent next, as a group of its own.
 const BULK_STAGE_GROUP_ = 20, BULK_ORDERS_GROUP_ = 100, BULK_CANCEL_GROUP_ = 20;
 async function postOrdersInGroups_(payload, orderIds, size, field = "orderIds", groups = null){
   const replies = [];
   let done = 0;
-  const parts = groups || [];
+  const parts = groups ? groups.slice() : [];
   if(!groups) for(let i = 0; i < orderIds.length; i += size) parts.push(orderIds.slice(i, i + size));
   for(const ids of parts){
     let res, data;
@@ -4269,7 +4270,9 @@ async function postOrdersInGroups_(payload, orderIds, size, field = "orderIds", 
       return { replies, done, error: (data && data.message) || "unknown error" };
     }
     replies.push(data);
-    done += ids.length;
+    const left = Array.isArray(data.left) && data.left.length < ids.length ? data.left : [];
+    if(left.length) parts.splice(replies.length, 0, left);
+    done += ids.length - left.length;
   }
   return { replies, done, error: "" };
 }
@@ -23279,7 +23282,7 @@ function wireSupplierOrders_(root, ctx, reload){
     try {
       const r = await hoopApi_({ action: "checkSupplierOrderShipments", ...(id ? { id: Number(id) } : {}) });
       const errs = (r.errors || []).map(e => `${e.poNumber}: ${e.message}`);
-      showToast(r.added ? `Found ${r.added} new shipment${r.added === 1 ? "" : "s"}.` : errs.length ? "Couldn't check: " + errs[0] : "No new shipments yet.", !!errs.length && !r.added);
+      showToast(r.added ? `Found ${r.added} new shipment${r.added === 1 ? "" : "s"}.` + checkMore_(r) : errs.length ? "Couldn't check: " + errs[0] : (r.more ? "No new shipments so far." : "No new shipments yet.") + checkMore_(r), !!errs.length && !r.added);
       reload();
     } catch (e) { btn.disabled = false; showToast("Couldn't check: " + ((e && e.message) || "unknown error"), true); }
   };
@@ -25998,7 +26001,7 @@ async function renderCommunications(app, opts){
     <div style="font-size:13px;color:#555;margin:0 0 8px;">Each shipment's carrier status is polled in the daily roll-up; Check now refreshes it on demand. Delivered shipments queue a reminder — mark the blanks received on the orders screen once you've counted them.</div>
     ${blanksHtml}
     <h2 class="admin-h2">🚚 Shipped — waiting on delivery${inTransit.length ? ` — ${inTransit.length}` : ""}</h2>
-    <div style="font-size:13px;color:#555;margin:0 0 8px;">Tracking checked live above. Delivered orders are marked delivered and appear under Delivered.
+    <div style="font-size:13px;color:#555;margin:0 0 8px;">Tracking checked live above. Delivered orders are marked delivered and appear under Delivered.${d.deliveriesLeft ? " <b>There are more to check: press Refresh to carry on.</b>" : ""}
       <button class="admin-btn admin-btn-secondary" id="checkDeliveriesBtn" style="font-size:12px;padding:4px 10px;margin-left:8px;" data-admin-action="refreshComms_">Refresh</button></div>
     ${inTransitHtml}
     ${priceReminderHtml_(d.priceReminder)}`;
@@ -26039,14 +26042,16 @@ async function ordersCheckTracking_(btn){
     if(!r.ok || d.status === "error"){ showToast("Couldn't check the tracking: " + ((d && d.message) || "unknown error"), true); return; }
     const n = d.delivered.length, p = (d.pickedUp || []).length;
     const parts = [p ? `${p} picked up by the carrier — marked shipped` : "", n ? `${n} delivered — marked delivered` : ""].filter(Boolean);
-    showToast(parts.length ? parts.join("; ") + "."
-      : `Checked ${d.checked} order${d.checked === 1 ? "" : "s"} — nothing picked up or delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : ""), false);
+    showToast(parts.length ? parts.join("; ") + "." + checkMore_(d)
+      : `Checked ${d.checked} order${d.checked === 1 ? "" : "s"} — nothing picked up or delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : "") + checkMore_(d), false);
     const org = (adminOrgs || []).find(o => o.orgId === btn.dataset.org);
     if((p || n) && org) refreshOrdersInPlace_(org);
   }catch(e){ showToast("Couldn't reach the server.", true); }
   finally{ btn.disabled = false; btn.textContent = was; }
 }
 
+// A check that stopped with packages still to look up (one request can only do so many).
+const checkMore_ = (d) => d && d.more ? " There are more to check: press it again to carry on." : "";
 async function checkDeliveriesNow(btn){
   btn.disabled = true; btn.textContent = "Checking…";
   try{
@@ -26057,8 +26062,8 @@ async function checkDeliveriesNow(btn){
     const n = d.delivered.length, p = (d.pickedUp || []).length;
     const parts = [p ? `${p} picked up by the carrier — marked shipped, customer emailed` : "",
       n ? `${n} delivered — marked delivered and queued for the next roll-up` : ""].filter(Boolean);
-    showToast(parts.length ? parts.join("; ") + "."
-                : `Checked ${d.checked} order${d.checked === 1 ? "" : "s"} — nothing picked up or delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : ""), false);
+    showToast(parts.length ? parts.join("; ") + "." + checkMore_(d)
+                : `Checked ${d.checked} order${d.checked === 1 ? "" : "s"} — nothing picked up or delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : "") + checkMore_(d), false);
     await refreshComms_();
   }catch(e){ showToast("Couldn't reach the server.", true); btn.disabled = false; btn.textContent = "Check now"; }
 }
@@ -26075,8 +26080,8 @@ async function checkBlankShipmentsNow(btn){
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
     if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't check the blank shipments: " + ((d && d.message) || "unknown error"), true); btn.disabled = false; btn.textContent = "Check now"; return; }
     const n = (d.delivered || []).length;
-    showToast(n ? `${n} blank shipment${n === 1 ? "" : "s"} delivered — queued as a reminder to mark received.`
-                : `Checked ${d.checked} shipment${d.checked === 1 ? "" : "s"} — none delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : ""), false);
+    showToast(n ? `${n} blank shipment${n === 1 ? "" : "s"} delivered — queued as a reminder to mark received.` + checkMore_(d)
+                : `Checked ${d.checked} shipment${d.checked === 1 ? "" : "s"} — none delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : "") + checkMore_(d), false);
     await refreshComms_();
   }catch(e){ showToast("Couldn't reach the server.", true); btn.disabled = false; btn.textContent = "Check now"; }
 }
@@ -29224,15 +29229,19 @@ async function showCsvImportModal_(cfg){
   };
   const sendAll = async (rows, indexes, extra, onProgress) => {
     const total = { results: [], created: 0, updated: 0, skipped: 0, linked: 0 }, seen = [];
-    for (let i = 0; i < rows.length; i += BATCH) {
-      const part = rows.slice(i, i + BATCH);
-      if (onProgress) onProgress(Math.min(i + BATCH, rows.length), rows.length);
+    let took = BATCH;   // how many the last request did
+    for (let i = 0; i < rows.length;) {
+      let part = rows.slice(i, i + BATCH);
+      if (onProgress) onProgress(Math.min(i + took, rows.length), rows.length);
       const r = await hoopApi_({ action: cfg.action, rows: part, rowOffset: i, seen, ...(cfg.extraBody || {}), ...extra });
       // Row numbers: the position in the FILE (not in the ticked subset) when the caller gives it.
       // (cfg.prepare'd rows carry the file's row number themselves, which the server returns.)
       r.results.forEach((x, j) => { if (indexes && !cfg.prepare) x.row = indexes[i + j] + 2; total.results.push(x); });
       for (const k of ["created", "updated", "skipped", "linked"]) total[k] += Number(r[k]) || 0;
+      // `left`: rows the server had no room for in this request (orders); they start the next one.
+      if (Number(r.left) > 0 && Number(r.left) < part.length) part = part.slice(0, part.length - Number(r.left));
       part.forEach(row => { const k = keyOf(row); if (k) seen.push(k); });
+      i += took = part.length;
     }
     return total;
   };

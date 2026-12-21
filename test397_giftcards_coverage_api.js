@@ -36,7 +36,7 @@ const hookify = (src, names) => {
   }
   return strip(out) + tail + "\n";
 };
-const DB_HOOKS = ["planDiscountCodes", "checkDiscountCode", "claimDiscountCodes", "checkGiftCard", "redeemGiftCard", "insertOrder", "releaseDiscountCodeUse",
+const DB_HOOKS = ["planDiscountCodes", "checkDiscountCode", "claimDiscountCodes", "checkGiftCard", "redeemGiftCard", "redeemGiftCards", "insertOrder", "releaseDiscountCodeUse",
   "getEstimate", "getGlobalSettings", "getRevenueData", "voidPayment", "setOrderDiscount", "priceItem", "getOrderById", "removeOrderDiscountCode",
   "orderForReorder_", "getGiftCard", "getBusinessProfile", "listGiftCards", "revealGiftCardCode", "issueGiftCard", "adjustGiftCard", "voidGiftCard",
   "getOrderPaymentById", "refundToGiftCard", "setDiscountRules", "setGiftCardSettings", "bumpCatalogVersion", "buildDiscountRules", "buildGiftCardSettings",
@@ -152,12 +152,11 @@ const stmt = (first, all) => { const s = { bind: () => s, first: async () => (ty
     ok("…a refused code whose second look fails keeps the refusal's own reason (not \"not ready\")", probed === 1 && same(r, { error: "This code has expired." }));
 
     const plan = await S.resolveDiscountCodes_(DB, { codes: ["SAVE10"], orgId: "acme", email: "lee@example.com", goodsCents: 2000 });
-    r = await withSql((sql) => /SELECT codeId FROM discount_code_uses/.test(sql) ? stmt(null, {}) : null, () => S.claimResolvedCodes_(DB, "ACME-7001", "lee@example.com", plan));
-    ok("claimResolvedCodes_: a read of the held uses that brings back no rows holds nothing, and the code is claimed for the order", r.ok === true && r.already === false &&
+    r = await S.claimResolvedCodes_(DB, "ACME-7001", "lee@example.com", plan);
+    ok("claimResolvedCodes_: the code is claimed for the order, and wasn't its own before", r.ok === true && r.already === false &&
       q1("SELECT count(*) AS n FROM discount_code_uses WHERE orderId = 'ACME-7001' AND releasedAt IS NULL").n === 1);
-    r = await withSql((sql) => { if (/SELECT codeId FROM discount_code_uses/.test(sql)) throw new Error("no such table: discount_code_uses (test)"); return null; },
-      () => S.claimResolvedCodes_(DB, "ACME-7001", "lee@example.com", plan));
-    ok("…and a read that fails (no discount tables yet) also holds nothing: the code again is ok, but not taken as this order's own already", r.ok === true && r.already === false &&
+    r = await S.claimResolvedCodes_(DB, "ACME-7001", "lee@example.com", plan);
+    ok("…and claimed again for the same order it is ok, says it was already this order's own, and is used once", r.ok === true && r.already === true &&
       q1("SELECT count(*) AS n FROM discount_code_uses WHERE orderId = 'ACME-7001'").n === 1);
 
     r = S.codeCheckAnswer_({});
@@ -556,7 +555,7 @@ const stmt = (first, all) => { const s = { bind: () => s, first: async () => (ty
     const gc = await card(10);
     let armed = false;
     r = await withHooks({
-      redeemGiftCard: async (real, ...x) => { const t = await real(...x); armed = true; return t; },
+      redeemGiftCards: async (real, ...x) => { const t = await real(...x); armed = true; return t; },
       getOrderById: async (real, ...x) => { if (armed) { armed = false; throw new Error("read failed (test)"); } return real(...x); },
     }, () => order({ giftCards: [{ code: gc.code }] }));
     ok("a card spent but the order can't be read back: the card's result, with no owed or paid figures made up", r.status === 200 && r.body.giftCards[0].ok === true &&

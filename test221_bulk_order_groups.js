@@ -35,16 +35,16 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
 
   // Counts the database calls a request makes: each first/all/run, each statement of a batch, and (apart) the
   // audit rows written after the response.
-  const counted = { q: 0, audit: 0 };
+  const counted = { q: 0 }, auditRows = () => d1.q("SELECT count(*) n FROM audit_log")[0].n;
   const wrap = (st) => {
     const isAudit = /INSERT INTO audit_log/.test(st._sql || "");
-    const tally = () => { if (isAudit) counted.audit++; else counted.q++; };
+    const tally = () => { if (!isAudit) counted.q++; };
     return { _sql: st._sql, _params: st._params,
       first: (...a) => { tally(); return st.first(...a); }, all: (...a) => { tally(); return st.all(...a); }, run: (...a) => { tally(); return st.run(...a); } };
   };
   const db = {
     prepare: (sql) => { const p = d1.prepare(sql); return Object.assign(wrap(p), { bind: (...v) => wrap(p.bind(...v)) }); },
-    batch: (stmts) => { stmts.forEach(s => { if (/INSERT INTO audit_log/.test(s._sql)) counted.audit++; else counted.q++; }); return d1.batch(stmts); },
+    batch: (stmts) => { stmts.forEach(s => { if (!/INSERT INTO audit_log/.test(s._sql)) counted.q++; }); return d1.batch(stmts); },
   };
   const call = async (body) => {
     const waits = [];
@@ -53,7 +53,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
     await Promise.all(waits);
     return { status: res.status, body: JSON.parse(await res.text()) };
   };
-  const measure = async (body) => { counted.q = 0; counted.audit = 0; const r = await call(body); return { ...r, q: counted.q, audit: counted.audit }; };
+  const measure = async (body) => { counted.q = 0; const before = auditRows(), r = await call(body); return { ...r, q: counted.q, audit: auditRows() - before }; };
 
   // 130 orders, each two lines, made and QA'd and packed — ready to be marked delivered, and paid.
   const ids = [];
@@ -85,13 +85,13 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   r = await measure({ action: "setOrderCompleted", orderIds: ids.slice(0, 41).concat(ids.slice(41, 45)) });
   ok("the 41 delivered orders are completed, the 4 not delivered are skipped saying why", r.status === 200 && r.body.updated === 41 && r.body.skipped.length === 4 &&
     r.body.skipped.every(x => /not delivered/.test(x.reason)) && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 41);
-  ok(`…read in one query and changed in batches (41 updates and ${r.q - 41} other call(s)), with an audit entry each`, r.q - 41 <= 5 && r.audit === 41);
+  ok(`…read and changed together (${r.q} calls), with an audit entry each`, r.q <= 5 && r.audit === 41);
   r = await measure({ action: "setOrderCompleted", orderIds: ids.slice(0, 2), completed: false });
   ok("reopening still works, one query to read them", r.body.updated === 2 && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 39);
   r = await measure({ action: "bulkSetDueDate", orderIds: ids.slice(0, 101), dueDate: "2030-01-15" });
   ok("101 due dates are refused (max 100)", r.status === 400 && /up to 100\b/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE dueDate IS NOT NULL")[0].n === 0);
   r = await measure({ action: "bulkSetDueDate", orderIds: ids.slice(0, 100), dueDate: "2030-01-15" });
-  ok(`100 due dates are set, the old ones read in one query (${r.q} calls), each audited`, r.status === 200 && r.body.updated === 100 && r.q <= 105 && r.audit === 100 &&
+  ok(`100 due dates are set, the old ones read in one query (${r.q} calls), each audited`, r.status === 200 && r.body.updated === 100 && r.q <= 5 && r.audit === 100 &&
     d1.q("SELECT count(*) n FROM orders WHERE dueDate = '2030-01-15'")[0].n === 100);
   r = await measure({ action: "updateCustomerInfo", orderIds: ids.slice(0, 101), customerName: "Renamed" });
   ok("101 orders' customer info is refused (max 100)", r.status === 400 && /up to 100\b/.test(r.body.message) && d1.q("SELECT count(*) n FROM orders WHERE customerName = 'Renamed'")[0].n === 0);

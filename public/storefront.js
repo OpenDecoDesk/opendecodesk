@@ -1439,10 +1439,12 @@ async function renderDesignVerify(app, token){
                   <input type="file" class="sr-only" aria-label="Upload supporting image ${i}" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" data-target="dvCustImg${i}" data-token="${escapeHtml(token)}" data-change="dv-upload">
                   <span aria-hidden="true">Upload</span>
                 </label>
+                <button type="button" id="dvCustImg${i}Remove" class="dv-up-remove" aria-label="Remove supporting image ${i}" data-target="dvCustImg${i}" data-action="dv-remove-img" hidden>Remove</button>
                 <span id="dvCustImg${i}Status" class="dv-up-status" aria-live="polite"></span>
               </div>`).join("")}
           </div>
           <div id="dvError" class="dv-err" role="alert"></div>
+          <div id="dvHold" class="dv-up-status" role="status"></div>
           <button type="button" id="dvSubmit" class="dv-submit" data-token="${escapeHtml(token)}" data-action="dv-submit" style="display:none;">Submit response</button>
         </div>
       `}
@@ -1462,6 +1464,31 @@ async function renderDesignVerify(app, token){
     revArea.style.display = action === "approved" ? "none" : "block";
     submitBtn.style.display = "block";
     document.getElementById("dvError").textContent = "";
+    holdSubmit();
+  };
+
+  // Each supporting image's upload: { state: "uploading" | "failed" | "done" }, or nothing. A request for changes
+  // waits for them, so a picture is never left behind without the customer knowing.
+  const uploads = {};
+  let sending = false;
+  function holdSubmit(){
+    const btn = document.getElementById("dvSubmit"), hold = document.getElementById("dvHold");
+    if(!btn || !hold || sending) return;
+    const waiting = window._dvAction === "revision" && Object.values(uploads).some(u => u && u.state === "uploading");
+    btn.disabled = waiting;
+    hold.textContent = waiting ? "Your picture is still uploading. You can submit when it's done." : "";
+  }
+  window.dvRemoveImage = function(targetId){
+    uploads[targetId] = null;   // an upload still on its way is ignored when it lands
+    document.getElementById(targetId).value = "";
+    const statusEl = document.getElementById(targetId + "Status");
+    statusEl.classList.remove("err");
+    statusEl.textContent = "Removed";
+    document.getElementById(targetId + "Remove").hidden = true;
+    document.getElementById("dvError").textContent = "";
+    holdSubmit();
+    const pick = document.querySelector(`input[type="file"][data-target="${targetId}"]`);
+    if(pick) pick.focus();   // the button just pressed is gone
   };
 
   window.handleCustVerifyUpload = async function(input){
@@ -1470,23 +1497,34 @@ async function renderDesignVerify(app, token){
     const statusEl = document.getElementById(targetId + "Status");
     let file = input.files && input.files[0];
     if(!file) return;
+    const mine = uploads[targetId] = { state: "uploading" };
+    document.getElementById(targetId).value = "";   // this picture replaces what was there
+    document.getElementById(targetId + "Remove").hidden = false;
+    document.getElementById("dvError").textContent = "";
     statusEl.classList.remove("err");
     statusEl.textContent = "Uploading…";
+    holdSubmit();
     try{
       file = await heicToJpeg_(file);
       const res = await fetch("/api/upload-verify?token=" + encodeURIComponent(tok), {
         method:"POST", headers:{"Content-Type":file.type}, body:file
       });
       const d = await res.json().catch(() => ({}));
+      if(uploads[targetId] !== mine) return;   // removed, or another picture chosen since
       if(!res.ok || d.status !== "ok") throw new Error(d.message || "Upload failed — please try again.");
+      mine.state = "done";
       document.getElementById(targetId).value = d.url;
       statusEl.textContent = "✓ Uploaded";
     }catch(e){
+      if(uploads[targetId] !== mine) return;
+      mine.state = "failed";
+      input.value = "";   // so the same file can be picked again
       // Say why (too big, wrong kind of file, link expired…) rather than a bare "Failed".
       statusEl.classList.add("err");
       statusEl.textContent = (e && e.message && !/^(Failed to fetch|NetworkError|Load failed)/i.test(e.message))
         ? e.message : "Upload failed — check your connection and try again.";
     }
+    holdSubmit();
   };
 
   window.dvSubmitResponse = async function(tok){
@@ -1494,12 +1532,18 @@ async function renderDesignVerify(app, token){
     if(!action){ document.getElementById("dvError").textContent = "Please choose Approve or Request changes."; return; }
     const note = action === "revision" ? (document.getElementById("dvNote")||{}).value?.trim() : "";
     if(action === "revision" && !note){ document.getElementById("dvError").textContent = "Please describe the changes needed."; return; }
+    if(action === "revision"){
+      if(Object.values(uploads).some(u => u && u.state === "uploading")){ holdSubmit(); return; }
+      const failed = [1,2].find(i => (uploads["dvCustImg"+i] || {}).state === "failed");
+      if(failed){ document.getElementById("dvError").textContent = `Supporting image ${failed} didn't upload. Upload it again, or press Remove to send your request without it.`; return; }
+    }
     const imageUrls = [1,2].map(i => {
       const el = document.getElementById("dvCustImg"+i);
       return el ? el.value.trim() : "";
     }).filter(Boolean);
 
     const submitBtn = document.getElementById("dvSubmit");
+    sending = true;
     submitBtn.disabled = true;
     submitBtn.textContent = "Submitting…";
     document.getElementById("dvError").textContent = "";
@@ -1518,8 +1562,9 @@ async function renderDesignVerify(app, token){
         </div>`;
     }catch(e){
       document.getElementById("dvError").textContent = e.message || "Could not submit response.";
-      submitBtn.disabled = false;
       submitBtn.textContent = "Submit response";
+      sending = false;
+      holdSubmit();
     }
   };
 }
@@ -3666,6 +3711,7 @@ document.addEventListener("click", (e)=>{
   else if(a === "version") versionSwitch_(btn.dataset.vgroup, btn.dataset.vpid);
   else if(a === "color") cfgPickColor_(btn.dataset.pid, btn);
   else if(a === "dv-choose") window.dvSelectAction(btn.dataset.choice);
+  else if(a === "dv-remove-img") window.dvRemoveImage(btn.dataset.target);
   else if(a === "dv-submit") window.dvSubmitResponse(btn.dataset.token);
   else if(a === "net30-confirm") net30ConfirmSubmit_();
   else if(a === "sf-toggle" || a === "sf-open" || a === "sf-close" || a === "sf-fclear" || a === "sf-drop" || a === "sf-clear") sfAction_(a, btn.dataset.v || "", btn);

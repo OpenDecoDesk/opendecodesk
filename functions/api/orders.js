@@ -5011,7 +5011,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     return { items };
   };
-  const estimateAnswer_ = (got) => jsonResponse({ status: "ok", estimate: got.estimate, items: got.items, customer: got.customer, totals: got.totals });
+  // The link's token answers for the customer (accept, ask for changes), so only a role that can edit quotes gets it.
+  const estimateAnswer_ = ({ estimate: { token, ...est }, ...got }) => jsonResponse({ status: "ok", estimate: can_("quotes.estimates", "edit") ? { ...est, token } : est, items: got.items, customer: got.customer, totals: got.totals });
 
   // ---- listEstimates — the Quotes list (and a customer's quotes on their page) ----
   if (body.action === "listEstimates") {

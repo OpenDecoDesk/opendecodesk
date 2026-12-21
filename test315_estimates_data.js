@@ -111,9 +111,10 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
     createSql(fresh, "estimates") === createSql(migrated, "estimates") && createSql(fresh, "estimate_items") === createSql(migrated, "estimate_items"));
   const idx = (db) => JSON.stringify(db.q("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('estimates', 'estimate_items') AND sql IS NOT NULL ORDER BY name")
     .map(r => [r.name, r.sql.replace(/ IF NOT EXISTS/i, "")]));
-  ok("the indexes are the shop and status, the customer, and a quote's lines in order, in both", idx(migrated) === JSON.stringify([
+  ok("the indexes are the shop and status, the customer, the order made from it, and a quote's lines in order, in both", idx(migrated) === JSON.stringify([
     ["idx_estimate_items_estimate", "CREATE INDEX idx_estimate_items_estimate ON estimate_items(estimateId, position)"],
     ["idx_estimates_customer", "CREATE INDEX idx_estimates_customer ON estimates(customerId)"],
+    ["idx_estimates_order", "CREATE INDEX idx_estimates_order ON estimates(orderId) WHERE orderId IS NOT NULL"],   // migrations/0136
     ["idx_estimates_org_status", "CREATE INDEX idx_estimates_org_status ON estimates(orgId, status)"]]) && idx(fresh) === idx(migrated));
   const fks = (db, t) => JSON.stringify(db.q(`PRAGMA foreign_key_list(${t})`).map(f => [f.from, f.table, f.to, f.on_delete]).sort());
   ok("a quote points at its shop, its customer and its order, in both",

@@ -697,6 +697,49 @@ function garmentCountsOf_(raw) {
 
 // The most orders one shop's list returns (getOrders), and the All shops page in all (getOrdersAllShops): the newest that many.
 const ORDERS_LIST_MAX = 2000;
+// The Orders page's list made lighter to send (`lean: true` in getOrders / getOrdersAllShops). An order has about 100
+// fields, a line 55, and most are empty or the same on nearly every row: the usual value of each is sent once, and a
+// row leaves out the fields that have it. The page puts them back (admin.js fullOrders_), so its loaded orders are the
+// same as without it. Call it last: it only ever sends what is in `orders` already.
+// → { lean: { order, item, payment }, orders: the same orders, lighter }, each { fields: every field, in order, usual:
+// { field: its usual value } }. A line's or payment's copy of the order's id, and a line's sheetRow (its id), go too.
+function leanOrders_(orders) {
+  const isObj = (v) => !!v && typeof v === "object";
+  const lean = (rows, copyOf) => {
+    // Every field where its own row has it, as the page tells what changed by comparing whole orders as text.
+    const fields = [], known = new Set(), usual = new Map();
+    for (const row of rows) { let before = -1; for (const k in row) {
+      if (!known.has(k)) { fields.splice(before + 1, 0, k); known.add(k); before++; }
+      else if (before + 1 < fields.length && fields[before + 1] === k) before++;
+      else before = fields.indexOf(k);
+    } }
+    const sample = rows.filter((_, i) => i % Math.ceil(rows.length / 30) === 0);   // it only decides how much is saved
+    for (const k of fields) {
+      const seen = new Map();
+      for (const row of sample) { const j = JSON.stringify(row[k]); seen.set(j, (seen.get(j) || 0) + 1); }
+      const [json, times] = [...seen].sort((a, b) => b[1] - a[1])[0];
+      // A field some row doesn't have stays on the rows that do: the page would otherwise add it to that row.
+      if (!copyOf[k] && json !== undefined && times > 1 && rows.every(row => row[k] !== undefined)) usual.set(k, { json, value: JSON.parse(json) });
+    }
+    const same = (v, u) => isObj(u.value) ? isObj(v) && JSON.stringify(v) === u.json : v === u.value;
+    return { fields, usual: Object.fromEntries([...usual].map(([k, u]) => [k, u.value])), rows: rows.map((row, n) => {
+      const out = {};
+      for (const k in row) { const u = usual.get(k); if (copyOf[k] ? copyOf[k](row, n) !== row[k] : !u || !same(row[k], u)) out[k] = row[k]; }
+      return out;
+    }) };
+  };
+  const part = (key, copyOf) => {
+    const list = (o) => o[key] || [];   // no payments at all for a role that can't see them
+    const ids = orders.flatMap(o => list(o).map(() => o.orderId));
+    const got = lean(orders.flatMap(list), { orderId: (row, n) => ids[n], ...copyOf });
+    let at = 0;
+    return { ...got, by: orders.map(o => got.rows.slice(at, at += list(o).length)) };
+  };
+  const items = part("items", { sheetRow: (row) => row.id }), payments = part("payments", {});
+  const heads = lean(orders.map((o, n) => ({ ...o, items: items.by[n], ...(o.payments ? { payments: payments.by[n] } : {}) })), { items: () => null, payments: () => null });
+  const sent = ({ fields, usual }) => ({ fields, usual });
+  return { lean: { order: sent(heads), item: sent(items), payment: sent(payments) }, orders: heads.rows };
+}
 // The most open orders Home's lists return (getOpenOrders): the oldest that many.
 const OPEN_ORDERS_MAX = 1000;
 // The most orders one getOrdersByIds asks for: the Orders page redraws the rows an action changed (replaceOrderRows_
@@ -2022,7 +2065,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // payOnDelivery: whether this shop's orders may be set to pay on delivery ({ allowed, localSaleOnly }), so the page
     // offers it only where the server would take it (setPayOnDelivery, createLocalSale). net30 (migrations/0121): whether
     // they may be put on Net 30 terms ({ allowed, defaultDays }: setOrderTerms, createLocalSale, convertEstimate).
-    return jsonResponse({ status: "ok", orders: orderCostsFor_(more ? orders.slice(0, ORDERS_LIST_MAX) : orders), more, max: ORDERS_LIST_MAX, payOnDelivery: podRule, net30: net30Rule });
+    const shown = orderCostsFor_(more ? orders.slice(0, ORDERS_LIST_MAX) : orders);
+    return jsonResponse({ status: "ok", ...(body.lean === true ? leanOrders_(shown) : { orders: shown }), more, max: ORDERS_LIST_MAX, payOnDelivery: podRule, net30: net30Rule });
   }
 
   // ---- getOrdersByIds — some of one shop's orders, after an action on them ----
@@ -2322,7 +2366,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       return { orgId: o.orgId, name: o.name || o.orgId, orders: orderCostsFor_(orders), more: false, verifications: proofsFor_(verifications),
         net30: { allowed: n30Global && !(o.enabledPayments && o.enabledPayments.net30 === false), defaultDays: n30Days } };
     }));
-    return jsonResponse({ status: "ok", shops, more, max: ORDERS_LIST_MAX });
+    if (body.lean !== true) return jsonResponse({ status: "ok", shops, more, max: ORDERS_LIST_MAX });
+    const light = leanOrders_(shops.flatMap(s => s.orders));
+    let at = 0;
+    return jsonResponse({ status: "ok", lean: light.lean, shops: shops.map(s => ({ ...s, orders: light.orders.slice(at, at += s.orders.length) })), more, max: ORDERS_LIST_MAX });
   }
 
   // ---- getOpenOrders — admin home dashboard: the open orders across all orgs ----

@@ -34,13 +34,13 @@ const ORDERS_PAGE_COMPANIONS = (c) => [
 
 const READS = [
   { name: "orders-30d", cls: "interactive", windowed: true, title: "Orders list, last 30 days (one shop)",
-    body: (c) => ({ action: "getOrders", org: c.shops[0], dateFrom: c.d30, dateTo: c.today }) },
+    body: (c) => ({ action: "getOrders", org: c.shops[0], lean: true, dateFrom: c.d30, dateTo: c.today }) },
   { name: "orders-all-shops-30d", cls: "interactive", windowed: true, title: "Orders list, all shops, last 30 days",
-    body: (c) => ({ action: "getOrdersAllShops", dateFrom: c.d30, dateTo: c.today }) },
+    body: (c) => ({ action: "getOrdersAllShops", lean: true, dateFrom: c.d30, dateTo: c.today }) },
   // The Orders page of one shop, as renderAdminOrders (public/admin.js) loads it: the list and the three requests
   // it sends alongside, all at once. The page is drawn when the last of them answers.
   { name: "orders-page", cls: "interactive", windowed: true, title: "Orders page, one shop, last 30 days (the list and its 3 companion requests)",
-    bodies: (c) => [{ action: "getOrders", org: c.shops[0], dateFrom: c.d30, dateTo: c.today }, ...ORDERS_PAGE_COMPANIONS(c)] },
+    bodies: (c) => [{ action: "getOrders", org: c.shops[0], lean: true, dateFrom: c.d30, dateTo: c.today }, ...ORDERS_PAGE_COMPANIONS(c)] },
   { name: "blanks-stock", cls: "interactive", title: "Blanks' stock on hand (the Orders page's breakdown)",
     body: (c) => ORDERS_PAGE_COMPANIONS(c)[0] },
   { name: "blank-links", cls: "interactive", title: "Blank links of one shop's products (Orders page)",
@@ -74,7 +74,7 @@ const READS = [
   { name: "accountant-export-year", cls: "report", title: "Accountant export, one year",
     body: (c) => ({ action: "getAccountantExport", dateFrom: c.y1, dateTo: c.today }) },
   { name: "orders-full-history", cls: "history", title: "Orders list, whole history (one shop, dates cleared)",
-    body: (c) => ({ action: "getOrders", org: c.shops[0], dateFrom: "", dateTo: "" }) },
+    body: (c) => ({ action: "getOrders", org: c.shops[0], lean: true, dateFrom: "", dateTo: "" }) },
   { name: "revenue-all-time", cls: "history", title: "Revenue report, all time",
     body: (c) => ({ action: "getRevenueReport", dateFrom: "1990-01-01", dateTo: c.today, basis: "accrual" }) },
 ];

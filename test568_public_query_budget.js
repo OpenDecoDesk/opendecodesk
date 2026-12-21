@@ -20,10 +20,12 @@ const { budgetShop, MAX_CART, BUDGET } = require("./testlib/budget-shop.js");
 
   console.log("\n=== Paying ===");
   const card = S.order(MAX_CART, { paymentMethod: "Card" }), placed = await S.shop(card);
+  ok("(unpaid, it holds no stock)", !(d1.q("SELECT count(*) n FROM order_items WHERE fromStock = 1 AND orderId = ?", card.orderId)[0].n > 0));
   within("the card page", await S.shop({ orderId: card.orderId, orgId: "club", checkoutToken: placed.body.checkoutToken }, { path: "/api/checkout" }));
   within("Stripe says it's paid", await paidFor(card.orderId, charged()));
   const row = () => d1.q("SELECT paid FROM orders WHERE orderId = ?", card.orderId)[0];
   ok("…and the order is", row().paid === 1);
+  ok("…and its lines in stock are taken from it, in the same request", d1.q("SELECT count(*) n FROM order_items WHERE fromStock = 1 AND orderId = ?", card.orderId)[0].n > 0);
   const o = S.order(MAX_CART);
   await S.shop(o); await S.admin({ org: "club", action: "sendInvoice", orderId: o.orderId });
   const token = d1.q("SELECT token FROM order_invoices WHERE orderId = ?", o.orderId)[0].token;

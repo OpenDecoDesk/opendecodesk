@@ -142,7 +142,7 @@ import {
   planDiscardShopChanges, discardShopChanges, applyProductPrices, priceRuleFor_, priceRuleMinCents_,
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
   nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
-  voidOrder, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
+  voidOrder, workCleared, countStaleUnpaidOrders, listStaleUnpaidIds, bulkVoidRefusal, voidStaleUnpaidOrders, getOpenCheckoutSessions, EXPIRE_SESSION_CALLS, STALE_UNPAID_DAYS, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
   orderMonth, itemOrderMonth, itemOrderMonths, paymentMonth, movementMonth, getCashReport, businessRange_, termsZone_, getAccountantExport, getTaxPacketExtras,
   bumpCatalogVersion, listStockPurchases,
   getAccountRegister, getReceiptRecords, receiptTargets, getRecordReceipt, setReceiptFile, receiptAccountBlockers, setReceiptAccount,
@@ -740,7 +740,7 @@ function leanOrders_(orders) {
   const sent = ({ fields, usual }) => ({ fields, usual });
   return { lean: { order: sent(heads), item: sent(items), payment: sent(payments) }, orders: heads.rows };
 }
-// The most open orders Home's lists return (getOpenOrders): the oldest that many.
+// The most open orders Home's lists return (getOpenOrders).
 const OPEN_ORDERS_MAX = 1000;
 // The most orders one getOrdersByIds asks for: the Orders page redraws the rows an action changed (replaceOrderRows_
 // in admin.js), and sends a bigger selection as one full reload instead.
@@ -757,6 +757,9 @@ const LINE_MONEY_FIELDS_ = ["unitPrice", "personalizationFee", "lineTotal", "tax
 const BULK_STAGE_MAX = 20;
 // The same for the lighter bulk changes — complete, due date, customer info — a row or two per order.
 const BULK_ORDERS_MAX = 100;
+// Requests to Stripe one bulkVoidOrders makes to close card pages still open: they count toward the same 50 a request on
+// the Free plan as the database queries (under 20 here). What is left goes in the next request.
+const BULK_VOID_STRIPE_CALLS = 24;
 // Shops one publish request takes ("Publish all shops" sends more in groups — admin.js publishCatalog).
 const PUBLISH_SHOPS_MAX = 10;
 // Rows one stock count correction takes (countBlankStock / countTransferStock): the group is read in two queries and
@@ -1057,6 +1060,8 @@ const ACTION_PERM_ = typeof ACTION_PERM !== "undefined" ? ACTION_PERM : Object.c
 const NO_MONTH_ACTIONS = new Set([
   // A read that the digitizing form's editors may also make (permissions.js ALSO): it changes nothing.
   "listVendors",
+  // A read (Home's old unpaid orders), and voiding them together: it checks each order's own months itself.
+  "getStaleUnpaidOrders", "bulkVoidOrders",
   // Orders: details, files, steps that don't date stock, shipping, messages, downloads
   "updateCustomerInfo", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog", "saveOrderItemFile", "saveOrderItemDesign",
   "sendDesignVerification", "deleteOrderItemFile", "useBlanksFromStock", "getLineBlankChoices", "setLineBlank", "addBlankShipment", "updateBlankShipment", "checkBlankShipments",
@@ -2374,8 +2379,9 @@ async function handleOrdersPost_(context, listBefore = null) {
 
   // ---- getOpenOrders — admin home dashboard: the open orders across all orgs ----
   // body.stage (one of HOME_STAGES, or "" for shipped and waiting to be closed out): only the orders waiting on
-  // that step, picked before any is loaded in full. At most OPEN_ORDERS_MAX, the oldest; `count` is how many
-  // match in all and `more: true` says some were left out.
+  // that step, picked before any is loaded in full. At most OPEN_ORDERS_MAX, oldest first; `count` is how many match in all
+  // and `more: true` says some were left out: of the ones waiting for payment ("new") and of the whole list the oldest
+  // unpaid ones, so they can't crowd out new orders; of a step with work to do the newest, so the longest waiting shows.
   if (body.action === "getOpenOrders") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
@@ -2383,9 +2389,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (stage != null && stage !== "" && !HOME_STAGES.includes(stage)) return jsonResponse({ status: "error", message: "That isn't one of the steps." }, 400);
     const pick = stage == null ? null : (await getOpenOrderStages(env.DB)).filter(s => s.stage === stage).map(s => s.orderId);
     const [loaded, orgs] = await Promise.all([
-      pick ? getOrdersByIds(env.DB, pick.slice(0, OPEN_ORDERS_MAX)) : getOpenOrders(env.DB, { limit: OPEN_ORDERS_MAX + 1 }),
+      pick ? getOrdersByIds(env.DB, stage === "new" ? pick.slice(-OPEN_ORDERS_MAX) : pick.slice(0, OPEN_ORDERS_MAX)) : getOpenOrders(env.DB, { limit: OPEN_ORDERS_MAX + 1 }),
       getAllOrgs(env.DB)]);
-    const orders = pick ? loaded.sort((a, b) => String(a.placedAt).localeCompare(String(b.placedAt))) : loaded.slice(0, OPEN_ORDERS_MAX);
+    const orders = (pick ? loaded : loaded.slice(0, OPEN_ORDERS_MAX)).sort((a, b) => String(a.placedAt).localeCompare(String(b.placedAt)));
     const more = pick ? pick.length > OPEN_ORDERS_MAX : loaded.length > OPEN_ORDERS_MAX;
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name]));
     // homeStage: the step it's waiting on (Home's tiles, db.js homeOrderStage).
@@ -2429,8 +2435,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     const posCounts = !seesPricing_() && can_("orders.details", "read") && (!blocks || blocks.includes("unpaidpos"));
     if (!seesPricing_()) blocks = (!blocks || blocks.includes("orders") ? ["orders"] : []).concat(posCounts ? ["unpaidpos"] : []);
     if (!blocks || blocks.includes("unpaidpos")) await resolveTimeZone(env);   // the Unpaid POs part's due dates: the business's calendar
-    const d = await getDashboard(env.DB, { today, fresh: body.fresh === true, blocks });
-    if (!seesPricing_()) return jsonResponse({ status: "ok", stages: d.stages, open: d.open, onTheWay: d.onTheWay, blocks: d.blocks, cachedAt: d.cachedAt, cached: d.cached,
+    // Orders unpaid for more than a week, for a role that may void them: counted now, not kept with the rest, so the
+    // flag goes as soon as they are dealt with.
+    const flag = can_("orders.details", "full") && (!blocks || blocks.includes("orders"));
+    const [d, unpaidOld] = await Promise.all([getDashboard(env.DB, { today, fresh: body.fresh === true, blocks }), flag ? countStaleUnpaidOrders(env.DB) : 0]);
+    if (flag) d.unpaidOld = { count: unpaidOld, days: STALE_UNPAID_DAYS };
+    if (!seesPricing_()) return jsonResponse({ status: "ok", ...(flag ? { unpaidOld: d.unpaidOld } : {}), stages: d.stages, open: d.open, onTheWay: d.onTheWay, blocks: d.blocks, cachedAt: d.cachedAt, cached: d.cached,
       ...(posCounts && d.unpaidPos ? { unpaidPos: { count: Number(d.unpaidPos.count) || 0, toCheck: Number(d.unpaidPos.toCheck) || 0 } } : {}) });
     // Home's pies split recorded expenses by category, which is the Expenses page's (finance.expenses). A role that
     // sees the money but not Expenses gets them as one "Recorded expenses" slice, so the pie still adds up.
@@ -4421,6 +4431,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "ok", orderId, order: updated ? orderCostsFor_([updated])[0] : null });
   }
 
+  // The order as it was, for the audit entry of its void.
+  const voidSnapshot_ = (o, reason) => ({ customerName: o.customerName, contact: o.contact,
+    total: o.total, subtotal: o.subtotal, shippingCost: o.shippingCost,
+    discountAmount: o.discountAmount, paymentMethod: o.paymentMethod,
+    placedAt: o.placedAt, paid: o.paid, paidAt: o.paidAt, reason,
+    items: o.items, payments: o.payments,
+    // A discount code's use is given back with the void (db.js voidOrder), so the customer can use it again.
+    ...(o.discountCode ? { discountCode: o.discountCode } : {}) });
+  const BULK_VOID_CLOSED_ = "Its month is closed. Reopen it under Periods & Export first.";
   // ---- voidOrder / deleteOrder ------------------------------------------------
   // Orders are VOIDED (kept on record, excluded from every report) — never
   // deleted. "deleteOrder" is kept as the action name the admin UI uses.
@@ -4454,18 +4473,61 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     const orgId = existing.orgId;
     const reason = String(body.reason || "").trim().slice(0, 300) || "Voided by admin";
-    const snapshot = { customerName: existing.customerName, contact: existing.contact,
-      total: existing.total, subtotal: existing.subtotal, shippingCost: existing.shippingCost,
-      discountAmount: existing.discountAmount, paymentMethod: existing.paymentMethod,
-      placedAt: existing.placedAt, paid: existing.paid, paidAt: existing.paidAt, reason,
-      items: existing.items, payments: existing.payments,
-      // A discount code's use is given back with the void (db.js voidOrder), so the customer can use it again.
-      ...(existing.discountCode ? { discountCode: existing.discountCode } : {}) };
-    const auditErr = await auditStrict({ orgId, orderId, action: "order.voided", detail: snapshot });
+    const auditErr = await auditStrict({ orgId, orderId, action: "order.voided", detail: voidSnapshot_(existing, reason) });
     if (auditErr) return auditErr;
     await voidOrder(env.DB, orderId, reason);
     try { await revokeOrderDownloads(env.DB, orderId); } catch (e) { /* digital products (migrations/0086): none to revoke */ }
     return jsonResponse({ status: "ok", orderId, voided: true });
+  }
+
+  // ---- getStaleUnpaidOrders — Home's flag: orders still unpaid a week after they were placed, every shop ----
+  // Oldest first, at most OPEN_ORDERS_MAX (`count`: how many in all). `cantVoid`: why one can't be voided with the others.
+  if (body.action === "getStaleUnpaidOrders") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const ids = await listStaleUnpaidIds(env.DB);
+    const [loaded, orgs, closed, tz] = await Promise.all([getOrdersByIds(env.DB, ids.slice(0, OPEN_ORDERS_MAX)), getAllOrgs(env.DB), getClosedPeriods(env.DB), bizZone_()]);
+    const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name])), shut = new Set(closed.map(c => c.month));
+    const refusal = new Map(loaded.map(o => [o.orderId, bulkVoidRefusal(o) || (shut.has(monthOf(o.placedAt, tz)) ? BULK_VOID_CLOSED_ : "")]));
+    return jsonResponse({ status: "ok", count: ids.length, more: ids.length > loaded.length, days: STALE_UNPAID_DAYS,
+      orders: orderCostsFor_(loaded.map(o => ({ ...o, orgName: names[o.orgId] || o.orgId, cantVoid: refusal.get(o.orderId) }))) });
+  }
+
+  // ---- bulkVoidOrders — voids several of those together (Home → unpaid orders) ----
+  // Only orders that are on that list now; each of the others is left out with why (`skipped`). The same rules as
+  // voidOrder: the password again (one proof for the lot), a closed month, a card page still open is closed first,
+  // discount codes given back, an audit entry each, and no email. `left`: orders not looked at yet (admin.js
+  // postOrdersInGroups_ sends them next).
+  if (body.action === "bulkVoidOrders") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const ids = Array.isArray(body.orderIds) ? [...new Set(body.orderIds.filter(id => typeof id === "string" && ORDER_ID_RE.test(id)))] : [];
+    if (!ids.length) return jsonResponse({ status: "error", message: "None of those are order numbers." }, 400);
+    if (ids.length > BULK_STAGE_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_STAGE_MAX}.` }, 400);
+    if (!(await actionConfirmed(env, request, "void-unpaid", body.confirm))) {
+      return jsonResponse({ status: "error", code: "confirm_needed", message: "Confirm your password to void these orders. If you just did, reload the page and void them again." }, 403);
+    }
+    const reason = String(body.reason || "").trim().slice(0, 300) || "Never paid";
+    const [stale, loaded, closed, pages, tz] = await Promise.all([listStaleUnpaidIds(env.DB), getOrdersByIds(env.DB, ids), getClosedPeriods(env.DB), getOpenCheckoutSessions(env.DB, ids), bizZone_()]);
+    const waiting = new Set(stale), byId = new Map(loaded.map(o => [o.orderId, o])), shut = new Set(closed.map(c => c.month));
+    const skipped = [], take = [], left = [];
+    let calls = 0;
+    for (const id of ids) {
+      const o = byId.get(id);
+      const why = !o ? "That order wasn't found." : o.voidedAt ? "It is already voided." : bulkVoidRefusal(o)
+        || (!waiting.has(id) ? "It isn't on the list of unpaid orders any more." : shut.has(monthOf(o.placedAt, tz)) ? BULK_VOID_CLOSED_ : "");
+      if (why) { skipped.push({ orderId: id, reason: why }); continue; }
+      if (pages[id]) {
+        if (calls + EXPIRE_SESSION_CALLS > BULK_VOID_STRIPE_CALLS) { left.push(id); continue; }
+        calls += EXPIRE_SESSION_CALLS;
+        if (await expireCheckoutSession(env, id, pages[id]) === "paid") { skipped.push({ orderId: id, reason: "The customer has just paid it by card." }); continue; }
+      }
+      take.push(o);
+    }
+    const voided = take.length ? await voidStaleUnpaidOrders(env.DB, take.map(o => ({ orderId: o.orderId, orgId: o.orgId, detail: { ...voidSnapshot_(o, reason), together: true } })),
+      { reason, actor: adminActor(request), ip: clientIp }) : [];
+    for (const o of take) if (!voided.includes(o.orderId)) skipped.push({ orderId: o.orderId, reason: "It just changed, so it was left alone." });
+    return jsonResponse({ status: "ok", voided, skipped, left });
   }
 
   // ---- updateCustomerInfo — admin edits name/email/phone/address on orders ---
@@ -4735,7 +4797,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Lines for stocked products come out of the shop's finished stock (migrations/0060) — handed over
     // now, so they're pulled at once.
     try {
-      await insertOrder(env.DB, order, pricedItems, { fillFromStock: true, lookups, ...(saleCustomerId ? { customerId: saleCustomerId } : {}) });
+      await insertOrder(env.DB, order, pricedItems, { fillFromStock: true, handedOver: true, lookups, ...(saleCustomerId ? { customerId: saleCustomerId } : {}) });
     } catch (e) {
       // Two requests with the same key at the same moment: the order and its lines go in as one batch, so the
       // second fails whole on the order number and the first one's order is the sale (and the code's use is its).
@@ -6148,13 +6210,14 @@ async function handleOrdersPost_(context, listBefore = null) {
 
   // Orders → stage "Use blanks from stock" / Run order → "Use from stock": the order's waiting lines take
   // their blanks from stock on hand (marked ordered + received now, "In stock") — refused, with what's
-  // short, unless the stock covers all of them (useBlanksFromStock in db.js).
+  // short, unless the stock covers all of them (useBlanksFromStock in db.js). On an order not paid yet it is how staff
+  // set stock aside for it ("Set aside stock"): finished pieces first, then blanks.
   if (body.action === "useBlanksFromStock") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const order = body.orderId ? await getOrderById(env.DB, String(body.orderId)) : null;
     if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
-    const why = stagePrereqError(order, "blankOrdered");
+    const why = workCleared(order) || order.digitalOnly ? stagePrereqError(order, "blankOrdered") : "";
     if (why) return jsonResponse({ status: "error", message: `Can't use blanks from stock: ${why}.` }, 409);
     const when = actionTime(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
@@ -6163,7 +6226,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     try { res = await useBlanksFromStock(env.DB, order.orderId, when ? when.at : null); }
     catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
     audit({ orgId: order.orgId, orderId: order.orderId, action: "order.blanks_from_stock",
-      detail: { lines: res.lines.map(l => ({ itemId: l.itemId, qty: l.qty, blank: l.blank, color: l.color, size: l.size })) } });
+      detail: { ...(workCleared(order) ? {} : { unpaid: true }), lines: res.lines.map(l => l.finished ? { itemId: l.itemId, qty: l.qty, finished: l.name, size: l.size } : { itemId: l.itemId, qty: l.qty, blank: l.blank, color: l.color, size: l.size }) } });
     return jsonResponse({ status: "ok", lines: res.lines });
   }
 

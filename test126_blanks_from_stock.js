@@ -82,7 +82,9 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
 
   console.log("\n=== Use blanks from stock ===");
   let r = await call({ action: "useBlanksFromStock", orderId: "U" });
-  ok("an unpaid order can't take blanks yet", r.status === 409 && /isn't paid/.test(r.body.message));
+  ok("staff can set blanks aside for an unpaid order: it holds them although it isn't paid", r.status === 200 && r.body.lines.length === 1 && (await lib.getBlankReservations(d1))[`${cap}|Royal|OSFA`] === 1);
+  ok("…but it can't be made before it's paid", /isn't paid/.test(lib.stagePrereqError(await lib.getOrderById(d1, "U"), "manufactured")));
+  d1._raw.run("UPDATE orders SET voidedAt='2026-10-10T00:00:00Z' WHERE orderId='U'");
   r = await call({ action: "useBlanksFromStock", orderId: "X" });
   ok("an item with no blank link is refused, saying so", r.status === 409 && /isn't linked to a blank/.test(r.body.message));
   r = await call({ action: "useBlanksFromStock", orderId: "A", org: "other" });

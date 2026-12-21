@@ -673,7 +673,9 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
       (await est([{ productId: "hood", qty: 1, config: { size: "L", garmentColor: "Red" } }])).needsBlanks === true);
     d1._raw.exec(`INSERT INTO orders (orderId, orgId, customerName, contact, placedAt, paid) VALUES ('CLUB-1','club','Example Club','pat@example.com','2026-11-02T12:00:00Z',0);
       INSERT INTO order_items (id, orderId, orgId, productId, name, type, size, qty, manufacturedQty, configJson) VALUES (1,'CLUB-1','club','cap','Club cap','Cap','OS',8,3,'');`);
-    ok("open orders, paid or not, take their unmade pieces out of the free stock (20 − 5 = 15)", (await est([{ productId: "cap", qty: 15, size: "OS" }])).needsBlanks === false &&
+    ok("an unpaid order takes nothing out of the free stock", (await est([{ productId: "cap", qty: 20, size: "OS" }])).needsBlanks === false);
+    d1._raw.run("UPDATE orders SET paid = 1 WHERE orderId = 'CLUB-1'");
+    ok("paid orders take their unmade pieces out of the free stock (20 − 5 = 15)", (await est([{ productId: "cap", qty: 15, size: "OS" }])).needsBlanks === false &&
       (await est([{ productId: "cap", qty: 16, size: "OS" }])).needsBlanks === true);
     d1._raw.exec(`INSERT INTO orders (orderId, orgId, customerName, contact, placedAt, paid, blankOrderedAt) VALUES ('CLUB-2','club','Example Club','pat@example.com','2026-11-02T12:00:00Z',1,'${T}');
       INSERT INTO order_items (id, orderId, orgId, productId, name, type, size, qty, configJson) VALUES (2,'CLUB-2','club','cap','Club cap','Cap','OS',10,'');

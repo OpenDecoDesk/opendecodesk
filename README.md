@@ -103,8 +103,8 @@ and the tax and shipping features are built around a US business (see [Region](#
   tracked, or before their product carried a transfer, can have their blanks and transfers taken out
   afterwards, priced as of the day each was made.
 - Inventory in three groups: blanks for sale, blanks for testing or shop use, and finished stock —
-  pieces made ahead for a shop, which fill its orders automatically. The Inventory & COGS report and
-  the year-end export show each group, cost of goods by source and write-offs by reason.
+  pieces made ahead for a shop, which fill its orders automatically once they're paid. The Inventory &
+  COGS report and the year-end export show each group, cost of goods by source and write-offs by reason.
 - Accounts & money lists every blank and transfer-sheet purchase of the year, with its receipt.
 - A "blanks to order" list by supplier, with reorder points and each vendor's free-shipping amount ("Get
   me to free shipping") and brand rules (restricted brands, the supplier's logo approval); CSV import for blanks and products; vendor-invoice PDF import.

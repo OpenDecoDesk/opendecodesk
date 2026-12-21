@@ -4156,7 +4156,7 @@ export const net30Cleared = (o) => !!(o && o.net30 && String(o.poNumber || "").t
 export const workCleared = (o) => !!(o && (o.paid || o.paidForWork || o.payOnDelivery || net30Cleared(o)));
 // Sets or clears an order's pay on delivery. Checked by the caller (setPayOnDelivery / createLocalSale in orders.js).
 export async function setOrderPayOnDelivery(db, orderId, on) {
-  await db.prepare("UPDATE orders SET payOnDelivery = ? WHERE orderId = ?").bind(on ? 1 : 0, orderId).run();
+  await runClearing_(db, orderId, db.prepare("UPDATE orders SET payOnDelivery = ? WHERE orderId = ?").bind(on ? 1 : 0, orderId));
 }
 
 // ---- Net 30 terms with a PO (migrations/0121) --------------------------------------------------------------------
@@ -4314,8 +4314,8 @@ export async function setOrderTerms(db, orderId, { net30, termsDays, poNumber, a
     if (!String(next.poNumber || "").trim()) return { error: "There's no PO number to accept yet." };
     if (!next.poAcceptedAt) Object.assign(next, { poAcceptedAt: now, poAcceptedBy: String(by || "").slice(0, 200) });
   }
-  await db.prepare("UPDATE orders SET net30 = ?, termsDays = ?, poNumber = ?, poAcceptedAt = ?, poAcceptedBy = ?, poTypedAt = ? WHERE orderId = ?")
-    .bind(next.net30 ? 1 : 0, next.termsDays, next.poNumber, next.poAcceptedAt, next.poAcceptedBy, next.poTypedAt, row.orderId).run();
+  await runClearing_(db, row.orderId, db.prepare("UPDATE orders SET net30 = ?, termsDays = ?, poNumber = ?, poAcceptedAt = ?, poAcceptedBy = ?, poTypedAt = ? WHERE orderId = ?")
+    .bind(next.net30 ? 1 : 0, next.termsDays, next.poNumber, next.poAcceptedAt, next.poAcceptedBy, next.poTypedAt, row.orderId));
   return { ok: true, before, after: next, cleared: net30Cleared(next), wasCleared: net30Cleared(before) };
 }
 // The customer with this email who may pick Net 30 at checkout (a live, not archived customer with allowNet30), as
@@ -4344,8 +4344,8 @@ export async function acceptOrderPo(db, orderId, by = "", now = new Date().toISO
   if (!String(row.poNumber || "").trim()) return { error: "There's no PO number to accept yet." };
   const before = termsAuditFields_(row);
   if (row.poAcceptedAt) return { ok: true, already: true, before, after: before, cleared: true, wasCleared: true };
-  await db.prepare("UPDATE orders SET poAcceptedAt = ?, poAcceptedBy = ? WHERE orderId = ? AND poAcceptedAt IS NULL AND TRIM(poNumber) <> ''")
-    .bind(now, String(by || "").slice(0, 200), row.orderId).run();
+  await runClearing_(db, row.orderId, db.prepare("UPDATE orders SET poAcceptedAt = ?, poAcceptedBy = ? WHERE orderId = ? AND poAcceptedAt IS NULL AND TRIM(poNumber) <> ''")
+    .bind(now, String(by || "").slice(0, 200), row.orderId));
   const after = { ...before, poAcceptedAt: now, poAcceptedBy: String(by || "").slice(0, 200) };
   return { ok: true, before, after, cleared: true, wasCleared: false };
 }
@@ -4430,10 +4430,10 @@ export async function checkNet30ConfirmToken(db, token, now = Date.now()) {
 export async function confirmNet30Hold(db, orderId, { hash = null } = {}) {
   let r;
   try {
-    r = await db.prepare(`UPDATE orders SET net30 = 1, net30HeldAt = NULL, net30ConfirmHash = '',
+    r = await runClearing_(db, String(orderId || ""), db.prepare(`UPDATE orders SET net30 = 1, net30HeldAt = NULL, net30ConfirmHash = '',
         termsDays = COALESCE(termsDays, (SELECT c.termsDays FROM customers c WHERE c.id = orders.customerId))
       WHERE orderId = ? AND net30HeldAt IS NOT NULL AND voidedAt IS NULL AND paid = 0${hash != null ? " AND net30ConfirmHash = ?" : ""}`)
-      .bind(...[String(orderId || "")].concat(hash != null ? [String(hash)] : [])).run();
+      .bind(...[String(orderId || "")].concat(hash != null ? [String(hash)] : [])));
   } catch (e) { if (noNet30HoldYet_(e)) return { error: NET30_HOLD_NOT_READY_ }; throw e; }
   return tookRow_(r) ? { ok: true } : { already: true };
 }
@@ -5892,6 +5892,12 @@ async function paidRefreshStmt_(db, orderId) {
   return db.prepare(paidRefreshSql_(db.__ordersHaveTaxMode ? "taxMode" : LEGACY_TAX_MODE_, db.__ordersHaveShipDisc)).bind(new Date().toISOString(), orderId);
 }
 
+// …with the finished stock the order takes if this is what clears it to start (stockOnClearing_).
+async function paidRefreshStmts_(db, orderId) {
+  const { before, after } = await stockOnClearing_(db, [orderId]);
+  return [...before, await paidRefreshStmt_(db, orderId), ...after];
+}
+
 // Records one ledger row and brings the order's paid flag up to date IN THE SAME TRANSACTION (one
 // batch): the row and the flag can't be left disagreeing by a failure between two writes. A repeat
 // of a payment already recorded (same externalRef — a webhook retry) inserts nothing but still
@@ -5931,7 +5937,7 @@ export async function addOrderPayment(db, orderId, amount, note, externalRef = "
   // — in this same transaction and only when the refund row was new (changes() chains from the row above), so a
   // webhook retry can neither skip it nor take it twice.
   if (opts.shippingCents > 0 && opts.reduceShippingPaid) stmts.push(db.prepare("UPDATE orders SET shippingPaidCents = MAX(0, shippingPaidCents - ?) WHERE orderId = ? AND changes() > 0").bind(Math.round(opts.shippingCents), orderId));
-  stmts.push(await paidRefreshStmt_(db, orderId));
+  stmts.push(...(opts.collect ? [await paidRefreshStmt_(db, orderId)] : await paidRefreshStmts_(db, orderId)));   // collected: cancelLinesWithReason sees to the stock
   // opts.collect: the statements are the caller's to run with others in one batch, which fails if the row doesn't go in.
   if (opts.collect) { opts.collect.push(insert, db.prepare("SELECT json(CASE WHEN changes() = 0 THEN 'not recorded' ELSE '1' END)"), ...stmts.slice(1)); return 0; }
   const results = await db.batch(stmts);
@@ -5954,7 +5960,7 @@ export async function addShippingPayment(db, orderId, amount, note, externalRef,
     db.prepare(
       "UPDATE orders SET shippingPaidCents = shippingPaidCents + ? WHERE orderId = ? AND changes() > 0"
     ).bind(amt, orderId),
-    await paidRefreshStmt_(db, orderId),   // same transaction as the payment row (see addOrderPayment)
+    ...(await paidRefreshStmts_(db, orderId)),   // same transaction as the payment row (see addOrderPayment)
   ]);
 }
 
@@ -6032,7 +6038,7 @@ export async function refreshPaidStatus(db, orderId) {
   // receivedCents: what counts against the balance; paymentsCents: the payments alone (expectReceivedCents compares those).
   const received = Number(row.receivedCents) || 0, paymentsCents = Number(row.paymentsCents) || 0;
   if (owed === 0) {
-    if (hasWork && Number(row.paidForWork) !== Number(row.paid)) await db.prepare("UPDATE orders SET paidForWork = paid WHERE orderId = ?").bind(orderId).run();
+    if (hasWork && Number(row.paidForWork) !== Number(row.paid)) await runClearing_(db, orderId, db.prepare("UPDATE orders SET paidForWork = paid WHERE orderId = ?").bind(orderId));
     return { paid: !!row.paid, paidForWork: !!row.paid, owedCents: 0, receivedCents: received, paymentsCents };
   }
   const paid = received >= owed ? 1 : 0;
@@ -6040,8 +6046,8 @@ export async function refreshPaidStatus(db, orderId) {
   const paidForWork = workOwed === 0 || received >= workOwed ? 1 : 0;
   if (paid !== Number(row.paid) || (hasWork && paidForWork !== Number(row.paidForWork))) {
     const paidAt = paid ? (paid === Number(row.paid) && row.paidAt ? row.paidAt : (row.lastPaymentAt || new Date().toISOString())) : null;
-    if (hasWork) await db.prepare("UPDATE orders SET paid = ?, paidAt = ?, paidForWork = ? WHERE orderId = ?").bind(paid, paidAt, paidForWork, orderId).run();
-    else await db.prepare("UPDATE orders SET paid = ?, paidAt = ? WHERE orderId = ?").bind(paid, paidAt, orderId).run();
+    await runClearing_(db, orderId, hasWork ? db.prepare("UPDATE orders SET paid = ?, paidAt = ?, paidForWork = ? WHERE orderId = ?").bind(paid, paidAt, paidForWork, orderId)
+      : db.prepare("UPDATE orders SET paid = ?, paidAt = ? WHERE orderId = ?").bind(paid, paidAt, orderId));
   }
   return { paid: !!paid, paidForWork: !!paidForWork, owedCents: owed, receivedCents: received, paymentsCents };
 }
@@ -6075,8 +6081,8 @@ export async function settleOrderBalanceOnce(db, orderId, note, at = null, reque
   if (state.owedCents === 0) {
     // Only while it is still unpaid (paid = 0): the request whose UPDATE took the row is the one that paid it.
     // tookRow_, not === 1 — D1's meta.changes also counts the rows a trigger changed.
-    const r = await db.prepare("UPDATE orders SET paid = 1, paidForWork = 1, paidAt = COALESCE(paidAt, ?) WHERE orderId = ? AND paid = 0")
-      .bind(at || new Date().toISOString(), orderId).run();
+    const r = await runClearing_(db, orderId, db.prepare("UPDATE orders SET paid = 1, paidForWork = 1, paidAt = COALESCE(paidAt, ?) WHERE orderId = ? AND paid = 0")
+      .bind(at || new Date().toISOString(), orderId));
     return { recorded: 0, tookRow: tookRow_(r) };
   }
   return { recorded: 0, tookRow: false };
@@ -11829,8 +11835,8 @@ export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true, 
 
 // The cart's lines as planner jobs, for the shop's ship-date estimate: items [{ productId, qty, size?, config? }] from
 // the PUBLISHED shop (unknown, digital and gift card products, and quantities outside 1–10,000, are left out).
-// needsBlanks = some line's blanks can't come from stock (the free stock — on hand less what open orders, paid or not,
-// will use — doesn't cover it); true when unsure (no size, no blank linked). blankLeads = the shipping time of each
+// needsBlanks = some line's blanks can't come from stock (the free stock — on hand less what open orders cleared to start,
+// or set to use stock, will use — doesn't cover it); true when unsure (no size, no blank linked). blankLeads = the shipping time of each
 // such blank's vendor (null = the default; slowestBlankLead). Nothing about other orders is returned.
 // A line the shop's finished stock covers (what is on the shelf less what other orders have set aside — the same line
 // insertOrder's fillFromStock fills) needs no blanks and no work. opts.excludeOrderId: an order being edited, whose
@@ -11874,11 +11880,12 @@ async function shipEstimateInputs_(db, orgId, items, opts) {
         if (e) want.set(e.k, e);
       }
       if (!want.size) return free;
+      const holds = await stockHeldSql_(db);
       const { results } = await db.prepare(`WITH w AS (SELECT json_extract(value, '$.k') AS k, json_extract(value, '$.productId') AS productId, json_extract(value, '$.sz') AS size,
             json_extract(value, '$.variant') AS variant, json_extract(value, '$.flat') AS flat FROM json_each(?2))
           SELECT w.k, COALESCE((SELECT quantity FROM ready_to_ship r WHERE r.orgId = ?1 AND r.productId = w.productId AND r.size = w.size AND r.variant = w.variant), 0)
           - COALESCE((SELECT SUM(x.qty - COALESCE(x.manufacturedQty, 0)) FROM order_items x JOIN orders xo ON xo.orderId = x.orderId
-             WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND x.orgId = ?1 AND x.productId = w.productId
+             WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND ${holds("x", "xo")} AND x.orgId = ?1 AND x.productId = w.productId
                AND (w.flat = 1 OR x.size = w.size) AND x.stockVariant = w.variant AND x.orderId <> ?3), 0) AS free FROM w`)
         .bind(orgId, JSON.stringify([...want.values()]), excludeOrderId).all();
       for (const r of results || []) free.set(r.k, Number(r.free) || 0);
@@ -11981,9 +11988,10 @@ async function shipEstimateInputs_(db, orgId, items, opts) {
         want.set(key, (want.get(key) || 0) + ln.qty);
       }
       if (want.size) {
-        // What open orders (paid or not) will take out of stock: their unmade pieces whose blanks aren't on a supplier
-        // order still to arrive (those come with their own blanks) — the same lines as getBlanksToOrder's need/received.
-        const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
+        // What open orders will take out of stock: their unmade pieces whose blanks aren't on a supplier order still to
+        // arrive (those come with their own blanks) — the same lines as getBlanksToOrder's need/received. An order that
+        // isn't cleared to start (unpaid) takes none, unless its blanks are in: staff set it to use stock.
+        const nb = await noBlankLine_(db), lb = await lineBlankSql_(db), cleared = await workClearedSql_(db);
         const blankIds = JSON.stringify([...new Set([...want.keys()].map(k => Number(k.split("\u0001")[0])))]);
         const { results: used } = await db.prepare(
           `SELECT ${lb.id("oi", "l")} AS blankId, ${lb.color("oi", "l")} AS blankColor, ${lb.size("oi", "l")} AS blankSize, SUM(MAX(oi.qty - COALESCE(oi.manufacturedQty, 0), 0)) AS n
@@ -11993,6 +12001,7 @@ async function shipEstimateInputs_(db, orgId, items, opts) {
            WHERE ${lb.id("oi", "l")} IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
              AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL AND NOT ${nb("oi")}
              AND NOT (COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NULL AND COALESCE(oi.blankOrderedAt, o.blankOrderedAt) IS NOT NULL)
+             AND (${cleared("o")} OR COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NOT NULL)
              AND o.orderId <> ?
            GROUP BY 1, 2, 3`).bind(blankIds, excludeOrderId).all();
         const usedAt = new Map((used || []).map(r => [[Number(r.blankId), r.blankColor || "", r.blankSize || ""].join("\u0001"), Number(r.n) || 0]));
@@ -12671,8 +12680,23 @@ export async function markBlanksInStock(db, orders, waits = o => o.needsBlanks !
 // stops offering them to other orders — and are used up from stock when the order is made, exactly
 // as blanks bought for it would be. Nothing is written when something is short or not linked to a
 // blank (a userFacing error says what). Returns {lines}.
+// An order that isn't cleared to start holds no stock until staff do this: its lines then take finished pieces first
+// (where there are enough of the exact product), and blanks for the rest, and keep them while it waits to be paid.
 export async function useBlanksFromStock(db, orderId, at = null) {
+  const row = await db.prepare(`SELECT COALESCE(${(await workClearedSql_(db))()}, 0) AS cleared FROM orders o WHERE o.orderId = ?`).bind(orderId).first();
+  if (!row || Number(row.cleared)) return useBlanks_(db, orderId, at);
+  const now = at || new Date().toISOString(), lines = await stockLines_(db, [orderId]), takes = await takeStockStmts_(db, lines, { explicit: now });
+  const took = lines.length ? (await db.batch([await releaseStockStmt_(db, JSON.stringify([orderId])), ...takes])).slice(1).flatMap(r => r.results || []) : [];
+  try { return { lines: [...took.map(l => ({ itemId: Number(l.id), name: l.name || "", qty: Number(l.qty), size: l.size || "", finished: true })), ...(await useBlanks_(db, orderId, at, took.length > 0)).lines] }; }
+  catch (e) {   // all or nothing: the finished pieces just taken go back
+    if (took.length) await db.prepare(`UPDATE order_items SET fromStock = 0, stockVariant = '', blankOrderedAt = NULL, blankReceivedAt = NULL, blankVendor = '', blankCondition = ''
+      WHERE id IN (SELECT value FROM json_each(?)) AND fromStock = 1 AND COALESCE(manufacturedQty, 0) = 0`).bind(JSON.stringify(took.map(l => Number(l.id)))).run();
+    throw e;
+  }
+}
+async function useBlanks_(db, orderId, at, some = false) {
   const cov = (await getBlankStockCoverage(db, [orderId]))[orderId];
+  if (!cov && some) { await recomputeOrderBlankStatus_(db, orderId); return { lines: [] }; }
   if (!cov) throw pricingError_("Nothing on this order is waiting for its blanks.");
   if (cov.unlinked) throw pricingError_(`${cov.unlinked} item${cov.unlinked === 1 ? " isn't" : "s aren't"} linked to a blank — link ${cov.unlinked === 1 ? "it" : "them"} on the product, or mark the blanks ordered.`);
   if (!cov.covered) {
@@ -13497,7 +13521,7 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
       subtotal, shippingCost: shipping, total: subtotal + shipping, shippingMethod: "", shippingAddress: address, totalWeightOz: 0,
       placedAt, source: format, externalOrderId: orderNo,
     };
-    try { await insertOrder(db, order, items, { fillFromStock: true, taxExempt: true }); }
+    try { await insertOrder(db, order, items, { fillFromStock: true, handedOver: !!res.shipped, taxExempt: true }); }
     catch (e) {
       if (/UNIQUE/i.test(String(e && e.message))) { res.action = "skip"; res.problems.push("Already imported"); skipped++; continue; }
       throw e;
@@ -13559,14 +13583,73 @@ function orgOrdersWindow_(orgId, range = {}) {
 
 // Every open order across all orgs: not completed, not voided, not a test, and at least one
 // item that isn't cancelled (an order whose items are all cancelled is a cancelled order).
-// opts.limit: at most that many, the oldest. Nothing closes an order on its own, so the open set only grows
-// while orders are left open: Home's lists ask for a limit (and one step's orders, getOpenOrderStages) rather
-// than every open order in full.
+// opts.limit: at most that many, the ones worth keeping first (keepOpenOrdersSql_: the caller sorts them after cutting
+// the list). Nothing closes an order on its own, so the open set only grows while orders are left open: Home's lists ask
+// for a limit (and one step's orders, getOpenOrderStages) rather than every open order in full.
 const OPEN_ORDERS_SQL_ = `o.completedAt IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
      AND EXISTS (SELECT 1 FROM order_items ai WHERE ai.orderId = o.orderId AND ai.cancelDate IS NULL)`;
 export async function getOpenOrders(db, opts = {}) {
-  return loadOrders_(db, OPEN_ORDERS_SQL_, [], "placedAt ASC", opts.limit);
+  return loadOrders_(db, OPEN_ORDERS_SQL_, [], opts.limit ? await keepOpenOrdersSql_(db) : "placedAt ASC", opts.limit);
 }
+// ORDER BY for a list of open orders that is cut short: those whose work may go ahead first, the longest waiting of them
+// first, then the unpaid ones, the newest first. So what is left out is the oldest unpaid orders: they can pile up for
+// years, and must not push out new orders or work to do.
+async function keepOpenOrdersSql_(db) {
+  const c = `COALESCE(${(await workClearedSql_(db))("o")}, 0)`;
+  return `${c} DESC, (CASE WHEN ${c} THEN o.placedAt END) ASC, o.placedAt DESC`;
+}
+
+// ---- Unpaid orders left open (Home's flag) ----------------------------------------------------------
+// An open order not cleared to start (so not on pay on delivery or accepted Net 30), not on Net 30 at all (those wait for
+// a PO: the Unpaid POs report), placed more than STALE_UNPAID_DAYS days ago. One that asked for Net 30 at checkout and
+// was never confirmed counts too, but not while the confirm link it was last sent still works.
+export const STALE_UNPAID_DAYS = 7;
+async function staleUnpaidSql_(db, now) {
+  const n30 = await hasNet30Column_(db), hold = await net30HoldReady(db), cutoff = new Date(now - STALE_UNPAID_DAYS * 864e5).toISOString();
+  return { sql: `${OPEN_ORDERS_SQL_} AND COALESCE(${(await workClearedSql_(db))("o")}, 0) = 0${n30 ? " AND o.net30 = 0" : ""} AND o.placedAt < ?${
+      hold ? " AND (o.net30HeldAt IS NULL OR COALESCE(o.net30ConfirmSentAt, o.net30HeldAt) < ?)" : ""}`, binds: hold ? [cutoff, cutoff] : [cutoff] };
+}
+export async function countStaleUnpaidOrders(db, now = Date.now()) {
+  const w = await staleUnpaidSql_(db, now);
+  return Number((await db.prepare(`SELECT count(*) AS n FROM orders o WHERE ${w.sql}`).bind(...w.binds).first()).n) || 0;
+}
+// Their numbers, oldest first.
+export async function listStaleUnpaidIds(db, now = Date.now()) {
+  const w = await staleUnpaidSql_(db, now);
+  return (await db.prepare(`SELECT o.orderId FROM orders o WHERE ${w.sql} ORDER BY o.placedAt ASC, o.orderId`).bind(...w.binds).all()).results.map(r => r.orderId);
+}
+// Why such an order (as loaded) can't be voided together with others ("" = it can): any money on it, even money since
+// given back, or anything made or handed over. Each of those is looked at on its own, with the order's own Void.
+export function bulkVoidRefusal(o) {
+  if ((o.payments || []).some(p => !p.voidedAt)) return "It has a payment on it. Open the order to sort that out first.";
+  if (o.manufacturedAt || o.shippedAt || o.deliveredAt || (o.items || []).some(it => !it.cancelDate && it.piecesMade)) return "Some of it is already made or handed over. Open the order to void it.";
+  return "";
+}
+// Voids several of them at once, as voidOrder does one, with each one's audit entry in the same batch: an order is only
+// voided if it is still open, unpaid and as old, with no money on it and nothing made, at the moment this runs, and it is
+// on record exactly when it was. `entries`: { orderId, orgId, detail }. Answers the numbers voided. Nothing on them has
+// been pulled from finished stock, so there is nothing to put back; what they set aside is free by itself.
+export async function voidStaleUnpaidOrders(db, entries, { reason, actor, ip, now = Date.now() } = {}) {
+  const w = await staleUnpaidSql_(db, now), ids = JSON.stringify(entries.map(e => String(e.orderId))), at = new Date(now).toISOString(), why = String(reason || "").slice(0, 300);
+  const rows = JSON.stringify(entries.map(e => [e.orgId || null, String(e.orderId), auditDetailJson_(e.detail)])), v = (n) => `json_extract(j.value, '$[${n}]')`;
+  const [, took] = await db.batch([
+    db.prepare(`INSERT INTO audit_log (createdAt, orgId, orderId, action, detail, actor, ip)
+      SELECT ?, ${v(0)}, ${v(1)}, 'order.voided', ${v(2)}, ?, ? FROM json_each(?) j JOIN orders o ON o.orderId = ${v(1)} WHERE ${VOID_TOGETHER_SQL_} AND ${w.sql} ORDER BY j.key`)
+      .bind(at, actor || null, ip || null, rows, ...w.binds),
+    db.prepare(`UPDATE orders SET voidedAt = ?, voidReason = ? WHERE orderId IN (SELECT o.orderId FROM orders o WHERE o.orderId IN (SELECT value FROM json_each(?)) AND ${VOID_TOGETHER_SQL_} AND ${w.sql}) RETURNING orderId`)
+      .bind(at, why, ids, ...w.binds),
+  ]);
+  const voided = (took.results || []).map(r => r.orderId), list = JSON.stringify(voided);
+  if (!voided.length) return voided;
+  // The discount codes they used are given back, and any download link stops working.
+  try { await db.prepare("UPDATE discount_code_uses SET releasedAt = ? WHERE releasedAt IS NULL AND orderId IN (SELECT value FROM json_each(?))").bind(at, list).run(); }
+  catch (e) { if (!noDiscountCodesYet_(e)) throw e; }
+  await db.prepare("UPDATE download_grants SET revokedAt = ? WHERE revokedAt IS NULL AND orderId IN (SELECT value FROM json_each(?))").bind(at, list).run().catch(() => null);
+  return voided;
+}
+const VOID_TOGETHER_SQL_ = `o.manufacturedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL
+  AND NOT EXISTS (SELECT 1 FROM order_payments vp WHERE vp.orderId = o.orderId AND vp.voidedAt IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM order_items vi WHERE vi.orderId = o.orderId AND vi.cancelDate IS NULL AND COALESCE(vi.manufacturedQty, 0) > 0)`;
 
 // The Home step every open order is waiting on (homeOrderStage), oldest first, read from the order's own
 // columns and counts of its lines — no lines, payments or labels loaded — for Home's counts and to pick the
@@ -15499,6 +15582,7 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   const prodRows = await liveProductRows_(db, order.orgId, pricedItems.map(it => it.productId), lk);
   const productRow = Object.fromEntries(prodRows.map(r => [r.productId, r]));
   const fillFromStock = !!opts.fillFromStock && !order.isTest && await hasFromStockColumn_(db);
+  const cleared = fillFromStock ? await workClearedSql_(db) : null, holds = fillFromStock ? await stockHeldSql_(db) : null;
   const productTaxable = Object.fromEntries(prodRows.map(r => [r.productId, !!r.taxable]));
   // A gift card sold online is never taxed (it is money held, not a sale: migrations/0120).
   const lineTaxable = (it) => it.productId === GIFT_CARD_PRODUCT_ID ? false : (it.productId && it.productId in productTaxable) ? productTaxable[it.productId] : it.taxable !== false;
@@ -15638,9 +15722,10 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
     const prod = productRow[it.productId];
     const combo = fillFromStock && !it.customerOwned ? stockVariantForLine_(prod, it) : null;   // never the customer's own garment
     if (combo) {
-      const sz = stockSize_(prod.pricingMode, it.size), held = setAsideSql_(order.orgId, it.productId, prod.pricingMode, sz, combo.key);
+      const sz = stockSize_(prod.pricingMode, it.size), held = setAsideSql_(holds, order.orderId, order.orgId, it.productId, prod.pricingMode, sz, combo.key);
       stmts.push(db.prepare(
         `UPDATE order_items SET fromStock = 1, stockVariant = ? WHERE id = (SELECT max(id) FROM order_items WHERE orderId = ?)
+           ${opts.handedOver ? "" : `AND EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId AND ${cleared("o")})`}
            AND COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0) - ${held.sql} >= ?`
       ).bind(combo.key, order.orderId, order.orgId, it.productId, sz, combo.key, ...held.binds, qty));
     }
@@ -15738,6 +15823,8 @@ function manufacturedPrereq_(o) {
   if (o.ownGarments && Number(o.ownGarments.waiting) > 0) return [false, "the customer's garments haven't been checked in yet"];
   // With no blank to wait for, payment is checked here: a received blank was only ordered once the order was cleared.
   if (o.needsBlanks === false) return [workCleared(o), "the order isn't paid yet"];
+  // …and so is a blank set aside from stock, which staff may do before it's paid (useBlanksFromStock).
+  if (o.blankReceivedAt && o.blankVendor === "In stock" && !workCleared(o)) return [false, "the order isn't paid yet"];
   return [!!o.blankReceivedAt, "the blank hasn't been received yet"];
 }
 
@@ -15862,6 +15949,8 @@ export async function setOrderDates(db, orderId, changes) {
     if (col === "blankOrderedAt" || col === "blankReceivedAt") {
       await db.prepare(`UPDATE order_items SET ${col}=? WHERE orderId=? AND cancelDate IS NULL AND NOT ${nb("order_items")}`).bind(v, orderId).run();
       if (col === "blankOrderedAt" && v === null) await db.prepare(`UPDATE order_items SET blankReceivedAt=NULL WHERE orderId=? AND cancelDate IS NULL AND NOT ${nb("order_items")}`).bind(orderId).run();
+      // Taken back: finished pieces staff had set aside for an unpaid order (useBlanksFromStock) aren't held for it any more.
+      if (v === null && await hasFromStockColumn_(db)) await db.prepare("UPDATE order_items SET blankOrderedAt=NULL, blankReceivedAt=NULL, blankVendor='', blankCondition='' WHERE orderId=? AND fromStock=1 AND blankVendor='In stock' AND COALESCE(manufacturedQty,0)=0").bind(orderId).run();
       continue;
     }
     await db.prepare(`UPDATE orders SET ${col}=? WHERE orderId=?`).bind(v, orderId).run();
@@ -16336,8 +16425,10 @@ export async function cancelLinesWithReason(db, itemIds, reason, at = null, afte
     if (after) stmts.push(...(after.get(id) || []));
   }
   if (!stmts.length) return out;
+  // Taking the unpaid lines off can leave the rest paid: those take their finished stock now (stockOnClearing_).
+  const stock = await stockOnClearing_(db, results.map(l => l.orderId), ids);
   let done;
-  try { done = await db.batch(stmts); } catch (e) { if (after) return null; throw e; }
+  try { done = (await db.batch([...stock.before, ...stmts, ...stock.after])).slice(stock.before.length); } catch (e) { if (after) return null; throw e; }
   const cancelled = takes.filter(([, i]) => (done[i].results || []).length).map(([line]) => line);
   if (!cancelled.length) return out;
   await returnFinishedStock_(db, [...new Set(cancelled.map(l => l.orderId))], cancelled.map(l => Number(l.id)), at);   // pieces already pulled from stock go back (0060)
@@ -16352,7 +16443,7 @@ export async function setLineItemRefund(db, itemId, refundAmount, at = null, { o
   const set = db.prepare("UPDATE order_items SET refundDate=?, refundCents=? WHERE id=?")
     .bind(at || new Date().toISOString(), Math.max(0, toCents(refundAmount)), itemId);
   if (!item) { await set.run(); return; }
-  const stmts = [set, await paidRefreshStmt_(db, item.orderId)];
+  const stmts = [set, ...(collect ? [await paidRefreshStmt_(db, item.orderId)] : await paidRefreshStmts_(db, item.orderId))];
   if (collect) collect.push(...stmts);
   else await db.batch(stmts);
 }
@@ -16401,9 +16492,12 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
       .bind(orgId, JSON.stringify([...new Set(lines.map(l => l.f.productId).filter(Boolean))])).all(),
     updates.length ? db.prepare("SELECT * FROM order_items WHERE orderId=? AND id IN (SELECT value FROM json_each(?))").bind(orderId, JSON.stringify(updates.map(([id]) => Number(id)))).all() : { results: [] },
   ]);
+  const cleared = hasStock ? await workClearedSql_(db) : null, holds = hasStock ? await stockHeldSql_(db) : null;
   const productAt = new Map(products.map(p => [p.productId, p])), savedAt = new Map(saved.map(r => [Number(r.id), r]));
+  const rollup = hasStock ? await blankRollupStmt_(db, JSON.stringify([orderId])) : null;
   const build = (withSurcharge) => {
     const stmts = [], at = [];   // at: where each added line's INSERT is
+    let restock = false;
     for (const { id, f } of lines) {
       const q = Math.max(1, Math.floor(Number(f.qty) || 1));
       const unitCents = Math.max(0, toCents(f.unitPrice)), feeCents = Math.max(0, toCents(f.personalizationFee));
@@ -16427,17 +16521,24 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
       stmts.push(db.prepare(`UPDATE order_items SET ${names.map(n => n + "=?").join(", ")} WHERE id=?`).bind(...Object.values(cols), id));
       // A line filled from finished stock that hasn't been pulled yet is checked against stock again after
       // the edit (another product, size or quantity) — still filled from stock only if enough is available
-      // (and never once it's the customer's own garment, migrations/0121).
+      // (and never once it's the customer's own garment, migrations/0121), and only for an order that may hold stock.
       if (!hasStock || !Number(was.fromStock) || Number(was.manufacturedQty)) continue;
       const now = { ...was, ...cols };
       const combo = prod && !Number(now.customerOwned) ? stockVariantForLine_(prod, { personalized: now.personalized, config: tryParse_(now.configJson, null) }) : null;
       stmts.push(db.prepare("UPDATE order_items SET fromStock = 0, stockVariant = '' WHERE id = ? AND COALESCE(manufacturedQty, 0) = 0").bind(id));
-      if (!combo) continue;
-      const sz = stockSize_(prod.pricingMode, now.size), held = setAsideSql_(orgId, now.productId, prod.pricingMode, sz, combo.key);
+      restock = true;
+      // Staff set the line to use stock: its marks go with the pieces when they can't be had any more.
+      const marked = !!was.blankReceivedAt, unmark = () => marked && stmts.push(db.prepare(
+        "UPDATE order_items SET blankOrderedAt = NULL, blankReceivedAt = NULL, blankVendor = '', blankCondition = '' WHERE id = ? AND fromStock = 0 AND COALESCE(manufacturedQty, 0) = 0").bind(id));
+      if (!combo) { unmark(); continue; }
+      const sz = stockSize_(prod.pricingMode, now.size), held = setAsideSql_(holds, orderId, orgId, now.productId, prod.pricingMode, sz, combo.key);
       stmts.push(db.prepare(`UPDATE order_items SET fromStock = 1, stockVariant = ? WHERE id = ? AND COALESCE(manufacturedQty, 0) = 0
+          ${marked ? "" : `AND EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId AND ${cleared("o")})`}
           AND COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0) - ${held.sql} >= ?`)
         .bind(combo.key, id, orgId, now.productId, sz, combo.key, ...held.binds, q));
+      unmark();
     }
+    if (restock) stmts.push(rollup);
     return { stmts, at };
   };
   let { stmts, at } = build(true), res;
@@ -16563,6 +16664,15 @@ export async function getCheckoutSession(db, orderId) {
     return r ? { sessionId: r.sessionId, amountCents: Number(r.amountCents) || 0, expiresAt: r.expiresAt || "" } : null;
   } catch (e) { console.error("Could not read the card page for", orderId, e); return null; }
 }
+// …of several orders, only those that could still be paid: { orderId: { sessionId, … } }.
+export async function getOpenCheckoutSessions(db, orderIds, now = Date.now()) {
+  const out = byId_();
+  try {
+    const { results } = await db.prepare("SELECT orderId, sessionId, amountCents, expiresAt FROM checkout_sessions WHERE orderId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(orderIds)).all();
+    for (const r of results) if (Date.parse(r.expiresAt) > now) out[r.orderId] = { sessionId: r.sessionId, amountCents: Number(r.amountCents) || 0, expiresAt: r.expiresAt || "" };
+  } catch (e) { console.error("Could not read the card pages", e); }
+  return out;
+}
 export async function saveCheckoutSession(db, orderId, sessionId, amountCents, expiresAt) {
   await db.prepare(
     `INSERT INTO checkout_sessions (orderId, sessionId, amountCents, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?)
@@ -16593,8 +16703,9 @@ async function stripeCheckoutCall_(env, path, post) {
 // The order's last card page as Stripe sees it now: { state: "none" (never made, or it has closed by itself),
 // "open" (still payable — with its url, amountCents, successUrl), "closed", "paid" (paid; the webhook may not
 // have landed yet) or "unknown" (Stripe couldn't be asked) }.
-export async function checkoutSessionState(env, orderId) {
-  const s = env && env.DB ? await getCheckoutSession(env.DB, orderId) : null;
+// `known`: the page as already read (getOpenCheckoutSessions), so it isn't read again.
+export async function checkoutSessionState(env, orderId, known) {
+  const s = known !== undefined ? known : env && env.DB ? await getCheckoutSession(env.DB, orderId) : null;
   if (!s || !s.sessionId || !(Date.parse(s.expiresAt) > Date.now())) return { state: "none" };
   if (!env.STRIPE_SECRET_KEY) return { state: "unknown", sessionId: s.sessionId };
   try {
@@ -16608,8 +16719,10 @@ export async function checkoutSessionState(env, orderId) {
 }
 // Closes the order's card page so it can't be paid any more. Returns "closed" (nothing left open — or there
 // was none), "paid" (too late: it was just paid) or "unknown" (Stripe couldn't be asked; it may still be open).
-export async function expireCheckoutSession(env, orderId) {
-  const now = await checkoutSessionState(env, orderId);
+// At most 3 requests to Stripe (EXPIRE_SESSION_CALLS). `known`: as checkoutSessionState's.
+export const EXPIRE_SESSION_CALLS = 3;
+export async function expireCheckoutSession(env, orderId, known) {
+  const now = await checkoutSessionState(env, orderId, known);
   if (now.state === "none" || now.state === "closed") return "closed";
   if (now.state !== "open") return now.state;
   try {
@@ -16617,7 +16730,7 @@ export async function expireCheckoutSession(env, orderId) {
     if (cs && cs.status === "expired") return "closed";
     if (cs && cs.status === "complete") return "paid";
     // Refused (it may have just been paid or closed): ask what it is now.
-    const after = await checkoutSessionState(env, orderId);
+    const after = await checkoutSessionState(env, orderId, known);
     return after.state === "none" || after.state === "closed" ? "closed" : after.state === "paid" ? "paid" : "unknown";
   } catch (e) { console.error("Could not close the card page for", orderId, e); return "unknown"; }
 }
@@ -19651,6 +19764,8 @@ function blankProgress_(items) {
 
 function parseOrder_(row, items, payments, labels) {
   payments = payments || [];
+  // A line of an order that isn't cleared to start holds no stock (stockHeldSql_), so it isn't "from stock" yet.
+  if (!workCleared(row)) for (const it of items || []) if (it.fromStock && !it.blankReceivedAt && !it.piecesMade) it.fromStock = false;
   const live = payments.filter(p => !p.voidedAt);
   // All arithmetic in integer cents, converted to dollars only on the way out.
   // "Received" = actual payments; refunds / lost disputes are tracked apart.
@@ -19877,8 +19992,8 @@ function parseItem_(row) {
 //   sell    an order line filled from stock is PULLED when the order is made — that's the cost of goods.
 //   return  a pulled piece put back (its line cancelled / order voided before it shipped).
 // A storefront (or local) order line for an in-stock product + size is filled from stock when it's
-// placed (order_items.fromStock); until it's pulled its pieces are SET ASIDE — worked out when read, so a
-// cancel or void releases them with nothing to write. The shop's "N in stock" badge shows what's left.
+// placed (order_items.fromStock), or when an unpaid order is cleared to start (stockOnClearing_); until it's pulled its
+// pieces are SET ASIDE — worked out when read, so a cancel or void releases them with nothing to write. The shop's "N in stock" badge shows what's left.
 // A product with color and graphic choices is stocked per COMBINATION (migrations/0080): the garment color + the
 // graphic (and ink) picked at each spot — ready_to_ship.variant, its key (stockVariantKey), with variantLabel saying it
 // in words. A product with no choices keeps the '' combination, so its stock is what it always was. Printed
@@ -19913,15 +20028,24 @@ function stockVariantForLine_(prod, line) {
   return !cfg || cfg.plain ? stockVariantOfConfig_(null) : null;
 }
 // Pieces SET ASIDE per heldKey_ (shop + product + stock size + combination): still to pull on active lines filled from stock.
+// Only for an order whose work may go ahead (workCleared): an unpaid order holds nothing, unless staff set it to use stock
+// (useBlanksFromStock, which leaves the line its "received" date, as on a line whose blanks came off the shelf) or some of
+// the line's pieces have been pulled already.
 const heldKey_ = (orgId, productId, size, variant) => JSON.stringify([orgId, productId, size || "", variant || ""]);
+// SQL for that rule, over an order line filled from stock and its order (aliases).
+async function stockHeldSql_(db) {
+  const cleared = await workClearedSql_(db);
+  return (x, xo) => `(${cleared(xo)} OR ${x}.blankReceivedAt IS NOT NULL OR COALESCE(${x}.manufacturedQty, 0) > 0)`;
+}
 async function finishedSetAside_(db, orgId) {
   if (!(await hasFromStockColumn_(db))) return {};
+  const holds = await stockHeldSql_(db);
   const { results } = await db.prepare(
     `SELECT oi.orgId, oi.productId, CASE WHEN p.pricingMode = 'flat' THEN '' ELSE oi.size END AS size, oi.stockVariant AS variant,
             SUM(oi.qty - COALESCE(oi.manufacturedQty, 0)) AS n, group_concat(DISTINCT oi.orderId) AS orderIds
      FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
      LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
-     WHERE oi.fromStock = 1 AND oi.cancelDate IS NULL AND o.voidedAt IS NULL AND COALESCE(oi.manufacturedQty, 0) < oi.qty
+     WHERE oi.fromStock = 1 AND oi.cancelDate IS NULL AND o.voidedAt IS NULL AND COALESCE(oi.manufacturedQty, 0) < oi.qty AND ${holds("oi", "o")}
        ${orgId ? "AND oi.orgId = ?" : ""}
      GROUP BY oi.orgId, oi.productId, 3, 4`).bind(...(orgId ? [orgId] : [])).all();
   const out = {};
@@ -19929,13 +20053,91 @@ async function finishedSetAside_(db, orgId) {
   return out;
 }
 // SQL (with its binds) for the pieces set aside on one product + stock size — used inside the guarded
-// statements, so it's evaluated at the moment the statement runs.
-function setAsideSql_(orgId, productId, pricingMode, size, variant = "") {
-  return pricingMode === "flat"
-    ? { sql: `COALESCE((SELECT SUM(x.qty - COALESCE(x.manufacturedQty, 0)) FROM order_items x JOIN orders xo ON xo.orderId = x.orderId
-               WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND x.orgId = ? AND x.productId = ? AND x.stockVariant = ?), 0)`, binds: [orgId, productId, variant] }
-    : { sql: `COALESCE((SELECT SUM(x.qty - COALESCE(x.manufacturedQty, 0)) FROM order_items x JOIN orders xo ON xo.orderId = x.orderId
-               WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND x.orgId = ? AND x.productId = ? AND x.size = ? AND x.stockVariant = ?), 0)`, binds: [orgId, productId, size, variant] };
+// statements, so it's evaluated at the moment the statement runs. `holds`: stockHeldSql_'s rule. `orderId`: the order the
+// statement is about, whose other lines count too, so two of its lines can't both take the last pieces.
+function setAsideSql_(holds, orderId, orgId, productId, pricingMode, size, variant = "") {
+  const flat = pricingMode === "flat";
+  return { sql: `COALESCE((SELECT SUM(x.qty - COALESCE(x.manufacturedQty, 0)) FROM order_items x JOIN orders xo ON xo.orderId = x.orderId
+               WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND (x.orderId = ? OR ${holds("x", "xo")})
+                 AND x.orgId = ? AND x.productId = ?${flat ? "" : " AND x.size = ?"} AND x.stockVariant = ?), 0)`,
+    binds: [orderId, orgId, productId, ...(flat ? [] : [size]), variant] };
+}
+// ---- Stock for an order that wasn't cleared to start (unpaid) when it was placed
+// Such an order takes nothing when it is placed. Its lines are looked at again at the moment it is cleared, by any of the
+// ways it can be (a card payment, a recorded one, a gift card, Net 30, pay on delivery): stockOnClearing_ gives the
+// statements to run in the SAME batch, before and after the one that clears it. Each line takes its pieces only while the
+// order isn't cleared yet and enough are free, so a repeated payment takes nothing twice, and of two orders after the last
+// piece one gets it and the other is made as usual. An order that turns out not to be cleared (a part payment), or that
+// stops being (its payment voided), gives back what nobody has started on.
+// The lines asked about: on hand for its product at all, or filled from stock already.
+async function stockLines_(db, orderIds) {
+  if (!orderIds.length || !(await hasFromStockColumn_(db))) return [];
+  const cleared = await workClearedSql_(db);
+  let results;
+  try { ({ results } = await db.prepare(
+    `SELECT i.id, i.orderId, i.orgId, i.productId, i.size, i.qty, i.personalized, i.configJson, i.fromStock, i.stockVariant, p.pricingMode, p.configurable, p.productId AS known,
+            COALESCE(${cleared("o")}, 0) AS cleared, (SELECT count(*) FROM order_item_files f WHERE f.itemId = i.id) AS files
+     FROM order_items i JOIN orders o ON o.orderId = i.orderId LEFT JOIN products p ON p.orgId = i.orgId AND p.productId = i.productId
+     WHERE i.orderId IN (SELECT value FROM json_each(?)) AND i.cancelDate IS NULL AND COALESCE(i.manufacturedQty, 0) = 0
+       AND (i.fromStock = 1 OR EXISTS (SELECT 1 FROM ready_to_ship r WHERE r.orgId = i.orgId AND r.productId = i.productId AND r.quantity > 0))
+     ORDER BY i.id`).bind(JSON.stringify(orderIds)).all()); }
+  catch (e) { if (/no such column: (o\.)?paidForWork\b/i.test(String(e && e.message))) return []; throw e; }   // before migrations/0082: the payment still goes through
+  return results;
+}
+// `lines` (stockLines_) of orders not cleared yet: give back what they are marked with, then take what is free now.
+// `explicit`: the time staff set the order to use stock; the pieces are then held although it is still unpaid.
+async function takeStockStmts_(db, lines, { explicit = null, skip = [] } = {}) {
+  const cleared = await workClearedSql_(db), holds = await stockHeldSql_(db), own = await hasOwnGarmentColumn_(db), picks = await hasStandInColumns_(db), made = await hasNet30Column_(db);
+  const stmts = [];
+  for (const it of lines) {
+    if (Number(it.cleared) || skip.includes(Number(it.id))) continue;
+    const combo = Number(it.fromStock) ? { key: String(it.stockVariant || "") }
+      : it.known == null || Number(it.files) ? null : stockVariantForLine_(it, { personalized: Number(it.personalized), config: tryParse_(it.configJson, null) });
+    if (!combo) continue;
+    const sz = stockSize_(it.pricingMode, it.size), held = setAsideSql_(holds, it.orderId, it.orgId, it.productId, it.pricingMode, sz, combo.key);
+    // Never a line that is cancelled, begun or made, or whose blanks are ordered or in; and only as it was just read.
+    stmts.push(db.prepare(
+      `UPDATE order_items SET fromStock = 1, stockVariant = ?${explicit ? ", blankOrderedAt = ?, blankReceivedAt = ?, blankVendor = 'In stock', blankCondition = 'Good'" : ""}
+       WHERE id = ? AND fromStock = 0 AND cancelDate IS NULL AND COALESCE(manufacturedQty, 0) = 0 AND blankOrderedAt IS NULL AND blankReceivedAt IS NULL AND transfersAppliedAt IS NULL
+         AND productId = ? AND size = ? AND qty = ? AND personalized = 0 AND COALESCE(configJson, '') = ?${own ? " AND customerOwned = 0" : ""}${picks ? " AND blankPickId IS NULL" : ""}${made ? " AND decStartedAt IS NULL AND decMadeAt IS NULL" : ""}
+         AND NOT EXISTS (SELECT 1 FROM production_runs pr WHERE pr.itemId = order_items.id AND pr.status IN ('running', 'done'))
+         AND EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId AND COALESCE(${cleared("o")}, 0) = 0 AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL
+           AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL AND (o.blankOrderedAt IS NULL OR EXISTS (SELECT 1 FROM order_items b WHERE b.orderId = o.orderId AND b.blankOrderedAt IS NOT NULL)))
+         AND COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0) - ${held.sql} >= ?${explicit ? " RETURNING id, name, qty, size" : ""}`
+    ).bind(combo.key, ...(explicit ? [explicit, explicit] : []), Number(it.id), it.productId, it.size, Number(it.qty), String(it.configJson || ""),
+      it.orgId, it.productId, sz, combo.key, ...held.binds, Number(it.qty)));
+  }
+  return stmts;
+}
+async function stockOnClearing_(db, orderIds, skip = []) {
+  const ids = [...new Set(orderIds.map(String))], lines = await stockLines_(db, ids);
+  if (!lines.length) return { before: [], after: [] };
+  const list = JSON.stringify(ids), release = await releaseStockStmt_(db, list);
+  return { before: [release, ...(await takeStockStmts_(db, lines, { skip }))], after: [release, await blankRollupStmt_(db, list)] };
+}
+// Lines filled from stock on orders (a JSON list) that aren't cleared: back to ordinary lines, unless staff set the order
+// to use stock or pieces have been pulled.
+async function releaseStockStmt_(db, list) {
+  const holds = await stockHeldSql_(db);
+  return db.prepare(`UPDATE order_items SET fromStock = 0, stockVariant = '' WHERE orderId IN (SELECT value FROM json_each(?)) AND fromStock = 1
+    AND EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId AND COALESCE(${holds("order_items", "o")}, 0) = 0)`).bind(list);
+}
+// A line that starts or stops being filled from stock changes which of the order's lines wait for a blank: its order's
+// blank dates (recomputeOrdersBlankStatus_) follow, in the same batch. Only orders with a line whose blanks are ordered.
+async function blankRollupStmt_(db, list) {
+  const nb = await noBlankLine_(db), og = await ownGarmentSql_(db);
+  const lines = (what) => `(SELECT ${what} FROM order_items i WHERE i.orderId = orders.orderId AND i.cancelDate IS NULL AND NOT ${nb("i")}`;
+  const allIn = `NOT EXISTS ${lines("1")} AND i.blankReceivedAt IS NULL) AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.orderId = orders.orderId AND i.cancelDate IS NULL AND ${og.waiting("i")})`;
+  return db.prepare(`UPDATE orders SET
+      blankOrderedAt = CASE WHEN EXISTS ${lines("1")} AND i.blankOrderedAt IS NULL) THEN NULL ELSE COALESCE(blankOrderedAt, ${lines("MIN(i.blankOrderedAt)")})) END,
+      blankReceivedAt = CASE WHEN ${allIn} THEN COALESCE(blankReceivedAt, ${lines("MAX(i.blankReceivedAt)")})) ELSE NULL END,
+      blankCondition = CASE WHEN ${allIn} THEN COALESCE(NULLIF(blankCondition, ''), 'Good') ELSE '' END
+    WHERE orderId IN (SELECT value FROM json_each(?)) AND EXISTS ${lines("1")} AND i.blankOrderedAt IS NOT NULL)`).bind(list);
+}
+// Runs the statement that may clear the order (or stop it being cleared) with its stock, and answers that statement's result.
+async function runClearing_(db, orderId, stmt) {
+  const { before, after } = await stockOnClearing_(db, [orderId]);
+  return before.length ? (await db.batch([...before, stmt, ...after]))[before.length] : stmt.run();
 }
 async function stockProduct_(db, orgId, productId) {
   return db.prepare("SELECT * FROM products WHERE orgId=? AND productId=?").bind(orgId, productId).first();
@@ -20676,7 +20878,7 @@ function boardStepAt_(o) {
 }
 
 // The board's cards (orders.js getBoardOrders): every open order (not a test; at most BOARD_ORDERS_MAX_, the oldest
-// placed first — `more` says some were left out), plus completed orders of the last `completedDays` days and cancelled
+// placed first — `more` says some were left out, the oldest unpaid ones: keepOpenOrdersSql_), plus completed orders of the last `completedDays` days and cancelled
 // or voided ones of the last `cancelledDays` (0 = none), each read once. `ids`: just these orders, open or not (a card
 // after an action, or read before acting on it). `orgIds`: only these shops'. `money`: with each card's total and
 // balance due (orders.payments Read; otherwise no amount at all). One search per kind of order, then one read each of
@@ -20725,7 +20927,7 @@ export async function getBoardOrders(db, opts = {}) {
     if (ids) rows = await read("o.isTest = 0 AND o.orderId IN (SELECT value FROM json_each(?))", [JSON.stringify(ids)]);
     else {
       const [o1, done, gone] = await Promise.all([
-        read(OPEN_ORDERS_SQL_, [], `ORDER BY o.placedAt ASC LIMIT ${limit + 1}`),
+        read(OPEN_ORDERS_SQL_, [], `ORDER BY ${await keepOpenOrdersSql_(db)} LIMIT ${limit + 1}`),
         completedDays ? read("o.isTest = 0 AND o.voidedAt IS NULL AND o.completedAt >= ?", [since(completedDays)]) : [],
         // Cancelled (every line cancelled, the last of them lately) or voided lately; never both counted.
         cancelledDays ? read(`o.isTest = 0 AND (o.voidedAt >= ?1 OR (o.voidedAt IS NULL AND o.completedAt IS NULL
@@ -20733,7 +20935,7 @@ export async function getBoardOrders(db, opts = {}) {
             AND (SELECT MAX(ci.cancelDate) FROM order_items ci WHERE ci.orderId = o.orderId) >= ?1))`, [since(cancelledDays)]) : [],
       ]);
       more = o1.length > limit;
-      open = more ? o1.slice(0, limit) : o1;
+      open = (more ? o1.slice(0, limit) : o1).sort((a, b) => String(a.placedAt).localeCompare(String(b.placedAt)));
       const seen = new Set(open.map(r => r.orderId));
       rows = open.concat(done.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)), gone.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)));
     }
@@ -21888,7 +22090,7 @@ export async function redeemGiftCards(db, { orderId, cards, by = "", now = new D
       db.prepare(`INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by)
                   SELECT ${of("id")}, 'redeem', -${of("take")}, ?2, p.id, ?3, ?4, ?5 FROM json_each(?1) j JOIN order_payments p ON p.requestKey = ${of("key")} WHERE changes() > 0 ORDER BY j.key`)
         .bind(list, oid, "Order " + oid, now, String(by || "").slice(0, 200)),
-      await paidRefreshStmt_(db, oid),
+      ...(await paidRefreshStmts_(db, oid)),
     ]);
     return tookRow_(res[0]) ? out : null;
   } catch (e) { if (noGiftCardsYet_(e)) return null; throw e; }
@@ -21931,7 +22133,7 @@ export async function redeemGiftCard(db, { code, cardId, orderId, amountCents, b
         .bind(oid, take, now, ref, card.id, ...(key ? [key] : [])),
       db.prepare("INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by) SELECT ?, 'redeem', ?, ?, last_insert_rowid(), ?, ?, ? WHERE changes() > 0")
         .bind(card.id, -take, oid, "Order " + oid, now, String(by || "").slice(0, 200)),
-      await paidRefreshStmt_(db, oid),
+      ...(await paidRefreshStmts_(db, oid)),
     ]);
     if (!tookRow_(res[0])) {
       const again = await db.prepare("SELECT status, balanceCents FROM gift_cards WHERE id = ?").bind(card.id).first();
@@ -21975,7 +22177,7 @@ export async function refundToGiftCard(db, { paymentId, amountCents, by = "", no
       db.prepare("UPDATE gift_cards SET balanceCents = balanceCents + ? WHERE id = ? AND status = 'active' AND changes() > 0").bind(cents, card.id),
       db.prepare("INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by) SELECT ?, 'refund', ?, ?, (SELECT MAX(id) FROM order_payments WHERE externalRef = ? AND kind = 'refund'), ?, ?, ? WHERE changes() > 0")
         .bind(card.id, cents, pay.orderId, mine, "Refund of order " + pay.orderId, now, String(by || "").slice(0, 200)),
-      await paidRefreshStmt_(db, pay.orderId),
+      ...(await paidRefreshStmts_(db, pay.orderId)),
     ]);
     if (!tookRow_(res[0])) return { ok: false, reason: "That payment was just changed. Reload and try again." };
     const after = await db.prepare("SELECT balanceCents FROM gift_cards WHERE id = ?").bind(card.id).first();

@@ -196,7 +196,7 @@ const newDb = async () => {
 
   console.log("\n=== 1. getBoardOrders: the limit ===");
   r = await S.getBoardOrders(d1, { limit: 3 });
-  ok("a limit of 3: the 3 oldest open orders, and more says some were left out", same(ids(r), ["LATE1", "EDGE1", "SOON1"]) && r.more === true);
+  ok("a limit of 3: the 3 oldest open orders cleared for work, and more says some were left out", same(ids(r), ["POD1", "PAID1", "OVER1"]) && r.more === true);
   r = await S.getBoardOrders(d1, { limit: OPEN.length });
   ok("a limit exactly the open count: all of them, more is no", ids(r).length === OPEN.length && r.more === false);
   r = await S.getBoardOrders(d1, { limit: 3, completedDays: 14 });
@@ -302,8 +302,8 @@ const newDb = async () => {
   const rb = await S.getBoardOrders(cb, { money: true, completedDays: 14 });
   const secs = Number(process.hrtime.bigint() - t0) / 1e9;
   ok(`${rs.orders.length} orders and ${rb.orders.length} orders take the same number of queries (${cs.count.n} and ${cb.count.n})`, rs.orders.length === 3 && cs.count.n === cb.count.n && cs.count.n > 0);
-  ok("with more open orders than the cap: the oldest 1,500, and more says so", nOpen === S.BOARD_ORDERS_MAX + 1 && rb.more === true &&
-    rb.orders.filter(o => o.step !== "completed").length === 1500 && rb.orders[0].orderId === "B0");
+  ok("with more open orders than the cap: 1,500, the oldest unpaid one left out, and more says so", nOpen === S.BOARD_ORDERS_MAX + 1 && rb.more === true &&
+    rb.orders.filter(o => o.step !== "completed").length === 1500 && !rb.orders.some(o => o.orderId === "B0"));
   ok("the completed ones still come past the cap", ["B1", "B2", "B3"].every(id => rb.orders.some(o => o.orderId === id && o.step === "completed")));
   ok("every card of the big read is whole (pieces and money from the shared reads)", rb.orders.every(o => o.pieces === 2 && o.total === 40));
   ok("a limit above the cap is the cap", (await S.getBoardOrders(big, { limit: 5000 })).orders.length === 1500);

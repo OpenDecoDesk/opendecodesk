@@ -415,6 +415,13 @@ from stock**; on the Orders page the stage menu has **Use blanks from stock**. E
 blanks ordered and received from "In stock" in one go. Stock is offered to orders soonest due first,
 and only when it covers the whole order; otherwise you're told what's short, and nothing changes.
 
+**An unpaid order holds no stock**, blanks or finished pieces, so it can't keep them from an order that
+can be made. To hold some for one anyway, choose **Set aside stock…** in the order's **⋯** menu: it sets
+finished pieces aside where there are enough, and blanks for the rest (all of it, or nothing and you're
+told what's short). They stay held until the order is made, cancelled or voided, or its blank dates are
+cleared with **Dates…**. The order still can't be marked made before it's paid. An order counts as paid
+here once its work can start: paid, on pay on delivery, or on Net 30 with its PO accepted.
+
 The Blanks screen shows, next to what's on hand, how many are **set aside**: promised to orders whose
 blanks are in but not made yet. The shop page and the Products list show how many of a product's blank
 are on the shelf for the color and size picked ("N ready to decorate") — what's on hand less what's set
@@ -784,8 +791,11 @@ Manage catalog → the shop → Products, a product's **Stock** button opens its
   Entries in a closed month can't be changed.
 
 An order from the shop page, or a local sale, for a size that's in stock is **filled from stock**
-automatically: it skips the blank, design and making steps, and the order lines say "From stock". The
-pieces are set aside until the order is marked made (a local sale is handed over, so at once), then
+automatically, at the moment it's paid (or set to pay on delivery, or its Net 30 PO is accepted): it skips
+the blank, design and making steps, and the order lines say "From stock". If the pieces have gone by then,
+the order is made as usual. Until it's paid an order holds nothing, unless you choose **Set aside stock…**
+(see [Blanks from stock](#blanks-from-stock)); if its payment is voided, pieces not yet pulled go back on
+sale. The pieces are set aside until the order is marked made (a local sale is handed over, so at once), then
 leave stock with their cost. Cancelling or voiding before it ships puts them back, and two orders can't
 both get the last piece. A personalized line, or one with the customer's own design, is always made,
 never taken from stock. Each version of a product has its own stock.

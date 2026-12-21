@@ -67,6 +67,7 @@ function counting(d1) {
     await lib.insertOrder(d1, { orderId, orgId, customerName: "Pat Example", contact: "pat@example.test", placedAt: "2026-11-01T15:00:00.000Z" },
       [{ productId, name: productId, type: "shirt", size, qty, unitPrice: 20 }]);
     d1._raw.run(`UPDATE order_items SET configJson = ? ${extra || ""} WHERE orderId = ?`, [cfg ? JSON.stringify(cfg) : "", orderId]);
+    d1._raw.run("UPDATE orders SET paid = 1 WHERE orderId = ?", [orderId]);   // an unpaid order holds no stock
   };
   await order("A-1", "acme", "polo", "M", 2, { garmentColor: "Navy" });
   await order("A-2", "acme", "tee", "S", 1, null);

@@ -28,7 +28,7 @@ const OFF_MSG = "Customer-supplied garments are switched off in Global settings"
 const NOTE_MSG = "Say what's different (a note) when the count or condition isn't as expected.";
 
 const dbSrc = strip(read("functions/_lib/db.js"));
-const lib = new Function(dbSrc + `\nreturn { insertOrder, getOrderById, addOrderItem, updateOrderItem, createProduct, createBlank, setBlankLink, receiveBlanks,
+const lib = new Function(dbSrc + `\nreturn { insertOrder, settleOrderBalance, getOrderById, addOrderItem, updateOrderItem, createProduct, createBlank, setBlankLink, receiveBlanks,
   createTransfer, setFeatures, getFeatures, normalizeFeatures, getBlanksToOrder, getBlankStockCoverage, consumeBlanksForOrder, markItemPieceManufactured,
   planBlankCatchUp, getProductionQueue, getTransferQueue, getRunQueue, getPaidUnrunOrders, getOpenOrderStages, homeOrderStage, stagePrereqError,
   setFulfillmentStage, checkInGarments, undoGarmentCheckin, listGarmentCheckins, createEstimate, saveEstimateItems, getEstimate, voidOrder,
@@ -140,10 +140,12 @@ const T = (d) => `2026-10-${String(d).padStart(2, "0")}T15:00:00.000Z`;
   // Finished stock: the cap is stocked, so a plain cap line is filled from it — but not one on the customer's own cap.
   await place("STK-1", [{ productId: "cap", name: "Club Cap", type: "cap", size: "", qty: 1, unitPrice: 20 }], {}, { fillFromStock: true });
   await place("OWN-STK", [{ productId: "cap", name: "Club Cap", type: "cap", size: "", qty: 1, unitPrice: 20, customerOwned: true }], {}, { fillFromStock: true });
-  ok("a stocked line is filled from finished stock…", Number(lineRow("STK-1").fromStock) === 1);
+  for (const id of ["STK-1", "OWN-STK"]) await lib.settleOrderBalance(d1, id, "paid");
+  ok("a paid order's stocked line is filled from finished stock…", Number(lineRow("STK-1").fromStock) === 1);
   ok("…the customer's own garment never is, even with stock on hand", Number(lineRow("OWN-STK").fromStock) === 0 && Number(lineRow("OWN-STK").customerOwned) === 1);
   ok("…and is priced like any line (the price is the decoration)", Number(lineRow("OWN-STK").lineTotalCents) === 2000);
   await place("STK-2", [{ productId: "cap", name: "Club Cap", type: "cap", size: "", qty: 1, unitPrice: 20 }], {}, { fillFromStock: true });
+  await lib.settleOrderBalance(d1, "STK-2", "paid");
   await lib.updateOrderItem(d1, Number(lineRow("STK-2").id), { productId: "cap", name: "Club Cap", type: "cap", size: "", qty: 1, unitPrice: 20 });
   ok("an edit of a stocked line keeps it filled from stock…", Number(lineRow("STK-2").fromStock) === 1);
   await lib.updateOrderItem(d1, Number(lineRow("STK-2").id), { productId: "cap", name: "Club Cap", type: "cap", size: "", qty: 1, unitPrice: 20, customerOwned: true });

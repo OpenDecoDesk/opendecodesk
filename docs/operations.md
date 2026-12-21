@@ -776,6 +776,27 @@ is done, then moves on to blanks; before, it counted under **Ready to run**. So 
 only orders whose design is done and whose blanks are in hand. An order already made, shipped or delivered
 isn't moved back. Each Home tile is the sum of some of the board's steps, so the two always add up.
 
+## Orders left unpaid
+
+When orders have been unpaid for more than 7 days, Home says how many, in a yellow line under the order
+steps. **See them** opens the list: every shop's, oldest first. Orders on Net 30 or pay on delivery aren't
+in it, nor test, voided or completed ones. An order whose customer asked for Net 30 at checkout and hasn't
+confirmed it is listed once the last confirm link sent is over 7 days old.
+
+Tick orders, or **Select all**, then **Void … orders…**. You're asked once for a reason and once for your
+password. Voiding can't be undone. It does what voiding one order does: the order stays on record but out
+of every report, a card page still open for it is closed, a discount code it used can be used again, the
+audit log gets an entry for each order, and no customer is emailed. Nothing is ever voided by itself.
+
+Some orders are left out, and the page says why: one with any payment on it (a gift card's too, or one
+since refunded), one with pieces already made or handed over, one the customer has just paid by card, and
+one placed in a closed month. Open such an order to deal with it by itself.
+
+The count, the list and the button are only for roles that may void an order (**Order details, items and notes** at Full).
+
+Home's lists hold up to 1,000 open orders and the board 1,500. With more than that, the oldest unpaid
+orders are the ones left out, so they don't crowd out orders to make or orders just placed.
+
 ## Setup questions
 
 **Get started — Set up OpenDecoDesk for your shop** asks what kind of shop this is and sets the

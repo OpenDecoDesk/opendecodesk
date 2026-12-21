@@ -4488,10 +4488,12 @@ async function handleOrdersPost_(context, listBefore = null) {
         body.items.map(async (it) => {
           const qty = saleQty(it);
           const breakQty = saleBreakQty.get(it.productId) || qty;
-          // Admin may supply a custom unit price to override the catalog price.
+          // A custom unit price overrides the catalog price. Over a product's own price it is a discount, so it needs
+          // Payments Edit, as on a quote; without it the product is priced as usual, and a different price is refused.
           const rawCustom = it.customUnitPrice !== undefined ? parseFloat(it.customUnitPrice) : NaN;
-          const hasCustom = !isNaN(rawCustom) && rawCustom >= 0;
           const isCustomItem = it.productId === "__custom__";
+          const typedPrice = !isNaN(rawCustom) && rawCustom >= 0;
+          const hasCustom = typedPrice && (isCustomItem || can_("orders.payments", "edit"));
           if (isCustomItem && !hasCustom) {
             throw Object.assign(new Error("Custom items require a unit price."), { userFacing: true });
           }
@@ -4517,6 +4519,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           } else {
             const priced = await priceItem(env.DB, org, it.productId, it.size, qty, !!it.personalized, it.config, { lookups, custom, breakQty });
             ({ unitPrice, personalizationFee } = priced);
+            if (typedPrice && Math.abs(unitPrice - rawCustom) >= 0.005) throw Object.assign(new Error("Your role can't set a custom price. Ask an admin."), { forbidden: true });
             lineConfig = priced.config;
             catalogName = priced.name; catalogType = priced.type;
             lineSurchargeCents = (Number(priced.surchargeCents) || 0) * qty;   // migrations/0132
@@ -4540,6 +4543,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         })
       );
     } catch (e) {
+      if (e && e.forbidden) return forbidden_(e.message);
       if (!e || !e.userFacing) console.error("Local sale pricing failed:", e);
       return jsonResponse({ status: "error", message: e && e.userFacing ? e.message : "These items couldn't be priced. Try again." }, 400);
     }

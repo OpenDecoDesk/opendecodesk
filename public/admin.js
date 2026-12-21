@@ -10713,7 +10713,8 @@ function showLocalSaleModal(products, blanks, opts = {}){
       const custom = pid === "__custom__";
 
       f(line, "customWrap").style.display = custom ? "" : "none";
-      f(line, "overrideWrap").style.display = custom ? "none" : "";
+      // A price over the catalog's is a discount: the server takes one only from a role with payments at Edit.
+      f(line, "overrideWrap").style.display = custom || !adminCan_("orders.payments", "edit") ? "none" : "";
 
       if(custom){
         f(line, "sizeWrap").style.display = "none";

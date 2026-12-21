@@ -461,6 +461,9 @@ discounts and refunds" at the read level: Production sees which orders they are 
 the edit level of order details is given it on the Orders page; other roles see the dates, the answer and
 what the customer wrote.
 
+**Your own price on a local sale** (Override price) needs the edit level of "Payments, discounts and
+refunds". Without it a product sells at the shop's price. A custom item has no price of its own, so
+whoever records the sale types it.
 
 **Quotes** is a permission of its own too, "Quotes". Back office can open, make, edit, send and
 convert quotes; Manager and Admin can also cancel one (the full level); Production can't open them.

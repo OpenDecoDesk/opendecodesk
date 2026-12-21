@@ -206,6 +206,24 @@ Routine changes use `audit(...)`, which is written alongside. Either way, record
 An admin write that could change a closed month's numbers must go through `periodGuard()` in
 `orders.js`.
 
+### A request makes at most 45 database queries
+
+Cloudflare's Free plan stops a request at 50 D1 queries (paid: 1,000). A `db.batch()` counts as one, however many
+statements it holds; the sign-in check, and work left to `waitUntil()`, count too. So the budget is **45** for any
+request, whatever the size of the order or the selection:
+
+- No query inside a loop over lines or orders. Read them all at once (`IN (SELECT value FROM json_each(?))`), and
+  write them in one `db.batch()`.
+- `src/worker.js` gives each request its own view of the database (`runDatabase` in `db.js`): the settings are read
+  once, and reads asked for together (`Promise.all`) go as one batch. It is dropped with the request. An action that
+  saves settings calls `forgetSettings()` first, so it builds on what is saved now.
+- Work that can't fit takes what it can, answers with what is `left` (or `more: true`), and the page sends the rest
+  or says there is more. `queriesLeft()` says how much room there is.
+
+`testlib/query-count.js` counts one request through the real Worker, as a new isolate serves it, and
+`testlib/budget-shop.js` is a shop with everything switched on. test566 to test568 hold the requests to the budget:
+add yours there. When one goes over, print its `log` to see each query.
+
 ### Admin actions
 
 - Check the caller with `requireAdmin(env, host, body.key, request, …)` before anything else.

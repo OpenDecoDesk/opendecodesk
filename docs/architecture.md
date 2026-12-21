@@ -286,7 +286,7 @@ About fifty tables (`schema.sql`). The main groups:
   The hourly cron (on hours with no roll-up or housekeeping), the desktop program's one-minute timer and
   the admin page (while it shows a sending campaign) each send the next few. `runDatabase` in `db.js`
   counts a run's queries, reads the settings once and sends reads asked for together as one batch, which
-  keeps each run inside the Free plan's 50.
+  keeps each run inside the Free plan's 50. `src/worker.js` gives every web request one too.
 - **Inventory** — `blanks`, `blank_colors`, `blank_sizes`, `inventory_movements`; `transfers`,
   `transfer_movements`.
 - **Production** — `threads`, `hoops`, `designs`, `design_versions`, `machines`, `production_runs`.

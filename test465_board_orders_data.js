@@ -314,7 +314,7 @@ const newDb = async () => {
   ok("without the step columns: the board isn't ready, with what to do", r.notReady === true && r.error === "The Orders board needs the database's latest updates (npm run db:migrate)." && !r.orders);
   r = await S.getBoardOrders(wrap(d1, { fail: (sql) => /LEFT JOIN products p ON p\.orgId = i\.orgId/.test(sql) }), {});
   ok("without the lines' newer columns: the cards still come, with no pieces or decorations", ids(r).length === OPEN.length && r.orders.every(o => o.pieces === 0 && o.decorations.length === 0));
-  r = await S.getBoardOrders(wrap(d1, { fail: (sql) => /^SELECT payOnDelivery FROM orders LIMIT 0|^SELECT net30, poNumber, poAcceptedAt FROM orders LIMIT 0/.test(sql) }), {});
+  r = await S.getBoardOrders(wrap(d1, { fail: (sql) => /^SELECT payOnDelivery FROM orders LIMIT 0|^SELECT net30, poNumber, poAcceptedAt FROM orders LIMIT 0|^SELECT p\.noBlankNeeded, p\.digital,/.test(sql) }), {});
   c = byId(r);
   ok("before pay on delivery and Net 30: those orders read as plain unpaid ones", c.POD1.payOnDelivery === false && c.POD1.step === "unpaid" && c.N30A.net30 === false &&
     c.N30A.step === "unpaid" && c.N30B.poNumber === "" && c.N30B.poStatus === "");

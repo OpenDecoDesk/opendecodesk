@@ -31,8 +31,10 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
 // Two of db.js's functions get a wrapper the test can make throw; each calls the real one.
 const dbSrc = strip(read("functions/_lib/db.js")
   .replace("export async function applyOrderDiscountCode(", "async function applyOrderDiscountCode_real393_(")
+  .replace("export async function redeemGiftCards(", "async function redeemGiftCards_real393_(")
   .replace("export async function redeemGiftCard(", "async function redeemGiftCard_real393_(")) + `
 async function applyOrderDiscountCode(...a) { if (globalThis.__throw393 === "code") throw new Error("code check broke (test)"); return applyOrderDiscountCode_real393_(...a); }
+async function redeemGiftCards(...a) { if (globalThis.__throw393 === "card") throw new Error("cards spend broke (test)"); return redeemGiftCards_real393_(...a); }
 async function redeemGiftCard(...a) { if (globalThis.__throw393 === "card") throw new Error("card spend broke (test)"); return redeemGiftCard_real393_(...a); }
 `;
 // The mail provider is a fake fetch (below); everything else in email.js is real.

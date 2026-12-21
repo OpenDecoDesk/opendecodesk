@@ -690,7 +690,7 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
     ok("once those blanks are received, the order takes them from stock", (await est([{ productId: "cap", qty: 6, size: "OS" }])).needsBlanks === true &&
       (await est([{ productId: "cap", qty: 5, size: "OS" }])).needsBlanks === false);
     ok("a linked size with no stock row: blanks are bought", (d1._raw.run("DELETE FROM blank_sizes WHERE color = 'Navy'"), (await est([{ productId: "hood", qty: 1, config: { size: "L", garmentColor: "Navy" } }])).needsBlanks === true));
-    ok("an error reading the links: unsure, so blanks are bought", (await lib.getShipEstimateInputs(failing(d1, /FROM product_blank_links WHERE orgId/, "D1_ERROR: boom"), "club", [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
+    ok("an error reading the links: unsure, so blanks are bought", (await lib.getShipEstimateInputs(failing(d1, /FROM product_blank_links l LEFT JOIN blanks/, "D1_ERROR: boom"), "club", [{ productId: "cap", qty: 1, size: "OS" }])).needsBlanks === true);
     ok("nothing about other orders is answered", same(Object.keys(await est([{ productId: "cap", qty: 1, size: "OS" }])), ["cartJobs", "needsBlanks", "blankLeads", "buys", "known"]));
 
     console.log("\n=== getShipEstimateInputs: each vendor's own shipping time (migrations/0131) ===");

@@ -174,7 +174,7 @@ const faulty = (d1, rules) => {
       r.status === 200 && !!m && m.text.includes("Please bring $40.00 when you pick it up.") && !/Pay online/.test(m.text + m.html));
     ok("…and its send is recorded", !!(await L.getOrderById(d1, "PU-2")).readyEmailAt);
 
-    r = await resend("PU-2", withDb([{ re: /^SELECT \* FROM orgs WHERE orgId = \?$/, err: "D1 is busy" }]));
+    r = await resend("PU-2", withDb([{ re: /^SELECT \* FROM orgs WHERE orgId ?= ?\?$/, err: "D1 is busy" }]));
     m = sentTo("PU-2")[1];
     ok("the shop can't be read when sending again: the pay-online link uses the address the request came to",
       r.status === 200 && r.body.resent === "readyForPickup" && !!m && m.text.includes("Pay online: " + ADMIN_ORIGIN + "/?invoice=tok446pu2aaaaaaaa"));

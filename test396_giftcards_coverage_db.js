@@ -105,7 +105,8 @@ const BOOM = "D1_ERROR: the network connection was lost";
     const pf = await freshDb();
     await order(pf, "P1", 20);
     const card = await issue(pf, 5000);
-    const r = await lib.redeemGiftCard(failing(pf, /PRAGMA table_info\(orders\)/, BOOM), { code: card.code, orderId: "P1", now: T(3) });
+    pf.__ordersHaveTaxMode = pf.__ordersHaveShipDisc = undefined;   // not asked yet
+    const r = await lib.redeemGiftCard(failing(pf, /PRAGMA table_info\(orders\)|^SELECT p\.noBlankNeeded, p\.digital/, BOOM), { code: card.code, orderId: "P1", now: T(3) });
     const o = pf.q("SELECT paid, paidForWork FROM orders WHERE orderId='P1'")[0];
     ok("the card still pays the order and the order is marked paid", r.ok === true && r.takenCents === 2000 && o.paid === 1);
     ok("by the old statement, which leaves paidForWork alone", o.paidForWork === 0);
@@ -117,10 +118,10 @@ const BOOM = "D1_ERROR: the network connection was lost";
   {
     ok("recalcOrderTotals on an order that isn't there comes to nothing", same(await lib.recalcOrderTotals(d1, "NO-SUCH"), { subtotal: 0, total: 0 }));
     ok("and makes no order", q1("SELECT count(*) n FROM orders WHERE orderId='NO-SUCH'").n === 0);
-    const e1 = await rejects(lib.markItemsBlankOrdered(failing(d1, /SELECT noBlankNeeded FROM products LIMIT 0/, BOOM), [1]));
+    const e1 = await rejects(lib.markItemsBlankOrdered(failing(d1, /SELECT noBlankNeeded FROM products LIMIT 0|^SELECT p\.noBlankNeeded, p\.digital/, BOOM), [1]));
     ok("an unknown error checking for the no-blank column is passed on, not taken for an old database", !!e1 && e1.message === BOOM);
-    ok("while a missing column is an old database (nothing to mark)", same(await lib.markItemsBlankOrdered(failing(d1, /SELECT noBlankNeeded FROM products LIMIT 0/, "no such column: noBlankNeeded"), [999]), []));
-    const e2 = await rejects(lib.getPaidUnrunOrders(failing(d1, /SELECT digital FROM products LIMIT 0/, BOOM)));
+    ok("while a missing column is an old database (nothing to mark)", same(await lib.markItemsBlankOrdered(failing(d1, /SELECT noBlankNeeded FROM products LIMIT 0|^SELECT p\.noBlankNeeded, p\.digital/, "no such column: noBlankNeeded"), [999]), []));
+    const e2 = await rejects(lib.getPaidUnrunOrders(failing(d1, /SELECT digital FROM products LIMIT 0|^SELECT p\.noBlankNeeded, p\.digital/, BOOM)));
     ok("an unknown error checking for the digital column is passed on too", !!e2 && e2.message === BOOM);
   }
 

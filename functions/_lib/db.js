@@ -597,9 +597,10 @@ async function orderFromQuote_(db, orderId) {
   catch (e) { return false; }   // an install older than the quotes table (migrations/0109): no order came from one
 }
 async function recomputeOrderTax_(db, orderId, opts = {}) {
-  const [o, settings] = await Promise.all([
+  const [o, settings, { results: items }] = await Promise.all([
     withTaxMode_((tm) => db.prepare(`SELECT o.*, ${tm} AS taxMode FROM orders o WHERE o.orderId=?`).bind(orderId).first()),
     getSalesTaxSettings(db),
+    db.prepare("SELECT id, lineTotalCents, taxable, cancelDate, taxRateBps FROM order_items WHERE orderId=?").bind(orderId).all(),
   ]);
   if (!o) return;
   const mode = taxMode_(o.taxMode);   // the order's own, never today's setting
@@ -611,8 +612,7 @@ async function recomputeOrderTax_(db, orderId, opts = {}) {
     await db.prepare("UPDATE orders SET taxRateBps=? WHERE orderId=?").bind(o.taxRateBps, orderId).run();
   } else if (!o.taxExempt && rateKey(shipState)) {
     // Listed now. Placed untaxed (no taxable line carries a rate) → it was a state not collected in then: re-pick.
-    const { results: placed } = await db.prepare("SELECT taxable, taxRateBps FROM order_items WHERE orderId=?").bind(orderId).all();
-    const wasTaxed = (placed || []).some(it => it.taxable && Number(it.taxRateBps) > 0);
+    const wasTaxed = items.some(it => it.taxable && Number(it.taxRateBps) > 0);
     const want = taxRateForState_(settings, shipState);
     if (!wasTaxed && want !== Number(o.taxRateBps) && !(await orderFromQuote_(db, orderId))) {
       o.taxRateBps = want;
@@ -620,7 +620,6 @@ async function recomputeOrderTax_(db, orderId, opts = {}) {
     }
   }
   const orderRate = !o.taxExempt && collectsInState_(settings, shipState) ? Number(o.taxRateBps) || 0 : 0;
-  const { results: items } = await db.prepare("SELECT id, lineTotalCents, taxable, cancelDate FROM order_items WHERE orderId=?").bind(orderId).all();
   const lineTax = items.map(it => taxOn_(Number(it.lineTotalCents), it.taxable ? orderRate : 0, mode));
   const stmts = items.map((it, n) => db.prepare("UPDATE order_items SET taxRateBps=?, taxCents=? WHERE id=?")
     .bind(it.taxable ? orderRate : 0, lineTax[n], it.id));
@@ -643,7 +642,8 @@ async function recomputeOrderTax_(db, orderId, opts = {}) {
   await db.batch(stmts);
   // With tax on top, the tax is part of the order's total, so the stored totals move with it
   // (an address change into or out of the home state changes what the customer owes).
-  if (mode === "exclusive") await storeOrderTotals_(db, orderId);
+  // (`totals: false`: the caller works the totals out itself afterwards.)
+  if (mode === "exclusive" && opts.totals !== false) await storeOrderTotals_(db, orderId);
 }
 
 // orders.subtotalCents / totalCents: the active lines, and that plus shipping and the rush fee — plus their tax
@@ -667,8 +667,8 @@ export async function getAllOrgs(db) {
   return results.map(parseOrg_);
 }
 
-export async function getOrgById(db, orgId) {
-  const row = await db.prepare("SELECT * FROM orgs WHERE orgId = ?").bind(orgId).first();
+export async function getOrgById(db, orgId, lookups = null) {   // lookups (priceLookups): the request's own, when it may have read the shop already
+  const row = await lookedOrgRow_(db, orgId, lookups);
   return row ? parseOrg_(row) : null;
 }
 
@@ -709,10 +709,17 @@ async function snapshotRows_(db, orgId, json, partRows) {
   return { org: head.org, products };
 }
 export async function getCatalogSnapshot(db, orgId) {
-  let r = null;
-  try { r = await db.prepare("SELECT json, publishedAt, publishedBy FROM catalog_snapshots WHERE orgId=?").bind(orgId).first(); } catch (e) { return null; }   // before 0076
+  let r = null, parts = null;
+  try {   // the snapshot (part -1) and its parts in one read
+    const { results } = await db.prepare(`SELECT -1 AS part, json, publishedAt, publishedBy FROM catalog_snapshots WHERE orgId=?1
+      UNION ALL SELECT part, json, NULL, NULL FROM catalog_snapshot_parts WHERE orgId=?1 ORDER BY part`).bind(orgId).all();
+    r = results.find(x => Number(x.part) === -1) || null;
+    parts = results.filter(x => Number(x.part) !== -1);
+  } catch (e) {   // before 0101 (no parts) or 0076
+    try { r = await db.prepare("SELECT json, publishedAt, publishedBy FROM catalog_snapshots WHERE orgId=?").bind(orgId).first(); } catch (e2) { return null; }
+  }
   if (!r) return null;
-  const rows = await snapshotRows_(db, orgId, r.json);
+  const rows = await snapshotRows_(db, orgId, r.json, parts);
   return rows ? { ...rows, publishedAt: r.publishedAt, publishedBy: r.publishedBy || "" } : null;
 }
 // The rows shoppers get: the snapshot, else the live rows (never published).
@@ -869,6 +876,49 @@ function looked_(lk, key, load) {
   if (!(lk instanceof Map)) return load();
   if (!lk.has(key)) { const p = Promise.resolve().then(load); lk.set(key, p); p.catch(() => lk.delete(key)); }
   return lk.get(key);
+}
+// The shop's live orgs row and an order's live products rows, by the same rule.
+const lookedOrgRow_ = (db, orgId, lk) => looked_(lk, "org\u0001" + orgId, () => db.prepare("SELECT * FROM orgs WHERE orgId=?").bind(orgId).first());
+async function liveProductRows_(db, orgId, productIds, lk) {
+  const ids = [...new Set((productIds || []).filter(id => id != null && id !== "").map(String))].sort();
+  if (!ids.length) return [];
+  const list = JSON.stringify(ids);
+  return looked_(lk, "liveProducts\u0001" + orgId + "\u0001" + list, async () => (await db.prepare("SELECT * FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?)) ORDER BY sortOrder, productId")
+    .bind(orgId, list).all()).results || []);
+}
+// Reads together what pricing a whole cart needs besides its products: the graphics the lines picked, the products'
+// printed transfers and reorder QR codes, and how many designs each product has. One query for each kind however many
+// lines there are; priceItem's own look-ups then find them in `lk`. Something not found is left for priceItem to refuse.
+function preloadCart_(db, orgId, items, lk) {
+  return looked_(lk, "cart\u0001" + orgId, async () => {
+    const list = (Array.isArray(items) ? items : []).filter(it => it && typeof it === "object" && typeof it.productId === "string");
+    const rows = (await Promise.all([...new Set(list.map(it => it.productId))].map(id => publishedProductRow_(db, orgId, id, lk)))).filter(Boolean);
+    const graphics = new Set(), transfers = new Set(), whole = (v) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
+    for (const it of list) {
+      const locs = it.config && typeof it.config === "object" ? it.config.locations : null;
+      for (const l of Array.isArray(locs) ? locs : locs && typeof locs === "object" ? Object.values(locs) : []) if (l && whole(l.graphicId)) graphics.add(Number(l.graphicId));
+    }
+    for (const r of rows) for (const f of tryParse_(r.fixedTransfersJson, []) || []) if (f && whole(f.graphicId)) graphics.add(Number(f.graphicId));
+    if (rows.some(r => String(r.reorderQr || "default") !== "none")) {
+      const t = await lookedTiers_(db, orgId, lk);
+      for (const r of rows) {
+        if (String(r.reorderQr || "default") === "none") continue;
+        const qr = resolveReorderQr_(r.reorderQr, { transferId: t.reorderQrTransferId, graphicId: t.reorderQrGraphicId });
+        if (qr && qr.transferId) transfers.add(Number(qr.transferId));
+        else if (qr && qr.graphicId) graphics.add(Number(qr.graphicId));
+      }
+    }
+    const keep = (key, value) => { if (!lk.has(key)) lk.set(key, Promise.resolve(value)); };
+    const designed = rows.filter(r => r.customDesign).map(r => r.productId);
+    await Promise.all([
+      preloadGraphics_(db, [...graphics], lk),
+      transfers.size && db.prepare("SELECT id, name, visible FROM transfers WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...transfers])).all()
+        .then(({ results }) => { const at = new Map(results.map(r => [Number(r.id), r])); for (const id of transfers) keep("transfer\u0001" + id, at.get(id) || null); }),
+      designed.length && db.prepare("SELECT productId, count(*) AS n FROM product_designs WHERE orgId=? AND productId IN (SELECT value FROM json_each(?)) GROUP BY productId").bind(orgId, JSON.stringify(designed)).all()
+        .then(({ results }) => { const at = new Map(results.map(r => [r.productId, r.n])); for (const id of designed) keep("designs\u0001" + orgId + "\u0001" + id, { n: at.get(id) || 0 }); }),
+    ].filter(Boolean)).catch((e) => { if (!/no such (table|column)/i.test(String(e && e.message))) throw e; });   // an older database: each line asks for itself
+    return true;
+  });
 }
 const publishedSnap_ = (db, orgId, lk) => looked_(lk, "snapshot\u0001" + orgId, () => getCatalogSnapshot(db, orgId));
 // The shop as shoppers see it (published orgs row), for order submission's checks (open, deadline, delivery fees).
@@ -1430,18 +1480,22 @@ async function orgFundraiserStored_(db, orgId) {
 }
 // Edit items (updateOrderItem / addOrderItem): the line just changed or added raises what the shop's fundraiser says
 // NOW, at the tax rate the line was just given. Lines the edit didn't touch keep what they raised.
-async function storeLineFundraiser_(db, itemId) {
+async function storeLinesFundraiser_(db, orgId, itemIds) {
   try {
-    const read = (sur) => withTaxMode_((tm) => db.prepare(`SELECT oi.id, oi.orgId, oi.productId, oi.qty, oi.unitPriceCents, oi.personalizationFeeCents,
-        oi.taxRateBps, oi.fundraiserCents, ${sur} AS surchargeCents, ${tm} AS taxMode FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.id=?`).bind(Number(itemId)).first());
-    let row;
-    try { row = await read("oi.surchargeCents"); }
-    catch (e) { if (!/no such column: (oi\.)?surchargeCents/i.test(String(e && e.message))) throw e; row = await read("0"); }
-    if (!row) return;
-    const f = fundraiserLine_(row.productId) ? await orgFundraiserStored_(db, row.orgId) : null;
-    const cents = fundraiserLineCents_(f, { qty: row.qty, unitCents: row.unitPriceCents, personalizationFeeCents: row.personalizationFeeCents,
-      taxRateBps: row.taxRateBps, taxMode: row.taxMode, surchargeCents: row.surchargeCents });
-    if (cents !== Number(row.fundraiserCents)) await db.prepare("UPDATE order_items SET fundraiserCents=? WHERE id=?").bind(cents, row.id).run();
+    const read = async (sur) => (await withTaxMode_((tm) => db.prepare(`SELECT oi.id, oi.productId, oi.qty, oi.unitPriceCents, oi.personalizationFeeCents,
+        oi.taxRateBps, oi.fundraiserCents, ${sur} AS surchargeCents, ${tm} AS taxMode FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
+        WHERE oi.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(itemIds.map(Number))).all())).results;
+    const [rows, fundraiser] = await Promise.all([
+      read("oi.surchargeCents").catch((e) => { if (!/no such column: (oi\.)?surchargeCents/i.test(String(e && e.message))) throw e; return read("0"); }),
+      orgFundraiserStored_(db, orgId),
+    ]);
+    const changed = [];
+    for (const row of rows) {
+      const cents = fundraiserLineCents_(fundraiserLine_(row.productId) ? fundraiser : null, { qty: row.qty, unitCents: row.unitPriceCents, personalizationFeeCents: row.personalizationFeeCents,
+        taxRateBps: row.taxRateBps, taxMode: row.taxMode, surchargeCents: row.surchargeCents });
+      if (cents !== Number(row.fundraiserCents)) changed.push(db.prepare("UPDATE order_items SET fundraiserCents=? WHERE id=?").bind(cents, row.id));
+    }
+    if (changed.length) await db.batch(changed);
   } catch (e) { if (noFundraiserYet_(e)) return; throw e; }
 }
 
@@ -1499,7 +1553,13 @@ export async function getProductsByOrg(db, orgId, visibleOnly = false) {
 }
 // Only the named products of a shop, exactly as getProductsByOrg gives them (live, with their designs and blank
 // weights), for a caller that needs one product or a cart's few rather than the whole catalog. Unknown ids are left out.
-export async function getProductsByIds(db, orgId, productIds) {
+// `cart` (priceLookups): a cart's products for its delivery — visible, digital, box type and weights — without their designs,
+// read once per request.
+export async function getProductsByIds(db, orgId, productIds, { cart = null } = {}) {
+  if (cart) {
+    const rows = await liveProductRows_(db, orgId, productIds, cart);
+    return rows.length ? productsFromRows_(db, orgId, rows, null, { productDesigns: null, weights: await getBlankWeights(db, orgId, rows.map(r => r.productId)) }) : [];
+  }
   const ids = [...new Set((productIds || []).filter(id => id != null && id !== "").map(String))];
   if (!ids.length) return [];
   const { results } = await db.prepare("SELECT * FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?)) ORDER BY sortOrder, productId")
@@ -1769,8 +1829,32 @@ const noBlankLineSql_ = (alias) => `(${GIFT_CARD_LINE_SQL_(alias)} OR EXISTS (SE
 // set aside or receive for it. (Run order and the transfer queue leave it out on top: fromStockLine_.)
 // A customer's own garment (order_items.customerOwned, migrations/0121) needs no blank either — nothing to buy, no blank
 // stock, no blank cost — but production waits for its garments to be checked in instead (ownGarmentSql_.waiting).
-const _hasNoBlankColumn = new WeakSet();
+const _hasNoBlankColumn = rememberedDbs_();
+// What is remembered about a database (a column it has) is kept against the binding itself, not against the view of it
+// one request is given (runDatabase), or every request would have to ask again.
+function rememberedDbs_() {
+  const seen = new WeakSet();
+  return { has: (db) => seen.has(db.requestBase || db), add: (db) => { seen.add(db.requestBase || db); } };
+}
+// Every column the checks below ask about, asked for in one statement: a database with all its migrations answers it, and
+// none of those checks then needs a query of its own (a new Worker would make a dozen for one request). A database
+// missing any of them refuses the whole statement, and each check then asks for itself as before.
+const _columnsAsked = new WeakMap();   // the request's own database → the question it asked (never another request's)
+function askColumns_(db) {
+  if (!_columnsAsked.has(db)) _columnsAsked.set(db, (async () => {
+    try {
+      await db.prepare(`SELECT p.noBlankNeeded, p.digital, i.customerOwned, i.ownReceivedAt, i.fromStock, i.blankPickId, i.blankPickColor, i.blankPickSize, i.configJson,
+        s.generalBlankId, o.payOnDelivery, o.net30, o.poNumber, o.poAcceptedAt, o.net30HeldAt, o.net30ConfirmHash, o.net30ConfirmSentAt, o.taxMode, o.shippingDiscountCents, d.location
+        FROM products p, order_items i, blank_stand_ins s, orders o, order_item_designs d LIMIT 0`).all();
+    } catch (e) { return; }
+    for (const known of [_hasNoBlankColumn, _hasDigitalColumn, _hasOwnGarmentColumn, _hasFromStockColumn, _hasStandInColumns, _hasPayOnDeliveryColumn, _hasNet30Column, _hasNet30HoldColumn]) known.add(db);
+    const base = db.requestBase || db;
+    base.__oiHasConfig = base.__ordersHaveTaxMode = base.__ordersHaveShipDisc = base.__oidHasLocation = true;
+  })());
+  return _columnsAsked.get(db);
+}
 async function noBlankLine_(db) {
+  if (!_hasNoBlankColumn.has(db)) await askColumns_(db);
   if (!_hasNoBlankColumn.has(db)) {
     try { await db.prepare("SELECT noBlankNeeded FROM products LIMIT 0").all(); _hasNoBlankColumn.add(db); }
     catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return (alias) => `(${GIFT_CARD_LINE_SQL_(alias)})`; }
@@ -1780,8 +1864,10 @@ async function noBlankLine_(db) {
   return (alias) => `(${noBlankLineSql_(alias)}${fs ? ` OR COALESCE(${alias}.fromStock, 0) = 1` : ""}${own ? ` OR COALESCE(${alias}.customerOwned, 0) = 1` : ""})`;
 }
 // order_items.customerOwned / ownReceivedAt (migrations/0121) — only a "yes" is remembered, like the checks here.
-const _hasOwnGarmentColumn = new WeakSet();
+const _hasOwnGarmentColumn = rememberedDbs_();
 async function hasOwnGarmentColumn_(db) {
+  if (_hasOwnGarmentColumn.has(db)) return true;
+  await askColumns_(db);
   if (_hasOwnGarmentColumn.has(db)) return true;
   try { await db.prepare("SELECT customerOwned, ownReceivedAt FROM order_items LIMIT 0").all(); _hasOwnGarmentColumn.add(db); return true; }
   catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
@@ -1796,15 +1882,19 @@ async function ownGarmentSql_(db) {
   };
 }
 // order_items.fromStock (migrations/0060) — only a "yes" is remembered, like the check above.
-const _hasFromStockColumn = new WeakSet();
+const _hasFromStockColumn = rememberedDbs_();
 async function hasFromStockColumn_(db) {
+  if (_hasFromStockColumn.has(db)) return true;
+  await askColumns_(db);
   if (_hasFromStockColumn.has(db)) return true;
   try { await db.prepare("SELECT fromStock FROM order_items LIMIT 0").all(); _hasFromStockColumn.add(db); return true; }
   catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
 }
 // order_items.blankPick* (migrations/0134) and blank_stand_ins (migrations/0135) — only a "yes" is remembered, like the checks here.
-const _hasStandInColumns = new WeakSet();
+const _hasStandInColumns = rememberedDbs_();
 async function hasStandInColumns_(db) {
+  if (_hasStandInColumns.has(db)) return true;
+  await askColumns_(db);
   if (_hasStandInColumns.has(db)) return true;
   try {
     await db.prepare("SELECT o.blankPickId, o.blankPickColor, o.blankPickSize, s.generalBlankId FROM order_items o, blank_stand_ins s LIMIT 0").all();
@@ -1843,15 +1933,19 @@ async function fromStockLine_(db) {
   return (await hasFromStockColumn_(db)) ? (alias) => `COALESCE(${alias}.fromStock, 0) = 1` : () => "0";
 }
 // orders.payOnDelivery (migrations/0105) — only a "yes" is remembered, like the checks above.
-const _hasPayOnDeliveryColumn = new WeakSet();
+const _hasPayOnDeliveryColumn = rememberedDbs_();
 async function hasPayOnDeliveryColumn_(db) {
+  if (_hasPayOnDeliveryColumn.has(db)) return true;
+  await askColumns_(db);
   if (_hasPayOnDeliveryColumn.has(db)) return true;
   try { await db.prepare("SELECT payOnDelivery FROM orders LIMIT 0").all(); _hasPayOnDeliveryColumn.add(db); return true; }
   catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
 }
 // orders.net30 / poNumber / poAcceptedAt (migrations/0121) — only a "yes" is remembered, like the checks above.
-const _hasNet30Column = new WeakSet();
+const _hasNet30Column = rememberedDbs_();
 async function hasNet30Column_(db) {
+  if (_hasNet30Column.has(db)) return true;
+  await askColumns_(db);
   if (_hasNet30Column.has(db)) return true;
   try { await db.prepare("SELECT net30, poNumber, poAcceptedAt FROM orders LIMIT 0").all(); _hasNet30Column.add(db); return true; }
   catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
@@ -1876,8 +1970,9 @@ async function paidOrNet30Sql_(db) {
 // SQL for "this line (alias) is a digital product" (products.digital, migrations/0086): sold as files, so there's
 // nothing to make, pack or ship for it — the order's stages and the production backlog leave it out. A constant "no"
 // on a database from before the migration; only a "yes" is remembered, like the checks above.
-const _hasDigitalColumn = new WeakSet();
+const _hasDigitalColumn = rememberedDbs_();
 async function digitalLine_(db) {
+  if (!_hasDigitalColumn.has(db)) await askColumns_(db);
   if (!_hasDigitalColumn.has(db)) {
     try { await db.prepare("SELECT digital FROM products LIMIT 0").all(); _hasDigitalColumn.add(db); }
     catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return (alias) => `(${GIFT_CARD_LINE_SQL_(alias)})`; }
@@ -1996,10 +2091,12 @@ export async function orderDigitalLines(db, orderId) {
   const { results } = await db.prepare(`SELECT oi.id AS itemId, oi.orgId, oi.productId, oi.name, oi.qty, p.digitalDeliveryJson
     FROM order_items oi JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
     WHERE oi.orderId = ? AND oi.cancelDate IS NULL AND p.digital = 1 ORDER BY oi.id`).bind(orderId).all().catch(() => ({ results: [] }));
-  const out = [];
-  for (const r of results || []) out.push({ itemId: Number(r.itemId), orgId: r.orgId, productId: r.productId, name: r.name, qty: Number(r.qty) || 1,
-    digitalDelivery: cleanDigitalDelivery_(tryParse_(r.digitalDeliveryJson, {}) || {}, true), files: await listProductFiles(db, r.orgId, r.productId) });
-  return out;
+  if (!(results || []).length) return [];
+  const files = {};   // each product's, read together
+  for (const f of (await db.prepare(`SELECT ${PRODUCT_FILE_COLS_} FROM product_files WHERE orgId=? AND productId IN (SELECT value FROM json_each(?)) ORDER BY sortOrder, id`)
+    .bind(results[0].orgId, JSON.stringify(results.map(r => r.productId))).all().catch(() => ({ results: [] }))).results || []) (files[f.productId] = files[f.productId] || []).push(parseProductFile_(f));
+  return results.map(r => ({ itemId: Number(r.itemId), orgId: r.orgId, productId: r.productId, name: r.name, qty: Number(r.qty) || 1,
+    digitalDelivery: cleanDigitalDelivery_(tryParse_(r.digitalDeliveryJson, {}) || {}, true), files: files[r.productId] || [] }));
 }
 // The order's download salt (http.js downloadToken), made the first time it's needed. `fresh` draws a new one (Resend
 // link): the old link stops working.
@@ -2020,16 +2117,16 @@ export async function grantOrderDownloads(db, orderId, { now = new Date() } = {}
   if (!o || !Number(o.paid) || o.voidedAt) return { paid: !!(o && Number(o.paid) && !o.voidedAt), created: 0, grants: await listDownloadGrants(db, orderId) };
   const global = await getDigitalSettings(db);
   const nowIso = now.toISOString();
-  let created = 0;
+  const stmts = [];
   for (const line of await orderDigitalLines(db, orderId)) {
     const d = { ...global, ...line.digitalDelivery };
     const expiresAt = d.days ? new Date(now.getTime() + d.days * 864e5).toISOString() : null;
     for (const f of line.files) {
-      const r = await db.prepare(`INSERT OR IGNORE INTO download_grants (orderId, itemId, fileKey, fileName, fileExt, bytes, expiresAt, maxDownloads, downloads, createdAt)
-        VALUES (?,?,?,?,?,?,?,?,0,?)`).bind(orderId, line.itemId, f.fileKey, f.fileName, f.fileExt, f.bytes, expiresAt, d.downloads == null ? null : d.downloads, nowIso).run();
-      if (r && r.meta && r.meta.changes > 0) created++;
+      stmts.push(db.prepare(`INSERT OR IGNORE INTO download_grants (orderId, itemId, fileKey, fileName, fileExt, bytes, expiresAt, maxDownloads, downloads, createdAt)
+        VALUES (?,?,?,?,?,?,?,?,0,?)`).bind(orderId, line.itemId, f.fileKey, f.fileName, f.fileExt, f.bytes, expiresAt, d.downloads == null ? null : d.downloads, nowIso));
     }
   }
+  const created = stmts.length ? (await db.batch(stmts)).filter(r => r && r.meta && r.meta.changes > 0).length : 0;
   if (created) await orderDownloadSalt(db, orderId);
   return { paid: true, created, grants: await listDownloadGrants(db, orderId) };
 }
@@ -2933,6 +3030,8 @@ export async function priceItem(db, orgId, productId, size, qty, personalized, c
   // The PUBLISHED product (migrations/0076) — what the shopper saw — every column, so this keeps working on a
   // database a migration behind the code. A shop never published since then is priced live, as before.
   const lk = opts && opts.lookups instanceof Map ? opts.lookups : null;
+  // opts.cart: every line being priced with these lookups ({ productId, config }), so what they need is read once for all.
+  if (lk && Array.isArray(opts.cart)) await preloadCart_(db, orgId, opts.cart, lk);
   const row = await publishedProductRow_(db, orgId, productId, lk);
 
   if (!row || !row.visible) throw pricingError_(`Product ${productId} isn't available.`);
@@ -3491,36 +3590,52 @@ export async function setShopRate(db, input, { today = new Date() } = {}) {
 // Worked out in SQL (review #98: the run history only grows): the pieces finished in the last 12 months, and all
 // of a product's history when it has fewer than AVG_RUN_MIN_PIECES_ timed pieces in that time.
 const AVG_RUN_MIN_PIECES_ = 5;
-async function avgRunMinutesByProduct_(db, orgId, { productId = null, now = Date.now() } = {}) {
+async function avgRunMinutesByProduct_(db, orgId, opts = {}) {
+  return (await avgRunMinutesByOrg_(db, [orgId], opts))[orgId] || {};
+}
+// The same for several shops in one go: { orgId: {productId: {minutes, pieces}} }.
+async function avgRunMinutesByOrg_(db, orgIds, { productId = null, now = Date.now() } = {}) {
   const since = new Date(now - 365 * 86400000).toISOString();
   // One row per piece (its hoopings summed), then per product. A piece counts only when every hooping was timed
   // and took a positive time; `recent` keeps the pieces whose last hooping finished `since` or later (the item
   // filter lets the finished-runs index find them without reading older history).
-  const sql = (recent, skip) => `WITH piece AS (
-      SELECT oi.productId AS productId,
+  const pieces = (recent) => `SELECT oi.orgId AS orgId, oi.productId AS productId,
              SUM((julianday(pr.finishedAt) - julianday(pr.startedAt)) * 86400000.0) AS ms,
              MAX(COALESCE(pr.timed, 0) = 0 OR COALESCE(julianday(pr.finishedAt) - julianday(pr.startedAt), 0) <= 0) AS bad,
              MAX(pr.finishedAt) AS lastAt
       FROM production_runs pr JOIN order_items oi ON oi.id = pr.itemId
-      WHERE pr.status = 'done' AND oi.orgId = ? AND oi.productId IS NOT NULL AND oi.productId <> ''
-        ${productId != null ? "AND oi.productId = ?" : ""}
-        ${recent ? "AND pr.itemId IN (SELECT itemId FROM production_runs WHERE status = 'done' AND finishedAt >= ?)" : ""}
-        ${skip ? "AND oi.productId NOT IN (SELECT value FROM json_each(?))" : ""}
-      GROUP BY oi.productId, pr.itemId, COALESCE(pr.pieceNo, 'r' || pr.id))
-    SELECT productId, SUM(ms) AS totalMs, COUNT(*) AS pieces FROM piece WHERE bad = 0${recent ? " AND lastAt >= ?" : ""} GROUP BY productId`;
-  const base = productId != null ? [orgId, String(productId)] : [orgId];
+      WHERE pr.status = 'done' AND oi.orgId IN (SELECT value FROM json_each(?1)) AND oi.productId IS NOT NULL AND oi.productId <> ''
+        ${productId != null ? "AND oi.productId = ?4" : ""}
+        ${recent ? "AND pr.itemId IN (SELECT itemId FROM production_runs WHERE status = 'done' AND finishedAt >= ?2)"
+    : "AND NOT EXISTS (SELECT 1 FROM recent r WHERE r.orgId = oi.orgId AND r.productId = oi.productId AND r.pieces >= ?3)"}
+      GROUP BY oi.orgId, oi.productId, pr.itemId, COALESCE(pr.pieceNo, 'r' || pr.id)`;
   const out = {};
-  const take = (rows) => { for (const r of rows || []) if (Number(r.pieces) > 0) out[r.productId] = { totalMs: Number(r.totalMs) || 0, pieces: Number(r.pieces) }; };
   try {
-    take((await db.prepare(sql(true, false)).bind(...base, since, since).all()).results);
     // Too few recent pieces (or none) for an average to mean much: the product's whole history instead.
-    const enough = Object.keys(out).filter(k => out[k].pieces >= AVG_RUN_MIN_PIECES_);
-    take((await db.prepare(sql(false, true)).bind(...base, JSON.stringify(enough)).all()).results);
+    const { results } = await db.prepare(`WITH recent AS MATERIALIZED (SELECT orgId, productId, SUM(ms) AS totalMs, COUNT(*) AS pieces FROM (${pieces(true)}) WHERE bad = 0 AND lastAt >= ?2 GROUP BY orgId, productId)
+      SELECT * FROM recent WHERE pieces >= ?3
+      UNION ALL SELECT orgId, productId, SUM(ms), COUNT(*) FROM (${pieces(false)}) WHERE bad = 0 GROUP BY orgId, productId`)
+      .bind(JSON.stringify((orgIds || []).map(String)), since, AVG_RUN_MIN_PIECES_, ...(productId != null ? [String(productId)] : [])).all();
+    for (const r of results || []) out[r.orgId + "\u0001" + r.productId] = { totalMs: Number(r.totalMs) || 0, pieces: Number(r.pieces) };
   } catch (e) {
     console.error("Average run times failed:", e);
     return {};
   }
-  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, { minutes: Math.round(v.totalMs / v.pieces / 6000) / 10, pieces: v.pieces }]));
+  const byOrg = {};
+  for (const [k, v] of Object.entries(out)) {
+    const [org, product] = k.split("\u0001");
+    (byOrg[org] = byOrg[org] || {})[product] = { minutes: Math.round(v.totalMs / v.pieces / 6000) / 10, pieces: v.pieces };
+  }
+  return byOrg;
+}
+
+// …read once per request for each shop (`lk`, priceLookups).
+async function lookedRunMinutes_(db, orgIds, lk) {
+  const key = (org) => "runMinutes\u0001" + org, out = {}, need = orgIds.filter(org => !(lk instanceof Map) || !lk.has(key(org)));
+  const read = need.length ? avgRunMinutesByOrg_(db, need) : null;
+  if (lk instanceof Map) for (const org of need) lk.set(key(org), read.then(r => r[org] || {}));
+  for (const org of orgIds) out[org] = need.includes(org) ? (await read)[org] || {} : await lk.get(key(org));
+  return out;
 }
 
 // The pricing analysis of a shop's products (orgId), one product (productId), or every shop (no orgId).
@@ -3819,7 +3934,10 @@ export async function refreshOrderLinesFromCatalog(db, orderId, apply = true, pi
   const t = await getTierPrices(db, order.orgId);
   const orgDefault = { transferId: t.reorderQrTransferId, graphicId: t.reorderQrGraphicId };
   const how = (l) => l.kind === "embroidery" ? "embroidery" : "a transfer";
-  const lines = [], optional = [];
+  const lines = [], optional = [], saves = [];
+  // What the lines share is read once: every graphic they or their products name, the locations, the QR's transfer.
+  const lk = priceLookups();
+  await preloadGraphics_(db, items.flatMap(it => [...(((tryParse_(it.configJson, null) || {}).locations) || []), ...(tryParse_(it.fixedTransfersJson, []) || [])].map(l => l && l.graphicId)), lk);
   for (const it of items) {
     if (it.cancelDate || !it.hasProduct) continue;
     const want = pick ? pick.get(Number(it.id)) : null;
@@ -3837,7 +3955,7 @@ export async function refreshOrderLinesFromCatalog(db, orderId, apply = true, pi
     const graphics = [];
     if (picked) for (const l of oldLocs) {
       if (l.auto || l.fixed) continue;   // re-read below
-      const g = l.graphicId ? await getGraphic(db, Number(l.graphicId)) : null;
+      const g = l.graphicId ? await lookedGraphic_(db, Number(l.graphicId), lk) : null;
       if (!g) { graphics.push({ l, n: l }); continue; }
       const n = Object.assign({}, l, { kind: g.kind, designId: g.designId, transferId: g.transferId, graphicName: g.name, imageUrl: g.imageUrl, thumbUrl: g.thumbUrl, decoration: graphicDecoration(g) });
       let text = "";
@@ -3850,7 +3968,7 @@ export async function refreshOrderLinesFromCatalog(db, orderId, apply = true, pi
       graphics.push({ l, n, key: text ? "graphic:" + l.location : null });
     }
     // The product's printed transfers (migrations/0068), re-read like the QR.
-    const fixed = await fixedTransferEntries_(db, order.orgId, it);
+    const fixed = await fixedTransferEntries_(db, order.orgId, it, lk);
     const fkey = (l) => l.location + "|" + (l.transferId || "") + "|" + (l.graphicName || "") + "|" + (l.ink || "");
     const oldFixed = oldLocs.filter(l => l.fixed);
     const fixedPairs = [...fixed.map(f => ({ f, o: oldFixed.find(x => x.location === f.location) || null })),
@@ -3865,7 +3983,7 @@ export async function refreshOrderLinesFromCatalog(db, orderId, apply = true, pi
       if (f && o) offer("drop:" + "fixed:" + f.location, `Remove ${o.label} — ${o.graphicName} from this order (made without it)`, false);
     }
     const oldQr = oldLocs.find(l => l.auto) || null;
-    const qr = await reorderQrEntry_(db, order.orgId, it.reorderQr, orgDefault);
+    const qr = await reorderQrEntry_(db, order.orgId, it.reorderQr, orgDefault, lk);
     let qrKey = "qr";
     if (qr && !oldQr) offer("qr", `Reorder QR added (${qr.graphicName})`, true);
     else if (!qr && oldQr) offer("qr", "Reorder QR removed", true);
@@ -3899,9 +4017,12 @@ export async function refreshOrderLinesFromCatalog(db, orderId, apply = true, pi
       changes: options.filter(o => want ? want.has(o.key) : o.on).map(o => o.text), options };
     const json = want ? build((key) => want.has(key)) : defJson;
     if (!line.changes.length || unchanged(json)) { if (!want && options.length) optional.push(line); continue; }
-    if (apply) await db.prepare("UPDATE order_items SET configJson=? WHERE id=?").bind(json, Number(it.id)).run();
+    saves.push([Number(it.id), json]);
     lines.push(line);
   }
+  // Saved together (in parts, each well under D1's 2 MB for one value).
+  if (apply) for (let i = 0; i < saves.length; i += 50) await db.prepare(`UPDATE order_items SET configJson = json_extract(j.value, '$[1]') FROM json_each(?) j WHERE order_items.id = json_extract(j.value, '$[0]')`)
+    .bind(JSON.stringify(saves.slice(i, i + 50))).run();
   return { lines, optional };
 }
 
@@ -3909,8 +4030,16 @@ export async function refreshOrderLinesFromCatalog(db, orderId, apply = true, pi
 // (stored in order_items.configJson) carries the garment color + one entry per chosen location and,
 // when enabled, the unpriced reorder-QR application. Throws pricingError_ on anything invalid or an
 // all-None line (a blank garment is never sellable).
+// Graphics many lines name, read together into `lk` (priceLookups) for lookedGraphic_.
+async function preloadGraphics_(db, ids, lk) {
+  const want = [...new Set((ids || []).map(Number))].filter(id => Number.isSafeInteger(id) && id > 0 && !lk.has("graphic\u0001" + id));
+  if (!want.length) return;
+  const { results } = await db.prepare("SELECT * FROM graphics WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(want)).all();
+  const at = new Map((results || []).map(r => [Number(r.id), r]));
+  for (const id of want) lk.set("graphic\u0001" + id, Promise.resolve(at.has(id) ? parseGraphic_(at.get(id)) : null));
+}
 const lookedGraphic_ = (db, id, lk) => looked_(lk, "graphic\u0001" + Number(id), () => getGraphic(db, id));
-const lookedTiers_ = (db, orgId, lk) => looked_(lk, "tiers\u0001" + orgId, () => getTierPrices(db, orgId));
+const lookedTiers_ = (db, orgId, lk) => looked_(lk, "tiers\u0001" + orgId, async () => tierPricesFromRow_(await lookedOrgRow_(db, orgId, lk).catch(() => null)));
 async function priceConfigurable_(db, orgId, productRow, size, config, custom = {}, lk = null) {
   const cfg = config || {};
   const garmentColors = tryParse_(productRow.garmentColorsJson, []) || [];
@@ -4227,9 +4356,11 @@ export async function acceptOrderPo(db, orderId, by = "", now = new Date().toISO
 export const NET30_CONFIRM_TTL_DAYS = 7;
 const noNet30HoldYet_ = (e) => /no such column: (\w+\.)?net30(HeldAt|ConfirmHash|ConfirmSentAt)\b|no column named net30(HeldAt|ConfirmHash|ConfirmSentAt)/i.test(String(e && e.message));
 const NET30_HOLD_NOT_READY_ = "Net 30 confirmation isn't ready yet: the database needs its latest update (migrations/0128).";
-const _hasNet30HoldColumn = new WeakSet();
+const _hasNet30HoldColumn = rememberedDbs_();
 // Whether the database has migrations/0128 (only a "yes" is remembered).
 export async function net30HoldReady(db) {
+  if (_hasNet30HoldColumn.has(db)) return true;
+  await askColumns_(db);
   if (_hasNet30HoldColumn.has(db)) return true;
   try { await db.prepare("SELECT net30HeldAt, net30ConfirmHash, net30ConfirmSentAt FROM orders LIMIT 0").all(); _hasNet30HoldColumn.add(db); return true; }
   catch (e) { if (!/no such (column|table)/i.test(String(e && e.message))) throw e; return false; }
@@ -5744,6 +5875,7 @@ const paidRefreshSql_ = (tm, shipDisc = false) => {
   WHERE orderId = ?`;
 };
 async function paidRefreshStmt_(db, orderId) {
+  if (db.__ordersHaveTaxMode === undefined || db.__ordersHaveShipDisc === undefined) await askColumns_(db);
   if (db.__ordersHaveTaxMode === undefined || db.__ordersHaveShipDisc === undefined) {
     try {
       const { results } = await db.prepare("PRAGMA table_info(orders)").all();
@@ -5794,6 +5926,8 @@ export async function addOrderPayment(db, orderId, amount, note, externalRef = "
   // webhook retry can neither skip it nor take it twice.
   if (opts.shippingCents > 0 && opts.reduceShippingPaid) stmts.push(db.prepare("UPDATE orders SET shippingPaidCents = MAX(0, shippingPaidCents - ?) WHERE orderId = ? AND changes() > 0").bind(Math.round(opts.shippingCents), orderId));
   stmts.push(await paidRefreshStmt_(db, orderId));
+  // opts.collect: the statements are the caller's to run with others in one batch, which fails if the row doesn't go in.
+  if (opts.collect) { opts.collect.push(insert, db.prepare("SELECT json(CASE WHEN changes() = 0 THEN 'not recorded' ELSE '1' END)"), ...stmts.slice(1)); return 0; }
   const results = await db.batch(stmts);
   const meta = (results && results[0] && results[0].meta) || {};
   return meta.changes > 0 ? Number(meta.last_row_id) : 0;
@@ -6845,7 +6979,7 @@ export async function cancelSupplierOrder(db, id, { note = "" } = {}) {
       WHERE id=? AND blankVendorOrderId=? AND blankShippedAt IS NULL AND blankReceivedAt IS NULL`).bind(Number(x.id), o.poNumber)));
     for (const x of results) { unmarked.push(Number(x.id)); orders.add(x.orderId); }
   }
-  for (const orderId of orders) await recomputeOrderBlankStatus_(db, orderId);
+  await recomputeOrdersBlankStatus_(db, [...orders]);
   return { order: await getSupplierOrder(db, o.id), unmarked };
 }
 
@@ -6868,7 +7002,7 @@ export async function markItemsBlankOrdered(db, itemIds, { vendor = "", vendorOr
       .bind(now, String(vendor).slice(0, 100), String(vendorOrderId).slice(0, 100), Number(r.id))));
     for (const r of results) { marked.push(Number(r.id)); orders.add(r.orderId); }
   }
-  for (const o of orders) await recomputeOrderBlankStatus_(db, o);
+  await recomputeOrdersBlankStatus_(db, [...orders]);
   return marked;
 }
 
@@ -7719,6 +7853,7 @@ export async function addOrderItemDesign(db, itemId, fields) {
 
 // Does order_item_designs have its `location` column (migrations/0055)? Cached per database.
 async function orderItemDesignsHasLocation_(db) {
+  if (db.__oidHasLocation === undefined) await askColumns_(db);
   if (db.__oidHasLocation === undefined) {
     try { const { results } = await db.prepare("PRAGMA table_info(order_item_designs)").all(); db.__oidHasLocation = results.some(c => c.name === "location"); }
     catch (e) { db.__oidHasLocation = false; }
@@ -8426,7 +8561,7 @@ export async function addBlankShipment(db, { carrier, trackingNumber, vendor, sh
     db.prepare("INSERT OR IGNORE INTO blank_shipment_items (shipmentId, itemId) SELECT ?, value FROM json_each(?)").bind(shipmentId, lineIds),
     db.prepare("UPDATE order_items SET blankShippedAt = COALESCE(blankShippedAt, ?) WHERE id IN (SELECT value FROM json_each(?))").bind(shippedIso, lineIds),
   ]);
-  for (const orderId of [...new Set(rows.map(r => r.orderId))]) await recomputeOrderBlankStatus_(db, orderId);
+  await recomputeOrdersBlankStatus_(db, rows.map(r => r.orderId));
   return shipmentId;
 }
 
@@ -8443,7 +8578,7 @@ export async function deleteBlankShipment(db, id) {
     const still = await db.prepare("SELECT 1 FROM blank_shipment_items WHERE itemId=? LIMIT 1").bind(Number(r.itemId)).first();
     if (!still) await db.prepare("UPDATE order_items SET blankShippedAt=NULL WHERE id=?").bind(Number(r.itemId)).run();
   }
-  for (const orderId of [...new Set(covered.map(r => r.orderId))]) await recomputeOrderBlankStatus_(db, orderId);
+  await recomputeOrdersBlankStatus_(db, covered.map(r => r.orderId));
 }
 
 // Edit an existing shipment (migrations/0039): correct its carrier/tracking/ship date and which line
@@ -8484,7 +8619,7 @@ export async function updateBlankShipment(db, id, { carrier, trackingNumber, shi
                 AND NOT EXISTS (SELECT 1 FROM blank_shipment_items si WHERE si.itemId = order_items.id)`).bind(dropped),
   ]);
   const orderIds = [...new Set([...rows.map(r => r.orderId), ...prev.map(p => p.orderId)].filter(Boolean))];
-  for (const orderId of orderIds) await recomputeOrderBlankStatus_(db, orderId);
+  await recomputeOrdersBlankStatus_(db, orderIds);
 }
 
 // Active blank shipments to poll (not delivered, has a tracking number), oldest-checked first, with
@@ -8654,8 +8789,9 @@ async function orderDecorationTypes_(db, orders) {
 
 async function blankName_(db, blankId) {
   const b = await db.prepare("SELECT name, brand, color FROM blanks WHERE id=?").bind(Number(blankId)).first();
-  return b ? (b.name || [b.brand, b.color].filter(Boolean).join(" ")) : "";
+  return blankLabel_(b);
 }
+const blankLabel_ = (b) => b ? (b.name || [b.brand, b.color].filter(Boolean).join(" ")) : "";
 
 // The blank's legacy scalar color, used as the default color dimension when a caller omits one
 // (migrations/0037 backfilled a single-color blank's stock + links to this value). An explicit ''
@@ -8887,21 +9023,89 @@ export async function setBlankCounts(db, rows, { note, at } = {}) {
 // count already moved and every statement in it matches nothing: no second consume, no stock or
 // COGS change. Returns { claimed, consumed }: claimed=false means someone else got there first.
 async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
+  const w = await itemPiecesStmts_(db, item, fromQty, toQty, at);
+  if (!w) return { claimed: false, consumed: false };
+  const claimed = tookRow_((await db.batch(w.stmts)).at(-1));
+  return { claimed, consumed: claimed && w.uses };
+}
+// Finishes several lines ({ …item, fromQty, toQty }) the same way: what they need is read once for all of them, and their
+// statements go to the database together, PIECES_BATCH_ or so at a time and never one line's in two batches. Each line's
+// statements still stand on its own count alone. Returns each line's { claimed, consumed }, in order.
+const PIECES_BATCH_ = 250;
+async function makeItemsPieces_(db, items, at = null) {
+  const lk = new Map(), out = items.map(() => ({ claimed: false, consumed: false }));
+  await preloadPieces_(db, items, lk);
+  let stmts = [], ends = [];
+  const send = async () => {
+    if (!stmts.length) return;
+    const res = await db.batch(stmts);
+    for (const e of ends) { const claimed = tookRow_(res[e.last]); out[e.n] = { claimed, consumed: claimed && e.uses }; }
+    stmts = []; ends = [];
+  };
+  for (const [n, item] of items.entries()) {
+    const w = await itemPiecesStmts_(db, item, item.fromQty, item.toQty, at, lk);
+    if (!w) continue;
+    if (stmts.length + w.stmts.length > PIECES_BATCH_) await send();
+    stmts.push(...w.stmts);
+    ends.push({ n, last: stmts.length - 1, uses: w.uses });
+  }
+  await send();
+  return out;
+}
+const pieceLinkKey_ = (item) => "pieceLink\u0001" + JSON.stringify([item.orgId, item.productId, String(item.color || ""), item.size]);
+const pieceProductKey_ = (item) => "pieceProduct\u0001" + JSON.stringify([item.orgId, item.productId]);
+// Reads what itemPiecesStmts_ would ask for line by line, into `lk`. What an older database can't answer is left out, and
+// each line then asks for itself.
+async function preloadPieces_(db, items, lk) {
+  if (items.length < 2) return;
+  const keep = (key, value) => { if (!lk.has(key)) lk.set(key, Promise.resolve(value)); };
+  const quiet = (p) => p.catch((e) => { if (!/no such (table|column)/i.test(String(e && e.message))) throw e; });
+  const ids = JSON.stringify(items.map(it => Number(it.id))), products = JSON.stringify([...new Set(items.map(it => JSON.stringify([it.orgId, it.productId])))].map(x => JSON.parse(x)));
+  const inProducts = (t) => `(${t}.orgId, ${t}.productId) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))`;
+  const picks = new Map(), links = new Map();
+  await Promise.all([
+    (await hasStandInColumns_(db)) && quiet(db.prepare("SELECT id, blankPickId, blankPickColor, blankPickSize FROM order_items WHERE id IN (SELECT value FROM json_each(?))").bind(ids).all()
+      .then(({ results }) => { for (const r of results) { picks.set(Number(r.id), r); keep("piecePick\u0001" + Number(r.id), r); } })),
+    quiet(db.prepare(`SELECT l.orgId, l.productId, l.productColor, l.productSize, l.blankId, l.blankColor, l.blankSize FROM product_blank_links l WHERE ${inProducts("l")}`).bind(products).all()
+      .then(({ results }) => {
+        for (const r of results) links.set(pieceLinkKey_({ orgId: r.orgId, productId: r.productId, color: r.productColor, size: r.productSize }), r);
+        for (const it of items) keep(pieceLinkKey_(it), links.get(pieceLinkKey_(it)) || null);
+      })),
+    quiet(db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM product_designs pd WHERE pd.orgId = p.orgId AND pd.productId = p.productId) AS designCount FROM products p WHERE ${inProducts("p")}`).bind(products).all()
+      .then(({ results }) => { const at = new Map(results.map(r => [pieceProductKey_(r), r])); for (const it of items) keep(pieceProductKey_(it), at.get(pieceProductKey_(it)) || null); })),
+  ].filter(Boolean));
+  const blanks = [...new Set([...[...picks.values()].map(r => r.blankPickId), ...[...links.values()].map(r => r.blankId)].filter(x => x != null).map(Number))];
+  if (blanks.length) await quiet(db.prepare("SELECT id, name, brand, color FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(blanks)).all()
+    .then(({ results }) => { const at = new Map(results.map(r => [Number(r.id), blankLabel_(r)])); for (const id of blanks) keep("pieceBlank\u0001" + id, at.get(id) || ""); }));
+  // Stitches matter only to a supply used by the stitch.
+  const rules = await supplyRules_(db, lk);
+  if (rules && rules.some(r => Number(r.per1000Stitches) > 0)) await Promise.all([
+    quiet(db.prepare(`SELECT d.itemId, COALESCE(SUM(d.stitchCount), 0) AS n FROM order_item_designs d WHERE d.itemId IN (SELECT value FROM json_each(?))
+        AND d.id = (SELECT MAX(d2.id) FROM order_item_designs d2 WHERE d2.itemId = d.itemId AND d2.location = d.location) GROUP BY d.itemId`).bind(ids).all()
+      .then(({ results }) => { const at = new Map(results.map(r => [Number(r.itemId), r])); for (const it of items) keep("pieceStitches\u0001" + Number(it.id), at.get(Number(it.id)) || { n: 0 }); })),
+    quiet(db.prepare(`SELECT pd.orgId, pd.productId, COALESCE(SUM((SELECT v.stitchCount FROM design_versions v WHERE v.designId = pd.designId ORDER BY v.id DESC LIMIT 1)), 0) AS n
+        FROM product_designs pd WHERE ${inProducts("pd")} GROUP BY pd.orgId, pd.productId`).bind(products).all()
+      .then(({ results }) => { const at = new Map(results.map(r => [pieceProductKey_(r), r])); for (const it of items) keep("stitches" + pieceProductKey_(it), at.get(pieceProductKey_(it)) || { n: 0 }); })),
+  ]);
+}
+// The statements that move one line's pieces (see above; `lk`: preloadPieces_): { stmts, uses: whether it uses a blank or
+// finished stock }, the claim last; null when there is nothing to make.
+async function itemPiecesStmts_(db, item, fromQty, toQty, at, lk = null) {
   const pieces = toQty - fromQty;
-  if (pieces <= 0) return { claimed: false, consumed: false };
+  if (pieces <= 0) return null;
   const id = Number(item.id);
   const productColor = String(item.color || "");
   const stillAt = "(SELECT COALESCE(manufacturedQty,0) FROM order_items WHERE id = ? AND cancelDate IS NULL) = ?";
   const picked = (await hasStandInColumns_(db))
-    ? await db.prepare("SELECT blankPickId, blankPickColor, blankPickSize FROM order_items WHERE id = ?").bind(id).first() : null;
-  const link = lineBlank_(picked, await db.prepare(
+    ? await looked_(lk, "piecePick\u0001" + id, () => db.prepare("SELECT blankPickId, blankPickColor, blankPickSize FROM order_items WHERE id = ?").bind(id).first()) : null;
+  const link = lineBlank_(picked, await looked_(lk, pieceLinkKey_(item), () => db.prepare(
     "SELECT blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ? AND productId = ? AND productColor = ? AND productSize = ?"
-  ).bind(item.orgId, item.productId, productColor, item.size).first());
+  ).bind(item.orgId, item.productId, productColor, item.size).first()));
   const stmts = [];
   // A line filled from finished stock (migrations/0060) is PULLED instead: the pieces leave finished stock
   // at its average cost — that's the line's cost of goods — and no blank is used.
   if (item.fromStock && Number(item.fromStock)) {
-    const p = await db.prepare("SELECT name, pricingMode FROM products WHERE orgId = ? AND productId = ?").bind(item.orgId, item.productId).first();
+    const p = await looked_(lk, pieceProductKey_(item), () => db.prepare("SELECT name, pricingMode FROM products WHERE orgId = ? AND productId = ?").bind(item.orgId, item.productId).first());
     const sz = stockSize_(p && p.pricingMode, item.size), v = String(item.stockVariant || ""), now = new Date().toISOString(), when = at || now;   // `at`: when it was really made (2026-10)
     const avgSql = "MAX(0, COALESCE((SELECT avgCostCents FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0))", ab = [item.orgId, item.productId, sz, v];
     stmts.push(db.prepare(
@@ -8914,9 +9118,7 @@ async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
     stmts.push(db.prepare(`UPDATE ready_to_ship SET quantity = quantity - ?, updatedAt = ? WHERE orgId = ? AND productId = ? AND size = ? AND variant = ? AND ${stillAt}`)
       .bind(pieces, now, ...ab, id, fromQty));
     stmts.push(db.prepare("UPDATE order_items SET manufacturedQty = ? WHERE id = ? AND cancelDate IS NULL AND COALESCE(manufacturedQty,0) = ?").bind(toQty, id, fromQty));
-    const res = await db.batch(stmts);
-    const claimed = tookRow_(res.at(-1));
-    return { claimed, consumed: claimed };
+    return { stmts, uses: true };
   }
   // The customer's own garment (migrations/0121) uses no blank: no stock taken, no blank cost — its transfers still count.
   const linked = !!(link && link.blankId != null) && !Number(item.customerOwned);
@@ -8927,7 +9129,7 @@ async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
     stmts.push(db.prepare(
       `INSERT INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName)
        SELECT ?, ?, ?, ?, ?, MAX(0, ${avgSql}), 'consume', ?, ?, '', '', ?, ?, ?, 0, NULL, 0, '', '' WHERE ${stillAt}`
-    ).bind(blankId, await blankName_(db, blankId), color, size, -pieces, blankId, color, size, item.orderId, id,
+    ).bind(blankId, await looked_(lk, "pieceBlank\u0001" + blankId, () => blankName_(db, blankId)), color, size, -pieces, blankId, color, size, item.orderId, id,
       ("Used for order " + item.orderId).slice(0, 300), when, now, id, fromQty));
     stmts.push(db.prepare(
       `UPDATE order_items SET cogsCents = (CASE WHEN cogsSource='consumed' THEN COALESCE(cogsCents,0) ELSE 0 END) + ? * MAX(0, ${avgSql}),
@@ -8963,12 +9165,10 @@ async function makeItemPieces_(db, item, fromQty, toQty, at = null) {
   }
   // Supplies (migrations/0122): each piece made uses what the usage rules say, at the supply's average cost, in this same
   // batch and on the same condition. Stock may go below zero — making a piece is never held up by supplies.
-  for (const st of await supplyConsumeStmts_(db, item, pieces, stillAt, [id, fromQty], at)) stmts.push(st);
+  for (const st of await supplyConsumeStmts_(db, item, pieces, stillAt, [id, fromQty], at, null, lk)) stmts.push(st);
   stmts.push(db.prepare("UPDATE order_items SET manufacturedQty = ? WHERE id = ? AND cancelDate IS NULL AND COALESCE(manufacturedQty,0) = ?")
     .bind(toQty, id, fromQty));
-  const res = await db.batch(stmts);
-  const claimed = tookRow_(res.at(-1));
-  return { claimed, consumed: claimed && linked };
+  return { stmts, uses: linked };
 }
 
 // Making the WHOLE order: consume whatever pieces each active line still has left (so calling this
@@ -8987,13 +9187,14 @@ function itemColor_(row) {
   return cfg && cfg.garmentColor ? String(cfg.garmentColor) : "";
 }
 
-export async function consumeBlanksForOrder(db, orderId, at = null) {
+export async function consumeBlanksForOrder(db, orderId, at = null) { return consumeBlanksForOrders_(db, [orderId], at); }
+async function consumeBlanksForOrders_(db, orderIds, at = null) {
   const fs = await hasFromStockColumn_(db), own = await hasOwnGarmentColumn_(db);
   const { results: items } = await db.prepare(
     `SELECT id, orderId, orgId, productId, size, qty, configJson, COALESCE(manufacturedQty,0) AS manufacturedQty${fs ? ", fromStock, stockVariant" : ""}${own ? ", customerOwned" : ""}
-     FROM order_items WHERE orderId = ? AND cancelDate IS NULL`
-  ).bind(orderId).all();
-  let consumed = 0;
+     FROM order_items WHERE orderId IN (SELECT value FROM json_each(?)) AND cancelDate IS NULL ORDER BY orderId, id`
+  ).bind(JSON.stringify(orderIds)).all();
+  const todo = [];
   for (const it of items) {
     const qty = Math.max(1, Number(it.qty) || 1);
     const made = Math.max(0, Number(it.manufacturedQty) || 0);
@@ -9001,10 +9202,9 @@ export async function consumeBlanksForOrder(db, orderId, at = null) {
     // The line this call finishes also uses its transfers, in the same batch, as its last piece on Run order does
     // (makeItemPieces_). A line that was already fully made is skipped above and left as it is ("Use transfers for
     // past orders" repairs those).
-    const r = await makeItemPieces_(db, { ...it, color: itemColor_(it) }, made, qty, at);
-    if (r.consumed) consumed++;
+    todo.push({ ...it, color: itemColor_(it), fromQty: made, toQty: qty });
   }
-  return consumed;
+  return (await makeItemsPieces_(db, todo, at)).filter(r => r.consumed).length;
 }
 // The transfers a line's saved choices put on it, one entry per location (what its last piece uses). A line filled
 // from finished stock used none (migrations/0060).
@@ -9050,11 +9250,8 @@ export async function pullStockLines(db, orderId, at = null) {
   const { results: items } = await db.prepare(
     `SELECT id, orderId, orgId, productId, size, qty, configJson, COALESCE(manufacturedQty,0) AS manufacturedQty, fromStock, stockVariant
      FROM order_items WHERE orderId = ? AND cancelDate IS NULL AND fromStock = 1`).bind(orderId).all();
-  let n = 0;
-  for (const it of items) {
-    const qty = Math.max(1, Number(it.qty) || 1), made = Math.max(0, Number(it.manufacturedQty) || 0);
-    if (made < qty && (await makeItemPieces_(db, { ...it, color: "" }, made, qty, at)).claimed) n++;
-  }
+  const todo = items.map(it => ({ ...it, color: "", fromQty: Math.max(0, Number(it.manufacturedQty) || 0), toQty: Math.max(1, Number(it.qty) || 1) })).filter(it => it.fromQty < it.toQty);
+  const n = (await makeItemsPieces_(db, todo, at)).filter(r => r.claimed).length;
   if (n) await maybeCompleteManufacture_(db, orderId, at);
   return n;
 }
@@ -9843,7 +10040,8 @@ export async function planTransferCatchUp(db, itemIds = null, pick = null) {
                AND m.kind = 'consume' AND m.voidedAt IS NULL)) ELSE 0 END)
      ORDER BY useDate, i.id`).all();
   const want = itemIds ? new Set(itemIds.map(Number)) : null;
-  const orgQr = new Map();
+  const orgQr = new Map(), lk = priceLookups();   // lk: what the lines share, read once
+  await preloadGraphics_(db, rows.flatMap(r => (tryParse_(r.fixedTransfersJson, []) || []).map(f => f && f.graphicId)), lk);
   const cands = [];
   for (const r of rows) {
     if (want && !want.has(Number(r.itemId))) continue;
@@ -9853,13 +10051,13 @@ export async function planTransferCatchUp(db, itemIds = null, pick = null) {
       locs = Array.isArray(cfg.locations) ? cfg.locations : []; source = "order";
       if (r.hasProduct) {
         const saved = new Set(locs.filter(l => l && l.kind === "transfer").map(l => Number(l.transferId)));
-        added = (await fixedTransferEntries_(db, r.orgId, r)).filter(f => Number(f.transferId) && !saved.has(Number(f.transferId)));
+        added = (await fixedTransferEntries_(db, r.orgId, r, lk)).filter(f => Number(f.transferId) && !saved.has(Number(f.transferId)));
       }
     }
     else if (r.hasProduct) {
       if (!orgQr.has(r.orgId)) { const t = await getTierPrices(db, r.orgId); orgQr.set(r.orgId, { transferId: t.reorderQrTransferId, graphicId: t.reorderQrGraphicId }); }
-      const qr = await reorderQrEntry_(db, r.orgId, r.reorderQr, orgQr.get(r.orgId));
-      locs = [...(qr ? [qr] : []), ...await fixedTransferEntries_(db, r.orgId, r)];
+      const qr = await reorderQrEntry_(db, r.orgId, r.reorderQr, orgQr.get(r.orgId), lk);
+      locs = [...(qr ? [qr] : []), ...await fixedTransferEntries_(db, r.orgId, r, lk)];
       source = "product";
     } else continue;
     const isT = (l) => l && l.kind === "transfer" && Number(l.transferId);
@@ -11136,9 +11334,8 @@ async function transfersInHand_(db, rows) {
   const ids = rows.map(x => Number(x.r.itemId));
   const used = new Set(), stock = new Map();
   try {
-    for (let i = 0; i < ids.length; i += 90) {
-      const chunk = ids.slice(i, i + 90);
-      const { results } = await db.prepare(`SELECT DISTINCT itemId FROM transfer_movements WHERE kind='consume' AND voidedAt IS NULL AND itemId IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).all();
+    if (ids.length) {
+      const { results } = await db.prepare("SELECT DISTINCT itemId FROM transfer_movements WHERE kind='consume' AND voidedAt IS NULL AND itemId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all();
       for (const m of results) used.add(Number(m.itemId));
     }
     const { results } = await db.prepare("SELECT id, name, quantity FROM transfers").all();
@@ -11575,7 +11772,7 @@ async function capacityEmbroideryMachine_(db) {
 // "<orderId>#<itemId>:<type>", and its second and later jobs carry skipHandling so the per-piece handling is counted
 // once). A printed type already marked made on an embroidered line (decMadeAt; DTF: transfersAppliedAt) is done.
 // cleared = the order is cleared for work (workCleared); unpaid orders are included unless includeUnpaid is false.
-export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true } = {}) {
+export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true, lookups = null, alsoOrgs = [] } = {}) {
   const fs = await fromStockLine_(db), dg = await digitalLine_(db), cleared = await workClearedSql_(db), og = await ownGarmentSql_(db);
   let results;
   try {
@@ -11601,9 +11798,9 @@ export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true }
   }
   if (!lines.length) return [];
   const stitches = await capacityStitchCounts_(db, lines.filter(x => x.types.includes("embroidery")).map(x => Number(x.r.itemId)));
-  const avgBy = {};
-  for (const org of new Set(lines.map(x => x.r.orgId))) avgBy[org] = await avgRunMinutesByProduct_(db, org);
-  const machine = await capacityEmbroideryMachine_(db);
+  // `lookups`, `alsoOrgs`: the request's own look-ups, and shops it will ask about next (getShipEstimateInputs).
+  const avgBy = await lookedRunMinutes_(db, [...new Set([...lines.map(x => x.r.orgId), ...alsoOrgs])], lookups);
+  const machine = await looked_(lookups, "embroideryMachine", () => capacityEmbroideryMachine_(db));
   const jobs = [];
   for (const { r, left, types } of lines) {
     const todo = types.filter(t => t === "embroidery" || !(types.includes("embroidery") && (t === "dtf" ? r.transfersAppliedAt : r.decMadeAt)));
@@ -11632,29 +11829,63 @@ export async function getCapacityJobs(db, { orgId = null, includeUnpaid = true }
 // insertOrder's fillFromStock fills) needs no blanks and no work. opts.excludeOrderId: an order being edited, whose
 // own set-aside pieces and blank needs count as free (it is the order being looked at).
 export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
+  const asked = opts && opts.lookups instanceof Map ? "shipInputs\u0001" + JSON.stringify([orgId, String(opts.excludeOrderId || ""), items]) : "";
+  if (!asked) return shipEstimateInputs_(db, orgId, items, opts);
+  // The same cart asked about twice in one request (its delivery date, then the large order discount) is worked out once.
+  if (opts.buysOnly) return opts.lookups.has(asked) ? opts.lookups.get(asked) : shipEstimateInputs_(db, orgId, items, opts);
+  return looked_(opts.lookups, asked, () => shipEstimateInputs_(db, orgId, items, opts));
+}
+async function shipEstimateInputs_(db, orgId, items, opts) {
   const list = (Array.isArray(items) ? items : []).slice(0, 100);
-  const lk = priceLookups(), cartJobs = [], blankLines = [];
+  // opts.lookups: the request's own (priceLookups), so the shop's catalog isn't read again. opts.buysOnly: only what must be
+  // bought (the large order discount) — the run times, stitches and machine the plan needs aren't read.
+  const lk = opts && opts.lookups instanceof Map ? opts.lookups : priceLookups(), buysOnly = !!(opts && opts.buysOnly), cartJobs = [], blankLines = [];
   let designCounts = null, stitchesBy = null, avg = null, machine = null, needsBlanks = false;
   const excludeOrderId = String((opts && opts.excludeOrderId) || "");
   let known = 0;   // lines of a product the shop sells and ships (nothing to plan without one)
   const shelfTaken = new Map();   // pieces of one stock entry this cart has already counted
-  const fromShelf_ = async (row, productId, size, cfg, qty) => {
+  // The finished stock entry a line would be filled from: { k, productId, sz, variant, flat }, or null.
+  const shelfEntry_ = (row, productId, size, cfg) => {
+    const combo = stockVariantForLine_(row, { personalized: false, config: cfg });
+    const flat = row.pricingMode === "flat", sz = stockSize_(row.pricingMode, size);
+    return combo && (flat || sz) ? { k: JSON.stringify([productId, sz, combo.key]), productId, sz, variant: combo.key, flat } : null;
+  };
+  const sizeOf_ = (it, cfg) => String((it && it.size) || (cfg && cfg.size) || "");
+  const pickedDesigns_ = (cfg) => cfg && Array.isArray(cfg.locations) ? cfg.locations.filter(l => l && l.kind === "embroidery" && Number.isInteger(Number(l.designId)) && Number(l.designId) > 0).map(l => Number(l.designId)).slice(0, 20) : [];
+  const designStitches = new Map();   // design id → its newest version's stitches
+  const cfgOf_ = (it) => it.config && typeof it.config === "object" && !Array.isArray(it.config) ? it.config : null;
+  // What each entry the cart could use has free, all read at once: on the shelf less what other orders set aside.
+  let shelf = null;
+  const readShelf_ = async () => {
+    const free = new Map();
     try {
-      if (!(await hasFromStockColumn_(db))) return false;
-      const combo = stockVariantForLine_(row, { personalized: false, config: cfg });
-      if (!combo) return false;
-      const flat = row.pricingMode === "flat", sz = stockSize_(row.pricingMode, size);
-      if (!flat && !sz) return false;
-      const r = await db.prepare(`SELECT COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0)
+      if (!(await hasFromStockColumn_(db))) return free;
+      const want = new Map();
+      for (const it of list) {
+        const row = it && typeof it.productId === "string" && it.productId ? await publishedProductRow_(db, orgId, it.productId, lk) : null;
+        const e = row ? shelfEntry_(row, it.productId, sizeOf_(it, cfgOf_(it)), cfgOf_(it)) : null;
+        if (e) want.set(e.k, e);
+      }
+      if (!want.size) return free;
+      const { results } = await db.prepare(`WITH w AS (SELECT json_extract(value, '$.k') AS k, json_extract(value, '$.productId') AS productId, json_extract(value, '$.sz') AS size,
+            json_extract(value, '$.variant') AS variant, json_extract(value, '$.flat') AS flat FROM json_each(?2))
+          SELECT w.k, COALESCE((SELECT quantity FROM ready_to_ship r WHERE r.orgId = ?1 AND r.productId = w.productId AND r.size = w.size AND r.variant = w.variant), 0)
           - COALESCE((SELECT SUM(x.qty - COALESCE(x.manufacturedQty, 0)) FROM order_items x JOIN orders xo ON xo.orderId = x.orderId
-             WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND x.orgId = ? AND x.productId = ?
-               ${flat ? "" : "AND x.size = ?"} AND x.stockVariant = ? AND x.orderId <> ?), 0) AS free`)
-        .bind(orgId, productId, sz, combo.key, orgId, productId, ...(flat ? [] : [sz]), combo.key, excludeOrderId).first();
-      const k = JSON.stringify([productId, sz, combo.key]), taken = shelfTaken.get(k) || 0;
-      if ((Number(r && r.free) || 0) - taken < qty) return false;
-      shelfTaken.set(k, taken + qty);
-      return true;
-    } catch (e) { return false; }   // older database: no finished stock to count
+             WHERE x.fromStock = 1 AND x.cancelDate IS NULL AND xo.voidedAt IS NULL AND x.orgId = ?1 AND x.productId = w.productId
+               AND (w.flat = 1 OR x.size = w.size) AND x.stockVariant = w.variant AND x.orderId <> ?3), 0) AS free FROM w`)
+        .bind(orgId, JSON.stringify([...want.values()]), excludeOrderId).all();
+      for (const r of results || []) free.set(r.k, Number(r.free) || 0);
+    } catch (e) { free.clear(); }   // older database: no finished stock to count
+    return free;
+  };
+  const fromShelf_ = async (row, productId, size, cfg, qty) => {
+    if (!shelf) shelf = await readShelf_();
+    const e = shelfEntry_(row, productId, size, cfg);
+    if (!e || !shelf.has(e.k)) return false;
+    const taken = shelfTaken.get(e.k) || 0;
+    if (shelf.get(e.k) - taken < qty) return false;
+    shelfTaken.set(e.k, taken + qty);
+    return true;
   };
   for (const it of list) {
     const productId = it && typeof it.productId === "string" ? it.productId : "";
@@ -11663,7 +11894,7 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
     const row = await publishedProductRow_(db, orgId, productId, lk);
     if (!row || Number(row.digital)) continue;
     known++;
-    if (!designCounts) {
+    if (!designCounts && !buysOnly) {
       designCounts = new Map(); stitchesBy = new Map();
       try {
         for (const r of (await db.prepare(
@@ -11672,33 +11903,36 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
           designCounts.set(r.productId, Number(r.n) || 0); stitchesBy.set(r.productId, Number(r.stitches) || 0);
         }
       } catch (e) { /* older database: no counts */ }
-      avg = await avgRunMinutesByProduct_(db, orgId);
-      machine = await capacityEmbroideryMachine_(db);
+      avg = (await lookedRunMinutes_(db, [orgId], lk))[orgId] || {};
+      machine = await looked_(lk, "embroideryMachine", () => capacityEmbroideryMachine_(db));
+      // The stitches of the designs the lines picked and of the products' own designs, read at once.
+      const ids = new Set();
+      for (const x of list) {
+        for (const id of pickedDesigns_(x && cfgOf_(x))) ids.add(id);
+        const p = x && typeof x.productId === "string" && x.productId ? await publishedProductRow_(db, orgId, x.productId, lk) : null;
+        if (p && p.designId != null) ids.add(Number(p.designId));
+      }
+      if (ids.size) try {
+        for (const r of (await db.prepare(`SELECT d.value AS id, (SELECT dv.stitchCount FROM design_versions dv WHERE dv.designId = d.value ORDER BY dv.uploadedAt DESC, dv.id DESC LIMIT 1) AS s
+          FROM json_each(?) d`).bind(JSON.stringify([...ids])).all()).results || []) designStitches.set(Number(r.id), Number(r.s) || 0);
+      } catch (e) { /* older database */ }
     }
-    const cfg = it.config && typeof it.config === "object" && !Array.isArray(it.config) ? it.config : null;
-    const product = { decorationType: row.decorationType || "", designId: row.designId == null ? null : Number(row.designId),
+    const cfg = cfgOf_(it);
+    const product = buysOnly ? null : { decorationType: row.decorationType || "", designId: row.designId == null ? null : Number(row.designId),
       designCount: designCounts.get(productId) || 0, noDesignNeeded: !!Number(row.noDesignNeeded), digital: false,
       fixedTransfers: tryParse_(row.fixedTransfersJson, []) || [] };
-    const types = lineDecorations_({ config: cfg }, product);
+    const types = buysOnly ? [] : lineDecorations_({ config: cfg }, product);
     // Filled from the shelf: nothing to buy and nothing to make.
-    if (await fromShelf_(row, productId, String((it && it.size) || (cfg && cfg.size) || ""), cfg, qty)) continue;
+    if (await fromShelf_(row, productId, sizeOf_(it, cfg), cfg, qty)) continue;
     // Its blanks count whether or not it's decorated (a plain blank still has to be bought).
-    if (!Number(row.noBlankNeeded)) blankLines.push({ productId, qty, size: String((it && it.size) || (cfg && cfg.size) || ""), color: cfg && cfg.garmentColor ? String(cfg.garmentColor) : "" });
+    if (!Number(row.noBlankNeeded)) blankLines.push({ productId, qty, size: sizeOf_(it, cfg), color: cfg && cfg.garmentColor ? String(cfg.garmentColor) : "" });
     if (!types.length) continue;
     let stitchCount = 0;
     if (types.includes("embroidery")) {
       stitchCount = stitchesBy.get(productId) || 0;
       // The customer's embroidery picks (configurable products) are hoopings on top of the product's own designs.
-      const picked = cfg && Array.isArray(cfg.locations) ? cfg.locations.filter(l => l && l.kind === "embroidery" && Number.isInteger(Number(l.designId)) && Number(l.designId) > 0).map(l => Number(l.designId)).slice(0, 20) : [];
-      if (picked.length) try {
-        const r = await db.prepare(`SELECT SUM(COALESCE((SELECT dv.stitchCount FROM design_versions dv WHERE dv.designId = d.value ORDER BY dv.uploadedAt DESC, dv.id DESC LIMIT 1), 0)) AS s
-          FROM json_each(?) d`).bind(JSON.stringify(picked)).first();
-        stitchCount += Number(r && r.s) || 0;
-      } catch (e) { /* older database */ }
-      if (!stitchCount && row.designId != null && !designCounts.get(productId)) try {
-        const r = await db.prepare("SELECT stitchCount FROM design_versions WHERE designId = ? ORDER BY uploadedAt DESC, id DESC LIMIT 1").bind(Number(row.designId)).first();
-        stitchCount = Number(r && r.stitchCount) || 0;
-      } catch (e) { /* older database */ }
+      for (const id of pickedDesigns_(cfg)) stitchCount += designStitches.get(id) || 0;
+      if (!stitchCount && row.designId != null && !designCounts.get(productId)) stitchCount = designStitches.get(Number(row.designId)) || 0;
     }
     const n = cartJobs.length + 1, a = avg[productId];
     types.forEach((type, k) => cartJobs.push({
@@ -11714,6 +11948,7 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
   // buys: what the order would have to buy, by vendor — [{vendor, known, qty, cents}] (migrations/0132's large order
   // discount, largeOrderQualifies). vendor "" with known false is a line with no linked blank or a blank with no vendor.
   const blankLeads = [], buyAt = new Map();
+  let vendors = null;   // read when first needed
   const addBuy = (vendor, known, qty, cents) => {
     const k = known ? vendor.toLowerCase() : "\u0001" + vendor.toLowerCase();
     const b = buyAt.get(k) || { vendor, known, qty: 0, cents: 0 };
@@ -11721,14 +11956,21 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
   };
   if (blankLines.length) {
     try {
-      const { results: links } = await db.prepare("SELECT productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ?").bind(orgId).all();
+      // Each linked blank with its vendor and its size's stock and price (bs.*: an older database has fewer columns).
+      const { results: links } = await db.prepare(`SELECT l.productId, l.productColor, l.productSize, l.blankId AS linkId, COALESCE(l.blankColor, '') AS linkColor, COALESCE(l.blankSize, '') AS linkSize,
+          b.vendor AS blankVendor, bs.* FROM product_blank_links l LEFT JOIN blanks b ON b.id = l.blankId
+          LEFT JOIN blank_sizes bs ON bs.blankId = l.blankId AND bs.color = COALESCE(l.blankColor, '') AND bs.size = COALESCE(l.blankSize, '')
+          WHERE l.orgId = ? AND l.productId IN (SELECT value FROM json_each(?))`)
+        .bind(orgId, JSON.stringify([...new Set(blankLines.map(ln => ln.productId))])).all();
       const linkAt = new Map((links || []).map(l => [[l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
-      const want = new Map();
+      const want = new Map(), sizeAt = new Map(), vendorName = new Map();   // …the blank's size row, and its vendor's name
       for (const ln of blankLines) {
         // An unsized product's line says "OSFA"; its link may have been saved with no size.
         const link = ln.size ? (linkAt.get([ln.productId, ln.color, ln.size].join("\u0001")) || (ln.size === "OSFA" ? linkAt.get([ln.productId, ln.color, ""].join("\u0001")) : null)) : null;
         if (!link) { needsBlanks = true; blankLeads.push(null); addBuy("", false, ln.qty, 0); continue; }
-        const key = [Number(link.blankId), link.blankColor || "", link.blankSize || ""].join("\u0001");
+        const key = [Number(link.linkId), link.linkColor, link.linkSize].join("\u0001");
+        if (link.blankId != null) sizeAt.set(key, link);
+        vendorName.set(Number(link.linkId), link.blankVendor);
         want.set(key, (want.get(key) || 0) + ln.qty);
       }
       if (want.size) {
@@ -11747,22 +11989,18 @@ export async function getShipEstimateInputs(db, orgId, items, opts = {}) {
              AND o.orderId <> ?
            GROUP BY 1, 2, 3`).bind(blankIds, excludeOrderId).all();
         const usedAt = new Map((used || []).map(r => [[Number(r.blankId), r.blankColor || "", r.blankSize || ""].join("\u0001"), Number(r.n) || 0]));
-        let vendors = null;
         const leadOf = new Map(), vendorOf = new Map();   // blankId → its vendor's shipping time (or null), its vendor
         for (const [key, qty] of want) {
-          const [blankId, color, size] = key.split("\u0001");
-          let sz = null;
-          try { sz = await db.prepare("SELECT quantity, vendorPriceCents, purchasePriceCents FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(Number(blankId), color, size).first(); }
-          catch (e) { sz = await db.prepare("SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?").bind(Number(blankId), color, size).first(); }
+          const blankId = key.split("\u0001")[0];
+          const sz = sizeAt.get(key) || null;
           const free = (sz ? Number(sz.quantity) || 0 : 0) - (usedAt.get(key) || 0);
           if (free >= qty) continue;
           needsBlanks = true;
           if (!leadOf.has(blankId)) {
             let lead = null, v = null;
             try {
-              const b = await db.prepare("SELECT vendor FROM blanks WHERE id = ?").bind(Number(blankId)).first();
-              if (!vendors) vendors = await listVendors(db);
-              v = b ? findVendor_(vendors, b.vendor) : null;
+              if (!vendors) vendors = await listVendors(db, { lookups: lk });
+              v = findVendor_(vendors, vendorName.get(Number(blankId)));
               lead = v && v.leadDays != null ? v.leadDays : null;
             } catch (e) { /* older database: the default */ }
             leadOf.set(blankId, lead); vendorOf.set(blankId, v);
@@ -12120,9 +12358,9 @@ function vendorView_(r) {
     leadDays: r.leadDays == null ? null : Number(r.leadDays) };
 }
 // The list, by name. withUse: how many records name each vendor ({blanks: 3, expenses: 1, …}) for Manage vendors.
-export async function listVendors(db, { withUse = false } = {}) {
+export async function listVendors(db, { withUse = false, lookups = null } = {}) {   // lookups (priceLookups): read once for the request
   let rows = [];
-  try { rows = (await db.prepare("SELECT * FROM vendors ORDER BY name COLLATE NOCASE").all()).results || []; }
+  try { rows = await looked_(lookups, "vendors", async () => (await db.prepare("SELECT * FROM vendors ORDER BY name COLLATE NOCASE").all()).results || []); }
   catch (e) { return []; }   // before migrations/0084
   const out = rows.map(vendorView_);
   if (withUse) {
@@ -13023,6 +13261,7 @@ export async function importProductsCsv(db, orgId, rawRows, opts = {}) {
 // in this system), and its files were delivered by the store, so no download link is ever sent (digital.js).
 export const ORDER_IMPORT_SOURCES = { etsy: "Etsy", shopify: "Shopify", csv: "CSV" };
 const ORDER_IMPORT_MAX_LINES_ = 100;
+const ORDER_IMPORT_QUERIES_ = 32;   // what writing one order may take (importOrdersCsv)
 
 // Which store's export these columns are (lower-case header names): "etsy", "shopify", "csv", or "" for none of them.
 export function orderImportFormat(headers) {
@@ -13137,7 +13376,7 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
   const importTz = await termsZone_(db).catch(() => "");   // a date with no time is stored for the business's day (dayStamp_)
   const org = orgId.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase() || "ORD";
   const out = [];
-  let created = 0, skipped = 0;
+  let created = 0, skipped = 0, left = 0;   // left: orders not looked at, for another request
   for (let i = 0; i < list.length; i++) {
     const u = list[i] || {};
     const raw = (Array.isArray(u.lines) ? u.lines : []).slice(0, ORDER_IMPORT_MAX_LINES_ + 1).map(importRow_);
@@ -13230,6 +13469,9 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
     if (had) { res.problems.push(`Already imported (order ${had.orderId})`); skipped++; continue; }
     res.action = "create";
     if (dryRun) { created++; continue; }
+    // One order takes about 20 to 30 queries to write, and a request only gets so many (runDatabase): after the first,
+    // stop while there is still room for the one being written. The rest are the caller's to send again.
+    if (created && typeof db.queriesLeft === "function" && db.queriesLeft() < ORDER_IMPORT_QUERIES_) { out.pop(); left = list.length - i; break; }
 
     const orderId = `${org}-${format === "csv" ? "IMP" : format.toUpperCase()}-${orderNo.replace(/[^A-Za-z0-9]/g, "").slice(0, 24) || "X"}-${crypto.randomUUID().replace(/-/g, "").slice(0, 4).toUpperCase()}`;
     const order = {
@@ -13266,7 +13508,7 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
       res.problems.push(`Order ${orderNo} was imported as ${orderId}, but it stopped at the ${step} step (${String((e && e.message) || e).slice(0, 200)}) — finish it on the order.`);
     }
   }
-  return { dryRun, results: out, created, updated: 0, skipped };
+  return { dryRun, results: out, created, updated: 0, skipped, ...(left ? { left } : {}) };
 }
 
 // The store an order was imported from ('' for one made here), for digital.js.
@@ -13344,12 +13586,13 @@ export async function getOpenOrderStages(db) {
 // These orders in full (as loadOrders_ gives them), in no set order; ids not found are left out. One search
 // and one read of each child table for the whole list, however many there are. opts.orgId: only that shop's
 // (the Orders page redrawing the rows an action changed, getOrdersByIds in orders.js) — another shop's are left out.
+// opts.brief: without what only the admin's screens show (as getOrderById's brief).
 export async function getOrdersByIds(db, orderIds, opts = {}) {
   const ids = [...new Set((orderIds || []).map(String))];
   if (!ids.length) return [];
   const where = ["o.orderId IN (SELECT value FROM json_each(?))"], binds = [JSON.stringify(ids)];
   if (opts.orgId != null) { where.push("o.orgId = ?"); binds.push(String(opts.orgId)); }
-  return loadOrders_(db, where.join(" AND "), binds, "o.placedAt ASC");
+  return loadOrders_(db, where.join(" AND "), binds, "o.placedAt ASC", 0, !!opts.brief);
 }
 
 // How many active lines with typed-in (free-form) personalization — or the customer's own design to
@@ -13393,7 +13636,7 @@ export function byId_() { return Object.create(null); }
 // which keeps the bound value well under D1's size limit for one string.
 // `limit`: at most that many, the first in `orderBy` (no more than ORDER_ID_LIST_MAX).
 const ORDER_ID_LIST_MAX = 5000;
-async function loadOrders_(db, where, binds, orderBy, limit) {
+async function loadOrders_(db, where, binds, orderBy, limit, brief = false) {
   const stage = await stageSql_(db);
   const lim = Number.isInteger(limit) && limit > 0 ? limit : 0;
   const { results: orderRows } = await db.prepare(
@@ -13411,16 +13654,16 @@ async function loadOrders_(db, where, binds, orderBy, limit) {
   // lines, so they follow, together too.)
   const [nb, dg, terms, lb] = await Promise.all([noBlankLine_(db), digitalLine_(db), getTerms(db), lineBlankSql_(db)]);
   const [missing, { results: itemRows }, { results: paymentRows }, { results: labelRows }, shipmentsByOrder, invoices, estimates, discountCodes] = await Promise.all([
-    orderDesignsMissingBy_(db, sub, binds),
+    brief ? {} : orderDesignsMissingBy_(db, sub, binds),
     db.prepare(`SELECT oi.*, ${nb("oi")} AS noBlank, ${dg("oi")} AS digital${lb.order("oi")} FROM order_items oi WHERE oi.orderId IN (${sub}) ORDER BY oi.id`).bind(...binds).all(),
     db.prepare(`SELECT * FROM order_payments WHERE orderId IN (${sub}) ORDER BY receivedAt ASC`).bind(...binds).all(),
     db.prepare(`SELECT * FROM shipping_labels WHERE orderId IN (${sub}) ORDER BY purchasedAt ASC`).bind(...binds).all(),
     // Blank (garment) shipments per order (migrations/0039) — the Blank Shipped cell links them and the edit modal
     // loads them. Scoped by the SAME order subquery, so a large Orders page can't hit D1's bound-parameter cap. A
     // pre-migration DB yields {} internally.
-    blankShipmentsByOrder_(db, { sub, binds }),
+    brief ? {} : blankShipmentsByOrder_(db, { sub, binds }),
     invoicesByOrder_(db, sub, binds),   // the invoice link emailed for it, if any (0053)
-    estimatesByOrder_(db, sub, binds),  // the quote it was made from, if any (0109)
+    brief ? {} : estimatesByOrder_(db, sub, binds),  // the quote it was made from, if any (0109)
     discountCodeDetailsByOrder_(db, sub, binds),  // the discount codes it used, if any (0115, several since 0120)
   ]);
   for (const r of orderRows) r.orderDesignsMissing = missing[r.orderId] || 0;
@@ -13443,7 +13686,7 @@ async function loadOrders_(db, where, binds, orderBy, limit) {
 
   // Restricted brands it has a large number of, and whether the supplier approved the logo (migrations/0075); and
   // what the catalog has changed since each line was placed. Either failing only leaves its part out.
-  const [reviews, drift] = await Promise.all([
+  const [reviews, drift] = brief ? [new Map(), new Map()] : await Promise.all([
     Promise.resolve().then(async () => brandReviewsForLines_(await brandContext_(db, itemRows), itemRows))
       .catch(e => { console.error("brand review check failed:", e); return new Map(); }),
     Promise.resolve().then(() => catalogDriftForLines_(db, itemRows))
@@ -13465,20 +13708,23 @@ async function loadOrders_(db, where, binds, orderBy, limit) {
   });
 }
 
-export async function getOrderById(db, orderId) {
+// `brief`: the order, its lines, payments, codes and terms — all the emails and the answer to a customer read — without
+// what only the admin's screens show (labels, blank shipments, the sent invoice, the quote, brand and catalog checks).
+export async function getOrderById(db, orderId, { brief = false } = {}) {
   const stage = await stageSql_(db);
   const row = await db.prepare(`SELECT o.*, ${stage.approval} AS needsDesignApproval, ${stage.digitizing} AS needsDigitizing FROM orders o WHERE o.orderId=?`).bind(orderId).first();
   if (!row) return null;
   // The order's parts, asked for together (as loadOrders_ does).
   const [nb, dg, terms, lb] = await Promise.all([noBlankLine_(db), digitalLine_(db), getTerms(db), lineBlankSql_(db)]);
-  const [missing, { results: itemRows }, { results: paymentRows }, { results: labelRows }, blankShipments, invoices, discountCodes] = await Promise.all([
-    orderDesignsMissingBy_(db, "?", [orderId]),
+  const [missing, { results: itemRows }, { results: paymentRows }, { results: labelRows }, blankShipments, invoices, discountCodes, estimate] = await Promise.all([
+    brief ? {} : orderDesignsMissingBy_(db, "?", [orderId]),
     db.prepare(`SELECT oi.*, ${nb("oi")} AS noBlank, ${dg("oi")} AS digital${lb.order("oi")} FROM order_items oi WHERE oi.orderId=? ORDER BY oi.id`).bind(orderId).all(),
     db.prepare("SELECT * FROM order_payments WHERE orderId=? ORDER BY receivedAt ASC").bind(orderId).all(),
-    db.prepare("SELECT * FROM shipping_labels WHERE orderId=? ORDER BY purchasedAt ASC").bind(orderId).all(),
-    Promise.resolve().then(() => getBlankShipmentsForOrder(db, orderId)).catch(() => []),
-    invoicesByOrder_(db, "?", [orderId]),
+    brief ? { results: [] } : db.prepare("SELECT * FROM shipping_labels WHERE orderId=? ORDER BY purchasedAt ASC").bind(orderId).all(),
+    brief ? [] : Promise.resolve().then(() => getBlankShipmentsForOrder(db, orderId)).catch(() => []),
+    brief ? {} : invoicesByOrder_(db, "?", [orderId]),
     discountCodeDetailsByOrder_(db, "?", [orderId]),
+    brief ? null : estimateOfOrder_(db, orderId).catch(() => null),
   ]);
   row.orderDesignsMissing = missing[orderId] || 0;
   const order = parseOrder_(row, itemRows.map(parseItem_), paymentRows.map(parsePayment_), labelRows.map(parseLabel_));
@@ -13488,13 +13734,14 @@ export async function getOrderById(db, orderId) {
   order.discountCodes = order.discountCodeDetails.map(d => d.code);   // the discount codes it used (migrations/0115, several since 0120)
   order.discountCode = order.discountCodes.join(", ");   // …joined for older callers, "" = none
   if (order.net30) order.termsDueDate = net30DueDate_(order, terms, null, await termsZone_(db));   // with the saved terms (migrations/0121), on the business's calendar
+  if (brief) return order;
   // The customer's own garments counted in (migrations/0121): each such line's live check-in rows.
   if (order.ownGarments.lines) {
     const byItem = await garmentCheckinsByItem_(db, orderId);
     for (const it of order.items) if (it.customerOwned) it.checkins = byItem.get(Number(it.id)) || [];
   }
   // The quote it was made from (migrations/0109): { id, number } or null.
-  order.estimate = await estimateOfOrder_(db, orderId).catch(() => null);
+  order.estimate = estimate;
   const settled = row.manufacturedAt || row.completedAt || row.voidedAt;
   [order.brandReview, order.catalogDrift] = await Promise.all([
     Promise.resolve().then(async () => brandReviewsForLines_(await brandContext_(db, itemRows), itemRows).get(orderId) || []).catch(() => []),
@@ -13563,17 +13810,19 @@ export async function findOrCreateCustomerForOrder_(db, { name, contact, phone, 
     // Written so idx_customers_email (email <> '' AND mergedIntoId IS NULL) answers it. With no live customer,
     // a duplicate that had this email and was merged away sends the order to the customer it was merged into —
     // otherwise that person's next order would bring the duplicate straight back.
-    const find = async () => await db.prepare("SELECT id FROM customers WHERE email = ? AND email <> '' AND mergedIntoId IS NULL").bind(email).first()
-      || await db.prepare(`SELECT t.id FROM customers m JOIN customers t ON t.id = m.mergedIntoId
-          WHERE m.email = ? AND m.mergedIntoId IS NOT NULL AND t.mergedIntoId IS NULL ORDER BY m.id DESC LIMIT 1`).bind(email).first();
+    const find = async () => {
+      const r = await db.prepare(`SELECT COALESCE((SELECT id FROM customers WHERE email = ?1 AND email <> '' AND mergedIntoId IS NULL),
+          (SELECT t.id FROM customers m JOIN customers t ON t.id = m.mergedIntoId
+            WHERE m.email = ?1 AND m.mergedIntoId IS NOT NULL AND t.mergedIntoId IS NULL ORDER BY m.id DESC LIMIT 1)) AS id`).bind(email).first();
+      return r && r.id != null ? r : null;
+    };
     let row = await find();
     if (!row && !findOnly) {
       const now = new Date().toISOString();
       // OR IGNORE: two orders placed at once with a new email make one customer, and both find it.
-      await db.prepare("INSERT OR IGNORE INTO customers (name, email, phone, addressJson, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)")
+      row = await db.prepare("INSERT OR IGNORE INTO customers (name, email, phone, addressJson, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
         .bind(String(name == null ? "" : name).trim().slice(0, 200), email, String(phone == null ? "" : phone).trim().slice(0, 50),
-          customerAddressJson_(address), now, now).run();
-      row = await find();
+          customerAddressJson_(address), now, now).first() || await find();
     }
     return row && customerId_(row.id);
   } catch (e) { if (noCustomersYet_(e)) return null; throw e; }
@@ -14804,6 +15053,13 @@ async function discountCodeRow_(db, { code, id, email }) {
                             (SELECT count(*) FROM discount_code_uses u WHERE u.codeId = c.id AND u.releasedAt IS NULL AND ${DISCOUNT_PERSON_SQL_} = ?) AS usedByEmail_
                        FROM discount_codes c WHERE ${id ? "c.id = ?" : "c.code = ?"}`).bind(discountPerson_(email), id || code).first();
 }
+// Several codes' rows in one read: Map code → row.
+async function discountCodeRows_(db, { codes, email }) {
+  const { results } = await db.prepare(`SELECT c.*, ${DISCOUNT_USED_SQL_} AS used_,
+                            (SELECT count(*) FROM discount_code_uses u WHERE u.codeId = c.id AND u.releasedAt IS NULL AND ${DISCOUNT_PERSON_SQL_} = ?) AS usedByEmail_
+                       FROM discount_codes c WHERE c.code IN (SELECT value FROM json_each(?))`).bind(discountPerson_(email), JSON.stringify(codes)).all();
+  return new Map((results || []).map(r => [r.code, r]));
+}
 const discountCodeList_ = (codes) => [...new Set((Array.isArray(codes) ? codes : []).map(normalizeDiscountCode_).filter(Boolean))];
 
 // Is this code good for this cart, in this shop, for this email (trimmed, lower-case; "" = not typed yet)?
@@ -14823,15 +15079,15 @@ export async function checkDiscountCode(db, { code, orgId, email, subtotal, ship
   if (discountCodeList_(others).includes(c)) return { ok: false, reason: DISCOUNT_SAME_CODE_ };
   if (other.length && !(await getDiscountRules(db)).multiple) return { ok: false, reason: DISCOUNT_ONE_CODE_ };
   const subtotalCents = toCents(subtotal), shippingCents = Math.max(0, toCents(shipping || 0));
-  let row;
-  try { row = await discountCodeRow_(db, { code: c, email: em }); }
+  let row, all;
+  try { all = await discountCodeRows_(db, { codes: [c, ...other], email: em }); row = all.get(c) || null; }
   catch (e) { if (noDiscountCodesYet_(e)) return { ok: false, reason: DISCOUNT_CODE_INVALID_EMAIL_, notReady: true }; throw e; }
   const reason = discountRefusal_(row, { orgId, email: em, today, subtotalCents });
   if (reason) return { ok: false, reason };
   // The ones already applied, as far as they still stand (one that no longer works is left out of the total).
   const rows = [];
   for (const o of other) {
-    const r = await discountCodeRow_(db, { code: o, email: em });
+    const r = all.get(o);
     if (r && !discountRefusal_(r, { orgId, email: em, today, subtotalCents })) rows.push(r);
   }
   rows.push(row);
@@ -14859,11 +15115,16 @@ export async function planDiscountCodes(db, { codes, goodsCents, shippingCents =
   if (!list.length) return { ok: true, uses: [], combined: combineDiscounts_([], { goodsCents, shippingCents }), note: "", shippingOffCents: 0, goodsOffCents: 0 };
   if (list.length > DISCOUNT_CODES_PER_ORDER_MAX) return { ok: false, reason: `At most ${DISCOUNT_CODES_PER_ORDER_MAX} discount codes can be used on an order.` };
   const em = normalizeCustomerEmail_(email);
-  const rows = [];
+  // Each code checked in turn, as checkDiscountCode checks it with the ones before it applied.
+  let found;
+  try { found = await discountCodeRows_(db, { codes: list, email: em }); }
+  catch (e) { if (noDiscountCodesYet_(e)) return { ok: false, reason: DISCOUNT_CODE_INVALID_EMAIL_, code: list[0] }; throw e; }
+  const rows = [], subtotalCents = Math.round(Number(minGoodsCents != null ? minGoodsCents : goodsCents) || 0);
   for (const [i, code] of list.entries()) {
-    const chk = await checkDiscountCode(db, { code, orgId, email: em, subtotal: fromCents(minGoodsCents != null ? minGoodsCents : goodsCents), shipping: fromCents(shippingCents), today, others: list.slice(0, i) });
-    if (!chk.ok) return { ok: false, reason: chk.reason, code };
-    rows.push(await discountCodeRow_(db, { code, email: em }));
+    if (i && !(await getDiscountRules(db)).multiple) return { ok: false, reason: DISCOUNT_ONE_CODE_, code };
+    const row = found.get(code) || null, reason = discountRefusal_(row, { orgId, email: em, today, subtotalCents });
+    if (reason) return { ok: false, reason, code };
+    rows.push(row);
   }
   const combined = combineDiscounts_(rows, { goodsCents, shippingCents });
   return { ok: true, combined, goodsOffCents: combined.goodsOffCents, shippingOffCents: combined.shippingOffCents,
@@ -14926,7 +15187,8 @@ export async function claimDiscountCodes(db, { orderId, email, uses, now = new D
     }
     if (!r.already) took.push(Number(u.codeId));
   }
-  return { ok: true };
+  // already: every one of them was this order's before this call.
+  return { ok: true, ...(!took.length && Array.isArray(uses) && uses.length ? { already: true } : {}) };
 }
 // Gives one code's use of an order back.
 async function releaseDiscountCodeUseFor_(db, orderId, codeId, now) {
@@ -15012,7 +15274,7 @@ function orderDiscountNote_(largeCents, codes) {
 // status. The large order discount (migrations/0132) comes off first and the codes work on what is left; it stays when
 // the codes change. With no live code left the discount is the large order discount alone (or none). Each use's
 // amountCents is its share.
-async function applyCodesToOrder_(db, orderId, state, now) {
+async function applyCodesToOrder_(db, orderId, state, now, totals = true) {
   const { order, goodsCents, rows } = state;
   const large = Math.min(Math.max(0, Number(state.largeCents) || 0), goodsCents);
   const combined = combineDiscounts_(rows, { goodsCents: goodsCents - large, shippingCents: Number(order.shippingCostCents) || 0 });
@@ -15023,16 +15285,16 @@ async function applyCodesToOrder_(db, orderId, state, now) {
     stmts.push(db.prepare("UPDATE discount_code_uses SET amountCents = ? WHERE orderId = ? AND codeId = ? AND releasedAt IS NULL").bind(pc.goodsOffCents + pc.shippingOffCents, orderId, pc.id));
   }
   await db.batch(stmts);
-  await recomputeOrderTax_(db, orderId);
+  await recomputeOrderTax_(db, orderId, { totals });
   // The stored total has the shipping discount taken off (recomputeOrderTax_ stores it only when tax is added on top).
-  await storeOrderTotals_(db, orderId);
-  await refreshPaidStatus(db, orderId);
+  if (totals) { await storeOrderTotals_(db, orderId); await refreshPaidStatus(db, orderId); }
   return { ok: true, codes: rows.map(r => r.code), discountCents: large + combined.goodsOffCents, discountNote: note, shippingDiscountCents: combined.shippingOffCents, perCode: combined.perCode };
 }
 // An order's large order discount set again (migrations/0132; an edit changed its lines): cents is what it is now (0 =
 // none). With codes on the order they are worked out again on what is left (applyCodesToOrder_); without, the rest of
 // the discount (a typed one) stays and the note says "Large order discount" only while there is one. Safe before 0132.
-export async function setOrderLargeDiscount(db, orderId, cents) {
+// totals: false when the caller works the stored totals and the paid state out again itself (recalcOrderTotals).
+export async function setOrderLargeDiscount(db, orderId, cents, { totals = true } = {}) {
   const state = await orderCodeState_(db, orderId).catch((e) => { if (orderCodesNotReady_(e)) return null; throw e; });
   let base = state;
   if (!base) {
@@ -15046,31 +15308,44 @@ export async function setOrderLargeDiscount(db, orderId, cents) {
   }
   const now = Math.max(0, Math.min(Math.round(Number(cents) || 0), base.goodsCents));
   if (now === base.largeCents) return { ok: true, largeOrderCents: now, changed: false };
-  try { await db.prepare("UPDATE orders SET largeOrderCents = ? WHERE orderId = ?").bind(now, String(orderId)).run(); }
-  catch (e) { if (/no such column: largeOrderCents/i.test(String(e && e.message))) return { ok: false }; throw e; }
+  const set = async (...more) => {
+    try { await db.batch([db.prepare("UPDATE orders SET largeOrderCents = ? WHERE orderId = ?").bind(now, String(orderId)), ...more]); return true; }
+    catch (e) { if (/no such column: largeOrderCents/i.test(String(e && e.message))) return false; throw e; }
+  };
   if (state && state.rows.length) {
-    await applyCodesToOrder_(db, String(orderId), { ...state, largeCents: now }, new Date().toISOString());
+    if (!(await set())) return { ok: false };
+    await applyCodesToOrder_(db, String(orderId), { ...state, largeCents: now }, new Date().toISOString(), totals);
     return { ok: true, largeOrderCents: now, changed: true };
   }
   const other = Math.max(0, (Number(base.order.discountCents) || 0) - base.largeCents);
   const rest = String(base.order.discountNote || "").split("; ").filter(p => p && p !== LARGE_ORDER_NOTE);
   const note = (now > 0 ? [LARGE_ORDER_NOTE, ...rest] : rest).join("; ").slice(0, 300);
-  await db.prepare("UPDATE orders SET discountCents = ?, discountNote = ? WHERE orderId = ?").bind(other + now, note, String(orderId)).run();
-  await recomputeOrderTax_(db, String(orderId));
-  await refreshPaidStatus(db, String(orderId));
+  if (!(await set(db.prepare("UPDATE orders SET discountCents = ?, discountNote = ? WHERE orderId = ?").bind(other + now, note, String(orderId))))) return { ok: false };
+  await recomputeOrderTax_(db, String(orderId), { totals });
+  if (totals) await refreshPaidStatus(db, String(orderId));
   return { ok: true, largeOrderCents: now, changed: true };
+}
+// Which of these lines, not cancelled yet, are on an order that has the discount: [{ itemId, orderId }].
+export async function largeDiscountLines(db, itemIds) {
+  try {
+    const { results } = await db.prepare(`SELECT i.id AS itemId, i.orderId FROM order_items i JOIN orders o ON o.orderId = i.orderId
+      WHERE i.id IN (SELECT value FROM json_each(?)) AND i.cancelDate IS NULL AND COALESCE(o.largeOrderCents, 0) > 0`).bind(JSON.stringify(itemIds.map(Number))).all();
+    return (results || []).map(r => ({ itemId: Number(r.itemId), orderId: r.orderId }));
+  } catch (e) { if (/no such column: (o\.)?largeOrderCents/i.test(String(e && e.message))) return []; throw e; }
 }
 // What an existing order's large order discount comes to now (migrations/0132), in cents: its active lines' surcharge
 // when the setting is on and the blanks those lines would have to buy (the order's own set-aside stock and blank needs
 // counted as free) reach free shipping at every vendor; 0 otherwise. The customer's own garments buy nothing.
-export async function orderLargeOrderCentsNow(db, orderId) {
-  const o = await db.prepare("SELECT orgId FROM orders WHERE orderId = ?").bind(String(orderId)).first();
-  if (!o) return 0;
-  let lines;
+export async function orderLargeOrderCentsNow(db, orderId, lookups = priceLookups()) {
+  let o, lines;
   try {
-    ({ results: lines } = await db.prepare(`SELECT productId, qty, size, configJson, surchargeCents, COALESCE(customerOwned, 0) AS customerOwned
-        FROM order_items WHERE orderId = ? AND cancelDate IS NULL`).bind(String(orderId)).all());
+    [o, { results: lines }] = await Promise.all([
+      db.prepare("SELECT orgId FROM orders WHERE orderId = ?").bind(String(orderId)).first(),
+      db.prepare(`SELECT productId, qty, size, configJson, surchargeCents, COALESCE(customerOwned, 0) AS customerOwned
+        FROM order_items WHERE orderId = ? AND cancelDate IS NULL`).bind(String(orderId)).all(),
+    ]);
   } catch (e) { if (/no such column/i.test(String(e && e.message))) return 0; throw e; }
+  if (!o) return 0;
   const sur = (lines || []).reduce((t, l) => t + Math.max(0, Number(l.surchargeCents) || 0), 0);
   if (!(sur > 0)) return 0;
   if ((await getPricingSettings(db)).largeOrderDiscount === false) return 0;
@@ -15078,8 +15353,8 @@ export async function orderLargeOrderCentsNow(db, orderId) {
     const cfg = tryParse_(l.configJson, null);
     return { productId: l.productId, qty: Number(l.qty) || 0, ...(l.size ? { size: String(l.size) } : {}), ...(cfg && typeof cfg === "object" && !Array.isArray(cfg) ? { config: cfg } : {}) };
   });
-  const inputs = await getShipEstimateInputs(db, o.orgId, items, { excludeOrderId: String(orderId) });
-  return largeOrderQualifies(inputs && inputs.buys, await listVendors(db)) ? sur : 0;
+  const inputs = await getShipEstimateInputs(db, o.orgId, items, { excludeOrderId: String(orderId), lookups, buysOnly: true });
+  return largeOrderQualifies(inputs && inputs.buys, await listVendors(db, { lookups })) ? sur : 0;
 }
 // Adds a discount code to an existing order: checked against the order's goods, its shop and its email (and the rule
 // about more than one code), claimed, and the order's discount worked out again from all its codes. Refused on a void,
@@ -15151,6 +15426,8 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   const stmts = [];
   // configJson is additive (migrations/0036); tolerate a pre-0036 schema (tests pin older subsets).
   // (Only a "yes" is remembered for the database, like hasFromStockColumn_, so the check isn't run for every order.)
+  if (db.__oiHasConfig !== true) await askColumns_(db);
+  const lk = opts.lookups instanceof Map ? opts.lookups : null;   // the request's own reads (priceLookups): its shop and products
   let hasConfig = db.__oiHasConfig === true;
   if (!hasConfig) try { const { results } = await db.prepare("PRAGMA table_info(order_items)").all(); hasConfig = results.some(c => c.name === "configJson"); if (hasConfig) db.__oiHasConfig = true; } catch (e) { /* ignore */ }
 
@@ -15175,7 +15452,7 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   const [taxSettings, orgRow, customer] = await Promise.all([
     getSalesTaxSettings(db),
     // Every column, so a database from before migrations/0110 (no fundraiserJson) still reads.
-    db.prepare("SELECT * FROM orgs WHERE orgId=?").bind(order.orgId).first(),
+    lookedOrgRow_(db, order.orgId, lk),
     orderCustomer_(db, order, opts),
   ]);
   // The shop's fundraiser as it is now (migrations/0110): each catalog line keeps what it raises, so changing the
@@ -15202,10 +15479,7 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
   // Each line's taxable flag: the catalog product's, or the caller's for a
   // custom (local-sale) line; default taxable.
   // Only this order's products are read (not the shop's whole catalog).
-  const orderProductIds = [...new Set(pricedItems.map(it => it.productId).filter(id => id != null && id !== "").map(String))];
-  const { results: prodRows } = orderProductIds.length
-    ? await db.prepare("SELECT * FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?))").bind(order.orgId, JSON.stringify(orderProductIds)).all()
-    : { results: [] };
+  const prodRows = await liveProductRows_(db, order.orgId, pricedItems.map(it => it.productId), lk);
   const productRow = Object.fromEntries(prodRows.map(r => [r.productId, r]));
   const fillFromStock = !!opts.fillFromStock && !order.isTest && await hasFromStockColumn_(db);
   const productTaxable = Object.fromEntries(prodRows.map(r => [r.productId, !!r.taxable]));
@@ -15410,8 +15684,8 @@ export async function setOrderEmailTimestamp(db, orderId, field, ts) {
   // field must be one of the safe column names
   const allowed = { receivedEmailAt: true, confirmedEmailAt: true, readyEmailAt: true };   // readyEmailAt: migrations/0123
   if (!allowed[field]) throw new Error("Invalid email timestamp field");
-  await db.prepare(`UPDATE orders SET ${field}=? WHERE orderId=?`)
-    .bind(ts, orderId).run();
+  await db.prepare(`UPDATE orders SET ${field}=? WHERE orderId IN (SELECT value FROM json_each(?))`)
+    .bind(ts, JSON.stringify([].concat(orderId))).run();   // one order's id, or a list of them
 }
 
 // The admin's stage order (mirrors FULFILLMENT_STAGES in admin.js), checked on the server so a
@@ -15519,6 +15793,11 @@ const STAGE_AFTER_ = {
   completed: ["placedAt", "deliveredAt"], cancelled: ["placedAt"], refunded: ["placedAt"], paid: ["placedAt"],
   transferReceived: ["placedAt"], transfersApplied: ["placedAt"],
 };
+// What stageTimeError needs of an order (its own row), or of the orders these lines are on: one query, not the whole order.
+export async function getOrderDates(db, orderId) { return db.prepare("SELECT * FROM orders WHERE orderId = ?").bind(String(orderId)).first(); }
+export async function getLineOrderDates(db, itemIds) {
+  return (await db.prepare("SELECT * FROM orders WHERE orderId IN (SELECT orderId FROM order_items WHERE id IN (SELECT value FROM json_each(?)))").bind(JSON.stringify(itemIds.map(Number))).all()).results || [];
+}
 // Why `atIso` doesn't fit order `o`'s other dates for `stage` ("" = it does). With `{asEdit: true}` the stage's own
 // current stamp is ignored (it's being replaced) and the later steps already recorded are checked too.
 export function stageTimeError(o, stage, atIso, opts = {}) {
@@ -15624,16 +15903,13 @@ export function stageAlreadyDone_(o, stage) {
 // to shipped (the customer's shipped email goes out exactly once, on that transition). Shipped is
 // never overwritten once set: re-marking only fills in a tracking number.
 // Which active line items a per-item blank stage applies to: extras.itemIds if given, else all
-// active lines of the order. Returns an array of numeric ids.
-async function blankTargetItemIds_(db, orderId, extras) {
+// active lines of the order (itemIdsOf: an order's list, or nothing). Returns an array of numeric ids.
+async function blankTargetItemIds_(db, orderIds, itemIdsOf) {
   const nb = await noBlankLine_(db);
-  if (Array.isArray(extras.itemIds) && extras.itemIds.length) {
-    const want = new Set(extras.itemIds.map(Number).filter(Boolean));
-    const { results } = await db.prepare(`SELECT oi.id FROM order_items oi WHERE oi.orderId=? AND oi.cancelDate IS NULL AND NOT ${nb("oi")}`).bind(orderId).all();
-    return results.map(r => Number(r.id)).filter(id => want.has(id));
-  }
-  const { results } = await db.prepare(`SELECT oi.id FROM order_items oi WHERE oi.orderId=? AND oi.cancelDate IS NULL AND NOT ${nb("oi")}`).bind(orderId).all();
-  return results.map(r => Number(r.id));
+  const { results } = await db.prepare(`SELECT oi.id, oi.orderId FROM order_items oi WHERE oi.orderId IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND NOT ${nb("oi")}`)
+    .bind(JSON.stringify(orderIds)).all();
+  const want = new Map(orderIds.map(id => { const l = itemIdsOf(id); return [id, Array.isArray(l) && l.length ? new Set(l.map(Number).filter(Boolean)) : null]; }));
+  return results.filter(r => !want.get(r.orderId) || want.get(r.orderId).has(Number(r.id))).map(r => Number(r.id));
 }
 
 // Recomputes the order-level blank summary columns (migrations/0039) from its active line items,
@@ -15643,30 +15919,39 @@ async function blankTargetItemIds_(db, orderId, extras) {
 // A customer's own garment (migrations/0121) uses no blank, but on an order that also has blanks, blankReceivedAt
 // waits for its garments to be checked in too (ownReceivedAt): "everything is in to make it". An order of nothing but
 // the customer's garments has no blank step (needsBlanks false) — Home and Mark manufactured wait on ownGarments.
-async function recomputeOrderBlankStatus_(db, orderId) {
-  const nb = await noBlankLine_(db), og = await ownGarmentSql_(db);
-  const [{ results: active }, { results: own }] = await Promise.all([
+async function recomputeOrderBlankStatus_(db, orderId) { return recomputeOrdersBlankStatus_(db, [orderId]); }
+// …several orders at once: two reads and one write however many there are.
+async function recomputeOrdersBlankStatus_(db, orderIds) {
+  const ids = [...new Set(orderIds)];
+  if (!ids.length) return;
+  const nb = await noBlankLine_(db), og = await ownGarmentSql_(db), list = JSON.stringify(ids);
+  const [{ results: allActive }, { results: allOwn }] = await Promise.all([
     db.prepare(
-      `SELECT oi.blankOrderedAt, oi.blankReceivedAt, oi.blankVendor, oi.blankVendorOrderId, oi.blankEstDelivery, oi.blankCondition
-       FROM order_items oi WHERE oi.orderId=? AND oi.cancelDate IS NULL AND NOT ${nb("oi")}`).bind(orderId).all(),   // only lines that use a blank
+      `SELECT oi.orderId, oi.blankOrderedAt, oi.blankReceivedAt, oi.blankVendor, oi.blankVendorOrderId, oi.blankEstDelivery, oi.blankCondition
+       FROM order_items oi WHERE oi.orderId IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND NOT ${nb("oi")} ORDER BY oi.id`).bind(list).all(),   // only lines that use a blank
     (await hasOwnGarmentColumn_(db))
-      ? db.prepare(`SELECT oi.ownReceivedAt FROM order_items oi WHERE oi.orderId=? AND oi.cancelDate IS NULL AND ${og.own("oi")}`).bind(orderId).all()
+      ? db.prepare(`SELECT oi.orderId, oi.ownReceivedAt FROM order_items oi WHERE oi.orderId IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND ${og.own("oi")}`).bind(list).all()
       : { results: [] },
   ]);
-  const n = active.length;
-  const ordered = active.filter(r => r.blankOrderedAt);
-  const received = active.filter(r => r.blankReceivedAt);
-  const orderedAt = n > 0 && ordered.length === n ? ordered.map(r => r.blankOrderedAt).sort()[0] : null;
-  const ownIn = own.every(r => r.ownReceivedAt);
-  const receivedAt = n > 0 && received.length === n && ownIn
-    ? [...received.map(r => r.blankReceivedAt), ...own.map(r => r.ownReceivedAt)].sort().slice(-1)[0] : null;
-  const withVendor = ordered.find(r => r.blankVendor) || ordered[0] || {};
-  const ests = ordered.map(r => r.blankEstDelivery).filter(Boolean).sort();
-  const condition = receivedAt ? (active.some(r => r.blankCondition === "Other") ? "Other" : "Good") : "";
+  const rows = ids.map(orderId => {
+    const active = allActive.filter(r => r.orderId === orderId), own = allOwn.filter(r => r.orderId === orderId);
+    const n = active.length;
+    const ordered = active.filter(r => r.blankOrderedAt);
+    const received = active.filter(r => r.blankReceivedAt);
+    const orderedAt = n > 0 && ordered.length === n ? ordered.map(r => r.blankOrderedAt).sort()[0] : null;
+    const ownIn = own.every(r => r.ownReceivedAt);
+    const receivedAt = n > 0 && received.length === n && ownIn
+      ? [...received.map(r => r.blankReceivedAt), ...own.map(r => r.ownReceivedAt)].sort().slice(-1)[0] : null;
+    const withVendor = ordered.find(r => r.blankVendor) || ordered[0] || {};
+    const ests = ordered.map(r => r.blankEstDelivery).filter(Boolean).sort();
+    const condition = receivedAt ? (active.some(r => r.blankCondition === "Other") ? "Other" : "Good") : "";
+    return [orderId, orderedAt, receivedAt, withVendor.blankVendor || "", withVendor.blankVendorOrderId || "", ests.slice(-1)[0] || null, condition];
+  });
+  const v = (n) => `json_extract(j.value, '$[${n}]')`;
   await db.prepare(
-    `UPDATE orders SET blankOrderedAt=?, blankReceivedAt=?, blankVendor=?, blankVendorOrderId=?, blankEstDelivery=?, blankCondition=? WHERE orderId=?`
-  ).bind(orderedAt, receivedAt, withVendor.blankVendor || "", withVendor.blankVendorOrderId || "",
-    ests.slice(-1)[0] || null, condition, orderId).run();
+    `UPDATE orders SET blankOrderedAt=${v(1)}, blankReceivedAt=${v(2)}, blankVendor=${v(3)}, blankVendorOrderId=${v(4)}, blankEstDelivery=${v(5)}, blankCondition=${v(6)}
+     FROM json_each(?) j WHERE orders.orderId = ${v(0)}`
+  ).bind(JSON.stringify(rows)).run();
 }
 
 // ---- Customer-supplied garments (migrations/0121) ----------------------------------------------------------------
@@ -15769,6 +16054,11 @@ async function ownGarmentsRefusal_(db) {
 }
 
 export async function setFulfillmentStage(db, orderId, stage, extras = {}) {
+  return (await setFulfillmentStages(db, [orderId], stage, extras)).get(orderId);
+}
+// The same step on several orders with the same details, by set-based statements, so the number of orders and lines
+// doesn't add queries. extras.itemIdsBy: { orderId: [line ids] }, where extras.itemIds is one order's. Map orderId → { changed, at }.
+export async function setFulfillmentStages(db, orderIds, stage, extras = {}) {
   const STAGE_COL = {
     blankOrdered:        "blankOrderedAt",
     blankShipped:        "blankShippedAt",
@@ -15786,54 +16076,51 @@ export async function setFulfillmentStage(db, orderId, stage, extras = {}) {
 
   // When it happened: the admin's chosen time (extras.at, ISO — checked by stageTimeError), else now.
   const now = extras.at || new Date().toISOString();
+  const ids = [...new Set(orderIds)], list = JSON.stringify(ids), IN = "IN (SELECT value FROM json_each(?))";
+  const same = (r) => new Map(ids.map(id => [id, r(id)]));
+  const targets = () => blankTargetItemIds_(db, ids, (id) => extras.itemIds || (extras.itemIdsBy || {})[id]);
+  const beforeOf = async (c) => new Map((await db.prepare(`SELECT orderId, ${c} AS at FROM orders WHERE orderId ${IN}`).bind(list).all()).results.map(r => [r.orderId, r.at]));
   if (stage === "blankOrdered") {
     // Stamp the chosen line items (default all active) with the vendor order, then roll up to orders.
-    const ids = await blankTargetItemIds_(db, orderId, extras);
-    // One batch for all the lines (as markItemsBlankOrdered does): one round trip, and all of them or none.
-    const stmts = ids.map(id => db.prepare(`UPDATE order_items SET blankOrderedAt=COALESCE(blankOrderedAt, ?), blankVendor=?, blankVendorOrderId=?, blankEstDelivery=? WHERE id=? AND orderId=? AND cancelDate IS NULL`)
-      .bind(now, extras.vendor || "", extras.vendorOrderId || "", extras.estimatedDelivery || null, id, orderId));
-    if (stmts.length) await db.batch(stmts);
-    await recomputeOrderBlankStatus_(db, orderId);
+    const lines = await targets();
+    if (lines.length) await db.prepare(`UPDATE order_items SET blankOrderedAt=COALESCE(blankOrderedAt, ?), blankVendor=?, blankVendorOrderId=?, blankEstDelivery=? WHERE id ${IN} AND cancelDate IS NULL`)
+      .bind(now, extras.vendor || "", extras.vendorOrderId || "", extras.estimatedDelivery || null, JSON.stringify(lines)).run();
+    await recomputeOrdersBlankStatus_(db, ids);
   } else if (stage === "blankShipped") {
     // Mark the chosen items shipped (tracking numbers are added separately via addBlankShipment).
-    const ids = await blankTargetItemIds_(db, orderId, extras);
-    const stmts = ids.map(id => db.prepare(`UPDATE order_items SET blankShippedAt=COALESCE(blankShippedAt, ?) WHERE id=? AND orderId=? AND cancelDate IS NULL`)
-      .bind(extras.shippedAt || now, id, orderId));
-    if (stmts.length) await db.batch(stmts);
-    await recomputeOrderBlankStatus_(db, orderId);
+    const lines = await targets();
+    if (lines.length) await db.prepare(`UPDATE order_items SET blankShippedAt=COALESCE(blankShippedAt, ?) WHERE id ${IN} AND cancelDate IS NULL`)
+      .bind(extras.shippedAt || now, JSON.stringify(lines)).run();
+    await recomputeOrdersBlankStatus_(db, ids);
   } else if (stage === "blankReceived") {
-    const ids = await blankTargetItemIds_(db, orderId, extras);
+    const lines = await targets();
     const condByItem = {};
     if (Array.isArray(extras.itemConditions)) for (const ic of extras.itemConditions) {
       const itemId = ic.itemId != null ? ic.itemId : ic.sheetRow;
       if (itemId != null) condByItem[Number(itemId)] = { condition: ic.condition || "Good", note: ic.note || "" };
     }
-    const stmts = ids.map(id => {
-      const c = condByItem[id] || { condition: extras.blankCondition || "Good", note: "" };
-      return db.prepare(`UPDATE order_items SET blankReceivedAt=COALESCE(blankReceivedAt, ?), blankCondition=?, blankConditionNote=? WHERE id=? AND orderId=? AND cancelDate IS NULL`)
-        .bind(now, c.condition, c.note, id, orderId);
-    });
-    if (stmts.length) await db.batch(stmts);
-    await recomputeOrderBlankStatus_(db, orderId);
+    if (lines.length) await db.prepare(`UPDATE order_items SET blankReceivedAt=COALESCE(blankReceivedAt, ?), blankCondition=json_extract(j.value, '$[1]'), blankConditionNote=json_extract(j.value, '$[2]')
+        FROM json_each(?) j WHERE order_items.id = json_extract(j.value, '$[0]') AND order_items.cancelDate IS NULL`)
+      .bind(now, JSON.stringify(lines.map(id => { const c = condByItem[id] || { condition: extras.blankCondition || "Good", note: "" }; return [id, c.condition, c.note]; }))).run();
+    await recomputeOrdersBlankStatus_(db, ids);
   } else if (stage === "shipped") {
-    const before = await db.prepare("SELECT shippedAt FROM orders WHERE orderId=?").bind(orderId).first();
-    const r = extras.trackingNumber
-      ? await db.prepare(`UPDATE orders SET shippedAt = COALESCE(shippedAt, ?), trackingNumber=? WHERE orderId=?`)
-          .bind(now, extras.trackingNumber, orderId).run()
-      : await db.prepare(`UPDATE orders SET shippedAt = COALESCE(shippedAt, ?) WHERE orderId=?`).bind(now, orderId).run();
-    return { changed: !!before && !before.shippedAt && Number(r && r.meta && r.meta.changes) > 0, at: now };
+    const before = await beforeOf("shippedAt");
+    await (extras.trackingNumber
+      ? db.prepare(`UPDATE orders SET shippedAt = COALESCE(shippedAt, ?), trackingNumber=? WHERE orderId ${IN}`).bind(now, extras.trackingNumber, list)
+      : db.prepare(`UPDATE orders SET shippedAt = COALESCE(shippedAt, ?) WHERE orderId ${IN}`).bind(now, list)).run();
+    return same(id => ({ changed: before.has(id) && !before.get(id), at: now }));
   } else if (stage === "readyForPickup") {
     // `changed`: whether this call is what made it ready (the customer's pickup email goes out on that, once).
-    const before = await db.prepare("SELECT readyForPickupAt FROM orders WHERE orderId=?").bind(orderId).first();
+    const before = await beforeOf("readyForPickupAt");
     // Marking it ready again keeps the first time; an explicit `at` (the admin's chosen time) still sets it.
-    await db.prepare(extras.at ? "UPDATE orders SET readyForPickupAt=? WHERE orderId=?" : "UPDATE orders SET readyForPickupAt=COALESCE(readyForPickupAt, ?) WHERE orderId=?").bind(now, orderId).run();
-    return { changed: !!before && !before.readyForPickupAt, at: extras.at || (before && before.readyForPickupAt) || now };
+    await db.prepare(extras.at ? `UPDATE orders SET readyForPickupAt=? WHERE orderId ${IN}` : `UPDATE orders SET readyForPickupAt=COALESCE(readyForPickupAt, ?) WHERE orderId ${IN}`).bind(now, list).run();
+    return same(id => ({ changed: before.has(id) && !before.get(id), at: extras.at || before.get(id) || now }));
   } else {
-    await db.prepare(`UPDATE orders SET ${col}=? WHERE orderId=?`).bind(now, orderId).run();
+    await db.prepare(`UPDATE orders SET ${col}=? WHERE orderId ${IN}`).bind(now, list).run();
   }
   // Making the order uses up its blanks: record them as COGS.
-  if (stage === "manufactured") await consumeBlanksForOrder(db, orderId, extras.at || null);
-  return { changed: true, at: now };
+  if (stage === "manufactured") await consumeBlanksForOrders_(db, ids, extras.at || null);
+  return same(() => ({ changed: true, at: now }));
 }
 
 // ---- Completed orders (migrations/0016) --------------------------------------
@@ -15871,21 +16158,21 @@ export async function setOrdersCompleted(db, orderIds, completed, at = null) {
          FROM orders o WHERE o.orderId IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all();
     for (const r of results) rows[r.orderId] = r;
   }
-  const stmts = [];
   for (const orderId of ids) {
     const o = rows[orderId];
     if (!o) { out.skipped.push({ orderId, reason: "order not found" }); continue; }
     if (completed) {
       const why = whyNotCompletable_(o) || (at && o.deliveredAt && new Date(at) < timeFloor_(o.deliveredAt) ? `completed can't be before it was delivered (${shopTime_(o.deliveredAt)})` : "");
       if (why) { out.skipped.push({ orderId, reason: why }); continue; }
-      stmts.push(db.prepare("UPDATE orders SET completedAt = ? WHERE orderId = ? AND completedAt IS NULL").bind(now, orderId));
     } else {
       if (!o.completedAt) { out.skipped.push({ orderId, reason: "not completed" }); continue; }
-      stmts.push(db.prepare("UPDATE orders SET completedAt = NULL WHERE orderId = ?").bind(orderId));
     }
     out.updated.push({ orderId, orgId: o.orgId });
   }
-  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  const list = JSON.stringify(out.updated.map(u => u.orderId));
+  if (out.updated.length) await (completed
+    ? db.prepare("UPDATE orders SET completedAt = ? WHERE orderId IN (SELECT value FROM json_each(?)) AND completedAt IS NULL").bind(now, list)
+    : db.prepare("UPDATE orders SET completedAt = NULL WHERE orderId IN (SELECT value FROM json_each(?))").bind(list)).run();
   return out;
 }
 
@@ -16002,7 +16289,7 @@ export async function cancelLineItem(db, itemId) {
   const lateCancel = !!(order && order.blankOrderedAt);
   await db.prepare("UPDATE order_items SET cancelDate=?, lateCancel=? WHERE id=?")
     .bind(now, lateCancel ? 1 : 0, itemId).run();
-  await returnFinishedStock_(db, item.orderId, itemId);   // a piece already pulled from stock goes back (0060)
+  await returnFinishedStock_(db, [item.orderId], [itemId]);   // a piece already pulled from stock goes back (0060)
   await refreshPaidStatus(db, item.orderId);
   return { lateCancel };
 }
@@ -16010,27 +16297,47 @@ export async function cancelLineItem(db, itemId) {
 // Cancels a line once: one already cancelled (a double click, a retry, a second admin) is left as it was — its
 // date, reason and month untouched — and `changed: false` tells the caller to send no second email.
 export async function cancelLineItemWithReason(db, itemId, reason, at = null) {
-  const now = at || new Date().toISOString();
-  const item = await db.prepare("SELECT orderId FROM order_items WHERE id=?").bind(itemId).first();
-  if (!item) return { lateCancel: false, changed: false };
-  const order = await db.prepare("SELECT blankOrderedAt FROM orders WHERE orderId=?").bind(item.orderId).first();
-  const lateCancel = !!(order && order.blankOrderedAt);
-  const res = await db.prepare("UPDATE order_items SET cancelDate=?, cancelReason=?, lateCancel=? WHERE id=? AND COALESCE(cancelDate, '') = ''")
-    .bind(now, reason || "", lateCancel ? 1 : 0, itemId).run();
-  if (!(res && res.meta && res.meta.changes > 0)) return { lateCancel: false, changed: false };
-  await returnFinishedStock_(db, item.orderId, itemId, at);   // a piece already pulled from stock goes back (0060)
-  await refreshPaidStatus(db, item.orderId);
-  return { lateCancel, changed: true };
+  return (await cancelLinesWithReason(db, [itemId], reason, at)).get(Number(itemId));
+}
+// The same for several lines, of any orders. Answers a Map of line id → { lateCancel, changed, orderId }.
+// reason: one for all, or a Map of line id → reason. after: line id → statements to run once that line is off; with it,
+// one that fails undoes everything and the answer is null. All in one batch, but line by line in order, with the paid
+// flag brought up to date after each: once nothing is owed it keeps what it was.
+export async function cancelLinesWithReason(db, itemIds, reason, at = null, after = null) {
+  const now = at || new Date().toISOString(), ids = [...new Set(itemIds.map(Number))];
+  const out = new Map(ids.map(id => [id, { lateCancel: false, changed: false }]));
+  const { results } = await db.prepare("SELECT i.id, i.orderId, o.blankOrderedAt FROM order_items i LEFT JOIN orders o ON o.orderId = i.orderId WHERE i.id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(ids)).all();
+  const lines = new Map(results.map(l => [Number(l.id), l])), stmts = [], takes = [];
+  for (const id of ids) {
+    const line = lines.get(id);
+    if (line) {
+      takes.push([line, stmts.length]);
+      stmts.push(db.prepare("UPDATE order_items SET cancelDate=?, cancelReason=?, lateCancel=? WHERE id=? AND COALESCE(cancelDate, '') = '' RETURNING id")
+        .bind(now, (reason instanceof Map ? reason.get(id) : reason) || "", line.blankOrderedAt ? 1 : 0, id), await paidRefreshStmt_(db, line.orderId));
+    }
+    if (after) stmts.push(...(after.get(id) || []));
+  }
+  if (!stmts.length) return out;
+  let done;
+  try { done = await db.batch(stmts); } catch (e) { if (after) return null; throw e; }
+  const cancelled = takes.filter(([, i]) => (done[i].results || []).length).map(([line]) => line);
+  if (!cancelled.length) return out;
+  await returnFinishedStock_(db, [...new Set(cancelled.map(l => l.orderId))], cancelled.map(l => Number(l.id)), at);   // pieces already pulled from stock go back (0060)
+  for (const l of cancelled) out.set(Number(l.id), { lateCancel: !!l.blankOrderedAt, changed: true, orderId: l.orderId });
+  return out;
 }
 
 // A cancelled line's refund counts against what was received (balanceReceivedSql_), so the paid flag is brought up
-// to date in the same batch.
-export async function setLineItemRefund(db, itemId, refundAmount, at = null) {
-  const item = await db.prepare("SELECT orderId FROM order_items WHERE id=?").bind(itemId).first();
+// to date in the same batch. collect: the statements are the caller's to run (its orderId given).
+export async function setLineItemRefund(db, itemId, refundAmount, at = null, { orderId = "", collect = null } = {}) {
+  const item = orderId ? { orderId } : await db.prepare("SELECT orderId FROM order_items WHERE id=?").bind(itemId).first();
   const set = db.prepare("UPDATE order_items SET refundDate=?, refundCents=? WHERE id=?")
     .bind(at || new Date().toISOString(), Math.max(0, toCents(refundAmount)), itemId);
   if (!item) { await set.run(); return; }
-  await db.batch([set, await paidRefreshStmt_(db, item.orderId)]);
+  const stmts = [set, await paidRefreshStmt_(db, item.orderId)];
+  if (collect) collect.push(...stmts);
+  else await db.batch(stmts);
 }
 
 export async function getOrderItemById(db, itemId) {
@@ -16040,6 +16347,7 @@ export async function getOrderItemById(db, itemId) {
 
 // configJson is additive (migrations/0036); cached per-db so pre-0036 schemas (some tests) skip it.
 async function orderItemsHasConfigCol_(db) {
+  if (db.__oiHasConfig === undefined) await askColumns_(db);
   if (db.__oiHasConfig === undefined) {
     try { const { results } = await db.prepare("PRAGMA table_info(order_items)").all(); db.__oiHasConfig = results.some(c => c.name === "configJson"); }
     catch (e) { db.__oiHasConfig = false; }
@@ -16051,99 +16359,82 @@ async function orderItemsHasConfigCol_(db) {
 // it); marking one needs the ownGarments switch (a userFacing error otherwise). A marked line is never filled from
 // stock, and the order's blank roll-up follows the change.
 // surchargeCents (migrations/0132): the shipping surcharge in the line's new price (per line, cents); undefined keeps it.
-export async function updateOrderItem(db, id, { productId, name, type, size, qty, unitPrice, personalized, persName, personalizationFee, taxable: taxableIn, config, customerOwned, surchargeCents }) {
-  const q = Math.max(1, Math.floor(Number(qty) || 1));
-  const unitCents = Math.max(0, toCents(unitPrice)), feeCents = Math.max(0, toCents(personalizationFee));
-  const lineCents = q * (unitCents + feeCents);
+export async function updateOrderItem(db, id, fields) {
   const item = await db.prepare("SELECT orderId, orgId FROM order_items WHERE id=?").bind(Number(id)).first();
-  if (!item) return;
-  if (customerOwned) { const why = await ownGarmentsRefusal_(db); if (why) throw pricingError_(why); }
-  const taxable = await productTaxable_(db, item.orgId, productId, taxableIn);
-  await db.prepare(
-    `UPDATE order_items SET productId=?, name=?, type=?, size=?, qty=?, unitPriceCents=?, personalized=?, persName=?, personalizationFeeCents=?, lineTotalCents=?, taxable=? WHERE id=?`
-  ).bind(
-    productId || "", name || "", type || "", size || "",
-    q, unitCents,
-    personalized ? 1 : 0, persName || "",
-    feeCents, lineCents, taxable ? 1 : 0,
-    Number(id)
-  ).run();
-  // Only overwrite the configurable snapshot when a (re-validated) one was supplied — undefined
-  // leaves a classic line's empty config alone.
-  if (config !== undefined && await orderItemsHasConfigCol_(db)) {
-    await db.prepare("UPDATE order_items SET configJson=? WHERE id=?").bind(config ? JSON.stringify(config) : "", Number(id)).run();
-  }
-  if (customerOwned !== undefined && await hasOwnGarmentColumn_(db)) {
-    await db.prepare("UPDATE order_items SET customerOwned=? WHERE id=?").bind(customerOwned ? 1 : 0, Number(id)).run();
-  }
-  if (surchargeCents !== undefined) await storeLineSurcharge_(db, id, surchargeCents);
-  // A line filled from finished stock that hasn't been pulled yet is checked against stock again after
-  // the edit (another product, size or quantity) — still filled from stock only if enough is available
-  // (and never once it's the customer's own garment, migrations/0121).
-  if (await hasFromStockColumn_(db)) {
-    const row = await db.prepare("SELECT * FROM order_items WHERE id=?").bind(Number(id)).first();
-    if (row && Number(row.fromStock) && !Number(row.manufacturedQty)) {
-      await db.prepare("UPDATE order_items SET fromStock = 0, stockVariant = '' WHERE id = ?").bind(Number(id)).run();
-      const prod = row.productId && !Number(row.customerOwned) ? await db.prepare("SELECT pricingMode, configurable FROM products WHERE orgId=? AND productId=?").bind(row.orgId, row.productId).first() : null;
-      const combo = prod ? stockVariantForLine_(prod, { personalized: Number(row.personalized), config: tryParse_(row.configJson, null) }) : null;
-      if (combo) {
-        const sz = stockSize_(prod.pricingMode, row.size), held = setAsideSql_(row.orgId, row.productId, prod.pricingMode, sz, combo.key);
-        await db.prepare(`UPDATE order_items SET fromStock = 1, stockVariant = ? WHERE id = ?
-            AND COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0) - ${held.sql} >= ?`)
-          .bind(combo.key, Number(id), row.orgId, row.productId, sz, combo.key, ...held.binds, Number(row.qty)).run();
-      }
-    }
-  }
-  if (customerOwned !== undefined) await recomputeOrderBlankStatus_(db, item.orderId);   // it uses a blank now, or doesn't
-  await recomputeOrderTax_(db, item.orderId);
-  await storeLineFundraiser_(db, id);   // what the changed line raises now (migrations/0110), at its new tax rate
+  if (item) await saveOrderItems(db, item.orderId, item.orgId, { updates: [[Number(id), fields]] });
 }
 
-// The shipping surcharge in a line's price (migrations/0132), never more than the line's own total. Safe before 0132.
-async function storeLineSurcharge_(db, id, cents) {
-  const c = Math.max(0, Math.round(Number(cents) || 0));
-  try { await db.prepare("UPDATE order_items SET surchargeCents = MIN(?, MAX(lineTotalCents, 0)) WHERE id = ?").bind(c, Number(id)).run(); }
-  catch (e) { if (!/no such column: surchargeCents/i.test(String(e && e.message))) throw e; }
-}
-// A catalog product's taxable flag; for a custom line (no such product) the
-// caller's value, default taxable.
-async function productTaxable_(db, orgId, productId, fallback) {
-  if (productId) {
-    const r = await db.prepare("SELECT taxable FROM products WHERE orgId=? AND productId=?").bind(orgId, productId).first();
-    if (r) return !!r.taxable;
-  }
-  return fallback !== false;
-}
 
 // customerOwned (migrations/0121): the line is the customer's own garment — needs the ownGarments switch.
 // surchargeCents (migrations/0132): the shipping surcharge in the line's price (per line, cents).
-export async function addOrderItem(db, orderId, orgId, { productId, name, type, size, qty, unitPrice, personalized, persName, personalizationFee, taxable: taxableIn, config, customerOwned, surchargeCents }) {
-  const q = Math.max(1, Math.floor(Number(qty) || 1));
-  const unitCents = Math.max(0, toCents(unitPrice)), feeCents = Math.max(0, toCents(personalizationFee));
-  const lineCents = q * (unitCents + feeCents);
-  if (customerOwned) { const why = await ownGarmentsRefusal_(db); if (why) throw pricingError_(why); }
-  const taxable = await productTaxable_(db, orgId, productId, taxableIn);
-  const result = await db.prepare(
-    `INSERT INTO order_items (orderId, orgId, productId, name, type, size, qty, unitPriceCents, personalized, persName, personalizationFeeCents, lineTotalCents, taxRateBps, taxCents, taxable)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`
-  ).bind(
-    orderId, orgId, productId || "", name || "", type || "", size || "",
-    q, unitCents,
-    personalized ? 1 : 0, persName || "",
-    feeCents, lineCents, taxable ? 1 : 0
-  ).run();
-  const newId = Number(result.meta.last_row_id);
-  if (config && await orderItemsHasConfigCol_(db)) {
-    await db.prepare("UPDATE order_items SET configJson=? WHERE id=?").bind(JSON.stringify(config), newId).run();
+export async function addOrderItem(db, orderId, orgId, fields) {
+  return (await saveOrderItems(db, orderId, orgId, { additions: [fields] }))[0];
+}
+// One edit's changed lines ([id, fields] as updateOrderItem takes them) and added ones, written together: all of them
+// or none. Taxable is the catalog product's; for a custom line (no such product) the caller's value, default yes. A
+// surcharge is never more than the line's own total. The order's blank status, tax and fundraiser amounts are then worked out once (`totals: false`: the caller stores the
+// order's totals itself afterwards). Returns the added lines' ids.
+export async function saveOrderItems(db, orderId, orgId, { updates = [], additions = [], totals = true } = {}) {
+  const lines = updates.map(([id, f]) => ({ id: Number(id), f })).concat(additions.map(f => ({ f })));
+  if (!lines.length) return [];
+  if (lines.some(l => l.f.customerOwned)) { const why = await ownGarmentsRefusal_(db); if (why) throw pricingError_(why); }
+  const [hasConfig, hasOwn, hasStock] = [await orderItemsHasConfigCol_(db), await hasOwnGarmentColumn_(db), await hasFromStockColumn_(db)];
+  const [{ results: products }, { results: saved }] = await Promise.all([
+    db.prepare("SELECT productId, taxable, pricingMode, configurable FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?))")
+      .bind(orgId, JSON.stringify([...new Set(lines.map(l => l.f.productId).filter(Boolean))])).all(),
+    updates.length ? db.prepare("SELECT * FROM order_items WHERE orderId=? AND id IN (SELECT value FROM json_each(?))").bind(orderId, JSON.stringify(updates.map(([id]) => Number(id)))).all() : { results: [] },
+  ]);
+  const productAt = new Map(products.map(p => [p.productId, p])), savedAt = new Map(saved.map(r => [Number(r.id), r]));
+  const build = (withSurcharge) => {
+    const stmts = [], at = [];   // at: where each added line's INSERT is
+    for (const { id, f } of lines) {
+      const q = Math.max(1, Math.floor(Number(f.qty) || 1));
+      const unitCents = Math.max(0, toCents(f.unitPrice)), feeCents = Math.max(0, toCents(f.personalizationFee));
+      const lineCents = q * (unitCents + feeCents), prod = productAt.get(f.productId);
+      const taxable = prod ? !!prod.taxable : f.taxable !== false;
+      const was = id === undefined ? null : savedAt.get(id);
+      if (id !== undefined && !was) continue;   // deleted since: nothing to change
+      const cols = { productId: f.productId || "", name: f.name || "", type: f.type || "", size: f.size || "", qty: q, unitPriceCents: unitCents,
+        personalized: f.personalized ? 1 : 0, persName: f.persName || "", personalizationFeeCents: feeCents, lineTotalCents: lineCents, taxable: taxable ? 1 : 0 };
+      // A line keeps the choices, the customer's-own mark and the surcharge it has when the edit doesn't name them.
+      if (hasConfig && (was ? f.config !== undefined : f.config)) cols.configJson = f.config ? JSON.stringify(f.config) : "";
+      if (hasOwn && (was ? f.customerOwned !== undefined : f.customerOwned)) cols.customerOwned = f.customerOwned ? 1 : 0;
+      if (withSurcharge && (was ? f.surchargeCents !== undefined : Number(f.surchargeCents) > 0)) cols.surchargeCents = Math.min(Math.max(0, Math.round(Number(f.surchargeCents) || 0)), lineCents);
+      const names = Object.keys(cols);
+      if (!was) {
+        at.push(stmts.length);
+        stmts.push(db.prepare(`INSERT INTO order_items (orderId, orgId, ${names.join(", ")}, taxRateBps, taxCents) VALUES (?, ?, ${names.map(() => "?").join(", ")}, 0, 0)`)
+          .bind(orderId, orgId, ...Object.values(cols)));
+        continue;
+      }
+      stmts.push(db.prepare(`UPDATE order_items SET ${names.map(n => n + "=?").join(", ")} WHERE id=?`).bind(...Object.values(cols), id));
+      // A line filled from finished stock that hasn't been pulled yet is checked against stock again after
+      // the edit (another product, size or quantity) — still filled from stock only if enough is available
+      // (and never once it's the customer's own garment, migrations/0121).
+      if (!hasStock || !Number(was.fromStock) || Number(was.manufacturedQty)) continue;
+      const now = { ...was, ...cols };
+      const combo = prod && !Number(now.customerOwned) ? stockVariantForLine_(prod, { personalized: now.personalized, config: tryParse_(now.configJson, null) }) : null;
+      stmts.push(db.prepare("UPDATE order_items SET fromStock = 0, stockVariant = '' WHERE id = ? AND COALESCE(manufacturedQty, 0) = 0").bind(id));
+      if (!combo) continue;
+      const sz = stockSize_(prod.pricingMode, now.size), held = setAsideSql_(orgId, now.productId, prod.pricingMode, sz, combo.key);
+      stmts.push(db.prepare(`UPDATE order_items SET fromStock = 1, stockVariant = ? WHERE id = ? AND COALESCE(manufacturedQty, 0) = 0
+          AND COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0) - ${held.sql} >= ?`)
+        .bind(combo.key, id, orgId, now.productId, sz, combo.key, ...held.binds, q));
+    }
+    return { stmts, at };
+  };
+  let { stmts, at } = build(true), res;
+  if (!stmts.length) return [];
+  try { res = await db.batch(stmts); }
+  catch (e) {   // a database before migrations/0132 keeps no surcharge
+    if (!/surchargeCents/i.test(String(e && e.message)) || !/no such column|has no column/i.test(String(e && e.message))) throw e;
+    ({ stmts, at } = build(false)); res = await db.batch(stmts);
   }
-  if (customerOwned) {
-    await db.prepare("UPDATE order_items SET customerOwned=1 WHERE id=?").bind(newId).run();
-    await recomputeOrderBlankStatus_(db, orderId);   // a line waiting for its garments holds the order's blank step
-  }
-  if (Number(surchargeCents) > 0) await storeLineSurcharge_(db, newId, surchargeCents);
-  await recomputeOrderTax_(db, orderId);
-  await storeLineFundraiser_(db, newId);   // what the added line raises (migrations/0110), at its tax rate
-  return newId;
+  const added = at.map(i => Number(res[i].meta.last_row_id));
+  if (updates.some(([, f]) => f.customerOwned !== undefined) || additions.some(f => f.customerOwned)) await recomputeOrderBlankStatus_(db, orderId);   // a line uses a blank now, or doesn't
+  await recomputeOrderTax_(db, orderId, { totals });
+  await storeLinesFundraiser_(db, orgId, [...savedAt.keys(), ...added]);   // what they raise now (migrations/0110), at their new tax rate
+  return added;
 }
 
 export async function recalcOrderTotals(db, orderId) {
@@ -16187,30 +16478,26 @@ export async function deleteOrder(db, orderId) {
   return { discountCode: released.code || "" };
 }
 
-export async function updateOrderCustomerInfo(db, orderId, updates) {
+export async function updateOrderCustomerInfo(db, orderId, updates) { return updateOrdersCustomerInfo(db, [orderId], updates); }
+// …the same details on several orders: at most one read and one write, all of them or none.
+export async function updateOrdersCustomerInfo(db, orderIds, updates) {
   const { customerName, contact, phone, addressLine } = updates;
-  const stmts = [];
-
-  if (customerName !== undefined && customerName !== null) {
-    stmts.push(db.prepare("UPDATE orders SET customerName=? WHERE orderId=?").bind(customerName, orderId));
+  const given = (v) => v !== undefined && v !== null, list = JSON.stringify([...new Set(orderIds)]), sets = [], binds = [];
+  if (given(customerName)) { sets.push("customerName=?"); binds.push(customerName); }
+  if (given(contact)) { sets.push("contact=?"); binds.push(contact); }
+  if (given(phone) || given(addressLine)) {
+    const { results } = await db.prepare("SELECT orderId, shippingAddress FROM orders WHERE orderId IN (SELECT value FROM json_each(?))").bind(list).all();
+    const rows = results.map(row => {
+      let addr = {};
+      if (row.shippingAddress) { try { addr = JSON.parse(row.shippingAddress); } catch {} }
+      if (given(phone)) addr.phone = phone;
+      if (given(addressLine)) addr.line1 = addressLine;
+      return [row.orderId, JSON.stringify(addr)];
+    });
+    sets.push("shippingAddress=(SELECT json_extract(j.value, '$[1]') FROM json_each(?) j WHERE json_extract(j.value, '$[0]') = orders.orderId)");
+    binds.push(JSON.stringify(rows));
   }
-  if (contact !== undefined && contact !== null) {
-    stmts.push(db.prepare("UPDATE orders SET contact=? WHERE orderId=?").bind(contact, orderId));
-  }
-
-  if ((phone !== undefined && phone !== null) || (addressLine !== undefined && addressLine !== null)) {
-    const row = await db.prepare("SELECT shippingAddress FROM orders WHERE orderId=?").bind(orderId).first();
-    let addr = {};
-    if (row && row.shippingAddress) {
-      try { addr = JSON.parse(row.shippingAddress); } catch {}
-    }
-    if (phone !== undefined && phone !== null)       addr.phone   = phone;
-    if (addressLine !== undefined && addressLine !== null) addr.line1   = addressLine;
-    stmts.push(db.prepare("UPDATE orders SET shippingAddress=? WHERE orderId=?")
-      .bind(JSON.stringify(addr), orderId));
-  }
-
-  if (stmts.length > 0) await db.batch(stmts);
+  if (sets.length) await db.prepare(`UPDATE orders SET ${sets.join(", ")} WHERE orderId IN (SELECT value FROM json_each(?))`).bind(...binds, list).run();
 }
 
 export async function getOrderForShipping(db, orderId) {
@@ -16880,12 +17167,14 @@ async function attachDecorations_(db, orgId, products, pre) {
 
 // ---- Design verifications ----------------------------------------------
 
-export async function createDesignVerification(db, { token, orgId, orderId, customerEmail, customerName, message, imagesJson, sentAt }) {
-  await db.prepare(`INSERT INTO design_verifications
-    (token,orgId,orderId,customerEmail,customerName,message,imagesJson,sentAt)
-    VALUES (?,?,?,?,?,?,?,?)`)
-    .bind(token, orgId, orderId, customerEmail, customerName, message, imagesJson, sentAt)
-    .run();
+export async function createDesignVerification(db, proof) { await createDesignVerifications(db, [proof]); }
+// Several orders' proofs, saved by one statement. The message and pictures are the same on each, so they are sent once.
+export async function createDesignVerifications(db, proofs) {
+  if (!proofs.length) return;
+  const { message, imagesJson, sentAt } = proofs[0];
+  await db.prepare(`INSERT INTO design_verifications (token,orgId,orderId,customerEmail,customerName,message,imagesJson,sentAt)
+    SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), ?2, ?3, ?4 FROM json_each(?1)`)
+    .bind(JSON.stringify(proofs.map(p => [p.token, p.orgId, p.orderId, p.customerEmail, p.customerName])), message, imagesJson, sentAt).run();
 }
 
 // The desktop program has no page for the customer's answer: they reply to the email, and marking the
@@ -16944,6 +17233,13 @@ export async function markInvoiceDeliveryChosen(db, token, choice) {
 // { orderId: {sentAt, sentTo, viewedAt, deliveryChosenAt} } for the orders a loader just read; {} on a
 // database without the table.
 // The order's latest invoice page token ("" = never invoiced, or no table yet) — the pickup email's pay-online link.
+// …several orders' at once: Map orderId → token.
+export async function getOrderInvoiceTokens(db, orderIds) {
+  try {
+    const { results } = await db.prepare("SELECT orderId, token FROM order_invoices WHERE orderId IN (SELECT value FROM json_each(?)) ORDER BY sentAt").bind(JSON.stringify(orderIds)).all();
+    return new Map(results.map(r => [r.orderId, r.token || ""]));
+  } catch (e) { if (/no such table/i.test(String(e && e.message))) return new Map(); throw e; }
+}
 export async function getOrderInvoiceToken(db, orderId) {
   try {
     const r = await db.prepare("SELECT token FROM order_invoices WHERE orderId=? ORDER BY sentAt DESC LIMIT 1").bind(String(orderId)).first();
@@ -17018,7 +17314,7 @@ export async function getLatestVerificationsByOrg(db, orgId, range = {}, opts = 
 export async function voidOrder(db, orderId, reason) {
   await db.prepare("UPDATE orders SET voidedAt = ?, voidReason = ? WHERE orderId = ? AND voidedAt IS NULL")
     .bind(new Date().toISOString(), String(reason || "").slice(0, 300), orderId).run();
-  await returnFinishedStock_(db, orderId, null);   // pieces already pulled from finished stock go back (0060)
+  await returnFinishedStock_(db, [orderId], null);   // pieces already pulled from finished stock go back (0060)
   // A discount code it used is given back (migrations/0115): the customer who never paid can use it again.
   const released = await releaseDiscountCodeUse(db, orderId);
   return { discountCode: released.code || "" };
@@ -17164,9 +17460,11 @@ export async function orderMonth(db, orderId) {
   const r = await db.prepare("SELECT placedAt FROM orders WHERE orderId=?").bind(orderId).first();
   return r ? monthOf(r.placedAt, await termsZone_(db)) : "";
 }
-export async function itemOrderMonth(db, itemId) {
-  const r = await db.prepare("SELECT o.placedAt FROM order_items i JOIN orders o ON o.orderId = i.orderId WHERE i.id=?").bind(Number(itemId)).first();
-  return r ? monthOf(r.placedAt, await termsZone_(db)) : "";
+export async function itemOrderMonth(db, itemId) { return (await itemOrderMonths(db, [itemId]))[0] || ""; }
+export async function itemOrderMonths(db, itemIds) {   // each month once
+  const { results } = await db.prepare("SELECT DISTINCT o.placedAt FROM order_items i JOIN orders o ON o.orderId = i.orderId WHERE i.id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(itemIds.map(Number))).all();
+  const tz = results.length ? await termsZone_(db) : "";
+  return [...new Set(results.map(r => monthOf(r.placedAt, tz)))];
 }
 export async function paymentMonth(db, id) {
   const r = await db.prepare("SELECT receivedAt FROM order_payments WHERE id=?").bind(Number(id)).first();
@@ -17697,7 +17995,7 @@ export async function recordDueRecurringExpenses(db, today, { ids = null, max = 
   for (const r of rows) {
     if (out.recorded.length >= max) break;
     // A run that can't make many more queries (runDatabase) leaves the rest: they are still due the next time.
-    if (typeof db.queriesLeft === "function" && db.queriesLeft() - keep < 3) break;
+    if (typeof db.queriesLeft === "function" && db.queriesLeft() - keep < 3) { out.more = true; break; }
     const dates = recurringDueDates(r, today, max - out.recorded.length);
     if (!dates.length) continue;
     if (!Number(r.paidPersonally) && (r.accountId == null || !Number(r.accountActive))) {
@@ -20019,25 +20317,25 @@ export async function getFinishedGoodsValuations(db, asOfList) {
 
 // A pulled from-stock line taken back (its line cancelled, or its order voided, before it shipped):
 // its pieces return to finished stock at the cost they left with, and the line's cost is cleared.
-// Guarded: the line's cost is the claim (cleared last), so it happens once. itemId null = every line.
-async function returnFinishedStock_(db, orderId, itemId, at = null) {
+// Guarded: the line's cost is the claim (cleared last), so it happens once. itemIds null = every line of those orders.
+async function returnFinishedStock_(db, orderIds, itemIds, at = null) {
   if (!(await hasFromStockColumn_(db))) return 0;
-  const o = await db.prepare("SELECT shippedAt, deliveredAt FROM orders WHERE orderId=?").bind(orderId).first();
-  if (!o || o.shippedAt || o.deliveredAt) return 0;
   const { results: lines } = await db.prepare(
-    `SELECT oi.id, oi.orgId, oi.productId, oi.size, oi.stockVariant, oi.manufacturedQty, oi.cogsCents, p.pricingMode, p.name
-     FROM order_items oi LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
-     WHERE oi.orderId = ? AND oi.fromStock = 1 AND COALESCE(oi.manufacturedQty, 0) > 0 AND COALESCE(oi.cogsCents, 0) > 0 ${itemId ? "AND oi.id = ?" : ""}`
-  ).bind(...(itemId ? [orderId, Number(itemId)] : [orderId])).all();
-  let n = 0;
+    `SELECT oi.id, oi.orderId, oi.orgId, oi.productId, oi.size, oi.stockVariant, oi.manufacturedQty, oi.cogsCents, p.pricingMode, p.name
+     FROM order_items oi JOIN orders o ON o.orderId = oi.orderId LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
+     WHERE oi.orderId IN (SELECT value FROM json_each(?)) AND COALESCE(o.shippedAt, '') = '' AND COALESCE(o.deliveredAt, '') = ''
+       AND oi.fromStock = 1 AND COALESCE(oi.manufacturedQty, 0) > 0 AND COALESCE(oi.cogsCents, 0) > 0 ${itemIds ? "AND oi.id IN (SELECT value FROM json_each(?))" : ""} ORDER BY oi.id`
+  ).bind(JSON.stringify(orderIds), ...(itemIds ? [JSON.stringify(itemIds.map(Number))] : [])).all();
+  // Every line's statements stand on that line's own cost still being there, so they can all go in one batch.
+  const stmts = [];
   for (const l of lines) {
     const pieces = Number(l.manufacturedQty), cents = Number(l.cogsCents), unit = Math.round(cents / pieces);
     const sz = stockSize_(l.pricingMode, l.size), v = l.stockVariant || "", now = new Date().toISOString(), when = at || now;
     const G = "(SELECT COALESCE(cogsCents, 0) FROM order_items WHERE id = ?) = ?", gb = [Number(l.id), cents];
-    const res = await db.batch([
+    stmts.push(
       db.prepare(`INSERT INTO finished_goods_movements (orgId, productId, productName, color, size, variant, variantLabel, qtyDelta, unitCostCents, kind, orderId, itemId, note, occurredAt, createdAt)
         SELECT ?, ?, ?, '', ?, ?, COALESCE((SELECT variantLabel FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), ''), ?, ?, 'return', ?, ?, ?, ?, ? WHERE ${G}`)
-        .bind(l.orgId, l.productId, l.name || l.productId, sz, v, l.orgId, l.productId, sz, v, pieces, unit, orderId, Number(l.id), ("Put back from order " + orderId).slice(0, 300), when, now, ...gb),
+        .bind(l.orgId, l.productId, l.name || l.productId, sz, v, l.orgId, l.productId, sz, v, pieces, unit, l.orderId, Number(l.id), ("Put back from order " + l.orderId).slice(0, 300), when, now, ...gb),
       db.prepare(`INSERT INTO ready_to_ship (orgId, productId, size, variant, quantity, updatedAt, avgCostCents) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${G}
         ON CONFLICT(orgId, productId, size, variant) DO UPDATE SET
           avgCostCents = CAST(ROUND((MAX(ready_to_ship.quantity, 0) * ready_to_ship.avgCostCents + excluded.quantity * excluded.avgCostCents) * 1.0
@@ -20045,10 +20343,11 @@ async function returnFinishedStock_(db, orderId, itemId, at = null) {
           quantity = ready_to_ship.quantity + excluded.quantity, updatedAt = excluded.updatedAt`)
         .bind(l.orgId, l.productId, sz, v, pieces, now, unit, ...gb),
       db.prepare("UPDATE order_items SET cogsCents = 0 WHERE id = ? AND COALESCE(cogsCents, 0) = ?").bind(Number(l.id), cents),
-    ]);
-    if (tookRow_(res.at(-1))) n += pieces;
+    );
   }
-  return n;
+  if (!stmts.length) return 0;
+  const res = await db.batch(stmts);
+  return lines.reduce((n, l, i) => n + (tookRow_(res[i * 3 + 2]) ? Number(l.manufacturedQty) : 0), 0);
 }
 
 export async function updateOrderPlacedAt(db, orderId, placedAt) {
@@ -20058,9 +20357,10 @@ export async function updateOrderPlacedAt(db, orderId, placedAt) {
 
 // The optional due date (migrations/0038) — a 'YYYY-MM-DD' string, or null/'' to clear it.
 // Prioritizes the Run order and Run Transfer Sheets queues (soonest first, undated last).
-export async function setOrderDueDate(db, orderId, dueDate) {
+export async function setOrderDueDate(db, orderId, dueDate) { return setOrderDueDates(db, [orderId], dueDate); }
+export async function setOrderDueDates(db, orderIds, dueDate) {
   const d = dueDate && isRealDay(String(dueDate)) ? String(dueDate) : null;
-  await db.prepare("UPDATE orders SET dueDate = ? WHERE orderId = ?").bind(d, orderId).run();
+  await db.prepare("UPDATE orders SET dueDate = ? WHERE orderId IN (SELECT value FROM json_each(?))").bind(d, JSON.stringify(orderIds)).run();
   return d;
 }
 
@@ -21296,6 +21596,18 @@ export function auditDetailJson_(detail) {
   return out;
 }
 
+// Several entries by one statement (a bulk change records one for each order); the same rules as insertAuditLog.
+export async function insertAuditLogs(db, entries) {
+  if (!entries.length) return;
+  const createdAt = new Date().toISOString();
+  const rows = entries.map(e => [e.orgId || null, e.orderId != null && /^[A-Za-z0-9\-]{1,64}$/.test(String(e.orderId)) ? String(e.orderId) : null, e.action, auditDetailJson_(e.detail), e.actor || null, e.ip || null]);
+  const v = [0, 1, 2, 3, 4, 5].map(n => `json_extract(value, '$[${n}]')`).join(", ");
+  try { await db.prepare(`INSERT INTO audit_log (createdAt, orgId, orderId, action, detail, actor, ip) SELECT ?, ${v} FROM json_each(?) ORDER BY key`).bind(createdAt, JSON.stringify(rows)).run(); }
+  catch (e) {   // a database before migrations/0004: each by insertAuditLog, which copes
+    if (!/no such column|has no column named/i.test(String(e && e.message))) throw e;
+    for (const x of entries) await insertAuditLog(db, x);
+  }
+}
 export async function insertAuditLog(db, { orgId, orderId, action, detail, actor, ip, actorUserId, targetUserId }) {
   const createdAt = new Date().toISOString();
   // Only a real order ID is kept: many actions pass the request's orderId through unchecked, and the Audit log
@@ -21517,6 +21829,52 @@ export async function checkGiftCard(db, code) {
   if (!r || r.status !== "active") return { ok: false, reason: GIFT_CARD_BAD_ };
   if (Number(r.balanceCents) <= 0) return { ok: false, reason: GIFT_CARD_EMPTY_ };
   return { ok: true, card: { id: Number(r.id), last4: r.last4, balance: fromCents(r.balanceCents), balanceCents: Number(r.balanceCents) } };
+}
+
+// Several cards spent on one order at once, in order, by the rules of redeemGiftCard below: one read of the cards, one of
+// the order, one batch. `cards`: [{ code, amountCents, requestKey }]. → each card's answer, as redeemGiftCard gives it, or
+// null when nothing was written because something isn't as it was read (or a card was already spent by this request):
+// the caller then spends them one by one.
+export async function redeemGiftCards(db, { orderId, cards, by = "", now = new Date().toISOString() } = {}) {
+  const oid = String(orderId == null ? "" : orderId), codes = (cards || []).map(c => normalizeGiftCardCode_(c.code));
+  if (!oid || new Set(codes).size !== codes.length || cards.some(c => !c.requestKey || !(Number(c.amountCents) > 0))) return null;
+  try {
+    const { results } = await db.prepare(`SELECT g.*, ${paymentsSql_("?2")} AS paid_, EXISTS (SELECT 1 FROM order_payments WHERE requestKey IN (SELECT value FROM json_each(?3))) AS had_
+        FROM gift_cards g WHERE g.code IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(codes), oid, JSON.stringify(cards.map(c => String(c.requestKey).slice(0, 100)))).all();
+    if (!results.length || results.some(r => Number(r.had_))) return null;
+    const state = await getOrderCheckoutState(db, oid);
+    if (!state || state.voided) return null;
+    const byCode = new Map(results.map(r => [r.code, r])), spend = [];
+    let due = toCents(state.total);
+    const out = cards.map((c, n) => {
+      const card = byCode.get(codes[n]);
+      if (!card || card.status !== "active") return { ok: false, reason: GIFT_CARD_BAD_ };
+      if (Number(card.balanceCents) <= 0) return { ok: false, reason: GIFT_CARD_EMPTY_ };
+      if (due <= 0) return { ok: false, reason: "Nothing is owed on this order.", last4: card.last4 };
+      const take = Math.min(Math.round(Number(c.amountCents)), Number(card.balanceCents), due);
+      due -= take;
+      spend.push({ id: card.id, had: Number(card.balanceCents), take, ref: "Gift card ••" + card.last4, key: String(c.requestKey).slice(0, 100) });
+      return { ok: true, takenCents: take, balanceCents: Number(card.balanceCents) - take, last4: card.last4 };
+    });
+    if (!spend.length) return out;
+    const list = JSON.stringify(spend), of = (k) => `json_extract(j.value, '$.${k}')`;
+    const res = await db.batch([
+      db.prepare(`UPDATE gift_cards SET balanceCents = balanceCents - (SELECT ${of("take")} FROM json_each(?1) j WHERE ${of("id")} = gift_cards.id)
+          WHERE id IN (SELECT ${of("id")} FROM json_each(?1) j)
+            AND (SELECT count(*) FROM json_each(?1) j JOIN gift_cards g ON g.id = ${of("id")} WHERE g.status = 'active' AND g.balanceCents = ${of("had")}) = ?2
+            AND ${paymentsSql_("?3")} = ?4
+            AND NOT EXISTS (SELECT 1 FROM order_payments p JOIN json_each(?1) j ON p.requestKey = ${of("key")})`)
+        .bind(list, spend.length, oid, Number(results[0].paid_) || 0),
+      db.prepare(`INSERT INTO order_payments (orderId, amountCents, note, receivedAt, externalRef, method, reference, feeCents, kind, accountId, giftCardId, requestKey)
+                  SELECT ?2, ${of("take")}, 'Paid by gift card', ?3, '', 'other', ${of("ref")}, 0, 'payment', NULL, ${of("id")}, ${of("key")} FROM json_each(?1) j WHERE changes() > 0 ORDER BY j.key`)
+        .bind(list, oid, now),
+      db.prepare(`INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by)
+                  SELECT ${of("id")}, 'redeem', -${of("take")}, ?2, p.id, ?3, ?4, ?5 FROM json_each(?1) j JOIN order_payments p ON p.requestKey = ${of("key")} WHERE changes() > 0 ORDER BY j.key`)
+        .bind(list, oid, "Order " + oid, now, String(by || "").slice(0, 200)),
+      await paidRefreshStmt_(db, oid),
+    ]);
+    return tookRow_(res[0]) ? out : null;
+  } catch (e) { if (noGiftCardsYet_(e)) return null; throw e; }
 }
 
 // Spends a card on an order: takes the least of amountCents (all it can when left out), the card's balance and what the
@@ -22565,27 +22923,29 @@ export function supplyUseFor_(usageRows, line) {
 // (a database from before migrations/0122), or the line is a download.
 // `link` (Made for stock, makeForStock): { finishedSql, finishedBinds, note } — the movements carry no order and point at
 // the finished-stock entry (finishedMovementId, migrations/0126, from finishedSql) so voiding that entry gives them back.
-async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at, link = null) {
-  let rules;
+const supplyRules_ = (db, lk) => looked_(lk, "supplyRules", async () => {
   try {
     if ((await getFeatures(db)).supplies === false) return [];
-    rules = (await db.prepare("SELECT u.supplyId, u.decorationType, u.productId, u.perPiece, u.per1000Stitches FROM supply_usage u JOIN supplies s ON s.id = u.supplyId WHERE s.active = 1").all()).results || [];
+    return (await db.prepare("SELECT u.supplyId, u.decorationType, u.productId, u.perPiece, u.per1000Stitches FROM supply_usage u JOIN supplies s ON s.id = u.supplyId WHERE s.active = 1").all()).results || [];
   } catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; }
+});
+async function supplyConsumeStmts_(db, item, pieces, stillAt, stillBinds, at, link = null, lk = null) {
+  const rules = await supplyRules_(db, lk);
   if (!rules.length || !(pieces > 0)) return [];
-  const p = await db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM product_designs pd WHERE pd.orgId = p.orgId AND pd.productId = p.productId) AS designCount
-    FROM products p WHERE p.orgId = ? AND p.productId = ?`).bind(item.orgId, item.productId).first().catch(() => null);
+  const p = await looked_(lk, pieceProductKey_(item), () => db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM product_designs pd WHERE pd.orgId = p.orgId AND pd.productId = p.productId) AS designCount
+    FROM products p WHERE p.orgId = ? AND p.productId = ?`).bind(item.orgId, item.productId).first().catch(() => null));
   const product = p ? { ...p, fixedTransfers: tryParse_(p.fixedTransfersJson, []) || [], digital: !!Number(p.digital), noDesignNeeded: !!Number(p.noDesignNeeded) } : null;
   if (product && product.digital) return [];
   const types = lineDecorations_(item, product);
   let stitchCount = 0;
   if (types.includes("embroidery") && rules.some(r => Number(r.per1000Stitches) > 0)) {
     // The stitches of the line's own machine files (the latest per location), else its product's designs' latest versions.
-    const own = await db.prepare(`SELECT COALESCE(SUM(d.stitchCount), 0) AS n FROM order_item_designs d WHERE d.itemId = ?
-      AND d.id = (SELECT MAX(d2.id) FROM order_item_designs d2 WHERE d2.itemId = d.itemId AND d2.location = d.location)`).bind(Number(item.id)).first().catch(() => null);
+    const own = await looked_(lk, "pieceStitches\u0001" + Number(item.id), () => db.prepare(`SELECT COALESCE(SUM(d.stitchCount), 0) AS n FROM order_item_designs d WHERE d.itemId = ?
+      AND d.id = (SELECT MAX(d2.id) FROM order_item_designs d2 WHERE d2.itemId = d.itemId AND d2.location = d.location)`).bind(Number(item.id)).first().catch(() => null));
     stitchCount = Number(own && own.n) || 0;
     if (!stitchCount) {
-      const pd = await db.prepare(`SELECT COALESCE(SUM((SELECT v.stitchCount FROM design_versions v WHERE v.designId = pd.designId ORDER BY v.id DESC LIMIT 1)), 0) AS n
-        FROM product_designs pd WHERE pd.orgId = ? AND pd.productId = ?`).bind(item.orgId, item.productId).first().catch(() => null);
+      const pd = await looked_(lk, "stitches" + pieceProductKey_(item), () => db.prepare(`SELECT COALESCE(SUM((SELECT v.stitchCount FROM design_versions v WHERE v.designId = pd.designId ORDER BY v.id DESC LIMIT 1)), 0) AS n
+        FROM product_designs pd WHERE pd.orgId = ? AND pd.productId = ?`).bind(item.orgId, item.productId).first().catch(() => null));
       stitchCount = Number(pd && pd.n) || 0;
     }
   }
@@ -22874,7 +23234,7 @@ export function workersQueryLimit(env) {
   if (String((env && env.EDITION) || "").trim().toLowerCase() === "desktop") return Infinity;
   return String((env && env.WORKERS_PLAN) || "").trim().toLowerCase() === "paid" ? 1000 : 50;
 }
-// The same database for one short run (a scheduled run, a few campaign emails): `queriesLeft()` says how many more of
+// The same database for one short run (a request, a scheduled run, a few campaign emails): `queriesLeft()` says how many more of
 // `max` it may make, so a long job can stop in time and carry on in a later run (nothing is refused here), and settings
 // read one at a time by key come from a single read of the settings, kept up to date with what the run saves.
 // Reads asked for together (Promise.all) go as one batch, which counts as one query; if one of them fails, each is asked
@@ -22930,7 +23290,10 @@ export function runDatabase(db, { max = 50 } = {}) {
     };
     return { runInner_: st, runSql_: sql, bind: (...p) => wrap(st.bind(...p), sql, p), first: call("first"), all: call("all"), run: call("run") };
   };
-  return {
+  // What the code has learned about the database itself (which columns it has) is kept on the real one, `requestBase`, so
+  // the next request finds it there.
+  return Object.assign(Object.create(db), {
+    requestBase: db,
     prepare: (sql) => wrap(db.prepare(sql), String(sql), []),
     async batch(list) {
       used++;
@@ -22938,5 +23301,6 @@ export function runDatabase(db, { max = 50 } = {}) {
     },
     queriesUsed: () => used,
     queriesLeft: () => max - used,
-  };
+    forgetSettings: () => { settings = null; },   // before saving some: read them as they are now, not as the request found them
+  });
 }

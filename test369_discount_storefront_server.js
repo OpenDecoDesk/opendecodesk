@@ -23,11 +23,11 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
 // Four of db.js's functions get a wrapper the test can steer (a pause, a failure); each calls the real one.
 const dbSrc = strip(read("functions/_lib/db.js")
   .replace("export async function insertOrder(", "async function insertOrder_real333_(")
-  .replace("export async function checkDiscountCode(", "async function checkDiscountCode_real333_(")
+  .replace("export async function planDiscountCodes(", "async function planDiscountCodes_real333_(")
   .replace("export async function releaseDiscountCodeUse(", "async function releaseDiscountCodeUse_real333_(")
   .replace("export async function priceItem(", "async function priceItem_real333_(")) + `
 async function insertOrder(db, order, ...rest) { const h = (globalThis.__ins333 || []).shift(); if (h) await h(order); return insertOrder_real333_(db, order, ...rest); }
-async function checkDiscountCode(db, args) { const r = await checkDiscountCode_real333_(db, args); if (globalThis.__afterCheck333) await globalThis.__afterCheck333(r); return r; }
+async function planDiscountCodes(db, args) { const r = await planDiscountCodes_real333_(db, args); if (r.ok && globalThis.__afterCheck333) for (const u of r.uses) if (globalThis.__afterCheck333) await globalThis.__afterCheck333({ ok: true, code: u }); return r; }
 async function releaseDiscountCodeUse(db, ...a) { globalThis.__released333 = (globalThis.__released333 || 0) + 1; if (globalThis.__releaseFail333) throw new Error("release failed (test)"); return releaseDiscountCodeUse_real333_(db, ...a); }
 async function priceItem(...a) { if (globalThis.__priceFail333) throw new Error("pricing broke (test)"); return priceItem_real333_(...a); }
 `;

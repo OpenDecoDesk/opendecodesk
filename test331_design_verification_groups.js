@@ -71,7 +71,7 @@ const ok = (label, cond) => { cond ? passed++ : failed++; console.log(label + ":
   ok("20 orders: 19 proofs sent, the one with no email skipped saying why", twenty.status === 200 && twenty.body.sent === 19 && twenty.body.skipped === 1 &&
     twenty.body.skippedReasons.join() === "P003: no email" && twenty.proofs.length === 19);
   ok(`the reads don't grow with the orders (5 orders ${five.reads}, 20 orders ${twenty.reads})`, twenty.reads === five.reads);
-  ok("…one write each: the proof recorded", twenty.writes === 19 && rows() === 25);
+  ok("…and one write for all of them: a proof recorded for each", twenty.writes === 1 && rows() === 25);
   ok("each of the two shops is read once", twenty.orgReads === 2);
   const toBolt = twenty.proofs.find(p => p.orderId === "P001") || {}, toAcme = twenty.proofs.find(p => p.orderId === "P000") || {};
   ok("each proof links to its own shop's address", /^https:\/\/boltshop\.example\.com\/\?verify=[a-z0-9]{32}$/.test(toBolt.verifyUrl || "") &&

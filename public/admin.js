@@ -34003,6 +34003,8 @@ function showEditOrderModal(order, products, ctx){
   // Removing a line cancels it and its refund is a refund (orders.details / orders.payments Full, as Cancel and
   // Refund on their own); asking the customer to pay needs Payments. A new line can always be taken off again.
   const mayRemove_ = adminCan_("orders.details", "full"), mayRefund_ = adminCan_("orders.payments", "full"), mayRequestPay_ = adminCan_("orders.payments", "edit");
+  // Without payments at Read the order's amounts aren't sent, so the window shows none (no $0.00).
+  const showMoney_ = adminCan_("orders.payments", "read");
   const gById_ = {}; (ctx.graphics || []).forEach(g => { gById_[g.id] = g; });
   const addOnCents_ = (g) => (g && g.tier ? (ctx.tiersCents && ctx.tiersCents[g.tier]) || 0 : 0);
   // Options a configurable product's location offers, filtered the same way the storefront does.
@@ -34248,9 +34250,9 @@ function showEditOrderModal(order, products, ctx){
               : `<span style="font-size:12px;color:var(--ink-soft);">—</span>`
             }
           </td>
-          <td style="padding:6px 4px;vertical-align:top;text-align:right;font-size:12px;">
+          ${showMoney_ ? `<td style="padding:6px 4px;vertical-align:top;text-align:right;font-size:12px;">
             ${adminMoney_(calcRowTotal(row))}
-          </td>
+          </td>` : ""}
           <td style="padding:6px 4px;vertical-align:top;">
             ${row._removed
               ? `<div style="font-size:11px;">
@@ -34306,7 +34308,7 @@ function showEditOrderModal(order, products, ctx){
     overlay.innerHTML = `
       <div class="admin-pass-box" style="max-width:720px;width:95vw;max-height:85vh;overflow-y:auto;">
         <div style="font-weight:700;font-size:16px;margin-bottom:4px;">Edit items — ${escapeHtml(order.orderId)}</div>
-        <div style="font-size:13px;color:var(--ink-soft,#666);margin-bottom:12px;">${escapeHtml(order.customerName)} · Original total: ${adminMoney_(Number(order.total))}</div>
+        <div style="font-size:13px;color:var(--ink-soft,#666);margin-bottom:12px;">${escapeHtml(order.customerName)}${showMoney_ ? ` · Original total: ${adminMoney_(Number(order.total))}` : ""}</div>
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
           <thead>
             <tr style="border-bottom:1px solid var(--border,#ccc);">
@@ -34315,7 +34317,7 @@ function showEditOrderModal(order, products, ctx){
               <th style="text-align:left;padding:4px;font-size:11px;font-weight:600;color:var(--ink-soft);">Qty</th>
               <th style="text-align:left;padding:4px;font-size:11px;font-weight:600;color:var(--ink-soft);">Personalization</th>
               <th style="text-align:left;padding:4px;font-size:11px;font-weight:600;color:var(--ink-soft);">Files</th>
-              <th style="text-align:right;padding:4px;font-size:11px;font-weight:600;color:var(--ink-soft);">Price</th>
+              ${showMoney_ ? `<th style="text-align:right;padding:4px;font-size:11px;font-weight:600;color:var(--ink-soft);">Price</th>` : ""}
               <th style="padding:4px;"></th>
             </tr>
           </thead>
@@ -34324,10 +34326,10 @@ function showEditOrderModal(order, products, ctx){
         <div style="margin-bottom:12px;">
           <button id="editOrderAddRow" style="font-size:12px;padding:4px 10px;border:1px dashed var(--border,#ccc);border-radius:3px;cursor:pointer;background:var(--surface,#fff);color:var(--ink,#111);">+ Add item</button>
         </div>
-        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;font-size:13px;">
+        ${showMoney_ ? `<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;font-size:13px;">
           <span>New total: <strong id="editOrderNewTotal">$0.00</strong></span>
           <span id="editOrderDiff" style="font-weight:600;"></span>
-        </div>
+        </div>` : ""}
         <div id="editOrderMinNote" class="min-qty-warn" role="status" style="display:none;font-size:12px;color:#92400e;margin:-8px 0 12px;"></div>
         <div id="editOrderEmailWrap" style="display:none;margin-bottom:12px;font-size:13px;">
           <label for="editOrderEmailBody" style="display:block;font-weight:600;margin-bottom:4px;">Message in the payment email <span style="font-weight:400;color:var(--ink-soft,#666);">(optional — leave blank for a standard note about the balance for the changes)</span></label>

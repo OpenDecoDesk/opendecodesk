@@ -6385,6 +6385,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     // line that can't be priced refuses the whole edit before anything is written.
     const updateWrites = [];
     const lookups = priceLookups();   // the shop's published catalog, read once for every change
+    // Why a line has no price: the reason for the person editing, or (the catalog couldn't be read) to try again.
+    const editNotPriced_ = (e) => {
+      if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400);
+      console.error("editOrder: a line couldn't be priced on", orderId, e);
+      return jsonResponse({ status: "error", message: "The items couldn't be priced right now, so nothing was changed. Try again in a minute." }, 503);
+    };
     // Quantity breaks (migrations/0109): the pieces of each product on the order as it will be after this edit — its
     // lines still on it (not cancelled, not removed here) at their new quantities, and the lines added. Only the lines
     // changed or added here are priced again; the others keep the price they were sold at, even if this edit takes
@@ -6406,13 +6412,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         pricing = await priceItem(env.DB, orgId, upd.productId, upd.size, Number(upd.qty) || 1, !!upd.personalized, upd.config,
           { custom: saved && saved.productId === upd.productId ? customFromConfig(saved.config) : {}, lookups, breakQty: editBreakQty.get(upd.productId) || Number(upd.qty) || 1 });
       } catch (e) {
-        if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400);
+        return editNotPriced_(e);
       }
-      if (pricing) {
-        unitPrice = pricing.unitPrice; personalizationFee = pricing.personalizationFee; lineConfig = pricing.config;
-      } else {
-        unitPrice = Number(upd.unitPrice) || 0; personalizationFee = Number(upd.personalizationFee) || 0;
-      }
+      unitPrice = pricing.unitPrice; personalizationFee = pricing.personalizationFee; lineConfig = pricing.config;
       const prod = await env.DB.prepare("SELECT name, type FROM products WHERE orgId=? AND productId=?")
         .bind(orgId, upd.productId).first();
       updateWrites.push([itemId, {
@@ -6424,8 +6426,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         unitPrice, personalized: !!upd.personalized,
         persName: String(upd.persName || "").slice(0, 200),
         personalizationFee,
-        // The shipping surcharge in the new price (migrations/0132); none known when it couldn't be priced here.
-        surchargeCents: pricing ? (Number(pricing.surchargeCents) || 0) * (Number(upd.qty) || 1) : 0,
+        // The shipping surcharge in the new price (migrations/0132).
+        surchargeCents: (Number(pricing.surchargeCents) || 0) * (Number(upd.qty) || 1),
         ...(lineConfig ? { config: lineConfig } : {}),
         ...(typeof upd.customerOwned === "boolean" ? { customerOwned: upd.customerOwned } : {}),
       }]);
@@ -6440,9 +6442,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         pricing = await priceItem(env.DB, orgId, add.productId, add.size, Number(add.qty) || 1, !!add.personalized, add.config,
           { lookups, breakQty: editBreakQty.get(add.productId) || Number(add.qty) || 1, ...(add.customDesign === true ? { custom: { [CUSTOM_PLAIN_LOCATION]: null } } : {}) });
       } catch (e) {
-        if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400);
+        return editNotPriced_(e);
       }
-      if (pricing) { unitPrice = pricing.unitPrice; personalizationFee = pricing.personalizationFee; lineConfig = pricing.config; }
+      unitPrice = pricing.unitPrice; personalizationFee = pricing.personalizationFee; lineConfig = pricing.config;
       const prod = await env.DB.prepare("SELECT name, type FROM products WHERE orgId=? AND productId=?")
         .bind(orgId, add.productId).first();
       additionWrites.push({
@@ -6454,7 +6456,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         unitPrice, personalized: !!add.personalized,
         persName: String(add.persName || "").slice(0, 200),
         personalizationFee,
-        surchargeCents: pricing ? (Number(pricing.surchargeCents) || 0) * (Number(add.qty) || 1) : 0,
+        surchargeCents: (Number(pricing.surchargeCents) || 0) * (Number(add.qty) || 1),
         ...(lineConfig ? { config: lineConfig } : {}),
         ...(add.customerOwned === true ? { customerOwned: true } : {}),
       });
@@ -6542,7 +6544,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     audit({ orgId, orderId, action: "order.edited",
       detail: { removals: removals.length, updates: updates.length,
         additions: additions.length, priceDiff, paymentRequested: !!body.requestPayment } });
-    return jsonResponse({ status: "ok", orderId, subtotal, total, priceDiff, addedIds, paymentUrl, emailSent });
+    // The order's new amounts only for a role with orders.payments Read, as on the Orders page.
+    return jsonResponse({ status: "ok", orderId, ...(can_("orders.payments", "read") ? { subtotal, total, priceDiff } : {}), addedIds, paymentUrl, emailSent });
   }
 
   // ---- recordTracking --------------------------------------------------------

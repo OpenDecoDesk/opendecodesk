@@ -460,7 +460,8 @@ no Customers button, no customer search on a local sale, and no link from an ord
 customer. A role you made yourself, or a built-in one whose permissions you have changed, starts
 without it: set it under Settings → Users → Roles and permissions. What a customer's orders come to
 (each order's total, paid and balance, and the customer's totals) shows only to a role with "Payments,
-discounts and refunds" at the read level: Production sees which orders they are and how many.
+discounts and refunds" at the read level: Production sees which orders they are and how many. The **Edit
+items** window and **Communications** leave order amounts out for a role without it too.
 
 **Invoices and receipts** show every price and payment, so opening, saving or emailing one (**Invoice
 PDF**, **Receipt PDF**, **Send invoice…**, **Resend email**, and the invoice a quote or a local sale can

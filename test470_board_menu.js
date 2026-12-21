@@ -6,6 +6,7 @@ const { createD1 } = require("./testlib/d1-shim.js");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { ordersSource } = require("./testlib/orders-source");
 
 // The Orders board's card menu (phase 12: ⋯, right-click, Shift+F10 / the menu key, long-press) and the Orders list it
 // shares its actions with. The real orders.js / db.js / board.js on sql.js; the real admin.js and board scripts in jsdom,
@@ -49,7 +50,7 @@ const api = new Function(
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
   boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" +
-  strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
+  strip(ordersSource()) + "\nreturn onRequestPost;")();
 
 // Fixed dates (UTC ISO), at the edges of a Chicago day: 00:10 and 23:50 Central.
 const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", STEP = "2026-11-04T15:00:00.000Z";

@@ -11,6 +11,7 @@
 const fs = require("fs");
 const crypto = require("crypto");
 const { createD1 } = require("./d1-shim.js");
+const { ordersSource } = require("./orders-source");
 
 const read = (p) => fs.readFileSync(__dirname + "/../" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
@@ -75,7 +76,7 @@ async function makeAuth({ d1, passphrase = "abcd-efgh-jkmn-pqrs-tuvw-xyz2", real
     if (!ordersPost) ordersPost = new Function("__hits", prelude(realLimits, realDomains, webVersion) + strip(read("functions/_lib/catalogValidation.js")) + "\n" + strip(read("functions/_lib/quoteToken.js")) + "\n" +
       "const invalidateCatalogVersionCache = () => {}; const selectBox = () => null;\n" +
       strip(read("functions/_lib/setupStatus.js")) + "\n" + strip(read("functions/_lib/vendorCredentials.js")) + "\n" + strip(read("functions/_lib/smtp.js")) + "\n" +
-      strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")(hits);
+      strip(read("functions/_lib/email.js")) + "\n" + strip(ordersSource()) + "\nreturn onRequestPost;")(hits);
     try { return await answer(await ordersPost({ request: request("/api/orders", body, Object.assign({ cookie }, opts)), env, waitUntil: (p) => Promise.resolve(p).catch(() => {}) })); }
     catch (e) { return { status: 0, body: { threw: String(e && e.message) }, cookie: undefined }; }   // got past the gate, then lacked data
   };

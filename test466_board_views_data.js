@@ -4,6 +4,8 @@ const path = require("path");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { realModules } = require("./testlib/real-modules");
+const { ordersSource } = require("./testlib/orders-source");
 
 // The Orders board's views as data (phase 12, migrations/0124): the tables and their seed (migration and schema.sql
 // alike, both equal to boardViews.js boardViewsSeedSql), which views each role has and opens on (and the fall backs: a
@@ -14,7 +16,6 @@ const roles = require("./testlib/roles");
 
 const ROOT = __dirname;
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
-const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
 process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the test was left to fail unseen", false); });
 let finished = false;
 process.on("exit", () => { if (!finished) { console.log("the test ran to its end: false"); process.exitCode = 1; } });
@@ -24,23 +25,18 @@ const NOW = Date.parse("2026-11-28T05:59:30.000Z");   // 11:59:30 PM in Chicago,
 const RealDate = Date;
 global.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } };
 
-const boardSrc = strip(read("functions/_lib/board.js")), viewsSrc = strip(read("functions/_lib/boardViews.js")), dbSrc = strip(read("functions/_lib/db.js"));
-const lib = new Function(boardSrc + "\n" + viewsSrc + "\n" + dbSrc +
-  "\nreturn { listBoardViews, getBoardView, saveBoardView, deleteBoardView, setBoardViewRoles, resetBoardView, deleteRole, cleanBoardView, BOARD_DEFAULT_VIEWS, boardDefaultView, boardViewsSeedSql, ORDER_STEPS, BOARD_FACTS, BOARD_CARD_FIELDS, BOARD_LIMITS };")();
-// Who is signed in: globalThis.__roleInfo (a built-in role from permissions.js, or one of the owner's own), its levels
-// worked out as adminAuth.js does (permissions.js effectiveLevel).
-const api = new Function(
-  strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/permissions.js")) + "\n" +
-  "const adminUser = () => { const r = globalThis.__roleInfo; return r ? { id: 1, email: 'pat@example.com', name: r.name, role: r.key, roleInfo: r, pending: null, bootstrap: false } : null; };\n" +
-  "const adminLevel = (req, fn) => { const u = adminUser(); return u ? effectiveLevel(u.roleInfo, fn) : 'none'; };\n" +
-  "const adminCan = (req, fn, level) => { const r = (l) => l === 'full' ? 3 : l === 'edit' ? 2 : l === 'read' ? 1 : 0; return r(adminLevel(req, fn)) >= r(level || 'read'); };\n" +
-  "const requireAdmin = async (env, host, key, request, msg, need) => { const u = adminUser(); return u && roleAllows(u.roleInfo, need) ? null : jsonResponse({ status: 'error', message: 'Your role can\\'t do this.' }, 403); };\n" +
-  "const adminActor = () => globalThis.__actor || 'pat@example.com';\n" +
-  "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
-  "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
-  "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
-  boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" +
-  strip(read("functions/api/orders.js")) + "\nreturn { post: onRequestPost, NO_MONTH_ACTIONS, ACTION_PERM, DEFAULT_ROLES };")();
+// The real files with their real imports (testlib/real-modules.js), loaded when the test starts: `lib` is db.js, board.js
+// and boardViews.js, `post` the /api/orders handler. Who is signed in: globalThis.__roleInfo (a built-in role from
+// permissions.js, or one of the owner's own), and what the role may do is worked out as adminAuth.js does.
+let lib, post;
+async function loadServer() {
+  const M = await realModules({ replace: {
+    "functions/_lib/adminAuth.js": roles.signedInAs(() => globalThis.__roleInfo, { actor: () => globalThis.__actor || "pat@example.com" }),
+    "functions/_lib/catalogCache.js": { getCatalogData: async () => ({ subdomainMap: {}, orgs: {} }) },
+  } });
+  lib = { ...await M.load("functions/_lib/board.js"), ...await M.load("functions/_lib/boardViews.js"), ...await M.load("functions/_lib/db.js") };
+  post = (await M.load("functions/api/orders.js")).onRequestPost;
+}
 
 const T = "2026-11-27T12:00:00.000Z";
 const rows = (d1, sql, p = []) => { const s = d1._raw.prepare(sql); s.bind(p); const out = []; while (s.step()) out.push(s.getAsObject()); s.free(); return out; };
@@ -70,7 +66,7 @@ const CUSTOM = {
   nobody: custom("nobody", "Example Greeter", 10, { "customers.records": "read" }),
   embroiderer: custom("embroiderer", "Example Embroiderer", 15, { "orders.details": "read", "orders.boardViews": "read" }),
 };
-const as = (key) => { globalThis.__roleInfo = api.DEFAULT_ROLES[key] || CUSTOM[key] || null; };
+const as = (key) => { globalThis.__roleInfo = roles.DEFAULT_ROLES[key] || CUSTOM[key] || null; };
 
 const VIEW_KEYS = ["all-steps", "payments", "back-office", "production", "coming-up", "ship-pickup"];
 const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", sortInColumn: "aging", cardFields: ["qty", "id", "aging"],
@@ -79,9 +75,10 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
     { key: "done", label: "Done", steps: ["completed"], closedDays: 21 }] });
 
 (async () => {
+  await loadServer();
   const waits = [];
   const callOn = (d1) => async (body) => {
-    const x = await api.post({ env: { DB: d1 }, waitUntil: (p) => { waits.push(p); return p; },
+    const x = await post({ env: { DB: d1 }, waitUntil: (p) => { waits.push(p); return p; },
       request: { url: "https://admin.example.com/api/orders", json: async () => Object.assign({ key: "x" }, body), headers: { get: () => null } } });
     await Promise.all(waits.splice(0));
     const text = await x.text();
@@ -486,13 +483,15 @@ const goodDef = () => ({ description: "Example orders to sew", lanes: "rush", so
 
   console.log("\n=== The action lists ===");
   const ACTIONS = ["listBoardViews", "saveBoardView", "deleteBoardView", "setBoardViewRoles", "resetBoardView"];
-  const ordersSrc = read("functions/api/orders.js");
-  ok("each view action is answered by orders.js", ACTIONS.every(a => ordersSrc.includes(`body.action === "${a}"`)));
-  ok("the four that change views touch no month's numbers (the no-month list)", ["saveBoardView", "deleteBoardView", "setBoardViewRoles", "resetBoardView"].every(a => api.NO_MONTH_ACTIONS.has(a)));
-  ok("listing views changes nothing, so it isn't on that list", !api.NO_MONTH_ACTIONS.has("listBoardViews") && !api.NO_MONTH_ACTIONS.has("getBoardOrders"));
+  const ordersSrc = ordersSource();   // orders.js and the files its actions moved to
+  ok("each view action is answered: orders.js passes it on, and boardViewActions.js has it", ACTIONS.every(a => ordersSrc.includes(`body.action === "${a}"`)) &&
+    read("functions/api/orders.js").includes(`if ([${ACTIONS.map(a => `"${a}"`).join(", ")}].includes(body.action)) return boardViewAction_(`));
+  const NO_MONTH_ACTIONS = new Set(new Function("return " + ordersSrc.match(/const NO_MONTH_ACTIONS = new Set\((\[[\s\S]*?\n\])\);/)[1])());
+  ok("the four that change views touch no month's numbers (the no-month list)", ["saveBoardView", "deleteBoardView", "setBoardViewRoles", "resetBoardView"].every(a => NO_MONTH_ACTIONS.has(a)));
+  ok("listing views changes nothing, so it isn't on that list", !NO_MONTH_ACTIONS.has("listBoardViews") && !NO_MONTH_ACTIONS.has("getBoardOrders"));
   const t106 = read("test106_features.js"), always = (t106.match(/const ALWAYS_ON = \[([\s\S]*?)\];/) || [])[1] || "";
   ok("test106 lists every view action as always on (no feature switch hides them)", ACTIONS.concat(["getBoardOrders"]).every(a => always.includes(`"${a}"`)));
-  ok("every view action has a permission in ACTION_PERM", ACTIONS.every(a => Array.isArray(api.ACTION_PERM[a]) && api.ACTION_PERM[a].length > 0));
+  ok("every view action has a permission in ACTION_PERM", ACTIONS.every(a => Array.isArray(roles.ACTION_PERM[a]) && roles.ACTION_PERM[a].length > 0));
 
   finished = true;
 })();

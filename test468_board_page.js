@@ -6,6 +6,7 @@ const { createD1 } = require("./testlib/d1-shim.js");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { ordersSource } = require("./testlib/orders-source");
 
 // The Orders board page (phase 12, public/admin-board.js): the real admin.js and board scripts in jsdom, fetch routed to
 // the real orders.js / db.js / board.js on sql.js. Invented shops, orders and people only.
@@ -41,7 +42,7 @@ const api = new Function(
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
   boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" +
-  strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
+  strip(ordersSource()) + "\nreturn onRequestPost;")();
 
 (async () => {
   const d1 = await createD1();

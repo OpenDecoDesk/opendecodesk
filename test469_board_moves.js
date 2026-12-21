@@ -6,6 +6,7 @@ const { createD1 } = require("./testlib/d1-shim.js");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { ordersSource } = require("./testlib/orders-source");
 
 // The Orders board's moves (public/admin-board-moves.js, phase 12): where a card may go (chains of up to 3 steps, a
 // How? choice, each column lit up or dimmed with its reason), the read before acting, the card pending and drawn back
@@ -48,7 +49,7 @@ const api = new Function(
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
   boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" +
-  strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
+  strip(ordersSource()) + "\nreturn onRequestPost;")();
 const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
 
 (async () => {

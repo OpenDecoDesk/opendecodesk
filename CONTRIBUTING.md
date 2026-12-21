@@ -88,9 +88,30 @@ null or an empty string — so a check written that way still fails — but prin
 - Write the description as the behaviour in plain words — the output of a test file should read
   like a specification.
 
-### The source files are glued together, with imports removed
+### A new test loads the real modules
 
-Cloudflare's runtime isn't available in Node, so a test loads the real source like this:
+`testlib/real-modules.js` loads the server's files with their real imports, so a test needn't know which files they
+are made of. Replace only what the test has to: who is signed in, and calls to the outside.
+
+```js
+const { realModules } = require("./testlib/real-modules");
+const { signedInAs } = require("./testlib/roles");
+const M = await realModules({ replace: {
+  "functions/_lib/adminAuth.js": signedInAs("staff"),                     // Back office; the permissions are the real ones
+  "functions/_lib/email.js": { sendInvoiceEmail: async () => true },      // every other name in email.js stays real
+} });
+const { onRequestPost } = await M.load("functions/api/orders.js");
+const { insertOrder } = await M.load("functions/_lib/db.js");             // the same db.js that orders.js uses
+```
+
+Each `realModules()` starts with nothing remembered, as a new Worker does. A name the file doesn't export is refused.
+Calls inside a replaced file still reach its own functions, so replace what the code under test imports. For a whole
+request with the real sign-in, through the router, use `startWorker()` in `testlib/query-count.js`. `test299`,
+`test331`, `test343` and `test466` were changed over to this as examples; the others can stay as they are.
+
+### Older tests glue the source files together, with imports removed
+
+Most tests were written before that and load the real source like this:
 
 ```js
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "")
@@ -147,6 +168,29 @@ Test behaviour through the real handler wherever you can: post the request an ad
 would send and look at the database afterwards. When you add an admin action, also add it to the
 list in `test106_features.js` ("No action can be forgotten") — that test fails for any action that
 is neither behind a feature switch nor on its always-on list.
+
+## Moving actions out of `orders.js`
+
+`functions/api/orders.js` answers nearly every admin action, one `if (body.action === …)` after another. An area can
+move to a file of its own; `functions/_lib/boardViewActions.js` (the board's ⚙ Views) is the pattern. Move one area
+at a time, and change nothing else in the same commit:
+
+1. Pick actions that stand together and use few of the handler's own helpers.
+2. Make `functions/_lib/<area>Actions.js` (keep that ending: the tests find the files by it; and never in
+   `functions/api/`, which holds the addresses). It exports `<area>Action_(ctx)`, which starts by taking what it uses
+   out of `ctx`, then holds the `if` blocks as they were, each still starting with its own `requireAdmin(…)`. It
+   imports what it needs from `db.js` and the other `_lib` files itself.
+3. In `orders.js`, at the same place, leave one line that names the actions:
+   `if (["listThings", "saveThing"].includes(body.action)) return thingAction_(actionContext_());`. If the area uses a
+   helper of the handler that `actionContext_` doesn't pass yet, add it there. Take the imports it no longer uses out.
+4. `ACTION_PERM`, `FEATURE_ACTIONS`, `NO_MONTH_ACTIONS` and `periodGuard` stay where they are: they are checked by the
+   action's name, before or apart from the action itself.
+5. Tests that run a moved action from pasted source, or read every action's text, take `ordersSource()` from
+   `testlib/orders-source.js` in place of `read("functions/api/orders.js")`; it joins `orders.js` and every
+   `…Actions.js` file it imports. Tests that never reach a moved action need no change. `test602` checks each
+   such file: no address of its own, shipped in both versions, every action behind its permission.
+6. Write down what the actions answered before the move (as `test601` does: each role, no session, the number of
+   queries, the audit entries) and check that it is the same after.
 
 ## The rules the code keeps
 

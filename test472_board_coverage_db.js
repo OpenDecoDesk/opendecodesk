@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok } = require("./testlib/check");
+const { ordersSource } = require("./testlib/orders-source");
 
 // The Orders board's server parts the other board tests leave out (phase 12): the fall backs and refusals of db.js's
 // board code (a card read with values missing, a line read that fails, a board_views read with odd rows, a database
@@ -32,7 +33,7 @@ const MIN = 60000, DAY = 864e5;
 const TODAY = "2026-11-28";
 
 const boardSrc = strip(read("functions/_lib/board.js")), viewsSrc = strip(read("functions/_lib/boardViews.js")), dbSrc = strip(read("functions/_lib/db.js"));
-const rest = strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" + strip(read("functions/api/orders.js"));
+const rest = strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" + strip(ordersSource());
 const head = strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/permissions.js")) + "\n" +
   "const adminActor = () => globalThis.__actor || 'pat@example.com';\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +

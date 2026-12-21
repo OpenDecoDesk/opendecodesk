@@ -7,6 +7,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { autoConfirm } = require("./testlib/confirm");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { ordersSource } = require("./testlib/orders-source");
 
 // Orders → Board → ⚙ Views (phase 12): public/admin-board-views.js, the window where board views are made, changed and
 // given to roles, and its way in from Users → Roles ("Board views…"). The real admin.js and the views window in jsdom,
@@ -58,7 +59,7 @@ const api = new Function(
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
   boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" +
-  strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
+  strip(ordersSource()) + "\nreturn onRequestPost;")();
 
 async function makeDb(upTo) {
   const d1 = await createD1();

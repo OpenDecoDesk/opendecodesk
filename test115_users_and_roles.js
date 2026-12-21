@@ -1,5 +1,6 @@
 const fs = require("fs");
 const { makeAuth, totpNow, read } = require("./testlib/auth-harness");
+const { ordersSource } = require("./testlib/orders-source");
 
 // Users and roles. Roles are rows (migrations/0089): Admin (locked, everything), Manager, Back office
 // ("staff") and Production, plus any added on Users → Roles and permissions. Each role says, per function
@@ -22,7 +23,7 @@ const P = new Function(read("functions/_lib/permissions.js").replace(/export (as
   const manager = await A.addUser(admin, "manager", "Mo Manager", "mo@myshop.com");
   const staff = await A.addUser(admin, "staff", "Sam Staff", "sam@myshop.com");
   const prod = await A.addUser(admin, "production", "Pat Production", "pat@myshop.com");
-  const ordersJs = read("functions/api/orders.js");
+  const ordersJs = ordersSource();
 
   console.log("=== Every back-office action, as each built-in role ===");
   const dispatched = new Set(names(ordersJs.match(/const CATALOG_ADMIN_ACTIONS = new Set\(\[([\s\S]*?)\]\);/)[1]));

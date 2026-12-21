@@ -17,6 +17,7 @@ const path = require("path");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { ok } = require("./testlib/check");
 const roles = require("./testlib/roles");
+const { ordersSource } = require("./testlib/orders-source");
 
 // ---- A fixed clock: every "now" in the product code reads this ----
 const RealDate = Date;
@@ -52,7 +53,7 @@ const S = new Function(
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
   boardSrc + "\n" + viewsSrc + "\n" + dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/deliveryCheck.js")) + "\n" +
-  strip(read("functions/api/orders.js")) +
+  strip(ordersSource()) +
   "\nreturn { onRequestPost, getBoardOrders, cleanUserPrefs, stageAlreadyDone_, getRecentStageChanges, resolveTimeZone, insertOrder, createProduct, BOARD_ORDERS_MAX, BOARD_UNDO_MINUTES };")();
 
 // A D1 that counts its statements, and can fail the ones a test picks (a database from before a migration).

@@ -12,7 +12,8 @@
 // Nothing here is cached or indexed. Rate-limited per network, like checkout.
 
 import { verifyDownloadToken, featureIsOff } from "../_lib/http.js";
-import { listDownloadGrants, grantBlocked, recordDownload, getOrderById, getOrgById } from "../_lib/db.js";
+import { listDownloadGrants, grantBlocked, recordDownload, getOrderById, getOrgById, getBusinessProfile } from "../_lib/db.js";
+import { emailCanSend } from "../_lib/email.js";
 import { deliverOrderDownloads } from "../_lib/digital.js";
 import { rateLimited, rateLimitReserve } from "../_lib/rateLimit.js";
 
@@ -40,7 +41,18 @@ td,th{padding:10px;border-bottom:1px solid #eee;text-align:left;font-size:14px}a
 .muted{color:#666;font-size:13px}.off{color:#b03a2e;font-size:13px}</style></head><body>${body}${script ? `<script nonce="${nonce}">${script}</script>` : ""}</body></html>`,
     { status, headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline';${script ? ` script-src 'nonce-${nonce}';` : ""} base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, ...HEADERS } });
 }
-const notFound = () => page("Link not found", `<h1>This download link doesn't work</h1><p>Check you used the whole link from your email. If it still doesn't work, reply to that email and the shop will send a new one.</p>`, { status: 404 });
+const notFound = () => page("Link not found", `<h1>This download link doesn't work</h1><p>Check you used the whole link. If it still doesn't work, ask the shop for a new one and give your order number.</p>`, { status: 404 });
+// How to reach the shop, for the middle of a sentence. Only a site that can send email has an order email to reply to.
+async function helpBy_(env) {
+  let canEmail = true;
+  try { canEmail = await emailCanSend(env); } catch (_) {}
+  let how = "reply to your order email";
+  if (!canEmail) {
+    const { supportEmail } = await getBusinessProfile(env.DB);
+    how = (supportEmail ? "email " + esc(supportEmail) : "contact the shop") + " with your order number";
+  }
+  return { canEmail, how, How: how[0].toUpperCase() + how.slice(1) };
+}
 
 // How long after a counted download the same network may resume it (a Range past byte 0) without counting again, and how
 // many times: enough for a dropped connection or a download manager's pieces, not for fetching the file over and over.
@@ -66,7 +78,7 @@ export async function onRequestGet(context) {
   if (!ORDER_ID_RE.test(orderId) || !/^[0-9a-f]{64}$/.test(token)) return notFound();
   const rl = await rateLimited(env, "download", request, 60);
   if (rl.blocked) return page("Too many requests", `<h1>Too many requests</h1><p>Wait a minute and try again.</p>`, { status: 429 });
-  if (await featureIsOff(env, "digital")) return page("Not available", `<h1>Downloads aren't available right now</h1><p>Reply to your order email and the shop will help.</p>`, { status: 403 });
+  if (await featureIsOff(env, "digital")) return page("Not available", `<h1>Downloads aren't available right now</h1><p>${(await helpBy_(env)).How} and the shop will help.</p>`, { status: 403 });
   const row = await env.DB.prepare("SELECT orderId, orgId, downloadSalt, paid, voidedAt FROM orders WHERE orderId = ?").bind(orderId).first().catch(() => null);
   if (!row || !row.downloadSalt || !(await verifyDownloadToken(env, orderId, row.downloadSalt, token))) return notFound();
   const org = await getOrgById(env.DB, row.orgId).catch(() => null);
@@ -75,10 +87,11 @@ export async function onRequestGet(context) {
   if (fileId == null) {
     // The page. Granting (and the email, the first time) happens here too: Stripe's webhook may not have arrived yet.
     const d = row.voidedAt ? { status: "none", grants: [] } : await deliverOrderDownloads(env, orderId, { origin: url.origin }).catch((e) => { console.error("Download delivery failed for", orderId, e); return { status: "error", grants: [] }; });
-    if (row.voidedAt) return page("Order cancelled", `<h1>This order was cancelled</h1><p>Its downloads aren't available. Reply to your order email with any questions.</p>`, { status: 410 });
-    if (d.status === "unpaid") return page("Waiting for payment", `<h1>Almost there</h1><p>Your files will be here as soon as your payment for order <b>${esc(orderId)}</b> is confirmed. This page checks again every few seconds.</p><p class="muted">Paying by Venmo, Zelle or check? The link works once ${esc(shop)} records your payment, and it's emailed to you then.</p>`, { refresh: 5 });
+    const help = await helpBy_(env);
+    if (row.voidedAt) return page("Order cancelled", `<h1>This order was cancelled</h1><p>Its downloads aren't available. For help, ${help.how}.</p>`, { status: 410 });
+    if (d.status === "unpaid") return page("Waiting for payment", `<h1>Almost there</h1><p>Your files will be here as soon as your payment for order <b>${esc(orderId)}</b> is confirmed. This page checks again every few seconds.</p><p class="muted">Paying by Venmo, Zelle or check? ${help.canEmail ? `The link works once ${esc(shop)} records your payment, and it's emailed to you then.` : `Keep this link: it works once ${esc(shop)} records your payment.`}</p>`, { refresh: 5 });
     const grants = (d.grants && d.grants.length ? d.grants : await listDownloadGrants(env.DB, orderId)).filter(g => g.fileKey);
-    if (!grants.length) return page("No files", `<h1>No files on this order</h1><p>Reply to your order email and ${esc(shop)} will help.</p>`);
+    if (!grants.length) return page("No files", `<h1>No files on this order</h1><p>${help.How} and ${esc(shop)} will help.</p>`);
     const base = `${url.pathname}?o=${encodeURIComponent(orderId)}&t=${token}`;
     const why = { revoked: "No longer available", expired: "This link has expired", used: "All downloads used" };
     const rows = grants.map(g => {
@@ -88,7 +101,7 @@ export async function onRequestGet(context) {
         <td style="text-align:right">${blocked ? `<span class="off">${esc(why[blocked])}</span>` : `<a class="btn" href="${esc(base + "&f=" + g.id)}">Download</a>`}</td></tr>`;
     }).join("");
     return page(`Your downloads — ${orderId}`, `<h1>Your downloads</h1><p>Order <b>${esc(orderId)}</b> from ${esc(shop)}.</p><table>${rows}</table>
-      <p class="muted">Save the files somewhere safe. If a link runs out, reply to your order email and ${esc(shop)} can send a new one.</p>`, { script: RELOAD_SCRIPT });
+      <p class="muted">Save the files somewhere safe. If a link runs out, ${help.how} and ${esc(shop)} can send a new one.</p>`, { script: RELOAD_SCRIPT });
   }
 
   // One file.
@@ -96,7 +109,7 @@ export async function onRequestGet(context) {
   const g = grants.find(x => String(x.id) === String(fileId));
   if (!g || !row.paid || row.voidedAt) return notFound();
   const blocked = grantBlocked(g);
-  if (blocked) return page("Not available", `<h1>${blocked === "expired" ? "This link has expired" : blocked === "used" ? "All downloads used" : "No longer available"}</h1><p>Reply to your order email and ${esc(shop)} can send a new link.</p>`, { status: 410 });
+  if (blocked) return page("Not available", `<h1>${blocked === "expired" ? "This link has expired" : blocked === "used" ? "All downloads used" : "No longer available"}</h1><p>${(await helpBy_(env)).How} and ${esc(shop)} can send a new link.</p>`, { status: 410 });
   if (!env.DESIGNS || typeof env.DESIGNS.get !== "function") return page("Not available", `<h1>The file can't be reached right now</h1><p>Try again later.</p>`, { status: 503 });
   const range = request.headers && request.headers.get && request.headers.get("Range");
   const head = request.method === "HEAD";
@@ -111,10 +124,10 @@ export async function onRequestGet(context) {
     resumed = !!recent && await freeResume_(env, recent.logId);
   }
   const obj = await env.DESIGNS.get(g.fileKey, range && !head ? { range: request.headers } : undefined).catch(() => null);
-  if (!obj) return page("Not available", `<h1>This file is missing</h1><p>Reply to your order email and ${esc(shop)} will sort it out.</p>`, { status: 404 });
+  if (!obj) return page("Not available", `<h1>This file is missing</h1><p>${(await helpBy_(env)).How} and ${esc(shop)} will sort it out.</p>`, { status: 404 });
   if (!head && !resumed) {
     const ok = await recordDownload(env.DB, g.id, { network: networkOf_(request), userAgent: (request.headers && request.headers.get && request.headers.get("User-Agent")) || "" });
-    if (!ok) return page("Not available", `<h1>All downloads used</h1><p>Reply to your order email and ${esc(shop)} can send a new link.</p>`, { status: 410 });
+    if (!ok) return page("Not available", `<h1>All downloads used</h1><p>${(await helpBy_(env)).How} and ${esc(shop)} can send a new link.</p>`, { status: 410 });
   }
   const name = String(g.fileName || ("file." + (g.fileExt || "bin"))).replace(/["\r\n\\]/g, "_");
   const headers = { ...HEADERS, "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${name}"`, "Accept-Ranges": "bytes" };

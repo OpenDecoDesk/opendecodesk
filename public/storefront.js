@@ -596,6 +596,13 @@ function render(){
   if(currentOrg.preview) app.insertAdjacentHTML("afterbegin", `<div class="preview-bar" role="status">Preview of unpublished changes — this is what the shop will look like after Publish. Ordering is off here.</div>`);
 }
 
+// The whole page just changed: go to the heading, so it is in view and read out. A jump, not a glide, so there is
+// no motion for anyone who asked for less of it.
+function focusConfirmation_(){
+  const title = document.getElementById("confirmationTitle");
+  if(title.scrollIntoView) title.scrollIntoView({ block: "start" });
+  title.focus({ preventScroll: true });
+}
 function renderStripeSuccess(app, orgId, org, orderId){
   document.title = org.name + " — Payment received";
   // Whether this install can email (the order's answer, remembered with the pending order). Not known, as in another
@@ -610,7 +617,7 @@ function renderStripeSuccess(app, orgId, org, orderId){
   app.innerHTML = `
     <div class="confirmation" style="${orgAccentVars(org.accent)}">
       <div class="stitch"></div>
-      <h2>Thank you — your payment went through.</h2>
+      <h2 id="confirmationTitle" tabindex="-1">Thank you — your payment went through.</h2>
       <div class="order-number">${escapeHtml(orderId || "")}</div>
       ${gift && emailOn === false ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is paid for, but this shop can't email it. Save your order number and contact the shop to get the gift card. A gift card never expires.</p>`
       : gift ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is on its way: we're emailing it to ${escapeHtml(gift.recipientEmail || "them")} now. Stripe emails you a receipt for the card payment. A gift card never expires.</p>`
@@ -622,6 +629,7 @@ function renderStripeSuccess(app, orgId, org, orderId){
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>
   `;
+  focusConfirmation_();
 }
 
 // ---- Buy a gift card (migrations/0120) ----
@@ -832,7 +840,7 @@ function invDraw_(){
   const app = document.getElementById("app"), v = _inv.data, d = v.delivery || {};
   if (!app || !v) return;
   const restoreFocus = keepFocus_(app);
-  const acc = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(v.orgAccent || "")) ? v.orgAccent : "#1d4ed8";
+  const acc = accentHex_(v.orgAccent) || "#1d4ed8";
   const itemRows = v.items.map(it => `<tr>
       <td>${escapeHtml(it.name)}${it.size ? ` <span class="inv-detail">· ${escapeHtml(it.size)}</span>` : ""}${it.detail ? `<div class="inv-detail">${escapeHtml(it.detail)}</div>` : ""}</td>
       <td class="num">${Number(it.qty) || 1}</td><td class="num">${invMoney_(it.lineTotal)}</td></tr>`).join("");
@@ -1249,7 +1257,7 @@ function estDraw_(){
   const app = document.getElementById("app"), v = _est.data;
   if (!app || !v) return;
   const restoreFocus = keepFocus_(app);
-  const acc = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(v.orgAccent || "")) ? v.orgAccent : "#1d4ed8";
+  const acc = accentHex_(v.orgAccent) || "#1d4ed8";
   // /api/estimate sends the product and custom lines as `lines` and the one-time charges as `fees`.
   const all = (v.lines || v.items || []).concat(Array.isArray(v.fees) ? v.fees.map(f => Object.assign({ kind: "fee" }, f)) : []);
   const lines = all.filter(it => it.kind !== "fee"), fees = all.filter(it => it.kind === "fee");
@@ -5073,11 +5081,7 @@ function showConfirmation(orgId, order){
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>
   `;
-  // The whole page just changed: go to the heading, so it is in view and read out. A jump, not a glide, so there is
-  // no motion for anyone who asked for less of it.
-  const title = document.getElementById("confirmationTitle");
-  if(title.scrollIntoView) title.scrollIntoView({ block: "start" });
-  title.focus({ preventScroll: true });
+  focusConfirmation_();
 }
 
 (async function boot(){

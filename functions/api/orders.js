@@ -11881,6 +11881,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const withCode = prior.discountCode ? { discount: prior.discountAmount, discountCode: prior.discountCode, discountCodes: prior.discountCodes || [], total: prior.effectiveTotal, owed: prior.balanceDue } : {};
     // Gift cards already spent on it: what is still to pay is the first answer's too (the card step is skipped when nothing is).
     if (Number(prior.amountReceived) > 0 && !prior.discountCode) Object.assign(withCode, { owed: prior.balanceDue, paid: !!prior.paid });
+    try { withCode.emailOn = typeof emailCanSend === "function" ? await emailCanSend(env) : true; } catch (_) { withCode.emailOn = true; }   // as the first answer
     return jsonResponse(prior.taxMode === "exclusive"
       ? { status: "ok", duplicate: true, taxMode: "exclusive", salesTax: prior.salesTax, total: prior.total, checkoutToken, ...withCode }
       : { status: "ok", duplicate: true, checkoutToken, ...withCode });

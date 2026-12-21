@@ -23,6 +23,9 @@
     --accent: #1E7A4C;
     --accent-dark: #123A24;
     --accent-soft: #E7F2EB;
+    /* A shop's own color comes as four values (orgAccentVars in storefront.js): --org-accent for fills and borders,
+       --org-accent-ink for text on that fill, --org-accent-text where the color IS the text on the cream and white
+       panels, --org-accent-on-dark for the same on the dark page and order panel. Text never uses --org-accent alone. */
     --radius: 2px;
     /* Passes WCAG AA (4.5:1) against both dark backgrounds used on this
        page (--canvas #1B1D22 and the ticket panel #151619). --ink-soft
@@ -111,12 +114,12 @@
     text-transform:uppercase; letter-spacing:.06em;
     color:var(--ink-soft);
   }
-  .tag .status.open{color:var(--org-accent,#1E7A4C); font-weight:600;}
+  .tag .status.open{color:var(--org-accent-text, var(--org-accent,#1E7A4C)); font-weight:600;}
   .tag .stitch{margin-top:14px; color:var(--ink-soft);}
 
   /* ---- org page ---- */
   .org-hero{padding:20px 0 30px 0; border-bottom:none;}
-  .org-eyebrow-lg{font-family:'IBM Plex Mono',monospace; font-size:12px; text-transform:uppercase; letter-spacing:.12em; color:color-mix(in srgb, var(--org-accent) 65%, white 35%); font-weight:600;}
+  .org-eyebrow-lg{font-family:'IBM Plex Mono',monospace; font-size:12px; text-transform:uppercase; letter-spacing:.12em; color:var(--org-accent-on-dark, color-mix(in srgb, var(--org-accent) 65%, white 35%)); font-weight:600;}
   .org-hero h1{font-size:clamp(30px,5vw,44px); color:#fff; margin-top:8px;}
   .org-hero .stitch{margin-top:18px; color:var(--org-accent);}
   .org-hero p.desc{color:#a9a89e; max-width:560px; margin-top:16px; font-size:15px; line-height:1.6;}
@@ -141,7 +144,7 @@
     font-family:'IBM Plex Mono',monospace; font-size:11px; font-weight:600;
     text-transform:uppercase; letter-spacing:.1em; text-decoration:none;
     padding:5px 12px; border-radius:20px;
-    border:1px solid var(--org-accent,var(--card-line)); color:var(--org-accent,var(--ink));
+    border:1px solid var(--org-accent,var(--card-line)); color:var(--org-accent-text, var(--org-accent,var(--ink)));
     transition:background .15s,color .15s;
   }
   .cat-nav-link:hover{background:var(--org-accent,var(--card-line)); color:var(--org-accent-ink,#fff);}
@@ -196,7 +199,7 @@
   .shop-filter.sf-closed .sf-status{border-top:0; padding-top:0;}
   .sf-chip{display:inline-flex; align-items:center; gap:4px; background:var(--accent-soft); border-radius:999px; padding:2px 4px 2px 10px; font-size:13px;}
   .sf-chip button{border:0; background:transparent; color:var(--ink); font-size:16px; width:28px; height:28px; border-radius:50%;}
-  .sf-clear{margin-left:auto; border:0; background:none; color:var(--org-accent,var(--accent)); font-weight:600; font-size:14px; min-height:40px;}
+  .sf-clear{margin-left:auto; border:0; background:none; color:var(--org-accent-text, var(--org-accent,var(--accent))); font-weight:600; font-size:14px; min-height:40px;}
   .sf-empty{text-align:center; padding:28px 12px; color:var(--ink-soft);}
   .sf-empty .sf-pill{margin-top:10px;}
   .sf-note{font-size:12px; color:var(--ink-soft); margin-top:6px;}
@@ -219,14 +222,14 @@
   .product:first-of-type{border-top:none; padding-top:0;}
   .product-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px;}
   .product-head h3{font-size:18px;}
-  .product-price{font-family:'IBM Plex Mono',monospace; font-size:14px; font-weight:600; color:var(--org-accent); white-space:nowrap;}
+  .product-price{font-family:'IBM Plex Mono',monospace; font-size:14px; font-weight:600; color:var(--org-accent-text, var(--org-accent)); white-space:nowrap;}
   .product-decor{list-style:none;margin:6px 0 0;padding:0;font-size:13px;color:var(--ink);display:flex;flex-direction:column;gap:2px;}
-  .product-decor li::before{content:"✦ ";color:var(--org-accent,var(--accent));}
+  .product-decor li::before{content:"✦ ";color:var(--org-accent-text, var(--org-accent,var(--accent)));}
   .product-decor .decor-kind{font-weight:600;}
   .product-desc{font-size:13px; color:var(--ink-soft); margin-top:4px; line-height:1.55; max-width:420px;}
   .feature-list{list-style:none; margin:8px 0 0 0; padding:0; display:flex; flex-direction:column; gap:3px;}
   .feature-list li{font-size:12px; color:var(--ink-soft); padding-left:14px; position:relative; line-height:1.5;}
-  .feature-list li::before{content:"\2014"; position:absolute; left:0; color:var(--org-accent); font-size:11px;}
+  .feature-list li::before{content:"\2014"; position:absolute; left:0; color:var(--org-accent-text, var(--org-accent)); font-size:11px;}
 
   .product-images{display:flex; gap:8px; margin-top:8px;}
   .product-images a{display:inline-block; line-height:0;}
@@ -301,7 +304,7 @@
   .cfg-field-label{font-size:12px; font-weight:600; color:var(--ink-soft); margin-bottom:4px;}
   .cfg-swatches{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:4px;}
   .cfg-swatch{font-size:12px; padding:5px 10px; border:1px solid #cfcabf; border-radius:16px; background:#fff; cursor:pointer;}
-  .cfg-swatch.sel{border-color:var(--org-accent); background:var(--org-accent); color:#fff;}
+  .cfg-swatch.sel{border-color:var(--org-accent); background:var(--org-accent); color:var(--org-accent-ink,#fff);}
   /* Versions of a product (short / long sleeve): the toggle at the top of the card. */
   .version-toggle{margin:0 0 10px;}
   .version-toggle .cfg-swatch{font-size:13px; padding:6px 14px;}
@@ -324,7 +327,7 @@
   .remove-x:hover{color:#fff;}
   .ticket-total{display:flex; justify-content:space-between; align-items:baseline; padding-top:16px; margin-top:8px; border-top:1px solid #3a3a38;}
   .ticket-total .t-label{font-family:'IBM Plex Mono',monospace; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:#8b8a82;}
-  .ticket-total .t-amount{font-family:'IBM Plex Mono',monospace; font-size:24px; font-weight:600; color:var(--org-accent);}
+  .ticket-total .t-amount{font-family:'IBM Plex Mono',monospace; font-size:24px; font-weight:600; color:var(--org-accent-on-dark, var(--org-accent));}
 
   .checkout-fields{margin-top:20px; display:flex; flex-direction:column; gap:10px;}
   .checkout-fields input{background:#0f1012; border:1px solid #3a3a38; color:#F6F3EC;}
@@ -342,11 +345,11 @@
   }
   .confirmation .stitch{color:var(--org-accent); margin-bottom:18px;}
   .confirmation h2{font-size:24px;}
-  .order-number{font-family:'IBM Plex Mono',monospace; font-size:13px; color:var(--org-accent); font-weight:600; margin-top:4px;}
+  .order-number{font-family:'IBM Plex Mono',monospace; font-size:13px; color:var(--org-accent-text, var(--org-accent)); font-weight:600; margin-top:4px;}
   .confirmation p{color:var(--ink-soft); font-size:14px; margin-top:14px; line-height:1.6;}
   .confirmation-back{
     display:inline-block; margin-top:20px; font-family:'IBM Plex Mono',monospace; font-size:12px;
-    text-transform:uppercase; letter-spacing:.06em; color:var(--org-accent); text-decoration:none; font-weight:600;
+    text-transform:uppercase; letter-spacing:.06em; color:var(--org-accent-text, var(--org-accent)); text-decoration:none; font-weight:600;
   }
   .admin-empty{color:var(--ink-soft); font-size:13px; padding:20px 0;}
   .admin-actions{display:flex; gap:10px; margin-top:16px; flex-wrap:wrap;}
@@ -427,9 +430,9 @@
     white-space:nowrap; flex-shrink:0;
   }
   .deadline-banner.urgent{ background:#2b1717; border-left-color:#b3261e; color:#f5c2c2; }
-  .deadline-banner.urgent .deadline-badge{ background:#b3261e; }
+  .deadline-banner.urgent .deadline-badge{ background:#b3261e; color:#fff; }
   .deadline-banner.closed{ background:#1e1e1e; border-left-color:#5a5a55; color:var(--dim); }
-  .deadline-banner.closed .deadline-badge{ background:#5a5a55; }
+  .deadline-banner.closed .deadline-badge{ background:#5a5a55; color:#fff; }
 
   /* ---- shipping / delivery section (inside ticket panel) ---- */
   .shipping-section{margin:14px 0 6px; padding-top:14px; border-top:1px dashed #3a3a38;}
@@ -477,7 +480,7 @@
   /* The soonest ship date under the cart's items (migrations/0122, catalog.shipEstimate) */
   .ship-estimate{margin:10px 0 4px; font-size:13px; color:#F6F3EC;}
   .ship-estimate:empty{display:none;}
-  .ship-estimate b{color:var(--org-accent);}
+  .ship-estimate b{color:var(--org-accent-on-dark, var(--org-accent));}
   .ship-estimate-note{font-size:12px; opacity:.7; margin-top:2px;}
   .ship-estimate-wait{opacity:.7; font-style:italic;}
   .ship-estimate-choice{border:none; padding:0; margin:0;}
@@ -486,7 +489,7 @@
   .ship-estimate-choice .ship-estimate-note{margin-left:22px;}
   /* The shop page's "Gift cards" button and its buying form */
   .gift-buy-row{margin-top:14px;}
-  .gift-buy-btn{font-family:'IBM Plex Mono',monospace; font-size:12px; text-transform:uppercase; letter-spacing:.06em; background:none; border:1px solid var(--org-accent); color:var(--org-accent); padding:8px 16px; border-radius:var(--radius); cursor:pointer; font-weight:600;}
+  .gift-buy-btn{font-family:'IBM Plex Mono',monospace; font-size:12px; text-transform:uppercase; letter-spacing:.06em; background:none; border:1px solid var(--org-accent-on-dark, var(--org-accent)); color:var(--org-accent-on-dark, var(--org-accent)); padding:8px 16px; border-radius:var(--radius); cursor:pointer; font-weight:600;}
   /* The "Gift card" tile, first in the product list: laid out like a product, the whole tile opens the buying form */
   .gift-tile{display:flex; gap:16px; align-items:flex-start; padding:20px 0; cursor:pointer; color:var(--org-accent, var(--accent));}
   .gift-tile-pic{flex:0 0 auto; border-radius:8px;}
@@ -498,7 +501,7 @@
   .gb-label{font-size:13px; font-weight:600;}
   .gb-amounts{display:flex; flex-wrap:wrap; gap:8px;}
   .gb-amount{font-size:15px; font-weight:600; padding:10px 18px; border:1px solid #999; border-radius:var(--radius); background:#fff; color:#1a1a1a; cursor:pointer;}
-  .gb-amount.on{background:var(--org-accent); border-color:var(--org-accent); color:#fff;}
+  .gb-amount.on{background:var(--org-accent); border-color:var(--org-accent); color:var(--org-accent-ink,#fff);}
   .gb-field{display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:600;}
   .gb-field input,.gb-field textarea{font:inherit; font-weight:400; padding:9px 10px; border:1px solid #999; border-radius:var(--radius); background:#fff; color:#1a1a1a;}
   .gb-count{font-size:11px; color:#555; text-align:right; margin-top:-8px;}
@@ -534,7 +537,7 @@
 
   /* Invoice page (/?invoice=<token>): what's owed, how the customer will get it, how to pay. */
   .inv{max-width:680px; margin:0 auto; padding:26px 22px 40px; background:#fff; color:#1a1a1a; border-radius:8px; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; font-size:15px; line-height:1.5;}
-  .inv h1{font-size:22px; margin:0 0 2px; color:var(--inv-accent,#1d4ed8);}
+  .inv h1{font-size:22px; margin:0 0 2px; color:var(--inv-accent-text, var(--inv-accent,#1d4ed8));}
   .inv h2{font-size:16px; margin:26px 0 10px; padding-top:18px; border-top:1px solid #e5e7eb;}
   .inv-sub{font-size:13px; color:#555; margin-bottom:18px;}
   .inv-note{background:#f8fafc; border-left:3px solid var(--inv-accent,#1d4ed8); padding:10px 14px; white-space:pre-wrap; margin-bottom:16px; font-size:14px;}
@@ -648,7 +651,7 @@
   .unpaid-bar button.link{background:none;color:#7c2d12;border-color:#d6a35c;}
   .card-msg{margin-top:8px;font-size:13px;color:#b91c1c;font-weight:600;}
   .checkout-msg{margin:8px 0;padding:8px 10px;border-radius:6px;background:#fee2e2;color:#7f1d1d;font-size:13px;line-height:1.4;}
-  .add-btn.added{background:#15803d;}
+  .add-btn.added{background:#15803d;color:#fff;}
   .l-qty{display:flex;align-items:center;gap:6px;margin-top:6px;font-family:'IBM Plex Mono',monospace;font-size:12px;color:#c9c7bf;}
   .l-qty span:last-child{white-space:nowrap;}
   .qty-step{min-width:28px;height:28px;border-radius:6px;border:1px solid #55554f;background:none;color:inherit;font-size:15px;line-height:1;cursor:pointer;}

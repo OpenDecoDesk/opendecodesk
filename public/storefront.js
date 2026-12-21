@@ -140,7 +140,8 @@ function productIsSized_(p){ return !!(p && p.sizePricing && Object.keys(p.sizeP
 // so a submitted name/contact/personalization can never execute as HTML/JS
 // in the browser of whoever views it (you, in the Admin panel; or a
 // customer, in their own cart preview).
-// "#fff" or the page ink, whichever has the higher WCAG contrast on a #rgb/#rrggbb background.
+// "#fff" or the page ink, whichever has the higher WCAG contrast on a #rgb/#rrggbb background — or black on a
+// middling color where neither of them reaches 4.5:1 (black then always does).
 function readableInkOn(hex){
   let h = String(hex || "").replace("#", "");
   if (h.length === 3) h = h.split("").map(c => c + c).join("");
@@ -149,15 +150,44 @@ function readableInkOn(hex){
     .map(c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
     return 0.2126 * r[0] + 0.7152 * r[1] + 0.0722 * r[2]; };
   const L = lum(h), white = 1.05 / (L + 0.05), ink = (L + 0.05) / (lum("232323") + 0.05);
+  if (Math.max(white, ink) < 4.5) return "#000";
   return white >= ink ? "#fff" : "#232323";
 }
+// A shop's color as #rgb or #rrggbb: as saved when it is one, else worked out by the browser (the admin also takes
+// "navy" or "rgb(30,122,76)"; a see-through color is taken as it looks on white). "" for none, or not a color.
+function accentHex_(v){
+  const s = String(v || "").trim();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(s)) return s;
+  if (!s) return "";
+  const probe = document.createElement("span");
+  probe.style.color = s;
+  if (!probe.style.color) return "";
+  document.body.appendChild(probe);
+  const m = /^rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s\/]+([\d.]+))?\)$/.exec(getComputedStyle(probe).color);
+  probe.remove();
+  if (!m) return "";
+  const a = m[4] === undefined ? 1 : Number(m[4]);
+  return "#" + [m[1], m[2], m[3]].map(c => Math.round(c * a + 255 * (1 - a)).toString(16).padStart(2, "0")).join("");
+}
+// The color itself when it reads as text on `bg` (4.5:1 or more), else the nearest shade of it that does: darker on a
+// light background, lighter on a dark one. Both are #rgb or #rrggbb.
+function accentTextOn_(hex, bg){
+  const rgb = (x) => { x = x.slice(1); if (x.length === 3) x = x.replace(/./g, "$&$&"); return [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)); };
+  const from = rgb(hex), bgLum = sfLum_(...rgb(bg)), to = bgLum > 0.18 ? 0 : 255;
+  for (let k = 0; k <= 100; k++) {
+    const c = from.map(v => Math.round(v + (to - v) * k / 100));
+    if (sfRatio_(sfLum_(...c), bgLum) >= 4.5) return k ? "#" + c.map(v => v.toString(16).padStart(2, "0")).join("") : hex;
+  }
+  return to ? "#ffffff" : "#000000";
+}
 
-// style="" value for a shop's colour: the colour itself plus a text colour that's readable on it
-// (white on dark green, dark ink on a light orange). Buttons filled with the shop colour use
-// color:var(--org-accent-ink, #fff).
+// style="" value for a shop's colour: the colour itself (the site's green when the shop has none, or it isn't a
+// colour), a text colour that's readable on it (white on dark green, dark ink on a light orange), and the shade of it
+// to write text in on the light panels and on the dark page. index.html (:root) says which is used where; the
+// backgrounds here are its --card and --canvas, the harder of the light and of the dark ones to read on.
 function orgAccentVars(accent){
-  const a = String(accent || "");
-  return `--org-accent:${escapeHtml(a)};--org-accent-ink:${readableInkOn(a.trim())}`;
+  const a = accentHex_(accent) || "#1E7A4C";
+  return `--org-accent:${a};--org-accent-ink:${readableInkOn(a)};--org-accent-text:${accentTextOn_(a, "#F6F3EC")};--org-accent-on-dark:${accentTextOn_(a, "#1B1D22")}`;
 }
 
 function escapeHtml(str){
@@ -932,7 +962,7 @@ function invDraw_(){
       <div class="inv-err" id="invPayErr" role="alert"></div>`;
   }
 
-  app.innerHTML = `<div class="inv" style="--inv-accent:${acc};--inv-accent-ink:${typeof readableInkOn === "function" ? readableInkOn(acc) : "#fff"};">
+  app.innerHTML = `<div class="inv" style="--inv-accent:${acc};--inv-accent-ink:${typeof readableInkOn === "function" ? readableInkOn(acc) : "#fff"};--inv-accent-text:${accentTextOn_(acc, "#fff")};">
       <h1>${escapeHtml(v.orgName)}</h1>
       <div class="inv-sub">Invoice for order <b>${escapeHtml(v.orderId)}</b>${v.customerName ? " · " + escapeHtml(v.customerName) : ""}${v.placedAt ? " · " + escapeHtml(invPlacedDay_(v.placedAt, v.timeZone)) : ""}</div>
       ${rushHtml}
@@ -1285,7 +1315,7 @@ function estDraw_(){
 
   const sub = [v.number ? `Quote <b>${escapeHtml(v.number)}</b>` : "Quote", v.customerName ? escapeHtml(v.customerName) : "",
     v.sentAt ? escapeHtml(estLongDay_(v.sentAt)) : ""].filter(Boolean).join(" · ");
-  app.innerHTML = `<div class="inv" style="--inv-accent:${acc};--inv-accent-ink:${typeof readableInkOn === "function" ? readableInkOn(acc) : "#fff"};">
+  app.innerHTML = `<div class="inv" style="--inv-accent:${acc};--inv-accent-ink:${typeof readableInkOn === "function" ? readableInkOn(acc) : "#fff"};--inv-accent-text:${accentTextOn_(acc, "#fff")};">
       <h1>${escapeHtml(v.orgName || bizName_())}</h1>
       <div class="inv-sub">${sub}</div>
       ${stateHtml}
@@ -1397,7 +1427,7 @@ async function renderDesignVerify(app, token){
   }
 
   document.title = "Design Verification — " + data.orderId;
-  const accent = String(data.orgAccent || "#1d4ed8").trim();
+  const accent = accentHex_(data.orgAccent) || "#1d4ed8";
   // A text colour readable on the shop colour, for the filled buttons; and the shop name in the shop
   // colour only when that colour is dark enough to read on white.
   const accentInk = readableInkOn(accent);

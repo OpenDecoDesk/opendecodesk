@@ -131,7 +131,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
       /if\(err\)\{ errEl\.textContent = "Not saved: " \+ err;/.test(adminJs) && /return \(d && d\.message\) \|\| "Couldn't save\.";/.test(adminJs));
     const html = storefrontPage();
     const fnSrc = (name) => html.slice(html.indexOf("function " + name + "("), html.indexOf("\n}\n", html.indexOf("function " + name + "(")) + 2);
-    const vars = new Function(fnSrc("readableInkOn") + fnSrc("orgAccentVars") + fnSrc("escapeHtml") + "\nreturn orgAccentVars;")();
+    const vars = new Function(["sfLum_", "sfRatio_"].map(n => html.match(new RegExp("const " + n + " = .*"))[0]).join("\n") + "\n" + fnSrc("readableInkOn") + fnSrc("accentHex_") + fnSrc("accentTextOn_") + fnSrc("orgAccentVars") + "\nreturn orgAccentVars;")();
     console.log("REC's orange gets dark text, Example League's green keeps white:",
       /--org-accent-ink:#232323/.test(vars("#F6921E")) && /--org-accent-ink:#fff/.test(vars("#1E7A4C")));
     console.log("the shop-colour buttons (Add, Place order, category hover, deadline badge) use that text colour:",

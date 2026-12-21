@@ -93,17 +93,17 @@ function makeStorageMock(){
   console.log("No #emailNudge element exists anymore:", !window.document.getElementById("emailNudge"));
   console.log("Contact field is type=email:", getContact().type === "email");
   console.log("Contact field is marked required:", getContact().required === true);
-  console.log("Placeholder always says 'Email address', never 'optional':", getContact().placeholder === "Email address");
+  console.log("Label always says 'Email address', never 'optional':", getContact().labels[0].textContent.trim() === "Email address");
 
-  console.log("\n=== Placeholder doesn't change when switching payment methods (no more 'recommended'/'optional' swapping) ===");
+  console.log("\n=== Label doesn't change when switching payment methods (no more 'recommended'/'optional' swapping) ===");
   ["Zelle", "Check", "Venmo", "Card", ""].forEach(method => {
     getSelect().value = method;
     getSelect().dispatchEvent(new window.Event("change", { bubbles:true }));
-    if(getContact().placeholder !== "Email address"){
-      console.log("FAIL — placeholder changed for method '" + method + "':", getContact().placeholder);
+    if(getContact().labels[0].textContent.trim() !== "Email address"){
+      console.log("FAIL — label changed for method '" + method + "':", getContact().labels[0].textContent);
     }
   });
-  console.log("Placeholder still says 'Email address' after cycling every payment method:", getContact().placeholder === "Email address");
+  console.log("Label still says 'Email address' after cycling every payment method:", getContact().labels[0].textContent.trim() === "Email address");
 
   console.log("\n=== placeOrder() blocks submission without a valid email ===");
   // The checkout says why on the page (checkoutError_: the #checkoutMsg line, or a toast) and puts the cursor in the

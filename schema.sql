@@ -349,7 +349,7 @@ CREATE TABLE IF NOT EXISTS orders (
   -- migrations/0132: the part of discountCents that's the large order discount (0 = none).
   , largeOrderCents     INTEGER NOT NULL DEFAULT 0 CHECK (largeOrderCents >= 0)
 );
-CREATE INDEX IF NOT EXISTS idx_orders_net30 ON orders(net30) WHERE net30 = 1;
+CREATE INDEX IF NOT EXISTS idx_orders_net30_paid ON orders(net30, paid) WHERE net30 = 1;   -- migrations/0136
 CREATE INDEX IF NOT EXISTS idx_orders_net30_held ON orders(net30HeldAt) WHERE net30HeldAt IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS order_items (
@@ -482,6 +482,7 @@ CREATE TABLE IF NOT EXISTS estimates (
   , discountCodes TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(discountCodes)));  -- migrations/0120: the codes typed on the quote
 CREATE INDEX IF NOT EXISTS idx_estimates_org_status ON estimates(orgId, status);
 CREATE INDEX IF NOT EXISTS idx_estimates_customer ON estimates(customerId);
+CREATE INDEX IF NOT EXISTS idx_estimates_order ON estimates(orderId) WHERE orderId IS NOT NULL;   -- migrations/0136
 -- A quote's lines: a catalog product, a custom line or a one-time fee (feeKind). Prices in cents as quoted —
 -- unitPriceCents after any quantity break, listUnitCents before it — and never repriced once the quote is sent.
 CREATE TABLE IF NOT EXISTS estimate_items (
@@ -1647,7 +1648,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   targetUserId INTEGER        -- users.id of the account it was done to
 );
 CREATE INDEX IF NOT EXISTS idx_audit_log_createdAt ON audit_log(createdAt DESC);
-CREATE INDEX IF NOT EXISTS idx_audit_log_orgId     ON audit_log(orgId);
+CREATE INDEX IF NOT EXISTS idx_audit_log_org_created ON audit_log(orgId, createdAt);   -- migrations/0136
 CREATE INDEX IF NOT EXISTS idx_audit_log_orderId   ON audit_log(orderId);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action    ON audit_log(action, createdAt);   -- migrations/0104
 

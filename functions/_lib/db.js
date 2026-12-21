@@ -12547,7 +12547,7 @@ export async function cancelRestockOrder(db, id) {
 // `blankIds`: only those blanks are wanted (the shop page's stock), so only lines of products linked to one of them,
 // and only those links, are read — every shop's lines still count, since a blank is shared stock.
 export async function getBlankReservations(db, { blankIds } = {}) {
-  const only = Array.isArray(blankIds) ? JSON.stringify([...new Set(blankIds.map(Number))]) : null;
+  const ids = Array.isArray(blankIds) ? new Set(blankIds.map(Number)) : null, only = ids ? JSON.stringify([...ids]) : null;
   if (only === "[]") return {};
   const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
   const [{ results: lines }, { results: links }] = await Promise.all([
@@ -12566,7 +12566,7 @@ export async function getBlankReservations(db, { blankIds } = {}) {
   for (const ln of lines) {
     const left = (Number(ln.qty) || 0) - (Number(ln.made) || 0);
     const link = left > 0 ? lineBlank_(ln, ln.productId ? linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001")) : null) : null;
-    if (!link || (only && !blankIds.map(Number).includes(Number(link.blankId)))) continue;
+    if (!link || (ids && !ids.has(Number(link.blankId)))) continue;
     const key = [link.blankId, link.blankColor || "", link.blankSize || ""].join("|");
     out[key] = (out[key] || 0) + left;
   }
@@ -12581,24 +12581,35 @@ export async function getBlankReservations(db, { blankIds } = {}) {
 // soonest due first) and only whole orders take stock, so two orders are never both told the same caps
 // are theirs. Returns {orderId: {covered, lines: [{itemId, name, qty, blank, color, size, free}],
 // unlinked}} for the given orders that have a waiting line. Read-only.
+// Only what those lines need is read: their own links, the blanks they use and those blanks' stand-ins, and their stock.
 export async function getBlankStockCoverage(db, orderIds) {
   const want = [...new Set((orderIds || []).map(String))];
   if (!want.length) return {};
   const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
-  const [{ results: lines }, { results: links }, { results: blanks }, { results: sizes }, reserved] = await Promise.all([
-    db.prepare(
+  const lines = (await db.prepare(
       `SELECT oi.id, oi.orderId, oi.orgId, oi.productId, oi.name, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson, ${lb.cols("oi")}
        FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
-       WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
+       WHERE oi.cancelDate IS NULL AND +o.voidedAt IS NULL AND +o.isTest = 0 AND +o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND +o.manufacturedAt IS NULL
          AND COALESCE(oi.blankOrderedAt, o.blankOrderedAt) IS NULL AND COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NULL
-         AND NOT ${nb("oi")}
-       ORDER BY oi.id`).all(),
-    db.prepare("SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links").all(),
-    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks`).all()),
-    db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes").all(),
-    getBlankReservations(db),
-  ]);
+         AND NOT ${nb("oi")} AND o.orderId IN (SELECT value FROM json_each(?))
+       ORDER BY oi.id`).bind(JSON.stringify(want)).all()).results.filter(ln => (Number(ln.qty) || 0) - (Number(ln.made) || 0) > 0);
+  if (!lines.length) return {};
+  // The lines' own links, looked up by shop, product, color and size (the table's unique key).
+  const linkKeys = [...new Set(lines.filter(ln => ln.productId && ln.blankPickId == null).map(ln => JSON.stringify([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""])))];
+  const links = !linkKeys.length ? [] : (await db.prepare(
+    `SELECT l.orgId, l.productId, l.productColor, l.productSize, l.blankId, l.blankColor, l.blankSize
+     FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
+       AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`).bind("[" + linkKeys.join(",") + "]").all()).results;
   const linkAt = new Map(links.map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
+  const used = JSON.stringify([...new Set(links.map(l => Number(l.blankId)).concat(lines.filter(ln => ln.blankPickId != null).map(ln => Number(ln.blankPickId))))]);
+  const general = await generalIdsSql_(db);
+  const { results: blanks } = await db.prepare(`SELECT *${general} FROM blanks WHERE id IN (SELECT value FROM json_each(?1))${general
+    ? " OR id IN (SELECT blankId FROM blank_stand_ins WHERE generalBlankId IN (SELECT value FROM json_each(?1)))" : ""} ORDER BY id`).bind(used).all();
+  const blankIds = blanks.map(b => Number(b.id));
+  const [{ results: sizes }, reserved] = await Promise.all([
+    db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?)) ORDER BY id").bind(JSON.stringify(blankIds)).all(),
+    getBlankReservations(db, { blankIds }),
+  ]);
   const blankName = new Map(blanks.map(b => [Number(b.id), b.name || ""]));
   // Free = on hand less what's set aside for orders whose blanks are in (getBlankReservations).
   const free = new Map(sizes.map(sz => [[sz.blankId, sz.color || "", sz.size || ""].join("|"),
@@ -12606,7 +12617,6 @@ export async function getBlankStockCoverage(db, orderIds) {
   const waiting = {};
   for (const ln of lines) {   // lines still waiting on their blank: not ordered, not received
     const left = (Number(ln.qty) || 0) - (Number(ln.made) || 0);
-    if (left <= 0) continue;
     const link = lineBlank_(ln, ln.productId ? linkAt.get([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""].join("\u0001")) : null);
     const key = link ? [link.blankId, link.blankColor || "", link.blankSize || ""].join("|") : null;
     (waiting[ln.orderId] = waiting[ln.orderId] || []).push({ ln, link, key, left });

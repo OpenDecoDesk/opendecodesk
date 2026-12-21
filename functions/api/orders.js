@@ -11689,11 +11689,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         const today = await localToday(env);
         const settings = normalizeCapacitySettings(await getCapacitySettings(env.DB));
         // The window covers the slowest vendor a cart could wait on (60 business days at most, migrations/0131).
-        const [jobs, resources, exceptions] = await Promise.all([getCapacityJobs(env.DB, { lookups, alsoOrgs: [shopId] }), listCapacityResources(env.DB),
+        const [jobs, resources, exceptions] = await Promise.all([getCapacityJobs(env.DB, { includeUnpaid: false, lookups, alsoOrgs: [shopId] }), listCapacityResources(env.DB),
           listCapacityExceptions(env.DB, { from: today, to: p9AddDays_(today, settings.planWeeks * 7 + 60 * 2 + 14) })]);
         const active = (resources || []).filter(p9Active_);
         // Only the work cleared to start holds the shop's time: an unpaid order may never come in.
-        const plan = planCapacity({ jobs: (jobs || []).filter(j => j.cleared !== false), resources: active, exceptions, settings, startDay: today, days: settings.planWeeks * 7, today });
+        const plan = planCapacity({ jobs: jobs || [], resources: active, exceptions, settings, startDay: today, days: settings.planWeeks * 7, today });
         base = { at: Date.now(), today, settings, resources: active, exceptions, plan };
         SHIP_ESTIMATE_BASE_.set(baseOf, base);
       }

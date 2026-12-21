@@ -52,7 +52,7 @@ import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib
 import { serviceKeysStatus, saveServiceKeyValue, removeServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
 import { checkCurrentPassword, actionConfirmed } from "../_lib/adminAuth.js";
 import { getUserById } from "../_lib/db.js";
-import { rateLimited, rateLimitResponse, rateLimitCheck, rateLimitHit, rateLimitReserve, rateLimitRelease } from "../_lib/rateLimit.js";
+import { rateLimited, rateLimitResponse, rateLimitReserve, rateLimitRelease } from "../_lib/rateLimit.js";
 import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessToken, shopAccessCookieHeader, shopAccessDenied, normalizeShopAccessCode,
   shopAccessLimits } from "../_lib/db.js";
 import { readInvoiceWithAi } from "../_lib/invoiceAi.js";
@@ -11302,9 +11302,14 @@ async function handleOrdersPost_(context, listBefore = null) {
   };
   // unlockShop {orgId, code}: the shop page's "Open the shop". The customer's side, named by a constant like
   // checkDiscountCode. Right → { ok: true } and the odd_shop_<orgId> cookie (30 days; http.js); wrong → { ok: false } with
-  // one sentence, 200. Only wrong codes count against the address: 10 in 15 minutes per shop, then 429 until the window
-  // ends. A shop with no code answers ok (nothing to open). Neither answer says anything else about the shop.
-  const STOREFRONT_UNLOCK_SHOP_ = "unlockShop";
+  // one sentence, 200. A shop with no code answers ok (nothing to open). Neither answer says anything else about the shop.
+  // A try is counted before its code is checked, so tries sent at the same moment are all counted, and given back when the
+  // code is right: only wrong codes use up a limit. Two limits per shop, 429 past either until its window ends:
+  //   - one address: 10 in 15 minutes;
+  //   - everyone together: 100 in 5 minutes. A try refused by the first limit never reaches this one, so one address can
+  //     use at most 10 of the 100. It is roomy for a whole school typing a code at once, and the short window means that
+  //     when it does fill up, new visitors wait 5 minutes at most. Visitors who already opened the shop aren't held up.
+  const STOREFRONT_UNLOCK_SHOP_ = "unlockShop", UNLOCK_TRIES_PER_VISITOR_ = 10, UNLOCK_TRIES_ALL_ = 100;
   if (body.action === STOREFRONT_UNLOCK_SHOP_) {
     if (host.kind !== "locked") {
       const h = new URL(request.url).hostname;
@@ -11312,9 +11317,6 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     const shopId = storefrontShopId_();
     if (!shopId || shopId.length > 100) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 400);
-    const bucket = "shop_unlock_" + shopId.replace(/[^A-Za-z0-9_-]/g, "_"), windowSec = 15 * 60;
-    const rl = await rateLimitCheck(env, bucket, request, 10, windowSec);
-    if (rl.blocked) return rateLimitResponse(rl.retryAfter);
     const code = typeof body.code === "string" ? body.code : "";
     let row = null;
     try { row = await env.DB.prepare("SELECT accessCodeHash, accessCodeSetAt FROM orgs WHERE orgId=?").bind(shopId).first(); }
@@ -11327,22 +11329,25 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (!row) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     if (!row.accessCodeHash) return jsonResponse({ status: "ok", ok: true });
+    const mine = await rateLimitReserve(env, "shop_unlock_" + shopId.replace(/[^A-Za-z0-9_-]/g, "_"), request, UNLOCK_TRIES_PER_VISITOR_, 15 * 60);
+    if (mine.blocked) { await rateLimitRelease(env, mine); return rateLimitResponse(mine.retryAfter); }
+    const all = await rateLimitReserve(env, "shop_unlock_all", "shop:" + shopId, UNLOCK_TRIES_ALL_, 5 * 60);
+    const giveBack = async () => { await rateLimitRelease(env, mine); await rateLimitRelease(env, all); };
+    if (all.blocked) { await giveBack(); return rateLimitResponse(all.retryAfter); }
     const norm = normalizeShopAccessCode(code);
     const right = norm.length >= 1 && norm.length <= 200 && await checkShopAccessCode(env, shopId, norm, row.accessCodeHash);
     const token = right ? await signShopAccessToken(env, shopId, row.accessCodeSetAt || "") : null;
-    if (!right || !token) {
-      await rateLimitHit(env, bucket, request, windowSec);
-      return jsonResponse({ status: "ok", ok: false, message: "That code isn't right." });
-    }
+    if (!right || !token) return jsonResponse({ status: "ok", ok: false, message: "That code isn't right." });
+    await giveBack();
     const res = jsonResponse({ status: "ok", ok: true });
     res.headers.append("Set-Cookie", shopAccessCookieHeader(shopId, token, request));
     res.headers.set("Cache-Control", "no-store");
     return res;
   }
   // Every other public action for a shop with a code needs this visitor to have opened it: placing an order (no action),
-  // checking a code, a gift card or Net 30, the ship-date estimate and buying a gift card. A Set, not a list, so the
-  // back-office action lists (tests 106, 115) don't take these for theirs.
-  const SHOP_GATED_ACTIONS_ = new Set(["checkDiscountCode", "checkGiftCard", "checkNet30", "estimateShipDate", "buyGiftCard"]);
+  // checking a code, a gift card or Net 30, the ship-date estimate, the large order discount and buying a
+  // gift card. A Set, not a list, so the back-office action lists (tests 106, 115) don't take these for theirs.
+  const SHOP_GATED_ACTIONS_ = new Set(["checkDiscountCode", "checkGiftCard", "checkNet30", "estimateShipDate", "largeOrderDiscount", "buyGiftCard"]);
   // (The typeof is for the oldest tests, which paste this file in with stand-ins for only some of db.js.)
   if ((!body.action || SHOP_GATED_ACTIONS_.has(body.action)) && typeof shopAccessDenied === "function") {
     const denied = await shopAccessDenied(request, env, storefrontShopId_());

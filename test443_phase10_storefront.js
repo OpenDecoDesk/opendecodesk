@@ -34,7 +34,7 @@ const L = new Function(
   "const requireAdmin = async () => null; const adminActor = () => 'pat@example.com';\n" + roles.adminAs() + "\n" +
   "const rateLimited = async (env, bucket) => ({ blocked: globalThis.__rlBlock443 === bucket, retryAfter: 30 });\n" +
   "const rateLimitResponse = (s) => jsonResponse({ status: 'error', message: 'Too many tries — wait ' + s + ' seconds.' }, 429);\n" +
-  "const rateLimitCheck = async (env, bucket) => ({ blocked: globalThis.__rlBlock443 !== '' && bucket.startsWith(globalThis.__rlBlock443), retryAfter: 30 }); const rateLimitHit = async () => {};\n" +
+  "const rateLimitReserve = async (env, bucket) => ({ blocked: globalThis.__rlBlock443 !== '' && bucket.startsWith(globalThis.__rlBlock443), retryAfter: 30 }); const rateLimitRelease = async () => {};\n" +
   "const verifyTurnstile = async () => ({ ok: true });\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({ configured: false });\n" +
   "const ordersApi = (function(){\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost; })();\n" +

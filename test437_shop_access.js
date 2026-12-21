@@ -7,7 +7,7 @@ const roles = require("./testlib/roles");
 
 // Phase 10, a shop with an access code (migrations/0123). The real db.js, orders.js, catalog.js, shipping.js,
 // customer-design.js, invoice.js, estimate.js and rateLimit.js on sql.js, with every migration applied. Invented data.
-//   1. The code's hash: HMAC under the signing secret, never the code; any case, runs of spaces collapsed; 4–64 characters.
+//   1. The code's hash: HMAC under the signing secret, never the code; any case, runs of spaces collapsed; 6–64 characters.
 //   2. Setting, replacing and removing it through createOrg / updateOrg: who may, every refusal, the audit rows (never
 //      the code), the admin's answers and the published snapshot never carrying the hash.
 //   3. unlockShop: wrong / right, the cookie and its signed token, host rules, the rate limit (failures only).
@@ -39,8 +39,8 @@ const L = new Function(
   strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
   strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/_lib/pdf.js")) + "\n" + emailSrc + "\n" + strip(read("functions/_lib/quoteToken.js")) + "\n" +
   strip(read("functions/_lib/boxSize.js")) + "\n" + strip(read("functions/_lib/catalogCache.js")) + "\n" + strip(read("functions/_lib/permissions.js")) + "\n" +
-  "const { rateLimited, rateLimitCheck, rateLimitHit, rateLimitResponse } = (function(){\n" + strip(read("functions/_lib/rateLimit.js")) +
-  "\nreturn { rateLimited, rateLimitCheck, rateLimitHit, rateLimitResponse }; })();\n" +
+  "const { rateLimited, rateLimitCheck, rateLimitHit, rateLimitReserve, rateLimitRelease, rateLimitResponse } = (function(){\n" + strip(read("functions/_lib/rateLimit.js")) +
+  "\nreturn { rateLimited, rateLimitCheck, rateLimitHit, rateLimitReserve, rateLimitRelease, rateLimitResponse }; })();\n" +
   "const requireAdmin = async (env, host, key, request, msg, need) => roleAllows(DEFAULT_ROLES[globalThis.__role437] || null, need) ? null : jsonResponse({ status: 'error', message: 'Your role can\\'t do that here.' }, 403);\n" +
   "const adminActor = () => 'pat@example.com';\n" + roles.adminAs({ roleFrom: "globalThis.__role437" }) + "\n" +
   "const verifyTurnstile = async () => ({ ok: true });\n" +
@@ -120,7 +120,7 @@ const T = "2026-11-02T15:00:00.000Z";
     ok("with no signing secret, no shop or no code there is no hash", await L.shopAccessCodeHash({}, "club", "Lions 2026") === "" &&
       await L.shopAccessCodeHash(env, "", "Lions 2026") === "" && await L.shopAccessCodeHash(env, "club", "   ") === "");
     ok("tidying a code: trimmed, runs of spaces made one, lower case", L.normalizeShopAccessCode("  Go   Team\n2026 ") === "go team 2026" && L.normalizeShopAccessCode(null) === "");
-    ok("the limits: 4 to 64 characters, a message up to 300", JSON.stringify(L.shopAccessLimits()) === JSON.stringify({ codeMin: 4, codeMax: 64, messageMax: 300 }));
+    ok("the limits: 6 to 64 characters, a message up to 300", JSON.stringify(L.shopAccessLimits()) === JSON.stringify({ codeMin: 6, codeMax: 64, messageMax: 300 }));
     ok("checking a code: the right one in any case passes", await L.checkShopAccessCode(env, "club", "lions 2026", h) && await L.checkShopAccessCode(env, "club", "LIONS 2026", h));
     ok("…a wrong one, another shop's, or a stored value that isn't a hash fails", !(await L.checkShopAccessCode(env, "club", "lions 2025", h)) &&
       !(await L.checkShopAccessCode(env, "band", "lions 2026", h)) && !(await L.checkShopAccessCode(env, "club", "lions 2026", "lions 2026")) &&
@@ -138,9 +138,9 @@ const T = "2026-11-02T15:00:00.000Z";
   {
     ok("(a new shop has no code)", hashOf("club") === null && (await L.getOrgById(d1, "club")).accessCodeSet === false);
     let r = await admin(orgForm({ accessCode: "abc" }));
-    ok("a code of 3 characters is refused (400), saying 4 to 64", r.status === 400 && r.body.message === "The access code needs 4 to 64 characters." && hashOf("club") === null);
+    ok("a code of 3 characters is refused (400), saying 6 to 64", r.status === 400 && r.body.message === "The access code needs 6 to 64 characters." && hashOf("club") === null);
     r = await admin(orgForm({ accessCode: "x".repeat(65) }));
-    ok("a code of 65 characters is refused the same way", r.status === 400 && /4 to 64/.test(r.body.message) && hashOf("club") === null);
+    ok("a code of 65 characters is refused the same way", r.status === 400 && /6 to 64/.test(r.body.message) && hashOf("club") === null);
     r = await admin(orgForm({ accessCode: "  a    b  " }));
     ok("spaces don't count toward the length once tidied (\"a b\" is 3): refused", r.status === 400 && hashOf("club") === null);
     r = await admin(orgForm({ accessCode: 12345 }));

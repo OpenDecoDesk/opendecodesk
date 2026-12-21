@@ -81,6 +81,8 @@ run itself fails, that is recorded and reported in the next one.
 
 **In the admin:** Settings → **Communications** shows what the next roll-up will contain, when the
 last one ran and what it found, and has a **Check now** button for the tracking checks.
+With many shipments on the way, one press checks as many as a request can on Cloudflare's Free plan and says there are
+more; press it again to carry on.
 
 **By hand:** `POST https://admin.<your domain>/api/daily-digest` with the JSON body
 `{"key": "<CRON_SECRET>"}` runs it immediately. A manual run sends nothing when there is nothing new.

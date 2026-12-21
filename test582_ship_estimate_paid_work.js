@@ -15,7 +15,7 @@ const load = (orders) => new Function(
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: { north: 'north' }, orgs: {} });\n" +
   "const post = (function(){\n" + strip(read("functions/_lib/capacity.js")) + "\n" + orders + "\nreturn onRequestPost; })();\n" +
   "return { post, getCapacityJobs };")();
-const oldSrc = ordersSrc.replace("getCapacityJobs(env.DB, { includeUnpaid: false }), listCapacityResources(env.DB),", "getCapacityJobs(env.DB, {}), listCapacityResources(env.DB),")
+const oldSrc = ordersSrc.replace("getCapacityJobs(env.DB, { includeUnpaid: false, lookups,", "getCapacityJobs(env.DB, { lookups,")
   .replace("planCapacity({ jobs: jobs || [], resources: active", "planCapacity({ jobs: (jobs || []).filter(j => j.cleared !== false), resources: active");
 
 (async () => {

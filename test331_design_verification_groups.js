@@ -2,6 +2,8 @@ const fs = require("fs");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { JSDOM, ResourceLoader } = require("jsdom");
+const { signedInAs } = require("./testlib/roles");
+const { realModules } = require("./testlib/real-modules");
 
 // Orders → Send design proof (orders.js sendDesignVerification) had no limit: every picked order was read in full,
 // with its shop, one after another, then emailed — a big selection could run past what one Worker request may do,
@@ -11,22 +13,18 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 // Real SQL (sql.js) + real db.js and orders.js; the page's own bulkSendDesignVerification in jsdom. Invented data only.
 
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
-const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
-const dbSrc = strip(read("functions/_lib/db.js"));
-const lib = new Function(dbSrc + "\nreturn { insertOrder };")();
-const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
-  "const requireAdmin = async () => null; const adminActor = () => 'owner@example.test'; " + require("./testlib/roles").adminAs() + "\n" + strip(read("functions/_lib/permissions.js")) + "\n" +
-  "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
-  "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
-  "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
-  "const sendOrderReceivedEmail = async () => false, sendPaymentConfirmedEmail = async () => false, sendCancellationEmail = async () => false, sendShippingPaymentEmail = async () => false, sendShippedEmail = async () => false, sendInvoiceEmail = async () => false;\n" +
-  "const sendDesignVerificationEmail = async (env, args) => { (globalThis.__proofs = globalThis.__proofs || []).push(args); return true; };\n" +
-  dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
 
 let passed = 0, failed = 0;
 const ok = (label, cond) => { cond ? passed++ : failed++; console.log(label + ": " + !!cond); };
 
 (async () => {
+  // The proof emails are kept in globalThis.__proofs instead of sent; every other file is the real one.
+  const M = await realModules({ replace: {
+    "functions/_lib/adminAuth.js": signedInAs("admin"),
+    "functions/_lib/email.js": { sendDesignVerificationEmail: async (env, args) => { (globalThis.__proofs = globalThis.__proofs || []).push(args); return true; } },
+    "functions/_lib/catalogCache.js": { getCatalogData: async () => ({ subdomainMap: {}, orgs: {} }) },   // its reads aren't what is counted here
+  } });
+  const api = (await M.load("functions/api/orders.js")).onRequestPost, lib = await M.load("functions/_lib/db.js");
   const d1 = await createD1();
   d1._raw.exec(read("testlib/schema-pre-0006.sql"));
   for (const f of fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort()) d1.execFile(read("migrations/" + f));

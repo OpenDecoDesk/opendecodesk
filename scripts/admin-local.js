@@ -36,6 +36,7 @@ const http = require("http");
 const path = require("path");
 const ROOT = path.join(__dirname, "..");
 const { createD1 } = require(path.join(ROOT, "testlib", "d1-shim.js"));
+const { ordersSource } = require(path.join(ROOT, "testlib", "orders-source.js"));   // orders.js and the files its actions moved to
 const SIGN_IN = process.argv.includes("--sign-in");
 const PORT = Number(process.argv.slice(2).find(a => /^\d+$/.test(a))) || 8790;
 const LOCAL_PASSPHRASE = "local-only-passphrase";   // what `npm run setup` would have printed; only this process knows it
@@ -90,7 +91,7 @@ const buildHandler = () => new Function("sendTestEmail",
   read("public/campaign-render.js") + "\n" + strip(read("functions/_lib/campaigns.js").replace(/^import "[^"\n]+";\n/m, "")) + "\n" +
   // The capacity planner (phase 9): the Capacity calendar, the cart's soonest date and a shop's set delivery dates.
   strip(read("functions/_lib/capacity.js")) + "\n" +
-  strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/_lib/digital.js")) + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")(buildTestEmail());
+  strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/_lib/digital.js")) + "\n" + strip(ordersSource()) + "\nreturn onRequestPost;")(buildTestEmail());
 // The shop page's catalog (functions/api/catalog.js) on the published catalog, as demo.example.com sees it.
 const buildCatalog = () => new Function(
   strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/db.js")) + "\n" +

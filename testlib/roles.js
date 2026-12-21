@@ -4,7 +4,7 @@
 // Roles, lowest first: production, staff ("Back office"), manager, admin.
 const fs = require("fs");
 const P = new Function(fs.readFileSync(__dirname + "/../functions/_lib/permissions.js", "utf8").replace(/export (async function|function|const)/g, "$1") +
-  "\nreturn { ACTION_PERM, DEFAULT_ROLES, roleAllows, effectivePermissions, PERMISSION_AREAS, PERM_FUNCTIONS };")();
+  "\nreturn { ACTION_PERM, DEFAULT_ROLES, roleAllows, effectivePermissions, effectiveLevel, PERMISSION_AREAS, PERM_FUNCTIONS };")();
 const may = (role, action) => P.roleAllows(P.DEFAULT_ROLES[role] || null, P.ACTION_PERM[action]);
 const lowest = (action) => ["production", "staff", "manager"].find(r => may(r, action)) || "admin";
 module.exports = Object.assign({}, P, { may, lowest });
@@ -48,3 +48,32 @@ const { adminUser, adminLevel, adminCan } = (() => {
 })();`;
 };
 module.exports.adminAs = adminAs;
+
+// The same for testlib/real-modules.js: what to give in place of adminAuth.js's sign-in.
+//   realModules({ replace: { "functions/_lib/adminAuth.js": signedInAs("staff") } })
+// `who`: a built-in role's key, a role of the owner's own ({ key, name, rank, permissions, … }), or a function that
+// gives either on every call (null: nobody signed in). `actor`: a function giving the name the audit log gets (the
+// user's email otherwise). requireAdmin refuses as the real one does, by the role's permissions.
+const signedInAs = (who = "admin", { actor } = {}) => {
+  const rank = (l) => ({ full: 3, edit: 2, read: 1 })[l] || 0;
+  const refuse = (status, body) => new Response(JSON.stringify({ status: "error", ...body }), { status, headers: { "Content-Type": "application/json" } });
+  const adminUser = () => {
+    const w = typeof who === "function" ? who() : who;
+    const r = typeof w === "string" ? (Object.prototype.hasOwnProperty.call(P.DEFAULT_ROLES, w) ? P.DEFAULT_ROLES[w] : null) : w || null;
+    return r ? { id: 1, email: r.key + "@example.test", name: r.name, role: r.key, roleInfo: r, pending: null, bootstrap: false } : null;
+  };
+  const adminLevel = (request, fn) => { const u = adminUser(); return u ? P.effectiveLevel(u.roleInfo, fn) : "none"; };
+  return {
+    adminUser, adminLevel,
+    adminCan: (request, fn, level) => rank(adminLevel(request, fn)) >= rank(level || "read"),
+    adminActor: () => { const u = adminUser(); return actor ? actor() : u ? u.email : "unknown"; },
+    actionConfirmed: async () => true,
+    requireAdmin: async (env, host, key, request, notAdmin, need) => {
+      if (host.kind !== "admin") return refuse(403, { message: notAdmin || "Not available here." });
+      const u = adminUser();
+      if (!u) return refuse(401, { message: "Unauthorized" });
+      return P.roleAllows(u.roleInfo, need) ? null : refuse(403, { code: "forbidden", message: "Your role can't do this. Ask an admin." });
+    },
+  };
+};
+module.exports.signedInAs = signedInAs;

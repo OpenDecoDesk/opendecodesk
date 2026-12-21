@@ -3,6 +3,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
 const { JSDOM, ResourceLoader } = require("jsdom");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { MAIL_ENV, MAIL_OK, captureMail } = require("./testlib/mail-mock");
+const { ordersSource } = require("./testlib/orders-source");
 
 // Features (Global settings → Features): optional parts of the site, each behind a switch. This file
 // covers the four that own admin pages and actions — production, bookkeeping, shipping,
@@ -15,7 +16,7 @@ const { MAIL_ENV, MAIL_OK, captureMail } = require("./testlib/mail-mock");
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
 const dbSrc = strip(read("functions/_lib/db.js")), httpSrc = strip(read("functions/_lib/http.js")), hostSrc = strip(read("functions/_lib/hostConfig.js"));
-const emailSrc = strip(read("functions/_lib/vendorCredentials.js")) + "\n" + strip(read("functions/_lib/smtp.js")) + "\n" + strip(read("functions/_lib/email.js")), ordersJs = read("functions/api/orders.js");
+const emailSrc = strip(read("functions/_lib/vendorCredentials.js")) + "\n" + strip(read("functions/_lib/smtp.js")) + "\n" + strip(read("functions/_lib/email.js")), ordersJs = ordersSource();
 const lib = new Function(dbSrc + "\n" + emailSrc + "\n" + strip(read("functions/_lib/deliveryCheck.js")) +
   "\nreturn { FEATURES, getFeatures, setFeatures, normalizeFeatures, getPublicCatalogData, createProduct, createBlank, setBlankLink, getOrderById, getOrgById, getCatalogIssues, " +
   "getAllBlanks, getClosedPeriods, checkShippedDeliveries, checkBlankShipments, getProductionQueue };")();

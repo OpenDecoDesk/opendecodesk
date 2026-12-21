@@ -36,6 +36,12 @@ The admin works the same way on the admin host: `index.html` learns it is the ad
 `admin.js`, and every admin screen is a POST to `/api/orders` with an `action` name (the larger
 upload and sign-in flows have their own endpoints).
 
+`orders.js` checks the request (its host, the feature switches) and then answers the action itself or, for an area
+that has moved to a file of its own, hands it on to `functions/_lib/<area>Actions.js` with one object holding the
+request and the helpers the actions share (`actionContext_`): the sign-in check, the permission check and the audit log.
+Such a file has no address: only what `ROUTES` lists does. So far that is the board's views (`boardViewActions.js`);
+[CONTRIBUTING.md](../CONTRIBUTING.md#moving-actions-out-of-ordersjs) says how to move the next.
+
 ### The catalog cache
 
 Reading shops and products from the database on every page view would be wasteful, so the public
@@ -81,7 +87,7 @@ src/worker.js             the Worker: routes /api/<name>, runs the hourly cron
 
 functions/api/            one file per endpoint
   catalog.js                who am I, and what do I sell
-  orders.js                 placing an order, and every admin action
+  orders.js                 placing an order, and every admin action (some in _lib/<area>Actions.js)
   checkout.js               starts a Stripe Checkout for an order's balance
   stripe-webhook.js         payments, refunds, disputes and payouts from Stripe
   shipping.js               carrier rate quotes (signed)
@@ -121,6 +127,7 @@ functions/_lib/           shared code
                             orders.js and catalog.js hand it plain rows from db.js)
   board.js                  the Orders board's steps, facts and the checks on a saved view (pure: no imports)
   boardViews.js             the built-in board views and their seed (pure: no imports)
+  boardViewActions.js       the admin actions on the board's views, moved out of orders.js (below)
   …
 
 migrations/               every change to the database, in order

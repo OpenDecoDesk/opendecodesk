@@ -2,6 +2,7 @@ const fs = require("fs");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { adminAs } = require("./testlib/roles");
 const { ok } = require("./testlib/check");
+const { ordersSource } = require("./testlib/orders-source");
 
 // The permission checks inside /api/orders (orders.js: seesPricing_, seesExpenses_, stageDenied_, can_, mayUse_) fail
 // closed. They used to let a request through — and show it costs and money — whenever there was no adminCan to ask
@@ -10,7 +11,7 @@ const { ok } = require("./testlib/check");
 // tables. Real SQL (sql.js), db.js, permissions.js and orders.js; invented data only.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
-const ordersSrc = read("functions/api/orders.js");
+const ordersSrc = ordersSource();
 
 console.log("=== orders.js has no allow-when-missing fallback ===");
 const checks = ordersSrc.slice(ordersSrc.indexOf("const seesPricing_ ="), ordersSrc.indexOf("const forbidden_ ="));

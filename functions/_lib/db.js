@@ -4469,7 +4469,9 @@ export async function getUnpaidPoReport(db, { asOf, orgId = null, customerId = n
   const empty = { asOf: day, startsAt: terms.startsAt, defaultDays: terms.defaultDays, groups: UNPAID_PO_GROUPS.map(g => ({ ...g, count: 0, owedCents: 0 })),
     rows: [], customers: [], totals: { count: 0, owedCents: 0, lateCents: 0, toCheck: 0 } };
   if (!(await hasNet30Column_(db))) return empty;
-  const where = ["o.net30 = 1", "o.voidedAt IS NULL", "o.isTest = 0", "o.placedAt <= ?"], binds = [localDayEndInstant(day, zone) || dayEnd_(day)];   // the business's day end
+  // Only orders not paid in full: orders.paid is worked out again from the same owed / received figures after every
+  // payment, refund, cancelled line and price change. The plus signs keep SQLite on the unpaid Net 30 index (0136).
+  const where = ["o.net30 = 1", "o.paid = 0", "+o.voidedAt IS NULL", "+o.isTest = 0", "+o.placedAt <= ?"], binds = [localDayEndInstant(day, zone) || dayEnd_(day)];   // the business's day end
   if (orgId) { where.push("o.orgId = ?"); binds.push(String(orgId)); }
   const cid = customerId_(customerId);
   if (customerId != null && customerId !== "") { where.push("o.customerId = ?"); binds.push(cid || 0); }

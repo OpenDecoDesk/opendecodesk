@@ -137,4 +137,5 @@ export const MIGRATIONS = [
   "0133_net30_hold_trigger_again.sql",
   "0134_stand_in_blanks.sql",
   "0135_stand_in_many.sql",
+  "0136_speed_indexes.sql",
 ];

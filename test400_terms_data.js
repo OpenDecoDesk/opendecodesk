@@ -97,8 +97,8 @@ const DAYS_MSG = "Terms must be a whole number of days from 1 to 365 (or blank f
     }
     ok(`${label}: garment_checkins.id is the row id that counts up`, col(d1, "garment_checkins", "id").pk === 1 &&
       /id\s+INTEGER PRIMARY KEY AUTOINCREMENT/.test(one(d1, "SELECT sql FROM sqlite_master WHERE name = 'garment_checkins'").sql));
-    const net30Idx = one(d1, "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_orders_net30'");
-    ok(`${label}: idx_orders_net30 indexes only the Net 30 orders`, !!net30Idx && /ON orders\s*\(net30\)\s*WHERE net30 = 1/.test(net30Idx.sql));
+    const net30Idx = one(d1, "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_orders_net30_paid'");   // migrations/0136
+    ok(`${label}: idx_orders_net30_paid indexes only the Net 30 orders`, !!net30Idx && /ON orders\s*\(net30, paid\)\s*WHERE net30 = 1/.test(net30Idx.sql));
     ok(`${label}: idx_garment_checkins_item indexes a line's check-ins by itemId`, same(rows(d1, "PRAGMA index_info(idx_garment_checkins_item)").map(r => r.name), ["itemId"]));
     d1._raw.exec(`INSERT INTO customers (name, email, createdAt, updatedAt) VALUES ('Pat Example','pat@example.com','t','t');
       INSERT INTO orders (orderId, orgId, customerName, contact, placedAt) VALUES ('O-1','club','Pat','pat@example.com','2026-10-01T12:00:00Z');

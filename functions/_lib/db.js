@@ -13611,7 +13611,7 @@ export async function getOrderSource(db, orderId) {
 // orgId may be a list of shops: their orders together, the newest `limit` of them all (the "All shops" page).
 export async function getOrdersByOrg(db, orgId, range = {}, opts = {}) {
   const { where, params } = orgOrdersWindow_(orgId, range);
-  return loadOrders_(db, where, params, "placedAt DESC", opts.limit);
+  return loadOrders_(db, where, params, "o.placedAt DESC, o.orderId", opts.limit);
 }
 // The Orders page's window on one shop's orders (getOrdersByOrg): the date filter padded a day each side.
 function orgOrdersWindow_(orgId, range = {}) {
@@ -13622,6 +13622,42 @@ function orgOrdersWindow_(orgId, range = {}) {
   if (valid(range && range.from)) { where.push("o.placedAt >= ?"); params.push(day(range.from, -1)); }
   if (valid(range && range.to))   { where.push("o.placedAt < ?");  params.push(day(range.to, 2)); }
   return { where: where.join(" AND "), params };
+}
+
+// The Orders page's list: the newest `limit` orders of the window, the first `show` the page draws in full (the ones its
+// "Include completed" / "Include cancelled" boxes let through) and every other as a summary (orderSummaries_), which its
+// search, counts, totals and blanks breakdown work from. → { orders, rest, more }: both lists newest first.
+export async function getOrdersPage(db, orgId, range = {}, { limit, show, completed = false, cancelled = false }) {
+  const { where, params } = orgOrdersWindow_(orgId, range);
+  const { results } = await db.prepare(
+    `SELECT o.orderId, o.completedAt IS NOT NULL AS done,
+       (o.voidedAt IS NOT NULL OR NOT EXISTS (SELECT 1 FROM order_items ai WHERE ai.orderId = o.orderId AND ai.cancelDate IS NULL)) AS off
+     FROM orders o WHERE ${where} ORDER BY o.placedAt DESC, o.orderId LIMIT ${limit + 1}`).bind(...params).all();
+  const rows = results.slice(0, limit), full = [], rest = [];
+  // A window that fits comes in full, so the page's boxes and search need nothing more.
+  const fits = rows.length <= show;
+  for (const r of rows) (fits || full.length < show && (completed || !r.done) && (cancelled || !r.off) ? full : rest).push(r.orderId);
+  const byId = "o.orderId IN (SELECT value FROM json_each(?))";
+  const [orders, summaries] = await Promise.all([
+    full.length ? loadOrders_(db, byId, [JSON.stringify(full)], "o.placedAt DESC, o.orderId", full.length) : [],
+    rest.length ? orderSummaries_(db, rest) : [],
+  ]);
+  return { orders, rest: summaries, more: results.length > limit };
+}
+// Orders with only their own row, lines and payments: enough for parseOrder_ to work out the same money, and no more
+// (no labels, designs, shipments, invoices or catalog checks). The caller sends only some of it (orders.js summariesOf_).
+async function orderSummaries_(db, ids) {
+  const nb = await noBlankLine_(db), list = JSON.stringify(ids), of = "IN (SELECT value FROM json_each(?))";
+  const [{ results: rows }, { results: itemRows }, { results: paymentRows }] = await Promise.all([
+    db.prepare(`SELECT o.* FROM orders o WHERE o.orderId ${of} ORDER BY o.placedAt DESC, o.orderId`).bind(list).all(),
+    db.prepare(`SELECT oi.id, oi.orderId, oi.productId, oi.name, oi.size, oi.qty, oi.lineTotalCents, oi.taxCents, oi.cancelDate, oi.refundCents, ${nb("oi")} AS noBlank
+      FROM order_items oi WHERE oi.orderId ${of} ORDER BY oi.id`).bind(list).all(),
+    db.prepare(`SELECT * FROM order_payments WHERE orderId ${of} ORDER BY receivedAt ASC`).bind(list).all(),
+  ]);
+  const items = byId_(), payments = byId_();
+  for (const it of itemRows) (items[it.orderId] = items[it.orderId] || []).push(parseItem_(it));
+  for (const p of paymentRows) (payments[p.orderId] = payments[p.orderId] || []).push(parsePayment_(p));
+  return rows.map(r => parseOrder_(r, items[r.orderId] || [], payments[r.orderId] || [], []));
 }
 
 // Every open order across all orgs: not completed, not voided, not a test, and at least one
@@ -17474,9 +17510,9 @@ export async function getLatestVerificationsByOrg(db, orgId, range = {}, opts = 
        SELECT v.token, v.orgId, v.orderId, v.customerEmail, v.customerName, v.status, v.customerNote, v.sentAt, v.respondedAt, v.uploadCount,
          ROW_NUMBER() OVER (PARTITION BY v.orderId ORDER BY v.sentAt DESC, v.rowid DESC) AS rn
        FROM design_verifications v
-       WHERE v.orgId = ? AND v.orderId IN (SELECT o.orderId FROM orders o WHERE ${w.where} ORDER BY o.placedAt DESC${lim ? " LIMIT " + lim : ""}))
+       WHERE v.orgId ${Array.isArray(orgId) ? "IN (SELECT value FROM json_each(?))" : "= ?"} AND v.orderId IN (SELECT o.orderId FROM orders o WHERE ${w.where} ORDER BY o.placedAt DESC, o.orderId${lim ? " LIMIT " + lim : ""}))
      WHERE rn = 1 ORDER BY sentAt DESC`
-  ).bind(orgId, ...w.params).all();
+  ).bind(w.params[0], ...w.params).all();
   return results;
 }
 

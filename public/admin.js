@@ -1812,6 +1812,68 @@ function fullOrders_(data, orders){
   });
 }
 
+// ---- Orders the page has only a summary of ----
+// A list loads in full only the orders it draws; every other order of the window comes as a summary (orders.js
+// summariesOf_), kept apart in window._ordersRest[orgId], so code that looks an order up in window._ordersCache never
+// meets half an order. What covers the whole list (search, counts, totals, the breakdown) reads ordersAll_; what
+// needs an order in full (drawing it, the export, labels) loads it first (ordersLoadFull_).
+const ORDERS_FULL_MAX_ = 300;   // most orders one request fills in (orders.js ORDERS_FULL_MAX)
+function summaryOrders_(rest){
+  const named = (names, row) => Object.fromEntries(names.map((k, i) => [k, row[i]]));
+  return ((rest && rest.rows) || []).map(row => ({ ...named(rest.fields, row), items: row[rest.fields.length].map(it => named(rest.line, it)), summary: true }));
+}
+// What the list asks for: as many orders in full as it draws, picked as its include boxes do.
+function ordersPageAsk_(){
+  const v = window._orderView || {};
+  return { show: Math.max(ORDERS_FULL_MAX_, Number(window._ordersRenderLimit) || 0), includeCompleted: !!v.includeCompleted, includeCancelled: !!v.includeCancelled };
+}
+// Newest first; orders placed at the same moment (an import with only dates) by number, as the server lists them.
+function newestFirst_(a, b){ return new Date(b.placedAt) - new Date(a.placedAt) || (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0); }
+// Every order of a shop's window, newest first: those loaded, and the summaries of the rest.
+function ordersAll_(orgId){
+  const full = (window._ordersCache || {})[orgId] || [], rest = (window._ordersRest || {})[orgId] || [];
+  if(!rest.length) return full;
+  const have = new Set(full.map(o => o.orderId));
+  return full.concat(rest.filter(o => !have.has(o.orderId))).sort(newestFirst_);
+}
+// Loads in full those of these orders that are only summaries. → true, or false (with a message) when some couldn't be.
+async function ordersLoadFull_(orders){
+  const need = (orders || []).filter(o => o.summary);
+  if(!need.length) return true;
+  const lists = window._ordersCache = window._ordersCache || {}, rests = window._ordersRest || {};
+  // The lists as they are now, to tell whether one was loaded again before the answer came (so both are only ever
+  // changed in place here).
+  const was = new Map([...new Set(need.map(o => o.orgId))].map(id => [id, { list: lists[id] = lists[id] || [], rest: rests[id] }]));
+  const one = need.every(o => o.orgId === need[0].orgId) ? need[0].orgId : "";
+  try{
+    for(let i = 0; i < need.length; i += ORDERS_FULL_MAX_){
+      const some = need.slice(i, i + ORDERS_FULL_MAX_);
+      const d = await adminApi_({ action: "getOrdersByIds", lean: true, ...(one ? { org: one } : { allShops: true }), orderIds: some.map(o => o.orderId) });
+      const got = fullOrders_(d, d.orders || []), asked = new Set(some.map(o => o.orderId));
+      for(const orgId of new Set(some.map(o => o.orgId))){
+        const { list, rest } = was.get(orgId);
+        if(list !== lists[orgId] || rest !== rests[orgId]) continue;   // loaded again meanwhile: these belong to the old one
+        const have = new Set(list.map(o => o.orderId)), org = (adminOrgs || []).find(x => x.orgId === orgId) || { orgId, name: orgId };
+        got.filter(o => o.orgId === orgId && !have.has(o.orderId)).forEach(o => { o._org = org; list.push(o); });
+        list.sort(newestFirst_);
+        // One the server no longer has is gone from the list too.
+        if(rest){ const left = rest.filter(o => !asked.has(o.orderId)); rest.length = 0; left.forEach(o => rest.push(o)); }
+      }
+    }
+    return true;
+  }catch(e){ showToast("Couldn't load the rest of the orders: " + (e.message || "try again."), true); return false; }
+}
+// For something that needs every one of these orders in full: true when they are; else loads them, then calls again()
+// — if the Orders page is still the one on screen.
+function ordersFullOr_(orders, again){
+  const n = orders.filter(o => o.summary).length;
+  if(!n) return true;
+  showToast(`Loading ${n.toLocaleString()} more order${n === 1 ? "" : "s"}…`);
+  const panel = document.getElementById("adminPanel");
+  ordersLoadFull_(orders).then(ok => { if(ok && document.getElementById("adminPanel") === panel) again(); });
+  return false;
+}
+
 async function fetchOrders(orgId, retried){
   if(!adminKey){
     adminKey = (await adminLogin()) || "";
@@ -1822,7 +1884,7 @@ async function fetchOrders(orgId, retried){
       headers: {"Content-Type": "application/json"},
       // Only the filter's date window comes back (the server pads it a day each side; the exact range
       // is applied here by ordersDateFilter_). Changing the dates re-fetches.
-      body: JSON.stringify({action: "getOrders", org: orgId, lean: true, key: adminKey,
+      body: JSON.stringify({action: "getOrders", org: orgId, lean: true, ...ordersPageAsk_(), key: adminKey,
         dateFrom: (window._ordersFilter || {}).from || "", dateTo: (window._ordersFilter || {}).to || ""})
     });
     if(res.status === 401 && adminSessionEnded_(res)){
@@ -1839,8 +1901,9 @@ async function fetchOrders(orgId, retried){
       return {error: data.message || "Unauthorized"};
     }
     const rows = Array.isArray(data) ? data : fullOrders_(data, data.orders || []);
-    rows.sort((a,b)=> new Date(b.placedAt) - new Date(a.placedAt));
-    (window._ordersMore = window._ordersMore || {})[orgId] = data && data.more ? rows.length : 0;
+    rows.sort(newestFirst_);
+    const rest = (window._ordersRest = window._ordersRest || {})[orgId] = summaryOrders_(data && data.rest);
+    (window._ordersMore = window._ordersMore || {})[orgId] = data && data.more ? rows.length + rest.length : 0;
     (window._ordersPod = window._ordersPod || {})[orgId] = (data && data.payOnDelivery) || { allowed: false, localSaleOnly: false };
     // Net 30 terms (migrations/0121): whether this shop's orders may be put on Net 30 ({ allowed }) — net30Rule_.
     (window._ordersNet30 = window._ordersNet30 || {})[orgId] = (data && data.net30 && typeof data.net30 === "object") ? data.net30 : { allowed: false };
@@ -7394,6 +7457,22 @@ function ordersRenderSlice_(shown){
   window._ordersRenderLimit = n;
   return shown.length > n ? shown.slice(0, n) : shown;
 }
+// The orders the list on screen is about to draw that aren't loaded in full yet.
+function ordersToLoad_(){
+  const v = window._ordersShown_;
+  if(!v) return [];
+  const all = v.all ? ordersAllShops_(v) : ordersAll_(v.orgId);
+  return all.some(o => o.summary) ? ordersRenderSlice_(orderViewFilter_(ordersDateFilter_(all))).filter(o => o.summary) : [];
+}
+// Every order of the All-shops list, newest first, each with its shop (_org).
+function ordersAllShops_(v){
+  let all = [];
+  v.orgIds.forEach(id => {
+    const org = (adminOrgs || []).find(x => x.orgId === id) || { orgId: id, name: id };
+    all = all.concat(ordersAll_(id).map(o => { if(!o._org) o._org = org; return o; }));
+  });
+  return all.sort(newestFirst_);
+}
 // The note above a list that wasn't drawn in full. single: one shop's list (it has the bulk bar).
 function ordersCapNote_(drawn, total, single){
   if(drawn >= total) return "";
@@ -7476,10 +7555,14 @@ function ordersSetInclude(which, on){
 // Redraws the Orders list from the orders already loaded, for a change that only filters or lays out what's loaded:
 // the include boxes, Show more, the phone/desktop switch. Loads them afresh (rerenderOrdersView) when this view's
 // orders aren't loaded yet, or the default dates moved on to a new day (ordersRollDates_).
-function redrawOrdersView_(){
+function redrawOrdersView_(loaded){
   const v = window._ordersShown_;
   const m = location.hash.replace(/^#\/?/, "").match(/^orders\/([^/]+)$/);
   if(v && m && document.getElementById("adminPanel") && !ordersRollDates_()){
+    // Some of what it would draw is only a summary so far (Show more, a search, an include box): loaded, then drawn —
+    // unless the list was loaded afresh meanwhile. What couldn't be loaded is left out, and Show more asks again.
+    const need = loaded ? [] : ordersToLoad_();
+    if(need.length) return ordersLoadFull_(need).then(() => { if(window._ordersShown_ === v) return redrawOrdersView_(true); });
     if(m[1] === "all" && v.all) return keepView_(() => drawAllShopsOrders_());
     const org = (adminOrgs || []).find(o => o.orgId === decodeURIComponent(m[1]));
     if(org && v.orgId === org.orgId && (window._ordersCache || {})[org.orgId])
@@ -7514,11 +7597,11 @@ async function refreshOrdersInPlace_(org){
   // What changed, to highlight it: the orders of the shops on screen, before and after (not every shop's cache).
   const lists = () => onAll || !org ? Object.values(window._ordersCache || {}) : [(window._ordersCache || {})[org.orgId]];
   const snap = () => { const m = new Map(); lists().forEach(list => (list || []).forEach(o => m.set(o.orderId, JSON.stringify(Object.assign({}, o, { _org: undefined }))))); return m; };
-  const before = snap();
+  const before = snap(), summaries = new Set(Object.values(window._ordersRest || {}).flat().map(o => o.orderId));   // loaded in full now isn't a change
   await keepView_(() => onAll || !org ? renderOrdersPage(app, { soft: true }) : renderAdminOrders(app, org, { soft: true }));
   if(!onAll && org && document.getElementById("bulkBar")) updateBulkBar(org.orgId);
   const after = snap();
-  const changed = [...after.keys()].filter(id => before.size && before.get(id) !== after.get(id));
+  const changed = [...after.keys()].filter(id => before.size && !summaries.has(id) && before.get(id) !== after.get(id));
   flashRows_(changed.flatMap(id => [`tr[data-order="${attrSel_(id)}"]`, `.order-card[data-order-card="${attrSel_(id)}"]`]));
 }
 
@@ -7527,7 +7610,7 @@ async function refreshOrdersInPlace_(org){
 // links and stock, then the whole table drawn again. Now the page asks for just those orders (getOrdersByIds) —
 // or, when it already knows what changed, uses that — and redraws only their rows. Anything it can't do that
 // way falls back to the full reload (refreshOrdersInPlace_), so the list is never left wrong.
-// The most orders one getOrdersByIds asks for (functions/api/orders.js ORDERS_BY_IDS_MAX); more is a full reload.
+// The most orders one getOrdersByIds asks for, but for ordersLoadFull_ (functions/api/orders.js ORDERS_BY_IDS_MAX); more is a full reload.
 const ORDERS_BY_IDS_MAX_ = 100;
 
 // Is this shop's orders list on screen, drawn from the orders loaded for it (renderAdminOrders / renderOrdersPage)?
@@ -7575,14 +7658,22 @@ async function replaceOrderRows_(orgId, orders){
   let done = false;
   try{ done = patchOrderRows_(orgId, orders); }
   catch(e){ console.error("Couldn't redraw the order rows; reloading the list:", e); done = false; }
-  if(done) return true;
+  if(done){
+    // An order that left the list lets the next one down in: loaded in full if it was only a summary, then drawn.
+    const next = ordersToLoad_(), v = window._ordersShown_;
+    if(next.length && await ordersLoadFull_(next) && window._ordersShown_ === v){
+      const isNext = new Set(next.map(o => o.orderId));
+      for(const id of new Set(next.map(o => o.orgId))) patchOrderRows_(id, ((window._ordersCache || {})[id] || []).filter(o => isNext.has(o.orderId)), true);
+    }
+    return true;
+  }
   const org = (adminOrgs || []).find(o => o.orgId === orgId);
   if(org) await refreshOrdersInPlace_(org);
   return false;
 }
 // The work of replaceOrderRows_: false = it couldn't, and nothing on screen was changed (the loaded list may have
 // been, which the fallback reloads anyway).
-function patchOrderRows_(orgId, fresh){
+function patchOrderRows_(orgId, fresh, quiet){
   if(!ordersListShowing_(orgId) || !Array.isArray(fresh) || !fresh.length) return false;
   if(!fresh.every(o => o && typeof o === "object" && typeof o.orderId === "string" && Array.isArray(o.items) && o.placedAt && (!o.orgId || o.orgId === orgId))) return false;
   const v = window._ordersShown_, panel = document.getElementById("adminPanel");
@@ -7607,15 +7698,15 @@ function patchOrderRows_(orgId, fresh){
     }
   }
   if(v.all) changed.forEach(o => { o._org = o._org || org; });
-  cache.sort((a, b) => new Date(b.placedAt) - new Date(a.placedAt));
+  cache.sort(newestFirst_);
 
   // What the list should show now, the same way it was drawn (drawShopOrders_ / drawAllShopsOrders_).
-  let all = cache;
-  if(v.all){ all = []; v.orgIds.forEach(id => { all = all.concat((window._ordersCache || {})[id] || []); }); all.sort((a, b) => new Date(b.placedAt) - new Date(a.placedAt)); }
+  const all = v.all ? ordersAllShops_(v) : ordersAll_(orgId);
   const inView = ordersDateFilter_(all), shown = orderViewFilter_(inView);
   ordersSearchCount_(inView);
   if(!shown.length) return false;   // the list empties: its "No orders match" note is drawn by the full redraw
-  const toDraw = ordersRenderSlice_(shown);
+  // One that moves up into the drawn lot and is only a summary: replaceOrderRows_ loads it, then draws it.
+  const toDraw = ordersRenderSlice_(shown).filter(o => !o.summary);
   const capNote = panel.querySelector(".orders-cap-note"), capHtml = ordersCapNote_(toDraw.length, shown.length, !v.all);
   if(!capNote && capHtml) return false;   // the list just grew past what's drawn: the full redraw adds the note
 
@@ -7660,7 +7751,7 @@ function patchOrderRows_(orgId, fresh){
   if(v.all){ const sum = document.getElementById("ordAllSummary"); if(sum) sum.innerHTML = allShopsSummaryHtml_(shown); }
   else if(window._refreshOrderFinancials) window._refreshOrderFinancials();
   if(!v.all && document.getElementById("bulkBar")) updateBulkBar(orgId);
-  flashRows_([...changedIds].filter(id => want.has(id)).flatMap(id => [`tr[data-order="${attrSel_(id)}"]`, `.order-card[data-order-card="${attrSel_(id)}"]`]));
+  if(!quiet) flashRows_([...changedIds].filter(id => want.has(id)).flatMap(id => [`tr[data-order="${attrSel_(id)}"]`, `.order-card[data-order-card="${attrSel_(id)}"]`]));
   return true;
 }
 // For a change the page already knows the result of (a due date, customer details, a void): these cached orders
@@ -7966,7 +8057,7 @@ async function renderOrdersPage(app, opts){
     // One server-merged request instead of 2×N per-org fetches. The server returns each
     // shop's orders + design verifications for the current date window; filtering/sorting stay here.
     const res = await fetch("/api/orders", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ action:"getOrdersAllShops", lean:true, key:adminKey,
+      body: JSON.stringify({ action:"getOrdersAllShops", lean:true, ...ordersPageAsk_(), key:adminKey,
         dateFrom: (window._ordersFilter || {}).from || "", dateTo: (window._ordersFilter || {}).to || "" }) });
     const data = await res.json().catch(() => ({ status:"error" }));
     if(!res.ok || data.status !== "ok"){ panel.innerHTML = `<div class="admin-empty">${adminSessionEnded_(res) ? SESSION_ENDED_ : "Couldn't load orders."}</div>`; return; }
@@ -7974,11 +8065,14 @@ async function renderOrdersPage(app, opts){
     window._verifCache = window._verifCache || {};
     const verifByOrder = {};
     window._ordersMore = window._ordersMore || {};
+    window._ordersRest = window._ordersRest || {};
+    const rest = summaryOrders_(data.rest);
     for(const shop of (data.shops || [])){
       const org = (adminOrgs || []).find(x => x.orgId === shop.orgId) || { orgId: shop.orgId, name: shop.name };
       const orders = Array.isArray(shop.orders) ? fullOrders_(data, shop.orders) : [];
       window._ordersMore[shop.orgId] = shop.more ? orders.length : 0;
       window._ordersCache[shop.orgId] = orders;
+      window._ordersRest[shop.orgId] = rest.filter(o => o.orgId === shop.orgId);
       // Net 30 terms (migrations/0121): the shop's rule, when the server sends it with the shop (net30Rule_).
       if (shop.net30 && typeof shop.net30 === "object") (window._ordersNet30 = window._ordersNet30 || {})[shop.orgId] = shop.net30;
       const vm = {};
@@ -7989,16 +8083,20 @@ async function renderOrdersPage(app, opts){
     // What's drawn comes from these, so a filter box or Show more redraws without loading again (redrawOrdersView_).
     // more: the server's one limit over every shop cut the list (getOrdersAllShops).
     window._ordersShown_ = { all: true, orgIds: (data.shops || []).map(x => x.orgId), verifByOrder, more: data.more ? (Number(data.max) || 0) : 0 };
-    drawAllShopsOrders_();
+    await ordersDrawLoaded_(drawAllShopsOrders_);
   }catch(e){ panel.innerHTML = `<div class="admin-empty">Couldn't load orders.</div>`; }
+}
+// Draws a list just loaded: at once, or after what it draws and the server sent only a summary of (a search, or an order
+// opened from Home further down) — unless another list was opened meanwhile.
+function ordersDrawLoaded_(draw){
+  const v = window._ordersShown_, need = ordersToLoad_(), panel = document.getElementById("adminPanel");
+  return need.length ? ordersLoadFull_(need).then(() => { if(window._ordersShown_ === v && document.getElementById("adminPanel") === panel) draw(); }) : draw();
 }
 // Draws the All-shops list from the orders loaded for it (renderOrdersPage).
 function drawAllShopsOrders_(){
   const v = window._ordersShown_, panel = document.getElementById("adminPanel");
   if(!v || !v.all || !panel) return;
-  let merged = [];
-  v.orgIds.forEach(id => { merged = merged.concat((window._ordersCache || {})[id] || []); });
-  merged.sort((a, b) => new Date(b.placedAt) - new Date(a.placedAt));
+  const merged = ordersAllShops_(v);
   const inView = ordersDateFilter_(merged), shown = orderViewFilter_(inView);
   ordersSearchCount_(inView);
   if(!merged.length){ panel.innerHTML = `<div class="admin-empty">No orders yet.</div>`; return; }
@@ -8006,7 +8104,7 @@ function drawAllShopsOrders_(){
   if(!shown.length){ panel.innerHTML = `<div class="admin-empty">No orders match the current filter. Widen the date range or tick "Include completed/cancelled".</div>`; return; }
   // Render cap: the table isn't virtualized, so only the newest few hundred are drawn (ordersRenderSlice_); the
   // totals above still cover every matching order.
-  const toRender = ordersRenderSlice_(shown);
+  const toRender = ordersRenderSlice_(shown).filter(o => !o.summary);
   panel.innerHTML = `
     <div class="admin-summary" id="ordAllSummary">${allShopsSummaryHtml_(shown)}</div>
     <div class="admin-note" style="margin-bottom:10px;">Pick a single shop above to enable bulk actions, packing/mailing labels, the spreadsheet export, and the blank-order breakdown.</div>
@@ -8077,18 +8175,18 @@ function renderAdminOrders(app, org, opts){
       `;
       return;
     }
-    if(orders.length === 0){
+    if(orders.length === 0 && !((window._ordersRest || {})[org.orgId] || []).length){
       panel.innerHTML = `<div class="admin-empty">No orders placed yet for ${escapeHtml(org.name)}.</div>`;
       return;
     }
     // Completed orders are hidden unless "Include completed" is ticked; counts, totals, the
     // breakdown at the bottom and the export all follow what's in the view. The cache keeps
-    // every order so updates to any of them still work.
+    // every order loaded in full so updates to any of them still work (the others: window._ordersRest).
     window._ordersCache = window._ordersCache || {};
     window._ordersCache[org.orgId] = orders;
     // What's drawn comes from these, so a filter box or Show more redraws without loading again (redrawOrdersView_).
     window._ordersShown_ = { orgId: org.orgId, verifMap, blankLinks, blanks };
-    drawShopOrders_(org);
+    return ordersDrawLoaded_(() => drawShopOrders_(org));
   });
 }
 // Draws one shop's list from the orders loaded for it (renderAdminOrders).
@@ -8096,7 +8194,7 @@ function drawShopOrders_(org){
   const v = window._ordersShown_, panel = document.getElementById("adminPanel");
   if(!v || v.orgId !== org.orgId || !panel) return;
   const { verifMap, blankLinks, blanks } = v;
-  const orders = (window._ordersCache || {})[org.orgId] || [];
+  const orders = ordersAll_(org.orgId);
     const inView = ordersDateFilter_(orders), shownOrders = orderViewFilter_(inView);
     ordersSearchCount_(inView);
     if(shownOrders.length === 0 && window._orderView.q && orderIncludeFilter_(inView).length){
@@ -8110,7 +8208,7 @@ function drawShopOrders_(org){
     // Exclude orders where every item is cancelled from counts and totals.
     const activeOrders = shownOrders.filter(o => !o.voidedAt && o.items.some(it => !it.cancelDate));
     // The newest few hundred are drawn (ordersRenderSlice_); the counts, totals and breakdown cover them all.
-    const toDraw = ordersRenderSlice_(shownOrders);
+    const toDraw = ordersRenderSlice_(shownOrders).filter(o => !o.summary);
 
     panel.innerHTML = `
       <div id="ordSummaryBar" class="admin-summary"><strong>${activeOrders.length}</strong> order${activeOrders.length===1?"":"s"}${ordersMoneySummary_(activeOrders)}</div>
@@ -8125,14 +8223,14 @@ function drawShopOrders_(org){
         <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="exportCsv">Copy as spreadsheet text</button>
         <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderPackingLabels">Packing labels</button>
         <button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderBrandedLabels">Branded labels</button>
-        ${shownOrders.some(o => o.shippingAddress && o.shippingAddress.line1) ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderMailingLabels">Mailing labels</button>` : ""}
+        ${shownOrders.some(o => o.mailable || (o.shippingAddress && o.shippingAddress.line1)) ? `<button class="admin-btn admin-btn-secondary" data-org="${escapeHtml(org.orgId)}" data-admin-action="renderMailingLabels">Mailing labels</button>` : ""}
         ${adminDesktop_() && adminFeatureOn_("shipping") ? `<button class="admin-btn admin-btn-secondary" id="ordCheckTracking" data-org="${escapeHtml(org.orgId)}" data-need="orders.stepsLate:edit" data-admin-action="ordersCheckTracking_" title="Look up every shipped order's tracking now (it's also checked every two hours while the program is open)">Check tracking now</button>` : ""}
       </div>
       <textarea class="export-box" id="exportBox" style="display:none;"></textarea>
       <div id="ordBreakdownSection">${renderOrderBreakdown(shownOrders, blankLinks, blanks)}</div>
     `;
     window._refreshOrderFinancials = function() {
-      const freshOrders = orderViewFilter_(ordersDateFilter_((window._ordersCache && window._ordersCache[org.orgId]) || []));
+      const freshOrders = orderViewFilter_(ordersDateFilter_(ordersAll_(org.orgId)));
       const summaryEl = document.getElementById("ordSummaryBar");
       if(summaryEl){
         const ao = freshOrders.filter(o => !o.voidedAt && o.items.some(it => !it.cancelDate));
@@ -11604,7 +11702,8 @@ function csvSafe(value){
 }
 
 function exportCsv(orgId){
-  const orders = orderViewFilter_(ordersDateFilter_((window._ordersCache && window._ordersCache[orgId]) || []));
+  const orders = orderViewFilter_(ordersDateFilter_(ordersAll_(orgId)));
+  if(!ordersFullOr_(orders, () => exportCsv(orgId))) return;
   const verifMap = (window._verifCache && window._verifCache[orgId]) || {};
   let out = "Date\tCustomer\tContact\tOrder #\tItem\tSize\tQty\tPersonalization\tLine Total\tLine Tax\tLine Net\tCanceled\tCancel Reason\tRefund Date\tRefund Amount\tPayment Method\tOrder Total\tRush Fee\tPaid\tReceived Email Sent\tConfirmed Email Sent\tBlank Ordered\tBlank Vendor\tBlank Vendor Order #\tBlank Est. Delivery\tBlank Received\tBlank Condition\tBlank Condition Notes\tManufactured\tDigitizing Complete\tVerif. Sent\tChange Req.\tDesign Approved\tQA & Packed\tShipped\tDelivered\tCompleted\n";
   orders.forEach(o=>{
@@ -11665,7 +11764,8 @@ function printPopupWhenReady_(pw){
 // Canceled line items are always excluded. Filters: paid-only and
 // undelivered-only by default, each overridable via checkbox.
 function renderPackingLabels(orgId, selectedIds){
-  const allOrders = (window._ordersCache && window._ordersCache[orgId]) || [];
+  const allOrders = ordersAll_(orgId);
+  if(!selectedIds && !ordersFullOr_(allOrders, () => renderPackingLabels(orgId))) return;
   const pool = selectedIds ? allOrders.filter(o => selectedIds.includes(o.orderId)) : allOrders;
   const panel = document.getElementById("adminPanel");
   if(!panel) return;
@@ -11927,7 +12027,8 @@ async function printShopQrCards_(picks){
 }
 
 function renderBrandedLabels(orgId, selectedIds){
-  const allOrders = (window._ordersCache && window._ordersCache[orgId]) || [];
+  const allOrders = ordersAll_(orgId);
+  if(!selectedIds && !ordersFullOr_(allOrders, () => renderBrandedLabels(orgId))) return;
   const pool = selectedIds ? allOrders.filter(o => selectedIds.includes(o.orderId)) : allOrders;
   const panel = document.getElementById("adminPanel");
   if(!panel) return;
@@ -12092,7 +12193,8 @@ body{margin:0;padding:0;background:#fff;color:#000;}
 }
 
 function renderMailingLabels(orgId, selectedIds){
-  const allOrders = (window._ordersCache && window._ordersCache[orgId]) || [];
+  const allOrders = ordersAll_(orgId);
+  if(!selectedIds && !ordersFullOr_(allOrders, () => renderMailingLabels(orgId))) return;
   const pool = selectedIds
     ? allOrders.filter(o => selectedIds.includes(o.orderId))
     : allOrders;

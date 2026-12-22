@@ -79,7 +79,7 @@ const again = (x) => JSON.parse(JSON.stringify(x));
   const fetchSrc = adminJs.slice(adminJs.indexOf("async function fetchOrders("), adminJs.indexOf("/* ---------------- admin ----------------"));
   let asked = null;
   const win = {};
-  const run = new Function("window", "fetch", "adminSessionEnded_", "clearAdminAuth", "SESSION_ENDED_", "let adminKey = 'x';\n" + fullSrc + fetchSrc + "\nreturn fetchOrders;")(
+  const run = new Function("window", "fetch", "adminSessionEnded_", "clearAdminAuth", "SESSION_ENDED_", "let adminOrgs = [], adminKey = 'x';\n" + fullSrc + fetchSrc + "\nreturn fetchOrders;")(
     win, async (u, init) => { asked = JSON.parse(init.body); const r = await send("admin", asked); return { ok: true, status: 200, json: async () => r.body }; }, () => false, () => {}, "");
   const got = await run("north"), want = (await send("admin", { action: "getOrders", org: "north" })).body.orders;
   ok("one shop's list is asked for lighter and loaded whole", asked.lean === true && got.length === want.length && same(got, want.sort((a, b) => new Date(b.placedAt) - new Date(a.placedAt))));

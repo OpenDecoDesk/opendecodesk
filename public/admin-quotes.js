@@ -831,10 +831,11 @@
   // here is the catalog's; the server works out the quantity break over the whole quote once the line is saved.
   // done(line, extraLines) saves; it answers "" or the problem to show.
   const productsByOrg = {};
+  let shipSurcharge = 0;   // the shipping surcharge per piece, in dollars (Global settings → Pricing), sent with the products
   async function showProductLine(orgId, item, done) {
     let products = productsByOrg[orgId];
     if (!products) {
-      try { products = (await adminApi_({ action: "listProducts", org: orgId })).products || []; }
+      try { const d = await adminApi_({ action: "listProducts", org: orgId }); products = d.products || []; shipSurcharge = Number(d.shipSurcharge) || 0; }
       catch (ex) { showToast("Couldn't load the shop's products: " + ex.message, true); return; }
       productsByOrg[orgId] = products;
     }
@@ -863,8 +864,11 @@
       .filter(g => !(g.allowedLocations && g.allowedLocations.length) || g.allowedLocations.includes(loc.key))
       .filter(g => !(g.allowedGarmentColors && g.allowedGarmentColors.length) || !color || g.allowedGarmentColors.includes(color))
       .filter(g => !(color && (p.blockedGraphicColors || []).some(b => Number(b.graphicId) === Number(g.id) && b.color === color)));
-    // The price before add-ons: the color's price group, else the product's own.
-    const basePrice = (p, color, size) => {
+    // The shipping surcharge in a price, as the server adds it (db.js shipSurchargeOn_): not on a download or a piece priced at nothing.
+    const surcharged = (p, price) => price > 0 && !p.digital ? Math.round((price + shipSurcharge) * 100) / 100 : price;
+    // The price before add-ons: the color's price group, else the product's own; the surcharge is in it.
+    const basePrice = (p, color, size) => surcharged(p, listPrice(p, color, size));
+    const listPrice = (p, color, size) => {
       const grp = color ? (p.colorGroups || []).find(x => (x.colors || []).includes(color)) : null;
       if (isSized(p)) { const v = grp && grp.sizePricing ? grp.sizePricing[size] : undefined; return typeof v === "number" ? v : Number((p.sizePricing || {})[size] || 0); }
       return grp && typeof grp.flatPrice === "number" ? grp.flatPrice : Number(p.flatPrice || 0);
@@ -972,7 +976,7 @@
         for (const l of c.locations) u += l.custom ? customPrice(p, (p.locations || []).find(x => x.key === l.location)) : addOnCents(gById[l.graphicId]) / 100;
         return u;
       }
-      return isSized(p) ? Number((p.sizePricing || {})[size]) || 0 : Number(p.flatPrice) || 0;
+      return basePrice(p, "", size);
     }
     // The size list, priced for the color chosen; the size picked stays picked.
     function drawSizes(p, keepSize) {

@@ -34204,14 +34204,14 @@ async function editOrder(orgId, orderId){
   if(!adminKey) return;
 
   // Fetch all org products so the product picker is populated
-  let products = [];
+  let products = [], shipSurcharge = 0;
   try{
     const res = await fetch("/api/orders", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({action:"listProducts", org:orgId, key:adminKey})
     });
     const data = await res.json();
-    if(res.ok && data.status === "ok") products = data.products || [];
+    if(res.ok && data.status === "ok"){ products = data.products || []; shipSurcharge = Number(data.shipSurcharge) || 0; }
   }catch(e){}
 
   // If any item is a configurable product, fetch the org's graphics + tier prices so the editor can
@@ -34224,7 +34224,7 @@ async function editOrder(orgId, orderId){
   // Others see "<name> is editing" on the order's board card while Edit items is open (touchOrderPresence).
   const presence = orderPresence_(orderId, "editing");
   let result;
-  try{ result = await showEditOrderModal(order, products, { graphics, tiersCents }); }
+  try{ result = await showEditOrderModal(order, products, { graphics, tiersCents, shipSurcharge }); }
   finally{ presence.stop(); }
   if(!result) return;
 
@@ -34340,8 +34340,12 @@ function showEditOrderModal(order, products, ctx){
     .filter(g => !(g.allowedLocations && g.allowedLocations.length) || g.allowedLocations.includes(loc.key))
     .filter(g => !(g.allowedGarmentColors && g.allowedGarmentColors.length) || !color || g.allowedGarmentColors.includes(color))
     .filter(g => !(color && (prod.blockedGraphicColors || []).some(b => Number(b.graphicId) === g.id && b.color === color)));
+  // The shipping surcharge in a price (migrations/0132), as the server adds it when the edit is saved (db.js
+  // shipSurchargeOn_): not on a download or a piece priced at nothing.
+  const surcharged_ = (prod, price) => price > 0 && !prod.digital ? Math.round((price + (Number(ctx && ctx.shipSurcharge) || 0)) * 100) / 100 : price;
   // The price before add-ons: the garment color's price group (migrations/0064), else the product's own.
-  const cfgBase_ = (prod, size, color) => {
+  const cfgBase_ = (prod, size, color) => surcharged_(prod, cfgListPrice_(prod, size, color));
+  const cfgListPrice_ = (prod, size, color) => {
     const grp = color ? (prod.colorGroups || []).find(x => (x.colors || []).includes(color)) : null;
     if (prod.pricingMode === "flat") return grp && typeof grp.flatPrice === "number" ? grp.flatPrice : (prod.flatPrice || 0);
     const v = grp && grp.sizePricing ? grp.sizePricing[size] : undefined;
@@ -34461,10 +34465,20 @@ function showEditOrderModal(order, products, ctx){
       if(p.pricingMode === "flat") unitPrice = p.flatPrice || 0;
       else unitPrice = (p.sizePricing && p.sizePricing[size]) || 0;
       const personalizationFee = personalized && p.personalizationPrice != null ? p.personalizationPrice : 0;
-      return { unitPrice, personalizationFee };
+      return { unitPrice: surcharged_(p, unitPrice), personalizationFee };
+    }
+
+    // A line with choices that is as it was ordered: it isn't priced again on save, so it keeps the price it was sold at
+    // (one sold before the surcharge was turned on doesn't gain it).
+    function cfgAsOrdered_(row){
+      const it = row.itemId == null ? null : order.items.find(x => x.sheetRow === row.itemId);
+      return !!it && it.productId === row.productId && (it.size || "") === row.size && it.qty === row.qty &&
+        !!it.personalized === !!row.personalized && (it.persName || "") === (row.persName || "") &&
+        !!it.customerOwned === !!row.customerOwned && JSON.stringify(row.config) === row._origConfigJson;
     }
 
     function calcRowTotal(row){
+      if(row.configurable && cfgAsOrdered_(row)) return Number(row.originalLineTotal) || 0;
       if(row.configurable){ const prod = getProductById(row.productId); return row.qty * (prod ? cfgUnitPrice_(row, prod) : row.unitPrice); }
       const custom = row._plainCustomCents && row.productId === row._origProductId ? row._plainCustomCents / 100 : 0;
       // A new line made from the customer's own design adds its add-on.

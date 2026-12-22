@@ -315,6 +315,37 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   ok("…and the logo tee with the design's entry, waiting for the file, at $23", !!added("logo-tee") && added("logo-tee").unitPrice === 23 &&
     !!added("logo-tee").config && added("logo-tee").config.locations.some(l => l.custom && l.location === "customdesign" && !l.uploadId));
 
+  console.log("\n=== Edit items: the shipping surcharge is in the new total ===");
+  // The order above was sold before the surcharge: $15 cap, $27 tee, $23 logo tee.
+  surcharge(300);
+  w._ordersCache = { club: (await call({ action: "getOrders", org: "club" })).body.orders };
+  toasts.length = 0; sent.length = 0;
+  const editing2 = w.editOrder("club", editId);
+  await wait(() => !!rowsEl());
+  const total2 = () => d.querySelector("#editOrderNewTotal").textContent;
+  const rowOf = (pid) => [...rowsEl().querySelectorAll("tr")].find(tr => (tr.querySelector('select[data-field="productId"]') || {}).value === pid);
+  const teeRow = () => [...rowsEl().querySelectorAll("tr")].find(tr => tr.querySelector('[data-cfgfield="color"]'));
+  ok("lines sold before it, left as they are, keep their prices ($65.00)", /\$65\.00/.test(total2()));
+  choose(teeRow().querySelector('select[data-field="size"]'), "S");
+  ok("a line whose size is changed is priced again, with it ($68.00)", /\$68\.00/.test(total2()));
+  choose(teeRow().querySelector('select[data-field="size"]'), "M");
+  ok("…and put back, it is at the price it was sold at", /\$65\.00/.test(total2()));
+  choose(teeRow().querySelector('select[data-field="size"]'), "S");
+  const addRow = (pid) => { d.querySelector("#editOrderAddRow").click(); const trs = rowsEl().querySelectorAll("tr"); choose(trs[trs.length - 1].querySelector('select[data-field="productId"]'), pid); };
+  addRow("mug");
+  ok("an added $10 mug adds $13.00", /\$81\.00/.test(total2()));
+  addRow("file");
+  ok("…a download adds its own $5.00 only", /\$86\.00/.test(total2()));
+  addRow("gift");
+  ok("…and an item priced at nothing adds nothing", /\$86\.00/.test(total2()) && !!rowOf("gift"));
+  d.querySelector("#editOrderSave").click();
+  await Promise.race([editing2, pause(3000)]);
+  const edited2 = await lib.getOrderById(d1, editId);
+  const now2 = (pid) => (edited2.items.find(i => i.productId === pid && !i.cancelDate) || {}).lineTotal;
+  ok("the order is saved at the total the window showed ($86.00), line by line", Number(edited2.total) === 86 &&
+    [["cap", 15], ["tee", 30], ["logo-tee", 23], ["mug", 13], ["file", 5], ["gift", 0]].every(([pid, t]) => Number(now2(pid)) === t));
+  surcharge(0);
+
   finished = true;
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

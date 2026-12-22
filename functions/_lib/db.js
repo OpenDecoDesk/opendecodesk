@@ -7444,10 +7444,11 @@ export async function deleteThread(db, id) {
   await db.prepare("DELETE FROM threads WHERE id=?").bind(n).run();
 }
 
-// Imports already-parsed chart rows (see parseHatchChart_ in admin.js), upserting on
+// Imports already-parsed chart rows (see parseThreadChart_ in admin.js), upserting on
 // (brand, type, weight, code) so re-importing the same chart just refreshes names/colors rather
 // than duplicating rows -- a code alone isn't unique across a brand's different lines (e.g.
-// Madeira PolyNeon 40 code 1538 vs. Madeira Rayon 40 code 1538 are different threads).
+// Madeira PolyNeon 40 code 1538 vs. Madeira Rayon 40 code 1538 are different threads). What a chart
+// doesn't hold stays as it was: the name and flag when the row has none (ELD's charts), and the notes.
 export async function importThreadChart(db, rows) {
   const now = new Date().toISOString();
   let created = 0, updated = 0;
@@ -7455,8 +7456,10 @@ export async function importThreadChart(db, rows) {
     const brand = String(row.brand || "").slice(0, 100), code = String(row.code || "").slice(0, 40);
     const type = String(row.type || "").slice(0, 100), weight = String(row.weight || "").slice(0, 20);
     if (!brand || !code) continue;
-    const existing = await db.prepare("SELECT id FROM threads WHERE brand=? AND type=? AND weight=? AND code=?").bind(brand, type, weight, code).first();
-    const fields = { brand, type: row.type, weight: row.weight, code, name: row.name, colorHex: row.colorHex, sourceFlag: row.sourceFlag, notes: "" };
+    const existing = await db.prepare("SELECT id, name, sourceFlag, notes FROM threads WHERE brand=? AND type=? AND weight=? AND code=?").bind(brand, type, weight, code).first();
+    const had = existing || {};
+    const fields = { brand, type: row.type, weight: row.weight, code, name: row.name || had.name, colorHex: row.colorHex,
+      sourceFlag: row.sourceFlag || had.sourceFlag, notes: had.notes };
     if (existing) { await updateThread(db, existing.id, fields); updated++; }
     else { await createThread(db, fields); created++; }
   }

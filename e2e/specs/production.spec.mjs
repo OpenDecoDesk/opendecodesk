@@ -3,6 +3,7 @@
 // from start to done. Every name is unique to the run; other specs share the install.
 import { test, expect, openAdmin, toast, uniq, slug } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
+import { tdbChart } from "../../testlib/tdb-chart.js";
 
 test.describe.configure({ mode: "serial" });
 
@@ -54,6 +55,25 @@ test("threads are added to the shared catalog and found by search", async ({ pag
   await page.getByRole("searchbox", { name: "Search", exact: true }).fill("test thread " + THREADS[1].name.toLowerCase());
   await expect(threadRow(page, THREADS[1])).toBeVisible();
   await expect(threadRow(page, THREADS[0])).toHaveCount(0);
+});
+
+test("an ELD thread chart (.tdb) is imported: its preview, then the catalog", async ({ page }) => {
+  await openAdmin(page, "threads");
+  const code = "TD" + TAG, chart = tdbChart("Sample Poly 40", [{ code: code + "1", name: "N/A", rgb: [12, 34, 56] }, { code: code + "2", name: "Ember", rgb: [210, 70, 40] }]);
+  const pick = (name, buffer) => page.locator("#thrImportFile").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+  await pick("cut.tdb", chart.subarray(0, 60));
+  let dlg = page.getByRole("dialog", { name: /^Import thread chart — cut\.tdb/ });
+  await expect(dlg).toContainText("cut short");
+  await page.keyboard.press("Escape");
+  await expect(dlg).toHaveCount(0);
+  await pick("sample.tdb", chart);
+  dlg = page.getByRole("dialog", { name: /^Import thread chart — sample\.tdb/ });
+  await expect(dlg).toContainText("Found 2 threads");
+  await dlg.getByRole("button", { name: "Import ticked rows" }).click();
+  await expect(dlg).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search", exact: true }).fill(code);
+  await expect(threadRow(page, { code: code + "2", name: "Ember" })).toContainText("Poly");
+  await expect(page.getByRole("row", { name: new RegExp(code + "1") })).toBeVisible();
 });
 
 test("a thread is missing its brand: the form says so and saves nothing", async ({ page }) => {

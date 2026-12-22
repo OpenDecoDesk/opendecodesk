@@ -28100,14 +28100,63 @@ function parseHatchChart_(bytes){
     const [code, lineName, colorName, flag, rs, gs, bs] = parts;
     const r = parseInt(rs, 10), g = parseInt(gs, 10), b = parseInt(bs, 10);
     if (!code || !lineName || !colorName || [r, g, b].some(n => !Number.isFinite(n) || n < 0 || n > 255)) { errors.push(line); return; }
-    const words = lineName.split(/\s+/).filter(Boolean);
-    const lastNumeric = words.length > 1 && /^\d+$/.test(words[words.length - 1]);
-    const brand = words[0] || "", weight = lastNumeric ? words[words.length - 1] : "",
-      type = words.slice(1, lastNumeric ? -1 : undefined).join(" ");
-    const colorHex = [r, g, b].map(n => n.toString(16).padStart(2, "0")).join("");
-    rows.push({ code, brand, type, weight, name: colorName, colorHex, sourceFlag: flag || "" });
+    rows.push({ code, ...threadLineParts_(lineName), name: colorName, colorHex: threadHex_(r, g, b), sourceFlag: flag || "" });
   });
   return { rows, errors };
+}
+
+// "Acme PolyBright 40" → brand Acme, type PolyBright, weight 40.
+function threadLineParts_(lineName){
+  const words = lineName.split(/\s+/).filter(Boolean);
+  const lastNumeric = words.length > 1 && /^\d+$/.test(words[words.length - 1]);
+  return { brand: words[0] || "", weight: lastNumeric ? words[words.length - 1] : "",
+    type: words.slice(1, lastNumeric ? -1 : undefined).join(" ") };
+}
+const threadHex_ = (...rgb) => rgb.map(n => n.toString(16).padStart(2, "0")).join("");
+
+// Parses an ELD .tdb thread chart, the same way as the Thread Charts app (its FORMATS.md describes the
+// layout). Binary, little-endian: "PTT1", 5 version bytes, the chart's name, a 4-byte thread count, then one
+// record per thread. A string is a 2-byte length that counts its trailing zero byte, then Latin-1 text. Version
+// 1 and 3 records read the same way; what follows them (version 3's substitute threads) is ignored.
+// Throws, with a message for the person importing, when the file isn't a chart or is cut short.
+function parseEldChart_(bytes){
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let pos = 0;
+  const take = (n) => {
+    if (pos + n > u8.length) throw new Error("This .tdb file is cut short, so none of it was read. Export or copy it again.");
+    pos += n;
+    return u8.subarray(pos - n, pos);
+  };
+  const uint = (n) => take(n).reduce((sum, byte, i) => sum + byte * 256 ** i, 0);
+  const string = () => {
+    const raw = take(uint(2));
+    if (!raw.length || raw[raw.length - 1] !== 0) throw new Error("This .tdb file isn't laid out like an ELD thread chart, so it can't be read.");
+    return Array.from(raw.subarray(0, -1), c => String.fromCharCode(c)).join("").trim();
+  };
+  if (!isEldChart_(u8)) throw new Error("This isn't an ELD thread chart (it doesn't start with PTT1).");
+  take(4 + 5);
+  const chartName = string(), count = uint(4);
+  const rows = [], errors = [];
+  for (let i = 1; i <= count; i++) {
+    take(1 + 4);
+    const lineName = string() || chartName, colorName = string(), code = string();
+    take(8 + 4);
+    const [r, g, b] = take(4);
+    take(11);
+    // A chart named "00 …" is one's own, named so to sort first in ELD's list: the 00 isn't part of the brand.
+    const line = threadLineParts_(lineName.replace(/^00 /, ""));
+    if (!code || !line.brand) { errors.push(`thread ${i}`); continue; }
+    // ELD's own charts have no color names, only "N/A".
+    rows.push({ code, ...line, name: /^n\/a$/i.test(colorName) ? "" : colorName, colorHex: threadHex_(r, g, b), sourceFlag: "" });
+  }
+  return { rows, errors };
+}
+const isEldChart_ = (u8) => u8.length >= 4 && String.fromCharCode(...u8.subarray(0, 4)) === "PTT1";
+
+// A picked chart file, by its name or (for one renamed) by how it starts.
+function parseThreadChart_(bytes, fileName){
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return /\.tdb$/i.test(fileName || "") || isEldChart_(u8) ? parseEldChart_(u8) : parseHatchChart_(u8);
 }
 
 async function threadApi_(body){ return adminApi_(body); }
@@ -28121,7 +28170,7 @@ async function renderThreadCatalog(app){
       <div style="font-size:13px;color:#666;margin-bottom:14px;">A shared thread-color catalog, used across every shop — one place designs (and, soon, machines) point at for what a color actually is.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
         <button type="button" class="admin-btn" id="thrNewBtn" data-need="production.threads:edit">+ New thread</button>
-        <button type="button" class="admin-btn admin-btn-secondary" id="thrImportBtn" data-need="production.threads:edit">Import chart file…</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="thrImportBtn" data-need="production.threads:edit" title="A Hatch chart (.tch), an ELD chart (.tdb), or the same columns as .csv or .txt">Import chart file…</button>
         <button type="button" class="admin-btn" id="thrSpoolBtn" data-need="production.threads:edit" title="Manage the shared list of spool sizes (description + length in metres)">Manage spool sizes…</button>
         <button type="button" class="admin-btn" id="thrNeedleBtn" data-need="production.threads:edit" title="The needle Run order recommends: needle size by thread weight, and the needle types a blank can pick">Needle settings…</button>
         <input type="file" id="thrImportFile" style="display:none;">
@@ -28193,8 +28242,8 @@ async function renderThreadCatalog(app){
   document.getElementById("thrImportBtn").onclick = () => document.getElementById("thrImportFile").click();
   document.getElementById("thrImportFile").onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = "";
-    // No accept list on the box: an iPad doesn't know .tch, and greys out (won't open) a type it doesn't know.
-    if (file && !/\.(tch|csv|txt)$/i.test(file.name || "")) { showToast("Choose a thread chart: a .tch, .csv or .txt file.", true); return; }
+    // No accept list on the box: an iPad doesn't know .tch or .tdb, and greys out (won't open) a type it doesn't know.
+    if (file && !/\.(tch|tdb|csv|txt)$/i.test(file.name || "")) { showToast("Choose a thread chart: a .tch, .tdb, .csv or .txt file.", true); return; }
     if (file) await showThreadImportModal_(file, load);
   };
   await load();
@@ -28499,7 +28548,7 @@ async function showThreadImportModal_(file, onDone){
   const { ov, close, dismiss } = inventoryModal_("Import thread chart — " + escapeHtml(file.name), `<div id="thiBody" style="font-size:13px;color:#777;">Reading…</div>`, 860, { guard: true });
   const body = ov.querySelector("#thiBody");
   let parsed;
-  try { parsed = parseHatchChart_(await file.arrayBuffer()); }
+  try { parsed = parseThreadChart_(await file.arrayBuffer(), file.name); }
   catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message || "Couldn't read that file.")}</div>`; return; }
   if (!parsed.rows.length) {
     body.innerHTML = `<div style="color:#b03a2e;">No thread rows recognized in this file.</div>
@@ -28517,7 +28566,7 @@ async function showThreadImportModal_(file, onDone){
       <td style="padding:3px 4px;"><input data-i="${i}" data-f="name" value="${escapeHtml(r.name)}" style="${inp}width:140px;"></td>
     </tr>`).join("");
   body.innerHTML = `
-    <div style="font-size:13px;color:#333;margin-bottom:8px;">Found ${parsed.rows.length} thread${parsed.rows.length === 1 ? "" : "s"}. Brand/type/weight are guessed from the line name — fix any row that's wrong before importing. Re-importing later just refreshes names/colors for the same brand + code, it won't duplicate.</div>
+    <div style="font-size:13px;color:#333;margin-bottom:8px;">Found ${parsed.rows.length} thread${parsed.rows.length === 1 ? "" : "s"}. Brand/type/weight are guessed from the line name — fix any row that's wrong before importing. Re-importing later just refreshes names/colors for the same brand + type + weight + code, it won't duplicate.${parsed.rows.some(r => !r.name) ? " Some threads have no color name in this file: one already in the catalog keeps the name it has." : ""}</div>
     ${parsed.errors.length ? `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:4px;padding:6px 8px;margin-bottom:8px;">${parsed.errors.length} line(s) couldn't be read and were skipped.</div>` : ""}
     <div style="overflow-x:auto;max-height:50vh;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;">
       <thead style="position:sticky;top:0;"><tr style="background:#f0f0f0;font-size:11px;text-align:left;"><th style="padding:4px;"><input type="checkbox" id="thiAll" checked></th><th style="padding:4px;">Color</th><th style="padding:4px;">Brand</th><th style="padding:4px;">Type</th><th style="padding:4px;">Weight</th><th style="padding:4px;">Code</th><th style="padding:4px;">Name</th></tr></thead>
@@ -28532,7 +28581,7 @@ async function showThreadImportModal_(file, onDone){
   body.querySelector("#thiGo").onclick = async () => {
     const err = body.querySelector("#thiErr"), btn = body.querySelector("#thiGo");
     const rows = parsed.rows.filter((r, i) => body.querySelector(`.thi-on[data-i="${i}"]`).checked);
-    if (!rows.length) { err.textContent = `Tick at least one ${noun}.`; return; }
+    if (!rows.length) { err.textContent = "Tick at least one thread."; return; }
     btn.disabled = true; btn.textContent = "Importing…";
     try {
       const r = await threadApi_({ action: "importThreadChart", rows });

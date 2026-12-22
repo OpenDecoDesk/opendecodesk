@@ -861,7 +861,7 @@ CREATE TABLE IF NOT EXISTS product_blank_links (
 );
 
 -- Thread catalog — one row per thread color, shared across every shop (like blanks). Imported
--- from a vendor's Hatch (.tch) chart export or entered by hand. migrations/0021. Unique key
+-- from a vendor's Hatch (.tch) or ELD (.tdb) chart, or entered by hand. migrations/0021. Unique key
 -- widened to (brand, type, weight, code) by migrations/0023 — a code is only unique within its
 -- own type+weight line (e.g. Madeira PolyNeon 40 code 1538 and Madeira Rayon 40 code 1538 are
 -- different, real threads).

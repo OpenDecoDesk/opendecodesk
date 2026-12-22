@@ -93,7 +93,7 @@ import {
   listDesignsMissingStitches, setDesignStitchCount, cleanStitchCount,
   getOrderItemFiles, addOrderItemFile, deleteOrderItemFile,
   listMachines, getMachine, saveMachine, deleteMachine, setMachineHoop, setMachineNeedle, setMachineNeedles,
-  recordMachineDiscovery, getProductionQueue, getOrdersAwaitingBlanks, getPaidUnrunOrders, markItemPieceManufactured, pullStockLines, useBlanksFromStock, getBlankReservations,
+  recordMachineDiscovery, getProductionQueue, getOrdersAwaitingBlanks, getPaidUnrunOrders, markItemPieceManufactured, pullStockLines, useBlanksFromStock, releaseSetAsideStock, getBlankReservations,
   getLineBlankChoices, setLineBlank, blankStandsInProblem_,
   addBlankShipment, updateBlankShipment, deleteBlankShipment, getBlankShipmentsForOrder,
   listAbortReasons, createAbortReason, updateAbortReason, deleteAbortReason,
@@ -621,7 +621,7 @@ export async function convertEstimateToOrder_(env, estimate, { actor = "", ip = 
 // Net 30 (migrations/0121) is in it too: an order on terms with an accepted PO is cleared for work while still owed
 // (db.js net30Cleared, the one rule), and the row's payment tag says which PO step it is at. (A harness that loads this
 // file with db.js stubbed and no net30Cleared gets false: not cleared, the safe answer.)
-const paidState_ = (o) => o ? { paid: !!o.paid, paidForWork: !!o.paidForWork, paidAt: o.paidAt || null, payOnDelivery: !!o.payOnDelivery,
+const paidState_ = (o) => o ? { paid: !!o.paid, refundedInFull: !!o.refundedInFull, paidForWork: !!o.paidForWork, paidAt: o.paidAt || null, payOnDelivery: !!o.payOnDelivery,
   net30: !!o.net30, poNumber: o.poNumber || "", poStatus: o.poStatus || "", net30Cleared: typeof net30Cleared === "function" && !!net30Cleared(o) } : {};
 
 // ---- Net 30 terms and customer-supplied garments (migrations/0121; phase 7) ----------------------
@@ -1063,7 +1063,7 @@ const NO_MONTH_ACTIONS = new Set([
   "getStaleUnpaidOrders", "bulkVoidOrders",
   // Orders: details, files, steps that don't date stock, shipping, messages, downloads
   "updateCustomerInfo", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog", "saveOrderItemFile", "saveOrderItemDesign",
-  "sendDesignVerification", "deleteOrderItemFile", "useBlanksFromStock", "getLineBlankChoices", "setLineBlank", "addBlankShipment", "updateBlankShipment", "checkBlankShipments",
+  "sendDesignVerification", "deleteOrderItemFile", "useBlanksFromStock", "releaseSetAsideStock", "getLineBlankChoices", "setLineBlank", "addBlankShipment", "updateBlankShipment", "checkBlankShipments",
   "deleteBlankShipment", "setOrderCompleted", "checkDeliveries", "recordTracking", "bulkRecordTracking", "createShippingPaymentLink", "sendInvoice",
   "resendEmail", "resendDownloads", "resetDownloads", "revokeDownloads", "importOrders",
   "setPayOnDelivery",   // pay on delivery (migrations/0105): no money moves, only whether the steps wait for it
@@ -2226,7 +2226,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const last = recent.find(c => {
       const d = c.detail || {};
       if (c.action === "order.dates_changed") return !!(d.to && typeof d.to === "object" && col in d.to);
-      if (c.action === "order.blanks_from_stock") return stage === "blankOrdered" || stage === "blankReceived";
+      if (c.action === "order.blanks_from_stock" || c.action === "order.stock_released") return stage === "blankOrdered" || stage === "blankReceived";
       return d.stage === stage;
     });
     const me = String(adminActor(request) || "");
@@ -3218,10 +3218,12 @@ async function handleOrdersPost_(context, listBefore = null) {
       getOrdersForDigest(env.DB, state), getUnsentOwnerNotices(env.DB), getAllOrgs(env.DB), getFailedAdminLogins(env.DB),
       getSystemIssues(env.DB).catch(() => null), getOrdersAwaitingBlanks(env.DB).catch(() => []),
     ]);
-    const priceReminder = await getBlankPriceReminder(env.DB).catch(() => null);
+    // What the shop spends (recurring expenses, blank prices) only for a role with Expenses Read. The email itself goes to the owner.
+    const seesExpenses = can_("finance.expenses", "read");
+    const priceReminder = seesExpenses ? await getBlankPriceReminder(env.DB).catch(() => null) : null;
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name]));
     // Recorded on a business day since the last one listed, up to yesterday: each is listed once, the morning after (db.js).
-    const recurring = await getRecurringExpensesForDigest(env, state && state.recurringThrough).catch(() => ({ list: [] }));
+    const recurring = seesExpenses ? await getRecurringExpensesForDigest(env, state && state.recurringThrough).catch(() => ({ list: [] })) : { list: [] };
     // Order money only for a role with orders.payments Read: no totals or rush fees, and no amounts in what the payment,
     // refund, dispute and gift card notices and the problems say ("Stripe payment $20.00").
     const seesMoney = can_("orders.payments", "read");
@@ -6123,6 +6125,20 @@ async function handleOrdersPost_(context, listBefore = null) {
     catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
     audit({ orgId: order.orgId, orderId: order.orderId, action: "order.blanks_from_stock",
       detail: { ...(workCleared(order) ? {} : { unpaid: true }), lines: res.lines.map(l => l.finished ? { itemId: l.itemId, qty: l.qty, finished: l.name, size: l.size } : { itemId: l.itemId, qty: l.qty, blank: l.blank, color: l.color, size: l.size }) } });
+    return jsonResponse({ status: "ok", lines: res.lines });
+  }
+
+  // Orders → "Release set-aside stock": lets go of what staff set aside for an order that isn't paid (or was refunded in
+  // full), so other orders can have it (releaseSetAsideStock in db.js).
+  if (body.action === "releaseSetAsideStock") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const order = body.orderId ? await getOrderById(env.DB, String(body.orderId)) : null;
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    let res;
+    try { res = await releaseSetAsideStock(env.DB, order.orderId); }
+    catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+    audit({ orgId: order.orgId, orderId: order.orderId, action: "order.stock_released", detail: { lines: res.lines } });
     return jsonResponse({ status: "ok", lines: res.lines });
   }
 

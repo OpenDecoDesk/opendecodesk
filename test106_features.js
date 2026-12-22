@@ -444,7 +444,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     "getAccountingSettings", "updateAccountingSettings",   // Global settings → Bookkeeping: Home and the reports use it with any feature set
     "getUpdateCheck", "updateUpdateCheck", "checkUpdatesNow",   // Global settings → Updates: the web version's update check and its Check now, whatever the switches say
     // Orders, payments, fulfilment stages (incl. Mark manufactured, which uses blanks)
-    "listOrgs", "getOrders", "getOrdersByIds", "getOrdersAllShops", "getOpenOrders", "getPendingCommunications", "clearSystemIssues", "updateOwnerEmailSettings", "sendTestEmail", "checkMailbox", "setOrderCompleted", "useBlanksFromStock", "markPaidManual", "resendEmail",
+    "listOrgs", "getOrders", "getOrdersByIds", "getOrdersAllShops", "getOpenOrders", "getPendingCommunications", "clearSystemIssues", "updateOwnerEmailSettings", "sendTestEmail", "checkMailbox", "setOrderCompleted", "useBlanksFromStock", "releaseSetAsideStock", "markPaidManual", "resendEmail",
     "addPayment", "recordRefund", "setRefundShipping", "backfillStripeFees", "setPaymentDate", "deletePayment", "voidPayment", "setDiscount", "deleteOrder", "voidOrder", "getStaleUnpaidOrders", "bulkVoidOrders",
     "updateCustomerInfo", "createLocalSale", "setPayOnDelivery", "importOrders", "createTestTransaction", "setFulfillmentStage", "bulkSetFulfillmentStage", "cancelLineItem", "bulkCancelLineItems", "setLineItemRefund", "editOrder",
     "setRushFee", "recordTracking", "bulkRecordTracking", "setShippingInfo", "setShippingPaidAmount", "createShippingPaymentLink", "sendInvoice", "getInvoiceDocument", "getOrderPdf", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate",

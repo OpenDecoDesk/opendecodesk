@@ -6,7 +6,8 @@ const { JSDOM, ResourceLoader } = require("jsdom");
 // The Orders list with many orders (2026-11):
 //   - one shop's list draws the newest 300 matching orders, says so, and Show more draws the next lot (the totals
 //     still cover every order); the All-shops list the same
-//   - the include boxes and Show more redraw from the orders already loaded — no request
+//   - the include boxes and Show more redraw from the orders already loaded; an order not drawn yet is only a summary,
+//     so the first time it's drawn it is asked for, alone (test604 covers the summaries)
 //   - the list asks for blank stock only (getBlanks stockOnly), not the whole Blanks screen
 //   - All shops says when its one limit over every shop cut the list
 //   - the default date range follows the calendar: a page left open overnight shows the new day on Refresh, while
@@ -69,6 +70,8 @@ const wait = async (fn, n = 400) => { for (let i = 0; i < n && !fn(); i++) await
   await w.loadAdminScript();
   w.eval('adminKey = "cookie"; adminOrgs = [{ orgId: "acme", name: "Example Club" }, { orgId: "rec", name: "Rec League" }];');
   const app = d.getElementById("app");
+  // The orders asked for in full since `sent` was cleared, and that nothing else was asked for.
+  const filled = () => sent.every(b => b.action === "getOrdersByIds" && b.lean === true) ? sent.flatMap(b => b.orderIds).sort() : null;
   const drawn = () => new Set([...d.querySelectorAll("#adminPanel tbody tr[data-order]")].map(tr => tr.dataset.order)).size;
   const summary = () => d.getElementById("ordSummaryBar").textContent.replace(/\s+/g, " ").trim();
   await w.renderAdminOrders(app, { orgId: "acme", name: "Example Club" });
@@ -82,17 +85,18 @@ const wait = async (fn, n = 400) => { for (let i = 0; i < n && !fn(); i++) await
   const tick = d.querySelector('.order-select[data-order="A005"]'); tick.checked = true; tick.dispatchEvent(new w.Event("change"));
   sent.length = 0;
   await w.ordersShowMore_();
-  ok("Show more draws all 319, with no request, the note gone and the tick kept", drawn() === 319 && !sent.length && !note() &&
+  ok("Show more draws all 319, asking only for the 19 not loaded in full, the note gone and the tick kept", drawn() === 319 && filled().length === 19 && filled()[0] === "A301" && !note() &&
     d.querySelector('.order-select[data-order="A005"]').checked && d.getElementById("bulkBar").style.display !== "none");
 
   console.log("\n=== The include boxes redraw from what's loaded ===");
   sent.length = 0;
   d.getElementById("ordIncludeCompleted").click();
-  await wait(() => /^320 orders/.test(summary()));
-  ok("Include completed shows the completed order without asking the server", /^320 orders/.test(summary()) && !!d.querySelector('tr[data-order="A000"]') && !sent.length);
+  await wait(() => /^320 orders/.test(summary()) && d.querySelector('tr[data-order="A000"]'));
+  ok("Include completed shows the completed order, asking for it alone", /^320 orders/.test(summary()) && !!d.querySelector('tr[data-order="A000"]') && filled().join() === "A000");
+  sent.length = 0;
   d.getElementById("ordIncludeCompleted").click();
   await wait(() => /^319 orders/.test(summary()));
-  ok("…and unticking hides it again, still no request", /^319 orders/.test(summary()) && !d.querySelector('tr[data-order="A000"]') && !sent.length);
+  ok("…and unticking hides it again, no request", /^319 orders/.test(summary()) && !d.querySelector('tr[data-order="A000"]') && !sent.length);
   sent.length = 0;
   await w.refreshOrdersInPlace_({ orgId: "acme", name: "Example Club" });
   ok("Refresh does load them again", sent.some(b => b.action === "getOrders"));
@@ -105,7 +109,7 @@ const wait = async (fn, n = 400) => { for (let i = 0; i < n && !fn(); i++) await
   ok("…and only 300 are drawn, with Show more", drawn() === 300 && /Showing the 300 most recent of 329 matching orders/.test(panelText()));
   sent.length = 0;
   await w.ordersShowMore_();
-  ok("Show more on All shops draws the rest without a request", drawn() === 329 && !sent.length);
+  ok("Show more on All shops draws the rest, asking for those 29 in one request", drawn() === 329 && sent.length === 1 && filled().length === 29);
 
   console.log("\n=== The default dates follow the calendar ===");
   // n calendar days before the business's today. Not "now less n × 24 hours": across a clock change (within the
@@ -140,7 +144,7 @@ const wait = async (fn, n = 400) => { for (let i = 0; i < n && !fn(); i++) await
   d1._raw.run("UPDATE orders SET paid = 1, deliveredAt = ?, completedAt = ? WHERE orderId = 'A005'", [hoursAgo(1), hoursAgo(1)]);
   sent.length = 0;
   await w.refreshOrderRows_("acme", ["A005"]);
-  ok("the order is asked for alone — no list reload", JSON.stringify(sent.map(b => b.action)) === '["getOrdersByIds"]');
+  ok("the order is asked for alone, then the one that takes its place — no list reload", JSON.stringify(sent.map(b => [b.action, b.orderIds])) === '[["getOrdersByIds",["A005"]],["getOrdersByIds",["A301"]]]');
   ok("…it leaves the list; still 300 drawn, the next one (A301) now among them; the rest are the same rows",
     !d.querySelector('tr[data-order="A005"]') && drawn() === 300 && !!d.querySelector('tr[data-order="A301"]') && d.querySelector('tr[data-order="A010"]') === a010 &&
     d.querySelector("#adminPanel tbody") === tbody);
@@ -153,10 +157,10 @@ const wait = async (fn, n = 400) => { for (let i = 0; i < n && !fn(); i++) await
   ok("a new order is put in first, still 300 drawn (A301 drops below the line again), one request", ids()[0] === "A900" && drawn() === 300 && !d.querySelector('tr[data-order="A301"]') &&
     sent.length === 1 && sent[0].action === "getOrdersByIds" && /of 319 matching/.test(capText()) && /^319 orders/.test(summary()));
   ok("…and the loaded list has it first and A005 completed, so Show more draws from it", w._ordersCache.acme[0].orderId === "A900" &&
-    !!w._ordersCache.acme.find(o => o.orderId === "A005").completedAt && w._ordersCache.acme.length === 321);
+    !!w._ordersCache.acme.find(o => o.orderId === "A005").completedAt && w.ordersAll_("acme").length === 321);
   sent.length = 0;
   await w.ordersShowMore_();
-  ok("…Show more then draws all 319 without a request, A005 still out", drawn() === 319 && !sent.length && !d.querySelector('tr[data-order="A005"]'));
+  ok("…Show more then draws all 319, asking only for those never loaded, A005 still out", drawn() === 319 && filled().length === 18 && !filled().includes("A005") && !filled().includes("A301") && !d.querySelector('tr[data-order="A005"]'));
 
   if (failed) { console.log("\n" + failed + " check(s) failed"); process.exit(1); }
 })().catch((e) => { console.error(e); console.log("test223 crashed: false"); process.exit(1); });

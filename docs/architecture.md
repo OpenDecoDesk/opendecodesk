@@ -59,6 +59,17 @@ in the cached meta entry, and saving them bumps the version, which is why they d
 Orders are **not** priced from the cache's prices as shown in a browser: `priceItem()` in
 `functions/_lib/db.js` prices each line on the server when the order is placed.
 
+### The Orders list
+
+The Orders page draws 300 orders at a time, so it loads 300 in full. Every other order in the chosen dates (up to the
+newest 2,000) comes as a **summary**: only what the page's search, counts, totals and blanks breakdown read
+(`getOrdersPage` in `db.js`, `summariesOf_` in `orders.js`). The page keeps the summaries apart from the loaded orders
+(`window._ordersRest` and `window._ordersCache`), so a window that opens an order never meets half of one. Anything that
+needs a summary's order in full — drawing it, the export, a label sheet — asks for it first (`ordersLoadFull_` in
+`admin.js`, `getOrdersByIds` with `lean`). Dates with 300 orders or fewer load whole, with no summaries. A new field the
+list totals or searches by has to be added to the summary too; `test604_orders_page_summaries.js` compares the page
+with one that loads everything.
+
 ## The files
 
 ```

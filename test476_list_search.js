@@ -106,7 +106,7 @@ const pause = (ms) => new Promise(x => setTimeout(x, ms));
   sent.length = 0;
   await type("ordQ", "dana");
   ok("a customer's name: Dana's order is completed, so with the include box off nothing matches", /Nothing matches/.test(d.getElementById("adminPanel").textContent) && countOf("ordQ") === "0 of 329 shown");
-  ok("…without asking the server", !sent.length);
+  ok("…without asking the server", !sent.length);   // it searches the summaries too: only drawing a match asks for it
   d.getElementById("ordIncludeCompleted").click();
   await wait(() => drawn().size === 1);
   ok("…Include completed shows it, still under the search; the count follows", [...drawn()].join() === "A007" && countOf("ordQ") === "1 of 330 shown" && /^1 order\b/.test(summary()));
@@ -125,7 +125,7 @@ const pause = (ms) => new Promise(x => setTimeout(x, ms));
   ok("a search matching more than 300 still draws 300, with Show more", drawn().size === 300 && /of 328 matching/.test((d.querySelector(".orders-cap-note") || {}).textContent || "") && countOf("ordQ") === "328 of 329 shown");
   sent.length = 0;
   await w.ordersShowMore_();
-  ok("…Show more draws the rest of the matches, no request", drawn().size === 328 && !sent.length);
+  ok("…Show more draws the rest of the matches, asking for no more than those", drawn().size === 328 && sent.length <= 1 && sent.every(b => b.action === "getOrdersByIds" && b.orderIds.length <= 28));
   ok("the typed search stays in the box through the redraws", d.getElementById("ordQ").value === "example.com");
   await type("ordQ", "");
   ok("clearing it: all 329 again, the first 300 drawn", drawn().size === 300 && /^329 orders/.test(summary()) && countOf("ordQ") === "329 orders");

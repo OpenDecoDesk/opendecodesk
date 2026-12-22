@@ -99,7 +99,7 @@ import {
   listAbortReasons, createAbortReason, updateAbortReason, deleteAbortReason,
   listActiveRuns, startProductionRun, startHooping, markHoopingDone, completeProductionRun, getRunStats, RUN_ISSUE_KINDS, abortProductionRun, getRunReportByDesign,
   getBlankLinks, setBlankLink, deleteBlankLink,
-  getOrdersByOrg, getOpenOrders, getOpenOrderStages, getOrdersByIds, markBlanksInStock, HOME_STAGES, getOrderById, insertOrder,
+  getOrdersByOrg, getOrdersPage, getOpenOrders, getOpenOrderStages, getOrdersByIds, markBlanksInStock, HOME_STAGES, getOrderById, insertOrder,
   settleOrderBalance, settleOrderBalanceOnce, getOrderItemById, setOrderEmailTimestamp, setRefundShipping,
   setFulfillmentStage, setFulfillmentStages, setTrackingNumbers, getOrderInvoiceToken, getOrderInvoiceTokens,
   accountIdForMethod, cancelLineItemWithReason, cancelLinesWithReason, largeDiscountLines, getOrderDates, getLineOrderDates, setLineItemRefund,
@@ -738,6 +738,29 @@ function leanOrders_(orders) {
   const heads = lean(orders.map((o, n) => ({ ...o, items: items.by[n], ...(o.payments ? { payments: payments.by[n] } : {}) })), { items: () => null, payments: () => null });
   const sent = ({ fields, usual }) => ({ fields, usual });
   return { lean: { order: sent(heads), item: sent(items), payment: sent(payments) }, orders: heads.rows };
+}
+// The Orders page asks with `show: n`: the first n orders it draws come in full, and every other one in the window as a
+// summary, only what the page's search, counts, totals and blanks breakdown read (admin.js ordersAll_). It asks for a
+// summary's order in full (getOrdersByIds with `lean`, ORDERS_FULL_MAX at a time) before drawing or exporting it.
+const ORDERS_FULL_MAX = 300;
+const SUMMARY_FIELDS_ = ["orderId", "orgId", "placedAt", "customerName", "contact", "completedAt", "voidedAt", "paid", "paidForWork", "payOnDelivery",
+  "net30", "poNumber", "poAcceptedAt", "blankOrderedAt", "taxMode", "shippingCost", "rushFee", "rushFeeTax", "discountAmount", "effectiveTotal",
+  "amountReceived", "balanceDue", "salesTax"];
+const SUMMARY_LINE_FIELDS_ = ["productId", "name", "size", "qty", "noBlank", "cancelDate", "lineTotal", "tax"];
+// Orders' summaries, from the orders as this role may see them (orderCostsFor_ first: money it may not see isn't here).
+// → { fields, line: the names, sent once; rows: an order's values in that order, then its lines, each a list of values }.
+// The page makes orders of them again (admin.js summaryOrders_). `mailable`: it has an address to print a label for.
+function summariesOf_(orders) {
+  const has = (rows, names) => names.filter(k => rows.some(r => r[k] !== undefined));
+  const fields = has(orders, SUMMARY_FIELDS_), line = has(orders.flatMap(o => o.items || []), SUMMARY_LINE_FIELDS_);
+  return { fields: [...fields, "mailable"], line, rows: orders.map(o =>
+    [...fields.map(k => o[k]), !!(o.shippingAddress && o.shippingAddress.line1), (o.items || []).map(it => line.map(k => it[k]))]) };
+}
+// What the page asked to see in full: { limit, show, completed, cancelled } for db.js getOrdersPage, or null (an older page: all of it).
+function ordersPageAsk_(body) {
+  const show = Number(body.show);
+  return body.lean === true && Number.isInteger(show) && show > 0
+    ? { limit: ORDERS_LIST_MAX, show: Math.min(show, ORDERS_LIST_MAX), completed: body.includeCompleted === true, cancelled: body.includeCancelled === true } : null;
 }
 // The most open orders Home's lists return (getOpenOrders).
 const OPEN_ORDERS_MAX = 1000;
@@ -2056,41 +2079,51 @@ async function handleOrdersPost_(context, listBefore = null) {
   // ---- getOrders -------------------------------------------------------------
   // At most ORDERS_LIST_MAX orders per shop come back, the newest: with the dates cleared a big shop's
   // whole history (hundreds of MB) would otherwise be read and sent. `more: true` says some were left
-  // out; the page says so and asks for narrower dates.
+  // out; the page says so and asks for narrower dates. With `show: n` only n come in full, the others as
+  // summaries in `rest` (ordersPageAsk_).
   if (body.action === "getOrders") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const org = body.org;
     if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     // Optional date window (the Orders page's filter) — see getOrdersByOrg.
-    const [orders, podRule, net30Rule] = await Promise.all([
-      getOrdersByOrg(env.DB, org, { from: body.dateFrom, to: body.dateTo }, { limit: ORDERS_LIST_MAX + 1 }),
+    const range = { from: body.dateFrom, to: body.dateTo }, ask = ordersPageAsk_(body);
+    const [got, podRule, net30Rule] = await Promise.all([
+      ask ? getOrdersPage(env.DB, org, range, ask) : getOrdersByOrg(env.DB, org, range, { limit: ORDERS_LIST_MAX + 1 }),
       // A harness that loads this file without db.js's rule gets "not allowed", as a failed read does.
       (async () => getPayOnDeliveryRule(env.DB, org))().catch(() => ({ allowed: false, localSaleOnly: false })),
       (async () => ({ allowed: await net30AllowedFor_(env.DB, await getOrgById(env.DB, org)), defaultDays: (await getTerms(env.DB)).defaultDays }))()
         .catch(() => ({ allowed: false, defaultDays: 30 }))]);
-    const more = orders.length > ORDERS_LIST_MAX;
+    const orders = ask ? got.orders : got, more = ask ? got.more : orders.length > ORDERS_LIST_MAX;
     await markBlanksInStock(env.DB, orders);
     // payOnDelivery: whether this shop's orders may be set to pay on delivery ({ allowed, localSaleOnly }), so the page
     // offers it only where the server would take it (setPayOnDelivery, createLocalSale). net30 (migrations/0121): whether
     // they may be put on Net 30 terms ({ allowed, defaultDays }: setOrderTerms, createLocalSale, convertEstimate).
     const shown = orderCostsFor_(more ? orders.slice(0, ORDERS_LIST_MAX) : orders);
-    return jsonResponse({ status: "ok", ...(body.lean === true ? leanOrders_(shown) : { orders: shown }), more, max: ORDERS_LIST_MAX, payOnDelivery: podRule, net30: net30Rule });
+    return jsonResponse({ status: "ok", ...(body.lean === true ? leanOrders_(shown) : { orders: shown }), ...(ask ? { rest: summariesOf_(orderCostsFor_(got.rest)) } : {}), more, max: ORDERS_LIST_MAX, payOnDelivery: podRule, net30: net30Rule });
   }
 
   // ---- getOrdersByIds — some of one shop's orders, after an action on them ----
   // The Orders page asks for just the orders an action changed and redraws their rows (admin.js replaceOrderRows_)
   // instead of reloading the whole list. Only that shop's orders come back: an id of another shop's order is left
   // out, as is one not found. Costs are left out for a role without costs.view, as in getOrders.
+  // With `lean: true` it's the page filling in orders it has only summaries of: up to ORDERS_FULL_MAX, sent as getOrders
+  // sends them, and with `allShops: true` (the All shops list) of any shop.
   if (body.action === "getOrdersByIds") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
+    const lean = body.lean === true, allShops = lean && body.allShops === true, most = lean ? ORDERS_FULL_MAX : ORDERS_BY_IDS_MAX;
     const org = typeof body.org === "string" ? body.org : "";
-    if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
+    if (!org && !allShops) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     const ids = Array.isArray(body.orderIds) ? [...new Set(body.orderIds)] : [];
     if (!ids.length) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
-    if (ids.length > ORDERS_BY_IDS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${ORDERS_BY_IDS_MAX}.` }, 400);
+    if (ids.length > most) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${most}.` }, 400);
     if (!ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "One of those isn't an order number." }, 400);
+    if (lean) {
+      const orders = await getOrdersByIds(env.DB, ids, allShops ? {} : { orgId: org });
+      await markBlanksInStock(env.DB, orders);
+      return jsonResponse({ status: "ok", ...leanOrders_(orderCostsFor_(orders)), max: most });
+    }
     // The shop's pay on delivery and Net 30 rules as getOrders gives them: the board's menu (which reads only these
     // orders) offers "Set to pay on delivery" and "Net 30…" by them, as the Orders list does.
     const [orders, podRule, net30Rule] = await Promise.all([getOrdersByIds(env.DB, ids, { orgId: org }),
@@ -2246,31 +2279,29 @@ async function handleOrdersPost_(context, listBefore = null) {
   // Does the reads (orders + design verifications) server-side in one invocation and returns them by shop,
   // instead of the page firing 2×N requests. One search over every shop: at most ORDERS_LIST_MAX orders IN ALL,
   // the newest, however many shops there are (`more: true` says some were left out). The date window + the rest
-  // of the filtering stay client-side.
+  // of the filtering stay client-side. With `show: n`, as getOrders: n in full in all, the others in `rest`.
   if (body.action === "getOrdersAllShops") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orgs = await getAllOrgs(env.DB);
-    const range = { from: body.dateFrom, to: body.dateTo };
-    const all = orgs.length ? await getOrdersByOrg(env.DB, orgs.map(o => o.orgId), range, { limit: ORDERS_LIST_MAX + 1 }) : [];
-    const more = all.length > ORDERS_LIST_MAX;
-    const byOrg = byId_();
+    const range = { from: body.dateFrom, to: body.dateTo }, orgIds = orgs.map(o => o.orgId), ask = ordersPageAsk_(body);
+    const page = ask && orgs.length ? await getOrdersPage(env.DB, orgIds, range, ask) : { orders: [], rest: [], more: false };
+    const all = ask ? page.orders : orgs.length ? await getOrdersByOrg(env.DB, orgIds, range, { limit: ORDERS_LIST_MAX + 1 }) : [];
+    const more = ask ? page.more : all.length > ORDERS_LIST_MAX;
+    // The latest proof of each order in the list, every shop's in one query.
+    const proofs = byId_(), byOrg = byId_();
+    if (all.length || page.rest.length) for (const v of await getLatestVerificationsByOrg(env.DB, orgIds, range, { limit: ORDERS_LIST_MAX }).catch(() => [])) (proofs[v.orgId] = proofs[v.orgId] || []).push(v);
     await markBlanksInStock(env.DB, all);
     for (const o of (more ? all.slice(0, ORDERS_LIST_MAX) : all)) (byOrg[o.orgId] = byOrg[o.orgId] || []).push(o);
     // Net 30 terms (migrations/0121): each shop's rule, as getOrders gives it, so the page offers Net 30… where it may.
     let n30Global = false, n30Days = 30;
     try { n30Global = ((await getGlobalSettings(env.DB)) || {}).enabledPayments?.net30 === true; n30Days = (await getTerms(env.DB)).defaultDays; } catch (_) { n30Global = false; }
-    const shops = await Promise.all(orgs.map(async (o) => {
-      const orders = byOrg[o.orgId] || [];
-      // The latest proof of each order loaded: the shop's newest that many in the window, the same orders.
-      const verifications = orders.length ? await getLatestVerificationsByOrg(env.DB, o.orgId, range, { limit: orders.length }).catch(() => []) : [];
-      return { orgId: o.orgId, name: o.name || o.orgId, orders: orderCostsFor_(orders), more: false, verifications: proofsFor_(verifications),
-        net30: { allowed: n30Global && !(o.enabledPayments && o.enabledPayments.net30 === false), defaultDays: n30Days } };
-    }));
+    const shops = orgs.map((o) => ({ orgId: o.orgId, name: o.name || o.orgId, orders: orderCostsFor_(byOrg[o.orgId] || []), more: false, verifications: proofsFor_(proofs[o.orgId] || []),
+      net30: { allowed: n30Global && !(o.enabledPayments && o.enabledPayments.net30 === false), defaultDays: n30Days } }));
     if (body.lean !== true) return jsonResponse({ status: "ok", shops, more, max: ORDERS_LIST_MAX });
     const light = leanOrders_(shops.flatMap(s => s.orders));
     let at = 0;
-    return jsonResponse({ status: "ok", lean: light.lean, shops: shops.map(s => ({ ...s, orders: light.orders.slice(at, at += s.orders.length) })), more, max: ORDERS_LIST_MAX });
+    return jsonResponse({ status: "ok", lean: light.lean, shops: shops.map(s => ({ ...s, orders: light.orders.slice(at, at += s.orders.length) })), ...(ask ? { rest: summariesOf_(orderCostsFor_(page.rest)) } : {}), more, max: ORDERS_LIST_MAX });
   }
 
   // ---- getOpenOrders — admin home dashboard: the open orders across all orgs ----

@@ -125,5 +125,25 @@ const wait = async (f) => { for (let i = 0; i < 400 && !f(); i++) await pause(10
   ok("the order holds its blanks, isn't offered it again, and still counts as unpaid", !!o.blankReceivedAt && !actions(o).length && w.dashOrderStatus_(o) === "unpaid");
   w.eval("window._ordersCache = { club: [" + JSON.stringify(o) + "] };");
   ok("nothing more to set aside: it says so", (await w.useBlanksFromStock_("club", "NEW")) === false && /^Couldn't set stock aside: /.test(w.__toasts[w.__toasts.length - 1]));
+
+  console.log("\n=== Release set-aside stock… ===");
+  const release = (x) => w.orderActionList_(org, x, false).filter(a => a && a.act === "releaseSetAside_" && a.enabled).map(a => a.label).join();
+  ok("offered while it holds stock set aside for it", release(o) === "Release set-aside stock…");
+  ok("…not once it's paid or made, but on one refunded in full, nor to a role without the early steps", !release({ ...o, paid: true }) && !release({ ...o, manufacturedAt: "t" }) &&
+    release({ ...o, paid: true, refundedInFull: true }) === "Release set-aside stock…" && (as("production"), w.adminCan_("orders.stepsEarly", "edit") === !!release(o)));
+  as("admin");
+  w.eval("window.__drawn = []; refreshOrderRows_ = async (g, ids) => { window.__drawn.push(ids.join()); };");
+  let letGo = w.releaseSetAside_("club", "NEW");
+  await wait(dialog); d.getElementById("cmCancel").click(); await letGo;
+  ok("Cancel: it keeps the stock", !!(await db.getOrderById(d1, "NEW")).blankReceivedAt && !w.__drawn.length);
+  letGo = w.releaseSetAside_("club", "NEW");
+  await wait(dialog);
+  const asksOk = /Release the stock set aside for order NEW\?/.test(dialog().textContent) && d.getElementById("cmOk").textContent === "Release stock";
+  d.getElementById("cmOk").click(); await letGo;
+  o = await db.getOrderById(d1, "NEW");
+  ok("asked, then let go: it says what, and the row is drawn again", asksOk && !o.blankReceivedAt && /^Released: 2 × /.test(w.__toasts[w.__toasts.length - 1]) && w.__drawn.join() === "NEW");
+  ok("the order can be set aside for again, and isn't offered Release", actions(o).join() === "Set aside stock…" && !release(o));
+  await w.releaseSetAside_.call(null, "club", "NEW", (setTimeout(() => d.getElementById("cmOk").click(), 60), null));
+  ok("nothing left to release: it says so", /^Couldn't release the stock: No stock is set aside/.test(w.__toasts[w.__toasts.length - 1]));
   dom.window.close();
 })().catch(e => { console.error(e); ok("test591 ran to the end", false); });

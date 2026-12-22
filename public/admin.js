@@ -61,6 +61,7 @@ const ADMIN_ACTIONS_ = {
   setPayOnDelivery_(){ setPayOnDelivery_(this.dataset.org, this.dataset.order, this.dataset.on === "1"); },
   // Net 30 terms and customer-supplied garments (migrations/0121).
   showOrderTerms_(){ showOrderTerms_(this.dataset.org, this.dataset.order); },
+  releaseSetAside_(){ releaseSetAside_(this.dataset.org, this.dataset.order); },
   acceptOrderPoRow_(){ acceptOrderPoRow_(this.dataset.org, this.dataset.order); },
   showGarmentCheckinFor_(){ showGarmentCheckinFor_(this.dataset.org, this.dataset.order, this.dataset.item); },
   chooseGarment_(){ showChooseGarment_(this.dataset.org, this.dataset.order, this.dataset.item); },
@@ -6348,6 +6349,10 @@ function orderActionList_(org, o, cellOnly){
   // The printable job ticket (phase 9, public/admin-jobticket.js): the work order with its barcodes. Not for downloads only.
   const ticketBtn = o.digitalOnly || !can("orders.details", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.details:read" data-admin-action="printJobTicket_" title="Print this order's job ticket: what to make, with barcodes to scan on the Run order" style="margin-top:4px;">Print job ticket</button>`;
 
+  // Stock staff set aside for an order that holds none by itself (unpaid, or refunded in full) can be let go again.
+  const releaseBtn = live && (!workCleared_(o) || o.refundedInFull) && !o.shippedAt && !o.deliveredAt && !o.manufacturedAt && can("orders.stepsEarly", "edit") && o.items.some(it => !it.cancelDate && it.blankVendor === "In stock" && it.blankReceivedAt && !it.piecesMade)
+    ? `<button class="admin-btn" ${dataAttrs} data-need="orders.stepsEarly:edit" data-admin-action="releaseSetAside_" title="Lets other orders have the finished pieces and blanks set aside for this one" style="margin-top:4px;">Release set-aside stock…</button>` : "";
+
   // Paid for everything but a rush fee (migrations/0082) counts as paid for the work: the stages go on — and so does
   // an order set to pay on delivery (migrations/0105).
   if(!workCleared_(o)){
@@ -6355,7 +6360,7 @@ function orderActionList_(org, o, cellOnly){
     const holdBtn = live && !o.isTest && !o.shippedAt && !o.manufacturedAt && !o.blankOrderedAt && can("orders.stepsEarly", "edit") && o.items.some(it => !it.cancelDate && !it.digital && !it.customerOwned && !it.blankReceivedAt && !it.piecesMade)
       ? `<button class="admin-btn" ${dataAttrs} data-stage="blanksFromStock" data-need="orders.stepsEarly:edit" data-admin-action="setOrderStage_" title="An unpaid order holds no stock. This sets finished pieces or blanks aside for it now, before it's paid" style="margin-top:4px;">Set aside stock…</button>` : "";
     return list([A(can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Unpaid</span>`, can("orders.payments", "edit") ? "payment" : "status"),
-      A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"), A(holdBtn, "steps", { cell: "menu" }),
+      A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"), A(holdBtn, "steps", { cell: "menu" }), A(releaseBtn, "steps", { cell: "menu" }),
       A(adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
       ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
       A(can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "", "order"),
@@ -6399,7 +6404,7 @@ function orderActionList_(org, o, cellOnly){
   const stepItem = (s, enabled) => A(`<button type="button" class="admin-btn" ${dataAttrs} data-stage="${escapeHtml(s.stage)}" data-need="${stepNeed(s)}" data-admin-action="setOrderStage_"${enabled ? "" : ` disabled title="Upload the order design first"`}>${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.stage === "delivered" && o.pickup ? "Mark picked up" : s.label)}</button>`,
     "steps", { cell: "menu", enabled, why: enabled ? "" : "Upload the order design first" });
   const stepItems = cellOnly || o.digitalOnly ? [] : eligible.map(s => stepItem(s, true)).concat(waiting.map(s => stepItem(s, false)));
-  return list([A(podTag, "status"), A(stageEl, o.digitalOnly || !/<select/.test(stageEl) ? "status" : "steps", /<select/.test(stageEl) ? { label: "Stage", act: "", title: "" } : null),
+  return list([A(podTag, "status"), A(releaseBtn, "steps", { cell: "menu" }), A(stageEl, o.digitalOnly || !/<select/.test(stageEl) ? "status" : "steps", /<select/.test(stageEl) ? { label: "Stage", act: "", title: "" } : null),
     A(completedNote, "status"), A(completeBtn, "closeOut"), A(payRushBtn, "payment"), A(podOffBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"),
     A(resendDlBtn, "documents"), A(emailBtn, "documents"), A(pickupEmailBtn, "documents"), ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
     A(shipBtn, "shipping"), A(editBtn, "order"), A(datesBtn, "order"), A(digitizingBtn, "order"), A(ticketBtn, "documents"), A(rushBtn, "payment"), A(dlBtn, "documents"),
@@ -8941,7 +8946,8 @@ async function showPaymentsModal(orgId, orderId, section) {
             refundedAmount: d.refundedAmount, netReceived: d.netReceived, balanceDue: d.balanceDue });
           updateOrderCache(orgId, orderId, updated);
           updateOrderTableRow(orgId, orderId, updated);
-          showToast(d.duplicate ? "That refund was already recorded — it isn't added twice." : "Refund recorded.");
+          showToast(d.duplicate ? "That refund was already recorded — it isn't added twice." : d.refundedInFull ? "Refund recorded. Nothing is kept on this order, so it no longer holds stock." : "Refund recorded.");
+          if (d.refundedInFull) refreshOrderRows_(orgId, [orderId]);
           openModal(updated);
         } catch(e) { errEl.textContent = "No answer from the server — the refund may have been recorded. Press Record refund again: it won't be added twice."; } });
       };
@@ -9039,7 +9045,7 @@ function orderWithAnswer_(order, d){
   if (r.discountCodes !== undefined && r.discountCodeDetails === undefined) delete out.discountCodeDetails;
   return out;
 }
-function paidOf_(d){ return d && typeof d.paid === "boolean" ? { paid: d.paid, paidForWork: !!d.paidForWork, paidAt: d.paidAt || null, ...(typeof d.payOnDelivery === "boolean" ? { payOnDelivery: d.payOnDelivery } : {}) } : {}; }
+function paidOf_(d){ return d && typeof d.paid === "boolean" ? { paid: d.paid, paidForWork: !!d.paidForWork, paidAt: d.paidAt || null, ...(typeof d.refundedInFull === "boolean" ? { refundedInFull: d.refundedInFull } : {}), ...(typeof d.payOnDelivery === "boolean" ? { payOnDelivery: d.payOnDelivery } : {}) } : {}; }
 function updateOrderCache(orgId, orderId, updated) {
   if (!window._ordersCache) window._ordersCache = {};
   if (!window._ordersCache[orgId]) return;
@@ -20473,6 +20479,7 @@ const AUDIT_ACTION_LABELS = {
   "order.voided":             "Order voided",
   "payment.voided":           "Payment voided",
   "payment.refunded":         "Refund recorded",
+  "order.stock_released":     "Set-aside stock released",
   "period.closed":            "Month closed",
   "period.reopened":          "Month reopened",
   "inventory.received":       "Blanks received",
@@ -33062,8 +33069,8 @@ function showShipmentHistoryModal_(id){
 // the shelf instead of from a supplier — marked ordered and received now; they come out of stock when
 // the order is made. The server checks the stock covers them and says what's short when it doesn't.
 async function useBlanksFromStock_(orgId, orderId){
-  const o = ((window._ordersCache || {})[orgId] || []).find(x => x.orderId === orderId), unpaid = !!o && !workCleared_(o);
-  const at = await askWhen_(unpaid ? `Set stock aside for order ${orderId}? It isn't paid yet. Finished pieces are used where there are enough, and blanks from stock for the rest. They're held for this order until it's made, cancelled or voided.`
+  const o = ((window._ordersCache || {})[orgId] || []).find(x => x.orderId === orderId), unpaid = !!o && (!workCleared_(o) || !!o.refundedInFull);
+  const at = await askWhen_(unpaid ? `Set stock aside for order ${orderId}? ${o.refundedInFull ? "Everything paid on it was refunded." : "It isn't paid yet."} Finished pieces are used where there are enough, and blanks from stock for the rest. They're held for this order until it's made, cancelled or voided.`
     : `Use blanks from stock for order ${orderId}? They're marked received, and come out of stock when the order is made.`, { whenLabel: "When were they taken from stock?" });
   if (!at) return false;
   try {
@@ -33072,6 +33079,15 @@ async function useBlanksFromStock_(orgId, orderId){
     showToast(`${unpaid ? "Set aside" : "Blanks from stock"}: ${what}.`);
     return true;
   } catch (e) { showToast((unpaid ? "Couldn't set stock aside: " : "Couldn't take the blanks from stock: ") + e.message, true); return false; }
+}
+// Orders → "Release set-aside stock…": what staff set aside for an unpaid (or refunded) order goes back for others to use.
+async function releaseSetAside_(orgId, orderId){
+  if (!await askConfirm_(`Release the stock set aside for order ${orderId}? Other orders can then use it. The order itself stays open.`, { confirmLabel: "Release stock" })) return;
+  try {
+    const d = await hoopApi_({ action: "releaseSetAsideStock", org: orgId, orderId });
+    showToast(`Released: ${(d.lines || []).map(l => `${l.qty} × ${l.name}${l.size && l.size !== "OSFA" ? " " + l.size : ""}`).join(", ")}.`);
+  } catch (e) { showToast("Couldn't release the stock: " + e.message, true); }
+  await refreshOrderRows_(orgId, [orderId]);
 }
 async function paidUnrunUseStock_(btn){
   btn.disabled = true;

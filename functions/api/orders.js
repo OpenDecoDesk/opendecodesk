@@ -188,7 +188,7 @@ import { buildQuickBooksExport, qbSummary } from "../_lib/quickbooks.js";
 // data, capacity.js plans it: db.js can't import capacity.js), supplies stock, staff time and the job ticket.
 import {
   getCapacitySettings, buildCapacitySettings, setCapacitySettings, listCapacityResources, saveCapacityResource, deleteCapacityResource,
-  listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, slowestBlankLead, largeOrderQualifies, getPricingSettings,
+  listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, slowestBlankLead, largeOrderQualifies, getPricingSettings, getShipSurchargeCents,
   listSupplies, saveSupply, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
   clockIn, clockOut, myTimeStatus, startJobTime_, stopJobTime_, listTimeEntries, saveTimeEntry, voidTimeEntry, getTimesheet,
   locationDecoration_,
@@ -7032,8 +7032,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "listProducts") {
-      const products = await getProductsByOrg(env.DB, body.org, false);
-      return jsonResponse({ status: "ok", products: stripCosts_(products, "catalog.products", "products") });
+      // shipSurcharge (migrations/0132): dollars per piece the server adds to these prices, so the Local sale window shows what it charges.
+      const [products, surchargeCents] = await Promise.all([getProductsByOrg(env.DB, body.org, false), getShipSurchargeCents(env.DB)]);
+      return jsonResponse({ status: "ok", products: stripCosts_(products, "catalog.products", "products"), shipSurcharge: surchargeCents / 100 });
     }
 
     // Personalization setup (migrations/0032): every pick-list option must map to one of the shop's

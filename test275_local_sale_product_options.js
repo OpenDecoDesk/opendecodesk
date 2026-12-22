@@ -226,6 +226,44 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
     byProduct(made2, "logo-tee").unitPrice === 23 && byProduct(made2, "logo-tee").config.locations.some(l => l.custom && l.location === "customdesign") &&
     byProduct(made2, "tee").unitPrice === 20 && byProduct(made2, "tee").config.garmentColor === "Navy" && byProduct(made2, "cap").unitPrice === 15);
 
+  console.log("\n=== The window: the shipping surcharge (Global settings → Pricing) is in the prices shown ===");
+  // The window showed a $15.00 cap that was then recorded at $18.00.
+  const surcharge = (cents) => d1._raw.exec(`INSERT OR REPLACE INTO global_settings (key, value) VALUES ('pricing', '{"shipSurchargeCents":${cents}}');`);
+  for (const p of [{ productId: "file", name: "Example Pattern", flatPrice: 5, digital: true }, { productId: "gift", name: "Example Sticker", flatPrice: 0 },
+    { productId: "mug", name: "Example Mug", flatPrice: 10, qtyBreaks: [{ minQty: 3, off: 2 }] }])
+    r = await call({ action: "createProduct", org: "club", type: "other", pricingMode: "flat", visible: true, sortOrder: 9, images: [], noDesignNeeded: true, ...p });
+  d1._raw.exec("UPDATE products SET digital = 1 WHERE productId = 'file';");
+  surcharge(300);
+  toasts.length = 0; sent.length = 0;
+  opening = await open();
+  const surLine = (i, product) => { if (i) form().querySelector("#lsAddLine").click(); const el = lineEl(i); choose(fld(el, "product"), product); return el; };
+  const S1 = surLine(0, "cap");
+  ok("a $15 cap shows $18.00 with a $3 surcharge", preview() === "$18.00 = $18.00");
+  fld(S1, "override").checked = true; fld(S1, "override").dispatchEvent(new w.Event("change", { bubbles: true }));
+  fld(S1, "customPrice").value = "12"; fld(S1, "customPrice").dispatchEvent(new w.Event("input", { bubbles: true }));
+  ok("…a price typed by hand has none added", /= \$12\.00$/.test(preview()));
+  fld(S1, "override").checked = false; fld(S1, "override").dispatchEvent(new w.Event("change", { bubbles: true }));
+  const S2 = surLine(1, "tee");
+  choose(fld(S2, "color"), "Heather"); choose(locSel(S2, CHEST), String(crest));
+  ok("the size list shows it on the color's price ($24 + $3)", [...fld(S2, "size").options].map(o => o.textContent).join("|") === "S — $27.00|M — $27.00");
+  ok("…and a design's add-on goes on top, once ($30.00)", /= \$30\.00$/.test(fld(S2, "linePrice").textContent));
+  const S3 = surLine(2, "logo-tee");
+  ok("the customer's own design: $18 + $3 + $5", /= \$26\.00$/.test(fld(S3, "linePrice").textContent));
+  const S4 = surLine(3, "file"), S5 = surLine(4, "gift"), S6 = surLine(5, "mug");
+  ok("a download has none", /= \$5\.00$/.test(fld(S4, "linePrice").textContent));
+  ok("…nor does an item priced at nothing", /= \$0\.00$/.test(fld(S5, "linePrice").textContent));
+  fld(S6, "qty").value = "3"; fld(S6, "qty").dispatchEvent(new w.Event("input", { bubbles: true }));
+  ok("it is per piece, with a quantity break off after it: (10 + 3 − 2) × 3", /= \$33\.00$/.test(fld(S6, "linePrice").textContent));
+  ok("the total for the sale adds them up ($112.00)", /\$112\.00/.test(preview()));
+  choose(form().querySelector("#lsPayment"), "Cash");
+  form().querySelector(".admin-pass-submit").click();
+  await opening.done;
+  const surId = toasts.map(t => (/Local sale recorded — (\S+)/.exec(t.m) || [])[1]).filter(Boolean).pop();
+  const surOrder = surId ? await lib.getOrderById(d1, surId) : null;
+  ok("…and the order is recorded at what the window showed, line by line", !!surOrder && Number(surOrder.total) === 112 &&
+    [["cap", 18], ["tee", 30], ["logo-tee", 26], ["file", 5], ["gift", 0], ["mug", 33]].every(([pid, t]) => Number(byProduct(surOrder, pid).lineTotal) === t));
+  surcharge(0);
+
   console.log("\n=== Edit items: + Add item with a product's choices ===");
   // An order with one cap, as the Orders page has it (its list is what Edit items opens from).
   r = await sale([{ productId: "cap", size: "OSFA", qty: 1 }], { customerName: "Edit Me" });

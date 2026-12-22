@@ -186,7 +186,7 @@ const near = (a, b) => Math.abs(a - b) < 0.005;
     /id="trReceipt"/.test(a) && /id="trImport"/.test(a) && /function parseInvoiceTotal_/.test(a) && /body\.receiptKey = r\.key/.test(a));
   ok("Edit items has a configurable-line picker that sends config (server reprices)",
     /function cfgEditorHtml_/.test(a) && /data-cfgfield="graphic"/.test(a) && /row\.configurable \? \{ config: row\.config \}/.test(a) &&
-    /showEditOrderModal\(order, products, \{ graphics, tiersCents \}\)/.test(a));
+    /showEditOrderModal\(order, products, \{ graphics, tiersCents, shipSurcharge \}\)/.test(a));
 
   // A graphic's "offered at" locations + garment colors are picked from checklists built from the
   // org's real configurable-product values — not free-typed names that must match a location key

@@ -512,6 +512,47 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("Convert to order makes the order, and its line keeps the colour and the picks", conv.status === "converted" && ordRows.length === 1 && (() => { const c = JSON.parse(ordRows[0].configJson); return c.garmentColor === "Grey" && c.locations.length === 1 && c.locations[0].graphicName === "Capital"; })());
   ok("…at the quote's price: 3 at $54.00", ordRows[0].qty === 3 && ordRows[0].unitPriceCents === 5400 && ordRows[0].lineTotalCents === 16200);
 
+  console.log("\n=== The shipping surcharge is in the catalog price shown (Global settings → Pricing) ===");
+  {
+    // A shop of its own: the page asks for a shop's products, and the surcharge with them, once.
+    d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('sur','sur','Example Band','t','t');`);
+    w.eval('adminOrgs.push({ orgId: "sur", name: "Example Band" });');
+    const surcharge = (cents) => d1._raw.exec(`INSERT OR REPLACE INTO global_settings (key, value) VALUES ('pricing', '{"shipSurchargeCents":${cents}}');`);
+    surcharge(300);
+    const seed = (p) => lib.createProduct(d1, "sur", { type: "other", pricingMode: "flat", visible: true, noDesignNeeded: true, ...p });
+    await seed({ productId: "pin", name: "Band pin", flatPrice: 20 });
+    await seed({ productId: "shirt", name: "Band shirt", pricingMode: "sized", sizePricing: { S: 15, XL: 18 } });
+    await seed({ productId: "pattern", name: "Band pattern", flatPrice: 5 });
+    d1._raw.exec("UPDATE products SET digital = 1 WHERE orgId = 'sur' AND productId = 'pattern';");
+    await seed({ productId: "sticker", name: "Band sticker", flatPrice: 0 });
+    const gSur = await lib.createGraphic(d1, "sur", { name: "Band mark", kind: "transfer", transferId: tr, tier: "small" });
+    await seed({ productId: "flag", name: "Build-a-flag", flatPrice: 10, configurable: true, garmentColors: ["Red"], reorderQr: "none", locations: [{ key: "top", label: "Top", graphicIds: [gSur] }] });
+    const shown = () => pm().querySelector("#qtProdPreview").textContent;
+    const SQ = await freshQuote("sur");
+    const unitsSaved = () => d1.q("SELECT unitPriceCents AS c FROM estimate_items WHERE estimateId = ? ORDER BY position", SQ).map(x => x.c);
+    const saveLine = async () => { await submitIn("#qtProdForm"); await wait(() => !modal()); };
+    await openProduct();
+    choose("#qtProd", "shirt");
+    ok("a $3 surcharge is in each size's price, and in the price of the size picked", same(optsOf(pm().querySelector("#qtProdSize")), ["S — $18.00", "XL — $21.00"]) && shown() === "Catalog price $18.00 each.");
+    choose("#qtProd", "pattern");
+    ok("a download has none", shown() === "Catalog price $5.00 each.");
+    choose("#qtProd", "sticker");
+    ok("…nor does an item priced at nothing", shown() === "Catalog price $0.00 each.");
+    choose("#qtProd", "flag");
+    ok("a product with choices has it once, with the design's add-on on top: $10 + $3 + $1", shown() === "Catalog price $14.00 each with the choices above.");
+    await saveLine();
+    await openProduct(); choose("#qtProd", "pin");
+    ok("a $20 product shows $23.00", shown() === "Catalog price $23.00 each.");
+    await saveLine();
+    ok("…and both lines are saved at what the window showed", same(unitsSaved(), [1400, 2300]));
+    await openProduct(); choose("#qtProd", "pin");
+    click('[data-qt-deco="stitch"]'); typeIn('[data-qt-f="stitches"]', "5000"); await press("stitch", 20);
+    ok("By stitches adds the same catalog price: $5.00 + $23.00", pm().querySelector("#qtProdOwnPrice").value === "28.00" && /\+ catalog price \$23\.00 each\.$/.test(note()));
+    await saveLine();
+    ok("…and the price it fills in is saved as it is, with nothing more added", same(unitsSaved(), [1400, 2300, 2800]));
+    surcharge(0);
+  }
+
   console.log("\n=== A line's picks as text: what is left out ===");
   const QT = (await mk("acme")).id;
   await saveItems(QT, [{ kind: "product", productId: "cap", size: "OSFA", qty: 1, personalized: false, persName: "" }, { kind: "custom", name: "Banner", qty: 1, unitPrice: 5 }]);

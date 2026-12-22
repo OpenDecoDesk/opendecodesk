@@ -1,6 +1,6 @@
 // Uploads on an iPad. iPadOS greys out — and won't open — any file whose type a file box's `accept` list
 // doesn't name, so a tester could browse to a file and tap it with nothing happening. iPhone and iPad
-// photos are HEIC (which the server doesn't take), and .tch thread charts are a type iPadOS doesn't know.
+// photos are HEIC (which the server doesn't take), and .tch and .tdb thread charts are types iPadOS doesn't know.
 //   * every box that takes pictures also lists HEIC, and the picture is turned into a JPEG before it's
 //     sent (heicToJpeg_ in index.html — Safari can draw HEIC; another browser says to save a JPG);
 //   * the customer's design box also lets a PDF or SVG be picked, and says to send a PNG or JPG;
@@ -21,8 +21,8 @@ if (noHeic.length) console.log("   without HEIC:", noHeic.map(b => (b.match(/id=
 ok("every box that takes pictures lists HEIC too, so an iPad lets a photo be picked", noHeic.length === 0);
 const known = /^(image\/[\w.+-]+|application\/pdf|text\/csv|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|\.(heic|heif|pdf|svg|csv|xlsx|png|jpe?g|webp|gif|txt))$/;
 const odd = boxes.flatMap(b => (accept(b) || "").split(",").filter(Boolean).filter(t => !known.test(t.trim())));
-ok("no box lists a file type an iPad doesn't recognise (it would grey those files out)", odd.length === 0 && !/accept="[^"]*\.tch/.test(adminJs));
-ok("…the thread chart box takes any file, and says so when it isn't a .tch, .csv or .txt", /id="thrImportFile" style=/.test(adminJs) && /Choose a thread chart: a \.tch, \.csv or \.txt file\./.test(adminJs));
+ok("no box lists a file type an iPad doesn't recognise (it would grey those files out)", odd.length === 0 && !/accept="[^"]*\.(tch|tdb)/.test(adminJs));
+ok("…the thread chart box takes any file, and says so when it isn't a .tch, .tdb, .csv or .txt", /id="thrImportFile" style=/.test(adminJs) && /Choose a thread chart: a \.tch, \.tdb, \.csv or \.txt file\./.test(adminJs));
 
 const fn = (src, name) => { const i = src.indexOf(name); return i < 0 ? "" : src.slice(i, src.indexOf("\n}", i)); };
 const conv = fn(html, "async function heicToJpeg_(");

@@ -63,7 +63,7 @@ const MAX = 50;
   {
     const s = await site(true), day = [];
     const id = (await C.saveCampaign(s.d1, { name: "Fall", subject: "Hi {first name}", design: R.starterDesign("plain", true), audience: {}, discount: { mode: "unique", kind: "percent", percent: 10 } })).campaign.id;
-    s.d1._raw.run("UPDATE email_campaigns SET status = 'scheduled', scheduledAt = ? WHERE id = ?", [new Date(DAY + 3 * 3600000).toISOString(), id]);
+    s.d1._raw.run("UPDATE email_campaigns SET status = 'scheduled', scheduledAt = ? WHERE id = ?", [ago(1), id]);   // an hour ago: the queue goes by the real clock, whatever hour a tick stands for
     for (let h = 3; h < 20; h++) { day.push(await tick(s.env, h)); say(day[day.length - 1]); }
     const at = (h) => day.find(t => t.h === h), c = await C.getCampaign(s.d1, id);
     ok("every hour is inside 50 and 50", day.every(inside));

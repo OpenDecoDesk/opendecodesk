@@ -10499,7 +10499,7 @@ async function createLocalSale(orgId, opts){
 async function createLocalSaleOnce_(orgId, opts){
   opts = opts || {};
   // Fetch all products (including hidden) and blanks
-  let products, blanks;
+  let products, blanks, shipSurcharge = 0;
   try{
     const blanksAsked = listCacheAsk_({action:"getBlanks", key:adminKey});
     const [pRes, bRes] = await Promise.all([
@@ -10514,6 +10514,7 @@ async function createLocalSaleOnce_(orgId, opts){
       return;
     }
     products = pData.products || [];
+    shipSurcharge = Number(pData.shipSurcharge) || 0;
     blanks   = (bData.blanks || []);
   }catch(e){
     showToast("Couldn't reach the server.", true);
@@ -10553,7 +10554,7 @@ async function createLocalSaleOnce_(orgId, opts){
   // Net 30 (migrations/0121): offered where the shop's orders may go on terms, to a role with Net 30 terms on orders; a line on
   // the customer's own garments, while that feature is on.
   const result = await showLocalSaleModal(products, blanks, { orgId, customer: opts.customer, reorder, payOnDelivery: pod.allowed && adminCan_("orders.payOnDelivery", "edit"),
-    net30: net30Rule_(orgId).allowed && adminCan_("orders.terms", "edit"), ownGarments: ownGarmentsOn_(), graphics, tiersCents, submit: async (typed) => {
+    net30: net30Rule_(orgId).allowed && adminCan_("orders.terms", "edit"), ownGarments: ownGarmentsOn_(), graphics, tiersCents, shipSurcharge, submit: async (typed) => {
     const { sendInvoice: _later, ...sale } = typed;
     const send = () => adminSave_({action:"createLocalSale", org:orgId, requestId, ...sale});
     let r;
@@ -10863,8 +10864,12 @@ function showLocalSaleModal(products, blanks, opts = {}){
       .filter(g => !(g.allowedLocations && g.allowedLocations.length) || g.allowedLocations.includes(loc.key))
       .filter(g => !(g.allowedGarmentColors && g.allowedGarmentColors.length) || !color || g.allowedGarmentColors.includes(color))
       .filter(g => !(color && (p.blockedGraphicColors || []).some(b => Number(b.graphicId) === Number(g.id) && b.color === color)));
-    // The price before add-ons: the color's price group, else the product's own (cfgBasePrice_).
-    const basePrice_ = (p, color, size) => {
+    // The shipping surcharge (Global settings → Pricing, migrations/0132), as the server adds it (db.js shipSurchargeOn_):
+    // per piece, to a price above nothing, never to a download. A price typed by hand carries none.
+    const surcharged_ = (p, price) => price > 0 && !p.digital ? Math.round((price + (Number(opts.shipSurcharge) || 0)) * 100) / 100 : price;
+    // The price before add-ons, surcharge included: the color's price group, else the product's own (cfgBasePrice_).
+    const basePrice_ = (p, color, size) => surcharged_(p, listPrice_(p, color, size));
+    const listPrice_ = (p, color, size) => {
       const grp = color ? (p.colorGroups || []).find(x => (x.colors || []).includes(color)) : null;
       if(isSized_(p)){ const v = grp && grp.sizePricing ? grp.sizePricing[size] : undefined; return typeof v === "number" ? v : Number((p.sizePricing || {})[size] || 0); }
       return grp && typeof grp.flatPrice === "number" ? grp.flatPrice : Number(p.flatPrice || 0);
@@ -10940,8 +10945,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
         for(const l of c.locations) u += l.custom ? customDesignPrice_(p, (p.locations || []).find(x => x.key === l.location)) : addOnCents_(gById[l.graphicId]) / 100;
         return u;
       }
-      const u = isSized_(p) ? Number((p.sizePricing || {})[size] || 0) : Number(p.flatPrice || 0);
-      return u + (p.customDesign && f(line, "customDesign").checked ? Number(p.customDesignPrice) || 0 : 0);
+      return basePrice_(p, "", size) + (p.customDesign && f(line, "customDesign").checked ? Number(p.customDesignPrice) || 0 : 0);
     }
     // The size list, priced for the color chosen; the size picked stays picked.
     function drawSizes(line, p){
@@ -11038,7 +11042,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
     function catalogBase_(line, p){
       const size = isSized_(p) ? f(line, "size").value : "";
       if(isCfg_(p)) return basePrice_(p, cfgConfig_(line, p).garmentColor, size);
-      return isSized_(p) ? Number((p.sizePricing || {})[size] || 0) : Number(p.flatPrice || 0);
+      return basePrice_(p, "", size);
     }
 
     // One item's price: { text, total } — the text as the price box always showed it for one item. `pieces`: the

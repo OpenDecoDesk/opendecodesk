@@ -193,6 +193,7 @@ test.describe("from a browser a day ahead (Auckland)", () => {
     test.skip(nearUtcMidnight(), "too close to UTC midnight: the day would change during the test");
     // The order is placed (on the real clock) before the page's clock is pinned.
     const shop = await makeShop(api, { prefix: "tzahead" });
+    await makeShop(api, { prefix: "tzother" });   // the menu has a Shop box only when there are two shops
     const order = await placeOrder(page, shop, { customer: uniq("Ari Ahead") });
     const today = isoDay(Date.now());
     await api("markPaidManual", { org: shop.orgId, orderId: order.orderId, requestId: uniq("pay").replace(/\W/g, "") });

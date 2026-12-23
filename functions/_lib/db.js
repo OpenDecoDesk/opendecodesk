@@ -7856,10 +7856,16 @@ export async function listDesignVersions(db, designId) {
   return results.map(parseDesignVersion_);
 }
 
-// A design's colours as they are saved: [{ needle: 1–999, threadId }], numbers only (Run order prints them).
-const threadColorsJson_ = (list) => JSON.stringify((Array.isArray(list) ? list : []).slice(0, 999)
-  .map(tc => ({ needle: Number(tc && tc.needle), threadId: Number(tc && tc.threadId) || null }))
-  .filter(tc => Number.isInteger(tc.needle) && tc.needle >= 1 && tc.needle <= 999));
+// A design's colours as they are saved: [{ needle: 1–999, threadId }], numbers only (Run order prints them). A colour given
+// by name instead ("Black", or { brand, code, name }) is kept as text: the job ticket prints those too.
+const threadColorsJson_ = (list) => JSON.stringify((Array.isArray(list) ? list : []).slice(0, 999).flatMap(tc => {
+  const text = (v) => typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, 120) : "";
+  if (!tc || typeof tc !== "object") return typeof tc === "string" && text(tc) ? [text(tc)] : [];
+  const named = Object.fromEntries(["brand", "code", "name"].map(k => [k, text(tc[k])]).filter(([, v]) => v));
+  if (tc.needle == null) return Object.keys(named).length ? [named] : [];
+  const needle = Number(tc.needle);
+  return Number.isInteger(needle) && needle >= 1 && needle <= 999 ? [{ needle, threadId: Number(tc.threadId) || null, ...named }] : [];
+}));
 
 export async function addDesignVersion(db, designId, fields) {
   const now = new Date().toISOString();

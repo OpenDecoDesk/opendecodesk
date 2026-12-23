@@ -323,7 +323,10 @@ const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, js
     setVal("#gsTaxRate", "20");
     await next();
     ok("a rate of 20% is refused", text("#gsErr") === "The tax rate must be between 0% and 15%." && hash() === "#getstarted/d:salesTax");
-    setVal("#gsTaxRate", ""); setVal("#gsTaxState", "O1");
+    setVal("#gsTaxRate", "");
+    await next();
+    ok("no rate typed is refused, not taken as 0%", text("#gsErr") === "Type the sales tax rate, or choose that you don't collect sales tax." && hash() === "#getstarted/d:salesTax");
+    setVal("#gsTaxRate", "0"); setVal("#gsTaxState", "O1");
     await next();
     ok("a home state that isn't two letters is refused", text("#gsErr") === "The home state is its 2-letter code, like OH.");
     setVal("#gsTaxState", "oh"); setVal("[data-tax-state]", "k"); setVal("[data-tax-rate]", "6");

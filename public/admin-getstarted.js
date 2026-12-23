@@ -512,10 +512,11 @@
           d.collect = !sel || sel.value === "yes";
           const states = [...document.querySelectorAll("[data-tax-row]")].map(r => ({ state: r.querySelector("[data-tax-state]").value.trim().toUpperCase(), ratePercent: num(r.querySelector("[data-tax-rate]").value) }))
             .filter(x => x.state || x.ratePercent !== null);
-          d.salesTax = { ratePercent: num(fieldOf("#gsTaxRate")) || 0, jurisdiction: fieldOf("#gsTaxState").toUpperCase(), taxMode: fieldOf("#gsTaxMode") === "exclusive" ? "exclusive" : "inclusive", states };
+          d.salesTax = { ratePercent: num(fieldOf("#gsTaxRate")), jurisdiction: fieldOf("#gsTaxState").toUpperCase(), taxMode: fieldOf("#gsTaxMode") === "exclusive" ? "exclusive" : "inclusive", states };
         },
         check() {
           if (!d.collect) return "";
+          if (d.salesTax.ratePercent == null) return "Type the sales tax rate, or choose that you don't collect sales tax.";
           const r = Number(d.salesTax.ratePercent);
           if (!(r >= 0 && r <= 15)) return "The tax rate must be between 0% and 15%.";
           if (us && d.salesTax.jurisdiction && !/^[A-Z]{2}$/.test(d.salesTax.jurisdiction)) return "The home state is its 2-letter code, like OH.";

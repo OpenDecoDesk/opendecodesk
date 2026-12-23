@@ -455,7 +455,8 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
     ok("Online, every part: CSV files (text/csv), named for the part, the bank account where it has one, and the range",
       r.status === 200 && r.body.format === "online" && same(r.body.parts, ["sales", "payments", "expenses", "deposits"]) && r.body.files.length >= 4 &&
       r.body.files.every(f => f.mime === "text/csv" && /^odd-qbo-[a-z0-9-]+-2026-03-01-to-2026-03-31\.csv$/.test(f.filename) && typeof f.text === "string" && f.text.length > 0));
-    ok("…a file for each part, sales first", /^odd-qbo-sales-/.test(r.body.files[0].filename) &&
+    // None of these orders was paid by the time it shipped, so they go in as invoices, not as money received.
+    ok("…a file for each part, sales first (as invoices: none was paid when it shipped)", /^odd-qbo-invoices-/.test(r.body.files[0].filename) && !r.body.files.some(f => /^odd-qbo-sales-/.test(f.filename)) &&
       ["payments", "expenses", "deposits"].every(p => r.body.files.some(f => f.filename.startsWith("odd-qbo-" + p + "-"))));
     ok("…with the summary, and the range", r.body.dateFrom === "2026-03-01" && r.body.dateTo === "2026-03-31" && same(r.body.summary, L.qbSummary({ ...data, ...MARCH })));
     const a = audits(d1, "report.quickbooks_export").pop();
@@ -471,7 +472,7 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
 
     for (const part of ["sales", "payments", "expenses", "deposits"]) {
       r = await call({ action: "getQuickBooksExport", ...MARCH, format: "online", parts: [part] });
-      ok(`Online, ${part} alone: only ${part} files`, r.status === 200 && same(r.body.parts, [part]) && r.body.files.length >= 1 && r.body.files.every(f => f.filename.startsWith("odd-qbo-" + part + "-")));
+      ok(`Online, ${part} alone: only ${part} files`, r.status === 200 && same(r.body.parts, [part]) && r.body.files.length >= 1 && r.body.files.every(f => f.filename.startsWith("odd-qbo-" + (part === "sales" ? "invoices" : part) + "-")));
       r = await call({ action: "getQuickBooksExport", ...MARCH, format: "desktop", parts: [part] });
       ok(`Desktop, ${part} alone: one balanced .iif`, r.status === 200 && same(r.body.parts, [part]) && r.body.files.length === 1 && L.iifBalanced(r.body.files[0].text).ok === true);
     }

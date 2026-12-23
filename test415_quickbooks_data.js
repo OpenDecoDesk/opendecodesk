@@ -64,7 +64,7 @@ function order(d1, o) {
   for (const l of o.lines || []) {
     d1._raw.exec(`INSERT INTO order_items (orderId, orgId, productId, name, type, size, qty, lineTotalCents, taxCents, taxable, cancelDate)
       VALUES (${q(o.id)}, ${q(o.org || "club")}, ${q(l.product || "tee")}, ${q(l.name == null ? "Example Tee" : l.name)}, 'shirt', ${q(l.size || "")}, ${l.qty == null ? 1 : l.qty},
-      ${l.cents}, ${l.tax || 0}, ${l.taxable === false ? 0 : 1}, ${q(l.cancelled ? "2026-01-02" : null)})`);
+      ${l.cents}, ${l.tax || 0}, ${l.taxable === false ? 0 : 1}, ${q(l.cancelled ? "2025-12-20" : null)})`);
   }
 }
 const GIFT = "__giftcard__";
@@ -244,8 +244,8 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
   // Payments.
   payment(d1, { id: 1, order: "OD-1001", cents: 7750, at: "2026-01-01T06:00:00.000Z", account: 5, fee: 255, reference: "ch_example_1" });
   payment(d1, { id: 2, order: "OD-1001", cents: -1000, kind: "refund", at: "2026-02-01T05:59:59.999Z", account: 5, reference: "re_example_1" });
-  payment(d1, { id: 3, order: "OD-1001", cents: 1234, at: "2026-01-01T05:59:59.999Z", account: 5 });   // Dec 31
-  payment(d1, { id: 4, order: "OD-1001", cents: 1234, at: "2026-02-01T06:00:00.000Z", account: 5 });   // Feb 1
+  payment(d1, { id: 3, order: "OD-1003", cents: 1234, at: "2026-01-01T05:59:59.999Z", account: 5 });   // Dec 31
+  payment(d1, { id: 4, order: "OD-1003", cents: 1234, at: "2026-02-01T06:00:00.000Z", account: 5 });   // Feb 1
   payment(d1, { id: 5, order: "OD-1007", cents: 5350, at: "2026-01-25T18:00:00.000Z", method: "check", account: 1, reference: "1001" });
   payment(d1, { id: 6, order: "OD-1002", cents: 2000, at: "2026-01-31T18:00:00.000Z", method: "other", giftCardId: 1 });
   payment(d1, { id: 7, order: "OD-1002", cents: 9907, at: "2026-01-31T19:00:00.000Z", method: "venmo", account: 3, fee: 200 });
@@ -291,8 +291,8 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
 
   const data = await L.getQuickBooksData(d1, { dateFrom: "2026-01-01", dateTo: "2026-01-31" });
   const sale = (id) => data.sales.find(x => x.orderId === id);
-  ok("the answer carries dateFrom, dateTo, basis, sales, payments, expenses, postage, deposits, accounts, categories and settings",
-    same(Object.keys(data), ["dateFrom", "dateTo", "basis", "sales", "payments", "expenses", "postage", "deposits", "accounts", "categories", "settings"])
+  ok("the answer carries dateFrom, dateTo, basis, sales, cancellations, payments, expenses, postage, deposits, accounts, categories and settings",
+    same(Object.keys(data), ["dateFrom", "dateTo", "basis", "sales", "cancellations", "payments", "expenses", "postage", "deposits", "accounts", "categories", "settings"])
     && data.dateFrom === "2026-01-01" && data.dateTo === "2026-01-31");
   ok("…the sale date basis is the install's (shipped, by default)", data.basis === "shipped");
   ok("…accounts are the app accounts (id, name, type) and categories the expense categories (id, name)",
@@ -311,8 +311,8 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
     sale("OD-1008").date === "2026-01-14" && sale("OD-1004").date === "2026-01-10");
   {
     const a = sale("OD-1001");
-    ok("a row has orderId, date, customer, shop, orgId, lines, discountCents, shippingCents, rushCents, taxCents, giftCardCents, totalCents, net30, dueDate and poNumber",
-      same(Object.keys(a), ["orderId", "date", "customer", "shop", "orgId", "lines", "discountCents", "shippingCents", "rushCents", "taxCents", "giftCardCents", "totalCents", "net30", "dueDate", "poNumber"]));
+    ok("a row has orderId, date, customer, shop, orgId, lines, discountCents, shippingCents, rushCents, taxCents, giftCardCents, totalCents, paidCents, net30, dueDate and poNumber",
+      same(Object.keys(a), ["orderId", "date", "customer", "shop", "orgId", "lines", "discountCents", "shippingCents", "rushCents", "taxCents", "giftCardCents", "totalCents", "paidCents", "net30", "dueDate", "poNumber"]));
     ok("the customer is the customer record's name (not the name typed on the order), the shop its name", a.customer === "Pat Example" && a.shop === "Example Club" && a.orgId === "club");
     ok("lines are the live goods, gift cards and cancelled lines left out: name with size, quantity, rate, amount, taxable",
       same(a.lines, [{ name: "Example Tee L", qty: 3, rateCents: 1000, amountCents: 3001, taxable: true }, { name: "Example Cap", qty: 1, rateCents: 1500, amountCents: 1500, taxable: false }]));
@@ -357,8 +357,8 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
   ok("live payments by when they were received, in the business's days (void, test-order and voided payments left out)",
     same(data.payments.map(x => x.id), [1, 13, 12, 11, 8, 5, 6, 7, 2].filter(i => i !== 8)));
   ok("a payment at 00:00 on Jan 1 in Chicago is in, one a millisecond earlier or one at 00:00 on Feb 1 is not", !!pay(1) && !pay(3) && !pay(4) && pay(1).date === "2026-01-01");
-  ok("a row: id, orderId, date, method, accountId, amountCents, feeCents, kind, giftCard, reference, customer, shop and net30",
-    same(Object.keys(pay(1)), ["id", "orderId", "date", "method", "accountId", "amountCents", "feeCents", "kind", "giftCard", "reference", "customer", "shop", "net30"]));
+  ok("a row: id, orderId, date, method, accountId, amountCents, feeCents, kind, giftCard, reference, customer, shop, net30 and afterSale (a refund also has back)",
+    same(Object.keys(pay(1)), ["id", "orderId", "date", "method", "accountId", "amountCents", "feeCents", "kind", "giftCard", "reference", "customer", "shop", "net30", "afterSale"]) && !!pay(2).back);
   ok("a card payment carries its fee, account and reference", pay(1).amountCents === 7750 && pay(1).feeCents === 255 && pay(1).accountId === 5 && pay(1).reference === "ch_example_1" && pay(1).method === "card");
   ok("a refund at 11:59 pm on Jan 31 in Chicago is in, negative, dated 2026-01-31", pay(2).amountCents === -1000 && pay(2).kind === "refund" && pay(2).date === "2026-01-31");
   ok("a gift card spent on an order is marked giftCard; money is not", pay(6).giftCard === true && pay(6).amountCents === 2000 && pay(7).giftCard === false);
@@ -513,9 +513,9 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
     const paymentsMove = -255 - 120 + 4000 - 2000 - 1000;   // fees, OD-0999's Net 30 payment, the gift card spent off it, the refund
     const depositsTake = -7000 + 300 - 2500 - (300 + 30) - 1000 - (9707 + 200);
     if (salesAs === "receipts") {
-      ok("…Undeposited Funds: the cash sales (259.57) + the payments' moves + the deposits' takings = 61.45",
-        lg["Undeposited Funds"] === (7750 + 5000 + 600 + 700 + 11907) + paymentsMove + depositsTake && lg["Undeposited Funds"] === 6145);
-      ok("…and the December Net 30 order's payment clears 40.00 of Accounts Receivable", lg["Accounts Receivable"] === -4000);
+      ok("…Undeposited Funds: the paid cash sales (209.57, not the unpaid gift card order) + the payments' moves + the deposits' takings = 11.45",
+        lg["Undeposited Funds"] === (7750 + 600 + 700 + 11907) + paymentsMove + depositsTake && lg["Undeposited Funds"] === 1145);
+      ok("…and Accounts Receivable has the unpaid gift card order (50.00) less the December Net 30 order's payment (40.00)", lg["Accounts Receivable"] === 5000 - 4000);
     } else {
       ok("…Undeposited Funds: every payment on an invoice (not the check, which went to the bank; not the gift card) less fees, refund and deposits = 11.45",
         lg["Undeposited Funds"] === (7750 - 255) + (4000 - 120) + 600 + 700 + 9907 - 1000 + depositsTake && lg["Undeposited Funds"] === 1145);

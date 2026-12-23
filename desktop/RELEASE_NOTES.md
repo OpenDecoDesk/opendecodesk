@@ -4,6 +4,16 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 **This is an early release.** Make backups (File → Back up…).
 
+**New since 2026.12.16.01:**
+
+- **Recovery key: your backups now open on another computer.** The program shows a key after your next
+  backup, and under **File → Recovery key…**. Save or print it. On a new computer, restore a backup, type
+  the key, and sign in with your usual password. Backups made before this release still open only on the
+  computer they were made on, so make a new one.
+- **A backup is checked before it is restored.** A damaged one, or one from a newer version of the program,
+  is refused with your data untouched. If the program can't start on a restored backup, your data is put back.
+- **The program's local server is closed to other programs** on your computer.
+
 **New since 2026.12.06.02:**
 
 - **One Shop picker in the menu bar**, remembered, when you have more than one shop. Pages follow it in

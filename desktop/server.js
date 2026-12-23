@@ -15,6 +15,8 @@ const { readSources, migrate } = require("./migrate.js");
 const { FileStore, copyFromR2 } = require("./files.js");
 const { Mailer, cleanSmtpSettings } = require("./mailer.js");
 const { newBindingKey, guard } = require("./binding-key.js");
+const { startGuarded } = require("./loopback-guard.js");
+const { RECOVERY_FILE, SEALED_SECRETS, newRecoveryKey, readKey, keyMark, secretsMark, open, databaseSums, sealInto, sealedIn } = require("./recovery.js");
 const { displayVersion } = require("./version.js");
 
 // Pictures are stored with this address (R2_PUBLIC_BASE), whatever port the server is on, so they
@@ -72,18 +74,20 @@ function saveConfig(dataDir, cfg, secrets, { protect } = {}) {
   fs.renameSync(file + ".tmp", file);
 }
 const newSecret = () => crypto.randomBytes(32).toString("hex");
+// RECOVERY_KEY opens the program's backups on another computer (recovery.js). Never given to the Worker.
 function makeSecrets() {
   // SIGNING_SECRET: short-lived links to receipts and design files. PROXY_ADMIN_PASSPHRASE: the
   // installer's passphrase (adminAuth.js) — the way in to a new install, which the program uses
   // for the first sign-in and nobody types. VENDOR_CREDENTIALS_KEY: encrypts saved supplier logins.
   // PASSWORD_PEPPER: the key every stored password is hashed with (adminAuth.js).
-  return { SIGNING_SECRET: newSecret(), PROXY_ADMIN_PASSPHRASE: newSecret(), VENDOR_CREDENTIALS_KEY: newSecret(), PASSWORD_PEPPER: newSecret() };
+  return { SIGNING_SECRET: newSecret(), PROXY_ADMIN_PASSPHRASE: newSecret(), VENDOR_CREDENTIALS_KEY: newSecret(), PASSWORD_PEPPER: newSecret(), RECOVERY_KEY: newRecoveryKey() };
 }
 // Secrets a newer program needs that an older one didn't make, added to the saved ones — never replacing one that
 // is there: a new PASSWORD_PEPPER would void every password made under the old one. (Passwords from before there
 // was a pepper keep working, and move to it as each user next signs in.)
 function withNewSecrets(secrets) {
-  return secrets.PASSWORD_PEPPER ? secrets : { ...secrets, PASSWORD_PEPPER: newSecret() };
+  return secrets.PASSWORD_PEPPER && secrets.RECOVERY_KEY ? secrets
+    : { ...secrets, PASSWORD_PEPPER: secrets.PASSWORD_PEPPER || newSecret(), RECOVERY_KEY: secrets.RECOVERY_KEY || newRecoveryKey() };
 }
 
 // public/_headers is written for the web. In the window (main.js) its Content-Security-Policy is
@@ -159,9 +163,10 @@ function renameFolder(from, to) {
 // The copy is made under another name, <dest>.partial, and gets its real name only once every file
 // is there: a folder named like a backup is always a whole one. When the copy stops part-way (a full
 // disk, a drive pulled out) the half-made folder is removed and this throws; nothing is left at dest.
+// The secrets its passwords need go in too, sealed with the recovery key (recovery.js), once there is one.
 // `cp` is fs.cpSync, replaced in the tests.
 const PARTIAL = ".partial";
-function copyState(dataDir, dest, { cp = fs.cpSync } = {}) {
+function copyState(dataDir, dest, { cp = fs.cpSync, unprotect, secrets } = {}) {
   const { state } = statePaths(dataDir);
   if (!fs.existsSync(state)) return null;
   if (fs.existsSync(dest)) throw new Error("There is already a folder named " + dest + "; nothing was copied.");
@@ -170,6 +175,7 @@ function copyState(dataDir, dest, { cp = fs.cpSync } = {}) {
   rmQuietly(partial);   // left by a copy that was cut off (the program closed part-way)
   try {
     cp(state, partial, { recursive: true, errorOnExist: true, force: false });
+    sealInto(partial, secrets || loadConfig(dataDir, { unprotect }).secrets);
     renameFolder(partial, dest);
   } catch (e) {
     rmQuietly(partial);
@@ -239,7 +245,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const latest = src.migrations[src.migrations.length - 1].name;
   // Before a newer program updates an existing database, keep a copy of it as it was.
   if (cfg.lastMigration && cfg.lastMigration < latest && fs.existsSync(statePaths(dataDir).state)) {
-    const dest = copyState(dataDir, path.join(dataDir, "backups", "before-update-" + stamp()));
+    const dest = copyState(dataDir, path.join(dataDir, "backups", "before-update-" + stamp()), { secrets });
     if (dest) log("Copied the database before updating it: " + dest);
   }
   const paths = statePaths(dataDir);
@@ -309,21 +315,26 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   let mf = null, used = null;
   for (const p of [...new Set([port, cfg.port].filter(n => Number.isInteger(n) && n > 0)), 0]) {
     try {
-      mf = new Miniflare(options(p));
+      mf = await startGuarded(Miniflare, options(p));
       const url = await mf.ready;
       used = Number(url.port);
       break;
     } catch (e) {
-      if (mf) { try { await mf.dispose(); } catch (_) {} mf = null; }
       // The port is taken (another program, or this one already open): try the next. Anything
       // else is a real failure.
       if (p === 0 || !/EADDRINUSE|address already in use/i.test(String((e && e.message) || "") + String((e && e.code) || ""))) throw e;
       log("Port " + p + " isn't free; trying another.");
     }
   }
-  const db = await mf.getD1Database("DB");
-  const result = await migrate(db, src);
-  const written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
+  let db, result, written;
+  try {
+    db = await mf.getD1Database("DB");
+    result = await migrate(db, src);
+    written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
+  } catch (e) {   // a database that can't be used: nothing is left running on it (main.js may put another one in place)
+    try { await mf.dispose(); } catch (_) { /* best effort */ }
+    throw e;
+  }
   cfg = { ...cfg, port: used, lastMigration: latest, createdAt: cfg.createdAt || new Date().toISOString() };
   for (const k of written) delete cfg[k];
   saveConfig(dataDir, cfg, secrets, { protect });
@@ -375,10 +386,10 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
 // and is kept there until the owner deletes it.
 async function copyOldR2_(Miniflare, paths, store, dataDir, log) {
   if (!fs.existsSync(paths.r2)) return 0;
-  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response(null); } }",
+  const mf = await startGuarded(Miniflare, { host: "127.0.0.1", port: 0, modules: true, script: "export default { fetch() { return new Response(null); } }",
     r2Buckets: ["IMAGES", "RECEIPTS", "DESIGNS"], r2Persist: paths.r2 });
   let copied;
-  try { await mf.ready; copied = await copyFromR2(store, (name) => mf.getR2Bucket(name)); }
+  try { copied = await copyFromR2(store, (name) => mf.getR2Bucket(name)); }
   finally { await mf.dispose(); }
   const aside = path.join(dataDir, "backups", "miniflare-files-" + stamp());
   fs.mkdirSync(path.dirname(aside), { recursive: true });
@@ -485,6 +496,7 @@ function withoutMailbox_(secrets) {
   const out = { ...secrets };
   delete out.SMTP_PASSWORD;
   delete out.AUTO_SIGNIN_PASSWORD;
+  delete out.RECOVERY_KEY;
   return out;
 }
 
@@ -522,7 +534,7 @@ function autoSignIn(dataDir, { unprotect } = {}) {
 // secrets the stored passwords and the database depend on (KEPT_SECRETS: the pepper and passphrase every password
 // hash and mark is made with, the key saved supplier logins are encrypted with, the links' signing secret) and the
 // port — saved as before (saveConfig: encrypted with the keychain where there is one, mode 0600), never copied
-// anywhere else, so a backup holds no secret and File → Back up… is unchanged. Everything else in it goes: the Shippo
+// anywhere else, so a backup holds them only sealed with the recovery key. Everything else in it goes: the Shippo
 // key, the mailbox and its password, No login required, the mark of a restore. The next start is a first start (no
 // admin in an empty database, never restored: the setup passphrase is offered) and the new account is made under the
 // same secrets, so restoring the before-wipe backup on this computer signs in with its old passwords — until Delete
@@ -533,13 +545,13 @@ function autoSignIn(dataDir, { unprotect } = {}) {
 // (every secret) are removed. A truly new start.
 const WIPE_BACKUP_PREFIX = "before-wipe-";
 const WIPE_BACKUP_RE = /^before-wipe-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/;
-const KEPT_SECRETS = ["PASSWORD_PEPPER", "PROXY_ADMIN_PASSPHRASE", "VENDOR_CREDENTIALS_KEY", "SIGNING_SECRET"];
+const KEPT_SECRETS = [...SEALED_SECRETS, "RECOVERY_KEY"];
 function wipeData(dataDir, { keepPasswords = false, protect, unprotect, rm = fs.rmSync } = {}) {
   let kept = null;
   if (keepPasswords) {
     const { cfg, secrets } = loadConfig(dataDir, { unprotect });
     if (!secrets) throw new Error("The saved passwords' secrets couldn't be read on this computer, so they can't be kept. Nothing was wiped.");
-    kept = { cfg: cfg.port ? { port: cfg.port } : {}, secrets: {} };
+    kept = { cfg: { ...(cfg.port ? { port: cfg.port } : {}), ...(cfg.recoveryKeyShown ? { recoveryKeyShown: cfg.recoveryKeyShown } : {}) }, secrets: {} };
     for (const k of KEPT_SECRETS) if (secrets[k]) kept.secrets[k] = secrets[k];
   }
   rm(path.join(dataDir, "state"), { recursive: true, force: true });
@@ -642,7 +654,92 @@ function hasDatabase(dir) {
 // copy is removed and the current state is exactly as it was: the program never restarts on half a
 // database or an empty one. `cp` is fs.cpSync and `rename` renameFolder, replaced in the tests.
 const NOT_RESTORED = "The backup was not restored, and your data is unchanged: ";
-function restoreState(dataDir, from, { cp = fs.cpSync, rename = renameFolder } = {}) {
+function restoreState(dataDir, from, opts = {}) {
+  return putInPlace_(dataDir, copyIn_(dataDir, from, opts), opts);
+}
+// The same, with the copy's database opened and checked before it is given its place, and what undoRestore needs to put
+// everything back should the program not start on it: { aside, config } (desktop.json as it was).
+// `check` is checkDatabase, replaced in the tests: "" or what is wrong with the backup.
+async function restoreChecked(dataDir, from, { check = checkDatabase, ...opts } = {}) {
+  const incoming = copyIn_(dataDir, from, opts), made = (sealedIn(from) || {}).database;
+  let wrong;
+  try {
+    const now = made ? databaseSums(incoming) : {};
+    wrong = made && Object.keys({ ...made, ...now }).some((f) => made[f] !== now[f]) ? damaged("part of its database is missing or changed since the backup was made") : await check(incoming);
+  }
+  catch (e) { wrong = damaged("its database can't be opened (" + String((e && e.message) || e).slice(0, 200) + ")"); }
+  if (wrong) { rmQuietly(incoming); throw new Error(NOT_RESTORED + wrong); }
+  let config = null;
+  try { config = fs.readFileSync(path.join(dataDir, "desktop.json")); } catch (e) { config = null; }
+  return { ...putInPlace_(dataDir, incoming, opts), config };
+}
+const damaged = (why) => "that backup is damaged: " + why + ". Try another backup.";
+// Opens the database in a state folder with the program's own engine and reads all of it. → "" when it is whole and one
+// this program can use, or what is wrong.
+async function checkDatabase(dir) {
+  const { Miniflare } = require("miniflare");
+  const mf = await startGuarded(Miniflare, { host: "127.0.0.1", port: 0, modules: true, script: "export default { fetch() { return new Response(null); } }",
+    d1Persist: path.join(dir, "d1"), d1Databases: { DB: "desktop" } });
+  try {
+    const db = await mf.getD1Database("DB");
+    const { results: found } = await db.prepare("PRAGMA quick_check").all();
+    const said = (found || []).map((r) => String(Object.values(r)[0]));
+    if (said.length !== 1 || said[0] !== "ok") return damaged("its database has errors (" + (said[0] || "no answer").slice(0, 200) + ")");
+    const { results: tables } = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('orgs', 'orders', 'users', 'd1_migrations')").all();
+    if (tables.length !== 4) return damaged("its database is empty, or isn't OpenDecoDesk's");
+    // One a newer program has updated: this one doesn't know what changed in it.
+    const { results: had } = await db.prepare("SELECT name FROM d1_migrations").all(), known = new Set(readSources(appRoot()).migrations.map((m) => m.name));
+    return had.every((r) => known.has(r.name)) ? "" : "that backup was made by a newer version of OpenDecoDesk. Update this program first (Help → Check for updates…), then restore it.";
+  } finally { await mf.dispose(); }
+}
+// The program couldn't start on a restored backup: the data and desktop.json as they were, and the backup's copy kept
+// aside as backups/failed-restore-…. Returns false when there was nothing to put back. Only while stopped.
+function undoRestore(dataDir, done, { rename = renameFolder } = {}) {
+  if (!done || !done.aside) return false;
+  const { state } = statePaths(dataDir), failed = path.join(dataDir, "backups", "failed-restore-" + stamp());
+  if (fs.existsSync(state)) rename(state, failed);
+  rename(done.aside, state);
+  rmQuietly(path.join(state, RECOVERY_FILE));
+  const file = path.join(dataDir, "desktop.json");
+  if (done.config) { fs.writeFileSync(file + ".tmp", done.config, { mode: 0o600 }); fs.renameSync(file + ".tmp", file); }
+  return true;
+}
+
+// ---- A backup from another computer (recovery.js) ----
+// What restoring this backup needs: "none" (made before there was a recovery key: it signs in only where its secrets
+// are), "same" (its secrets are the ones here), or "key".
+function recoveryNeeded(dataDir, from, { unprotect } = {}) {
+  const sealed = sealedIn(from), { secrets } = loadConfig(dataDir, { unprotect });
+  if (!sealed) return "none";
+  return secrets && sealed.mark === secretsMark(secrets) ? "same" : "key";
+}
+// The backup's secrets, opened with the key somebody typed: { key, secrets }, or { message } saying why not.
+function openWithKey(from, typed) {
+  const key = readKey(typed);
+  if (!key) return { message: "The recovery key has 25 letters and digits. Check what you typed." };
+  const secrets = open(sealedIn(from) || {}, key);
+  return secrets ? { key, secrets } : { message: "That key doesn't open this backup. Use the key of the program that made it." };
+}
+// The restored database's passwords work with these secrets from now on, and the typed key goes on being the recovery
+// key. What was here before (`aside`) is sealed with it too, so it can still be gone back to. The mailbox, the Shippo
+// key and the rest of desktop.json stay as they are. Only while stopped.
+function adoptSecrets(dataDir, { key, secrets: theirs }, aside, { protect, unprotect } = {}) {
+  const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+  if (aside && secrets) sealInto(aside, secrets, key);
+  saveConfig(dataDir, { ...cfg, recoveryKeyShown: keyMark(key) }, { ...(secrets || {}), ...theirs, RECOVERY_KEY: key }, { protect });
+}
+// This program's recovery key, to show: { key, shown } — shown: whether it has been before. Null before the first start.
+function recoveryKey(dataDir, { unprotect } = {}) {
+  const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+  const key = secrets && secrets.RECOVERY_KEY;
+  return key ? { key, shown: cfg.recoveryKeyShown === keyMark(key) } : null;
+}
+function noteRecoveryKeyShown(dataDir, { protect, unprotect } = {}) {
+  const { cfg, secrets } = loadConfig(dataDir, { unprotect });
+  if (secrets && secrets.RECOVERY_KEY) saveConfig(dataDir, { ...cfg, recoveryKeyShown: keyMark(secrets.RECOVERY_KEY) }, secrets, { protect });
+}
+
+function copyIn_(dataDir, from, { cp = fs.cpSync } = {}) {
   const { state } = statePaths(dataDir);
   if (String(from).replace(/[\\/]+$/, "").endsWith(PARTIAL)) throw new Error("That folder is a backup that didn't finish (its name ends in " + PARTIAL + "), so it can't be restored. Choose a finished backup.");
   if (!fs.existsSync(path.join(from, "d1"))) throw new Error("That folder isn't an OpenDecoDesk backup (it has no d1 folder).");
@@ -652,10 +749,15 @@ function restoreState(dataDir, from, { cp = fs.cpSync, rename = renameFolder } =
   try {
     cp(from, incoming, { recursive: true });
     if (!hasDatabase(incoming)) throw new Error("the copy of the backup has no database in it");
+    fs.rmSync(path.join(incoming, RECOVERY_FILE), { force: true });   // belongs to the backup, not to the data
   } catch (e) {
     rmQuietly(incoming);
     throw new Error(NOT_RESTORED + "copying the backup did not finish — " + copyFailure(e) + ".");
   }
+  return incoming;
+}
+function putInPlace_(dataDir, incoming, { rename = renameFolder } = {}) {
+  const { state } = statePaths(dataDir);
   let aside = null;
   try {
     if (fs.existsSync(state)) {
@@ -676,7 +778,7 @@ function restoreState(dataDir, from, { cp = fs.cpSync, rename = renameFolder } =
   return { aside };
 }
 
-module.exports = { startServer, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { startServer, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

@@ -49,9 +49,10 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
   for (const [label, name] of [["Back up…", "backUp"], ["Restore a backup…", "restore"], ["Reset sign-in…", "resetSignInMenu"], ["Open the data folder", "openDataFolder"]]) {
     ok(label + " asks who may use it first, before anything else", new RegExp("^async function " + name + "\\(\\) \\{\\n  if \\(!\\(await menuActionMayRun\\(\\)\\)\\) return;").test(fn(name)));
   }
+  ok("Recovery key… asks too: with a backup, it opens everything", /async function recoveryKeyMenu\(\) \{ if \(await menuActionMayRun\(\)\) await showRecoveryKey\(\); \}/.test(main) && /\{ label: "Recovery key…", click: recoveryKeyMenu \}/.test(main));
   ok("the menu's Open the data folder goes through it", /\{ label: "Open the data folder", click: openDataFolder \}/.test(main));
   ok("Reset sign-in changes nothing before its own question", reset.indexOf("ok.response !== 0") > 0 && reset.indexOf("ok.response !== 0") < reset.indexOf("resetSignIn(dataDir"));
-  ok("Restore notes the restore for the next start", restore.indexOf("restoreState(dataDir") > 0 && restore.indexOf("restoreState(dataDir") < restore.indexOf("noteRestored(dataDir, crypt())"));
+  ok("Restore notes the restore for the next start", restore.indexOf("restoreChecked(dataDir") > 0 && restore.indexOf("restoreChecked(dataDir") < restore.indexOf("noteRestored(dataDir, crypt())"));
   ok("no Touch ID anywhere in the program", !/TouchID|confirmWithTouchId|systemPreferences/.test(main));
   ok("who is signed in is asked of the server, as Global settings asks (a failure refuses), unless No login required is on",
     /const d = menuGateDecision\(answer, \{ singleUser \}\);/.test(main) && /const singleUser = !!autoSignIn\(dataDir, crypt\(\)\);/.test(main) &&
@@ -89,7 +90,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
     const src = read("desktop/server.js");
     const start = src.slice(src.indexOf("async function startServer("), src.indexOf("pruneUpdateCopies(dataDir, { log });"));
     ok("startServer writes them after updating the database, and forgets only those written",
-      /const result = await migrate\(db, src\);\n  const written = await recordDesktopEvents\(db, cfg, log\);[\s\S]*for \(const k of written\) delete cfg\[k\];\n  saveConfig\(dataDir, cfg, secrets, \{ protect \}\);/.test(start));
+      /result = await migrate\(db, src\);\n    written = await recordDesktopEvents\(db, cfg, log\);[\s\S]*for \(const k of written\) delete cfg\[k\];\n  saveConfig\(dataDir, cfg, secrets, \{ protect \}\);/.test(start));
     fs.writeFileSync(path.join(tmp, "desktop.json"), JSON.stringify({ port: 47832, secretsProtected: "not readable here" }));
     const before = fs.readFileSync(path.join(tmp, "desktop.json"), "utf8");
     server.noteRestored(tmp);

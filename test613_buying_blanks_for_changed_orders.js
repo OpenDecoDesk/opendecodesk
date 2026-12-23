@@ -56,6 +56,21 @@ const supplier = { answer: TAKEN, during: null }, shippo = { answer: null, bough
   const buy = (qty, itemIds) => act({ action: "placeSupplierOrder", connectionId: conn.id, lines: [{ blankId: 1, color: "Navy", size: "OSFA", qty }], itemIds, poNumber: "PO-" + (++n) });
   const po = () => d1.q("SELECT * FROM supplier_orders ORDER BY id DESC LIMIT 1")[0];
 
+  console.log("=== The line that wasn't bought is cancelled ===");
+  for (const [how, off] of [["cancelled", (o, id) => act({ action: "cancelLineItem", orderId: o, sheetRow: id, reason: "too many" })], ["cancelled in bulk", (o, id) => act({ action: "bulkCancelLineItems", sheetRows: [id], reason: "too many" })]]) {
+    wipe(); const [bought, not] = await place("R-1", [["cap", 2], ["cap", 4]]); await buy(2, [bought, not]);
+    const order = () => d1.q("SELECT blankOrderedAt o, blankReceivedAt r, manufacturedAt m FROM orders WHERE orderId = 'R-1'")[0], receive = () => act({ action: "setFulfillmentStage", orderId: "R-1", stage: "blankReceived", items: [{ orderId: "R-1", itemId: bought }] });
+    ok(`2 of 6 bought: the order waits for the rest`, !!line(bought).o && !line(not).o && !order().o && (await receive()).status === 409);
+    const c = await off("R-1", not);
+    ok(`…the other 4 ${how}: its blanks are ordered`, c.status === 200 && !!order().o && !order().r, [c.body, order()]);
+    const g = await receive(); ok("…and can be marked received, then made", g.status === 200 && !!order().r && (await act({ action: "setFulfillmentStage", orderId: "R-1", stage: "manufactured" })).status === 200 && !!order().m, g.body);
+  }
+  wipe(); { const [here, not] = await place("R-2", [["cap", 2], ["cap", 4]]); d1._raw.exec(`UPDATE order_items SET blankOrderedAt = 't1', blankReceivedAt = 't2' WHERE id = ${here}`);
+    await act({ action: "cancelLineItem", orderId: "R-2", sheetRow: not, reason: "too many" }); const o = d1.q("SELECT blankOrderedAt o, blankReceivedAt r FROM orders WHERE orderId = 'R-2'")[0];
+    ok("the other line's blanks were in already: the order's are in", o.o === "t1" && o.r === "t2", o);
+    await act({ action: "cancelLineItem", orderId: "R-2", sheetRow: here, reason: "too many" }); ok("…every line cancelled: nothing else changes", d1.q("SELECT blankOrderedAt o FROM orders WHERE orderId = 'R-2'")[0].o === "t1"); }
+  wipe(); n = 0;
+
   console.log("=== A line changed while its blanks are on order ===");
   let [a] = await place("A-1", [["cap", 3]]), r = await buy(3, [a]);
   ok("3 caps ordered for a line of 3", r.status === 200 && r.body.marked === 1 && line(a).po === "PO-1", r.body);

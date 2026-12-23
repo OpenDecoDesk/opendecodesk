@@ -16624,8 +16624,10 @@ export async function cancelLinesWithReason(db, itemIds, reason, at = null, afte
     if (after) stmts.push(...(after.get(id) || []));
   }
   if (!stmts.length) return out;
-  // Taking the unpaid lines off can leave the rest paid: those take their finished stock now (stockOnClearing_).
-  const stock = await stockOnClearing_(db, results.map(l => l.orderId), ids);
+  // Taking the unpaid lines off can leave the rest paid: those take their finished stock now (stockOnClearing_). It can also
+  // leave only lines whose blanks are ordered, or in: the order's own blank dates follow, or its steps could never go on.
+  const stock = await stockOnClearing_(db, results.map(l => l.orderId), ids), of = JSON.stringify([...new Set(results.map(l => String(l.orderId)))]);
+  if (!stock.after.length) stock.after.push(await blankRollupStmt_(db, of));
   let done;
   try { done = (await db.batch([...stock.before, ...stmts, ...stock.after])).slice(stock.before.length); } catch (e) { if (after) return null; throw e; }
   const cancelled = takes.filter(([, i]) => (done[i].results || []).length).map(([line]) => line);

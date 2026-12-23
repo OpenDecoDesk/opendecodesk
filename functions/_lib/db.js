@@ -6940,6 +6940,25 @@ export async function claimSupplierOrderRetry(db, id) {
     AND (status IN ('unknown', 'failed') OR (status='sending' AND COALESCE(lastShipmentCheckAt, createdAt) <= ?))`).bind(new Date(now).toISOString(), Number(id), new Date(now - SUPPLIER_ORDER_STUCK_MS).toISOString()).run();
   return !!(r.meta && r.meta.changes);
 }
+// Another order for any of the same order lines that is being sent now, or went through since `since` (two people placing
+// at once): the one put together first goes, this one is taken away again, never sent. Answers that order's PO number, or "".
+export async function dropIfAlsoSending(db, id, itemIds, since) {
+  const mine = new Set((itemIds || []).map(Number));
+  if (!mine.size) return "";
+  const { results } = await db.prepare(`SELECT id, poNumber, itemIdsJson FROM supplier_orders WHERE id < ? AND cancelledAt IS NULL
+    AND ((status = 'sending' AND COALESCE(lastShipmentCheckAt, createdAt) > ?) OR (status = 'placed' AND placedAt >= ?))`)
+    .bind(Number(id), new Date(Date.now() - SUPPLIER_ORDER_STUCK_MS).toISOString(), since).all();
+  const other = results.find(o => (tryParse_(o.itemIdsJson, []) || []).some(i => mine.has(Number(i))));
+  if (!other) return "";
+  await db.prepare("DELETE FROM supplier_orders WHERE id = ? AND status = 'sending'").bind(Number(id)).run();
+  return other.poNumber || "another order";
+}
+// Order lines that need no blanks bought any more, in words: "N-1 (ordered, PO SH-12)".
+export async function blanksNoLongerNeeded(db, itemIds) {
+  const { results } = await db.prepare(`SELECT oi.orderId, oi.cancelDate, oi.blankOrderedAt, oi.blankReceivedAt, oi.blankVendorOrderId, o.voidedAt FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
+    WHERE oi.id IN (SELECT value FROM json_each(?)) AND (o.voidedAt IS NOT NULL OR oi.cancelDate IS NOT NULL OR oi.blankOrderedAt IS NOT NULL OR oi.blankReceivedAt IS NOT NULL) ORDER BY oi.id`).bind(JSON.stringify(itemIds)).all();
+  return [...new Set(results.map(r => `${r.orderId} (${r.voidedAt ? "voided" : r.cancelDate ? "cancelled" : r.blankReceivedAt ? "blanks are in" : "ordered" + (r.blankVendorOrderId ? ", PO " + r.blankVendorOrderId : "")})`))];
+}
 export async function setSupplierOrderResult(db, id, { status, transactionId = "", error = "" }) {
   const placed = status === "placed";
   await db.prepare("UPDATE supplier_orders SET status=?, transactionId=?, error=?, placedAt=CASE WHEN ? THEN ? ELSE placedAt END WHERE id=?")
@@ -12352,14 +12371,15 @@ function reorderShortfall_(row) {
 //     order lines it was for (below 0: what those lines take from the shelf or from other pieces on their way) — and
 //   - restock orders placed by hand (blank_restock_orders, migrations/0074; not cancelled),
 // from the last 45 days. A line stops counting once a purchase of that blank / color / size is recorded after the
-// order (it's in stock then). Read-only; an older database without the tables just has nothing on order.
+// order (it's in stock then), except for the order lines a supplier order was for that nobody has marked received: until
+// then what they need is taken off, so another order isn't given their pieces. Read-only; an older database without the tables just has nothing on order.
 const RESTOCK_ON_ORDER_DAYS = 45;
 async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
   const since = new Date(nowMs - RESTOCK_ON_ORDER_DAYS * 86400000).toISOString();
   const orders = [];
   try {
     const { results } = await db.prepare("SELECT * FROM supplier_orders WHERE status='placed' AND environment <> 'test' AND COALESCE(placedAt, createdAt) >= ?").bind(since).all();
-    for (const o of results) if (!o.cancelledAt && Number(o.id) !== Number(besides)) orders.push({ at: o.placedAt || o.createdAt, lines: (tryParse_(o.linesJson, []) || []).map(l => ({ ...l, qty: Number(l.restockQty) || 0, signed: true })) });
+    for (const o of results) if (!o.cancelledAt && Number(o.id) !== Number(besides)) orders.push({ at: o.placedAt || o.createdAt, po: o.poNumber || "", itemIds: tryParse_(o.itemIdsJson, []) || [], lines: (tryParse_(o.linesJson, []) || []).map(l => ({ ...l, qty: Number(l.restockQty) || 0, signed: true })) });
   } catch (e) { /* no supplier_orders table yet */ }
   try {
     const { results } = await db.prepare("SELECT * FROM blank_restock_orders WHERE voidedAt IS NULL AND createdAt >= ?").bind(since).all();
@@ -12370,14 +12390,62 @@ async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
   const { results: bought } = await db.prepare(
     "SELECT blankId, color, size, MAX(createdAt) AS last FROM inventory_movements WHERE kind='purchase' AND voidedAt IS NULL AND createdAt >= ? GROUP BY blankId, color, size").bind(since).all();
   const lastBuy = new Map(bought.map(r => [[r.blankId, r.color || "", r.size || ""].join("\u0001"), r.last]));
+  const keyOf = (l) => [Number(l.blankId), l.color || "", l.size || ""].join("\u0001"), arrived = (o, l) => lastBuy.has(keyOf(l)) && String(lastBuy.get(keyOf(l))) > String(o.at);
+  const waiting = await waitingOnSupplierOrders_(db, orders.filter(o => o.itemIds && o.itemIds.length && o.lines.some(l => l && l.blankId && (l.qty < 0 || arrived(o, l)))));
   for (const o of orders) for (const l of o.lines) {
-    const qty = l && l.signed ? Math.trunc(l.qty) : Math.max(0, Math.floor(Number(l && l.qty) || 0));
-    if (!qty || !l.blankId) continue;
-    const key = [Number(l.blankId), l.color || "", l.size || ""].join("\u0001");
-    if (lastBuy.has(key) && String(lastBuy.get(key)) > String(o.at)) continue;   // arrived
-    out.set(key, (out.get(key) || 0) + qty);
+    if (!l || !l.blankId) continue;
+    const need = l.signed ? waiting.get(o.po + "\u0001" + keyOf(l)) || 0 : 0;
+    let qty = l.signed ? Math.trunc(l.qty) : Math.max(0, Math.floor(Number(l.qty) || 0));
+    if (arrived(o, l)) qty = -need;
+    else if (qty < 0) qty = Math.max(qty, -need);   // lines marked received are among what's set aside
+    if (qty) out.set(keyOf(l), (out.get(keyOf(l)) || 0) + qty);
   }
   return out;
+}
+// What the order lines each supplier order was placed for still need of their blanks, while they are marked ordered with
+// its number and not received: Map "<PO>\u0001<blankId>\u0001<color>\u0001<size>" → pieces.
+async function waitingOnSupplierOrders_(db, orders) {
+  const out = new Map(), ids = [...new Set(orders.flatMap(o => o.itemIds.map(Number)))];
+  if (!ids.length) return out;
+  const pos = new Set(orders.map(o => o.po));
+  for (const x of await orderedBlanks_(db, "oi.id IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND o.voidedAt IS NULL", [JSON.stringify(ids)])) {
+    if (!pos.has(x.ref)) continue;
+    const k = [x.ref, x.blankId, x.color, x.size].join("\u0001");
+    out.set(k, (out.get(k) || 0) + x.qty);
+  }
+  return out;
+}
+// Order lines whose blanks are ordered and not marked received, with pieces left to make, and the blank each needs:
+// [{ itemId, orderId, vendor, ref, blankId, color, size, qty }]. `where`: SQL on oi (the line) and o (its order).
+async function orderedBlanks_(db, where, binds) {
+  const nb = await noBlankLine_(db);
+  const { results: lines } = await db.prepare(`SELECT oi.* FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
+    WHERE ${where} AND oi.blankOrderedAt IS NOT NULL AND oi.blankReceivedAt IS NULL AND NOT ${nb("oi")} AND oi.qty > COALESCE(oi.manufacturedQty, 0)
+      AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL`).bind(...binds).all();
+  if (!lines.length) return [];
+  const linkKey = (r) => JSON.stringify([r.orgId, r.productId, itemColor_(r), r.size || ""]);
+  const { results: links } = await db.prepare(`SELECT l.* FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
+    AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`)
+    .bind(JSON.stringify([...new Set(lines.map(linkKey))].map(k => JSON.parse(k)))).all();
+  const linkAt = new Map(links.map(l => [JSON.stringify([l.orgId, l.productId, l.productColor || "", l.productSize || ""]), l]));
+  return lines.map(r => ({ r, b: lineBlank_(r, linkAt.get(linkKey(r)) || null) })).filter(x => x.b).map(({ r, b }) => ({ itemId: Number(r.id), orderId: r.orderId, vendor: r.blankVendor || "", ref: r.blankVendorOrderId || "",
+    blankId: Number(b.blankId), color: b.blankColor || "", size: b.blankSize || "", qty: (Number(r.qty) || 0) - (Number(r.manufacturedQty) || 0) }));
+}
+// Blanks on the shelf that are somebody's: set aside for orders whose blanks are in (getBlankReservations), and what an
+// order takes from the shelf beside the pieces bought for it (below 0 in restockOnOrder_). Same keys as getBlankReservations.
+async function blanksSpokenFor_(db, opts = {}) {
+  const held = await getBlankReservations(db, opts);
+  for (const [k, n] of await restockOnOrder_(db)) if (n < 0) { const at = k.split("\u0001").join("|"); held[at] = (held[at] || 0) - n; }
+  return held;
+}
+// Lines cancelled (or their whole order voided) with blanks on order: the pieces keep coming, for nobody in particular, so
+// they count as stock on its way. The cancel itself is done by now: a failure here is only logged.
+async function freeOrderedBlanks_(db, where, binds, why) {
+  try {
+    const byOrder = new Map();
+    for (const x of await orderedBlanks_(db, where, binds)) (byOrder.get(x.orderId) || byOrder.set(x.orderId, []).get(x.orderId)).push(x);
+    for (const [orderId, list] of byOrder) await piecesFreedOnTheirWay_(db, list, `was for ${orderId} (${why})`, why);
+  } catch (e) { console.error("blanks on order after a cancel:", e); }
 }
 
 // Sizes below their reorder point, for the Blanks screen: {"<blankId>|<color>|<size>": {keep, free, onOrder}} —
@@ -12610,7 +12678,7 @@ export async function listRestockOrders(db, { days = RESTOCK_ON_ORDER_DAYS } = {
   return results.map(o => {
     const lines = tryParse_(o.linesJson, []) || [];
     return { id: Number(o.id), vendor: o.vendor || "", reference: o.reference || "", createdAt: o.createdAt, createdBy: o.createdBy || "", lines,
-      pieces: lines.reduce((n, l) => n + (Number(l.qty) || 0), 0), waiting: lines.some(l => arrived.has([Number(l.blankId), l.color || "", l.size || ""].join("\u0001"))) };
+      pieces: lines.reduce((n, l) => n + (Number(l.qty) || 0), 0), waiting: lines.some(l => arrived.get([Number(l.blankId), l.color || "", l.size || ""].join("\u0001")) > 0) };
   });
 }
 export async function cancelRestockOrder(db, id) {
@@ -12686,10 +12754,10 @@ export async function getBlankStockCoverage(db, orderIds) {
   const blankIds = blanks.map(b => Number(b.id));
   const [{ results: sizes }, reserved] = await Promise.all([
     db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?)) ORDER BY id").bind(JSON.stringify(blankIds)).all(),
-    getBlankReservations(db, { blankIds }),
+    blanksSpokenFor_(db, { blankIds }),
   ]);
   const blankName = new Map(blanks.map(b => [Number(b.id), b.name || ""]));
-  // Free = on hand less what's set aside for orders whose blanks are in (getBlankReservations).
+  // Free = on hand less what's set aside for orders whose blanks are in, or promised to one still waiting for the rest.
   const free = new Map(sizes.map(sz => [[sz.blankId, sz.color || "", sz.size || ""].join("|"),
     Math.max(0, Number(sz.quantity) || 0) - (reserved[[sz.blankId, sz.color || "", sz.size || ""].join("|")] || 0)]));
   const waiting = {};
@@ -16559,6 +16627,7 @@ export async function cancelLinesWithReason(db, itemIds, reason, at = null, afte
   const cancelled = takes.filter(([, i]) => (done[i].results || []).length).map(([line]) => line);
   if (!cancelled.length) return out;
   await returnFinishedStock_(db, [...new Set(cancelled.map(l => l.orderId))], cancelled.map(l => Number(l.id)), at);   // pieces already pulled from stock go back (0060)
+  await freeOrderedBlanks_(db, "oi.id IN (SELECT value FROM json_each(?))", [JSON.stringify(cancelled.map(l => Number(l.id)))], "cancelled");
   for (const l of cancelled) out.set(Number(l.id), { lateCancel: !!l.blankOrderedAt, changed: true, orderId: l.orderId });
   return out;
 }
@@ -16736,7 +16805,7 @@ async function recheckEditedBlanks_(db, orderId, was) {
   const ids = [...new Set(more.filter(x => x.to).map(x => x.to.blankId))], spare = new Map();
   if (ids.length) {
     const [{ results: sizes }, held] = [await db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all(),
-      await getBlankReservations(db, { blankIds: ids })];
+      await blanksSpokenFor_(db, { blankIds: ids })];
     for (const s of sizes) { const k = [s.blankId, s.color || "", s.size || ""].join("|"); spare.set(k, (Number(s.quantity) || 0) - (held[k] || 0)); }
   }
   const again = [], keep = [], off = [];
@@ -17649,9 +17718,10 @@ export async function getLatestVerificationsByOrg(db, orgId, range = {}, opts = 
 // Voids an order: kept on record, excluded from every report. Callers must
 // first make sure no money is still held on it (see orders.js voidOrder).
 export async function voidOrder(db, orderId, reason) {
-  await db.prepare("UPDATE orders SET voidedAt = ?, voidReason = ? WHERE orderId = ? AND voidedAt IS NULL")
+  const done = await db.prepare("UPDATE orders SET voidedAt = ?, voidReason = ? WHERE orderId = ? AND voidedAt IS NULL")
     .bind(new Date().toISOString(), String(reason || "").slice(0, 300), orderId).run();
   await returnFinishedStock_(db, [orderId], null);   // pieces already pulled from finished stock go back (0060)
+  if (done.meta && done.meta.changes) await freeOrderedBlanks_(db, "oi.orderId = ? AND oi.cancelDate IS NULL", [orderId], "voided");
   // A discount code it used is given back (migrations/0115): the customer who never paid can use it again.
   const released = await releaseDiscountCodeUse(db, orderId);
   return { discountCode: released.code || "" };
@@ -20472,7 +20542,7 @@ export async function getFinishedStock(db, orgId, productId, { held: given } = {
   const linkKey = (color, size) => String(color || "") + "\u0001" + String(size || "");
   const linkAt = new Map(linkRows.filter(l => l.blankId != null).map(l => [linkKey(l.productColor, l.productSize), l]));
   const held = given || await finishedSetAside_(db, orgId);
-  const reserved = await getBlankReservations(db, { blankIds: [...linkAt.values()].map(l => Number(l.blankId)) });
+  const reserved = await blanksSpokenFor_(db, { blankIds: [...linkAt.values()].map(l => Number(l.blankId)) });
   const sizes = flat ? [""] : Object.keys(tryParse_(p.sizePricingCents, {}) || {});
   for (const r of rows) if (!sizes.includes(r.size)) sizes.push(r.size);
   const blankOf = (size, color) => {
@@ -20558,7 +20628,7 @@ export async function makeForStock(db, { orgId, productId, size, qty, occurredAt
   const what = `${p.name || productId}${combo.color ? " " + combo.color : ""}${sz ? " (" + sz + ")" : ""}`;
   if (!link) throw pricingError_(`${what} isn't linked to a blank — link it on the product first, or enter the count with Correct count.`);
   const blankId = Number(link.blankId), bColor = link.blankColor || "", bSize = link.blankSize || "";
-  const held = (await getBlankReservations(db))[[blankId, bColor, bSize].join("|")] || 0;
+  const held = (await blanksSpokenFor_(db))[[blankId, bColor, bSize].join("|")] || 0;
   const free = Number(link.quantity) - held;
   if (q > free) throw pricingError_(`Only ${Math.max(0, free)} ${link.blankName || "blank"}${bColor ? " " + bColor : ""}${bSize && bSize !== "OSFA" ? " " + bSize : ""} free${held ? ` (${held} set aside for orders)` : ""} — receive more first.`);
   const now = new Date().toISOString(), at = occurredAt || now;
@@ -20823,7 +20893,9 @@ export async function getRevenueData(db, dateFrom, dateTo, { basis } = {}) {
       -- Net of refunds and lost disputes (negative rows): a refund — e.g. shipping overcharged then
       -- refunded, after the order's shipping was lowered to match — must not leave "received" above
       -- what the order now costs.
-      COALESCE((SELECT SUM(p.amountCents) FROM order_payments p WHERE p.orderId = o.orderId AND p.kind IN ('payment', 'refund', 'dispute') AND p.voidedAt IS NULL), 0) / 100.0 AS received
+      COALESCE((SELECT SUM(p.amountCents) FROM order_payments p WHERE p.orderId = o.orderId AND p.kind IN ('payment', 'refund', 'dispute') AND p.voidedAt IS NULL), 0) / 100.0 AS received,
+      -- What a balance goes by: a goodwill refund doesn't put one back.
+      ${balanceReceivedSql_("o.orderId", tm)} AS balanceReceivedCents
     FROM orders o
     LEFT JOIN order_items oi ON oi.orderId = o.orderId
     WHERE ${sale} >= ? AND ${sale} <= ?
@@ -20836,7 +20908,7 @@ export async function getRevenueData(db, dateFrom, dateTo, { basis } = {}) {
     const a = orderAmountsOfRow_(r), owed = orderAmountsOfRow_({ ...r, itemsCents: r.allItemsCents, itemsTaxCents: r.allItemsTaxCents });
     return { orderId: r.orderId, orgId: r.orgId, itemSubtotal: fromCents(r.itemsCents), discountAmount: fromCents(r.discountCents),
       shippingCost: fromCents(a.shippingCents), rushFee: fromCents(a.rushCents), salesTax: fromCents(a.taxCents), effectiveTotal: fromCents(a.owedCents),
-      owedTotal: fromCents(owed.owedCents), received: r.received,
+      owedTotal: fromCents(owed.owedCents), received: r.received, balanceDue: fromCents(Math.max(0, owed.owedCents - Number(r.balanceReceivedCents))),
       netSalesCents: a.netSalesCents, rushNetCents: a.rushNetCents, shippingCents: a.shippingCents };
   });
 }
@@ -21877,12 +21949,15 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
   selfUsed.sort((a, b) => a.date.localeCompare(b.date));
 
   // Money owed at the end date: every real order placed by then (what it comes to now — orderAmounts), less the
-  // payments received by then. Refunds aren't counted against it: money given back (a return, a goodwill refund)
-  // isn't money the customer still owes.
+  // payments received by then. Money given back counts against it only for the lines that came off the order
+  // (balanceReceivedSql_): a goodwill refund isn't money the customer still owes.
   const owed = await getRevenueData(db, "0000-01-01T00:00:00.000Z", dateTo, { basis: "placed" });
-  const { results: paid } = await db.prepare(
-    `SELECT orderId, SUM(amountCents) AS cents FROM order_payments
-     WHERE kind = 'payment' AND voidedAt IS NULL AND receivedAt <= ? GROUP BY orderId`).bind(dateTo).all();
+  const { results: paid } = await withTaxMode_((tm) => db.prepare(
+    `SELECT p.orderId, SUM(CASE WHEN p.kind = 'payment' THEN p.amountCents ELSE 0 END) - MAX(0, MIN(-SUM(CASE WHEN p.kind = 'payment' THEN 0 ELSE p.amountCents END),
+       COALESCE((SELECT SUM(MIN(i.refundCents, i.lineTotalCents + (CASE WHEN ${tm} = 'exclusive' THEN COALESCE(i.taxCents, 0) ELSE 0 END)))
+         FROM order_items i WHERE i.orderId = p.orderId AND i.cancelDate IS NOT NULL AND i.refundCents > 0), 0))) AS cents
+     FROM order_payments p JOIN orders o ON o.orderId = p.orderId
+     WHERE p.kind IN ('payment', 'refund', 'dispute') AND p.voidedAt IS NULL AND p.receivedAt <= ? GROUP BY p.orderId`).bind(dateTo).all());
   const paidBy = Object.fromEntries(paid.map(r => [r.orderId, Number(r.cents)]));
   const open = owed.map(r => ({ orderId: r.orderId, orgId: r.orgId, totalCents: toCents(r.owedTotal), receivedCents: paidBy[r.orderId] || 0 }))
     .filter(r => r.totalCents - r.receivedCents > 0);
@@ -22840,7 +22915,7 @@ async function p8Profits_(db, orders, itemsBy) {
     // Revenue. Refunds not tied to a line (beyond its shipping part and the lines' own refunds, cancelled lines' too)
     // come off the goods, without the tax inside them.
     let goods = p8Sum_(money, m => m.netCents);
-    const lineRefunds = p8Sum_(items.filter(i => !p8IsGift_(i)), i => Math.min(Math.max(0, Number(i.refundCents) || 0), Number(i.lineTotalCents) || 0));
+    const lineRefunds = p8Sum_(items.filter(i => !p8IsGift_(i)), i => Math.min(Math.max(0, Number(i.refundCents) || 0), (Number(i.lineTotalCents) || 0) + (i.cancelDate && taxMode_(o.taxMode) === "exclusive" ? Number(i.taxCents) || 0 : 0)));
     const shipRefunds = Math.max(0, Number(pay.shipRefunds) || 0);
     const otherRefund = Math.max(0, (Number(pay.refunds) || 0) - shipRefunds - lineRefunds);
     if (otherRefund > 0 && goods > 0) {

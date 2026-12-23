@@ -6,7 +6,7 @@ const cut = (src, start) => { const i = src.indexOf(start); if (i < 0) throw new
 let failed = 0;
 const ok = (label, cond) => { if (!cond) failed++; console.log(label + ": " + !!cond); };
 
-const input = new Function(cut(read("functions/api/orders.js"), "function salesTaxInput_(") + "\nreturn salesTaxInput_;")();
+const input = new Function(cut(read("functions/api/orders.js"), "const rateTyped_ =") + "\nreturn salesTaxInput_;")();
 const base = { jurisdiction: "OH", taxMode: "inclusive" }, msg = "Type the sales tax rate, or 0 if you don't collect sales tax.";
 for (const [name, v] of [["null (what a cleared box sends)", null], ["left out", undefined], ["an empty text", ""], ["spaces", "  "]])
   ok("the server refuses a rate that is " + name, input({ ...base, ratePercent: v }, "US").error === msg);

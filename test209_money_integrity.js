@@ -18,7 +18,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: { club: 'club' }, orgs: {} });\n" +
   emailMocks + dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
-const hookStubs = "const sendStripePaymentNotification = async () => true, sendRefundNotification = async () => true, sendPaymentProblemNotification = async () => true, " +
+const hookStubs = "const sendStripePaymentNotification = async () => true, sendRefundNotification = async (env, orderId, orgId, amount) => { (globalThis.__refundNotices = globalThis.__refundNotices || []).push(orderId + ':' + amount); return true; }, sendPaymentProblemNotification = async () => true, " +
   "sendDisputeNotification = async (env, orderId, orgId, status) => { (globalThis.__disputeNotices = globalThis.__disputeNotices || []).push(orderId + ':' + status); return true; }; const deliverOrderDownloads = undefined;\n";
 const webhook = new Function(strip(read("functions/_lib/http.js")) + "\n" + hookStubs + dbSrc + "\n" + strip(read("functions/api/stripe-webhook.js")) + "\nreturn onRequestPost;")();
 const crypto = require("crypto");
@@ -129,6 +129,9 @@ global.fetch = async (url, opts = {}) => {
   await hook(refundEvent("evt_rg1", "ch_goods", "pi_goods"));
   rows = refundRows("SH-1");
   ok("a refund of the goods payment stays all goods and leaves shipping paid alone", rows.length === 2 && rows[1].shippingCents === 0 && shipPaid("SH-1") === 500);
+  stripe.refunds.ch_goods.push({ id: "re_g2", amount: 250, status: "succeeded", created: Math.floor(Date.now() / 1000) });
+  await hook(refundEvent("evt_rg2", "ch_goods", "pi_goods"));
+  ok("the owner's notice of a second partial refund says that refund's amount, not the total so far", (globalThis.__refundNotices || []).join() === "SH-1:3,SH-1:10,SH-1:2.5");
   await mk("SH-2");
   await lib.addShippingPayment(d1, "SH-2", 6, "Shipping — Stripe", "pi_ship2", 0);
   await hook({ id: "evt_dl1", type: "charge.dispute.closed", created: Math.floor(Date.now() / 1000),

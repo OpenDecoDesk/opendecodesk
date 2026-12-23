@@ -5163,7 +5163,8 @@ function showConfirmation(orgId, order){
   // Detect this before the normal render so we can show the right screen.
   const stripeResult = params.get("stripe");
   const returnOrg = params.get("org") || (currentOrg ? currentOrg.orgId : null);
-  const returnOrderId = params.get("orderId");
+  // Shown on the page, so only what can be an order number, not whatever a link says.
+  const returnOrderId = /^[\w#./-]{1,60}$/.test(params.get("orderId") || "") ? params.get("orderId") : null;
   if(stripeResult && returnOrg){
     // Clean the query string from the URL bar without causing a reload
     history.replaceState({}, "", window.location.pathname);

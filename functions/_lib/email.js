@@ -1264,7 +1264,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
     n ? `${plural(n, "new order")} (${fmt$(total)})` : "",
     kindCount("payment", "payment"), kindCount("refund", "refund"), (k => k ? `${plural(k, "gift card")} sold` : "")(giftsSold.length),
     (k => k ? plural(k, "dispute update") : "")(activity.filter(x => x.kind === "dispute").length),
-    kindCount("design", "design response"),
+    kindCount("design", "design response"), kindCount("quote", "quote answer"), kindCount("invoice", "invoice answer"), kindCount("po", "PO"),
     delivered.length ? `${delivered.length} ${delivered.length === 1 ? "delivery" : "deliveries"}` : "",
     pickedAll.length ? `${pickedAll.length} picked up by carrier` : "",
     inTransit.length ? `${inTransit.length} in transit` : "",
@@ -1659,13 +1659,13 @@ export async function sendCancellationEmail(env, order, cancelledItems, reason, 
   const subject = `Order update — ${order.orderId}`;
   const itemList = cancelledItems.map((it) => `  • ${it.name} (${it.size || "One Size"})`).join("\n");
   const lateCancelNote = lateCancel ? "\n\nNote: Blank garments had already been ordered for this item. Please contact us regarding any restocking fees." : "";
-  const text = `Hi ${order.customerName},\n\nThe following item(s) in order ${order.orderId} have been cancelled:\n${itemList}\nReason: ${reason}${lateCancelNote}\n\n%%FOOTER_TEXT%%`;
+  const text = `Hi ${order.customerName},\n\nThe following item(s) in order ${order.orderId} have been cancelled:\n${itemList}${reason ? "\nReason: " + reason : ""}${lateCancelNote}\n\n%%FOOTER_TEXT%%`;
   const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto">
     <h2>Order Update — Item Cancelled</h2>
     <p>Hi ${escHtml(order.customerName)},</p>
     <p>The following item(s) in order <strong>${escHtml(order.orderId)}</strong> have been cancelled:</p>
     <ul>${cancelledItems.map((it) => `<li>${escHtml(it.name)} (${escHtml(it.size || "One Size")})</li>`).join("")}</ul>
-    <p><strong>Reason:</strong> ${escHtml(reason)}</p>
+    ${reason ? `<p><strong>Reason:</strong> ${escHtml(reason)}</p>` : ""}
     ${lateCancel ? "<p><em>Note: Blank garments had already been ordered. Please contact us regarding any restocking fees.</em></p>" : ""}
     %%FOOTER_HTML%%
   </div>`;

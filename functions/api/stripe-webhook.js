@@ -451,7 +451,6 @@ export async function onRequestPost(context){
     const ref = await resolveOrderRef(charge, env);
     const { orderId, orgId } = ref;
     eventOrderId = orderId;
-    const amountRefunded = charge.amount_refunded ? charge.amount_refunded / 100 : null;
     if(orderId && orgId){
       try{
         // One NEGATIVE ledger row per Stripe refund, keyed by the refund id
@@ -465,17 +464,17 @@ export async function onRequestPost(context){
         // transaction as the refund row, so a retry can't lose or repeat the second part.
         const piId = typeof charge.payment_intent === "string" ? charge.payment_intent : (charge.payment_intent && charge.payment_intent.id);
         const shipping = (charge.metadata || {}).type === "shipping_payment" || await isShippingPayment(env.DB, orderId, piId);
-        let newRefund = false;
+        let newCents = 0;
         for(const re of list.data){
           if(re.status === "failed" || re.status === "canceled") continue;
           const id = await addOrderPayment(env.DB, orderId, -(re.amount / 100), "Stripe refund", re.id, {
             method: "card", kind: "refund", receivedAt: new Date(re.created * 1000).toISOString(),
             ...(shipping ? { shippingCents: re.amount, reduceShippingPaid: true } : {}),
           });
-          if(id) newRefund = true;
+          if(id) newCents += Number(re.amount) || 0;
         }
         await setOrderRefunded(env.DB, orderId, new Date().toISOString());
-        if(newRefund) await sendRefundNotification(env, orderId, orgId, amountRefunded);
+        if(newCents) await sendRefundNotification(env, orderId, orgId, newCents / 100);   // this refund, not all of them so far
       }catch(err){
         console.error("markRefunded D1 error for", orderId, err);
         downstreamFailed = true;

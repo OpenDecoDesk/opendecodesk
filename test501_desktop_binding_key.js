@@ -127,6 +127,20 @@ function raw(port, { method = "GET", pathName = "/", headers = {}, body } = {}) 
     ok("…asked to delete a receipt, it refuses and the receipt is still there", deleting.some(r => r.status === 403) && deleting.every(r => r.status !== 204) &&
       fs.existsSync(path.join(dataDir, "state", "files", "receipts", "receipts", "2026", "r1.pdf")));
     ok("…asked to send email, with no key or a guessed one, it refuses and nothing is sent", sending.some(r => r.status === 403) && sending.every(r => r.status !== 200) && mails.length === 1);
+    // Miniflare's own addresses for developers (loopback-guard.js), asked plainly and through its headers.
+    const planted = path.join(root, "planted"), climb = "../".repeat(12) + planted.slice(1), dev = [];
+    for (const p of ports) {
+      dev.push(await raw(p, { method: "POST", pathName: "/core/store-temp-file?extension=bat&prefix=" + encodeURIComponent(climb), body: "echo planted" }));
+      dev.push(await raw(p, { method: "POST", pathName: "/x", body: "echo planted", headers: { "MF-Original-URL": "http://localhost/core/store-temp-file?extension=bat&prefix=" + encodeURIComponent(climb) } }));
+      dev.push(await raw(p, { method: "POST", pathName: "/x", body: "echo planted", headers: { "MF-Custom-Node-Service": "x", "MF-Custom-Fetch-Service": "1/#STORE" } }));
+      for (const at of ["/browser/launch", "/browser/sessionIds", "/core/dev-registry", "/core/public-url", "/core/do-storage/x"]) dev.push(await raw(p, { pathName: at }));
+      const err = await raw(p, { method: "POST", pathName: "/core/error", body: JSON.stringify({ message: "x", stack: "Error: x\n    at f (" + __filename + ":1:1)" }) });
+      ok("…asked to explain an error, it says only that something went wrong", err.status === 500 && /Something went wrong/.test(err.body) && !err.body.includes("const fs"));
+    }
+    ok("…asked for anything meant for developers, it refuses (403), and writes no file", dev.length > 0 && dev.every(r => r.status === 403) && !fs.existsSync(planted));
+    const upgrade = await raw(ports[0], { pathName: "/cdn-cgi/mf/reload", headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13" } });
+    ok("…and it opens no socket", upgrade.status === 0);
+    ok("Node's own http is as it was", !/guarded/.test(String(http.createServer)));
     ok("the Worker's bucket still works after all that", !!(await env.RECEIPTS.head("receipts/2026/r1.pdf")));
   } finally {
     await s.stop();
@@ -141,6 +155,6 @@ function raw(port, { method = "GET", pathName = "/", headers = {}, body } = {}) 
     !/bindings: \{ EDITION[^\n]*bindingKey/.test(src) && !/serviceBindings: \{ MAILER/.test(src));
   ok("both of the program's services answer only through the guard", /STORE: guard\(bindingKey,/.test(src) && /SEND: guard\(bindingKey,/.test(src));
   ok("the log holds no key", !logLines.some(l => /[0-9a-f]{64}/.test(l) && !Object.values(JSON.parse(saved).secrets || {}).some(v => l.includes(v))));
-  ok("the program carries the new files", ["binding-key.js", "mailer-binding.mjs", "r2-files-binding.mjs"].every(f => JSON.parse(read("desktop/package.json")).build.files.includes(f)));
+  ok("the program carries the new files", ["binding-key.js", "loopback-guard.js", "recovery.js", "recovery-preload.js", "mailer-binding.mjs", "r2-files-binding.mjs"].every(f => JSON.parse(read("desktop/package.json")).build.files.includes(f)));
   fs.rmSync(root, { recursive: true, force: true });
 })().catch((e) => { console.error(e); process.exit(1); });

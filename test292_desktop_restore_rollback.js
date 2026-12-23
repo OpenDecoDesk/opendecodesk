@@ -146,17 +146,29 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
     const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
     // Who may restore is test358's and test500's (desktop/menu-gate.js): here always yes, and the note for the next
     // start's audit entry (and the mark that ends the first-run setup) is counted.
-    const build = new Function("d", "let { dialog, restoreState, log, stop, start, showPage, dataDir, win, server, noteRestored } = d; let busy = false;\n" +
-      "const menuActionMayRun = async () => true, crypt = () => ({});\n" +
+    const build = new Function("d", "let { dialog, restoreChecked, undoRestore, log, stop, start, showPage, dataDir, win, server, noteRestored } = d; let busy = false;\n" +
+      "const menuActionMayRun = async () => true, crypt = () => ({}), recoveryNeeded = () => 'none';\n" +
       fnSrc("whileStopped") + fnSrc("restore") + "\nreturn { restore };");
     const s = setUp();
     const seen = { errors: [], starts: 0, stops: 0, notes: 0 };
     const dialog = { showOpenDialog: async () => ({ canceled: false, filePaths: [s.backup] }), showMessageBox: async () => ({ response: 0 }), showErrorBox: (title, text) => seen.errors.push(text) };
-    const program = (restoreState) => build({ dialog, restoreState, log: () => {}, stop: async () => { seen.stops++; }, start: async () => { seen.starts++; if (!fs.existsSync(path.join(s.state, "d1"))) throw new Error("started on no database"); },
+    let failStart = 0;   // how many of the next starts fail, as on a database this program can't use
+    const program = (restoreChecked) => build({ dialog, restoreChecked, undoRestore: server.undoRestore, log: () => {}, stop: async () => { seen.stops++; }, start: async () => { seen.starts++; if (failStart) { failStart--; throw new Error("no such column: x"); } if (!fs.existsSync(path.join(s.state, "d1"))) throw new Error("started on no database"); },
       showPage: () => {}, dataDir: s.data, win: {}, server: { url: "http://localhost:1/" }, noteRestored: () => { seen.notes++; } });
-    await program((d, from) => server.restoreState(d, from, { cp: failingCopy(3) })).restore();
+    const check = async () => "";   // the database itself: test611
+    await program((d, from) => server.restoreChecked(d, from, { cp: failingCopy(3), check })).restore();
     ok("a restore that fails shows the reason once, and the program starts again on the data it had", seen.errors.length === 1 && /^The backup was not restored, and your data is unchanged/.test(seen.errors[0]) && seen.stops === 1 && seen.starts === 1 && untouched(s) && seen.notes === 0);
-    await program(server.restoreState).restore();
+    await program((d, from) => server.restoreChecked(d, from, { check: async () => "that backup is damaged: its database has errors" })).restore();
+    ok("a damaged database is found before anything is moved", /that backup is damaged: its database has errors/.test(seen.errors[1]) && untouched(s) && asides(s.data).length === 0 && seen.notes === 0);
+    fs.writeFileSync(path.join(s.data, "desktop.json"), '{"port":1}');
+    failStart = 1;
+    await program((d, from) => server.restoreChecked(d, from, { check })).restore();
+    ok("one the program can't start on: the data and desktop.json are put back, it starts again on them, and says so", /couldn't start with it \(no such column: x\)\. Your data is back as it was/.test(seen.errors[2]) &&
+      tree(s.state) === s.live && fs.readFileSync(path.join(s.data, "desktop.json"), "utf8") === '{"port":1}' && !asides(s.data).some(n => /^before-restore-/.test(n)));
+    ok("…keeping the copy it couldn't start on, to look at", fs.readdirSync(path.join(s.data, "backups")).filter(n => /^failed-restore-/.test(n)).length === 1);
+    fs.rmSync(path.join(s.data, "backups"), { recursive: true, force: true });
+    seen.errors.length = 1; seen.starts = 1; seen.notes = 0;
+    await program((d, from) => server.restoreChecked(d, from, { check })).restore();
     ok("one that works starts again on the backup, with no error", seen.errors.length === 1 && seen.starts === 2 && tree(s.state) === s.saved && asides(s.data).length === 1 && seen.notes === 1);
   }
 

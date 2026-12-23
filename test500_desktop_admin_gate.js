@@ -28,7 +28,7 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
   const ipcLine = (ch) => { const i = main.indexOf('ipcMain.handle("' + ch + '"'), j = main.indexOf("\n", i); if (i < 0) throw new Error("main.js has no " + ch); return main.slice(i, j + 1); };
   const build = new Function("d",
-    "let { dialog, shell, copyState, restoreState, resetSignIn, noteRestored, recordBackup, wipeData, log, stop, start, showPage, path, stamp, dataDir, crypt, win, server, session, " +
+    "const recoveryNeeded = () => 'none', undoRestore = () => false, recoveryKey = () => null; let { dialog, shell, copyState, restoreChecked, resetSignIn, noteRestored, recordBackup, wipeData, log, stop, start, showPage, path, stamp, dataDir, crypt, win, server, session, " +
     "askWhoIsSignedIn, autoSignIn, menuGateDecision, isOurs, WIPE_BACKUP_PREFIX } = d; let busy = false;\n" +
     "const handlers = {}; const ipcMain = { handle: (ch, f) => { handlers[ch] = f; } };\n" +
     fnSrc("whileStopped") + fnSrc("menuActionMayRun") + fnSrc("backUp") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
@@ -56,7 +56,7 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
     const p = build({
       dialog, shell: { openPath: () => { seen.opened++; } },
       copyState: (d, dest) => { const r = server.copyState(d, dest); if (r && !/before-wipe-/.test(dest)) seen.backups++; return r; },
-      restoreState: (d, from) => { seen.restored++; return server.restoreState(d, from); }, resetSignIn: () => { seen.resets++; }, noteRestored: () => { seen.notes++; },
+      restoreChecked: (d, from) => { seen.restored++; return server.restoreChecked(d, from, { check: async () => "" }); }, resetSignIn: () => { seen.resets++; }, noteRestored: () => { seen.notes++; },
       recordBackup: () => {}, wipeData: (d, o) => { seen.wiped++; server.wipeData(d, o); }, log: () => {}, stop: async () => {}, start: async () => { seen.starts++; }, showPage: () => {},
       path, stamp: () => "2026-12-01_10-00-00", dataDir: data, crypt: () => ({}), win: {}, server: { url: "http://localhost:1/" },
       session: { defaultSession: { clearStorageData: async () => {} } },

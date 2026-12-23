@@ -7,7 +7,7 @@
 // Support/OpenDecoDesk, on Windows %APPDATA%\OpenDecoDesk) — never next to the program, which
 // can be read-only or moved. `--data-dir=<folder>` uses another one.
 
-const { app, BrowserWindow, Menu, dialog, shell, ipcMain, safeStorage, session, net } = require("electron");
+const { clipboard, app, BrowserWindow, Menu, dialog, shell, ipcMain, safeStorage, session, net } = require("electron");
 const fs = require("fs");
 // A downloaded program refuses Chromium's remote-debugging switches: with them, anything else on this computer could
 // drive the window (and the signed-in session) over a local port. Electron has no fuse for these, so the check is
@@ -20,7 +20,8 @@ if (app.isPackaged && DEBUG_SWITCHES.some((s) => app.commandLine.hasSwitch(s))) 
 }
 const path = require("path");
 const { menuGateDecision } = require("./menu-gate.js");
-const { startServer, copyState, restoreState, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
+const { startServer, copyState, restoreChecked, undoRestore, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
+const { showKey, recoveryPage } = require("./recovery.js");
 const { Mailer, cleanSmtpSettings, cleanPdf } = require("./mailer.js");
 const { createLog } = require("./log.js");
 const { displayVersion } = require("./version.js");
@@ -92,6 +93,16 @@ async function renderPdf(html, pageSize) {
   try {
     await page.loadURL("data:text/html;charset=utf-8;base64," + Buffer.from(String(html)).toString("base64"));
     return await page.webContents.printToPDF({ pageSize: pageSize === "A4" ? "A4" : "Letter", printBackground: true, margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 } });
+  } finally { page.destroy(); }
+}
+
+// The same page printed: the system's own print window. Returns "" when it was sent, or what to say.
+async function printPage(html) {
+  if (!pdfSession) await renderPdf("", "Letter");   // sets the closed-off session up
+  const page = new BrowserWindow({ show: false, webPreferences: { partition: "odd-pdf", javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  try {
+    await page.loadURL("data:text/html;charset=utf-8;base64," + Buffer.from(String(html)).toString("base64"));
+    return await new Promise((resolve) => page.webContents.print({}, (sent, why) => resolve(sent ? "" : "It wasn't printed" + (why ? " (" + why + ")" : "") + ".")));
   } finally { page.destroy(); }
 }
 
@@ -176,13 +187,25 @@ function showPage(url) {
 // Stops the server, does `work` while nothing is using the database, starts it again and reloads
 // (at `hash`, an admin page such as "settings", when given) — or not, with { reload: false }, when
 // the page carries on itself (Global settings → Save).
-async function whileStopped(work, hash, { reload = true } = {}) {
+// `undo`: puts the data back as it was when the program can't start after `work` (true when it did).
+async function whileStopped(work, hash, { reload = true, undo } = {}) {
   if (busy) return false;
   busy = true;
   try {
     await stop();
     try { await work(); }
-    finally { await start(); if (win && reload) showPage(server.url + (hash ? "#" + hash : "")); }
+    finally {
+      let failed = null;
+      try { await start(); }
+      catch (e) {
+        log("Couldn't start: " + ((e && e.stack) || e));
+        if (!undo || !undo()) throw e;
+        failed = e;
+        await start();
+      }
+      if (win && reload) showPage(server.url + (hash ? "#" + hash : ""));
+      if (failed) throw new Error("The backup was not restored: the program couldn't start with it (" + String(failed.message || failed).slice(0, 300) + "). Your data is back as it was.");
+    }
     return true;
   } catch (e) {
     log("Failed: " + ((e && e.stack) || e));
@@ -224,14 +247,75 @@ async function backUp() {
   // it, and throws (leaving nothing behind) when the copy stopped part-way. whileStopped shows the error.
   let made = null;
   const done = await whileStopped(async () => {
-    try { made = copyState(dataDir, dest); }
+    try { made = copyState(dataDir, dest, crypt()); }
     catch (e) { made = null; throw new Error("The backup was not made.\n\n" + String((e && e.message) || e) + "\n\nYour data is unchanged. Check the folder you chose and try again."); }
     if (made) recordBackup(dataDir, crypt());
   });
   if (!done || !made) return;
   log("Backed up to " + made);
-  dialog.showMessageBox(win, { message: "Backed up.", detail: "Everything — orders, books, stock, pictures and files — is in\n" + made + "\n\nKeep a copy somewhere other than this computer." });
+  await dialog.showMessageBox(win, { message: "Backed up.", detail: "Everything — orders, books, stock, pictures and files — is in\n" + made + "\n\nKeep a copy somewhere other than this computer. To open it on another computer you need your recovery key (File → Recovery key…)." });
+  const rk = recoveryKey(dataDir, crypt());
+  if (rk && !rk.shown) await showRecoveryKey();   // the first backup: the key it needs, while they're thinking of it
 }
+
+// File → Recovery key… (and after the first backup): the key that opens this program's backups on another computer, to
+// save, print or copy (recovery.js). The same rule as Back up: with a backup, it opens everything.
+async function recoveryKeyMenu() { if (await menuActionMayRun()) await showRecoveryKey(); }
+async function showRecoveryKey() {
+  const rk = recoveryKey(dataDir, crypt());
+  if (!rk) { await dialog.showMessageBox(win, { type: "warning", message: "There is no recovery key yet.", detail: "The program couldn't read its saved secrets. Close it, open it again, and try once more." }); return; }
+  let note = "";
+  for (;;) {
+    const r = await dialog.showMessageBox(win, { type: "info", buttons: ["Save as PDF…", "Print…", "Copy", "Done"], defaultId: 0, cancelId: 3, noLink: true,
+      message: "Your recovery key\n\n" + showKey(rk.key),
+      detail: (note ? note + "\n\n" : "") + "You need it to open a backup on another computer: restore the backup there, type this key, and sign in with your usual password. The same key opens every backup this program makes.\n\nKeep it apart from the backups. If this computer is lost and you don't have the key, nobody can sign in to a backup." });
+    try {
+      if (r.response === 0) {
+        const to = await dialog.showSaveDialog(win, { title: "Save the recovery key", buttonLabel: "Save", defaultPath: path.join(app.getPath("documents"), "OpenDecoDesk recovery key.pdf"), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+        if (to.canceled || !to.filePath) continue;
+        fs.writeFileSync(to.filePath, await renderPdf(recoveryPage(rk.key, new Date().toLocaleDateString()), "Letter"), { mode: 0o600 });
+        note = "Saved. Move it off this computer, or print it.";
+      } else if (r.response === 1) {
+        const problem = await printPage(recoveryPage(rk.key, new Date().toLocaleDateString()));
+        note = problem || "Sent to the printer.";
+        if (problem) continue;
+      } else if (r.response === 2) { clipboard.writeText(showKey(rk.key)); note = "Copied. Paste it somewhere safe, such as a password manager."; }
+      noteRecoveryKeyShown(dataDir, crypt());
+      if (r.response === 3) return;
+    } catch (e) { log("Recovery key: " + ((e && e.message) || e)); note = "That didn't work: " + String((e && e.message) || e); }
+  }
+}
+// Asks for the recovery key of a backup from another computer: { key, secrets }, { without: true } to restore it without
+// (its passwords won't work here), or null when cancelled. A window of its own, with no script but recovery-preload.js.
+let recoveryAsk = null;
+function askRecoveryKey(from) {
+  return new Promise((resolve) => {
+    const ask = new BrowserWindow({ parent: win || undefined, modal: !!win, width: 520, height: 400, resizable: false, minimizable: false, maximizable: false, title: "Recovery key", autoHideMenuBar: true,
+      webPreferences: { partition: "odd-recovery", preload: path.join(__dirname, "recovery-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const mine = recoveryAsk = { id: ask.webContents.id, from, done: (v) => { if (recoveryAsk === mine) recoveryAsk = null; resolve(v); if (!ask.isDestroyed()) ask.close(); } };
+    ask.on("closed", () => mine.done(null));   // nothing, once it has answered
+    ask.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(RECOVERY_ASK_HTML));
+  });
+}
+const RECOVERY_ASK_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Recovery key</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head>
+<body style="font:15px/1.5 system-ui,sans-serif;margin:22px;color:#111;background:#fff;"><form id="form">
+<label for="key" style="font-weight:700;font-size:17px;">Type this backup's recovery key</label>
+<p style="margin:8px 0;">This backup was made on another computer, or before sign-in was reset here. Its key is the 25 letters and digits shown under File → Recovery key in the program that made it.</p>
+<input id="key" autocomplete="off" spellcheck="false" aria-describedby="msg" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" style="box-sizing:border-box;width:100%;padding:9px;font:16px Menlo,Consolas,monospace;border:1px solid #767676;border-radius:4px;">
+<p id="msg" role="alert" style="min-height:3em;margin:8px 0;color:#991b1b;"></p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;"><button id="go" style="font:inherit;padding:7px 14px;">Go on</button><button id="cancel" type="button" style="font:inherit;padding:7px 14px;">Cancel</button>
+<button id="without" type="button" style="font:inherit;padding:7px 14px;margin-left:auto;">I don't have the key</button></div></form></body></html>`;
+ipcMain.handle("odd:recovery-answer", async (e, a) => {
+  if (!recoveryAsk || !e.sender || e.sender.id !== recoveryAsk.id) return null;
+  a = a && typeof a === "object" ? a : {};
+  if (a.cancel) { recoveryAsk.done(null); return null; }
+  if (a.without) { recoveryAsk.done({ without: true }); return null; }
+  const r = openWithKey(recoveryAsk.from, a.key);
+  if (r.message) return { message: r.message };
+  recoveryAsk.done(r);
+  return null;
+});
 
 // Back up, Restore, Reset sign-in and Open the data folder each reach past the program's roles (menu-gate.js): with
 // "No login required" on they just go on; otherwise only with an Admin signed in in the window. Says why when not.
@@ -255,17 +339,25 @@ async function restore() {
   if (!(await menuActionMayRun())) return;
   const r = await dialog.showOpenDialog(win, { title: "Restore which backup?", buttonLabel: "Restore", properties: ["openDirectory"] });
   if (r.canceled || !r.filePaths[0]) return;
+  // A backup from another computer: its passwords need the key it was sealed with.
+  const needs = recoveryNeeded(dataDir, r.filePaths[0], crypt());
+  const opened = needs === "key" ? await askRecoveryKey(r.filePaths[0]) : null;
+  if (needs === "key" && !opened) return;
   const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Restore", "Cancel"], defaultId: 1, cancelId: 1,
     message: "Replace everything with this backup?",
-    detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made. If no Admin in the backup can sign in on this computer (a backup from another computer, or one made before Reset sign-in or Start fresh → Delete everything), the only way back in is Start fresh on the sign-in screen." });
+    detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made." + (needs === "same" || (opened && opened.key) ? ""
+      : " If no Admin in the backup can sign in on this computer (a backup from another computer, or one made before Reset sign-in or Start fresh → Delete everything), the only way back in is Start fresh on the sign-in screen.")
+      + (opened && opened.key ? "\n\nThe key you typed is this program's recovery key from now on. Backups made here before still open with the key it had until now." : "") });
   if (ok.response !== 0) return;
+  let put = null;
   await whileStopped(async () => {
-    restoreState(dataDir, r.filePaths[0]);
+    put = await restoreChecked(dataDir, r.filePaths[0]);
+    if (opened && opened.key) adoptSecrets(dataDir, opened, put.aside, crypt());
     // Written in the restored database's audit log at the start just after this (server.js recordDesktopEvents), and
     // from now on the program never offers the first-run setup passphrase (server.js firstRunKey). No login required
     // ends here too: the restored data's own Admins sign in, so the menu gate asks for one again (menu-gate.js).
     noteRestored(dataDir, crypt());
-  });
+  }, null, { undo: () => undoRestore(dataDir, put) });
 }
 
 async function resetSignInMenu() {
@@ -314,6 +406,7 @@ function buildMenu() {
     { label: "File", submenu: [
       { label: "Back up…", click: backUp },
       { label: "Restore a backup…", click: restore },
+      { label: "Recovery key…", click: recoveryKeyMenu },
       { type: "separator" },
       { label: "Open the data folder", click: openDataFolder },
       { type: "separator" },
@@ -488,7 +581,7 @@ async function backUpAndWipe() {
   const choice = await dialog.showMessageBox(win, { type: "warning", buttons: ["Back up and keep my passwords", "Delete everything, no backup", "Cancel"],
     defaultId: START_FRESH_CANCEL, cancelId: START_FRESH_CANCEL, noLink: true,
     message: "Start fresh?",
-    detail: "Back up and keep my passwords: a complete backup is made — orders, books, stock, pictures and files — in the backups folder inside the program's data folder. Then the data, every user, the saved Shippo key and mailbox, and the other copies in the data folder are removed. The secrets your passwords are made with stay on this computer, so restoring that backup here (File → Restore a backup…) signs in with the passwords it had. Anyone who can use this computer account and has that backup can do the same, so keep it as safe as the computer.\n\nDelete everything, no backup: everything is removed — the data, every backup in the data folder, every user, password and saved secret. It can't be undone.\n\nEither way the program then starts as new, and you set up your account again." });
+    detail: "Back up and keep my passwords: a complete backup is made — orders, books, stock, pictures and files — in the backups folder inside the program's data folder. Then the data, every user, the saved Shippo key and mailbox, and the other copies in the data folder are removed. The secrets your passwords are made with stay on this computer (the backup has them locked with your recovery key), so restoring that backup here (File → Restore a backup…) signs in with the passwords it had. Anyone who can use this computer account and has that backup can do the same, so keep it as safe as the computer.\n\nDelete everything, no backup: everything is removed — the data, every backup in the data folder, every user, password and saved secret. It can't be undone. Backups you saved elsewhere then need your recovery key (File → Recovery key…), so save it first.\n\nEither way the program then starts as new, and you set up your account again." });
   if (choice.response === START_FRESH_KEEP) return startFreshKeepingPasswords_();
   if (choice.response === START_FRESH_DELETE) return startFreshDeletingEverything_();
   return { ok: false };
@@ -497,14 +590,14 @@ async function startFreshKeepingPasswords_() {
   const dest = path.join(dataDir, "backups", WIPE_BACKUP_PREFIX + stamp());
   let made = null;
   const done = await whileStopped(async () => {
-    try { made = copyState(dataDir, dest); }
+    try { made = copyState(dataDir, dest, crypt()); }
     catch (err) { made = null; throw new Error("The backup was not made, so nothing was wiped.\n\n" + String((err && err.message) || err) + "\n\nYour data is unchanged."); }
     wipeData(dataDir, { keepPasswords: true, ...crypt() });
     await session.defaultSession.clearStorageData({ storages: ["cookies", "localstorage"] });
   });
   if (!done) return { ok: false };
   log("Started fresh: backed up to " + (made || "(nothing to back up)") + " and wiped the data, keeping the passwords' secrets.");
-  await dialog.showMessageBox(win, { message: "The program has started fresh.", detail: (made ? "The backup is in the program's data folder, at\n" + made + "\n\nFile → Restore a backup… of it on this computer signs in with the passwords it had, as long as you don't choose Delete everything or Reset sign-in first. Copy it somewhere other than this computer if you want to keep it.\n\n" : "There was nothing to back up yet.\n\n") + "Set up your account to begin." });
+  await dialog.showMessageBox(win, { message: "The program has started fresh.", detail: (made ? "The backup is in the program's data folder, at\n" + made + "\n\nFile → Restore a backup… of it on this computer signs in with the passwords it had, as long as you don't choose Delete everything or Reset sign-in first (then it needs your recovery key: File → Recovery key…). Copy it somewhere other than this computer if you want to keep it.\n\n" : "There was nothing to back up yet.\n\n") + "Set up your account to begin." });
   return { ok: true };
 }
 async function startFreshDeletingEverything_() {
@@ -628,7 +721,7 @@ app.whenReady().then(async () => {
     if (e && e.code === "SECRETS_UNREADABLE") {
       const r = await dialog.showMessageBox({ type: "warning", buttons: ["Reset sign-in and open", "Quit"], defaultId: 1, cancelId: 1,
         message: "OpenDecoDesk can't read its saved sign-in secret on this computer.",
-        detail: "This happens when the data folder was copied from another computer, or the system's keychain isn't available.\n\nResetting sign-in keeps every order, book and setting; you set up your account (name, email, password) again.\n\nData folder: " + dataDir });
+        detail: "This happens when the data folder was copied from another computer, or the system's keychain isn't available. (To move to another computer, use File → Back up… there and restore that backup here with its recovery key.)\n\nResetting sign-in keeps every order, book and setting; you set up your account (name, email, password) again.\n\nData folder: " + dataDir });
       if (r.response === 0) {
         try { resetSignIn(dataDir, crypt()); await start(); started = true; } catch (e2) { e = e2; }
       } else { app.exit(0); return; }

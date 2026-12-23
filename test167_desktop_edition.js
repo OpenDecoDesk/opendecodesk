@@ -211,7 +211,7 @@ const named = (db, type) => db.q(`SELECT name FROM sqlite_master WHERE type='${t
     ok("…and running it again deletes nothing more", server.pruneUpdateCopies(tmp).length === 0 && server.pruneUpdateCopies(tmp, { keep: 0 }).length === 2
       && fs.readdirSync(path.join(tmp, "backups")).filter(n => /^before-update-\d/.test(n)).length === 1);
     ok("a data folder with no backups yet is fine", server.pruneUpdateCopies(path.join(tmp, "nowhere")).length === 0);
-    ok("the program prunes them only after the database was updated without trouble", /await migrate\(db, src\);[\s\S]{0,400}pruneUpdateCopies\(dataDir, \{ log \}\)/.test(read("desktop/server.js")));
+    ok("the program prunes them only after the database was updated without trouble", /await migrate\(db, src\);[\s\S]{0,800}pruneUpdateCopies\(dataDir, \{ log \}\)/.test(read("desktop/server.js")));
   }
   fs.rmSync(tmp, { recursive: true, force: true });
   // The log (desktop/log.js): time-stamped lines, terminal colours stripped, and a size cap.

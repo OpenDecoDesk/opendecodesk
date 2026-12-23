@@ -140,7 +140,9 @@ new, empty data folder of its own. To bring the earlier data in, choose **File �
 in the download and pick that folder's `state` folder (the one with `d1` in it). You then set up
 your account again, as the sign-in secret stays with the other copy, and re-enter what Global
 settings → Features keeps in the program rather than the database: the Shippo key, the mailbox and
-supplier connections (and each vendor's login).
+supplier connections (and each vendor's login). To keep your passwords and the vendors' logins, make
+the copy with **File → Back up…** in the earlier program instead, and use its
+[recovery key](#the-recovery-key).
 
 ## The first start
 
@@ -337,8 +339,36 @@ program is next opened.
 
 **File → Restore a backup…** puts one back. What was there is moved to `backups/before-restore-…`
 in the data folder, not deleted. You sign in with the password that was in use when the backup was
-made (see "After a restore" below). If the backup can't be read in full, nothing is changed: the program says so and opens on the
-data it had.
+made (see "After a restore" below).
+
+Before anything is moved, the program checks the copy: that the database is the one that was backed
+up, that it opens and has no errors, and that it isn't from a newer version of the program (update
+this one first). If something is wrong, it says what, and nothing is changed. If the program then
+can't start on the restored data, it puts your data back as it was, says so, and keeps the copy it
+couldn't use as `backups/failed-restore-…`.
+
+### The recovery key
+
+Your passwords are protected with secrets that only this computer can read. To open a backup on
+**another computer** (a new one, or after this one is lost), you need your **recovery key**: 25
+letters and digits, the same for every backup this program makes.
+
+- The program shows it after your first backup, and any time from **File → Recovery key…** (an Admin
+  must be signed in, as for a backup): save it as a PDF, print it, or copy it into a password manager.
+- On the other computer, choose **File → Restore a backup…**. It asks for the key, and you then sign in
+  with your usual password. Vendor logins come back too. The Shippo key, the mailbox and No login
+  required don't: set them again in Global settings.
+- The key you typed is that program's recovery key from then on. A backup it made earlier still opens
+  with the key it had at the time.
+- **Keep the key apart from the backups.** Without it, nobody can sign in to a backup on another
+  computer, and we can't get it back for you. Anyone who has a backup, the key and a password can sign
+  in to its data.
+- **Backups made before the program had a recovery key** open only on the computer they were made on.
+  Make a new one.
+
+Each backup carries those secrets in `recovery.json`, locked with the key (AES-256-GCM, with the key
+stretched by scrypt). The rest of a backup is not encrypted: anyone who has it can read the orders and
+customers in it with the right tools, so keep it somewhere safe.
 
 A newer version of the program updates the database on its first start (the same migrations as a
 cloud install, `desktop/migrate.js`), and copies it to `backups/before-update-…` first. Each of
@@ -367,7 +397,7 @@ it to sign in each time it opens. Neither the password nor the session reaches t
 ## Who can use Back up, Restore, Reset sign-in and the data folder
 
 **File → Back up…** (and the reminder's **Back up now**), **File → Restore a backup…**, **File → Open
-the data folder** and **Help → Locked out? Reset sign-in…** each reach past the program's roles: a
+the data folder**, **File → Recovery key…** and **Help → Locked out? Reset sign-in…** each reach past the program's roles: a
 backup or the data folder holds everything, and a reset or a restore can make whoever uses it the
 Admin.
 
@@ -392,29 +422,30 @@ either mode. It offers two choices, and **Cancel** does nothing:
   copies in `backups/`. The backups Start fresh made, and the log, are kept. If the backup can't be
   made, nothing is wiped. What stays is the secrets the stored passwords are made with (and the key
   saved supplier logins are encrypted with): they stay in `desktop.json`, encrypted with the
-  computer's keychain as before, and are never copied into the backup. So **File → Restore a
-  backup…** of that backup on this computer signs in with the passwords it had. That stops working
-  if you later choose **Delete everything** or **Reset sign-in**, which replace those secrets, and
-  it never works on another computer. The backup itself holds no secret, but on this computer it
+  computer's keychain as before, and the backup has them only locked with your
+  [recovery key](#the-recovery-key). So **File → Restore a backup…** of that backup on this computer
+  signs in with the passwords it had. After **Delete everything** or **Reset sign-in**, which replace
+  those secrets, or on another computer, it asks for the recovery key. On this computer the backup
   is as good as the old program: anyone who can use your computer account and knows an old
   password can restore it and sign in. Keep it as safe as the computer.
 - **Delete everything, no backup.** It asks again, with a box to tick, because it can't be undone.
   Then everything is removed: the data, every backup in `backups/` (Start fresh's too), every user
   and password, and `desktop.json` with every saved secret. The log is kept. A backup you saved
-  elsewhere with **File → Back up…** isn't touched, but its passwords won't work here afterwards.
+  elsewhere with **File → Back up…** isn't touched. Restoring it here afterwards needs the recovery
+  key it was made with, so save the key first: the program makes itself a new one.
 
 Either way the program then starts as new and asks you to set up your account (the first-run
 setup). The last message says where the backup is, if one was made. Copy it off the computer if you
-want to keep it. **File → Back up…** never includes any secret, whichever you choose.
+want to keep it.
 
 ## After a restore
 
 Once a backup has been restored, the program never again signs in by itself to set up a new account
 (the first-run setup), even if the restored database has no Admin who can sign in. Otherwise a
 backup edited to remove the Admins' passwords would hand the program to whoever restored it. If no
-Admin in the restored backup can sign in on this computer (a backup from another computer, or one
-made before **Reset sign-in** or **Start fresh → Delete everything**), the sign-in screen says so and
-points to **Start fresh**. With **No login
+Admin in the restored backup can sign in on this computer (you had no recovery key for a backup from
+another computer, or for one made before **Reset sign-in** or **Start fresh → Delete everything**), the
+sign-in screen says so and points to **Start fresh**. With **No login
 required** on, **Help → Locked out? Reset sign-in…** still works and sets the account up again.
 **Start fresh** makes the install new again, first-run setup included. (The mark is kept in
 `desktop.json`, which isn't part of a backup.)

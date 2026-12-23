@@ -104,7 +104,7 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
     ok("…and is deleted, while nothing else is touched", !left.includes("before-update-2026-04-01_00-00-00.partial") && left.includes("before-restore-2026-04-01_00-00-00") && left.includes("my own notes.partial") &&
       tree(path.join(data, "state")).length > 0);
     const src = fs.readFileSync(__dirname + "/desktop/server.js", "utf8");
-    ok("the copy before an update is made by copyState, so it is whole or not there", /copyState\(dataDir, path\.join\(dataDir, "backups", "before-update-" \+ stamp\(\)\)\)/.test(src));
+    ok("the copy before an update is made by copyState, so it is whole or not there", /copyState\(dataDir, path\.join\(dataDir, "backups", "before-update-" \+ stamp\(\)\), \{ secrets \}\)/.test(src));
     const dest = path.join(data, "backups", "before-update-2026-05-01_00-00-00");
     const e = thrown(() => server.copyState(data, dest, { cp: failingCopy(1) }));
     ok("…a failed one leaves nothing that could push a good copy out", !!e && fs.readdirSync(path.join(data, "backups")).filter(n => /2026-05-01/.test(n)).length === 0);
@@ -116,11 +116,11 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
     const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
     // main.js's own two functions, with everything they reach for handed in.
     // Who may back up is test358's and test500's (desktop/menu-gate.js): here always yes.
-    const build = new Function("d", "let { dialog, copyState, recordBackup, log, stop, start, showPage, path, stamp, dataDir, crypt, win, server, fs } = d; let busy = false;\n" +
+    const build = new Function("d", "let { dialog, copyState, recordBackup, log, stop, start, showPage, path, stamp, dataDir, crypt, win, server, fs, recoveryKey, showRecoveryKey } = d; let busy = false;\n" +
       "const menuActionMayRun = async () => true;\n" +
       fnSrc("whileStopped") + fnSrc("backUp") + "\nreturn { backUp, setBusy: (b) => { busy = b; } };");
-    const program = ({ data, folder, cp, cancel = false }) => {
-      const seen = { errors: [], messages: [], logs: [], recorded: 0, stops: 0, starts: 0, reloads: 0 };
+    const program = ({ data, folder, cp, cancel = false, keyShown = true }) => {
+      const seen = { keyShows: 0, errors: [], messages: [], logs: [], recorded: 0, stops: 0, starts: 0, reloads: 0 };
       const dialog = {
         showOpenDialog: async () => (cancel ? { canceled: true, filePaths: [] } : { canceled: false, filePaths: [folder] }),
         showErrorBox: (title, text) => seen.errors.push(text),
@@ -128,7 +128,7 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
       };
       const p = build({ dialog, copyState: (d, dest) => server.copyState(d, dest, cp ? { cp } : {}), recordBackup: () => { seen.recorded++; }, log: (m) => seen.logs.push(m),
         stop: async () => { seen.stops++; }, start: async () => { seen.starts++; }, showPage: () => { seen.reloads++; }, path, stamp: () => "2026-11-25_12-00-00", dataDir: data, crypt: () => ({}),
-        win: {}, server: { url: "http://localhost:1/" }, fs });
+        win: {}, server: { url: "http://localhost:1/" }, fs, recoveryKey: () => ({ key: "k", shown: keyShown }), showRecoveryKey: async () => { seen.keyShows++; } });
       return { ...p, seen };
     };
     const saidBackedUp = (seen) => seen.messages.some(m => /Backed up/.test(m.message)) || seen.logs.some(l => /Backed up to/.test(l));
@@ -141,6 +141,11 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
     ok("a copy that finishes: \"Backed up.\" with the folder, a log line, and the reminder's date set", good.seen.messages.length === 1 && good.seen.messages[0].message === "Backed up." && good.seen.messages[0].detail.includes(dest) &&
       good.seen.logs.join() === "Backed up to " + dest && good.seen.recorded === 1 && good.seen.errors.length === 0 && tree(dest) === tree(path.join(data, "state")));
     ok("…with the server stopped for it and started again", good.seen.stops === 1 && good.seen.starts === 1);
+    ok("…it says another computer needs the recovery key, which isn't shown again", /recovery key/.test(good.seen.messages[0].detail) && good.seen.keyShows === 0);
+    const firstFolder = path.join(tmp, "menu-usb-first"); fs.mkdirSync(firstFolder, { recursive: true });
+    const first = program({ data, folder: firstFolder, keyShown: false });
+    await first.backUp();
+    ok("the first backup is followed by the recovery key itself", first.seen.keyShows === 1);
 
     const folder2 = path.join(tmp, "menu-usb-full");
     fs.mkdirSync(folder2, { recursive: true });

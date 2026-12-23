@@ -23,7 +23,7 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   const main = read("desktop/main.js");
   const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
   const build = new Function("d",
-    "let { dialog, shell, restoreState, resetSignIn, noteRestored, log, stop, start, showPage, dataDir, crypt, win, server, session, askWhoIsSignedIn, autoSignIn, menuGateDecision } = d; let busy = false;\n" +
+    "let { dialog, shell, restoreChecked, undoRestore, recoveryNeeded, resetSignIn, noteRestored, log, stop, start, showPage, dataDir, crypt, win, server, session, askWhoIsSignedIn, autoSignIn, menuGateDecision } = d; let busy = false;\n" +
     fnSrc("whileStopped") + fnSrc("menuActionMayRun") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
     "\nreturn { restore, resetSignInMenu, openDataFolder };");
 
@@ -38,7 +38,7 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
         showErrorBox: (t, text) => { throw new Error(text); },
       },
       shell: { openPath: () => { seen.opened++; } },
-      restoreState: server.restoreState, noteRestored: server.noteRestored,
+      restoreChecked: (d, from) => server.restoreChecked(d, from, { check: async () => "" }), undoRestore: server.undoRestore, recoveryNeeded: server.recoveryNeeded, noteRestored: server.noteRestored,
       resetSignIn: (d, c) => { seen.resets++; server.resetSignIn(d, c); },
       log: () => {}, stop: async () => {}, start: async () => {}, showPage: () => {}, dataDir: data, crypt, win: {}, server: { url: "http://localhost:1/" },
       session: { defaultSession: { clearStorageData: async () => {} } },

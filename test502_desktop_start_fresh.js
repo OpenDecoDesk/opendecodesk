@@ -199,7 +199,7 @@ const secretsOf = (data) => JSON.parse(crypt.unprotect(desktopJson(data).secrets
     ok("the sign-in screen's button is Start fresh…", />Start fresh…<\/button>/.test(admin) && !/back up and wipe\)…/.test(admin));
     ok("the docs and release notes name both choices", /\*\*Back up and keep my passwords\.\*\*/.test(docs) && /\*\*Delete everything, no backup\.\*\*/.test(docs) &&
       /Back up and keep my passwords/.test(notes) && /Delete everything, no backup/.test(notes));
-    ok("the docs say a normal backup never holds a secret", /File → Back up…\*\* never includes any secret/.test(docs));
+    ok("the docs say a backup holds the secrets only locked with the recovery key", /the backup has them only locked with your\n  \[recovery key\]/.test(docs) && /locked with the key \(AES-256-GCM/.test(docs));
   }
 
   fs.rmSync(tmp, { recursive: true, force: true });

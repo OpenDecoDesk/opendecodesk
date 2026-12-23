@@ -187,6 +187,7 @@ export async function getSelfUpdateRun(db) { return suParse_(await suReadRaw_(db
 // The restore point is taken during a run, so a database put back to it has that run in it, part-way: going on with it
 // would install the very version that was just undone.
 function runLeft_(run, now = Date.now()) {
+  if (run && run.busyUntil && Date.parse(run.busyUntil) > now) return false;   // a step is at work on it
   if (!run || !["backup", "export", "plan", "conflicts", "copy", "commit"].includes(run.phase)) return false;
   return !(now - Date.parse(run.updatedAt || 0) < (run.phase === "conflicts" ? STALE_RUN_MS : LEFT_RUN_MS));
 }

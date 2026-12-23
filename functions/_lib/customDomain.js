@@ -105,7 +105,7 @@ async function findWorkerHost_(cfg, hostname) {
 async function getWorkerDomainStatus_(cfg, hostname) {
   const { domain, route } = await findWorkerHost_(cfg, hostname);
   if (domain && domain.service && domain.service !== cfg.service && !route) {
-    return { configured: true, hostname, exists: true, status: "error", validation: "", error: `Attached to a different Worker (${domain.service}).` };
+    return { configured: true, hostname, exists: true, status: "error", validation: "", error: `Attached to a different Worker (${domain.service}). Remove it there first, or use another subdomain.` };
   }
   if (!domain && !route) return { configured: true, hostname, exists: false };
   // A Workers Custom Domain has no pending/active field of its own: once attached, Cloudflare
@@ -122,19 +122,20 @@ async function ensureWorkerDomain_(cfg, hostname) {
       steps: [route && !(current && current.service === cfg.service) ? "already served by a Worker route" : "custom domain already added"],
       status: "active", validation: "", error: "" };
   }
-  if (!current) {
-    // Refuse to take over a hostname that already has a DNS record.
-    const list = await cf_(cfg, "GET", `/zones/${cfg.zoneId}/dns_records?name=${encodeURIComponent(hostname)}`);
-    if (!list.ok) throw domainError_("Cloudflare's DNS lookup didn't work: " + cfMessage_(list));
-    const existing = list.data.result || [];
-    if (existing.length) {
-      throw domainError_(`${hostname} already has a DNS record (${existing.map(rec => rec.type + " → " + rec.content).join(", ")}). Remove it (and any Pages custom domain) in Cloudflare first — it isn't overwritten automatically.`);
-    }
+  // Never taken from another Worker, nor from whatever a DNS record points at: that would stop answering there.
+  if (current) {
+    throw domainError_(`${hostname} belongs to another Worker on this Cloudflare account${current.service ? ` ("${current.service}")` : ""}. It isn't taken from it automatically: use another subdomain, or remove it from that Worker in Cloudflare first (Workers & Pages → that Worker → Settings → Domains & Routes), then try again.`);
+  }
+  const list = await cf_(cfg, "GET", `/zones/${cfg.zoneId}/dns_records?name=${encodeURIComponent(hostname)}`);
+  if (!list.ok || !Array.isArray(list.data && list.data.result)) throw domainError_("Cloudflare's DNS lookup didn't work: " + cfMessage_(list));
+  const existing = list.data.result;
+  if (existing.length) {
+    throw domainError_(`${hostname} already has a DNS record (${existing.map(rec => rec.type + " → " + rec.content).join(", ")}). Remove it (and any Pages custom domain) in Cloudflare first — it isn't overwritten automatically.`);
   }
   const put = await cf_(cfg, "PUT", `/accounts/${cfg.accountId}/workers/domains`,
     { hostname, service: cfg.service, environment: "production", zone_id: cfg.zoneId });
   if (!put.ok) throw domainError_("Cloudflare couldn't add the custom domain: " + cfMessage_(put) + authHint_(put));
-  steps.push(current ? `custom domain moved to ${cfg.service}` : "custom domain added (DNS record and certificate are created by Cloudflare)");
+  steps.push("custom domain added (DNS record and certificate are created by Cloudflare)");
   return { configured: true, hostname, exists: true, steps, status: "active", validation: "", error: "" };
 }
 

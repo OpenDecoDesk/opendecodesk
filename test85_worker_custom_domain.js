@@ -9,7 +9,7 @@ const strip = (src) => src
   .replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "")
   .replace(/export (async function|function|const)/g, "$1");
 const dom = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/customDomain.js")) +
-  "\nreturn { ensureOrgDomain, getOrgDomainStatus, customDomainConfig };")();
+  "\nreturn { ensureOrgDomain, getOrgDomainStatus, customDomainConfig, ensureWorkerHostname };")();
 
 let dns = [], workerDomains = [], routes = [], calls = [], denyWorkers = false, denyRoutes = false;
 const ok = (result) => ({ status: 200, body: { success: true, errors: [], result } });
@@ -63,8 +63,11 @@ const ENV = { CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "ACCT", CF_ZONE_ID: "ZONE", CF
   reset(); workerDomains = [{ hostname: "rec.example.com", service: "opendecodesk-staging" }];
   const st = await dom.getOrgDomainStatus(ENV, "rec");
   console.log("status flags the mismatch:", !!(st.exists && st.status === "error" && /different Worker/.test(st.error)));
-  d = await dom.ensureOrgDomain(ENV, "rec");
-  console.log("ensure moves it to this Worker:", workerDomains[0].service === "opendecodesk" && /moved/.test(d.steps.join("|")));
+  calls = []; msg = ""; try { await dom.ensureOrgDomain(ENV, "rec"); } catch (e) { msg = e.message; }
+  console.log("it isn't taken from that Worker: refused, naming it and saying what to do:", workerDomains[0].service === "opendecodesk-staging" && !calls.some(c => c.method !== "GET") &&
+    /belongs to another Worker on this Cloudflare account \("opendecodesk-staging"\)/.test(msg) && /remove it from that Worker in Cloudflare first/.test(msg));
+  msg = ""; try { await dom.ensureWorkerHostname({ token: "t", accountId: ENV.CF_ACCOUNT_ID, zoneId: ENV.CF_ZONE_ID, service: "opendecodesk" }, "rec.example.com"); } catch (e) { msg = e.message; }
+  console.log("…nor by the domain step of a Deploy-button site:", /belongs to another Worker/.test(msg) && workerDomains[0].service === "opendecodesk-staging");
 
   console.log("\n=== Status without changing anything ===");
   reset();

@@ -537,17 +537,23 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
   }
   // Nothing has been made yet, so this is the time to find out that the address is somebody else's.
   let attached = null;
-  const checkFree = async (hosts, before) => {
+  const agreed = new Set();   // answered yes in this run: not asked again
+  const checkFree = async (hosts, before, shopHosts = false) => {
     if (!addresses || flags.skipDeploy) return;
     if (dry) { say(`   [dry run] would check that ${hosts.join(", ")} ${hosts.length === 1 ? "isn't" : "aren't"} already in use`); return; }
     if (flags.skipHostnameCheck) { say("   ⚠ Not checked (--skip-hostname-check): an address already in use would be taken over."); return; }
+    // A hostname served by a route in the file isn't attached by the deploy, so nothing of it is replaced.
+    const routed = new Set(cfg.zoneRoutes.map(z => z.host));
+    hosts = hosts.filter(h => !routed.has(h) && !agreed.has(h));
+    if (!hosts.length) return;
     const found = await takenHostnames({ api: addresses.api, lookup: addresses.lookup, worker: cfg.name, root: rootDomain, hosts });
     attached = found.attached;
-    if (found.taken.length) fail("Not going on — already in use:" + takenText(found.taken), null, before + " " + TAKEN_HINT);
     if (found.note) say(`   Cloudflare couldn't be asked which addresses are in use (${found.note}); they were looked up in DNS instead.`);
+    if (found.taken.length) fail("Not going on — already in use:" + takenText(found.taken), null, before + " " + takenHint("setup") + (shopHosts ? " " + SHOP_TAKEN : ""));
     for (const u of found.unsure) {
       say(`   ${u.host}: ${u.why}.`);
-      if (!(await yes("addressFree", `   Is ${u.host} free to use? If it has a DNS record, that is replaced.`))) fail(`Not going on with ${u.host}.`, null, before + " Use another address, or free this one in the Cloudflare dashboard first.");
+      if (!(await yes("addressFree", `   Is ${u.host} free to use, or already this site's own? If it has a DNS record, that is replaced.`))) fail(`Not going on with ${u.host}.`, null, before + " Use another address, or free this one in the Cloudflare dashboard first.");
+      agreed.add(u.host);
     }
     if (!found.unsure.length) say(`   ${hosts.join(", ")}: free, or already this site's.`);
   };
@@ -568,6 +574,19 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
       if (attached && attached.length) say(`   The site using it answers at: ${attached.slice(0, 10).join(", ")}${attached.length > 10 ? ", …" : ""}`);
       if (!(await yes("sameSite", "   Is that the site you're setting up now? (Yes goes on with its orders, users and files. For a second, separate site answer no.)")))
         fail(`The database "${cfg.databaseName}" belongs to another site.`, null, changedNothing + " " + SECOND_SITE);
+    }
+    if (!found && !ownDatabase) {
+      // No database of that name, but a Worker or file storage of this folder's names: another site's, whose Worker would
+      // be deployed over and whose files would be shared.
+      const theirs = [];
+      const w = attached && attached.length ? null : run(commands.secretList(configPath));
+      if (!w || (!w.skipped && w.ok && readSecretList(w.stdout) !== null)) theirs.push(`the Worker "${cfg.name}"` + (attached && attached.length ? ` (it answers at ${attached.slice(0, 10).join(", ")}${attached.length > 10 ? ", …" : ""})` : ""));
+      if (!noStorage && !listed.skipped) for (const b of Object.values(cfg.buckets).filter(n => parseBucketList(listed.stdout).includes(n))) theirs.push(`the file storage "${b}"`);
+      if (theirs.length) {
+        say(`   There is no database "${cfg.databaseName}" on this Cloudflare account, but these are already there: ${theirs.join(", ")}.`);
+        if (!(await yes("sameSite", "   Are they this site's own? (Yes puts this site on them. If another site uses them, answer no.)")))
+          fail("These names belong to another site.", null, changedNothing + " " + SECOND_SITE);
+      }
     }
     if (found) { databaseId = found; say("   Already exists — using it."); }
   }
@@ -621,13 +640,15 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
     else {
       const rows = q.ok ? parseD1AllRows(q.stdout) : null;
       if (rows === null) fail("Could not read the shops from the database.", q, "Stopping before the deploy: it would detach every shop hostname that isn't listed in " + configPath + ".");
-      const before = readWranglerToml(nextToml).hosts, shops = shopHostnames(rows, rootDomain);
+      const now = readWranglerToml(nextToml), before = [...now.hosts, ...now.zoneRoutes.map(z => z.host)], shops = shopHostnames(rows, rootDomain);
       const added = shops.filter(h => !before.includes(h));
+      // The shops' addresses are known only now, and they go into the file once they are known to be free. Everything the
+      // deploy will attach is looked at again: the first check was before the questions.
+      const soFar = "The database and its tables are ready, and nothing was deployed.";
+      await checkFree([...new Set([...now.hosts, ...added])], soFar, true);
       if (added.length) { nextToml = rewriteWranglerToml(nextToml, { hosts: shops }); files.write(configPath, nextToml); }
       if (shops.length) say(`   Shop hostnames: ${shops.length} listed in ${configPath}` + (added.length ? ` (added ${added.join(", ")})` : "") + ".");
-      // The shops' addresses are known only now; and an address the Worker has that isn't listed would stop working.
-      const soFar = "The database and its tables are ready, and nothing was deployed.";
-      if (added.length) await checkFree(added, soFar);
+      // An address the Worker has that isn't listed would stop working.
       const lost = attached && !flags.skipHostnameCheck ? hostnameProblems({ cfg: readWranglerToml(nextToml), attached }) : [];
       if (lost.length) fail("Not deploying — these hostnames would be dropped:\n  - " + lost.join("\n  - "), null, soFar + " Then run `npm run setup` again.");
     }
@@ -922,7 +943,7 @@ export async function takenHostnames({ api, lookup = lookupHost, worker, root, h
   } catch (e) { out.note = (e && e.message) || String(e); }
   rest = rest.filter(h => !(out.attached || []).includes(h) && !out.taken.some(t => t.host === h));
   if (!rest.length) return out;
-  if (out.attached && out.attached.length) {
+  if (out.attached) {   // a Worker that isn't there yet has no answer here: looked up instead
     try {
       const change = await api(`/accounts/${account}/workers/scripts/${encodeURIComponent(worker)}/domains/changeset?replace_state=true`, [...out.attached, ...rest].map(hostname => ({ hostname })));
       if (Array.isArray(change && change.conflicting)) replaced = change.conflicting.map(c => String((c && c.hostname) || "").toLowerCase());
@@ -935,15 +956,19 @@ export async function takenHostnames({ api, lookup = lookupHost, worker, root, h
     try {
       if (!(await lookup(h))) continue;
       if (wildcard === null) wildcard = await lookup("odd-check-" + randomBytes(6).toString("hex") + "." + root);
-      if (wildcard) out.unsure.push({ host: h, why: `every name under ${root} resolves (a wildcard DNS record), so it can't be told whether this one has a record of its own` });
+      if (!out.attached) out.unsure.push({ host: h, why: "it already has a DNS record, and Cloudflare couldn't be asked whether that is this site's own" });
+      else if (wildcard) out.unsure.push({ host: h, why: `every name under ${root} resolves (a wildcard DNS record), so it can't be told whether this one has a record of its own` });
       else out.taken.push({ host: h, why: DNS_TAKEN });
     } catch (e) { out.unsure.push({ host: h, why: "it couldn't be looked up in DNS (" + ((e && (e.code || e.message)) || e) + ")" }); }
   }
   return out;
 }
 const takenText = (list) => "\n  - " + list.map(t => `${t.host} ${t.why}.`).join("\n  - ");
-const TAKEN_HINT = "Use another address, or free this one first in the Cloudflare dashboard: delete the record under DNS → Records, or remove it from the other Worker under its Settings → Domains & Routes. " +
-  "Then run this again. To replace it on purpose, add --skip-hostname-check.";
+// npm keeps a flag for itself unless `--` comes before it.
+const SKIP_CHECK = (command) => `run \`npm run ${command} -- --skip-hostname-check\`.`;
+const takenHint = (command) => "Use another address, or free this one first in the Cloudflare dashboard: delete the record under DNS → Records, or remove it from the other Worker under its Settings → Domains & Routes. " +
+  "Then run this again. To replace it on purpose, " + SKIP_CHECK(command);
+const SHOP_TAKEN = "A shop's address comes from its subdomain, under Shops in the admin.";
 
 // Reads the Cloudflare API with the deploy's own sign-in: CLOUDFLARE_API_TOKEN when set (a build or a
 // script), else the token `wrangler login` keeps on this computer. api(path, body) → the answer's `result` (a POST with a body);
@@ -1082,15 +1107,16 @@ export async function upgrade({ print, run, files, configPath = "wrangler.toml",
       let domains;
       try { domains = await api(`/accounts/${zone.account && zone.account.id}/workers/domains?service=${encodeURIComponent(cfg.name)}`); }
       catch (e) { stop(`Could not read the Worker's Custom Domains from Cloudflare, so nothing was deployed. Cloudflare said: ${e.message || e}.`, null,
-        "Run it with --skip-hostname-check to deploy anyway, knowing a hostname the file doesn't list may be detached."); }
+        "To deploy anyway, knowing a hostname the file doesn't list may be detached: " + SKIP_CHECK("deploy")); }
       const attached = (domains || []).map(d => d && d.hostname).filter(Boolean);
       const problems = hostnameProblems({ cfg: readWranglerToml(next), want, adminHost: (cfg.vars.ADMIN_SUBDOMAIN || "admin") + "." + root, attached });
       if (problems.length) stop("Not deploying — these hostnames would be dropped:\n  - " + problems.join("\n  - "));
       const has = new Set(attached.map(h => String(h).toLowerCase())), fresh = readWranglerToml(next).hosts.filter(h => !has.has(h.toLowerCase()));
       if (fresh.length) {
         const found = await takenHostnames({ api, lookup, worker: cfg.name, root, hosts: fresh });
-        if (found.taken.length) stop("Not deploying — these addresses are already in use:" + takenText(found.taken), null, TAKEN_HINT);
-        if (found.unsure.length) print("   ⚠ Not sure these are free: " + found.unsure.map(u => `${u.host} (${u.why})`).join("; ") + ". The deploy attaches them, replacing a DNS record they may have.");
+        if (found.taken.length) stop("Not deploying — these addresses are already in use:" + takenText(found.taken), null, takenHint("deploy") + " " + SHOP_TAKEN);
+        if (found.unsure.length) stop("Not deploying — it can't be told whether these addresses are free, and the deploy would replace a DNS record they have:" + takenText(found.unsure), null,
+          "Look them up in the Cloudflare dashboard under DNS → Records. If they have no record of their own, or it may be replaced, " + SKIP_CHECK("deploy"));
       }
       print(`   Checked with Cloudflare: the sign-in sees ${root}; the Worker has ${attached.length} Custom Domain${attached.length === 1 ? "" : "s"} and every hostname is kept.`);
     }

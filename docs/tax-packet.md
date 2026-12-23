@@ -32,8 +32,10 @@ accountant decides where it actually goes:
 - Card processing fees go on line 10 (commissions and fees), and postage bought in the app goes on
   line 27a. Neither is entered as an expense, so neither is in the Expenses report.
 - Meals appear on line 24b at the 50% limit.
-- Line 1 gross receipts is sales before tax plus shipping charged. Line 2 is refunds less the
-  sales tax in them.
+- Line 1 gross receipts is sales before tax plus shipping charged. Line 2 is refunds of
+  money counted in line 1, less the sales tax in them. What was refunded for a cancelled item, or for
+  a bill paid twice, was never in line 1, so it isn't taken off again; a note under the lines says how
+  much that was.
 - Line 39 holds the stock-count corrections.
 
 ## Use tax: the "for review" list

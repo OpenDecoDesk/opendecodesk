@@ -1432,12 +1432,17 @@ remembered.
 - **Sales** — the same orders as the sales report, dated by their sale date, **with** gift-card-only
   orders: each line, shipping, rush, the discount, sales tax, and any gift card sold, which goes to the
   **gift card liability** account, never to sales. A Net 30 order is always an invoice, with its due
-  date and PO.
+  date and PO. So is an order that wasn't paid in full by its sale date: it is money owed, and only
+  what had come in by then counts as received. Each order goes in **as it stood on its sale date**. A
+  line cancelled after that is an entry of its own on the day it was cancelled (Desktop: a credit memo
+  or a cash refund), so exporting month by month and exporting the year come to the same.
 - **Payments** — every payment and refund by the day it was received (refunds negative). A gift card
   payment moves money off the gift card liability account; it isn't money in a bank. Card (Stripe)
   fees go to the card fees account with the payment, since a Stripe payout is already net of them. A
   payment recorded straight into a bank account (a check) goes to that account, not to Undeposited
-  Funds.
+  Funds. In the Desktop file a refund comes off sales, shipping income and sales tax payable, in the
+  shares it had in the order. A refund for a cancelled line, or for a bill paid twice, comes off none of
+  them, because no sale counts that money.
 - **Expenses** — by expense date, from the account they were paid from to the expense account their
   category maps to. A vendor refund is the reverse. Shipping labels go in here too, to the postage
   account, from the account each label was paid from.
@@ -1455,7 +1460,8 @@ is 1 to 100 characters, without tabs or line breaks. Saved in the `quickbooks` s
 **Importing.** **Make a backup of your company file first.**
 
 - **QuickBooks Online:** the sales file through Settings ▸ Import data (Invoices); each bank file
-  through Banking ▸ Upload, picking the matching bank account.
+  through Banking ▸ Upload, picking the matching bank account. Refunds arrive as bank lines, for you to
+  put against sales. For a line cancelled after its sale date and never paid for, enter a credit memo.
 - **QuickBooks Desktop:** File ▸ Utilities ▸ Import ▸ IIF Files. A sale is a cash sale into Undeposited
   Funds, or an invoice into Accounts Receivable; an expense is a check, or a credit card charge for a
   credit card account; a deposit moves Undeposited Funds to the bank. **Every transaction in the file

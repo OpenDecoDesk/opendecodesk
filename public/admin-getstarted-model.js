@@ -635,7 +635,7 @@
     if (taxPage) {
       const t = { ...L.salesTax, ...obj(taxPage.salesTax) };
       if (taxPage.collect === false) { t.ratePercent = 0; t.states = []; }
-      const pct = Number(t.ratePercent);
+      const pct = t.ratePercent == null || String(t.ratePercent).trim() === "" ? NaN : Number(t.ratePercent);   // nothing typed isn't 0%
       if (!Number.isFinite(pct) || pct < 0 || pct > 15) warn("tax_rate", "salesTax", "The tax rate must be between 0% and 15%.", true, "salesTax");
       if (country === "US" && t.jurisdiction && !/^[A-Za-z]{2}$/.test(String(t.jurisdiction).trim())) warn("tax_state", "salesTax", "The home state is its 2-letter code, like OH.", true, "salesTax");
       const states = (Array.isArray(t.states) ? t.states : []).map(x => ({ state: String(x.state || "").trim().toUpperCase(), ratePercent: Number(x.ratePercent) }));

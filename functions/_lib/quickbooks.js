@@ -14,15 +14,20 @@
  * Account names are the owner's mapping (settings.accounts / bankAccounts / expenseAccounts) with defaults.
  *
  * How the parts post (Desktop):
- *  - Sales: INVOICE (salesAs "invoices", and always for a Net 30 order) debits Accounts Receivable; CASH SALE debits
- *    Undeposited Funds. Lines credit Sales (QNTY negative, PRICE the rate), Shipping Income, Rush income, Sales Tax
+ *  - Sales: INVOICE (salesAs "invoices", and always for a Net 30 order or one not paid in full when it was sold) debits
+ *    Accounts Receivable; CASH SALE debits Undeposited Funds. With sales going in as receipts, what had been paid
+ *    towards an unpaid order goes in with its invoice as a PAYMENT on the sale's date. Lines credit Sales (QNTY negative, PRICE the rate), Shipping Income, Rush income, Sales Tax
  *    Payable and Gift Cards Outstanding (a gift card sold is a liability, never a sale); the discount debits Discounts
- *    Given. The transaction's amount is the sum of its parts, so it always balances.
- *  - Payments: money received on an invoiced order is a PAYMENT from Accounts Receivable to Undeposited Funds (a cash
- *    sale already put its money in Undeposited Funds, so a payment on one posts nothing more). Money recorded straight
+ *    Given. The transaction's amount is the sum of its parts, so it always balances. A line cancelled after its order
+ *    was sold is a CREDIT MEMO (or a CASH REFUND, off money already in Undeposited Funds) on the day it was cancelled.
+ *  - Payments: money received on an invoiced order, or after the day the order was sold, is a PAYMENT from Accounts
+ *    Receivable to Undeposited Funds (money received up to the day of a cash sale is in the sale already, so it posts
+ *    nothing more). Money recorded straight
  *    into a bank account (a check) posts to that account instead of Undeposited Funds, since no deposit moves it. A gift card spent on an
  *    order moves Gift Cards Outstanding to Accounts Receivable / Undeposited Funds (GENERAL JOURNAL). A refund (a
- *    negative amount) takes the money back out of Undeposited Funds (or puts it back on the gift card) against Sales.
+ *    negative amount) takes the money back out of Undeposited Funds or the bank (or puts it back on the gift card):
+ *    the part for a cancelled line, or for a bill paid twice, against where that money waits, since no sale counts it;
+ *    the rest (CASH REFUND) against Sales, Shipping Income and Sales Tax Payable, as the sale had it.
  *    A card processor's fee (Stripe, whose payouts are already net) moves from Undeposited Funds to Merchant Fees here;
  *    Venmo and cash fees go with the cash-out deposit that took them.
  *  - Expenses: CHECK from the mapped bank account (a vendor refund: DEPOSIT back into it), or CREDIT CARD / CCARD
@@ -108,8 +113,10 @@ function context_(data) {
     const c = clean_(sale && sale.customer), sh = clean_(sale && sale.shop);
     return (s.customerName === "shop" ? (sh || c) : (c || sh)) || "Customer";
   };
-  const isInvoice = (sale) => s.salesAs === "invoices" || !!(sale && sale.net30);
-  return { d, s, sales, saleById, bankName, bankType, expenseName, nameOf, isInvoice, from: d.dateFrom, to: d.dateTo };
+  // On terms, or not paid in full by the day it was sold: money owed, whatever sales go in as.
+  const owing = (sale) => !!(sale && (sale.net30 || (sale.paidCents != null && int_(sale.paidCents) < saleParts_(sale).total)));
+  const isInvoice = (sale) => s.salesAs === "invoices" || owing(sale);
+  return { d, s, sales, saleById, bankName, bankType, expenseName, nameOf, isInvoice, owing, from: d.dateFrom, to: d.dateTo };
 }
 
 // A sale's parts in cents, the total always their own sum (so a file never disagrees with itself).
@@ -138,7 +145,7 @@ function csvCell_(v) {
 const num_ = (cents) => ({ num: qbAmount_(cents) });   // an amount cell: never guarded, never quoted
 const csv_ = (header, rows) => [header.map(csvCell_).join(",")].concat(rows.map(r => r.map(csvCell_).join(","))).join("\r\n") + "\r\n";
 
-// `inv`: the invoice file (salesAs "invoices", or the Net 30 orders when sales go in as receipts) or the receipt file.
+// `inv`: the invoice file (salesAs "invoices", or the Net 30 and unpaid orders when sales go in as receipts) or the receipt file.
 function qboSalesCsv_(cx, inv, sales) {
   // The invoice import's columns (QuickBooks Online ▸ Settings ▸ Import data ▸ Invoices); a sales receipt file has the
   // same line columns under the receipt's own names.
@@ -228,11 +235,11 @@ export function buildQboCsv(data, part) {
   if (!QB_PARTS.includes(part)) throw new Error("Unknown QuickBooks part: " + part);
   const cx = context_(data);
   if (part === "sales") {
-    // Sales receipts can't be on terms: with sales going in as receipts, Net 30 orders go in a second, invoice file
-    // (odd-qbo-invoices-….csv). `filename` / `csv` are the main file; `files` every file that has rows.
+    // A sales receipt is money received: with sales going in as receipts, Net 30 orders and orders not paid in full
+    // when they were sold go in a second, invoice file (odd-qbo-invoices-….csv). `filename` / `csv` are the main file; `files` every file that has rows.
     const asInvoices = cx.s.salesAs === "invoices";
-    const main = asInvoices ? cx.sales : cx.sales.filter(x => !x.net30);
-    const termed = asInvoices ? [] : cx.sales.filter(x => x.net30);
+    const main = asInvoices ? cx.sales : cx.sales.filter(x => !cx.owing(x));
+    const termed = asInvoices ? [] : cx.sales.filter(x => cx.owing(x));
     const filename = qbFilename_("online", "sales", cx.from, cx.to);
     const csv = qboSalesCsv_(cx, asInvoices, main);
     const files = main.length ? [{ filename, csv }] : [];
@@ -287,6 +294,21 @@ function iifSales_(cx) {
     list.push({ type: inv ? "INVOICE" : "CASH SALE", date: sale.date, docnum: sale.orderId, memo,
       dueDate: inv ? (sale.dueDate || "") : "", terms: inv ? (sale.net30 ? "Net 30" : "Due on receipt") : "",
       trns: { accnt: inv ? A.ar : A.undepositedFunds, name: who, amount: p.total }, spl });
+    // Sales as receipts, this one not paid in full: what had come in by the sale's day is in no other transaction
+    // (iifPayments_ leaves payments up to that day to the sale).
+    const paid = inv && !sale.net30 && cx.s.salesAs !== "invoices" ? int_(sale.paidCents) : 0;
+    if (paid > 0) list.push({ type: "PAYMENT", date: sale.date, docnum: sale.orderId, memo: "Paid by the sale's date" + SEP_ + "order " + clean_(sale.orderId),
+      trns: { accnt: A.undepositedFunds, name: who, amount: paid }, spl: [{ accnt: A.ar, name: who, amount: -paid }] });
+  }
+  // Lines cancelled after their order was sold: the sale, or part of it, the other way round.
+  for (const c of cx.d.cancellations || []) {
+    const who = cx.nameOf(c), acct = cx.s.salesAs === "invoices" || c.net30 || c.onAccount ? A.ar : A.undepositedFunds;
+    const spl = [[A.sales, c.goodsCents, clean_(c.names) || "Cancelled"], [A.giftCardLiability, c.giftCardCents, "Gift card cancelled"], [A.shippingIncome, c.shippingCents, "Shipping"],
+      [A.rushIncome, c.rushCents, "Rush"], [A.discounts, -int_(c.discountCents), "Discount"], [A.salesTaxPayable, c.taxCents, "Sales tax"]]
+      .map(([accnt, amount, memo]) => ({ accnt, name: who, amount: int_(amount), memo })).filter(x => x.amount);
+    if (!spl.length) continue;
+    list.push({ type: acct === A.ar ? "CREDIT MEMO" : "CASH REFUND", date: c.date, docnum: c.orderId, memo: "Cancelled" + SEP_ + "order " + clean_(c.orderId),
+      trns: { accnt: acct, name: who, amount: -spl.reduce((t, x) => t + x.amount, 0) }, spl });
   }
   return list;
 }
@@ -298,7 +320,7 @@ function iifPayments_(cx) {
     if (!amt) continue;
     const sale = cx.saleById.get(String(p.orderId));
     // An order not in this export: its own flags when the row carries them, else the settings.
-    const inv = sale ? cx.isInvoice(sale) : (cx.s.salesAs === "invoices" || !!p.net30);
+    const inv = cx.s.salesAs === "invoices" || !!p.net30 || !!(sale && sale.net30) || (p.afterSale === undefined ? !!sale && cx.isInvoice(sale) : !!p.afterSale);
     const who = sale ? cx.nameOf(sale) : (clean_(cx.s.customerName === "shop" ? (p.shop || p.customer) : (p.customer || p.shop)) || "Customer");
     const memo = [p.giftCard ? "Gift card" : (amt < 0 ? "Refund" : "Payment"), "order " + clean_(p.orderId), clean_(p.method), clean_(p.reference)].filter(Boolean).join(SEP_);
     const docnum = p.reference && !p.giftCard ? p.reference : "PAY" + p.id;
@@ -328,8 +350,19 @@ function iifPayments_(cx) {
           trns: { accnt: moneyAcct, name: "", amount: amt }, spl: [{ accnt: A.undepositedFunds, name: who, amount: -amt }] });
       }
       // (Otherwise a cash sale already put this money in Undeposited Funds.)
+    } else if (p.back) {
+      // A refund: the money goes back out (or back on the card), against what it was.
+      const b = p.back, from = p.giftCard ? A.giftCardLiability : moneyAcct;
+      const allOwed = cx.s.salesAs === "invoices" || !!p.net30 || !!(sale && sale.net30);
+      const held = allOwed ? 0 : int_(b.heldCents), owed = int_(b.owedCents) + (allOwed ? int_(b.heldCents) : 0);
+      // Money no sale counts: off where it waits. Out of Undeposited Funds into Undeposited Funds is no entry at all.
+      const waiting = [{ accnt: A.undepositedFunds, name: who, amount: from === A.undepositedFunds ? 0 : held }, { accnt: A.ar, name: who, amount: owed }].filter(x => x.amount);
+      const counted = [{ accnt: A.sales, name: who, amount: int_(b.goodsCents) }, { accnt: A.shippingIncome, name: who, amount: int_(b.shippingCents), memo: "Shipping" },
+        { accnt: A.salesTaxPayable, name: who, amount: int_(b.taxCents), memo: "Sales tax" }, { accnt: A.giftCardLiability, name: who, amount: int_(b.giftCardCents), memo: "Gift card" }].filter(x => x.amount);
+      for (const spl of [waiting, counted]) if (spl.length) list.push({ type: spl === counted && !p.giftCard ? "CASH REFUND" : "GENERAL JOURNAL", date: p.date, docnum, memo,
+        trns: { accnt: from, name: who, amount: -spl.reduce((t, x) => t + x.amount, 0) }, spl });
     } else {
-      // A refund: the money goes back out (or back on the card) and comes off Sales.
+      // The same, from data that doesn't say what the money was: all of it comes off Sales.
       list.push({ type: "GENERAL JOURNAL", date: p.date, docnum, memo,
         trns: { accnt: p.giftCard ? A.giftCardLiability : moneyAcct, name: who, amount: amt },
         spl: [{ accnt: A.sales, name: who, amount: -amt }] });

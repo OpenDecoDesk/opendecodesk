@@ -3367,6 +3367,8 @@ function globalSettingsProblem_(){
   document.querySelectorAll("#gFeatures input, #gFeatures select").forEach(e => { e.style.outline = ""; });
   const c = window._gSettingsCtx || {};
   const problems = [], flagged = [];
+  // An empty rate (or one the box couldn't read as a number) must not save as 0%: new orders would charge no tax.
+  if ($("gTaxRate") && val("gTaxRate") === "") { problems.push("Sales tax needs a rate (type 0 if you don't collect sales tax)"); flagged.push("gTaxRate"); }
   const need = (what, missing, bad) => { if (missing.length || bad.length) problems.push(`${what} needs ${[missing.length ? missing.map(m => m[1]).join(", ") : "", ...bad.map(b => b[1])].filter(Boolean).join("; ")}`); flagged.push(...missing.map(m => m[0]), ...bad.map(b => b[0])); };
   if (ticked("shipping")) {
     // Switching Shipping on needs it all; while it stays on (a new install starts that way) only what's typed is checked.
@@ -26463,7 +26465,9 @@ function taxPacketHtml_(data, sections, opts){
   // own figures (by the date ordered) are the fallback for a server without that total.
   const rev = (data.revenue || {}).total || {};
   const line1 = rev.grossReceipts != null ? num(rev.grossReceipts) : num(num(ret.total.grossSales) + num(ret.total.shipping));
-  const line2 = num(num(taxTotals.refunded) - num(taxTotals.taxRefunded));
+  // Only money that is in line 1: what was refunded for a cancelled line (or a bill paid twice) was never counted there.
+  const line2 = taxTotals.returned != null ? num(taxTotals.returned) : num(num(taxTotals.refunded) - num(taxTotals.taxRefunded));
+  const refundedNotInSales = Math.max(0, num(num(taxTotals.refunded) - num(taxTotals.taxRefunded) - line2));
   const saleDateWord = (data.revenue && data.revenue.saleDate) === "placed" ? "the date it was ordered" : "the date it shipped";
   const otherIncome = books.income || [];
   const incomeOn = (re) => sum(otherIncome.filter(i => re.test(String(i.type))), i => i.amount);
@@ -26611,9 +26615,10 @@ function taxPacketHtml_(data, sections, opts){
         ["1", (rev.grossReceipts != null ? `Gross receipts: goods, shipping and rush fees sold in the period, less discounts and sales tax, each order counted on ${saleDateWord} ${proposed}`
           : `Gross receipts: sales before tax ${$(ret.total.grossSales)} + shipping charged ${$(ret.total.shipping)} ${proposed}`), $(line1)],
         ...(services ? [["1", `Services income (entered under Accounts & money) ${proposed}`, $(services)]] : []),
-        ["2", `Returns and allowances: refunds less the sales tax in them ${proposed}`, $(line2)],
+        ["2", `Returns and allowances: refunds of money counted in line 1, less the sales tax in them ${proposed}`, $(line2)],
         ["6", "Other business income", $(line6)],
       ], { right: [2] })}
+      ${refundedNotInSales ? `<p class="note">${$(refundedNotInSales)} more was refunded for cancelled items or payments made twice. Line 1 never counted that money, so it isn't taken off again on line 2.</p>` : ""}
       ${interest ? `<p class="note">Interest earned (goes on Schedule B, not Schedule C): ${$(interest)}.</p>` : ""}
       <h3>By month (by the date ordered)</h3>
       <p class="note">This table is laid out like the sales tax return, which counts each order on the date it was ordered, so its total can differ from line 1 when orders ship in a later period.</p>
@@ -26915,7 +26920,7 @@ async function renderBooks(app){
     document.getElementById("expFrom").value = b.dataset.from; document.getElementById("expTo").value = b.dataset.to; });
   const COLUMNS = {
     summary: [["month","Month"],["grossSales","Gross sales (incl. tax)"],["taxCollected","Sales tax collected"],["taxRefunded","Sales tax refunded"],
-      ["netSales","Net sales (excl. tax)"],["exemptSales","Exempt sales"],["shippingIncome","Shipping charged"],["rushFeeIncome","Rush fees charged"],["refunds","Refunds & lost disputes"],
+      ["netSales","Net sales (excl. tax)"],["exemptSales","Exempt sales"],["shippingIncome","Shipping charged"],["rushFeeIncome","Rush fees charged"],["refunds","Refunds & lost disputes"],["salesReturned","…of sales counted here (excl. tax)"],
       ["cardReceipts","Card receipts (Stripe)"],["otherReceipts","Other receipts"],["stripeFees","Stripe fees"],["postage","Postage (labels)"],
       ["cogs","Cost of goods sold"],["cogsBlanks","…blanks used on orders"],["cogsFinished","…finished stock sold"],["purchases","Blank purchases"],
       ["writeoffs","Write-offs"],["writeoffsTesting","…used for testing / shop use"],["writeoffsDamagedLost","…damaged or lost"],["writeoffsOther","…other"],

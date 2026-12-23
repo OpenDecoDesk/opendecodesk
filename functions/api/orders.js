@@ -953,7 +953,10 @@ function checkCosting_(b) {
 // Sales tax: rate 0–15%, the home state, inside or on top of prices. `country` is the Region's (the one being saved
 // with it, on Global settings).
 function salesTaxInput_(b, country) {
-  const pct = Number(b && b.ratePercent);
+  // Nothing typed is not 0%: Number(null) and Number("") are 0, and every new order would stop charging tax.
+  const typed = b && b.ratePercent;
+  if (typed == null || String(typed).trim() === "") return { error: "Type the sales tax rate, or 0 if you don't collect sales tax." };
+  const pct = Number(typed);
   if (!Number.isFinite(pct) || pct < 0 || pct > 15) return { error: "The tax rate must be between 0% and 15%." };
   // The home state's 2-letter code; blank = not set (then nothing counts as out of state).
   // Outside the US (Region → country OTHER) it's the home region as free text ("Ontario"),
@@ -3430,6 +3433,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       exemptSales: Math.round(rows.filter(r => r.exempt).reduce((a, r) => a + r.netSales * 100, 0)) / 100,
       refunded: Math.round(refunds.reduce((a, r) => a + r.refunded * 100, 0)) / 100,
       taxRefunded: Math.round(refunds.reduce((a, r) => a + r.taxRefunded * 100, 0)) / 100,
+      // What of the money given back had been counted as sales, less its tax: not a cancelled line's, which is in no total here.
+      returned: Math.round(refunds.reduce((a, r) => a + r.returned * 100, 0)) / 100,
     };
     // Tax owed for the period: collected on sales, less tax returned with
     // refunds, plus use tax on untaxed purchases.

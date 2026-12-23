@@ -23,12 +23,13 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   const main = read("desktop/main.js");
   const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
   const build = new Function("d",
-    "let { dialog, shell, restoreChecked, undoRestore, recoveryNeeded, resetSignIn, noteRestored, log, stop, start, showPage, dataDir, crypt, win, server, session, askWhoIsSignedIn, autoSignIn, menuGateDecision } = d; let busy = false;\n" +
+    "let { dialog, shell, restoreChecked, undoRestore, recoveryNeeded, recoveryKey, adoptSecrets, resetSignIn, noteRestored, log, stop, start, showPage, dataDir, crypt, win, server, session, askWhoIsSignedIn, autoSignIn, menuGateDecision } = d; let busy = false;\n" +
     fnSrc("whileStopped") + fnSrc("menuActionMayRun") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
     "\nreturn { restore, resetSignInMenu, openDataFolder };");
 
   // The program on `data`, with the real restore, note, reset and No login required; the server says `state.who`
   // (null: nobody signed in in the window). Every dialog says yes; Restore picks `state.backup`.
+  const mark = require("crypto").createHmac("sha256", "p").update("odd-admin-password-v1").digest("hex").slice(0, 16);   // the restored Admins' passwords
   const program = (data, state, crypt = () => ({})) => {
     const seen = { refused: [], opened: 0, resets: 0 };
     return { seen, ...build({
@@ -38,7 +39,7 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
         showErrorBox: (t, text) => { throw new Error(text); },
       },
       shell: { openPath: () => { seen.opened++; } },
-      restoreChecked: (d, from) => server.restoreChecked(d, from, { check: async () => "" }), undoRestore: server.undoRestore, recoveryNeeded: server.recoveryNeeded, noteRestored: server.noteRestored,
+      restoreChecked: (d, from, c) => server.restoreChecked(d, from, { ...c, check: async (dir, seen) => { seen.marks = [mark]; return ""; } }), undoRestore: server.undoRestore, recoveryNeeded: server.recoveryNeeded, recoveryKey: server.recoveryKey, adoptSecrets: server.adoptSecrets, noteRestored: server.noteRestored,
       resetSignIn: (d, c) => { seen.resets++; server.resetSignIn(d, c); },
       log: () => {}, stop: async () => {}, start: async () => {}, showPage: () => {}, dataDir: data, crypt, win: {}, server: { url: "http://localhost:1/" },
       session: { defaultSession: { clearStorageData: async () => {} } },
@@ -57,12 +58,13 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   // Start fresh, keeping the passwords (main.js startFreshKeepingPasswords_): a whole backup, then the wipe.
   state.backup = server.copyState(data, path.join(data, "backups", server.WIPE_BACKUP_PREFIX + "2026-12-06_10-00-00"));
   server.wipeData(data, { keepPasswords: true });
-  ok("(Start fresh kept the passwords' secrets and the before-wipe backup)", cfgOf(data).secrets.PASSWORD_PEPPER === "pp" && fs.existsSync(path.join(state.backup, "d1/db.sqlite")));
+  ok("(Start fresh kept the passwords' secrets and the before-wipe backup)", cfgOf(data).secrets.EARLIER_SECRETS[0].PASSWORD_PEPPER === "pp" && fs.existsSync(path.join(state.backup, "d1/db.sqlite")));
   server.setAutoSignIn(data, { email: "Newcomer@Example.test", password: "a new password" });
   ok("a new account with No login required: on", JSON.stringify(server.autoSignIn(data)) === JSON.stringify({ email: "newcomer@example.test", password: "a new password" }));
   let p = program(data, state);
   await p.openDataFolder();
   ok("…and the menu items run without a sign-in, as on any single-user install", p.seen.opened === 1 && p.seen.refused.length === 0);
+  write(path.join(data, "state/d1/db.sqlite"), "the new program's data");
   await p.restore();
   ok("File → Restore the before-wipe backup still runs (single-user)", fs.readFileSync(path.join(data, "state/d1/db.sqlite"), "utf8") === "the shop's data" && cfgOf(data).restored === true);
   ok("…and ends No login required: the email and the kept password are gone", server.autoSignIn(data) === null && !("autoSignInEmail" in cfgOf(data)) && !("AUTO_SIGNIN_PASSWORD" in cfgOf(data).secrets));

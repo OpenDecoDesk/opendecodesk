@@ -147,7 +147,7 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
     // Who may restore is test358's and test500's (desktop/menu-gate.js): here always yes, and the note for the next
     // start's audit entry (and the mark that ends the first-run setup) is counted.
     const build = new Function("d", "let { dialog, restoreChecked, undoRestore, log, stop, start, showPage, dataDir, win, server, noteRestored } = d; let busy = false;\n" +
-      "const menuActionMayRun = async () => true, crypt = () => ({}), recoveryNeeded = () => 'none';\n" +
+      "const menuActionMayRun = async () => true, crypt = () => ({}), recoveryNeeded = () => 'none', recoveryKey = () => null;\n" +
       fnSrc("whileStopped") + fnSrc("restore") + "\nreturn { restore };");
     const s = setUp();
     const seen = { errors: [], starts: 0, stops: 0, notes: 0 };

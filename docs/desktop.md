@@ -345,26 +345,32 @@ Before anything is moved, the program checks the copy: that the database is the 
 up, that it opens and has no errors, and that it isn't from a newer version of the program (update
 this one first). If something is wrong, it says what, and nothing is changed. If the program then
 can't start on the restored data, it puts your data back as it was, says so, and keeps the copy it
-couldn't use as `backups/failed-restore-…`.
+couldn't use as `backups/failed-restore-…`. If the computer goes off part-way, the program puts your
+data back the next time it opens, and says so.
 
 ### The recovery key
 
 Your passwords are protected with secrets that only this computer can read. To open a backup on
 **another computer** (a new one, or after this one is lost), you need your **recovery key**: 25
-letters and digits, the same for every backup this program makes.
+letters and digits, the same for every backup until the program gets another key.
 
 - The program shows it after your first backup, and any time from **File → Recovery key…** (an Admin
   must be signed in, as for a backup): save it as a PDF, print it, or copy it into a password manager.
 - On the other computer, choose **File → Restore a backup…**. It asks for the key, and you then sign in
   with your usual password. Vendor logins come back too. The Shippo key, the mailbox and No login
   required don't: set them again in Global settings.
-- The key you typed is that program's recovery key from then on. A backup it made earlier still opens
-  with the key it had at the time.
+- The key you typed is that program's recovery key from then on. The backups it made earlier still
+  open on that computer without a key. On another computer they need the key it had until then: the
+  restore window shows it, so write it down.
+- **New key…**, in the same window as the key, makes another one, for when somebody has the key who
+  shouldn't. Backups made from then on need the new key. The ones already made keep the old one, so
+  whoever has that key and one of those backups can still open it.
 - **Keep the key apart from the backups.** Without it, nobody can sign in to a backup on another
   computer, and we can't get it back for you. Anyone who has a backup, the key and a password can sign
   in to its data.
 - **Backups made before the program had a recovery key** open only on the computer they were made on.
   Make a new one.
+- If `recovery.json` in a backup is damaged, the program refuses that backup and says what you can do.
 
 Each backup carries those secrets in `recovery.json`, locked with the key (AES-256-GCM, with the key
 stretched by scrypt). The rest of a backup is not encrypted: anyone who has it can read the orders and
@@ -424,8 +430,9 @@ either mode. It offers two choices, and **Cancel** does nothing:
   saved supplier logins are encrypted with): they stay in `desktop.json`, encrypted with the
   computer's keychain as before, and the backup has them only locked with your
   [recovery key](#the-recovery-key). So **File → Restore a backup…** of that backup on this computer
-  signs in with the passwords it had. After **Delete everything** or **Reset sign-in**, which replace
-  those secrets, or on another computer, it asks for the recovery key. On this computer the backup
+  signs in with the passwords it had. The new, empty program gets secrets and a recovery key of its
+  own, so its new Admin can't open what was here before. After **Delete everything**, or on another
+  computer, the backup needs the recovery key the program had when it was made. On this computer it
   is as good as the old program: anyone who can use your computer account and knows an old
   password can restore it and sign in. Keep it as safe as the computer.
 - **Delete everything, no backup.** It asks again, with a box to tick, because it can't be undone.

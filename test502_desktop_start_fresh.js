@@ -55,9 +55,12 @@ const secretsOf = (data) => JSON.parse(crypt.unprotect(desktopJson(data).secrets
     const cfg = desktopJson(data), kept = secretsOf(data);
     ok("the data and the other copies are removed; Start fresh's backups and the log stay", !fs.existsSync(path.join(data, "state")) &&
       fs.readdirSync(path.join(data, "backups")).join() === "before-wipe-2026-11-03_00-00-00" && fs.existsSync(path.join(data, "logs/opendecodesk.log")));
-    ok("desktop.json keeps only the port and the secrets the passwords and the database depend on", Object.keys(cfg).sort().join() === "port,secretsProtected" &&
-      Object.keys(kept).sort().join() === "PASSWORD_PEPPER,PROXY_ADMIN_PASSPHRASE,SIGNING_SECRET,VENDOR_CREDENTIALS_KEY" &&
-      kept.PASSWORD_PEPPER === PEPPER && kept.PROXY_ADMIN_PASSPHRASE === PASSPHRASE && kept.VENDOR_CREDENTIALS_KEY === VENDOR);
+    const earlier = (kept.EARLIER_SECRETS || [])[0] || {};
+    ok("desktop.json keeps only the port, and the secrets the old passwords and database depend on as earlier ones", Object.keys(cfg).sort().join() === "port,secretsProtected" && kept.EARLIER_SECRETS.length === 1 &&
+      Object.keys(earlier).sort().join() === "PASSWORD_PEPPER,PROXY_ADMIN_PASSPHRASE,SIGNING_SECRET,VENDOR_CREDENTIALS_KEY" &&
+      earlier.PASSWORD_PEPPER === PEPPER && earlier.PROXY_ADMIN_PASSPHRASE === PASSPHRASE && earlier.VENDOR_CREDENTIALS_KEY === VENDOR);
+    ok("…the new program's own are new, so its Admin's key opens nothing of what was here", Object.keys(kept).sort().join() === "EARLIER_SECRETS,PASSWORD_PEPPER,PROXY_ADMIN_PASSPHRASE,RECOVERY_KEY,SIGNING_SECRET,VENDOR_CREDENTIALS_KEY" &&
+      ![PEPPER, PASSPHRASE, VENDOR, SIGNING].some(v => [kept.PASSWORD_PEPPER, kept.PROXY_ADMIN_PASSPHRASE, kept.VENDOR_CREDENTIALS_KEY, kept.SIGNING_SECRET].includes(v)) && !("EARLIER_SECRETS" in server.withoutMailbox_(kept)));
     ok("…so the Shippo key, the mailbox and its password, No login required and the restore mark are gone", !("smtp" in cfg) && !("autoSignInEmail" in cfg) && !("restored" in cfg) &&
       !("SHIPPO_API_KEY" in kept) && !("SMTP_PASSWORD" in kept) && !("AUTO_SIGNIN_PASSWORD" in kept) && server.autoSignIn(data, crypt) === null);
     ok("…the secrets still encrypted, never in plain text", !anySecretIn(fs.readFileSync(path.join(data, "desktop.json"), "utf8")));
@@ -124,7 +127,7 @@ const secretsOf = (data) => JSON.parse(crypt.unprotect(desktopJson(data).secrets
       fs.readFileSync(path.join(dest, "files/images/a.png"), "utf8") === "a picture");
     ok("…the backup holds no secret", !fs.existsSync(path.join(dest, "desktop.json")) && !anySecretIn(allText(dest)));
     ok("…then the data is wiped, the passwords' secrets kept, the window's sign-in forgotten and the program started again", !fs.existsSync(path.join(data, "state")) &&
-      secretsOf(data).PASSWORD_PEPPER === PEPPER && !("SMTP_PASSWORD" in secretsOf(data)) && p.seen.cleared === 1 && p.seen.starts === 1);
+      secretsOf(data).EARLIER_SECRETS[0].PASSWORD_PEPPER === PEPPER && !("SMTP_PASSWORD" in secretsOf(data)) && p.seen.cleared === 1 && p.seen.starts === 1);
     ok("…and the last message says where the backup is", p.seen.messages[p.seen.messages.length - 1].message === "The program has started fresh." && p.seen.messages[p.seen.messages.length - 1].detail.includes(dest));
   }
   {
@@ -175,9 +178,14 @@ const secretsOf = (data) => JSON.parse(crypt.unprotect(desktopJson(data).secrets
     await migrate(empty, readSources(__dirname));
     const keep = dataFolder();
     server.wipeData(keep, { keepPasswords: true, ...crypt });
-    const keptCfg = desktopJson(keep), kept = secretsOf(keep);
-    ok("after Keep my passwords the next start is a first start: the setup passphrase is offered on the empty database", await server.firstRunKeyFor(empty, keptCfg, kept) === PASSPHRASE);
-    server.noteRestored(keep);
+    const keptCfg = desktopJson(keep), first = secretsOf(keep);
+    ok("after Keep my passwords the next start is a first start: a new setup passphrase is offered on the empty database", await server.firstRunKeyFor(empty, keptCfg, first) === first.PROXY_ADMIN_PASSPHRASE && first.PROXY_ADMIN_PASSPHRASE !== PASSPHRASE);
+    // A before-wipe backup of a program that had no recovery key yet: whose it is shows in its Admins' passwords.
+    write(path.join(keep, "state/d1/db.sqlite"), "the new program's data");
+    const put = await server.restoreChecked(keep, path.join(keep, "backups/before-wipe-2026-11-03_00-00-00"), { ...crypt, check: async (dir, seen) => { seen.marks = [JSON.parse(owner().password).mark]; return ""; } });
+    server.adoptSecrets(keep, put.earlier, put.aside, crypt);
+    server.noteRestored(keep, crypt);
+    const kept = secretsOf(keep);
     const restoredCfg = desktopJson(keep);
     ok("restoring the before-wipe backup on this computer: the old Admin signs in with the old password", await auth.verifyUserPassword(envFor(kept), owner(), "the old admin password") &&
       !(await auth.verifyUserPassword(envFor(kept), owner(), "a wrong password")));

@@ -95,7 +95,7 @@
         </div>
         <div id="qbFiles"></div>
         <div class="cust-note" id="qbHowTo"></div>
-        <div class="cust-note"><strong>Make a backup of your company file first.</strong> An import can't be undone in one step: export each range of dates once.</div>
+        <div class="cust-note"><strong>Make a backup of your company file first.</strong> An import can't be undone in one step: export each range of dates once. If you imported files made by web version 2026.12.16.01 or earlier, read &ldquo;Files exported before this version&rdquo; in the operations guide first: payments on orders that weren't paid in full could be counted twice.</div>
 
         <h3 class="admin-h3">Account mapping</h3>
         <div class="cust-note">The QuickBooks account each kind of money goes to. Type each name exactly as it is in your QuickBooks chart of accounts (a sub-account as <span class="mono">Parent:Child</span>).${canEdit ? "" : " You can see the mapping; changing it needs Edit on QuickBooks export."}</div>

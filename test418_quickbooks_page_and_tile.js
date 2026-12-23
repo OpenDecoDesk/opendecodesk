@@ -187,6 +187,8 @@ const TODAY = "2026-12-15";
   ok("…with how to import into QuickBooks Online (Import data ▸ Invoices; Banking ▸ Upload transactions, one file per bank account)",
     /^QuickBooks Online: sales — Settings ▸ Import data ▸ Invoices/.test(text(id("qbHowTo"))) && /Banking ▸ Upload transactions, one file per bank account, each into the account it is named for\./.test(text(id("qbHowTo"))));
   ok("“Make a backup of your company file first.” is always shown", /Make a backup of your company file first\. An import can't be undone in one step: export each range of dates once\./.test(text(page())));
+  ok("…and what to read before importing after files from the version that counted unpaid orders as paid", /If you imported files made by web version 2026\.12\.16\.01 or earlier, read “Files exported before this version” in the operations guide first/.test(text(page())) &&
+    /\*\*Files exported before this version\.\*\*/.test(require("fs").readFileSync(__dirname + "/docs/operations.md", "utf8")));
   ok("“What to export”: Sales, Payments, Expenses, Deposits, all ticked",
     same(qa("[data-qb-part]").map(c => c.dataset.qbPart + "=" + text(c.closest("label")) + "=" + c.checked), ["sales=Sales=true", "payments=Payments=true", "expenses=Expenses=true", "deposits=Deposits=true"]));
   ok("…each saying what it holds when pointed at (gift cards sold go to the liability, never to sales)",

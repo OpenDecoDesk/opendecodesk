@@ -61,7 +61,8 @@ const NAMES = ["getBlankStockCoverage", "markBlanksInStock", "useBlanksFromStock
   ok("…and the sizes of those", rowsOf(/FROM blank_sizes WHERE blankId IN/) <= 24);
   const plans = w.log.filter(l => /product_blank_links l |FROM blanks |FROM blank_sizes|FROM order_items oi/.test(l.sql)).map(l => V.planOf(d1, l.sql, l.params));
   ok("no read walks a whole table of links, blanks, sizes, orders or lines", plans.length >= 5 && plans.flat().every(p => !/^SCAN (l|bl|blanks|blank_sizes|oi|o)\b/.test(p)));
-  ok("it takes no more statements than before", w.log.filter(l => !/LIMIT 0/.test(l.sql)).length <= 6);
+  // (Two more than it was: supplier and restock orders, for what is promised to orders waiting for the rest.)
+  ok("it takes no more statements than it needs", w.log.filter(l => !/LIMIT 0/.test(l.sql)).length <= 8);
 
   console.log("=== Use blanks from stock ===");
   const r = await L.useBlanksFromStock(d1, waiting);

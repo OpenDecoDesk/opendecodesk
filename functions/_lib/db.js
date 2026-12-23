@@ -12376,15 +12376,13 @@ function reorderShortfall_(row) {
 const RESTOCK_ON_ORDER_DAYS = 45;
 async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
   const since = new Date(nowMs - RESTOCK_ON_ORDER_DAYS * 86400000).toISOString();
-  const orders = [];
-  try {
-    const { results } = await db.prepare("SELECT * FROM supplier_orders WHERE status='placed' AND environment <> 'test' AND COALESCE(placedAt, createdAt) >= ?").bind(since).all();
-    for (const o of results) if (!o.cancelledAt && Number(o.id) !== Number(besides)) orders.push({ at: o.placedAt || o.createdAt, po: o.poNumber || "", itemIds: tryParse_(o.itemIdsJson, []) || [], lines: (tryParse_(o.linesJson, []) || []).map(l => ({ ...l, qty: Number(l.restockQty) || 0, signed: true })) });
-  } catch (e) { /* no supplier_orders table yet */ }
-  try {
-    const { results } = await db.prepare("SELECT * FROM blank_restock_orders WHERE voidedAt IS NULL AND createdAt >= ?").bind(since).all();
-    for (const o of results) orders.push({ at: o.createdAt, lines: tryParse_(o.linesJson, []) || [] });
-  } catch (e) { /* no blank_restock_orders table yet */ }
+  const read = (sql) => db.prepare(sql).bind(since).all().then(r => r.results, (e) => { if (/no such table/i.test(String(e && e.message))) return []; throw e; });
+  const [placed, byHand] = await Promise.all([
+    read("SELECT * FROM supplier_orders WHERE status='placed' AND environment <> 'test' AND COALESCE(placedAt, createdAt) >= ?"),
+    read("SELECT * FROM blank_restock_orders WHERE voidedAt IS NULL AND createdAt >= ?"),
+  ]);
+  const orders = placed.filter(o => !o.cancelledAt && Number(o.id) !== Number(besides)).map(o => ({ at: o.placedAt || o.createdAt, po: o.poNumber || "", itemIds: tryParse_(o.itemIdsJson, []) || [],
+    lines: (tryParse_(o.linesJson, []) || []).map(l => ({ ...l, qty: Number(l.restockQty) || 0, signed: true })) })).concat(byHand.map(o => ({ at: o.createdAt, lines: tryParse_(o.linesJson, []) || [] })));
   const out = new Map();
   if (!orders.length) return out;
   const { results: bought } = await db.prepare(
@@ -12434,8 +12432,8 @@ async function orderedBlanks_(db, where, binds) {
 // Blanks on the shelf that are somebody's: set aside for orders whose blanks are in (getBlankReservations), and what an
 // order takes from the shelf beside the pieces bought for it (below 0 in restockOnOrder_). Same keys as getBlankReservations.
 async function blanksSpokenFor_(db, opts = {}) {
-  const held = await getBlankReservations(db, opts);
-  for (const [k, n] of await restockOnOrder_(db)) if (n < 0) { const at = k.split("\u0001").join("|"); held[at] = (held[at] || 0) - n; }
+  const [held, coming] = await Promise.all([getBlankReservations(db, opts), restockOnOrder_(db)]);
+  for (const [k, n] of coming) if (n < 0) { const at = k.split("\u0001").join("|"); held[at] = (held[at] || 0) - n; }
   return held;
 }
 // Lines cancelled (or their whole order voided) with blanks on order: the pieces keep coming, for nobody in particular, so
@@ -16607,7 +16605,7 @@ export async function cancelLineItemWithReason(db, itemId, reason, at = null) {
 export async function cancelLinesWithReason(db, itemIds, reason, at = null, after = null) {
   const now = at || new Date().toISOString(), ids = [...new Set(itemIds.map(Number))];
   const out = new Map(ids.map(id => [id, { lateCancel: false, changed: false }]));
-  const { results } = await db.prepare("SELECT i.id, i.orderId, o.blankOrderedAt FROM order_items i LEFT JOIN orders o ON o.orderId = i.orderId WHERE i.id IN (SELECT value FROM json_each(?))")
+  const { results } = await db.prepare("SELECT i.id, i.orderId, o.blankOrderedAt, i.blankOrderedAt AS ordered, i.blankReceivedAt AS received FROM order_items i LEFT JOIN orders o ON o.orderId = i.orderId WHERE i.id IN (SELECT value FROM json_each(?))")
     .bind(JSON.stringify(ids)).all();
   const lines = new Map(results.map(l => [Number(l.id), l])), stmts = [], takes = [];
   for (const id of ids) {
@@ -16627,7 +16625,8 @@ export async function cancelLinesWithReason(db, itemIds, reason, at = null, afte
   const cancelled = takes.filter(([, i]) => (done[i].results || []).length).map(([line]) => line);
   if (!cancelled.length) return out;
   await returnFinishedStock_(db, [...new Set(cancelled.map(l => l.orderId))], cancelled.map(l => Number(l.id)), at);   // pieces already pulled from stock go back (0060)
-  await freeOrderedBlanks_(db, "oi.id IN (SELECT value FROM json_each(?))", [JSON.stringify(cancelled.map(l => Number(l.id)))], "cancelled");
+  const coming = cancelled.filter(l => l.ordered && !l.received).map(l => Number(l.id));
+  if (coming.length) await freeOrderedBlanks_(db, "oi.id IN (SELECT value FROM json_each(?))", [JSON.stringify(coming)], "cancelled");
   for (const l of cancelled) out.set(Number(l.id), { lateCancel: !!l.blankOrderedAt, changed: true, orderId: l.orderId });
   return out;
 }

@@ -307,7 +307,8 @@ export async function onRequestPost(context){
       return jsonResponse({status:"error", message:"The site couldn't note that a label is being bought, so none was bought. Try again in a moment."}, 503);
     }
 
-    let txn, http = 200;
+    let http = 200;
+    let txn;
     try{
       // Buying the label: plain fetch, no time limit. Cut off after Shippo had bought it, the label would be paid
       // for and never recorded here (claimLabelPurchase above keeps a second click from buying another).

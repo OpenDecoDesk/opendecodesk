@@ -390,6 +390,12 @@ function fakeWorld() {
     ok("…and an update can be started again, from the beginning", again.id !== "r9" && again.phase === "backup");
     await put("conflicts", { conflicts: ["c.js"], pending: [] });
     ok("one waiting for an answer about changed files waits for hours, not minutes", S.runView(await saved(), OLD, T0 + 60 * MIN).phase === "conflicts" && S.runView(await saved(), OLD, T0 + 7 * 60 * MIN).phase === "cancelled");
+    await put("copy", { busyUntil: new Date(T0 + 40 * MIN).toISOString() });
+    ok("…and one with a step at work on it isn't left, however long that takes", S.runView(await saved(), OLD, T0 + 30 * MIN).phase === "copy" && S.runView(await saved(), OLD, T0 + 41 * MIN).phase === "cancelled");
+    await put("copy", { changes: [{ path: "a", sha: "s1", mode: "100644" }], bookmark: "b" });
+    let during = null; const one = at(14 * MIN); one.fetch = async () => { during = during || await saved(); throw new Error("no answer"); };
+    await S.stepSelfUpdate(env, { id: "r9" }, one).catch(() => {});
+    ok("a step that begins counts as the last thing done, so one that dies part-way is waited for from then", !!during && during.updatedAt === new Date(T0 + 14 * MIN).toISOString(), during);
     await put("deploying");
     ok("one that was committed is Cloudflare's to finish, however long ago", S.runView(await saved(), OLD, T0 + 60 * MIN).phase === "deploying");
   }
@@ -466,6 +472,7 @@ function fakeWorld() {
   ok("a run that was left: it says so, and the update can be started again", /left part-way/.test(P.doc.getElementById("suLeft").textContent) && /Nothing in your copy changed/.test(P.doc.getElementById("suLeft").textContent) && P.doc.getElementById("suStart") && !P.doc.getElementById("suKeepGoing"));
   P = page(() => ({ body: { status: "ok", selfUpdate: runAt("cancelled", { left: "commit" }) } }));
   await P.load();
+  ok("…with how to go back, as its commit may be there; not when nothing in the copy changed", /If you need to go back/.test(P.doc.getElementById("selfUpdateBox").innerHTML));
   ok("…left at the commit: it says to look at the copy first", /look at the latest commit/.test(P.doc.getElementById("suLeft").textContent));
 
   console.log("=== Docs ===");

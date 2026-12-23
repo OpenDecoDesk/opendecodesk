@@ -516,15 +516,29 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     // An address the Worker doesn't have yet may be somebody else's: a deploy from a script would take it without asking.
     deploys = st.deployed; cf.records = ["club.myshop.com"];
     u = await up();
-    ok("a new shop's address that already has a DNS record stops the deploy, naming it", u.error instanceof S.SetupError && /already in use/.test(u.error.message) && /club\.myshop\.com already has a DNS record/.test(u.error.message) && st.deployed === deploys);
-    ok("…with the flag npm passes on, and where a shop's address is changed", /npm run deploy -- --skip-hostname-check/.test(u.error.hint || u.error.message) && /comes from its subdomain, under Shops/.test(u.error.hint || u.error.message));
+    ok("an address in the file that already has somebody else's DNS record stops the deploy, naming it", u.error instanceof S.SetupError && /already in use/.test(u.error.message) && /club\.myshop\.com already has a DNS record/.test(u.error.message) && st.deployed === deploys);
+    ok("…with the flag npm passes on, that a deleted record answers for a while, and that its line can go", /npm run deploy -- --skip-hostname-check/.test(u.error.message) && /wait five/.test(u.error.message) && /a line to take out of/.test(u.error.message));
     cf.records = []; cf.others = [{ hostname: "club.myshop.com", service: "my-website" }];
     u = await up();
     ok("…and so does one that belongs to another Worker", u.error instanceof S.SetupError && /club\.myshop\.com belongs to another Worker on this account, "my-website"/.test(u.error.message) && st.deployed === deploys);
     cf.others = []; cf.domains = ["admin.myshop.com"]; cf.records = ["club.myshop.com"];
     const one = await S.takenHostnames({ api, lookup: async () => { throw new Error("not asked"); }, worker: "opendecodesk", root: "myshop.com", hosts: ["admin.myshop.com", "club.myshop.com"] });
     ok("where the Worker already has addresses, Cloudflare's own list of what would be replaced is used", one.taken.map(t => t.host).join() === "club.myshop.com" && !one.unsure.length && one.attached.join() === "admin.myshop.com");
-    cf.domains = []; cf.records = [];
+    // A new shop whose address is somebody else's: the site is still updated, without that address.
+    cf.domains = ["club.myshop.com"]; cf.records = ["pine.myshop.com"]; addShop("pine-1", "pine"); deploys = st.deployed;
+    const beforePine = fs.readFileSync(p, "utf8");
+    u = await up({ check: true });
+    ok("a new shop whose address has a DNS record: --check says it would be left out", !u.error && u.result.check && /Left out/.test(u.text) && fs.readFileSync(p, "utf8") === beforePine);
+    u = await up();
+    ok("…the deploy goes on without that address, and says so at the time and at the end", !u.error && st.deployed === deploys + 1 && u.result.leftOut.join() === "pine.myshop.com" && !/pine/.test(st.tomlAtDeploy) && !/pine/.test(fs.readFileSync(p, "utf8")) &&
+      /Left out, because[^]*pine\.myshop\.com already has a DNS record/.test(u.text) && /Done\.[^]*Left out: pine\.myshop\.com/.test(u.text));
+    cf.records = []; cf.others = [{ hostname: "pine.myshop.com", service: "my-website" }]; addShop("oak-1", "oak");
+    u = await up();
+    ok("…another new shop is added all the same, and one another Worker has is left out too", !u.error && /oak\.myshop\.com/.test(st.tomlAtDeploy) && !/pine/.test(st.tomlAtDeploy) && /belongs to another Worker on this account, "my-website"/.test(u.text));
+    cf.others = []; cf.domains.push("oak.myshop.com");
+    u = await up();
+    ok("…once the address is free, the next deploy adds it", !u.error && /pine\.myshop\.com/.test(st.tomlAtDeploy) && !u.result.leftOut.length);
+    cf.domains = [];
     u = await up();
     ok("running it again changes nothing in the file", !u.error && fs.readFileSync(p, "utf8") === st.tomlAtDeploy);
     deploys = st.deployed;
@@ -601,6 +615,26 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     r = await go({ answers: { ...second, moveDomain: "y" }, state: first.st, config: copy("moved.toml"), addresses: inUse });
     const lostFile = copy("lost.toml"); r = await go({ answers: { ...second, sameSite: "y" }, state: first.st, config: lostFile, addresses: inUse });
     ok("an address the site has now and the new file doesn't list stops it before the deploy", r.error instanceof S.SetupError && /admin\.myshop\.com is a Custom Domain of the Worker/.test(r.error.message) && first.st.deployed === 2);
+
+    // A site already running: its shops, and which database is its own.
+    const p3 = copy("own.toml"), own = await go({ answers: BASE, config: p3, addresses: account() }), own3 = fs.readFileSync(p3, "utf8");
+    own.st.db._raw.exec("INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('pine-1', 'pine', 'Pine', 't', 't'), ('oak-1', 'oak', 'Oak', 't', 't')");
+    const mine = (over) => account({ domains: [{ hostname: "admin.myshop.com", service: "opendecodesk" }], ...over });
+    r = await go({ answers: BASE, state: own.st, config: p3, addresses: mine({ dns: ["pine.myshop.com"] }) });
+    ok("run again with a shop's address in use: that shop is left out, said so, and the site is deployed with the others", !r.error && own.st.deployed === 2 && /Left out, because[^]*pine\.myshop\.com/.test(r.io.text()) &&
+      /oak\.myshop\.com/.test(fs.readFileSync(p3, "utf8")) && !/pine/.test(fs.readFileSync(p3, "utf8")));
+    r = await go({ answers: BASE, state: own.st, config: p3, addresses: mine({ wildcard: true, domains: ["admin", "oak"].map(h => ({ hostname: h + ".myshop.com", service: "opendecodesk" })) }) });
+    ok("…and one it can't tell about, answered with Enter, is left out too", !r.error && r.io.asked.some(q => q.id === "addressFree" && /pine/.test(q.question || "")) && !/pine/.test(fs.readFileSync(p3, "utf8")));
+    fs.writeFileSync(p3, own3.replace('database_name = "opendecodesk-db"', 'database_name = "renamed-db"'));
+    r = await go({ answers: BASE, state: own.st, config: p3, addresses: mine() });
+    ok("the site's database is known by its id: another name in the file doesn't make a new one", !r.error && own.st.dbs.length === 1 && fs.readFileSync(p3, "utf8").includes(own.st.dbs[0].uuid));
+    fs.writeFileSync(p3, own3.replace(own.st.dbs[0].uuid, "99999999-9999-4999-8999-999999999999").replace('database_name = "opendecodesk-db"', 'database_name = "renamed-db"'));
+    const kept = fs.readFileSync(p3, "utf8"), deployedThen = own.st.deployed;
+    r = await go({ answers: BASE, state: own.st, config: p3, addresses: mine() });
+    ok("an id this account doesn't have stops it: never a new, empty database in its place", r.error instanceof S.SetupError && /isn't on the Cloudflare account/.test(r.error.message) && own.st.dbs.length === 1 && own.st.deployed === deployedThen && fs.readFileSync(p3, "utf8") === kept);
+    fs.writeFileSync(p3, own3);
+    r = await go({ answers: { ...BASE, addressFree: "y" }, state: own.st, config: p3, addresses: mine({ down: true }) });
+    ok("when Cloudflare can't say which addresses the Worker has, that is said before the deploy", !r.error && /couldn't be asked which hostnames the Worker has now/.test(r.io.text()));
   }
 
   console.log("\n=== npm run deploy as Cloudflare's build runs it (a Deploy-button site) ===");

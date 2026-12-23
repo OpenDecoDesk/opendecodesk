@@ -101,11 +101,14 @@ expected, not confirmed):
 - *The bucket listing fails for another reason* (several Cloudflare accounts on one login, a
   token without R2 permission, no connection) — step 1 stops with "Could not list your R2
   buckets" and `wrangler`'s own lines above the hint.
-- *An address is already in use* (the admin's or a shop's name has a DNS record, or belongs to
-  another Worker) — setup stops before it makes anything and says which. Use another address, or
-  free that one in the dashboard and run again. `--skip-hostname-check` goes on and **replaces**
+- *An address is already in use* (it has a DNS record, or belongs to another Worker) — for the
+  admin's address, setup stops before it makes anything and says so. Use another address, or free
+  that one in the dashboard, wait five minutes and run again. A shop's address is left out instead,
+  and the rest of the site is set up. `--skip-hostname-check` goes on and **replaces**
   the record, so whatever answers there now stops. If Cloudflare can't be asked, the names are
   looked up in DNS; when that can't tell, setup asks you.
+- *The database named in `wrangler.toml` isn't on this account* — setup stops: you are probably
+  signed in to another Cloudflare account. It never puts a new, empty database in its place.
 - *The account already has an OpenDecoDesk database* — setup asks whether that is the site you
   are setting up. Yes goes on with its orders and users (a run that stopped part-way, or a lost
   `wrangler.toml`). No stops with nothing changed: see

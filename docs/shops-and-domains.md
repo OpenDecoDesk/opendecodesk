@@ -37,8 +37,11 @@ routes = [
 
 With `custom_domain = true`, Cloudflare creates the DNS record and the certificate for that
 hostname when the Worker is deployed. If the hostname **already has a DNS record**, or belongs to
-another Worker, `npm run setup` and `npm run deploy` stop and say so: delete the old record in the
-Cloudflare dashboard first. (A bare `wrangler deploy` from a script replaces it without asking.)
+another Worker, `npm run setup` and `npm run deploy` don't take it over. A shop's hostname is left
+out: everything else is deployed, and the shop doesn't answer there until you change its subdomain,
+or delete the old record in the Cloudflare dashboard, wait five minutes and run `npm run deploy`
+again. For the admin's hostname they stop. (A bare `wrangler deploy` from a script replaces the
+record without asking.)
 
 ## Adding a shop
 
@@ -140,7 +143,8 @@ and refuses to deploy when one of them isn't listed in `wrangler.toml` (the depl
 when a shop or the admin isn't listed, or when the sign-in can't see your domain's zone (usually the
 wrong Cloudflare account). It names each hostname and says what to do. `npm run deploy -- --check`
 does the same checks and also lists the database migrations still to run, changing nothing — run it
-before a deploy you're unsure of. `--skip-hostname-check` deploys without asking Cloudflare.
+before a deploy you're unsure of. `--skip-hostname-check` deploys without asking Cloudflare, and
+takes over any hostname in the file that something else uses.
 
 **Hostnames that already have their own DNS records** (a site that was served some other way before it
 moved to this Worker) can stay **zone routes** instead of custom domains — no DNS change, no gap while

@@ -29,9 +29,9 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   const ipcLine = (ch) => { const i = main.indexOf('ipcMain.handle("' + ch + '"'), j = main.indexOf("\n", i); if (i < 0) throw new Error("main.js has no " + ch); return main.slice(i, j + 1); };
   const build = new Function("d",
     "const recoveryNeeded = () => 'none', undoRestore = () => false, recoveryKey = () => null; let { dialog, shell, copyState, restoreChecked, resetSignIn, noteRestored, recordBackup, wipeData, log, stop, start, showPage, path, stamp, dataDir, crypt, win, server, session, " +
-    "askWhoIsSignedIn, autoSignIn, menuGateDecision, isOurs, WIPE_BACKUP_PREFIX } = d; let busy = false;\n" +
+    "askWhoIsSignedIn, autoSignIn, menuGateDecision, isOurs, WIPE_BACKUP_PREFIX } = d; let busy = false; const postToServer = async () => ({ status: 200 });\n" +
     "const handlers = {}; const ipcMain = { handle: (ch, f) => { handlers[ch] = f; } };\n" +
-    fnSrc("whileStopped") + fnSrc("menuActionMayRun") + fnSrc("backUp") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
+    fnSrc("whileStopped") + fnSrc("noLoginStillGood_") + fnSrc("menuActionMayRun") + fnSrc("backUp") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
     main.match(/^const START_FRESH_KEEP = .*$/m)[0] + "\n" + fnSrc("backUpAndWipe") + fnSrc("startFreshKeepingPasswords_") + fnSrc("startFreshDeletingEverything_") +
     ipcLine("odd:back-up") + ipcLine("odd:backup-and-wipe") +
     "\nreturn { backUp, restore, resetSignInMenu, openDataFolder, backUpAndWipe, handlers };");
@@ -96,7 +96,7 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   for (const [name, r] of Object.entries(await runAll({ askFails: true }))) ok(name + ", the server couldn't be asked: refused", !r.ran && untouched(r) && /Couldn't check who is signed in/.test(r.seen.warnings[0].message));
 
   console.log("\n=== No login required on (single-user) ===");
-  for (const [name, r] of Object.entries(await runAll({ single: true, who: null }))) ok(name + ": just runs, without asking who is signed in", r.ran && r.seen.asked === 0 && r.seen.warnings.length === 0);
+  for (const [name, r] of Object.entries(await runAll({ single: true, who: null }))) ok(name + ": just runs, whoever is signed in", r.ran && r.seen.warnings.length === 0);
   const asked = (await runAll({ single: true, who: me("staff") }));
   ok("…whoever is signed in in the window", Object.values(asked).every((r) => r.ran));
   const single = program({ single: true });

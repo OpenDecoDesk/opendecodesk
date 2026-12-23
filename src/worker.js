@@ -139,6 +139,12 @@ export function apiHeaders_(res, method = "GET") {
 
 export async function handleRequest(request, env, ctx) {
   const url = new URL(request.url);
+  if (isDesktopEdition(env)) {
+    // The desktop program answers its own window only, by the name the request was really sent to: a header can make the
+    // address above say localhost when a web page reached this computer under a name of its own (hostConfig.js classifyHost).
+    const host = request.headers && request.headers.get("Host");
+    if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) return text("Not found", 404);
+  }
   if (isDesktopEdition(env) && env.DB) {
     try { await desktopReady(env); }
     catch (e) { console.error("Desktop start-up step failed:", e); return text("The database isn't ready. Close the program and open it again.", 503); }

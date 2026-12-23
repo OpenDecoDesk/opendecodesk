@@ -20,7 +20,7 @@ if (app.isPackaged && DEBUG_SWITCHES.some((s) => app.commandLine.hasSwitch(s))) 
 }
 const path = require("path");
 const { menuGateDecision } = require("./menu-gate.js");
-const { startServer, copyState, restoreChecked, undoRestore, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
+const { startServer, copyState, restoreChecked, undoRestore, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, resetSignIn, noteRestored, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, stamp, IMAGES_HOST, desktopCsp } = require("./server.js");
 const { showKey, recoveryPage } = require("./recovery.js");
 const { Mailer, cleanSmtpSettings, cleanPdf } = require("./mailer.js");
 const { createLog } = require("./log.js");
@@ -262,13 +262,13 @@ async function backUp() {
 // save, print or copy (recovery.js). The same rule as Back up: with a backup, it opens everything.
 async function recoveryKeyMenu() { if (await menuActionMayRun()) await showRecoveryKey(); }
 async function showRecoveryKey() {
-  const rk = recoveryKey(dataDir, crypt());
+  let rk = recoveryKey(dataDir, crypt());
   if (!rk) { await dialog.showMessageBox(win, { type: "warning", message: "There is no recovery key yet.", detail: "The program couldn't read its saved secrets. Close it, open it again, and try once more." }); return; }
   let note = "";
   for (;;) {
-    const r = await dialog.showMessageBox(win, { type: "info", buttons: ["Save as PDF…", "Print…", "Copy", "Done"], defaultId: 0, cancelId: 3, noLink: true,
+    const r = await dialog.showMessageBox(win, { type: "info", buttons: ["Save as PDF…", "Print…", "Copy", "Done", "New key…"], defaultId: 0, cancelId: 3, noLink: true,
       message: "Your recovery key\n\n" + showKey(rk.key),
-      detail: (note ? note + "\n\n" : "") + "You need it to open a backup on another computer: restore the backup there, type this key, and sign in with your usual password. The same key opens every backup this program makes.\n\nKeep it apart from the backups. If this computer is lost and you don't have the key, nobody can sign in to a backup." });
+      detail: (note ? note + "\n\n" : "") + "You need it to open a backup on another computer: restore the backup there, type this key, and sign in with your usual password. The same key opens every backup this program makes, until you make a new key or restore a backup that has its own.\n\nKeep it apart from the backups. If this computer is lost and you don't have the key, nobody can sign in to a backup." });
     try {
       if (r.response === 0) {
         const to = await dialog.showSaveDialog(win, { title: "Save the recovery key", buttonLabel: "Save", defaultPath: path.join(app.getPath("documents"), "OpenDecoDesk recovery key.pdf"), filters: [{ name: "PDF", extensions: ["pdf"] }] });
@@ -280,6 +280,16 @@ async function showRecoveryKey() {
         note = problem || "Sent to the printer.";
         if (problem) continue;
       } else if (r.response === 2) { clipboard.writeText(showKey(rk.key)); note = "Copied. Paste it somewhere safe, such as a password manager."; }
+      else if (r.response === 4) {
+        const sure = await dialog.showMessageBox(win, { type: "warning", buttons: ["Make a new key", "Cancel"], defaultId: 1, cancelId: 1, noLink: true, message: "Make a new recovery key?",
+          detail: "For when somebody has the key who shouldn't. Backups made from now on need the new key.\n\nThe ones already made still need this key on another computer, so keep it as long as you keep them:\n" + showKey(rk.key) + "\n\nWhoever has this key and one of those backups can still open it. Delete the ones you don't need." });
+        if (sure.response !== 0) continue;
+        changeRecoveryKey(dataDir, crypt());
+        rk = recoveryKey(dataDir, crypt());
+        log("A new recovery key was made.");
+        note = "This is the new key. Save it or print it now, and make a new backup.";
+        continue;
+      }
       noteRecoveryKeyShown(dataDir, crypt());
       if (r.response === 3) return;
     } catch (e) { log("Recovery key: " + ((e && e.message) || e)); note = "That didn't work: " + String((e && e.message) || e); }
@@ -339,24 +349,33 @@ async function restore() {
   if (!(await menuActionMayRun())) return;
   const r = await dialog.showOpenDialog(win, { title: "Restore which backup?", buttonLabel: "Restore", properties: ["openDirectory"] });
   if (r.canceled || !r.filePaths[0]) return;
-  // A backup from another computer: its passwords need the key it was sealed with.
+  // A backup from another computer: its passwords need the key it was sealed with. (One made here under secrets this
+  // program had before opens with those: restoreChecked finds them.)
   const needs = recoveryNeeded(dataDir, r.filePaths[0], crypt());
   const opened = needs === "key" ? await askRecoveryKey(r.filePaths[0]) : null;
   if (needs === "key" && !opened) return;
+  const mine = recoveryKey(dataDir, crypt());
   const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Restore", "Cancel"], defaultId: 1, cancelId: 1,
     message: "Replace everything with this backup?",
     detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made." + (needs === "same" || (opened && opened.key) ? ""
       : " If no Admin in the backup can sign in on this computer (a backup from another computer, or one made before Reset sign-in or Start fresh → Delete everything), the only way back in is Start fresh on the sign-in screen.")
-      + (opened && opened.key ? "\n\nThe key you typed is this program's recovery key from now on. Backups made here before still open with the key it had until now." : "") });
+      + (opened && opened.key ? "\n\nThe key you typed is this program's recovery key from now on. Backups made here before still open on this computer." + (mine && mine.key !== opened.key
+        ? " On another computer they need the key this program had until now, so write it down if you haven't:\n" + showKey(mine.key) : "") : "") });
   if (ok.response !== 0) return;
   let put = null;
   await whileStopped(async () => {
-    put = await restoreChecked(dataDir, r.filePaths[0]);
-    if (opened && opened.key) adoptSecrets(dataDir, opened, put.aside, crypt());
-    // Written in the restored database's audit log at the start just after this (server.js recordDesktopEvents), and
-    // from now on the program never offers the first-run setup passphrase (server.js firstRunKey). No login required
-    // ends here too: the restored data's own Admins sign in, so the menu gate asks for one again (menu-gate.js).
-    noteRestored(dataDir, crypt());
+    put = await restoreChecked(dataDir, r.filePaths[0], crypt());
+    try {
+      const theirs = opened && opened.key ? opened : put.earlier;
+      if (theirs) adoptSecrets(dataDir, theirs, put.aside, crypt());
+      // Written in the restored database's audit log at the start just after this (server.js recordDesktopEvents), and
+      // from now on the program never offers the first-run setup passphrase (server.js firstRunKey). No login required
+      // ends here too: the restored data's own Admins sign in, so the menu gate asks for one again (menu-gate.js).
+      noteRestored(dataDir, crypt());
+    } catch (e) {   // the restored data without its secrets is no use to anybody, and open to a first set-up
+      undoRestore(dataDir, put); put = null;
+      throw new Error("The backup was not restored: its sign-in secrets couldn't be saved (" + String((e && e.message) || e).slice(0, 300) + "). Your data is back as it was.");
+    }
   }, null, { undo: () => undoRestore(dataDir, put) });
 }
 
@@ -581,7 +600,7 @@ async function backUpAndWipe() {
   const choice = await dialog.showMessageBox(win, { type: "warning", buttons: ["Back up and keep my passwords", "Delete everything, no backup", "Cancel"],
     defaultId: START_FRESH_CANCEL, cancelId: START_FRESH_CANCEL, noLink: true,
     message: "Start fresh?",
-    detail: "Back up and keep my passwords: a complete backup is made — orders, books, stock, pictures and files — in the backups folder inside the program's data folder. Then the data, every user, the saved Shippo key and mailbox, and the other copies in the data folder are removed. The secrets your passwords are made with stay on this computer (the backup has them locked with your recovery key), so restoring that backup here (File → Restore a backup…) signs in with the passwords it had. Anyone who can use this computer account and has that backup can do the same, so keep it as safe as the computer.\n\nDelete everything, no backup: everything is removed — the data, every backup in the data folder, every user, password and saved secret. It can't be undone. Backups you saved elsewhere then need your recovery key (File → Recovery key…), so save it first.\n\nEither way the program then starts as new, and you set up your account again." });
+    detail: "Back up and keep my passwords: a complete backup is made — orders, books, stock, pictures and files — in the backups folder inside the program's data folder. Then the data, every user, the saved Shippo key and mailbox, and the other copies in the data folder are removed. The secrets your passwords are made with stay on this computer (the backup has them locked with your recovery key; the program gets a new key), so restoring that backup here (File → Restore a backup…) signs in with the passwords it had. Anyone who can use this computer account and has that backup can do the same, so keep it as safe as the computer.\n\nDelete everything, no backup: everything is removed — the data, every backup in the data folder, every user, password and saved secret. It can't be undone. Backups you saved elsewhere then need your recovery key (File → Recovery key…), so save it first.\n\nEither way the program then starts as new, and you set up your account again." });
   if (choice.response === START_FRESH_KEEP) return startFreshKeepingPasswords_();
   if (choice.response === START_FRESH_DELETE) return startFreshDeletingEverything_();
   return { ok: false };
@@ -597,7 +616,7 @@ async function startFreshKeepingPasswords_() {
   });
   if (!done) return { ok: false };
   log("Started fresh: backed up to " + (made || "(nothing to back up)") + " and wiped the data, keeping the passwords' secrets.");
-  await dialog.showMessageBox(win, { message: "The program has started fresh.", detail: (made ? "The backup is in the program's data folder, at\n" + made + "\n\nFile → Restore a backup… of it on this computer signs in with the passwords it had, as long as you don't choose Delete everything or Reset sign-in first (then it needs your recovery key: File → Recovery key…). Copy it somewhere other than this computer if you want to keep it.\n\n" : "There was nothing to back up yet.\n\n") + "Set up your account to begin." });
+  await dialog.showMessageBox(win, { message: "The program has started fresh.", detail: (made ? "The backup is in the program's data folder, at\n" + made + "\n\nFile → Restore a backup… of it on this computer signs in with the passwords it had, as long as you don't choose Delete everything first. On another computer it needs the recovery key the program had until now; the program has a new one from here on. Copy it somewhere other than this computer if you want to keep it.\n\n" : "There was nothing to back up yet.\n\n") + "Set up your account to begin." });
   return { ok: true };
 }
 async function startFreshDeletingEverything_() {
@@ -738,6 +757,7 @@ app.whenReady().then(async () => {
   buildMenu();
   createWindow();
   startTrackingChecks();
+  if (server.putBack) dialog.showMessageBox(win, { type: "warning", message: "The last restore didn't finish.", detail: "The program was closed or stopped part-way through it. Your data is back as it was before the restore. To try again, choose File → Restore a backup…" });
 });
 
 app.on("window-all-closed", () => app.quit());

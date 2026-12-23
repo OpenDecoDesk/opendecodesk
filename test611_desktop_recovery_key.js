@@ -59,7 +59,7 @@ const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Pro
   ok("a backup has the secrets, sealed", !!R.open(JSON.parse(json), rk.key) && !json.includes(rk.key));
   ok("on its own computer it needs no key; on another it does", server.recoveryNeeded(one.dir, backup, one.crypt) === "same" && server.recoveryNeeded(two.dir, backup, two.crypt) === "key");
   ok("a wrong key, or half a key, says so", /doesn't open this backup/.test(server.openWithKey(backup, R.newRecoveryKey()).message) && /25 letters/.test(server.openWithKey(backup, "abc").message));
-  const restoreOn = async (c, from, opened) => { const put = await server.restoreChecked(c.dir, from); if (opened) server.adoptSecrets(c.dir, opened, put.aside, c.crypt); server.noteRestored(c.dir, c.crypt); return put; };
+  const restoreOn = async (c, from, opened) => { const put = await server.restoreChecked(c.dir, from, c.crypt), theirs = opened || put.earlier; if (theirs) server.adoptSecrets(c.dir, theirs, put.aside, c.crypt); server.noteRestored(c.dir, c.crypt); return put; };
   const opened = server.openWithKey(backup, R.showKey(rk.key).toLowerCase());
   const twoKey = server.recoveryKey(two.dir, two.crypt).key, put = await restoreOn(two, backup, opened);
   ok("the sealed file isn't copied into the data", !fs.existsSync(path.join(two.dir, "state", R.RECOVERY_FILE)));
@@ -71,15 +71,33 @@ const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Pro
     ok("…and the program doesn't offer a first set-up over the restored data", (await s.firstRunKey()) === null && (await s.lockedOutAfterRestore()) === false);
   } finally { await s.stop(); }
   ok("the same key goes on being the key there", server.recoveryKey(two.dir, two.crypt).key === rk.key && server.recoveryKey(two.dir, two.crypt).shown === true && twoKey !== rk.key);
-  ok("what was there before opens with it too", !!server.openWithKey(put.aside, rk.key).secrets && server.recoveryNeeded(two.dir, put.aside, two.crypt) === "key");
-  await restoreOn(two, put.aside, server.openWithKey(put.aside, rk.key));
+  ok("what was there before is sealed with that computer's own key, and needs none there", !!server.openWithKey(put.aside, twoKey).secrets && !!server.openWithKey(put.aside, rk.key).message && server.recoveryNeeded(two.dir, put.aside, two.crypt) === "same");
+  const back = await restoreOn(two, put.aside);
   s = await startOn(two);
   try { ok("…so that can be gone back to, with its own password", (await signIn(s, "new@example.com", "another password 22")).status === 200); }
   finally { await s.stop(); }
+  ok("…and its own recovery key again", server.recoveryKey(two.dir, two.crypt).key === twoKey);
+  // A copy the other computer's data was kept in, as an older program left it: no recovery.json, whose it is shows in its Admins' passwords.
+  fs.rmSync(path.join(back.aside, R.RECOVERY_FILE));
+  await restoreOn(two, back.aside);
+  bindings = null; s = await startOn(two);
+  try {
+    ok("a copy with no sealed secrets, made here under earlier ones, signs in too", (await signIn(s, "pat@example.com", "the usual password 1")).status === 200);
+    bindings = await s.mf.getBindings("app");
+  } finally { await s.stop(); }
+  ok("the Worker never gets the earlier secrets", !("EARLIER_SECRETS" in bindings) && !JSON.stringify(Object.values(bindings).filter(v => typeof v === "string")).includes(twoKey));
+  // The power goes while a restore is changing places: the next start puts everything back.
+  const held = fs.readFileSync(path.join(two.dir, "desktop.json"), "utf8"), cutOff = await server.restoreChecked(two.dir, backup, two.crypt);
+  fs.renameSync(path.join(two.dir, "state"), path.join(two.dir, "state.restoring"));
+  s = await startOn(two);
+  try { ok("cut off between the two moves: the next start is on the data there was, and says so", s.putBack === true && !s.migrations.isNew && (await signIn(s, "pat@example.com", "the usual password 1")).status === 200); }
+  finally { await s.stop(); }
+  ok("…with nothing left of it", !fs.existsSync(cutOff.aside) && !fs.existsSync(path.join(two.dir, "state.restoring")) && !fs.existsSync(path.join(two.dir, "restore-unfinished.json")) && JSON.parse(held).secretsProtected.length > 0);
   const old = path.join(tmp, "old"); fs.cpSync(backup, old, { recursive: true }); fs.rmSync(path.join(old, R.RECOVERY_FILE));
   ok("a backup from before there was a key: none is asked for", server.recoveryNeeded(two.dir, old, two.crypt) === "none");
   server.wipeData(one.dir, { keepPasswords: true, ...one.crypt });
-  ok("Start fresh keeping the passwords keeps the key", server.recoveryKey(one.dir, one.crypt).key === rk.key && server.recoveryKey(one.dir, one.crypt).shown === true);
+  ok("Start fresh keeping the passwords: the program gets a key of its own, and the backups made before still need none here", server.recoveryKey(one.dir, one.crypt).key !== rk.key && server.recoveryKey(one.dir, one.crypt).shown === false &&
+    server.recoveryNeeded(one.dir, backup, one.crypt) === "same");
 
   console.log("\n=== C. A damaged backup ===");
   const inD1 = (dir) => fs.readdirSync(path.join(dir, "d1"), { recursive: true }).map(f => path.join(dir, "d1", String(f))).filter(f => fs.statSync(f).isFile());

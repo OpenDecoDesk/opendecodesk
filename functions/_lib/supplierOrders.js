@@ -34,26 +34,26 @@ export async function supplierConnection(env, id, log = {}) {
 // Which waiting order lines a supplier order takes care of. `rows` = Blanks to order's rows (getBlanksToOrder), `lines` =
 // the order's (blankId, color, size, qty, restockQty), `want` = the line ids it was placed for. A line counts only when all
 // its pieces are covered by what was ordered, the free stock on hand and what is already on its way, longest waiting first;
-// one that isn't stays on Blanks to order. → { itemIds, short: how many of `want` stay, restock: Map of line key → pieces
-// ordered beyond the lines covered (only where one was left out) }.
+// one that isn't stays on Blanks to order. → { itemIds, short: how many of `want` stay, spareOf(line): the pieces it buys
+// beyond the lines covered (below 0: what they take from the shelf or from pieces already on their way) }.
 export function supplierOrderCovers(rows, lines, want) {
   const keyOf = (x) => x.blankId + "\u0001" + (x.color || "") + "\u0001" + (x.size || "");
-  const rowAt = new Map(rows.map(r => [keyOf(r), r])), itemIds = [], restock = new Map();
+  const rowAt = new Map(rows.map(r => [keyOf(r), r])), itemIds = [], usedOf = new Map();
   let short = 0;
   for (const l of lines) {
     const r = rowAt.get(keyOf(l));
     if (!r) continue;
     const free = Math.max(0, (Number(r.onHand) || 0) - (Number(r.reserved) || 0));
-    const have = l.qty + free + Math.max(0, Number(r.restockOnOrder) || 0);
-    let used = 0, out = 0;
+    const have = l.qty + Math.max(0, free + (Number(r.restockOnOrder) || 0));
+    let used = 0;
     (r.items || []).forEach((id, i) => {
       if (!want.has(id)) return;
       const n = Number((r.itemQtys || [])[i]) || 0;
-      if (used + n <= have) { used += n; itemIds.push(id); } else out++;
+      if (used + n <= have) { used += n; itemIds.push(id); } else short++;
     });
-    if (out) { short += out; restock.set(keyOf(l), Math.min(l.qty, Math.max(0, have - free - Math.max(0, Number(r.restockOnOrder) || 0) - Math.max(0, used - free)))); }
+    usedOf.set(keyOf(l), used);
   }
-  return { itemIds, short, restock };
+  return { itemIds, short, spareOf: (l) => l.qty - (usedOf.get(keyOf(l)) || 0) };
 }
 
 // The ship methods offered for a supplier (its override list, else UPS Ground only).

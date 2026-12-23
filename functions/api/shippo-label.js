@@ -38,7 +38,7 @@ import { classifyHost }  from "../_lib/hostConfig.js";
 import { getCatalogData } from "../_lib/catalogCache.js";
 import { requireAdmin }  from "../_lib/adminAuth.js";
 import { jsonResponse, featureOffResponse, fetchWithTimeout }  from "../_lib/http.js";
-import { getOrderForShipping, recordShippingLabel, getShipFromAddress, getOrderLabel, setShippingLabelUrl, getCategoryPackMap, claimLabelPurchase, releaseLabelPurchase } from "../_lib/db.js";
+import { getOrderForShipping, recordShippingLabel, getShipFromAddress, getOrderLabel, setShippingLabelUrl, getCategoryPackMap, claimLabelPurchase, releaseLabelPurchase, noteLabelUnclear, labelUnclearAt, clearLabelUnclear } from "../_lib/db.js";
 import { selectBox } from "../_lib/boxSize.js";
 
 // Fallback box used when selectBox() returns null (order doesn't match a
@@ -284,8 +284,8 @@ export async function onRequestPost(context){
     // A label already bought for this order (a retry after a lost answer, a second tab, another admin) isn't
     // bought — and paid for — again unless the admin confirms they want another one (replaceExisting).
     if(body.replaceExisting !== true){
-      let existing;
-      try{ existing = await getOrderLabel(env.DB, orderId); }
+      let existing, unclear;
+      try{ existing = await getOrderLabel(env.DB, orderId); unclear = existing ? "" : await labelUnclearAt(env.DB, orderId); }
       catch(err){
         console.error("getOrderLabel D1 error:", err);
         return jsonResponse({status:"error", message:"Checking for an existing label didn't work. Try again."}, 500);
@@ -295,7 +295,11 @@ export async function onRequestPost(context){
           message:"This order already has a label" + (existing.trackingNumber ? " (tracking " + existing.trackingNumber + ")" : "") + ".",
           trackingNumber: existing.trackingNumber || "", carrier: existing.carrier || "", labelCost: (Number(existing.amountCents) || 0) / 100}, 409);
       }
+      if(unclear) return jsonResponse({status:"error", code:"label_unclear", asked:true,
+        message:"The last try to buy a label for this order got no clear answer, so Shippo may have sold one. Look for it in the Shippo dashboard first."}, 409);
     }
+    // No clear answer from here on (Shippo can have sold the label): the next try asks first.
+    const unclear_ = () => noteLabelUnclear(env.DB, orderId).catch(e => console.error("noteLabelUnclear:", e));
 
     let txn;
     try{
@@ -328,7 +332,8 @@ export async function onRequestPost(context){
       txn = await res.json();
     }catch(err){
       console.error("Shippo purchase error:", err);
-      return jsonResponse({status:"error", message:"Shippo couldn't be reached."}, 502);
+      await unclear_();
+      return jsonResponse({status:"error", code:"label_unclear", message:"Shippo gave no clear answer, so the label may have been bought. Look in the Shippo dashboard before trying again."}, 502);
     }
 
     // Shippo reports a transaction's outcome in `status` ("SUCCESS", "ERROR",
@@ -349,6 +354,7 @@ export async function onRequestPost(context){
       // Log the messages separately, in full, before the (capped) full object —
       // a short cap alone would cut the log off before it ever reached the
       // messages field of a longer transaction.
+      if(/^(QUEUED|WAITING)$/.test(txnStatus || "")) await unclear_();
       console.error("Shippo transaction failed:", msg, "| full response:", JSON.stringify(txn).slice(0, 2000));
       return jsonResponse({status:"error", message: msg}, 502);
     }
@@ -377,6 +383,7 @@ export async function onRequestPost(context){
     const service = (rate && ((rate.servicelevel && rate.servicelevel.name) || rate.servicelevel_name)) || (txn.servicelevel && txn.servicelevel.name) || "";
     let warning = "";
     try{
+      await clearLabelUnclear(env.DB, orderId).catch(() => {});
       await recordShippingLabel(env.DB, {
         orderId, shippoTransactionId: txn.object_id || ("unknown-" + Date.now()),
         carrier, service, amount, trackingNumber: txn.tracking_number || "", labelUrl: txn.label_url || "",

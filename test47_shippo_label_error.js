@@ -338,7 +338,7 @@ async function migratedDb(){
 
   // Reproduce USPS's real error messages verbatim, against the real flow.
   global.__shippoTxn = { status: "ERROR", object_id: "z1", messages: [{ code: "user_input_problem", source: "USPS", text: 'Attribute "address_from.email" must not be empty.' }] };
-  res = await purchaseCall({});
+  res = await purchaseCall({ replaceExisting: true });   // (the last one was bought and not recorded: it would ask first)
   body = await res.json();
   console.log("(regression) the address_from.email USPS error, reproduced then fixed by setting the address above:", res.status === 502 && /address_from\.email/.test(body.message));
   // ^ this call still errors because __shippoTxn is force-mocked to ERROR here — it demonstrates the

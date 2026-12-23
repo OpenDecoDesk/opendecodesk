@@ -266,7 +266,7 @@ const BY_FN = {
     full: ["deleteInventoryItem", "deleteBlank", "deleteBlankLink", "mergeBlanks", "writeOffBlanks", "countBlankStock", "setReadyToShipQty", "voidInventoryMovement", "voidFinishedGoodsMovement",
       "recomputeBlankAverageCosts"] },
   "inventory.blankorder": { read: ["getBlanksToOrder", "freeShippingSuggestions", "listVendors"], edit: ["recordRestockOrder"], full: ["cancelRestockOrder", "saveVendor", "deleteVendor"] },
-  "inventory.supplierOrders": { read: ["listSupplierOrders", "checkSupplierOrderShipments", "listVendorApiLog", "getVendorApiLogEntry"], edit: ["previewSupplierOrder", "placeSupplierOrder"], full: ["cancelSupplierOrder"] },
+  "inventory.supplierOrders": { read: ["listSupplierOrders", "checkSupplierOrderShipments", "listVendorApiLog", "getVendorApiLogEntry"], edit: ["previewSupplierOrder", "placeSupplierOrder", "confirmSupplierOrder"], full: ["cancelSupplierOrder"] },
   "inventory.transfers": {
     read: ["listTransfers", "getTransferSheet", "getTransferMovements", "previewTransferCatchUp"],
     edit: ["saveTransfer", "receiveTransferSheet", "applyTransferCatchUp", "restoreTransferMovement"],

@@ -31,6 +31,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   for (const [what, answer] of [["502", res("<html>Bad gateway</html>", 502)], ["503", res("", 503)], ["504", res("", 504)], ["408", res("", 408)],
     ["no connection", async () => { throw new Error("fetch failed"); }], ["a connection lost while the answer was arriving", async () => ({ ok: true, status: 200, text: async () => { throw new Error("aborted"); } })],
     ["half an answer", res('<?xml version="1.0"?><S:Envelope><S:Body><SendPOResponse><transac')], ["an empty answer", res("")], ["an answer with no transaction id", res(env("<SendPOResponse/>"))],
+    ["a program's own error", res(fault("System.Web.Services.Protocols.SoapException: Server was unable to process request. ---&gt; System.NullReferenceException: Object reference not set to an instance of an object."), 500)],
+    ["a database error", res(fault("Invalid object name 'dbo.Orders'"), 500)], ["an error nobody can place", res(message("System Error"))],
+    ["an error that comes with a transaction id", res(env("<SendPOResponse><transactionId>TX-9</transactionId><ServiceMessageArray><ServiceMessage><code>125</code><description>Ship method not supported, UPS used</description><severity>Error</severity></ServiceMessage></ServiceMessageArray></SendPOResponse>"))],
     ["a fault that is a time-out", res(fault("Timeout expired"), 500)], ["a fault that is a breakdown", res(fault("Server was unable to process request."), 500)], ["an \"Internal error\" message", res(message("Internal error"))]]) {
     const got = await send(answer);
     ok(what + ": not known", got.certain === false, got);
@@ -39,14 +42,15 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   console.log("\n=== Which lines an order covers ===");
   const row = (x) => ({ blankId: 1, color: "Navy", size: "L", onHand: 0, reserved: 0, items: [11, 12, 13], itemQtys: [1, 5, 2], ...x });
-  const covers = (r, qty, want = [11, 12, 13]) => { const c = supplierOrderCovers([r], [{ blankId: 1, color: "Navy", size: "L", qty }], new Set(want)); return [c.itemIds, c.short, [...c.restock.values()]]; };
-  ok("8 needed, 8 ordered: all of them", same(covers(row(), 8), [[11, 12, 13], 0, []]));
-  ok("1 ordered: the first line only, 2 stay", same(covers(row(), 1), [[11], 2, [0]]), covers(row(), 1));
-  ok("3 ordered: the lines of 1 and 2; the line of 5 stays whole", same(covers(row(), 3), [[11, 13], 1, [0]]), covers(row(), 3));
-  ok("4 ordered: the same, and the spare piece is remembered as on its way", same(covers(row(), 4), [[11, 13], 1, [1]]), covers(row(), 4));
-  ok("free stock counts: 5 on the shelf, 3 ordered covers 8", same(covers(row({ onHand: 6, reserved: 1 }), 3), [[11, 12, 13], 0, []]));
-  ok("…and so do pieces already on order", same(covers(row({ restockOnOrder: 3 }), 5), [[11, 12, 13], 0, []]));
-  ok("lines the order wasn't placed for aren't touched", same(covers(row(), 8, [12]), [[12], 0, []]));
+  const covers = (r, qty, want = [11, 12, 13]) => { const c = supplierOrderCovers([r], [{ blankId: 1, color: "Navy", size: "L", qty }], new Set(want)); return [c.itemIds, c.short, c.spareOf({ blankId: 1, color: "Navy", size: "L", qty })]; };
+  ok("8 needed, 8 ordered: all of them", same(covers(row(), 8), [[11, 12, 13], 0, 0]));
+  ok("1 ordered: the first line only, 2 stay", same(covers(row(), 1), [[11], 2, 0]), covers(row(), 1));
+  ok("3 ordered: the lines of 1 and 2; the line of 5 stays whole", same(covers(row(), 3), [[11, 13], 1, 0]), covers(row(), 3));
+  ok("4 ordered: the same, and the spare piece is remembered as on its way", same(covers(row(), 4), [[11, 13], 1, 1]), covers(row(), 4));
+  ok("free stock counts: 5 on the shelf, 3 ordered covers 8, and the 5 are taken then", same(covers(row({ onHand: 6, reserved: 1 }), 3), [[11, 12, 13], 0, -5]));
+  ok("…and so do pieces already on order", same(covers(row({ restockOnOrder: 3 }), 5), [[11, 12, 13], 0, -3]));
+  ok("…but not the ones other lines already ordered count on", same(covers(row({ onHand: 5, restockOnOrder: -5 }), 3), [[11, 13], 1, 0]));
+  ok("lines the order wasn't placed for aren't touched", same(covers(row(), 8, [12]), [[12], 0, 3]));
   ok("another blank's line isn't either", same(supplierOrderCovers([row({ blankId: 2 })], [{ blankId: 1, color: "Navy", size: "L", qty: 9 }], new Set([11])).itemIds, []));
 
   console.log("\n=== An invoice with a color and size on two lines ===");

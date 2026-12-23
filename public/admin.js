@@ -5423,7 +5423,7 @@ async function showShippingModal(order){
         const effectiveCost = getEffectiveShippingCost();
         const paidInputEl = document.getElementById("shipPaidAmount");
         const alreadyPaid = paidInputEl && paidInputEl.value.trim() !== "" ? (parseFloat(paidInputEl.value) || 0) : ((order && order.shippingPaidAmount) || 0);
-        const owing = effectiveCost != null ? Math.round((effectiveCost - alreadyPaid) * 100) / 100 : null;
+        const owing = shipOwing_(effectiveCost, alreadyPaid);
         const canSend = !rateDirty && selectedRate && owing != null && owing > 0;
         sendBtn.style.display = canSend ? "inline-block" : "none";
         if(canSend) sendBtn.textContent = "Save & email payment link (" + adminMoney_(owing) + ")";
@@ -5435,6 +5435,15 @@ async function showShippingModal(order){
     }
     // Keep old name as alias so renderRates can still call it.
     function updateSendBtn(){ updateSaveButtons(); }
+
+    // What a payment link for `cost` of shipping would ask, as the server works it out (createShippingPaymentLink): less a
+    // code's discount and what was paid toward it, and never more than the order owes in all.
+    function shipOwing_(cost, paid){
+      if(cost == null) return null;
+      const c = (v) => Math.round((Number(v) || 0) * 100), o = order || {};
+      const own = c(cost) - (cost === o.shippingCost ? c(o.shippingDiscount) : 0) - c(paid);
+      return (o.balanceDue == null ? own : Math.min(own, c(o.balanceDue) + c(cost) - c(o.shippingCost))) / 100;
+    }
 
     // --- Email preview helpers ---
     function getEffectiveShippingCost(){
@@ -5460,7 +5469,7 @@ async function showShippingModal(order){
       const method = getEffectiveShippingMethod();
       const paidInputEl2 = document.getElementById("shipPaidAmount");
       const alreadyPaid = paidInputEl2 && paidInputEl2.value.trim() !== "" ? (parseFloat(paidInputEl2.value) || 0) : ((order && order.shippingPaidAmount) || 0);
-      const owing = cost != null ? Math.round((cost - alreadyPaid) * 100) / 100 : null;
+      const owing = shipOwing_(cost, alreadyPaid);
       const methodStr = method ? ` (${method})` : "";
       if(owing != null && alreadyPaid > 0){
         const owingStr = adminMoney_(owing);
@@ -6226,8 +6235,8 @@ async function showChooseGarment_(orgId, orderId, itemId){
   blankSel.onchange = fill; sizeSel.onchange = warn; fill();
   const save = async (pick) => {
     try {
-      await hoopApi_(Object.assign({ action: "setLineBlank", org: orgId, orderId, itemId: Number(itemId) }, pick || {}));
-      close(); showToast(pick ? "Garment chosen." : "Back to the product's blank.");
+      const r = await hoopApi_(Object.assign({ action: "setLineBlank", org: orgId, orderId, itemId: Number(itemId) }, pick || {}));
+      close(); showToast((pick ? "Garment chosen." : "Back to the product's blank.") + ((r.blanksAgain || []).length ? " The line had its blanks, and this one isn't in stock: it's on Blanks to order again." : ""));
       await refreshOrderRows_(orgId, [orderId]);
     } catch (e) { body.querySelector("#cgErr").textContent = e.message; }
   };
@@ -7288,6 +7297,14 @@ async function shipOrder(orgId, orderId){
         // asked for again, so its Label button shows.
         const known = ((window._ordersCache || {})[orgId] || []).find(o => o.orderId === orderId);
         if(!known || !(known.labels || []).some(l => !l.voidedAt)) refreshOrderRows_(orgId, [orderId]);
+        return;
+      }
+      purchaseData = await buy(true);
+    }
+    // The last try got no clear answer: only the person can see at Shippo whether it sold a label.
+    else if(purchaseData && purchaseData.code === "label_unclear" && purchaseData.asked){
+      if(!await askConfirm_(purchaseData.message + "\n\nNo label for it there? Then buy one now.", { confirmLabel: "Buy the label", cancelLabel: "Don't buy" })){
+        if(btn){ btn.disabled = false; btn.textContent = "Ship"; }
         return;
       }
       purchaseData = await buy(true);
@@ -22576,21 +22593,23 @@ async function showBlankHistoryModal(blank, onDone){
 const blankRestockKey_ = (r) => [r.blankId, r.color || "", r.size || ""].join("|");
 function blanksToOrderRow_(r, useStock, includeRestock = true, edits = null){
   const free = Math.max(0, (Number(r.onHand) || 0) - (Number(r.reserved) || 0));
-  const base = useStock ? Math.max(0, r.needed - free) : r.needed;
-  const left = free + base - r.needed + (Number(r.restockOnOrder) || 0);
+  const coming = Number(r.restockOnOrder) || 0;   // stock on its way; below 0: pieces of the free ones that lines already ordered take
+  const have = Math.max(0, free + coming);
+  const base = useStock ? Math.max(0, r.needed - have) : r.needed;
+  const left = Math.max(0, have + base - r.needed);
   const suggestedRestock = includeRestock && r.reorderPoint != null ? Math.max(0, Number(r.reorderPoint) - left) : 0;
   const key = blankRestockKey_(r);
   const restockEdited = !!(suggestedRestock && edits && Object.prototype.hasOwnProperty.call(edits, key));
   const restock = restockEdited ? Math.max(0, Math.min(5000, Math.floor(Number(edits[key]) || 0))) : suggestedRestock;
   const toOrder = base + restock;
-  return { ...r, free, base, restock, suggestedRestock, restockEdited, toOrder, cost: Math.round(toOrder * (Number(r.price) || 0) * 100) / 100 };
+  return { ...r, free: Math.min(free, have), coming: Math.max(0, coming), base, restock, suggestedRestock, restockEdited, toOrder, cost: Math.round(toOrder * (Number(r.price) || 0) * 100) / 100 };
 }
 // A Blanks to order row's restock, under its To order count: an editable count with ✕ (leave it out) and ↺ (back to the
 // suggestion) — or, left out, "Add back".
 function restockCellHtml_(r){
   if (!r.suggestedRestock) return "";
   const key = escapeHtml(blankRestockKey_(r));
-  const why = `Below its reorder point: ${r.suggestedRestock} tops it back up to ${r.reorderPoint} free${r.restockOnOrder ? ` (${r.restockOnOrder} already on order)` : ""}`;
+  const why = `Below its reorder point: ${r.suggestedRestock} tops it back up to ${r.reorderPoint} free${r.coming ? ` (${r.coming} already on order)` : ""}`;
   const st = "background:none;border:none;cursor:pointer;font-size:12px;padding:0 2px;";
   if (!r.restock) return `<div class="bto-restock" style="font-size:11px;font-weight:400;color:var(--ink-soft);white-space:nowrap;" title="${escapeHtml(why)}">restock left out (keep ${r.reorderPoint})
     <button type="button" class="bto-rs-reset" data-key="${key}" style="${st}color:#2563eb;">Add back</button></div>`;
@@ -22690,8 +22709,9 @@ async function renderBlanksToOrder(app){
     const notes = [
       report.unpaidPieces ? `${report.unpaidPieces} piece${report.unpaidPieces === 1 ? "" : "s"} on ${report.unpaidOrders} unpaid order${report.unpaidOrders === 1 ? "" : "s"} ${report.unpaidPieces === 1 ? "is" : "are"} left out — tick “Include unpaid orders” to add ${report.unpaidPieces === 1 ? "it" : "them"}.` : "",
       report.onOrderPieces ? `${report.onOrderPieces} piece${report.onOrderPieces === 1 ? " is" : "s are"} already on a supplier order and not listed.` : "",
-      view.useStock && t.covered ? `${t.covered} piece${t.covered === 1 ? " is" : "s are"} covered by stock on hand.` : "",
+      view.useStock && t.covered ? `${t.covered} piece${t.covered === 1 ? " is" : "s are"} covered by stock on hand or on its way.` : "",
     ].filter(Boolean);
+    const unsure = ((supplier && supplier.orders) || []).filter(o => o.status === "unknown" && !o.cancelledAt);
     const supplierHtml = t.suppliers.map((s, si) => `
       <div class="bto-supplier" data-supplier="${escapeHtml(s.vendor)}" style="margin-bottom:22px;">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
@@ -22710,7 +22730,7 @@ async function renderBlanksToOrder(app){
             <td style="${td}">${escapeHtml(r.blank)}${(r.standIns || []).map(x => `<div class="bto-standin" style="font-size:11px;color:#166534;" title="A stand-in in stock: choose it on the order line">${x.free} free in ${escapeHtml(x.name)}${x.color && x.color.toLowerCase() !== String(r.color || "").toLowerCase() ? ` (${escapeHtml(x.color)})` : ""}</div>`).join("")}${r.brandRule ? ` <span class="pill pill-warn bto-brand" title="${escapeHtml(r.brandRule.note || "")}">${escapeHtml(r.brandRule.brand)}${r.brandRule.mustDecorate ? " — decorated only" : ""}</span>` : ""}</td><td style="${td}">${escapeHtml(r.brand)}</td><td style="${td}font-family:'IBM Plex Mono',monospace;font-size:12px;">${escapeHtml(r.sku)}</td>
             <td style="${td}">${escapeHtml(r.color || "—")}</td><td style="${td}">${escapeHtml(r.size || "—")}</td>
             ${view.useStock ? `<td style="${td}${num}">${r.needed}</td><td style="${td}${num}" title="${r.reserved ? r.onHand + " on hand, " + r.reserved + " of them for orders whose blanks are already in" : ""}">${r.free}${r.reserved ? `<span style="color:var(--ink-soft);"> of ${r.onHand}</span>` : ""}</td>` : ""}
-            <td style="${td}${num}font-weight:700;">${r.toOrder}${!r.toOrder && !r.suggestedRestock ? `<div style="font-size:11px;font-weight:400;white-space:nowrap;">covered by stock</div>` : ""}${restockCellHtml_(r)}${r.restockOnOrder ? `<div class="bto-coming" style="font-size:11px;font-weight:400;color:var(--ink-soft);white-space:nowrap;" title="Ordered earlier for stock, or for an order that has changed since">${r.restockOnOrder} already on order</div>` : ""}</td>
+            <td style="${td}${num}font-weight:700;">${r.toOrder}${!r.toOrder && !r.suggestedRestock ? `<div style="font-size:11px;font-weight:400;white-space:nowrap;">covered by ${r.free >= r.needed ? "stock" : r.free ? "stock and what's on order" : "what's on order"}</div>` : ""}${restockCellHtml_(r)}${r.coming ? `<div class="bto-coming" style="font-size:11px;font-weight:400;color:var(--ink-soft);white-space:nowrap;" title="Ordered earlier for stock, or for an order that has changed since">${r.coming} already on order</div>` : ""}</td>
             ${costs ? `<td style="${td}${num}">${Number(r.price) > 0 ? money(r.price) : `<span style="color:#b03a2e;" title="This size has no cost on the blank">no price</span>`}</td>
             <td style="${td}${num}">${money(r.cost)}</td>` : ""}</tr>`).join("")}</tbody>
           <tfoot><tr><td colspan="${view.useStock ? 7 : 5}" style="${td}font-weight:700;border-top:2px solid #ccc;">Total for ${escapeHtml(s.vendor || "no vendor")}</td>
@@ -22726,6 +22746,8 @@ async function renderBlanksToOrder(app){
         <ul style="margin:6px 0 0 18px;">${report.unlinked.slice(0, 40).map(u => `<li><a href="#orders/${encodeURIComponent(u.orgId)}" style="color:inherit;">${escapeHtml(u.orderId)}</a> — ${u.qty} × ${escapeHtml(u.name)}${u.color ? " · " + escapeHtml(u.color) : ""}${u.size ? " · " + escapeHtml(u.size) : ""} <span style="color:#92400e;">(${reason[u.reason] || u.reason})</span></li>`).join("")}
         ${report.unlinked.length > 40 ? `<li>…and ${report.unlinked.length - 40} more</li>` : ""}</ul></div>` : "";
     body.innerHTML = `
+      ${unsure.length ? `<div id="btoUnsure" style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:10px 14px;font-size:13px;color:#7c2d12;margin-bottom:12px;">${unsure.map(o =>
+        `<div>It isn't known whether order <strong>${escapeHtml(o.poNumber)}</strong> to ${escapeHtml(o.vendor)} went through, so its pieces are still on this list. Look on the supplier's site before ordering them again, then say what you found under Orders placed with suppliers.</div>`).join("")}</div>` : ""}
       ${notes.length ? `<div style="font-size:12px;color:#666;margin-bottom:12px;">${notes.map(escapeHtml).join(" ")}</div>` : ""}
       ${t.suppliers.length ? supplierHtml + `
         <div id="btoGrand" style="display:flex;justify-content:flex-end;gap:24px;align-items:baseline;border-top:2px solid var(--ink,#222);padding-top:10px;font-size:15px;">
@@ -23491,6 +23513,7 @@ function supplierOrdersHtml_(orders){
         ${o.status === "placed" && !o.cancelledAt ? `<button data-need="inventory.supplierOrders:edit" type="button" class="admin-btn so-check" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Check shipments</button>
           <button data-need="inventory.blanks:edit" type="button" class="admin-btn so-receive" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Receive…</button>` : ""}
         ${(o.status === "failed" || o.status === "unknown") && !o.cancelledAt ? `<button type="button" class="admin-btn so-retry" data-need="inventory.supplierOrders:edit" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Send again</button>` : ""}
+        ${o.status === "unknown" && !o.cancelledAt ? `<button type="button" class="admin-btn so-confirm" data-need="inventory.supplierOrders:edit" data-id="${o.id}" style="padding:2px 8px;font-size:12px;" title="You found the order on the supplier's site: mark its order lines blank ordered">It went through</button>` : ""}
         ${(o.status === "placed" || o.status === "unknown") && !o.cancelledAt ? `<button type="button" class="admin-btn so-cancel admin-btn-danger" data-need="inventory.supplierOrders:full" data-id="${o.id}" style="padding:2px 8px;font-size:12px;" title="You cancelled this order with the supplier: take its PO number off the order lines">Mark cancelled…</button>` : ""}
       </td></tr>`;
   }).join("");
@@ -23544,6 +23567,13 @@ function wireSupplierOrders_(root, ctx, reload){
       showToast(`Order ${o.poNumber} marked cancelled — ${r.unmarked} order line${r.unmarked === 1 ? "" : "s"} back on the list.`);
       reload();
     } catch (e) { b.disabled = false; showToast("Couldn't mark it cancelled: " + ((e && e.message) || "unknown error"), true); }
+  });
+  root.querySelectorAll(".so-confirm").forEach(b => b.onclick = async () => {
+    const o = find(b.dataset.id);
+    if (!o || !await askConfirm_(`Mark order ${o.poNumber} as placed?\n\nOnly if you've seen it on ${o.vendor}'s site or they've told you. The order lines it covers are marked blank ordered.`)) return;
+    b.disabled = true;
+    try { const r = await hoopApi_({ action: "confirmSupplierOrder", id: o.id }); showToast(`Order ${o.poNumber} is placed. ${r.marked} order line${r.marked === 1 ? " is" : "s are"} marked blank ordered.`); reload(); }
+    catch (e) { b.disabled = false; showToast("Couldn't mark it placed: " + ((e && e.message) || "unknown error"), true); }
   });
   root.querySelectorAll(".so-retry").forEach(b => b.onclick = async () => {
     const o = find(b.dataset.id);
@@ -34278,6 +34308,7 @@ async function editOrder(orgId, orderId){
     }
     // Lines whose blanks were ordered or in, now for more pieces or another garment: they're to buy again.
     const again = Array.isArray(data.blanksAgain) ? data.blanksAgain : [];
+    if(data.reopened) msg += " It has pieces to make now, so it isn't marked made any more.";
     if(again.length) msg += " More blanks are needed. They're on Blanks to order (while a balance is due, tick Include unpaid orders to see them): " + again.map(x => `${[x.name, x.size].filter(Boolean).join(" ")} × ${x.qty}` + (x.onOrder ? `, ${x.onOrder} already on order` : x.inStock ? `, ${x.inStock} already in` : "")).join("; ") + ".";
     showToast(msg);
     refreshOrderRows_(orgId, [orderId]);

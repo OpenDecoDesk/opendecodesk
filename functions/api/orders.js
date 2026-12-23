@@ -141,7 +141,7 @@ import {
   getSetupWizard, saveSetupWizard, buildSetupWizard, setupWizardInUse_, setupWizardFresh_,
   planDiscardShopChanges, discardShopChanges, applyProductPrices, priceRuleFor_, priceRuleMinCents_,
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
-  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
+  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, setSupplierOrderLines, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
   voidOrder, workCleared, countStaleUnpaidOrders, listStaleUnpaidIds, bulkVoidRefusal, voidStaleUnpaidOrders, getOpenCheckoutSessions, EXPIRE_SESSION_CALLS, STALE_UNPAID_DAYS, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
   orderMonth, itemOrderMonth, itemOrderMonths, paymentMonth, movementMonth, getCashReport, businessRange_, termsZone_, getAccountantExport, getTaxPacketExtras,
   bumpCatalogVersion, listStockPurchases,
@@ -879,7 +879,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "getBlanks", "createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "markBlankPricesChecked", "setBlankArchived", "getBlankVendorPriceHistory", "recomputeBlankAverageCosts", "confirmProductPrices",
   "previewVendorBlanks", "applyVendorBlanks", "copyVendorImage", "getPricingSettings", "updatePricingSettings", "getRushSettings", "updateRushSettings", "analyzePricing", "previewProductHoopings", "removeBlankImages", "findOrphanImages", "deleteOrphanImages", "suggestColorGroups",
   "vendorDirectorySearch", "vendorDirectoryEndpoints", "listVendorConnections", "saveVendorConnection", "deleteVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "fetchVendorProducts",
-  "previewSupplierOrder", "placeSupplierOrder", "listSupplierOrders", "checkSupplierOrderShipments", "cancelSupplierOrder", "listVendorApiLog", "getVendorApiLogEntry",
+  "previewSupplierOrder", "placeSupplierOrder", "confirmSupplierOrder", "listSupplierOrders", "checkSupplierOrderShipments", "cancelSupplierOrder", "listVendorApiLog", "getVendorApiLogEntry",
   "getBrandRules", "updateBrandRules", "listBrandApprovals", "addBrandApproval", "revokeBrandApproval",
   "getPublishState", "getPreviewLink", "setOrgReady",
   "getShopWizard", "saveShopWizard", "listShopWizards", "deleteShopWizard", "buildProductFromBlank",
@@ -1144,7 +1144,7 @@ const NO_MONTH_ACTIONS = new Set([
   "createInventoryItem", "updateInventoryItem", "createBlank", "updateBlank", "addBlankSizes", "readInvoiceWithAi", "markBlankPricesChecked", "setBlankArchived", "setBlankLink",
   "saveBlankLinks", "deleteBlankLink", "applyBlankCatchUp", "importBlanks", "applyVendorBlanks", "copyVendorImage", "removeBlankImages", "deleteInventoryItem",
   "deleteBlank", "mergeBlanks", "recomputeBlankAverageCosts", "recordRestockOrder", "cancelRestockOrder", "saveVendor", "deleteVendor", "previewSupplierOrder",
-  "placeSupplierOrder", "cancelSupplierOrder", "saveTransfer", "applyTransferCatchUp", "deleteTransfer",
+  "placeSupplierOrder", "confirmSupplierOrder", "cancelSupplierOrder", "saveTransfer", "applyTransferCatchUp", "deleteTransfer",
   // Finance set-up, statements, and the periods themselves (listAccounts and listExpenseCategories only read: they
   // are here because the Receive forms' pickers ask for them at Edit)
   "listAccounts", "listExpenseCategories", "saveRecurringExpense", "stopRecurringExpense", "saveExpenseCategory", "deleteRecurringExpense", "deleteExpenseCategory",
@@ -6189,8 +6189,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     try {
       if (body.action === "getLineBlankChoices") return jsonResponse({ status: "ok", ...(await getLineBlankChoices(env.DB, order.orderId, Number(body.itemId))) });
       const res = await setLineBlank(env.DB, order.orderId, Number(body.itemId), body.blankId ? { blankId: body.blankId, color: body.color, size: body.size } : null);
-      audit({ orgId: order.orgId, orderId: order.orderId, action: "order.line_garment_changed", detail: { itemId: Number(body.itemId), item: res.name, from: res.from, to: res.to } });
-      return jsonResponse({ status: "ok", from: res.from, to: res.to });
+      audit({ orgId: order.orgId, orderId: order.orderId, action: "order.line_garment_changed", detail: { itemId: Number(body.itemId), item: res.name, from: res.from, to: res.to, ...(res.blanksAgain.length ? { blanksAgain: res.blanksAgain } : {}) } });
+      return jsonResponse({ status: "ok", from: res.from, to: res.to, blanksAgain: res.blanksAgain });
     } catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
   }
 
@@ -6581,7 +6581,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Then write: removals (cancel + optional refund), changes, additions. Should a write fail partway, the
     // order's totals are still worked out again and the audit log says the edit was left incomplete.
     let addedIds = [], written = 0;
-    const blanksAgain = [];   // changed lines whose blanks were ordered or in, and no longer cover them
+    const blanksAgain = [], saved = {};   // changed lines whose blanks were ordered or in, and no longer cover them; saved.reopened: it was marked made
     const reasonOf = (r) => String(r.reason || "Admin edit").slice(0, 200);
     const lineName = (id) => { const line = (order.items || []).find(i => Number(i.sheetRow) === id); return line ? line.name : ""; };
     try {
@@ -6600,7 +6600,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         }
         if (refund > 0) await setLineItemRefund(env.DB, itemId, refund);
       }
-      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false, blanksAgain });
+      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false, blanksAgain, done: saved });
       written += updateWrites.length + additionWrites.length;
     } catch (e) {
       if (written) {
@@ -6663,9 +6663,9 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     audit({ orgId, orderId, action: "order.edited",
       detail: { removals: removals.length, updates: updates.length,
-        additions: additions.length, priceDiff, paymentRequested: !!body.requestPayment, ...(blanksAgain.length ? { blanksAgain } : {}) } });
+        additions: additions.length, priceDiff, paymentRequested: !!body.requestPayment, ...(blanksAgain.length ? { blanksAgain } : {}), ...(saved.reopened ? { reopened: true } : {}) } });
     // The order's new amounts only for a role with orders.payments Read, as on the Orders page.
-    return jsonResponse({ status: "ok", orderId, ...(can_("orders.payments", "read") ? { subtotal, total, priceDiff } : {}), addedIds, blanksAgain, paymentUrl, emailSent });
+    return jsonResponse({ status: "ok", orderId, ...(can_("orders.payments", "read") ? { subtotal, total, priceDiff } : {}), addedIds, blanksAgain, reopened: !!saved.reopened, paymentUrl, emailSent });
   }
 
   // ---- recordTracking --------------------------------------------------------
@@ -8991,6 +8991,28 @@ async function handleOrdersPost_(context, listBefore = null) {
           stock: !!c.endpoints.inv, shipments: !!c.endpoints.osn, shipMethods: supplierShipMethods(c.companyCode) }));
       return jsonResponse({ status: "ok", orders: supplierOrderCostsFor_(await listSupplierOrders(env.DB, { limit: Number(body.limit) || 30 })), connections: conns, companies });
     }
+    // What an order's lines cover as things stand now (an order line may have been edited since it was put together), kept
+    // on it: the order lines it is for, and what it buys beyond them.
+    const linesCovered_ = async (lines, itemIds, besides = 0) => {
+      const c = supplierOrderCovers((await getBlanksToOrder(env.DB, { includeUnpaid: true, besides })).suppliers.flatMap(s => s.rows), lines, new Set(itemIds));
+      return { itemIds: c.itemIds, short: c.short, lines: lines.map(l => ({ ...l, restockQty: c.spareOf(l) })) };
+    };
+    const supplierOrderPlaced_ = async (order) => {
+      const c = await linesCovered_(order.lines, order.itemIds, order.id);
+      await setSupplierOrderLines(env.DB, order.id, c.lines);
+      return markItemsBlankOrdered(env.DB, c.itemIds, { vendor: order.vendor, vendorOrderId: order.poNumber });
+    };
+    // An order that got no clear answer turned out to have gone through (staff looked on the supplier's site).
+    if (body.action === "confirmSupplierOrder") {
+      const o = await getSupplierOrder(env.DB, body.id);
+      if (!o) return jsonResponse({ status: "error", message: "That supplier order wasn't found." }, 404);
+      if (o.status !== "unknown" || o.cancelledAt || !(await claimSupplierOrderRetry(env.DB, o.id)))
+        return jsonResponse({ status: "error", message: `Order ${o.poNumber} is ${o.cancelledAt ? "cancelled" : o.status}; only one that got no clear answer needs this.` }, 409);
+      await setSupplierOrderResult(env.DB, o.id, { status: "placed", transactionId: o.transactionId });
+      const marked = await supplierOrderPlaced_(o);
+      audit({ orgId: null, orderId: null, action: "supplier_order.placed", detail: { id: o.id, poNumber: o.poNumber, vendor: o.vendor, confirmedByHand: true, linesMarked: marked.length } });
+      return jsonResponse({ status: "ok", order: await getSupplierOrder(env.DB, o.id), marked: marked.length });
+    }
     if (body.action === "previewSupplierOrder" || body.action === "placeSupplierOrder") {
       const rl = await rateLimited(env, "vendor_api", request, 30);
       if (rl.blocked) return rateLimitResponse(rl.retryAfter);
@@ -9042,13 +9064,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         // rows, unpaid ones included since they can be bought on purpose) — whatever ids the browser sent — and only as
         // many as the quantity ordered is enough for: the others stay on Blanks to order.
         const want = new Set((Array.isArray(body.itemIds) ? body.itemIds : []).slice(0, 5000).map(Number).filter(Boolean));
-        const covers = supplierOrderCovers((await getBlanksToOrder(env.DB, { includeUnpaid: true })).suppliers.flatMap(s => s.rows), plan.lines, want);
-        const itemIds = covers.itemIds;
-        short = covers.short;
         // restockQty: what a line buys beyond the order lines it's for (a reorder point / "get me to free shipping") —
         // counted as on its way so the restock isn't suggested again (restockOnOrder_ in db.js).
-        sendLines = plan.lines.map(l => ({ blankId: l.blankId, blank: l.blank, color: l.color, size: l.size, style: l.style, productId: l.productId, partId: l.partId, qty: l.qty, unitCents: l.unitCents,
-          restockQty: Math.min(l.qty, Math.max(covers.restock.get(l.blankId + "\u0001" + l.color + "\u0001" + l.size) || 0, Math.floor(Number(l.restockQty) || 0))) }));
+        const covers = await linesCovered_(plan.lines, [...want]), itemIds = covers.itemIds;
+        short = covers.short;
+        sendLines = covers.lines.map(l => ({ blankId: l.blankId, blank: l.blank, color: l.color, size: l.size, style: l.style, productId: l.productId, partId: l.partId, qty: l.qty, unitCents: l.unitCents, restockQty: l.restockQty }));
         const id = await insertSupplierOrder(env.DB, { connectionId: conn.id, vendor: await ensureVendor(env.DB, conn.name, { forBlanks: true }), environment: conn.environment, poNumber, carrier: method.carrier, service: method.service,
           shipTo, totalCents: plan.totalCents, lines: sendLines, itemIds, createdBy: adminActor(request) });
         if (!id) return jsonResponse({ status: "error", message: `PO number ${poNumber} has already been used — each order needs its own.` }, 409);
@@ -9066,10 +9086,12 @@ async function handleOrdersPost_(context, listBefore = null) {
         // an answer): it may have the order, so it must not look safe to order again.
         const certain = !!(e && (e.refused || e.notSent));
         result = { status: certain ? "failed" : "unknown", error: (e && e.message) || "The supplier refused the order." };
+        // Sent again and turned down: that says nothing about the first time (it may be why).
+        if (retry && retry.status === "unknown") result.status = "unknown";
       }
       await setSupplierOrderResult(env.DB, order.id, result);
       let marked = [];
-      if (result.status === "placed") marked = await markItemsBlankOrdered(env.DB, order.itemIds, { vendor: await ensureVendor(env.DB, conn.name, { forBlanks: true }), vendorOrderId: order.poNumber });
+      if (result.status === "placed") marked = await supplierOrderPlaced_(order);
       if (brandCheck && brandCheck.needsApproval.length && overrideReason)
         audit({ orgId: null, orderId: null, action: "supplier_order.approval_overridden",
           detail: { id: order.id, poNumber: order.poNumber, reason: overrideReason, styles: brandCheck.needsApproval.map(n => ({ brand: n.brand, style: n.style, pieces: n.pieces, products: n.missing.map(m => m.productId) })) } });
@@ -11173,11 +11195,15 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "No shipping cost is set. Save a shipping rate first." }, 400);
     }
 
-    // Charge only the unpaid balance; reject if already fully paid.
+    // Only shipping that is still owed: what a code took off it and what was paid toward it come off, and it is never more
+    // than the order owes in all (shipping is in the order's total, so an order paid in full has paid for it).
+    if (order.voidedAt) return jsonResponse({ status: "error", message: "That order is voided." }, 409);
+    const cents_ = (v) => Math.round((Number(v) || 0) * 100);
     const alreadyPaid = Number(order.shippingPaidAmount) || 0;
-    const owingAmount = Math.round((shippingCost - alreadyPaid) * 100) / 100;
+    const owingAmount = Math.min(cents_(shippingCost) - cents_(order.shippingDiscount) - cents_(alreadyPaid),
+      cents_(order.balanceDue) + cents_(shippingCost) - cents_(order.shippingCost)) / 100;
     if (owingAmount <= 0) {
-      return jsonResponse({ status: "error", message: "Shipping is already fully paid." }, 400);
+      return jsonResponse({ status: "error", message: "Nothing is owed for shipping on this order." }, 400);
     }
 
     // Build the success URL on the org's own subdomain

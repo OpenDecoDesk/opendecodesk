@@ -146,7 +146,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   const rowFor = (c, s) => bto.suppliers[0].rows.find(x => x.color === c && x.size === s);
   ok("Blanks to order rows say which order lines they're for and which connection their blank uses", rowFor("Black", "S").items.length === 1 && rowFor("Black", "S").vendorConnectionId === cid && rowFor("Navy", "S").vendorPrice === null);
 
-  for (const a of ["listSupplierOrders", "previewSupplierOrder", "placeSupplierOrder", "checkSupplierOrderShipments", "cancelSupplierOrder"]) {
+  for (const a of ["listSupplierOrders", "previewSupplierOrder", "placeSupplierOrder", "confirmSupplierOrder", "checkSupplierOrderShipments", "cancelSupplierOrder"]) {
     const m = await call({ action: a, connectionId: cid, lines: [] }, { role: "manager" }), s = await call({ action: a, connectionId: cid, lines: [] }, { role: "staff" });
     ok(`${a}: admin only — a manager and a worker are refused`, m.status === 403 && s.status === 403);
   }
@@ -266,6 +266,9 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   const wait = async (fn) => { for (let i = 0; i < 300 && !fn(); i++) await new Promise(res => setTimeout(res, 10)); return fn(); };
   // A new paid order so there's something to buy again.
   const o4 = await placeOrder([["S", 4, "Black"], ["S", 1, "Navy"]]);
+  const blackS = async () => (await lib.getBlanksToOrder(d1, { includeUnpaid: true })).suppliers.flatMap(s => s.rows).find(r => r.color === "Black" && r.size === "S");
+  ok("3 bought for no order line (PO-TEST-3) are on their way; the same on the supplier's test service aren't", (await blackS()).restockOnOrder === 3);
+  await d1.prepare("UPDATE supplier_orders SET linesJson = '[]' WHERE poNumber = 'PO-TEST-3'").run();
   await w.renderBlanksToOrder(d.getElementById("app"));
   await wait(() => d.querySelector(".bto-supplier"));
   ok("a manager sees Blanks to order and Copy list, but no Order button and no supplier orders", d.querySelector(".bto-copy") && !d.querySelector(".bto-order") && !d.getElementById("btoSupplierOrders") && !d.querySelector(".bto-not-orderable") &&

@@ -84,6 +84,12 @@ const psXmlEsc_ = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").repla
 
 // "Something went wrong here" rather than "no": the request may have been carried out all the same.
 const PS_UNCLEAR_RE = /time[ -]?d?[ -]?out|deadlock|internal (server )?error|unexpected error|service (is )?(temporarily |currently )?unavailable|unable to process (your |the )?request\W*$/i;
+// For an order, the other way round: only words (or a standard code) that plainly turn it down count as "no", and never a
+// program's own error text. Anything else may have been ordered.
+// ("Already submitted" isn't a no either: it has an order by that number.)
+const PS_ORDER_NO_RE = /\b(invalid|reject(ed)?|refus(ed|al)|denied|declined?|unauthori[sz]ed|discontinued|required|missing|not (a )?(valid|found|authori[sz]ed|active|allowed|available|recogni[sz]ed|supported|permitted|in stock|enough)|(does ?n.?t|do ?n.?t|does not) (exist|match)|out of stock|insufficient|credit (hold|limit)|on hold|must (be|have)|exceeds?|authentication)\b/i;
+const PS_PROGRAM_RE = /exception|--->|\bat [\w.$<>]+\(|object reference|\bnull|parameter name|out of range|stack ?trace|\bsql\b|connection|\bserver\b|proxy|gateway|\b(column|table|procedure|object name|index|memory|thread|aborted|rolled back|cast)\b|service (is )?(currently |temporarily )?not available/i;
+const PS_ORDER_NO_CODES = new Set(["100", "104", "105", "110", "115", "120", "125", "130", "135", "140", "145", "150", "155", "160"]);
 // One call. `fields` = [[name, value, inMainNs?]] in the WSDL's order (an empty value is left out). Returns the
 // parsed Body. A SOAP fault, an HTTP error or a PromoStandards error message (ErrorMessage / ServiceMessage of
 // severity Error) throws with a plain message. For an order it matters whether the vendor turned it down or just didn't
@@ -93,8 +99,10 @@ const PS_UNCLEAR_RE = /time[ -]?d?[ -]?out|deadlock|internal (server )?error|une
 export async function soapCall_(url, service, request, action, fields, fetchImpl = fetch) {
   const s = PS_SERVICES[service];
   if (!url) throw Object.assign(new Error(`This connection has no ${s.name} service set up.`), { notSent: true });
-  // A vendor's own words, unless they only say that its system broke down part-way.
-  const said = (text, message) => Object.assign(new Error(message), PS_UNCLEAR_RE.test(text) ? {} : { refused: true });
+  // A vendor's own words, unless they only say that its system broke down part-way. An order with a transaction id was taken.
+  let taken = false;
+  const said = (text, message, code = "") => Object.assign(new Error(message), (service === "po"
+    ? !taken && !PS_UNCLEAR_RE.test(text) && (PS_ORDER_NO_CODES.has(code) || PS_ORDER_NO_RE.test(text) && !PS_PROGRAM_RE.test(text)) : !PS_UNCLEAR_RE.test(text)) ? { refused: true } : {});
   const body = typeof fields === "string" ? fields : fields.filter(f => f[1] !== "" && f[1] != null)
     .map(([k, v, main]) => main ? `<ns:${k}>${psXmlEsc_(v)}</ns:${k}>` : `<shar:${k}>${psXmlEsc_(v)}</shar:${k}>`).join("");
   const envelope = `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ns="${s.ns}" xmlns:shar="${s.shared}"><soapenv:Header/><soapenv:Body><ns:${request}>${body}</ns:${request}></soapenv:Body></soapenv:Envelope>`;
@@ -105,6 +113,7 @@ export async function soapCall_(url, service, request, action, fields, fetchImpl
   } catch (e) { throw new Error(`The vendor's ${s.name} service couldn't be reached (${(e && e.message) || "network error"}).`); }
   const text = await res.text().catch(() => "");
   const tree = readXml_(text);
+  taken = service === "po" && !!psXmlText_(tree, "transactionId");
   const fault = xmlFirst_(tree, "Fault");
   if (fault) {
     const why = psPlain_(psXmlText_(fault, "faultstring") || psXmlText_(fault, "Text"));
@@ -113,9 +122,9 @@ export async function soapCall_(url, service, request, action, fields, fetchImpl
   // 4xx: the request itself was turned down (408: it timed out). 5xx says nothing about what happened to it.
   if (!res.ok) throw Object.assign(new Error(`The vendor's ${s.name} service answered ${res.status}.`), res.status >= 400 && res.status < 500 && res.status !== 408 ? { refused: true } : {});
   const err = xmlFirst_(tree, "ErrorMessage") || xmlFirst_(tree, "errorMessage");   // Order Shipment Notification spells it in lower case
-  if (err && (psXmlText_(err, "description") || psXmlText_(err, "code"))) throw said(psPlain_(psXmlText_(err, "description")), `${s.name}: ${psPlain_(psXmlText_(err, "description")) || "error " + psXmlText_(err, "code")}`);
+  if (err && (psXmlText_(err, "description") || psXmlText_(err, "code"))) throw said(psPlain_(psXmlText_(err, "description")), `${s.name}: ${psPlain_(psXmlText_(err, "description")) || "error " + psXmlText_(err, "code")}`, psXmlText_(err, "code").trim());
   for (const sm of xmlAll_(tree, "ServiceMessage")) {
-    if (/error/i.test(psXmlText_(sm, "severity"))) throw said(psPlain_(psXmlText_(sm, "description")), `${s.name}: ${psPlain_(psXmlText_(sm, "description")) || "error " + psXmlText_(sm, "code")}`);
+    if (/error/i.test(psXmlText_(sm, "severity"))) throw said(psPlain_(psXmlText_(sm, "description")), `${s.name}: ${psPlain_(psXmlText_(sm, "description")) || "error " + psXmlText_(sm, "code")}`, psXmlText_(sm, "code").trim());
   }
   return xmlFirst_(tree, "Body") || tree;
 }

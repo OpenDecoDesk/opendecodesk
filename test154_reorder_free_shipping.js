@@ -182,7 +182,9 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   const onlyRestock = { ...row0, needed: 0 };
   const tt = w.blanksToOrderTotals_({ suppliers: [{ vendor: "V", rows: [onlyRestock] }] }, true, true, { "1|Navy|L": 0 });
   ok("…a row left with nothing to order is still shown (to add it back) but isn't in the order or the totals", tt.suppliers.length === 1 && tt.suppliers[0].shown.length === 1 && !tt.suppliers[0].rows.length && tt.grandQty === 0);
-  ok("…restock off → just the orders; restock already on order counts", c0.toOrder === 1 && w.blanksToOrderRow_({ ...row0, restockOnOrder: 4 }, true, true).restock === 2);
+  ok("…restock off → just the orders; restock already on order counts", c0.toOrder === 1 && w.blanksToOrderRow_({ ...row0, restockOnOrder: 4 }, true, true).toOrder === 3);
+  const on4 = w.blanksToOrderRow_({ ...row0, restockOnOrder: 4 }, true, false), less = w.blanksToOrderRow_({ ...row0, restockOnOrder: -2, reorderPoint: null }, true, true);
+  ok("…pieces on their way fill the orders too; ones a line already ordered takes from the shelf don't", on4.toOrder === 0 && on4.coming === 4 && less.toOrder === 3 && less.free === 0 && less.coming === 0);
   const fill = w.fillToFreeShipping_;
   const cand = (o) => ({ blankId: 1, color: "Navy", size: "M", price: 4, onHand: 0, reserved: 0, needed: 0, onOrder: 0, reorderPoint: null, used90: 0, used365: 0, ...o });
   let f = fill([], [cand({ size: "L", reorderPoint: 6, onHand: 2 }), cand({ size: "M", used90: 10 }), cand({ size: "S", used90: 1 })], { overCents: 2000 });

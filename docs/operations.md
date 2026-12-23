@@ -1411,7 +1411,8 @@ year to start), in your business time zone. For each month:
 - **Given** — cards staff issued, not paid for.
 - **Spent** — what cards paid for orders.
 - **Put back** — refunds and voided gift card payments that went back onto cards.
-- **Adjusted** — Adjust… on a card, up or down.
+- **Adjusted** — Adjust… on a card, up or down, and what came off a card because its own payment was refunded or
+  lost to a dispute.
 - **Voided** — balances taken off by Void….
 - **Closing** — opening plus the month's changes.
 

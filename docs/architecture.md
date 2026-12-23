@@ -345,7 +345,16 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
 - **Nothing financial is deleted.** An order, a payment or a stock movement entered by mistake is
   **voided** — kept, marked, and left out of every total.
 - **A closed month is locked.** Once a month is closed, the admin can't make a change that would
-  alter that month's numbers.
+  alter that month's numbers. `periodGuard` in `functions/api/orders.js` works out the months an action
+  touches; an action that touches none is named in `NO_MONTH_ACTIONS`, and test242 fails for one in
+  neither. When orders count as sold when they ship, that includes the steps that date a sale (shipped,
+  delivered, completed), for the month it moves into and the one it leaves.
+- **A statement line decides the month Reconcile counts an entry in.** `getReconciliationData` takes
+  entries matched to a later statement's line as not cleared yet, and adds the ones this statement has
+  but the books date outside it (`reconcileMoves_`), so the expected balance can be met whatever month
+  the books date an entry in.
+- **A payout the bank sends back leaves the books.** `payout.failed` deletes the transfer `payout.paid`
+  made, or records one back when it is already on a statement or in a closed month (`failStripePayout`).
 - **Only an order cleared to start holds stock.** `stockHeldSql_` in `db.js` is the one rule for what
   counts as set aside: the order is cleared (`workClearedSql_`), or staff set stock aside for it
   (`useBlanksFromStock`, let go with `releaseSetAsideStock`), or its pieces are pulled. An order whose
@@ -384,7 +393,10 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
   batched with the ledger row, the payment row and the paid refresh; if it changes nothing, nothing else is
   written, so two orders can't spend the same money. A request key makes a double click harmless. A card
   sold online is made when the payment is confirmed, with a unique index on the selling order, so a repeated
-  Stripe confirmation makes no second card (and no second email). The full code is never in a list or a
+  Stripe confirmation makes no second card (and no second email). It follows that payment: a refund or a lost
+  dispute comes off the card in the same batch that records it, once per payment row
+  (`giftCardTakeBackStmts_`), and a card whose payment is disputed can't be spent (`giftHeldSql_`, checked in
+  the spending update itself). The full code is never in a list or a
   reading: only `revealGiftCardCode` returns it, and it is audited. Checking a card is limited to 10 a
   minute for each address, and a wrong number never says whether a card exists.
 - **Net 30 at checkout is held until confirmed** (migration 0128). Typing an email proves nothing, so a

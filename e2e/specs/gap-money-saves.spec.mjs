@@ -110,6 +110,13 @@ test("Reconcile: Create and Match stay open until the server says yes, and a mon
   await line(fee).getByRole("button", { name: "Create…" }).click();
   const dlg = page.getByRole("dialog", { name: "Record this statement line" });
   await dlg.getByLabel("It's a").selectOption("expense");
+  // The description has the window's width: a bank's own wording is long. It still does after another kind hid it.
+  const wide = async () => (await dlg.locator("#rccDesc").boundingBox()).width / (await dlg.locator("#rccExtra").boundingBox()).width;
+  expect(await wide()).toBeGreaterThan(0.95);
+  await dlg.getByLabel("It's a").selectOption("blanks");
+  await expect(dlg.locator("#rccDesc")).toBeHidden();
+  await dlg.getByLabel("It's a").selectOption("expense");
+  expect(await wide()).toBeGreaterThan(0.95);
   await dlg.locator("#rccDesc").fill("Monthly fee, typed by hand");
   await dlg.getByRole("button", { name: "Create & match" }).click();
   await expect(dlg.getByRole("alert")).toHaveText("Choose a category.");

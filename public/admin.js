@@ -25234,7 +25234,7 @@ async function rcCreateModal_(d, line, act){
   const draw = () => {
     const k = kindEl.value;
     ov.querySelector("#rccHint").textContent = HINTS[k] || "";
-    ov.querySelector("#rccDescWrap").style.display = k === "blanks" || k === "deposit" ? "none" : "";
+    ov.querySelector("#rccDescWrap").style.display = k === "blanks" || k === "deposit" ? "none" : "block";
     ov.querySelector("#rccNote").style.display = k === "blanks" || k === "deposit" ? "none" : "";
     extra.innerHTML = k === "expense" ? `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:8px;">Category<br><select id="rccCat" style="${inp}"><option value="">Choose…</option>${cats.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></label>`
       : k === "income" ? `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:8px;">Type<br><select id="rccType" style="${inp}">${Object.entries(incomeTypes).map(([t, v]) => `<option value="${t}">${escapeHtml(v)}</option>`).join("")}</select></label>`

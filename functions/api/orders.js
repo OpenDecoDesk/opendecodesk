@@ -23,7 +23,7 @@ import { countStitches } from "../_lib/stitchCount.js";
 import { scanOrphanImages, deleteOrphanImages } from "../_lib/orphanImages.js";
 import { searchPsCompanies, getPsEndpoints, fetchVendorProduct, PS_OVERRIDES, psSendPO } from "../_lib/promostandards.js";
 import { vendorLogFetch, listVendorApiLog, getVendorApiLogEntry } from "../_lib/vendorLog.js";
-import { supplierConnection, supplierShipMethods, supplierShipTo, planSupplierOrder, checkSupplierShipments, supplierOrderApprovalCheck } from "../_lib/supplierOrders.js";
+import { supplierConnection, supplierShipMethods, supplierShipTo, planSupplierOrder, checkSupplierShipments, supplierOrderApprovalCheck, supplierOrderCovers } from "../_lib/supplierOrders.js";
 import { encryptVendorCredentials, decryptVendorCredentials, vendorCredentialsReady } from "../_lib/vendorCredentials.js";
 
 // Color price groups sent with a product (migrations/0064): checked against the product's pricing mode,
@@ -6580,6 +6580,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Then write: removals (cancel + optional refund), changes, additions. Should a write fail partway, the
     // order's totals are still worked out again and the audit log says the edit was left incomplete.
     let addedIds = [], written = 0;
+    const blanksAgain = [];   // changed lines whose blanks were ordered or in, and no longer cover them
     const reasonOf = (r) => String(r.reason || "Admin edit").slice(0, 200);
     const lineName = (id) => { const line = (order.items || []).find(i => Number(i.sheetRow) === id); return line ? line.name : ""; };
     try {
@@ -6598,7 +6599,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         }
         if (refund > 0) await setLineItemRefund(env.DB, itemId, refund);
       }
-      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false });
+      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false, blanksAgain });
       written += updateWrites.length + additionWrites.length;
     } catch (e) {
       if (written) {
@@ -6661,9 +6662,9 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     audit({ orgId, orderId, action: "order.edited",
       detail: { removals: removals.length, updates: updates.length,
-        additions: additions.length, priceDiff, paymentRequested: !!body.requestPayment } });
+        additions: additions.length, priceDiff, paymentRequested: !!body.requestPayment, ...(blanksAgain.length ? { blanksAgain } : {}) } });
     // The order's new amounts only for a role with orders.payments Read, as on the Orders page.
-    return jsonResponse({ status: "ok", orderId, ...(can_("orders.payments", "read") ? { subtotal, total, priceDiff } : {}), addedIds, paymentUrl, emailSent });
+    return jsonResponse({ status: "ok", orderId, ...(can_("orders.payments", "read") ? { subtotal, total, priceDiff } : {}), addedIds, blanksAgain, paymentUrl, emailSent });
   }
 
   // ---- recordTracking --------------------------------------------------------
@@ -9009,7 +9010,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
       // ---- placeSupplierOrder ----
       if (missing.length) return jsonResponse({ status: "error", message: `Fill in the shop's ship-from address first (Global settings → Ship-from address): ${missing.join(", ")}.` }, 400);
-      let order, sendLines, brandCheck = null, overrideReason = "";
+      let order, sendLines, brandCheck = null, overrideReason = "", short = 0;
       if (retry) {
         // Sending again an order the supplier refused or never answered: the same lines and PO number (a supplier
         // ignores a PO number it has already received), claimed so two retries can't both send.
@@ -9034,16 +9035,16 @@ async function handleOrdersPost_(context, listBefore = null) {
             brandCheck.needsApproval.map(n => `${n.brand} ${n.style} ×${n.pieces} (${n.missing.map(m => m.name).join(", ")})`).join("; ") +
             ". Add the approval on the product, or override with a reason.", brandCheck }, 409);
         // The order lines it's for: only lines that are still waiting on exactly these blanks (Blanks to order's
-        // rows, unpaid ones included since they can be bought on purpose) — whatever ids the browser sent.
+        // rows, unpaid ones included since they can be bought on purpose) — whatever ids the browser sent — and only as
+        // many as the quantity ordered is enough for: the others stay on Blanks to order.
         const want = new Set((Array.isArray(body.itemIds) ? body.itemIds : []).slice(0, 5000).map(Number).filter(Boolean));
-        const keys = new Set(plan.lines.map(l => l.blankId + "\u0001" + l.color + "\u0001" + l.size));
-        const bto = await getBlanksToOrder(env.DB, { includeUnpaid: true });
-        const itemIds = [];
-        for (const sup of bto.suppliers) for (const r of sup.rows) if (keys.has(r.blankId + "\u0001" + r.color + "\u0001" + r.size)) for (const id of r.items) if (want.has(id)) itemIds.push(id);
+        const covers = supplierOrderCovers((await getBlanksToOrder(env.DB, { includeUnpaid: true })).suppliers.flatMap(s => s.rows), plan.lines, want);
+        const itemIds = covers.itemIds;
+        short = covers.short;
         // restockQty: what a line buys beyond the order lines it's for (a reorder point / "get me to free shipping") —
         // counted as on its way so the restock isn't suggested again (restockOnOrder_ in db.js).
         sendLines = plan.lines.map(l => ({ blankId: l.blankId, blank: l.blank, color: l.color, size: l.size, style: l.style, productId: l.productId, partId: l.partId, qty: l.qty, unitCents: l.unitCents,
-          restockQty: Math.min(l.qty, Math.max(0, Math.floor(Number(l.restockQty) || 0))) }));
+          restockQty: Math.min(l.qty, Math.max(covers.restock.get(l.blankId + "\u0001" + l.color + "\u0001" + l.size) || 0, Math.floor(Number(l.restockQty) || 0))) }));
         const id = await insertSupplierOrder(env.DB, { connectionId: conn.id, vendor: await ensureVendor(env.DB, conn.name, { forBlanks: true }), environment: conn.environment, poNumber, carrier: method.carrier, service: method.service,
           shipTo, totalCents: plan.totalCents, lines: sendLines, itemIds, createdBy: adminActor(request) });
         if (!id) return jsonResponse({ status: "error", message: `PO number ${poNumber} has already been used — each order needs its own.` }, 409);
@@ -9057,9 +9058,10 @@ async function handleOrdersPost_(context, listBefore = null) {
           lines: sendLines.map(l => ({ partId: l.partId, qty: l.qty, unitCents: l.unitCents, description: [l.style, l.color, l.size].filter(Boolean).join(" ") })) });
         result = { status: "placed", transactionId: r.transactionId };
       } catch (e) {
-        // No answer at all (couldn't connect, timed out): the supplier may or may not have it.
-        const noAnswer = /couldn't be reached|timed? ?out|abort/i.test(String(e && e.message));
-        result = { status: noAnswer ? "unknown" : "failed", error: (e && e.message) || "The supplier refused the order." };
+        // "Refused" only when the supplier said no, or nothing was sent. Anything else (no connection, a time-out, a 502, half
+        // an answer): it may have the order, so it must not look safe to order again.
+        const certain = !!(e && (e.refused || e.notSent));
+        result = { status: certain ? "failed" : "unknown", error: (e && e.message) || "The supplier refused the order." };
       }
       await setSupplierOrderResult(env.DB, order.id, result);
       let marked = [];
@@ -9072,7 +9074,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           lines: sendLines.map(l => `${l.style} ${l.color} ${l.size} ×${l.qty}`), linesMarked: marked.length } });
       const saved = await getSupplierOrder(env.DB, order.id);
       if (result.status !== "placed") return jsonResponse({ status: "error", code: result.status, message: result.status === "unknown"
-        ? `${conn.name} didn't answer, so it isn't known whether order ${order.poNumber} went through. Check your orders on the supplier's site before sending it again (sending again uses the same PO number).`
+        ? `${conn.name} didn't give a clear answer, so it isn't known whether order ${order.poNumber} went through.${result.error ? ` (${result.error})` : ""} Check your orders on the supplier's site before sending it again (sending again uses the same PO number).`
         : `${conn.name} refused order ${order.poNumber}: ${result.error}`, order: saved }, 502);
       return jsonResponse({ status: "ok", order: saved, marked: marked.length });
     }

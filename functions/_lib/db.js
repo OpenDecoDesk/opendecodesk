@@ -21901,55 +21901,57 @@ async function refundParts_(db, where, binds) {
     WHERE p.kind IN ('refund', 'dispute') AND p.voidedAt IS NULL AND +o.isTest = 0 AND +o.voidedAt IS NULL AND ${where}
     ORDER BY p.receivedAt, p.id
   `)).bind(...binds).all());
-  const settings = await getSalesTaxSettings(db);
-  const left = byId_();   // orderId → { goods, ship }: the money not in any sale that its refunds haven't used yet
-  return (results || []).map((r) => {
+  const settings = await getSalesTaxSettings(db), byOrder = new Map(), split = new Map();
+  for (const r of results || []) (byOrder.get(r.orderId) || byOrder.set(r.orderId, []).get(r.orderId)).push(r);
+  for (const list of byOrder.values()) for (const x of splitRefunds_({ ...list[0], owedCents: orderAmountsOfRow_(list[0]).owedCents }, list, settings)) split.set(x.id, x);
+  return (results || []).map(r => ({ orderId: r.orderId, receivedAt: r.receivedAt, giftOnly: !!Number(r.giftOnly), ...split.get(Number(r.id)) }));
+}
+// The walk itself. `f`: the order's money at one moment (today for refundParts_; the QuickBooks export asks day by day),
+// `refunds` its refunds up to then, oldest first: { id, refundCents, refundShipCents }.
+function splitRefunds_(f, refunds, settings) {
+  // Tax only on the taxable share of a non-exempt order to a state the business collects in (the home state or a
+  // listed other state, at the order's own rate) — and never on the refund's shipping part (shipping isn't taxed;
+  // migrations/0035).
+  // An order to another state that carried tax (a state since taken off the list) follows its tax, as
+  // getSalesTaxReturn files it: that state's return, at the order's own rate.
+  const taxedThere = isOutOfState(f.shipState, settings.jurisdiction) && (Number(f.taxedLines) > 0 || Number(f.rushFeeTaxCents) > 0);
+  const rate = f.taxExempt || !(collectsInState_(settings, f.shipState) || taxedThere) ? 0 : Number(f.taxRateBps) || 0;
+  const exclusive = taxMode_(f.taxMode) === "exclusive";
+  let gross = Number(f.grossCents), taxable = Number(f.taxableCents);
+  // What the customer paid for the cancelled lines: their listed total, plus their tax when it was added on
+  // top. The discount stays on the lines still active (as the reports share it), so it comes off here only
+  // where it is bigger than those lines can hold.
+  const cancelled = Number(f.cancelledCents), over = Math.max(0, (Number(f.discountCents) || 0) - gross);
+  const paid = Math.max(0, cancelled - over);
+  const paidTaxable = cancelled > 0 ? Math.round(Math.min(Number(f.cancelledTaxableCents), cancelled) * paid / cancelled) : 0;
+  const cancelledPaid = paid + (exclusive ? addTaxExclusive(paidTaxable, rate).taxCents : 0);
+  const beyondOrder = Math.max(0, Number(f.paidInCents) - Number(f.owedCents));
+  const known = Number(f.paidBackCents) <= Number(f.paidInCents);
+  const pool = Math.max(beyondOrder, known ? Math.min(Number(f.paidBackCents), Number(f.creditCents)) : cancelledPaid);
+  // Shipping given back uses it only where there is more than the cancelled lines account for (the whole order
+  // cancelled, or paid twice): shipping still charged on the order was counted, so its refund comes off.
+  let shipLeft = Math.min(Number(f.shipBackCents), Math.max(0, pool - cancelledPaid)), goodsLeft = pool - shipLeft;
+  // The refund is money the customer paid. With tax on top, the taxable lines' share of that
+  // money is their listed total PLUS their tax, so weigh them that way before backing it out.
+  if (exclusive) {
+    taxable = Math.min(taxable, gross);
+    const added = addTaxExclusive(taxable, rate).taxCents;
+    gross += added; taxable += added;
+  }
+  return refunds.map((r) => {
     const refund = Number(r.refundCents);
-    // Tax only on the taxable share of a non-exempt order to a state the business collects in (the home state or a
-    // listed other state, at the order's own rate) — and never on the refund's shipping part (shipping isn't taxed;
-    // migrations/0035).
-    // An order to another state that carried tax (a state since taken off the list) follows its tax, as
-    // getSalesTaxReturn files it: that state's return, at the order's own rate.
-    const taxedThere = isOutOfState(r.shipState, settings.jurisdiction) && (Number(r.taxedLines) > 0 || Number(r.rushFeeTaxCents) > 0);
-    const rate = r.taxExempt || !(collectsInState_(settings, r.shipState) || taxedThere) ? 0 : Number(r.taxRateBps) || 0;
-    const exclusive = taxMode_(r.taxMode) === "exclusive";
-    let gross = Number(r.grossCents), taxable = Number(r.taxableCents);
-    if (left[r.orderId] === undefined) {
-      // What the customer paid for the cancelled lines: their listed total, plus their tax when it was added on
-      // top. The discount stays on the lines still active (as the reports share it), so it comes off here only
-      // where it is bigger than those lines can hold.
-      const cancelled = Number(r.cancelledCents), over = Math.max(0, (Number(r.discountCents) || 0) - gross);
-      const paid = Math.max(0, cancelled - over);
-      const paidTaxable = cancelled > 0 ? Math.round(Math.min(Number(r.cancelledTaxableCents), cancelled) * paid / cancelled) : 0;
-      const cancelledPaid = paid + (exclusive ? addTaxExclusive(paidTaxable, rate).taxCents : 0);
-      const beyondOrder = Math.max(0, Number(r.paidInCents) - orderAmountsOfRow_(r).owedCents);
-      const known = Number(r.paidBackCents) <= Number(r.paidInCents);
-      const pool = Math.max(beyondOrder, known ? Math.min(Number(r.paidBackCents), Number(r.creditCents)) : cancelledPaid);
-      // Shipping given back uses it only where there is more than the cancelled lines account for (the whole order
-      // cancelled, or paid twice): shipping still charged on the order was counted, so its refund comes off.
-      const ship = Math.min(Number(r.shipBackCents), Math.max(0, pool - cancelledPaid));
-      left[r.orderId] = { goods: pool - ship, ship };
-    }
-    // The refund is money the customer paid. With tax on top, the taxable lines' share of that
-    // money is their listed total PLUS their tax, so weigh them that way before backing it out.
-    if (exclusive) {
-      taxable = Math.min(taxable, gross);
-      const added = addTaxExclusive(taxable, rate).taxCents;
-      gross += added; taxable += added;
-    }
-    const l = left[r.orderId];
     const shipPart = Math.min(Math.max(0, Number(r.refundShipCents) || 0), Math.max(0, refund)), goods = Math.max(0, refund - shipPart);
-    const coveredGoods = Math.min(goods, l.goods), coveredShip = Math.min(shipPart, l.ship);
-    l.goods -= coveredGoods; l.ship -= coveredShip;
+    const coveredGoods = Math.min(goods, goodsLeft), coveredShip = Math.min(shipPart, shipLeft);
+    goodsLeft -= coveredGoods; shipLeft -= coveredShip;
     const beyond = goods - coveredGoods;
     // With every line cancelled the order has no tax left in "collected", so nothing more comes off either. (An
     // order with no lines at all keeps the old reading: the whole refund is taxable.)
-    const taxablePart = r.giftOnly ? 0 : gross > 0 ? Math.round(beyond * Math.min(taxable, gross) / gross) : Number(r.cancelledLines) > 0 ? 0 : beyond;
+    const taxablePart = f.giftOnly ? 0 : gross > 0 ? Math.round(beyond * Math.min(taxable, gross) / gross) : Number(f.cancelledLines) > 0 ? 0 : beyond;
     const taxCents = splitTaxInclusive(taxablePart, rate).taxCents;
-    return { id: Number(r.id), orderId: r.orderId, receivedAt: r.receivedAt, giftOnly: !!Number(r.giftOnly), refundCents: refund,
+    return { id: Number(r.id), refundCents: refund,
       coveredCents: coveredGoods + coveredShip, shippingCents: shipPart - coveredShip, taxCents, goodsCents: beyond - taxCents,
       // Which state's return its tax comes off (phase 10): a listed other state's, else the home state's.
-      state: taxedThere ? stateCode(r.shipState) : taxReturnState_(settings, r.shipState) };
+      state: taxedThere ? stateCode(f.shipState) : taxReturnState_(settings, f.shipState) };
   });
 }
 
@@ -22535,17 +22537,17 @@ const p8Sum_ = (list, f) => list.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 // Runs `sql` (whose LAST parameter is a JSON list read with json_each) over `ids` in chunks, so a long list never makes
 // one huge statement; the rows of every chunk together.
 const P8_CHUNK_ = 400;
-async function p8AllIn_(db, sql, ids, ...binds) {
+async function p8AllIn_(db, sql, ids, chunk = P8_CHUNK_) {
   const out = [];
-  for (let i = 0; i < ids.length; i += P8_CHUNK_) {
-    const { results } = await db.prepare(sql).bind(...binds, JSON.stringify(ids.slice(i, i + P8_CHUNK_))).all();
+  for (let i = 0; i < ids.length; i += chunk) {
+    const { results } = await db.prepare(sql).bind(JSON.stringify(ids.slice(i, i + chunk))).all();
     for (const r of results || []) out.push(r);
   }
   return out;
 }
 // The same, for a table a database may not have yet (an empty list then).
-async function p8AllInOpt_(db, sql, ids, ...binds) {
-  try { return await p8AllIn_(db, sql, ids, ...binds); }
+async function p8AllInOpt_(db, sql, ids) {
+  try { return await p8AllIn_(db, sql, ids); }
   catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; }
 }
 const P8_KEY_SEP_ = "\u0001";
@@ -23016,16 +23018,18 @@ export async function setQuickBooksSettings(db, v) {
 //             poNumber. customer = the customer's name, shop = the shop's (settings.customerName says which to use).
 //             Each is the order as it stood at the end of its sale day: a line cancelled later is still in it and has a
 //             row in `cancellations`, so an export made in between stays right. paidCents = how much of the total had
-//             been paid by then (less than totalCents: it goes in as an invoice, never as money received).
-//   cancellations  lines cancelled after the order's sale day, one row per order and day, by the day cancelled: what
-//             came off (the same money fields as a sale), onAccount = off what the customer owes (Accounts Receivable)
-//             rather than off money already in Undeposited Funds.
+//             been paid by then (less than totalCents: it goes in as an invoice, never as money received); overCents =
+//             what was paid beyond the total.
+//   cancellations  what came off an order after its sale day (lines cancelled; an edit, on the day its difference is
+//             refunded), one row per order and day: the same money fields as a sale, less any earlier refund that had
+//             come off sales for it. The customer's credit (Accounts Receivable), whether or not money goes back.
 //   payments  live payment / refund / dispute rows (orders not void or test) by receivedAt; refunds negative;
 //             giftCard = paid from (or refunded to) a gift card — a card's balance spent, not money received.
 //             afterSale = received after the order's sale day (it pays off what was owed). A refund carries `back`, what
-//             the money was (refundParts_): heldCents and owedCents = money no sale counts (cancelled lines, a bill paid
-//             twice), out of Undeposited Funds or off Accounts Receivable; shippingCents, taxCents, goodsCents = money
-//             that was counted in the sale; giftCardCents = a gift card sold online, its money given back.
+//             the money was on its own day (splitRefunds_): owedCents = off the customer's credit (cancelled lines, a
+//             bill paid twice); heldCents = the same, given back by the sale day (never further than Undeposited Funds);
+//             shippingCents, taxCents, goodsCents = money that was counted in the sale; giftCardCents = a gift card
+//             sold online, its money given back.
 //   expenses  live expenses by expenseDate (negative = a vendor refund).
 //   postage   live shipping labels by purchasedAt (they are no expense rows of their own): { id, date, accountId,
 //             amountCents, orderId, memo }.
@@ -23061,12 +23065,13 @@ export async function getQuickBooksData(db, { dateFrom, dateTo } = {}) {
     WHERE o.orderId IN (SELECT value FROM json_each(?)) AND +o.isTest = 0 AND +o.voidedAt IS NULL`, otherIds);
   const every = [...orders, ...others], everyId = every.map(o => o.orderId);
   const itemsBy = await p8ItemsBy_(db, everyId);
-  const [orgNames, custNames, settings, app, terms, allPay, allBack] = await Promise.all([p8OrgNames_(db), p8CustomerNames_(db, every.map(o => o.customerId)),
-    getQuickBooksSettings(db), qbAppAccounts_(db), getTerms(db),
-    p8AllIn_(db, "SELECT orderId, receivedAt, amountCents FROM order_payments WHERE kind = 'payment' AND voidedAt IS NULL AND orderId IN (SELECT value FROM json_each(?))", everyId),
-    (async () => { const out = []; for (let i = 0; i < everyId.length; i += P8_CHUNK_) out.push(...await refundParts_(db, "p.orderId IN (SELECT value FROM json_each(?))", [JSON.stringify(everyId.slice(i, i + P8_CHUNK_))])); return out; })()]);
-  const listBy = (list) => { const by = new Map(); for (const x of list) (by.get(x.orderId) || by.set(x.orderId, []).get(x.orderId)).push(x); return by; };
-  const paidBy = listBy(allPay), backBy = listBy(allBack);
+  const [orgNames, custNames, settings, app, terms, taxSettings, ledger] = await Promise.all([p8OrgNames_(db), p8CustomerNames_(db, every.map(o => o.customerId)),
+    getQuickBooksSettings(db), qbAppAccounts_(db), getTerms(db), getSalesTaxSettings(db),
+    p8AllIn_(db, `SELECT id, orderId, receivedAt, kind, amountCents, COALESCE(shippingCents, 0) AS shippingCents FROM order_payments
+      WHERE kind IN ('payment', 'refund', 'dispute') AND voidedAt IS NULL AND orderId IN (SELECT value FROM json_each(?)) ORDER BY receivedAt, id`, everyId, P8_CHUNK_ * 5)]);
+  const ledgerBy = new Map();
+  for (const x of ledger) (ledgerBy.get(x.orderId) || ledgerBy.set(x.orderId, []).get(x.orderId)).push({ id: Number(x.id), day: businessDay_(x.receivedAt, tz),
+    ...(x.kind === "payment" ? { paidCents: Number(x.amountCents) || 0 } : { refundCents: -Number(x.amountCents) || 0, refundShipCents: Number(x.shippingCents) || 0 }) });
   const cancelDay = (i) => /^\d{4}-\d{2}-\d{2}$/.test(i.cancelDate || "") ? i.cancelDate : businessDay_(i.cancelDate, tz);
   // The order's money with the lines `on` (gift cards included): what a sale row holds.
   const moneyOf = (o, on) => {
@@ -23079,42 +23084,85 @@ export async function getQuickBooksData(db, { dateFrom, dateTo } = {}) {
     return { lines: outLines, discountCents, shippingCents: a.shippingCents, rushCents: a.rushNetCents, taxCents: a.taxCents, giftCardCents,
       totalCents: p8Sum_(outLines, l => l.amountCents) - discountCents + a.shippingCents + a.rushNetCents + a.taxCents + giftCardCents };
   };
+  // The order's refunds up to `d` (null: all of them), judged by what was known on that day, with the lines `on` coming to `owedCents`.
+  const refundsAt = (o, items, d, owedCents) => {
+    const upTo = (ledgerBy.get(o.orderId) || []).filter(x => !d || x.day <= d), back = upTo.filter(x => x.refundCents !== undefined);
+    if (!back.length) return [];
+    const goods = items.filter(i => !p8IsGift_(i)), off = goods.filter(i => i.cancelDate && (!d || cancelDay(i) <= d)), on = goods.filter(i => !off.includes(i));
+    const cents = (list) => p8Sum_(list, i => i.lineTotalCents), ex = taxMode_(o.taxMode) === "exclusive", backCents = p8Sum_(back, x => x.refundCents);
+    return splitRefunds_({ ...o, owedCents, grossCents: cents(on), taxableCents: cents(on.filter(i => Number(i.taxable) === 1)), taxedLines: on.filter(i => Number(i.taxRateBps) > 0).length,
+      cancelledCents: cents(off), cancelledTaxableCents: cents(off.filter(i => Number(i.taxable) === 1)), cancelledLines: off.length, giftOnly: Number(o.giftOnly),
+      paidInCents: p8Sum_(upTo, x => x.paidCents), paidBackCents: backCents, shipBackCents: p8Sum_(back, x => Math.min(Math.max(x.refundShipCents, 0), Math.max(x.refundCents, 0))),
+      creditCents: p8Sum_(items.filter(i => i.cancelDate && (!d || cancelDay(i) <= d) && Number(i.refundCents) > 0), i => Math.min(Number(i.refundCents), Number(i.lineTotalCents) + (ex ? Number(i.taxCents) || 0 : 0))) },
+      back, taxSettings);
+  };
+  const heldOn = (o, d, parts) => p8Sum_((ledgerBy.get(o.orderId) || []).filter(x => x.day <= d), x => x.paidCents) - p8Sum_(parts, x => x.coveredCents);
+  // As it stood when it was sold: a line cancelled after that day is still in it.
+  const facts = every.map((o) => {
+    const items = itemsBy.get(o.orderId) || [], day = businessDay_(o.saleAt, tz), liveAfter = (d) => items.filter(i => !i.cancelDate || (d && cancelDay(i) > d));
+    const sold = moneyOf(o, liveAfter(day)), parts = day ? refundsAt(o, items, day, sold.totalCents) : [];
+    return { o, items, day, liveAfter, sold, parts, overCents: day ? Math.max(0, heldOn(o, day, parts) - sold.totalCents) : 0 };
+  });
+  // Paid more by its sale day than it comes to now: paid too much then, or the order was made smaller since. The audit
+  // log says which: with an edit after the sale, it was sold for what had been paid.
+  const overIds = facts.filter(f => f.overCents > 0).map(f => f.o.orderId), editedAt = new Map();
+  for (const r of await p8AllInOpt_(db, `SELECT orderId, action, MAX(createdAt) AS at FROM audit_log WHERE action IN ('order.edited', 'order.discount_set', 'order.discount_code_applied', 'order.discount_code_removed',
+      'order.shipping_set', 'order.rush_fee_set') AND orderId IN (SELECT value FROM json_each(?)) GROUP BY orderId`, overIds)) editedAt.set(r.orderId, { day: businessDay_(r.at, tz), action: r.action });
+  const PARTS = ["goodsCents", "discountCents", "shippingCents", "rushCents", "taxCents", "giftCardCents"];
   const inRange = new Set(orders.map(o => o.orderId)), sales = [], cancellations = [], refundBack = new Map(), saleDayOf = new Map();
-  for (const o of every) {
-    const items = itemsBy.get(o.orderId) || [], day = businessDay_(o.saleAt, tz);
+  for (const f of facts) {
+    const { o, items, day, liveAfter } = f, edit = editedAt.get(o.orderId);
     saleDayOf.set(o.orderId, day);
-    // As it stood when it was sold: a line cancelled after that day is still in it.
-    const liveAfter = (d) => items.filter(i => !i.cancelDate || (d && cancelDay(i) > d));
-    let now = moneyOf(o, liveAfter(day));
-    const by = (list) => p8Sum_((list || []).filter(x => day && businessDay_(x.receivedAt, tz) <= day), x => x.amountCents === undefined ? -x.coveredCents : x.amountCents);
-    const held = Math.max(0, by(paidBy.get(o.orderId)) + by(backBy.get(o.orderId)));
-    const paidCents = Math.min(now.totalCents, held), cash = held >= now.totalCents;
+    const backOf = (x) => ({ shippingCents: x.shippingCents, taxCents: x.taxCents, goodsCents: o.giftOnly ? 0 : x.goodsCents, giftCardCents: o.giftOnly ? x.goodsCents : 0 });
+    if (!day) {   // not sold yet: no sale holds any of its money
+      for (const x of refundsAt(o, items, null, f.sold.totalCents)) refundBack.set(x.id, { heldCents: x.coveredCents, owedCents: 0, ...backOf(x) });
+      continue;
+    }
+    let shrunk = f.overCents > 0 && edit && edit.day > day ? f.overCents : 0;
+    // The parts of `cents` taken off by an edit: shipping, rush, a discount, or goods, with their tax.
+    const takenOff = (cents) => {
+      if (edit.action === "order.shipping_set") return { shippingCents: cents };
+      if (edit.action === "order.rush_fee_set") return { rushCents: cents };
+      const [x] = splitRefunds_({ ...o, giftOnly: 0, grossCents: p8Sum_(liveAfter(day).filter(i => !p8IsGift_(i)), i => i.lineTotalCents), taxableCents: p8Sum_(liveAfter(day).filter(i => !p8IsGift_(i) && Number(i.taxable) === 1), i => i.lineTotalCents),
+        taxedLines: items.filter(i => Number(i.taxRateBps) > 0).length, cancelledCents: 0, cancelledTaxableCents: 0, cancelledLines: 0, paidInCents: 0, owedCents: 0, paidBackCents: 0, creditCents: 0, shipBackCents: 0 },
+        [{ id: 0, refundCents: cents }], taxSettings);
+      const off = /^order\.discount/.test(edit.action) ? Math.min(x.goodsCents, f.sold.discountCents) : 0;   // a discount given later
+      return { discountCents: -off, goodsCents: x.goodsCents - off, taxCents: x.taxCents };
+    };
+    let now = f.sold, parts = f.parts;
+    if (shrunk) {
+      const x = takenOff(shrunk);
+      now = { ...now, lines: x.goodsCents ? [...now.lines, { name: "Taken off this order later", qty: 1, rateCents: x.goodsCents, amountCents: x.goodsCents, taxable: !!x.taxCents }] : now.lines,
+        discountCents: now.discountCents + (x.discountCents || 0), shippingCents: now.shippingCents + (x.shippingCents || 0), rushCents: now.rushCents + (x.rushCents || 0), taxCents: now.taxCents + (x.taxCents || 0), totalCents: now.totalCents + shrunk };
+      parts = refundsAt(o, items, day, now.totalCents);
+    }
+    const held = Math.max(0, heldOn(o, day, parts)), paidCents = Math.min(now.totalCents, held);
     const t = net30 ? orderTermsFields_(o, terms, tz) : { net30: false, poNumber: "", termsDueDate: "" };
     const who = { customer: p8OrderCustomer_(o, custNames), shop: orgNames.get(o.orgId) || o.orgId, orgId: o.orgId };
-    if (inRange.has(o.orderId)) sales.push({ orderId: o.orderId, date: day, ...who, ...now, paidCents,
+    if (inRange.has(o.orderId)) sales.push({ orderId: o.orderId, date: day, ...who, ...now, paidCents, overCents: held - paidCents,
       net30: !!t.net30, dueDate: t.net30 ? t.termsDueDate || "" : "", poNumber: t.poNumber || "" });
-    // What came after, in order: cancelled lines and the money given back. `spare` = money in Undeposited Funds that
-    // belongs to no sale (paid beyond the total before the sale, or for a line since cancelled off a paid sale).
-    let spare = held - paidCents;
-    const later = day ? [...new Set(items.filter(i => i.cancelDate && cancelDay(i) > day).map(cancelDay))].map(d => ({ d, cancel: true })) : [];
-    for (const b of backBy.get(o.orderId) || []) later.push({ d: businessDay_(b.receivedAt, tz), b });
-    later.sort((x, y) => x.d < y.d ? -1 : x.d > y.d ? 1 : (y.cancel ? 1 : 0) - (x.cancel ? 1 : 0));   // a day's cancellations before its refunds
-    for (const e of later) {
-      if (e.cancel) {
-        const next = moneyOf(o, liveAfter(e.d)), off = {};
-        for (const k of ["discountCents", "shippingCents", "rushCents", "taxCents", "giftCardCents", "totalCents"]) off[k] = now[k] - next[k];
-        off.goodsCents = p8Sum_(now.lines, l => l.amountCents) - p8Sum_(next.lines, l => l.amountCents);
-        const names = items.filter(i => i.cancelDate && cancelDay(i) === e.d).map(i => i.name || "Item").join(", ").slice(0, 200);
-        if (cash) spare += off.totalCents;
-        if (e.d >= dateFrom && e.d <= dateTo) cancellations.push({ orderId: o.orderId, date: e.d, ...who, names, ...off, onAccount: !cash, net30: !!t.net30 });
-        now = next;
-        continue;
+    // Up to the sale: what no sale counts never got further than Undeposited Funds.
+    const said = new Map();   // refund id → its parts as the books have them so far
+    for (const x of parts) { said.set(x.id, backOf(x)); refundBack.set(x.id, { heldCents: x.coveredCents, owedCents: 0, ...backOf(x) }); }
+    // After it, day by day: what came off the order is the customer's (a credit on their account), and the money given
+    // back comes out of that credit first, off sales only beyond it. An earlier refund that had come off sales, and turns
+    // out to be for a line cancelled since, is put back.
+    const back = ledgerBy.get(o.orderId) || [], days = [...new Set([...items.filter(i => i.cancelDate).map(cancelDay), ...back.map(x => x.day)])].filter(d => d > day).sort();
+    let live = f.sold;
+    for (const d of days) {
+      const next = moneyOf(o, liveAfter(d)), off = {}, names = items.filter(i => i.cancelDate && cancelDay(i) === d).map(i => i.name || "Item").join(", ").slice(0, 200);
+      for (const k of PARTS) off[k] = k === "goodsCents" ? p8Sum_(live.lines, l => l.amountCents) - p8Sum_(next.lines, l => l.amountCents) : live[k] - next[k];
+      live = next;
+      const less = Math.min(shrunk, p8Sum_(back.filter(x => x.day === d), x => Math.max(0, x.refundCents || 0)));
+      if (less) { shrunk -= less; for (const [k, v] of Object.entries(takenOff(less))) off[k] += v; }
+      for (const x of refundsAt(o, items, d, live.totalCents + shrunk)) {
+        const was = said.get(x.id), is = backOf(x);
+        said.set(x.id, is);
+        if (was) for (const k of Object.keys(is)) off[k] += is[k] - was[k];
+        else refundBack.set(x.id, { heldCents: 0, owedCents: x.coveredCents, ...is });
       }
-      const b = e.b, before = !day || e.d <= day;
-      const heldCents = before ? b.coveredCents : Math.min(b.coveredCents, Math.max(0, spare));
-      if (!before) spare -= heldCents;
-      refundBack.set(b.id, { heldCents, owedCents: b.coveredCents - heldCents, shippingCents: b.shippingCents, taxCents: b.taxCents,
-        goodsCents: b.giftOnly ? 0 : b.goodsCents, giftCardCents: b.giftOnly ? b.goodsCents : 0 });
+      if (d >= dateFrom && d <= dateTo && PARTS.some(k => off[k])) cancellations.push({ orderId: o.orderId, date: d, ...who, names, ...off,
+        totalCents: off.goodsCents - off.discountCents + off.shippingCents + off.rushCents + off.taxCents + off.giftCardCents, net30: !!t.net30 });
     }
   }
   cancellations.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : String(x.orderId).localeCompare(String(y.orderId)));

@@ -19049,7 +19049,7 @@ function loadColorGroupsSection_(orgId, product){
   const cfg = () => typeof window._productConfigGet === "function" ? window._productConfigGet() : { configurable: product.configurable, garmentColors: product.garmentColors || [] };
   const flat = () => document.getElementById("prodFormPricingMode").value === "flat";
   const sizes = () => flat() ? [] : [...document.querySelectorAll(".prodFormSize")].filter(i => i.value.trim() !== "").map(i => i.dataset.size);
-  const stdPrice = (z) => flat() ? document.getElementById("prodFormFlatPrice").value : ((document.querySelector(`.prodFormSize[data-size="${z}"]`) || {}).value || "");
+  const stdPrice = (z) => flat() ? document.getElementById("prodFormFlatPrice").value : ((document.querySelector(`.prodFormSize[data-size="${CSS.escape(z)}"]`) || {}).value || "");
   const money = (v) => v === "" || v == null || !Number.isFinite(Number(v)) ? "" : Number(v).toFixed(2);
   const sync = () => {
     el.querySelectorAll("[data-cg]").forEach((row) => {
@@ -26609,7 +26609,7 @@ function taxPacketHtml_(data, sections, opts){
         ["2", `Returns and allowances: refunds of money counted in line 1, less the sales tax in them ${proposed}`, $(line2)],
         ["6", "Other business income", $(line6)],
       ], { right: [2] })}
-      ${refundedNotInSales ? `<p class="note">${$(refundedNotInSales)} more was refunded for cancelled items or payments made twice. Line 1 never counted that money, so it isn't taken off again on line 2.</p>` : ""}
+      ${refundedNotInSales ? `<p class="note">${$(refundedNotInSales)} more was refunded for cancelled items or payments made twice. Line 1 leaves that money out, so it isn't taken off again on line 2. If the item was sold in an earlier year whose return you have already filed, that return still counted it: ask your accountant how to correct it.</p>` : ""}
       ${interest ? `<p class="note">Interest earned (goes on Schedule B, not Schedule C): ${$(interest)}.</p>` : ""}
       <h3>By month (by the date ordered)</h3>
       <p class="note">This table is laid out like the sales tax return, which counts each order on the date it was ordered, so its total can differ from line 1 when orders ship in a later period.</p>

@@ -520,7 +520,7 @@
           const r = Number(d.salesTax.ratePercent);
           if (!(r >= 0 && r <= 15)) return "The tax rate must be between 0% and 15%.";
           if (us && d.salesTax.jurisdiction && !/^[A-Z]{2}$/.test(d.salesTax.jurisdiction)) return "The home state is its 2-letter code, like OH.";
-          for (const s of d.salesTax.states) if (!/^[A-Z]{2}$/.test(s.state) || !(s.ratePercent >= 0 && s.ratePercent <= 15)) return "Each other state needs its 2-letter code and a rate from 0% to 15%.";
+          for (const s of d.salesTax.states) if (!/^[A-Z]{2}$/.test(s.state) || s.ratePercent == null || !(s.ratePercent >= 0 && s.ratePercent <= 15)) return "Each other state needs its 2-letter code and a rate from 0% to 15%.";
           return "";
         },
         wire(root) {

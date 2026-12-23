@@ -638,7 +638,7 @@
       const pct = t.ratePercent == null || String(t.ratePercent).trim() === "" ? NaN : Number(t.ratePercent);   // nothing typed isn't 0%
       if (!Number.isFinite(pct) || pct < 0 || pct > 15) warn("tax_rate", "salesTax", "The tax rate must be between 0% and 15%.", true, "salesTax");
       if (country === "US" && t.jurisdiction && !/^[A-Za-z]{2}$/.test(String(t.jurisdiction).trim())) warn("tax_state", "salesTax", "The home state is its 2-letter code, like OH.", true, "salesTax");
-      const states = (Array.isArray(t.states) ? t.states : []).map(x => ({ state: String(x.state || "").trim().toUpperCase(), ratePercent: Number(x.ratePercent) }));
+      const states = (Array.isArray(t.states) ? t.states : []).map(x => ({ state: String(x.state || "").trim().toUpperCase(), ratePercent: x.ratePercent == null || String(x.ratePercent).trim() === "" ? NaN : Number(x.ratePercent) }));
       if (country !== "US" && states.length) warn("tax_states_us", "salesTax", "Other states' rates are for US addresses only.", true, "salesTax");
       for (const x of states) if (!/^[A-Z]{2}$/.test(x.state) || !(x.ratePercent >= 0 && x.ratePercent <= 15)) { warn("tax_states", "salesTax", "Each other state needs its 2-letter code and a rate from 0% to 15%.", true, "salesTax"); break; }
       settings.salesTax = { ratePercent: Number.isFinite(pct) ? pct : 0, jurisdiction: String(t.jurisdiction || "").trim(), taxMode: t.taxMode === "exclusive" ? "exclusive" : "inclusive", states };

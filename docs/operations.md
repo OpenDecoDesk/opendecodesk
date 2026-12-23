@@ -1432,15 +1432,21 @@ remembered.
   **gift card liability** account, never to sales. A Net 30 order is always an invoice, with its due
   date and PO. So is an order that wasn't paid in full by its sale date: it is money owed, and only
   what had come in by then counts as received. Each order goes in **as it stood on its sale date**. A
-  line cancelled after that is an entry of its own on the day it was cancelled (Desktop: a credit memo
-  or a cash refund), so exporting month by month and exporting the year come to the same.
+  line cancelled after that is an entry of its own on the day it was cancelled: a credit on the
+  customer's account (Accounts Receivable), which the refund then uses up. So exporting month by month
+  and exporting the year come to the same. Desktop: a journal entry in the same file. Online: a file of
+  its own, `odd-qbo-credits-….csv`. An order made smaller some other way after its sale (a discount, less
+  shipping, fewer pieces) gets the same kind of entry on the day the difference is refunded. One changed
+  after its sale and **not** refunded, or made bigger, isn't adjusted: if that month is already in
+  QuickBooks, change it there too.
 - **Payments** — every payment and refund by the day it was received (refunds negative). A gift card
   payment moves money off the gift card liability account; it isn't money in a bank. Card (Stripe)
   fees go to the card fees account with the payment, since a Stripe payout is already net of them. A
   payment recorded straight into a bank account (a check) goes to that account, not to Undeposited
   Funds. In the Desktop file a refund comes off sales, shipping income and sales tax payable, in the
-  shares it had in the order. A refund for a cancelled line, or for a bill paid twice, comes off none of
-  them, because no sale counts that money.
+  shares it had in the order. A refund for a line already cancelled, or for a bill paid twice, comes off the
+  customer's credit instead, because no sale counts that money. Each refund is judged by the order as
+  it was that day: money given back first and the line cancelled later come out right too.
 - **Expenses** — by expense date, from the account they were paid from to the expense account their
   category maps to. A vendor refund is the reverse. Shipping labels go in here too, to the postage
   account, from the account each label was paid from.
@@ -1458,13 +1464,22 @@ is 1 to 100 characters, without tabs or line breaks. Saved in the `quickbooks` s
 **Importing.** **Make a backup of your company file first.**
 
 - **QuickBooks Online:** the sales file through Settings ▸ Import data (Invoices); each bank file
-  through Banking ▸ Upload, picking the matching bank account. Refunds arrive as bank lines, for you to
-  put against sales. For a line cancelled after its sale date and never paid for, enter a credit memo.
+  through Banking ▸ Upload, picking the matching bank account. Refunds arrive as bank lines, and each says which account to put it to
+  ("put to Accounts Receivable" for a cancelled line, "put to Sales" for money off something the customer
+  kept). The credits file goes through Settings ▸ Import data ▸ Journal entries; if QuickBooks won't take
+  it, enter each as a credit memo.
 - **QuickBooks Desktop:** File ▸ Utilities ▸ Import ▸ IIF Files. A sale is a cash sale into Undeposited
   Funds, or an invoice into Accounts Receivable; an expense is a check, or a credit card charge for a
   credit card account; a deposit moves Undeposited Funds to the bank. **Every transaction in the file
   balances to the cent**: the page refuses to make a file where one doesn't, rather than hand QuickBooks
   something it would import wrong.
+
+**Files exported before this version.** Web version 2026.12.16.01 and earlier sent an order that wasn't
+fully paid over as a paid cash sale, and took a cancelled line's refund off sales a second time. If you
+imported such files: for each order that still had a balance on its sale date, change the cash sale in
+QuickBooks into an invoice with the payments it had had by then, before you import its later payments (or
+leave those payments out: the old file already counted them). For each cancelled line that was refunded,
+check that its amount came off sales once. Months you haven't exported yet need nothing.
 
 Check the mapping before the first import: a name that doesn't match an account in your QuickBooks
 won't land where you expect. The importing steps have not been tried against a

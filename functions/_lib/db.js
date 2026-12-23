@@ -12230,12 +12230,13 @@ export async function getBlanksToOrder(db, { includeUnpaid = false } = {}) {
       rows.set(key, row);
     }
     if (state === "received") row.reserved += left;
-    else { row.needed += left; if (!row.orders.includes(ln.orderId)) row.orders.push(ln.orderId); row.items.push(Number(ln.id)); (row.productKeys = row.productKeys || new Set()).add(ln.orgId + "|" + ln.productId); }
+    else { row.needed += left; if (!row.orders.includes(ln.orderId)) row.orders.push(ln.orderId); row.items.push(Number(ln.id)); (row.itemQtys = row.itemQtys || []).push(left); (row.productKeys = row.productKeys || new Set()).add(ln.orgId + "|" + ln.productId); }
   }
   // Reorder points (migrations/0074): a size below its "keep at least N" is listed even with no order waiting on it.
   // `restockOnOrder` is restock already ordered and not yet in (restockOnOrder_). The screen works out the restock to
   // add (blanksToOrderRow_ — it depends on "use stock on hand first"); a row is sent when it could need some.
   const inbound = await restockOnOrder_(db);
+  for (const [key, row] of rows) if (inbound.get(key)) row.restockOnOrder = inbound.get(key);
   for (const sz of sizes) {
     if (sz.reorderPoint == null) continue;
     const key = [sz.blankId, sz.color || "", sz.size || ""].join("\u0001");
@@ -16563,8 +16564,9 @@ export async function addOrderItem(db, orderId, orgId, fields) {
 // One edit's changed lines ([id, fields] as updateOrderItem takes them) and added ones, written together: all of them
 // or none. Taxable is the catalog product's; for a custom line (no such product) the caller's value, default yes. A
 // surcharge is never more than the line's own total. The order's blank status, tax and fundraiser amounts are then worked out once (`totals: false`: the caller stores the
-// order's totals itself afterwards). Returns the added lines' ids.
-export async function saveOrderItems(db, orderId, orgId, { updates = [], additions = [], totals = true } = {}) {
+// order's totals itself afterwards). Returns the added lines' ids. `blanksAgain`: a list to fill with the changed lines that
+// need blanks again (recheckEditedBlanks_), for the caller to tell staff.
+export async function saveOrderItems(db, orderId, orgId, { updates = [], additions = [], totals = true, blanksAgain = [] } = {}) {
   const lines = updates.map(([id, f]) => ({ id: Number(id), f })).concat(additions.map(f => ({ f })));
   if (!lines.length) return [];
   if (lines.some(l => l.f.customerOwned)) { const why = await ownGarmentsRefusal_(db); if (why) throw pricingError_(why); }
@@ -16576,6 +16578,14 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
   ]);
   const claims = hasStock ? await claimsStockSql_(db) : null, holds = hasStock ? await stockHeldSql_(db) : null;
   const productAt = new Map(products.map(p => [p.productId, p])), savedAt = new Map(saved.map(r => [Number(r.id), r]));
+  // An order from before each line kept its own blank dates (only the order has them): its lines take the order's, so a
+  // line added now isn't read as having its blanks too.
+  const nb = await noBlankLine_(db);
+  await db.prepare(`UPDATE order_items SET blankOrderedAt = o.blankOrderedAt, blankReceivedAt = o.blankReceivedAt, blankVendor = COALESCE(o.blankVendor, ''), blankVendorOrderId = COALESCE(o.blankVendorOrderId, '')
+    FROM orders o WHERE o.orderId = ?1 AND order_items.orderId = o.orderId AND order_items.cancelDate IS NULL AND (o.blankOrderedAt IS NOT NULL OR o.blankReceivedAt IS NOT NULL)
+      AND NOT ${nb("order_items")} AND NOT EXISTS (SELECT 1 FROM order_items x WHERE x.orderId = ?1 AND x.cancelDate IS NULL AND (x.blankOrderedAt IS NOT NULL OR x.blankReceivedAt IS NOT NULL))`).bind(orderId).run()
+    .then((r) => { if (r.meta && r.meta.changes) return db.prepare("SELECT id, blankOrderedAt, blankReceivedAt, blankVendor, blankVendorOrderId FROM order_items WHERE orderId = ?").bind(orderId).all()
+      .then(({ results }) => { for (const x of results) if (savedAt.has(Number(x.id))) Object.assign(savedAt.get(Number(x.id)), x); }); });
   const rollup = hasStock ? await blankRollupStmt_(db, JSON.stringify([orderId])) : null;
   const build = (withSurcharge) => {
     const stmts = [], at = [];   // at: where each added line's INSERT is
@@ -16631,10 +16641,66 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
     ({ stmts, at } = build(false)); res = await db.batch(stmts);
   }
   const added = at.map(i => Number(res[i].meta.last_row_id));
-  if (updates.some(([, f]) => f.customerOwned !== undefined) || additions.some(f => f.customerOwned)) await recomputeOrderBlankStatus_(db, orderId);   // a line uses a blank now, or doesn't
+  // An added line has no blanks yet, a changed one may need more: the order is only as far along as its lines are.
+  blanksAgain.push(...await recheckEditedBlanks_(db, orderId, savedAt));
+  if (added.length || blanksAgain.length || updates.some(([, f]) => f.customerOwned !== undefined)) await recomputeOrderBlankStatus_(db, orderId);
   await recomputeOrderTax_(db, orderId, { totals });
   await storeLinesFundraiser_(db, orgId, [...savedAt.keys(), ...added]);   // what they raise now (migrations/0110), at their new tax rate
   return added;
+}
+
+// After Edit items: lines whose blanks were ordered or in, now for more pieces or another garment (`was`: id → the row as
+// it was). Such a line keeps its dates only while the stock on hand covers it; otherwise it needs blanks again, so it is
+// back on Blanks to order (what arrived for it is free stock there). Pieces that were on order for it are recorded as
+// stock on its way, so they aren't bought twice. Returns [{ id, name, size, qty, onOrder, inStock }] for those lines.
+async function recheckEditedBlanks_(db, orderId, was) {
+  const marked = [...was.values()].filter(r => r.blankOrderedAt || r.blankReceivedAt);
+  if (!marked.length) return [];
+  const nb = await noBlankLine_(db), left = (r) => Math.max(0, (Number(r.qty) || 0) - (Number(r.manufacturedQty) || 0));
+  const { results: rows } = await db.prepare(`SELECT oi.* FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
+    WHERE oi.id IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL AND (oi.blankOrderedAt IS NOT NULL OR oi.blankReceivedAt IS NOT NULL)
+      AND o.voidedAt IS NULL AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND NOT ${nb("oi")}`).bind(JSON.stringify(marked.map(r => Number(r.id)))).all();
+  // (A line filled from finished stock was checked against that stock already.)
+  const lines = rows.filter(r => !(Number(r.fromStock) && !Number(r.manufacturedQty))).map(now => ({ now, old: was.get(Number(now.id)) }));
+  if (!lines.length) return [];
+  const linkKey = (r) => [r.orgId, r.productId, itemColor_(r), r.size || ""];
+  const { results: links } = await db.prepare(`SELECT l.* FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
+    AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`)
+    .bind(JSON.stringify([...new Set(lines.flatMap(x => [x.now, x.old]).map(r => JSON.stringify(linkKey(r))))].map(k => JSON.parse(k)))).all();
+  const linkAt = new Map(links.map(l => [JSON.stringify([l.orgId, l.productId, l.productColor || "", l.productSize || ""]), l]));
+  const blankOf = (r) => { const b = lineBlank_(r, linkAt.get(JSON.stringify(linkKey(r)))); return b && { blankId: Number(b.blankId), color: b.blankColor || "", size: b.blankSize || "", key: [b.blankId, b.blankColor || "", b.blankSize || ""].join("|") }; };
+  const more = lines.map(x => ({ ...x, from: blankOf(x.old), to: blankOf(x.now) }))
+    .filter(x => { x.changed = x.from || x.to ? (x.from || {}).key !== (x.to || {}).key : JSON.stringify(linkKey(x.now)) !== JSON.stringify(linkKey(x.old));
+      return x.changed ? left(x.now) > 0 : left(x.now) > left(x.old); });
+  if (!more.length) return [];
+  // What is left of each blank once every order that holds some has its pieces, these lines at their new count included.
+  const ids = [...new Set(more.filter(x => x.to).map(x => x.to.blankId))], spare = new Map();
+  if (ids.length) {
+    const [{ results: sizes }, held] = [await db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all(),
+      await getBlankReservations(db, { blankIds: ids })];
+    for (const s of sizes) { const k = [s.blankId, s.color || "", s.size || ""].join("|"); spare.set(k, (Number(s.quantity) || 0) - (held[k] || 0)); }
+  }
+  const again = [], keep = [], coming = [];
+  for (const x of more) {
+    const isIn = !!x.now.blankReceivedAt;
+    if (isIn && x.to && (spare.has(x.to.key) ? spare.get(x.to.key) : -1) >= 0) { if (x.changed) keep.push(Number(x.now.id)); continue; }
+    if (isIn && x.to && spare.has(x.to.key)) spare.set(x.to.key, spare.get(x.to.key) + left(x.now));
+    if (!isIn && x.from && left(x.old) > 0) coming.push({ vendor: x.now.blankVendor || "", ref: x.now.blankVendorOrderId || "", blankId: x.from.blankId, color: x.from.color, size: x.from.size, qty: left(x.old) });
+    again.push({ id: Number(x.now.id), name: x.now.name || "", size: x.now.size || "", qty: left(x.now), onOrder: !isIn && !x.changed && x.from ? left(x.old) : 0, inStock: isIn && !x.changed ? left(x.old) : 0 });
+  }
+  const stmts = [];
+  if (again.length) stmts.push(db.prepare(`UPDATE order_items SET blankOrderedAt = NULL, blankReceivedAt = NULL, blankShippedAt = NULL, blankVendor = '', blankVendorOrderId = '', blankEstDelivery = NULL, blankCondition = ''
+    WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(again.map(x => x.id))));
+  // Another garment, and there is enough of it on the shelf: it comes from stock, not from the supplier the first one did.
+  if (keep.length) stmts.push(db.prepare("UPDATE order_items SET blankVendor = 'In stock', blankVendorOrderId = '' WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keep)));
+  if (stmts.length) await db.batch(stmts);
+  const byRef = new Map();
+  for (const c of coming) (byRef.get(c.vendor + "\u0001" + c.ref) || byRef.set(c.vendor + "\u0001" + c.ref, []).get(c.vendor + "\u0001" + c.ref)).push(c);
+  for (const list of byRef.values()) {
+    try { await recordRestockOrder(db, { vendor: list[0].vendor, reference: [list[0].ref, "was for " + orderId].filter(Boolean).join(", "), lines: list, actor: "Edit items" }); }
+    catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; }
+  }
+  return again;
 }
 
 export async function recalcOrderTotals(db, orderId) {

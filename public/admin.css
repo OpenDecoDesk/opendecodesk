@@ -843,6 +843,7 @@
   .cmp-canvas-wrap{background:#ece8de; border-radius:4px; padding:14px; margin-bottom:8px;}
   .cmp-canvas{max-width:600px; margin:0 auto; background:#fff; color:#232323; transition:max-width .2s;}
   .cmp-canvas.phone{max-width:360px;}
+  .cmp-frame{display:block; width:100%; height:70vh; min-height:360px; border:0; background:#fff;}
   .cmp-email{border-collapse:collapse; width:100%;}
   .cmp-blk > td{cursor:pointer;} .cmp-blk:hover > td{box-shadow:inset 0 0 0 1px #85B7EB;} .cmp-blk.sel > td{box-shadow:inset 0 0 0 2px #378ADD;}
   .cmp-html textarea{width:100%; box-sizing:border-box; font-family:'IBM Plex Mono', ui-monospace, monospace; font-size:12px; border:1px solid #ccc; border-radius:4px; padding:8px; margin:8px 0;}

@@ -23994,14 +23994,31 @@ async function renderMoney(app){
 
 async function mnApi_(body){ return adminApi_(body); }
 
-async function mnLoad_(){
+// What is typed on Accounts & money and not saved yet: each account's row, each Add form and the two defaults. Saving one
+// of them draws the page again, so the others are read first (all but the one saved, `skip`) and put back after.
+function mnTyped_(el, skip){
+  const same = (x) => x.type === "checkbox" ? x.checked === x.defaultChecked
+    : x.tagName === "SELECT" ? x.selectedIndex === Math.max(0, [...x.options].findIndex(o => o.defaultSelected)) : x.value === x.defaultValue;
+  const typed = [];
+  el.querySelectorAll("tr[data-acc], .mn-form").forEach(box => { if (box === skip) return;
+    const where = box.dataset.acc ? `tr[data-acc="${box.dataset.acc}"]` : `.mn-form[data-kind="${box.dataset.kind}"]`;
+    box.querySelectorAll("[data-f]").forEach(x => { if (!same(x)) typed.push([`${where} [data-f="${x.dataset.f}"]`, x.type === "checkbox" ? x.checked : x.value]); }); });
+  if (skip !== "defaults") ["#mnPostage", "#mnPayout"].forEach(q => { const x = el.querySelector(q); if (x && !same(x)) typed.push([q, x.value]); });
+  return () => typed.forEach(([q, v]) => { const x = el.querySelector(q); if (!x) return; if (typeof v === "boolean") x.checked = v; else x.value = v; });
+}
+async function mnLoad_(skip){
   const el = document.getElementById("mnBody");
   const yr = document.getElementById("mnYear").value;
   let acc, d;
   try {
     acc = await loadAccounts_(true);
     d = await mnApi_({ action: "listMoney", dateFrom: `${yr}-01-01`, dateTo: `${yr}-12-31` });
-  } catch (e) { el.textContent = e.message; return; }
+  } catch (e) {
+    const old = el.querySelector("#mnErr");   // drawn before: what is on the page, and typed on it, stays
+    if (old) old.textContent = "Couldn't load the page again: " + e.message; else el.textContent = e.message;
+    return;
+  }
+  const putBack = mnTyped_(el, skip);
   const accounts = acc.accounts, types = acc.accountTypes, incomeTypes = d.otherIncomeTypes;
   const name = (id) => (accounts.find(a => a.id === Number(id)) || {}).name || "—";
   const fmt = adminMoney_;
@@ -24061,7 +24078,7 @@ async function mnLoad_(){
       <label>Shippo postage is charged to<br><select id="mnPostage" style="${inp}">${accountOptions_(accounts, acc.defaults.postageAccountId)}</select></label>
       <label>Stripe pays out to<br><select id="mnPayout" style="${inp}">${accountOptions_(accounts, acc.defaults.payoutAccountId)}</select></label>
       <button type="button" class="admin-btn" id="mnDefaultsSave" data-need="finance.money:edit" style="padding:5px 12px;font-size:12px;">Save defaults</button>
-      <span style="font-size:12px;color:#666;">Payouts are recorded automatically once <code>payout.paid</code> is ticked on your Stripe webhook.</span>
+      <span style="font-size:12px;color:#666;">Payouts are recorded automatically once <code>payout.paid</code> is ticked on your Stripe webhook, and taken out again if your bank sends one back once <code>payout.failed</code> is ticked too.</span>
     </div>
 
     <h2 class="admin-h2 admin-h-flush">${escapeHtml(document.getElementById("mnYear").value)} summary</h2>
@@ -24114,31 +24131,34 @@ async function mnLoad_(){
       <td style="${td}">${escapeHtml(name(t.toAccountId))}</td><td style="${td}">${escapeHtml(t.note)}${t.externalRef ? ` <span style="font-size:11px;color:#666;">(automatic)</span>` : ""}</td>
       <td style="${td}text-align:right;">${fmt(t.amount)}</td><td style="${td}">${t.externalRef ? "" : del("transfer", t.id)}</td></tr>`), "None this year.")}
     <div id="mnErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:10px;"></div>`;
+  putBack();
 
   const err = el.querySelector("#mnErr");
-  el.querySelectorAll(".mn-acc-save").forEach(b => b.onclick = async () => {
+  // One save at a time: a second click on the same button while the first is being saved does nothing.
+  const saving = (b, fn) => async () => {
+    if (b.disabled) return;
+    err.textContent = ""; b.disabled = true;
+    try { await fn(); } catch (e) { err.textContent = e.message; showToast(e.message, true); } finally { b.disabled = false; }
+  };
+  el.querySelectorAll(".mn-acc-save").forEach(b => b.onclick = saving(b, async () => {
     const tr = b.closest("tr"), f = (k) => tr.querySelector(`[data-f="${k}"]`);
-    err.textContent = "";
-    try {
+    if (f("openingBalance").value.trim() === "") throw new Error("Enter the opening balance (0 if it started empty).");
       await mnApi_({ action: "saveAccount", account: { id: tr.dataset.acc === "new" ? undefined : Number(tr.dataset.acc), name: f("name").value.trim(),
-        type: f("type").value, openingDate: f("openingDate").value, openingBalance: parseFloat(f("openingBalance").value) || 0, active: f("active").checked } });
-      showToast("Account saved."); await keepView_(mnLoad_);
-    } catch (e) { err.textContent = e.message; }
-  });
+        type: f("type").value, openingDate: f("openingDate").value, openingBalance: Number(f("openingBalance").value), active: f("active").checked } });
+      showToast("Account saved."); await keepView_(() => mnLoad_(tr));
+  }));
   el.querySelector("#mnDefaultsSave").onclick = async () => {
     err.textContent = "";
     try { await mnApi_({ action: "saveMoneyDefaults", defaults: { postageAccountId: Number(el.querySelector("#mnPostage").value), payoutAccountId: Number(el.querySelector("#mnPayout").value) } });
       showToast("Defaults saved."); _accountsCache = null; }
     catch (e) { err.textContent = e.message; }
   };
-  el.querySelectorAll(".mn-save").forEach(b => b.onclick = async () => {
+  el.querySelectorAll(".mn-save").forEach(b => b.onclick = saving(b, async () => {
     const form = b.closest(".mn-form"), entry = {};
     form.querySelectorAll("[data-f]").forEach(x => { entry[x.dataset.f] = x.value; });
     entry.amount = parseFloat(entry.amount);
-    err.textContent = "";
-    try { await mnApi_({ action: "saveMoneyEntry", kind: form.dataset.kind, entry }); showToast("Saved."); await keepView_(mnLoad_); }
-    catch (e) { err.textContent = e.message; }
-  });
+    await mnApi_({ action: "saveMoneyEntry", kind: form.dataset.kind, entry }); showToast("Saved."); await keepView_(() => mnLoad_(form));
+  }));
   el.querySelectorAll(".mn-stock-acct").forEach(b => b.onclick = () => mnChangeReceiptAccount_(b.dataset.kind, Number(b.dataset.id)));
   el.querySelectorAll(".mn-stock-sheet").forEach(b => b.onclick = () => openTransferSheet_(Number(b.dataset.id), () => mnLoad_()));
   // Show all stock bought, just blanks, or just transfer sheets (remembered on this browser). The count and total follow.
@@ -24155,7 +24175,7 @@ async function mnLoad_(){
   el.querySelectorAll(".mn-del").forEach(b => b.onclick = async () => {
     if (!await askConfirm_("Delete this entry? It's removed from all totals (kept in the audit log).")) return;
     err.textContent = "";
-    try { await mnApi_({ action: "deleteMoneyEntry", kind: b.dataset.kind, id: Number(b.dataset.id) }); showToast("Deleted."); await keepView_(mnLoad_); }
+    try { await mnApi_({ action: "deleteMoneyEntry", kind: b.dataset.kind, id: Number(b.dataset.id) }); showToast("Deleted."); await keepView_(() => mnLoad_()); }
     catch (e) { err.textContent = e.message; }
   });
 }
@@ -24229,11 +24249,11 @@ function parseCsv_(text){
 // "2026-03-05", "03/05/2026", "3/5/26", "03-05-2026" → "2026-03-05" (US month-first); "" if unreadable.
 function parseStatementDate_(v){
   const t = String(v || "").trim();
+  const day = (y, m, d) => { const s = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`, at = new Date(s + "T00:00:00Z"); return !isNaN(at) && at.toISOString().slice(0, 10) === s ? s : ""; };
   let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  if (m) return day(m[1], m[2], m[3]);
   m = t.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2}|\d{4})$/);
-  if (m) { const y = m[3].length === 2 ? "20" + m[3] : m[3]; return `${y}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`; }
-  return "";
+  return m ? day(m[3].length === 2 ? "20" + m[3] : m[3], m[1], m[2]) : "";
 }
 // "$1,234.56", "(12.34)", "-12.34", "12.34-" → number; NaN if unreadable. Blank → 0.
 function parseStatementAmount_(v){
@@ -24246,18 +24266,19 @@ function parseStatementAmount_(v){
   const n = Number(t);
   return Number.isFinite(n) ? (neg ? -Math.abs(n) : n) : NaN;
 }
-// Rows → statement lines using a mapping {date, desc, mode: "one"|"split", amount, debit, credit, flip}.
+// Rows → statement lines using a mapping {date, desc, mode: "one"|"split", amount, debit, credit, flip}. errors: the rows
+// (from 1) whose date or amount can't be read; noAmount: the ones with no amount, or $0.
 function mapStatementRows_(rows, mp){
-  const out = [], errors = [];
+  const out = [], errors = [], noAmount = [];
   rows.forEach((r, i) => {
     const date = parseStatementDate_(r[mp.date]);
     let amt = mp.mode === "split" ? parseStatementAmount_(r[mp.credit]) - Math.abs(parseStatementAmount_(r[mp.debit])) : parseStatementAmount_(r[mp.amount]);
     if (mp.flip) amt = -amt;
     if (!date || !Number.isFinite(amt)) { errors.push(i + 1); return; }
-    if (Math.round(amt * 100) === 0) return;
+    if (Math.round(amt * 100) === 0) { noAmount.push(i + 1); return; }
     out.push({ date, description: String(r[mp.desc] || "").trim(), amount: Math.round(amt * 100) / 100 });
   });
-  return { lines: out, errors };
+  return { lines: out, errors, noAmount };
 }
 
 // ---- Shop rate (Finance → Shop rate) -----------------------------------------------------------------------------
@@ -24785,7 +24806,7 @@ async function rcLoad_(data){
         <label style="font-size:12px;font-weight:600;">${isCard ? "Amount owed on the statement" : "Statement ending balance"} (${escapeHtml(d.to)})<br>
           <input id="rcStmtBal" type="number" step="0.01" value="${d.reconciled ? (isCard ? -d.reconciled.statementBalance : d.reconciled.statementBalance).toFixed(2) : ""}" style="${inp}width:130px;" ${locked ? "disabled" : ""}></label>
         <div style="font-size:13px;">Book balance: <strong>${fmt(d.bookBalance)}</strong><br>
-          <span style="color:#555;">− not yet on a statement ${fmt(d.uncleared)} + ignored lines ${fmt(d.ignored)} = expected <strong>${fmt(isCard ? -d.expectedStatementBalance : d.expectedStatementBalance)}</strong>${isCard ? " owed" : ""}</span></div>
+          <span style="color:#555;">− not yet on a statement ${fmt(d.uncleared)} + ignored lines ${fmt(d.ignored)}${d.datedLater ? ` + on a statement by then, dated outside it in the books ${fmt(d.datedLater)}` : ""} = expected <strong>${fmt(isCard ? -d.expectedStatementBalance : d.expectedStatementBalance)}</strong>${isCard ? " owed" : ""}</span></div>
         <div id="rcDiff" style="font-size:14px;font-weight:700;"></div>
         ${locked ? `<div style="font-size:13px;color:#15803d;font-weight:600;">✓ Reconciled ${escapeHtml(adminDate_(d.reconciled.at))}</div>
             <button type="button" id="rcReopen" data-need="finance.reconcile:full" class="admin-btn" style="padding:4px 10px;font-size:12px;">Reopen month</button>`
@@ -24807,7 +24828,7 @@ async function rcLoad_(data){
     <p style="font-size:12px;color:#666;margin:0 0 6px;">Not cleared yet (e.g. a check not deposited), dated wrong, or put in the wrong account.</p>
     ${d.unmatchedBook.length ? `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:10px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
       <thead><tr><th class="admin-th">Date</th><th class="admin-th">Entry</th><th class="admin-th" style="text-align:right;">Amount</th></tr></thead>
-      <tbody>${d.unmatchedBook.map(m => `<tr><td style="${td}">${escapeHtml(adminDate_(m.date))}</td><td style="${td}">${receiptLineHtml_(m.label, m.parts, fmt)}</td><td style="${td}text-align:right;">${fmt(m.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<div style="color:var(--ink-soft);margin-bottom:10px;">None.</div>`}
+      <tbody>${d.unmatchedBook.map(m => `<tr><td style="${td}">${escapeHtml(adminDate_(m.date))}</td><td style="${td}">${receiptLineHtml_(m.label, m.parts, fmt)}${m.clearedOn ? `<div style="font-size:12px;color:#15803d;">Matched on a later statement (${escapeHtml(adminDate_(m.clearedOn))})</div>` : ""}</td><td style="${td}text-align:right;">${fmt(m.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<div style="color:var(--ink-soft);margin-bottom:10px;">None.</div>`}
     ${d.unclearedEarlier.length ? `<details data-keep-open="rc-uncleared" style="margin-bottom:18px;"><summary style="cursor:pointer;font-size:13px;">${d.unclearedEarlier.length} earlier entr${d.unclearedEarlier.length === 1 ? "y" : "ies"} still not on any statement (${fmt(d.unclearedEarlier.reduce((a, m) => a + m.amount, 0))})</summary>
       <ul style="font-size:13px;margin:6px 0 0 18px;">${d.unclearedEarlier.map(m => `<li>${escapeHtml(adminDate_(m.date))} — ${m.parts && m.parts.length > 1 ? receiptLineHtml_(m.label + " — " + fmt(m.amount), m.parts, fmt) : escapeHtml(m.label) + " — " + fmt(m.amount)}</li>`).join("")}</ul></details>` : ""}
 
@@ -24819,7 +24840,8 @@ async function rcLoad_(data){
       <ul style="font-size:13px;margin:6px 0 0 18px;">${ignored.map(l => `<li>${escapeHtml(adminDate_(l.date))} — ${escapeHtml(l.description)} — ${fmt(l.amount)} <span style="color:#666;">(${escapeHtml(l.ignoreReason)})</span> ${locked ? "" : btn("rc-unignore", l.id, "Undo")}</li>`).join("")}</ul></details>` : ""}`;
 
   const err = el.querySelector("#rcErr");
-  const act = async (body) => { err.textContent = ""; try { const r = await mnApi_(body); await keepView_(() => rcLoad_(r.lines ? r : undefined)); return r; } catch (e) { err.textContent = e.message; showToast("Couldn't update the reconciliation: " + e.message, true); } };
+  // inWindow: a window's Match / Create, which shows a refusal itself and stays open.
+  const act = async (body, inWindow) => { err.textContent = ""; try { const r = await mnApi_(body); await keepView_(() => rcLoad_(r.lines ? r : undefined)); return r; } catch (e) { if (inWindow) throw e; err.textContent = e.message; showToast("Couldn't update the reconciliation: " + e.message, true); } };
   const diffEl = el.querySelector("#rcDiff"), balEl = el.querySelector("#rcStmtBal");
   const showDiff = () => {
     const v = parseFloat(balEl.value);
@@ -24844,6 +24866,14 @@ async function rcLoad_(data){
   if (file) file.onchange = () => rcImportPreview_(d, file.files[0]);
 }
 
+// A window's Match / Create: closed once the server has said yes. Refused, or not reached, it stays open with everything
+// that was typed, saying why.
+async function rcSend_(btn, errEl, send, close){
+  if (btn.disabled) return;
+  btn.disabled = true; errEl.textContent = "";
+  try { await send(); close(); }
+  catch (e) { if (errEl.isConnected) errEl.textContent = e.message; else showToast(e.message, true); btn.disabled = false; }
+}
 function rcMatchModal_(d, line, act){
   const fmt = adminMoney_;
   const near = d.candidates.slice().sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(line.date)) - Math.abs(Date.parse(b.date) - Date.parse(line.date)));
@@ -24853,6 +24883,7 @@ function rcMatchModal_(d, line, act){
     <div style="max-height:320px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;">${near.length ? near.map(m => `<label style="display:flex;gap:8px;padding:5px 8px;border-bottom:1px solid #f0f0f0;font-size:13px;align-items:center;">
       <input type="checkbox" value="${escapeHtml((m.keys || [m.key]).join(","))}" data-amt="${m.amount}"><span style="width:84px;">${escapeHtml(adminDate_(m.date))}</span><span style="flex:1;">${receiptLineHtml_(m.label, m.parts, fmt)}</span><span>${fmt(m.amount)}</span></label>`).join("")
       : `<div style="padding:10px;color:var(--ink-soft);font-size:13px;">No unmatched entries in this account around this date — use Create… instead.</div>`}</div>
+    <div id="rcmErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:8px;"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
       <span id="rcmSum" style="font-size:13px;">Selected: $0.00</span>
       <span><button class="admin-btn admin-btn-secondary" type="button" id="rcmCancel">Cancel</button>
@@ -24864,7 +24895,8 @@ function rcMatchModal_(d, line, act){
   boxes().forEach(x => x.addEventListener("change", upd));
   ov.querySelector("#rcmCancel").onclick = close;
   // A purchase's line carries all its records' keys (one charge = every size, R&D and personal part).
-  ov.querySelector("#rcmOk").onclick = async () => { const keys = boxes().filter(x => x.checked).flatMap(x => x.value.split(",")).filter(Boolean); if (!keys.length) return; close(); await act({ action: "matchStatementLine", lineId: line.id, keys }); };
+  ov.querySelector("#rcmOk").onclick = async () => { const keys = boxes().filter(x => x.checked).flatMap(x => x.value.split(",")).filter(Boolean); if (!keys.length) { ov.querySelector("#rcmErr").textContent = "Tick at least one entry."; return; }
+    await rcSend_(ov.querySelector("#rcmOk"), ov.querySelector("#rcmErr"), () => act({ action: "matchStatementLine", lineId: line.id, keys }, true), close); };
 }
 
 // Mirrors spreadCents in db.js: extra split by weight, whole cents, exact total.
@@ -25181,6 +25213,7 @@ async function rcCreateModal_(d, line, act){
     <label id="rccDescWrap" style="font-size:12px;font-weight:600;display:block;margin-bottom:8px;">Description<br><input id="rccDesc" value="${escapeHtml(line.description)}" maxlength="300" style="${inp}width:100%;"></label>
     <div id="rccExtra"></div>
     <div id="rccNote" style="font-size:12px;color:#555;margin:6px 0 10px;">Dated ${escapeHtml(adminDate_(line.date))}, ${adminMoney_(Math.abs(line.amount))}, in ${escapeHtml(d.account.name)} — and matched to this line. Edit details (receipt, vendor, business-use %) afterwards on the Expenses or Accounts &amp; money screen.</div>
+    <div id="rccErr" role="alert" style="color:#b03a2e;font-size:13px;margin:0 0 8px;"></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="rccCancel">Cancel</button>
       <button type="button" id="rccOk" class="admin-btn" style="padding:6px 12px;">Create &amp; match</button></div>`, 620, { guard: true });
   const extra = ov.querySelector("#rccExtra"), kindEl = ov.querySelector("#rccKind");
@@ -25226,13 +25259,14 @@ async function rcCreateModal_(d, line, act){
   ov.querySelector("#rccCancel").onclick = dismiss;   // asks first once something was typed or picked, as ✕ and Escape do
   ov.querySelector("#rccOk").onclick = async () => {
     const k = kindEl.value, body = { action: "createFromStatementLine", lineId: line.id, kind: k, description: ov.querySelector("#rccDesc").value.trim() };
-    if (k === "expense") { body.categoryId = Number((ov.querySelector("#rccCat") || {}).value); if (!body.categoryId) return; }
+    const errEl = ov.querySelector("#rccErr");
+    if (k === "expense") { body.categoryId = Number((ov.querySelector("#rccCat") || {}).value); if (!body.categoryId) { errEl.textContent = "Choose a category."; return; } }
     if (k === "income") body.incomeType = ov.querySelector("#rccType").value;
     if (k === "transfer") body.otherAccountId = Number(ov.querySelector("#rccOther").value);
     if (k === "blanks") { if (!blankForm) return; Object.assign(body, blankForm.collect()); }
     if (k === "expense_refund") { if (!refundForm) return; Object.assign(body, refundForm.collect()); if (!body.categoryId) return; }
     if (k === "deposit") { if (!venmoForm) return; Object.assign(body, venmoForm.collect()); if (!body.allocations.length) return; }
-    close(); await act(body);
+    await rcSend_(ov.querySelector("#rccOk"), errEl, () => act(body, true), close);
   };
 }
 
@@ -25506,6 +25540,9 @@ async function expViewReceipt_(key){
   } catch (e) { if (w) w.close(); showToast("Couldn't open the receipt: " + e.message, true); }
 }
 
+// The Business use % box: a whole number from 1 to 100, or NaN (0 and an empty box are refused, never read as 100).
+const expBizPct_ = (v) => { const n = Number(String(v).trim() || NaN); return Number.isInteger(n) && n >= 1 && n <= 100 ? n : NaN; };
+const EXP_BIZ_BAD_ = "Business use is a whole number from 1 to 100. If none of it was for the business, don't record it as an expense.";
 async function expSave_(){
   const err = document.getElementById("expFormErr");
   err.textContent = "";
@@ -25518,7 +25555,7 @@ async function expSave_(){
     categoryId: cat ? cat.id : 0,
     amount: parseFloat(document.getElementById("expAmount").value),
     vendor: document.getElementById("expVendor").value.trim(),
-    businessUsePct: parseInt(document.getElementById("expBiz").value, 10) || 100,
+    businessUsePct: expBizPct_(document.getElementById("expBiz").value),
     vendorChargedTax: !(cat && cat.useTaxable) || document.getElementById("expVendorTax").checked,
   };
   if (document.getElementById("expRefund").checked) { expense.refund = true; if (_exp.refundOfId) expense.refundOfId = _exp.refundOfId; }
@@ -25530,6 +25567,7 @@ async function expSave_(){
   if (!expense.description) { err.textContent = "Enter a description."; return; }
   if (!cat) { err.textContent = "Choose a category."; return; }
   if (!(expense.amount > 0)) { err.textContent = "Enter an amount."; return; }
+  if (!expense.businessUsePct) { err.textContent = EXP_BIZ_BAD_; return; }
   const repeat = !_exp.editing && document.getElementById("expRepeat").value;
   if (repeat) {
     if (cat.deductionType === "depreciation") { err.textContent = "Capital equipment can't repeat — record each purchase on its own."; return; }
@@ -25643,11 +25681,12 @@ function expEditRecurring_(id){
     const cat = (_exp.categories || []).find(c => String(c.id) === ov.querySelector("#erCat").value);
     const recurring = { id: r.id, description: ov.querySelector("#erDesc").value.trim(), amount: parseFloat(ov.querySelector("#erAmount").value),
       categoryId: Number(ov.querySelector("#erCat").value), vendor: ov.querySelector("#erVendor").value.trim(),
-      businessUsePct: parseInt(ov.querySelector("#erBiz").value, 10) || 100, frequency: ov.querySelector("#erFreq").value, startDate, endDate,
+      businessUsePct: expBizPct_(ov.querySelector("#erBiz").value), frequency: ov.querySelector("#erFreq").value, startDate, endDate,
       vendorChargedTax: !(cat && cat.useTaxable) || ov.querySelector("#erVendorTax").checked,
       ...(paidFrom === "personal" ? { paidPersonally: true } : { accountId: Number(paidFrom) }) };
     if (!recurring.description) { err.textContent = "Enter a description."; return; }
     if (!(recurring.amount > 0)) { err.textContent = "Enter an amount."; return; }
+    if (!recurring.businessUsePct) { err.textContent = EXP_BIZ_BAD_; return; }
     const btn = ov.querySelector("#erSave"); btn.disabled = true;
     try {
       const res = await expApi_({ action: "saveRecurringExpense", recurring });
@@ -25784,7 +25823,7 @@ function showExpenseImportModal_(){
     <div id="eiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>`, 980, { guard: true });
   const err = ov.querySelector("#eiErr");
   const fileEl = ov.querySelector("#eiFile"), paidEl = ov.querySelector("#eiPaidFrom");
-  let header = [], body = [], mp = null;
+  let header = [], body = [], mp = null, left = 0;   // left: the file's rows that can't be imported
   const mapFor = () => {
     const acct = accounts.find(a => String(a.id) === paidEl.value);
     let saved = {}; try { saved = acct && acct.csvMapping ? JSON.parse(acct.csvMapping) : {}; } catch (_) {}
@@ -25801,8 +25840,13 @@ function showExpenseImportModal_(){
   const drawMap = () => {
     markClean();   // drawn after the review is cleared: no edited rows are left to lose
     const mapEl = ov.querySelector("#eiMap");
-    const { lines } = mapStatementRows_(body, mp);
+    const { lines, errors, noAmount } = mapStatementRows_(body, mp);
     const out = lines.filter(l => l.amount < 0).length, inn = lines.length - out;
+    // Every row of the file is accounted for: the ones that can't be imported are listed as they are in the file.
+    left = errors.length + noAmount.length;
+    const rowText = (n) => `<li>${escapeHtml(body[n - 1].map(c => c.trim()).filter(Boolean).join(" · ").slice(0, 160))}</li>`;
+    const leftOut = (list, why) => list.length ? `<div style="margin-top:4px;"><strong>${list.length} row${list.length === 1 ? "" : "s"} ${why}</strong>
+      <ul style="margin:2px 0 0 18px;padding:0;">${list.slice(0, 10).map(rowText).join("")}${list.length > 10 ? `<li>… and ${list.length - 10} more</li>` : ""}</ul></div>` : "";
     mapEl.innerHTML = `
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;font-size:12px;">
         <label>Date<br><select data-k="date" style="${inp}">${opts(mp.date)}</select></label>
@@ -25816,6 +25860,8 @@ function showExpenseImportModal_(){
         <button type="button" id="eiReviewBtn" class="admin-btn" style="padding:4px 12px;font-size:12px;">Review ${out} expense${out === 1 ? "" : "s"}</button>
       </div>
       <div style="font-size:12px;color:#555;margin-top:4px;">${out} money-out row${out === 1 ? "" : "s"} → expenses${inn ? `; ${inn} money-in row${inn === 1 ? "" : "s"} skipped (refunds, payments)` : ""}. If purchases show as money in, tick <em>Flip signs</em>.</div>`;
+    if (left) mapEl.insertAdjacentHTML("beforeend", `<div id="eiLeft" role="status" style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 10px;margin-top:8px;">
+      These won't be imported. Check the columns above, or add them by hand.${leftOut(errors, "can't be read: the date or the amount")}${leftOut(noAmount, "with no amount, or $0")}</div>`);
     mapEl.querySelectorAll("[data-k]").forEach(x => x.onchange = () => { const k = x.dataset.k; mp[k] = k === "flip" ? x.checked : k === "mode" ? x.value : Number(x.value); ov.querySelector("#eiReview").innerHTML = ""; drawMap(); });
     mapEl.querySelector("#eiReviewBtn").onclick = review;
   };
@@ -25882,7 +25928,7 @@ function showExpenseImportModal_(){
           flip: mp.flip, vendor: mp.vendor >= 0 ? header[mp.vendor] : "", category: mp.category >= 0 ? header[mp.category] : "" },
         ...(paid === "personal" ? { paidPersonally: true } : { accountId: Number(paid) }) };
       const btn = reviewEl.querySelector("#eiGo"); btn.disabled = true;
-      try { const r = await expApi_(payload); close(); showToast(`Imported ${r.imported} expense${r.imported === 1 ? "" : "s"}.`); _accountsCache = null; await expRefresh_(); }
+      try { const r = await expApi_(payload); close(); showToast(`Imported ${r.imported} expense${r.imported === 1 ? "" : "s"}.${left ? ` ${left} row${left === 1 ? "" : "s"} of the file couldn't be read and ${left === 1 ? "was" : "were"} left out.` : ""}`); _accountsCache = null; await expRefresh_(); }
       catch (e) { err.textContent = e.message; btn.disabled = false; }
     };
   };

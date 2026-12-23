@@ -180,7 +180,7 @@
           <div class="cmp-canvas-wrap"><div class="cmp-canvas" id="cmpPreview"></div></div>
         </div>`;
       const pv = document.getElementById("cmpPreview");
-      pv.innerHTML = fullPreview(c);
+      showEmail(pv, c);
       wire();
     };
     const root = () => document.getElementById("cmpStatus");
@@ -218,13 +218,18 @@
     if (c.status === "sending" || c.preparing) timer = setTimeout(tick, 1500);
   }
 
+  // The finished email, in a frame of its own with everything switched off (no scripts, forms, new windows or leaving the
+  // page): an email written as HTML is somebody's own page, and must not be able to act as part of the admin.
+  function showEmail(el, c) {
+    const f = document.createElement("iframe");
+    f.setAttribute("sandbox", ""); f.className = "cmp-frame"; f.title = "The email, as it will look";
+    f.srcdoc = fullPreview(c);
+    el.replaceChildren(f);
+  }
   function fullPreview(c) {
     const code = c.discount.mode === "shared" ? (c.discount.code || "CODE") : c.discount.mode === "unique" ? "SAMPLE-CODE" : "";
-    const out = R().render({ theme: c.theme, design: c.design, vars: sampleVars(c, code), preheader: "", preview: true,
-      footerHtml: esc(typeof bizName_ === "function" ? bizName_() : "") + "<br>You're getting this because you're a customer. <u>Unsubscribe</u>" });
-    // The email's own body (its tables), without the page around it.
-    const m = /<body[^>]*>([\s\S]*)<\/body>/i.exec(out.html);
-    return m ? m[1] : out.html;
+    return R().render({ theme: c.theme, design: c.design, vars: sampleVars(c, code), preheader: "", preview: true,
+      footerHtml: esc(typeof bizName_ === "function" ? bizName_() : "") + "<br>You're getting this because you're a customer. <u>Unsubscribe</u>" }).html;
   }
 
   // ---- The editor -----------------------------------------------------------------------------------------------
@@ -463,7 +468,7 @@
         };
         return;
       }
-      if (raw) { cv.innerHTML = fullPreview(c); return; }
+      if (raw) { showEmail(cv, c); return; }
       const rows = R().blockRows({ theme: c.theme, design: c.design, vars: sampleVars(c, previewCode()) }) || [];
       cv.innerHTML = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="cmp-email">
         ${rows.map((h, i) => h.replace(/^<tr/, `<tr data-i="${i}" class="cmp-blk${i === st.sel ? " sel" : ""}" title="${esc(BLOCK_NAME[c.design.blocks[i].t])} — click to change"`)).join("")}

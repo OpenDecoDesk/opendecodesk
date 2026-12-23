@@ -5483,11 +5483,9 @@ async function showShippingModal(order){
       const owing = shipOwing_(cost, alreadyPaid);
       const methodStr = method ? ` (${method})` : "";
       if(owing != null && cost > 0 && owing <= 0) return `Hi ${name},\n\nYour order ${id} is ready to ship! Its shipping${methodStr} is already paid, so there is nothing more to pay.`;
-      if(owing != null && alreadyPaid > 0){
-        const owingStr = adminMoney_(owing);
-        const totalStr = adminMoney_(Number(cost));
-        const paidStr  = adminMoney_(Number(alreadyPaid));
-        return `Hi ${name},\n\nYour order ${id} is ready to ship! The total shipping${methodStr} is ${totalStr}. You have already paid ${paidStr} toward shipping, so the remaining balance is ${owingStr}. Please use the secure link below to pay.`;
+      if(owing != null && Math.round(owing * 100) !== Math.round(cost * 100)){   // the sum the link asks for, not the whole charge
+        const toward = Math.round((cost - alreadyPaid - owing) * 100) === 0 ? `You have already paid ${adminMoney_(Number(alreadyPaid))} toward shipping, so the remaining balance is ${adminMoney_(owing)}.` : `${adminMoney_(owing)} of it is still to pay.`;
+        return `Hi ${name},\n\nYour order ${id} is ready to ship! The total shipping${methodStr} is ${adminMoney_(Number(cost))}. ${toward} Please use the secure link below to pay.`;
       }
       const costStr = cost != null ? adminMoney_(Number(cost)) : "[shipping fee]";
       return `Hi ${name},\n\nYour order ${id} is ready to ship! Please pay the shipping fee of ${costStr}${methodStr} using the secure link below.`;
@@ -5643,13 +5641,7 @@ async function showShippingModal(order){
          </div>` : "";
 
     const hasEmail = !!(order && order.contact && order.contact.includes("@"));
-    const _initCost = selectedRate ? selectedRate.amount : (order && order.shippingCost > 0 ? order.shippingCost : null);
-    const _initMethod = selectedRate
-      ? ((selectedRate.provider ? selectedRate.provider + " " : "") + selectedRate.service).trim()
-      : (order && order.shippingMethod ? order.shippingMethod : "");
-    const initialEmailBody = hasEmail
-      ? `Hi ${order.customerName},\n\nYour order ${order.orderId} is ready to ship! Please pay the shipping fee of ${_initCost != null ? adminMoney_(Number(_initCost)) : "[shipping fee]"}${_initMethod ? ` (${_initMethod})` : ""} using the secure link below.`
-      : "";
+    const initialEmailBody = hasEmail ? buildEmailBodyText() : "";
     const emailSectionHtml = hasEmail
       ? `<div style="margin-top:14px;border-top:1px solid #e5e7eb;padding-top:14px;">
           <div style="font-size:13px;font-weight:600;margin-bottom:6px;color:#374151;">Email to customer</div>
@@ -5754,6 +5746,7 @@ async function showShippingModal(order){
     });
     const emailBodyEl = document.getElementById("shipEmailBody");
     if(emailBodyEl) emailBodyEl.addEventListener("input", () => { emailBodyEdited = true; syncEmailPreview(); });
+    updateSaveButtons();   // a charge already paid has no link to send
     syncEmailPreview();
     document.getElementById("shipLine1").focus();
   });

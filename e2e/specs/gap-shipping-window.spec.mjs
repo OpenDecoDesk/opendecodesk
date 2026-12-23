@@ -359,53 +359,65 @@ test("A shipping charge on the order shows as the current rate, is quoted in the
   await dlg.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("Shipping added after the order was paid is what the email asks for, less what was paid toward it", async ({ page, api }) => {
-  const { shop, order } = await shopWithOrder(api, page);
-  const id = order.orderId;
-  await api("setShippingInfo", { org: shop.orgId, orderId: id, totalWeightOz: 10, shippingCost: 7.5, shippingMethod: "Flat rate", parcelLength: 12, parcelWidth: 9, parcelHeight: 4, shippingAddress: addr() });
-  expect((await fullOrder(api, shop, id)).balanceDue).toBe(7.5);
+// A carrier's rate in the open window (there is no Shippo key here): the answer is made up, everything after it is real. The
+// box is a custom one with no packing cost, so the charge is the rate.
+async function pickRate(page, dlg, amount) {
+  await page.route("**/api/shipping", r => r.fulfill({ json: { status: "ok", rates: [{ provider: "USPS", service: "Ground Advantage", amount, estimatedDays: 3 }] } }));
+  await dlg.getByLabel("Box size").selectOption("custom");
+  for (const [name, v] of [["Length (in)", "10"], ["Width (in)", "8"], ["Height (in)", "4"], ["Packing cost ($)", "0"]]) await dlg.getByLabel(name).fill(v);
+  await dlg.getByRole("button", { name: "Get rates" }).click();
+  await dlg.locator('input[name="shipRate"]').check();
+}
+const sendLink = (dlg) => dlg.getByRole("button", { name: /^Save & email payment link/ });
+
+test("Shipping added after the order was paid is what the email and the link ask for, less what was paid toward it", async ({ page, api }) => {
+  const { shop, order } = await shopWithOrder(api, page, { before: (s, o) => api("setShippingInfo", { org: s.orgId, orderId: o.orderId, totalWeightOz: 10, shippingCost: 0, shippingMethod: "", shippingAddress: addr() }) });
   await ordersPage(page, shop);
-  await orderAction(page, actionCell(page, id), "Edit shipping");
-  const dlg = shipWindow(page);
-  // The email quotes the charge on the order.
-  await expect(dlg.locator("#shipEmailBody")).toHaveValue(new RegExp("Please pay the shipping fee of \\$7\\.50 \\(Flat rate\\) using the secure link below\\."));
+  await orderAction(page, actionCell(page, order.orderId), "Edit shipping");
+  const dlg = shipWindow(page), text = dlg.locator("#shipEmailBody");
+  await expect(sendLink(dlg)).toBeHidden();
+  await pickRate(page, dlg, 7.5);
+  await expect(text).toHaveValue(/Please pay the shipping fee of \$7\.50 \(USPS Ground Advantage\) using the secure link below\./);
+  await expect(sendLink(dlg)).toHaveText("Save & email payment link ($7.50)");
   // Shipping paid: what's already been paid toward it. Typing it changes what the email asks for.
   await dlg.getByLabel("Shipping paid ($)").fill("5");
-  await expect(dlg.locator("#shipEmailBody")).toHaveValue(/The total shipping \(Flat rate\) is \$7\.50\. You have already paid \$5\.00 toward shipping, so the remaining balance is \$2\.50\./);
+  await expect(text).toHaveValue(/The total shipping \(USPS Ground Advantage\) is \$7\.50\. You have already paid \$5\.00 toward shipping, so the remaining balance is \$2\.50\./);
   await expect(dlg.locator("#shipEmailBodyPreview")).toContainText("the remaining balance is $2.50");
-  await expect(dlg.getByRole("button", { name: "Save & email payment link ($2.50)" })).toBeVisible();
+  await expect(sendLink(dlg)).toHaveText("Save & email payment link ($2.50)");
   // A text written by hand isn't replaced any more.
-  await dlg.locator("#shipEmailBody").fill("Hi, a short note written by hand.");
+  await text.fill("Hi, a short note written by hand.");
   await expect(dlg.locator("#shipEmailBodyPreview")).toContainText("a short note written by hand");
   await dlg.getByLabel("Shipping paid ($)").fill("7.5");
-  await expect(dlg.locator("#shipEmailBody")).toHaveValue("Hi, a short note written by hand.");
+  await expect(text).toHaveValue("Hi, a short note written by hand.");
   // Paid in full: nothing to send a link for.
-  await expect(dlg.getByRole("button", { name: /Save & email payment link/ })).toBeHidden();
-
+  await expect(sendLink(dlg)).toBeHidden();
   await dlg.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("Save & email payment link without card payments set up saves the shipping and says the link failed", async ({ page, api }) => {
+test("A dearer rate on a paid order: the email and the link ask for the difference; without card payments the shipping is saved and the link fails", async ({ page, api }) => {
+  // $6 of shipping, paid with the order.
   const { shop, order } = await shopWithOrder(api, page, { before: (s, o) => api("setShippingInfo", { org: s.orgId, orderId: o.orderId, totalWeightOz: 10,
     shippingCost: 6, shippingMethod: "Flat rate", shippingAddress: addr() }) });
   const id = order.orderId;
   await ordersPage(page, shop);
   await orderAction(page, actionCell(page, id), "Edit shipping");
   const dlg = shipWindow(page);
-  // The charge on the order can be sent as a payment link.
-  const send = dlg.getByRole("button", { name: /^Save & email payment link/ });
-  await expect(send).toBeVisible();
+  await expect(sendLink(dlg)).toBeHidden();
+  await pickRate(page, dlg, 10.25);
+  await expect(dlg.locator("#shipEmailBody")).toHaveValue(/The total shipping \(USPS Ground Advantage\) is \$10\.25\. \$4\.25 of it is still to pay\. Please use the secure link below to pay\./);
+  await expect(sendLink(dlg)).toHaveText("Save & email payment link ($4.25)");
   await dlg.getByLabel(/^Address line 1/).fill("5 Example Way");
   const sent = await actionsDuring(page, async () => {
-    await send.click();
+    await sendLink(dlg).click();
     await expect(toast(page)).toContainText("Shipping saved, but couldn't create the payment link: Stripe isn't set up");
   });
   expect(sent).toEqual(["setShippingInfo", "createShippingPaymentLink"]);
   await expect(dlg).toHaveCount(0);
   const o = await fullOrder(api, shop, id);
   expect(o.shippingAddress.line1).toBe("5 Example Way");
-  expect(o.shippingCost).toBe(6);
+  expect(o.shippingCost).toBe(10.25);
   expect(o.shippingPaidAmount).toBe(0);
+  expect(o.balanceDue).toBe(4.25);
 });
 
 // ---- roles ---------------------------------------------------------------------------------------------------

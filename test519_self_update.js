@@ -373,6 +373,27 @@ function fakeWorld() {
     ok("the desktop program refuses all of it (it has its own updater)", ["getSelfUpdate", "connectSelfUpdate", "disconnectSelfUpdate", "startSelfUpdate", "stepSelfUpdate", "cancelSelfUpdate"].every(a => refused.includes('"' + a + '"')));
   } finally { globalThis.fetch = realFetch; }
 
+  console.log("=== A run left part-way ===");
+  {
+    const MIN = 60 * 1000, at = (ms) => ({ fetch: async () => { throw new Error("nothing may be asked of anybody"); }, version: OLD, exportWaitMs: 0, pollMs: 0, now: T0 + ms });
+    const put = (phase, extra = {}) => env.DB.prepare("INSERT INTO global_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .bind(S.SELF_UPDATE_RUN_KEY, JSON.stringify({ id: "r9", from: OLD, target: NEW, phase, repo: COPY, branch: "main", startedAt: new Date(T0).toISOString(), updatedAt: new Date(T0).toISOString(), ...extra })).run();
+    const saved = async () => JSON.parse((await env.DB.prepare("SELECT value FROM global_settings WHERE key = ?").bind(S.SELF_UPDATE_RUN_KEY).first()).value);
+    // The restore point is taken in the backup step, so a restored database has the run there, still claimed.
+    await put("backup", { busyUntil: new Date(T0 + 90000).toISOString() });
+    ok("shown as stopped once nobody has moved it for a quarter of an hour", S.runView(await saved(), OLD, T0 + 14 * MIN).next === true && S.runView(await saved(), OLD, T0 + 16 * MIN).next === false && S.runView(await saved(), OLD, T0 + 16 * MIN).left === "backup");
+    const got = await S.stepSelfUpdate(env, { id: "r9" }, at(16 * MIN));
+    ok("a step asked of it does nothing but write down that it stopped", got.phase === "cancelled" && got.left === "backup" && (await saved()).phase === "cancelled" && !(await saved()).busyUntil && (await saved()).updatedAt === new Date(T0).toISOString());
+    await put("commit");
+    await env.DB.prepare("INSERT INTO global_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(S.SELF_UPDATE_COPY_KEY, JSON.stringify({ repo: COPY, branch: "main", connectedAt: new Date(T0).toISOString(), last4: "ab12" })).run();
+    const again = await S.startSelfUpdate(env, { by: 7 }, { version: OLD, now: T0 + 16 * MIN });
+    ok("…and an update can be started again, from the beginning", again.id !== "r9" && again.phase === "backup");
+    await put("conflicts", { conflicts: ["c.js"], pending: [] });
+    ok("one waiting for an answer about changed files waits for hours, not minutes", S.runView(await saved(), OLD, T0 + 60 * MIN).phase === "conflicts" && S.runView(await saved(), OLD, T0 + 7 * 60 * MIN).phase === "cancelled");
+    await put("deploying");
+    ok("one that was committed is Cloudflare's to finish, however long ago", S.runView(await saved(), OLD, T0 + 60 * MIN).phase === "deploying");
+  }
+
   console.log("=== The page (admin.js) ===");
   const { JSDOM } = require("jsdom");
   const adminJs = read("public/admin.js");
@@ -432,6 +453,20 @@ function fakeWorld() {
   P = page(() => ({ body: { status: "ok", selfUpdate: runAt("failed", { error: "R2 isn't switched on <b>x</b>", next: false }) } }));
   P.draw(runAt("failed", { error: "R2 isn't switched on <b>x</b>", next: false }));
   ok("a stopped run shows why (as text), and Update now can be pressed again", /R2 isn't switched on <b>x<\/b>/.test(P.doc.getElementById("selfUpdateBox").textContent) && !P.doc.querySelector("#selfUpdateBox b") && P.doc.getElementById("suStart"));
+
+  // A run part-way when the page opens may have come back with a restored database: only a click moves it.
+  P = page((b) => ({ body: { status: "ok", selfUpdate: runAt("export") } }));
+  await P.load(); await new Promise(r => setTimeout(r, 20));
+  ok("opening the page doesn't carry on a run that is part-way: it offers Keep going and Cancel", !P.sent.some(b => b.action === "stepSelfUpdate") && P.doc.getElementById("suKeepGoing") && P.doc.getElementById("suCancel"));
+  P = page((b) => ({ body: { status: "ok", selfUpdate: runAt(b.action === "stepSelfUpdate" ? "failed" : "export", b.action === "stepSelfUpdate" ? { error: "x" } : {}) } }));
+  await P.load(); await P.doc.getElementById("suKeepGoing").onclick(); await new Promise(r => setTimeout(r, 20));
+  ok("…and Keep going takes the next step", P.sent.filter(b => b.action === "stepSelfUpdate").length === 1);
+  P = page(() => ({ body: { status: "ok", selfUpdate: runAt("cancelled", { left: "backup", updatedAt: new Date(T0).toISOString() }) } }));
+  await P.load();
+  ok("a run that was left: it says so, and the update can be started again", /left part-way/.test(P.doc.getElementById("suLeft").textContent) && /Nothing in your copy changed/.test(P.doc.getElementById("suLeft").textContent) && P.doc.getElementById("suStart") && !P.doc.getElementById("suKeepGoing"));
+  P = page(() => ({ body: { status: "ok", selfUpdate: runAt("cancelled", { left: "commit" }) } }));
+  await P.load();
+  ok("…left at the commit: it says to look at the copy first", /look at the latest commit/.test(P.doc.getElementById("suLeft").textContent));
 
   console.log("=== Docs ===");
   const ops = read("docs/operations.md"), one = read("docs/install-one-click.md");

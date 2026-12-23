@@ -92,7 +92,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   is("…June exported again still says $100", (await books("06", "06", "30")).at, june.at);
   is("…June and July in one export: $60, the same as the two added together", (await books("06", "07")).at, { "Undeposited Funds": 6000, Sales: -6000 });
   is("…(the two files)", plus(june, july), { "Undeposited Funds": 6000, Sales: -6000 });
-  ok("…the cancellation is a CASH REFUND, the money given back no second entry", same(july.types, ["CASH REFUND"]) && july.balanced);
+  ok("…a credit on the customer's account, and the money given back uses it up", same(july.types, ["GENERAL JOURNAL", "GENERAL JOURNAL"]) && july.balanced);
 
   console.log("\n=== QuickBooks: orders not paid in full ===");
   await order("G", day("08", 5), day("08", 6), [[200]], [[25, day("08", 5)]]);
@@ -110,7 +110,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   await cancel(ids[1], day("10", 8));
   b = await books("10");
   is("an unpaid order with a line cancelled after it shipped: $60 owed", b.at, { "Accounts Receivable": 6000, Sales: -6000 });
-  ok("…as an invoice and a credit memo", same(b.types, ["INVOICE", "CREDIT MEMO"]));
+  ok("…as an invoice and a credit", same(b.types, ["INVOICE", "GENERAL JOURNAL"]));
   await pay("H", 100, day("10", 9)); await pay("H", -40, day("10", 12));
   is("…paid $100 by mistake and $40 given back: nothing owed, $60 received", (await books("10")).at, { "Undeposited Funds": 6000, Sales: -6000 });
 

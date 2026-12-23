@@ -131,6 +131,20 @@ function saleParts_(sale) {
   return { lines, goods, discount, shipping, rush, tax, gift, total: goods - discount + shipping + rush + tax + gift };
 }
 
+// What came off an order after its sale (data.cancellations), by account; and what a refund takes off what was sold.
+function creditParts_(cx, c) {
+  const A = cx.s.accounts;
+  return [[A.sales, c.goodsCents, clean_(c.names) || "Order changed"], [A.giftCardLiability, c.giftCardCents, "Gift card"], [A.shippingIncome, c.shippingCents, "Shipping"],
+    [A.rushIncome, c.rushCents, "Rush"], [A.discounts, -int_(c.discountCents), "Discount"], [A.salesTaxPayable, c.taxCents, "Sales tax"]]
+    .map(([account, cents, memo]) => ({ account, cents: int_(cents), memo })).filter(x => x.cents);
+}
+const creditMemo_ = (c) => (clean_(c.names) ? "Cancelled" : "Changed") + SEP_ + "order " + clean_(c.orderId);
+function refundParts_(cx, b) {
+  const A = cx.s.accounts;
+  return [[A.sales, b.goodsCents], [A.shippingIncome, b.shippingCents, "Shipping"], [A.salesTaxPayable, b.taxCents, "Sales tax"], [A.giftCardLiability, b.giftCardCents, "Gift card"]]
+    .map(([account, cents, memo]) => ({ account, cents: int_(cents), memo })).filter(x => x.cents);
+}
+
 // ---- QuickBooks Online (CSV) --------------------------------------------------------------------------------------
 
 // One CSV cell. Text that a spreadsheet would read as a formula (= + - @, or a leading tab / CR) gets a leading
@@ -174,6 +188,17 @@ function qboSalesCsv_(cx, inv, sales) {
   return csv_(header, rows);
 }
 
+// What came off orders after they were sold, as journal entries: each account's line, and the customer's credit for the sum.
+function qboCreditsCsv_(cx) {
+  const rows = [], side = (cents) => cents > 0 ? [num_(cents), ""] : ["", num_(-cents)];
+  for (const c of cx.d.cancellations || []) {
+    const parts = creditParts_(cx, c), sum = parts.reduce((t, x) => t + x.cents, 0), head = ["C-" + clean_(c.orderId) + "-" + ymd_(c.date).replace(/-/g, ""), qbDate_(c.date)];
+    for (const x of parts) rows.push([...head, x.account, ...side(x.cents), [creditMemo_(c), x.memo].join(SEP_), cx.nameOf(c)]);
+    if (sum) rows.push([...head, cx.s.accounts.ar, ...side(-sum), creditMemo_(c), cx.nameOf(c)]);
+  }
+  return rows.length ? csv_(["JournalNo", "JournalDate", "AccountName", "Debits", "Credits", "Description", "Name"], rows) : "";
+}
+
 // Bank-upload files: rows grouped by the account's QuickBooks name, one 3-column file per account.
 function bankFiles_(cx, part, items) {
   const by = new Map();
@@ -199,8 +224,10 @@ function qboPaymentItems_(cx) {
     const sale = cx.saleById.get(String(p.orderId));
     const who = sale ? cx.nameOf(sale) : clean_(p.customer || p.shop);
     const what = amt < 0 ? "Refund" : "Payment";
+    // A refund is only a bank line here, so it says where to put it: against the customer's credit, or off what was sold.
+    const b = amt < 0 && p.back, off = !b ? [] : [{ account: cx.s.accounts.ar, cents: int_(b.heldCents) + int_(b.owedCents) }, ...refundParts_(cx, b)].filter(x => x.cents);
     items.push({ account, date: p.date, cents: amt,
-      description: [what, "order " + clean_(p.orderId), who, clean_(p.method), clean_(p.reference)].filter(Boolean).join(SEP_) });
+      description: [what, "order " + clean_(p.orderId), off.length ? "put to " + off.map(x => x.account + (off.length > 1 ? " " + qbAmount_(x.cents) : "")).join(", ") : "", who, clean_(p.method), clean_(p.reference)].filter(Boolean).join(SEP_) });
     const fee = int_(p.feeCents);
     if (fee) items.push({ account, date: p.date, cents: -fee, description: ["Card fee", "order " + clean_(p.orderId), clean_(p.reference)].filter(Boolean).join(SEP_) });
   }
@@ -244,6 +271,8 @@ export function buildQboCsv(data, part) {
     const csv = qboSalesCsv_(cx, asInvoices, main);
     const files = main.length ? [{ filename, csv }] : [];
     if (termed.length) files.push({ filename: qbFilename_("online", "invoices", cx.from, cx.to), csv: qboSalesCsv_(cx, true, termed) });
+    const credits = qboCreditsCsv_(cx);
+    if (credits) files.push({ filename: qbFilename_("online", "credits", cx.from, cx.to), csv: credits });
     return { filename, csv, files };
   }
   const items = part === "payments" ? qboPaymentItems_(cx) : part === "expenses" ? qboExpenseItems_(cx) : qboDepositItems_(cx);
@@ -296,19 +325,17 @@ function iifSales_(cx) {
       trns: { accnt: inv ? A.ar : A.undepositedFunds, name: who, amount: p.total }, spl });
     // Sales as receipts, this one not paid in full: what had come in by the sale's day is in no other transaction
     // (iifPayments_ leaves payments up to that day to the sale).
-    const paid = inv && !sale.net30 && cx.s.salesAs !== "invoices" ? int_(sale.paidCents) : 0;
+    // Paid more than it came to: the rest waits on the customer's account.
+    const paid = sale.net30 || cx.s.salesAs === "invoices" ? 0 : inv ? int_(sale.paidCents) : int_(sale.overCents);
     if (paid > 0) list.push({ type: "PAYMENT", date: sale.date, docnum: sale.orderId, memo: "Paid by the sale's date" + SEP_ + "order " + clean_(sale.orderId),
       trns: { accnt: A.undepositedFunds, name: who, amount: paid }, spl: [{ accnt: A.ar, name: who, amount: -paid }] });
   }
-  // Lines cancelled after their order was sold: the sale, or part of it, the other way round.
+  // What came off an order after it was sold: the sale, or part of it, the other way round, as a credit on the
+  // customer's account. The money, if any goes back, is its own entry (iifPayments_).
   for (const c of cx.d.cancellations || []) {
-    const who = cx.nameOf(c), acct = cx.s.salesAs === "invoices" || c.net30 || c.onAccount ? A.ar : A.undepositedFunds;
-    const spl = [[A.sales, c.goodsCents, clean_(c.names) || "Cancelled"], [A.giftCardLiability, c.giftCardCents, "Gift card cancelled"], [A.shippingIncome, c.shippingCents, "Shipping"],
-      [A.rushIncome, c.rushCents, "Rush"], [A.discounts, -int_(c.discountCents), "Discount"], [A.salesTaxPayable, c.taxCents, "Sales tax"]]
-      .map(([accnt, amount, memo]) => ({ accnt, name: who, amount: int_(amount), memo })).filter(x => x.amount);
-    if (!spl.length) continue;
-    list.push({ type: acct === A.ar ? "CREDIT MEMO" : "CASH REFUND", date: c.date, docnum: c.orderId, memo: "Cancelled" + SEP_ + "order " + clean_(c.orderId),
-      trns: { accnt: acct, name: who, amount: -spl.reduce((t, x) => t + x.amount, 0) }, spl });
+    const spl = creditParts_(cx, c).map(x => ({ accnt: x.account, name: cx.nameOf(c), amount: x.cents, memo: x.memo }));
+    if (spl.length) list.push({ type: "GENERAL JOURNAL", date: c.date, docnum: c.orderId, memo: creditMemo_(c),
+      trns: { accnt: A.ar, name: cx.nameOf(c), amount: -spl.reduce((t, x) => t + x.amount, 0) }, spl });
   }
   return list;
 }
@@ -357,9 +384,8 @@ function iifPayments_(cx) {
       const held = allOwed ? 0 : int_(b.heldCents), owed = int_(b.owedCents) + (allOwed ? int_(b.heldCents) : 0);
       // Money no sale counts: off where it waits. Out of Undeposited Funds into Undeposited Funds is no entry at all.
       const waiting = [{ accnt: A.undepositedFunds, name: who, amount: from === A.undepositedFunds ? 0 : held }, { accnt: A.ar, name: who, amount: owed }].filter(x => x.amount);
-      const counted = [{ accnt: A.sales, name: who, amount: int_(b.goodsCents) }, { accnt: A.shippingIncome, name: who, amount: int_(b.shippingCents), memo: "Shipping" },
-        { accnt: A.salesTaxPayable, name: who, amount: int_(b.taxCents), memo: "Sales tax" }, { accnt: A.giftCardLiability, name: who, amount: int_(b.giftCardCents), memo: "Gift card" }].filter(x => x.amount);
-      for (const spl of [waiting, counted]) if (spl.length) list.push({ type: spl === counted && !p.giftCard ? "CASH REFUND" : "GENERAL JOURNAL", date: p.date, docnum, memo,
+      const counted = refundParts_(cx, b).map(x => ({ accnt: x.account, name: who, amount: x.cents, memo: x.memo }));
+      for (const spl of [waiting, counted]) if (spl.length) list.push({ type: "GENERAL JOURNAL", date: p.date, docnum, memo,
         trns: { accnt: from, name: who, amount: -spl.reduce((t, x) => t + x.amount, 0) }, spl });
     } else {
       // The same, from data that doesn't say what the money was: all of it comes off Sales.

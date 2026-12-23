@@ -108,9 +108,10 @@
     const partsOn = () => PARTS.map(p => p[0]).filter(k => view.parts.includes(k));
     function drawFormat() {
       root.querySelectorAll('input[name="qbFormat"]').forEach(r => { r.checked = r.value === view.format; });
+      const older = ` <strong>Moving on from an older version?</strong> Exports made with web version 2026.12.16.01 or earlier sent orders that weren't fully paid over as paid. Before you import later payments on those orders, see "Files exported before this version" in the operations guide (QuickBooks export).`;
       $("#qbHowTo").innerHTML = view.format === "desktop"
-        ? `<strong>QuickBooks Desktop:</strong> File ▸ Utilities ▸ Import ▸ IIF Files, and pick the .iif file. Every transaction in it balances to the cent. Names QuickBooks doesn't have yet (customers, vendors, accounts) are added as it reads the file, so map the accounts below first.`
-        : `<strong>QuickBooks Online:</strong> sales — Settings ▸ Import data ▸ Invoices (a sales receipt file goes in the same way, or with an import tool that takes sales receipts); payments, expenses and deposits — Banking ▸ Upload transactions, one file per bank account, each into the account it is named for.`;
+        ? `<strong>QuickBooks Desktop:</strong> File ▸ Utilities ▸ Import ▸ IIF Files, and pick the .iif file. Every transaction in it balances to the cent. Names QuickBooks doesn't have yet (customers, vendors, accounts) are added as it reads the file, so map the accounts below first. An item cancelled after its sale date is a journal entry: a credit on the customer's account, which the refund then uses up.${older}`
+        : `<strong>QuickBooks Online:</strong> sales — Settings ▸ Import data ▸ Invoices (a sales receipt file goes in the same way, or with an import tool that takes sales receipts); payments, expenses and deposits — Banking ▸ Upload transactions, one file per bank account, each into the account it is named for. The <em>credits</em> file, if there is one, holds what came off orders after they were sold: Settings ▸ Import data ▸ Journal entries, or enter each as a credit memo. Each refund's bank line says which account to put it to.${older}`;
     }
 
     function drawSummary() {

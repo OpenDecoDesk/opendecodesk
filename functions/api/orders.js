@@ -952,10 +952,11 @@ function checkCosting_(b) {
 // (its own action, or Global settings → Save, saveGlobalSettingsAll). Each returns { error } or what to save.
 // Sales tax: rate 0–15%, the home state, inside or on top of prices. `country` is the Region's (the one being saved
 // with it, on Global settings).
+const rateTyped_ = (v) => typeof v === "number" || (typeof v === "string" && v.trim() !== "");
 function salesTaxInput_(b, country) {
   // Nothing typed is not 0%: Number(null) and Number("") are 0, and every new order would stop charging tax.
   const typed = b && b.ratePercent;
-  if (typed == null || String(typed).trim() === "") return { error: "Type the sales tax rate, or 0 if you don't collect sales tax." };
+  if (!rateTyped_(typed)) return { error: "Type the sales tax rate, or 0 if you don't collect sales tax." };
   const pct = Number(typed);
   if (!Number.isFinite(pct) || pct < 0 || pct > 15) return { error: "The tax rate must be between 0% and 15%." };
   // The home state's 2-letter code; blank = not set (then nothing counts as out of state).
@@ -7245,9 +7246,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     // (blank = the product's). The form sends dollars (`customDesignPrice`); it's stored in whole cents
     // on the location (`customDesignPriceCents`, products.locationsJson), $0–$1,000.
     const cleanLocationPrices_ = (body) => {
+      const long = body.sizePricing && typeof body.sizePricing === "object" && Object.keys(body.sizePricing).find(z => z.length > 40);   // a line keeps 40
+      if (long) return `The size name "${long.slice(0, 60)}…" is too long: 40 characters at most, or it can't be ordered.`;
       if (!Array.isArray(body.locations)) return "";
       for (const loc of body.locations) {
         if (!loc || typeof loc !== "object") continue;
+        if (loc.key != null && (typeof loc.key !== "string" || loc.key.length > 100 || /[<>"'`&]/.test(loc.key))) return "A location's key can't hold that.";
         const dollars = loc.customDesignPrice !== undefined ? loc.customDesignPrice
           : loc.customDesignPriceCents != null ? Number(loc.customDesignPriceCents) / 100 : null;
         delete loc.customDesignPrice; delete loc.customDesignPriceCents;

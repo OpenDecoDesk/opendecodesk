@@ -311,8 +311,8 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
     sale("OD-1008").date === "2026-01-14" && sale("OD-1004").date === "2026-01-10");
   {
     const a = sale("OD-1001");
-    ok("a row has orderId, date, customer, shop, orgId, lines, discountCents, shippingCents, rushCents, taxCents, giftCardCents, totalCents, paidCents, net30, dueDate and poNumber",
-      same(Object.keys(a), ["orderId", "date", "customer", "shop", "orgId", "lines", "discountCents", "shippingCents", "rushCents", "taxCents", "giftCardCents", "totalCents", "paidCents", "net30", "dueDate", "poNumber"]));
+    ok("a row has orderId, date, customer, shop, orgId, lines, discountCents, shippingCents, rushCents, taxCents, giftCardCents, totalCents, paidCents, overCents, net30, dueDate and poNumber",
+      same(Object.keys(a), ["orderId", "date", "customer", "shop", "orgId", "lines", "discountCents", "shippingCents", "rushCents", "taxCents", "giftCardCents", "totalCents", "paidCents", "overCents", "net30", "dueDate", "poNumber"]));
     ok("the customer is the customer record's name (not the name typed on the order), the shop its name", a.customer === "Pat Example" && a.shop === "Example Club" && a.orgId === "club");
     ok("lines are the live goods, gift cards and cancelled lines left out: name with size, quantity, rate, amount, taxable",
       same(a.lines, [{ name: "Example Tee L", qty: 3, rateCents: 1000, amountCents: 3001, taxable: true }, { name: "Example Cap", qty: 1, rateCents: 1500, amountCents: 1500, taxable: false }]));

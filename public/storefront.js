@@ -2788,7 +2788,7 @@ function customDesignHtml_(p, locKey, hidden){
   const hint = (transfer || printedDecoration_(p)) ? "Printed from your image — a sharp image about 3000 px across prints best at 10 inches."
     : "A clear logo with solid colors works best — we'll email you a proof.";
   const head = locKey === CUSTOM_PLAIN_LOC ? "" : `<div class="cd-head">Your design</div>`;
-  return `<div class="cd-box" id="${customDesignBoxId_(p.id, locKey)}" data-cd-pid="${escapeHtml(p.id)}" data-cd-loc="${escapeHtml(locKey)}"${hidden ? " hidden" : ""}>
+  return `<div class="cd-box" id="${escapeHtml(customDesignBoxId_(p.id, locKey))}" data-cd-pid="${escapeHtml(p.id)}" data-cd-loc="${escapeHtml(locKey)}"${hidden ? " hidden" : ""}>
       ${head}
       <input type="file" class="cd-file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,application/pdf,.pdf,image/svg+xml,.svg" aria-label="Upload your design for ${escapeHtml(p.name)}">
       <div class="cd-rules">PNG, JPG or WebP (an iPhone or iPad photo is fine) · up to 10 MB · at least 500 px on the long side.</div>

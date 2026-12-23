@@ -2506,7 +2506,7 @@ function renderProductRow(p, org){
     : `$${((priceFor(p, defaultSize) || Math.min(...Object.values(p.sizePricing))) + requiredAddOn).toFixed(2)}`;
 
   const sizeOptions = isSized
-    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.map(s=>`<option value="${s}">${s}</option>`).join("")}</select>`
+    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select>`
     : p.digital ? `<span class="stock-badge">Instant download</span>`
     : `<span class="mono" style="font-size:13px; color:var(--ink-soft);">One size fits all</span>`;
 
@@ -2595,7 +2595,7 @@ function renderConfigurableProduct(p, org){
     ? `<div class="cfg-swatches" id="gcolorwrap-${p.id}" role="group" aria-label="Garment color">${colors.map((c, i) => `<button type="button" class="cfg-swatch${i === 0 ? " sel" : ""}" aria-pressed="${i === 0}" data-pid="${p.id}" data-color="${escapeHtml(c)}" data-action="color">${escapeHtml(c)}</button>`).join("")}</div><input type="hidden" id="gcolor-${p.id}" value="${escapeHtml(colors[0] || "")}">`
     : `<input type="hidden" id="gcolor-${p.id}" value="">`;
   const sizeOptions = isSized
-    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.map(s => `<option value="${s}">${s}</option>`).join("")}</select>`
+    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select>`
     : `<span class="mono" style="font-size:13px;color:var(--ink-soft);">One size fits all</span>`;
   const locBlocks = (p.locations || []).map(loc => `
     <div class="cfg-loc" data-key="${escapeHtml(loc.key)}">

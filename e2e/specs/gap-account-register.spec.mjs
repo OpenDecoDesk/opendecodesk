@@ -306,12 +306,15 @@ test("a refund is linked to the purchase it refunds; one over what's left of it 
   await orig.selectOption(String(expense.id));
   await expect(dlg.locator("#rfCat")).toHaveValue(String(office.id));
   await expect(ok).toBeEnabled();
-  // …and refused by the server, which records nothing.
+  // …and refused by the server, which records nothing. The form stays open, says why, and can be sent again.
   await ok.click();
-  await expect(dlg).toHaveCount(0);
   const refusal = "That purchase was $25.00 and $7.00 is already refunded — a $20.00 refund is more than what's left.";
-  await expect(page.locator("#rcErr")).toHaveText(refusal);
-  await expect(toast(page)).toContainText(refusal);
+  await expect(dlg.locator("#rccErr")).toHaveText(refusal);
+  await expect(orig).toHaveValue(String(expense.id));
+  await expect(ok).toBeEnabled();
+  await dlg.getByRole("button", { name: "Cancel" }).click();   // asks first: something was picked
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
   await expect(unmatchedHeading(page)).toHaveText("On the statement, not in the books — 1");
   await expect(bookBalance(page)).toContainText("$32.00");
 
@@ -399,19 +402,14 @@ test("in a closed month Create… is refused until the month is reopened; an exp
     await dlg.getByLabel("Category").selectOption({ label: "Office expense" });
     await dlg.getByLabel("Description").fill("Bank service fee " + tag);
     await dlg.getByRole("button", { name: "Create & match" }).click();
-    await expect(dlg).toHaveCount(0);
-    // October 2020 is closed: refused, nothing recorded.
+    // October 2020 is closed: refused, nothing recorded. The window says why and keeps what was typed.
     const closed = "October 2020 is closed (already filed). Reopen it under Periods & Export to change it.";
-    await expect(page.locator("#rcErr")).toHaveText(closed);
-    await expect(toast(page)).toContainText(closed);
+    await expect(dlg.locator("#rccErr")).toHaveText(closed);
+    await expect(dlg.getByLabel("Description")).toHaveValue("Bank service fee " + tag);
     expect((await api("getReconciliation", { accountId, month: CLOSED_MONTH })).lines.map((l) => l.status)).toEqual(["unmatched", "unmatched", "unmatched"]);
 
-    // Reopened, the same Create… goes through.
+    // Reopened, the same window goes through.
     await api("reopenPeriod", { month: CLOSED_MONTH });
-    await openReconcile(page, account, CLOSED_MONTH);
-    dlg = await createFor(page, fee);
-    await dlg.getByLabel("Category").selectOption({ label: "Office expense" });
-    await dlg.getByLabel("Description").fill("Bank service fee " + tag);
     await dlg.getByRole("button", { name: "Create & match" }).click();
     await expect(dlg).toHaveCount(0);
     await expect(unmatchedHeading(page)).toHaveText("On the statement, not in the books — 2");

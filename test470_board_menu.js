@@ -122,7 +122,7 @@ function frozenActionCell_(org, o){
   // an order set to pay on delivery (migrations/0105).
   if(!workCleared_(o)){
     return (can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Unpaid</span>`) + podOnBtn + acceptPoBtn + termsBtn +
-      (adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
+      (adminDesktopNoEmail_() || o.voidedAt || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
       (can("orders.invoices", "read") ? frozenInvoiceCell_(org, o) : "") +
       (can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "") +
       datesBtn + digitizingBtn + ticketBtn + rushBtn + dlBtn + customerBtn + reorderBtn + paymentsBtn + deleteBtn;
@@ -144,7 +144,7 @@ function frozenActionCell_(org, o){
         ${eligible.map(s => `<option value="${escapeHtml(s.stage)}">${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.stage === "delivered" && o.pickup ? "Picked up" : s.label.replace(/^Mark /, "").replace(/^ready/, "Ready"))}</option>`).join("")}
         ${waiting.map(s => `<option value="" disabled>${escapeHtml(s.label.replace(/^Mark /, ""))} — upload the order design first</option>`).join("")}
       </select>`;
-  const emailBtn = (adminDesktopNoEmail_() || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
+  const emailBtn = (adminDesktopNoEmail_() || o.voidedAt || !can("orders.invoices", "edit") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`) +
     // The pickup email again (migrations/0123), once the pickup order is marked ready and until it's picked up.
     (adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !o.readyForPickupAt || o.deliveredAt || o.voidedAt || o.isTest ? ""
       : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendPickupEmail_" title="${o.readyEmailAt ? "Last sent " + escapeHtml(adminDate_(o.readyEmailAt)) : "Not sent yet"}" style="margin-top:4px;">Send the pickup email again</button>`);

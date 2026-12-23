@@ -141,7 +141,7 @@ import {
   getSetupWizard, saveSetupWizard, buildSetupWizard, setupWizardInUse_, setupWizardFresh_,
   planDiscardShopChanges, discardShopChanges, applyProductPrices, priceRuleFor_, priceRuleMinCents_,
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
-  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, setSupplierOrderLines, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
+  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, dropIfAlsoSending, blanksNoLongerNeeded, setSupplierOrderLines, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
   voidOrder, workCleared, countStaleUnpaidOrders, listStaleUnpaidIds, bulkVoidRefusal, voidStaleUnpaidOrders, getOpenCheckoutSessions, EXPIRE_SESSION_CALLS, STALE_UNPAID_DAYS, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
   orderMonth, itemOrderMonth, itemOrderMonths, paymentMonth, movementMonth, getCashReport, businessRange_, termsZone_, getAccountantExport, getTaxPacketExtras,
   bumpCatalogVersion, listStockPurchases,
@@ -2445,7 +2445,6 @@ async function handleOrdersPost_(context, listBefore = null) {
       const ship      = Number(row.shippingCost) || 0;       // already 0 when nothing is left on the order
       const effective = Number(row.effectiveTotal) || 0;     // db.js orderAmounts — the one place it's worked out
       const received  = Number(row.received) || 0;
-      const owed      = Number(row.owedTotal) || 0;          // what the customer owes, a gift card they bought included
       entry.orderCount++;
       entry.subtotal      += items;
       entry.discounts     += discount;
@@ -2453,7 +2452,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       entry.rushFees      += Number(row.rushFee) || 0;   // rush fees (migrations/0082)
       entry.effectiveTotal += effective;
       entry.received      += received;
-      entry.balance       += Math.max(0, owed - received);
+      entry.balance       += Number(row.balanceDue) || 0;   // as the order's own page has it
     }
 
     const orgs = Object.values(byOrg).sort((a, b) => a.name.localeCompare(b.name));
@@ -8995,8 +8994,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     // What an order's lines cover as things stand now (an order line may have been edited since it was put together), kept
     // on it: the order lines it is for, and what it buys beyond them.
     const linesCovered_ = async (lines, itemIds, besides = 0) => {
-      const c = supplierOrderCovers((await getBlanksToOrder(env.DB, { includeUnpaid: true, besides })).suppliers.flatMap(s => s.rows), lines, new Set(itemIds));
-      return { itemIds: c.itemIds, short: c.short, lines: lines.map(l => ({ ...l, restockQty: c.spareOf(l) })) };
+      const rows = (await getBlanksToOrder(env.DB, { includeUnpaid: true, besides })).suppliers.flatMap(s => s.rows), waiting = new Set(rows.flatMap(r => r.items || []));
+      const c = supplierOrderCovers(rows, lines, new Set(itemIds));
+      return { itemIds: c.itemIds, short: c.short, gone: [...new Set(itemIds.map(Number))].filter(id => !waiting.has(id)), lines: lines.map(l => ({ ...l, restockQty: c.spareOf(l) })) };
+    };
+    // The list it was made from is out of date (somebody else ordered these blanks, a phone left open): buying them again
+    // would be a second real order, so nothing is sent. null when there is nothing of the kind.
+    const staleList_ = async (gone) => {
+      const names = gone.length ? await blanksNoLongerNeeded(env.DB, gone) : [];
+      return !names.length ? null : jsonResponse({ status: "error", code: "stale", message: `Nothing was ordered: this list is out of date. ${names.length === 1 ? "An order on it doesn't" : "Orders on it don't"} need these blanks any more: ${names.slice(0, 5).join("; ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}. Load Blanks to order again and order what is still on it.` }, 409);
     };
     const supplierOrderPlaced_ = async (order) => {
       const c = await linesCovered_(order.lines, order.itemIds, order.id);
@@ -9042,6 +9048,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         // Sending again an order the supplier refused or never answered: the same lines and PO number (a supplier
         // ignores a PO number it has already received), claimed so two retries can't both send.
         if (!["unknown", "failed"].includes(retry.status)) return jsonResponse({ status: "error", message: `That order is ${retry.status}; only one that failed or got no answer can be sent again.` }, 409);
+        const old = await staleList_((await linesCovered_(retry.lines, retry.itemIds, retry.id)).gone);
+        if (old) return old;
         if (!(await claimSupplierOrderRetry(env.DB, retry.id))) return jsonResponse({ status: "error", message: "That order is already being sent." }, 409);
         order = retry;
         sendLines = retry.lines;
@@ -9067,12 +9075,16 @@ async function handleOrdersPost_(context, listBefore = null) {
         const want = new Set((Array.isArray(body.itemIds) ? body.itemIds : []).slice(0, 5000).map(Number).filter(Boolean));
         // restockQty: what a line buys beyond the order lines it's for (a reorder point / "get me to free shipping") —
         // counted as on its way so the restock isn't suggested again (restockOnOrder_ in db.js).
-        const covers = await linesCovered_(plan.lines, [...want]), itemIds = covers.itemIds;
+        const since = new Date().toISOString(), covers = await linesCovered_(plan.lines, [...want]), itemIds = covers.itemIds;
+        const old = await staleList_(covers.gone);
+        if (old) return old;
         short = covers.short;
         sendLines = covers.lines.map(l => ({ blankId: l.blankId, blank: l.blank, color: l.color, size: l.size, style: l.style, productId: l.productId, partId: l.partId, qty: l.qty, unitCents: l.unitCents, restockQty: l.restockQty }));
         const id = await insertSupplierOrder(env.DB, { connectionId: conn.id, vendor: await ensureVendor(env.DB, conn.name, { forBlanks: true }), environment: conn.environment, poNumber, carrier: method.carrier, service: method.service,
           shipTo, totalCents: plan.totalCents, lines: sendLines, itemIds, createdBy: adminActor(request) });
         if (!id) return jsonResponse({ status: "error", message: `PO number ${poNumber} has already been used — each order needs its own.` }, 409);
+        const also = await dropIfAlsoSending(env.DB, id, [...want], since);
+        if (also) return jsonResponse({ status: "error", code: "stale", message: `Nothing was ordered: somebody else is ordering blanks for the same orders right now (${also}). Load Blanks to order again in a minute and order what is still on it.` }, 409);
         order = await getSupplierOrder(env.DB, id);
       }
       let result;

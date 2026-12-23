@@ -298,10 +298,16 @@ export async function onRequestPost(context){
       if(unclear) return jsonResponse({status:"error", code:"label_unclear", asked:true,
         message:"The last try to buy a label for this order got no clear answer, so Shippo may have sold one. Look for it in the Shippo dashboard first."}, 409);
     }
-    // No clear answer from here on (Shippo can have sold the label): the next try asks first.
-    const unclear_ = () => noteLabelUnclear(env.DB, orderId).catch(e => console.error("noteLabelUnclear:", e));
+    // From here on Shippo can have sold the label, whatever becomes of its answer or of this request: noted first, so the
+    // next try asks, and taken back once Shippo says it sold none, or the label is recorded.
+    const noneSold_ = () => clearLabelUnclear(env.DB, orderId).catch(e => console.error("clearLabelUnclear:", e));
+    try { await noteLabelUnclear(env.DB, orderId); }
+    catch(e){
+      console.error("noteLabelUnclear:", e);
+      return jsonResponse({status:"error", message:"The site couldn't note that a label is being bought, so none was bought. Try again in a moment."}, 503);
+    }
 
-    let txn;
+    let txn, http = 200;
     try{
       // Buying the label: plain fetch, no time limit. Cut off after Shippo had bought it, the label would be paid
       // for and never recorded here (claimLabelPurchase above keeps a second click from buying another).
@@ -329,10 +335,10 @@ export async function onRequestPost(context){
           async: false
         })
       });
+      http = Number(res.status) || 200;
       txn = await res.json();
     }catch(err){
       console.error("Shippo purchase error:", err);
-      await unclear_();
       return jsonResponse({status:"error", code:"label_unclear", message:"Shippo gave no clear answer, so the label may have been bought. Look in the Shippo dashboard before trying again."}, 502);
     }
 
@@ -354,8 +360,10 @@ export async function onRequestPost(context){
       // Log the messages separately, in full, before the (capped) full object —
       // a short cap alone would cut the log off before it ever reached the
       // messages field of a longer transaction.
-      if(/^(QUEUED|WAITING)$/.test(txnStatus || "")) await unclear_();
-      console.error("Shippo transaction failed:", msg, "| full response:", JSON.stringify(txn).slice(0, 2000));
+      console.error("Shippo transaction failed:", http, msg, "| full response:", JSON.stringify(txn).slice(0, 2000));
+      // Sold none: Shippo says so, or it turned the request down (a 4xx; not 408, a time-out).
+      if(txnStatus === "ERROR" || (!txnStatus && http >= 400 && http < 500 && http !== 408)) await noneSold_();
+      else if(!txnStatus) return jsonResponse({status:"error", code:"label_unclear", message:"Shippo gave no clear answer, so the label may have been bought. Look in the Shippo dashboard before trying again."}, 502);
       return jsonResponse({status:"error", message: msg}, 502);
     }
 
@@ -383,11 +391,11 @@ export async function onRequestPost(context){
     const service = (rate && ((rate.servicelevel && rate.servicelevel.name) || rate.servicelevel_name)) || (txn.servicelevel && txn.servicelevel.name) || "";
     let warning = "";
     try{
-      await clearLabelUnclear(env.DB, orderId).catch(() => {});
       await recordShippingLabel(env.DB, {
         orderId, shippoTransactionId: txn.object_id || ("unknown-" + Date.now()),
         carrier, service, amount, trackingNumber: txn.tracking_number || "", labelUrl: txn.label_url || "",
       });
+      await noneSold_();   // recorded: the label itself says so from now on
     }catch(err){
       console.error("Could not record shipping label for", orderId, err);
       // Say so out loud — the label is already bought and charged, so the admin needs to know it isn't in the books.

@@ -3358,6 +3358,17 @@ function wireGlobalFeatures_(c){
   if (c.suppliersOn && $("gSuppliersBody")) mountVendorConnections_($("gSuppliersBody"));
   if (window._gScrollTo && $(window._gScrollTo)) { const t = $(window._gScrollTo); window._gScrollTo = null; if (t.scrollIntoView) t.scrollIntoView({ block: "start" }); }
 }
+// The sections whose saved settings couldn't be read (renderGlobalSettings): their boxes hold nothing true, so they can't
+// be typed in, and Save leaves those settings alone.
+const G_UNREAD_ = { salesTax: ["Sales tax", '[id^="gTax"]'], shipFrom: ["Ship-from address", '[id^="gShip"]:not([id^="gShippo"])'], business: ["Business profile", '[id^="gBiz"]'],
+  locale: ["Region", '[id^="gLocale"]'], accounting: ["Bookkeeping", "#gSaleDate"], email: ["Customer emails", "#gEmailAttachPdf, #gEmailReadyForPickup, #gEmailShipped"] };
+function globalSettingsUnread_(unread){
+  const on = [...unread].filter(k => document.querySelector(G_UNREAD_[k][1])), panel = document.getElementById("adminPanel");
+  if(!on.length || !panel) return;
+  for(const k of on) document.querySelectorAll(G_UNREAD_[k][1]).forEach(e => { [e, ...e.querySelectorAll("input, select, textarea, button")].forEach(x => { if("disabled" in x) x.disabled = true; }); });
+  panel.insertAdjacentHTML("afterbegin", `<div class="admin-error" id="gUnread" role="alert" style="margin-bottom:12px;">Couldn't load: ${escapeHtml(on.map(k => G_UNREAD_[k][0]).join(", "))}. What's shown there isn't what is saved. Saving this page leaves ${on.length === 1 ? "it" : "them"} as ${on.length === 1 ? "it is" : "they are"}. <button type="button" class="admin-btn admin-btn-secondary" id="gUnreadAgain">Load again</button></div>`);
+  document.getElementById("gUnreadAgain").onclick = () => window._prodFormDirty ? discardGlobalSettings_() : renderGlobalSettings(document.getElementById("app"));
+}
 // What would make this save invalid, checked before anything is sent: "" or the message (the fields
 // to fill in are outlined, and the first panel with one is scrolled to).
 function globalSettingsProblem_(){
@@ -5471,6 +5482,7 @@ async function showShippingModal(order){
       const alreadyPaid = paidInputEl2 && paidInputEl2.value.trim() !== "" ? (parseFloat(paidInputEl2.value) || 0) : ((order && order.shippingPaidAmount) || 0);
       const owing = shipOwing_(cost, alreadyPaid);
       const methodStr = method ? ` (${method})` : "";
+      if(owing != null && cost > 0 && owing <= 0) return `Hi ${name},\n\nYour order ${id} is ready to ship! Its shipping${methodStr} is already paid, so there is nothing more to pay.`;
       if(owing != null && alreadyPaid > 0){
         const owingStr = adminMoney_(owing);
         const totalStr = adminMoney_(Number(cost));
@@ -14448,12 +14460,15 @@ async function renderGlobalSettings(app){
     }
     const pay = (data.globalSettings && data.globalSettings.enabledPayments) || {};
     const checked = (k) => pay[k] !== false ? "checked" : "";
+    // A section whose settings couldn't be read isn't drawn as if it were empty and then saved over what there is: it is
+    // named at the top, can't be typed in, and isn't sent (globalSettingsUnread_).
+    const unread = new Set(["salesTax", "shipFrom", "business", "locale", "accounting", "email"]);
     let salesTax = { ratePercent: 0, jurisdiction: "", taxMode: "inclusive" };
     try{
       const tr = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({action: "getSalesTaxSettings", key: adminKey}) });
       const td = await tr.json();
-      if(tr.ok && td.status === "ok") salesTax = td.salesTax;
+      if(tr.ok && td.status === "ok" && td.salesTax){ salesTax = td.salesTax; unread.delete("salesTax"); }
     }catch(e){}
     // Read whether Shipping is on or not: ticking it shows the section, with what's saved.
     let shipFrom = { name: "", street1: "", city: "", state: "", zip: "", phone: "", email: "" };
@@ -14461,32 +14476,32 @@ async function renderGlobalSettings(app){
       const sr = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({action: "getShipFromAddress", key: adminKey}) });
       const sd = await sr.json();
-      if(sr.ok && sd.status === "ok") shipFrom = sd.shipFrom;
+      if(sr.ok && sd.status === "ok" && sd.shipFrom){ shipFrom = sd.shipFrom; unread.delete("shipFrom"); }
     }catch(e){}
     let biz = {};
     try{
       const br = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({action: "getBusinessProfile", key: adminKey}) });
       const bd = await br.json();
-      if(br.ok && bd.status === "ok") biz = bd.business || {};
+      if(br.ok && bd.status === "ok"){ biz = bd.business || {}; unread.delete("business"); }
     }catch(e){}
     let locale = { timeZone: "", country: "US" }, effectiveTz = "UTC", envTz = "";
     try{
       const lr = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({action: "getLocaleSettings", key: adminKey}) });
       const ld = await lr.json();
-      if(lr.ok && ld.status === "ok"){ locale = ld.locale || locale; effectiveTz = ld.effectiveTimeZone || "UTC"; envTz = ld.envTimeZone || ""; }
+      if(lr.ok && ld.status === "ok"){ unread.delete("locale"); locale = ld.locale || locale; effectiveTz = ld.effectiveTimeZone || "UTC"; envTz = ld.envTimeZone || ""; }
     }catch(e){}
     // Bookkeeping (Global settings → Bookkeeping): when an order counts as sold, for revenue and cost alike.
     let accounting = { saleDate: "shipped" };
     try{
       const ar = await hoopApi_({ action: "getAccountingSettings" });
-      if(ar && ar.status === "ok" && ar.accounting) accounting = ar.accounting;
+      if(ar && ar.status === "ok" && ar.accounting){ accounting = ar.accounting; unread.delete("accounting"); }
     }catch(e){}
     let emailSettings = { attachPdf: true }, emailSending = null;
     try{
       const er = await hoopApi_({ action: "getEmailSettings" });
-      if(er && er.emailSettings) emailSettings = er.emailSettings;
+      if(er && er.emailSettings){ emailSettings = er.emailSettings; unread.delete("email"); }
       if(er && er.mailbox) emailSending = { mailbox: er.mailbox, hosted: er.hosted || {}, credentialsReady: !!er.credentialsReady };
     }catch(e){}
     const us = locale.country !== "OTHER";
@@ -14580,7 +14595,7 @@ async function renderGlobalSettings(app){
     // Desktop: what the program keeps for the Features panels — whether a Shippo key is saved (never
     // the key itself), the mailbox (never its password) and whether supplier connections are on.
     const desktop = adminDesktop_() && !!window.oddDesktop;
-    const ctx = window._gSettingsCtx = { desktop, featureList, features, lockedFeatures, ownGarmentsWaiver, shipFrom, us, machineSettings, machineLoaded: productionOn,
+    const ctx = window._gSettingsCtx = { unread, desktop, featureList, features, lockedFeatures, ownGarmentsWaiver, shipFrom, us, machineSettings, machineLoaded: productionOn,
       keySet: desktop ? !!(await adminDesktopHasShippoKey_()) : false, cloudKey: window._gShippoKey,
       emailSaved: desktop ? (await adminDesktopEmailSettings_()) || null : null, suppliersOn: desktop && adminDesktopSuppliers_(),
       emailSending: desktop ? null : emailSending,
@@ -14789,6 +14804,7 @@ async function renderGlobalSettings(app){
     loadSelfUpdate_();   // Updates → Update now: drawn once the server says this account may (the Admin role)
     { const cn = document.getElementById("gUpdateCheckNow"); if (cn) cn.onclick = () => updatesCheckNow_(cn); }
     if(decoInfo) decorationSettingsWire_();
+    globalSettingsUnread_(unread);
     // Unsaved changes (review #110): typing or ticking anything in the form marks the page, so leaving it (the
     // menu, a link, back, closing the tab) asks first, as the product and shop forms do. A part that saves on its
     // own (data-no-dirty: supplier connections) doesn't; buttons that act at once (Send a test email, Preview,
@@ -15147,6 +15163,7 @@ async function submitGlobalSettings(){
     const rushRule = readRushRule_("gRush");   // checked before anything was sent (globalSettingsProblem_)
     if(rushRule.error) return { error: "Rush fee: " + rushRule.error };
     settings.rush = { rule: rushRule.rule, taxable: $g("gRushTaxable").checked };
+    for(const k of (window._gSettingsCtx || {}).unread || []) delete settings[k];   // never read, so not the shop's own
     return { settings, want, featBoxes };
   };
   let programSaved = false;
@@ -22279,14 +22296,17 @@ function guessBlankType_(g){
 const normalizeBlankKey_ = (s) => String(s || "").toLowerCase().replace(/[®™]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 // For each parsed group, find the existing blank it most likely is: an exact vendor SKU
 // match first (stable for a vendor whose style code doesn't vary by size — not S&S's,
-// whose Item # is size-specific, but harmless to check), else a catFromName_-style
+// whose Item # is size-specific, but harmless to check) — a style number is shared by every color of
+// it, so a blank of one other color isn't it — else a catFromName_-style
 // exact/starts-with match on the blank's own name (already "color + product") against
 // the parsed color + description. No match leaves blankId null — never a silent guess.
 function matchBlanksForImport_(groups, blanks){
   return groups.map(g => {
-    const bySku = g.sku ? blanks.find(b => b.sku && b.sku === g.sku) : null;
+    const wantColor = normalizeBlankKey_(g.color), colorsOf = (b) => [...new Set([b.color, ...(b.colors || []).map(c => c.color), ...(b.sizes || []).map(z => z.color)].map(normalizeBlankKey_).filter(Boolean))];
+    const skus = g.sku ? blanks.filter(b => b.sku && b.sku === g.sku) : [];
+    const bySku = wantColor ? skus.find(b => colorsOf(b).includes(wantColor)) || skus.find(b => colorsOf(b).length !== 1) : skus.length === 1 ? skus[0] : null;
     if (bySku) return { ...g, blankId: bySku.id, matchedBy: "sku" };
-    const wantColor = normalizeBlankKey_(g.color), wantName = normalizeBlankKey_([g.color, g.description].filter(Boolean).join(" "));
+    const wantName = normalizeBlankKey_([g.color, g.description].filter(Boolean).join(" "));
     const candidates = blanks.filter(b => !wantColor || normalizeBlankKey_(b.color) === wantColor);
     const exact = candidates.find(b => normalizeBlankKey_(b.name) === wantName);
     const partial = exact || candidates.find(b => { const n = normalizeBlankKey_(b.name); return n && (wantName.includes(n) || n.includes(wantName)); });
@@ -23770,6 +23790,14 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
     }
     if (r.d.code === "needsApproval") { plan = { ...plan, brandCheck: r.d.brandCheck }; brandDrawnFor = null; stale = false; drawLines(); drawFoot(); $("soCheck").disabled = false; return; }
     if (r.d.code === "problems" && Array.isArray(r.d.lines)) { plan = { ...plan, ...r.d }; stale = false; drawLines(); drawFoot(); $("soCheck").disabled = false; return; }
+    if (r.d.code === "stale") {   // somebody else ordered these: the list is loaded again
+      markClean();
+      ov.querySelector("div").innerHTML = `<h3 style="margin:0 0 10px;font-size:16px;color:#b03a2e;">Nothing was ordered</h3>
+        <p style="font-size:13px;">${escapeHtml(r.d.message || "")}</p>
+        <div style="text-align:right;"><button type="button" class="admin-btn" id="soDone">Load the list again</button></div>`;
+      ov.querySelector("#soDone").onclick = () => { close(); onDone && onDone(); };
+      return;
+    }
     if (r.d.order) {   // saved: refused or no answer
       ov.querySelector("div").innerHTML = `<h3 style="margin:0 0 10px;font-size:16px;color:#b03a2e;">Order ${escapeHtml(r.d.order.poNumber)} ${r.d.code === "unknown" ? "— no clear answer" : "was refused"}</h3>
         <p style="font-size:13px;">${escapeHtml(r.d.message || "")}</p>

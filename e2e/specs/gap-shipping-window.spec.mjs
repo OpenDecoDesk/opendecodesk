@@ -328,21 +328,10 @@ test("A shipping charge on the order shows as the current rate, is quoted in the
   await expect(dlg).toContainText("Saving keeps this cost unless you pick a new rate or enter a custom amount.");
   await expect(dlg.getByLabel("Box size")).toHaveValue("medium");
   await expect(dlg.getByLabel("Weight (oz)")).toHaveValue("10");
-  // The email quotes the charge on the order.
-  await expect(dlg.locator("#shipEmailBody")).toHaveValue(new RegExp("Please pay the shipping fee of \\$7\\.50 \\(Flat rate\\) using the secure link below\\."));
-  // Shipping paid: what's already been paid toward it. Typing it changes what the email asks for.
-  await dlg.getByLabel("Shipping paid ($)").fill("5");
-  await expect(dlg.locator("#shipEmailBody")).toHaveValue(/The total shipping \(Flat rate\) is \$7\.50\. You have already paid \$5\.00 toward shipping, so the remaining balance is \$2\.50\./);
-  await expect(dlg.locator("#shipEmailBodyPreview")).toContainText("the remaining balance is $2.50");
-  await expect(dlg.getByRole("button", { name: "Save & email payment link ($2.50)" })).toBeVisible();
-  // A text written by hand isn't replaced any more.
-  await dlg.locator("#shipEmailBody").fill("Hi, a short note written by hand.");
-  await expect(dlg.locator("#shipEmailBodyPreview")).toContainText("a short note written by hand");
-  await dlg.getByLabel("Shipping paid ($)").fill("7.5");
-  await expect(dlg.locator("#shipEmailBody")).toHaveValue("Hi, a short note written by hand.");
-  // Paid in full: nothing to send a link for.
+  // The order is paid in full, its shipping too: the email asks for nothing, and there is no link to send.
+  await expect(dlg.locator("#shipEmailBody")).toHaveValue(/Its shipping \(Flat rate\) is already paid, so there is nothing more to pay\./);
   await expect(dlg.getByRole("button", { name: /Save & email payment link/ })).toBeHidden();
-
+  await dlg.getByLabel("Shipping paid ($)").fill("7.5");
   // A new second line; Save.
   await dlg.getByLabel("Address line 2").fill("Back door");
   const sent = await actionsDuring(page, async () => {
@@ -367,6 +356,32 @@ test("A shipping charge on the order shows as the current rate, is quoted in the
   // The window opens with the shipping paid saved.
   await orderAction(page, actionCell(page, id), "Edit shipping");
   await expect(dlg.getByLabel("Shipping paid ($)")).toHaveValue("7.50");
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("Shipping added after the order was paid is what the email asks for, less what was paid toward it", async ({ page, api }) => {
+  const { shop, order } = await shopWithOrder(api, page);
+  const id = order.orderId;
+  await api("setShippingInfo", { org: shop.orgId, orderId: id, totalWeightOz: 10, shippingCost: 7.5, shippingMethod: "Flat rate", parcelLength: 12, parcelWidth: 9, parcelHeight: 4, shippingAddress: addr() });
+  expect((await fullOrder(api, shop, id)).balanceDue).toBe(7.5);
+  await ordersPage(page, shop);
+  await orderAction(page, actionCell(page, id), "Edit shipping");
+  const dlg = shipWindow(page);
+  // The email quotes the charge on the order.
+  await expect(dlg.locator("#shipEmailBody")).toHaveValue(new RegExp("Please pay the shipping fee of \\$7\\.50 \\(Flat rate\\) using the secure link below\\."));
+  // Shipping paid: what's already been paid toward it. Typing it changes what the email asks for.
+  await dlg.getByLabel("Shipping paid ($)").fill("5");
+  await expect(dlg.locator("#shipEmailBody")).toHaveValue(/The total shipping \(Flat rate\) is \$7\.50\. You have already paid \$5\.00 toward shipping, so the remaining balance is \$2\.50\./);
+  await expect(dlg.locator("#shipEmailBodyPreview")).toContainText("the remaining balance is $2.50");
+  await expect(dlg.getByRole("button", { name: "Save & email payment link ($2.50)" })).toBeVisible();
+  // A text written by hand isn't replaced any more.
+  await dlg.locator("#shipEmailBody").fill("Hi, a short note written by hand.");
+  await expect(dlg.locator("#shipEmailBodyPreview")).toContainText("a short note written by hand");
+  await dlg.getByLabel("Shipping paid ($)").fill("7.5");
+  await expect(dlg.locator("#shipEmailBody")).toHaveValue("Hi, a short note written by hand.");
+  // Paid in full: nothing to send a link for.
+  await expect(dlg.getByRole("button", { name: /Save & email payment link/ })).toBeHidden();
+
   await dlg.getByRole("button", { name: "Cancel" }).click();
 });
 

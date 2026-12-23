@@ -301,14 +301,14 @@ const BOOM = "D1_ERROR: the network connection was lost";
   console.log("\n=== Gift card reads with missing fields ===");
   {
     const c = await issue(d1, 2500, { note: "Raffle prize" });
-    const blank = shaped(d1, /SELECT \* FROM gift_cards WHERE id = \?/, (m, r) => (r ? { ...r, last4: null, initialCents: null, createdAt: null, createdBy: null } : r));
+    const blank = shaped(d1, /FROM gift_cards g WHERE g\.id = \?/, (m, r) => (r ? { ...r, last4: null, initialCents: null, createdAt: null, createdBy: null } : r));
     const g = await lib.getGiftCard(blank, { id: c.id });
     ok("a card read with no last 4 shows an empty mask", g.last4 === "" && g.codeMasked === "••••-••••-••••-");
     ok("with no first amount as 0, and no maker or date as empty", g.initialCents === 0 && g.createdAt === "" && g.createdBy === "" && g.balanceCents === 2500);
 
     const all = await lib.listGiftCards(d1, { q: null });
     ok("a search of nothing (null) lists every card", all.total === q1("SELECT count(*) n FROM gift_cards").n && all.cards.length === all.total);
-    const none = await lib.listGiftCards(shaped(d1, /SELECT g\.\* FROM gift_cards g/, noResults), {});
+    const none = await lib.listGiftCards(shaped(d1, /SELECT g\.\*, .* FROM gift_cards g/, noResults), {});
     ok("a list read with no results list is no cards, still with the count", same(none.cards, []) && none.total === all.total);
 
     ok("a ledger read with no results list is no history", same(await lib.giftCardLedger(shaped(d1, /FROM gift_card_ledger WHERE cardId/, noResults), c.id), []));
@@ -332,7 +332,7 @@ const BOOM = "D1_ERROR: the network connection was lost";
     await order(d1, "S2", 20);
     const c = await issue(d1, 5000);
     const r1 = await lib.redeemGiftCard(d1, { code: c.code, orderId: "S2", now: T(3), requestKey: "dup-1" });
-    const odd = shaped(shaped(d1, /SELECT \* FROM gift_cards WHERE code = \?/, (m, x) => (x ? { ...x, balanceCents: undefined } : x)),
+    const odd = shaped(shaped(d1, /FROM gift_cards g WHERE g\.code = \?/, (m, x) => (x ? { ...x, balanceCents: undefined } : x)),
       /SELECT id, amountCents, giftCardId FROM order_payments WHERE requestKey/, (m, x) => (x ? { ...x, amountCents: null } : x));
     const r2 = await lib.redeemGiftCard(odd, { code: c.code, orderId: "S2", now: T(3), requestKey: "dup-1" });
     ok("a repeat whose payment and card come back without amounts answers 0, not a number it can't read", r2.ok === true && r2.duplicate === true && r2.takenCents === 0 && r2.balanceCents === 0 && r2.paymentId === r1.paymentId);

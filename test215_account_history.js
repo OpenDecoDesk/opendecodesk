@@ -78,15 +78,17 @@ const addDays = (ymd, n) => new Date(Date.parse(ymd + "T00:00:00Z") + n * 864000
   const junePay = moves.find(m => m.src === "payment" && m.date >= "2026-06-01" && m.date <= "2026-06-20");
   if (junePay) d1._raw.run("UPDATE order_payments SET voidedAt = 'later' WHERE id = ?", [junePay.srcId]);
 
-  // What reading everything gives (the old way): every move from the opening date, and the matched keys.
+  // What reading everything gives: every move from the opening date, and the date of the statement line each is matched
+  // to. An entry is on the month's statement only once its line is dated by the month's end.
   const oldWay = async (accountId, month) => {
     const { from, to } = L.monthBounds(month);
     const all = await L.listMoneyMoves(d1, accountId, "2025-01-01", addDays(to, 10));
-    const taken = new Set(d1.q("SELECT sm.src || ':' || sm.srcId AS k FROM statement_matches sm JOIN statement_lines sl ON sl.id = sm.lineId WHERE sl.accountId = ?", accountId).map(r => r.k));
-    const byKey = new Map(all.map(m => [m.key, m]));
+    const on = new Map(d1.q("SELECT sm.src || ':' || sm.srcId AS k, sl.lineDate AS d FROM statement_matches sm JOIN statement_lines sl ON sl.id = sm.lineId WHERE sl.accountId = ?", accountId).map(r => [r.k, r.d]));
+    const byKey = new Map((await L.listMoneyMoves(d1, accountId, "2020-01-01", "2030-12-31")).map(m => [m.key, m]));
     const through = all.filter(m => m.date <= to);
     const book = 50000 + through.reduce((a, m) => a + m.cents, 0);
-    const uncleared = through.filter(m => !taken.has(m.key));
+    const uncleared = [...through.filter(m => !on.has(m.key)), ...through.filter(m => on.has(m.key) && on.get(m.key) > to)];
+    const early = [...byKey.values()].filter(m => m.date > to && on.has(m.key) && on.get(m.key) <= to).reduce((a, m) => a + m.cents, 0);
     const keysOf = async (list) => (await L.combineReceipts_(d1, list)).map(e => e.keys.join("+")).join(",");
     const lines = [];
     for (const l of d1.q("SELECT * FROM statement_lines WHERE accountId = ? AND lineDate >= ? AND lineDate <= ? ORDER BY lineDate, id", accountId, from, to)) {
@@ -94,16 +96,16 @@ const addDays = (ymd, n) => new Date(Date.parse(ymd + "T00:00:00Z") + n * 864000
       const items = keys.map(k => byKey.get(k)).filter(Boolean);
       lines.push(l.id + "=" + (l.ignoredAt ? "ignored" : keys.length && items.length !== keys.length ? "broken" : items.length ? "matched" : "unmatched") + ":" + (await keysOf(items)));
     }
-    return { book, uncleared: uncleared.reduce((a, m) => a + m.cents, 0), lines: lines.join("|"),
+    return { book, early, uncleared: uncleared.reduce((a, m) => a + m.cents, 0), lines: lines.join("|"),
       unmatchedBook: await keysOf(uncleared.filter(m => m.date >= from)), unclearedEarlier: await keysOf(uncleared.filter(m => m.date < from)),
-      candidates: await keysOf(all.filter(m => !taken.has(m.key) && m.date >= addDays(from, -10))) };
+      candidates: await keysOf(all.filter(m => !on.has(m.key) && m.date >= addDays(from, -10))) };
   };
   for (const month of ["2026-06", "2026-03", "2025-01", "2026-12"]) {
     const r = await L.getReconciliationData(d1, BANK, month), o = await oldWay(BANK, month);
     const keys = (list) => list.map(e => e.keys.join("+")).join(",");
     const lines = r.lines.map(l => l.id + "=" + l.status + ":" + keys(l.matched)).join("|");
     ok(`${month}: the same book balance, uncleared total and expected statement balance`, Math.round(r.bookBalance * 100) === o.book && Math.round(r.uncleared * 100) === o.uncleared &&
-      Math.round(r.expectedStatementBalance * 100) === o.book - o.uncleared + Math.round(r.ignored * 100));
+      Math.round(r.expectedStatementBalance * 100) === o.book - o.uncleared + o.early + Math.round(r.ignored * 100));
     ok(`${month}: the same lines (matched, broken, ignored) and the same uncleared, earlier and candidate lists`, lines === o.lines && keys(r.unmatchedBook) === o.unmatchedBook &&
       keys(r.unclearedEarlier) === o.unclearedEarlier && keys(r.candidates) === o.candidates);
   }

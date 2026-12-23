@@ -85,7 +85,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   r = await measure({ action: "setOrderCompleted", orderIds: ids.slice(0, 41).concat(ids.slice(41, 45)) });
   ok("the 41 delivered orders are completed, the 4 not delivered are skipped saying why", r.status === 200 && r.body.updated === 41 && r.body.skipped.length === 4 &&
     r.body.skipped.every(x => /not delivered/.test(x.reason)) && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 41);
-  ok(`…read and changed together (${r.q} calls), with an audit entry each`, r.q <= 5 && r.audit === 41);
+  ok(`…read and changed together (${r.q} calls), with an audit entry each`, r.q <= 6 && r.audit === 41);   // one of them: whether a sale date moves into or out of a closed month
   r = await measure({ action: "setOrderCompleted", orderIds: ids.slice(0, 2), completed: false });
   ok("reopening still works, one query to read them", r.body.updated === 2 && d1.q("SELECT count(*) n FROM orders WHERE completedAt IS NOT NULL")[0].n === 39);
   r = await measure({ action: "bulkSetDueDate", orderIds: ids.slice(0, 101), dueDate: "2030-01-15" });

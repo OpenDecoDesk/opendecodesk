@@ -32,6 +32,7 @@
  *      charge.dispute.created               — chargeback filed ⚠️ time-sensitive
  *      charge.dispute.closed                — bank made final decision (won/lost)
  *      payout.paid                          — Stripe paid out to your bank
+ *      payout.failed                        — your bank sent a payout back
  * 2. Copy the "Signing secret" Stripe shows you (whsec_...)
  * 3. Add as a Worker secret (see docs/configuration.md):
  *    STRIPE_WEBHOOK_SECRET  — the whsec_... signing secret from step 2
@@ -107,7 +108,7 @@
 
 import { jsonResponse, fetchWithTimeout } from "../_lib/http.js";
 import {
-  setOrderRefunded, setOrderDisputeStatus, addShippingPayment, addOrderPayment, isShippingPayment, recordStripePayout,
+  setOrderRefunded, setOrderDisputeStatus, addShippingPayment, addOrderPayment, isShippingPayment, recordStripePayout, failStripePayout,
   getOrderCheckoutState, hasProcessedStripeEvent, recordStripeEvent, recordSystemIssue,
   setCardFeeByRef, issueGiftCard, getGiftCard, getBusinessProfile
 } from "../_lib/db.js";
@@ -128,7 +129,10 @@ async function issueSoldGiftCard_(env, orderId, orgId){
   if(!line) return;
   const state = await getOrderCheckoutState(env.DB, orderId);
   if(!state || state.voided || !state.paid) return;
-  const amountCents = Number(line.lineTotalCents) || 0;
+  // Refunded (or lost to a dispute) before the card was made, when Stripe's paying event comes in late: the card is for
+  // what is left of the money, and there is none when all of it went back.
+  const back = await env.DB.prepare("SELECT COALESCE(-SUM(amountCents), 0) AS n FROM order_payments WHERE orderId = ? AND kind IN ('refund', 'dispute') AND voidedAt IS NULL").bind(orderId).first();
+  const amountCents = (Number(line.lineTotalCents) || 0) - Math.max(0, Number(back && back.n) || 0);
   if(!(amountCents >= 100)) return;
   let cfg = null;
   try{ cfg = JSON.parse(line.configJson || "{}"); }catch(e){ cfg = null; }
@@ -549,6 +553,18 @@ export async function onRequestPost(context){
         arrivalDate: new Date((po.arrival_date || event.created || Date.now() / 1000) * 1000).toISOString().slice(0, 10) });
     }catch(err){
       console.error("payout.paid D1 error for", po.id, err);
+      downstreamFailed = true;
+    }
+  }
+
+  // The bank sent a payout back, often days after payout.paid: the books take it out again, and the owner is told.
+  if(event.type === "payout.failed"){
+    const po = event.data.object || {};
+    try{
+      const done = await failStripePayout(env.DB, { payoutId: po.id, amountCents: Number(po.amount) || 0, failedDate: new Date((event.created || Date.now() / 1000) * 1000).toISOString().slice(0, 10) });
+      if(done) await recordSystemIssue(env.DB, "payout_failed", "$" + (Math.abs(Number(po.amount) || 0) / 100).toFixed(2) + (po.failure_message ? ": " + String(po.failure_message).slice(0, 140) : ""));
+    }catch(err){
+      console.error("payout.failed D1 error for", po.id, err);
       downstreamFailed = true;
     }
   }

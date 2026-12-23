@@ -595,8 +595,12 @@ const newDb = async () => {
   r = await undo("SH1", "shipped");
   ok("sales dated by when placed: the shipping date isn't filed, so it's taken back", r.status === 200 && col("SH1", "shippedAt") === null);
   d1._raw.run("DELETE FROM global_settings WHERE key = 'accounting'");
+  r = await mark("SH1", "shipped");
+  ok("…and can't be marked again into the closed month", r.status === 409 && /is closed \(already filed\)/.test(r.body.message) && col("SH1", "shippedAt") === null);
+  d1._raw.run("DELETE FROM closed_periods WHERE month = '2026-03'");
   await mark("SH1", "shipped");
   await mark("SH1", "delivered");
+  d1._raw.run("INSERT INTO closed_periods (month, closedAt, closedBy) VALUES ('2026-03', ?, 'lee@example.com')", [iso(NOW)]);
   r = await undo("SH1", "delivered");
   ok("Delivered in the closed month: refused too", r.status === 409 && /^That month is closed/.test(r.body.message) && !!col("SH1", "deliveredAt"));
   d1._raw.run("DELETE FROM closed_periods WHERE month = '2026-03'");

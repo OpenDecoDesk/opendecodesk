@@ -14,9 +14,9 @@
 import { putWorkerSecrets, deleteWorkerSecrets, connectCloudflareToken, ensureR2Buckets, ensureTurnstileWidget, workersDevParts, cloudflareTokenLink } from "./cloudflareSetup.js";
 
 export const SERVICE_KEY_SERVICES = ["stripe", "shippo", "resend", "turnstile", "r2", "mailboxKey", "cloudflare"];
-// The events the site reads (functions/api/stripe-webhook.js; docs/accounts-and-keys.md lists the same seven).
+// The events the site reads (functions/api/stripe-webhook.js; docs/accounts-and-keys.md lists the same eight).
 export const STRIPE_EVENTS_NEEDED = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
-  "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid"];
+  "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid", "payout.failed"];
 const SK_CALL_MS = 15000;
 const SK_MAX_KEY = 500;
 
@@ -79,7 +79,7 @@ export async function checkStripeKey(key, opts = {}) {
 }
 const sameUrl_ = (a, b) => String(a || "").trim().toLowerCase().replace(/\/+$/, "") === String(b || "").trim().toLowerCase().replace(/\/+$/, "");
 /**
- * ensureStripeWebhook(key, { url, canKeep, fetch }) — the webhook endpoint for `url`, with the seven events.
+ * ensureStripeWebhook(key, { url, canKeep, fetch }) — the webhook endpoint for `url`, with the eight events.
  *   One already there for the address is reused (its events set again) when `canKeep()` says the site already has its
  *   signing secret: → { status: "reused", id, secret: "" }. Stripe shows a secret only when an endpoint is made, so
  *   otherwise the old one is removed and a new one made: "replaced". None there: "created". Either way there is one

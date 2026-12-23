@@ -143,8 +143,8 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   console.log("=== The basics ===");
   ok("the services are Stripe, Shippo, Resend, Turnstile, R2, the mailbox key and Cloudflare",
     L.SERVICE_KEY_SERVICES.join() === "stripe,shippo,resend,turnstile,r2,mailboxKey,cloudflare");
-  ok("Stripe's webhook asks for the seven events the site reads", L.STRIPE_EVENTS_NEEDED.length === 7 &&
-    ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid"].every(e => L.STRIPE_EVENTS_NEEDED.includes(e)));
+  ok("Stripe's webhook asks for the eight events the site reads", L.STRIPE_EVENTS_NEEDED.length === 8 &&
+    ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid", "payout.failed"].every(e => L.STRIPE_EVENTS_NEEDED.includes(e)));
   ok("the last 4 characters are shown only for a value of 12 or more", L.skLast4(S_TEST) === "0001" && L.skLast4("short-value") === "" && L.skLast4(null) === "" && L.skLast4("  abcdefghijkl  ") === "ijkl");
   ok("a Stripe key's mode comes from its start (sk and rk, test and live, else none)", L.stripeKeyMode(S_TEST) === "test" && L.stripeKeyMode(S_LIVE) === "live" &&
     L.stripeKeyMode(S_RESTRICTED) === "test" && L.stripeKeyMode("rk_live_x") === "live" && L.stripeKeyMode("pk_test_x") === "" && L.stripeKeyMode("") === "");
@@ -200,7 +200,7 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   let canKeepAsked = 0;
   let h = await L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, canKeep: async () => { canKeepAsked++; return true; }, fetch: W.fetch });
   ok("none for this address: one is created, with its signing secret", h.status === "created" && /^whsec_stub_/.test(h.secret) && h.id === "we_made1");
-  ok("…for the site's address, with the seven events, named for the app", W.hooks.length === 2 && W.hooks[1].url === HOOK_URL &&
+  ok("…for the site's address, with the eight events, named for the app", W.hooks.length === 2 && W.hooks[1].url === HOOK_URL &&
     W.hooks[1].events.join() === L.STRIPE_EVENTS_NEEDED.join() && W.hooks[1].description === "OpenDecoDesk" && W.hooks[1].meta === "opendecodesk");
   ok("…another address's endpoint is left alone, and nobody was asked whether the secret fits (nothing to keep)", W.hooks[0].id === "we_other" && canKeepAsked === 0);
   W.calls = [];
@@ -215,7 +215,7 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   h = await L.ensureStripeWebhook(S_TEST, { url: "https://ADMIN.example.com/api/stripe-webhook", canKeep: async () => true, fetch: W.fetch });
   ok("one there whose secret the site has: reused, no secret sent back, nothing made (the address matched whatever its case)",
     h.status === "reused" && h.secret === "" && W.hooks.map(x => x.id).join() === before && !W.calls.some(x => x.m === "POST" && x.path === "/v1/webhook_endpoints"));
-  ok("…its seven events set again, and it is switched on", W.hooks.find(x => x.id === h.id).events.join() === L.STRIPE_EVENTS_NEEDED.join() && W.hooks.find(x => x.id === h.id).disabled === "false");
+  ok("…its eight events set again, and it is switched on", W.hooks.find(x => x.id === h.id).events.join() === L.STRIPE_EVENTS_NEEDED.join() && W.hooks.find(x => x.id === h.id).disabled === "false");
   W.hooks.push({ id: "we_dup", url: HOOK_URL });
   h = await L.ensureStripeWebhook(S_TEST, { url: HOOK_URL, canKeep: async () => true, fetch: W.fetch });
   ok("two for the address and reused: the first is kept, the extra deleted (never two)", h.status === "reused" && W.hooks.filter(x => x.url === HOOK_URL).length === 1 && !W.hooks.some(x => x.id === "we_dup"));

@@ -14250,7 +14250,7 @@ function selfUpdateRunHtml_(run){
   else if (run.phase === "cancelled" && run.left) tail = `<div class="admin-note" id="suLeft" style="margin-top:8px;">This update was left part-way${run.updatedAt ? ` on ${escapeHtml(new Date(run.updatedAt).toLocaleString())}` : ""}, or the database was put back to how it was then, so it has stopped. ${
       run.left === "commit" ? "Its last step may have gone through: look at the latest commit in your copy on GitHub before you start another." : "Nothing in your copy changed. Start it again if you still want it."}</div>`;
   else if (run.phase === "cancelled") tail = `<div class="admin-note" style="margin-top:8px;">Cancelled. Nothing in your copy changed.</div>`;
-  const restore = run.bookmark && !["cancelled"].includes(run.phase) ? `<details style="margin-top:8px;font-size:13px;"><summary>If you need to go back</summary>
+  const restore = run.bookmark && (run.phase !== "cancelled" || run.left === "commit") ? `<details style="margin-top:8px;font-size:13px;"><summary>If you need to go back</summary>
       <p style="margin:6px 0;">The database as it was before the update: the full export ${run.backup ? `<code>${escapeHtml(run.backup.key)}</code> in the R2 bucket <code>${escapeHtml(run.backup.bucket)}</code>` : "(not saved)"}, and this D1 Time Travel restore point:</p>
       <pre style="white-space:pre-wrap;font-size:12px;">npx wrangler d1 time-travel restore opendecodesk-db --bookmark=${escapeHtml(run.bookmark)}</pre>
       <p style="margin:6px 0;">(<code>opendecodesk-db</code> is the database's name in a site made with the Deploy button: the one Update now backs up. Use your database's own name if you changed it.)</p>

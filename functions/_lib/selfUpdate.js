@@ -381,7 +381,7 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
     if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, done))) throw suErr_("That step is still running. Wait a moment.", "busy");
     return runView(done, version, now());
   }
-  const claimed = Object.assign({}, run, { busyUntil: new Date(now() + STEP_LOCK_MS).toISOString() });
+  const claimed = Object.assign({}, run, { busyUntil: new Date(now() + STEP_LOCK_MS).toISOString(), updatedAt: new Date(now()).toISOString() });
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, claimed))) throw suErr_("That step is still running. Wait a moment.", "busy");
 
   const f = suTimed_(opts.fetch, opts.timeoutMs);

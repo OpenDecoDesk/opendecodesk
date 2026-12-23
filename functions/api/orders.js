@@ -1091,7 +1091,7 @@ const NO_MONTH_ACTIONS = new Set([
   // Orders: details, files, steps that don't date stock, shipping, messages, downloads
   "updateCustomerInfo", "setOrderDates", "setOrderDueDate", "bulkSetDueDate", "refreshOrderFromCatalog", "saveOrderItemFile", "saveOrderItemDesign",
   "sendDesignVerification", "deleteOrderItemFile", "useBlanksFromStock", "releaseSetAsideStock", "getLineBlankChoices", "setLineBlank", "addBlankShipment", "updateBlankShipment", "checkBlankShipments",
-  "deleteBlankShipment", "setOrderCompleted", "checkDeliveries", "recordTracking", "bulkRecordTracking", "createShippingPaymentLink", "sendInvoice",
+  "deleteBlankShipment", "checkDeliveries", "recordTracking", "bulkRecordTracking", "createShippingPaymentLink", "sendInvoice",
   "resendEmail", "resendDownloads", "resetDownloads", "revokeDownloads", "importOrders",
   "setPayOnDelivery",   // pay on delivery (migrations/0105): no money moves, only whether the steps wait for it
   // Net 30 with a PO (migrations/0121): no money moves either — the order stays owed until payments arrive, which are
@@ -1691,7 +1691,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!reasons.has(l.itemId)) { reasons.set(l.itemId, l.reason); after.set(l.itemId, []); }
       const collect = after.get(l.itemId);
       if (l.method) await addOrderPayment(env.DB, order.orderId, -l.refund, ("Refund — " + (l.name || "cancelled item")).slice(0, 500), "",
-        { method: l.method, kind: "refund", requestKey: "lineRefund:" + l.itemId, withinKept: true, accountId: accounts[methods.indexOf(l.method)], collect });
+        { method: l.method, kind: "refund", requestKey: "lineRefund:" + l.itemId, withinKept: true, accountId: accounts[methods.indexOf(l.method)], collect, noGiftCard: Array.isArray(order.items) && !order.items.some(i => i.productId === "__giftcard__") });
       if (l.refund > 0) await setLineItemRefund(env.DB, l.itemId, l.refund, null, { orderId: order.orderId, collect });
     }
     if (!(await cancelLinesWithReason(env.DB, [...reasons.keys()], reasons, null, after))) return false;
@@ -1726,6 +1726,18 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (a === "createLocalSale" && b.placedAt) { const t = actionTime(b, "placedAt"); if (t && t.at) months.push(monthOf(t.at, tz)); }
     // Making things after the fact dates their blank use (cost of goods) in the month chosen.
     if (["setFulfillmentStage", "bulkSetFulfillmentStage"].includes(a) && b.stage === "manufactured" && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
+    // Orders counted as sold when they ship (Global settings → Bookkeeping): the first there is of Shipped, Delivered and
+    // Completed is the sale date (saleDateSql_), so marking one of them can put the sale into a month, or take it out of
+    // one. Both months must be open (setOrderDates checks the same).
+    const step = ["setFulfillmentStage", "bulkSetFulfillmentStage"].includes(a) && ["shipped", "delivered"].includes(b.stage) ? b.stage : a === "setOrderCompleted" ? "completed" : "";
+    if (step && await getSaleDateBasis(env.DB) === "shipped") {
+      const t = actionTime(b), ids = JSON.stringify((Array.isArray(b.orderIds) ? b.orderIds : b.orderId ? [b.orderId] : []).map(String)), undo = step === "completed" && b.completed === false;
+      const first = { shipped: "COALESCE(deliveredAt, completedAt)", delivered: "COALESCE(deliveredAt, completedAt)", completed: "completedAt" }[step];
+      const { results } = await env.DB.prepare(`SELECT DISTINCT ${first} AS was FROM orders WHERE orderId IN (SELECT value FROM json_each(?)) AND shippedAt IS NULL AND voidedAt IS NULL
+        ${step === "completed" ? "AND deliveredAt IS NULL AND completedAt IS " + (undo ? "NOT NULL" : "NULL") : ""}`).bind(ids).all();
+      for (const r of results) if (r.was) months.push(monthOf(r.was, tz));
+      if (results.length && !undo && !(t && t.error)) months.push(t && t.at ? monthOf(t.at, tz) : nowMonth(tz));
+    }
     if (["cancelLineItem", "bulkCancelLineItems", "markHoopingDone", "makeTransferLine", "makeDecoratedLine"].includes(a) && b.at) { const t = actionTime(b); if (t && t.at) months.push(monthOf(t.at, tz)); }
     if (["addPayment", "recordRefund", "setPaymentDate"].includes(a) && /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ""))) months.push(String(b.date).slice(0, 7));
     // A payment / Mark as paid / count correction / transfer write-off dated with a date and time (2026-10).
@@ -3377,6 +3389,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const completed = body.completed !== false;
     const when = completed ? actionTime(body) : null;
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
+    { const locked = await periodGuard(body); if (locked) return locked; }
     const r = await setOrdersCompleted(env.DB, ids, completed, when ? when.at : null);
     auditEach_(r.updated.map(u => ({ orgId: u.orgId, orderId: u.orderId, action: completed ? "order.completed" : "order.reopened", detail: null })));
     return jsonResponse({ status: "ok", updated: r.updated.length, skipped: r.skipped });

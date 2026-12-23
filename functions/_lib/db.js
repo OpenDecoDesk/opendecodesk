@@ -5954,11 +5954,41 @@ export async function addOrderPayment(db, orderId, amount, note, externalRef = "
   // Money given back: if that was all of it, the stock set aside for the order goes back too (changes() still chains).
   if (toCents(amount) < 0 && kind !== "payment") stmts.push(...(await releaseSetAsideStmts_(db, orderId, `changes() > 0 AND ${GIVEN_BACK_SQL_("o")}`)));
   stmts.push(...(opts.collect ? [await paidRefreshStmt_(db, orderId)] : await paidRefreshStmts_(db, orderId)));   // collected: cancelLinesWithReason sees to the stock
+  // Money given back (or taken back by a lost dispute) for a gift card sold online comes off the card, in the same batch.
+  // opts.noGiftCard: the caller has the order's lines, and none of them is one.
+  const gift = toCents(amount) < 0 && kind !== "payment" && !opts.noGiftCard ? await soldGiftCard_(db, orderId) : null;
+  if (gift) stmts.push(...giftCardTakeBackStmts_(db, gift, orderId, kind));
   // opts.collect: the statements are the caller's to run with others in one batch, which fails if the row doesn't go in.
   if (opts.collect) { opts.collect.push(insert, db.prepare("SELECT json(CASE WHEN changes() = 0 THEN 'not recorded' ELSE '1' END)"), ...stmts.slice(1)); return 0; }
   const results = await db.batch(stmts);
   const meta = (results && results[0] && results[0].meta) || {};
   return meta.changes > 0 ? Number(meta.last_row_id) : 0;
+}
+
+// ---- A gift card sold online whose payment is given back ----
+// The card its order sold, or null (most orders; no migrations/0120 yet).
+async function soldGiftCard_(db, orderId) {
+  try { return await db.prepare("SELECT id, last4, (SELECT MAX(id) FROM order_payments WHERE orderId = ?1) AS lastEntry FROM gift_cards WHERE sourceOrderId = ?1 AND sourceOrderId <> ''").bind(String(orderId)).first(); }
+  catch (e) { if (noGiftCardsYet_(e)) return null; throw e; }
+}
+// Takes the refund (or lost dispute) that addOrderPayment's batch has just put in off its card: as much of it as the card
+// still has. Only an entry newer than `lastEntry` (the order's newest before the batch) and once per entry, so a Stripe
+// retry takes nothing, and neither does a refund from before cards followed refunds, which staff may have settled by hand.
+// A card with nothing left still gets its row, for $0, so its history says the money went back; what had been spent
+// already goes in the morning roll-up.
+function giftCardTakeBackStmts_(db, card, orderId, kind) {
+  const now = new Date().toISOString(), taken = "SELECT deltaCents FROM gift_card_ledger WHERE id = last_insert_rowid()";
+  return [
+    db.prepare(`INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by)
+      SELECT g.id, 'adjust', -MIN(g.balanceCents, -p.amountCents), p.orderId, p.id, ?3, ?4, '' FROM gift_cards g JOIN order_payments p ON p.id = (SELECT MAX(id) FROM order_payments WHERE orderId = ?2)
+       WHERE g.id = ?1 AND g.status = 'active' AND p.id > ?5 AND p.kind IN ('refund', 'dispute') AND p.voidedAt IS NULL AND p.amountCents < 0
+         AND NOT EXISTS (SELECT 1 FROM gift_card_ledger l WHERE l.cardId = g.id AND l.paymentId = p.id AND l.kind = 'adjust')`)
+      .bind(Number(card.id), String(orderId), kind === "dispute" ? "Its payment was lost to a dispute" : "Its payment was refunded", now, Number(card.lastEntry) || 0),
+    db.prepare(`UPDATE gift_cards SET balanceCents = balanceCents + (${taken}) WHERE id = ? AND changes() > 0`).bind(Number(card.id)),
+    db.prepare(`INSERT INTO system_issues (kind, n, sample, at)
+      SELECT 'gift_card_refund_spent', 1, printf('order %s: $%.2f went back to the buyer, but $%.2f of gift card ••%s had already been spent', l.orderId, -p.amountCents / 100.0, (l.deltaCents - p.amountCents) / 100.0, ?), ?
+        FROM gift_card_ledger l JOIN order_payments p ON p.id = l.paymentId WHERE l.id = last_insert_rowid() AND changes() > 0 AND l.deltaCents > p.amountCents`).bind(String(card.last4 || ""), now),
+  ];
 }
 
 // Records a shipping payment AND bumps orders.shippingPaidCents atomically
@@ -16563,6 +16593,13 @@ export async function markOrderShippedByCarrier(db, orderId, iso) {
   return !!(r && r.meta && r.meta.changes > 0);
 }
 
+// The date for a step nobody typed (a carrier's scan): as given, or now when that date is the sale date (orders counted as
+// sold when they ship) and its month has been closed since. A filed month isn't changed behind the owner's back.
+export async function openMonthDate(db, iso) {
+  if (await getSaleDateBasis(db) !== "shipped") return iso;
+  return await isMonthClosed(db, monthOf(iso, await termsZone_(db))) ? new Date().toISOString() : iso;
+}
+
 // Marks an order delivered — only if it isn't already (a person may have got there first).
 export async function markOrderDelivered(db, orderId, iso) {
   const r = await db.prepare("UPDATE orders SET deliveredAt = ? WHERE orderId = ? AND deliveredAt IS NULL")
@@ -17777,6 +17814,14 @@ export async function voidPayment(db, id, reason) {
     const gone = await db.prepare(`SELECT COALESCE(-SUM(amountCents), 0) AS n FROM order_payments WHERE ${GC_REFUND_OF_} AND kind = 'refund' AND voidedAt IS NULL`).bind("gcpay:" + Number(id), "gcpay:" + Number(id) + ":%").first();
     back = Math.max(0, back - (Number(gone && gone.n) || 0));
   }
+  // A refund (or lost dispute) that came off the gift card its order sold (giftCardTakeBackStmts_) was a mistake: what it
+  // took goes back on the card.
+  const sold = (row.kind === "refund" || row.kind === "dispute") && row.giftCardId == null && !row.voidedAt ? await soldGiftCard_(db, row.orderId) : null;
+  if (sold) stmts.push(
+    db.prepare(`INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by)
+      SELECT g.id, 'adjust', -SUM(l.deltaCents), ?, ?, 'Refund voided', ?, '' FROM gift_cards g JOIN gift_card_ledger l ON l.cardId = g.id AND l.paymentId = ? AND l.kind = 'adjust'
+       WHERE g.id = ? AND g.status = 'active' AND changes() > 0 GROUP BY g.id HAVING SUM(l.deltaCents) < 0`).bind(row.orderId, Number(id), now, Number(id), Number(sold.id)),
+    db.prepare("UPDATE gift_cards SET balanceCents = balanceCents + (SELECT deltaCents FROM gift_card_ledger WHERE id = last_insert_rowid()) WHERE id = ? AND changes() > 0").bind(Number(sold.id)));
   if (back > 0) {
     stmts.push(db.prepare("UPDATE gift_cards SET balanceCents = balanceCents + ? WHERE id = ? AND status = 'active' AND changes() > 0").bind(back, Number(row.giftCardId)));
     stmts.push(db.prepare("INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by) SELECT ?, 'refund', ?, ?, ?, 'Payment voided', ?, '' WHERE changes() > 0")
@@ -18854,6 +18899,33 @@ export async function recordStripePayout(db, { payoutId, amountCents, arrivalDat
   return !!(r.meta && r.meta.changes);
 }
 
+// A payout the bank sent back (payout.failed): Stripe has the money again, so the transfer to the bank comes out of the
+// books. Usually it is just deleted. One that is already on a bank statement, or in a month that is closed or reconciled,
+// stays as it was filed, and a transfer back is recorded on the day it failed. A failure that arrives before its "paid"
+// leaves a deleted row, so the late "paid" records nothing. Returns "" (nothing to do), "removed" or "reversed".
+export async function failStripePayout(db, { payoutId, amountCents, failedDate }) {
+  if (!payoutId || !amountCents) return "";
+  const find = () => db.prepare("SELECT * FROM account_transfers WHERE externalRef = ?").bind(payoutId).first(), now = new Date().toISOString();
+  // Said once: by the delivery that took it out, when Stripe sends two at the same moment.
+  const remove = async (t) => { const r = await db.prepare("UPDATE account_transfers SET deletedAt = ? WHERE id = ? AND deletedAt IS NULL").bind(now, Number(t.id)).run(); return r.meta && r.meta.changes ? "removed" : ""; };
+  let t = await find();
+  if (!t) {
+    const mine = await recordStripePayout(db, { payoutId, amountCents, arrivalDate: failedDate });
+    t = await find();
+    if (!t) return "";
+    if (mine) return remove(t);
+  }
+  if (t.deletedAt) return "";
+  const month = String(t.transferDate).slice(0, 7);
+  const kept = await db.prepare("SELECT 1 AS x FROM statement_matches WHERE src IN ('transfer_in', 'transfer_out') AND srcId = ? LIMIT 1").bind(Number(t.id)).first()
+    || await isMonthClosed(db, month) || await isReconciled(db, t.fromAccountId, month) || await isReconciled(db, t.toAccountId, month);
+  if (!kept) return remove(t);
+  const r = await db.prepare(`INSERT OR IGNORE INTO account_transfers (transferDate, fromAccountId, toAccountId, amountCents, note, externalRef, createdAt, updatedAt)
+    VALUES (?, ?, ?, ?, 'Stripe payout failed: the money went back to Stripe', ?, ?, ?)`)
+    .bind(failedDate, Number(t.toAccountId), Number(t.fromAccountId), Number(t.amountCents), payoutId + ":failed", now, now).run();
+  return r.meta && r.meta.changes ? "reversed" : "";
+}
+
 // Year-end style summary for a period (YYYY-MM-DD bounds): other income by
 // type, owner money in/out (including expenses and blanks paid personally),
 // and account balances at the end. Dollars out.
@@ -19665,35 +19737,54 @@ export async function setStatementLineIgnored(db, lineId, reason) {
   else await db.prepare("UPDATE statement_lines SET ignoredAt = ?, ignoreReason = ? WHERE id = ?").bind(new Date().toISOString(), String(reason).slice(0, 200), Number(lineId)).run();
 }
 
+// What decides an account-month's expected balance besides the book balance, one read per source (as listMoneyMoves):
+//   - entries on no statement line, dated from the opening date to `end`,
+//   - entries dated in the books by `to` whose statement line is a later one (a check that cleared the next month): not on
+//     a statement yet at the end of this month, and
+//   - entries dated after `to` (or before the opening date) whose line is on a statement by then: the statement has
+//     them, the books don't.
+// Each has `cleared`: its statement line's date, or null.
+async function reconcileMoves_(db, accountId, opening, to, end) {
+  const tz = await termsZone_(db), id = Number(accountId), out = [];
+  const read = await Promise.all(moneyMoveSources_(tz).map(sql => db.prepare(`SELECT * FROM (SELECT m.*, (SELECT MIN(sl.lineDate) FROM statement_matches sm JOIN statement_lines sl ON sl.id = sm.lineId
+        WHERE sm.src = m.src AND sm.srcId = m.srcId AND sl.accountId = ?1) AS cl FROM (${sql}) m WHERE m.accountId = ?1) x
+      WHERE (x.cl IS NULL AND x.d >= ?2 AND x.d <= ?4) OR (x.cl > ?3 AND x.d >= ?2 AND x.d <= ?3) OR (x.cl >= ?2 AND x.cl <= ?3 AND (x.d > ?3 OR x.d < ?2))`)
+    .bind(id, opening, to, end).all()));
+  for (const { results } of read) for (const r of results) out.push({ key: `${r.src}:${r.srcId}`, src: r.src, srcId: Number(r.srcId), date: r.d, cents: Number(r.c), label: r.label || "", cleared: r.cl || null });
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
+}
 // Everything the reconcile screen needs for one account-month. Book balance
 // = opening + every recorded movement through month end. When every
 // statement line (since the opening date) is matched or ignored, the
 // statement's ending balance must equal: book balance − recorded items not
-// yet on any statement (uncleared) + ignored statement lines. Dollars out.
+// on a statement by then (uncleared) + items on one by then that the books date
+// outside those dates + ignored statement lines. Dollars out.
 export async function getReconciliationData(db, accountId, month) {
   const account = await db.prepare("SELECT * FROM accounts WHERE id = ?").bind(Number(accountId)).first();
   if (!account) return null;
   const { from, to } = monthBounds(month);
-  // Not the account's whole history: the book balance is one sum per source; the moves read are the ones no
-  // statement line is matched to (few, on an account that's kept reconciled) and the ones this month's lines are
-  // matched to — each within the same dates as before (opening date to 10 days past the month).
+  // Not the account's whole history: the book balance is one sum per source; the moves sent are the ones on no
+  // statement by the end of the month (few, on an account that's kept reconciled) and the ones this month's lines are
+  // matched to, whatever their date.
   const end = addDays_(to, 10);
-  const [{ results: lines }, { results: matchRows }, rec, ign, throughCents, unmatchedMoves] = await Promise.all([
+  const [{ results: lines }, { results: matchRows }, rec, ign, throughCents, open] = await Promise.all([
     db.prepare("SELECT * FROM statement_lines WHERE accountId = ? AND lineDate >= ? AND lineDate <= ? ORDER BY lineDate, id").bind(Number(accountId), from, to).all(),
     db.prepare("SELECT sm.* FROM statement_matches sm JOIN statement_lines sl ON sl.id = sm.lineId WHERE sl.accountId = ? AND sl.lineDate >= ? AND sl.lineDate <= ?").bind(Number(accountId), from, to).all(),
     db.prepare("SELECT * FROM reconciliations WHERE accountId = ? AND month = ?").bind(Number(accountId), month).first(),
     db.prepare("SELECT COALESCE(SUM(amountCents), 0) c FROM statement_lines WHERE accountId = ? AND ignoredAt IS NOT NULL AND lineDate >= ? AND lineDate <= ?").bind(Number(accountId), account.openingDate, to).first(),
     sumMoneyMoves_(db, accountId, account.openingDate, to),
-    listMoneyMoves(db, accountId, account.openingDate, end, { unmatched: true }),
+    reconcileMoves_(db, accountId, account.openingDate, to, end),
   ]);
+  const unmatchedMoves = open.filter(m => !m.cleared), later = open.filter(m => m.cleared && m.cleared > to), early = open.filter(m => m.cleared && m.cleared <= to);
   const matchesByLine = {};
   for (const r of matchRows) (matchesByLine[r.lineId] = matchesByLine[r.lineId] || []).push(`${r.src}:${r.srcId}`);
   const lineKeys = [...new Set(matchRows.map(r => `${r.src}:${r.srcId}`))];
-  const matchedMoves = lineKeys.length ? await listMoneyMoves(db, accountId, account.openingDate, end, { keys: lineKeys }) : [];
+  const matchedMoves = lineKeys.length ? await listMoneyMoves(db, accountId, "0000-01-01", "9999-12-31", { keys: lineKeys }) : [];   // whatever month the entry is in
   const moveByKey = new Map([...unmatchedMoves, ...matchedMoves].map(m => [m.key, m]));
   // A stock receipt's records (a row per blank / size, its R&D / personal part) are one charge on the statement,
   // so each list shows them as ONE entry with `keys` (all its records) and `parts` (2026-10, combineReceipts_).
-  const entry = (e) => ({ key: e.key, keys: e.keys, date: e.date, label: e.label, amount: fromCents(e.cents),
+  const clearedOn = new Map(later.map(m => [m.key, m.cleared]));
+  const entry = (e) => ({ key: e.key, keys: e.keys, date: e.date, label: e.label, amount: fromCents(e.cents), ...(clearedOn.has(e.key) ? { clearedOn: clearedOn.get(e.key) } : {}),
     parts: e.parts.map(p => ({ key: p.key, label: p.label, amount: fromCents(p.cents) })) });
   const outLines = [];
   for (const l of lines) {
@@ -19705,16 +19796,17 @@ export async function getReconciliationData(db, accountId, month) {
       ignoreReason: l.ignoreReason || "", matched: (await combineReceipts_(db, items)).map(entry) });
   }
   const bookCents = Number(account.openingBalanceCents) + throughCents;
-  const uncleared = unmatchedMoves.filter(m => m.date <= to);
-  const unclearedCents = uncleared.reduce((a, m) => a + m.cents, 0);
-  const expectedStatementCents = bookCents - unclearedCents + Number(ign.c);
+  // On no statement by the end of the month: matched to nothing, or to a later statement's line.
+  const uncleared = [...unmatchedMoves.filter(m => m.date <= to), ...later];
+  const unclearedCents = uncleared.reduce((a, m) => a + m.cents, 0), earlyCents = early.reduce((a, m) => a + m.cents, 0);
+  const expectedStatementCents = bookCents - unclearedCents + earlyCents + Number(ign.c);
   return {
     account: { id: Number(account.id), name: account.name, type: account.type, openingDate: account.openingDate, csvMapping: account.csvMapping || "" },
     month, from, to, lines: outLines,
     unmatchedBook: (await combineReceipts_(db, uncleared.filter(m => m.date >= from))).map(entry),
     unclearedEarlier: (await combineReceipts_(db, uncleared.filter(m => m.date < from))).map(entry),
     candidates: (await combineReceipts_(db, unmatchedMoves.filter(m => m.date >= addDays_(from, -10)))).map(entry),
-    bookBalance: fromCents(bookCents), uncleared: fromCents(unclearedCents), ignored: fromCents(Number(ign.c)),
+    bookBalance: fromCents(bookCents), uncleared: fromCents(unclearedCents), ignored: fromCents(Number(ign.c)), datedLater: fromCents(earlyCents),
     expectedStatementBalance: fromCents(expectedStatementCents),
     reconciled: rec ? { statementBalance: fromCents(rec.statementEndingBalanceCents), bookBalance: fromCents(rec.bookBalanceCents), at: rec.reconciledAt, by: rec.reconciledBy } : null,
   };
@@ -19778,6 +19870,8 @@ export const SYSTEM_ISSUE_LABELS = {
   card_fees_failed: "Card fees couldn't be read from Stripe (card payments keep a $0 fee until they can; check the Stripe key)",
   migrations_pending: "Database updates this version needs that haven't been applied (until they are, some pages can show $0 or empty lists; see Global settings → Setup status)",
   api_error: "Requests that failed with an unexpected error (the page showed \"Something went wrong\")",
+  payout_failed: "Stripe payouts your bank sent back (the money is in your Stripe balance again: check the bank account in Stripe)",
+  gift_card_refund_spent: "Gift cards refunded after some of the card had been spent",
   gift_card_email_failed: "Gift cards sold online whose email to the recipient did not send (the card exists: use Resend on the Gift cards page)",
   desktop_menu: "Sign-in reset or a backup restored from the desktop program's menu (if that wasn't you or someone you asked, see Reports → Audit log)",
 };
@@ -22275,16 +22369,22 @@ function parseGiftCard_(r) {
     initial: fromCents(r.initialCents), balance: fromCents(r.balanceCents), initialCents: Number(r.initialCents) || 0, balanceCents: Number(r.balanceCents) || 0,
     recipientName: r.recipientName || "", recipientEmail: r.recipientEmail || "", buyerName: r.buyerName || "", buyerEmail: r.buyerEmail || "",
     message: r.message || "", sourceOrderId: r.sourceOrderId || "", status: r.status === "void" ? "void" : "active", note: r.note || "",
-    createdAt: r.createdAt || "", createdBy: r.createdBy || "", voidedAt: r.voidedAt || null,
+    createdAt: r.createdAt || "", createdBy: r.createdBy || "", voidedAt: r.voidedAt || null, onHold: !!Number(r.held_) && r.status !== "void",
   };
 }
+// A card sold online whose payment the buyer's bank is disputing can't be spent until the dispute is over: Stripe has
+// taken the money back meanwhile, and a card bought with a stolen card is spent within days. Won: it works again. Lost:
+// what was paid comes off it (giftCardTakeBackStmts_).
+const GIFT_CARD_HELD_ = "This gift card can't be used right now. Ask the shop about it.";
+const giftHeldSql_ = (g) => `EXISTS (SELECT 1 FROM orders gso WHERE gso.orderId = ${g}.sourceOrderId AND ${g}.sourceOrderId <> '' AND gso.disputeStatus IN ('warning_needs_response', 'warning_under_review', 'needs_response', 'under_review'))`;
 const giftCardRow_ = async (db, { id, code }) => {
+  const of = (where, v) => db.prepare(`SELECT g.*, ${giftHeldSql_("g")} AS held_ FROM gift_cards g WHERE ${where}`).bind(v).first();
   if (id != null && id !== "") {
     const n = Number(id);
-    return Number.isSafeInteger(n) && n > 0 ? db.prepare("SELECT * FROM gift_cards WHERE id = ?").bind(n).first() : null;
+    return Number.isSafeInteger(n) && n > 0 ? of("g.id = ?", n) : null;
   }
   const c = normalizeGiftCardCode_(code);
-  return c ? db.prepare("SELECT * FROM gift_cards WHERE code = ?").bind(c).first() : null;
+  return c ? of("g.code = ?", c) : null;
 };
 
 // Makes a card (staff, or a payment for one sold online). { amountCents (100–100,000,000: $1 to $1,000,000; the online
@@ -22363,7 +22463,7 @@ export async function listGiftCards(db, { q = "", status = "all", limit = 50, of
   const w = where.length ? " WHERE " + where.join(" AND ") : "";
   try {
     const [{ results }, totalRow] = await Promise.all([
-      db.prepare(`SELECT g.* FROM gift_cards g${w} ORDER BY g.createdAt DESC, g.id DESC LIMIT ? OFFSET ?`).bind(...binds, lim, off).all(),
+      db.prepare(`SELECT g.*, ${giftHeldSql_("g")} AS held_ FROM gift_cards g${w} ORDER BY g.createdAt DESC, g.id DESC LIMIT ? OFFSET ?`).bind(...binds, lim, off).all(),
       db.prepare(`SELECT count(*) AS n FROM gift_cards g${w}`).bind(...binds).first(),
     ]);
     return { cards: (results || []).map(parseGiftCard_), total: Number(totalRow && totalRow.n) || 0 };
@@ -22387,6 +22487,7 @@ export async function checkGiftCard(db, code) {
   catch (e) { if (noGiftCardsYet_(e)) return { ok: false, reason: GIFT_CARD_BAD_, notReady: true }; throw e; }
   if (!r || r.status !== "active") return { ok: false, reason: GIFT_CARD_BAD_ };
   if (Number(r.balanceCents) <= 0) return { ok: false, reason: GIFT_CARD_EMPTY_ };
+  if (Number(r.held_)) return { ok: false, reason: GIFT_CARD_HELD_ };
   return { ok: true, card: { id: Number(r.id), last4: r.last4, balance: fromCents(r.balanceCents), balanceCents: Number(r.balanceCents) } };
 }
 
@@ -22398,7 +22499,7 @@ export async function redeemGiftCards(db, { orderId, cards, by = "", now = new D
   const oid = String(orderId == null ? "" : orderId), codes = (cards || []).map(c => normalizeGiftCardCode_(c.code));
   if (!oid || new Set(codes).size !== codes.length || cards.some(c => !c.requestKey || !(Number(c.amountCents) > 0))) return null;
   try {
-    const { results } = await db.prepare(`SELECT g.*, ${paymentsSql_("?2")} AS paid_, EXISTS (SELECT 1 FROM order_payments WHERE requestKey IN (SELECT value FROM json_each(?3))) AS had_
+    const { results } = await db.prepare(`SELECT g.*, ${giftHeldSql_("g")} AS held_, ${paymentsSql_("?2")} AS paid_, EXISTS (SELECT 1 FROM order_payments WHERE requestKey IN (SELECT value FROM json_each(?3))) AS had_
         FROM gift_cards g WHERE g.code IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(codes), oid, JSON.stringify(cards.map(c => String(c.requestKey).slice(0, 100)))).all();
     if (!results.length || results.some(r => Number(r.had_))) return null;
     const state = await getOrderCheckoutState(db, oid);
@@ -22409,6 +22510,7 @@ export async function redeemGiftCards(db, { orderId, cards, by = "", now = new D
       const card = byCode.get(codes[n]);
       if (!card || card.status !== "active") return { ok: false, reason: GIFT_CARD_BAD_ };
       if (Number(card.balanceCents) <= 0) return { ok: false, reason: GIFT_CARD_EMPTY_ };
+      if (Number(card.held_)) return { ok: false, reason: GIFT_CARD_HELD_ };
       if (due <= 0) return { ok: false, reason: "Nothing is owed on this order.", last4: card.last4 };
       const take = Math.min(Math.round(Number(c.amountCents)), Number(card.balanceCents), due);
       due -= take;
@@ -22420,7 +22522,7 @@ export async function redeemGiftCards(db, { orderId, cards, by = "", now = new D
     const res = await db.batch([
       db.prepare(`UPDATE gift_cards SET balanceCents = balanceCents - (SELECT ${of("take")} FROM json_each(?1) j WHERE ${of("id")} = gift_cards.id)
           WHERE id IN (SELECT ${of("id")} FROM json_each(?1) j)
-            AND (SELECT count(*) FROM json_each(?1) j JOIN gift_cards g ON g.id = ${of("id")} WHERE g.status = 'active' AND g.balanceCents = ${of("had")}) = ?2
+            AND (SELECT count(*) FROM json_each(?1) j JOIN gift_cards g ON g.id = ${of("id")} WHERE g.status = 'active' AND g.balanceCents = ${of("had")} AND NOT ${giftHeldSql_("g")}) = ?2
             AND ${paymentsSql_("?3")} = ?4
             AND NOT EXISTS (SELECT 1 FROM order_payments p JOIN json_each(?1) j ON p.requestKey = ${of("key")})`)
         .bind(list, spend.length, oid, Number(results[0].paid_) || 0),
@@ -22448,6 +22550,7 @@ export async function redeemGiftCard(db, { code, cardId, orderId, amountCents, b
     const card = await giftCardRow_(db, cardId != null && cardId !== "" ? { id: cardId } : { code });
     if (!card || card.status !== "active") return { ok: false, reason: GIFT_CARD_BAD_ };
     if (Number(card.balanceCents) <= 0) return { ok: false, reason: GIFT_CARD_EMPTY_ };
+    if (Number(card.held_)) return { ok: false, reason: GIFT_CARD_HELD_ };
     const oid = String(orderId == null ? "" : orderId);
     const key = requestKey ? String(requestKey).slice(0, 100) : null;
     if (key) {
@@ -22465,7 +22568,7 @@ export async function redeemGiftCard(db, { code, cardId, orderId, amountCents, b
     const seen = await db.prepare(`SELECT ${paymentsSql_("?")} AS paid`).bind(oid).first();
     const ref = "Gift card ••" + card.last4;
     const res = await db.batch([
-      db.prepare(`UPDATE gift_cards SET balanceCents = balanceCents - ? WHERE id = ? AND status = 'active' AND balanceCents >= ?
+      db.prepare(`UPDATE gift_cards SET balanceCents = balanceCents - ? WHERE id = ? AND status = 'active' AND balanceCents >= ? AND NOT ${giftHeldSql_("gift_cards")}
                     AND ${paymentsSql_("?")} = ?${key ? " AND NOT EXISTS (SELECT 1 FROM order_payments WHERE requestKey = ?)" : ""}`)
         .bind(take, card.id, take, oid, Number(seen && seen.paid) || 0, ...(key ? [key] : [])),
       db.prepare(`INSERT INTO order_payments (orderId, amountCents, note, receivedAt, externalRef, method, reference, feeCents, kind, accountId, giftCardId${key ? ", requestKey" : ""})

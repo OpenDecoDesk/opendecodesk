@@ -1317,8 +1317,14 @@ April 1 in UTC, but it is March's:
   moment of the last day, on your clock (clock changes allowed for), and put each sale, payment, refund and stock
   movement in your month.
 - **Home.** The year's and the month's money, and Money in and out month by month.
+- **Reconcile across months.** A check written in March that the bank shows in April is still waiting at the end of March,
+  and an entry you dated April that the bank shows in March counts on March's statement. Match a line to the entry it is,
+  whatever its date.
 - **Accounts & money.** Balances, an account's register, Reconcile's moves and stock bought date each payment, fee,
   stock purchase and postage label on your day.
+- **Closed periods and shipping.** When orders count as sold when they ship (Global settings → Bookkeeping), marking one
+  **Shipped**, **Delivered** or **Completed** can move its sale, so a date in a closed month is refused, and so is a mark
+  that would take a sale out of one. A carrier's scan dated in a closed month is recorded as today instead.
 - **Closed periods.** A month is your month: with March closed, a payment dated 11:30 PM on March 31 is refused,
   and "only a month that has ended" means ended where you are.
 
@@ -1629,6 +1635,13 @@ Payment methods, on to start.
 
 **Refunds and voids.** Voiding a gift-card payment, or refunding it, puts the money **back on the card**; it
 is never paid out in cash. The card's history lists every sale, use, refund and adjustment.
+
+**When the payment for a card goes back.** Refund the order that bought a card (in Stripe, or **Record refund** on
+the order) and the same amount comes off the card, as much of it as the card still has. If some of that had been
+spent already, the morning roll-up says how much. While the buyer's bank is **disputing** the payment, the card is
+**On hold** and can't be spent; if you win it works again, and if you lose, what was paid comes off it. Voiding the
+refund entry puts the money back on the card. A card whose payment was refunded before this was added keeps its
+balance: take it off with **Adjust…** or **Void…**.
 
 **Never expire, never cashed out.** A card has no last day and can't be turned into money. **Adjust…**
 adds or takes off a balance (a note is required, and the balance can't go below nothing); **Void…** takes

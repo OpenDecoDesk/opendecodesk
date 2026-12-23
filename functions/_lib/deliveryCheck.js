@@ -33,7 +33,7 @@
  * carries on in a later hour.
  */
 
-import { getShippedAwaitingDelivery, getLabeledAwaitingShipment, markOrderShippedByCarrier, markOrderDelivered, markTrackingChecked,
+import { getShippedAwaitingDelivery, getLabeledAwaitingShipment, markOrderShippedByCarrier, markOrderDelivered, markTrackingChecked, openMonthDate,
   addOwnerNotice, insertAuditLog, getOrderById,
   listActiveBlankShipments, recordBlankTrackingEvents, setBlankShipmentStatus, resolveTimeZone, getFeatures } from "./db.js";
 import { sendShippedEmail, emailCanSend } from "./email.js";
@@ -136,14 +136,14 @@ export async function checkShippedDeliveries(env, { limit = 40, keep = 0 } = {})
     catch (e) { out.errors++; console.error("Pickup check: tracking lookup failed for", c.orderId, e); await stamp(c.orderId); continue; }
     // Scanned, but marking it shipped and emailing the customer takes more queries than are left: not stamped, so the
     // run that carries on looks it up first.
-    if (CARRIER_HAS_IT.has(tr.status) && !roomFor_(env, keep, 16)) { out.more = true; continue; }
+    if (CARRIER_HAS_IT.has(tr.status) && !roomFor_(env, keep, 19)) { out.more = true; continue; }
     await stamp(c.orderId);
     if (!CARRIER_HAS_IT.has(tr.status)) {
       out.awaitingPickup.push({ orderId: c.orderId, orgId: c.orgId, customerName: c.customerName, tracking: c.tracking, carrier: label,
         labelAt: c.labelAt, labelAtLabel: c.labelAt ? localDate(c.labelAt) : "", status: STATUS_LABEL[tr.status] || tr.status || "Awaiting scan" });
       continue;
     }
-    const shippedIso = isoOr_(tr.firstScanDate || tr.statusDate, new Date().toISOString());
+    const shippedIso = await openMonthDate(env.DB, isoOr_(tr.firstScanDate || tr.statusDate, new Date().toISOString()));
     if (!(await markOrderShippedByCarrier(env.DB, c.orderId, shippedIso))) continue; // a person got there first
     let customerEmailed = false, emailReady = true;
     try {

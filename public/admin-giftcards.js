@@ -49,6 +49,7 @@
   const cardName = (c) => "••" + (c && c.last4 != null ? c.last4 : "");
   function statusTag(c) {
     if (c.status === "void") return `<span class="cust-tag cust-tag-warn">Void</span>`;
+    if (c.onHold && dollarsOf(c, "balance") > 0) return `<span class="cust-tag cust-tag-warn" title="The payment that bought this card is disputed. It can't be spent until the dispute is over.">On hold</span>`;
     if (dollarsOf(c, "balance") <= 0) return `<span class="cust-tag">Used up</span>`;
     return `<span class="cust-tag gc-tag-on">Active</span>`;
   }
@@ -287,6 +288,7 @@
           ${card.note ? `<dt>Note</dt><dd>${escapeHtml(card.note)}</dd>` : ""}
           <dt>Issued</dt><dd>${escapeHtml(card.createdAt ? adminDateTime_(card.createdAt) : "")}${card.createdBy ? " by " + escapeHtml(card.createdBy) : ""}</dd>
           ${card.sourceOrderId ? `<dt>Bought with</dt><dd>Order <span class="dc-code">${escapeHtml(card.sourceOrderId)}</span> on the shop</dd>` : ""}
+          ${card.onHold ? `<dt>On hold</dt><dd>The payment that bought it is disputed, so it can't be spent until the dispute is over. Won: it works again. Lost: what was paid comes off it.</dd>` : ""}
           ${card.voidedAt ? `<dt>Voided</dt><dd>${escapeHtml(adminDateTime_(card.voidedAt))}</dd>` : ""}
         </dl>
         <h4 class="dc-h">History</h4>

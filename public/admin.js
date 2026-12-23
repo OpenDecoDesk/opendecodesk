@@ -14246,6 +14246,8 @@ function selfUpdateRunHtml_(run){
     : `<div style="margin-top:8px;">${_selfUpdateDriving ? "" : `<button type="button" class="admin-btn" id="suKeepGoing">Keep going</button> `}<button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div>`;
   else if (run.phase === "closed") tail = `<div class="admin-note" style="margin-top:8px;">Stopped waiting. Version ${escapeHtml(run.target)} was committed to your copy${run.commit ? ` (<a href="${escapeHtml(run.commit.url)}" target="_blank" rel="noopener noreferrer">the commit</a>)` : ""}; Cloudflare → Workers &amp; Pages → your Worker → Deployments shows whether it was deployed.</div>`;
   else if (run.phase === "done") tail = `<div class="admin-note" style="margin-top:8px;color:#166534;"><strong>The site now runs ${escapeHtml(run.target)}.</strong> Reload the page to use it.</div>`;
+  else if (run.phase === "cancelled" && run.left) tail = `<div class="admin-note" id="suLeft" style="margin-top:8px;">This update was left part-way${run.updatedAt ? ` on ${escapeHtml(new Date(run.updatedAt).toLocaleString())}` : ""}, or the database was put back to how it was then, so it has stopped. ${
+      run.left === "commit" ? "Its last step may have gone through: look at the latest commit in your copy on GitHub before you start another." : "Nothing in your copy changed. Start it again if you still want it."}</div>`;
   else if (run.phase === "cancelled") tail = `<div class="admin-note" style="margin-top:8px;">Cancelled. Nothing in your copy changed.</div>`;
   const restore = run.bookmark && !["cancelled"].includes(run.phase) ? `<details style="margin-top:8px;font-size:13px;"><summary>If you need to go back</summary>
       <p style="margin:6px 0;">The database as it was before the update: the full export ${run.backup ? `<code>${escapeHtml(run.backup.key)}</code> in the R2 bucket <code>${escapeHtml(run.backup.bucket)}</code>` : "(not saved)"}, and this D1 Time Travel restore point:</p>
@@ -14358,7 +14360,9 @@ async function loadSelfUpdate_(){
   const r = await selfUpdatePost_({ action: "getSelfUpdate" });
   if (!r.ok || !r.data.selfUpdate) return;   // not the Admin role (forbidden), or the server unreachable: no box
   selfUpdateDraw_(r.data.selfUpdate);
-  if (r.data.selfUpdate.run && (r.data.selfUpdate.run.next || r.data.selfUpdate.run.phase === "deploying")) selfUpdateDrive_(r.data.selfUpdate);
+  // Waiting for Cloudflare's build goes on by itself. A run part-way doesn't: it may have come back with a restored
+  // database, so somebody presses Keep going.
+  if (r.data.selfUpdate.run && r.data.selfUpdate.run.phase === "deploying") selfUpdateDrive_(r.data.selfUpdate);
   try { if (sessionStorage.getItem("oddShowUpdateNow")) { sessionStorage.removeItem("oddShowUpdateNow"); const h = document.getElementById("gs-updates"); if (h && h.scrollIntoView) h.scrollIntoView(); } } catch (e) {}
 }
 // The last check's line under "Check for updates" ("" when it's off or a dev build, which never checks).

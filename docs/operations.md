@@ -422,8 +422,9 @@ page carries on from where it got to if you come back to it:
 **Stopping, and picking up again.** While it runs, the page shows **Cancel the update**. Pressed during
 a step, the step finishes first and the update then stops as cancelled; the page says so meanwhile and
 nothing in your copy changes. The commit step can't be cancelled once it has started. If the page was
-closed, or a step stopped answering, **Keep going** carries on from where it got to. While Cloudflare
-builds the commit, **Stop waiting** closes the update (the commit stays) so another can be started.
+closed, or a step stopped answering, **Keep going** carries on from where it got to, within 15 minutes.
+After that the update has stopped, and you start it again. While Cloudflare builds the commit, **Stop
+waiting** closes the update (the commit stays) so another can be started.
 
 **Going back.** Under **If you need to go back**, the page shows the backup's name and the restore
 command:
@@ -433,7 +434,8 @@ npx wrangler d1 time-travel restore opendecodesk-db --bookmark=<bookmark>
 ```
 
 Restoring also undoes everything saved after it, so use it only when the new version can't run on the
-database. To go back to the old code, revert the update's commit in your copy on GitHub, and Cloudflare
+database. The restored database remembers the update as part-way. It doesn't go on by itself: if the page
+offers **Keep going**, press **Cancel the update**. To go back to the old code, revert the update's commit in your copy on GitHub, and Cloudflare
 deploys that too. The export in R2 is a full SQL file that loads into a new database once
 `scripts/prepare-restore.mjs` has been run on it ([Restoring](#restoring)). Old backups
 stay in the bucket until you delete them (Cloudflare → R2 → `opendecodesk-db-backups`).

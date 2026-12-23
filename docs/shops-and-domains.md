@@ -36,8 +36,9 @@ routes = [
 ```
 
 With `custom_domain = true`, Cloudflare creates the DNS record and the certificate for that
-hostname when the Worker is deployed. If the hostname **already has a DNS record**, the deploy is
-refused — delete the old record in the Cloudflare dashboard first.
+hostname when the Worker is deployed. If the hostname **already has a DNS record**, or belongs to
+another Worker, `npm run setup` and `npm run deploy` stop and say so: delete the old record in the
+Cloudflare dashboard first. (A bare `wrangler deploy` from a script replaces it without asking.)
 
 ## Adding a shop
 

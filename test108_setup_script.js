@@ -223,12 +223,12 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     io.text = () => io.lines.join("\n");
     return io;
   };
-  const go = async ({ answers, state, dryRun, flags, config }) => {
+  const go = async ({ answers, state, dryRun, flags, config, addresses }) => {
     const st = state || cloud(), io = scripted(answers);
     if (!st.db) st.db = await newDb();
     const run = S.createRunner({ dryRun: !!dryRun, exec: st.exec, print: io.print });
     let result = null, error = null;
-    try { result = await S.setup({ io, run, files: S.realFiles, configPath: config, flags: flags || {} }); } catch (err) { error = err; }
+    try { result = await S.setup({ io, run, files: S.realFiles, configPath: config, flags: flags || {}, addresses }); } catch (err) { error = err; }
     return { st, io, run, result, error };
   };
   const SK = "sk_test_" + "Zq9".repeat(10), WH = "wh" + "sec_" + "Kp4".repeat(9), SHIPPO = "shippo_test_" + "ab12".repeat(8), RESEND = "re_" + "Xy7".repeat(10), TS = "0x4" + "Bn8".repeat(10), CFTOK = "cf_" + "Lm3".repeat(12);
@@ -489,15 +489,17 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     const r0 = S.readWranglerToml(fs.readFileSync(p, "utf8"));
     ok("zone routes in the hostnames block are read as routes, with their zone", r0.hosts.length === 0 && r0.zoneRoutes.map(r => r.host + "@" + r.zone).join() === "admin.myshop.com@myshop.com,league.myshop.com@myshop.com");
     const cf = { zones: [{ id: "z1", name: "myshop.com", account: { id: "acct1" } }], domains: [], calls: [], fail: null };
-    const api = async (pathname) => { cf.calls.push(pathname); if (cf.fail && pathname.startsWith(cf.fail)) throw new Error("Authentication error");
+    const api = async (pathname, body) => { cf.calls.push(pathname); if (cf.fail && pathname.startsWith(cf.fail)) throw new Error("Authentication error");
       if (pathname.startsWith("/zones?name=")) return cf.zones.filter(z => pathname.endsWith("=" + z.name));
       if (pathname.startsWith("/accounts/acct1/workers/domains?service=")) return cf.domains.map(h => ({ hostname: h, service: "opendecodesk" }));
+      if (pathname === "/accounts/acct1/workers/domains") return cf.domains.map(h => ({ hostname: h, service: "opendecodesk" })).concat(cf.others || []);
+      if (pathname.endsWith("/domains/changeset?replace_state=true")) return { conflicting: (cf.records || []).filter(h => body.some(o => o.hostname === h)).map(hostname => ({ hostname })) };
       throw new Error("unknown path " + pathname); };
     api.source = () => "wrangler login";
     const lines = [];
     const up = async (opts = {}) => { lines.length = 0; let error = null, result = null;
       try { result = await S.upgrade({ print: (l) => lines.push(String(l)), run: S.createRunner({ dryRun: !!opts.dryRun, exec: st.exec, print: (l) => lines.push(String(l)) }), files: S.realFiles, configPath: p,
-        api: opts.noApi ? null : api, check: !!opts.check, skipHostnameCheck: !!opts.skip }); } catch (e) { error = e; }
+        lookup: async (h) => (cf.dns || []).includes(h), api: opts.noApi ? null : api, check: !!opts.check, skipHostnameCheck: !!opts.skip }); } catch (e) { error = e; }
       return { error, result, text: lines.join("\n") }; };
     let deploys = st.deployed, tomlBefore = fs.readFileSync(p, "utf8");
     let u = await up({ check: true });
@@ -510,7 +512,18 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
       t.zoneRoutes.map(r => r.host).join() === "admin.myshop.com,league.myshop.com" && t.hosts.join() === "club.myshop.com" &&
       /\{ pattern = "league\.myshop\.com\/\*", zone_name = "myshop\.com" \}/.test(st.tomlAtDeploy) && !/pattern = "league\.myshop\.com", custom_domain/.test(st.tomlAtDeploy) &&
       /added to .*: club\.myshop\.com\. 3 hostnames in all/.test(u.text));
-    ok("…it looked up the zone, then the Worker's Custom Domains, before deploying", cf.calls.slice(-2).join() === "/zones?name=myshop.com,/accounts/acct1/workers/domains?service=opendecodesk");
+    ok("…it looked up the zone, then the Worker's Custom Domains, before deploying", cf.calls.join().includes("/zones?name=myshop.com,/accounts/acct1/workers/domains?service=opendecodesk"));
+    // An address the Worker doesn't have yet may be somebody else's: a deploy from a script would take it without asking.
+    deploys = st.deployed; cf.dns = ["club.myshop.com"];
+    u = await up();
+    ok("a new shop's address that already has a DNS record stops the deploy, naming it", u.error instanceof S.SetupError && /already in use/.test(u.error.message) && /club\.myshop\.com already has a DNS record/.test(u.error.message) && st.deployed === deploys);
+    cf.dns = []; cf.others = [{ hostname: "club.myshop.com", service: "my-website" }];
+    u = await up();
+    ok("…and so does one that belongs to another Worker", u.error instanceof S.SetupError && /club\.myshop\.com belongs to another Worker on this account, "my-website"/.test(u.error.message) && st.deployed === deploys);
+    cf.others = []; cf.domains = ["admin.myshop.com"]; cf.records = ["club.myshop.com"];
+    const one = await S.takenHostnames({ api, lookup: async () => { throw new Error("not asked"); }, worker: "opendecodesk", root: "myshop.com", hosts: ["admin.myshop.com", "club.myshop.com"] });
+    ok("where the Worker already has addresses, Cloudflare's own list of what would be replaced is used", one.taken.map(t => t.host).join() === "club.myshop.com" && !one.unsure.length && one.attached.join() === "admin.myshop.com");
+    cf.domains = []; cf.records = [];
     u = await up();
     ok("running it again changes nothing in the file", !u.error && fs.readFileSync(p, "utf8") === st.tomlAtDeploy);
     deploys = st.deployed;
@@ -543,8 +556,50 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     const viaEnv = S.createCloudflareApi({ run: () => { throw new Error("should not ask wrangler"); }, env: { CLOUDFLARE_API_TOKEN: "envtok" }, fetchImpl: async (url, o) => ({ ok: false, status: 403, json: async () => ({ success: false, errors: [{ message: "Forbidden" }] }) }) });
     const a = await tok("/zones?name=x.com");
     let thrown = ""; try { await viaEnv("/zones"); } catch (e) { thrown = e.message; }
+    let sent = null; const poster = S.createCloudflareApi({ run: () => ({}), env: { CLOUDFLARE_API_TOKEN: "t" }, fetchImpl: async (url, o) => { sent = o; return { ok: true, json: async () => ({ success: true, result: 1 }) }; } });
+    await poster("/x", [{ hostname: "a.x.com" }]);
+    ok("…with something to send, it posts it as JSON", sent.method === "POST" && sent.body === '[{"hostname":"a.x.com"}]' && sent.headers["Content-Type"] === "application/json");
     ok("the API reader uses wrangler's own sign-in (or CLOUDFLARE_API_TOKEN when set) and passes Cloudflare's error on", a[0] === "https://api.cloudflare.com/client/v4/zones?name=x.com" && a[1] === "Bearer tok123" &&
       thrown === "Forbidden" && viaEnv.source() === "CLOUDFLARE_API_TOKEN" && tok.source() === "wrangler login");
+  }
+
+  console.log("\n=== Setup asks before it takes something over ===");
+  {
+    const account = (over = {}) => { const a = { domains: [], dns: [], asked: 0, ...over };
+      a.api = async (p) => { a.asked++; if (a.down) throw new Error("Authentication error"); return p.startsWith("/zones") ? [{ id: "z", account: { id: "acct1" } }] : a.domains; };
+      a.lookup = async (h) => { if (a.dnsDown) throw Object.assign(new Error("x"), { code: "ESERVFAIL" }); return !!a.wildcard || a.dns.includes(h); }; return a; };
+    const made = (st) => st.calls.some(c => /d1 create|bucket create|execute|migrations apply| deploy /.test(c));
+    let r = await go({ answers: BASE, config: copy("free.toml"), addresses: account() });
+    ok("a free address: setup runs through, and says it checked", !r.error && r.st.deployed === 1 && /admin\.myshop\.com: free/.test(r.io.text()));
+    r = await go({ answers: BASE, config: copy("dns.toml"), addresses: account({ dns: ["admin.myshop.com"] }) });
+    ok("an admin address with a DNS record stops it before anything is made", r.error instanceof S.SetupError && /admin\.myshop\.com already has a DNS record/.test(r.error.message) && /changed nothing/.test(r.error.message) && !made(r.st));
+    r = await go({ answers: BASE, config: copy("worker.toml"), addresses: account({ domains: [{ hostname: "admin.myshop.com", service: "my-website" }] }) });
+    ok("…and so does one that belongs to another Worker, named", r.error instanceof S.SetupError && /another Worker on this account, "my-website"/.test(r.error.message) && !made(r.st));
+    r = await go({ answers: BASE, config: copy("skip.toml"), addresses: account({ dns: ["admin.myshop.com"] }), flags: { skipHostnameCheck: true } });
+    ok("--skip-hostname-check goes on, and says what that means", !r.error && r.st.deployed === 1 && /would be taken over/.test(r.io.text()) && S.parseArgs(["--skip-hostname-check"]).skipHostnameCheck === true);
+    r = await go({ answers: BASE, config: copy("wild.toml"), addresses: account({ wildcard: true }) });
+    ok("with a wildcard DNS record it can't tell, so it asks, and Enter means no", r.error instanceof S.SetupError && r.io.asked.some(q => q.id === "addressFree") && !made(r.st));
+    r = await go({ answers: { ...BASE, addressFree: "y" }, config: copy("wild2.toml"), addresses: account({ down: true, dnsDown: true }) });
+    ok("Cloudflare and DNS both out of reach: it says so and asks", !r.error && r.st.deployed === 1 && /couldn't be asked which addresses are in use \(Authentication error\)/.test(r.io.text()) && /ESERVFAIL/.test(r.io.text()));
+    const quiet = account(); r = await go({ answers: BASE, config: copy("drycheck.toml"), addresses: quiet, dryRun: true });
+    ok("a dry run says it would check, and asks Cloudflare nothing", !r.error && /would check that admin\.myshop\.com isn't already in use/.test(r.io.text()) && quiet.asked === 0);
+    ok("a name resolves by its CNAME, A or AAAA record; none of them is \"free\"; a failed lookup is neither", await S.lookupHost("a", { resolve: async (h, t) => { if (t === "AAAA") return ["::1"]; throw Object.assign(new Error(), { code: "ENODATA" }); } }) === true &&
+      await S.lookupHost("a", { resolve: async () => { throw Object.assign(new Error(), { code: "ENOTFOUND" }); } }) === false && await S.lookupHost("a", { resolve: async () => { throw Object.assign(new Error(), { code: "ETIMEOUT" }); } }).catch(e => e.code) === "ETIMEOUT");
+
+    // A second install on the same account.
+    const p1 = copy("first.toml"), first = await go({ answers: BASE, config: p1, addresses: account() });
+    const inUse = account({ domains: [{ hostname: "admin.myshop.com", service: "opendecodesk" }] }), second = { ...BASE, rootDomain: "othershop.com" };
+    let calls = first.st.calls.length, p2 = copy("second.toml"), before = fs.readFileSync(p2, "utf8");
+    r = await go({ answers: second, state: first.st, config: p2, addresses: inUse });
+    ok("another folder, another domain, the same account: it asks whether that's the same site, and Enter stops with nothing changed", r.error instanceof S.SetupError && r.io.asked.some(q => q.id === "sameSite") &&
+      /answers at: admin\.myshop\.com/.test(r.io.text()) && /database_name/.test(r.error.message) && first.st.deployed === 1 && fs.readFileSync(p2, "utf8") === before && !first.st.calls.slice(calls).some(c => /execute|create|apply/.test(c)));
+    r = await go({ answers: { ...BASE, sameSite: "y" }, state: first.st, config: copy("again.toml"), addresses: inUse });
+    ok("a lost wrangler.toml: yes goes on with the site that's there", !r.error && first.st.deployed === 2 && first.st.dbs.length === 1);
+    r = await go({ answers: second, state: first.st, config: p1, addresses: inUse });
+    ok("the same folder with another domain asks too", r.error instanceof S.SetupError && r.io.asked.some(q => q.id === "moveDomain") && first.st.deployed === 2);
+    r = await go({ answers: { ...second, moveDomain: "y" }, state: first.st, config: copy("moved.toml"), addresses: inUse });
+    const lostFile = copy("lost.toml"); r = await go({ answers: { ...second, sameSite: "y" }, state: first.st, config: lostFile, addresses: inUse });
+    ok("an address the site has now and the new file doesn't list stops it before the deploy", r.error instanceof S.SetupError && /admin\.myshop\.com is a Custom Domain of the Worker/.test(r.error.message) && first.st.deployed === 2);
   }
 
   console.log("\n=== npm run deploy as Cloudflare's build runs it (a Deploy-button site) ===");

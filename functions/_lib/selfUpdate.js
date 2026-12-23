@@ -37,7 +37,8 @@ export const COPY_BYTES_PER_STEP = 1000000;
 export const EXPORT_WAIT_MS = 20000;
 export const EXPORT_MOVE_MS = 120000;                    // the time limit for downloading the export and saving it to R2                     // how long one request waits for D1's export before handing back
 export const STEP_LOCK_MS = 90000;                       // a step taken longer than this is treated as abandoned
-export const STALE_RUN_MS = 6 * 60 * 60 * 1000;          // a run untouched this long can be started over
+export const STALE_RUN_MS = 6 * 60 * 60 * 1000;          // a run waiting on Cloudflare or on an answer: started over after this
+export const LEFT_RUN_MS = 15 * 60 * 1000;               // a run between steps, untouched this long, has stopped (runLeft_)
 export const GITHUB_API = "https://api.github.com";
 const SU_CF_API = "https://api.cloudflare.com/client/v4";
 const SU_CALL_MS = 15000;
@@ -182,8 +183,16 @@ export async function getCopySetting(db) {
 export async function getSelfUpdateRun(db) { return suParse_(await suReadRaw_(db, SELF_UPDATE_RUN_KEY)); }
 
 // What the page shows of a run (no keys, no file contents).
-export function runView(run, version = WEB_VERSION) {
+// A run part-way that nobody has moved for a while is over: it isn't carried on, only started again (with the password).
+// The restore point is taken during a run, so a database put back to it has that run in it, part-way: going on with it
+// would install the very version that was just undone.
+function runLeft_(run, now = Date.now()) {
+  if (!run || !["backup", "export", "plan", "conflicts", "copy", "commit"].includes(run.phase)) return false;
+  return !(now - Date.parse(run.updatedAt || 0) < (run.phase === "conflicts" ? STALE_RUN_MS : LEFT_RUN_MS));
+}
+export function runView(run, version = WEB_VERSION, now = Date.now()) {
   if (!run) return null;
+  if (runLeft_(run, now)) run = Object.assign({}, run, { left: run.phase, phase: "cancelled" });
   const changes = Array.isArray(run.changes) ? run.changes : [];
   const live = run.phase === "deploying" && compareWebVersions(version, run.target) >= 0;
   return {
@@ -195,6 +204,8 @@ export function runView(run, version = WEB_VERSION) {
     next: ["backup", "export", "plan", "copy", "commit"].includes(run.phase),
     // Cancel was pressed while a step was running: the run stops as cancelled when that step ends.
     cancelRequested: run.cancelRequested === true,
+    // It was left part-way and stopped by itself (the step it had got to), not cancelled by somebody.
+    left: run.phase === "cancelled" ? run.left || null : null,
   };
 }
 
@@ -225,7 +236,7 @@ export async function selfUpdateStatus(env, opts = {}) {
     const last = await getLastUpdateCheck(env.DB);
     if (last && last.latest && compareWebVersions(last.latest.version, version) > 0) available = webVersionText(last.latest.version);
   }
-  const run = env.DB && !desktop ? runView(await getSelfUpdateRun(env.DB), version) : null;
+  const run = env.DB && !desktop ? runView(await getSelfUpdateRun(env.DB), version, opts.now) : null;
   return { blocker: suBlocker_(env, version, cf, copy, available, tokenSet), cloudflare: cf, copy, tokenSet, available, run,
     tokenLink: githubTokenLink(), bucket: BACKUP_BUCKET };
 }
@@ -283,7 +294,7 @@ export async function disconnectSelfUpdate(env, req = {}, opts = {}) {
 
 /**
  * startSelfUpdate(env, { by, hostname }, opts) begins a run to the newest release the daily check found.
- * → the run's view. Refused while another run is under way (one untouched for STALE_RUN_MS can be started over).
+ * → the run's view. Refused while another run is under way (one left part-way can be started over: runLeft_).
  */
 export async function startSelfUpdate(env, req = {}, opts = {}) {
   const version = opts.version || WEB_VERSION;
@@ -299,14 +310,14 @@ export async function startSelfUpdate(env, req = {}, opts = {}) {
   if (why) throw suErr_(why, st.blocker);
   const oldRaw = await suReadRaw_(env.DB, SELF_UPDATE_RUN_KEY);
   const old = suParse_(oldRaw);
-  if (old && ["backup", "export", "plan", "conflicts", "copy", "commit"].includes(old.phase) && now - Date.parse(old.updatedAt || 0) < STALE_RUN_MS)
+  if (old && ["backup", "export", "plan", "conflicts", "copy", "commit"].includes(old.phase) && !runLeft_(old, now))
     throw suErr_("An update is already under way. Carry on with it, or cancel it first.", "running");
   if (old && old.phase === "deploying" && old.target === st.available && now - Date.parse(old.updatedAt || 0) < STALE_RUN_MS)
     throw suErr_(`Version ${old.target} was already committed to your copy; Cloudflare is building it. Check Workers & Pages → your Worker → Deployments.`, "deploying");
   const run = { id: Math.random().toString(36).slice(2, 10) + now.toString(36), from: webVersionText(version), target: st.available, phase: "backup",
     by: req.by == null ? null : req.by, repo: st.copy.repo, branch: st.copy.branch, startedAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() };
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, oldRaw, run))) throw suErr_("Someone else just started an update. Reload the page.", "running");
-  return runView(run, version);
+  return runView(run, version, now);
 }
 
 // Cancel a run that hasn't committed yet (nothing in the copy has changed; the backup stays in the bucket).
@@ -331,7 +342,7 @@ export async function cancelSelfUpdate(env, opts = {}) {
     delete next.busyUntil; delete next.cancelRequested;
   }
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, next))) throw suErr_("The update moved on meanwhile. Reload the page.", "busy");
-  return runView(next, opts.version || WEB_VERSION);
+  return runView(next, opts.version || WEB_VERSION, now);
 }
 
 /**
@@ -348,20 +359,26 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   const raw = await suReadRaw_(env.DB, SELF_UPDATE_RUN_KEY);
   const run = suParse_(raw);
   if (!run || run.id !== req.id) throw suErr_("That update isn't the current one. Reload the page.", "no_run");
+  if (runLeft_(run, now())) {
+    const ended = Object.assign({}, run, { left: run.phase, phase: "cancelled" });   // updatedAt stays: when it stopped
+    delete ended.busyUntil; delete ended.cancelRequested;
+    if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, ended))) throw suErr_("The update moved on meanwhile. Reload the page.", "busy");
+    return runView(ended, version, now());
+  }
   if (run.phase === "conflicts") {
-    if (req.replace !== true) return runView(run, version);
+    if (req.replace !== true) return runView(run, version, now());
     run.phase = "copy"; run.replace = true;
     run.changes = (run.changes || []).concat(run.pending || []);
     delete run.pending;
   }
-  if (!["backup", "export", "plan", "copy", "commit"].includes(run.phase)) return runView(run, version);
+  if (!["backup", "export", "plan", "copy", "commit"].includes(run.phase)) return runView(run, version, now());
   if (run.busyUntil && Date.parse(run.busyUntil) > now()) throw suErr_("That step is still running. Wait a moment.", "busy");
   if (run.cancelRequested) {
     // Cancel was pressed during a step that was then abandoned: it ends here, cancelled.
     const done = Object.assign({}, run, { phase: "cancelled", updatedAt: new Date(now()).toISOString() });
     delete done.busyUntil; delete done.cancelRequested;
     if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, done))) throw suErr_("That step is still running. Wait a moment.", "busy");
-    return runView(done, version);
+    return runView(done, version, now());
   }
   const claimed = Object.assign({}, run, { busyUntil: new Date(now() + STEP_LOCK_MS).toISOString() });
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, claimed))) throw suErr_("That step is still running. Wait a moment.", "busy");
@@ -401,7 +418,7 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
     }
     await suWrite_(env.DB, SELF_UPDATE_RUN_KEY, next);
   }
-  return Object.assign(runView(next, version), { did: run.phase });
+  return Object.assign(runView(next, version, now()), { did: run.phase });
 }
 
 // 0. A copy that takes OpenDecoDesk's main branch itself (merging it in, as a site run from the project's own code does)

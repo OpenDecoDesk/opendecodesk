@@ -37,6 +37,7 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -437,6 +438,8 @@ export const INTEGRATIONS = [
     about: "Only if you run the separate send-agent program on a computer in the shop. A token is generated and shown once at the end; the agent needs it.",
     generate: ["AGENT_TOKEN"] },
 ];
+const SECOND_SITE = "A second, separate site on one Cloudflare account needs a folder of its own (a fresh copy of the repository) and its own names: in that folder's wrangler.toml, change `name`, `database_name` and the three `bucket_name` lines " +
+  "(for example opendecodesk-2, opendecodesk-2-db), then run `npm run setup` there. See docs/setup.md.";
 export const SECRET_NAMES = ["PROXY_ADMIN_PASSPHRASE", "SIGNING_SECRET", "CRON_SECRET", "PASSWORD_PEPPER", "AGENT_TOKEN",
   ...INTEGRATIONS.flatMap(i => [...(i.fields || []), ...Object.values((i.choice || {}).options || {}).flat(), ...(i.after || [])]).filter(f => f.secret).map(f => f.name)];
 
@@ -450,7 +453,8 @@ export const STRIPE_WEBHOOK_EVENTS = ["checkout.session.completed", "checkout.se
 //   files:{ read(path), write(path, text), writeSecret(text) → path, remove(path), exists(path) }
 // Returns { ok, done: [steps], shown: {…} } — or throws SetupError (message is for the person).
 // ================================================================================================
-export async function setup({ io, run, files, configPath = "wrangler.toml", flags = {} }) {
+//   addresses: { api, lookup } to check that the addresses are free (takenHostnames); without it nothing is checked
+export async function setup({ io, run, files, configPath = "wrangler.toml", flags = {}, addresses = null }) {
   const dry = !!run.dryRun;
   const done = [];
   const say = (s = "") => io.print(s);
@@ -525,6 +529,29 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
   const publicBase = noStorage ? "" : await askValid("r2PublicBase", "Public address of the images bucket, if you already have one (https://…; Enter to set it up later)", validatePublicUrl,
     { def: cfg.vars.R2_PUBLIC_BASE || "", optional: true });
   say(`   Admin panel: https://${adminHost}`);
+  const changedNothing = "This run changed nothing.";
+  const ownDatabase = cfg.databaseId && !/^REPLACE/.test(cfg.databaseId) ? cfg.databaseId : "";
+  if (ownDatabase && cfg.vars.ROOT_DOMAIN && cfg.vars.ROOT_DOMAIN !== rootDomain) {
+    say(`   This folder already holds the settings of an install on ${cfg.vars.ROOT_DOMAIN}.`);
+    if (!(await yes("moveDomain", `   Move that same site to ${rootDomain}? (For a second, separate site answer no.)`))) fail(`Not setting up ${rootDomain} from this folder.`, null, changedNothing + " " + SECOND_SITE);
+  }
+  // Nothing has been made yet, so this is the time to find out that the address is somebody else's.
+  let attached = null;
+  const checkFree = async (hosts, before) => {
+    if (!addresses || flags.skipDeploy) return;
+    if (dry) { say(`   [dry run] would check that ${hosts.join(", ")} ${hosts.length === 1 ? "isn't" : "aren't"} already in use`); return; }
+    if (flags.skipHostnameCheck) { say("   ⚠ Not checked (--skip-hostname-check): an address already in use would be taken over."); return; }
+    const found = await takenHostnames({ api: addresses.api, lookup: addresses.lookup, worker: cfg.name, root: rootDomain, hosts });
+    attached = found.attached;
+    if (found.taken.length) fail("Not going on — already in use:" + takenText(found.taken), null, before + " " + TAKEN_HINT);
+    if (found.note) say(`   Cloudflare couldn't be asked which addresses are in use (${found.note}); they were looked up in DNS instead.`);
+    for (const u of found.unsure) {
+      say(`   ${u.host}: ${u.why}.`);
+      if (!(await yes("addressFree", `   Is ${u.host} free to use? If it has a DNS record, that is replaced.`))) fail(`Not going on with ${u.host}.`, null, before + " Use another address, or free this one in the Cloudflare dashboard first.");
+    }
+    if (!found.unsure.length) say(`   ${hosts.join(", ")}: free, or already this site's.`);
+  };
+  await checkFree([...new Set([adminHost, ...cfg.hosts])], changedNothing);
 
   // ---- 3. Database ---------------------------------------------------------------------------
   step(3, `Database (D1) "${cfg.databaseName}"`);
@@ -535,6 +562,13 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
     if (!r.ok) fail("Could not list your D1 databases.", r);
     const found = parseD1List(r.stdout, cfg.databaseName);
     if (found === null) fail("Could not read wrangler's list of D1 databases.", r);
+    if (found && found !== ownDatabase) {
+      // Not this folder's: an earlier install, or a setup that stopped before it could write the id down.
+      say(`   This Cloudflare account already has a database "${cfg.databaseName}", from an earlier install or a setup that stopped part-way.`);
+      if (attached && attached.length) say(`   The site using it answers at: ${attached.slice(0, 10).join(", ")}${attached.length > 10 ? ", …" : ""}`);
+      if (!(await yes("sameSite", "   Is that the site you're setting up now? (Yes goes on with its orders, users and files. For a second, separate site answer no.)")))
+        fail(`The database "${cfg.databaseName}" belongs to another site.`, null, changedNothing + " " + SECOND_SITE);
+    }
     if (found) { databaseId = found; say("   Already exists — using it."); }
   }
   if (!databaseId) {
@@ -591,6 +625,11 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
       const added = shops.filter(h => !before.includes(h));
       if (added.length) { nextToml = rewriteWranglerToml(nextToml, { hosts: shops }); files.write(configPath, nextToml); }
       if (shops.length) say(`   Shop hostnames: ${shops.length} listed in ${configPath}` + (added.length ? ` (added ${added.join(", ")})` : "") + ".");
+      // The shops' addresses are known only now; and an address the Worker has that isn't listed would stop working.
+      const soFar = "The database and its tables are ready, and nothing was deployed.";
+      if (added.length) await checkFree(added, soFar);
+      const lost = attached && !flags.skipHostnameCheck ? hostnameProblems({ cfg: readWranglerToml(nextToml), attached }) : [];
+      if (lost.length) fail("Not deploying — these hostnames would be dropped:\n  - " + lost.join("\n  - "), null, soFar + " Then run `npm run setup` again.");
     }
   }
 
@@ -851,8 +890,63 @@ export function hostnameProblems({ cfg, want = [], adminHost = "", attached = []
   return problems;
 }
 
+// ---- addresses already in use ------------------------------------------------------------------------
+// Run by a script, `wrangler deploy` takes every hostname in the block without asking: it replaces the DNS record the
+// name has, and takes it from another Worker. So the names this Worker doesn't have yet are looked at first.
+//   api     createCloudflareApi(…), or null; lookup  lookupHost, or a stand-in
+// → { attached: [the Worker's hostnames now] or null, taken: [{ host, why }], unsure: [{ host, why }], note }.
+// Cloudflare's own list of what a deploy would replace is used where it answers (the Worker has to exist for that);
+// a new install falls back on whether the name resolves. A wildcard record (*.myshop.com) makes every name resolve, so
+// then it can't be told that way ("unsure").
+export async function lookupHost(host, resolver = dns) {
+  for (const type of ["CNAME", "A", "AAAA"]) {
+    try { if ((await resolver.resolve(host, type)).length) return true; }
+    catch (e) { if (!["ENOTFOUND", "ENODATA"].includes(e && e.code)) throw e; }
+  }
+  return false;
+}
+export async function takenHostnames({ api, lookup = lookupHost, worker, root, hosts }) {
+  const out = { attached: null, taken: [], unsure: [], note: "" };
+  let account = "", rest = [...new Set(hosts.map(h => String(h).toLowerCase()))], replaced = null;
+  try {
+    const zone = api ? ((await api("/zones?name=" + encodeURIComponent(root))) || [])[0] : null;
+    account = (zone && zone.account && zone.account.id) || "";
+    if (account) {
+      const all = (await api(`/accounts/${account}/workers/domains`)) || [];
+      out.attached = all.filter(d => d && d.service === worker).map(d => String(d.hostname).toLowerCase());
+      for (const d of all) {
+        const h = String((d && d.hostname) || "").toLowerCase();
+        if (d && d.service !== worker && rest.includes(h)) out.taken.push({ host: h, why: `belongs to another Worker on this account, "${d.service}", and would be taken from it` });
+      }
+    } else if (api) out.note = `the ${api.source ? api.source() : "Cloudflare sign-in"} can't see the ${root} zone`;
+  } catch (e) { out.note = (e && e.message) || String(e); }
+  rest = rest.filter(h => !(out.attached || []).includes(h) && !out.taken.some(t => t.host === h));
+  if (!rest.length) return out;
+  if (out.attached && out.attached.length) {
+    try {
+      const change = await api(`/accounts/${account}/workers/scripts/${encodeURIComponent(worker)}/domains/changeset?replace_state=true`, [...out.attached, ...rest].map(hostname => ({ hostname })));
+      if (Array.isArray(change && change.conflicting)) replaced = change.conflicting.map(c => String((c && c.hostname) || "").toLowerCase());
+    } catch { /* looked up instead */ }
+  }
+  const DNS_TAKEN = "already has a DNS record, which would be replaced: whatever answers there now would stop";
+  if (replaced) { for (const h of rest) if (replaced.includes(h)) out.taken.push({ host: h, why: DNS_TAKEN }); return out; }
+  let wildcard = null;
+  for (const h of rest) {
+    try {
+      if (!(await lookup(h))) continue;
+      if (wildcard === null) wildcard = await lookup("odd-check-" + randomBytes(6).toString("hex") + "." + root);
+      if (wildcard) out.unsure.push({ host: h, why: `every name under ${root} resolves (a wildcard DNS record), so it can't be told whether this one has a record of its own` });
+      else out.taken.push({ host: h, why: DNS_TAKEN });
+    } catch (e) { out.unsure.push({ host: h, why: "it couldn't be looked up in DNS (" + ((e && (e.code || e.message)) || e) + ")" }); }
+  }
+  return out;
+}
+const takenText = (list) => "\n  - " + list.map(t => `${t.host} ${t.why}.`).join("\n  - ");
+const TAKEN_HINT = "Use another address, or free this one first in the Cloudflare dashboard: delete the record under DNS → Records, or remove it from the other Worker under its Settings → Domains & Routes. " +
+  "Then run this again. To replace it on purpose, add --skip-hostname-check.";
+
 // Reads the Cloudflare API with the deploy's own sign-in: CLOUDFLARE_API_TOKEN when set (a build or a
-// script), else the token `wrangler login` keeps on this computer. api(path) → the answer's `result`;
+// script), else the token `wrangler login` keeps on this computer. api(path, body) → the answer's `result` (a POST with a body);
 // it throws an Error with Cloudflare's own message when the call fails.
 export function createCloudflareApi({ run, env = process.env, fetchImpl = globalThis.fetch } = {}) {
   let token = null;
@@ -865,10 +959,11 @@ export function createCloudflareApi({ run, env = process.env, fetchImpl = global
     }
     return token;
   };
-  const api = async (path) => {
+  const api = async (path, send) => {
     const t = getToken();
     if (!t) throw new Error("not signed in to Cloudflare (run `npx wrangler login`, or set CLOUDFLARE_API_TOKEN)");
-    const res = await fetchImpl("https://api.cloudflare.com/client/v4" + path, { headers: { Authorization: "Bearer " + t } });
+    const res = await fetchImpl("https://api.cloudflare.com/client/v4" + path, send === undefined ? { headers: { Authorization: "Bearer " + t } }
+      : { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(send) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !body.success) throw new Error((body.errors || []).map(e => e.message).filter(Boolean).join("; ") || "HTTP " + res.status);
     return body.result;
@@ -901,7 +996,7 @@ export function parseSiteSetting(row) {
   const root = String((v && v.rootDomain) || "").trim().toLowerCase();
   return { rootDomain: validateDomain(root).value || "", adminSubdomain: label(v && v.adminSubdomain) || "admin", adminHostSeen: !!(v && v.adminHostSeen) };
 }
-export async function upgrade({ print, run, files, configPath = "wrangler.toml", ci = false, diagnose = false, api = null, check = false, skipHostnameCheck = false, noBackup = false }) {
+export async function upgrade({ print, run, files, configPath = "wrangler.toml", ci = false, diagnose = false, api = null, lookup = lookupHost, check = false, skipHostnameCheck = false, noBackup = false }) {
   const stop = (what, r, hint) => {
     const lines = (t) => String(t || "").split("\n").map(l => l.trimEnd()).filter(l => l.trim());
     const tail = r ? [...lines(r.stdout).slice(-4), ...lines(r.stderr).slice(-10)].join("\n") : "";
@@ -973,7 +1068,7 @@ export async function upgrade({ print, run, files, configPath = "wrangler.toml",
   // What the deploy would drop, checked with Cloudflare (a site installed from the command line: the
   // hostnames are in the file). Stops before anything is written or deployed.
   if (cfg.vars.ROOT_DOMAIN && !ci) {
-    if (skipHostnameCheck) print("   ⚠ Not checked with Cloudflare (--skip-hostname-check): a hostname the Worker has and the file doesn't list would be detached.");
+    if (skipHostnameCheck) print("   ⚠ Not checked with Cloudflare (--skip-hostname-check): a hostname the Worker has and the file doesn't list would be detached, and one in use elsewhere would be taken over.");
     else if (!api) { /* the caller didn't ask for it */ }
     else if (run.dryRun) print("   [dry run] would check with Cloudflare that the sign-in sees " + root + " and that no hostname the Worker has would be dropped");
     else {
@@ -991,6 +1086,12 @@ export async function upgrade({ print, run, files, configPath = "wrangler.toml",
       const attached = (domains || []).map(d => d && d.hostname).filter(Boolean);
       const problems = hostnameProblems({ cfg: readWranglerToml(next), want, adminHost: (cfg.vars.ADMIN_SUBDOMAIN || "admin") + "." + root, attached });
       if (problems.length) stop("Not deploying — these hostnames would be dropped:\n  - " + problems.join("\n  - "));
+      const has = new Set(attached.map(h => String(h).toLowerCase())), fresh = readWranglerToml(next).hosts.filter(h => !has.has(h.toLowerCase()));
+      if (fresh.length) {
+        const found = await takenHostnames({ api, lookup, worker: cfg.name, root, hosts: fresh });
+        if (found.taken.length) stop("Not deploying — these addresses are already in use:" + takenText(found.taken), null, TAKEN_HINT);
+        if (found.unsure.length) print("   ⚠ Not sure these are free: " + found.unsure.map(u => `${u.host} (${u.why})`).join("; ") + ". The deploy attaches them, replacing a DNS record they may have.");
+      }
       print(`   Checked with Cloudflare: the sign-in sees ${root}; the Worker has ${attached.length} Custom Domain${attached.length === 1 ? "" : "s"} and every hostname is kept.`);
     }
   }
@@ -1017,7 +1118,7 @@ export async function upgrade({ print, run, files, configPath = "wrangler.toml",
 }
 
 export function parseArgs(argv) {
-  const flags = { dryRun: false, skipDeploy: false, newPassphrase: false, help: false, printFreshSql: false, noBackup: false, config: "wrangler.toml" };
+  const flags = { dryRun: false, skipDeploy: false, newPassphrase: false, help: false, printFreshSql: false, noBackup: false, skipHostnameCheck: false, config: "wrangler.toml" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") flags.dryRun = true;
@@ -1026,6 +1127,7 @@ export function parseArgs(argv) {
     else if (a === "--help" || a === "-h") flags.help = true;
     else if (a === "--print-fresh-sql") flags.printFreshSql = true;
     else if (a === "--no-backup") flags.noBackup = true;
+    else if (a === "--skip-hostname-check") flags.skipHostnameCheck = true;
     else if (a === "--config") { flags.config = argv[++i]; if (!flags.config) throw new SetupError("--config needs a path"); }
     else throw new SetupError("Unknown option: " + a + " (try --help)");
   }
@@ -1092,6 +1194,7 @@ ONE REAL INSTALL SO FAR, THE SMALLEST ONE — try --dry-run first.
   --new-passphrase   replace the admin passphrase: gets a locked-out admin back in, and voids every user's password
   --no-backup        an existing database's new migrations go ahead without a restore point (a D1 Time
                      Travel bookmark); without it, one that can't be saved stops the run
+  --skip-hostname-check  don't check that the addresses are free: one already in use is taken over
   --print-fresh-sql  print the SQL that builds a NEW database (schema.sql plus the record that
                      every migration is already in it) and stop — for installing by hand
 `;
@@ -1105,7 +1208,7 @@ async function main() {
   const io = terminalIo();
   const run = createRunner({ dryRun: flags.dryRun, exec: realExec, print: io.print });
   try {
-    await setup({ io, run, files: realFiles, configPath: flags.config, flags });
+    await setup({ io, run, files: realFiles, configPath: flags.config, flags, addresses: { api: createCloudflareApi({ run, env: process.env }), lookup: lookupHost } });
   } catch (e) {
     if (!(e instanceof SetupError)) throw e;
     io.print(""); io.print("✗ Setup stopped: " + e.message);

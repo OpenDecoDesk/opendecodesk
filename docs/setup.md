@@ -101,8 +101,15 @@ expected, not confirmed):
 - *The bucket listing fails for another reason* (several Cloudflare accounts on one login, a
   token without R2 permission, no connection) — step 1 stops with "Could not list your R2
   buckets" and `wrangler`'s own lines above the hint.
-- *The admin hostname already has a DNS record* — step 9 fails; delete that record in the
-  dashboard (DNS) so Cloudflare can create its own, and run again.
+- *An address is already in use* (the admin's or a shop's name has a DNS record, or belongs to
+  another Worker) — setup stops before it makes anything and says which. Use another address, or
+  free that one in the dashboard and run again. `--skip-hostname-check` goes on and **replaces**
+  the record, so whatever answers there now stops. If Cloudflare can't be asked, the names are
+  looked up in DNS; when that can't tell, setup asks you.
+- *The account already has an OpenDecoDesk database* — setup asks whether that is the site you
+  are setting up. Yes goes on with its orders and users (a run that stopped part-way, or a lost
+  `wrangler.toml`). No stops with nothing changed: see
+  [A second site on the same account](#a-second-site-on-the-same-account).
 - *`wrangler` prints its answers differently from what the installer expects* — it will say it
   could not read the answer; do that step by hand (below) and run again. `npm ci` installs the
   `wrangler` version this project is tested with (pinned in `package.json`), and `npx wrangler` uses it;
@@ -115,7 +122,16 @@ expected, not confirmed):
 | `--dry-run` | Prints every command with secrets left out; calls nothing and changes no file. |
 | `--config <path>` | Use another `wrangler.toml`. |
 | `--skip-deploy` | Do everything except the deploy. Secrets are not stored. |
+| `--skip-hostname-check` | Don't check that the addresses are free. One already in use is taken over. |
 | `--new-passphrase` | Replace the admin passphrase even though one is set. This is how a locked-out admin gets back in; it voids every user's password. |
+
+### A second site on the same account
+
+Everything the installer makes is found again by its name, so two sites need two sets of names.
+Use a fresh copy of the repository for the second one, and before running setup there change these
+in its `wrangler.toml`: `name`, `database_name` and the three `bucket_name` lines (for example
+`opendecodesk-2`, `opendecodesk-2-db`, `opendecodesk-2-images`). With the same names, the second
+setup would go on with the first site's orders, users and files.
 
 ## Afterwards
 

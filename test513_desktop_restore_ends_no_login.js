@@ -23,8 +23,8 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   const main = read("desktop/main.js");
   const fnSrc = (name) => { const i = main.indexOf("async function " + name + "("), j = main.indexOf("\n}\n", i); if (i < 0 || j < 0) throw new Error("main.js has no " + name); return main.slice(i, j + 3); };
   const build = new Function("d",
-    "let { dialog, shell, restoreChecked, undoRestore, recoveryNeeded, recoveryKey, adoptSecrets, resetSignIn, noteRestored, log, stop, start, showPage, dataDir, crypt, win, server, session, askWhoIsSignedIn, autoSignIn, menuGateDecision } = d; let busy = false;\n" +
-    fnSrc("whileStopped") + fnSrc("menuActionMayRun") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
+    "let { dialog, shell, restoreChecked, undoRestore, recoveryNeeded, recoveryKey, adoptSecrets, resetSignIn, noteRestored, log, stop, start, showPage, dataDir, crypt, win, server, session, askWhoIsSignedIn, autoSignIn, setAutoSignIn, postToServer, menuGateDecision } = d; let busy = false;\n" +
+    fnSrc("whileStopped") + fnSrc("noLoginStillGood_") + fnSrc("menuActionMayRun") + fnSrc("restore") + fnSrc("resetSignInMenu") + fnSrc("openDataFolder") +
     "\nreturn { restore, resetSignInMenu, openDataFolder };");
 
   // The program on `data`, with the real restore, note, reset and No login required; the server says `state.who`
@@ -43,7 +43,8 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
       resetSignIn: (d, c) => { seen.resets++; server.resetSignIn(d, c); },
       log: () => {}, stop: async () => {}, start: async () => {}, showPage: () => {}, dataDir: data, crypt, win: {}, server: { url: "http://localhost:1/" },
       session: { defaultSession: { clearStorageData: async () => {} } },
-      askWhoIsSignedIn: async () => state.who, autoSignIn: server.autoSignIn, menuGateDecision,
+      askWhoIsSignedIn: async () => state.who, autoSignIn: server.autoSignIn, setAutoSignIn: server.setAutoSignIn, menuGateDecision,
+      postToServer: async (url, b) => { seen.tried = (seen.tried || 0) + 1; if (state.down) throw new Error("the server isn't running"); return url === "/api/admin-session" && b.key === state.changedFrom ? { status: 401, body: { status: "error" } } : { status: 200, body: { status: "ok" } }; },
     }) };
   };
   const cfgOf = (data) => JSON.parse(fs.readFileSync(path.join(data, "desktop.json"), "utf8"));
@@ -126,9 +127,34 @@ const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: tr
   server.noteRestored(d5, crypt);
   ok("with no kept password, the encrypted secrets aren't rewritten", cfgOf(d5).secretsProtected === before);
 
+  console.log("\n=== The password was changed since No login required was turned on ===");
+  const d6 = path.join(tmp, "changed"), off = () => server.autoSignIn(d6) === null && !("AUTO_SIGNIN_PASSWORD" in cfgOf(d6).secrets), again = () => { write(path.join(d6, "desktop.json"), JSON.stringify({ port: 1, secrets: SECRETS })); server.setAutoSignIn(d6, { email: "owner@example.test", password: "the old one" }); };
+  again();
+  p = program(d6, { who: null, backup: null, changedFrom: "the old one", down: true });
+  await p.openDataFolder();
+  ok("the server isn't running: the menu still works (Restore is for a program that won't start)", p.seen.opened === 1 && !off());
+  p = program(d6, { who: { status: 200, body: { status: "ok", user: { email: "Owner@example.test", role: "admin" } } }, backup: null, changedFrom: "the old one" });
+  await p.openDataFolder();
+  ok("that admin is signed in: nothing is tried, and it runs", p.seen.opened === 1 && !p.seen.tried);
+  p = program(d6, { who: null, backup: null, changedFrom: "the old one" });
+  await p.openDataFolder(); await p.resetSignInMenu();
+  ok("nobody is: the menu asks for an Admin, tried once, and No login required is off", p.seen.opened === 0 && p.seen.resets === 0 && p.seen.refused.length === 2 && p.seen.tried === 1 && off());
+  {
+    // Global settings → Require a password, by that admin (their own password already changed).
+    again();
+    const i = main.indexOf('ipcMain.handle("odd:clear-auto-sign-in"'), handler = main.slice(i, main.indexOf("\n});\n", i) + 5), posts = [];
+    const clear = (changed) => new Function("d", "let { isOurs, server, autoSignIn, setAutoSignIn, askWhoIsSignedIn, postToServer, session, dataDir, crypt, log } = d, handle; const ipcMain = { handle: (n, f) => { handle = f; } };\n" + fnSrc("noLoginStillGood_") + handler + "\nreturn handle;")({
+      isOurs: () => true, server: {}, autoSignIn: server.autoSignIn, setAutoSignIn: server.setAutoSignIn, askWhoIsSignedIn: async () => ({ status: 200, body: { user: { email: "owner@example.test", role: "admin" } } }),
+      postToServer: async (url, b) => { posts.push(url); return url === "/api/admin-session" && changed ? { status: 401 } : { status: 200, body: { status: "ok" } }; }, session: { defaultSession: { cookies: { get: async () => [] } } }, dataDir: d6, crypt: () => ({}), log: () => {} });
+    let r = await clear(true)({}, "a password typed here");
+    ok("Require a password turns it off, and says the password they changed to stays", r.ok && r.passwordKept === true && !r.signInAgain && off() && !posts.includes("/api/admin-password") && /the one you already changed to/.test(read("public/admin.js")));
+    again(); r = await clear(false)({}, "a password typed here");
+    ok("with the password unchanged it sets the new one, as before", r.ok && r.signInAgain === true && posts.includes("/api/admin-password") && off());
+  }
+
   console.log("\n=== The wiring ===");
   ok("Restore notes the restore with the keychain, so the kept password can go", /noteRestored\(dataDir, crypt\(\)\);/.test(fnSrc("restore")));
-  ok("the gate still asks server.js whether No login required is on", /const singleUser = !!autoSignIn\(dataDir, crypt\(\)\);/.test(fnSrc("menuActionMayRun")));
+  ok("the gate still asks server.js whether No login required is on", /const singleUser = await noLoginStillGood_\(\);/.test(fnSrc("menuActionMayRun")) && /const creds = autoSignIn\(dataDir, crypt\(\)\);/.test(fnSrc("noLoginStillGood_")));
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${passed} passed, ${failed} failed`);

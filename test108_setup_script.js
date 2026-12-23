@@ -275,7 +275,7 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     if (error) console.log(error);
     ok("it finishes and deploys", !error && result.ok && result.deployed === true && st.deployed === 1);
     const seq = st.calls.map(c => c.replace("npx wrangler ", "").replace(cfgPath, "CFG").replace(/--secrets-file \S+/, "--secrets-file TMP").replace(/--command .*/, "--command SQL").replace(/--file \S+/, "--file TMP"));
-    ok("the commands run in the right order: check (wrangler, sign-in, R2), database, buckets, migrations, the shops' hostnames, secrets, profile, deploy", seq.join(" | ") === ["--version", "whoami", "r2 bucket list", "d1 list --json", "d1 create opendecodesk-db",
+    ok("the commands run in the right order: check (wrangler, sign-in, R2), database, buckets, migrations, the shops' hostnames, secrets, profile, deploy", seq.join(" | ") === ["--version", "whoami", "r2 bucket list", "d1 list --json", "secret list --format json --config CFG", "d1 create opendecodesk-db",
       "r2 bucket create opendecodesk-images", "r2 bucket create opendecodesk-receipts", "r2 bucket create opendecodesk-designs",
       "d1 execute DB --remote --json --yes --config CFG --command SQL", "d1 execute DB --remote --yes --config CFG --file TMP", "d1 migrations apply DB --remote --config CFG",
       "d1 execute DB --remote --json --yes --config CFG --command SQL", "secret list --format json --config CFG",
@@ -514,10 +514,11 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
       /added to .*: club\.myshop\.com\. 3 hostnames in all/.test(u.text));
     ok("…it looked up the zone, then the Worker's Custom Domains, before deploying", cf.calls.join().includes("/zones?name=myshop.com,/accounts/acct1/workers/domains?service=opendecodesk"));
     // An address the Worker doesn't have yet may be somebody else's: a deploy from a script would take it without asking.
-    deploys = st.deployed; cf.dns = ["club.myshop.com"];
+    deploys = st.deployed; cf.records = ["club.myshop.com"];
     u = await up();
     ok("a new shop's address that already has a DNS record stops the deploy, naming it", u.error instanceof S.SetupError && /already in use/.test(u.error.message) && /club\.myshop\.com already has a DNS record/.test(u.error.message) && st.deployed === deploys);
-    cf.dns = []; cf.others = [{ hostname: "club.myshop.com", service: "my-website" }];
+    ok("…with the flag npm passes on, and where a shop's address is changed", /npm run deploy -- --skip-hostname-check/.test(u.error.hint || u.error.message) && /comes from its subdomain, under Shops/.test(u.error.hint || u.error.message));
+    cf.records = []; cf.others = [{ hostname: "club.myshop.com", service: "my-website" }];
     u = await up();
     ok("…and so does one that belongs to another Worker", u.error instanceof S.SetupError && /club\.myshop\.com belongs to another Worker on this account, "my-website"/.test(u.error.message) && st.deployed === deploys);
     cf.others = []; cf.domains = ["admin.myshop.com"]; cf.records = ["club.myshop.com"];
@@ -678,8 +679,11 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     x = await go({ answers: BASE, config: copy("jsonerr.toml"), state: cloud({ failOn: "d1 execute", failWith: { stderr: "",
       stdout: JSON.stringify({ error: { text: "A request to the Cloudflare API failed.", notes: [{ text: "Authentication error [code: 10000]" }], kind: "error", name: "APIError", code: 7500, accountTag: "abc" } }, null, 2) } }) });
     ok("an error wrangler reports on stdout, as its --json commands do, is shown with its reason", x.error instanceof S.SetupError && /A request to the Cloudflare API failed/.test(x.error.message) && /Authentication error \[code: 10000\]/.test(x.error.message));
+    x = await go({ answers: BASE, state: cloud({ buckets: ["opendecodesk-receipts"] }), config: copy("one0.toml") });
+    ok("file storage of this name but no database: another site's, perhaps, so it asks, and Enter stops with nothing made", x.error instanceof S.SetupError && x.io.asked.some(q => q.id === "sameSite") && /the file storage "opendecodesk-receipts"/.test(x.io.text()) &&
+      /change `name`, `database_name`/.test(x.error.hint || x.error.message) && !x.st.calls.some(c => /d1 create|bucket create|execute| deploy /.test(c)));
     const one = cloud({ buckets: ["opendecodesk-receipts"] });
-    x = await go({ answers: BASE, state: one, config: copy("one.toml") });
+    x = await go({ answers: { ...BASE, sameSite: "y" }, state: one, config: copy("one.toml") });
     ok("one bucket already there: exactly the two missing ones are created", !x.error && one.deployed === 1 && one.buckets.length === 3 && one.calls.filter(c => /bucket create/.test(c)).length === 2 && !one.calls.some(c => /bucket create opendecodesk-receipts/.test(c)));
     const late = cloud({ lateBucket: "opendecodesk-images" });
     x = await go({ answers: BASE, state: late, config: copy("late.toml") });
@@ -689,7 +693,7 @@ const UUID = [hex(8, "1a"), hex(4, "b"), hex(4, "c"), hex(4, "d"), hex(12, "e")]
     const pm = copy("c.toml");
     x = await go({ answers: BASE, state: cloud({ failOn: "d1 migrations" }), config: pm });
     ok("migrations fail: it stops, shows wrangler's error, and nothing after it runs — no secrets, no deploy", x.error instanceof S.SetupError && /migrations failed/.test(x.error.message) && /simulated failure/.test(x.error.message) &&
-      x.st.deployed === 0 && !x.st.calls.some(c => /deploy|secret list|INSERT INTO global_settings/.test(c)));
+      x.st.deployed === 0 && !x.st.calls.slice(x.st.calls.findIndex(c => /migrations apply/.test(c))).some(c => /deploy|secret list|INSERT INTO global_settings/.test(c)));
     ok("…it lists what was already done, and those steps are kept", x.error.done.length === 4 && /database/.test(x.error.done[1]) && /buckets/.test(x.error.done[2]) && S.readWranglerToml(fs.readFileSync(pm, "utf8")).databaseId === UUID);
     x.st.failOn = null;
     const resumed = await go({ answers: { ...BASE, rootDomain: "" }, state: x.st, config: pm });

@@ -122,7 +122,7 @@ expected, not confirmed):
 | `--dry-run` | Prints every command with secrets left out; calls nothing and changes no file. |
 | `--config <path>` | Use another `wrangler.toml`. |
 | `--skip-deploy` | Do everything except the deploy. Secrets are not stored. |
-| `--skip-hostname-check` | Don't check that the addresses are free. One already in use is taken over. |
+| `--skip-hostname-check` | Don't check the addresses with Cloudflare. One already in use is taken over, and one the Worker has that `wrangler.toml` doesn't list is dropped. |
 | `--new-passphrase` | Replace the admin passphrase even though one is set. This is how a locked-out admin gets back in; it voids every user's password. |
 
 ### A second site on the same account

@@ -396,6 +396,9 @@ it to sign in each time it opens. Neither the password nor the session reaches t
 - Other users still sign in with their own email and password. Signing out just signs you back in.
 - To require a password again, use **Global settings → Sign-in on this computer → Require a
   password** and choose the password you will sign in with from now on.
+- If you change that admin's password, the program can't sign in by itself any more: it asks for the
+  password, and so do the menu items below. **Require a password** then keeps the password you
+  changed to.
 - **Help → Locked out? Reset sign-in…** turns it off too.
 - **File → Restore a backup…** turns it off as well: the restored data has its own users, so an Admin
   of it signs in, and can turn No login required on again.

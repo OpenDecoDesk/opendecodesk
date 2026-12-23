@@ -327,12 +327,30 @@ ipcMain.handle("odd:recovery-answer", async (e, a) => {
   return null;
 });
 
+// "No login required" counts only while the kept password is still that admin's: changed since (on their account page), the
+// next start asks for a password, so the menu must too. Then it is turned off. A server that can't be asked (a program
+// that won't start is what Restore is for) leaves it on.
+async function noLoginStillGood_({ ask = true } = {}) {
+  const creds = autoSignIn(dataDir, crypt());
+  if (!creds) return false;
+  let r;
+  try {
+    const who = ask ? await askWhoIsSignedIn() : null;   // that admin is signed in in the window: nothing to try
+    if (who && who.status === 200 && who.body && who.body.user && String(who.body.user.email || "").toLowerCase() === creds.email) return true;
+    r = await postToServer("/api/admin-session", { email: creds.email, key: creds.password });
+  } catch (err) { return true; }
+  if (r.status !== 401) return true;
+  setAutoSignIn(dataDir, null, crypt());
+  log("No-login turned off: the kept password is no longer " + creds.email + "'s.");
+  return false;
+}
+
 // Back up, Restore, Reset sign-in and Open the data folder each reach past the program's roles (menu-gate.js): with
 // "No login required" on they just go on; otherwise only with an Admin signed in in the window. Says why when not.
 // True to go on.
 async function menuActionMayRun() {
   let answer = null;
-  const singleUser = !!autoSignIn(dataDir, crypt());
+  const singleUser = await noLoginStillGood_();
   if (!singleUser) {
     try { answer = await askWhoIsSignedIn(); }
     catch (err) { log("Couldn't check who is signed in: " + ((err && err.message) || err)); answer = { error: true }; }
@@ -574,6 +592,8 @@ ipcMain.handle("odd:clear-auto-sign-in", async (e, next) => {
   const me = who && who.status === 200 && who.body && who.body.user;
   if (!me || me.role !== "admin") return { ok: false, message: "Only an admin can change this." };
   if (String(me.email || "").toLowerCase() === creds.email) {
+    // Their password was changed since: it is off, and that password is the one to sign in with.
+    if (!(await noLoginStillGood_({ ask: false }))) return { ok: true, passwordKept: true };
     const pw = String(next || "");
     const cookies = await session.defaultSession.cookies.get({ domain: "localhost" });
     let r;

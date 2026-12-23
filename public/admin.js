@@ -14181,6 +14181,11 @@ async function drawDesktopSignInBox_(){
     try{ r = await window.oddDesktop.clearAutoSignIn(next); }catch(e){ r = null; }
     if(btn) btn.disabled = false;
     if(!r || !r.ok) return say((r && r.message) || "Couldn't turn it off.");
+    if(r.passwordKept){
+      showToast("A password is required again: the one you already changed to. The new one you typed here wasn't set.");
+      drawDesktopSignInBox_();
+      return;
+    }
     if(r.signInAgain){
       // The password changed, which signs this user out everywhere: sign in with the new one.
       adminSignOut();

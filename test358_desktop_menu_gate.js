@@ -55,7 +55,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
   ok("Restore notes the restore for the next start", restore.indexOf("restoreChecked(dataDir") > 0 && restore.indexOf("restoreChecked(dataDir") < restore.indexOf("noteRestored(dataDir, crypt())"));
   ok("no Touch ID anywhere in the program", !/TouchID|confirmWithTouchId|systemPreferences/.test(main));
   ok("who is signed in is asked of the server, as Global settings asks (a failure refuses), unless No login required is on",
-    /const d = menuGateDecision\(answer, \{ singleUser \}\);/.test(main) && /const singleUser = !!autoSignIn\(dataDir, crypt\(\)\);/.test(main) &&
+    /const d = menuGateDecision\(answer, \{ singleUser \}\);/.test(main) && /const singleUser = await noLoginStillGood_\(\);/.test(main) &&
     /answer = await askWhoIsSignedIn\(\);/.test(main) && /catch \(err\) \{[^}]*answer = \{ error: true \};/.test(main) &&
     /const answer = await askWhoIsSignedIn\(\);/.test(fn("signedInMayEditSettings")));
   ok("the installed program carries menu-gate.js", JSON.parse(read("desktop/package.json")).build.files.includes("menu-gate.js"));

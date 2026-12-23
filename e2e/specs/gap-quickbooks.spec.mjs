@@ -368,7 +368,7 @@ test("QuickBooks Online: the summary of two business days, and the files downloa
   expect(bank(`odd-qbo-payments-${cashSlug}-${range}.csv`)).toEqual([["05/10/2023", `Payment - order ${D.s1} - ${D.c1} - cash`, "40.00"]]);
   expect(bank(`odd-qbo-payments-${checkingSlug}-${range}.csv`)).toEqual([
     ["05/11/2023", `Payment - order ${D.s2} - ${D.c2} - check - ${CHECK_NO}`, "60.00"],
-    ["05/11/2023", `Refund - order ${D.s2} - ${D.c2} - check`, "-10.00"],
+    ["05/11/2023", `Refund - order ${D.s2} - put to Embroidery Sales - ${D.c2} - check`, "-10.00"],
     ["05/11/2023", `Payment - order ${D.s4} - ${D.c4} - check`, "20.00"],
   ]);
   const cat = "Supplies:Thread " + TAG;

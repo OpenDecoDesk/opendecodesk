@@ -16,11 +16,11 @@ const read = (f) => fs.readFileSync(__dirname + "/" + f, "utf8"), admin = read("
 
   console.log("=== Thread colours ===");
   const design = await db.saveDesign(d1, "club", { name: "Example mark" }), designId = Number((design && design.id) || design);
-  const bad = [{ needle: "<img src=x onerror=alert(1)>", threadId: 1 }, { needle: 1, threadId: "7" }, { needle: 2, threadId: "<b>x</b>", more: "<i>" }, { needle: 1.5, threadId: 1 }, { needle: 1000, threadId: 1 }, null, "x"];
-  const want = '[{"needle":1,"threadId":7},{"needle":2,"threadId":null}]';
+  const bad = [{ needle: "<img src=x onerror=alert(1)>", threadId: 1 }, { needle: 1, threadId: "7" }, { needle: 2, threadId: "<b>x</b>", more: "<i>" }, { needle: 1.5, threadId: 1 }, { needle: 1000, threadId: 1 }, null, 5, { more: "y" }, " Black ", { brand: "Example", code: 1801, name: "Red", needles: "<i>" }];
+  const want = '[{"needle":1,"threadId":7},{"needle":2,"threadId":null},"Black",{"brand":"Example","code":"1801","name":"Red"}]';
   let r = await act({ action: "saveDesignVersion", designId, machineFileKey: "designs/1/a.dst", machineFileName: "a.dst", threadColors: bad });
   const saved = () => d1.q("SELECT threadColorsJson t FROM design_versions ORDER BY id DESC LIMIT 1")[0].t;
-  ok("a design's file: only whole needle numbers and thread ids are kept", r.status === 200 && saved() === want, [r.body, saved()]);
+  ok("a design's file: only whole needle numbers, thread ids and colours given by name are kept", r.status === 200 && saved() === want, [r.body, saved()]);
   await act({ action: "updateDesignVersionColors", versionId: r.body.id, threadColors: [{ needle: 3, threadId: 4 }] });
   ok("…its colours corrected later", saved() === '[{"needle":3,"threadId":4}]', saved());
   await act({ action: "updateDesignVersionColors", versionId: r.body.id, threadColors: bad });

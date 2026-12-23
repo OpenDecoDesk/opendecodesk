@@ -558,6 +558,16 @@ DO NOT PROCESS OR SHIP", but a supplier's system may ignore both, so check with 
 cancelled…** records an order you cancelled with the supplier (it doesn't contact them): its lines that
 haven't shipped or arrived go back on Blanks to order, and its shipments stop being checked.
 
+**When the supplier gives no clear answer** (no reply, an error page, "already submitted"), the order is
+shown as not known, and its lines stay on Blanks to order. Look it up with the supplier first. If they
+have it, press **It went through**: the lines it covers are marked ordered. If they don't, send it again.
+Only a plain refusal from the supplier is shown as refused.
+
+**An order changed after its blanks were ordered or came in** goes back on Blanks to order for the
+difference only: raise a line from 3 to 5 and 2 are to buy. Pieces an edit frees stay with the order
+they are on, and cover the next line that needs them. An order already marked made that gets more
+pieces is no longer marked made; the pieces already made stay made.
+
 **Brand rules:** some brands may only be resold on the supplier's terms — most only decorated, and a
 large order (100 pieces of one style by default) only after the supplier approves the logo. Catalog →
 **Brand rules** (managers read it, admins change it) starts with the brands SanMar and S&S publish as

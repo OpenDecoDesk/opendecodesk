@@ -5918,7 +5918,7 @@ async function cancelLineItem(orgId, sheetRow, itemName, lineTotal){
   // ended asks to sign in and sends the same cancel again, and any other problem is shown in the window.
   let data = null;
   const ans = await confirmModal_({ title: "Cancel this item?", text: itemName + (lineTotal === "" || lineTotal == null ? "" : " (" + adminMoney_(lineTotal) + ")") + ". This can't be undone.",
-    reason: "optional", reasonLabel: "Reason (optional, e.g. “duplicate order — same as ORD-XXXXXXX”)", confirmLabel: "Cancel item", cancelLabel: "Keep it", danger: true,
+    reason: "optional", reasonLabel: adminDesktopNoEmail_() ? "Reason (optional, e.g. “duplicate order — same as ORD-XXXXXXX”)" : "Reason (optional): it goes in the email to the customer", confirmLabel: "Cancel item", cancelLabel: "Keep it", danger: true,
     when: { label: "When was it cancelled?" },
     submit: async (a) => {
       let r;
@@ -6435,7 +6435,7 @@ function orderActionList_(org, o, cellOnly){
       ? `<button class="admin-btn" ${dataAttrs} data-stage="blanksFromStock" data-need="orders.stepsEarly:edit" data-admin-action="setOrderStage_" title="An unpaid order holds no stock. This sets finished pieces or blanks aside for it now, before it's paid" style="margin-top:4px;">Set aside stock…</button>` : "";
     return list([A(can("orders.payments", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.payments:edit" data-admin-action="markOrderPaid">Mark as paid</button>` : `<span class="muted-cell" style="font-size:12px;">Unpaid</span>`, can("orders.payments", "edit") ? "payment" : "status"),
       A(podOnBtn, "payment"), A(acceptPoBtn, "payment"), A(termsBtn, "payment"), A(holdBtn, "steps", { cell: "menu" }), A(releaseBtn, "steps", { cell: "menu" }),
-      A(adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
+      A(adminDesktopNoEmail_() || o.voidedAt || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`, "documents"),
       ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
       A(can("orders.details", "edit") ? `<button class="admin-btn" ${dataAttrs} data-need="orders.details:edit" data-admin-action="editOrder" style="margin-top:4px;">Edit items</button>` : "", "order"),
       A(datesBtn, "order"), A(digitizingBtn, "order"), A(ticketBtn, "documents"), A(rushBtn, "payment"), A(dlBtn, "documents"), A(customerBtn, "order"), A(reorderBtn, "order"), A(paymentsBtn, "payment"), A(deleteBtn, "danger")]);
@@ -6457,7 +6457,7 @@ function orderActionList_(org, o, cellOnly){
         ${eligible.map(s => `<option value="${escapeHtml(s.stage)}">${escapeHtml(s.stage === "manufactured" && o.allFromStock ? "Pulled from stock" : s.stage === "delivered" && o.pickup ? "Picked up" : s.label.replace(/^Mark /, "").replace(/^ready/, "Ready"))}</option>`).join("")}
         ${waiting.map(s => `<option value="" disabled>${escapeHtml(s.label.replace(/^Mark /, ""))} — upload the order design first</option>`).join("")}
       </select>`;
-  const emailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`;
+  const emailBtn = adminDesktopNoEmail_() || o.voidedAt || !can("orders.invoices", "edit") || !can("orders.payments", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendEmail" style="margin-top:4px;">${resendLabel}</button>`;
   // The pickup email again (migrations/0123), once the pickup order is marked ready and until it's picked up.
   const pickupEmailBtn = adminDesktopNoEmail_() || !can("orders.invoices", "edit") || !o.readyForPickupAt || o.deliveredAt || o.voidedAt || o.isTest ? ""
     : `<button class="admin-btn" ${dataAttrs} data-need="orders.invoices:edit" data-admin-action="resendPickupEmail_" title="${o.readyEmailAt ? "Last sent " + escapeHtml(adminDate_(o.readyEmailAt)) : "Not sent yet"}" style="margin-top:4px;">Send the pickup email again</button>`;
@@ -33568,7 +33568,7 @@ async function renderRunOrder(app, opts){
               const st = readiness[i];
               // A hooping that mixes thread weights needs different needle sizes on different needles: say which.
               const sz = needleRec.sizes.length > 1 && needleRec.perColor[i] && needleRec.perColor[i].size ? ` <span style="color:#666;">· ${escapeHtml(needleRec.perColor[i].size)} needle</span>` : "";
-              return `<div style="font-size:12px;"><span style="color:var(--ink-soft);">${tc.needle}.</span> ${threadSwatch_(tc.threadId)}${escapeHtml(threadLabel_(tc.threadId))}${sz} ${needleBadge_(st)}</div>`;
+              return `<div style="font-size:12px;"><span style="color:var(--ink-soft);">${Number(tc.needle) || ""}.</span> ${threadSwatch_(tc.threadId)}${escapeHtml(threadLabel_(tc.threadId))}${sz} ${needleBadge_(st)}</div>`;
             }).join("")}
           </div>
         </div>` : ""}

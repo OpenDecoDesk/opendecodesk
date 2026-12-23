@@ -982,7 +982,7 @@ function salesTaxInput_(b, country) {
     for (const x of b.states) {
       const st = String((x && x.state) || "").trim().toUpperCase(), p = Number(x && x.ratePercent);
       if (!/^[A-Z]{2}$/.test(st)) return { error: "Each other state needs its 2-letter state code." };
-      if (x.ratePercent === "" || x.ratePercent == null || !Number.isFinite(p) || p < 0 || p > 15) return { error: `${st}'s tax rate must be between 0% and 15%.` };
+      if (!rateTyped_(x && x.ratePercent) || !Number.isFinite(p) || p < 0 || p > 15) return { error: `${st}'s tax rate must be between 0% and 15%.` };
       states.push({ state: st, rateBps: Math.round(p * 100) });
     }
   }
@@ -3834,6 +3834,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", resent: "readyForPickup", readyEmailAt: (after && after.readyEmailAt) || "" });
     }
 
+    if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided, so no email about it goes out." }, 409);
     let resent;
     if (order.paid) {
       const sent = await sendPaymentConfirmedEmail(env, order, order.paidAt || new Date().toISOString());

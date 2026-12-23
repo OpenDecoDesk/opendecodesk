@@ -7837,6 +7837,11 @@ export async function listDesignVersions(db, designId) {
   return results.map(parseDesignVersion_);
 }
 
+// A design's colours as they are saved: [{ needle: 1–999, threadId }], numbers only (Run order prints them).
+const threadColorsJson_ = (list) => JSON.stringify((Array.isArray(list) ? list : []).slice(0, 999)
+  .map(tc => ({ needle: Number(tc && tc.needle), threadId: Number(tc && tc.threadId) || null }))
+  .filter(tc => Number.isInteger(tc.needle) && tc.needle >= 1 && tc.needle <= 999));
+
 export async function addDesignVersion(db, designId, fields) {
   const now = new Date().toISOString();
   const r = await db.prepare(
@@ -7844,7 +7849,7 @@ export async function addDesignVersion(db, designId, fields) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(Number(designId), String(fields.designFileKey || ""), String(fields.designFileName || "").slice(0, 200),
     String(fields.designFileExt || "").slice(0, 10), String(fields.machineFileKey || ""), String(fields.machineFileName || "").slice(0, 200),
-    String(fields.machineFileExt || "").slice(0, 10), JSON.stringify(fields.threadColors || []),
+    String(fields.machineFileExt || "").slice(0, 10), threadColorsJson_(fields.threadColors),
     String(fields.notes || "").slice(0, 2000), fields.uploadedAt || now, now).run();
   const id = Number(r.meta && r.meta.last_row_id) || 0;
   await setStitchCount_(db, "design_versions", id, fields.stitchCount);
@@ -7855,7 +7860,7 @@ export async function addDesignVersion(db, designId, fields) {
 // version; the files and everything else stay untouched).
 export async function updateDesignVersionThreads(db, versionId, threadColors) {
   await db.prepare("UPDATE design_versions SET threadColorsJson=? WHERE id=?")
-    .bind(JSON.stringify(threadColors || []), Number(versionId)).run();
+    .bind(threadColorsJson_(threadColors), Number(versionId)).run();
 }
 
 function parseOrderItemFile_(r) {
@@ -7907,7 +7912,7 @@ export async function addOrderItemDesign(db, itemId, fields) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${location ? ", ?" : ""})`
   ).bind(Number(itemId), String(fields.designFileKey || ""), String(fields.designFileName || "").slice(0, 200),
     String(fields.designFileExt || "").slice(0, 10), String(fields.machineFileKey || ""), String(fields.machineFileName || "").slice(0, 200),
-    String(fields.machineFileExt || "").slice(0, 10), JSON.stringify(fields.threadColors || []),
+    String(fields.machineFileExt || "").slice(0, 10), threadColorsJson_(fields.threadColors),
     String(fields.notes || "").slice(0, 2000), now, now, ...(location ? [location] : [])).run();
   const id = Number(r.meta && r.meta.last_row_id) || 0;
   await setStitchCount_(db, "order_item_designs", id, fields.stitchCount);

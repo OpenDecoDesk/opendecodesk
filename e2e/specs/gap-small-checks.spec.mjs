@@ -144,7 +144,7 @@ test("Accountant export: Inventory by group has a Transfer sheets row, and the s
   // What the server sends for the year: one row per inventory group.
   const { inventoryGroups } = await api("getAccountantExport", { dateFrom: year + "-01-01", dateTo: year + "-12-31" });
   const groups = inventoryGroups.map(g => g.group);
-  expect(groups).toEqual(["Blanks for sale", "Blanks for testing / shop use", "Finished stock", "Transfer sheets"]);
+  expect(groups).toEqual(["Blanks for sale", "Blanks for testing / shop use", "Finished stock", "Transfer sheets", "Used on orders not sold yet"]);
 
   await freshAdmin(page, "books");
   await page.getByRole("button", { name: String(year), exact: true }).click();

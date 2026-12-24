@@ -251,10 +251,13 @@ function qboExpenseItems_(cx) {
   }
   return items;
 }
+// The fee a deposit took: Venmo's and cash's. A card processor's (Stripe) has its own line with the payment, so a payout
+// matched to its orders doesn't count it a second time.
+const depositFee_ = (cx, x) => /^(venmo|cash)$/.test(cx.bankType(x.fromAccountId) || "") || x.fromAccountId == null ? int_(x.feeCents) : 0;
 function qboDepositItems_(cx) {
   return (cx.d.deposits || []).map(x => ({
     account: cx.bankName(x.accountId) || "No account", date: x.date, cents: int_(x.amountCents),
-    description: ["Deposit", x.feeCents ? "fees " + qbAmount_(x.feeCents) + " (" + cx.s.accounts.cardFees + ")" : "",
+    description: ["Deposit", depositFee_(cx, x) ? "fees " + qbAmount_(depositFee_(cx, x)) + " (" + cx.s.accounts.cardFees + ")" : "",
       (x.paymentIds || []).length ? (x.paymentIds.length + " payment" + (x.paymentIds.length === 1 ? "" : "s")) : "", clean_(x.memo || x.note)].filter(Boolean).join(SEP_),
   }));
 }
@@ -434,7 +437,7 @@ function iifExpenses_(cx) {
 function iifDeposits_(cx) {
   const A = cx.s.accounts, list = [];
   for (const x of cx.d.deposits || []) {
-    const amt = int_(x.amountCents), fee = int_(x.feeCents);
+    const amt = int_(x.amountCents), fee = depositFee_(cx, x);
     if (!amt && !fee) continue;
     const n = (x.paymentIds || []).length;
     list.push({ type: "DEPOSIT", date: x.date, docnum: "DEP" + x.id,

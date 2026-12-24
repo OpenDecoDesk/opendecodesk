@@ -131,7 +131,10 @@
   function stylesOntoTags(html) {
     const none = { html, moved: 0, left: 0 };
     if (!/<style[\s>]/i.test(html) || typeof CSSStyleSheet !== "function" || !CSSStyleSheet.prototype.replaceSync) return none;
-    const doc = new DOMParser().parseFromString(html, "text/html"), found = new Map();
+    // Outlook's <![if …]> … <![endif]> would come out of the page as plain comments: written the other way, which stays.
+    // And what is no whole page goes in a body, or a comment at its beginning would land outside it.
+    const whole = /<body[\s>]/i.test(html), asked = html.replace(/<!\[if ([^\]]*)\]>/gi, "<!--[if $1]><!-->").replace(/<!\[endif\]>/gi, "<!--<![endif]-->");
+    const doc = new DOMParser().parseFromString(whole ? asked : "<body>" + asked, "text/html"), found = new Map();
     let moved = 0, left = 0, order = 0;
     const parts = (s, by) => { const out = [""]; let deep = 0, quote = ""; for (const c of String(s)) {
       if (quote) { if (c === quote) quote = ""; } else if (c === '"' || c === "'") quote = c; else if (c === "(" || c === "[") deep++; else if (c === ")" || c === "]") deep--;
@@ -140,16 +143,19 @@
     for (const tag of [...doc.querySelectorAll("style")]) {
       const media = (tag.getAttribute("media") || "").trim().toLowerCase(), sheet = new CSSStyleSheet();
       try { sheet.replaceSync(tag.textContent.replace(/^\s*<!--|-->\s*$/g, "")); } catch (e) { tag.remove(); left++; continue; }
-      const rules = [...sheet.cssRules];
+      // (@media all and @media screen are for everyone: their rules count like the others.)
+      const flat = (list) => [...list].flatMap(r => r.media && r.cssRules && /^(all|screen)?$/i.test(r.media.mediaText.trim()) ? flat(r.cssRules) : [r]), rules = flat(sheet.cssRules);
       if (media && media !== "all" && media !== "screen") { left += rules.length; tag.remove(); continue; }
       for (const rule of rules) {
         if (!rule.selectorText || !rule.style) { left++; continue; }
+        left += rule.cssRules ? rule.cssRules.length : 0;   // rules inside this one
         let hit = false;
         for (const sel of parts(rule.selectorText, ",")) {
           if (/:/.test(sel.replace(/\[[^\]]*\]/g, ""))) { left++; continue; }
           const bare = sel.replace(/\[[^\]]*\]/g, " [ "), n = (re) => (bare.match(re) || []).length;
           const weight = n(/#/g) * 1e4 + (n(/\./g) + n(/\[/g)) * 100 + n(/(^|[\s>+~])[a-z]/gi);
           let els = []; try { els = [...doc.querySelectorAll(sel)]; } catch (e) { left++; continue; }
+          if (order + els.length > 1e6) return { ...none, tooMany: true };   // the page would stand still for many seconds
           for (const el of els) { if (!found.has(el)) found.set(el, []); found.get(el).push({ weight, order: order++, css: rule.style.cssText }); hit = true; }
         }
         if (hit) moved++;
@@ -159,14 +165,16 @@
     for (const [el, list] of found) {
       const now = new Map(), last = [], put = (k, v) => { now.delete(k); now.set(k, v); };
       for (const r of list.sort((a, b) => a.weight - b.weight || a.order - b.order)) for (const [k, v] of decls(r.css)) /!\s*important$/i.test(v) ? last.push([k, v]) : put(k, v);
-      for (const [k, v] of decls(el.getAttribute("style") || "")) put(k, v);
+      const own = decls(el.getAttribute("style") || ""), strong = ([, v]) => /!\s*important$/i.test(v);
+      for (const [k, v] of own) if (!strong([k, v])) put(k, v);
       for (const [k, v] of last) put(k, v.replace(/\s*!\s*important$/i, ""));
+      for (const [k, v] of own) if (strong([k, v])) put(k, v);
       el.setAttribute("style", [...now].map(([k, v]) => k + ": " + v).join("; "));
     }
     // An email goes inside another page's body, so what is on this one's (or on html) goes on a box around everything in it.
     const base = [doc.documentElement, doc.body].filter(el => found.has(el)).map(el => el.getAttribute("style")).join("; ");
     if (base) { const box = doc.createElement("div"); box.setAttribute("style", base); box.append(...doc.body.childNodes); doc.body.append(box); if (found.has(doc.body)) doc.body.removeAttribute("style"); }
-    return { html: /<body[\s>]/i.test(html) ? doc.body.outerHTML : doc.body.innerHTML, moved, left };
+    return { html: whole ? doc.body.outerHTML : doc.body.innerHTML, moved, left };
   }
 
   // ---- One campaign ---------------------------------------------------------------------------------------------
@@ -517,8 +525,11 @@
           <div class="cust-dialog-actions">${raw ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpBackBlocks">Back to blocks (start over from the theme)</button>` : ""}
           <button type="button" class="admin-btn" id="cmpUseHtml">${raw ? "Update" : "Use this HTML"}</button></div></div>`;
         cv.querySelector("#cmpUseHtml").onclick = async () => {
-          const styled = stylesOntoTags(cv.querySelector("#cmpHtml").value), v = styled.html, max = R().RAW_MAX;
-          if (v.length > max) { showToast(`This HTML is too long (${v.length.toLocaleString("en-US")} characters; at most ${max.toLocaleString("en-US")}), so it wasn't used.`, true); return; }
+          const pasted = cv.querySelector("#cmpHtml").value, max = R().RAW_MAX, many = (n) => n.toLocaleString("en-US");
+          if (pasted.length > max) { showToast(`This HTML is too long (${many(pasted.length)} characters; at most ${many(max)}), so it wasn't used.`, true); return; }
+          const styled = stylesOntoTags(pasted), v = styled.html;
+          if (styled.tooMany) { showToast("The <style> block in this HTML has too many rules to put on its tags, so it wasn't used. Take out the ones this email doesn't need.", true); return; }
+          if (v.length > max) { showToast(`With the styles of its <style> block put on the tags, this HTML is ${many(v.length)} characters; at most ${many(max)} fit, so it wasn't used. Shorten the <style> block, or put styles only on the tags that need them.`, true); return; }
           if (!raw && !(await askConfirm_("Edit this email as HTML from now on? The blocks are put away; “Back to blocks” starts again from the theme.", { confirmLabel: "Use this HTML" }))) return;
           remember(); c.design = { html: v }; changed(); drawDesign();
           showToast("HTML saved." + (styled.moved ? " The styles in its <style> block are now on the tags themselves." : "")

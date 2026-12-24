@@ -117,7 +117,7 @@ import {
   getLatestVerificationsByOrg,
   updateOrderShipping,
   addOrderPayment, getOrderPaymentById, setOrderDiscount, setOrderLargeDiscount, orderLargeOrderCentsNow,
-  setLabelRefunded, labelOnStatement, labelMonth, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
+  setLabelRefunded, labelOnStatement, labelMonth, sameBlankJustAdded, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
   voidFinishedGoodsMovement, getFinishedGoodsValuation, getFinishedGoodsValuations, WRITEOFF_REASONS,
   updateOrderPlacedAt, setOrderDueDate, setOrderDueDates,
   insertAuditLog, insertAuditLogs, getAuditLog,
@@ -7746,7 +7746,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       let copied;
       try { copied = await copyProductsFromOrg(env.DB, from, to, clean, { copyImages: body.copyImages === true }); }
-      catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
+      catch (e) {
+        if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400);
+        if (/UNIQUE constraint/i.test(String(e && e.message))) return jsonResponse({ status: "error", message: "These products were just copied, or one with the same product ID was just made. Refresh the page to see them." }, 409);
+        throw e;
+      }
       auditEach_(copied.map(c => ({ orgId: to, orderId: null, action: "product.copied",
         detail: { productId: c.productId, fromOrg: from, fromProductId: c.fromProductId, copyImages: body.copyImages === true, notes: c.notes } })));
       return jsonResponse({ status: "ok", copied });
@@ -8309,7 +8313,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (!o.paid && !net30Cleared(o)) return jsonResponse({ status: "error", message: "The order isn't paid yet — the files go out once it is." }, 400);
         if (!o.contact || !o.contact.includes("@")) return jsonResponse({ status: "error", message: "No email address on this order." }, 400);
         const d = await deliverOrderDownloads(env, orderId, { resend: true, origin: new URL(request.url).origin });
-        if (d.status !== "emailed") return jsonResponse({ status: "error", message: d.status === "none" ? "No files to send on this order." : "The email couldn't be sent — see Communications." }, 400);
+        if (d.status !== "emailed") return jsonResponse({ status: "error", message: d.status === "none" ? "No files to send on this order." : d.status === "busy" ? "This order's downloads email is being sent right now. Try again in a minute." : "The email couldn't be sent — see Communications." }, 400);
         sent = { attached: d.attached || 0, tooBig: !!d.tooBig };
         audit({ orgId: o.orgId, orderId, action: "order.downloads_resent", detail: sent });
       }
@@ -8997,8 +9001,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!took) return jsonResponse({ status: "error", message: NEW_BLANKS_BUSY_ }, 409);
       let result;
       try {
-        const twin = await env.DB.prepare("SELECT id FROM blanks WHERE name = ? AND sku = ? AND brand = ? AND createdAt > ? LIMIT 1")
-          .bind(String(body.name || "").slice(0, 200), String(body.sku || "").slice(0, 100), String(body.brand || "").slice(0, 100), new Date(Date.now() - 20000).toISOString()).first();
+        const twin = await sameBlankJustAdded(env.DB, body, Array.isArray(body.sizes) ? body.sizes : []);
         if (twin) return jsonResponse({ status: "error", message: `“${String(body.name || "").slice(0, 200)}” was added a moment ago. Refresh the page to see it, or change the name or style number if this is a different one.` }, 409);
         result = await createBlank(env.DB, body, Array.isArray(body.sizes) ? body.sizes : [], { actor: adminActor(request) });
       } finally { await giveBackWork(env.DB, took); }
@@ -12456,6 +12459,15 @@ async function handleOrdersPost_(context, listBefore = null) {
   // token), so the customer sees the confirmation and card step for THAT order and no second one is made. Asked
   // before anything else is re-checked (stock now held by the first try, a quote since expired…), and again if the
   // insert below meets the id. Anything else under that id is refused (409).
+  // Shop news and discounts (migrations/0117): the box at checkout, sent only when it was shown. A failure here never
+  // fails the order; it is tried twice.
+  const saveNewsChoice_ = async () => {
+    if (typeof body.marketingOptIn !== "boolean" || !featureOn("emailCampaigns") || typeof setMarketingChoice !== "function") return;
+    for (let i = 0; i < 2; i++) {
+      try { await setMarketingChoice(env.DB, contact, body.marketingOptIn, "checkout", undefined, { leftOn: body.marketingLeft === true ? orderId : "" }); return; }
+      catch (e) { if (i) console.error("Saving the marketing choice failed for", orderId, e); }
+    }
+  };
   const answerRepeatOrder = async () => {
     // (Can't tell — the database unreadable: carry on; the insert's own UNIQUE check still catches a repeat.)
     let prior = null;
@@ -12468,6 +12480,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const same = !prior.voidedAt && prior.orgId === orgId && norm(prior.customerName) === norm(customerName) && norm(prior.contact) === norm(contact)
       && lines(prior.items) === lines(items) && Date.now() - Date.parse(prior.placedAt) < 24 * 3600e3;
     if (!same) return jsonResponse({ status: "error", message: "This order has already been received." }, 409);
+    await saveNewsChoice_();   // the first try may have been cut off before it
     const checkoutToken = await signOrderToken(env, orderId);
     // A code used on it: the same discount, total and what's still owed the first answer gave.
     const withCode = prior.discountCode ? { discount: prior.discountAmount, discountCode: prior.discountCode, discountCodes: prior.discountCodes || [], total: prior.effectiveTotal, owed: prior.balanceDue } : {};
@@ -12842,12 +12855,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     throw e;
   }
 
-  // Shop news and discounts (migrations/0117): the box at checkout, sent only when it was shown. A failure here
-  // never fails the order.
-  if (typeof body.marketingOptIn === "boolean" && featureOn("emailCampaigns") && typeof setMarketingChoice === "function") {
-    try { await setMarketingChoice(env.DB, contact, body.marketingOptIn, "checkout", undefined, { leftOn: body.marketingLeft === true ? orderId : "" }); }
-    catch (e) { console.error("Saving the marketing choice failed for", orderId, e); }
-  }
+  await saveNewsChoice_();
 
   // The saved order, for the card results, the emails and the Net 30 link: read once, after the cards are spent.
   let saved_ = null;

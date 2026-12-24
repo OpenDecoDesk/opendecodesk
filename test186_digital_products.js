@@ -203,7 +203,7 @@ function fakeR2() {
   console.log("\n=== Card payments and the code paths ===");
   const co = read("functions/api/checkout.js"), wh = read("functions/api/stripe-webhook.js");
   ok("a card payment for an order with downloads returns to its download page", /orderDigitalLines\(env\.DB, orderId\)\)\.length\) downloadUrl = await downloadLink/.test(co) && /const successUrl = downloadUrl \? downloadUrl/.test(co));
-  ok("the Stripe webhook delivers the downloads once the payment is recorded (after responding)", /if\(inserted && typeof deliverOrderDownloads === "function"\)/.test(wh) && /context\.waitUntil\(deliver\)/.test(wh));
+  ok("the Stripe webhook delivers the downloads once the payment is recorded (after responding)", /if\(typeof deliverOrderDownloads === "function"\)/.test(wh) && /context\.waitUntil\(deliver\)/.test(wh));
   ok("voiding an order revokes its downloads", /await revokeOrderDownloads\(env\.DB, orderId\)/.test(read("functions/api/orders.js")));
   ok("a mixed cart's parcel leaves the downloads out", /const parcelItems = items\.filter\(it => !it\.digital\)/.test(read("functions/api/shipping.js")));
   ok("the desktop version has no digital products (no storefront)", /"storefront", "digital"/.test(read("functions/_lib/hostConfig.js")));

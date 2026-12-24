@@ -2194,7 +2194,21 @@ export async function revokeOrderDownloads(db, orderId, { now = new Date() } = {
   return (r && r.meta && r.meta.changes) || 0;
 }
 export async function setDownloadsEmailedAt(db, orderId, at) {
-  await db.prepare("UPDATE orders SET downloadsEmailedAt = ? WHERE orderId = ?").bind(at, orderId).run().catch(() => {});
+  for (let i = 0; i < 2; i++) {
+    try { await db.prepare("UPDATE orders SET downloadsEmailedAt = ? WHERE orderId = ?").bind(at, orderId).run(); return true; }
+    catch (e) { if (i) console.error("Couldn't note that the downloads were emailed for", orderId, e); }
+  }
+  return false;
+}
+// Paid orders of the last days with files to download and no email about them yet (the send failed, or was cut off):
+// [{ orderId, settings: each file product's own delivery settings }], the oldest first.
+export async function getDownloadsNotEmailed(db, { days = 7, limit = 50 } = {}) {
+  const { results } = await db.prepare(`SELECT o.orderId, p.digitalDeliveryJson FROM orders o JOIN order_items oi ON oi.orderId = o.orderId JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
+    WHERE o.placedAt >= ? AND o.paid = 1 AND o.voidedAt IS NULL AND o.isTest = 0 AND o.downloadsEmailedAt IS NULL AND o.contact LIKE '%@%' AND oi.cancelDate IS NULL AND p.digital = 1
+    ORDER BY o.placedAt, oi.id LIMIT ?`).bind(new Date(Date.now() - days * 86400000).toISOString(), limit).all();
+  const by = new Map();
+  for (const r of results) (by.get(r.orderId) || by.set(r.orderId, []).get(r.orderId)).push(cleanDigitalDelivery_(tryParse_(r.digitalDeliveryJson, {}) || {}, true));
+  return [...by].map(([orderId, settings]) => ({ orderId, settings }));
 }
 export async function getDownloadsEmailedAt(db, orderId) {
   const r = await db.prepare("SELECT downloadsEmailedAt FROM orders WHERE orderId = ?").bind(orderId).first().catch(() => null);
@@ -7604,6 +7618,18 @@ export async function setBlankPriceReminderSent(db, at = new Date().toISOString(
     .bind(JSON.stringify({ sentAt: at })).run();
 }
 
+// The same blank made a moment ago, by a second press or another person: everything that tells two blanks apart is the
+// same (capitals and spaces aside), and it is still in use. null when there is none.
+export async function sameBlankJustAdded(db, fields, sizes, seconds = 20) {
+  const say = (x) => String(x == null ? "" : x).trim().replace(/\s+/g, " ").toLowerCase(), what = (f) => ["name", "productType", "vendor", "brand", "sku"].map(k => say(f[k])).join("\u0001");
+  if (!say(fields.name)) return null;
+  const { results } = await db.prepare("SELECT id, name, productType, vendor, brand, sku FROM blanks WHERE createdAt > ? AND archivedAt IS NULL ORDER BY id DESC LIMIT 200").bind(new Date(Date.now() - seconds * 1000).toISOString()).all();
+  const twins = results.filter(r => what(r) === what({ ...fields, vendor: String(fields.vendor || "").slice(0, 100), brand: String(fields.brand || "").slice(0, 100), sku: String(fields.sku || "").slice(0, 100), name: String(fields.name || "").slice(0, 200) }));
+  if (!twins.length) return null;
+  const rows = (await db.prepare("SELECT blankId, color, size FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(twins.map(t => Number(t.id)))).all()).results;
+  const mine = [...new Set(normalizeBlankColors_(fields, sizes).flatMap(c => c.sizes.map(z => say(c.color) + "\u0001" + say(z.size))))].sort().join("\u0002");
+  return twins.find(t => [...new Set(rows.filter(r => Number(r.blankId) === Number(t.id)).map(r => say(r.color) + "\u0001" + say(r.size)))].sort().join("\u0002") === mine) || null;
+}
 export async function createBlank(db, fields, sizes, opts = {}) {
   const now = new Date().toISOString();
   const colors = normalizeBlankColors_(fields, sizes);
@@ -9679,7 +9705,8 @@ async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, re
       .bind(draw.date, toCents(draw.amount), draw.accountId ? Number(draw.accountId) : null, draw.note || "", now, now, own, ...g.binds));
   }
   if (lineId) for (const [src, t, live] of [["blanks", table, "kind = 'purchase' AND voidedAt IS NULL"], ["expense", "expenses", "deletedAt IS NULL"], ["owner", "owner_transactions", "deletedAt IS NULL"]])
-    stmts.push(db.prepare(`INSERT OR IGNORE INTO statement_matches (lineId, src, srcId, matchedAt, auto) SELECT ?, '${src}', id, ?, 0 FROM ${t} WHERE receiptGroup = ? AND ${live}`).bind(Number(lineId), now, own));
+    stmts.push(db.prepare(`INSERT OR IGNORE INTO statement_matches (lineId, src, srcId, matchedAt, auto) SELECT ?1, '${src}', id, ?2, 0 FROM ${t} WHERE receiptGroup = ?3 AND ${live}
+        AND NOT EXISTS (SELECT 1 FROM statement_matches WHERE lineId = ?1 AND matchedAt <> ?2)`).bind(Number(lineId), now, own));
   if (!stmts.length) return { rows: [], written: 0, expenseId: 0, drawId: 0, refused: false };
   const res = await db.batch(stmts);
   const rows = stock.map((s, i) => { const isNew = tookRow_(res[i * 2]); return { ...s, isNew, id: isNew ? Number(res[i * 2].meta.last_row_id) || 0 : 0 }; });
@@ -13206,13 +13233,15 @@ async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
   const { results: bought } = await db.prepare(
     "SELECT blankId, color, size, vendorRef, createdAt, SUM(qtyDelta) AS n FROM inventory_movements WHERE kind='purchase' AND voidedAt IS NULL AND createdAt >= ? GROUP BY blankId, color, size, vendorRef, createdAt").bind(since).all();
   const keyOf = (l) => [Number(l.blankId), l.color || "", l.size || ""].join("\u0001"), buys = new Map();
-  for (const r of bought) { const k = keyOf(r); if (!buys.has(k)) buys.set(k, []); buys.get(k).push({ at: String(r.createdAt), ref: String(r.vendorRef || "").trim(), n: Number(r.n) || 0 }); }
+  for (const r of bought) { const k = keyOf(r); if (!buys.has(k)) buys.set(k, []); buys.get(k).push({ at: String(r.createdAt), ref: String(r.vendorRef || "").trim().toLowerCase(), n: Number(r.n) || 0 }); }
   orders.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  for (const own of [true, false]) for (const o of orders) for (const l of o.lines) {
-    if (!l || !l.blankId || (!own && String(o.at) < recent)) continue;
+  // First the deliveries with an order's own number — the last 45 days' orders before the older ones, in case a number
+  // was used again — then the others.
+  for (const [own, old] of [[true, false], [true, true], [false, false]]) for (const o of orders) for (const l of o.lines) {
+    if (!l || !l.blankId || (String(o.at) < recent) !== old) continue;
     l.in = l.in || 0;
     for (const b of buys.get(keyOf(l)) || []) {
-      if (b.n <= 0 || b.at <= String(o.at) || (own && (!b.ref || b.ref !== String(o.po).trim()))) continue;
+      if (b.n <= 0 || b.at <= String(o.at) || (own && (!b.ref || b.ref !== String(o.po).trim().toLowerCase()))) continue;
       const take = Math.min(b.n, l.bought - l.in);
       if (take > 0) { l.in += take; b.n -= take; }
       if (take > 0 || !l.bought) l.any = true;   // (an old order that didn't keep how many: any purchase is its delivery)
@@ -16849,8 +16878,9 @@ export async function setOrderPaid(db, orderId, _paidAt, note) {
   return settleOrderBalance(db, orderId, note || "Marked paid");
 }
 
+// Only while a refund stands in the books: one that failed this very moment has just taken the mark off.
 export async function setOrderRefunded(db, orderId, refundedAt) {
-  await db.prepare("UPDATE orders SET refundedAt=? WHERE orderId=?")
+  await db.prepare("UPDATE orders SET refundedAt=? WHERE orderId=? AND EXISTS (SELECT 1 FROM order_payments p WHERE p.orderId = orders.orderId AND p.kind = 'refund' AND p.voidedAt IS NULL)")
     .bind(refundedAt || new Date().toISOString(), orderId).run();
 }
 
@@ -19398,9 +19428,9 @@ export async function setLabelRefunded(db, { orderId, labelId, refunded }) {
   const row = await db.prepare("SELECT * FROM shipping_labels WHERE id = ? AND orderId = ?").bind(Number(labelId), String(orderId)).first();
   if (!row) return null;
   // A number typed on other orders too (one box for several): there is no such box any more.
-  const others = refunded && row.trackingNumber ? (await db.prepare("SELECT orderId FROM orders WHERE trackingNumber = ? AND orderId <> ? AND deliveredAt IS NULL ORDER BY orderId LIMIT 50").bind(row.trackingNumber, String(orderId)).all()).results.map(r => r.orderId) : [];
+  const others = refunded && row.trackingNumber ? (await db.prepare("SELECT orderId FROM orders WHERE trackingNumber = ? AND orderId <> ? AND deliveredAt IS NULL AND voidedAt IS NULL AND isTest = 0 ORDER BY orderId LIMIT 50").bind(row.trackingNumber, String(orderId)).all()).results.map(r => r.orderId) : [];
   const res = await db.batch(refunded ? [
-    db.prepare("UPDATE shipping_labels SET voidedAt = ? WHERE id = ? AND voidedAt IS NULL").bind(new Date().toISOString(), Number(row.id)),
+    db.prepare("UPDATE shipping_labels SET voidedAt = ? WHERE id = ? AND voidedAt IS NULL AND NOT EXISTS (SELECT 1 FROM statement_matches WHERE src = 'postage' AND srcId = shipping_labels.id)").bind(new Date().toISOString(), Number(row.id)),
     db.prepare(`UPDATE orders SET trackingNumber = COALESCE((SELECT l.trackingNumber FROM shipping_labels l WHERE l.orderId = orders.orderId AND l.voidedAt IS NULL AND l.trackingNumber <> '' ORDER BY l.id DESC LIMIT 1), '')
       WHERE orderId = ? AND trackingNumber = ? AND trackingNumber <> '' AND changes() > 0`).bind(String(orderId), row.trackingNumber || ""),
   ] : [
@@ -20964,9 +20994,9 @@ export async function autoMatchStatement(db, accountId, month) {
       // orders.js statementLine:), and every item of the match still free.
       stmts.push(db.prepare(`INSERT OR IGNORE INTO statement_matches (lineId, src, srcId, matchedAt, auto) SELECT ?1, ?2, ?3, ?4, 1
         WHERE EXISTS (SELECT 1 FROM statement_lines WHERE id = ?1 AND ignoredAt IS NULL) AND NOT EXISTS (SELECT 1 FROM statement_matches WHERE lineId = ?1 AND matchedAt <> ?4)
-          AND NOT EXISTS (SELECT 1 FROM global_settings WHERE key = 'working:statementLine:' || ?1 AND value >= ?5)
+          AND NOT EXISTS (SELECT 1 FROM global_settings WHERE key = ?7 AND value >= ?5)
           AND NOT EXISTS (SELECT 1 FROM statement_matches m JOIN json_each(?6) k ON m.src = json_extract(k.value, '$[0]') AND m.srcId = json_extract(k.value, '$[1]') WHERE m.lineId <> ?1)`)
-        .bind(l.id, src, Number(id), now, busySince, JSON.stringify(best.keys.map(x => { const [s, n] = x.split(":"); return [s, Number(n)]; }))));
+        .bind(l.id, src, Number(id), now, busySince, JSON.stringify(best.keys.map(x => { const [s, n] = x.split(":"); return [s, Number(n)]; })), "working:statementLine:" + l.id));   // (the key whole: D1 binds a number as 5.0)
       lineOf.push(l.id);
     }
   }
@@ -20982,6 +21012,7 @@ export async function getStatementLine(db, id) {
 export async function matchStatementLine(db, lineId, keys) {
   const line = await getStatementLine(db, lineId);
   if (!line) return { error: "That statement line wasn't found." };
+  if (line.ignoredAt) return { error: "This line is set to be ignored. Stop ignoring it first, then match it." };
   const taken = await matchedKeys_(db, line.accountId);
   const moves = await listMoneyMoves(db, line.accountId, "0000-01-01", "9999-12-31", { keys });   // only the chosen ones, not the whole history
   const byKey = new Map(moves.map(m => [m.key, m]));
@@ -21133,6 +21164,7 @@ export const SYSTEM_ISSUE_LABELS = {
   campaign_failed: "Email campaigns that need a look",
   webhook_failed: "Stripe webhook updates that failed (Stripe retries these)",
   payment_needs_review: "Card payments that need a look — more than the order owed, or on a voided order (refund in Stripe if needed)",
+  downloads_email_failed: "Downloads emails that never went out and couldn't be sent by the daily run either (it tries again the next day; or use Resend on the order)",
   digest_failed: "Daily roll-ups that did not complete (the scheduled run tries again the next hour, up to 3 times a day)",
   recurring_expense_skipped: "Recurring expenses that couldn't be recorded (fix the rule on Expenses — it's recorded once fixed)",
   cleanup_failed: "Daily clean-ups that did not complete (old log entries stay until one does)",
@@ -21151,6 +21183,15 @@ export async function recordSystemIssue(db, kind, sample) {
     await db.prepare("INSERT INTO system_issues (kind, n, sample, at) VALUES (?, 1, ?, ?)")
       .bind(String(kind || "").slice(0, 60), sample ? String(sample).slice(0, 200) : "", new Date().toISOString()).run();
   } catch (e) { console.error("Could not record system issue", kind, e); }
+}
+// One that is told once: `key` is remembered together with it, so neither is written without the other. Throws when the
+// database can't be written, for the caller to try again. True when it was told now.
+export async function recordIssueOnce(db, key, kind, sample) {
+  const at = new Date().toISOString();
+  const res = await db.batch([
+    db.prepare("INSERT INTO system_issues (kind, n, sample, at) SELECT ?, 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM global_settings WHERE key = ?)").bind(String(kind).slice(0, 60), String(sample || "").slice(0, 200), at, key),
+    db.prepare("INSERT OR IGNORE INTO global_settings (key, value) VALUES (?, ?)").bind(key, at)]);
+  return tookRow_(res[0]);
 }
 export async function getSystemIssues(db) {
   const { results } = await db.prepare(`SELECT kind, SUM(n) AS count, MIN(at) AS first, MAX(at) AS last, MAX(id) AS upToId

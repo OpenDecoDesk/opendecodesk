@@ -1041,7 +1041,7 @@ async function adminRoute() {
   }
   // A new shop is made with the New shop setup wizard; the old form's address leads there.
   // Every step of the wizard saves, so a role that only reads shops isn't shown it (the server refuses it too).
-  if (/^(catalog\/new-org$|wizard\/|setup\/)/.test(raw) && !adminCan_("catalog.shops", "edit")) { renderRoleOff_(app, raw); return; }
+  if (/^(catalog\/new-org$|(wizard|setup)(\/|$))/.test(raw) && !adminCan_("catalog.shops", "edit")) { renderRoleOff_(app, raw); return; }
   if (raw === "catalog/new-org" || raw === "wizard/new") { await renderShopWizard(app, null); return; }
   const wizardMatch = raw.match(/^wizard\/([^/]+)(\/products)?$/);
   if (wizardMatch) { const id = routeId_(wizardMatch[1]); if (id) await renderShopWizard(app, id, { products: !!wizardMatch[2] }); else renderAdminOrgList(app); return; }
@@ -4836,14 +4836,16 @@ async function showVendorLog_(conn){
     });
   };
   const load = async (append) => {
+    const late = askedLater_("vendorLog");
     try {
       const r = await hoopApi_({ action: "listVendorApiLog", connectionId: conn.id, errorsOnly: $("vlErrors").checked, logAction: $("vlAction").value, beforeId: append && entries.length ? entries[entries.length - 1].id : null });
+      if (late()) return;
       entries = append ? entries.concat(r.entries) : r.entries; more = r.more;
       const sel = $("vlAction"), was = sel.value;
       sel.innerHTML = `<option value="">Every action</option>` + (r.actions || []).map(a => `<option value="${escapeHtml(a.action)}">${escapeHtml(a.action)} (${a.count})</option>`).join("");
       sel.value = was;
       drawList();
-    } catch (e) { $("vlList").innerHTML = `<div class="admin-empty" style="padding:12px;">${escapeHtml(e.message || "Couldn't load the log.")}</div>`; }
+    } catch (e) { if (!late()) $("vlList").innerHTML = `<div class="admin-empty" style="padding:12px;">${escapeHtml(e.message || "Couldn't load the log.")}</div>`; }
   };
   const pane = (title, text, name) => `<div style="flex:1;min-width:300px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;"><strong style="font-size:13px;">${title}</strong>
@@ -6171,7 +6173,10 @@ async function showOrderTerms_(orgId, orderId){
   if($("#n30Accept")) $("#n30Accept").onclick = async () => {
     const b = $("#n30Accept"); b.disabled = true;
     try { await hoopApi_({ action: "acceptOrderPo", orderId, org: orgId, seenPo: o.poNumber || "" }); done(net30PoText_(o.poNumber) + " accepted: order " + orderId + " is cleared for work."); }
-    catch(e){ $("#n30Err").textContent = e.message || "Couldn't accept the PO."; b.disabled = false; }
+    catch(e){
+      $("#n30Err").textContent = e.message || "Couldn't accept the PO."; b.disabled = false;
+      refreshOrderRows_(orgId, [orderId]);   // refused because the customer changed it: the row has the new one when this is opened again
+    }
   };
   $("#n30Form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -15259,7 +15264,7 @@ function setupStatusHtml_(items){
         <div class="admin-note" style="margin-bottom:10px;">${need
           ? `<strong>${need} thing${need === 1 ? "" : "s"} still need${need === 1 ? "s" : ""} setting up.</strong> ${adminDesktop_() ? "Each is on this page." : "Things set on the server (keys, buckets, the domain) are changed with <code>npm run setup</code> or in the Cloudflare dashboard — see docs/configuration.md; the rest are on this page."}`
           : adminDesktop_() ? "Everything is set up." : "Everything this site needs is set up. Optional services that aren't in use are listed as off."} Only whether each thing is set is shown here — never a key or password.</div>
-        <div id="gSetupStatus" role="status" data-need="${need}" style="border:1px solid var(--line, #ddd);border-radius:6px;margin-bottom:26px;">${sorted.map(i => { const [sym, word, color] = mark(i); return `
+        <div id="gSetupStatus" role="status" data-to-do="${need}" style="border:1px solid var(--line, #ddd);border-radius:6px;margin-bottom:26px;">${sorted.map(i => { const [sym, word, color] = mark(i); return `
           <div class="setup-row" data-key="${escapeHtml(i.key)}" data-ready="${i.ready ? "1" : "0"}" data-level="${escapeHtml(i.level)}" style="display:flex;gap:10px;padding:8px 10px;border-top:1px solid var(--line, #eee);align-items:flex-start;">
             <span aria-hidden="true" style="color:${color};font-weight:700;width:14px;text-align:center;">${sym}</span>
             <div style="flex:1;min-width:0;"><strong>${escapeHtml(i.label)}</strong> <span style="color:${color};font-size:12px;font-weight:600;">${word}</span>
@@ -16180,7 +16185,7 @@ async function loadRoles_(){
   const panel = document.getElementById("adminPanel");
   if(!panel) return;
   const data = await usersCall_({action: "listRoles"});
-  if(!panel.isConnected) return;   // another page meanwhile
+  if(!panel.isConnected || _usersTab !== "roles") return;   // another page, or the other tab, meanwhile
   if(!data){ panel.innerHTML = usersTabsHtml_() + `<div class="admin-empty">Couldn't load roles.</div>`; return; }
   _rolesData = data;
   const keep = _roleDraft && (data.roles || []).find(r => r.key === _roleDraft.key);
@@ -16475,11 +16480,13 @@ async function renderEditOrgForm(app, orgId){
   let org = (window._adminOrgRegistry || []).find(o => o.orgId === orgId);
   if(!org){
     // Registry not loaded yet (e.g. a stale/direct call) — fetch fresh.
-    const list = renderAdminOrgList(app), at = location.hash;
+    const list = renderAdminOrgList(app);
+    adminSetHash("catalog/orgs/" + encodeURIComponent(orgId) + "/edit");   // this page's own address already: asking for the list then goes there
+    const at = location.hash;
     await list;
     if (location.hash !== at) return;   // left for another page while it loaded
     org = (window._adminOrgRegistry || []).find(o => o.orgId === orgId);
-    if(!org) return;
+    if(!org){ adminSetHash("catalog"); return; }
   }
   renderOrgForm(app, org);
 }
@@ -18130,11 +18137,13 @@ function renderCreateProductForm(app, orgId){
 async function renderEditProductForm(app, orgId, productId){
   let product = ((window._adminProductRegistry || {})[orgId] || []).find(p => p.productId === productId);
   if(!product){
-    const list = renderProductList(app, orgId), at = location.hash;
+    const list = renderProductList(app, orgId);
+    adminSetHash("catalog/orgs/" + encodeURIComponent(orgId) + "/products/" + encodeURIComponent(productId) + "/edit");   // as renderEditOrgForm
+    const at = location.hash;
     await list;
     if (location.hash !== at) return;   // left for another page while it loaded
     product = ((window._adminProductRegistry || {})[orgId] || []).find(p => p.productId === productId);
-    if(!product) return;
+    if(!product){ adminSetHash("catalog/orgs/" + encodeURIComponent(orgId) + "/products"); return; }
   }
   renderProductForm(app, orgId, product);
 }
@@ -20656,6 +20665,7 @@ async function renderRevenueReport(app) {
     const dateTo   = document.getElementById("revTo")?.value;
     if (!dateFrom || !dateTo) return;
 
+    const late = askedLater_("revenue");
     try {
       const r = await fetch("/api/orders", {
         method: "POST", headers: {"Content-Type":"application/json"},
@@ -20663,12 +20673,14 @@ async function renderRevenueReport(app) {
           basis: (document.getElementById("revBasis") || {}).value || "accrual" }),
       });
       const d = await r.json();
+      if (late()) return;
       if (!r.ok || d.status === "error") {
         resultsEl.innerHTML = `<div style="color:#b03a2e;font-size:14px;padding:20px 0;">${escapeHtml((d && d.message) || "Error loading report.")}</div>`;
         return;
       }
       resultsEl.innerHTML = d.basis === "cash" ? renderCashTable(d) : renderTable(d);
     } catch (err) {
+      if (late()) return;
       resultsEl.innerHTML = `<div style="color:#b03a2e;font-size:14px;padding:20px 0;">Network error.</div>`;
     }
   }
@@ -21085,11 +21097,13 @@ async function renderSalesTaxReport(app) {
     el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
     if (!adminKey) adminKey = (await adminLogin()) || "";
     if (!adminKey) return;
-    try{
+    const late = askedLater_("salesTax");
+    try {
       const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({ action: "getSalesTaxReport", key: adminKey,
           dateFrom: document.getElementById("taxFrom").value, dateTo: document.getElementById("taxTo").value }) });
       const d = await r.json();
+      if (late()) return;
       if(!r.ok || d.status === "error"){
         el.innerHTML = `<div style="color:#b03a2e;font-size:14px;padding:20px 0;">${escapeHtml((d && d.message) || "Error loading report.")}</div>`;
         return;
@@ -21209,6 +21223,7 @@ async function renderSalesTaxReport(app) {
           ["taxableSales", "Taxable sales"], ["taxCollected", "Tax collected"], ["taxRefunded", "Tax refunded"], ["useTax", "Use tax"], ["totalDue", "Total due"]]);
       }));
     }catch(e){
+      if (late()) return;
       el.innerHTML = `<div style="color:#b03a2e;font-size:14px;padding:20px 0;">Network error.</div>`;
     }
   }
@@ -21318,6 +21333,10 @@ function oneAtATime_(fn){
     try { return await fn.apply(this, args); } finally { on = false; }
   };
 }
+// Of two questions of one kind the newest counts: askedLater_("report") before asking, and the function it answers with
+// says, once the answer is in, whether another was asked since (the month was changed again): then this one isn't drawn.
+const asked_ = {};
+function askedLater_(kind){ const n = asked_[kind] = (asked_[kind] || 0) + 1; return () => asked_[kind] !== n; }
 const MODAL_SEL_ = ".admin-modal, .admin-pass-overlay";
 // What opened a window may be gone when it closes: an order's menu shuts as its item is chosen, and an order's row is
 // drawn again once it is saved. openerAgain_ remembers which order it was for and what it did, and finds the same button
@@ -22767,6 +22786,7 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, cancel, onDo
   body.querySelector("#piCancel").onclick = cancel || close;   // asks first once the preview was changed
   const aiBtn = body.querySelector("#piAi");
   if (aiBtn) aiBtn.onclick = () => readWithAi(parsed, "");
+  const made = new Map();   // the blanks made by a press that failed further on: the next press goes on with them
   body.querySelector("#piNext").onclick = async () => {
     const err = body.querySelector("#piErr"); err.textContent = "";
     const ticked = matched.filter((g, i) => body.querySelector(`.pi-on[data-i="${i}"]`).checked);
@@ -22777,12 +22797,12 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, cancel, onDo
     try {
       const groups = [];
       for (const { g, blankSel, type } of chosen) {
-        let blankId = blankSel === "__new__" ? null : Number(blankSel);
+        let blankId = blankSel === "__new__" ? made.get(g) || null : Number(blankSel);
         if (!blankId) {
           const f = blankFieldsFromParsedGroup_(g);
           const r = await mnApi_({ action: "createBlank", ...f, productType: type, vendor: body.querySelector("#piVendor").value.trim(), sku: g.sku,
             sizes: g.lines.map(l => ({ size: l.size, purchasePrice: l.qty ? l.unitCost : 0, quantity: 0 })) });
-          blankId = r.id;
+          blankId = r.id; made.set(g, blankId);
           groups.push({ blankId, lines: g.lines.map(l => ({ color: f.color || "", size: l.size, qty: l.qty, total: l.lineTotal })) });
           continue;
         }
@@ -23200,18 +23220,20 @@ async function renderBlanksToOrder(app){
   // An order placed or recorded: the restock edits were for it.
   const afterOrder = () => { view.restockEdits = {}; return load(); };
   const load = async () => {
+    const late = askedLater_("blanksToOrder");
     body.innerHTML = `<div class="admin-summary">Loading&hellip;</div>`;
     try {
       const [r, sup] = await Promise.all([
         hoopApi_({ action: "getBlanksToOrder", includeUnpaid: view.includeUnpaid }),
         adminCan_("inventory.supplierOrders", "read") ? hoopApi_({ action: "listSupplierOrders" }).catch(() => null) : Promise.resolve(null),
       ]);
+      if (late()) return;
       report = r; supplier = sup && Array.isArray(sup.orders) ? sup : null;
       const pick = document.getElementById("btoStartVendor");
       if (pick) { const was = pick.value; pick.innerHTML = `<option value="">Start an order for…</option>` + (r.vendors || []).map(v => `<option value="${escapeHtml(v.vendor)}">${escapeHtml(v.vendor)}${v.freeShipping ? " — free " + escapeHtml(freeShipText_(v.freeShipping)) : ""}</option>`).join(""); pick.value = was; }
       draw();
     }
-    catch (e) { body.innerHTML = `<div class="admin-empty">${escapeHtml(e.message || "Couldn't load the report.")}</div>`; }
+    catch (e) { if (!late()) body.innerHTML = `<div class="admin-empty">${escapeHtml(e.message || "Couldn't load the report.")}</div>`; }
   };
   document.getElementById("btoStock").onchange = (e) => { view.useStock = e.target.checked; draw(); };
   document.getElementById("btoUnpaid").onchange = (e) => { view.includeUnpaid = e.target.checked; load(); };
@@ -24256,10 +24278,12 @@ async function renderInventoryReport(app){
     else el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
     if (!adminKey) adminKey = (await adminLogin()) || "";
     if (!adminKey) return;
+    const late = askedLater_("inventoryReport");
     try {
       const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({ action: "getInventoryReport", key: adminKey, dateFrom: document.getElementById("cogsFrom").value, dateTo: document.getElementById("cogsTo").value }) });
       const d = await r.json();
+      if (late()) return;
       if (!r.ok || d.status === "error") { el.innerHTML = `<div style="color:#b03a2e;padding:20px 0;">${escapeHtml((d && d.message) || "Error loading report.")}</div>`; return; }
       const t = d.totals, g = d.groups || null, rf = d.rollForward || null;
       // Three inventory groups (migrations/0060): blanks for sale, blanks for testing / shop use, and
@@ -24339,8 +24363,8 @@ async function renderInventoryReport(app){
           <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Transfer</th><th class="admin-th admin-th-r">On hand</th><th class="admin-th admin-th-r">Avg cost</th><th class="admin-th admin-th-r">Value</th></tr></thead>
           <tbody>${d.transfers.ending.rows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name)}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="4" style="${td}text-align:left;color:var(--ink-soft);">No transfer stock.</td></tr>`}</tbody>
         </table></div>` : ""}`;
-    } catch (e) { el.innerHTML = `<div style="color:#b03a2e;padding:20px 0;">Network error.</div>`; }
-    finally { el.style.opacity = ""; }
+    } catch (e) { if (!late()) el.innerHTML = `<div style="color:#b03a2e;padding:20px 0;">Network error.</div>`; }
+    finally { if (!late()) el.style.opacity = ""; }
   }
   document.getElementById("cogsFilters").addEventListener("submit", (e) => { e.preventDefault(); load(); });
   document.getElementById("cogsCatchUp").addEventListener("click", () => showBlankCatchUp_(load));
@@ -24416,10 +24440,13 @@ async function mnLoad_(skip){
   const el = document.getElementById("mnBody");
   const yr = document.getElementById("mnYear").value;
   let acc, d;
+  const late = askedLater_("money");
   try {
     acc = await loadAccounts_(true);
     d = await mnApi_({ action: "listMoney", dateFrom: `${yr}-01-01`, dateTo: `${yr}-12-31` });
+    if (late()) return;
   } catch (e) {
+    if (late()) return;
     const old = el.querySelector("#mnErr");   // drawn before: what is on the page, and typed on it, stays
     if (old) old.textContent = "Couldn't load the page again: " + e.message; else el.textContent = e.message;
     return;
@@ -25108,8 +25135,9 @@ async function avSearch_(again){
   if (!q.dateFrom || !q.dateTo || q.dateFrom > q.dateTo) { showToast("Choose a start date on or before the end date.", true); return; }
   const keepScroll = again ? list.scrollTop : 0;
   let d;
-  try { d = await mnApi_(Object.assign({ action: "getAccountRegister" }, q)); }
-  catch (e) { list.innerHTML = `<div style="padding:14px;color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
+  const late = askedLater_("register");
+  try { d = await mnApi_(Object.assign({ action: "getAccountRegister" }, q)); if (late()) return; }
+  catch (e) { if (late()) return; list.innerHTML = `<div style="padding:14px;color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
   av.last = q;
   document.getElementById("avHint").textContent = "";
   const fmt = adminMoney_;
@@ -25189,8 +25217,13 @@ async function rcLoad_(data){
   const el = document.getElementById("rcBody");
   const accountId = Number(document.getElementById("rcAccount").value), month = document.getElementById("rcMonth").value;
   if (!accountId || !month) return;
-  let d = data;
-  if (!d) { try { d = await mnApi_({ action: "getReconciliation", accountId, month }); } catch (e) { el.textContent = e.message; return; } }
+  const late = askedLater_("reconcile");
+  // An answer that came with something done (a match, a new entry) is for the account and month it was done on.
+  let d = data && Number(data.account && data.account.id) === accountId && (!data.month || data.month === month) ? data : null;
+  if (!d) {
+    try { d = await mnApi_({ action: "getReconciliation", accountId, month }); } catch (e) { if (!late()) el.textContent = e.message; return; }
+    if (late()) return;
+  }
   const fmt = adminMoney_;
   const isCard = d.account.type === "credit_card";
   const inp = "font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
@@ -26152,8 +26185,9 @@ async function expLoad_(){
   const to = m ? `${y}-${m}-${String(new Date(Number(y), Number(m), 0).getDate()).padStart(2, "0")}` : `${y}-12-31`;
   const listEl = document.getElementById("expList"), sumEl = document.getElementById("expSummary");
   let d;
-  try { d = await expApi_({ action: "listExpenses", dateFrom: from, dateTo: to }); }
-  catch (e) { listEl.textContent = e.message; return; }
+  const late = askedLater_("expenses");
+  try { d = await expApi_({ action: "listExpenses", dateFrom: from, dateTo: to }); if (late()) return; }
+  catch (e) { if (late()) return; listEl.textContent = e.message; return; }
   _exp.list = d.expenses;
   if (Array.isArray(d.recurring)) { _exp.recurring = d.recurring; expDrawRecurring_(); }
   const s = d.summary;
@@ -27599,9 +27633,11 @@ async function renderAuditLog(app) {
     const last = auditShown[auditShown.length - 1];
     const params = { ...auditParams, key: adminKey, ...(more && last ? { before: { createdAt: last.createdAt, id: last.id } } : {}) };
 
+    const late = askedLater_("audit");
     try {
       const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(params) });
       const d = await r.json();
+      if (late()) return;
       if (!r.ok || d.status === "error") {
         const msg = escapeHtml((d && d.message) || "Error loading audit log.");
         if (more) { const f = document.getElementById("auditFooter"); if (f) f.innerHTML = `<span style="color:#b03a2e;">${msg}</span>`; }
@@ -27640,6 +27676,7 @@ async function renderAuditLog(app) {
       `;
       auditFooter_(!!d.more);
     } catch (err) {
+      if (late()) return;
       if (more) { const f = document.getElementById("auditFooter"); if (f) f.innerHTML = `<span style="color:#b03a2e;">Network error.</span>`; }
       else resultsEl.innerHTML = `<div style="color:#b03a2e;font-size:14px;padding:20px 0;">Network error.</div>`;
     }
@@ -30953,9 +30990,11 @@ async function renderRunReport(app){
   async function load(){
     const el = document.getElementById("rrResults");
     el.innerHTML = `<div style="color:var(--ink-soft);font-size:14px;padding:20px 0;">Loading…</div>`;
+    const late = askedLater_("runReport");
     try {
       const range = { from: document.getElementById("rrFrom").value, to: document.getElementById("rrTo").value };
       const r = await runOrderApi_({ action: "getRunReportByDesign", ...range });
+      if (late()) return;
       const rep = r.report || { designs: [], detail: [] };
       if (!rep.designs.length && !rep.detail.length) { el.innerHTML = `<div style="color:var(--ink-soft);padding:20px 0;">No runs in this range.</div>`; return; }
       // Issues noted when each run was finished (migrations/0046): a column per kind, per design and per machine.
@@ -31001,7 +31040,7 @@ async function renderRunReport(app){
         </table></div>` : `<div id="rrOtherNotes" style="color:var(--ink-soft);font-size:13px;">No “Other” details were entered in this range.</div>`);
       el.innerHTML = designBlocks + detail + other;
       logFooter(rep.detail, !!rep.detailMore, range, kinds);
-    } catch (e) { el.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; }
+    } catch (e) { if (!late()) el.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; }
   }
   document.getElementById("rrFilters").onsubmit = (e) => { e.preventDefault(); load(); };
   await load();
@@ -32243,8 +32282,9 @@ async function loadDesignDetail_(designId){
   if (!el) return;
   el.innerHTML = "Loading&hellip;";
   let data;
-  try { data = await designApi_({ action: "getDesign", id: designId }); }
-  catch (e) { el.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
+  const late = askedLater_("designDetail");
+  try { data = await designApi_({ action: "getDesign", id: designId }); if (late()) return; }
+  catch (e) { if (late()) return; el.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
   const { orgId, orgName, hoops, threads } = window._dsgCtx;
   const design = data.design, versions = data.versions || [];
   // Keep the page's design list in step with what was just loaded — the Edit button opens the form
@@ -33232,8 +33272,9 @@ async function renderMaintenance(app, machineIdStr){
     // The dates are days on the business's calendar; the server stores UTC times, so send the exact instants.
     const fromDay = document.getElementById("mntFrom").value, toDay = document.getElementById("mntTo").value;
     const fromAt = localDayStartIso_(fromDay), toAt = localDayEndIso_(toDay);
-    try { d = await machineApi_({ action: "getMaintenanceLog", machineId: sel.value ? Number(sel.value) : null, from: fromAt, to: toAt }); }
-    catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
+    const late = askedLater_("maintenanceLog");
+    try { d = await machineApi_({ action: "getMaintenanceLog", machineId: sel.value ? Number(sel.value) : null, from: fromAt, to: toAt }); if (late()) return; }
+    catch (e) { if (late()) return; body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
     const day = (iso) => adminDate_(iso);
     // Runs summed per machine per day; readings listed one by one.
     const usage = new Map();
@@ -35372,8 +35413,11 @@ function showEditOrderModal(order, products, ctx){
           diffEl.style.color = "#dc2626";
         } else {
           // Money goes back only when more has come in than the order now costs; until then there is less to pay.
-          const back = order.balanceDue == null ? -diff : -(Number(order.balanceDue) + diff);
-          diffEl.textContent = adminMoney_(-diff) + " less" + (back < 0.005 ? "" : Math.abs(back + diff) < 0.005 ? ": credit due" : ": " + adminMoney_(back) + " credit due") + (taxOnTop ? " (and its sales tax)" : "");
+          // With tax on top the lines' tax goes with them, at the rate the order's own lines have.
+          const goods = (order.items || []).filter(it => !it.cancelDate), sumOf = (k) => goods.reduce((t, it) => t + (Number(it[k]) || 0), 0);
+          const all = diff * (taxOnTop && sumOf("lineTotal") > 0 ? 1 + sumOf("tax") / sumOf("lineTotal") : 1);
+          const back = order.balanceDue == null ? -all : -(Number(order.balanceDue) + all);
+          diffEl.textContent = adminMoney_(-diff) + " less" + (back < 0.005 ? "" : Math.abs(back + all) < 0.01 ? ": credit due" : ": " + (taxOnTop ? "about " : "") + adminMoney_(back) + " credit due") + (taxOnTop ? " (and its sales tax)" : "");
           diffEl.style.color = "#15803d";
         }
       }

@@ -101,6 +101,7 @@ const FAULT = "Line 1: unit price 4.25 does not match $1,234.50 on PO 1002 (serv
   w.eval(`const escapeHtml = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"), adminDateTime_ = (x) => x, adminMoney_ = (n) => "$" + Number(n).toFixed(2), showToast = () => {}, vendorFileName_ = (n) => n;
     const inventoryModal_ = (t, html) => { const ov = document.createElement("div"); ov.innerHTML = html; document.body.replaceChildren(ov); return { ov, close: () => ov.remove() }; };
     ${cut("const vendorXmlPretty_", "async function renderVendorIntegrations(")} window.log = showVendorLog_;
+    ${cut("function oneAtATime_(", "// What opened a window may be gone")}
     ${cut("function showVendorTest_(", "// Which of your blanks this vendor supplies")} window.test = showVendorTest_;`);
   const until = async (fn) => { for (let i = 0; i < 200 && !fn(); i++) await new Promise(res => setTimeout(res, 5)); return fn(); };
   for (const [who, sees] of [["looks", false], ["costs", true]]) {

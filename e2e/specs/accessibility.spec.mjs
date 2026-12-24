@@ -137,6 +137,8 @@ test.describe("on a phone", () => {
     const ctx = await apiContext("owner", testInfo.workerIndex);
     const { accounts } = await callApi(ctx, "listAccounts");
     if (accounts.length < 2) await callApi(ctx, "saveAccount", { account: { name: "A11y savings", type: "checking", openingDate: "2026-01-01", openingBalance: 10, active: true } });
+    // A shop with one very long word for a name: no page's list of shops may push the page sideways.
+    await makeShop((method, payload) => callApi(ctx, method, payload), { prefix: "a11ylong", name: "Club" + "abcdefghij".repeat(6).slice(0, 56) });
     await ctx.dispose();
   });
 

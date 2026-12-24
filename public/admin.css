@@ -416,7 +416,7 @@
     .oc-icon-btn, .oa-more, .orders-table .oc-icon-btn{min-height:40px; min-width:40px; padding:6px 10px; box-sizing:border-box;}
     /* A select with a long choice (Accounts & money → Other income's Type) no longer pushes the page sideways. */
     .admin-panel select{max-width:100%;}
-    .mn-form > div{max-width:100%; min-width:0;}
+    .mn-form > div, #auditFilters > div{max-width:100%; min-width:0;}
     /* Forms: one column, inputs big enough not to trigger iOS zoom. */
     .admin-form{max-width:none;}
     .admin-form input[type=text], .admin-form input[type=email], .admin-form input[type=password], .admin-form input[type=number], .admin-form input[type=url], .admin-form input[type=date], .admin-form textarea, .admin-form select{font-size:16px;}

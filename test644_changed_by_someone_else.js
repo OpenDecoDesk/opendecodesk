@@ -22,7 +22,7 @@ const SESS = { dana: "sess_" + "d".repeat(48), robin: "sess_" + "e".repeat(48) }
   const dana = as("dana"), robin = as("robin"), me = S.admin;
   let trips = 0;
   const mine = async (body) => { const r = await me(body); if (body.seen) trips = Math.max(trips, r.trips || 0); return r; };
-  const load = async (id) => JSON.parse(JSON.stringify((await me({ action: "getOrdersByIds", org: "club", orderIds: [id] })).body.orders[0]));
+  const load = async (id) => JSON.parse(JSON.stringify((await me({ action: "getOrdersByIds", org: "club", orderIds: [id] }, { warm: true })).body.orders[0]));
   const refused = (r) => r.status === 409 && r.body.code === "changed_since";
   const wait = () => new Promise(r => setTimeout(r, 30));   // the audit rows are written after the answer
 
@@ -133,7 +133,7 @@ const SESS = { dana: "sess_" + "d".repeat(48), robin: "sess_" + "e".repeat(48) }
   ok("something odd as `seen` is no reason to fail", (await Promise.all(["x", 5, [], { items: null }, { shippingAddress: "no" }].map(seen => mine({ action: "setOrderDates", org: "club", orderId: id, dates: {}, dueDate: "2031-08-08", seen })))).every(x => x.status === 200));
 
   // Products.
-  const list = async () => JSON.parse(JSON.stringify((await me({ action: "listProducts", org: "club" })).body.products));
+  const list = async () => JSON.parse(JSON.stringify((await me({ action: "listProducts", org: "club" }, { warm: true })).body.products));
   const save = (p, x) => ({ ...p, action: "updateProduct", org: "club", ...x });
   const all = await list();
   const own = [];

@@ -597,8 +597,8 @@
   .inv-how b.t{display:block; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:#666; margin-bottom:2px;}
   /* On a phone the item's name gets the room: the figures stand closer, and a "was" price goes on a line of its own. */
   @media (max-width:520px){ .inv-items th{white-space:nowrap;} .inv-items th, .inv-items td, .inv-totals td{padding-left:3px; padding-right:3px;} .inv-items .num .inv-detail{white-space:normal;} }
-  /* On the narrowest phones a quote's four columns don't fit beside a name: the name gets a line of its own, the figures the next. */
-  @media (max-width:360px){ .inv-items:has(th:nth-child(4)), .inv-items:has(th:nth-child(4)) :is(thead, tbody){display:block;}
+  /* On a phone a quote's four columns don't fit beside a name: the name gets a line of its own, the figures the next. */
+  @media (max-width:430px){ .inv-items:has(th:nth-child(4)), .inv-items:has(th:nth-child(4)) :is(thead, tbody){display:block;}
     .inv-items tr:has(> :nth-child(4)){display:flex; flex-wrap:wrap; border-bottom:1px solid #f1f1f1;} .inv-items tr:has(> :nth-child(4)) > *{flex:1; border-bottom:0;} .inv-items tr:has(> :nth-child(4)) > :first-child{flex:1 0 100%; padding-bottom:0;} }
   @media (max-width:520px){ .inv{padding:20px 14px 32px; border-radius:0;} .inv-grid{grid-template-columns:1fr;} .inv-ship{margin-left:0;} }
 

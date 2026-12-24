@@ -59,7 +59,7 @@ const txt = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : null;
   const d1 = await createD1();
   d1._raw.exec(read("testlib/schema-pre-0006.sql"));
   for (const f of fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort()) d1.execFile(read("migrations/" + f));
-  const env = { DB: d1, SIGNING_SECRET: "test-signing-secret-for-443", TIME_ZONE: "America/Chicago", STRIPE_SECRET_KEY: "sk_test_example", DESIGNS: {}, ...MAIL_ENV };
+  const env = { DB: d1, SIGNING_SECRET: "test-signing-secret-for-443", TIME_ZONE: "America/Chicago", STRIPE_SECRET_KEY: "sk_test_example", SHIPPO_API_KEY: "shippo_test_x", SHIP_FROM_ZIP: "80202", DESIGNS: {}, ...MAIL_ENV };
   await L.setLocaleSettings(d1, { timeZone: "America/Chicago" });
   const t = "2026-11-02T15:00:00.000Z";
   d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, eyebrow, "desc", accent, createdAt, updatedAt, ready, shippingEnabled) VALUES ('club','club','Example Club','Spring gear','Gear.','#123456','${t}','${t}',1,1);

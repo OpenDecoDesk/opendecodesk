@@ -606,7 +606,12 @@
     }
     if (fieldsEditable) {
       watchPageDirty_(form);   // starts clean; the code box under the lines is data-no-dirty (Apply saves a code)
-      form.addEventListener("input", syncSave);
+      // A quantity being typed turns Save on too: off until the field is left, a press on Save straight away did nothing.
+      form.addEventListener("input", (e) => {
+        const q = e.target.closest("input[data-qt-qty]");
+        if (q && q.value !== String((lines[Number(q.dataset.qtQty)] || {}).qty)) window._prodFormDirty = true;
+        syncSave();
+      });
       form.addEventListener("change", syncSave);
       root.querySelector("#qtDiscard").addEventListener("click", () => { window._prodFormDirty = false; reload(); });
     }

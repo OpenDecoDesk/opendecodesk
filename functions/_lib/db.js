@@ -5718,6 +5718,42 @@ export async function getShipFromAddress(db, env) {
   return out;
 }
 
+// ---- Carrier shipping: can it give a customer prices? ---------------------------------------------
+// Why it can't, or "": "key" (no Shippo key), "refused" (Shippo turned the key down) or "zip" (no ship-from ZIP to
+// price from). Customers aren't offered Shipping while there is a reason; the shop form and Global settings say it.
+// `carrier` is carrierSettings' answer (what the database knows). A refusal keeps Shipping off the shop pages for five
+// minutes at a time, then the next customer's rates try the key again; `staff` keeps saying it until the key works.
+export const SHIPPO_REFUSED_MS = 300e3;
+export function shippoKeyTail(env){ const k = String((env && env.SHIPPO_API_KEY) || "").trim(); return k.length >= 12 ? k.slice(-4) : ""; }
+export function carrierShippingProblem(env, carrier, { staff = false } = {}){
+  if(!String((env && env.SHIPPO_API_KEY) || "").trim()) return "key";
+  const r = carrier && carrier.refused;
+  if(r && r.tail === shippoKeyTail(env) && (staff || Date.now() - Number(r.at) < SHIPPO_REFUSED_MS)) return "refused";
+  return carrier && carrier.hasZip === false && !String((env && env[LEGACY_SHIP_FROM_ENV.zip]) || "").trim() ? "zip" : "";
+}
+// What carrierShippingProblem needs from the database: a ship-from ZIP, and when Shippo last turned the key
+// down: { hasZip, refused: { tail (the key's last 4), at } | null }.
+export async function carrierSettings(db) {
+  const { results } = await db.prepare("SELECT key, value FROM global_settings WHERE key IN ('shipFrom', 'shippoRefused')").all();
+  const of = (key) => tryParse_((results.find(r => r.key === key) || {}).value || "", null);
+  return { hasZip: !!String((of("shipFrom") || {}).zip || "").trim(), refused: of("shippoRefused") };
+}
+// Shippo's answer to a call for rates, noted for the above. `tail`: the key's last 4. `refused`: it answered 401, which is about
+// the key itself. Any other status can be about something else (a carrier account, a plan, a block page), whatever its text
+// says, and must never take Shipping off the shops. A key turned down is remembered, and
+// forgotten once it works. True when that changed what customers are offered (the catalog is then stale).
+export async function noteShippoAnswer(db, status, tail, refused) {
+  const was = tryParse_((await getSettingRaw(db, "shippoRefused")) || "", null);
+  if (refused) {
+    if (was && was.tail === tail && Date.now() - Number(was.at) < SHIPPO_REFUSED_MS) return false;   // known already
+    await setSettingRaw(db, "shippoRefused", JSON.stringify({ tail, at: Date.now() }));
+    return true;
+  }
+  if (!was || !(status >= 200 && status < 300)) return false;
+  await deleteSettingRaw(db, "shippoRefused");
+  return true;
+}
+
 // `country` (Region setting): outside the US the state / region is free text, kept as typed.
 export async function setShipFromAddress(db, addr, country) {
   const b = await buildShipFromAddress(db, addr, country);
@@ -16909,16 +16945,18 @@ export async function addOrderItem(db, orderId, orgId, fields) {
 // surcharge is never more than the line's own total. The order's blank status, tax and fundraiser amounts are then worked out once (`totals: false`: the caller stores the
 // order's totals itself afterwards). Returns the added lines' ids. `blanksAgain`: a list to fill with the changed lines that
 // need blanks again (recheckEditedBlanks_), for the caller to tell staff; `done.reopened`: the order was marked made and has
-// pieces to make now, so it isn't any more.
-export async function saveOrderItems(db, orderId, orgId, { updates = [], additions = [], totals = true, blanksAgain = [], done = {} } = {}) {
+// pieces to make now, so it isn't any more. `record`: the audit entry's statement (auditOnceStmt, auditSaveDoneStmt) written with the lines or not at all; `done.recorded`: it was.
+export async function saveOrderItems(db, orderId, orgId, { updates = [], additions = [], totals = true, blanksAgain = [], done = {}, record = null } = {}) {
   const lines = updates.map(([id, f]) => ({ id: Number(id), f })).concat(additions.map(f => ({ f })));
   if (!lines.length) return [];
   if (lines.some(l => l.f.customerOwned)) { const why = await ownGarmentsRefusal_(db); if (why) throw pricingError_(why); }
   const [hasConfig, hasOwn, hasStock] = [await orderItemsHasConfigCol_(db), await hasOwnGarmentColumn_(db), await hasFromStockColumn_(db)];
-  const [{ results: products }, { results: saved }] = await Promise.all([
+  // made: an order marked made with pieces to make now. What it had is made, and the order isn't.
+  const [{ results: products }, { results: saved }, { results: [made] }] = await Promise.all([
     db.prepare("SELECT productId, taxable, pricingMode, configurable FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?))")
       .bind(orgId, JSON.stringify([...new Set(lines.map(l => l.f.productId).filter(Boolean))])).all(),
     updates.length ? db.prepare("SELECT * FROM order_items WHERE orderId=? AND id IN (SELECT value FROM json_each(?))").bind(orderId, JSON.stringify(updates.map(([id]) => Number(id)))).all() : { results: [] },
+    db.prepare("SELECT * FROM orders WHERE orderId = ? AND manufacturedAt IS NOT NULL AND shippedAt IS NULL AND deliveredAt IS NULL AND completedAt IS NULL AND voidedAt IS NULL").bind(orderId).all(),
   ]);
   const claims = hasStock ? await claimsStockSql_(db) : null, holds = hasStock ? await stockHeldSql_(db) : null;
   const productAt = new Map(products.map(p => [p.productId, p])), savedAt = new Map(saved.map(r => [Number(r.id), r]));
@@ -16932,8 +16970,6 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
       .then(({ results }) => { for (const x of results) if (savedAt.has(Number(x.id))) Object.assign(savedAt.get(Number(x.id)), x); }); });
   const rollup = hasStock ? await blankRollupStmt_(db, JSON.stringify([orderId])) : null, picks = await hasStandInColumns_(db);
   const sameGarment = (a, b) => [a.productId || "", itemColor_(a), a.size || ""].join("\u0001") === [b.productId || "", itemColor_(b), b.size || ""].join("\u0001");
-  // An order marked made with pieces to make now: what it had is made, and the order isn't.
-  const made = await db.prepare("SELECT * FROM orders WHERE orderId = ? AND manufacturedAt IS NOT NULL AND shippedAt IS NULL AND deliveredAt IS NULL AND completedAt IS NULL AND voidedAt IS NULL").bind(orderId).first();
   const digital = made ? await digitalLine_(db) : null;
   const build = (withSurcharge) => {
     const stmts = [], at = [];   // at: where each added line's INSERT is
@@ -16987,13 +17023,15 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
   };
   let { stmts, at } = build(true), res;
   if (stmts.length < (made ? 2 : 1)) return [];
-  try { res = await db.batch(stmts); }
+  const write = () => db.batch(record ? [...stmts, record] : stmts);
+  try { res = await write(); }
   catch (e) {   // a database before migrations/0132 keeps no surcharge
     if (!/surchargeCents/i.test(String(e && e.message)) || !/no such column|has no column/i.test(String(e && e.message))) throw e;
-    ({ stmts, at } = build(false)); res = await db.batch(stmts);
+    ({ stmts, at } = build(false)); res = await write();
   }
+  done.recorded = !!record;
   const added = at.map(i => Number(res[i].meta.last_row_id));
-  if (made) { done.reopened = !!(res[res.length - 1].meta || {}).changes; for (const r of savedAt.values()) if (!r.cancelDate) r.manufacturedQty = Math.max(Number(r.manufacturedQty) || 0, Number(r.qty) || 0); }
+  if (made) { done.reopened = !!(res[stmts.length - 1].meta || {}).changes; for (const r of savedAt.values()) if (!r.cancelDate) r.manufacturedQty = Math.max(Number(r.manufacturedQty) || 0, Number(r.qty) || 0); }
   // An added line has no blanks yet, a changed one may need more: the order is only as far along as its lines are.
   blanksAgain.push(...await recheckEditedBlanks_(db, orderId, savedAt));
   if (added.length || blanksAgain.length || updates.some(([, f]) => f.customerOwned !== undefined)) await recomputeOrderBlankStatus_(db, orderId);
@@ -17067,6 +17105,226 @@ export async function recalcOrderTotals(db, orderId) {
   return { subtotal: fromCents(subtotalCents), total: fromCents(totalCents) };
 }
 
+// ---- Two people editing the same thing ---------------------------------------------------------------------------
+// An edit window sends `seen`: the order or product as it was when the window opened. Only what that window writes is
+// compared with what is on file now, so a payment, a stage or a tracking number arriving meanwhile is never a clash, and
+// neither is a value that already is what is being saved (`to`: writing it again changes nothing). "Save mine anyway"
+// sends `seen.past`, which names the change that was shown: another one since is asked about too. A page that sends no
+// `seen` (one opened before this existed) is saved as it always was.
+//
+// Which save was it? A window also sends `saveId`, made when it opened. A save's audit entry keeps detail.save: { id, what (a
+// stamp of what was sent), done }. Only an entry with `done` proves that the save went through: Edit items writes it in the
+// same batch as the lines (auditOnceStmt), and one that takes lines off first writes it with those, `open` until the rest is
+// in; the others, which can be written twice without harm, once all of theirs is written
+// (auditSaveDone, or an entry written afterwards). The same id again is that window's own save whose answer was lost;
+// anything else that changed is someone else's, however alike.
+const saveOf_ = (a, key) => `CASE WHEN json_valid(${a}detail) THEN json_extract(${a}detail, '$.save.${key}') END`;
+export async function saveStamp(sent) { return seenStamp_(sent); }
+// The save with this id that went through: { what, at, detail }, or null. Of one order, else of a shop's products (`actions`).
+export async function findSave(db, id, { orderId, orgId, actions } = {}) {
+  if (!id) return null;
+  const row = await db.prepare(`SELECT a.createdAt, a.detail FROM audit_log a WHERE ${orderId ? "a.orderId = ?2" : "a.orgId = ?2 AND a.createdAt > ?3 AND a.action IN (SELECT value FROM json_each(?4))"}
+    AND ${saveOf_("a.", "id")} = ?1 AND ${saveOf_("a.", "done")} = 1 ORDER BY a.id DESC LIMIT 1`).bind(id, orderId || orgId, ...(orderId ? [] : [monthAgo_(), JSON.stringify(actions)])).first();
+  const detail = row && tryParse_(row.detail, null);
+  return detail && detail.save ? { what: detail.save.what, at: row.createdAt, detail } : null;
+}
+// …of a bulk edit, which goes in groups: every group with this id that went through, the newest first. orderIds null: the entry
+// was too long to keep them.
+export async function findBulkSaves(db, id) {
+  const { results } = await db.prepare(`SELECT a.createdAt, a.detail FROM audit_log a WHERE a.action = 'order.customer_updated' AND a.createdAt > ?2 AND ${saveOf_("a.", "id")} = ?1 AND ${saveOf_("a.", "done")} = 1 ORDER BY a.id DESC`).bind(id, monthAgo_()).all();
+  return results.map(r => { const d = tryParse_(r.detail, {}); return { what: d.save && d.save.what, at: r.createdAt, orderIds: Array.isArray(d.orderIds) ? d.orderIds : null }; });
+}
+const monthAgo_ = () => new Date(Date.now() - 31 * 86400000).toISOString();
+// The audit entry of a save that must not be made twice, for the batch that makes it: with a `saveId` whose save went through
+// already, or is `open` (being written, unless it was cut off), the whole batch fails (auditOnceTaken): of two sent at the
+// same moment one is written. It belongs in the first batch of the save, so that a refused one has written nothing.
+const SAVE_OPEN_MS_ = 60000;
+export function auditOnceStmt(db, { orgId, orderId, action, detail, actor, ip }, saveId) {
+  return db.prepare(`INSERT INTO audit_log (createdAt, orgId, orderId, action, detail, actor, ip)
+    SELECT CASE WHEN ?8 <> '' AND EXISTS (SELECT 1 FROM audit_log a WHERE a.orderId = ?3 AND ${saveOf_("a.", "id")} = ?8
+      AND (${saveOf_("a.", "done")} = 1 OR (${saveOf_("a.", "open")} = 1 AND a.createdAt > ?9))) THEN NULL ELSE ?1 END, ?2, ?3, ?4, ?5, ?6, ?7`)
+    .bind(new Date().toISOString(), orgId || null, orderId, action, auditDetailJson_(detail), actor || null, ip || null, saveId || "", new Date(Date.now() - SAVE_OPEN_MS_).toISOString());
+}
+export const auditOnceTaken = (e) => /NOT NULL constraint failed: audit_log\.createdAt/i.test(String(e && e.message));
+// The rest of what that entry says, known only afterwards.
+export async function auditSaveDetail(db, orderId, id, detail) {
+  await db.prepare(`UPDATE audit_log SET detail = ?1 WHERE id = (SELECT MAX(a.id) FROM audit_log a WHERE a.orderId = ?2 AND ${saveOf_("a.", "id")} = ?3)`).bind(auditDetailJson_(detail), orderId, id).run();
+}
+// An entry written before its change (auditStrict), or `open`: the change is made.
+const saveEntry_ = `(SELECT MAX(a.id) FROM audit_log a WHERE a.orderId = ?1 AND ${saveOf_("a.", "id")} = ?2)`;
+export const auditSaveDoneStmt = (db, orderId, id) => db.prepare(`UPDATE audit_log SET detail = json_set(json_remove(detail, '$.save.open'), '$.save.done', 1) WHERE id = ${saveEntry_}`).bind(orderId, id);
+export async function auditSaveDone(db, orderId, id) { await auditSaveDoneStmt(db, orderId, id).run(); }
+// An `open` one stopped partway: it says so, and the same window may save again. by: the request's own mark on it
+// (detail.save.by), so that no other request's is touched. → whether there was one.
+export async function auditSaveStopped(db, orderId, id, by, error) {
+  const r = await db.prepare(`UPDATE audit_log SET detail = json_set(json_remove(detail, '$.save.open'), '$.incomplete', json('true'), '$.error', ?3) WHERE id = ${saveEntry_} AND ${saveOf_("", "open")} = 1 AND ${saveOf_("", "by")} = ?4`).bind(orderId, id, error, by).run();
+  return !!(r.meta && r.meta.changes);
+}
+const seenText_ = (v) => {
+  if (v == null || v === "" || v === false) return "";
+  if (Array.isArray(v)) return v.length ? "[" + v.map(seenText_).join(",") + "]" : "";
+  if (typeof v !== "object") return JSON.stringify(typeof v === "string" ? v.trim() : String(v));
+  const body = Object.keys(v).sort().map(k => [k, seenText_(v[k])]).filter(x => x[1]).map(x => x[0] + ":" + x[1]).join(",");
+  return body ? "{" + body + "}" : "";
+};
+const seenNumber_ = (v) => seenText_(Number(v) || 0);
+const seenMoney_ = (v) => seenText_(toCents(Number(v) || 0));   // in cents, as it is filed: 5.005 typed is 5.01 on file
+const seenAddress_ = (a) => { const x = a && typeof a === "object" ? a : {}; return seenText_({ name: x.name, line1: x.line1, line2: x.line2, city: x.city, state: x.state, zip: x.zip }); };   // what the Shipping information window shows
+// An order's lines as Edit items can change them: not cancelled, with what was picked (never what the catalog adds).
+const seenLines_ = (items) => seenText_((Array.isArray(items) ? items : []).filter(i => i && !i.cancelDate).map(i => {
+  const c = i.config && typeof i.config === "object" ? i.config : {};
+  return { id: Number(i.sheetRow), productId: i.productId, size: i.size, qty: Number(i.qty), personalized: !!i.personalized, persName: i.persName, own: !!i.customerOwned,
+    color: c.garmentColor, picks: (Array.isArray(c.locations) ? c.locations : []).filter(l => l && !l.auto && !l.fixed && l.location !== "reorderqr")
+      .map(l => [String(l.location), l.custom ? "custom" : String(l.graphicId), String(l.ink || "")].join("|")).sort() };
+}).sort((a, b) => a.id - b.id));
+// Field → [what a person calls it, its audit entries, how two values are compared].
+const SEEN_ORDER_FIELDS_ = {
+  items: ["items", ["order.edited", "item.cancelled", "order.line_garment_changed"], seenLines_],
+  shippingAddress: ["address", ["order.shipping_set", "order.customer_updated", "order.invoice_delivery_chosen"], seenAddress_],
+  totalWeightOz: ["weight", ["order.shipping_set"], seenNumber_],
+  shippingCost: ["shipping charge", ["order.shipping_set", "order.invoice_delivery_chosen"], seenMoney_],
+  shippingMethod: ["shipping method", ["order.shipping_set", "order.invoice_delivery_chosen"], seenText_],
+  shippingPaidAmount: ["shipping paid", [], seenMoney_],
+  parcelLength: ["box", ["order.shipping_set"], seenNumber_], parcelWidth: ["box", ["order.shipping_set"], seenNumber_], parcelHeight: ["box", ["order.shipping_set"], seenNumber_],
+  customerName: ["customer's name", ["order.customer_updated"], seenText_],
+  contact: ["email or contact", ["order.customer_updated"], seenText_],
+  dueDate: ["due date", ["order.dates_changed", "order.due_date_set", "order.rush_fee_set"], seenText_],
+  rushRequested: ["rush", ["order.rush_fee_set"], seenText_], rushFeePending: ["rush fee", ["order.rush_fee_set"], seenText_],
+  rushFee: ["rush fee", ["order.rush_fee_set"], seenMoney_], rushPayBy: ["pay-by date", ["order.rush_fee_set"], seenText_],
+  discountAmount: ["discount", ["order.discount_set", "order.discount_code_applied", "order.discount_code_removed", "order.invoice_code_applied", "order.invoice_code_removed", "order.edited"], seenMoney_],
+  discountNote: ["discount note", ["order.discount_set", "order.discount_code_applied", "order.discount_code_removed"], seenText_],
+  net30: ["Net 30", ["order.terms_set", "order.net30_confirmed"], seenText_], termsDays: ["days to pay", ["order.terms_set"], seenText_],
+  poNumber: ["PO number", ["order.terms_set", "order.invoice_po_typed"], seenText_],
+};
+const SEEN_ORDER_DATES_ = ["date", ["order.dates_changed", "order.date_changed", "order.completed", "order.reopened", "order.fulfillment_stage", "order.fulfillment_stage_undone", "order.shipped_auto", "order.delivered_auto"], seenText_];
+const SEEN_PHONE_ = ["phone number", ["order.customer_updated", "order.shipping_set"], seenText_], SEEN_STREET_ = ["address", ["order.customer_updated", "order.shipping_set"], seenText_];
+const seenField_ = (f) => f === "phone" ? SEEN_PHONE_ : f === "addressLine" ? SEEN_STREET_ : SEEN_ORDER_FIELDS_[f] || SEEN_ORDER_DATES_;
+const SEEN_IN_ADDRESS_ = { phone: "phone", addressLine: "line1" };
+const seenValue_ = (o, f) => SEEN_IN_ADDRESS_[f] ? ((o && o.shippingAddress) || {})[SEEN_IN_ADDRESS_[f]] : o[f];
+// What a change was, as `past` sends it back: which fields, and what they are now.
+async function seenStamp_(changed) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(changed)));
+  return [...new Uint8Array(h)].slice(0, 12).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+// → null (nothing this window writes has changed), or { changed: [words], by, at, past }: who changed it last and when, ""
+// when that isn't known (or not asked for: who false). fields: the ones this save writes, to: their new values. phone /
+// addressLine are read from the shipping address. save: { id, what } of this one: { mine } = it went through already (findSave's
+// answer), `earlier` = an earlier one of the same window did, with something else in it. `saved`: the bulk edit's own lookup.
+export async function orderChangedSince(db, order, seen, fields, to = {}, { who = true, save = null, saved } = {}) {
+  if (!seen || typeof seen !== "object" || Array.isArray(seen) || !order) return null;
+  const changed = [], stamp = [], theirs = [];
+  let same = true;
+  for (const f of fields) {
+    if (!((SEEN_IN_ADDRESS_[f] ? "shippingAddress" : f) in seen)) continue;   // not sent: the role doesn't see it, or the page didn't have it
+    const [word, , text] = seenField_(f), now = text(seenValue_(order, f));
+    if (text(seenValue_(seen, f)) === now) continue;
+    same = false;
+    if (f in to && text(to[f]) === now) continue;
+    if (!changed.includes(word)) changed.push(word);
+    stamp.push([f, now]);
+    theirs.push(f);
+  }
+  if (same) return null;
+  const own = saved !== undefined ? saved : save ? await findSave(db, save.id, { orderId: order.orderId }) : null;
+  if (own && own.what === save.what) return { mine: own };
+  if (!changed.length) return null;
+  const past = await seenStamp_(stamp);
+  if (seen.past === past) return null;
+  if (own) return { changed, past, earlier: own, by: "You", at: own.at };
+  if (!who) return { changed, past, by: "", at: "" };
+  const actions = [...new Set(theirs.flatMap(f => seenField_(f)[1]))];
+  return { changed, past, ...await lastChangeBy_(db, `(a.orderId = ?1 AND a.action IN (SELECT value FROM json_each(?2)))
+      OR (a.orderId IS NULL AND a.action IN ('order.customer_updated', 'order.bulk_fulfillment_stage') AND a.createdAt > ?3 AND instr(a.detail, '"' || ?1 || '"') > 0)`,
+    [order.orderId, JSON.stringify(actions), monthAgo_()], theirs) };
+}
+// What an audit entry calls a field, where that isn't the field's own name.
+const SEEN_AUDIT_NAMES_ = { rushRequested: "requested", rushFee: "fee", rushFeePending: "pending", rushPayBy: "payBy", discountAmount: "amount", discountNote: "note" };
+// Whether an audit entry changed this field: true, false, or null when the entry doesn't say.
+function auditChanged_(action, d, f) {
+  if (d && d.truncated) return null;
+  const isObj = (x) => x && typeof x === "object" && !Array.isArray(x), key = SEEN_AUDIT_NAMES_[f] || f;
+  if (action === "product.shown" || action === "product.hidden") return f === "visible";
+  if (action === "product.qty_breaks_changed") return f === "qtyBreaks";
+  if (action === "product.designs_set") return f === "designs";
+  if (action === "product.prices_applied") return ["flatPrice", "sizePricing", "colorGroups"].includes(f);
+  if (action === "product.blank_links_set") return !f.includes("|") ? false : !(d && Array.isArray(d.links)) || d.more ? null : d.links.includes(f);
+  if (/^product\.(prices_confirmed|file_|graphic_color_)/.test(action)) return false;
+  if (/^product\./.test(action) && !(d && isObj(d.changes))) return null;
+  if (/fulfillment_stage/.test(action)) return !!d && f === d.stage + "At";
+  if (action === "order.date_changed") return f === "placedAt";
+  if (action === "order.shipped_auto") return f === "shippedAt";
+  if (action === "order.delivered_auto") return f === "deliveredAt";
+  if (action === "order.completed" || action === "order.reopened") return f === "completedAt";
+  if (action === "order.shipping_set" && !(d && d.fields)) return null;
+  if (action === "order.edited" && f !== "items") return null;   // it may have worked the discount out again
+  if (d && Array.isArray(d.fields)) return d.fields.includes(f) || (f === "shippingAddress" && d.fields.includes("addressLine")) || (f === "addressLine" && d.fields.includes("shippingAddress"));
+  if (d && isObj(d.changes)) return key in d.changes;
+  if (d && isObj(d.from) && isObj(d.to)) return key in d.to && JSON.stringify(d.from[key] ?? null) !== JSON.stringify(d.to[key] ?? null);
+  return true;
+}
+// Who changed these fields last, and when: named only when each one's last change is known and all are the same person's.
+async function lastChangeBy_(db, where, binds, fields) {
+  const nobody = { by: "", at: "" };
+  const { results } = await db.prepare(`SELECT a.createdAt, a.action, a.detail, a.actor, u.name FROM audit_log a LEFT JOIN users u ON a.actor IN (u.email, u.name) WHERE ${where} ORDER BY a.id DESC LIMIT 60`).bind(...binds).all().catch(() => ({ results: [] }));
+  const rows = results.map(r => ({ ...r, detail: tryParse_(r.detail || "null", { truncated: true }) })), last = [];
+  for (const f of fields) {
+    const row = rows.find(r => auditChanged_(r.action, r.detail, f) !== false);
+    if (!row || auditChanged_(row.action, row.detail, f) === null) return nobody;
+    last.push(row);
+  }
+  const row = last.sort((a, b) => a.createdAt < b.createdAt ? 1 : -1)[0], actor = String((row && row.actor) || "");
+  if (!row || last.some(r => String(r.actor || "") !== actor)) return nobody;
+  return { actor, by: row.name || (actor === "customer-invoice" ? "The customer" : actor.includes("@") ? actor : ""), at: row.createdAt || "" };
+}
+// What the product form saves. Not its place in the list (sortOrder), nor what is worked out or saved on its own.
+const SEEN_PRODUCT_FIELDS_ = { type: "category", name: "name", sub: "short description", weightOz: "weight", personalizationPrice: "personalization", personalizationOptions: "personalization",
+  personalizationMode: "personalization", personalizationHoopId: "personalization", personalizationOptionDesigns: "personalization", pricingMode: "prices", flatPrice: "prices", sizePricing: "prices",
+  colorGroups: "prices", qtyBreaks: "quantity breaks", minQty: "minimum order", images: "pictures", features: "features", visible: "visible on the shop", taxable: "sales tax",
+  noDesignNeeded: "design settings", noBlankNeeded: "blank settings", digital: "download settings", digitalDelivery: "download settings", customDesign: "customer's own design", customDesignPrice: "customer's own design",
+  versionLabel: "version name", configurable: "choices", garmentColors: "colors", locations: "choices", reorderQr: "reorder QR", fixedTransfers: "printed transfers", mockupGraphics: "mockups",
+  runMinutes: "run time", transferCost: "costs", suppliesCost: "costs", decorationType: "decoration type" };
+// designs: its designs as the form had them; to: what the form saves (its designs as toDesigns).
+export async function productChangedSince(db, orgId, product, seen, designs, to = {}, save = null) {
+  if (!seen || typeof seen !== "object" || Array.isArray(seen) || !product) return null;
+  let same = true;
+  const changed = [], stamp = [], clash = (f, word, now, saving) => { same = false; if (saving) return; if (!changed.includes(word)) changed.push(word); stamp.push([f, now]); };
+  for (const [f, word] of Object.entries(SEEN_PRODUCT_FIELDS_)) {
+    const now = seenText_(product[f]);
+    if (f in seen && seenText_(seen[f]) !== now) clash(f, word, now, to[f] !== undefined && seenText_(to[f]) === now);
+  }
+  const list = (rows) => seenText_(rows.map(d => [Number(d && d.designId), String((d && d.placement) || ""), !!(d && d.isMain)].join("|")));   // in run order
+  const has = list(product.designs || []);
+  if (Array.isArray(designs) && list(designs) !== has) clash("designs", "designs", has, Array.isArray(to.toDesigns) && list(to.toDesigns) === has);
+  if (same) return null;
+  const own = save ? await findSave(db, save.id, { orgId, actions: ["product.updated", "product.qty_breaks_changed"] }) : null;
+  if (own && own.what === save.what) return { mine: own };
+  if (!changed.length) return null;
+  const past = await seenStamp_(stamp);
+  if (seen.past === past) return null;
+  if (own) return { changed, past, earlier: own, by: "You", at: own.at };
+  return { changed, past, ...await lastChangeBy_(db, `a.orgId = ?1 AND a.createdAt > ?3 AND a.action LIKE 'product.%' AND CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.productId') = ?2
+      OR (json_extract(a.detail, '$.truncated') = 1 AND instr(a.detail, ?2) > 0) END`, [orgId, product.productId, monthAgo_()], stamp.map(x => x[0])) };
+}
+// The same for a product's blank links (saveBlankLinks): `on` = the links on file, `seen` = the ones this save writes as the
+// form had them (blankId 0 = none), sets / removes = what it makes of them.
+export async function blankLinksChangedSince(db, orgId, productId, on, seen, past, sets, removes, save = null) {
+  if (!Array.isArray(seen)) return null;
+  const key = (l) => String((l && l.productColor) || "") + "|" + String((l && l.productSize) || ""), text = (l) => l && Number(l.blankId) ? [Number(l.blankId), l.blankColor || "", l.blankSize || ""].join("|") : "";
+  const now = new Map(on.map(l => [key(l), text(l)])), to = new Map([...removes.map(l => [key(l), ""]), ...sets.map(l => [key(l), text(l)])]);
+  const differ = seen.filter(l => to.has(key(l)) && (now.get(key(l)) || "") !== text(l));
+  if (!differ.length) return null;
+  const own = save ? await findSave(db, save.id, { orgId, actions: ["product.blank_links_set"] }) : null;
+  if (own && own.what === save.what) return { mine: own };
+  const clash = differ.filter(l => (now.get(key(l)) || "") !== to.get(key(l)));
+  if (!clash.length) return null;
+  const stamp = await seenStamp_(clash.map(l => [key(l), now.get(key(l)) || ""]).sort());
+  if (past === stamp) return null;
+  const changed = clash.slice(0, 5).map(l => "the blank for " + ([l.productColor, l.productSize].filter(Boolean).join(" ") || "every piece")).concat(clash.length > 5 ? [`${clash.length - 5} more`] : []);
+  if (own) return { changed, past: stamp, earlier: own, by: "You", at: own.at };
+  return { changed, past: stamp, ...await lastChangeBy_(db, `a.orgId = ?1 AND a.createdAt > ?3 AND a.action = 'product.blank_links_set' AND CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.productId') END = ?2`,
+    [orgId, productId, monthAgo_()], clash.map(key)) };
+}
+
 export async function updateOrderShipping(db, orderId, { shippingAddress, totalWeightOz, shippingCost, shippingMethod, parcelLength, parcelWidth, parcelHeight }) {
   // The ship-to state before, so a move into or out of another state's rate takes that state's rate (phase 10).
   const prevRow = await db.prepare("SELECT shippingAddress FROM orders WHERE orderId=?").bind(orderId).first();
@@ -17124,13 +17382,19 @@ export async function updateOrdersCustomerInfo(db, orderIds, updates) {
   if (sets.length) await db.prepare(`UPDATE orders SET ${sets.join(", ")} WHERE orderId IN (SELECT value FROM json_each(?))`).bind(...binds, list).run();
 }
 
+// `items`: what still goes in the parcel (no cancelled lines). shippingSet: someone typed the order's weight in its
+// Shipping information window, so it isn't the one worked out when the order was placed. (Entries from before weightTyped
+// was written don't say, so they count.)
 export async function getOrderForShipping(db, orderId) {
   const [row, itemRows] = await Promise.all([
-    db.prepare("SELECT shippingAddress, totalWeightOz, customerName FROM orders WHERE orderId=?").bind(orderId).first(),
-    db.prepare("SELECT type, qty FROM order_items WHERE orderId=? ORDER BY id").bind(orderId).all(),
+    db.prepare(`SELECT orgId, shippingAddress, totalWeightOz, customerName, parcelLength, parcelWidth, parcelHeight,
+      EXISTS (SELECT 1 FROM audit_log a WHERE a.orderId = o.orderId AND a.action = 'order.shipping_set'
+        AND COALESCE(CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.weightTyped') END, 1) = 1) AS shippingSet
+      FROM orders o WHERE orderId=?`).bind(orderId).first(),
+    db.prepare("SELECT productId, type, size, qty FROM order_items WHERE orderId=? AND cancelDate IS NULL ORDER BY id").bind(orderId).all(),
   ]);
   if (!row) return null;
-  return { ...row, items: (itemRows.results || []).map(r => ({ type: r.type, qty: r.qty })) };
+  return { ...row, shippingSet: !!row.shippingSet, items: (itemRows.results || []).map(r => ({ productId: r.productId, type: r.type, size: r.size, qty: r.qty })) };
 }
 
 // What /api/checkout needs before charging: the real total, whether it's
@@ -17442,7 +17706,7 @@ async function catalogPrefetch_(db) {
 // business shown to visitors, the region, the features and the sections. Shared by the whole-install build below and
 // the catalog's meta entry (getPublicCatalogMeta), so the two can't drift apart.
 async function catalogSiteParts_(db) {
-  const [baseSettings, salesTax, business, locale, features, categories, rushFee, decorationTypes] = await Promise.all([
+  const [baseSettings, salesTax, business, locale, features, categories, rushFee, decorationTypes, carrier] = await Promise.all([
     getGlobalSettings(db),
     getSalesTaxSettings(db),
     getBusinessProfile(db),
@@ -17451,6 +17715,7 @@ async function catalogSiteParts_(db) {
     listProductCategories(db),
     getRushSettings(db),
     getDecorationTypes(db),
+    carrierSettings(db),
   ]);
   return {
     globalSettings: { ...baseSettings, salesTax, rushFee },
@@ -17459,6 +17724,7 @@ async function catalogSiteParts_(db) {
     // shop's order deadline ends (functions/api/catalog.js orderClosesAt).
     locale: { country: locale.country, timeZone: locale.timeZone || "" },
     features,                                    // which optional parts of the site are on (Features)
+    carrier,                                     // whether carrier shipping can give prices (carrierShippingProblem)
     // The shipping surcharge per piece (migrations/0132): catalog.js adds it to every price it sends, and never sends it.
     shipSurchargeCents: await getShipSurchargeCents(db),
     largeOrderDiscount: (await getPricingSettings(db)).largeOrderDiscount !== false,
@@ -17490,6 +17756,7 @@ export async function getPublicCatalogData(db) {
     business: site.business,
     locale: site.locale,
     features: site.features,
+    carrier: site.carrier,
     shipSurchargeCents: site.shipSurchargeCents,
     largeOrderDiscount: site.largeOrderDiscount,
     decorationTypes: site.decorationTypes,
@@ -22457,7 +22724,7 @@ export function auditDetailJson_(detail) {
   // The preview is cut until the whole entry fits (escaping can make it longer than the text it holds).
   const bytes = utf8Bytes_(json);
   let n = AUDIT_DETAIL_MAX_ - 200, out;
-  do { out = JSON.stringify({ truncated: true, bytes, preview: json.slice(0, n) }); n = Math.floor(n * 0.8); } while (utf8Bytes_(out) > AUDIT_DETAIL_MAX_ && n > 0);
+  do { out = JSON.stringify({ truncated: true, bytes, ...(isObj(detail) && detail.save ? { save: detail.save } : {}), preview: json.slice(0, n) }); n = Math.floor(n * 0.8); } while (utf8Bytes_(out) > AUDIT_DETAIL_MAX_ && n > 0);
   return out;
 }
 
@@ -22542,6 +22809,7 @@ export async function getAuditLog(db, { orgId, orderId, action, dateFrom, dateTo
     `SELECT id, createdAt, orgId, orderId, action, detail, actor, ip, actorUserId, targetUserId FROM audit_log ${where} ORDER BY createdAt DESC, id DESC LIMIT ?`
   ).bind(...params).all();
   const entries = results.slice(0, cap).map(r => ({ ...r, detail: r.detail ? tryParse_(r.detail, { truncated: true, preview: String(r.detail).slice(0, 200) }) : null }));
+  for (const e of entries) if (e.detail && typeof e.detail === "object") delete e.detail.save;   // which window's save it was: for the server
   return paged ? { entries, more: results.length > cap } : entries;
 }
 

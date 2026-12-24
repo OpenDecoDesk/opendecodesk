@@ -243,6 +243,13 @@ nothing else.
 Without Shippo, shops can still offer local pickup and their own flat-fee delivery options.
 Carrier shipping also needs the Region set to US and the Shipping feature on.
 
+Customers are offered Shipping only while it can give them a price. With no key, with a key Shippo
+refuses, or with no ship-from ZIP, it is left off the shop pages and the invoice page. Global settings →
+Features → Shipping, the shop's own form and Setup status say why, and name any shop where Shipping was
+the only way to get an order (nobody can order there until it has another). Only Shippo's
+answer 401, which is about the key itself, counts as refused: anything else (a carrier account's own
+sign-in, a block page, a limit on requests, Shippo being down) leaves Shipping where it is. A refused key is tried again after five minutes, and a new key counts at once.
+
 ### Create the account
 
 1. Create an account at https://apps.goshippo.com/join.

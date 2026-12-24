@@ -147,13 +147,10 @@ test("Edit items: a paid line taken off with a cash refund puts one refund in Pa
   let o = await getOrder(api, shop, id);
   expect(o.items.filter(it => !it.cancelDate)).toHaveLength(2);
   expect(await ledgerRefunds(api, shop, id)).toHaveLength(0);
-  await expectLineItem(page, id, "Cancel a line", CANCEL_LINE("Sample Cap"));
 
-  // $15 by cash: saved. The Cap is cancelled with its refund, and the refund is in Payments.
-  rows = await openEditItems(page, id);
-  const capRow2 = rows.nth((await editRowIndexes(rows, capId))[0]);
-  await capRow2.getByRole("button", { name: "Remove" }).click();
-  await setRemovedRefund(capRow2, 15, "cash");
+  // The window is still there as typed. $15 by cash instead: saved. The Cap is cancelled with its refund, and the refund is in Payments.
+  await expect(capRow.locator("input[data-field=_refundAmount]")).toHaveValue(/^40/);
+  await setRemovedRefund(capRow, 15, "cash");
   await page.locator("#editOrderSave").click();
   await expect(toast(page)).toContainText("Order updated. Total decreased by $15.00.");
   await expect(lineRow(page, id, "Sample Cap").locator(".refund-badge")).toContainText("$15.00");

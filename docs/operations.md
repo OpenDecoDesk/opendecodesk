@@ -765,6 +765,25 @@ stops saying so (a browser closed mid-edit, say). Moving a card someone is editi
 its menu, asks first ("Sam is editing this order. Move it anyway?"); looking doesn't. Any role that can read orders sends and sees it,
 and what's kept is only who, which order and when: the hourly scheduled job deletes anything a day old.
 
+**Two people changing the same thing.** When you save an order's items, shipping information, customer info,
+dates, rush fee, Net 30 or discount, or a product, and someone changed the same part after you opened it,
+nothing is saved. You're told who changed what and when, if that's known, and choose: **Back to my changes** (what you typed is
+still there), **Load theirs**, or **Save mine anyway**, which replaces only the change you were shown: one made since is
+asked about too. Editing several orders' customer info together names every order that changed. A product's blank links
+are compared one by one. The name is of whoever changed the part you're shown; where that isn't known, or it was more
+than one person, it says "Someone else".
+
+If the answer to a Save is lost on the way ("Couldn't reach the server"), press Save again: each window is known by an id of
+its own, so a save that did go through isn't made twice, and Edit items says whether the customer was asked to pay. If you
+changed something in between, you're told that the first save went through; for Edit items you then open the order as it is
+now and make the rest of your changes there; that is so even when someone has put the order back since. If your last save of the
+items is still being written, you're asked to wait a minute. Another person adding the same item is never taken for that: they are asked.
+A window that couldn't be saved comes back with what you typed; if you have another one open by then, a message says so and
+it comes back once you close that one. Changes to another part, such as a payment coming in or a step
+being marked, never ask. A window opened while the order's last save is still on its way waits for it, up to six seconds,
+then opens with a note that it may show the order from before it. Press Escape, open another window or go to another page, and it
+doesn't open. Two saves within the same moment can still both go through, the later one last.
+
 **What can't be undone.** **Made** uses up the blanks and transfers and can never be taken back; the
 board, the Orders list and Run order all say so before you confirm.
 **Shipped** and **Ready for pickup** email the customer, so the board offers no Undo for them (Dates…

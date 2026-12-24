@@ -596,7 +596,7 @@ async function adminApiOnce_(body){
       if(attempt === 0){ if(!_adminLoginInFlight) showToast(SESSION_ENDED_, true); continue; }
       throw new Error(SESSION_ENDED_);
     }
-    if(!r.ok || d.status === "error") throw Object.assign(new Error((d && d.message) || "Request failed"), { code: (d && d.code) || "" });
+    if(!r.ok || d.status === "error") throw Object.assign(new Error((d && d.message) || "Request failed"), { code: (d && d.code) || "", data: d });
     // Only some blanks came back and the copy here couldn't take them: the whole list, read again.
     if(d.listRefetch_ === "blanks"){
       delete d.listRefetch_;
@@ -3195,7 +3195,13 @@ function gDigitalPanelHtml_(d){
 }
 // Shipping: the Shippo key (typed in the desktop version; a server secret on a cloud install), then
 // the ship-from address — all required while Shipping is on.
-function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey }){
+// Why customers aren't offered Shipping now, in words ("" = they are): the server's carrierProblem (listOrgsAdmin, getFeatures).
+function carrierProblemText_(why){
+  return why === "key" ? "Customers aren't offered Shipping: there is no Shippo key, so there are no carrier prices."
+    : why === "refused" ? "Customers aren't offered Shipping: Shippo refused the saved key. Put in a new one."
+    : why === "zip" ? "Customers aren't offered Shipping: the ship-from address has no ZIP to price from." : "";
+}
+function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey, carrierProblem, shippingOnlyShops }){
   const f = (id, label, key, attrs, style) => `<label${style ? ` style="${style}"` : ""}><span>${label} ${G_REQ_}</span>
               <input type="${key === "email" ? "email" : "text"}" id="${id}" value="${escapeHtml(shipFrom[key] || "")}" ${attrs || ""}>
             </label>`;
@@ -3206,7 +3212,10 @@ function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey }){
             <div class="admin-note" id="gShippoStatus" role="status" style="margin:-4px 0 12px;">${keySet ? `✓ A key is saved (never shown). ` : ""}From your Shippo account: Settings → API. Labels are paid to Shippo. Carrier rates, labels and tracking need the internet.
               ${keySet ? `<button type="button" class="admin-btn admin-btn-danger admin-btn-sm" id="gShippoRemove" style="margin-left:6px;">Remove key</button>` : ""}</div>`
     : `<div style="margin-bottom:12px;"><strong>Shippo key</strong> ${G_REQ_} — ${cloudKey ? `✓ set (the <code>SHIPPO_API_KEY</code> secret)` : `<span style="color:#b03a2e;">not set</span>: add the <code>SHIPPO_API_KEY</code> secret (docs/configuration.md)`}</div>`;
+  // The desktop version has no shop pages.
+  const why = desktop ? "" : carrierProblemText_(carrierProblem), stuck = why ? shippingOnlyShops || [] : [];
   return `${gRequiredNote_("Shipping")}
+            ${why ? `<div id="gCarrierProblem" role="alert" style="color:#b03a2e;margin-bottom:10px;">${why}${stuck.length ? ` <strong>Nobody can order at ${escapeHtml(stuck.join(", "))}</strong>, where it's the only way to get an order: add Local pickup or a custom option there.` : ""}</div>` : ""}
             ${keyHtml}
             <div id="gShipFromSection">
             <div style="font-weight:600;margin:4px 0;">Ship-from address ${G_REQ_}</div>
@@ -4456,7 +4465,7 @@ async function postOrdersInGroups_(payload, orderIds, size, field = "orderIds", 
     if(!res.ok || !data || data.status === "error"){
       // Signed out only when the server says so (401, or "Unauthorized"), never because a role was refused.
       if(!adminSessionEnded_(res)) adminSessionEnded_(data);
-      return { replies, done, error: (data && data.message) || "unknown error" };
+      return { replies, done, error: (data && data.message) || "unknown error", data };
     }
     replies.push(data);
     const left = Array.isArray(data.left) && data.left.length < ids.length ? data.left : [];
@@ -5288,6 +5297,7 @@ async function showShippingModal(order){
   // What the customer is charged for shipping (rates, a custom amount, shipping paid, the payment link) is Payments'
   // (orders.payments edit). Without it the address, weight and box are saved and the charge is kept as it is.
   const mayCharge_ = adminCan_("orders.payments", "edit");
+  const paidWas_ = Number(((order && order.shippingPaidAmount) || 0).toFixed(2));
   return new Promise(function(resolve){
     let selectedRate = null; // {provider, service, amount}
     let emailBodyEdited = false;
@@ -5611,12 +5621,16 @@ async function showShippingModal(order){
       const emailBody = emailBodyEl ? emailBodyEl.value.trim() : "";
       const paidEl = document.getElementById("shipPaidAmount");
       const shippingPaidAmountOverride = paidEl && mayCharge_ ? (paidEl.value.trim() !== "" ? Math.max(0, parseFloat(paidEl.value) || 0) : null) : null;
+      // Sent only when it was changed here: the customer may have paid for shipping while this window was open.
+      const paidTyped = shippingPaidAmountOverride !== null && shippingPaidAmountOverride !== paidWas_;
       close();
       resolve({
+        // The window back as it was left, for a save that wasn't made (setShippingInfo).
+        again: () => new Promise((next) => { resolve = next; reopen(); }),
         shippingAddress: {
           name:  d.name || (order ? order.customerName : ""),
           line1: d.line1, line2: d.line2,
-          city: d.city, state: d.state, zip: d.zip, country: "US",
+          city: d.city, state: d.state, zip: d.zip,
         },
         totalWeightOz: d.weight,
         // No rate picked this time → keep the order's current shipping cost and
@@ -5629,7 +5643,7 @@ async function showShippingModal(order){
         parcelHeight: parseFloat(box.height) || 0,
         emailBody,
         sendPaymentLink,
-        shippingPaidAmountOverride,
+        shippingPaidAmountOverride: paidTyped ? shippingPaidAmountOverride : null,
       });
     }
 
@@ -5656,7 +5670,7 @@ async function showShippingModal(order){
         </div>`
       : "";
 
-    const { ov, close } = inventoryModal_("Shipping information", `
+    const { ov, close, reopen } = inventoryModal_("Shipping information", `
         <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Recipient name</label>
         <input id="shipName" type="text" value="${escapeHtml(a.name || (order ? order.customerName : ""))}" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;margin-bottom:10px;">
         <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Address line 1 <span style="color:#b03a2e">*</span></label>
@@ -5687,6 +5701,7 @@ async function showShippingModal(order){
             <input id="shipPaidAmount" type="number" min="0" step="0.01" value="${order && order.shippingPaidAmount > 0 ? Number(order.shippingPaidAmount).toFixed(2) : ""}" placeholder="0.00" style="width:110px;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">
           </div>
         </div>
+        <div style="font-size:12px;color:var(--ink-soft);margin:-4px 0 10px;">The weight is the items' only: the empty box's own weight (<a href="#packages">Package sizes</a>) is added for rates and labels.</div>
         <div style="margin-bottom:10px;">
           <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Box size</label>
           <select id="shipBox" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">
@@ -5755,15 +5770,34 @@ async function showShippingModal(order){
 }
 
 async function setShippingInfo(orgId, orderId){
+  const win = orderWindow_(orderId), id = newSaveId_();
+  if(!await win.ready()) return;
   const cache = (window._ordersCache && window._ordersCache[orgId]) || [];
   const order = cache.find(o => o.orderId === orderId) || null;
-  const result = await showShippingModal(order);
-  if(!result) return;
+  const seen = orderSeen_(order, ["shippingAddress", "totalWeightOz", "shippingCost", "shippingMethod", "parcelLength", "parcelWidth", "parcelHeight", "shippingPaidAmount"]);
+  const shown = showShippingModal(order); win.note();
+  let result = await shown, pick;
+  for(let turn = dialogTurn_(); result && (pick = await sendShippingInfo_(orgId, orderId, result, seen, cache, id)) === "back"; turn = dialogTurn_()){
+    await turn();
+    orderWindow_(orderId);   // one still waiting to open doesn't: this one is back
+    result = await result.again();
+    if(!result) refreshOrderRows_(orgId, [orderId]);   // closed after a save that failed, or only seemed to
+  }
+  if(result && pick === "theirs"){ const turn = dialogTurn_(); await orderLatest_(orgId, orderId); await turn(); return setShippingInfo(orgId, orderId); }
+}
+// Saves what the Shipping information window collected. → "back" or "theirs" when it wasn't saved (saveSeen_), "back" also
+// when it was refused or the server couldn't be reached: the window comes back as it was.
+async function sendShippingInfo_(orgId, orderId, result, seen, cache, id){
+  let saved = false;
   try{
-    const res = await fetch("/api/orders", {
+    let ok = false;
+    const { pick, data } = await saveSeen_(async (was) => { const res = await orderSaving_(orderId, fetch("/api/orders", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({
         action: "setShippingInfo",
+        saveId: id,
+        ...(was ? { seen: { ...was, shippingPaidAmount: result.shippingPaidAmountOverride != null ? was.shippingPaidAmount : undefined } } : {}),
+        ...(was && result.shippingPaidAmountOverride != null ? { shippingPaidTo: result.shippingPaidAmountOverride } : {}),
         key: adminKey,
         org: orgId,
         orderId,
@@ -5775,27 +5809,29 @@ async function setShippingInfo(orgId, orderId){
         parcelWidth:  result.parcelWidth  || 0,
         parcelHeight: result.parcelHeight || 0,
       })
-    });
-    const data = await res.json();
-    if(!res.ok || data.status === "error"){ showToast("Couldn't save the shipping information: " + ((data && data.message) || "unknown error"), true); return; }
-    // Update local cache
-    const o = cache.find(x => x.orderId === orderId);
+    })); ok = res.ok; return orderSaving_(orderId, res.json()); }, seen, id);
+    if(pick) return pick;
+    if(!ok || data.status === "error"){ showToast("Couldn't save the shipping information: " + ((data && data.message) || "unknown error"), true); return "back"; }
+    saved = true;
+    // Update local cache, as the server wrote it (a state in capitals, no spaces around): the next save is compared with it.
+    const o = ((window._ordersCache && window._ordersCache[orgId]) || cache).find(x => x.orderId === orderId);
     if(o){
-      o.shippingAddress = result.shippingAddress;
-      o.totalWeightOz = result.totalWeightOz;
-      o.shippingCost = result.shippingCost || 0;
-      o.shippingMethod = result.shippingMethod || "";
-      o.parcelLength = result.parcelLength || 0;
-      o.parcelWidth  = result.parcelWidth  || 0;
-      o.parcelHeight = result.parcelHeight || 0;
+      const filed = (f, typed) => data[f] !== undefined ? data[f] : typed;
+      o.shippingAddress = data.shippingAddress || result.shippingAddress;
+      o.totalWeightOz = filed("totalWeightOz", result.totalWeightOz);
+      if(o.shippingCost !== undefined) o.shippingCost = filed("shippingCost", result.shippingCost || 0);   // not for a role that isn't sent amounts
+      o.shippingMethod = filed("shippingMethod", result.shippingMethod || "");
+      o.parcelLength = filed("parcelLength", result.parcelLength || 0);
+      o.parcelWidth  = filed("parcelWidth", result.parcelWidth || 0);
+      o.parcelHeight = filed("parcelHeight", result.parcelHeight || 0);
     }
     // Optionally update the manually-entered shipping paid amount
     if(result.shippingPaidAmountOverride !== null && result.shippingPaidAmountOverride !== undefined){
       try{
-        await fetch("/api/orders", {
+        await orderSaving_(orderId, fetch("/api/orders", {
           method:"POST", headers:{"Content-Type":"application/json"},
           body: JSON.stringify({ action:"setShippingPaidAmount", key:adminKey, org:orgId, orderId, amount: result.shippingPaidAmountOverride })
-        });
+        }));
         if(o) o.shippingPaidAmount = result.shippingPaidAmountOverride;
       }catch(e){}
     }
@@ -5832,7 +5868,9 @@ async function setShippingInfo(orgId, orderId){
       }
     }
   }catch(e){
+    if(saved){ console.error("The shipping information was saved, but the page couldn't be brought up to date:", e); return; }
     showToast("Network error — could not save shipping info.", true);
+    return "back";
   }
 }
 
@@ -6062,7 +6100,7 @@ async function showOrderTerms_(orgId, orderId){
   const o = ((window._ordersCache || {})[orgId] || []).find(x => x.orderId === orderId);
   if(!o){ showToast("Order not found — refresh the list.", true); return; }
   const canEdit = adminCan_("orders.terms", "edit");
-  const status = net30Status_(o);
+  const status = net30Status_(o), seen = orderSeen_(o, ["net30", "termsDays", "poNumber"]), saveId = newSaveId_();
   // Blank days are the customer's own (filled in when the order went on terms), else the default under Global settings
   // (getOrders' net30.defaultDays), not a fixed 30: the due date is worked out with that default.
   const defaultDays = Number(net30Rule_(orgId).defaultDays) || 30;
@@ -6094,7 +6132,7 @@ async function showOrderTerms_(orgId, orderId){
   const $ = (s) => ov.querySelector(s);
   $("#n30Cancel").onclick = () => $("[data-modal-close]").click();
   if(!canEdit) return;
-  const done = (msg) => { close(); showToast(msg); refreshOrderRows_(orgId, [orderId]); };
+  const done = (msg, now) => { close(); showToast(msg); now ? replaceOrderRows_(orgId, [now]) : refreshOrderRows_(orgId, [orderId]); };
   $("#n30On").onchange = () => { $("#n30Fields").hidden = !$("#n30On").checked; };
   if($("#n30Accept")) $("#n30Accept").onclick = async () => {
     const b = $("#n30Accept"); b.disabled = true;
@@ -6112,8 +6150,9 @@ async function showOrderTerms_(orgId, orderId){
     if(!on && o.net30 && !(await askConfirm_("Take order " + orderId + " off Net 30?\n\nSteps not done yet wait for payment again.", { confirmLabel: "Take it off" }))) return;
     const b = $("#n30Save"); b.disabled = true;
     try {
-      await hoopApi_({ action: "setOrderTerms", orderId, org: orgId, net30: on, ...(on ? { termsDays: days, poNumber: po } : {}) });
-      done(!on ? "Order " + orderId + " is off Net 30." : po ? "Order " + orderId + " is on Net 30 with " + net30PoText_(po) + "." : "Order " + orderId + " is on Net 30 — it waits for a PO number.");
+      const { pick, data } = await apiSeen_({ action: "setOrderTerms", orderId, org: orgId, net30: on, ...(on ? { termsDays: days, poNumber: po } : {}) }, seen, saveId);
+      if(pick){ b.disabled = false; if(pick === "theirs"){ close(); await orderLatest_(orgId, orderId); showOrderTerms_(orgId, orderId); } return; }
+      done(!on ? "Order " + orderId + " is off Net 30." : po ? "Order " + orderId + " is on Net 30 with " + net30PoText_(po) + "." : "Order " + orderId + " is on Net 30 — it waits for a PO number.", data && data.order);
     } catch(ex){ err.textContent = ex.message || "Couldn't save the terms."; b.disabled = false; }
   });
 }
@@ -6586,6 +6625,7 @@ function showRushFeeModal_(orgId, orderId){
   if(!o){ showToast("Order not found — refresh the list.", true); return; }
   const inp = "font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;";
   const fee = o.rushRequested && !o.rushFeePending ? Number(o.rushFee || 0).toFixed(2) : "";
+  const seen = orderSeen_(o, ["rushRequested", "rushFee", "rushFeePending", "dueDate", "rushPayBy"]), saveId = newSaveId_();
   const { ov, close } = inventoryModal_(`Rush — ${escapeHtml(orderId)}`, `
     <div style="font-size:13px;color:#555;margin-bottom:10px;">${escapeHtml(o.customerName || "")} · items ${adminMoney_(Number(o.itemsSubtotal || 0))}. A rush fee is added to what the order comes to; an unpaid one doesn't hold up production.</div>
     <label style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:10px;cursor:pointer;"><input type="checkbox" id="rfOn" ${o.rushRequested ? "checked" : ""}> <b>Rush this order</b></label>
@@ -6625,13 +6665,14 @@ function showRushFeeModal_(orgId, orderId){
     if(on.checked && !pending && !(amount !== "" && Number(amount) >= 0 && Number(amount) <= 1000)){ err.textContent = "Enter the rush fee — $0 to $1,000 — or choose 'to follow'."; return; }
     const req = { action: "setRushFee", org: orgId, orderId, requested: on.checked, pending, amount: on.checked && !pending ? Number(amount) : null };
     const due = ov.querySelector("#rfDue").value;
-    if((due || "") !== (o.dueDate || "")) req.dueDate = due;
+    if((due || "") !== (seen.dueDate || "")) req.dueDate = due;
     const payBy = payEl.value;
     if(on.checked && payBy && due && payBy > due){ err.textContent = "The 'full payment received by' date is after the due date."; return; }
-    if(on.checked && (payBy || "") !== (o.rushPayBy || "")) req.payBy = payBy;
+    if(on.checked && (payBy || "") !== (seen.rushPayBy || "")) req.payBy = payBy;
     btn.disabled = true; err.textContent = "";
     try{
-      const saved = await hoopApi_(req);
+      const { pick, data: saved } = await apiSeen_(req, seen, saveId);
+      if(pick){ btn.disabled = false; if(pick === "theirs"){ close(); await orderLatest_(orgId, orderId); showRushFeeModal_(orgId, orderId); } return; }
       const invoice = on.checked && ov.querySelector("#rfInvoice").checked;
       close();
       showToast(on.checked ? (pending ? `${orderId} is a rush order — set the fee once you know it.` : `Rush fee saved for ${orderId}.`) : `${orderId} is no longer a rush order.`);
@@ -7036,6 +7077,11 @@ async function shipOrder(orgId, orderId){
   let currentRates = rates;
   let currentParcel = ratesData.parcel || {};
   let currentWeightOz = ratesData.weightOz || 0;
+  // What the weight starts from: the items, and the empty box's own weight (the server adds the two, as the customer's
+  // quote does). Until someone types a weight it follows the box picked here.
+  const contentsWeightOz_ = Number(ratesData.contentsWeightOz) || 0;
+  let weightTyped = false;
+  const boxOz_ = (key) => { const p = (_boxPresetsCache || []).find(x => x.key === key); return p ? Number(p.boxWeightOz) || 0 : 0; };
 
   // Dirty flag: true when weight or box has changed since the last rates fetch.
   // While dirty, the Purchase button is disabled.
@@ -7077,9 +7123,9 @@ async function shipOrder(orgId, orderId){
   const _oDims = (_oL > 0 && _oW > 0 && _oH > 0) ? `${_oL}\xd7${_oW}\xd7${_oH} in` : "";
   const _oBoxStr = (_oPresetLabel && _oDims) ? ` \xb7 ${_oPresetLabel} box (${_oDims})` : (_oDims ? ` \xb7 ${_oDims}` : "");
 
-  // Dropdown initial selection: prefer order's own saved dims; fall back to
-  // whatever parcel the server used for this rates fetch (auto-selected from items).
-  const initialLabelPreset = _oPreset || detectLabelPreset(ratesData.parcel) || "small";
+  // Dropdown initial selection: the parcel the server used for these rates (the order's saved box, else the one its
+  // items fit) — this page's copy of the order may be older than that.
+  const initialLabelPreset = detectLabelPreset(ratesData.parcel) || _oPreset || "small";
 
   // --- Build the overlay (single unified form) ---
   const overlay = document.createElement("div");
@@ -7133,7 +7179,7 @@ async function shipOrder(orgId, orderId){
        </div>` : "";
 
   const initialCustom = initialLabelPreset === "custom"
-    ? { l: _oL || ratesData.parcel && ratesData.parcel.length || "", w: _oW || ratesData.parcel && ratesData.parcel.width || "", h: _oH || ratesData.parcel && ratesData.parcel.height || "" }
+    ? { l: ratesData.parcel && ratesData.parcel.length || _oL || "", w: ratesData.parcel && ratesData.parcel.width || _oW || "", h: ratesData.parcel && ratesData.parcel.height || _oH || "" }
     : { l:"", w:"", h:"" };
 
   // Parcel for the initial preview — derived from the pre-selected box, not ratesData.parcel.
@@ -7148,7 +7194,10 @@ async function shipOrder(orgId, orderId){
       ${originalRateRow}
       <div style="margin-bottom:10px;">
         <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Weight (oz)</label>
-        <input id="labelWeight" type="number" min="0.1" step="0.1" value="${ratesData.weightOz || ""}" placeholder="e.g. 12" style="width:120px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
+        <input id="labelWeight" type="number" min="0.1" step="any" value="${ratesData.weightOz || ""}" placeholder="e.g. 12" style="width:120px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
+        <span id="labelWeightNote" style="font-size:12px;color:var(--ink-soft);margin-left:6px;">${contentsWeightOz_ && Number(ratesData.boxWeightOz) ? `Items ${contentsWeightOz_} oz + box ${Number(ratesData.boxWeightOz)} oz` : ""}</span>
+        ${Number(ratesData.catalogWeightOz) > 0 && contentsWeightOz_ && Number(ratesData.catalogWeightOz) !== contentsWeightOz_ ? `<div id="labelOtherWeight" style="color:#92400e;font-size:12px;margin-top:4px;">${contentsWeightOz_} oz was saved on the order. By the catalog its items come to ${Number(ratesData.catalogWeightOz)} oz.</div>` : ""}
+        ${ratesData.noBoxFits ? `<div id="labelNoBox" style="color:#92400e;font-size:12px;margin-top:4px;">These items don't fit any of your package sizes. Check the box and the weight.</div>` : ""}
       </div>
       <div style="margin-bottom:10px;">
         <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Box size</label>
@@ -7200,6 +7249,11 @@ async function shipOrder(orgId, orderId){
   overlay.querySelector("#labelBox").addEventListener("change", function(){
     const c = overlay.querySelector("#labelBoxCustom");
     if(c) c.style.display = this.value === "custom" ? "flex" : "none";
+    if(!weightTyped && contentsWeightOz_){
+      const box = boxOz_(this.value), note = overlay.querySelector("#labelWeightNote");
+      overlay.querySelector("#labelWeight").value = Math.round((contentsWeightOz_ + box) * 100) / 100;
+      note.textContent = box ? `Items ${contentsWeightOz_} oz + box ${box} oz` : "";
+    }
     setRateDirty(true);
     refreshLabelPreview();
   });
@@ -7209,7 +7263,7 @@ async function shipOrder(orgId, orderId){
   });
   // Weight change: mark dirty + update preview
   const labelWeightEl = overlay.querySelector("#labelWeight");
-  if(labelWeightEl) labelWeightEl.addEventListener("input", () => { setRateDirty(true); refreshLabelPreview(); });
+  if(labelWeightEl) labelWeightEl.addEventListener("input", () => { weightTyped = true; overlay.querySelector("#labelWeightNote").textContent = ""; setRateDirty(true); refreshLabelPreview(); });
 
   // Refresh rates with new parcel + weight
   overlay.querySelector("#labelRefreshBtn").addEventListener("click", async function(){
@@ -7531,7 +7585,7 @@ function ordersDateFilter_(orders){
 // shop only) the shop-specific create buttons. selectedOrgId = "" means "All shops".
 function ordersFilterBar_(selectedOrgId){
   const f = window._ordersFilter || {};
-  const lbl = "font-size:11px;font-weight:600;color:var(--ink-soft);";
+  const lbl = "font-size:11px;font-weight:600;";   // its colour: admin.css .orders-filter-bar
   const inp = "font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:4px;";
   return `
     <div class="orders-filter-bar" style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;margin:8px 0 14px;">
@@ -8645,8 +8699,9 @@ async function showPaymentsModal(orgId, orderId, section) {
   const acctName = (id) => (accounts.find(a => a.id === Number(id)) || {}).name || "";
 
   return new Promise(resolve => {
+    let seen = {}, saveId = "";   // the discount as this window shows it, and this window's id (saveSeen_)
     function openModal(o) {
-      order = o;
+      order = o; seen = orderSeen_(o, ["discountAmount", "discountNote"]); saveId = newSaveId_();
       markClean();
       const existing = ov.querySelector("#pmContent");
       if (existing) existing.remove();
@@ -9132,10 +9187,15 @@ async function showPaymentsModal(orgId, orderId, section) {
         const amount = parseFloat(ov.querySelector("#pmDiscountAmount").value) || 0;
         const note = ov.querySelector("#pmDiscountNote").value.trim();
         await whileSaving_(ov.querySelector("#pmSaveDiscount"), async () => { try {
-          const r = await fetch("/api/orders", {method:"POST",headers:{"Content-Type":"application/json"},
-            body: JSON.stringify({action:"setDiscount", key:adminKey, orderId, amount, note})});
-          const d = await r.json();
-          if (!r.ok || d.status === "error") { errEl.textContent = (d&&d.message)||"Couldn't save."; return; }
+          let sent = null;
+          const { pick, data: d } = await saveSeen_(async (was) => {
+            sent = await fetch("/api/orders", {method:"POST",headers:{"Content-Type":"application/json"},
+              body: JSON.stringify({action:"setDiscount", key:adminKey, orderId, amount, note, saveId, ...(was ? { seen: was } : {})})});
+            return sent.json();
+          }, seen, saveId);
+          if (pick === "theirs") { await orderLatest_(orgId, orderId); openModal(Object.assign({}, order, Object.values(window._ordersCache || {}).flat().find(x => x && x.orderId === orderId))); }
+          if (pick) return;
+          if (!sent.ok || d.status === "error") { errEl.textContent = (d&&d.message)||"Couldn't save."; return; }
           const updated = Object.assign({}, order, paidOf_(d), {
             discountAmount: d.discountAmount, discountNote: d.discountNote,
             effectiveTotal: d.effectiveTotal, balanceDue: d.balanceDue,
@@ -9276,6 +9336,8 @@ async function showOrderDates_(orgId, orderId){
   };
   // Others see "<name> is looking" on the order's board card while this window is open (touchOrderPresence).
   const presence = orderPresence_(orderId, "viewing");
+  const seen = orderSeen_(o, [...ORDER_DATE_ROWS_.map(r => r[0]), "dueDate"]), saveId = newSaveId_();
+  for (const [f] of ORDER_DATE_ROWS_) if (!(f in seen)) seen[f] = null;
   const { ov, close } = inventoryModal_(`Dates — ${escapeHtml(orderId)}`, `
     <div style="font-size:12px;color:#666;margin-bottom:8px;">When each step happened, in your time. Change any of them (empty = not done yet). Dates have to stay in order, and the order date and Manufactured can't move into or out of a closed month.</div>
     <table style="border-collapse:collapse;">${ORDER_DATE_ROWS_.filter(([c]) => c !== "readyForPickupAt" || o.readyForPickupAt).map(([c, l]) => row(c, c === "deliveredAt" && o.pickup ? "Picked up" : l)).join("")}
@@ -9299,11 +9361,12 @@ async function showOrderDates_(orgId, orderId){
     }
     const due = ov.querySelector(".od-due").value;
     const body = { action: "setOrderDates", org: orgId, orderId, dates };
-    if ((due || "") !== (o.dueDate || "")) body.dueDate = due;
+    if ((due || "") !== (seen.dueDate || "")) body.dueDate = due;
     if (!Object.keys(dates).length && !("dueDate" in body)) { close(); return; }
     const btn = ov.querySelector("#odSave"); btn.disabled = true; err.textContent = "";
     try {
-      const r = await hoopApi_(body);
+      const { pick, data: r } = await apiSeen_(body, seen, saveId);
+      if (pick) { btn.disabled = false; if (pick === "theirs") { close(); await orderLatest_(orgId, orderId); showOrderDates_(orgId, orderId); } return; }
       close();
       showToast(`Dates saved for ${orderId}.`);
       // The reply carries the order with its new dates: its rows are drawn from it (moved if the order date did).
@@ -9360,22 +9423,38 @@ async function resendPickupEmail_(orgId, orderId){
 // "TEST-" order so the webhook has something real to mark paid.
 // ---- Edit customer info (bulk bar) ------------------------------------------
 
-async function bulkEditCustomerInfo(orgId){
-  const checked = Array.from(document.querySelectorAll(".order-select:checked"));
-  if(!checked.length){ showToast("No orders selected.", true); return; }
-  const orderIds = checked.map(c => c.dataset.order);
+async function bulkEditCustomerInfo(orgId, ids){
+  const orderIds = Array.isArray(ids) ? ids : Array.from(document.querySelectorAll(".order-select:checked")).map(c => c.dataset.order);
+  if(!orderIds.length){ showToast("No orders selected.", true); return; }
+  const win = orderWindow_(orderIds), saveId = newSaveId_();
+  if(!await win.ready()) return;
   const cache = (window._ordersCache && window._ordersCache[orgId]) || [];
   const orders = orderIds.map(id => cache.find(o => o.orderId === id)).filter(Boolean);
 
-  const updates = await showEditCustomerModal(orders);
-  if(!updates) return;
-
-  const r = await postOrdersInGroups_({action:"updateCustomerInfo", org:orgId, ...updates}, orderIds, BULK_ORDERS_GROUP_);
-  if(!r.done){ showToast(r.unreachable ? r.error : "Couldn't update customer info: " + r.error, true); return; }
+  const seen = Object.fromEntries(orders.map(o => [o.orderId, orderSeen_(o, ["customerName", "contact", "shippingAddress"])]));
+  const shown = showEditCustomerModal(orders); win.note();
+  let updates = await shown, r;
+  for(;;){
+    if(!updates) return;
+    const { again, ...fields } = updates, turn = dialogTurn_();
+    const got = await saveSeen_(async (was) => {
+      r = await orderSaving_(orderIds, postOrdersInGroups_({action:"updateCustomerInfo", org:orgId, ...fields, saveId, ...(was ? { seen: was } : {})}, orderIds, BULK_ORDERS_GROUP_));
+      return r.data;
+    }, seen, saveId);
+    if(got.pick === "theirs"){ await orderLatest_(orgId, orderIds); await turn(); return bulkEditCustomerInfo(orgId, orderIds); }
+    if(!got.pick && r.done) break;
+    orderIds.slice(0, r.done).forEach(id => { delete seen[id]; });   // the groups before it are saved: theirs are this window's own values now
+    // Nothing of it saved: the window comes back as it was.
+    if(!got.pick) showToast(r.unreachable ? r.error : "Couldn't update customer info: " + r.error, true);
+    await turn();
+    orderWindow_(orderIds);   // one still waiting to open doesn't: this one is back
+    updates = await again();
+    if(!updates) refreshOrderRows_(orgId, orderIds);   // closed after a save that failed, or only seemed to
+  }
   showToast("Customer info updated for " + r.done + " order" + (r.done === 1 ? "" : "s") + "." + (r.error ? bulkStoppedNote_(r, orderIds.length) : ""), !!r.error);
   // The page knows what was saved (as db.js updateOrderCustomerInfo writes it): those rows are drawn with it, no reload.
   const cut = (v, n) => v == null ? "" : String(v).slice(0, n);
-  patchKnownOrders_(orgId, orderIds.slice(0, r.done), o => {
+  orderSaving_(orderIds, patchKnownOrders_(orgId, orderIds.slice(0, r.done), o => {
     if(updates.customerName !== undefined) o.customerName = cut(updates.customerName, 200);
     if(updates.contact !== undefined) o.contact = cut(updates.contact, 200);
     if(updates.phone !== undefined || updates.addressLine !== undefined){
@@ -9383,7 +9462,7 @@ async function bulkEditCustomerInfo(orgId){
       if(updates.phone !== undefined) o.shippingAddress.phone = cut(updates.phone, 50);
       if(updates.addressLine !== undefined) o.shippingAddress.line1 = cut(updates.addressLine, 300);
     }
-  });
+  }));
 }
 
 function showEditCustomerModal(orders){
@@ -9448,7 +9527,9 @@ function showEditCustomerModal(orders){
     `;
     document.body.appendChild(overlay);
 
-    const finish = (result) => { document.body.removeChild(overlay); resolve(result); };
+    const finish = (result) => { document.body.removeChild(overlay);
+      // again(): the window back as it was left, for a save that wasn't made (bulkEditCustomerInfo).
+      resolve(result && { ...result, again: () => new Promise((next) => { resolve = next; document.body.appendChild(overlay); overlayWindow_(overlay, { guard: true, onDismiss: () => finish(null) }).markDirty(); }) }); };
 
     overlay.querySelector("#editCustForm").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -12541,6 +12622,7 @@ async function renderAdminOrgList(app){
     }
     window._adminOrgRegistry = data.orgs;
     if(typeof data.globalNet30 === "boolean") window._adminGlobalNet30 = data.globalNet30;   // the shop form's Net 30 tick (globalNet30On_)
+    window._adminCarrierProblem = data.carrierProblem || "";   // why Shipping isn't offered (drawOrgDeliveryList_)
     renderAdminOrgListTable(data.orgs);
   }catch(e){
     document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
@@ -13074,7 +13156,7 @@ async function renderShopWizard(app, orgId, opts){
     adminSetHash("wizard/" + encodeURIComponent(orgId) + (opts.products ? "/products" : ""));
     adminNoteShop_(orgId);
     const [orgs, st] = await Promise.all([hoopApi_({ action: "listOrgsAdmin" }).catch(() => ({})), hoopApi_({ action: "getShopWizard", org: orgId }).catch(() => ({}))]);
-    if (orgs.orgs) window._adminOrgRegistry = orgs.orgs;
+    if (orgs.orgs) { window._adminOrgRegistry = orgs.orgs; window._adminCarrierProblem = orgs.carrierProblem || ""; }
     _wiz.org = (orgs.orgs || []).find(o => o.orgId === orgId) || null;
     if (!_wiz.org) { document.getElementById("wizRoot").innerHTML = `<div class="admin-empty">That shop wasn't found.</div>`; return; }
     // A shop made before the wizard (or set up by hand) starts with its shop steps done.
@@ -13305,6 +13387,7 @@ function wizScreen_(step){
       const shipOn = adminFeatureOn_("shipping");
       return { title: "How do customers get their order?", help: shipOn ? "Tick every way you'll offer. Shipping prices come from the carrier at checkout." : "Tick every way you'll offer.",
         html: check("wizDel", "pickup", "Local pickup", has("pickup"), "Free") + (shipOn ? check("wizDel", "shipping", "Shipping", has("shipping"), "Carrier rates by ZIP") : "") +
+          (shipOn && !adminDesktop_() && carrierProblemText_(window._adminCarrierProblem) ? `<div class="wiz-note" id="wizCarrierNote">${carrierProblemText_(window._adminCarrierProblem)} See <a href="#settings">Global settings → Features → Shipping</a>. Until then, tick another way too.</div>` : "") +
           check("wizDel", "custom", "Your own delivery option", !!own, "e.g. delivered at the next meeting") +
           `<div class="wiz-inline" id="wizOwn"${own ? "" : " hidden"}><input type="text" id="wizOwnName" class="wiz-input" maxlength="60" placeholder="Name, e.g. Delivered at the next meeting" value="${escapeHtml(own ? own.label : "")}">
             <label>Fee $ <input type="number" id="wizOwnFee" class="wiz-input wiz-short" min="0" max="1000" step="0.01" value="${own ? Number(own.fee || 0) : 0}"></label></div>`,
@@ -14573,7 +14656,7 @@ async function renderGlobalSettings(app){
           <input type="${/Email$/.test(key) ? "email" : "text"}" id="${id}" value="${escapeHtml(biz[key] || "")}" ${extra || ""}>
         </label>${note ? `<div class="admin-note" style="margin-top:-6px;">${note}</div>` : ""}`;
     // Features: the list (names and what each covers) and the switches come from the server.
-    let featureList = [], features = {}, lockedFeatures = [], ownGarmentsWaiver = null;
+    let featureList = [], features = {}, lockedFeatures = [], ownGarmentsWaiver = null, gCarrier = {};
     try{
       const fr = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({action: "getFeatures", key: adminKey}) });
@@ -14583,6 +14666,7 @@ async function renderGlobalSettings(app){
         // Customer-supplied garments' waiver line (migrations/0121), kept with the switches; null when the server doesn't say.
         ownGarmentsWaiver = typeof fd.ownGarmentsWaiver === "string" ? fd.ownGarmentsWaiver : typeof features.ownGarmentsWaiver === "string" ? features.ownGarmentsWaiver : null;
         window._gShippoKey = typeof fd.shippoKey === "boolean" ? fd.shippoKey : null;   // null: the server didn't say
+        gCarrier = { carrierProblem: features.shipping === false ? "" : fd.carrierProblem || "", shippingOnlyShops: Array.isArray(fd.shippingOnlyShops) ? fd.shippingOnlyShops : [] };
         featureList.forEach(f => { FEATURE_LABELS_[f.key] = f.label; });
         if(typeof applyFeatures_ === "function") applyFeatures_(features);
       }
@@ -14660,7 +14744,7 @@ async function renderGlobalSettings(app){
     // the key itself), the mailbox (never its password) and whether supplier connections are on.
     const desktop = adminDesktop_() && !!window.oddDesktop;
     const ctx = window._gSettingsCtx = { unread, desktop, featureList, features, lockedFeatures, ownGarmentsWaiver, shipFrom, us, machineSettings, machineLoaded: productionOn,
-      keySet: desktop ? !!(await adminDesktopHasShippoKey_()) : false, cloudKey: window._gShippoKey,
+      keySet: desktop ? !!(await adminDesktopHasShippoKey_()) : false, cloudKey: window._gShippoKey, ...gCarrier,
       emailSaved: desktop ? (await adminDesktopEmailSettings_()) || null : null, suppliersOn: desktop && adminDesktopSuppliers_(),
       emailSending: desktop ? null : emailSending,
       digitalSettings: desktop ? null : await hoopApi_({ action: "getDigitalSettings" }).then(r => r.digital).catch(() => null) };
@@ -16581,6 +16665,7 @@ function drawOrgDeliveryList_(){
       <button type="button" class="admin-btn admin-btn-secondary" data-dlv-add="custom" style="${btn}">+ Custom option</button>
     </div>
     ${!adminFeatureOn_("shipping") ? `<div class="admin-note" id="orgDeliveryFeatureNote" style="margin-top:6px;">Carrier shipping is turned off (<a href="#settings">Global settings → Features → Shipping</a>${adminDesktop_() ? ", which needs a Shippo key under Carrier shipping there" : ""})${has("shipping") ? ", so the Shipping option above isn't offered to customers" : ""}. For delivery, add a custom option with a flat fee.</div>` : ""}
+    ${adminFeatureOn_("shipping") && adminIsUS_() && has("shipping") && !adminDesktop_() && carrierProblemText_(window._adminCarrierProblem) ? `<div id="orgDeliveryCarrierNote" role="alert" style="margin-top:6px;font-size:13px;color:#b03a2e;">${carrierProblemText_(window._adminCarrierProblem)} (<a href="#settings">Global settings → Features → Shipping</a>)${list.every(o => o.type === "shipping") ? " <strong>It's the only option here, so nobody can order from this shop.</strong> Add Local pickup or a custom option." : ""}</div>` : ""}
     ${!adminIsUS_() ? `<div class="admin-note" id="orgDeliveryRegionNote" style="margin-top:6px;">Carrier shipping (rates by ZIP) is only available when the country in Global settings → Region is US. For delivery, add a custom option with a flat fee.</div>`
       : has("shipping") ? `<div class="admin-note" style="margin-top:6px;">Shipping needs a weight on every visible product, and the customer's ZIP to price it.</div>` : ""}`;
   box.onclick = (e) => {
@@ -17973,7 +18058,14 @@ async function renderEditProductForm(app, orgId, productId){
   renderProductForm(app, orgId, product);
 }
 
+// The product as it was read, for the form's Save (saveSeen_): kept per copy, since the form's sections write into theirs.
+const _prodSeenOf_ = new WeakMap();
+function seenProduct_(product, now){
+  if (now || !_prodSeenOf_.has(product)) _prodSeenOf_.set(product, { seen: JSON.parse(JSON.stringify(now || product)), id: newSaveId_() });
+  ({ seen: window._prodSeen, id: window._prodSaveId } = _prodSeenOf_.get(product));
+}
 function renderProductForm(app, orgId, product){
+  if (product) seenProduct_(product); else window._prodSeen = null;
   // Leaving the Products list for a product: remember where the list was, so Save brings you back to the same place.
   if (document.querySelector("#adminPanel .prod-issue-badge")) window._productListView = { orgId, y: window.scrollY || 0 };
   const isEdit = !!product;
@@ -18439,7 +18531,7 @@ async function loadProductDesignSection(orgId, product){
   } catch (e) { el.innerHTML = `<div style="color:#b03a2e;font-size:13px;">${escapeHtml(e.message)}</div>`; return; }
   designs = designs.designs || []; hoops = hoops.hoops || [];
   const rows = (current.designs || []).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }));
-  window._productDesignCtx = { orgId, product, designs, hoops, rows };
+  window._productDesignCtx = { orgId, product, designs, hoops, rows, seen: rows.map(r => ({ ...r })) };
   drawProductDesignRows_();
 }
 function drawProductDesignRows_(){
@@ -18492,6 +18584,7 @@ async function saveProductDesigns_(productId){
   try {
     const r = await designApi_({ action: "setProductDesigns", org: ctx.orgId, productId, designs: ctx.rows });
     ctx.rows = (r.designs || []).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }));
+    ctx.seen = ctx.rows.map(x => ({ ...x }));
     const main = ctx.rows.find(x => x.isMain);
     ctx.product.designId = main ? main.designId : null;
     return "";
@@ -19002,7 +19095,14 @@ async function submitProductForm(orgId, isEdit){
   try{
     // A session that ended (24 hours, or signed out elsewhere) asks to sign in and sends this same save again;
     // the form is left exactly as it is meanwhile, and if nobody signs in.
-    const { ok, signedOut, data } = await adminSave_(body);
+    const from = isEdit && window._prodSeen && window._prodSeen.productId === body.productId ? window._prodSeen : null;
+    const designs = from && window._productDesignCtx && window._productDesignCtx.product.productId === body.productId ? window._productDesignCtx.seen : null;
+    let sent = {};
+    const { pick } = await saveSeen_(async (was) => { sent = await adminSave_(was ? { ...body, saveId: window._prodSaveId, seen: was, ...(designs ? { seenDesigns: designs, toDesigns: window._productDesignCtx.rows } : {}) } : body); return sent.data; }, from, window._prodSaveId);
+    if(pick === "theirs"){ window._prodFormDirty = false; await reopenProduct_(orgId, body.productId); return; }
+    if(pick) return;
+    const { ok, signedOut, data } = sent;
+    if(ok && from && data.product) seenProduct_({ productId: body.productId }, data.product);   // for the next Save, should the form stay open
     if(!ok){
       errEl.textContent = signedOut ? "Nothing was saved. " + data.message : (data.message || "Something went wrong.");
       return;
@@ -19011,10 +19111,13 @@ async function submitProductForm(orgId, isEdit){
     // One Save changes saves everything on the page: the product above, then its designs and its
     // blank links (those sections have no Save buttons of their own). On a problem, stay on the page.
     if(isEdit){
-      const problems = [await saveProductDesigns_(body.productId),
-        window._blankLinksSave && window._blankLinksSave.productId === body.productId ? await window._blankLinksSave.save() : "",
-        window._productGraphicImagesSave && window._productGraphicImagesSave.productId === body.productId ? await window._productGraphicImagesSave.save() : ""].filter(Boolean);
-      if(problems.length){ errEl.textContent = "The product was saved, but: " + problems.join(" "); return; }
+      const problems = [await saveProductDesigns_(body.productId)];
+      const links = window._blankLinksSave && window._blankLinksSave.productId === body.productId ? await window._blankLinksSave.save() : "";
+      problems.push(links && links.theirs ? "" : links,
+        window._productGraphicImagesSave && window._productGraphicImagesSave.productId === body.productId ? await window._productGraphicImagesSave.save() : "");
+      const wrong = problems.filter(Boolean);
+      if(wrong.length){ window._prodFormDirty = true; errEl.textContent = "The product was saved, but: " + wrong.join(" "); return; }   // the rest isn't: leaving asks
+      if(links && links.theirs){ showToast("The product is saved, with their blank links."); await reopenProduct_(orgId, body.productId); return; }
     }
     // A new product opens straight on its own page: its blanks, colors, designs and graphic options
     // can only be set once it exists, and going back to the list to reopen it was an extra trip.
@@ -20281,6 +20384,7 @@ async function loadBlankLinksSection(orgId, product) {
     };
 
     // Saved by the form's Save changes (submitProductForm). Returns "" on success, else the problem.
+    let linksSaveId = newSaveId_();
     window._blankLinksSave = { productId: product.productId, save: async () => {
       try {
         readDom();
@@ -20300,12 +20404,22 @@ async function loadBlankLinksSection(orgId, product) {
         });
         if (!canUnlink) remove.length = 0;
         if (!set.length && !remove.length) return "";
-        // Like the product's own save: a session that ended asks to sign in and sends the same links again.
-        const { ok, data: d } = await adminSave_({ action: "saveBlankLinks", org: orgId, productId: product.productId, set, remove });
+        // Like the product's own save: a session that ended asks to sign in and sends the same links again. `seen`: each of
+        // these links as this form last knew it, so someone else's new link isn't replaced without asking.
+        const seen = [...set, ...remove].map(x => ({ productColor: x.productColor, productSize: x.productSize, blankId: 0, ...linkMap[x.productColor + "|" + x.productSize] }));
+        let sent = {};
+        const { pick } = await saveSeen_(async (was) => {
+          sent = await adminSave_({ action: "saveBlankLinks", org: orgId, productId: product.productId, set, remove, saveId: linksSaveId, ...(was ? { seen: was.links, past: was.past } : {}) });
+          return { ...sent.data, unsaved: "The rest of the product is saved, but not yet its blank links." };
+        }, { links: seen }, linksSaveId);
+        if (pick === "theirs") return { theirs: true };
+        if (pick) return "Blank links: not saved, as someone else changed them too.";
+        const { ok, data: d } = sent;
         if (!ok) return "Blank links: " + (d.message || "the save failed.");
         // Saved: this is what's on file now (a second Save sends nothing new).
         remove.forEach(x => { delete linkMap[x.productColor + "|" + x.productSize]; });
         set.forEach(x => { linkMap[x.productColor + "|" + x.productSize] = { blankId: x.blankId, blankColor: x.blankColor, blankSize: x.blankSize }; });
+        linksSaveId = newSaveId_();
         return "";
       } catch (e) {
         return "Blank links: network error.";
@@ -20719,6 +20833,8 @@ const AUDIT_ACTION_LABELS = {
   "board.view_reset":         "Board view reset",
   "order.pickup_email_resent": "Pickup email sent again",
   "order.edited":             "Order edited",
+  "order.payment_request_failed": "Payment request not sent",
+  "product.blank_links_set":  "Blank links set",
   "order.tracking_set":       "Tracking set",
   "order.bulk_tracking_set":  "Bulk tracking set",
   "order.shipping_set":       "Shipping set",
@@ -21212,7 +21328,9 @@ function inventoryModal_(title, bodyHtml, width, opts){
   // dismiss: what ✕ does (a window's Cancel / Done can call it, so it asks too). A manager window that saves as it
   // goes calls markClean once what was typed is saved (its list redrawn from the answer), markDirty for a change made
   // with a button.
-  return { ov, close, dismiss, markDirty: () => { dirty = true; }, markClean: () => { dirty = false; } };
+  // reopen: a closed window back on the page with everything still in it.
+  const reopen = () => { document.body.appendChild(ov); release = dialogize_(ov, { onEscape: dismiss }); };
+  return { ov, close, dismiss, reopen, markDirty: () => { dirty = true; }, markClean: () => { dirty = false; } };
 }
 // The question a form window asks before ✕ or Escape throws away what was typed in it. Resolves true to discard.
 function askDiscardWindow_(){
@@ -23999,7 +24117,7 @@ async function renderInventoryReport(app){
             ${d.notYetSold && (d.notYetSold.beginning || d.notYetSold.ending) ? `<tr class="cogs-not-sold"><td style="${td}text-align:left;">${d.saleDate === "placed" ? "Counted as sold, not made yet" : "Made, not yet shipped"} <div style="font-size:11px;color:#777;">${d.saleDate === "placed" ? "Orders placed, whose blanks aren't used yet — their cost is already in COGS" : "Blanks and finished stock used on orders that haven't shipped or been delivered — their cost moves to COGS when they do"} (Global settings → Bookkeeping)</div></td><td style="${td}">${fmt(d.notYetSold.beginning)}</td><td style="${td}">${fmt(d.notYetSold.ending)}</td></tr>` : ""}
             <tr><td style="${td}text-align:left;font-weight:700;">All inventory</td><td style="${td}font-weight:700;">${fmt(rf ? rf.beginning : d.beginning.value)}</td><td style="${td}font-weight:700;">${fmt(rf ? rf.ending : d.ending.value)}</td></tr>
           </tbody></table></div>` : ""}
-        <h2 class="admin-h2 admin-h-flush">Roll-forward <span style="font-weight:400;color:#777;font-size:12px;">(Schedule C Part III)</span></h2>
+        <h2 class="admin-h2 admin-h-flush">Roll-forward <span style="font-weight:400;color:#555;font-size:12px;">(Schedule C Part III)</span></h2>
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:6px;max-width:560px;"><table class="cogs-rollforward" style="width:100%;border-collapse:collapse;font-size:14px;"><tbody>
           ${line("Beginning inventory", fmt(rf ? rf.beginning : d.beginning.value), { bold: true })}
           ${line("+ Purchases", fmt(t.purchases))}
@@ -34435,15 +34553,132 @@ function orderPresence_(orderId, mode){
   return { stop(){ if(timer === null) return; clearInterval(timer); timer = null; send("none"); } };
 }
 
+// ---- Two people editing the same thing -----------------------------------------------------------------------------
+// An edit window sends the values it opened with (`seen`); when someone else changed one of them since, the server saves
+// nothing and says who and when (db.js orderChangedSince). Then this asks: go back to the window with everything typed
+// still there, load theirs, or save anyway. Taken as the window opens: the list behind it may be refreshed meanwhile.
+// Each window also sends the id it was given when it opened (newSaveId_) with every Save: a save whose answer never arrived
+// is then known as its own, and not made twice. A window that stays open after a save takes a new one.
+const newSaveId_ = () => newRequestId_();
+function orderSeen_(o, fields){
+  const seen = {};
+  for(const f of fields) if(o && o[f] !== undefined) seen[f] = f !== "items" ? o[f] : (o.items || []).map(i => ({ sheetRow: i.sheetRow, productId: i.productId, size: i.size, qty: i.qty,
+    personalized: i.personalized, persName: i.persName, customerOwned: i.customerOwned, cancelDate: i.cancelDate,
+    ...(i.config ? { config: { garmentColor: i.config.garmentColor, locations: (i.config.locations || []).map(l => ({ location: l.location, custom: l.custom, graphicId: l.graphicId, ink: l.ink, auto: l.auto, fixed: l.fixed })) } } : {}) }));
+  return JSON.parse(JSON.stringify(seen));
+}
+// → "back", "theirs" or "mine". d: the server's refusal.
+function askChanged_(d){
+  return new Promise((resolve) => {
+    const did = (x, it) => `${escapeHtml(x.by || "Someone else")} changed ${it}${x.at ? " on " + escapeHtml(adminDateTime_(x.at)) : ""}${(x.changed || []).length ? ": " + escapeHtml(x.changed.join(", ")) : ""}`;
+    const several = (d.orders || []).length > 1 ? d.orders : null;   // a bulk edit: every order that changed
+    const own = !!d.earlier, mine = d.mine !== false;   // own: this window's earlier save went through after all, and something else is sent now
+    const { ov, close } = inventoryModal_(own ? "Your earlier save did go through" : several ? `${several.length} orders were changed while you had this open` : `This ${escapeHtml(d.what || "record")} was changed while you had it open`, `
+      <div style="font-size:14px;line-height:1.5;">${own ? `The answer to it never reached this page, but it was saved${d.at ? " on " + escapeHtml(adminDateTime_(d.at)) : ""}${several ? ` (${several.length} orders)` : ""}. ${d.more ? escapeHtml(d.more) + " " : ""}` : several ? `<ul style="margin:0 0 8px;padding-left:20px;max-height:220px;overflow:auto;">${several.map(x => `<li>${did(x, escapeHtml(x.orderId))}</li>`).join("")}</ul>` : did(d, "it") + ". "}<strong>${escapeHtml(own ? "What you changed after it isn't saved yet." : d.unsaved || "Your changes aren't saved yet.")}</strong></div>
+      <ul style="font-size:13px;line-height:1.5;margin:10px 0 0;padding-left:20px;">
+        <li><strong>Back to my changes</strong> keeps what you typed, so you can look or copy it.</li>
+        <li><strong>${own ? "Show it as it is now" : "Load theirs"}</strong> opens it as it is now, without what you typed${mine ? "" : ", for you to make the rest of your changes"}.</li>
+        ${mine ? `<li><strong>Save mine anyway</strong> puts yours in place of ${own ? "it" : "theirs"}.</li>` : ""}</ul>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px;">
+        ${mine ? `<button type="button" class="admin-btn admin-btn-danger" data-changed="mine" style="margin-right:auto;">Save mine anyway</button>` : ""}
+        <button type="button" class="admin-btn admin-btn-secondary" data-changed="theirs">${own ? "Show it as it is now" : "Load theirs"}</button>
+        <button type="button" class="admin-btn" data-changed="back">Back to my changes</button>
+      </div>`, 520, { onClose: () => resolve("back") });
+    ov.querySelectorAll("[data-changed]").forEach(b => b.onclick = () => { close(); resolve(b.dataset.changed); });
+    ov.querySelector('[data-changed="back"]').focus();
+  });
+}
+// send(seen) → the server's answer ({ status, … }, refusals too). → { data }, or { pick: "back" | "theirs" } when it wasn't saved.
+// "Save mine anyway" goes past the change that was shown (its `past`), not one made since: that one is asked about too.
+// The id of the window goes with it: send(seen, id) has to send it as saveId.
+async function saveSeen_(send, seen, id){
+  const turn = dialogTurn_();
+  for(let was = seen;;){
+    const data = await send(was, id);
+    if(!data || data.code !== "changed_since") return { data };
+    await turn();
+    const pick = await askChanged_(data);
+    if(pick !== "mine") return { pick };
+    was = data.orders ? { ...was, ...Object.fromEntries(data.orders.map(x => [x.orderId, { ...was[x.orderId], past: x.past }])) } : data.past ? { ...was, past: data.past } : undefined;
+  }
+}
+// Saves of an order still on their way (the answer, or the list being read again after it). A window opened meanwhile waits
+// for them, so it starts from what was just saved and not from what was there before.
+const _orderSaves_ = new Map();   // order → when each of them was sent
+function orderSaving_(orderIds, p){
+  const ids = [].concat(orderIds).map(String), at = { t: Date.now() };
+  ids.forEach(id => { if(!_orderSaves_.has(id)) _orderSaves_.set(id, new Set()); _orderSaves_.get(id).add(at); });
+  const over = () => ids.forEach(id => { const all = _orderSaves_.get(id); if(all && all.delete(at) && !all.size) _orderSaves_.delete(id); });
+  Promise.resolve(p).then(over, over);
+  return p;
+}
+const ORDER_SAVE_WAIT_MS_ = 6000;   // longer than this without an answer: windows stop waiting for it
+const orderBusy_ = (orderIds) => [].concat(orderIds).some(id => _orderSaves_.has(String(id)));
+let _orderWindows_ = 0;
+// One that hasn't opened yet doesn't any more after Escape, or once the person went to another page. The orders' list read
+// again names its shop in the address: that is still the same page. The board is another one.
+const ordersPage_ = () => { const [page, part] = location.hash.slice(1).split("/"); return (page || "orders") + (part === "board" ? "/board" : ""); };
+document.addEventListener("keydown", (e) => { if(e.key === "Escape") _orderWindows_++; }, true);
+const dialogsSince_ = (had) => [...document.querySelectorAll(MODAL_SEL_)].some(x => !had.has(x));
+const dialogsNow_ = () => new Set(document.querySelectorAll(MODAL_SEL_));
+// Taken as a save is sent. → a function to call before its window comes back, or before something is asked about it: while a
+// window opened since is on screen it waits for that one to be closed, and says so. What was typed is kept meanwhile.
+function dialogTurn_(){
+  const had = dialogsNow_();
+  return async () => {
+    if(!dialogsSince_(had)) return;
+    showToast("Your last save didn't go through yet. What you typed is kept, and comes back when you close the window you have open now.", true);
+    while(dialogsSince_(had)) await new Promise(next => setTimeout(next, 100));
+  };
+}
+// One window at a time: → { ready(): waits for the orders' saves, false when this one isn't to be opened any more (another
+// window was asked for or opened meanwhile, or the page left); note(): says in the window just opened that one of them still has no answer }.
+function orderWindow_(orderIds){
+  const had = dialogsNow_(), page = ordersPage_(), me = ++_orderWindows_, on = () => me === _orderWindows_ && page === ordersPage_() && !dialogsSince_(had), waiting = () => [].concat(orderIds).flatMap(id => [...(_orderSaves_.get(String(id)) || [])]).some(x => Date.now() - x.t < ORDER_SAVE_WAIT_MS_);
+  return {
+    async ready(){
+      if(waiting()) showToast("Waiting for the last save to finish…");
+      while(waiting() && on()) await new Promise(next => setTimeout(next, 20));
+      return on();
+    },
+    note(){
+      const box = orderBusy_(orderIds) && [...document.querySelectorAll('[role="dialog"]')].pop();
+      if(!box) return;
+      const p = document.createElement("div");
+      p.setAttribute("role", "status"); p.dataset.lateSave = "1";
+      p.style.cssText = "margin:0 0 12px;padding:8px 10px;border:1px solid #d9a406;border-radius:6px;background:#fff8e1;color:#5c4300;font-size:13px;line-height:1.45;";
+      p.textContent = "Your last save hasn't been answered yet, so what you see here may be from before it. If it did go through, you're asked before anything is replaced.";
+      box.prepend(p);
+    },
+  };
+}
+// The same for a window that stays open while it saves (adminApi_: any other refusal is thrown, for its error line).
+const apiSeen_ = (body, seen, id) => saveSeen_((was) => adminApi_({ ...body, saveId: id, ...(was ? { seen: was } : {}) }).catch(e => { if(e.data && e.data.code === "changed_since") return e.data; throw e; }), seen, id);
+// Orders as they are now, into the loaded list (the same objects, which the windows read), and their rows drawn again.
+async function orderLatest_(orgId, orderIds){
+  const ids = [].concat(orderIds);
+  try{
+    for(let i = 0; i < ids.length; i += ORDERS_BY_IDS_MAX_){
+      const d = await adminApi_({ action: "getOrdersByIds", org: orgId, orderIds: ids.slice(i, i + ORDERS_BY_IDS_MAX_) });
+      for(const fresh of d.orders || []) Object.values(window._ordersCache || {}).flat().filter(o => o && o.orderId === fresh.orderId).forEach(o => Object.assign(o, fresh));
+    }
+  }catch(e){ showToast("Couldn't load it as it is now: " + e.message, true); return; }
+  refreshOrderRows_(orgId, ids);
+}
+
 // ---- Order item editing --------------------------------------------------------
 
 async function editOrder(orgId, orderId){
-  const cache = (window._ordersCache && window._ordersCache[orgId]) || [];
-  const order = cache.find(o => o.orderId === orderId);
+  const loaded = () => ((window._ordersCache && window._ordersCache[orgId]) || []).find(o => o.orderId === orderId);
+  let order = loaded();
   if(!order){ showToast("Order not found in cache — refresh the page.", true); return; }
 
   if(!adminKey) adminKey = (await adminLogin()) || "";
   if(!adminKey) return;
+
+  const win = orderWindow_(orderId);
+  if(!await win.ready()) return;
+  order = loaded() || order;
 
   // Fetch all org products so the product picker is populated
   let products = [], shipSurcharge = 0;
@@ -34463,15 +34698,27 @@ async function editOrder(orgId, orderId){
     try{ const g = await hoopApi_({ action: "listGraphics", org: orgId }); graphics = g.graphics || []; tiersCents = g.tiersCents || {}; }catch(e){}
   }
 
+  if(!await win.ready()) return;   // saved from another window while the products were read, or another one opened
+  order = loaded() || order;
   // Others see "<name> is editing" on the order's board card while Edit items is open (touchOrderPresence).
-  const presence = orderPresence_(orderId, "editing");
+  let presence = orderPresence_(orderId, "editing");
+  const seen = orderSeen_(order, ["items"]), id = newSaveId_();
   let result;
-  try{ result = await showEditOrderModal(order, products, { graphics, tiersCents, shipSurcharge }); }
+  try{ const shown = showEditOrderModal(order, products, { graphics, tiersCents, shipSurcharge }); win.note(); result = await shown; }
   finally{ presence.stop(); }
-  if(!result) return;
+  for(let turn = dialogTurn_(); result && await sendOrderEdit_(orgId, orderId, result, seen, id) === "back"; turn = dialogTurn_()){
+    await turn();
+    presence = orderPresence_(orderId, "editing");
+    orderWindow_(orderId);   // one still waiting to open doesn't: this one is back
+    try{ result = await result.again(); } finally{ presence.stop(); }
+    if(!result) refreshOrderRows_(orgId, [orderId]);   // closed after a save that failed, or only seemed to
+  }
+}
+// Saves what Edit items collected. "back": not saved (whatever the reason), so the window comes back as it was.
+async function sendOrderEdit_(orgId, orderId, result, seen, id){
 
   if(!adminKey) adminKey = (await adminLogin()) || "";
-  if(!adminKey) return;
+  if(!adminKey) return "back";
 
   const payload = {
     action: "editOrder",
@@ -34483,21 +34730,32 @@ async function editOrder(orgId, orderId){
     additions:  result.additions,
     requestPayment: result.requestPayment,
     emailBody:  result.emailBody || "",
+    saveId: id,
   };
 
   try{
-    const res = await fetch("/api/orders", {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if(!res.ok || data.status === "error"){
+    let ok = false;
+    const { pick, data } = await saveSeen_(async (was) => {
+      const res = await orderSaving_(orderId, fetch("/api/orders", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify(was ? { ...payload, seen: was } : payload)
+      }));
+      ok = res.ok;
+      return orderSaving_(orderId, res.json());
+    }, seen, id);
+    if(pick === "back") return "back";
+    if(pick === "theirs"){ const turn = dialogTurn_(); await orderLatest_(orgId, orderId); await turn(); editOrder(orgId, orderId); return; }
+    if(!ok || data.status === "error"){
       adminSessionEnded_(data);
       showToast("Couldn't edit the order: " + ((data && data.message) || "unknown error"), true);
-      return;
+      return "back";
     }
     let msg = "Order updated.";
-    if(data.priceDiff > 0 && result.requestPayment){
+    if(data.paymentUnknown){
+      msg = "The changes are saved, but it isn't known whether the customer was asked to pay. Check with them, or in Stripe, before asking again.";
+    } else if(data.paymentProblem){
+      msg = "The changes are saved, but the customer wasn't asked to pay: " + data.paymentProblem + ".";
+    } else if(data.priceDiff > 0 && result.requestPayment){
       msg = data.emailSent ? "Order updated. Payment link emailed to customer." : "Order updated. Payment link created, but the email couldn't be sent.";
     } else if(data.priceDiff < 0){
       msg = "Order updated. Total decreased by " + adminMoney_(Math.abs(data.priceDiff)) + ".";
@@ -34506,10 +34764,11 @@ async function editOrder(orgId, orderId){
     const again = Array.isArray(data.blanksAgain) ? data.blanksAgain : [];
     if(data.reopened) msg += " It has pieces to make now, so it isn't marked made any more.";
     if(again.length) msg += " More blanks are needed. They're on Blanks to order (while a balance is due, tick Include unpaid orders to see them): " + again.map(x => `${[x.name, x.size].filter(Boolean).join(" ")} × ${x.qty}` + (x.onOrder ? `, ${x.onOrder} already on order` : x.inStock ? `, ${x.inStock} already in` : "")).join("; ") + ".";
-    showToast(msg);
-    refreshOrderRows_(orgId, [orderId]);
+    showToast(msg, !!(data.paymentProblem || data.paymentUnknown));
+    orderSaving_(orderId, refreshOrderRows_(orgId, [orderId]));
   }catch(e){
     showToast("Couldn't reach the server.", true);
+    return "back";   // it may have been saved all the same: saving again then changes nothing
   }
 }
 
@@ -35144,7 +35403,9 @@ function showEditOrderModal(order, products, ctx){
       const bodyEl = overlay.querySelector("#editOrderEmailBody");
       const emailBody = requestPayment && bodyEl ? bodyEl.value.trim() : "";
       document.body.removeChild(overlay);
-      resolve({ removals, updates, additions, requestPayment, emailBody });
+      // again(): the window back as it was left, for a save that wasn't made (editOrder); answers as the first time.
+      resolve({ removals, updates, additions, requestPayment, emailBody,
+        again: () => new Promise((next) => { resolve = next; document.body.appendChild(overlay); win = overlayWindow_(overlay, { guard: true, onDismiss: shut }); win.markDirty(); }) });
     }
 
     const shut = () => { if (overlay.parentNode) document.body.removeChild(overlay); resolve(null); };
@@ -35156,7 +35417,7 @@ function showEditOrderModal(order, products, ctx){
     overlay.querySelector("#editOrderSave").addEventListener("click", () => finish(false));
     overlay.querySelector("#editOrderPay").addEventListener("click", () => finish(true));
     // ✕ / Escape close it while it is the window on top (asking first once something was changed); Tab stays inside it.
-    const win = overlayWindow_(overlay, { guard: true, onDismiss: shut });
+    let win = overlayWindow_(overlay, { guard: true, onDismiss: shut });
     // A line added or removed with a button is a change too (Update from catalog… asks its own questions).
     overlay.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("button"); if (b && (b.id === "editOrderAddRow" || tbody.contains(b))) win.markDirty(); });
   });

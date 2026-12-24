@@ -49,7 +49,7 @@
 
 import { getOrderInvoice, invoiceExpired, markInvoiceViewed, markInvoiceDeliveryChosen, getOrderById, getOrgById,
   getGlobalSettings, getProductsByOrg, productShipWeightOz, cleanShippingAddress, updateOrderShipping, isMonthClosed, insertAuditLog,
-  getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, rushPayByMissed, localToday, resolveTimeZone,
+  getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, carrierSettings, carrierShippingProblem, rushPayByMissed, localToday, resolveTimeZone,
   getDiscountRules, applyOrderDiscountCode, removeOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms, monthOf, termsZone_ } from "../_lib/db.js";
 import { selectBox } from "../_lib/boxSize.js";
 import { sendInvoiceDeliveryNotification, lineDetailText } from "../_lib/email.js";
@@ -135,12 +135,13 @@ async function termsView_(env, order){
 // What the shop offers: its saved list, or — for a shop that never saved one — local pickup, plus
 // shipping when it ships (the same fallback order submission uses). Carrier shipping is quoted by US
 // ZIP, so it's only offered on a US install with the Shipping feature on (Global settings → Region,
-// → Features) — the same rule as placing an order.
-async function deliveryOptions_(db, org) {
+// → Features) and with a working Shippo key — the same rule as placing an order.
+async function deliveryOptions_(env, org) {
+  const db = env.DB;
   const list = Array.isArray(org.deliveryOptions) && org.deliveryOptions.length ? org.deliveryOptions
     : [{ id: "pickup", type: "pickup", label: "Local pickup", fee: 0 }].concat(org.shippingEnabled ? [{ id: "shipping", type: "shipping", label: "Shipping", fee: null }] : []);
-  const [locale, features] = await Promise.all([getLocaleSettings(db).catch(() => ({ country: "US" })), getFeatures(db).catch(() => ({}))]);
-  const carrier = (locale.country || "US") === "US" && features.shipping !== false;
+  const [locale, features, prices] = await Promise.all([getLocaleSettings(db).catch(() => ({ country: "US" })), getFeatures(db).catch(() => ({})), carrierSettings(db).catch(() => null)]);
+  const carrier = (locale.country || "US") === "US" && features.shipping !== false && !carrierShippingProblem(env, prices);
   return list.filter(o => carrier || o.type !== "shipping");
 }
 
@@ -160,7 +161,7 @@ async function deliveryLock_(db, inv, order) {
 // The page's whole picture of the order. Money is what's on the books (effectiveTotal / balanceDue).
 async function invoiceView_(env, inv, order, org) {
   const items = (order.items || []).filter(it => !it.cancelDate);
-  const options = await deliveryOptions_(env.DB, org);
+  const options = await deliveryOptions_(env, org);
   const lock = await deliveryLock_(env.DB, inv, order);
   const choice = inv.deliveryChoice || "";
   const addr = order.shippingAddress || null;
@@ -396,7 +397,7 @@ export async function onRequestPost(context) {
     return jsonResponse({ status: "error", message: why }, 409);
   }
 
-  const options = await deliveryOptions_(env.DB, org);
+  const options = await deliveryOptions_(env, org);
   const offersShipping = options.some(o => o.type === "shipping");
   const items = (order.items || []).filter(it => !it.cancelDate);
   const quoteToken = body.quoteToken ? String(body.quoteToken) : "";
@@ -426,11 +427,12 @@ export async function onRequestPost(context) {
       let fitsABox = true;
       try {
         const products = await getProductsByOrg(env.DB, order.orgId, false);
-        const weightOf = new Map(products.map(p => [String(p.productId), p.weightOz]));
+        const weightOf = new Map(products.map(p => [String(p.productId), p.shipWeightOz]));
+        const digital = new Set(products.filter(p => p.digital).map(p => String(p.productId)));   // nothing to box, as in /api/shipping
         let presets = null, packAs = null;
         try { presets = await getBoxPresets(env.DB); } catch (_) {}
         try { packAs = await getCategoryPackMap(env.DB); } catch (_) {}
-        fitsABox = !!selectBox(items.map(it => ({ type: it.type, qty: Number(it.qty) || 1,
+        fitsABox = !!selectBox(items.filter(it => !digital.has(String(it.productId))).map(it => ({ type: it.type, qty: Number(it.qty) || 1,
           weightOz: typeof weightOf.get(it.productId) === "number" ? weightOf.get(it.productId) : 0 })), presets, packAs);
       } catch (e) { console.error("Could not check the box for an invoice's cost-to-follow:", e); }
       if (fitsABox) return jsonResponse({ status: "error", message: "Shipping for this order can be quoted now — tap “Show shipping options” and choose a rate." }, 400);

@@ -30,22 +30,45 @@
  * SHIPPO_API_KEY — Shippo Dashboard → API → "Shippo API Token".
  *                  Use shippo_test_... while testing.
  *
- * ---- PARCEL DIMENSIONS ----
- * Must match shipping.js — edit constants in both files together.
+ * ---- PARCEL ----
+ * A label starts from what the customer's quote (shipping.js) works out: the shop's own package sizes, and the items'
+ * weight plus the empty box's. A box or weight saved on the order (Shipping information) comes first, and the label
+ * window can change both.
  */
 
 import { classifyHost }  from "../_lib/hostConfig.js";
-import { getCatalogData } from "../_lib/catalogCache.js";
+import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { requireAdmin }  from "../_lib/adminAuth.js";
 import { jsonResponse, featureOffResponse, fetchWithTimeout }  from "../_lib/http.js";
-import { getOrderForShipping, recordShippingLabel, getShipFromAddress, getOrderLabel, setShippingLabelUrl, getCategoryPackMap, claimLabelPurchase, releaseLabelPurchase, noteLabelUnclear, labelUnclearAt, clearLabelUnclear } from "../_lib/db.js";
-import { selectBox } from "../_lib/boxSize.js";
+import { getOrderForShipping, recordShippingLabel, getShipFromAddress, getOrderLabel, setShippingLabelUrl, getCategoryPackMap, getBoxPresets, getProductsByIds, productShipWeightOz, claimLabelPurchase, releaseLabelPurchase, noteLabelUnclear, labelUnclearAt, clearLabelUnclear, noteShippoAnswer, bumpCatalogVersion, shippoKeyTail } from "../_lib/db.js";
+import { selectBox, boxWeightFor } from "../_lib/boxSize.js";
 
 // Fallback box used when selectBox() returns null (order doesn't match a
 // standard configuration) — admin is purchasing the label manually and can
 // verify dimensions; we still attempt a rate quote rather than refusing.
 const FALLBACK_PARCEL = { length: "12", width: "12", height: "12" };
-const DEFAULT_WEIGHT_OZ = 8; // fallback when WeightOz not stored on order
+const DEFAULT_WEIGHT_OZ = 8; // one item's weight when its product has none, as in shipping.js
+
+// What goes in the box: `items` as selectBox reads them (each at the weight the customer's quote gives it, so the same
+// box is picked) and `weightOz`, all of them at the weight of the size ordered. Downloads aren't in a parcel.
+async function labelContents_(env, order){
+  let products = [];
+  try{ products = await getProductsByIds(env.DB, order.orgId, order.items.map(it => it.productId)); }
+  catch(e){ console.error("label: the products' weights couldn't be read:", e); }
+  const byId = new Map(products.map(p => [String(p.productId), p]));
+  const lines = order.items.map(it => ({ it, p: byId.get(String(it.productId)) })).filter(l => !(l.p && l.p.digital));
+  const itemsOz = lines.reduce((sum, { it, p }) => sum + (productShipWeightOz(p, it.size) || DEFAULT_WEIGHT_OZ) * it.qty, 0);
+  const saved = Number(order.totalWeightOz) > 0 ? Number(order.totalWeightOz) : 0;
+  // The weight saved with the order is from the day it was placed: lines cancelled or added since change it. One a person
+  // typed stays, and so does one for products the catalog no longer has.
+  const keep = saved && (order.shippingSet || !lines.length || lines.some(l => !l.p));
+  return {
+    items: lines.map(({ it, p }) => ({ type: it.type, qty: it.qty, weightOz: (p && p.shipWeightOz) || 0 })),
+    weightOz: keep ? saved : (itemsOz || DEFAULT_WEIGHT_OZ),
+    catalogOz: itemsOz,
+  };
+}
+const labelOz_ = (n) => Math.round(n * 100) / 100;
 
 // Build the full address_from object from the D1-stored ship-from settings.
 function addressFrom(shipFrom){
@@ -149,8 +172,6 @@ export async function onRequestPost(context){
   if(!addr){
     return jsonResponse({status:"error", message:"Order has no shipping address."}, 400);
   }
-  const weightOzOverride = body.weightOz && parseFloat(body.weightOz) > 0 ? parseFloat(body.weightOz) : 0;
-  const weightOz = weightOzOverride || (orderData.totalWeightOz > 0 ? orderData.totalWeightOz : DEFAULT_WEIGHT_OZ);
   const customerName = orderData.customerName || "";
 
   const addrTo = {
@@ -176,19 +197,21 @@ export async function onRequestPost(context){
     ? { length: String(orderData.parcelLength), width: String(orderData.parcelWidth), height: String(orderData.parcelHeight) }
     : null;
 
-  // Which package-size limit each product category counts against (migrations/0056); the box
-  // chooser falls back to guessing from the type's wording if this can't be read.
-  let packAs = null;
-  try { packAs = await getCategoryPackMap(env.DB); } catch (e) {}
-  const boxResult = parcelOverride ? { box: parcelOverride }
-    : savedParcel     ? { box: savedParcel }
-    : selectBox(orderData.items || [], null, packAs);
+  // The shop's package sizes and which limit each category counts against (migrations/0056), as the customer's quote reads
+  // them; the box chooser falls back to its own sizes and to the type's wording when they can't be read.
+  const [presets, packAs, contents] = await Promise.all([getBoxPresets(env.DB).catch(() => null), getCategoryPackMap(env.DB).catch(() => null), labelContents_(env, orderData)]);
+  const boxResult = parcelOverride ? { box: parcelOverride, boxWeightOz: boxWeightFor(parcelOverride, presets) }
+    : savedParcel     ? { box: savedParcel, boxWeightOz: boxWeightFor(savedParcel, presets) }
+    : selectBox(contents.items, presets, packAs);
 
   const parcel = (boxResult && boxResult.box) ? boxResult.box : FALLBACK_PARCEL;
+  // The parcel's weight: the items and the empty box. A weight sent with the request is the whole parcel's, as typed.
+  const boxWeightOz = Number(boxResult && boxResult.boxWeightOz) || 0;
+  const weightOz = parseFloat(body.weightOz) > 0 ? parseFloat(body.weightOz) : labelOz_(contents.weightOz + boxWeightOz);
 
   // ---- Rates ----
   if(action === "rates"){
-    let shipment;
+    let shipment, answered = 0;
     try{
       const res = await fetchWithTimeout("https://api.goshippo.com/shipments/", {
         method: "POST",
@@ -210,11 +233,17 @@ export async function onRequestPost(context){
           async: false
         })
       });
-      shipment = await res.json();
+      answered = Number(res.status) || 0;
+      shipment = await res.json().catch((e) => { if(answered === 401) return null; throw e; });
     }catch(err){
       console.error("Shippo rates error:", err);
       return jsonResponse({status:"error", message:"Shippo couldn't be reached."}, 502);
     }
+    // As in shipping.js: a key Shippo turns down takes Shipping off the shop pages, and one that works puts it back.
+    const refused = answered === 401;
+    try{ if(await noteShippoAnswer(env.DB, answered, shippoKeyTail(env), refused)){ await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } }
+    catch(e){ console.error("Shippo's answer couldn't be noted:", e); }
+    if(refused) return jsonResponse({status:"error", message:"Shippo refused the saved key. Put in a new one (Global settings → Features → Shipping)."}, 502);
 
     if(!shipment || !Array.isArray(shipment.rates)){
       console.error("Shippo unexpected response:", JSON.stringify(shipment).slice(0, 500));
@@ -240,6 +269,9 @@ export async function onRequestPost(context){
       status: "ok",
       rates,
       weightOz,
+      contentsWeightOz: labelOz_(contents.weightOz), boxWeightOz,   // what weightOz starts from, for the label window
+      catalogWeightOz: labelOz_(contents.catalogOz),   // the items as they are now: a weight saved earlier can differ
+      noBoxFits: !boxResult,
       fromAddress: { name: from.name, street1: from.street1, city: from.city, state: from.state, zip: from.zip },
       toAddress: { name: addrTo.name, line1: addrTo.street1, line2: addrTo.street2 || "", city: addrTo.city, state: addrTo.state, zip: addrTo.zip },
       parcel: { length: parcel.length, width: parcel.width, height: parcel.height, unit: "in" },

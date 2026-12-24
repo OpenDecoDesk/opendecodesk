@@ -29,7 +29,8 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { test, expect, openAdmin, toast, uniq, shopUrl, waitIdle, apiContext, callApi, orderAction, openOrderMenu, orderMenu, orderMenuItem, keyDate, bulkAction } from "../fixtures.mjs";
 import { makeShop, placeOrder } from "../lib/data.mjs";
-import { LOG_FILE } from "../lib/install.mjs";
+import { LOG_FILE, DEV_VARS } from "../lib/install.mjs";
+import { signQuote, canonicalItems } from "../../functions/_lib/quoteToken.js";
 
 test.describe.configure({ mode: "serial" });
 
@@ -572,12 +573,23 @@ test("The cart: a ZIP in the other state shows its rate, a state not collected i
   expect(catalog.catalog.salesTaxStates).toEqual({ [OTHER]: OTHER_RATE });
   expect(catalog.catalog.salesTaxRate).toBe(HOME_RATE);
 
-  // A shop page whose carrier quotes answer as an install with a carrier account would for a banner (which fits no
-  // box): "quote to follow". (This install has no carrier account.)
+  // This install has no carrier account, so its shop pages don't offer Shipping and its server gives no rates. The page
+  // here is one of an install that has: Shipping on the shop's list, and a rate signed with this install's own secret,
+  // which the server honours when the order is placed.
+  expect(catalog.catalog.deliveryOptions.map(o => o.type)).toEqual(["pickup"]);
+  const secret = /^SIGNING_SECRET="(.+)"$/m.exec(fs.readFileSync(DEV_VARS, "utf8"))[1];
   const shopPage = async () => {
     const p = await as(null);
-    await p.route("**/api/shipping", (route) => route.fulfill({ status: 200, contentType: "application/json",
-      body: JSON.stringify({ status: "ok", rates: [], manualShipping: true, message: "This order's size or combination of items requires a custom shipping quote." }) }));
+    await p.route("**/api/catalog*", async (route) => {
+      const res = await route.fetch(), json = await res.json();
+      if (json.catalog) Object.assign(json.catalog, { shippingEnabled: true, deliveryOptions: [...json.catalog.deliveryOptions, { id: "shipping", type: "shipping", label: "Shipping" }] });
+      await route.fulfill({ response: res, json });
+    });
+    await p.route("**/api/shipping", async (route) => {
+      const { zip, items } = JSON.parse(route.request().postData());
+      const quoteToken = await signQuote({ SIGNING_SECRET: secret }, { orgId: D.taxShop.orgId, zip, items: canonicalItems(items), amountCents: 840, method: "USPS Ground" });
+      await route.fulfill({ json: { status: "ok", rates: [{ provider: "USPS", service: "Ground", amount: 8.4, quoteToken }] } });
+    });
     await p.goto(shopUrl(D.taxShop.subdomain) + "/");
     await expect(p.getByRole("heading", { level: 1, name: D.taxShop.name })).toBeVisible();
     const card = p.locator("main").getByRole("heading", { level: 3, name: banner, exact: true }).locator("xpath=ancestor::*[.//button[normalize-space()='Add to cart']][1]");
@@ -590,7 +602,7 @@ test("The cart: a ZIP in the other state shows its rate, a state not collected i
     const ans = p.waitForResponse(r => r.url().endsWith("/api/shipping"));
     await p.locator("#shippingZipInput").fill(z);
     await ans;
-    await expect(p.getByRole("radio", { name: new RegExp("Ship to " + z) })).toBeChecked();
+    await p.getByRole("radio", { name: /^USPS Ground/ }).check();
   };
   const placeIt = async (p, who, addr) => {
     await p.getByLabel("Your name").fill(who);

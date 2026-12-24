@@ -28,21 +28,29 @@
 import { rateLimited, rateLimitResponse } from "../_lib/rateLimit.js";
 import { jsonResponse, fetchWithTimeout } from "../_lib/http.js";
 import { selectBox } from "../_lib/boxSize.js";
-import { getBoxPresets, getProductsByOrg, getShipFromAddress, lineQty, QTY_MESSAGE, getCategoryPackMap, getOrderInvoice, invoiceExpired, shopAccessDenied } from "../_lib/db.js";
+import { getBoxPresets, getProductsByOrg, getShipFromAddress, lineQty, QTY_MESSAGE, getCategoryPackMap, getOrderInvoice, invoiceExpired, shopAccessDenied, noteShippoAnswer, bumpCatalogVersion, shippoKeyTail, carrierShippingProblem } from "../_lib/db.js";
 import { classifyHost } from "../_lib/hostConfig.js";
-import { getCatalogData } from "../_lib/catalogCache.js";
+import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { signQuote, canonicalItems } from "../_lib/quoteToken.js";
 
 // Per-item fallback weight (oz) when a product has no weightOz set.
 const DEFAULT_ITEM_WEIGHT_OZ = 8;
 
+// No carrier prices, whatever the ZIP. The code tells the shop's page to stop offering Shipping; staff are told why.
+function noCarrier_(request, env, why){
+  const staff = classifyHost(new URL(request.url).hostname, {}, env).kind === "admin";
+  return jsonResponse({status:"error", code:"no_carrier", message: staff ? why
+    : "Shipping prices aren't available right now. Please choose another way to get your order, or contact the shop."}, 503);
+}
+
 export async function onRequestPost(context){
   const { request, env } = context;
 
-  if(!env.SHIPPO_API_KEY || !env.DB){
-    console.error("SHIPPO_API_KEY or DB binding not configured");
+  if(!env.DB){
+    console.error("DB binding not configured");
     return jsonResponse({status:"error", message:"Shipping not configured."}, 500);
   }
+  if(!String(env.SHIPPO_API_KEY || "").trim()) return noCarrier_(request, env, "There is no Shippo key, so there are no carrier rates (Global settings → Features → Shipping).");
 
   // Rate-limit before any D1 work.
   const rl = await rateLimited(env, "shipping_quote", request, 20);
@@ -68,12 +76,14 @@ export async function onRequestPost(context){
     if(((cd && cd.locale) || {}).country === "OTHER"){
       return jsonResponse({status:"error", message:"Carrier shipping rates aren't available for this shop's region — please choose another delivery option."}, 400);
     }
+    // Shippo turned the key down in the last few minutes: customers aren't offered Shipping, so an open page isn't either.
+    // Staff's own rates try the key each time.
+    if(classifyHost(new URL(request.url).hostname, cd.subdomainMap, env).kind !== "admin" && carrierShippingProblem(env, cd && cd.carrier) === "refused") return noCarrier_(request, env);
   }catch(e){ /* catalog unavailable — carry on as US; the order itself re-checks */ }
 
   const shipFromZip = String((await getShipFromAddress(env.DB, env)).zip || "");
   if(!shipFromZip){
-    console.error("Ship-from ZIP not set — see Global Settings");
-    return jsonResponse({status:"error", message:"Shipping not configured."}, 500);
+    return noCarrier_(request, env, "The ship-from address has no ZIP, so there are no carrier rates (Global settings → Features → Shipping).");
   }
 
   let body;
@@ -195,7 +205,7 @@ export async function onRequestPost(context){
     : (boxResult.boxWeightOz || 0);
   const shipWeightOz = totalWeightOz + boxWeightOz;
 
-  let shipment;
+  let shipment, answered = 0;
   try{
     const res = await fetchWithTimeout("https://api.goshippo.com/shipments/", {
       method: "POST",
@@ -217,10 +227,20 @@ export async function onRequestPost(context){
         async: false
       })
     });
-    shipment = await res.json();
+    answered = Number(res.status) || 0;
+    shipment = await res.json().catch((e) => { if(answered === 401) return null; throw e; });
   }catch(err){
     console.error("Shippo API error:", err);
     return jsonResponse({status:"error", message:"The shipping provider couldn't be reached."}, 502);
+  }
+
+  // A key Shippo turns down gives no customer a price: Shipping comes off the shop pages, and back once it works.
+  const refused = answered === 401;
+  try{ if(await noteShippoAnswer(env.DB, answered, shippoKeyTail(env), refused)){ await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } }
+  catch(e){ console.error("Shippo's answer couldn't be noted:", e); }
+  if(refused){
+    console.error("Shippo refused the key:", answered);
+    return noCarrier_(request, env, "Shippo refused the saved key. Put in a new one (Global settings → Features → Shipping).");
   }
 
   if(!shipment || !Array.isArray(shipment.rates)){

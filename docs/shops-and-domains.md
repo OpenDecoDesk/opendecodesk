@@ -172,7 +172,7 @@ that one order.
 Manage catalog → the shop → **Edit**:
 
 - **Delivery & pickup** — the list customers choose from: local pickup, carrier shipping (US, with
-  the Shipping feature), and any number of your own options with a flat fee.
+  the Shipping feature and a working Shippo key: without one it isn't offered, and this form says so), and any number of your own options with a flat fee.
 - **Payment methods** — a shop can turn off methods that are on site-wide; it can't turn on one
   that is off site-wide. That includes Net 30: while **Net 30 (with a PO)** is on in Global settings, the
   shop's list has its own **Net 30 (with a PO)** tick (see "Net 30 at checkout" below). Saving the shop
@@ -656,6 +656,13 @@ from blank prices**). A color in no group keeps the product's own price.
 **Weights:** each color and size of a blank can have a weight (the blank form's Weight column, filled
 in from S&S's and SanMar's product files and from PromoStandards). Shipping quotes and package
 weights use it for every product linked to that size; a weight typed on the product overrides it.
+
+**The parcel:** a customer's quote and the order's shipping label start the same way: the smallest of the shop's own
+**Package sizes** the items fit, and the items' weight plus the empty box's. A label goes by the order as it is now, so a
+cancelled line isn't in it. A box saved in the order's **Shipping information**, or a weight someone typed there, comes
+first, and both can still be changed in the label window. The two weights can differ where a product goes by its blanks'
+weights and the sizes weigh differently: the quote isn't told which sizes are in the cart, so it takes the heaviest,
+while the label takes the size ordered.
 
 **Importing a vendor's invoice PDF:** a line for a color or size the blank doesn't have yet is added to
 the blank (nothing in stock, no cost) instead of being left out.

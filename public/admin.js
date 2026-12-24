@@ -14272,7 +14272,7 @@ function selfUpdateRunHtml_(run){
       <div style="margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Stop waiting</button> <span class="admin-note">The commit stays in your copy; you can start another update.</span></div>`;
   else if (run.next) tail = run.cancelRequested
     ? `<div class="admin-note" style="margin-top:8px;">Cancelling: the step under way finishes first. Nothing in your copy changes.</div>`
-    : `<div style="margin-top:8px;">${_selfUpdateDriving ? "" : `<button type="button" class="admin-btn" id="suKeepGoing">Keep going</button> `}<button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div>
+    : `${run.waitUntil ? `<div class="admin-note" id="suWaiting" style="margin-top:8px;">GitHub is limiting how many requests this site may make, until about ${escapeHtml(adminTime_(run.waitUntil, { hour: "numeric", minute: "2-digit" }))}. Nothing is wrong with the token, and nothing done so far is lost. ${_selfUpdateDriving ? "The update goes on by itself then, while this page is open." : "Press Keep going, and it goes on then."}</div>` : ""}<div style="margin-top:8px;">${_selfUpdateDriving ? "" : `<button type="button" class="admin-btn" id="suKeepGoing">Keep going</button> `}<button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div>
       ${_selfUpdateDriving ? "" : `<div class="admin-note" id="suRestored" style="margin-top:6px;">Just put the database back to how it was before an update? Then cancel: going on would install that update again.</div>`}`;
   else if (run.phase === "closed") tail = `<div class="admin-note" style="margin-top:8px;">Stopped waiting. Version ${escapeHtml(run.target)} was committed to your copy${run.commit ? ` (<a href="${escapeHtml(run.commit.url)}" target="_blank" rel="noopener noreferrer">the commit</a>)` : ""}; Cloudflare → Workers &amp; Pages → your Worker → Deployments shows whether it was deployed.</div>`;
   else if (run.phase === "done") tail = `<div class="admin-note" style="margin-top:8px;color:#166534;"><strong>The site now runs ${escapeHtml(run.target)}.</strong> Reload the page to use it.</div>`;
@@ -14366,7 +14366,19 @@ async function selfUpdateDrive_(s, opts = {}){
   const pause = opts.pauseMs == null ? 3000 : opts.pauseMs, poll = opts.pollMs == null ? 15000 : opts.pollMs;
   try {
     let run = s.run;
+    if (run && run.waitUntil) selfUpdateDraw_(s);   // Keep going was pressed: it now says it goes on by itself
     for (let i = 0; run && run.next && i < 400 && document.getElementById("selfUpdateBox"); i++) {
+      // GitHub asked for a wait: ask the site (its clock counts) until it is over, or the update was cancelled meanwhile.
+      while (run && run.waitUntil && document.getElementById("selfUpdateBox")) {
+        await wait(poll);
+        const w = await selfUpdatePost_({ action: "getSelfUpdate" });
+        if (w.status === 401 || w.status === 403) return;
+        if (!w.ok || !w.data.selfUpdate) continue;
+        const same = w.data.selfUpdate.run && w.data.selfUpdate.run.waitUntil === run.waitUntil;
+        s = w.data.selfUpdate; run = s.run;
+        if (!same) selfUpdateDraw_(s);
+      }
+      if (!run || !run.next || !document.getElementById("selfUpdateBox")) break;
       const r = await selfUpdatePost_({ action: "stepSelfUpdate", id: run.id });
       if (r.ok) { s = r.data.selfUpdate; run = s.run; selfUpdateDraw_(s); continue; }
       if (r.status === 409 || r.status === 0 || r.status >= 500) { await wait(pause); continue; }   // busy or unreachable: try again

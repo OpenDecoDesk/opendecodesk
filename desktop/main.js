@@ -759,8 +759,9 @@ app.whenReady().then(async () => {
     let started = false;
     if (e && e.code === "SECRETS_UNREADABLE") {
       const r = await dialog.showMessageBox({ type: "warning", buttons: ["Reset sign-in and open", "Quit"], defaultId: 1, cancelId: 1,
-        message: "OpenDecoDesk can't read its saved sign-in secret on this computer.",
-        detail: "This happens when the data folder was copied from another computer, or the system's keychain isn't available. (To move to another computer, use File → Back up… there and restore that backup here with its recovery key.)\n\nResetting sign-in keeps every order, book and setting; you set up your account (name, email, password) again.\n\nData folder: " + dataDir });
+        message: e.damaged ? "OpenDecoDesk's settings file is missing or damaged." : "OpenDecoDesk can't read its saved sign-in secret on this computer.",
+        detail: e.damaged ? e.message + " Everyone's password then works as before.\n\nResetting sign-in instead keeps every order, book and file, but every password stops working: you set up your account (name, email, password) again. Check the Shippo key, the mailbox and suppliers' logins afterwards: they may be gone or out of date. Backups made before now need the recovery key they were made with.\n\nData folder: " + dataDir
+          : "This happens when the data folder was copied from another computer, or the system's keychain isn't available. (To move to another computer, use File → Back up… there and restore that backup here with its recovery key.)\n\nResetting sign-in keeps every order, book and setting; you set up your account (name, email, password) again.\n\nData folder: " + dataDir });
       if (r.response === 0) {
         try { resetSignIn(dataDir, crypt()); await start(); started = true; } catch (e2) { e = e2; }
       } else { app.exit(0); return; }
@@ -778,6 +779,7 @@ app.whenReady().then(async () => {
   createWindow();
   startTrackingChecks();
   if (server.putBack) dialog.showMessageBox(win, { type: "warning", message: "The last restore didn't finish.", detail: "The program was closed or stopped part-way through it. Your data is back as it was before the restore. To try again, choose File → Restore a backup…" });
+  if (server.copyFrom) dialog.showMessageBox(win, { type: "warning", message: "The settings file was missing or damaged, so its second copy was used.", detail: "Your data and passwords are as they were. The second copy was written " + new Date(server.copyFrom).toLocaleString() + ". If an older version of the program was used after that, check these in Global settings, because they may be out of date: the Shippo key, the mailbox, supplier connections. The recovery key for backups may be an earlier one too: show it again and write it down." });
 });
 
 app.on("window-all-closed", () => app.quit());

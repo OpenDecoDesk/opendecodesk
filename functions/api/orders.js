@@ -117,7 +117,7 @@ import {
   getLatestVerificationsByOrg,
   updateOrderShipping,
   addOrderPayment, getOrderPaymentById, setOrderDiscount, setOrderLargeDiscount, orderLargeOrderCentsNow,
-  getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
+  setLabelRefunded, labelMonth, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
   voidFinishedGoodsMovement, getFinishedGoodsValuation, getFinishedGoodsValuations, WRITEOFF_REASONS,
   updateOrderPlacedAt, setOrderDueDate, setOrderDueDates,
   insertAuditLog, insertAuditLogs, getAuditLog,
@@ -1871,6 +1871,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (["cancelLineItem", "setLineItemRefund"].includes(a) && b.sheetRow) months.push(await itemOrderMonth(env.DB, b.sheetRow));
     if (a === "bulkCancelLineItems" && Array.isArray(b.sheetRows)) months.push(...await itemOrderMonths(env.DB, b.sheetRows));
     if (["voidPayment", "deletePayment", "setRefundShipping"].includes(a) && b.paymentId) months.push(await paymentMonth(env.DB, b.paymentId));
+    if (a === "setLabelRefunded" && b.labelId) months.push(await labelMonth(env.DB, b.labelId));
     if ((a === "voidInventoryMovement" || a === "restoreInventoryMovement") && b.movementId) months.push(await movementMonth(env.DB, b.movementId));
     if ((a === "voidTransferMovement" || a === "restoreTransferMovement") && b.movementId) months.push(await transferMovementMonth(env.DB, b.movementId));
     // Editing a sheet changes its own month and, if the date moves, the new one.
@@ -6976,6 +6977,22 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "ok" });
   }
 
+  // ---- setLabelRefunded — Shippo refunded a label: its postage off the books, or back on ----------
+  if (body.action === "setLabelRefunded") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    { const locked = await periodGuard(body); if (locked) return locked; }
+    const order = body.orderId ? await getOrderById(env.DB, String(body.orderId)) : null;
+    if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    const refunded = body.refunded !== false, label = (order.labels || []).find(l => l.id === Number(body.labelId));
+    if (!label) return jsonResponse({ status: "error", message: "That label isn't on this order." }, 404);
+    const auditErr = await auditStrict({ orgId: order.orgId, orderId: order.orderId, action: refunded ? "label.refunded" : "label.refund_undone",
+      detail: { labelId: label.id, amount: label.amount, carrier: label.carrier, trackingNumber: label.trackingNumber } });
+    if (auditErr) return auditErr;
+    const done = await setLabelRefunded(env.DB, { orderId: order.orderId, labelId: label.id, refunded });
+    return jsonResponse({ status: "ok", changed: !!(done && done.changed) });
+  }
+
   // ---- bulkRecordTracking ----------------------------------------------------
   if (body.action === "bulkRecordTracking") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
@@ -11196,6 +11213,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // Stock window → Correct count: the counted number, recorded as a correction (setFinishedCount).
     // A product with choices names its combination: `color` + `picks`, or `variant` (one already in stock).
+    // `isNew`: from the form for a combination that isn't in the list, so one that is there by now isn't counted over.
     if (body.action === "setReadyToShipQty") {
       const combo = stockComboArgs_(body); if (combo.error) return jsonResponse({ status: "error", message: combo.error }, 400);
       const { org, productId, size, quantity } = body;
@@ -11205,7 +11223,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       { const locked = await periodGuard(body); if (locked) return locked; }
       let r;
-      try { r = await setFinishedCount(env.DB, { orgId: org, productId: String(productId), size: size ?? "", quantity: Number(quantity), onHand: body.onHand, note: body.note, at: when ? when.at : null, ...combo.args }); }
+      try { r = await setFinishedCount(env.DB, { orgId: org, productId: String(productId), size: size ?? "", quantity: Number(quantity), onHand: body.onHand, isNew: body.isNew === true, note: body.note, at: when ? when.at : null, ...combo.args }); }
       catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       if (r.delta) audit({ orgId: org, orderId: null, action: "inventory.finished_counted", detail: { productId, size: size ?? "", ...(r.variantLabel ? { combination: r.variantLabel } : {}), quantity: Number(quantity), delta: r.delta } });
       return jsonResponse({ status: "ok", delta: r.delta });

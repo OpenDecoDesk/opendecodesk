@@ -85,6 +85,7 @@ const ADMIN_ACTIONS_ = {
   saveInvoicePdf_(){ saveInvoicePdf_(this.dataset.org, this.dataset.order); },
   downloadOrderPdf_(){ downloadOrderPdf_(this.dataset.org, this.dataset.order); },
   reprintLabel(){ reprintLabel(this.dataset.org, this.dataset.order); },
+  labelRefunded_(){ labelRefunded_(this.dataset.org, this.dataset.order, this.dataset.label, this.dataset.undo !== "1"); },
   shipOrder(){ shipOrder(this.dataset.org, this.dataset.order); },
   cancelLineItem(){ cancelLineItem(this.dataset.org,this.dataset.row,this.dataset.name,this.dataset.total); },
   setLineItemRefund(){ setLineItemRefund(this.dataset.org,this.dataset.row,this.dataset.amount,this.dataset.pay); },
@@ -6421,7 +6422,11 @@ function orderActionList_(org, o, cellOnly){
     ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.details:edit" data-admin-action="sendDesignVerificationFor_" title="Email the customer the design to approve">Send design proof…</button>` : "";
   const trackBtn = live && !o.pickup && !o.trackingNumber && !o.deliveredAt
     ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="addTrackingFor_" title="Type in a tracking number for this order">Add tracking…</button>` : "";
-  const extras = () => cellOnly ? [] : [A(proofBtn, "steps", { cell: "menu" }), A(trackBtn, "shipping", { cell: "menu" })].concat(trackingCellParts_(org, o).map(h => A(h, "shipping", { cell: "tracking" }))).concat((o.items || []).flatMap(it => [
+  // A label Shippo refunded: its postage off the books, and a new one can be bought. With none left, the last one can be put back.
+  const liveLabel = (o.labels || []).find(l => !l.voidedAt), goneLabel = liveLabel ? null : (o.labels || []).slice(-1)[0], lab = liveLabel || goneLabel;
+  const labelRefundBtn = lab && lab.id && (typeof featureOn_ !== "function" || featureOn_("shipping"))
+    ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="labelRefunded_" data-label="${escapeHtml(lab.id)}"${goneLabel ? ` data-undo="1"` : ""} title="${goneLabel ? "Marked by mistake: put its postage back" : "Shippo gave the money back for this label"}">${goneLabel ? "Label wasn't refunded…" : "Label refunded…"}</button>` : "";
+  const extras = () => cellOnly ? [] : [A(proofBtn, "steps", { cell: "menu" }), A(trackBtn, "shipping", { cell: "menu" }), A(labelRefundBtn, "shipping", { cell: "menu" })].concat(trackingCellParts_(org, o).map(h => A(h, "shipping", { cell: "tracking" }))).concat((o.items || []).flatMap(it => [
     A((/<button[\s\S]*?<\/button>/.exec(ownGarmentLineHtml_(o, it, org.orgId)) || [""])[0], "steps", { cell: "line" }),
     typeof lineGarmentHtml_ === "function" ? A((/<button[\s\S]*?<\/button>/.exec(lineGarmentHtml_(o, it, org.orgId, true)) || [""])[0], "steps", { cell: it.blankPick || it.hasStandIns ? "line" : "menu", label: (it.blankPick ? "Change" : "Choose") + " garment: " + it.name }) : null,
     A(/data-admin-action=/.test(cancelCell(it, o, org.orgId)) ? cancelCell(it, o, org.orgId) : "", "danger", { cell: "line", label: "Cancel " + it.qty + " × " + it.name, danger: true }),
@@ -7048,6 +7053,19 @@ async function reprintLabel(orgId, orderId){
   }catch(e){ showToast("Couldn't reach the server.", true); }
 }
 
+// The order menu's "Label refunded…": the money for a label came back from Shippo.
+async function labelRefunded_(orgId, orderId, labelId, refunded){
+  const ask = refunded
+    ? "Mark this order's label as refunded?\n\nAsk Shippo for the refund first (in Shippo: Shipments → the label → Request refund). Its postage then stops counting as an expense, its tracking number comes off the order, and you can buy another label."
+    : "Put this label back?\n\nIts postage counts as an expense again, and its tracking number goes back on the order if it has none.";
+  if(!await askConfirm_(ask, { confirmLabel: refunded ? "Mark as refunded" : "Put it back" })) return;
+  try{
+    await hoopApi_({ action: "setLabelRefunded", org: orgId, orderId, labelId: Number(labelId), refunded });
+    showToast(refunded ? "Label marked as refunded." : "Label put back.");
+    refreshOrderRows_(orgId, [orderId]);
+  }catch(e){ showToast(e.message, true); }
+}
+
 // Fetches live Shippo rates for an order, shows a rate-picker modal, then
 // purchases the selected label and records the tracking number.
 async function shipOrder(orgId, orderId){
@@ -7055,7 +7073,7 @@ async function shipOrder(orgId, orderId){
   if(!adminKey) return;
 
   // Show loading state in the tracking cell
-  const btn = document.querySelector(`button[data-order="${orderId}"][onclick^="shipOrder"]`);
+  const btn = document.querySelector(`button[data-order="${attrSel_(orderId)}"][data-admin-action="shipOrder"]`);
   if(btn){ btn.disabled = true; btn.textContent = "Loading…"; }
 
   let ratesData;
@@ -17947,8 +17965,8 @@ function wireStockNewCombo_(ov, f, { orgId, productId, err, money, reload }) {
   box.querySelectorAll(".fsNewLoc").forEach(x => x.onchange = () => drawInk(x));
   drawLocs(); drawBlank();
   $("#fsNewMake").onclick = async () => {
-    const qty = parseInt($("#fsNewQty").value, 10);
-    if (!(qty > 0)) { err.textContent = "Enter how many were made."; return; }
+    const qty = wholeNumber_($("#fsNewQty").value);
+    if (!(qty > 0)) { err.textContent = "Enter how many were made, as a whole number."; return; }
     const at = await askWhen_(`Make ${qty} for stock?`, { whenLabel: "When were they made?" });
     if (!at) return;
     $("#fsNewMake").disabled = true;
@@ -17956,11 +17974,11 @@ function wireStockNewCombo_(ov, f, { orgId, productId, err, money, reload }) {
     catch (e) { err.textContent = e.message; $("#fsNewMake").disabled = false; }
   };
   $("#fsNewCorrect").onclick = async () => {
-    const quantity = parseInt($("#fsNewCount").value, 10);
-    if (!(quantity >= 0)) { err.textContent = "Enter the count on hand (0 or more)."; return; }
+    const quantity = wholeNumber_($("#fsNewCount").value);
+    if (!(quantity >= 0)) { err.textContent = "Enter the count on hand: a whole number, 0 or more."; return; }
     const at = await askWhen_(`Set the count to ${quantity}?`, { whenLabel: "When was it counted?" });
     if (!at) return;
-    try { const r = await hoopApi_({ action: "setReadyToShipQty", org: orgId, productId, size: size(), quantity, at, ...combo() }); showToast(r.delta ? "Count entered." : "No change."); await reload(); }
+    try { const r = await hoopApi_({ action: "setReadyToShipQty", org: orgId, productId, size: size(), quantity, onHand: 0, isNew: true, at, ...combo() }); showToast(r.delta ? "Count entered." : "No change."); await reload(); }
     catch (e) { err.textContent = e.message; }
   };
 }
@@ -18025,8 +18043,8 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     // The combination a row or the new-combination form is about.
     const comboOf = (tr) => tr && tr.dataset.variant ? { variant: tr.dataset.variant } : {};
     ov.querySelectorAll("#fsBody tbody .fsMake").forEach(btn => btn.onclick = async () => {
-      const tr = btn.closest("tr"), qty = parseInt(tr.querySelector(".fsMakeQty").value, 10);
-      if (!(qty > 0)) { err.textContent = "Enter how many were made."; return; }
+      const tr = btn.closest("tr"), qty = wholeNumber_(tr.querySelector(".fsMakeQty").value);
+      if (!(qty > 0)) { err.textContent = "Enter how many were made, as a whole number."; return; }
       const at = await askWhen_(`Make ${qty} for stock?`, { whenLabel: "When were they made?" });
       if (!at) return;
       btn.disabled = true;
@@ -18034,8 +18052,8 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       catch (e) { err.textContent = e.message; btn.disabled = false; }
     });
     ov.querySelectorAll("#fsBody tbody .fsCorrect").forEach(btn => btn.onclick = async () => {
-      const tr = btn.closest("tr"), quantity = parseInt(tr.querySelector(".fsCount").value, 10);
-      if (!(quantity >= 0)) { err.textContent = "Enter the count on hand (0 or more)."; return; }
+      const tr = btn.closest("tr"), quantity = wholeNumber_(tr.querySelector(".fsCount").value);
+      if (!(quantity >= 0)) { err.textContent = "Enter the count on hand: a whole number, 0 or more."; return; }
       const at = await askWhen_(`Correct the count to ${quantity}?`, { whenLabel: "When was it counted?" });
       if (!at) return;
       btn.disabled = true;
@@ -20858,6 +20876,8 @@ const AUDIT_ACTION_LABELS = {
   "order.payment_request_failed": "Payment request not sent",
   "product.blank_links_set":  "Blank links set",
   "order.tracking_set":       "Tracking set",
+  "label.refunded":           "Shipping label refunded",
+  "label.refund_undone":      "Shipping label put back",
   "order.bulk_tracking_set":  "Bulk tracking set",
   "order.shipping_set":       "Shipping set",
   "payment.added":            "Payment added",
@@ -20944,6 +20964,7 @@ function auditDetailSummary(action, detail) {
       case "board.view_reset":    return escapeHtml(detail.key || "");
       case "order.bulk_fulfillment_stage": return escapeHtml(detail.stage || "") + " · " + (detail.updated || 0) + " orders";
       case "order.edited":        return [detail.removals && `−${detail.removals} removed`, detail.additions && `+${detail.additions} added`, detail.updates && `${detail.updates} updated`, detail.priceDiff ? `Δ${adminMoney_(detail.priceDiff)}` : null].filter(Boolean).join(" · ");
+      case "label.refunded": case "label.refund_undone": return escapeHtml([adminMoney_(Number(detail.amount) || 0), detail.carrier, detail.trackingNumber].filter(Boolean).join(" · "));
       case "order.tracking_set":  return escapeHtml(detail.trackingNumber || "—");
       case "order.bulk_tracking_set": return (detail.count || 0) + " orders · " + escapeHtml(detail.trackingNumber || "—");
       case "order.shipping_set":  return (detail.shippingCost != null ? adminMoney_(detail.shippingCost) : "") + (detail.shippingMethod ? " · " + escapeHtml(detail.shippingMethod) : "") + (detail.city ? " · " + escapeHtml(detail.city) + ", " + escapeHtml(detail.state || "") : "");
@@ -21975,11 +21996,12 @@ function showWriteOffModal_(blank, onDone){
     const err = ov.querySelector("#woError");
     const reasonKey = ov.querySelector("#woReason").value;
     const note = reasonKey === "other" ? (ov.querySelector("#woOther").value.trim() || "Other") : WRITEOFF_REASONS_[reasonKey];
-    const sel = sizes[Number(ov.querySelector("#woSize").value)] || {};
+    const sel = sizes[Number(ov.querySelector("#woSize").value)] || {}, qty = wholeNumber_(ov.querySelector("#woQty").value);
+    if (!(qty > 0)) { err.textContent = "Enter how many to write off, as a whole number."; return; }
     try {
       const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ action: "writeOffBlanks", key: adminKey, blankId: blank.id, color: sel.color || "", size: sel.size,
-          qty: parseInt(ov.querySelector("#woQty").value, 10) || 0, note, reason: WRITEOFF_REASON_KEYS_[reasonKey] || "other", occurredAt: ov.querySelector("#woDate").value }) });
+          qty, note, reason: WRITEOFF_REASON_KEYS_[reasonKey] || "other", occurredAt: ov.querySelector("#woDate").value }) });
       const d = await r.json();
       if (!r.ok || d.status === "error") { err.textContent = (d && d.message) || "Couldn't write off stock."; return; }
       close(); showToast("Written off." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage); onDone && onDone();
@@ -22002,17 +22024,19 @@ function showWriteOffModal_(blank, onDone){
 // Tells an open Count stock window about stock changed from one of the windows it opens (Past orders, History), so a count
 // typed there still stands. key: "<blankId>|<color>|<size>", or a transfer's id.
 function stockCountMoved_(kind, key, delta){ if (typeof window._stockCountMoved === "function") window._stockCountMoved(kind, String(key), delta); }
+// What a box for pieces says: a whole number of 0 or more, or NaN. 2.5 is a slip to be asked about, never 2.
+const wholeNumber_ = (v) => /^\s*\d+\s*$/.test(String(v)) ? Number(v) : NaN;
 function showStockCount_(kind, onDone){
   const isB = kind === "blanks", perm = isB ? "inventory.blanks" : "inventory.transfers", noun = isB ? "blank" : "transfer";
-  const { ov, close } = inventoryModal_(isB ? "Count stock — blanks" : "Count stock — transfers", `
+  const { ov, dismiss, markClean } = inventoryModal_(isB ? "Count stock — blanks" : "Count stock — transfers", `
     <div style="font-size:13px;color:#555;margin-bottom:6px;line-height:1.5;">Type what you counted in <b>Counted</b>. A row that's off shows how to settle it:
       <b>Past orders…</b> takes out stock that made orders used but never recorded (try it first when you're short),
       <b>Write off…</b> records damaged, lost or used-up stock, and <b>Correct count</b> records the difference as a correction.
       <b>History</b> is where a use recorded by mistake can be voided.</div>
-    ${whenFieldHtml_("scWhen", "When was it counted?")}
+    <div data-no-dirty>${whenFieldHtml_("scWhen", "When was it counted?")}</div>
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;">
-      <input type="search" id="scSearch" placeholder="Search ${isB ? "blanks, colors, sizes" : "transfers"}…" aria-label="Search" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
-      <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly"> Only rows with a difference</label>
+      <input type="search" id="scSearch" data-no-dirty placeholder="Search ${isB ? "blanks, colors, sizes" : "transfers"}…" aria-label="Search" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
+      <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly" data-no-dirty> Only rows with a difference</label>
     </div>
     <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><div style="padding:12px;color:#777;font-size:13px;">Loading…</div></div>
     <div id="scErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;white-space:pre-line;"></div>
@@ -22032,7 +22056,7 @@ function showStockCount_(kind, onDone){
   const moved = (key, delta) => { const c = counts.get(key); if (c && Number(delta)) c.base += Number(delta); };
   window._stockCountMoved = (k, key, delta) => { if (k === kind) moved(key, delta); };
   function finish(){ if (closed) return; closed = true; window._stockCountMoved = null; watch.disconnect(); if (typeof onDone === "function") onDone(); }
-  ov.querySelector("#scClose").onclick = () => { close(); finish(); };
+  ov.querySelector("#scClose").onclick = dismiss;   // asks first when a count hasn't been recorded, as ✕ does
   const err = ov.querySelector("#scErr");
   const when = () => whenFrom_(ov, "scWhen");
   const stale = (r) => counts.has(r.key) && counts.get(r.key).base !== r.onHand;
@@ -22128,8 +22152,10 @@ function showStockCount_(kind, onDone){
     const inp = e.target.closest(".sc-count"); if (!inp) return;
     const r = rows.find(x => x.key === inp.dataset.key); if (!r) return;
     const v = inp.value.trim();
-    if (v === "" || !(Number(v) >= 0)) counts.delete(r.key); else counts.set(r.key, { n: Math.floor(Number(v)), base: r.onHand });
-    failedMsg.delete(r.key);
+    const n = wholeNumber_(v);
+    if (Number.isNaN(n)) counts.delete(r.key); else counts.set(r.key, { n, base: r.onHand });
+    // Something typed that isn't a count (2.5, or a number still being typed) is said, never rounded.
+    if (Number.isNaN(n) && (v !== "" || (inp.validity && inp.validity.badInput))) failedMsg.set(r.key, "Type a whole number, 0 or more."); else failedMsg.delete(r.key);
     const tr = inp.closest("tr");
     tr.querySelector(".sc-diff").innerHTML = diffHtml(r);
     tr.querySelector(".sc-act").innerHTML = actHtml(r);
@@ -22177,6 +22203,7 @@ function showStockCount_(kind, onDone){
       showToast(bad ? `${n} corrected; ${bad} couldn't be — see the rows marked in red.` : `${n} ${n === 1 ? "count" : "counts"} corrected.`, !!bad);
       err.textContent = [stopped ? `It stopped after ${sent} of ${list.length} rows (${stopped}) — the other ${list.length - sent} were not corrected. Choose Correct all remaining differences again.` : "", ...short].filter(Boolean).join("\n");
       await load();
+      if (!counts.size) markClean();
       flashRows_(list.slice(0, sent).filter(r => !failedMsg.has(r.key)).map(r => `#scTable tr[data-sc="${attrSel_(r.key)}"]`));
     } finally { correcting = false; }
   }
@@ -22198,8 +22225,8 @@ function showStockCount_(kind, onDone){
         { guard: true, onClose: () => resolve(null) });
       w.querySelector("#scwCancel").onclick = () => { wc(); resolve(null); };
       w.querySelector("#scwOk").onclick = () => {
-        const qty = parseInt(w.querySelector("#scwQty").value, 10);
-        if (!(qty > 0)) { w.querySelector("#scwErr").textContent = "Enter how many to write off."; return; }
+        const qty = wholeNumber_(w.querySelector("#scwQty").value);
+        if (!(qty > 0)) { w.querySelector("#scwErr").textContent = "Enter how many to write off, as a whole number."; return; }
         if (qty > r.onHand) { w.querySelector("#scwErr").textContent = `Only ${r.onHand} on record — write off ${r.onHand} or fewer.`; return; }
         const key = w.querySelector("#scwReason").value, extra = w.querySelector("#scwNote").value.trim();
         wc(); resolve({ qty, reason: WRITEOFF_REASON_KEYS_[key] || "other", note: (key === "other" && extra ? extra : WRITEOFF_REASONS_[key] + (extra ? " — " + extra : "")) + " (stock count)" });
@@ -25241,11 +25268,14 @@ function blankOrderForm_(el, opts){
   const $ = (x) => adminMoney_(x / 100);
   // One box per blank type on the invoice: its sizes, qty and total cost.
   let unpriced = [];   // sizes with a quantity and no cost: never taken as free
-  const groupStats = () => (unpriced = []) && [...groupsEl.querySelectorAll(".rcc-group")].map(g => {
+  let odd = [];        // …and with a quantity that isn't a whole number
+  const sizeName = (q) => [q.dataset.color, q.dataset.size].filter(Boolean).join(" ") || "each size";
+  const groupStats = () => (unpriced = []) && (odd = []) && [...groupsEl.querySelectorAll(".rcc-group")].map(g => {
     const b = blanks.find(x => String(x.id) === g.querySelector(".rcc-blank").value);
     let cents = 0, qty = 0;
     g.querySelectorAll(".rcc-qty").forEach(q => { const n = parseInt(q.value, 10) || 0;
-      if (n > 0 && g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value === "") unpriced.push([q.dataset.color, q.dataset.size].filter(Boolean).join(" ") || "each size");
+      if (n > 0 && g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value === "") unpriced.push(sizeName(q));
+      if (q.value.trim() !== "" && Number.isNaN(wholeNumber_(q.value))) odd.push(sizeName(q));
       if (n > 0) { qty += n; cents += Math.round((parseFloat(g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value) || 0) * 100); } });
     return { name: b ? blankName(b) : "Blank", cents, qty };
   });
@@ -25254,12 +25284,13 @@ function blankOrderForm_(el, opts){
     const c = (id) => Math.max(0, Math.round((parseFloat(el.querySelector(id).value) || 0) * 100));
     const extraC = c("#rccShip"), rdC = c("#rccRd"), persC = c("#rccPers");
     const all = cents + rdC + persC + extraC, target = opts.target(), some = gs.length > 0 || rdC > 0 || persC > 0;
-    const ok = some && !unpriced.length && (target == null || all === target);
+    const ok = some && !unpriced.length && !odd.length && (target == null || all === target);
     // Same split the server makes (spreadCents in db.js): by value, whole cents.
     const w = cents || rdC || persC ? [...gs.map(g => g.cents), rdC, persC] : [...gs.map(g => g.qty), 0, 0];
     const al = spreadCents_(w, extraC), n = gs.length;
     const mixed = rdC > 0 || persC > 0;
     el.querySelector("#rccTotal").innerHTML = `${mixed ? `Inventory ${$(cents)}${rdC ? ` + R&amp;D ${$(rdC)}` : ""}${persC ? ` + personal ${$(persC)}` : ""}` : `Blanks ${$(cents)}`}${extraC ? ` + shipping &amp; other ${$(extraC)}` : ""} = <span style="color:${ok ? "#15803d" : "#b03a2e"};">${$(all)}</span>${target == null ? "" : ` of ${$(target)}`}${ok && target != null ? " ✓" : ""}` +
+      (odd.length ? `<div class="rcc-unpriced" style="font-weight:400;font-size:12px;color:#b03a2e;">Enter a whole number of pieces for ${escapeHtml(odd.slice(0, 5).join(", "))}.</div>` : "") +
       (unpriced.length ? `<div class="rcc-unpriced" style="font-weight:400;font-size:12px;color:#b03a2e;">Enter what ${escapeHtml(unpriced.slice(0, 5).join(", "))}${unpriced.length > 5 ? ` and ${unpriced.length - 5} more` : ""} cost. Type 0 if it was free.</div>` : "") +
       (mixed || n > 1 ? `<div style="font-weight:400;font-size:12px;color:#555;">Records: ${[...gs.map((g, i) => `${escapeHtml(g.name)} ${$(g.cents + al[i])}`), rdC ? `R&amp;D expense ${$(rdC + al[n])}` : "", persC ? `owner draw ${$(persC + al[n + 1])}` : ""].filter(Boolean).join(" · ")}${extraC ? " (shipping spread by value)" : ""}</div>` : "");
     opts.onChange(ok);
@@ -28223,7 +28254,7 @@ async function showBlankModal(blank, onSave) {
           if (sf === "size") c.sizes[si].size = el.value;
           else if (sf === "vendorPrice") c.sizes[si].vendorPrice = el.value.trim() === "" || !Number.isFinite(parseFloat(el.value)) ? null : Math.max(0, parseFloat(el.value));
           else if (sf === "mapPrice") c.sizes[si].mapPrice = el.value.trim() === "" || !Number.isFinite(parseFloat(el.value)) ? null : Math.max(0, parseFloat(el.value));
-          else if (sf === "quantity") c.sizes[si].quantity = parseInt(el.value, 10) || 0;
+          else if (sf === "quantity") c.sizes[si].quantity = el.value.trim() === "" ? 0 : Number.isNaN(wholeNumber_(el.value)) ? el.value : wholeNumber_(el.value);   // what isn't a whole number stays as typed, and Save says so
           else if (sf === "weightOz") c.sizes[si].weightOz = el.value.trim() === "" || !Number.isFinite(parseFloat(el.value)) ? null : Math.max(0, parseFloat(el.value));
           else if (sf === "reorderPoint") c.sizes[si].reorderPoint = el.value.trim() === "" || !Number.isFinite(parseInt(el.value, 10)) ? null : Math.max(0, parseInt(el.value, 10));
         });
@@ -28247,7 +28278,7 @@ async function showBlankModal(blank, onSave) {
           <td style="padding:3px 5px;"><input type="number" min="0" step="0.01" value="${s.mapPrice != null ? Number(s.mapPrice).toFixed(2) : ""}" placeholder="none" aria-label="MAP" title="The vendor's minimum advertised price — a product's price for this size can't be below it" style="width:80px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="mapPrice"></td>
           <td style="padding:3px 5px;"><input type="number" min="0" step="0.01" value="${s.weightOz != null ? Number(s.weightOz) : ""}" placeholder="—" aria-label="Weight (oz)" title="One piece's weight in ounces — shipping quotes use it for every product made from this size" style="width:64px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="weightOz"></td>
           <td style="padding:3px 5px;font-size:13px;white-space:nowrap;" data-avg-cell>${avgCell(s)}</td>
-          <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.quantity != null ? s.quantity : ""}" placeholder="0" style="width:64px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="quantity"${isNew ? "" : ' data-need-form="inventory.blanks:full"'}></td>
+          <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.quantity != null ? escapeHtml(s.quantity) : ""}" placeholder="0" style="width:64px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="quantity"${isNew ? "" : ' data-need-form="inventory.blanks:full"'}></td>
           <td style="padding:3px 5px;"><input type="number" min="0" step="1" value="${s.reorderPoint != null ? s.reorderPoint : ""}" placeholder="—" aria-label="Keep at least" title="Reorder point: keep at least this many free for new orders — Blanks to order suggests a restock when it drops below" style="width:56px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;" data-ci="${ci}" data-si="${si}" data-sf="reorderPoint"></td>
           <td style="padding:3px 5px;"><button class="admin-btn-danger" type="button" data-ci="${ci}" data-size-rm="${si}" title="Remove this size" aria-label="Remove size ${escapeHtml(s.size || "")}"${s.existing && Number(s.baseQuantity) > 0 ? ' data-need="inventory.blanks:full"' : ""} style="padding:3px 8px;border-radius:4px;cursor:pointer;font-size:12px;">✕</button></td>
         </tr>`).join("");
@@ -28414,6 +28445,8 @@ async function showBlankModal(blank, onSave) {
       syncFromDom();
       const errEl = ov.querySelector("#blkErr");
       errEl.textContent = "";
+      const odd = colors.flatMap(c => c.sizes.filter(s => (s.size || "").trim() && typeof s.quantity === "string").map(s => [c.color, s.size].filter(Boolean).join(" ")));
+      if (odd.length) { errEl.textContent = `Enter a whole number, 0 or more, for the quantity of ${odd.slice(0, 5).join(", ")}.`; return; }
       // Per size: quantity (with what it was shown as), and the vendor price only when it was changed here.
       // The average cost isn't sent — the server keeps it (a new size starts at its vendor price).
       const cleanColors = colors.map(c => ({ color: (c.color || "").trim(), images: c.images,
@@ -31155,8 +31188,8 @@ async function renderTransfers(app){
         { guard: true, onClose: () => resolve(null) });
       ov.querySelector("#twCancel").onclick = () => { close(); resolve(null); };
       ov.querySelector("#twOk").onclick = () => {
-        const qty = parseInt(ov.querySelector("#twQty").value, 10);
-        if (!(qty > 0)) { showToast("Enter how many to write off.", true); return; }
+        const qty = wholeNumber_(ov.querySelector("#twQty").value);
+        if (!(qty > 0)) { showToast("Enter how many to write off, as a whole number.", true); return; }
         const at = whenFrom_(ov, "twWhen"); if (!at) return;
         close(); resolve({ qty, note: ov.querySelector("#twNote").value.trim() || "Write-off", at });
       };
@@ -31373,6 +31406,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
   // part add up to 100%, and each part that isn't zero is described. The server enforces the same rules.
   const problem = () => {
     const rows = [...ov.querySelectorAll(".trRow")].map(r => ({ count: parseInt(r.querySelector(".trCount").value) || 0, pct: parseFloat(r.querySelector(".trPct").value) || 0 })).filter(r => r.count > 0);
+    if ([...ov.querySelectorAll(".trCount")].some(x => x.value.trim() !== "" && Number.isNaN(wholeNumber_(x.value)))) return "Counts are whole numbers.";
     if (!rows.length) return "Add at least one row with a count.";
     const woPct = Math.max(0, parseFloat(ov.querySelector("#trWoPct").value) || 0), pePct = Math.max(0, parseFloat(ov.querySelector("#trPePct").value) || 0);
     const all = rows.reduce((a, r) => a + r.pct, 0) + woPct + pePct;

@@ -153,7 +153,7 @@ const BY_FN = {
     "getLineBlankChoices", "setLineBlank"],
     full: ["deleteBlankShipment", "undoGarmentCheckin"] },
   "orders.stepsLate": { edit: ["setOrderCompleted", "checkDeliveries"] },
-  "orders.shipping": { read: ["getOrderForShipping"], edit: ["recordTracking", "bulkRecordTracking", "setShippingInfo"] },
+  "orders.shipping": { read: ["getOrderForShipping"], edit: ["recordTracking", "bulkRecordTracking", "setShippingInfo", "setLabelRefunded"] },
   "orders.payments": {
     // Phase 6: a discount code on an order (apply / take off) is a discount, so Edit as setDiscount is; spending a gift
     // card on an order is a payment (Edit, as addPayment). Putting money back on a card is a refund: Full.

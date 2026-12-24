@@ -13145,9 +13145,11 @@ function reorderShortfall_(row) {
 //   - placed supplier orders (migrations/0072; not cancelled, not on a supplier's test service): each line's `restockQty` — what it bought beyond the
 //     order lines it was for (below 0: what those lines take from the shelf or from other pieces on their way) — and
 //   - restock orders placed by hand (blank_restock_orders, migrations/0074; not cancelled),
-// from the last 45 days. A line stops counting once a purchase of that blank / color / size is recorded after the
-// order (it's in stock then), except for the order lines a supplier order was for that nobody has marked received: until
-// then what they need is taken off, so another order isn't given their pieces. Read-only; an older database without the tables just has nothing on order.
+// from the last 45 days. What purchases of that blank / color / size recorded after the order brought in is in stock, and
+// comes off it: first the purchases with the order's own number, then the others, the oldest order first. So a part
+// delivery leaves the rest on order. What the order lines a supplier order was for still need is taken off until they are
+// marked received, so another order isn't given their pieces. Read-only; an older database without the tables just has
+// nothing on order.
 const RESTOCK_ON_ORDER_DAYS = 45;
 async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
   const since = new Date(nowMs - RESTOCK_ON_ORDER_DAYS * 86400000).toISOString();
@@ -13157,19 +13159,32 @@ async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
     read("SELECT * FROM blank_restock_orders WHERE voidedAt IS NULL AND createdAt >= ?"),
   ]);
   const orders = placed.filter(o => !o.cancelledAt && Number(o.id) !== Number(besides)).map(o => ({ at: o.placedAt || o.createdAt, po: o.poNumber || "", itemIds: tryParse_(o.itemIdsJson, []) || [],
-    lines: (tryParse_(o.linesJson, []) || []).map(l => ({ ...l, qty: Number(l.restockQty) || 0, signed: true })) })).concat(byHand.map(o => ({ at: o.createdAt, lines: tryParse_(o.linesJson, []) || [] })));
+    lines: (tryParse_(o.linesJson, []) || []).map(l => ({ ...l, bought: Math.max(0, Math.floor(Number(l && l.qty) || 0)), qty: Number(l && l.restockQty) || 0, signed: true })) }))
+    .concat(byHand.map(o => ({ at: o.createdAt, po: o.reference || "", lines: (tryParse_(o.linesJson, []) || []).map(l => ({ ...l, bought: Math.max(0, Math.floor(Number(l && l.qty) || 0)) })) })));
   const out = new Map();
   if (!orders.length) return out;
   const { results: bought } = await db.prepare(
-    "SELECT blankId, color, size, MAX(createdAt) AS last FROM inventory_movements WHERE kind='purchase' AND voidedAt IS NULL AND createdAt >= ? GROUP BY blankId, color, size").bind(since).all();
-  const lastBuy = new Map(bought.map(r => [[r.blankId, r.color || "", r.size || ""].join("\u0001"), r.last]));
-  const keyOf = (l) => [Number(l.blankId), l.color || "", l.size || ""].join("\u0001"), arrived = (o, l) => lastBuy.has(keyOf(l)) && String(lastBuy.get(keyOf(l))) > String(o.at);
+    "SELECT blankId, color, size, vendorRef, createdAt, SUM(qtyDelta) AS n FROM inventory_movements WHERE kind='purchase' AND voidedAt IS NULL AND createdAt >= ? GROUP BY blankId, color, size, vendorRef, createdAt").bind(since).all();
+  const keyOf = (l) => [Number(l.blankId), l.color || "", l.size || ""].join("\u0001"), buys = new Map();
+  for (const r of bought) { const k = keyOf(r); if (!buys.has(k)) buys.set(k, []); buys.get(k).push({ at: String(r.createdAt), ref: String(r.vendorRef || "").trim(), n: Number(r.n) || 0 }); }
+  orders.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  for (const own of [true, false]) for (const o of orders) for (const l of o.lines) {
+    if (!l || !l.blankId) continue;
+    l.in = l.in || 0;
+    for (const b of buys.get(keyOf(l)) || []) {
+      if (b.n <= 0 || b.at <= String(o.at) || (own && (!b.ref || b.ref !== String(o.po).trim()))) continue;
+      const take = Math.min(b.n, l.bought - l.in);
+      if (take > 0) { l.in += take; b.n -= take; }
+      if (take > 0 || !l.bought) l.any = true;   // (an old order that didn't keep how many: any purchase is its delivery)
+    }
+  }
+  const arrived = (o, l) => !!l.any;
   const waiting = await waitingOnSupplierOrders_(db, orders.filter(o => o.itemIds && o.itemIds.length && o.lines.some(l => l && l.blankId && (l.qty < 0 || arrived(o, l)))));
   for (const o of orders) for (const l of o.lines) {
     if (!l || !l.blankId) continue;
     const need = l.signed ? waiting.get(o.po + "\u0001" + keyOf(l)) || 0 : 0;
     let qty = l.signed ? Math.trunc(l.qty) : Math.max(0, Math.floor(Number(l.qty) || 0));
-    if (arrived(o, l)) qty = -need;
+    if (arrived(o, l)) qty = Math.max(0, l.bought - l.in) - need;
     else if (qty < 0) qty = Math.max(qty, -need);   // lines marked received are among what's set aside
     if (qty) out.set(keyOf(l), (out.get(keyOf(l)) || 0) + qty);
   }
@@ -13645,7 +13660,30 @@ export async function releaseSetAsideStock(db, orderId) {
   if (!lines.length) throw pricingError_("No stock is set aside for this order that can be released.");
   return { lines };
 }
-async function useBlanks_(db, orderId, at, some = false) {
+// Two people setting aside the same last blanks at the same moment (for two orders, or for an order and finished stock):
+// each works out what is free, and both would be told yes. So whoever sets blanks aside takes a turn: `work(seen)` reads what
+// is free and puts turnStmts_(db, seen) first in its batch, which fails whole when somebody else had a turn since; then it
+// is worked out again, and the second is told what is left.
+const STOCK_TURN_KEY = "stockTurn";
+async function takeStockTurn_(db, work) {
+  for (let i = 0; ; i++) {
+    const row = await db.prepare("SELECT value FROM global_settings WHERE key = ?").bind(STOCK_TURN_KEY).first();
+    try { return await work(row ? String(row.value) : ""); }
+    catch (e) {
+      if (!/malformed JSON/i.test(String(e && e.message))) throw e;
+      if (i >= 5) throw pricingError_("Someone else is setting blanks aside at the same moment. Try again.");
+    }
+  }
+}
+function turnStmts_(db, seen) {
+  return [
+    db.prepare(`INSERT INTO global_settings (key, value) SELECT ?1, ?2 WHERE COALESCE((SELECT value FROM global_settings WHERE key = ?1), '') = ?3
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(STOCK_TURN_KEY, crypto.randomUUID(), seen),
+    db.prepare("SELECT json(CASE WHEN changes() = 0 THEN 'someone else had a turn' ELSE '1' END)"),
+  ];
+}
+const useBlanks_ = (db, orderId, at, some = false) => takeStockTurn_(db, (seen) => useBlanksOnce_(db, orderId, at, some, seen));
+async function useBlanksOnce_(db, orderId, at, some, seen) {
   const cov = (await getBlankStockCoverage(db, [orderId]))[orderId];
   if (!cov && some) { await recomputeOrderBlankStatus_(db, orderId); return { lines: [] }; }
   if (!cov) throw pricingError_("Nothing on this order is waiting for its blanks.");
@@ -13658,9 +13696,9 @@ async function useBlanks_(db, orderId, at, some = false) {
     throw pricingError_("Not enough in stock — " + short.join("; ") + ". Order the rest instead.");
   }
   const now = at || new Date().toISOString();
-  await db.batch(cov.lines.map(l => db.prepare(
+  await db.batch([...turnStmts_(db, seen), ...cov.lines.map(l => db.prepare(
     `UPDATE order_items SET blankOrderedAt=COALESCE(blankOrderedAt, ?), blankReceivedAt=COALESCE(blankReceivedAt, ?), blankVendor='In stock', blankCondition='Good'
-     WHERE id=? AND orderId=? AND cancelDate IS NULL AND blankReceivedAt IS NULL`).bind(now, now, l.itemId, orderId)));
+     WHERE id=? AND orderId=? AND cancelDate IS NULL AND blankReceivedAt IS NULL`).bind(now, now, l.itemId, orderId))]);
   await recomputeOrderBlankStatus_(db, orderId);
   return { lines: cov.lines };
 }
@@ -19281,6 +19319,26 @@ export async function getOrderLabel(db, orderId) {
     .bind(orderId).first();
   return row || null;
 }
+// A label Shippo gave the money back for: its postage no longer counts, its tracking number comes off the order (another
+// live label's takes its place) and a new one can be bought. `refunded` false puts one marked by mistake back.
+// Returns the label as it was, with `changed`, or null when the order has no such label.
+export async function setLabelRefunded(db, { orderId, labelId, refunded }) {
+  const row = await db.prepare("SELECT * FROM shipping_labels WHERE id = ? AND orderId = ?").bind(Number(labelId), String(orderId)).first();
+  if (!row) return null;
+  const res = await db.batch(refunded ? [
+    db.prepare("UPDATE shipping_labels SET voidedAt = ? WHERE id = ? AND voidedAt IS NULL").bind(new Date().toISOString(), Number(row.id)),
+    db.prepare(`UPDATE orders SET trackingNumber = COALESCE((SELECT l.trackingNumber FROM shipping_labels l WHERE l.orderId = orders.orderId AND l.voidedAt IS NULL AND l.trackingNumber <> '' ORDER BY l.id DESC LIMIT 1), '')
+      WHERE orderId = ? AND trackingNumber = ? AND trackingNumber <> '' AND changes() > 0`).bind(String(orderId), row.trackingNumber || ""),
+  ] : [
+    db.prepare("UPDATE shipping_labels SET voidedAt = NULL WHERE id = ? AND voidedAt IS NOT NULL").bind(Number(row.id)),
+    db.prepare("UPDATE orders SET trackingNumber = ? WHERE orderId = ? AND COALESCE(trackingNumber, '') = '' AND changes() > 0").bind(row.trackingNumber || "", String(orderId)),
+  ]);
+  return { ...parseLabel_(row), changed: tookRow_(res[0]) };
+}
+export async function labelMonth(db, labelId) {
+  const r = await db.prepare("SELECT purchasedAt FROM shipping_labels WHERE id = ?").bind(Number(labelId)).first();
+  return r ? monthOf(r.purchasedAt, await termsZone_(db)) : "";
+}
 export async function setShippingLabelUrl(db, id, url) {
   await db.prepare("UPDATE shipping_labels SET labelUrl=? WHERE id=?").bind(String(url || ""), Number(id)).run();
 }
@@ -21842,7 +21900,8 @@ async function stockVariantFor_(db, orgId, p, size, { color, picks, variant }, s
   } catch (e) { if (strict || !e.userFacing) throw e; }
   return v;
 }
-export async function makeForStock(db, { orgId, productId, size, qty, occurredAt, color, picks, variant }) {
+export const makeForStock = (db, what) => takeStockTurn_(db, (seen) => makeForStockOnce_(db, what, seen));
+async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, color, picks, variant }, seen) {
   const q = Math.floor(Number(qty) || 0);
   if (q <= 0) throw pricingError_("Enter how many were made.");
   const p = await stockProduct_(db, orgId, productId);
@@ -21877,6 +21936,7 @@ export async function makeForStock(db, { orgId, productId, size, qty, occurredAt
     finishedSql: "(SELECT max(id) FROM finished_goods_movements WHERE orgId = ? AND productId = ? AND kind = 'make')", finishedBinds: [orgId, productId],
     note: `Made for stock — ${p.name || productId}${combo.label ? " · " + combo.label : ""}${sz ? " (" + sz + ")" : ""}` });
   const res = await db.batch([
+    ...turnStmts_(db, seen),
     db.prepare(`INSERT INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName, reason)
       SELECT ?, ?, ?, ?, ?, ${avgSql}, 'consume', NULL, NULL, '', '', ?, ?, ?, 0, NULL, 0, '', '', 'finished' WHERE ${G}`)
       .bind(blankId, link.blankName || "", bColor, bSize, -q, ...ab, note, at, now, ...gb),
@@ -21908,7 +21968,7 @@ export async function makeForStock(db, { orgId, productId, size, qty, occurredAt
 // Refused below what's set aside for orders, and if the count changed since it was read.
 // `onHand` is what the Stock window showed when the count was typed: refused when it has changed since (an older page that
 // doesn't send it is taken at its word).
-export async function setFinishedCount(db, { orgId, productId, size, quantity, onHand: shown = null, note, at = null, color, picks, variant }) {
+export async function setFinishedCount(db, { orgId, productId, size, quantity, onHand: shown = null, isNew = false, note, at = null, color, picks, variant }) {
   const want = Math.floor(Number(quantity));
   if (!Number.isFinite(want) || want < 0) throw pricingError_("Enter a count of 0 or more.");
   const p = await stockProduct_(db, orgId, productId);
@@ -21917,6 +21977,7 @@ export async function setFinishedCount(db, { orgId, productId, size, quantity, o
   const combo = await stockVariantFor_(db, orgId, p, sz, { color, picks, variant }), v = combo.key;
   const cur = await db.prepare("SELECT quantity, avgCostCents FROM ready_to_ship WHERE orgId=? AND productId=? AND size=? AND variant=?").bind(orgId, productId, sz, v).first();
   const onHand = cur ? Number(cur.quantity) || 0 : 0, avg = cur ? Number(cur.avgCostCents) || 0 : 0;
+  if (isNew && onHand) throw pricingError_(`${combo.label || "This one"} already has ${onHand} in stock. Close this window, open it again, and use Correct count on its own row.`);
   if (shown != null && Number(shown) !== onHand) throw pricingError_(`The stock changed while you were counting (it's ${onHand} now). Count it again.`);
   const held = ((await finishedSetAside_(db, orgId))[heldKey_(orgId, productId, sz, v)] || {}).n || 0;
   if (want < held) throw pricingError_(`${held} ${held === 1 ? "is" : "are"} set aside for orders — the count can't go below that.`);

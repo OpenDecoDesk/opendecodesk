@@ -12,7 +12,7 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
 let pass = 0, fail = 0;
 const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
 const INDEX = "idx_movements_purchase_created";
-const SQL = "SELECT blankId, color, size, MAX(createdAt) AS last FROM inventory_movements WHERE kind='purchase' AND voidedAt IS NULL AND createdAt >= ? GROUP BY blankId, color, size";
+const SQL = "SELECT blankId, color, size, vendorRef, createdAt, SUM(qtyDelta) AS n FROM inventory_movements WHERE kind='purchase' AND voidedAt IS NULL AND createdAt >= ? GROUP BY blankId, color, size, vendorRef, createdAt";
 
 (async () => {
   const dbJs = read("functions/_lib/db.js");
@@ -38,7 +38,7 @@ const SQL = "SELECT blankId, color, size, MAX(createdAt) AS last FROM inventory_
   d1._raw.run("INSERT INTO blank_restock_orders (vendor, reference, linesJson, createdAt, createdBy) VALUES ('Example Supply','R1',?,?,'test')",
     [JSON.stringify([{ blankId: 1, color: "Navy", size: "M", qty: 6 }, { blankId: 1, color: "Navy", size: "L", qty: 4 }, { blankId: 2, color: "", size: "OSFA", qty: 3 }, { blankId: 3, color: "", size: "S", qty: 2 }]), iso(now - 10 * day)]);
   const mv = (blankId, color, size, kind, createdAt, voided = null) => d1._raw.run(`INSERT INTO inventory_movements (blankId, color, size, qtyDelta, unitCostCents, kind, occurredAt, createdAt, voidedAt)
-    VALUES (?,?,?,?,?,?,?,?,?)`, [blankId, color, size, kind === "consume" ? -1 : 5, 300, kind, createdAt, createdAt, voided]);
+    VALUES (?,?,?,?,?,?,?,?,?)`, [blankId, color, size, kind === "consume" ? -1 : 6, 300, kind, createdAt, createdAt, voided]);
   mv(1, "Navy", "M", "purchase", iso(now - 2 * day));                // arrived after the order
   mv(1, "Navy", "L", "purchase", iso(now - 20 * day));               // bought before the order: still on order
   mv(2, "", "OSFA", "purchase", iso(now - 1 * day), iso(now));       // arrived, but that receipt was voided: still on order

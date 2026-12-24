@@ -225,8 +225,8 @@ test("Email campaigns: an email written as HTML can't act on the admin page", as
   await expect(page.locator("#cmpEd")).toBeVisible();
   await page.locator('#cmpEd [data-step="design"]').click();
   await safe("#cmpCanvas");
-  // The browser refused the email's redirect because its frame is sandboxed, and nothing of the page's own was refused.
-  expect(csp.filter((x) => /Refused to execute the redirect .* document is sandboxed/.test(x))).toHaveLength(2);
+  // The cleaning left no redirect for the sandboxed frame to refuse, and nothing of the page's own was refused.
+  expect(csp.filter((x) => /Refused to execute the redirect/.test(x))).toHaveLength(0);
   expect(csp.filter((x) => !/redirect|script-src|sandboxed|inline/i.test(x))).toEqual([]);
   csp.length = 0;
 });

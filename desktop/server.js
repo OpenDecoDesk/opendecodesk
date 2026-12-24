@@ -477,6 +477,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   try {
     db = await mf.getD1Database("DB");
     result = await migrate(db, src);
+    await holdCampaigns(db, cfg, log);
     written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
     adminMarks = await adminMarks_(db);
   } catch (e) {   // a database that can't be used: nothing is left running on it (main.js may put another one in place)
@@ -615,6 +616,23 @@ const DESKTOP_EVENTS = [
   { key: "signInResetAt", action: "security.desktop_signin_reset", say: "Sign-in was reset in the desktop program" },
   { key: "restoredAt", action: "security.desktop_restore", say: "A backup was restored from the desktop program's menu" },
 ];
+// After a restore, no email campaign goes on by itself: the backup may be older than emails that have gone out since, and
+// a campaign that was scheduled, getting ready or sending in it would send them again. Each waits (functions/_lib/campaigns.js
+// HELD_KEY) until someone presses Go on. Done once for each restore, and before anything can send: when it can't be
+// written the program doesn't start on this data.
+async function holdCampaigns(db, cfg, log = () => {}) {
+  if (!cfg || !cfg.restoredAt) return 0;
+  const when = String(cfg.restoredAt), now = new Date().toISOString();
+  const waiting = "FROM email_campaigns WHERE status IN ('scheduled', 'sending') AND NOT EXISTS (SELECT 1 FROM global_settings WHERE key = 'campaignsHeldFor' AND value = ?)";
+  const r = await db.batch([
+    db.prepare(`INSERT INTO system_issues (kind, n, sample, at) SELECT 'campaign_failed', count(*), 'Paused because a backup was restored. Open each on the Email campaigns page and press Go on, or cancel it.', ? ${waiting} HAVING count(*) > 0`).bind(now, when),
+    db.prepare(`INSERT OR REPLACE INTO global_settings (key, value) SELECT 'campaignHeld:' || id, json_object('at', ?, 'why', 'restored') ${waiting}`).bind(now, when),
+    db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('campaignsHeldFor', ?)").bind(when),
+  ]);
+  const n = Number(r && r[1] && r[1].meta && r[1].meta.changes) || 0;
+  if (n) log("Email campaigns paused after the restore: " + n);
+  return n;
+}
 async function recordDesktopEvents(db, cfg, log = () => {}) {
   const due = DESKTOP_EVENTS.filter((e) => cfg && cfg[e.key]);
   if (!due.length) return [];
@@ -1011,7 +1029,7 @@ function putInPlace_(dataDir, incoming, { rename = renameFolder, unfinished = fa
   return { aside };
 }
 
-module.exports = { startServer, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { startServer, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

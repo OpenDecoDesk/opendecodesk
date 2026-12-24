@@ -5588,9 +5588,11 @@ export async function buildBusinessProfile(db, p) {
 // ---- Customer email settings ------------------------------------------------------------------
 // Global settings → Customer emails. attachPdf: the order-received and payment-received emails carry a
 // PDF of the invoice / receipt (email.js orderPdfAttachment). On unless turned off.
-// Per-email switches (migrations/0123), each on unless turned off: readyForPickup — the "ready for pickup" email when a
+// Per-email switches (migrations/0123), each on unless turned off: paymentReceived — "payment received", when a payment is
+// recorded (Mark as paid, or the Payments window's "Email the customer a receipt"); readyForPickup — the "ready for pickup" email when a
 // pickup order is marked ready; shipped — the "your order has shipped" email.
-export const EMAIL_SWITCHES = ["readyForPickup", "shipped"];
+export const EMAIL_SWITCHES = ["paymentReceived", "readyForPickup", "shipped"];
+const EMAIL_SWITCH_NAMES_ = { paymentReceived: "payment received", readyForPickup: "ready for pickup", shipped: "shipped" };
 export async function getEmailSettings(db) {
   let saved = {};
   try { const row = db && await db.prepare("SELECT value FROM global_settings WHERE key='emailSettings'").first(); saved = row ? (tryParse_(row.value, {}) || {}) : {}; }
@@ -5607,7 +5609,7 @@ export async function buildEmailSettings(db, s) {
   const clean = { attachPdf: s.attachPdf !== false };
   for (const k of EMAIL_SWITCHES) {
     if (s[k] === undefined) { clean[k] = saved[k] !== false; continue; }
-    if (typeof s[k] !== "boolean") { const e = new Error(`The ${k === "shipped" ? "shipped" : "ready for pickup"} email switch must be on or off.`); e.userFacing = true; throw e; }
+    if (typeof s[k] !== "boolean") { const e = new Error(`The ${EMAIL_SWITCH_NAMES_[k]} email switch must be on or off.`); e.userFacing = true; throw e; }
     clean[k] = s[k];
   }
   return { value: clean, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('emailSettings', ?)").bind(JSON.stringify(clean))] };
@@ -6122,7 +6124,7 @@ export async function settleOrderBalanceOnce(db, orderId, note, at = null, reque
     const id = await addOrderPayment(db, orderId, fromCents(balance), note || "Marked paid", "",
       { method: methodFromPaymentMethod(o && o.paymentMethod), ...(at ? { receivedAt: at } : {}),
         expectReceivedCents: state.paymentsCents, ...(requestKey ? { requestKey } : {}) });
-    return id ? { recorded: fromCents(balance), tookRow: true } : { recorded: 0, tookRow: false };
+    return id ? { recorded: fromCents(balance), tookRow: true, paymentId: id } : { recorded: 0, tookRow: false };
   }
   if (state.owedCents === 0) {
     // Only while it is still unpaid (paid = 0): the request whose UPDATE took the row is the one that paid it.
@@ -19971,7 +19973,8 @@ export async function getRushFeesToSet(db) {
 // "Not yet reported" = written after the cursor {afterInsertedAt, afterOrderId} (migrations/0031:
 // orders.insertedAt, set by a trigger on insert). insertedAt, not placedAt: a backdated order (a local
 // sale entered later) is still new to the owner. The cursor passes over test/voided orders too, so
-// they're never reconsidered. First run (no state): the last 24 hours by placedAt.
+// they're never reconsidered. First run (no state): the last 24 hours by placedAt. A first run that couldn't send leaves
+// {firstFrom}, when its 24 hours began: until one is sent, it is everything placed since then, or written since that run.
 // Switch-over: a state saved before 0031 holds {afterRowid}; that one run still uses rowid (so
 // nothing is skipped or repeated), then the cursor jumps to the newest order.
 // Before 0031 is applied (no insertedAt column), the rowid logic runs and saves {afterRowid}.
@@ -20008,9 +20011,17 @@ export async function getOrdersForDigest(db, state, now = new Date()) {
     const old = await getOrdersForDigestByRowid_(db, state, now, load, real);
     return { orders: old.orders, cursor: atNewest, more: 0 };
   }
-  const { results } = await db.prepare("SELECT orderId, isTest, voidedAt FROM orders WHERE placedAt >= ?")
-    .bind(new Date(now.getTime() - 24 * 3600 * 1000).toISOString()).all();
-  return { orders: await load(results.filter(real).map(r => r.orderId)), cursor: atNewest, more: 0 };
+  const [from, tried] = digestFirst_(state, now);
+  const { results: all } = await db.prepare("SELECT orderId, insertedAt, isTest, voidedAt FROM orders WHERE placedAt >= ? OR insertedAt > ? ORDER BY insertedAt, orderId")
+    .bind(from, tried).all();
+  const results = all.slice(0, DIGEST_MAX_ORDERS), rest = all.slice(DIGEST_MAX_ORDERS), last = results[results.length - 1];
+  return { orders: await load(results.filter(real).map(r => r.orderId)), more: rest.filter(real).length,
+    cursor: rest.length && last.insertedAt ? { afterInsertedAt: last.insertedAt, afterOrderId: last.orderId } : atNewest };
+}
+// The first roll-up's 24 hours: when they began, and when it was first tried.
+function digestFirst_(state, now) {
+  const from = Date.parse((state && state.firstFrom) || "") || now.getTime() - 24 * 3600 * 1000;
+  return [new Date(from).toISOString(), new Date(from + 24 * 3600 * 1000).toISOString()];
 }
 
 // The pre-0031 cursor (implicit rowid): used before the migration, and once for the switch-over.
@@ -20021,7 +20032,7 @@ async function getOrdersForDigestByRowid_(db, state, now, load, real) {
     ? await db.prepare("SELECT orderId, isTest, voidedAt FROM orders WHERE rowid > ? AND rowid <= ? ORDER BY rowid")
         .bind(Number(state.afterRowid), throughRowid).all()
     : await db.prepare("SELECT orderId, isTest, voidedAt FROM orders WHERE placedAt >= ? AND rowid <= ? ORDER BY rowid")
-        .bind(new Date(now.getTime() - 24 * 3600 * 1000).toISOString(), throughRowid).all();
+        .bind(digestFirst_(state, now)[0], throughRowid).all();
   return { orders: await load(results.filter(real).map(r => r.orderId)), cursor: { afterRowid: throughRowid } };
 }
 

@@ -20,7 +20,8 @@
  * never came, is tried again at the next hourly tick of the same local day, up to 3 tries a day. That
  * also covers the day the clocks change when DIGEST_HOUR is the hour that is skipped (it runs the hour
  * after) or repeated (the second one finds the day done). An install whose cron lists only specific UTC
- * hours (wrangler.toml) gets no retries: there is no later tick that day to retry on.
+ * hours (wrangler.toml) gets no retries: there is no later tick that day to retry on. The desktop program keeps the
+ * same record for its roll-up, and tries again at its later runs (every two hours while it is open).
  */
 
 export const DEFAULT_TIMEZONE = "UTC";

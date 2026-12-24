@@ -199,7 +199,8 @@ What's different from a cloud install:
   own printing, from a page that runs nothing and loads nothing; if it ever can't, the email goes
   without it and the log says so.
 - **The morning roll-up** goes out at the first check on or after 6 AM while the program is open
-  (a minute after it opens, then every two hours), once a day. On a day the program isn't opened,
+  (a minute after it opens, then every two hours), once a day. If it can't be sent (no internet, say), the next
+  checks that day try again, up to 3 times in all. On a day the program isn't opened,
   there is none; the next one covers everything since.
   Communications (back once Email is turned on) has the settings for it: the roll-up on or off, the "nothing new" email,
   what it lists, and emails right away.
@@ -468,6 +469,12 @@ setup). The last message says where the backup is, if one was made. Copy it off 
 want to keep it.
 
 ## After a restore
+
+Email campaigns that were scheduled or sending when the backup was made are paused, because some of their emails may have
+gone out since. Open each on the Email campaigns page and press **Go on**, or cancel it
+([operations.md](operations.md#email-campaigns)). Other emails can also repeat after a restore, since the program no
+longer knows it sent them: the morning roll-up for that day, and a "your order has shipped" email when a tracking check
+finds the shipment's first scan again.
 
 Once a backup has been restored, the program never again signs in by itself to set up a new account
 (the first-run setup), even if the restored database has no Admin who can sign in. Otherwise a

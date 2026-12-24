@@ -134,7 +134,12 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChe
     return jsonResponse({ status: "ok", sent: false, reason: "email not set up", orders: 0, notices: 0, delivered: deliveries.delivered.length, inTransit: 0 });
   }
 
-  const state = await getDigestState(env.DB);
+  let state = await getDigestState(env.DB);
+  // The first one ever: where it begins is kept, so that if it can't be sent, the next one begins there too.
+  if (!state) {
+    state = { firstFrom: new Date(Date.now() - 86400000).toISOString(), recurringThrough: await localToday(env, new Date(Date.now() - 2 * 86400000)) };
+    await setDigestState(env.DB, state).catch((e) => console.error("Saving where the first roll-up begins failed:", e));
+  }
   // Communications → Email settings: the roll-up on or off, a quiet morning's email, a recurring expense alone, and which
   // kinds of news the roll-up lists (`inRoll`). Whatever it leaves out is still shown on Communications until this run.
   const opts = await getOwnerEmailSettings(env.DB);
@@ -245,7 +250,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChe
     // A quiet morning still gets a short "nothing new" email from the SCHEDULED run, so silence can
     // never mean "it didn't run" — unless Communications says not to. (A manual run doesn't — it would send one every
     // time it's pressed.) It reports nothing, so the last-sent time above is left alone; a failed send is recorded as an
-    // email problem by send_ and turns up in the next roll-up.
+    // email problem by send_, and the scheduled run is tried again later the same day (src/worker.js rollUpWent_).
     let heartbeat = "";
     if (trigger === "scheduled" && opts.sendQuiet) {
       const ok = await sendDigestHeartbeatEmail(env, { lastSentAt: state ? state.sentAt || "" : "", inTransit, awaitingPickup, awaitingBlanks, maintenanceDue, rushToSet, recurringRecorded: [], unconfirmed, unpaidPos });

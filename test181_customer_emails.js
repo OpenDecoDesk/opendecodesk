@@ -243,8 +243,8 @@ const order = (o = {}) => Object.assign({
 
   console.log("\n=== Setup status names what's missing ===");
   const st = (biz, payments) => M.setupStatus({ DB: {} }, { business: biz, payments, salesTax: {}, locale: {} }).find(i => i.key === "paymentDetails");
-  ok("a blank profile: where to mail a check, Venmo, Zelle and a contact are all named", (s => !s.ready && /Mail checks to/.test(s.note) && /Venmo/.test(s.note) && /Zelle/.test(s.note) && /contact/.test(s.note))(st({}, null)));
-  ok("only the methods the shop takes are asked for", (s => !s.ready && !/Venmo|Zelle/.test(s.note) && /Mail checks to/.test(s.note))(st({ phone: "1" }, { venmo: false, zelle: false, check: true })));
+  ok("a blank profile: where to mail a check, Venmo, Zelle and a contact are all named", (s => !s.ready && /Business postal address/.test(s.note) && /Venmo/.test(s.note) && /Zelle/.test(s.note) && /contact/.test(s.note))(st({}, null)));
+  ok("only the methods the shop takes are asked for", (s => !s.ready && !/Venmo|Zelle/.test(s.note) && /Business postal address/.test(s.note))(st({ phone: "1" }, { venmo: false, zelle: false, check: true })));
   ok("filled in: ready", st({ mailingAddress: "x", venmo: "v", zelle: "z", supportEmail: "e@x.co" }, null).ready);
 
   console.log("\n=== The admin's Customer emails box and preview window ===");

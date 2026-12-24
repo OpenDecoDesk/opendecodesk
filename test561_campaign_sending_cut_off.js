@@ -37,6 +37,7 @@ const read = (f) => fs.readFileSync(__dirname + "/" + f, "utf8");
     inbox.length = 0; calls.length = 0; keys.clear(); answer = null;
     const d1 = await createD1();
     d1._raw.exec(read("schema.sql"));
+    d1._raw.exec(`INSERT INTO global_settings (key, value) VALUES ('business', '{"mailingAddress":"12 Example Street, Springfield, NY 10001"}')`);   // campaigns need one
     const env = { DB: d1, ROOT_DOMAIN: "shop.example", SIGNING_SECRET: "test-secret-0123456789", ...provider };
     const list = Array.from({ length: n }, (_, i) => `p${i}@example.com`);
     const id = (await C.saveCampaign(d1, { name: "Fall", subject: "Hi", design: R.starterDesign("plain", false), audience: { onlyTyped: true, extra: list.join(" ") } })).campaign.id;

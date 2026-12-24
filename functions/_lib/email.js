@@ -321,7 +321,7 @@ export async function sendCampaignEmail(env, msg) {
     ...(Array.isArray(msg.attachments) && msg.attachments.length ? { attachments: msg.attachments } : {}), ...(lu ? { listUnsubscribe: lu } : {}) });
 }
 // Many marketing emails in one run (campaigns.js runCampaignQueue): who the business is and how it sends are read once.
-// null when email isn't set up. { via, businessName, batchMax, one(msg, key), many(msgs, key) }; batchMax is how many
+// null when email isn't set up. { via, businessName, postalAddress, batchMax, one(msg, key), many(msgs, key) }; batchMax is how many
 // `many` takes in one request (Resend only, else 0). Both answer with one of:
 //   { ok }         accepted (or, by its key, accepted already the first time it was asked)
 //   { error }      refused, so it didn't go
@@ -356,7 +356,7 @@ export async function campaignMailer(env) {
     } catch (e) { console.error("Resend error (batch):", e); }
     return mailRefusal_(via, report);
   };
-  return { via, businessName: (id.profile && id.profile.name) || "", batchMax: via === "resend" ? 50 : 0, one, many };
+  return { via, businessName: (id.profile && id.profile.name) || "", postalAddress: (id.profile && id.profile.mailingAddress) || "", batchMax: via === "resend" ? 50 : 0, one, many };
 }
 function mailRefusal_(via, { httpStatus = 0, providerName = "", providerMessage = "" }) {
   const error = providerMessage.slice(0, 200) || "The email service didn't accept it.";
@@ -687,8 +687,24 @@ function paymentRows_(order) {
   const cards = giftCardPayments_(order), cardTotal = Math.min(received, cards.reduce((t, c) => t + c.cents, 0));
   const rows = cards.map(c => ({ label: "Paid by " + c.label, value: "−" + fmtCents_(c.cents), green: true }));
   if (received - cardTotal > 0) rows.push({ label: "Paid", value: "−" + fmtCents_(received - cardTotal), green: true });
+  const back = rcCents_(order.refundedAmount);   // refunds, and card payments a customer's bank took back
+  if (back > 0) rows.push({ label: "Returned to you", value: fmtCents_(back) });
   rows.push({ label: "Balance due", value: fmtCents_(due), strong: true });
   return rows;
+}
+// The payment a "Payment received" email is about: the one just recorded (`payment`, or its id), else the latest that
+// still counts (Resend). Never the order's total received or its checkout payment method, which say something else once
+// an order was paid in parts, by gift card, or another way than chosen. null when no money came in (the order costs
+// nothing). An order that carries no payment list (the sample) has only its total to go by.
+const PAID_BY_ = { card: "card", venmo: "Venmo", zelle: "Zelle", check: "check", cash: "cash" };
+function receiptPayment_(order, payment) {
+  const live = (order.payments || []).filter(p => p && !p.voidedAt && (!p.kind || p.kind === "payment") && rcCents_(p.amount) > 0);
+  const id = payment && typeof payment === "object" ? payment.id : payment;
+  let p = id != null ? live.find(x => Number(x.id) === Number(id)) : null;
+  if (!p) for (const x of live) if (!p || String(x.receivedAt || "") >= String(p.receivedAt || "")) p = x;
+  if (!p) return !(order.payments || []).length && rcCents_(order.amountReceived) > 0 ? { cents: rcCents_(order.amountReceived), by: order.paymentMethod || "", at: "", only: true } : null;
+  const gift = giftCardPayments_({ payments: [p] })[0];
+  return { cents: rcCents_(p.amount), by: gift ? gift.label : PAID_BY_[p.method] || "", at: p.receivedAt || "", only: live.length === 1 };
 }
 function itemsTableHtml_(r) {
   const td = "padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top";
@@ -975,7 +991,7 @@ export async function orderPdf(env, order, { kind = "", orgName = "", message = 
   if (isReceipt) {
     ensure(34);
     doc.rect(M, y, R - M, 26, { stroke: "#15803d", width: 1.5 });
-    doc.text(W / 2, y + 17, due > 0 ? `Payment received — balance due ${fmt$(due)}` : "Paid in full — thank you", { size: 12, bold: true, color: "#15803d", align: "center" });
+    doc.text(W / 2, y + 17, due > 0 ? `Payment received — balance due ${fmt$(due)}` : allReturned_(order) ? "Payment returned — nothing due" : "Paid in full — thank you", { size: 12, bold: true, color: "#15803d", align: "center" });
     y += 42;
   } else if (held && !r.tbd) {
     ensure(34);
@@ -1204,6 +1220,16 @@ export async function sendDigestHeartbeatEmail(env, { lastSentAt = "", inTransit
   return send_(env, { to: ORDER_NOTIFICATION_EMAIL, subject: "Daily roll-up — nothing new", html, text: lines.join("\n\n") });
 }
 
+// What the urgent notices are, for the roll-up's subject: a chargeback, or a card payment that needs a look, told apart by
+// what sendPaymentProblemNotification wrote (stripe-webhook.js `problem`).
+function urgentWords_(list) {
+  const said = (x) => String(x.detail || "").toLowerCase();
+  const which = (x) => x.kind === "dispute" ? 0 : x.kind !== "payment" ? 5 : said(x).startsWith("the order had been voided") ? 1 : said(x).startsWith("the order was already paid") ? 2 : said(x).startsWith("the balance due was only") ? 3 : 4;
+  const words = [["dispute filed", "disputes filed"], ["payment on a voided order", "payments on voided orders"], ["payment on an order already paid", "payments on orders already paid"],
+    ["payment of more than was owed", "payments of more than was owed"], ["card payment to look at", "card payments to look at"], ["notice to look at", "notices to look at"]];
+  return words.map(([one, many], i) => { const k = list.filter(x => which(x) === i).length; return k ? `${k} ${k === 1 ? one : many}` : ""; }).filter(Boolean);
+}
+
 // Sent to owner once a day (about 6 AM local time, from the Worker's scheduled handler —
 // see src/worker.js): every order placed since the last roll-up plus
 // every queued owner notice (Stripe payments/refunds/disputes, design
@@ -1259,10 +1285,10 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
     issueCount ? `⚠️ ${plural(issueCount, "problem")}` : "",
     blanksOverdue.length ? `⚠️ ${plural(blanksOverdue.length, "blank order")} overdue` : "",
     sec ? `🔒 ${plural(sec.count, "failed admin sign-in")}` : "",
-    urgent.length > pickedUrgent ? `⚠️ ${plural(urgent.length - pickedUrgent, "dispute")} filed` : "",
+    ...urgentWords_(urgent.filter(x => x.kind !== "picked_up")).map(x => "⚠️ " + x),
     pickedUrgent ? `⚠️ ${plural(pickedUrgent, "shipped email")} not sent` : "",
     n ? `${plural(n, "new order")} (${fmt$(total)})` : "",
-    kindCount("payment", "payment"), kindCount("refund", "refund"), (k => k ? `${plural(k, "gift card")} sold` : "")(giftsSold.length),
+    (k => k ? plural(k, "payment") : "")(activity.filter(x => x.kind === "payment").length), kindCount("refund", "refund"), (k => k ? `${plural(k, "gift card")} sold` : "")(giftsSold.length),
     (k => k ? plural(k, "dispute update") : "")(activity.filter(x => x.kind === "dispute").length),
     kindCount("design", "design response"), kindCount("quote", "quote answer"), kindCount("invoice", "invoice answer"), kindCount("po", "PO"),
     delivered.length ? `${delivered.length} ${delivered.length === 1 ? "delivery" : "deliveries"}` : "",
@@ -1285,11 +1311,12 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
       <td style="padding:6px 8px;vertical-align:top;white-space:nowrap">${escHtml(digestPayment_(o, termsDays))}<br><span style="font-size:12px;color:${o.paid ? "#15803d" : "#b45309"}">${o.paid ? "Paid" : digestPoTag_(o) || "Unpaid"}</span></td>
       <td style="padding:6px 8px;vertical-align:top;text-align:right;white-space:nowrap">${fmt$(o.total)}</td>
     </tr>`;
+  const kindName = (x) => x.kind === "payment" && x.urgent ? "Payment to check" : KIND[x.kind] || x.kind;
   const KIND = { payment: "Payment", refund: "Refund", dispute: "Dispute", design: "Design", delivered: "Delivered", invoice: "Invoice", picked_up: "Picked up", quote: "Quote", gift_card: "Gift card", po: "PO" };
   const noticeHtml = (x) => `
     <tr style="border-top:1px solid #e5e7eb">
       <td style="padding:6px 8px;vertical-align:top;white-space:nowrap;color:#666;font-size:12px">${escHtml(when(x.createdAt))}</td>
-      <td style="padding:6px 8px;vertical-align:top;white-space:nowrap">${escHtml(KIND[x.kind] || x.kind)}</td>
+      <td style="padding:6px 8px;vertical-align:top;white-space:nowrap">${escHtml(kindName(x))}</td>
       <td style="padding:6px 8px;vertical-align:top;white-space:nowrap">${escHtml(x.orderId)}<br><span style="color:#666;font-size:12px">${escHtml(orgName(x.orgId))}</span></td>
       <td style="padding:6px 8px;vertical-align:top">${escHtml(x.summary)}${x.detail ? `<br><span style="color:#555;font-size:13px">${escHtml(x.detail).replace(/\n/g, "<br>")}</span>` : ""}${(x.imageUrls || []).length ? "<br>" + x.imageUrls.map((u, i) => `<a href="${escHtml(u)}" style="font-size:12px">image ${i + 1}</a>`).join(" · ") : ""}</td>
     </tr>`;
@@ -1323,7 +1350,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
     ${delivered.length ? `<h3 style="margin:22px 0 6px;font-size:17px">📦 Delivered — ${delivered.length}</h3>
       <p style="margin:0 0 6px;color:#555;font-size:13px">Tracking shows these arrived; they're marked delivered. Mark them completed on the orders screen once paid in full.</p>${noticeTable(delivered)}` : ""}
     ${pickedUp.length ? `<h3 style="margin:22px 0 6px;font-size:17px">📮 Picked up by the carrier — ${pickedUp.length}</h3>
-      <p style="margin:0 0 6px;color:#555;font-size:13px">Tracking shows the carrier has these, so they're now marked shipped (dated by the first scan) and each customer was emailed their tracking.</p>${noticeTable(pickedUp)}` : ""}
+      <p style="margin:0 0 6px;color:#555;font-size:13px">Tracking shows the carrier has these, so they're now marked shipped (dated by the first scan). Each customer was emailed their tracking, unless it says otherwise here.</p>${noticeTable(pickedUp)}` : ""}
     ${inTransit.length ? `<h3 style="margin:22px 0 6px;font-size:17px">🚚 In transit — ${inTransit.length}</h3>
       <p style="margin:0 0 6px;color:#555;font-size:13px">Shipped but not yet delivered. Status as of this morning's check.</p>
       <table style="width:100%;border-collapse:collapse;font-size:14px">
@@ -1370,7 +1397,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
     ${adminUrl ? `<p style="margin:6px 0 0;font-size:13px"><a href="${escHtml(adminUrl)}/#expenses">Expenses</a></p>` : ""}` : ""}
     <hr/><p style="font-size:12px;color:#666">%%BUSINESS%% — ${problemsOnly ? "problems only" : "daily roll-up"}</p>
   </div>`;
-  const noticeText = (x) => `  ${when(x.createdAt)}  ${KIND[x.kind] || x.kind}  ${x.orderId} (${orgName(x.orgId)})  ${x.summary}${x.detail ? " — " + x.detail : ""}`;
+  const noticeText = (x) => `  ${when(x.createdAt)}  ${kindName(x)}  ${x.orderId} (${orgName(x.orgId)})  ${x.summary}${x.detail ? " — " + x.detail : ""}`;
   const text = [
     issues.length ? "PROBLEMS SINCE THE LAST ROLL-UP\n" + issues.map(x => `  ${x.label}: ${x.count}${(x.samples || []).length ? " — e.g. " + x.samples.join(" · ") : ""}`).join("\n") : "",
     sec ? `SECURITY: ${plural(sec.count, "failed admin sign-in")} (${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong two-step code) from ${(sec.ips || []).join(", ") || "unknown IPs"}` +
@@ -1451,26 +1478,37 @@ function shipmentTable_(rows, orgName, statusHtml) {
 // "Sales tax (6%)" row above the Total instead — receiptTotalsHtml_). Omitted when
 // the order carries no tax figures or is tax-exempt.
 // Sent to the customer when their payment is recorded (Mark as paid, or Resend on a paid order).
+// All of it given back, with nothing owed: "paid in full" would be wrong.
+const allReturned_ = (order) => rcCents_(order.refundedAmount) > 0 && rcCents_(order.refundedAmount) >= rcCents_(order.amountReceived);
 function paymentReceivedSubject_(order) {
   const due = Math.max(0, rcCents_(order.balanceDue));
-  return `Payment received — ${order.orderId} · ${due > 0 ? fmtCents_(due) + " still due" : "paid in full"}`;
+  return `Payment received — ${order.orderId} · ${due > 0 ? fmtCents_(due) + " still due" : allReturned_(order) ? "since returned to you" : "paid in full"}`;
 }
-export async function buildPaymentReceivedEmail(env, order, paidAt, { pdf = true } = {}) {
-  const subject = paymentReceivedSubject_(order);
+// `payment`: the payment it is about (receiptPayment_).
+export async function buildPaymentReceivedEmail(env, order, paidAt, { pdf = true, payment = null } = {}) {
+  const paid = receiptPayment_(order, payment);
+  // No payment on record: the order costs nothing, or it was marked paid without one (an old order): then no amount is stated.
+  const free = !paid && !(rcCents_(order.effectiveTotal != null ? order.effectiveTotal : order.total) > 0);
+  const subject = !free ? paymentReceivedSubject_(order) : `Nothing to pay — ${order.orderId}`;
   const p = await businessProfile_(env);
-  const paidDate = paidAt ? new Date(paidAt).toLocaleDateString("en-US", { timeZone: await timeZone_(env), month: "long", day: "numeric", year: "numeric" }) : "";
+  const paidOn = (paid && paid.at) || paidAt;
+  const paidDate = paidOn ? new Date(paidOn).toLocaleDateString("en-US", { timeZone: await timeZone_(env), month: "long", day: "numeric", year: "numeric" }) : "";
   const r = receiptLines_(order);
   const due = Math.max(0, Number(order.balanceDue) || 0);
-  const received = Number(order.amountReceived) || 0;
+  const back = Number(order.refundedAmount) || 0;
   const attachment = pdf ? await orderPdfAttachment_(env, order, { kind: "receipt" }) : null;
   const pay = due > 0 ? await howToPay_(env, order, { profile: p }) : null;
   const biz = businessBlock_(p, env);
-  const what = `We received your payment${received > 0 ? " of " + fmt$(received) : ""}${order.paymentMethod ? " by " + order.paymentMethod : ""}${paidDate ? " on " + paidDate : ""}.`;
-  const status = due > 0 ? `${fmt$(due)} is still due.` : "Your order is paid in full. Thank you!";
+  const what = free ? "There is nothing to pay on your order."
+    : !paid ? `We received your payment${paidDate ? " on " + paidDate : ""}.`
+    : `We received your payment of ${fmtCents_(paid.cents)}${paid.by ? " by " + paid.by : ""}${paidDate ? " on " + paidDate : ""}.` +
+      (paid.only ? "" : ` You have paid ${fmtCents_(rcCents_(order.amountReceived))} in all.`) + (back > 0 ? ` ${fmt$(back)} has been returned to you.` : "");
+  const status = due > 0 ? `${fmt$(due)} is still due.` : free ? "Thank you!" : allReturned_(order) ? "Nothing is due." : "Your order is paid in full. Thank you!";
+  const title = !free ? "Payment received" : "Nothing to pay";
   const rows = [...r.rows, ...paymentRows_(order)];
   const gcNote = giftCardOrderNote_(order);
   const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-    <h2 style="color:#15803d">Payment received</h2>
+    <h2 style="color:#15803d">${title}</h2>
     <p>Hi ${escHtml(order.customerName)}, ${escHtml(what)} ${escHtml(status)}${attachment ? " Your receipt is attached as a PDF." : ""}</p>
     <p><strong>Order number:</strong> ${escHtml(order.orderId)}</p>
     ${itemsTableHtml_(r)}
@@ -1479,12 +1517,17 @@ export async function buildPaymentReceivedEmail(env, order, paidAt, { pdf = true
     ${pay && pay.any ? pay.html : ""}
     ${biz.html}
   </div>`;
-  const text = `Payment received — ${order.orderId}\n\nHi ${order.customerName},\n${what} ${status}\n\nOrder number: ${order.orderId}\n\n${itemsText_(r)}\n\n${totalsText_(r, rows)}\n` +
+  const text = `${title} — ${order.orderId}\n\nHi ${order.customerName},\n${what} ${status}\n\nOrder number: ${order.orderId}\n\n${itemsText_(r)}\n\n${totalsText_(r, rows)}\n` +
     (gcNote ? "\n" + gcNote.text + "\n" : "") + (pay && pay.any ? "\n" + pay.text + "\n" : "") + `\n${biz.text}`;
   return { to: order.contact, subject, html, text, ...(attachment ? { attachments: [attachment] } : {}) };
 }
-export async function sendPaymentConfirmedEmail(env, order, paidAt) {
-  return send_(env, await buildPaymentReceivedEmail(env, order, paidAt));
+// Never for a test or voided order, or one without an email address. `payment`: the payment it is about. `force` (Resend)
+// sends even with the switch off (Communications → Customer emails).
+export async function sendPaymentConfirmedEmail(env, order, paidAt, { payment = null, force = false } = {}) {
+  if (!order || order.isTest || order.voidedAt || !order.contact || !String(order.contact).includes("@")) return false;
+  if (!force && !(await emailSwitchOn_(env, "paymentReceived"))) return false;
+  if (payment != null && !receiptPayment_(order, payment) && rcCents_(order.balanceDue) > 0) return false;   // voided meanwhile: there is no payment to speak of
+  return send_(env, await buildPaymentReceivedEmail(env, order, paidAt, { payment }));
 }
 
 // The carrier's public tracking page for a tracking number. carrier is a label carrier / shipping
@@ -1506,7 +1549,7 @@ export async function sendShippedEmail(env, order, shipment = {}) {
   if (!(await emailSwitchOn_(env, "shipped"))) return false;   // Global settings → Customer emails (migrations/0123)
   return send_(env, buildShippedEmail(env, order, shipment));
 }
-// A per-email switch (db.js getEmailSettings: readyForPickup, shipped) — on unless the owner turned it off.
+// A per-email switch (db.js getEmailSettings: paymentReceived, readyForPickup, shipped) — on unless the owner turned it off.
 async function emailSwitchOn_(env, which) {
   try { return typeof getEmailSettings !== "function" || (await getEmailSettings(env && env.DB))[which] !== false; } catch (e) { return true; }
 }

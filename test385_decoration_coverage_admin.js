@@ -540,11 +540,12 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
 
   console.log("\n=== Communications: the roll-up's own kinds of notice ===");
   const notice = (kind, summary) => ({ kind, urgent: false, createdAt: "2026-02-03T10:00:00Z", orderId: "Q-" + kind, orgName: "Example Club", summary });
-  scripted.push({ action: "getPendingCommunications", body: { status: "ok", notices: [notice("quote", "Pat accepted the quote"), notice("gift_card", "A gift card was bought"), notice("po", "A purchase order came in"), notice("mystery", "Something new")], orders: [], inTransit: [], awaitingPickup: [], awaitingBlanks: [] } });
+  scripted.push({ action: "getPendingCommunications", body: { status: "ok", notices: [notice("quote", "Pat accepted the quote"), notice("gift_card", "A gift card was bought"), notice("po", "A purchase order came in"), notice("mystery", "Something new"), { ...notice("payment", "Card payment needs a look"), urgent: true }], orders: [], inTransit: [], awaitingPickup: [], awaitingBlanks: [] } });
   await w.renderCommunications(app); await idle();
   const rowsByKind = Object.fromEntries(qa("#commsBody tbody tr").map(tr => [text(tr.children[2] || tr.children[1]).split(" ")[0], text(tr.children[1])]));
   const types = qa("#commsBody tbody tr").map(tr => text(tr.children[1]));
   ok("a quote, a gift card and a purchase order are named in the Type column, and a kind it doesn't know is shown as it is", ["Quote", "Gift card", "PO", "mystery"].every(k => types.includes(k)));
+  ok("a card payment that needs a look is one to check, not an ordinary payment or a dispute", types.includes("Payment to check") && !types.includes("Payment") && !types.includes("Dispute"));
   ok("…each with its summary", /Pat accepted the quote/.test(text(q("#commsBody"))) && /A gift card was bought/.test(text(q("#commsBody"))));
 
   console.log("\n=== Vendors, graphics ===");

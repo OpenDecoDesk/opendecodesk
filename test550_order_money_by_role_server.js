@@ -136,6 +136,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
     const readOnly = ["production", "reader"].includes(k) && a !== "getOrderPdf";   // Edit on invoices, which they never had
     if (readOnly) ok(`${k}: ${a} is refused (Read on invoices)`, r.status === 403);
     else if (NOT.includes(k)) ok(`${k}: ${a} is refused, saying why`, refused(r, NO_INVOICE) && !r.body.file && !r.body.url);
+    else if (a === "resendEmail") ok(`${k}: ${a} gets past the permission (no email is set up here, which it says)`, r.status === 502 && /Email isn't set up/.test(r.body.message));
     else ok(`${k}: ${a} answers`, r.status === 200 && (a !== "getOrderPdf" || (/^Invoice ORD-2\.pdf$/.test(r.body.file.filename) && r.body.file.contentBase64.length > 500)));
   }
   {

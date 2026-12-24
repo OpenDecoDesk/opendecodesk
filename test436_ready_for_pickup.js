@@ -418,10 +418,10 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
   console.log("=== 8. The per-email switches ===");
   {
     sql("DELETE FROM global_settings WHERE key='emailSettings'");
-    ok("both are on by default, with attachPdf", JSON.stringify(await L.getEmailSettings(d1)) === JSON.stringify({ attachPdf: true, readyForPickup: true, shipped: true }));
-    ok("the switches are readyForPickup and shipped", JSON.stringify(L.EMAIL_SWITCHES) === JSON.stringify(["readyForPickup", "shipped"]));
+    ok("all are on by default, with attachPdf", JSON.stringify(await L.getEmailSettings(d1)) === JSON.stringify({ attachPdf: true, paymentReceived: true, readyForPickup: true, shipped: true }));
+    ok("the switches are paymentReceived, readyForPickup and shipped", JSON.stringify(L.EMAIL_SWITCHES) === JSON.stringify(["paymentReceived", "readyForPickup", "shipped"]));
     ok("with no database or no settings table the defaults stand (before the migration)",
-      JSON.stringify(await L.getEmailSettings(null)) === JSON.stringify({ attachPdf: true, readyForPickup: true, shipped: true })
+      JSON.stringify(await L.getEmailSettings(null)) === JSON.stringify({ attachPdf: true, paymentReceived: true, readyForPickup: true, shipped: true })
       && (await L.getEmailSettings({ prepare() { throw new Error("no such table: global_settings"); } })).shipped === true);
     let r = await call({ action: "getEmailSettings" });
     ok("getEmailSettings answers all three", r.status === 200 && r.body.emailSettings.readyForPickup === true && r.body.emailSettings.shipped === true);
@@ -436,17 +436,17 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     ok("a switch that isn't true or false is refused (400), saying which", r.status === 400 && r.body.message === "The ready for pickup email switch must be on or off.");
     r = await call({ action: "updateEmailSettings", emailSettings: { attachPdf: true, shipped: 1 } });
     ok("…the shipped one too", r.status === 400 && r.body.message === "The shipped email switch must be on or off.");
-    ok("…and a refused save changes nothing", JSON.stringify(await L.getEmailSettings(d1)) === JSON.stringify({ attachPdf: false, readyForPickup: false, shipped: true }));
+    ok("…and a refused save changes nothing", JSON.stringify(await L.getEmailSettings(d1)) === JSON.stringify({ attachPdf: false, paymentReceived: true, readyForPickup: false, shipped: true }));
     let threw = "";
     try { await L.buildEmailSettings(d1, { readyForPickup: null }); } catch (e) { threw = e.userFacing ? e.message : ""; }
     ok("buildEmailSettings refuses null as a switch, as a message for the user", threw === "The ready for pickup email switch must be on or off.");
-    ok("buildEmailSettings with nothing given keeps the saved switches", JSON.stringify((await L.buildEmailSettings(d1, null)).value) === JSON.stringify({ attachPdf: true, readyForPickup: false, shipped: true }));
+    ok("buildEmailSettings with nothing given keeps the saved switches", JSON.stringify((await L.buildEmailSettings(d1, null)).value) === JSON.stringify({ attachPdf: true, paymentReceived: true, readyForPickup: false, shipped: true }));
 
     r = await call({ action: "saveGlobalSettingsAll", settings: { email: { attachPdf: true, readyForPickup: true, shipped: "off" } } });
     ok("Save all with a bad switch is refused (400), naming it and its section, and saves nothing", r.status === 400 && r.body.message === "The shipped email switch must be on or off." && !!r.body.section
       && (await L.getEmailSettings(d1)).readyForPickup === false);
     r = await call({ action: "saveGlobalSettingsAll", settings: { email: { attachPdf: true, readyForPickup: true, shipped: false } } });
-    ok("Save all saves both switches", r.status === 200 && JSON.stringify(await L.getEmailSettings(d1)) === JSON.stringify({ attachPdf: true, readyForPickup: true, shipped: false }));
+    ok("Save all saves both switches", r.status === 200 && JSON.stringify(await L.getEmailSettings(d1)) === JSON.stringify({ attachPdf: true, paymentReceived: true, readyForPickup: true, shipped: false }));
 
     await call({ action: "updateEmailSettings", emailSettings: { attachPdf: true, readyForPickup: false, shipped: false } });
     await place("RX-1", {});

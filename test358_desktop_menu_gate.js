@@ -90,7 +90,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
     const src = read("desktop/server.js");
     const start = src.slice(src.indexOf("async function startServer("), src.indexOf("pruneUpdateCopies(dataDir, { log });"));
     ok("startServer writes them after updating the database, and forgets only those written",
-      /result = await migrate\(db, src\);\n    written = await recordDesktopEvents\(db, cfg, log\);[\s\S]*for \(const k of written\) delete cfg\[k\];\n  saveConfig\(dataDir, cfg, secrets, \{ protect \}\);/.test(start));
+      /result = await migrate\(db, src\);\n    await holdCampaigns\(db, cfg, log\);\n    written = await recordDesktopEvents\(db, cfg, log\);[\s\S]*for \(const k of written\) delete cfg\[k\];\n  saveConfig\(dataDir, cfg, secrets, \{ protect \}\);/.test(start));
     fs.writeFileSync(path.join(tmp, "desktop.json"), JSON.stringify({ port: 47832, secretsProtected: "not readable here" }));
     fs.rmSync(path.join(tmp, "desktop-copy.json"));   // the second copy, which could be read, would be used (test622)
     const before = fs.readFileSync(path.join(tmp, "desktop.json"), "utf8");

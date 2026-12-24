@@ -11,7 +11,7 @@ const strip = (src) => src
   .replace(/export (async function|function|const)/g, "$1");
 const dbSrc = strip(read("functions/_lib/db.js"));
 const lib = new Function(dbSrc + `\nreturn { insertOrder, getOrderById, addShippingPayment, addOrderPayment, saveCheckoutSession, getCheckoutSession, checkoutSessionState, expireCheckoutSession };`)();
-const emailMocks = "const sendOrderReceivedEmail = async () => false, sendOrderNotificationEmail = async () => false, sendPaymentConfirmedEmail = async () => { globalThis.__confirmEmails = (globalThis.__confirmEmails || 0) + 1; return false; }, sendCancellationEmail = async () => { globalThis.__cancelEmails = (globalThis.__cancelEmails || 0) + 1; return false; }, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false;\n";
+const emailMocks = "const sendOrderReceivedEmail = async () => false, sendOrderNotificationEmail = async () => false, emailCanSend = async () => true, sendPaymentConfirmedEmail = async () => { globalThis.__confirmEmails = (globalThis.__confirmEmails || 0) + 1; return false; }, sendCancellationEmail = async () => { globalThis.__cancelEmails = (globalThis.__cancelEmails || 0) + 1; return false; }, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false;\n";
 const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" +
   "const requireAdmin = async () => null; const adminActor = () => 'test'; const actionConfirmed = async () => true;\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +

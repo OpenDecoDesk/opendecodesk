@@ -124,7 +124,7 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
   await lib.setLocaleSettings(d1, { timeZone: "Europe/London" });
   body = JSON.parse((await post("admin", { action: "getSetupStatus", key: "x" })).text); s = by(body.items);
   ok("filling in the business profile, the tax rate and the region turns those three ready", s.business.ready && s.salesTax.ready && s.timeZone.ready && body.summary.recommended === 2 && !s.paymentDetails.ready);
-  ok("…while the payment details on emails still name what's missing: where to mail a check, Venmo, Zelle, a contact", /Mail checks to/.test(s.paymentDetails.note) && /Venmo/.test(s.paymentDetails.note) && /Zelle/.test(s.paymentDetails.note) && /contact/.test(s.paymentDetails.note));
+  ok("…while the payment details on emails still name what's missing: where to mail a check, Venmo, Zelle, a contact", /Business postal address/.test(s.paymentDetails.note) && /Venmo/.test(s.paymentDetails.note) && /Zelle/.test(s.paymentDetails.note) && /contact/.test(s.paymentDetails.note));
   d1._raw.exec(`INSERT INTO products (productId, orgId, type, name, pricingMode, createdAt, updatedAt, visible, customDesign) VALUES ('own','acme','Tee','Your design','flat','t','t',0,'transfer');`);
   body = JSON.parse((await post("admin", { action: "getSetupStatus", key: "x" })).text); s = by(body.items);
   ok("a hidden product that takes the customer's design doesn't list the upload bot check", !s.turnstileUploads && body.items.length === 19);

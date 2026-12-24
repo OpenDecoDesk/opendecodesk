@@ -472,7 +472,7 @@
           <p class="wiz-note" style="margin:0;">Pay on pickup, Net 30 and gift cards follow your answers in Step 2.</p></fieldset>
           <div data-pay-field="venmo"${p.venmo ? "" : " hidden"}>${input("gsBizVenmo", "Venmo username", b.venmo, 'maxlength="60" placeholder="@your-shop"')}</div>
           <div data-pay-field="zelle"${p.zelle ? "" : " hidden"}>${input("gsBizZelle", "Zelle email or phone", b.zelle, 'maxlength="120"')}</div>
-          <div data-pay-field="check"${p.check ? "" : " hidden"}><label class="wiz-field" for="gsBizMail">Mail checks to<textarea class="wiz-input" id="gsBizMail" rows="3" maxlength="300">${esc(b.mailingAddress)}</textarea></label>
+          <div data-pay-field="check"${p.check ? "" : " hidden"}><label class="wiz-field" for="gsBizMail">Business postal address (checks are mailed here)<textarea class="wiz-input" id="gsBizMail" rows="3" maxlength="300">${esc(b.mailingAddress)}</textarea></label>
             ${input("gsBizLegal", "Make checks out to <span class=\"wiz-opt\">(optional)</span>", b.legalName, 'maxlength="120"')}</div>
           <label class="wiz-field" for="gsBizNote">A note on how to pay <span class="wiz-opt">(optional, shown on invoices)</span><textarea class="wiz-input" id="gsBizNote" rows="2" maxlength="300">${esc(b.paymentNote)}</textarea></label>`,
         collect() {
@@ -552,10 +552,11 @@
         html: `${ctx.desktop ? "" : sending}
           <fieldset class="gs-fs"><legend>Which emails go out</legend>
           ${card("checkbox", "gsEmail", "attachPdf", "Attach a PDF receipt to payment emails", e.attachPdf)}
+          ${card("checkbox", "gsEmail", "paymentReceived", "Email the customer a receipt when you record a payment", e.paymentReceived)}
           ${card("checkbox", "gsEmail", "readyForPickup", "Email the customer when an order is ready for pickup", e.readyForPickup)}
           ${card("checkbox", "gsEmail", "shipped", "Email the customer when an order ships", e.shipped)}</fieldset>
           ${ctx.desktop ? `<p class="wiz-note">The desktop program's mailbox is in Global settings → Features.</p>` : `<p class="wiz-note" style="margin:0;">Want to send from your own mailbox instead? Set it in <a href="#settings/email" target="_blank" rel="noopener">Global settings → Email</a>. These questions never ask for a mailbox password.</p>`}`,
-        collect() { const on = new Set([...document.querySelectorAll('input[name="gsEmail"]:checked')].map(x => x.value)); d.email = { attachPdf: on.has("attachPdf"), readyForPickup: on.has("readyForPickup"), shipped: on.has("shipped") }; },
+        collect() { const on = new Set([...document.querySelectorAll('input[name="gsEmail"]:checked')].map(x => x.value)); d.email = { attachPdf: on.has("attachPdf"), paymentReceived: on.has("paymentReceived"), readyForPickup: on.has("readyForPickup"), shipped: on.has("shipped") }; },
       };
     },
     sitekeys() { return { html: "" }; },

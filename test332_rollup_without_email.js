@@ -68,7 +68,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("the run is recorded as complete, with the reason (Communications says email isn't set up)", runRec.ok === true && runRec.sent === false && runRec.reason === "email not set up");
   const worker = read("src/worker.js");
   ok("(the tick records digest_failed only for a run that isn't ok, and marks an ok one done)",
-    /if \(!res\.ok\) \{[\s\S]{0,300}digest_failed[\s\S]{0,200}\}\s*await markDone\(\);/.test(worker));
+    /if \(!res\.ok\) \{[\s\S]{0,300}digest_failed[\s\S]{0,200}\}\s*(?:\/\/[^\n]*\s*)?if \(!rollUpWent_\(body\)\) return[^\n]*\s*await markDone\(\);/.test(worker));
 
   console.log("\n=== A send with no provider isn't a failed send ===");
   const sent = await mail.sendOrderReceivedEmail(noMail, { orderId: "N1", orgId: "acme", customerName: "Cust N1", contact: "n1@example.test", items: [], placedAt: hoursAgo(3) });

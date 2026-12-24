@@ -20,6 +20,7 @@ const read = (f) => fs.readFileSync(__dirname + "/" + f, "utf8");
   const site = async (n = 1200) => {
     const d1 = await createD1();
     d1._raw.exec(read("schema.sql"));
+    d1._raw.exec(`INSERT INTO global_settings (key, value) VALUES ('business', '{"mailingAddress":"12 Example Street, Springfield, NY 10001"}')`);   // campaigns need one
     for (let i = 0; i < n; i++) d1._raw.run("INSERT INTO customers (id, name, email, createdAt, updatedAt) VALUES (?, ?, ?, 't0', 't0')", [i + 1, "Person " + i, `p${String(i).padStart(4, "0")}@example.com`]);
     let re = null, skip = 0, dead = false;
     const check = (sql) => { if (dead) throw new Error("the run is over"); if (re && re.test(sql) && skip-- <= 0) { dead = true; throw new Error("the run is over"); } };

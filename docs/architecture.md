@@ -274,7 +274,7 @@ About fifty tables (`schema.sql`). The main groups:
   `orderBreakQty_` and enforced on storefront submit only). `expense_categories.sharedHome` (with one
   built-in "Shared home costs" category): left out of the Shop rate's running costs and counted only as the
   business share in its home office line. Settings, no schema: `salesTax.states` (`[{ state, rateBps }]`,
-  the other states collected in; `taxRateForState_` picks the rate), `emailSettings` (`readyForPickup`,
+  the other states collected in; `taxRateForState_` picks the rate), `emailSettings` (`paymentReceived`, `readyForPickup`,
   `shipped`), and `shopRate.equipment`, `.people` and `.home` (`includeInTaxPacket` decides whether
   `getTaxPacketExtras` returns `homeOffice`).
 - **The Orders board** (migration 0124) — `board_views` (a view: its name and its definition as JSON —

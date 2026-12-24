@@ -191,7 +191,7 @@ async function runRecordTests() {
   rec = await mod.getDigestRun(d1);
   console.log("the next run sends it and records the send with its counts:", res.status === 200 && rec.ok === true && rec.sent === true && rec.orders === 1 && rec.message === "" && rec.trigger === "scheduled");
   console.log("without the setting, subjects carry no tag:", /^Daily roll-up — /.test(emails[emails.length - 1].subject) && /1 new order \(\$23\.00\)/.test(emails[emails.length - 1].subject));
-  console.log("the Worker's cron passes \"scheduled\":", /runDailyDigest\(env, "scheduled"\)/.test(read("src/worker.js")));
+  console.log("the Worker's cron passes \"scheduled\":", /runDailyDigest\(env, "scheduled", /.test(read("src/worker.js")));
 
   console.log("\n=== A quiet morning still gets an email (scheduled run only) ===");
   const sentAtBefore = JSON.parse(d1.q("SELECT value FROM global_settings WHERE key='dailyDigest'")[0].value).sentAt;

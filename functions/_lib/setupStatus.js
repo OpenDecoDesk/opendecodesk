@@ -159,7 +159,7 @@ function addBusiness_(add, business, env) {
 function addPaymentDetails_(add, business, payments) {
   const on = (k) => !payments || payments[k] !== false;
   const missing = [];
-  if (on("check") && !set(business.mailingAddress)) missing.push("where to mail a check (Mail checks to)");
+  if (on("check") && !set(business.mailingAddress)) missing.push("where to mail a check (Business postal address)");
   if (on("venmo") && !set(business.venmo)) missing.push("your Venmo username");
   if (on("zelle") && !set(business.zelle)) missing.push("your Zelle email or phone");
   if (!set(business.supportEmail) && !set(business.phone)) missing.push("a contact email or phone");

@@ -39,7 +39,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   const expenses = () => d1.q("SELECT description, amountCents, categoryId, accountId, paidPersonally FROM expenses ORDER BY id");
   const draws = () => d1.q("SELECT amountCents, kind, note, accountId FROM owner_transactions ORDER BY id");
   const movementCount = () => d1.q("SELECT count(*) n FROM transfer_movements")[0].n;
-  const base = { action: "receiveTransferSheet", receivedAt: "2026-09-10", vendorRef: "INV-1", accountId: acct };
+  const base = { action: "receiveTransferSheet", receivedAt: "2026-09-10", vendorRef: "INV-1", accountId: acct, receiveAgain: true };   // (each sheet here is another delivery on one invoice)
 
   console.log("=== Rows + written off + personal must add up to 100% of the sheet ===");
   let r = await call({ ...base, total: 100, rows: [{ transferId: A, count: 6, pctOfSheet: 60 }] });

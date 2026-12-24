@@ -135,13 +135,13 @@ import {
   RECURRING_FREQUENCIES, recurringDueDates, recurringIndexAfter, listRecurringExpenses, getRecurringExpense, saveRecurringExpense, stopRecurringExpense,
   deleteRecurringExpense, recordDueRecurringExpenses, getRecurringExpensesRecorded, getRecurringExpensesForDigest, getOwnerEmailSettings, setOwnerEmailSettings, ownerNoticeKey,
   getRefundedCents, getDepositPayments, linkPaymentsToCashout, cashoutNetCents_,
-  writeOffBlanks, getBlankMovements, markBlankPricesChecked, setBlankArchived, getBlankVendorPriceHistory, getProductPriceChanges, confirmProductPrices, getBlankPriceReminder, getBlanksNeedingPriceCheck, getBlankProductUses, recomputeBlankAverageCosts, planVendorBlanks, applyVendorBlanks, cleanColorGroups_, suggestColorGroups, listVendorConnections, getVendorConnectionRow, saveVendorConnection, setVendorConnectionStatus, deleteVendorConnection, linkBlanksToVendorConnection, receiveBlanksOnce, receiptGroupForKey, receiptEntryId, setBlankCounts,
+  writeOffBlanks, getBlankMovements, markBlankPricesChecked, setBlankArchived, getBlankVendorPriceHistory, getProductPriceChanges, confirmProductPrices, getBlankPriceReminder, getBlanksNeedingPriceCheck, getBlankProductUses, recomputeBlankAverageCosts, planVendorBlanks, applyVendorBlanks, cleanColorGroups_, suggestColorGroups, listVendorConnections, getVendorConnectionRow, saveVendorConnection, setVendorConnectionStatus, deleteVendorConnection, linkBlanksToVendorConnection, receiveBlanksOnce, receiveBlankOrderOnce, businessDayOf_, findSameReceipt, receiptPoNote, poOfReceiptNote, receiptGroupForKey, setBlankCounts,
   getSiteSetting, setSiteDomain,
   getPublishedOrg, setOrgReady, getShopWizard, saveShopWizard, deleteShopWizard, listShopWizards, setProductLinksFromBlank, publishShop, getPublishState, getDraftCatalogShop, signPreviewToken,
   getSetupWizard, saveSetupWizard, buildSetupWizard, setupWizardInUse_, setupWizardFresh_,
   planDiscardShopChanges, discardShopChanges, applyProductPrices, priceRuleFor_, priceRuleMinCents_,
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
-  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, dropIfAlsoSending, blanksNoLongerNeeded, setSupplierOrderLines, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, inventoryVoidRefusal, transferVoidRefusal, getBlankShortfalls, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
+  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, dropIfAlsoSending, blanksNoLongerNeeded, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, inventoryVoidRefusal, transferVoidRefusal, getBlankShortfalls, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
   voidOrder, workCleared, countStaleUnpaidOrders, listStaleUnpaidIds, bulkVoidRefusal, voidStaleUnpaidOrders, getOpenCheckoutSessions, EXPIRE_SESSION_CALLS, STALE_UNPAID_DAYS, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
   orderMonth, itemOrderMonth, itemOrderMonths, paymentMonth, movementMonth, getCashReport, businessRange_, termsZone_, getAccountantExport, getTaxPacketExtras,
   bumpCatalogVersion, listStockPurchases,
@@ -1836,22 +1836,23 @@ async function handleOrdersPost_(context, listBefore = null) {
   const planBlankOrder_ = async (body) => {
     // Several blank types come as groups: [{blankId, lines}] (a single
     // {blankId, lines} still works).
-    const rawGroups = Array.isArray(body.groups) ? body.groups.slice(0, 20) : [{ blankId: body.blankId, lines: body.lines }];
+    const rawGroups = Array.isArray(body.groups) ? body.groups : [{ blankId: body.blankId, lines: body.lines }];
+    if (rawGroups.length > 200) return { error: "That's more than 200 blanks at once. Receive the order in two parts." };
     const groups = rawGroups.map(g => ({ blankId: Number(g && g.blankId), given: Array.isArray(g && g.lines) ? g.lines.filter(x => Number(x.qty) > 0) : [] }))
       .filter(g => g.given.length);
-    if (groups.some(g => g.given.some(x => !Number.isInteger(Number(x.qty)) || Number(x.qty) > 10000 || !(Number(x.total ?? x.unitCost) >= 0)))) {
+    if (groups.some(g => g.given.some(x => !Number.isInteger(Number(x.qty)) || Number(x.qty) > 10000 || !(Number(x.total ?? x.unitCost ?? 0) >= 0)))) {
       return { error: "Quantities must be whole numbers and costs zero or more." };
     }
+    const unpriced = groups.flatMap(g => g.given).find(x => String(x.total ?? x.unitCost ?? "").trim() === "");
+    if (unpriced) return { error: `Enter what ${[unpriced.color, unpriced.size].filter(Boolean).join(" ") || "each size"} cost. Type 0 if it was free.` };
     const money = (v) => Number(v || 0);
     const extraCost = money(body.extraCost), rdAmount = money(body.rdAmount), personalAmount = money(body.personalAmount);
     if (!(extraCost >= 0) || extraCost > 100000) return { error: "Shipping & other costs must be zero or more." };
     if (!(rdAmount >= 0) || rdAmount > 100000) return { error: "The R&D / testing amount must be zero or more." };
     if (!(personalAmount >= 0) || personalAmount > 100000) return { error: "The personal amount must be zero or more." };
     if (!groups.length && !rdAmount && !personalAmount) return { error: "Enter a quantity for at least one size." };
-    for (const g of groups) {
-      const blank = g.blankId ? await env.DB.prepare("SELECT id FROM blanks WHERE id = ?").bind(g.blankId).first() : null;
-      if (!blank) return { error: "Choose a blank for every group of sizes." };
-    }
+    const known = groups.length ? new Set((await env.DB.prepare("SELECT id FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(groups.map(g => g.blankId))).all()).results.map(r => Number(r.id))) : new Set();
+    if (groups.some(g => !known.has(g.blankId))) return { error: "Choose a blank for every group of sizes." };
     let rdCat = null;
     if (rdAmount) { rdCat = await getExpenseCategory(env.DB, Number(body.rdCategoryId)); if (!rdCat) return { error: "Choose a category for the R&D / testing part." }; }
     groups.forEach(g => { g.sizeCents = g.given.map(x => ({ color: x.color || "", size: x.size, qty: Number(x.qty),
@@ -1877,45 +1878,44 @@ async function handleOrdersPost_(context, listBefore = null) {
   // (for statement matching). Paid with personal funds, the personal part is
   // simply not a business transaction, so nothing is recorded for it.
   // `requestKey` (requestKeyOf — migrations/0107): the Record order form's key for this Save. Each blank is then
-  // recorded once under "<key>:<its place in the order>" (receiveBlanksOnce), and the R&D expense and the personal
-  // draw once under the receipt group worked out from the key (receiptGroupFor_), so the same request again — a
-  // retry after a lost answer, or after a failure part-way — writes only what is missing and answers as the first
-  // one would have. `wrote` says whether this call recorded anything itself.
-  const commitBlankOrder_ = async (plan, { date, accountId, paidPersonally, fallbackName, source, requestKey = null }) => {
-    const { vendor, vendorRef } = plan;
+  // recorded once under "<key>:<its place in the order>", and the R&D expense and the personal draw once under the
+  // receipt group worked out from the key (receiptGroupFor_), so the same request again — a retry after a lost
+  // answer — writes nothing and answers as the first one did. It is all one batch (receiveBlankOrderOnce): the whole
+  // order is saved or none of it. `wrote` says whether this call recorded anything itself.
+  // An invoice, or a supplier order (`poNumber`), received before is refused (`refused`: the answer) until the person
+  // says it is another delivery (`again`). `lineId`: the statement line it is made from, matched to it in the same batch.
+  const commitBlankOrder_ = async (plan, { date, accountId, paidPersonally, fallbackName, source, requestKey = null, poNumber = "", again = false, lineId = null }) => {
+    const { vendor, vendorRef } = plan, cat = plan.rdCat;
     const what = (vendor || String(fallbackName || "Blank order")).slice(0, 200) + (vendorRef ? ` #${vendorRef}` : "");
     const keys = [], parts = {};
-    const receiptGroup = await receiptGroupFor_(requestKey);
-    let wrote = false;
-    for (const [n, g] of plan.groups.entries()) {
-      const { ids, written } = await receiveBlanksOnce(env.DB, { blankId: g.blankId, lines: g.lines, vendor, vendorRef,
-        receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax, accountId: paidPersonally ? null : accountId, paidPersonally,
-        note: g.ship ? `Received (landed cost incl. $${(g.ship / 100).toFixed(2)} shipping & other costs)` : "Received",
-        receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, requestKey: requestKey ? `${requestKey}:${n}` : null });
-      if (written) { wrote = true; audit({ orgId: null, orderId: null, action: "inventory.received", detail: { blankId: g.blankId, lines: g.lines, extraCost: g.ship / 100, vendor, vendorRef, ...source } }); }
-      ids.forEach(id => keys.push(`blanks:${id}`));
-    }
+    const receiptGroup = await receiptGroupFor_(requestKey), draws = !!plan.personalTotal && !paidPersonally;
+    const r = await receiveBlankOrderOnce(env.DB, { vendor, vendorRef, receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax,
+      accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, poNumber, onlyFirst: !again, lineId,
+      groups: plan.groups.map((g, n) => ({ blankId: g.blankId, lines: g.lines, requestKey: requestKey ? `${requestKey}:${n}` : null,
+        note: (g.ship ? `Received (landed cost incl. $${(g.ship / 100).toFixed(2)} shipping & other costs)` : "Received") + receiptPoNote(poNumber) })),
+      expense: plan.rdTotal ? { date, description: `R&D / testing — ${what}`, categoryId: cat.id, amount: plan.rdTotal / 100, vendor,
+        businessUsePct: 100, receiptKey: plan.receiptKey || "", receiptName: plan.receiptName || "", placedInService: cat.deductionType === "depreciation" ? date : null,
+        depMethod: cat.deductionType === "depreciation" ? "ask_cpa" : null, vendorChargedTax: true, accountId: paidPersonally ? null : accountId, paidPersonally } : null,
+      draw: draws ? { date, amount: plan.personalTotal / 100, accountId, note: `Personal items — ${what}` } : null });
+    if (r.refused) return { refused: await alreadyReceived_("inventory_movements", { vendor, vendorRef, poNumber, receiptGroup }) };
+    auditEach_(plan.groups.filter((g, i) => r.groups[i].written).map(g => ({ orgId: null, orderId: null, action: "inventory.received",
+      detail: { blankId: g.blankId, lines: g.lines, extraCost: g.ship / 100, vendor, vendorRef, ...(poNumber ? { supplierOrder: poNumber } : {}), ...(again ? { receivedAgain: true } : {}), ...source } })));
+    r.groups.forEach(g => g.ids.forEach(id => keys.push(`blanks:${id}`)));
     if (plan.groups.length) parts.inventory = plan.invCents / 100;
-    if (plan.rdTotal) {
-      const cat = plan.rdCat;
-      let id = requestKey ? await receiptEntryId(env.DB, "expenses", receiptGroup) : 0;
-      if (!id) {
-        id = await saveExpense(env.DB, 0, { date, description: `R&D / testing — ${what}`, categoryId: cat.id, amount: plan.rdTotal / 100, vendor,
-          businessUsePct: 100, receiptKey: plan.receiptKey || "", receiptName: plan.receiptName || "", placedInService: cat.deductionType === "depreciation" ? date : null,
-          depMethod: cat.deductionType === "depreciation" ? "ask_cpa" : null, vendorChargedTax: true, accountId: paidPersonally ? null : accountId, paidPersonally, receiptGroup });
-        wrote = true;
-      }
-      keys.push(`expense:${id}`); parts.rd = plan.rdTotal / 100;
-    }
-    if (plan.personalTotal && !paidPersonally) {
-      let id = requestKey ? await receiptEntryId(env.DB, "owner_transactions", receiptGroup) : 0;
-      if (!id) {
-        id = await saveMoneyEntry(env.DB, "owner", 0, { date, amount: plan.personalTotal / 100, kind: "draw", accountId, note: `Personal items — ${what}`, receiptGroup });
-        wrote = true;
-      }
-      keys.push(`owner:${id}`); parts.personal = plan.personalTotal / 100;
-    }
-    return { keys, parts, wrote };
+    if (plan.rdTotal) { keys.push(`expense:${r.expenseId}`); parts.rd = plan.rdTotal / 100; }
+    if (draws) { keys.push(`owner:${r.drawId}`); parts.personal = plan.personalTotal / 100; }
+    return { keys, parts, wrote: r.written > 0 };
+  };
+  // The answer to a receive of an invoice or supplier order that is in the books already, naming the first one. The page asks
+  // whether it is another delivery and sends the same request with receiveAgain. `restoring`: the same for undoing a void.
+  const alreadyReceived_ = async (table, x, restoring = false) => {
+    const was = await findSameReceipt(env.DB, table, x);
+    if (!was) return restoring ? null : jsonResponse({ status: "error", message: "This was just changed somewhere else. Reload the page and try again." }, 409);
+    const day = new Date(businessDayOf_(was.at, await bizZone_()) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+    const po = was.poNumber && (!was.vendorRef || String(x.poNumber || "").trim() === was.poNumber) ? was.poNumber : "";
+    const name = po ? `Supplier order ${po}` : `${x.poNumber && !x.vendorRef ? "Supplier order" : "Invoice"} #${was.vendorRef.replace(/^#/, "")}${was.vendor ? ` from ${was.vendor}` : ""}`;
+    const pieces = was.pieces ? ` (${was.pieces} piece${was.pieces === 1 ? "" : "s"}${po && was.vendorRef && was.vendorRef !== po ? `, invoice #${was.vendorRef.replace(/^#/, "")}` : ""})` : "";
+    return jsonResponse({ status: "error", code: "alreadyReceived", message: `${name} was already received on ${day}${pieces}. ${restoring ? "Undoing this void would count it twice, unless it is another delivery." : "Receiving it again would count its stock and its cost twice, unless this is another delivery."}` }, 409);
   };
   // One id for everything a single receive writes (stock rows, R&D / written-off expense, personal draw), so the
   // whole receipt can be corrected together later (migrations/0061).
@@ -2685,10 +2685,9 @@ async function handleOrdersPost_(context, listBefore = null) {
           return bad(`The ${plan.mixed ? "parts" : "blanks"}${plan.extraCost ? " plus shipping & other costs" : ""} add up to $${(plan.totalCents / 100).toFixed(2)}, but the statement line is $${amount.toFixed(2)}` +
             (plan.extraCost ? "" : " — put any shipping, tax or fees on the order in \"Shipping & other costs\"."));
         }
-        const { keys, parts } = await commitBlankOrder_(plan, { date: l.lineDate, accountId: Number(l.accountId), paidPersonally: false,
-          fallbackName: l.description, source: { fromStatementLine: l.id } });
-        const r = await matchStatementLine(env.DB, l.id, keys);
-        if (r.error) return bad(r.error);
+        const { keys, parts, refused } = await commitBlankOrder_(plan, { date: l.lineDate, accountId: Number(l.accountId), paidPersonally: false,
+          fallbackName: l.description, source: { fromStatementLine: l.id }, again: body.receiveAgain === true, lineId: l.id });
+        if (refused) return refused;
         audit({ orgId: null, orderId: null, action: "statement.created_entry", detail: { lineId: l.id, kind: "blanks", keys, parts, amount } });
         return recData(l.accountId, String(l.lineDate).slice(0, 7));
       } else if (body.kind === "expense_refund") {
@@ -6373,9 +6372,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!itemIds.length) return jsonResponse({ status: "error", message: "Pick at least one line item." }, 400);
     if (itemIds.length > BLANK_SHIPMENT_MAX_ITEMS_) return jsonResponse({ status: "error", message: `At most ${BLANK_SHIPMENT_MAX_ITEMS_} lines in one shipment.` }, 400);
     try {
-      await updateBlankShipment(env.DB, Number(body.id), { carrier: body.carrier, trackingNumber: body.trackingNumber, shippedAt: body.shippedAt, itemIds });
+      const orderIds = Array.isArray(body.orderIds) ? body.orderIds.map(String) : null, wholeItemIds = Array.isArray(body.wholeItemIds) ? body.wholeItemIds.map(Number).filter(i => itemIds.includes(i)) : [];
+      await updateBlankShipment(env.DB, Number(body.id), { carrier: body.carrier, trackingNumber: body.trackingNumber, shippedAt: body.shippedAt, itemIds, orderIds, wholeItemIds });
       audit({ orgId: body.org || null, orderId: body.orderId || null, action: "blank.shipment_updated",
-        detail: { shipmentId: Number(body.id), carrier: body.carrier || "", trackingNumber: body.trackingNumber || "", itemIds } });
+        detail: { shipmentId: Number(body.id), carrier: body.carrier || "", trackingNumber: body.trackingNumber || "", itemIds, ...(wholeItemIds.length ? { allOnTheirWay: wholeItemIds } : {}) } });
       return jsonResponse({ status: "ok" });
     } catch (e) { return jsonResponse({ status: "error", message: e.userFacing ? e.message : "The shipment wasn't updated. Try again." }, e.userFacing ? 400 : 500); }
   }
@@ -6383,9 +6383,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     if (!body.id) return jsonResponse({ status: "error", message: "Pick a shipment." }, 400);
-    await deleteBlankShipment(env.DB, Number(body.id));
-    audit({ orgId: body.org || null, orderId: body.orderId || null, action: "blank.shipment_deleted", detail: { shipmentId: Number(body.id) } });
-    return jsonResponse({ status: "ok" });
+    let r;
+    try { r = await deleteBlankShipment(env.DB, Number(body.id), Array.isArray(body.orderIds) ? body.orderIds.map(String) : null); }
+    catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+    audit({ orgId: body.org || null, orderId: body.orderId || null, action: "blank.shipment_deleted", detail: { shipmentId: Number(body.id), ...(r.stillOn.length ? { orders: body.orderIds.map(String).slice(0, 50), stillOn: r.stillOn.slice(0, 50) } : {}) } });
+    return jsonResponse({ status: "ok", stillOn: r.stillOn });
   }
   if (body.action === "getBlankShipments") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
@@ -8909,8 +8911,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         for (const p of products) if (p && p.connectionId != null && !known.has(Number(p.connectionId))) delete p.connectionId;
       }
       const results = await applyVendorBlanks(env.DB, products, selections, { actor: adminActor(request), note, aliases });
-      for (const r of results) audit({ orgId: null, orderId: null, action: r.created ? "inventory.blank_created_from_vendor" : "inventory.blank_updated_from_vendor",
-        detail: { ...r, source: note } });
+      auditEach_(results.map(r => ({ orgId: null, orderId: null, action: r.created ? "inventory.blank_created_from_vendor" : "inventory.blank_updated_from_vendor",
+        detail: { ...r, source: note } })));
       // Prices / new blanks just changed: the products using them that are now below a pricing target.
       const belowTarget = await belowForBlanks_(results.map(r => r.blankId));
       return withList_({ status: "ok", results, belowTarget }, "blanks", "blanks", blankCostsFor_);
@@ -9224,10 +9226,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       const names = gone.length ? await blanksNoLongerNeeded(env.DB, gone) : [];
       return !names.length ? null : jsonResponse({ status: "error", code: "stale", message: `Nothing was ordered: this list is out of date. ${names.length === 1 ? "An order on it doesn't" : "Orders on it don't"} need these blanks any more: ${names.slice(0, 5).join("; ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}. Load Blanks to order again and order what is still on it.` }, 409);
     };
-    const supplierOrderPlaced_ = async (order) => {
+    // The order went through: saved as placed and the lines it covers marked, in one write.
+    const supplierOrderPlaced_ = async (order, transactionId) => {
       const c = await linesCovered_(order.lines, order.itemIds, order.id);
-      await setSupplierOrderLines(env.DB, order.id, c.lines);
-      return markItemsBlankOrdered(env.DB, c.itemIds, { vendor: order.vendor, vendorOrderId: order.poNumber });
+      return markItemsBlankOrdered(env.DB, c.itemIds, { vendor: order.vendor, vendorOrderId: order.poNumber, placed: { id: order.id, transactionId, lines: c.lines } });
     };
     // An order that got no clear answer turned out to have gone through (staff looked on the supplier's site).
     if (body.action === "confirmSupplierOrder") {
@@ -9235,8 +9237,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!o) return jsonResponse({ status: "error", message: "That supplier order wasn't found." }, 404);
       if (o.status !== "unknown" || o.cancelledAt || !(await claimSupplierOrderRetry(env.DB, o.id)))
         return jsonResponse({ status: "error", message: `Order ${o.poNumber} is ${o.cancelledAt ? "cancelled" : o.status}; only one that got no clear answer needs this.` }, 409);
-      await setSupplierOrderResult(env.DB, o.id, { status: "placed", transactionId: o.transactionId });
-      const marked = await supplierOrderPlaced_(o);
+      const marked = await supplierOrderPlaced_(o, o.transactionId);
       audit({ orgId: null, orderId: null, action: "supplier_order.placed", detail: { id: o.id, poNumber: o.poNumber, vendor: o.vendor, confirmedByHand: true, linesMarked: marked.length } });
       return jsonResponse({ status: "ok", order: await getSupplierOrder(env.DB, o.id), marked: marked.length });
     }
@@ -9322,9 +9323,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         // Sent again and turned down: that says nothing about the first time (it may be why).
         if (retry && retry.status === "unknown") result.status = "unknown";
       }
-      await setSupplierOrderResult(env.DB, order.id, result);
       let marked = [];
-      if (result.status === "placed") marked = await supplierOrderPlaced_(order);
+      if (result.status === "placed") marked = await supplierOrderPlaced_(order, result.transactionId);
+      else await setSupplierOrderResult(env.DB, order.id, result);
       if (brandCheck && brandCheck.needsApproval.length && overrideReason)
         audit({ orgId: null, orderId: null, action: "supplier_order.approval_overridden",
           detail: { id: order.id, poNumber: order.poNumber, reason: overrideReason, styles: brandCheck.needsApproval.map(n => ({ brand: n.brand, style: n.style, pieces: n.pieces, products: n.missing.map(m => m.productId) })) } });
@@ -9700,42 +9701,27 @@ async function handleOrdersPost_(context, listBefore = null) {
       const chk = await checkTransferSheet_(body); if (chk.error) return chk.error;
       const { date, rows, totalCents, pcts, woPct, pePct, woWhat, peWhat, woCat } = chk;
       const { writeoffCents, personalCents } = transferSheetShares(pcts, woPct, pePct, totalCents);
-      // Recorded once per Save of the form (requestKeyOf — migrations/0107): the same request again — a retry after
-      // a dropped answer, or after a failure part-way — writes only what is missing (the rows by their own keys,
-      // the written-off expense and the personal draw by the receipt group worked out from the key).
+      // Recorded once per Save of the form (requestKeyOf — migrations/0107), all of it in one batch: the same request
+      // again — a retry after a dropped answer — writes nothing more (the rows by their own keys, the written-off expense
+      // and the personal draw by the receipt group worked out from the key).
       const requestKey = requestKeyOf(body, "transferSheet");
       const receiptGroup = await receiptGroupFor_(requestKey);
-      const { ids, written } = await receiveTransferSheetOnce(env.DB, { rows, totalCents, writeoffPct: woPct, personalPct: pePct, receiptGroup, requestKey,
-        vendor: body.vendor, vendorRef: body.vendorRef, receivedAt: date,
-        accountId: body.accountId, paidPersonally: !!body.paidPersonally, note: body.note, receiptKey: body.receiptKey, receiptName: body.receiptName });
-      let wrote = written > 0;
       const sheet = transferSheetLabel(body.vendor, body.vendorRef);
       const accountId = body.paidPersonally ? null : Number(body.accountId);
-      let woRecorded = null, peRecorded = null;
-      if (woPct > 0) {
-        woRecorded = { pct: Math.round(woPct * 100) / 100, amount: writeoffCents / 100, description: woWhat };
-        if (writeoffCents > 0) {
-          woRecorded.expenseId = requestKey ? await receiptEntryId(env.DB, "expenses", receiptGroup) : 0;
-          if (!woRecorded.expenseId) {
-            woRecorded.expenseId = await saveExpense(env.DB, 0, { date, description: `Transfer sheet written off — ${woWhat} (${sheet})`, categoryId: woCat.id, amount: writeoffCents / 100,
-              vendor: String(body.vendor || "").trim().slice(0, 100), businessUsePct: 100, receiptKey: String(body.receiptKey || ""), receiptName: String(body.receiptName || "").slice(0, 200),
-              placedInService: woCat.deductionType === "depreciation" ? date : null, depMethod: woCat.deductionType === "depreciation" ? "ask_cpa" : null,
-              vendorChargedTax: true, accountId, paidPersonally: !!body.paidPersonally, receiptGroup });
-            wrote = true;
-          }
-        }
-      }
-      if (pePct > 0) {
-        peRecorded = { pct: Math.round(pePct * 100) / 100, amount: personalCents / 100, description: peWhat };
-        if (body.paidPersonally) peRecorded.notRecorded = true; // paid with personal funds: not a business transaction at all
-        else if (personalCents > 0) {
-          peRecorded.ownerEntryId = requestKey ? await receiptEntryId(env.DB, "owner_transactions", receiptGroup) : 0;
-          if (!peRecorded.ownerEntryId) {
-            peRecorded.ownerEntryId = await saveMoneyEntry(env.DB, "owner", 0, { date, amount: personalCents / 100, kind: "draw", accountId, note: `Personal items — ${peWhat} (${sheet})`, receiptGroup });
-            wrote = true;
-          }
-        }
-      }
+      const { ids, written, expenseId, drawId, refused } = await receiveTransferSheetOnce(env.DB, { rows, totalCents, writeoffPct: woPct, personalPct: pePct, receiptGroup, requestKey,
+        vendor: body.vendor, vendorRef: body.vendorRef, receivedAt: date, onlyFirst: body.receiveAgain !== true,
+        accountId: body.accountId, paidPersonally: !!body.paidPersonally, note: body.note, receiptKey: body.receiptKey, receiptName: body.receiptName,
+        expense: writeoffCents > 0 ? { date, description: `Transfer sheet written off — ${woWhat} (${sheet})`, categoryId: woCat.id, amount: writeoffCents / 100,
+          vendor: String(body.vendor || "").trim().slice(0, 100), businessUsePct: 100, receiptKey: String(body.receiptKey || ""), receiptName: String(body.receiptName || "").slice(0, 200),
+          placedInService: woCat.deductionType === "depreciation" ? date : null, depMethod: woCat.deductionType === "depreciation" ? "ask_cpa" : null,
+          vendorChargedTax: true, accountId, paidPersonally: !!body.paidPersonally } : null,
+        // Paid with personal funds, the personal part is not a business transaction at all.
+        draw: personalCents > 0 && !body.paidPersonally ? { date, amount: personalCents / 100, accountId, note: `Personal items — ${peWhat} (${sheet})` } : null });
+      if (refused) return alreadyReceived_("transfer_movements", { vendor: body.vendor, vendorRef: body.vendorRef, receiptGroup });
+      const wrote = written > 0;
+      const woRecorded = woPct > 0 ? { pct: Math.round(woPct * 100) / 100, amount: writeoffCents / 100, description: woWhat, ...(expenseId ? { expenseId } : {}) } : null;
+      const peRecorded = pePct > 0 ? { pct: Math.round(pePct * 100) / 100, amount: personalCents / 100, description: peWhat,
+        ...(body.paidPersonally ? { notRecorded: true } : drawId ? { ownerEntryId: drawId } : {}) } : null;
       if (wrote) audit({ orgId: null, orderId: null, action: "transfer.received", detail: { rows, total: Number(body.total) || 0, vendorRef: body.vendorRef || "",
         ...(woRecorded ? { writeoff: woRecorded } : {}), ...(peRecorded ? { personal: peRecorded } : {}) } });
       return jsonResponse({ status: "ok", ids, writeoff: woRecorded, personal: peRecorded, transfers: await listTransfers(env.DB, body.org || null) });
@@ -9851,6 +9837,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!mv) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
       const blocker = await getTransferRestoreBlocker(env.DB, mv);
       if (blocker) return jsonResponse({ status: "error", message: blocker }, mv.voidedAt ? 409 : 400);
+      const twice = body.receiveAgain === true || mv.kind !== "purchase" ? null : await alreadyReceived_("transfer_movements", { vendor: mv.vendor, vendorRef: mv.vendorRef, receiptGroup: mv.receiptGroup }, true);
+      if (twice) return twice;
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "transfer.movement_restored",
         detail: { movementId, transferId: mv.transferId, transferName: mv.transferName, qtyDelta: mv.qtyDelta, unitCost: mv.unitCost, kind: mv.kind,
           vendor: mv.vendor, vendorRef: mv.vendorRef, occurredAt: mv.occurredAt, wasVoidedAt: mv.voidedAt, wasVoidReason: mv.voidReason } });
@@ -10693,8 +10681,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "importThreadChart") {
-      const rows = Array.isArray(body.rows) ? body.rows.slice(0, 5000) : [];
+      const rows = Array.isArray(body.rows) ? body.rows : [];
       if (!rows.length) return jsonResponse({ status: "error", message: "There are no rows to import." }, 400);
+      if (rows.length > 5000) return jsonResponse({ status: "error", message: "That's more than 5,000 threads. Import them in smaller parts." }, 400);
       for (const r of rows) {
         if (r.colorHex && !/^[0-9a-fA-F]{6}$/.test(r.colorHex)) return jsonResponse({ status: "error", message: `The color for ${r.brand || "?"} ${r.code || "?"} must be a 6-digit hex code, like FF0000.` }, 400);
       }
@@ -10730,16 +10719,20 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.receiptKey && !/^receipts\/\d{4}\/[a-z0-9]{32}\.(jpg|png|webp|pdf)$/.test(String(body.receiptKey))) {
         return bad("That receipt isn't valid.");
       }
+      // Receive… on a supplier order: its own number is kept with the receipt, whatever invoice number is typed.
+      const po = body.supplierOrderId ? await getSupplierOrder(env.DB, body.supplierOrderId) : null;
+      if (body.supplierOrderId && !po) return jsonResponse({ status: "error", message: "That supplier order wasn't found." }, 404);
       const plan = await planBlankOrder_(body);
       if (plan.error) return bad(plan.error);
       if (!plan.groups.length && !plan.rdTotal && !(plan.personalTotal && !paidPersonally)) return bad("There's nothing to record. Enter blanks or an R&D part.");
       if (body.orderTotal != null && body.orderTotal !== "" && Math.round(Number(body.orderTotal) * 100) !== plan.totalCents) {
         return bad(`The parts add up to $${(plan.totalCents / 100).toFixed(2)}, but the order total is $${Number(body.orderTotal).toFixed(2)}.`);
       }
-      // Recorded once per Save of the form (requestKeyOf): the same request again — a retry after a dropped answer,
-      // or after a failure part-way — writes only what is missing, and is answered like the first.
-      const { keys, parts, wrote } = await commitBlankOrder_(plan, { date, accountId, paidPersonally, fallbackName: "Blank order", source: { blankOrder: true },
-        requestKey: requestKeyOf(body, "blankOrder") });
+      // Recorded once per Save of the form (requestKeyOf): the same request again — a retry after a dropped answer —
+      // writes nothing more, and is answered like the first.
+      const { keys, parts, wrote, refused } = await commitBlankOrder_(plan, { date, accountId, paidPersonally, fallbackName: "Blank order", source: { blankOrder: true },
+        requestKey: requestKeyOf(body, "blankOrder"), poNumber: po ? po.poNumber : "", again: body.receiveAgain === true });
+      if (refused) return refused;
       if (wrote) audit({ orgId: null, orderId: null, action: "inventory.order_received", detail: { date, accountId, paidPersonally, keys, parts, total: plan.totalCents / 100 } });
       // The received blanks' average cost moved: products using them that are now below a pricing target.
       const belowTarget = await belowForBlanks_(plan.groups.map(g => g.blankId));
@@ -10749,6 +10742,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const blankId = Number(body.blankId);
       const lines = Array.isArray(body.lines) ? body.lines.filter(l => Number(l.qty) > 0) : [];
       if (!blankId || !lines.length) return jsonResponse({ status: "error", message: "Enter a quantity for at least one size." }, 400);
+      if (lines.some(l => String(l.unitCost ?? "").trim() === "")) return jsonResponse({ status: "error", message: "Enter what each size cost. Type 0 if it was free." }, 400);
       if (lines.some(l => !(Number(l.unitCost) >= 0) || !Number.isInteger(Number(l.qty)) || Number(l.qty) > 10000)) {
         return jsonResponse({ status: "error", message: "Quantities must be whole numbers and costs zero or more." }, 400);
       }
@@ -10771,9 +10765,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         : lines;
       // Recorded once per Save of the form (requestKeyOf — migrations/0107): the same request again writes nothing more.
       const requestKey = requestKeyOf(body, "receiveBlanks");
-      const { written } = await receiveBlanksOnce(env.DB, { blankId, lines: landed, vendor, vendorRef, receivedAt, vendorChargedTax, accountId, paidPersonally,
-        receiptGroup: await receiptGroupFor_(requestKey), requestKey,
+      const receiptGroup = await receiptGroupFor_(requestKey);
+      const { written, refused } = await receiveBlanksOnce(env.DB, { blankId, lines: landed, vendor, vendorRef, receivedAt, vendorChargedTax, accountId, paidPersonally,
+        receiptGroup, requestKey, onlyFirst: body.receiveAgain !== true,
         note: extraCost ? `Received (landed cost incl. $${extraCost.toFixed(2)} shipping & other costs)` : "Received" });
+      if (refused) return alreadyReceived_("inventory_movements", { vendor, vendorRef, receiptGroup });
       if (written) audit({ orgId: null, orderId: null, action: "inventory.received", detail: { blankId, lines, extraCost, vendor, vendorRef, receivedAt: receivedAt || null, vendorChargedTax } });
       return withList_({ status: "ok" }, "blanks", "blanks", blankCostsFor_);
     }
@@ -10860,6 +10856,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!mv) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
       const blocker = await getInventoryRestoreBlocker(env.DB, mv);
       if (blocker) return jsonResponse({ status: "error", message: blocker }, mv.voidedAt ? 409 : 400);
+      // Its receipt was voided and the invoice received again since: both would count.
+      const twice = body.receiveAgain === true || mv.kind !== "purchase" ? null : await alreadyReceived_("inventory_movements", { vendor: mv.vendor, vendorRef: mv.vendorRef, poNumber: poOfReceiptNote(mv.note), receiptGroup: mv.receiptGroup }, true);
+      if (twice) return twice;
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "inventory.movement_restored",
         detail: { movementId, blankId: mv.blankId, blankName: mv.blankName, size: mv.size, qtyDelta: mv.qtyDelta, unitCost: mv.unitCost,
           kind: mv.kind, vendor: mv.vendor, vendorRef: mv.vendorRef, occurredAt: mv.occurredAt, wasVoidedAt: mv.voidedAt, wasVoidReason: mv.voidReason } });

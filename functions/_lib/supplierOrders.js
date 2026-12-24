@@ -5,7 +5,7 @@
 // Nothing the browser sends about parts, prices or stock is trusted: planSupplierOrder() looks each blank up
 // in our database, finds the supplier's part for its color + size with a live getProduct, and (when the
 // connection has the Inventory service) checks the supplier's stock.
-import { getVendorConnectionRow, listVendorConnections, getBlanksForSupplierOrder, supplierOrdersAwaitingShipment, recordSupplierShipments, getShipFromAddress,
+import { getVendorConnectionRow, listVendorConnections, getBlanksForSupplierOrder, supplierOrdersAwaitingShipment, CHECK_DUE_MS, setSupplierOrdersChecked, recordSupplierShipments, getShipFromAddress,
   brandContext_, brandRuleFor_, brandApprovalCovers_, itemColorOf_, lineBlankIdOf_ } from "./db.js";
 import { psGetParts, psPartFor_, psNorm_, psSizeKey_, psGetInventory, psGetShipments, PS_OVERRIDES } from "./promostandards.js";
 import { decryptVendorCredentials } from "./vendorCredentials.js";
@@ -157,26 +157,39 @@ export async function planSupplierOrder(env, conn, rawLines) {
 }
 
 // Asks the supplier for the shipments of orders placed here and records each new tracking number as a blank
-// shipment. `opts.order` checks one order; otherwise up to `opts.limit` placed orders from the last 30 days,
-// least recently checked first. A connection without the Order Shipment Notification service is skipped.
-// Returns {checked, added, errors: [{poNumber, message}]}. Never throws for one order's failure.
+// shipment. `opts.order` checks one order; otherwise up to `opts.limit` placed orders from the last 30 days, the ones
+// longest without a look first. A connection without the Order Shipment Notification service is never asked, one with no
+// login takes no turns, and one that fails twice in a row isn't asked again in this run, so the others get theirs.
+// `opts.dueOnly`: only the ones not looked at yet today (the morning's own checks). `opts.limit` 0: none, just say if any are due.
+// Returns {checked, added, errors: [{poNumber, message}], more?: some that are due weren't reached}. Never throws for one order's failure.
 export async function checkSupplierShipments(env, opts = {}) {
-  const orders = opts.order ? [opts.order] : await supplierOrdersAwaitingShipment(env.DB, { days: 30, limit: opts.limit || 10 });
-  const out = { checked: 0, added: 0, errors: [] };
-  const conns = new Map();
+  const limit = opts.limit ?? 10, orders = opts.order ? [opts.order] : await supplierOrdersAwaitingShipment(env.DB, { days: 30, limit: limit + 1, dueOnly: !!opts.dueOnly });
+  const out = { checked: 0, added: 0, errors: [] }, logs = [];
+  const conns = new Map(), failed = new Map(), due = Date.now() - CHECK_DUE_MS;
+  // Their turn is used up first, whatever comes of it: an order that can't be asked about goes to the back of the line.
+  const now = new Date().toISOString(), marked = new Set(orders.slice(0, limit)), reached = new Set();
+  if (marked.size) await setSupplierOrdersChecked(env.DB, [...marked].map(o => [o.id, now]));
+  let asked = 0;
   for (const o of orders) {
+    if ((failed.get(o.connectionId) || 0) >= 2) continue;
     // A counted database (db.js runDatabase) that can't make many more queries on top of the `keep` the caller needs.
-    if (typeof env.DB.queriesLeft === "function" && env.DB.queriesLeft() - (opts.keep || 0) < 8) { out.more = true; break; }
-    if (!conns.has(o.connectionId)) conns.set(o.connectionId, await supplierConnection(env, o.connectionId, { context: opts.context || "shipment-check", actor: opts.actor || "" }));
-    const c = conns.get(o.connectionId);
-    if (c.error) { out.errors.push({ poNumber: o.poNumber, message: c.error }); continue; }
-    if (!c.conn.endpoints.osn) continue;
+    if (asked >= limit || (typeof env.DB.queriesLeft === "function" && env.DB.queriesLeft() - (opts.keep || 0) < 9)) { if (!(Date.parse(o.lastShipmentCheckAt) > due)) out.more = true; if (asked >= limit) continue; break; }
+    if (!conns.has(o.connectionId)) conns.set(o.connectionId, await supplierConnection(env, o.connectionId, { context: opts.context || "shipment-check", actor: opts.actor || "", defer: (p) => logs.push(p) }));
+    const c = conns.get(o.connectionId), problem = c.error || (c.conn.endpoints.osn ? "" : `${c.conn.name} has no shipment service set up, so its tracking numbers can't be looked up here. Add them on the order.`);
+    if (problem) { out.errors.push({ poNumber: o.poNumber, message: problem }); failed.set(o.connectionId, 2); continue; }
+    if (!marked.has(o)) await setSupplierOrdersChecked(env.DB, [[o.id, now]]);
+    reached.add(o); asked++;
     try {
       const shipments = await psGetShipments(c.conn, o.poNumber);
       out.added += await recordSupplierShipments(env.DB, o, shipments);
       out.checked++;
-    } catch (e) { out.errors.push({ poNumber: o.poNumber, message: e.message || "Failed" }); }
+      failed.set(o.connectionId, 0);
+    } catch (e) { failed.set(o.connectionId, (failed.get(o.connectionId) || 0) + 1); out.errors.push({ poNumber: o.poNumber, message: e.message || "Failed" }); }
   }
+  // The ones not asked after all keep their place.
+  const back = [...marked].filter(o => !reached.has(o));
+  if (back.length) await setSupplierOrdersChecked(env.DB, back.map(o => [o.id, o.lastShipmentCheckAt]));
+  await Promise.all(logs);
   return out;
 }
 
@@ -199,13 +212,8 @@ export async function supplierOrderApprovalCheck(env, planLines, itemIds) {
   const out = { needsApproval: [], restockOnly: [] };
   if (!big.length) return out;
   const ids = [...new Set((itemIds || []).map(Number).filter(Boolean))].slice(0, 5000);
-  const lines = [];
-  for (let i = 0; i < ids.length; i += 90) {
-    const chunk = ids.slice(i, i + 90);
-    const { results } = await env.DB.prepare(`SELECT oi.*, p.name AS productName FROM order_items oi LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
-      WHERE oi.id IN (${chunk.map(() => "?").join(",")}) AND oi.cancelDate IS NULL`).bind(...chunk).all();
-    lines.push(...results);
-  }
+  const { results: lines } = await env.DB.prepare(`SELECT oi.*, p.name AS productName FROM order_items oi LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
+    WHERE oi.id IN (SELECT value FROM json_each(?)) AND oi.cancelDate IS NULL`).bind(JSON.stringify(ids)).all();
   for (const [blankId, e] of big) {
     const products = new Map();
     for (const ln of lines) {

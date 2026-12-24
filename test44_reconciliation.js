@@ -329,12 +329,12 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     oc(7).c === 1100 && oc(8).c === 1650 && oc(7).a === 2 &&
     d1.q("SELECT amountCents a, accountId x FROM expenses WHERE expenseDate='2026-09-14'")[0].a === 550 &&
     d1.q("SELECT amountCents a FROM owner_transactions WHERE txDate='2026-09-14' AND kind='draw'")[0].a === 550);
-  r = await ord({ receivedAt: "2026-09-15", accountId: undefined, paidPersonally: true });
+  r = await ord({ receivedAt: "2026-09-15", vendorRef: "SM2", accountId: undefined, paidPersonally: true });
   console.log("paid with personal funds: blanks + R&D marked personal, personal part not recorded:", r.status === 200 && !r.body.parts.personal &&
     d1.q("SELECT count(*) n FROM inventory_movements WHERE substr(occurredAt,1,10)='2026-09-15' AND paidPersonally=1")[0].n === 2 &&
     d1.q("SELECT paidPersonally p FROM expenses WHERE expenseDate='2026-09-15'")[0].p === 1 &&
     d1.q("SELECT count(*) n FROM owner_transactions WHERE txDate='2026-09-15'")[0].n === 0);
-  r = await ord({ receivedAt: "2026-08-25", accountId: 2, receiptKey: "receipts/2026/" + "a".repeat(32) + ".pdf", receiptName: "SanMar invoice.pdf" });
+  r = await ord({ receivedAt: "2026-08-25", vendorRef: "SM3", accountId: 2, receiptKey: "receipts/2026/" + "a".repeat(32) + ".pdf", receiptName: "SanMar invoice.pdf" });
   const recMovs = (await call({ action: "getBlankMovements", blankId: 7 })).body.movements;
   console.log("a receipt attached to a blank order shows up on every purchase movement it created:", r.status === 200 &&
     recMovs.filter(m => m.kind === "purchase" && m.occurredAt.startsWith("2026-08-25"))

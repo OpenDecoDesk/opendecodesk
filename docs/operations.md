@@ -38,7 +38,10 @@ Workers Paid plan, set `WORKERS_PLAN` to `paid` ([configuration.md](configuratio
    one that was delivered is marked delivered. It also checks suppliers' shipment notices and
    shipments of blanks you're waiting on. All of these share one limit of 40 outside requests a run
    (each lookup, each "your order has shipped" email and each supplier call counts, with room kept
-   for the roll-up email itself); the rest wait for tomorrow.
+   for the roll-up email itself). Up to 8 go to blanks, the rest to customers' packages, and the suppliers get
+   what is left. What wasn't reached is done in the next hours, up to four of them, each looking only at what
+   hasn't been looked at yet that morning: up to 10 for blanks, 20 for customers' packages, and what is
+   left for the suppliers; what nobody needs of that goes to customers' packages. Anything still over waits for tomorrow, longest without a look first.
 2. Collects what is new since the last roll-up: orders (not test or voided ones), payments, refunds
    and disputes, gift cards sold online, customers' answers to design proofs, deliveries and pickups, failed admin sign-ins,
    and problems (an email that couldn't be sent, a Stripe webhook that failed, a roll-up that

@@ -45,9 +45,22 @@ export function vendorResponseError(text) {
 // A fetch that logs each call it makes. context: what asked ("testVendorConnection", "previewSupplierOrder",
 // "shipment-check"…); actor: who; defer(promise): keep the Worker alive for the write (ctx.waitUntil) — without
 // it the write is awaited.
+// The deferred ones are written together: an order of 20 styles makes some 40 calls, and a request may make only so many
+// queries. They wait until no call is on its way and none has started for a moment (LOG_IDLE_MS_).
+const LOG_IDLE_MS_ = 200;
 export function vendorLogFetch(env, connectionId, opts = {}) {
   const base = opts.base || fetch;
-  return async (url, init = {}) => {
+  let open = 0, waiting = [], timer = null;
+  const flush = () => {
+    timer = null;
+    const list = waiting; waiting = [];
+    writeVendorLogs(env, list.map(w => w.e)).catch(err => console.error("Vendor API log write failed:", err)).then(() => list.forEach(w => w.done()));
+  };
+  const keep = (env, e, defer) => {
+    if (defer) { try { defer(new Promise(done => waiting.push({ e, done }))); return; } catch (x) { waiting = waiting.filter(w => w.e !== e); } }
+    return writeVendorLogs(env, [e]).catch(err => console.error("Vendor API log write failed:", err));
+  };
+  const call = async (url, init) => {
     const at = new Date().toISOString(), started = Date.now();
     const headers = init.headers || {};
     const action = String((headers.SOAPAction || headers.soapaction || "")).replace(/"/g, "") || String(init.method || "GET");
@@ -65,28 +78,33 @@ export function vendorLogFetch(env, connectionId, opts = {}) {
       durationMs: Date.now() - started, response: text }, opts.defer);
     return new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers });
   };
+  return async (url, init = {}) => {
+    open++; clearTimeout(timer); timer = null;
+    try { return await call(url, init); }
+    finally { if (!--open && waiting.length) timer = setTimeout(flush, LOG_IDLE_MS_); }
+  };
 }
 
-function keep(env, e, defer) {
-  const p = writeVendorLog(env, e).catch(err => console.error("Vendor API log write failed:", err));
-  if (defer) { try { defer(p); return; } catch (x) { /* fall through */ } }
-  return p;
+// The calls' rows, in one batch. When that is refused (a payload too large for a row, with no bucket to hold it), once
+// more without the payloads kept in the rows, so the calls are still listed.
+export async function writeVendorLogs(env, list) {
+  if (!env || !env.DB || !list.length) return;
+  const rows = (await Promise.all(list.map(e => logRow_(env, e).catch(err => { console.error("Vendor API log write failed:", err); return null; })))).filter(Boolean);
+  const write = (inline) => env.DB.batch(rows.map(r => env.DB.prepare(
+    `INSERT INTO vendor_api_log (connectionId, at, context, action, url, subject, httpStatus, ok, error, durationMs, requestBytes, responseBytes, payloadKey, payload, actor)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...r.slice(0, 13), inline ? r[13] : "", r[14])));
+  if (rows.length) try { await write(true); } catch (e) { if (!rows.some(r => r[13])) throw e; await write(false); }
 }
-
-export async function writeVendorLog(env, e) {
-  if (!env || !env.DB) return null;
+async function logRow_(env, e) {
   const payload = JSON.stringify({ request: e.request, response: e.response });
   let key = "", inline = "";
   if (env.RECEIPTS) {
     key = `${PREFIX}${Number(e.connectionId) || 0}/${e.at.slice(0, 10)}/${e.at.replace(/[^0-9]/g, "")}-${Math.random().toString(36).slice(2, 8)}.json`;
     await env.RECEIPTS.put(key, payload, { httpMetadata: { contentType: "application/json" } });
   } else inline = payload;
-  const r = await env.DB.prepare(
-    `INSERT INTO vendor_api_log (connectionId, at, context, action, url, subject, httpStatus, ok, error, durationMs, requestBytes, responseBytes, payloadKey, payload, actor)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(Number(e.connectionId) || 0, e.at, String(e.context).slice(0, 60), String(e.action).slice(0, 80), String(e.url).slice(0, 300),
+  return [Number(e.connectionId) || 0, e.at, String(e.context).slice(0, 60), String(e.action).slice(0, 80), String(e.url).slice(0, 300),
     vendorRequestSubject(e.request), e.httpStatus, e.ok ? 1 : 0, String(e.error || "").slice(0, 500), Math.max(0, Math.round(e.durationMs || 0)),
-    e.request.length, String(e.response || "").length, key, inline, String(e.actor || "").slice(0, 120)).run();
-  return Number(r.meta && r.meta.last_row_id) || null;
+    e.request.length, String(e.response || "").length, key, inline, String(e.actor || "").slice(0, 120)];
 }
 
 // The log for one connection, newest first: up to `limit` rows older than `beforeId`, optionally errors only or one

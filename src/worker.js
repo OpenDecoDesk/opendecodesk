@@ -263,17 +263,31 @@ async function saveScheduledEntry_(env, key, entry) {
 }
 
 const TRACKING_HOURS = 4;   // at most this many hours a day go to it, so campaigns always get their turn
-// The rest of a morning's tracking checks (deliveries, suppliers' shipment notices, blanks on their way), in an hour of
-// their own. Each keeps to the requests and database queries one run may make; `more` when there is still some left.
+// The rest of a morning's tracking checks (blanks on their way, deliveries, suppliers' shipment notices), in an hour of
+// their own: only what hasn't been looked at yet today. Of the requests and database queries one run may make, blanks and
+// deliveries each have a share of their own, and the supplier check gets what they leave. What nobody needed goes to the
+// deliveries, then the blanks, still waiting. `more` when there is still some left.
+const HOUR_REQUESTS = 38, HOUR_QUERIES_KEPT = 4;
+const HOUR_SHARES = { blanks: 10, deliveries: 20 };   // lookups
+const HOUR_BLANKS_LEAVE = 28;                          // queries: a label just picked up takes about 20 to mark shipped and email
 async function finishTrackingChecks_(env) {
-  const out = { requests: 0, more: false };
-  const run = async (what, f) => {
-    try { const r = await f(); out.requests += r.requests != null ? r.requests : (r.checked || 0) + (Array.isArray(r.errors) ? r.errors.length : 0); out.more = out.more || !!r.more; }
-    catch (e) { console.error(what + " failed:", e); }
+  const out = { requests: 0, more: false }, waiting = {}, keep = HOUR_QUERIES_KEPT, dueOnly = true;
+  const run = async (what, check, share, keepBack = keep) => {
+    const limit = Math.min(share, HOUR_REQUESTS - out.requests);
+    try {
+      const r = await check(env, { limit, keep: keepBack, dueOnly });
+      out.requests += r.requests != null ? r.requests : (r.checked || 0) + (Array.isArray(r.errors) ? r.errors.length : 0);
+      waiting[what] = !!r.more;
+      return r;
+    } catch (e) { out.requests += limit; console.error(what + " failed:", e); return {}; }
   };
-  await run("Tracking check", () => checkShippedDeliveries(env, { limit: 30, keep: 4 }));
-  await run("Supplier shipment check", () => checkSupplierShipments(env, { limit: 5, keep: 4 }));
-  if (out.requests < 38) await run("Blank shipment check", () => checkBlankShipments(env, { limit: 38 - out.requests, keep: 4 }));
+  const left = () => HOUR_REQUESTS - out.requests, blanks = "Blank shipment check", deliveries = "Tracking check";
+  await run(blanks, checkBlankShipments, HOUR_SHARES.blanks, keep + HOUR_BLANKS_LEAVE);
+  await run(deliveries, checkShippedDeliveries, HOUR_SHARES.deliveries);
+  const { added } = await run("Supplier shipment check", checkSupplierShipments, 15);
+  if (waiting[deliveries] && left() > 0) await run(deliveries, checkShippedDeliveries, left());
+  if ((added || waiting[blanks]) && left() > 0) await run(blanks, checkBlankShipments, left());   // the boxes suppliers just told of too
+  out.more = Object.values(waiting).some(Boolean);
   return out;
 }
 

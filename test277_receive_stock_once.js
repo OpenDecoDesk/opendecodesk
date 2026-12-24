@@ -5,13 +5,13 @@ const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 const { seedVendors } = require("./testlib/vendors.js");
 
 // Received stock is recorded once per Save of its form (2026-11, migrations/0107). Record order, Receive blanks and
-// Receive transfer sheet took no key, so pressing the button again after a dropped answer — or after a failure
-// part-way through an order of several blanks, which is written blank by blank — put the same purchase into stock,
+// Receive transfer sheet took no key, so pressing the button again after a dropped answer put the same purchase into stock,
 // the average cost and the paying account twice, and the R&D expense and the personal-use draw with it. Now the
 // form sends a key made when it opens (`requestId`, as the payment forms do — migrations/0095): each movement
 // carries its own key under it and is written, with its stock, only if no movement has that key yet; the expense
 // and the draw are found again by the receipt group worked out from the key. The same request again writes only
-// what is missing and answers as the first one did. Without a key, nothing changes.
+// what is missing and answers as the first one did. Since 2026-12 a whole receive is one transaction, and without a key
+// the invoice number still stops a second one (test634).
 // Real migrations, schema.sql, db.js, permissions.js and orders.js on sql.js. Invented data only.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
@@ -63,18 +63,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     while (pending.length) await pending.shift();
     return { status: res.status, body: JSON.parse(await res.text()) };
   };
-  // A request the server fails part-way: one write throws — the first stock write ("batch") once `when` says so
-  // (a number: the n-th), or the first statement whose SQL matches `match`.
-  const failing = async (match, when, run) => {
-    const batch = d1.batch.bind(d1), prepare = d1.prepare.bind(d1);
-    let seen = 0, tripped = false;
-    const trip = () => { seen++; if (!tripped && (typeof when === "function" ? when() : seen === when)) { tripped = true; throw new Error("connection lost"); } };
-    if (match === "batch") d1.batch = async (stmts) => { trip(); return batch(stmts); };
-    else d1.prepare = (sql) => { if (match.test(String(sql))) trip(); return prepare(sql); };
+  // A request that fails part-way through its write: the database refuses the rows `when` describes (a trigger).
+  const failing = async (table, when, run) => {
+    d1._raw.exec(`CREATE TRIGGER test_cut BEFORE INSERT ON ${table} WHEN ${when} BEGIN SELECT RAISE(ABORT, 'connection lost'); END`);
     let out;
     try { out = await run(); } catch (e) { out = { status: 500, body: { status: "error", message: String(e && e.message) } }; }
-    finally { d1.batch = batch; d1.prepare = prepare; }
-    return { out, tripped };
+    finally { d1._raw.exec("DROP TRIGGER test_cut"); }
+    return out;
   };
   const qty = (blankId, size) => (d1.q("SELECT quantity q FROM blank_sizes WHERE blankId = ? AND color = 'Navy' AND size = ?", blankId, size)[0] || { q: 0 }).q;
   const avg = (blankId, size) => (d1.q("SELECT purchasePriceCents c FROM blank_sizes WHERE blankId = ? AND color = 'Navy' AND size = ?", blankId, size)[0] || { c: 0 }).c;
@@ -108,33 +103,33 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     + d1.q("SELECT COALESCE(SUM(amountCents), 0) c FROM expenses")[0].c + d1.q("SELECT COALESCE(SUM(amountCents), 0) c FROM owner_transactions")[0].c === Math.round(first.total * 100));
 
   console.log("\n=== Record order: a failure part-way, then the same request again ===");
-  // The first blank is written in full (as many movements as the first order gave it); the next write — the
-  // second blank's — fails.
-  const b1Rows = count("inventory_movements", `vendorRef = 'INV-1' AND blankId = ${b1}`);
-  let f = await failing("batch", () => count("inventory_movements", `vendorRef = 'INV-2' AND blankId = ${b1}`) === b1Rows, () => call(orderBody("req-order-0002", { vendorRef: "INV-2" })));
-  ok("the request fails after the first blank is in", f.tripped && f.out.status >= 500 && same([qty(b1, "M"), qty(b1, "L"), qty(b2, "L")], [20, 10, 4]) && count("expenses") === 1);
+  // The whole order is one transaction: the second blank's rows are refused, so the first blank's aren't kept either.
+  let f = await failing("inventory_movements", `NEW.blankId = ${b2}`, () => call(orderBody("req-order-0002", { vendorRef: "INV-2" })));
+  ok("a failure at the second blank leaves nothing of the order behind", f.status >= 500 && same([qty(b1, "M"), qty(b1, "L"), qty(b2, "L")], [10, 5, 4]) && count("inventory_movements", "vendorRef = 'INV-2'") === 0 && count("expenses") === 1);
   r = await call(orderBody("req-order-0002", { vendorRef: "INV-2" }));
-  ok("the retry is recorded", r.status === 200 && r.body.total === first.total);
-  ok("…filling in only what was missing: the second blank, the R&D expense and the draw (the first blank isn't received twice)",
-    same([qty(b1, "M"), qty(b1, "L"), qty(b2, "L")], [20, 10, 8]) && count("expenses") === 2 && count("owner_transactions") === 2 && count("inventory_movements", "kind = 'purchase'") === 2 * after1.m);
-  ok("…and both tries' records share one receipt group", new Set(d1.q("SELECT receiptGroup g FROM inventory_movements WHERE vendorRef = 'INV-2'").map(x => x.g)).size === 1
+  ok("the retry is recorded, all of it, once", r.status === 200 && r.body.total === first.total
+    && same([qty(b1, "M"), qty(b1, "L"), qty(b2, "L")], [20, 10, 8]) && count("expenses") === 2 && count("owner_transactions") === 2 && count("inventory_movements", "kind = 'purchase'") === 2 * after1.m);
+  ok("…as one receipt group", new Set(d1.q("SELECT receiptGroup g FROM inventory_movements WHERE vendorRef = 'INV-2'").map(x => x.g)).size === 1
     && d1.q("SELECT COUNT(*) n FROM expenses WHERE receiptGroup = (SELECT receiptGroup FROM inventory_movements WHERE vendorRef = 'INV-2' LIMIT 1)")[0].n === 1);
-  // The stock is all in; the R&D expense's write fails.
-  f = await failing(/INSERT INTO expenses/, 1, () => call(orderBody("req-order-0003", { vendorRef: "INV-3" })));
-  ok("a failure after the stock, before the R&D expense", f.tripped && f.out.status >= 500 && qty(b2, "L") === 12 && count("expenses") === 2);
+  f = await failing("expenses", "1", () => call(orderBody("req-order-0003", { vendorRef: "INV-3" })));
+  ok("a failure at the R&D expense: no stock either", f.status >= 500 && qty(b2, "L") === 8 && count("expenses") === 2);
+  await call(orderBody("req-order-0003", { vendorRef: "INV-3" }));
+  // An order an older version left half saved (it wrote blank by blank): the same Save again fills in the rest.
+  d1._raw.exec(`DELETE FROM inventory_movements WHERE vendorRef = 'INV-3' AND blankId = ${b2}; UPDATE blank_sizes SET quantity = 8 WHERE blankId = ${b2} AND color = 'Navy' AND size = 'L';
+    DELETE FROM expenses WHERE id = (SELECT MAX(id) FROM expenses); DELETE FROM owner_transactions WHERE id = (SELECT MAX(id) FROM owner_transactions)`);
   r = await call(orderBody("req-order-0003", { vendorRef: "INV-3" }));
-  ok("…the retry adds the expense and the draw, and no stock", r.status === 200 && qty(b2, "L") === 12 && qty(b1, "M") === 30 && count("expenses") === 3 && count("owner_transactions") === 3);
+  ok("one left half saved by an older version is filled in by its retry, and only that", r.status === 200 && qty(b2, "L") === 12 && qty(b1, "M") === 30 && count("expenses") === 3 && count("owner_transactions") === 3);
   r = await call(orderBody("req-order-0003", { vendorRef: "INV-3" }));
   ok("…and a third time changes nothing", r.status === 200 && qty(b1, "M") === 30 && count("expenses") === 3 && count("owner_transactions") === 3);
 
   console.log("\n=== Without a key, and with a new one ===");
-  await call(orderBody("", { vendorRef: "INV-4" })); await call(orderBody("", { vendorRef: "INV-4" }));
-  ok("a request with no requestId (an older page, a script) is recorded each time, as before", qty(b1, "M") === 50 && count("expenses") === 5);
+  await call(orderBody("", { vendorRef: "INV-4" })); r = await call(orderBody("", { vendorRef: "INV-4" }));
+  ok("a request with no requestId (an older page, a script) is still held to one receive per invoice", r.status === 409 && r.body.code === "alreadyReceived" && qty(b1, "M") === 40 && count("expenses") === 4);
   ok("…and its movements carry no key", count("inventory_movements", "vendorRef = 'INV-4' AND requestKey IS NOT NULL") === 0);
-  await call(orderBody("short", { vendorRef: "INV-5" })); await call(orderBody("short", { vendorRef: "INV-5" }));
-  ok("a requestId that isn't a key (too short) counts as none", qty(b1, "M") === 70);
+  await call(orderBody("short", { vendorRef: "" })); await call(orderBody("short", { vendorRef: "" }));
+  ok("a requestId that isn't a key (too short) counts as none: with no invoice number either, each is recorded", qty(b1, "M") === 60);
   await call(orderBody("req-order-0004", { vendorRef: "INV-6" }));
-  ok("a new form's key is a new receive", qty(b1, "M") === 80);
+  ok("a new form's key is a new receive", qty(b1, "M") === 70);
 
   console.log("\n=== Receive blanks (one blank) ===");
   const one = (requestId) => ({ action: "receiveBlanks", ...(requestId ? { requestId } : {}), blankId: b2, receivedAt: today, lines: [{ color: "Navy", size: "M", qty: 6, unitCost: 10 }, { color: "Navy", size: "L", qty: 2, unitCost: 11 }], extraCost: 4 });
@@ -142,9 +137,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   r = await call(one("req-blanks-0001")); const r2 = await call(one("req-blanks-0001"));
   ok("the same request twice is received once, and both are answered ok", r.status === 200 && r2.status === 200 && r2.body.status === "ok" && qty(b2, "M") === 6 && qty(b2, "L") === l0 + 2);
   ok("…and audited once", audits("inventory.received") === audited + 1);
-  f = await failing("batch", () => count("inventory_movements", "requestKey LIKE 'receiveBlanks:req-blanks-0002:%'") > 0, () => call(one("req-blanks-0002")));
+  f = await failing("inventory_movements", "NEW.size = 'L'", () => call(one("req-blanks-0002")));
+  const kept = count("inventory_movements", "requestKey LIKE 'receiveBlanks:req-blanks-0002:%'");
   r = await call(one("req-blanks-0002"));
-  ok("a failure between its sizes, then the retry: each size once", f.tripped && r.status === 200 && qty(b2, "M") === 12 && qty(b2, "L") === l0 + 4);
+  ok("a failure between its sizes, then the retry: each size once", f.status >= 500 && kept === 0 && r.status === 200 && qty(b2, "M") === 12 && qty(b2, "L") === l0 + 4);
   await call(one("")); await call(one(""));
   ok("without a key it is received each time", qty(b2, "M") === 24);
 
@@ -160,12 +156,12 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   r = await call(sheet("req-sheet-0001"));
   ok("the same request again: the same answer (the same movements, expense and draw)", r.status === 200 && same(r.body.ids, s1.ids) && same(r.body.writeoff, s1.wo) && same(r.body.personal, s1.pe));
   ok("…and nothing recorded twice", same([tq(t1), tq(t2)], s1.t) && count("expenses") === eBefore + 1 && count("owner_transactions") === dBefore + 1 && count("transfer_movements") === s1.ids.length && audits("transfer.received") === 1);
-  f = await failing("batch", 2, () => call(sheet("req-sheet-0002", { vendorRef: "SH-2" })));
-  ok("a failure after the sheet's first row", f.tripped && f.out.status >= 500 && tq(t1).q === 20 && tq(t2).q === 20);
+  f = await failing("transfer_movements", `NEW.transferId = ${t2}`, () => call(sheet("req-sheet-0002", { vendorRef: "SH-2" })));
+  ok("a failure at the sheet's second row: nothing of it is saved", f.status >= 500 && tq(t1).q === 10 && tq(t2).q === 20);
   r = await call(sheet("req-sheet-0002", { vendorRef: "SH-2" }));
-  ok("…the retry adds the second row, the expense and the draw only", r.status === 200 && tq(t1).q === 20 && tq(t2).q === 40 && count("expenses") === eBefore + 2 && count("owner_transactions") === dBefore + 2);
-  await call(sheet("", { vendorRef: "SH-3" })); await call(sheet("", { vendorRef: "SH-3" }));
-  ok("without a key the sheet is received each time, as before", tq(t1).q === 40 && tq(t2).q === 80 && count("transfer_movements", "vendorRef = 'SH-3' AND requestKey IS NOT NULL") === 0);
+  ok("…the retry records the whole sheet once", r.status === 200 && tq(t1).q === 20 && tq(t2).q === 40 && count("expenses") === eBefore + 2 && count("owner_transactions") === dBefore + 2);
+  await call(sheet("", { vendorRef: "SH-3" })); r = await call(sheet("", { vendorRef: "SH-3" }));
+  ok("without a key the sheet is still held to one receive per invoice", r.status === 409 && tq(t1).q === 30 && tq(t2).q === 60 && count("transfer_movements", "vendorRef = 'SH-3' AND requestKey IS NOT NULL") === 0);
   ok("the transfers' history adds up to their stock", [t1, t2].every(id => d1.q("SELECT COALESCE(SUM(qtyDelta), 0) s FROM transfer_movements WHERE transferId = ? AND voidedAt IS NULL", id)[0].s === tq(id).q));
   ok("the blanks' history adds up to their stock", [[b1, "M"], [b1, "L"], [b2, "M"], [b2, "L"]].every(([id, size]) =>
     d1.q("SELECT COALESCE(SUM(qtyDelta), 0) s FROM inventory_movements WHERE blankId = ? AND size = ? AND voidedAt IS NULL", id, size)[0].s === qty(id, size)));

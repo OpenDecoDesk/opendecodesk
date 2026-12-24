@@ -30,12 +30,13 @@
  *
  * Database queries are limited the same way (50 a run on the Free plan): given a database that counts them (db.js
  * runDatabase), a check stops while the caller still has `keep` left and says so with `more`; src/worker.js then
- * carries on in a later hour.
+ * carries on in a later hour. `more` is also said when the run's lookups were used up with some not looked at yet today;
+ * with `dueOnly` only those are looked up (that later hour: the ones done in the morning don't use up its share again).
  */
 
 import { getShippedAwaitingDelivery, getLabeledAwaitingShipment, markOrderShippedByCarrier, markOrderDelivered, markTrackingChecked, openMonthDate,
   addOwnerNotice, insertAuditLog, getOrderById,
-  listActiveBlankShipments, recordBlankTrackingEvents, setBlankShipmentStatus, resolveTimeZone, getFeatures } from "./db.js";
+  listActiveBlankShipments, CHECK_DUE_MS, recordBlankTracking, resolveTimeZone, getFeatures } from "./db.js";
 import { sendShippedEmail, emailCanSend } from "./email.js";
 import { fetchWithTimeout } from "./http.js";
 
@@ -104,7 +105,10 @@ const isoOr_ = (d, fallback) => { const t = new Date(d); return d && !isNaN(t.ge
 // Room for `n` more queries on top of the `keep` the caller needs afterwards?
 const roomFor_ = (env, keep, n) => typeof env.DB.queriesLeft !== "function" || env.DB.queriesLeft() - keep >= n;
 
-export async function checkShippedDeliveries(env, { limit = 40, keep = 0 } = {}) {
+// Not looked up yet today.
+const isDue_ = (x) => !(Date.parse(x.checkedAt) > Date.now() - CHECK_DUE_MS);
+
+export async function checkShippedDeliveries(env, { limit = 40, keep = 0, dueOnly = false } = {}) {
   const localDate = await localDateLabeler_(env);
   const out = { checked: 0, requests: 0, delivered: [], inTransit: [], pickedUp: [], awaitingPickup: [], unknown: 0, errors: 0 };
   if (!env || !env.DB || !env.SHIPPO_API_KEY) return { ...out, skipped: "Shippo isn't configured" };
@@ -112,21 +116,23 @@ export async function checkShippedDeliveries(env, { limit = 40, keep = 0 } = {})
   if (!(await getFeatures(env.DB)).shipping) return { ...out, skipped: "Shipping is turned off" };
 
   // Each lookup is stamped on the order, found or failed, so the next run starts with the ones not looked up
-  // for longest. (A stamp that can't be written only means the order may come round again sooner.) Ten at a time.
+  // for longest. (A stamp that can't be written only means the order may come round again sooner.) Twenty at a time.
   let looked = [];
   const stampAll = async () => {
     const ids = looked; looked = [];
     if (ids.length) try { await markTrackingChecked(env.DB, ids); } catch (e) { console.error("Delivery check: could not stamp", ids.join(", "), e); }
   };
-  const stamp = async (orderId) => { if (looked.push(orderId) >= 10) await stampAll(); };
+  const stamp = async (orderId) => { if (looked.push(orderId) >= 20) await stampAll(); };
 
   // 1) Labeled but not shipped: has the carrier scanned it yet? At most half the run's requests (rounded up), so a long
   // list of labels the carrier hasn't scanned can't leave nothing for the deliveries in step 2.
   const pickupLimit = Math.ceil(limit / 2);
-  const awaiting = pickupLimit >= 2 ? await getLabeledAwaitingShipment(env.DB, pickupLimit) : [];
+  if (!roomFor_(env, keep, 2)) return { ...out, more: true };
+  const [awaiting, shipped] = (await Promise.all([pickupLimit >= 2 ? getLabeledAwaitingShipment(env.DB, pickupLimit) : [], getShippedAwaitingDelivery(env.DB, limit + 1)]))
+    .map(list => list.filter(c => !dueOnly || isDue_(c)));
   for (const c of awaiting) {
     // A lookup here may lead to a shipped email: room for both, or this step stops (the rest wait for the next run).
-    if (out.requests + 2 > pickupLimit) break;
+    if (out.requests + 2 > pickupLimit) { if (isDue_(c)) out.more = true; break; }
     if (!roomFor_(env, keep, 3)) { out.more = true; break; }
     out.checked++; out.requests++;
     const carrier = carrierToken(c.labelCarrier, c.shippingMethod, c.tracking);
@@ -175,12 +181,9 @@ export async function checkShippedDeliveries(env, { limit = 40, keep = 0 } = {})
     }
   }
 
-  // 2) Shipped, waiting on delivery (whatever lookups are left this run).
-  // Orders step 1 just looked up (and maybe marked shipped) aren't looked up twice in one run.
-  const seen = new Set(awaiting.map(c => c.orderId));
-  const remaining = limit - out.requests;
-  const candidates = remaining > 0 && roomFor_(env, keep, 2) ? (await getShippedAwaitingDelivery(env.DB, remaining + seen.size)).filter(c => !seen.has(c.orderId)).slice(0, remaining) : [];
-  if (remaining > 0 && !roomFor_(env, keep, 2)) out.more = true;
+  // 2) Shipped, waiting on delivery (whatever lookups are left this run; read before step 1, so not the ones it just marked shipped).
+  const candidates = shipped, remaining = Math.max(0, limit - out.requests);
+  if (candidates.splice(remaining).some(isDue_)) out.more = true;
   for (const c of candidates) {
     if (!roomFor_(env, keep, 5)) { out.more = true; break; }
     out.checked++; out.requests++;
@@ -235,32 +238,36 @@ async function deliveredFollowUp_(env, out, c, carrier, label, iso) {
 // event in blank_tracking_events (deduped), and updates the shipment's latest status. On DELIVERED
 // it marks the shipment delivered and queues a "blanks delivered — mark received" owner notice, but
 // NEVER auto-marks the line items received (receiving drives inventory/COGS — a person verifies the
-// count). Returns { checked, delivered[], inTransit[] }. Shares the per-invocation subrequest budget.
-export async function checkBlankShipments(env, { limit = 20, keep = 0 } = {}) {
+// count). Returns { checked, delivered[], inTransit[], more? }. Shares the per-invocation subrequest budget.
+export async function checkBlankShipments(env, { limit = 20, keep = 0, dueOnly = false } = {}) {
   const localDate = await localDateLabeler_(env);
   const out = { checked: 0, delivered: [], inTransit: [], errors: 0 };
   if (!env || !env.DB || !env.SHIPPO_API_KEY) return { ...out, skipped: "Shippo isn't configured" };
   if (!(await getFeatures(env.DB)).shipping) return { ...out, skipped: "Shipping is turned off" };
-  if (!roomFor_(env, keep, 6)) return { ...out, more: true };
-  const shipments = await listActiveBlankShipments(env.DB, limit);
+  if (!roomFor_(env, keep, 2)) return { ...out, more: true };
+  const shipments = (await listActiveBlankShipments(env.DB, limit + 1)).filter(s => !dueOnly || isDue_(s));
+  if (shipments.splice(limit).some(isDue_)) out.more = true;
+  let found = [];   // written ten at a time (one query); a delivered one with its notice, at once
+  const store = async () => { const list = found; found = []; try { await recordBlankTracking(env.DB, list); return true; } catch (e) { console.error("Blank tracking: could not save", e); return false; } };
   for (const s of shipments) {
-    if (!roomFor_(env, keep, 5)) { out.more = true; break; }
+    if (!roomFor_(env, keep, 1)) { out.more = true; break; }
     out.checked++;
     const carrier = carrierToken(s.carrier, "", s.trackingNumber);
     let tr;
     try { tr = await lookupTracking_(env, carrier, s.trackingNumber); }
-    catch (e) { out.errors++; console.error("Blank tracking lookup failed for shipment", s.id, e); continue; }
-    try { await recordBlankTrackingEvents(env.DB, s.id, tr.events); } catch (e) { console.error("Blank events store failed", s.id, e); }
+    catch (e) { out.errors++; console.error("Blank tracking lookup failed for shipment", s.id, e); found.push({ id: s.id, trackingNumber: s.trackingNumber, failed: true }); if (found.length >= 10) await store(); continue; }
     const delivered = tr.status === "DELIVERED";
-    await setBlankShipmentStatus(env.DB, s.id, { status: tr.status, statusDetail: tr.statusDetail, statusDate: tr.statusDate,
-      deliveredAt: delivered ? isoOr_(tr.statusDate, new Date().toISOString()) : null });
-    const row = { shipmentId: s.id, orderId: s.orderId, orgId: s.orgId, customerName: s.customerName,
+    if (delivered && !roomFor_(env, keep, 3)) { out.more = true; continue; }   // not saved: the run that carries on looks it up first
+    found.push({ id: s.id, trackingNumber: s.trackingNumber, status: tr.status, statusDetail: tr.statusDetail, statusDate: tr.statusDate,
+      deliveredAt: delivered ? isoOr_(tr.statusDate, new Date().toISOString()) : null, events: tr.events });
+    if ((delivered || found.length >= 10) && !(await store()) && delivered) { out.errors++; continue; }
+    const row = { shipmentId: s.id, orderId: s.orderId, orgId: s.orgId, customerName: s.customerName, poNumber: s.poNumber,
       carrier: carrier.toUpperCase().replace("_EXPRESS", ""), tracking: s.trackingNumber,
       status: STATUS_LABEL[tr.status] || tr.status || "Unknown", statusDate: tr.statusDate ? localDate(tr.statusDate) : "", statusDetail: tr.statusDetail || "" };
     if (delivered) {
       try {
         await addOwnerNotice(env.DB, { kind: "delivered", orderId: s.orderId || "", orgId: s.orgId || "",
-          summary: `Blanks delivered (${row.carrier} ${s.trackingNumber}) — mark them received when counted`,
+          summary: `Blanks delivered (${row.carrier} ${s.trackingNumber}${s.poNumber && !s.orderId ? ", supplier order " + s.poNumber : ""}) — mark them received when counted`,
           detail: row.statusDetail || "" });
         await insertAuditLog(env.DB, { orgId: s.orgId || null, orderId: s.orderId || null, action: "blank.shipment_delivered_auto", actor: "delivery-check",
           detail: { shipmentId: s.id, carrier: row.carrier, tracking: s.trackingNumber } });
@@ -270,5 +277,6 @@ export async function checkBlankShipments(env, { limit = 20, keep = 0 } = {}) {
       out.inTransit.push(row);
     }
   }
+  await store();
   return out;
 }

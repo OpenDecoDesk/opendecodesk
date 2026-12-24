@@ -1454,8 +1454,13 @@ function blankItemsOf_(orders){
 function blankShipmentsOf_(orders){
   const byId = {};
   for(const o of (orders || [])) for(const s of (o.blankShipments || [])){
-    if(!byId[s.id]) byId[s.id] = { id: s.id, carrier: s.carrier || "", trackingNumber: s.trackingNumber || "",
-      shippedAt: (s.shippedAt || "").slice(0, 10), status: s.status || "", itemIds: (s.itemIds || []).map(Number) };
+    if(byId[s.id]){
+      const b = byId[s.id];
+      for(const k of ["itemIds", "partItemIds"]) b[k] = [...new Set([...b[k], ...(s[k] || []).map(Number)])];
+      b.linesUnknown = b.linesUnknown || !!s.linesUnknown; if(!b.supplierNamed.length) b.supplierNamed = s.supplierNamed || [];
+    }
+    else byId[s.id] = { id: s.id, carrier: s.carrier || "", trackingNumber: s.trackingNumber || "",
+      shippedAt: (s.shippedAt || "").slice(0, 10), status: s.status || "", itemIds: (s.itemIds || []).map(Number), linesUnknown: !!s.linesUnknown, supplierNamed: s.supplierNamed || [], partItemIds: (s.partItemIds || []).map(Number) };
   }
   return Object.values(byId);
 }
@@ -1480,8 +1485,11 @@ function showBlankShippedModal(title, orders){
       const checkedSet = ship ? new Set(ship.itemIds.map(Number)) : null;
       const checkAll = !ship;  // a brand-new block defaults to all items ticked
       const statusLine = ship && ship.status ? `<div style="font-size:11px;color:#555;margin-bottom:4px;">Carrier status: ${escapeHtml(blankStatusLabel_(ship.status))}</div>` : "";
+      const partLine = ship && (ship.linesUnknown || ship.supplierNamed.length) ? (ship.supplierNamed.length ? "The supplier named " + ship.supplierNamed.join(", ") + ", which none of the order lines match." : "The supplier didn't say which lines are in this shipment.") + " Tick them once you know, or press Remove if none of these are in it."
+        : ship && ship.partItemIds.length ? "Only some of the pieces of " + (ship.partItemIds.length === 1 ? "one line are" : ship.partItemIds.length + " lines are") + " in it so far, so " + (ship.partItemIds.length === 1 ? "it isn't" : "they aren't") + " marked shipped yet." : "";
       return `<div class="bsBlock" data-bi="${idx}"${ship ? ` data-ship-id="${ship.id}"` : ""} style="border:1px solid #e5e7eb;border-radius:6px;padding:10px;margin-bottom:10px;">
-        ${statusLine}
+        ${statusLine}${partLine ? `<div class="bsPart" style="font-size:12px;color:#92400e;margin-bottom:4px;">${escapeHtml(partLine)}</div>` : ""}
+        ${(ship ? items.filter(it => ship.partItemIds.includes(Number(it.itemId))) : []).map(it => `<label style="font-size:12px;font-weight:400;display:flex;gap:4px;align-items:center;margin-bottom:4px;"><input type="checkbox" class="bsWhole" data-item="${it.itemId}"> All pieces of ${escapeHtml(it.label)} are on their way: mark it shipped</label>`).join("")}
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:6px;">
           <label style="font-size:12px;font-weight:600;">Carrier<br><select class="bsCarrier" style="${inp}">${carrierOpts}</select></label>
           <label style="font-size:12px;font-weight:600;">Tracking #<br><input class="bsTrack" maxlength="100" value="${ship ? escapeHtml(ship.trackingNumber) : ""}" style="${inp}width:180px;"></label>
@@ -1507,6 +1515,9 @@ function showBlankShippedModal(title, orders){
     // Pre-fill one block per existing shipment; if there are none, start with one empty block.
     for(const s of existing) blocks.insertAdjacentHTML("beforeend", blockHtml(n++, s));
     if(!existing.length) blocks.insertAdjacentHTML("beforeend", blockHtml(n++, null));
+    // One left as it was isn't sent: saving another shipment doesn't touch it.
+    const said = (b) => JSON.stringify([".bsCarrier", ".bsTrack", ".bsDate"].map(q => b.querySelector(q).value.trim()).concat([...b.querySelectorAll(".bsItem:checked, .bsWhole:checked")].map(c => c.className + c.dataset.item)));
+    const asLoaded = new Map([...ov.querySelectorAll(".bsBlock[data-ship-id]")].map(b => [b, said(b)]));
     ov.querySelector("#bsAdd").onclick = () => blocks.insertAdjacentHTML("beforeend", blockHtml(n++, null));
     blocks.addEventListener("click", e => {
       if(!e.target.classList.contains("bsRm")) return;
@@ -1526,11 +1537,14 @@ function showBlankShippedModal(title, orders){
         const track = b.querySelector(".bsTrack").value.trim();
         const checked = [...b.querySelectorAll(".bsItem:checked")];
         if(!sid && !track && !checked.length) continue;   // untouched new block
-        if(!checked.length){ err.textContent = "Tick at least one line item for each tracking number."; return; }
+        if(sid && asLoaded.get(b) === said(b)) continue;
+        if(!checked.length){ err.textContent = sid ? "Tick at least one line item in " + (track || "this shipment") + ", or press Remove to take it off " + (orders.length === 1 ? "this order." : "these orders.") : "Tick at least one line item for each tracking number."; return; }
         const rec = { carrier: b.querySelector(".bsCarrier").value, trackingNumber: track, shippedAt: b.querySelector(".bsDate").value,
-          itemIds: checked.map(c => Number(c.dataset.item)), items: checked.map(c => ({ orderId: c.dataset.order, itemId: Number(c.dataset.item) })) };
+          itemIds: checked.map(c => Number(c.dataset.item)), items: checked.map(c => ({ orderId: c.dataset.order, itemId: Number(c.dataset.item) })),
+          wholeItemIds: [...b.querySelectorAll(".bsWhole:checked")].map(c => Number(c.dataset.item)) };
         if(sid) update.push({ id: Number(sid), ...rec }); else add.push(rec);
       }
+      if(!add.length && !update.length && !removedIds.length && existing.length) return finish(null);   // nothing changed
       if(!add.length && !update.length && !removedIds.length){ err.textContent = "Add a tracking number and tick the items it covers."; return; }
       finish({ add, update, remove: removedIds });
     };
@@ -1548,14 +1562,17 @@ async function blankShippedFlow_(orgId, orders){
   if(!adminKey) return;
   const post = (payload) => fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({ key: adminKey, org: orgId, ...payload }) }).then(r => r.json().then(d => ({ r, d })));
+  // The orders in the window: a shipment's lines on any other order stay as they are.
+  const orderIds = orders.map(o => o.orderId), stillOn = new Set();
   try{
     for(const id of (res.remove || [])){
-      const { r, d } = await post({ action: "deleteBlankShipment", id });
+      const { r, d } = await post({ action: "deleteBlankShipment", id, orderIds });
       if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't remove a shipment: " + ((d && d.message) || "error"), true); return; }
+      for(const o of d.stillOn || []) stillOn.add(o);
     }
     for(const s of (res.update || [])){
       const { r, d } = await post({ action: "updateBlankShipment", id: s.id, orderId: (s.items[0] && s.items[0].orderId) || "",
-        carrier: s.carrier, trackingNumber: s.trackingNumber, shippedAt: s.shippedAt, itemIds: s.itemIds });
+        carrier: s.carrier, trackingNumber: s.trackingNumber, shippedAt: s.shippedAt, itemIds: s.itemIds, wholeItemIds: s.wholeItemIds, orderIds });
       if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't update a shipment: " + ((d && d.message) || "error"), true); return; }
     }
     for(const s of (res.add || [])){
@@ -1564,7 +1581,7 @@ async function blankShippedFlow_(orgId, orders){
       if(!r.ok || d.status === "error"){ adminSessionEnded_(d); showToast("Couldn't save a shipment: " + ((d && d.message) || "error"), true); return; }
     }
     const changed = (res.add || []).length + (res.update || []).length + (res.remove || []).length;
-    showToast("Blank shipment" + (changed === 1 ? "" : "s") + " saved.");
+    showToast("Blank shipment" + (changed === 1 ? "" : "s") + " saved." + (stillOn.size ? " Removed here; still on " + [...stillOn].slice(0, 5).join(", ") + "." : ""));
     // Only the orders in the window (and any a shipment's lines belong to) are drawn again.
     const ids = orders.map(o => o.orderId).concat([...(res.add || []), ...(res.update || [])].flatMap(s => (s.items || []).map(x => x.orderId)));
     refreshOrderRows_(orgId, ids);
@@ -22461,6 +22478,13 @@ function pdfItemsToText_(items){
   return out.join("\n");
 }
 
+// "" or a warning: the PDF counts or prices something by the dozen or the case.
+function pdfUnitWarning_(items){
+  const t = (items || []).map(i => String(i.str || "").trim()).join(" ");
+  const m = t.match(/\b(dzn?|doz|dozens?|(?:per|by the|price\s*\/) ?(?:case|cs|box|pack))\b/i);
+  return m ? `This PDF says "${m[0]}": quantities and prices here are taken as single pieces. Check that they are, and change them on the next screen if not.` : "";
+}
+
 // Why the layout reader's answer can't be trusted ("" when it can): nothing found, a line
 // with no price or total, or the lines not adding up to the subtotal the PDF prints. Any of
 // these sends the import to the AI reader.
@@ -22554,7 +22578,9 @@ async function showPdfImportModal_(file, onDone){
   };
   // The desktop version has no Workers AI (it's Cloudflare's, online): the layout reader's answer
   // only, with why it may be wrong, and no Read with AI button.
-  const showParsed = (parsed) => showPdfImportPreview_(body, parsed, { file, blanks, close, cancel: dismiss, onDone, showError, readWithAi: adminDesktop_() ? null : readWithAi });
+  // Quantities and prices are taken to be pieces: a PDF that counts by the dozen or the case is said to need a look.
+  const byDozen = pdfUnitWarning_(items);
+  const showParsed = (parsed) => showPdfImportPreview_(body, byDozen ? { ...parsed, warnings: [...(parsed.warnings || []), byDozen] } : parsed, { file, blanks, close, cancel: dismiss, onDone, showError, readWithAi: adminDesktop_() ? null : readWithAi });
   const layout = parseVendorOrderPdf_(items);
   const problem = pdfParseProblem_(layout, items);
   if (problem && adminDesktop_()) {
@@ -22574,7 +22600,7 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, cancel, onDo
   const inp = "font-size:13px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;";
   const fmt = adminMoney_;
   const rowsHtml = matched.map((g, i) => {
-    const sizesText = g.lines.map(l => `${escapeHtml(l.size || "—")} × ${l.qty} (${fmt(l.lineTotal)})`).join(", ");
+    const sizesText = g.lines.map(l => `${escapeHtml(l.size || "—")} × ${l.qty} (${Number(l.lineTotal) > 0 ? fmt(l.lineTotal) : "no price read"})`).join(", ");
     return `<tr data-pi-row="${i}">
       <td style="padding:5px 6px;"><input type="checkbox" class="pi-on" data-i="${i}" checked></td>
       <td style="padding:5px 6px;">${escapeHtml(g.description)}<div style="color:#777;">${escapeHtml(g.color)}</div></td>
@@ -22674,6 +22700,18 @@ function pdfLinePlace_(blank, color, size){
 // `prefill` (optional, from showPdfImportModal_): { groups, vendor, vendorRef,
 // extraCost, receivedAt, receiptFile } — pre-fills the form below from a parsed PDF;
 // the admin still sees and can edit every field before Save writes anything.
+// Sends a receive (or an undone void). When the server says that invoice or supplier order is in the books already, asks
+// whether this is another delivery, and only then sends the same request again (the same requestId: still one Save).
+async function receiveOnce_(body, send = adminApi_){
+  try { return await send(body); }
+  catch (e) {
+    if (e.code !== "alreadyReceived") throw e;
+    const again = await confirmModal_({ title: "Already received", text: e.message, confirmLabel: "It's another delivery", cancelLabel: "Don't record it", danger: true });
+    if (!again.ok) throw new Error("Nothing was recorded. " + e.message);
+    return send({ ...body, receiveAgain: true });
+  }
+}
+
 async function showReceiveOrderModal(onDone, prefill){
   let blanks = [], cats = [];
   try { blanks = (await mnApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; }
@@ -22724,6 +22762,7 @@ async function showReceiveOrderModal(onDone, prefill){
     const err = ov.querySelector("#roError"), paid = ov.querySelector("#roPaidFrom").value;
     if (!paid && books) { err.textContent = "Choose what it was paid from."; return; }
     const body = { action: "receiveBlankOrder", requestId, receivedAt: ov.querySelector("#roDate").value, ...form.collect(),
+      ...(prefill && prefill.supplierOrderId ? { supplierOrderId: prefill.supplierOrderId } : {}),
       ...(paid === "personal" ? { paidPersonally: true } : paid ? { accountId: Number(paid) } : {}),
       ...(totalEl.value !== "" ? { orderTotal: parseFloat(totalEl.value) || 0 } : {}) };
     if (body.groups.some(g => !g.blankId)) { err.textContent = "Choose a blank for every box with quantities."; return; }
@@ -22731,7 +22770,7 @@ async function showReceiveOrderModal(onDone, prefill){
     try {
       const receiptFile = ov.querySelector("#roReceipt").files[0];
       if (receiptFile) { save.textContent = "Uploading receipt…"; const r = await uploadReceipt_(receiptFile); body.receiptKey = r.key; body.receiptName = r.name; }
-      const r = await mnApi_(body);
+      const r = await receiveOnce_(body);
       close(); showToast(`Order recorded — ${adminMoney_(Number(r.total))}.`, false); onDone && onDone();
       if (r.belowTarget && r.belowTarget.length) setTimeout(() => belowTargetToast_(r.belowTarget, "With the new average costs, "), 2000);
     } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = "Record order"; }
@@ -22795,16 +22834,13 @@ async function showBlankHistoryModal(blank, onDone){
   window.restoreBlankMovement_ = async (idStr) => {
     if (!await askConfirm_("Undo this void?\n\nThe entry will count toward stock and cost again, exactly as if it had never been voided.")) return;
     try {
-      const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({ action: "restoreInventoryMovement", key: adminKey, movementId: Number(idStr) }) });
-      const d = await r.json();
-      if (!r.ok || d.status === "error") { showToast("Couldn't undo the void: " + ((d && d.message) || "Unknown"), true); return; }
+      const d = await receiveOnce_({ action: "restoreInventoryMovement", movementId: Number(idStr) });
       window._blanksCache = d.blanks || window._blanksCache;
       stockCountMoved_("blanks", [blank.id, d.color || "", d.size || ""].join("|"), d.stockDelta);
       showToast("Entry restored." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage);
       await load();
       if (onDone) onDone();
-    } catch (e) { showToast("Network error.", true); }
+    } catch (e) { showToast("Couldn't undo the void: " + e.message, true); }
   };
   await load();
 }
@@ -23733,12 +23769,22 @@ function supplierNotOrderableHtml_(block, ctx){
   return `<div class="bto-not-orderable" style="font-size:12px;color:#92400e;margin-bottom:4px;">Can't be ordered from here, order by hand: ${parts.join(" ")}</div>`;
 }
 const SUPPLIER_ORDER_STATUS_ = { sending: "Sending…", placed: "Placed", failed: "Refused", unknown: "No clear answer — check the supplier's site" };
+// How much of a supplier order the supplier says is on its way (lines[].shipped = {tracking number: pieces}, as
+// recordSupplierShipments keeps them), line by line until all of it is. "" when it named no lines.
+function supplierOrderShippedHtml_(o){
+  const lines = (o.lines || []).map(l => ({ l, qty: Number(l.qty) || 0, on: Object.values(l.shipped || {}).reduce((n, q) => n + (Number(q) || 0), 0) }));
+  if (!lines.some(x => x.on)) return "";
+  const all = lines.reduce((n, x) => n + x.qty, 0), on = lines.reduce((n, x) => n + Math.min(x.qty, x.on), 0);
+  if (on >= all) return `<div style="color:var(--ink-soft);">All ${all} pieces shipped</div>`;
+  const left = lines.filter(x => x.on < x.qty).map(x => `${[x.l.style || x.l.blank, x.l.color, x.l.size].filter(Boolean).join(" ")}: ${x.on} of ${x.qty}`);
+  return `<div class="so-part" style="color:#b45309;" title="${escapeHtml(left.join("\n"))}">${on} of ${all} pieces shipped. Still to come: ${escapeHtml(left.slice(0, 3).join("; "))}${left.length > 3 ? ` and ${left.length - 3} more` : ""}</div>`;
+}
 // The "Orders placed with suppliers" list under Blanks to order.
 function supplierOrdersHtml_(orders){
   const td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
   const rows = (orders || []).map(o => {
     const pieces = (o.lines || []).reduce((n, l) => n + (Number(l.qty) || 0), 0);
-    const ships = (o.shipments || []).map(s => `${escapeHtml(s.carrier)} ${escapeHtml(s.trackingNumber)}${s.deliveredAt ? " · delivered" : s.status ? " · " + escapeHtml(s.status.toLowerCase().replace(/_/g, " ")) : ""}`).join("<br>");
+    const ships = (o.shipments || []).map(s => `${escapeHtml(s.carrier)} ${escapeHtml(s.trackingNumber)}${s.deliveredAt ? " · delivered" : s.status ? " · " + escapeHtml(s.status.toLowerCase().replace(/_/g, " ")) : ""}${blankPartText_(s) ? ` · <span style="color:#b45309;">${escapeHtml(blankPartText_(s))}</span>` : ""}`).join("<br>") + supplierOrderShippedHtml_(o);
     const color = o.cancelledAt ? "#555" : o.status === "placed" ? "#166534" : o.status === "sending" ? "#555" : "#b03a2e";
     const statusText = o.cancelledAt ? `Cancelled at the supplier ${adminDate_(o.cancelledAt)}` : (SUPPLIER_ORDER_STATUS_[o.status] || o.status);
     return `<tr class="so-row" data-id="${o.id}">
@@ -23773,9 +23819,9 @@ function supplierOrderReceivePrefill_(o){
   const groups = new Map();
   for (const l of o.lines || []) {
     if (!groups.has(l.blankId)) groups.set(l.blankId, { blankId: l.blankId, lines: [] });
-    groups.get(l.blankId).lines.push({ color: l.color || "", size: l.size || "", qty: Number(l.qty) || 0, total: Math.round((Number(l.unitCents) || 0) * (Number(l.qty) || 0)) / 100 });
+    groups.get(l.blankId).lines.push({ color: l.color || "", size: l.size || "", qty: Number(l.qty) || 0, total: Number(l.unitCents) > 0 ? Math.round(Number(l.unitCents) * (Number(l.qty) || 0)) / 100 : null });   // no price on file: typed from the invoice
   }
-  return { groups: [...groups.values()], vendor: o.vendor || "", vendorRef: o.poNumber || "", receivedAt: localToday_() };
+  return { groups: [...groups.values()], vendor: o.vendor || "", vendorRef: o.poNumber || "", supplierOrderId: o.id, receivedAt: localToday_() };
 }
 function wireSupplierOrders_(root, ctx, reload){
   if (!ctx) return;
@@ -23797,7 +23843,7 @@ function wireSupplierOrders_(root, ctx, reload){
   root.querySelectorAll(".so-cancel").forEach(b => b.onclick = async () => {
     const o = find(b.dataset.id);
     if (!o) return;
-    const ans = await confirmModal_({ title: `Mark order ${o.poNumber} as cancelled?`, text: `This doesn't contact ${o.vendor} — cancel it with them first. The order lines it was for (those not shipped or received yet) lose its PO number and go back on Blanks to order.`,
+    const ans = await confirmModal_({ title: `Mark order ${o.poNumber} as cancelled?`, text: `This doesn't contact ${o.vendor} — cancel it with them first. The order lines it was for (those not shipped or received yet) lose its PO number and go back on Blanks to order.${(o.shipments || []).some(blankPartText_) || (o.lines || []).some(l => Object.keys(l.shipped || {}).length) ? " Part of this order is already on its way, so take those pieces off before you order again." : ""}`,
       reason: "optional", reasonLabel: "Why (optional)", confirmLabel: "Mark cancelled", cancelLabel: "Keep it", danger: true });
     if (!ans.ok) return;
     const note = ans.reason;
@@ -25177,7 +25223,7 @@ function blankOrderForm_(el, opts){
   const collect = () => ({
     groups: [...el.querySelectorAll(".rcc-group")].map(g => ({ blankId: Number(g.querySelector(".rcc-blank").value) || 0,
       lines: [...g.querySelectorAll(".rcc-qty")].map(q => ({ color: q.dataset.color || "", size: q.dataset.size, qty: parseInt(q.value, 10) || 0,
-        total: parseFloat(g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value) || 0 })).filter(x => x.qty > 0) })).filter(g => g.lines.length),
+        total: g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value === "" ? null : parseFloat(g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value) || 0 })).filter(x => x.qty > 0) })).filter(g => g.lines.length),
     rdAmount: parseFloat(el.querySelector("#rccRd").value) || 0,
     rdCategoryId: Number(el.querySelector("#rccRdCat").value) || 0,
     personalAmount: parseFloat(el.querySelector("#rccPers").value) || 0,
@@ -25188,10 +25234,12 @@ function blankOrderForm_(el, opts){
   const groupsEl = el.querySelector("#rccGroups");
   const $ = (x) => adminMoney_(x / 100);
   // One box per blank type on the invoice: its sizes, qty and total cost.
-  const groupStats = () => [...groupsEl.querySelectorAll(".rcc-group")].map(g => {
+  let unpriced = [];   // sizes with a quantity and no cost: never taken as free
+  const groupStats = () => (unpriced = []) && [...groupsEl.querySelectorAll(".rcc-group")].map(g => {
     const b = blanks.find(x => String(x.id) === g.querySelector(".rcc-blank").value);
     let cents = 0, qty = 0;
     g.querySelectorAll(".rcc-qty").forEach(q => { const n = parseInt(q.value, 10) || 0;
+      if (n > 0 && g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value === "") unpriced.push([q.dataset.color, q.dataset.size].filter(Boolean).join(" ") || "each size");
       if (n > 0) { qty += n; cents += Math.round((parseFloat(g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value) || 0) * 100); } });
     return { name: b ? blankName(b) : "Blank", cents, qty };
   });
@@ -25200,12 +25248,13 @@ function blankOrderForm_(el, opts){
     const c = (id) => Math.max(0, Math.round((parseFloat(el.querySelector(id).value) || 0) * 100));
     const extraC = c("#rccShip"), rdC = c("#rccRd"), persC = c("#rccPers");
     const all = cents + rdC + persC + extraC, target = opts.target(), some = gs.length > 0 || rdC > 0 || persC > 0;
-    const ok = some && (target == null || all === target);
+    const ok = some && !unpriced.length && (target == null || all === target);
     // Same split the server makes (spreadCents in db.js): by value, whole cents.
     const w = cents || rdC || persC ? [...gs.map(g => g.cents), rdC, persC] : [...gs.map(g => g.qty), 0, 0];
     const al = spreadCents_(w, extraC), n = gs.length;
     const mixed = rdC > 0 || persC > 0;
     el.querySelector("#rccTotal").innerHTML = `${mixed ? `Inventory ${$(cents)}${rdC ? ` + R&amp;D ${$(rdC)}` : ""}${persC ? ` + personal ${$(persC)}` : ""}` : `Blanks ${$(cents)}`}${extraC ? ` + shipping &amp; other ${$(extraC)}` : ""} = <span style="color:${ok ? "#15803d" : "#b03a2e"};">${$(all)}</span>${target == null ? "" : ` of ${$(target)}`}${ok && target != null ? " ✓" : ""}` +
+      (unpriced.length ? `<div class="rcc-unpriced" style="font-weight:400;font-size:12px;color:#b03a2e;">Enter what ${escapeHtml(unpriced.slice(0, 5).join(", "))}${unpriced.length > 5 ? ` and ${unpriced.length - 5} more` : ""} cost. Type 0 if it was free.</div>` : "") +
       (mixed || n > 1 ? `<div style="font-weight:400;font-size:12px;color:#555;">Records: ${[...gs.map((g, i) => `${escapeHtml(g.name)} ${$(g.cents + al[i])}`), rdC ? `R&amp;D expense ${$(rdC + al[n])}` : "", persC ? `owner draw ${$(persC + al[n + 1])}` : ""].filter(Boolean).join(" · ")}${extraC ? " (shipping spread by value)" : ""}</div>` : "");
     opts.onChange(ok);
   };
@@ -25229,7 +25278,7 @@ function blankOrderForm_(el, opts){
       g.querySelector(".rcc-sizes").innerHTML = b ? `<table style="border-collapse:collapse;font-size:13px;margin-top:6px;">
         <tr style="text-align:left;"><th style="padding:3px 6px;">Color / size</th><th style="padding:3px 6px;">Qty</th><th style="padding:3px 6px;">Total cost</th><th style="padding:3px 6px;">Each</th></tr>
         ${(b.sizes || []).map((z, i) => `<tr><td style="padding:3px 6px;">${z.color ? escapeHtml(z.color) + " · " : ""}${escapeHtml(z.size || "—")}</td>
-          <td style="padding:3px 6px;"><input type="number" min="0" step="1" class="rcc-qty" data-i="${i}" data-color="${escapeHtml(z.color || "")}" data-size="${escapeHtml(z.size || "")}" data-avg="${Number(z.vendorPrice != null ? z.vendorPrice : (z.purchasePrice || 0))}" placeholder="0" style="${inp}width:64px;"></td>
+          <td style="padding:3px 6px;"><input type="number" min="0" step="1" class="rcc-qty" data-i="${i}" data-color="${escapeHtml(z.color || "")}" data-size="${escapeHtml(z.size || "")}" data-avg="${Number(z.vendorPrice || z.purchasePrice) || ""}" placeholder="0" style="${inp}width:64px;"></td>
           <td style="padding:3px 6px;">$<input type="number" min="0" step="0.01" class="rcc-cost" data-i="${i}" placeholder="0.00" style="${inp}width:86px;"></td>
           <td style="padding:3px 6px;font-size:12px;color:#666;" class="rcc-each" data-i="${i}"></td></tr>`).join("")}</table>` : "";
       if (b && b.vendor && !el.querySelector("#rccVendor").value) setVendorPick_(el.querySelector("#rccVendor"), b.vendor);
@@ -25241,7 +25290,7 @@ function blankOrderForm_(el, opts){
       // average cost, until the total is edited by hand; "Each" shows the per-blank cost.
       g.querySelectorAll(".rcc-qty").forEach(q => q.addEventListener("input", () => {
         const c = g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`);
-        if (!c.dataset.touched) c.value = (parseInt(q.value, 10) || 0) > 0 ? ((parseInt(q.value, 10) || 0) * Number(q.dataset.avg)).toFixed(2) : "";
+        if (!c.dataset.touched) c.value = (parseInt(q.value, 10) || 0) > 0 && q.dataset.avg ? ((parseInt(q.value, 10) || 0) * Number(q.dataset.avg)).toFixed(2) : "";
         each(q.dataset.i); total();
       }));
       g.querySelectorAll(".rcc-cost").forEach(c => c.addEventListener("input", () => { c.dataset.touched = "1"; each(c.dataset.i); total(); }));
@@ -25258,7 +25307,9 @@ function blankOrderForm_(el, opts){
           // An invoice can list one color and size on two lines (two warehouses, a back order): they add up.
           input.value = (parseInt(input.value, 10) || 0) + (Number(line.qty) || 0);
           const cost = g.querySelector(`.rcc-cost[data-i="${input.dataset.i}"]`);
-          cost.value = ((cost.dataset.touched ? parseFloat(cost.value) || 0 : 0) + (Number(line.total) || 0)).toFixed(2); cost.dataset.touched = "1";
+          // One with no price leaves the cost empty, to be typed in.
+          if (!(Number(line.total) > 0)) cost.dataset.none = "1";
+          cost.value = cost.dataset.none ? "" : ((cost.dataset.touched ? parseFloat(cost.value) || 0 : 0) + Number(line.total)).toFixed(2); cost.dataset.touched = "1";
           each(input.dataset.i);
         });
       }
@@ -25502,7 +25553,7 @@ async function rcCreateModal_(d, line, act){
     if (k === "blanks") { if (!blankForm) return; Object.assign(body, blankForm.collect()); }
     if (k === "expense_refund") { if (!refundForm) return; Object.assign(body, refundForm.collect()); if (!body.categoryId) return; }
     if (k === "deposit") { if (!venmoForm) return; Object.assign(body, venmoForm.collect()); if (!body.allocations.length) return; }
-    await rcSend_(ov.querySelector("#rccOk"), errEl, () => act(body, true), close);
+    await rcSend_(ov.querySelector("#rccOk"), errEl, () => receiveOnce_(body, (b) => act(b, true)), close);
   };
 }
 
@@ -28982,6 +29033,9 @@ const VENDOR_COLS_ = {
   weightOz: ["weightoz", "unitweightoz", "ounces"],
   category: ["categoryname", "category", "basecategory"],
   hex:     ["colorhex", "hex", "color1"],
+  // What a price is for (a dozen, a case), and how many pieces a case is.
+  unit:    ["priceuom", "uom", "unitofmeasure", "priceunit", "sellingunit", "sellunit", "unit"],
+  caseQty: ["piecespercase", "unitspercase", "caseqty", "casequantity", "casepack", "casesize"],
   styleId: ["styleid"],
   front:   ["colorfrontimage", "frontmodelimageurl", "frontmodelimage", "colorproductimage", "frontimage", "imagefront"],
   back:    ["colorbackimage", "backmodelimageurl", "backmodelimage", "backimage", "imageback"],
@@ -29000,6 +29054,33 @@ const VENDOR_PRICE_FIRST_ = { sanmar: ["caseprice"] };
 const VENDOR_IMAGE_BASE_ = { ss: "https://www.ssactivewear.com/" };
 const vendorKind_ = (vendor) => /sanmar/i.test(vendor || "") ? "sanmar" : /s&s|s\s*&\s*s|activewear/i.test(vendor || "") ? "ss" : "";
 
+// How many pieces a price's unit is ("EA" 1, "DZ" 12, "case of 72" 72), or 0 when that isn't certain (a case, a box or a pack
+// of nobody knows how many): then the price can't be taken for one piece's. No unit = one piece. The same function is in
+// db.js, promostandards.js and admin.js (db.js has no imports, admin.js can't have any); test632 holds them to one text.
+function vendorUnitPieces_(unit) {
+  const u = String(unit == null ? "" : unit).toLowerCase().replace(/[.\s_-]+/g, " ").trim();
+  if (!u || /^(ea|each|pc|pcs|pce|pieces?|un|units?|items?|garments?|1)$/.test(u)) return 1;
+  if (/^(dz|dzn|doz|dozens?)$/.test(u)) return 12;
+  if (/^(th|thousand)$/.test(u)) return 1000;
+  const m = u.match(/^(?:case|cs|ca|box|bx|pack|pk|carton|ctn|bag)s? ?(?:\/|of|x)? ?(\d{1,4})$/) || u.match(/^(\d{1,4}) ?(?:\/|per|x|pcs?|pieces?|ea|ct)? ?\/? ?(?:case|cs|ca|box|bx|pack|pk|carton|ctn|bag)$/);
+  return m ? Number(m[1]) : 0;
+}
+// A price in a vendor's file for one piece: { price } or { why } (no price can be taken from it). Its unit is the file's unit
+// column, or written with it ("35.00/dz"); `count` is the file's pieces-per-case column, for a price per case. `forPrice`: the unit
+// column says it is the price's. `unit`: what the file said, to show beside the price.
+function vendorFilePrice_(v, unit, count, forPrice){
+  const text = String(v == null ? "" : v).replace(/\bus[d$]|usd\b/gi, "").replace(/\$/g, "").trim();
+  if (!text) return { why: "the file gives no price" };
+  const m = text.match(/^(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+|\d+\.)\s*(?:\/|per\b)?\s*([a-z].*)?$/i);
+  if (!m) return { why: `the price in the file, "${text.slice(0, 30)}", can't be read` };
+  const u = (m[2] || unit || "").trim(), n = Number(m[1].replace(/,/g, "")), known = vendorUnitPieces_(u);
+  // A unit column can also say how the item is sold: a case there isn't sure to be what the price is for, so the price stays as written.
+  if (n > 0 && !m[2] && !forPrice && known !== 1 && !((known === 12 || known === 1000) && /^[dt]/i.test(u))) return { price: n, unit: `the file's unit is ${u.slice(0, 30)}; taken as the price of one piece`, asWritten: true };
+  const per = known || (/^(cs|ca|cases?|ctn|cartons?)$/i.test(u) && Number.isInteger(Number(count)) && Number(count) > 0 ? Number(count) : 0);
+  if (!(n > 0)) return { why: "the file gives no price" };
+  if (!per) return { why: `priced per ${u.slice(0, 30)}, and how many pieces that is isn't given` };
+  return { price: Math.round(n / per * 10000) / 10000, ...(per > 1 ? { unit: `$${n.toFixed(2)} per ${u.slice(0, 30)} in the file, divided by ${per}` } : {}) };
+}
 function guessVendorOfFile_(headers, fileName){
   const h = headers.map(x => String(x).toLowerCase().replace(/[^a-z0-9]/g, ""));
   if (h.some(x => /sanmar/.test(x)) || /sanmar/i.test(fileName || "")) return "SanMar";
@@ -29046,6 +29127,13 @@ function vendorAccumulator_(headers, vendor, opts){
     const url = /^https?:\/\//i.test(s) ? s : (base && /\.(jpe?g|png|gif|webp)$/i.test(s) ? base + s.replace(/^\/+/, "") : "");
     return { url, type, fileName: s.split(/[?#]/)[0].split(/[\\/]/).pop() };
   };
+  // A column just called "unit" can be about something else: it counts only where it names one we know.
+  const unitOf = (r) => { const u = c.unit ? String(r[c.unit] == null ? "" : r[c.unit]).trim() : ""; return key(c.unit) === "unit" && !vendorUnitPieces_(u) && !/^(cs|ca|cases?|ctn|cartons?|bx|box(es)?|pk|packs?|pr|pairs?|sets?|kits?)$/i.test(u) ? "" : u; };
+  const priceOf = (r, h) => vendorFilePrice_(r[h], unitOf(r), c.caseQty ? String(r[c.caseQty] || "").trim() : "", /^price(uom|unit)$/.test(key(c.unit)));
+  const take = (p, k, size, x) => {
+    if (x.price != null && x.unit) { p.priceUnits = p.priceUnits || {}; (p.priceUnits[k] = p.priceUnits[k] || {})[size] = x.unit; }
+    else if (x.price != null && p.priceUnits && p.priceUnits[k]) delete p.priceUnits[k][size];
+    const at = x.price != null ? "prices" : "noPrice"; p[at] = p[at] || {}; (p[at][k] = p[at][k] || {})[size] = x.price != null ? x.price : x.why; };
   const money = (v) => { const n = parseFloat(String(v == null ? "" : v).replace(/[$,\s]/g, "")); return Number.isFinite(n) && n >= 0 ? n : null; };
   const stripHtml = (html) => String(html || "").replace(/<li[^>]*>/gi, "\n• ").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").replace(/&quot;/g, "\"").replace(/&#?\w+;/g, " ").trim();
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -29092,15 +29180,16 @@ function vendorAccumulator_(headers, vendor, opts){
     }
     const priceKey = color || "*";
     if (costCols.length) {
-      for (const h of costCols) { const v = money(r[h]); if (v != null && String(r[h]).trim() !== "") (p.prices[priceKey] = p.prices[priceKey] || {})[h.slice(5).trim().toUpperCase()] = v; }
+      for (const h of costCols) if (String(r[h] == null ? "" : r[h]).trim() !== "") take(p, priceKey, h.slice(5).trim().toUpperCase(), priceOf(r, h));   // (empty: the style doesn't come in it)
     } else {
       const size = c.size ? String(r[c.size] || "").trim().toUpperCase() : "OSFA";
-      const v = money(r[c.price]);
-      if (size && v != null) {
-        (p.prices[priceKey] = p.prices[priceKey] || {})[size] = v;
+      if (size) {
+        const got = priceOf(r, c.price);
+        take(p, priceKey, size, got);
         if (!p.sizes.includes(size)) { p.sizes.push(size); p._order[size] = c.sizeOrder ? String(r[c.sizeOrder] || "") : ""; }
         // MAP for this color + size: a real amount, or null for "no MAP" (blank, or S&S's $0.01 placeholder).
-        if (c.map) { const m = money(r[c.map]); p.maps = p.maps || {}; (p.maps[priceKey] = p.maps[priceKey] || {})[size] = m != null && m > 0.01 ? m : null; }
+        // (Not from a row priced by the dozen or the case: whether its MAP is too isn't said.)
+        if (c.map && (got.asWritten || vendorUnitPieces_(unitOf(r)) === 1)) { const m = money(r[c.map]); p.maps = p.maps || {}; (p.maps[priceKey] = p.maps[priceKey] || {})[size] = m != null && m > 0.01 ? m : null; }
         // Weight in ounces for this color + size.
         const w = c.weightOz ? Number(String(r[c.weightOz] || "").trim()) : c.weightLb ? Number(String(r[c.weightLb] || "").trim()) * 16 : NaN;
         if (Number.isFinite(w) && w > 0 && w < 1000) { p.weights = p.weights || {}; (p.weights[priceKey] = p.weights[priceKey] || {})[size] = Math.round(w * 100) / 100; }
@@ -29491,8 +29580,9 @@ async function showVendorBlankReview_(products, opts){
   // Always matched, even with no folder: then every vendor image is "missing" and can be downloaded from the vendor.
   useFolder(opts.files || []);
   const money = (v) => adminMoneyOr_(v);
-  const priceLine = (c) => c.prices.map(z => z.change ? `<span title="was ${money(z.current)}">${escapeHtml(z.size)} <s style="color:var(--ink-soft);">${money(z.current)}</s> <b>${money(z.price)}</b></span>`
-    : `<span style="color:${z.onBlank || !c.onBlank ? "#555" : "#15803d"};">${escapeHtml(z.size)} ${money(z.price)}${c.onBlank && !z.onBlank ? " (new size)" : ""}</span>`).join(" · ");
+  const priceLine = (c) => c.prices.map(z => z.price == null && z.noPrice ? `<span class="vb-noprice" style="color:#b45309;">${escapeHtml(z.size)} ${z.change ? `<s style="color:var(--ink-soft);">${money(z.current)}</s> ` : ""}<b>no price</b> (${escapeHtml(z.noPrice)}${z.current && !z.change ? `; stays at ${money(z.current)}` : ""})${c.onBlank && !z.onBlank ? " (new size)" : ""}</span>` : z.change ? `<span title="was ${money(z.current)}">${escapeHtml(z.size)} <s style="color:var(--ink-soft);">${money(z.current)}</s> <b>${money(z.price)}</b></span>`
+    : `<span style="color:${z.onBlank || !c.onBlank ? "#555" : "#15803d"};">${escapeHtml(z.size)} ${money(z.price)}${c.onBlank && !z.onBlank ? " (new size)" : ""}</span>`)
+    .map((h, i) => h + (c.prices[i].unit ? ` <span class="vb-unit" style="color:#b45309;">(${escapeHtml(c.prices[i].unit)})</span>` : "")).join(" · ");
   // The vendor's minimum advertised price from the file (migrations/0070), when it gives one — a product's price can't
   // go below it. Changes from what the blank has are marked.
   const mapLine = (c) => {
@@ -29800,7 +29890,8 @@ async function showVendorBlankReview_(products, opts){
     document.removeEventListener("keydown", blockEsc, true);
     const made = results.filter(r => r.created).length, upd = results.length - made;
     const priced = results.reduce((a, r) => a + r.pricesChanged, 0), imgs = results.reduce((a, r) => a + r.imagesAdded, 0), replaced = results.reduce((a, r) => a + (r.imagesReplaced || 0), 0);
-    const summary = `${made ? made + " new blank" + (made === 1 ? "" : "s") : ""}${made && upd ? ", " : ""}${upd ? upd + " updated" : ""} — ${priced} vendor price${priced === 1 ? "" : "s"} set, ${imgs} image${imgs === 1 ? "" : "s"} added${replaced ? ` (replacing ${replaced} old photo${replaced === 1 ? "" : "s"})` : ""}.`;
+    const unpriced = results.reduce((a, r) => a + (r.noPrice || 0), 0);
+    const summary = `${made ? made + " new blank" + (made === 1 ? "" : "s") : ""}${made && upd ? ", " : ""}${upd ? upd + " updated" : ""} — ${priced} vendor price${priced === 1 ? "" : "s"} set, ${unpriced ? `${unpriced} size${unpriced === 1 ? "" : "s"} with no price for one piece left as ${unpriced === 1 ? "it was" : "they were"}, ` : ""}${imgs} image${imgs === 1 ? "" : "s"} added${replaced ? ` (replacing ${replaced} old photo${replaced === 1 ? "" : "s"})` : ""}.`;
     units = total; tick("Done."); markClean();   // saved: ✕ closes without asking
     body.querySelector("#vbWork > div").textContent = "Saved";
     body.querySelector("#vbWork > div:nth-child(2)").textContent = "";
@@ -29967,7 +30058,7 @@ function showBlankCsvImportModal_(file, onDone){
   return showCsvImportModal_({
     title: "Import blanks", file, action: "importBlanks", keyColumn: "style", keyLabel: "Style", onDone, colorRows: true,
     columnsHelp: `One row per vendor style — or one row per style <i>and color</i> with a <b>color</b> column, when colors cost different amounts (a row without a color prices every color). <b>style</b> (required — it's matched against the blank's SKU and supplier, so importing the same file again updates rather than duplicates; the same style from another supplier is a separate blank), <b>name</b>, <b>brand</b>, <b>supplier</b>, <b>category</b> (one of your product categories — Shirts, Hoodies, Caps, Patches…),
-      one <b>cost_&lt;size&gt;</b> column per size (cost_S, cost_M, cost_2XL… leave a size blank if the style doesn't come in it), <b>needle</b>, <b>backing</b>, <b>notes</b>, <b>sale_cost_base</b>, <b>book_price</b>, <b>floor_price</b>,
+      one <b>cost_&lt;size&gt;</b> column per size (cost_S, cost_M, cost_2XL… leave a size blank if the style doesn't come in it; the cost of one piece, unless a <b>uom</b> column says dozen; a 0 is no price), <b>needle</b>, <b>backing</b>, <b>notes</b>, <b>sale_cost_base</b>, <b>book_price</b>, <b>floor_price</b>,
       and <b>colors</b> (or <b>all_colors</b>) separated by | — every color gets every size at that size's cost. No colors column? Pick your products file in this window and each style's colors are read from it.
       Backing and the reference prices are kept in the blank's notes. Stock is never changed: a size that has stock keeps its average cost.`,
     controls: (ctx) => {
@@ -31122,7 +31213,7 @@ async function renderTransfers(app){
     // when restoring a write-off would take stock below zero.
     window.transferRestore_ = async (mid) => {
       if (!await askConfirm_("Undo this void?\n\nThe entry will count toward stock and cost again, exactly as if it had never been voided.")) return;
-      try { const r = await hoopApi_({ action: "restoreTransferMovement", movementId: Number(mid) }); stockCountMoved_("transfers", t.id, r.stockDelta); showToast("Entry restored."); close(); await load(); }
+      try { const r = await receiveOnce_({ action: "restoreTransferMovement", movementId: Number(mid) }); stockCountMoved_("transfers", t.id, r.stockDelta); showToast("Entry restored."); close(); await load(); }
       catch (e) { showToast("Couldn't undo the void: " + e.message, true); } };
   };
   await load();
@@ -31368,7 +31459,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
       const receiptFile = ov.querySelector("#trReceipt") && ov.querySelector("#trReceipt").files[0];
       if (receiptFile) { save.textContent = "Uploading receipt…"; const r = await uploadReceipt_(receiptFile); body.receiptKey = r.key; body.receiptName = r.name; }
       save.textContent = ed ? "Saving…" : "Receiving…";
-      const res = await hoopApi_(body);
+      const res = await receiveOnce_(body);
       close();
       if (ed) {
         const n = res.result && res.result.linesRecosted;
@@ -33533,6 +33624,11 @@ function blankStatusText_(s){
   if(detail && label && detail.toLowerCase() !== label.toLowerCase()) return detail;  // show the specific wording
   return detail || label;
 }
+// What a shipment holds, when that isn't all of its lines (db.js blankShipmentsByOrder_, listSupplierOrders).
+function blankPartText_(s){
+  const named = (s.supplierNamed || []).length ? ` (it named ${s.supplierNamed.join(", ")}, which no line here matches)` : "";
+  return s.linesUnknown || named ? "part shipped, supplier didn't say which" + named : (s.partItemIds || []).length ? "part shipped, the rest to come" : "";
+}
 // One blank shipment as a line: 📦 carrier tracking# — carrier's latest status · when · View history
 // (migrations/0039). Stashes the shipment (with events) so the history modal can look it up by id.
 function blankShipmentLine_(s){
@@ -33545,7 +33641,7 @@ function blankShipmentLine_(s){
     (window._blankShipments = window._blankShipments || {})[s.id] = s;
     if((s.events || []).length) hist = ` <a href="#" data-sid="${Number(s.id)}" data-admin-action="showShipmentHistoryModal_" style="font-size:11px;">View history</a>`;
   }
-  return `<div style="color:${color};">📦 ${escapeHtml(s.carrier || "")} ${u ? `<a href="${u}" target="_blank" rel="noopener">${tn}</a>` : tn}${status ? " — " + escapeHtml(status) : ""}${when}${hist}</div>`;
+  return `<div style="color:${color};">📦 ${escapeHtml(s.carrier || "")} ${u ? `<a href="${u}" target="_blank" rel="noopener">${tn}</a>` : tn}${status ? " — " + escapeHtml(status) : ""}${when}${blankPartText_(s) ? ` <span style="color:#b45309;">· ${escapeHtml(blankPartText_(s))}</span>` : ""}${hist}</div>`;
 }
 // Full per-scan carrier history for one shipment (its events were loaded with the order). Read-only
 // modal; closes on ✕ / Close / Escape only (never a backdrop click — project rule, test46).

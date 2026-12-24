@@ -221,6 +221,20 @@ export function psWeightOz_(weight, uom) {
   return oz > 0 && oz < 1000 ? oz : null;
 }
 
+// How many pieces a price's unit is ("EA" 1, "DZ" 12, "case of 72" 72), or 0 when that isn't certain (a case, a box or a pack
+// of nobody knows how many): then the price can't be taken for one piece's. No unit = one piece. The same function is in
+// db.js, promostandards.js and admin.js (db.js has no imports, admin.js can't have any); test632 holds them to one text.
+export function psUnitPieces_(unit) {
+  const u = String(unit == null ? "" : unit).toLowerCase().replace(/[.\s_-]+/g, " ").trim();
+  if (!u || /^(ea|each|pc|pcs|pce|pieces?|un|units?|items?|garments?|1)$/.test(u)) return 1;
+  if (/^(dz|dzn|doz|dozens?)$/.test(u)) return 12;
+  if (/^(th|thousand)$/.test(u)) return 1000;
+  const m = u.match(/^(?:case|cs|ca|box|bx|pack|pk|carton|ctn|bag)s? ?(?:\/|of|x)? ?(\d{1,4})$/) || u.match(/^(\d{1,4}) ?(?:\/|per|x|pcs?|pieces?|ea|ct)? ?\/? ?(?:case|cs|ca|box|bx|pack|pk|carton|ctn|bag)$/);
+  return m ? Number(m[1]) : 0;
+}
+const PS_UNIT_WORDS_ = { CA: "case", CS: "case", BX: "box", PK: "pack", PR: "pair", ST: "set", KT: "kit", RL: "roll", SL: "sleeve" };
+// Each part's price for ONE piece at the smallest quantity: { prices: { partId: price }, noPrice: { partId: why } }. A price for
+// a dozen is divided; one whose unit isn't a sure number of pieces, or that is missing (or 0), is no price, and says why.
 export async function psGetPrices(conn, productId, fetchImpl = (conn && conn.fetch) || fetch) {
   let fobId = conn.overrides && conn.overrides.fobId;
   if (!fobId) {
@@ -232,15 +246,18 @@ export async function psGetPrices(conn, productId, fetchImpl = (conn && conn.fet
   // The account's own price ("Customer"); a vendor that doesn't do customer prices answers "Net".
   let body;
   try { body = await priced("Customer"); } catch (e) { body = await priced("Net"); }
-  const prices = {};
+  const prices = {}, noPrice = {};
   for (const part of xmlAll_(body, "Part")) {
     const id = psXmlText_(part, "partId");
-    const tiers = xmlAll_(part, "PartPrice").map(p => ({ min: Number(psXmlText_(p, "minQuantity")) || 1, price: Number(psXmlText_(p, "price")) })).filter(t => Number.isFinite(t.price) && t.price >= 0);
-    if (!id || !tiers.length) continue;
-    tiers.sort((a, b) => a.min - b.min);
-    prices[id] = tiers[0].price;
+    if (!id) continue;
+    // Quantity breaks can be given by the piece and by the dozen: compared, and priced, in pieces.
+    const tiers = xmlAll_(part, "PartPrice").map(p => { const uom = psXmlText_(p, "priceUom"), per = psUnitPieces_(uom);
+      return { uom, per, min: (Number(psXmlText_(p, "minQuantity")) || 1) * (per || 1), price: Number(psXmlText_(p, "price").replace(/^\$|,(?=\d{3})/g, "") || 0) }; });
+    const sure = tiers.filter(t => t.per).sort((a, b) => a.min - b.min)[0];
+    if (sure && sure.price > 0) { prices[id] = Math.round(sure.price / sure.per * 10000) / 10000; delete noPrice[id]; }
+    else if (prices[id] == null) noPrice[id] = sure || !tiers.length ? "the supplier gives no price" : `priced per ${PS_UNIT_WORDS_[tiers[0].uom.toUpperCase()] || `"${tiers[0].uom.slice(0, 20)}"`}, and how many pieces that is isn't given`;
   }
-  return prices;
+  return { prices, noPrice };
 }
 
 // Image views, from a media item's class types (names, else well-known ids) or its file name.
@@ -275,12 +292,12 @@ export async function psGetMedia(conn, productId, fetchImpl = (conn && conn.fetc
 // conn = {name, companyCode, endpoints: {product, ppc, media}, credentials: {id, password}, overrides}.
 export async function fetchVendorProduct(conn, style, opts = {}, fetchImpl = (conn && conn.fetch) || fetch) {
   const productId = psProductId_(conn, style, opts.brand);
-  const [pd, prices, media] = await Promise.all([
+  const [pd, { prices, noPrice }, media] = await Promise.all([
     psGetProduct(conn, productId, fetchImpl),
     psGetPrices(conn, productId, fetchImpl),
     opts.media !== false && conn.endpoints.media ? psGetMedia(conn, productId, fetchImpl).catch(() => []) : Promise.resolve([]),
   ]);
-  const colors = new Map(), sizes = [], out = {}, weights = {};
+  const colors = new Map(), sizes = [], out = {}, none = {}, weights = {};
   const partColor = {}, nameOf = {};   // nameOf: either of a color's names (normalised) → the name shown
   for (const p of pd.parts) {
     const color = p.color || "";
@@ -290,6 +307,7 @@ export async function fetchVendorProduct(conn, style, opts = {}, fetchImpl = (co
     const size = String(p.size || "OSFA").toUpperCase();
     if (!sizes.includes(size)) sizes.push(size);
     if (prices[p.partId] != null) (out[color || "*"] = out[color || "*"] || {})[size] = prices[p.partId];
+    else (none[color || "*"] = none[color || "*"] || {})[size] = noPrice[p.partId] || "the supplier gives no price";
     if (p.weightOz != null) (weights[color || "*"] = weights[color || "*"] || {})[size] = p.weightOz;
   }
   // A picture the vendor attaches to more than one color is a style-level picture, not that color's: SanMar repeats
@@ -310,7 +328,7 @@ export async function fetchVendorProduct(conn, style, opts = {}, fetchImpl = (co
   // Front first, then back, side, the rest, swatches last; at most 8 a color.
   for (const c of colors.values()) c.images = c.images.map((im, i) => ({ im, i })).sort((a, b) => ((VIEW_RANK[a.im.type] ?? 3) - (VIEW_RANK[b.im.type] ?? 3)) || a.i - b.i).map(x => x.im).slice(0, 8);
   return { vendor: conn.name, style, name: pd.name, brand: pd.brand || opts.brand || "", description: pd.description, features: pd.features,
-    category: pd.categories[0] || "", colors: [...colors.values()], sizes, prices: out, productId,
+    category: pd.categories[0] || "", colors: [...colors.values()], sizes, prices: out, ...(Object.keys(none).length ? { noPrice: none } : {}), productId,
     ...(Object.keys(weights).length ? { weights } : {}) };
 }
 // The vendor's productId for one of our styles: the style # itself unless the connection says otherwise
@@ -436,19 +454,31 @@ export async function psSendPO(conn, po, fetchImpl = (conn && conn.fetch) || fet
   return { transactionId };
 }
 
-// Shipments of one purchase order (query type 1 = by PO number): [{trackingNumber, carrier, method, shipDate}].
+// Shipments of one purchase order (query type 1 = by PO number): [{trackingNumber, carrier, method, shipDate, items, complete}].
+// items = what the supplier says is in it, [{partId, line, qty}] (line = our line number on the order, 0 when not given; qty
+// null when not given): [] when it doesn't say. complete: the supplier says the whole order has shipped.
 export async function psGetShipments(conn, poNumber, fetchImpl = (conn && conn.fetch) || fetch) {
   const inner = psEl_("shar", "wsVersion", "1.0.0") + psEl_("shar", "id", conn.credentials.id) + psEl_("shar", "password", conn.credentials.password)
     + psEl_("ns", "queryType", "1") + psEl_("ns", "referenceNumber", poNumber);
   let body;
   try { body = await soapCall_(conn.endpoints.osn, "osn", "GetOrderShipmentNotificationRequest", "getOrderShipmentNotification", inner, fetchImpl); }
   catch (e) { if (/not\s*found|no\s*(data|result|shipment)/i.test(String(e.message))) return []; throw e; }   // nothing shipped yet
-  const seen = new Set(), out = [];
+  const orders = xmlAll_(body, "OrderShipmentNotification"), own = (n) => (n.children.find(c => c.name === "complete") || {}).text;
+  const complete = orders.length > 0 && orders.every(n => /^(true|1)$/i.test(String(own(n) || "").trim()));
+  const byNumber = new Map(), packages = new Set();
   for (const pk of xmlAll_(body, "Package")) {
     const trackingNumber = psXmlText_(pk, "trackingNumber");
-    if (!trackingNumber || seen.has(trackingNumber)) continue;
-    seen.add(trackingNumber);
-    out.push({ trackingNumber, carrier: psXmlText_(pk, "carrier"), method: psXmlText_(pk, "shipmentMethod"), shipDate: psXmlText_(pk, "shipmentDate").slice(0, 10) });
+    if (!trackingNumber) continue;
+    if (!byNumber.has(trackingNumber)) byNumber.set(trackingNumber, { trackingNumber, carrier: psXmlText_(pk, "carrier"), method: psXmlText_(pk, "shipmentMethod"), shipDate: psXmlText_(pk, "shipmentDate").slice(0, 10), items: [], complete });
+    const items = xmlAll_(pk, "Item").map(it => {
+      const qty = psXmlText_(it, "quantity"), line = Number(psXmlText_(it, "purchaseOrderLineNumber"));
+      return { partId: psXmlText_(it, "supplierPartId"), line: Number.isInteger(line) && line > 0 ? line : 0, qty: qty !== "" && Number(qty) >= 0 ? Math.floor(Number(qty)) : null };
+    }).filter(it => it.partId || it.line);
+    // Several cartons can go under one number: their pieces add up. The same carton told twice counts once.
+    const same = JSON.stringify([trackingNumber, (pk.children.find(c => c.name === "id") || {}).text || "", items]);
+    if (packages.has(same)) continue;
+    packages.add(same);
+    byNumber.get(trackingNumber).items.push(...items);
   }
-  return out;
+  return [...byNumber.values()];
 }

@@ -457,6 +457,11 @@ function blankStatusLabel_(s) {
 }
 // The carrier's own wording (e.g. UPS "Loaded on Delivery Vehicle") preferred over the coarse
 // normalized status, so the roll-up isn't vaguely "In transit" when the carrier knows more.
+// What a shipment holds of the order's blanks, when that isn't all of its lines (db.js blankShipmentsByOrder_), as admin.js's.
+function blankPartText_(s) {
+  const named = (s.supplierNamed || []).length ? ` (it named ${s.supplierNamed.join(", ")}, which no line here matches)` : "";
+  return s.linesUnknown || named ? "part shipped, supplier didn't say which" + named : (s.partItemIds || []).length ? "part shipped, the rest to come" : "";
+}
 function blankStatusText_(shipment) {
   const detail = String((shipment && shipment.statusDetail) || "").trim();
   const label = blankStatusLabel_(shipment && shipment.status);
@@ -1378,7 +1383,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
           <td style="padding:6px 8px;vertical-align:top;white-space:nowrap">${escHtml(x.orderId)}<br><span style="color:#666;font-size:12px">${escHtml(x.customerName || "")} · ${escHtml(orgName(x.orgId))}</span></td>
           <td style="padding:6px 8px;vertical-align:top">${escHtml([x.blankVendor, x.blankVendorOrderId && "#" + x.blankVendorOrderId].filter(Boolean).join(" "))}</td>
           <td style="padding:6px 8px;vertical-align:top;white-space:nowrap;color:#666">${escHtml(x.orderedDate || "")}</td>
-          <td style="padding:6px 8px;vertical-align:top;${x.overdue ? "color:#b03a2e;font-weight:600" : "color:#555"}">${escHtml(x.statusLabel || "")}${(x.shipments || []).map(s => `<div style="font-size:12px;color:#555;margin-top:2px;font-weight:400">📦 ${escHtml(s.carrier || "")} ${(u => u ? `<a href="${escHtml(u)}">${escHtml(s.trackingNumber)}</a>` : escHtml(s.trackingNumber))(trackingUrl(s.carrier, s.trackingNumber))}${s.status ? ` — ${escHtml(blankStatusText_(s))}` : ""}${s.statusDate ? " (" + escHtml(when(s.statusDate)) + ")" : ""}</div>`).join("")}</td>
+          <td style="padding:6px 8px;vertical-align:top;${x.overdue ? "color:#b03a2e;font-weight:600" : "color:#555"}">${escHtml(x.statusLabel || "")}${(x.shipments || []).map(s => `<div style="font-size:12px;color:#555;margin-top:2px;font-weight:400">📦 ${escHtml(s.carrier || "")} ${(u => u ? `<a href="${escHtml(u)}">${escHtml(s.trackingNumber)}</a>` : escHtml(s.trackingNumber))(trackingUrl(s.carrier, s.trackingNumber))}${s.status ? ` — ${escHtml(blankStatusText_(s))}` : ""}${s.statusDate ? " (" + escHtml(when(s.statusDate)) + ")" : ""}${blankPartText_(s) ? ` · ${escHtml(blankPartText_(s))}` : ""}</div>`).join("")}</td>
         </tr>`).join("")}</tbody></table>` : ""}
     ${activity.length ? `<h3 style="margin:22px 0 6px;font-size:17px">Payments, refunds &amp; customer responses</h3>${giftsLine ? `<p style="margin:0 0 6px;font-size:14px"><strong>🎁 ${escHtml(giftsLine)}</strong></p>` : ""}${noticeTable(activity)}` : ""}
     ${pr ? priceReminderHtml_(pr, orgName, tz) : ""}
@@ -1416,7 +1421,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
       `  ${x.orderId} (${orgName(x.orgId)})  ${x.customerName}  ${x.carrier} ${x.tracking}  ${x.status}${x.statusDate ? " — " + x.statusDate : ""}${x.statusDetail ? " — " + x.statusDetail : ""}`).join("\n") : "",
     unconf ? `SHIPMENTS NOT CONFIRMED AFTER 90 DAYS — CHECK THEM BY HAND — ${unconf.count}\n` + unconfLines.map(x => "  " + x).join("\n") + (unconfRest > 0 ? `\n  …and ${unconfRest} more` : "") : "",
     awaitingBlanks.length ? `BLANKS ORDERED, NOT YET RECEIVED — ${awaitingBlanks.length}\n` + awaitingBlanks.map(x =>
-      ((main) => main + (x.shipments || []).map(s => `\n      📦 ${s.carrier || ""} ${s.trackingNumber}${s.status ? " — " + blankStatusText_(s) : ""} ${trackingUrl(s.carrier, s.trackingNumber)}`).join(""))(
+      ((main) => main + (x.shipments || []).map(s => `\n      📦 ${s.carrier || ""} ${s.trackingNumber}${s.status ? " — " + blankStatusText_(s) : ""}${blankPartText_(s) ? " · " + blankPartText_(s) : ""} ${trackingUrl(s.carrier, s.trackingNumber)}`).join(""))(
       `  ${x.orderId} (${orgName(x.orgId)})  ${x.customerName || ""}  ${[x.blankVendor, x.blankVendorOrderId && "#" + x.blankVendorOrderId].filter(Boolean).join(" ")}  ordered ${x.orderedDate || "?"}  — ${x.statusLabel || ""}`)).join("\n") : "",
     activity.length ? "Payments, refunds & customer responses\n" + (giftsLine ? "  " + giftsLine + "\n" : "") + activity.map(noticeText).join("\n") : "",
     pr ? priceReminderText_(pr, orgName, tz) : "",

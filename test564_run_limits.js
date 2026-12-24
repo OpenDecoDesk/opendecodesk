@@ -81,10 +81,10 @@ const MAX = 50;
     // More blanks on their way than those hours can look up: they get turns, and the campaign still goes.
     const s = await site(false);
     await db.insertOrder(s.d1, { orderId: "B1", orgId: "shop", customerName: "Pat Example", contact: "pat@example.com", paymentMethod: "Check", placedAt: ago(1) }, [{ productId: "", name: "Polo", type: "shirt", size: "L", qty: 1, unitPrice: 20 }]);
-    for (let i = 1; i <= 90; i++) s.d1._raw.exec(`INSERT INTO blank_shipments (id, carrier, trackingNumber, createdAt, updatedAt) VALUES (${i}, 'ups', 'T94${i}', 't', 't'); INSERT INTO blank_shipment_items (shipmentId, itemId) SELECT ${i}, id FROM order_items LIMIT 1;`);
+    for (let i = 1; i <= 180; i++) s.d1._raw.exec(`INSERT INTO blank_shipments (id, carrier, trackingNumber, createdAt, updatedAt) VALUES (${i}, 'ups', 'T94${i}', 't', 't'); INSERT INTO blank_shipment_items (shipmentId, itemId) SELECT ${i}, id FROM order_items LIMIT 1;`);
     const day = []; lookups = 0;
     for (let h = 5; h < 13; h++) day.push(await tick(s.env, h));
-    ok("90 blank shipments: inside 50 and 50, four hours of it, then campaigns get their turn", day.every(inside) && day.filter(t => t.r.checks).length === 4 && !!day[6].r.campaigns && !!day[7].r.campaigns);
+    ok("180 blank shipments: inside 50 and 50, four hours of it, then campaigns get their turn", day.every(inside) && day.filter(t => t.r.checks).length === 4 && !!day[6].r.campaigns && !!day[7].r.campaigns);
     ok("…and no shipment was looked up twice while others waited", s.d1.q("SELECT count(*) AS n FROM blank_shipments WHERE lastCheckedAt IS NOT NULL")[0].n === lookups && lookups > 40);
   }
 

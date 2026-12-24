@@ -440,6 +440,13 @@ printed. An order that has shipped, been delivered or been completed drops off t
 holding blanks, even if it was never marked made. Blanks are received with **Receive order** (or Import from PDF), so
 every receipt is against a vendor order.
 
+**The same invoice twice.** A receipt for an invoice that was already received (the same vendor and invoice
+number, whatever its capitals, spaces or "#"), or for a supplier order that was, is refused with the first
+one's date and pieces. If it really is another delivery, choose **It's another delivery** and it is recorded.
+Blanks, transfer sheets and orders made from a bank-statement line all check this, and so does **Undo void**
+when the invoice was received again since. Voided receipts don't count, and a receipt with no invoice number
+can't be checked. A receipt is saved whole or not at all.
+
 **Correcting a transfer sheet.** Each row of a received sheet sets a per-item price: its % of the sheet ÷ its
 count. To fix a sheet, open it from **Accounts & money → Blanks & transfers bought** (filter to *Transfer
 sheets*, then **Edit sheet…**) or from **Transfers → History → Open sheet**. The list also shows each
@@ -566,7 +573,12 @@ prices…**) reads SanMar's product file (SDL CSV) or S&S's Data Library (Produc
 Pick the styles; each comes up for review — colors, sizes, prices per color, description, features and
 photos (from a folder of the vendor's images on your computer, or downloaded from the vendor) — and
 nothing changes until **Create / apply**. An update only takes what you tick, and never touches stock
-or average cost. On a product, **Copy from blank** brings in the blank's description and features.
+or average cost. Prices are for one piece: a price per dozen is divided by 12, and one per case by the file's
+pieces per case, when the file says the price is per case (**Price UOM**, or "100 / case"). A column that may say how the
+item is sold (**UOM**, **Unit**) leaves a case's or a box's price as written, and the review shows the unit beside
+it: check those. When how many pieces a price is for isn't certain, or there is no price (or a 0), the size
+shows **no price** with the reason: nothing is saved for it, and a price the blank already has stays. The
+same goes for a connected vendor and for the blanks CSV (an optional **uom** column says the unit). On a product, **Copy from blank** brings in the blank's description and features.
 
 **Live from a vendor (PromoStandards):** Settings → **Vendor integrations** (admins) connects suppliers
 that offer PromoStandards web services, with a login the vendor gives you, stored encrypted (it needs
@@ -584,7 +596,26 @@ the supplier's stock, then places the order, shipped to your ship-from address (
 Ship-from), and marks the order lines "blanks ordered" with the PO number. PO numbers start with the
 Business profile's **Purchase order prefix** (blank = `PO`), then the date. The supplier's shipment
 notices become blank shipments — in the morning roll-up and on **Check shipments** — and **Receive…**
-fills in Receive order. A line whose blank isn't linked to a connection is named under the table.
+fills in Receive order. An order can come in parts: a line is marked shipped once the supplier says all its
+pieces are on their way, and the order shows how many of its pieces are. When a notice gives a tracking
+number but not what is in the box, nothing is marked: the order says **part shipped, supplier didn't say
+which**, and you can tick the lines yourself under **Blank shipped**. It says the same, with what the supplier
+named, when that is none of your lines (a substitute, or a blank changed since). Such a box stays on every order
+waiting for something from it until you tick its lines there, press **Remove** there, or the supplier says more. The
+window only changes the orders it shows: a box shared with another order stays as it is there. When only some of a
+line's pieces were reported and you know the rest are coming too, tick **All pieces … are on their way**.
+
+What you say about a box on an order (ticked, unticked, removed) goes before what the supplier says, until the supplier
+reports something new in that same box: a part it hadn't named there, or more pieces of one than it ever said (also when it
+says fewer of another at the same time). The same report again, or one that says less, leaves your word as it is. When the supplier says the whole
+order has shipped, every line is marked, except in a box you said it isn't in: remove one of two boxes and the lines stay
+marked by the other, remove both and they aren't marked any more.
+
+Each morning's check asks about every open order once. With a lot to look up, customers' deliveries and blanks on their way
+each have their own share of every run and the suppliers get what is left, so it goes on for up to four more hours. It goes
+round your suppliers, the orders longest without a look first, so one that can't be reached, or has no shipment service, doesn't
+keep the others waiting. **Receive…** leaves the cost empty for a line with no price on
+file: enter it from the invoice, or 0 if it was free. A line whose blank isn't linked to a connection is named under the table.
 Suppliers turn ordering on separately (SanMar after a test order on its test service), and it charges
 the payment method the supplier has on file for you — S&S needs an **integration payment method** (card
 or bank) in your S&S account settings first. **A supplier's test service isn't a promise**: one has

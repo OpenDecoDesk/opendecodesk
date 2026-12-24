@@ -138,4 +138,5 @@ export const MIGRATIONS = [
   "0134_stand_in_blanks.sql",
   "0135_stand_in_many.sql",
   "0136_speed_indexes.sql",
+  "0137_supplier_boxes.sql",
 ];

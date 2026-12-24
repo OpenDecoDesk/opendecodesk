@@ -1427,6 +1427,7 @@ CREATE TABLE IF NOT EXISTS blank_shipments (
   supplierPoNumber TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_blank_shipments_tracking ON blank_shipments(trackingNumber);
+CREATE INDEX IF NOT EXISTS idx_blank_shipments_po       ON blank_shipments(supplierPoNumber) WHERE supplierPoNumber <> '';   -- 0137
 CREATE INDEX IF NOT EXISTS idx_blank_shipments_active   ON blank_shipments(deliveredAt, lastCheckedAt);
 
 CREATE TABLE IF NOT EXISTS blank_shipment_items (
@@ -1995,7 +1996,8 @@ CREATE TABLE IF NOT EXISTS supplier_orders (
   placedAt            TEXT,
   lastShipmentCheckAt TEXT,
   cancelledAt         TEXT,
-  cancelNote          TEXT    NOT NULL DEFAULT ''
+  cancelNote          TEXT    NOT NULL DEFAULT '',
+  boxesJson           TEXT    NOT NULL DEFAULT '{}' CHECK (json_valid(boxesJson))   -- 0137: what the supplier and staff said about each box (db.js settleBoxes_)
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_orders_created ON supplier_orders(createdAt);
 

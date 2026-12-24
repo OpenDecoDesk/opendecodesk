@@ -29,6 +29,9 @@ const DIGEST_EMAIL_RESERVE = 2;
 // recorded: a run may make 50 on the Free plan (db.js runDatabase; test564 counts them).
 const DIGEST_QUERY_RESERVE = 34;
 const DIGEST_REPORT_QUERIES = 31;
+// Blanks on their way have this share of a run's lookups, taken first, and leave these queries for the deliveries.
+const BLANK_LOOKUPS = 8;
+const DELIVERY_QUERIES = 6;
 
 export async function onRequestPost({ request, env }) {
   const rl = await rateLimited(env, "daily_digest", request, 10);
@@ -79,38 +82,39 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChe
   // lookup, each "your order has shipped" email a pickup sends, and each supplier call. Room for the
   // roll-up email itself is kept back (`DIGEST_EMAIL_RESERVE`), so a busy morning can't use it up and
   // leave the roll-up unsent. Stripe fees and the clean-ups don't run here: they have their own tick,
-  // an hour earlier (src/worker.js). Customer deliveries go first; supplier calls and then blanks get
-  // whatever is left. All are idempotent, and deliveries and blanks take the ones looked up longest ago first,
-  // so anything skipped today is picked up on a later run.
+  // an hour earlier (src/worker.js). Blanks on their way have a small share, customer deliveries
+  // the rest, and supplier calls whatever is left (src/worker.js carries on with what is still due in the hours after). All are
+  // idempotent and take the ones looked up longest ago first, so anything skipped today is picked up on a later run.
   //
   // Features (Global settings → Features): with Shipping switched off both checks return at once
   // without a single lookup (deliveryCheck.js), so the picked-up / in-transit / awaiting-pickup
   // sections below are simply empty; with Design approval off no approval notices are ever queued.
   const TRACKING_LOOKUP_BUDGET = DIGEST_REQUEST_BUDGET - DIGEST_EMAIL_RESERVE;
+  let left = TRACKING_LOOKUP_BUDGET, checksLeft = false;   // checksLeft: some weren't reached; src/worker.js carries on in a later hour
+  // Blank (garment) shipments (migrations/0039): stores scan history + updates each shipment's status, which the "Blanks
+  // ordered, not yet received" section then shows live. A delivered one queues an owner notice (so it rides the roll-up);
+  // never auto-receives. (A failed check spent an unknown share: all it may have used counts as used.)
+  const blanks = async (limit, keep, dueOnly) => {
+    try { const r = await checkBlankShipments(env, { limit, keep, dueOnly }); checksLeft = checksLeft || !!r.more; left -= r.checked || 0; }
+    catch (e) { left -= limit; console.error("Blank-shipment check failed — sending the roll-up without it:", e); }
+  };
+  await blanks(BLANK_LOOKUPS, DIGEST_QUERY_RESERVE + DELIVERY_QUERIES, false);
   let deliveries = { delivered: [], inTransit: [], pickedUp: [], awaitingPickup: [], checked: 0, requests: null };
-  try { deliveries = await checkShippedDeliveries(env, { limit: TRACKING_LOOKUP_BUDGET, keep: DIGEST_QUERY_RESERVE }); }
+  try { deliveries = await checkShippedDeliveries(env, { limit: left, keep: DIGEST_QUERY_RESERVE }); }
   catch (e) { console.error("Delivery check failed — sending the roll-up without it:", e); }
-  // Poll blank (garment) shipments with the remaining budget (migrations/0039): stores scan history
-  // + updates each shipment's status, which the "Blanks ordered, not yet received" section then
-  // shows live. A delivered one queues an owner notice (so it rides the roll-up); never auto-receives.
-  // First, orders placed with a supplier from Blanks to order (migrations/0072): its shipment notices turn into
-  // blank shipments (one supplier call per order, from the same budget, at most 10), so the Shippo check below
-  // follows them the same morning.
-  // (A failed check spent an unknown share: whatever it may have used, nothing is left for the others.)
-  let checksLeft = !!deliveries.more;   // stopped for the queries it may make: src/worker.js carries on in a later hour
-  let afterDeliveries = Math.max(0, TRACKING_LOOKUP_BUDGET - (deliveries.requests != null ? deliveries.requests : TRACKING_LOOKUP_BUDGET));
+  checksLeft = checksLeft || !!deliveries.more;
+  left = Math.max(0, left - (deliveries.requests != null ? deliveries.requests : left));
+  // Orders placed with a supplier from Blanks to order (migrations/0072) not asked about yet today: its shipment notices turn
+  // into blank shipments (one supplier call per order, at most 10), looked up right after with whatever is left then.
   // (Not in the desktop program while supplier connections are off there: nothing goes to suppliers —
   // hostConfig.js desktopSuppliersOn, repeated so this file needs no other import.)
   const suppliersOff = String(env.EDITION || "").trim().toLowerCase() === "desktop" && String(env.DESKTOP_SUPPLIERS || "") !== "on";
-  if (afterDeliveries > 0 && !suppliersOff) {
-    const supplierLimit = Math.min(10, afterDeliveries);
-    try { const r = await checkSupplierShipments(env, { limit: supplierLimit, keep: DIGEST_QUERY_RESERVE }); checksLeft = checksLeft || !!r.more; afterDeliveries -= (r.checked || 0) + (r.errors || []).length; }
-    catch (e) { afterDeliveries -= supplierLimit; console.error("Supplier-shipment check failed — sending the roll-up without it:", e); }
-  }
-  const blankBudget = Math.max(0, afterDeliveries);
-  if (blankBudget > 0) {
-    try { const r = await checkBlankShipments(env, { limit: blankBudget, keep: DIGEST_QUERY_RESERVE }); checksLeft = checksLeft || !!r.more; }
-    catch (e) { console.error("Blank-shipment check failed — sending the roll-up without it:", e); }
+  if (!suppliersOff) {
+    const limit = Math.min(10, left);
+    let added = 0;
+    try { const r = await checkSupplierShipments(env, { limit, keep: DIGEST_QUERY_RESERVE, dueOnly: true }); checksLeft = checksLeft || !!r.more; left -= (r.checked || 0) + (r.errors || []).length; added = r.added || 0; }
+    catch (e) { left -= limit; console.error("Supplier-shipment check failed — sending the roll-up without it:", e); }
+    if (added && left > 0) await blanks(Math.min(added, left), DIGEST_QUERY_RESERVE, true);
   }
 
   if (checksLeft && onChecksLeft) onChecksLeft();

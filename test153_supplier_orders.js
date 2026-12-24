@@ -248,7 +248,7 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   calls.length = 0;
   const morning = await built.checkSupplierShipments({ DB: d1, ...keyEnv }, { limit: 10 });
   ok("the 6 AM check asks about at most its share of the budget (10 orders)", calls.filter(c => /GetOrderShipmentNotificationRequest/.test(c.body)).length === 10 && morning.checked === 10);
-  ok("…and the roll-up runs it before the blank-shipment check", /checkSupplierShipments\(env[\s\S]*checkBlankShipments\(env/.test(read("functions/api/daily-digest.js")));
+  ok("…and the roll-up looks up the boxes it told of right after", /checkSupplierShipments\(env[\s\S]*if \(added && left > 0\) await blanks\(/.test(read("functions/api/daily-digest.js")));
 
   console.log("\n=== The screens ===");
   const adminJs = read("public/admin.js");

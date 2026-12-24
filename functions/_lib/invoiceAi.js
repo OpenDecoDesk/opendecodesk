@@ -90,7 +90,8 @@ export function invoiceFromModel(raw, text) {
   lines.forEach(l => {
     const name = [l.description || l.sku || "A line", l.color, l.size].filter(Boolean).join(" ");
     const missing = [["quantity", l.qty], ["price", l.unitCost], ["total", l.lineTotal]].filter(([, v]) => !printed.has(cents_(v))).map(([k]) => k);
-    if (missing.length) warnings.push(`${name}: the ${missing.join(" and ")} isn't printed anywhere in the PDF — check it.`);
+    if (!(l.lineTotal > 0) || !(l.unitCost > 0)) warnings.push(`${name}: no ${l.lineTotal > 0 ? "price" : l.unitCost > 0 ? "total" : "price or total"} was read. Type what it cost before saving.`);
+    else if (missing.length) warnings.push(`${name}: the ${missing.join(" and ")} isn't printed anywhere in the PDF — check it.`);
     else if (Math.abs(cents_(l.qty * l.unitCost) - cents_(l.lineTotal)) > 1) warnings.push(`${name}: ${l.qty} × $${l.unitCost.toFixed(2)} isn't $${l.lineTotal.toFixed(2)} — check it.`);
   });
   const subtotal = num_(raw.subtotal);

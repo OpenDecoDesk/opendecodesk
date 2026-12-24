@@ -1087,6 +1087,54 @@ function checkProductPrice_(body, before) {
   return "";
 }
 
+// A number as it is, or typed as text; NaN for anything else (a list, markup, nothing).
+const numberSent_ = (v) => typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+// A product's order in its shop and its weight: numbers (or left empty), whatever a request made by hand sends. Tidies
+// the body; returns what is wrong, or "".
+function checkProductNumbers_(body) {
+  if (body.sortOrder === "" || body.sortOrder === null) body.sortOrder = 0;
+  if (body.sortOrder !== undefined) {
+    body.sortOrder = numberSent_(body.sortOrder);
+    if (!Number.isFinite(body.sortOrder)) return "The product's sort order must be a number.";
+  }
+  if (body.weightOz === "") body.weightOz = null;
+  if (body.weightOz != null) {
+    body.weightOz = numberSent_(body.weightOz);
+    if (!Number.isFinite(body.weightOz) || body.weightOz < 0) return "The product's weight must be a number of ounces, 0 or more (blank = its blank's weight).";
+  }
+  return "";
+}
+// The package sizes as they are kept: { presets }, each with its own fields only, or { error }.
+function cleanBoxPresets_(list) {
+  if (list.length > 200) return { error: "That's more package sizes than can be kept (200)." };
+  const presets = [];
+  for (const [i, p] of list.entries()) {
+    const name = p && typeof p === "object" && typeof p.name === "string" ? p.name.trim().slice(0, 80) : "";
+    if (!name) return { error: "Each size needs a name." };
+    const out = { key: typeof p.key === "string" && p.key ? p.key.slice(0, 100) : "size_" + i, name };
+    for (const k of ["length", "width", "height"]) {
+      out[k] = numberSent_(p[k]);
+      if (!Number.isFinite(out[k]) || out[k] <= 0) return { error: `"${name}" needs a length, width and height above 0.` };
+    }
+    for (const [k, what] of [["packingCost", "packing cost"], ["boxWeightOz", "box weight"], ["maxShirts", "most shirts"], ["maxCaps", "most caps"], ["maxSweatshirts", "most sweatshirts"], ["maxWeightOz", "most weight"]]) {
+      out[k] = p[k] == null || p[k] === "" ? (k === "packingCost" ? 0 : null) : numberSent_(p[k]);
+      if (out[k] !== null && (!Number.isFinite(out[k]) || out[k] < 0)) return { error: `"${name}": its ${what} must be a number, 0 or more.` };
+    }
+    presets.push(out);
+  }
+  return { presets };
+}
+// What a supplier wrote (an error), without the amounts in it: a number with a currency by it ("$5", "5 USD"), one after
+// a word for money ("unit price 5") and any with decimals or thousands ("4.25", "1.234,50"). Whole numbers (a PO, a
+// quantity), a time and a version or date with two dots ("2.0.0") stay. It would rather hide a number too many.
+const AMOUNT_RE_ = /((?:[$€£¥]|\b(?:US\$|USD|CAD|AUD|EUR|GBP))[\s:]{0,3}|(?<![\d:]|\d[.,]))(\d{0,15}(?:[.,]\d{1,15}){1,8}|\d{1,15})(\s?(?:[$€£¥]|(?:USD|CAD|AUD|EUR|GBP|dollars?|cents?)\b))?/gi;
+const MONEY_WORD_RE_ = /\b((?:price|cost|total|subtotal|amount|charge|fee|freight)s?\b[^\d•\n]{0,20})\d+\b(?![-:/])/gi;
+const withoutAmounts_ = (s) => String(s || "").replace(AMOUNT_RE_, (all, before, n, after) => before || after || (/[.,]/.test(n) && !/^\d+(\.\d+){2,}$/.test(n)) ? "•" : all)
+  .replace(MONEY_WORD_RE_, "$1•");
+// …in every error of an answer: its `error`, `lastError` and `message` texts, however deep.
+const wordsWithoutAmounts_ = (v) => Array.isArray(v) ? v.map(wordsWithoutAmounts_)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === "string" && /^(error|lastError|message)$/.test(k) ? withoutAmounts_(x) : wordsWithoutAmounts_(x)])) : v;
+
 // Who may use each action: functions/_lib/permissions.js ACTION_PERM (function + level, per role on
 // Users → Roles and permissions). An action missing there is refused to everyone but admins — and so is
 // every action if the map itself were missing (tests that load this file as plain source stub the gate).
@@ -1565,7 +1613,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     : dropFields_(moves, COST_FIELDS_.movements).map(m => m && typeof m.note === "string" ? { ...m, note: m.note.replace(LANDED_NOTE_RE_, "") } : m);
   // Supplier orders: their total and line prices go with the costs, except to whoever receives blanks (Receive… fills
   // its form from the order's prices, and Edit on Blanks is sent blank costs anyway).
-  const supplierOrderCostsFor_ = (data) => can_("inventory.blanks", "edit") ? data : stripCosts_(data, "inventory.supplierOrders", "supplierOrders");
+  const supplierOrderCostsFor_ = (data) => can_("inventory.blanks", "edit") ? data : supplierWordsFor_(stripCosts_(data, "inventory.supplierOrders", "supplierOrders"));
+  // A supplier's own words can quote its prices: to a role that isn't sent them, whatever a supplier answered with an
+  // error (an order's, a connection's last one, a style's, a check's) goes without its amounts.
+  const seesSupplierCosts_ = () => seesPricing_() || can_("inventory.blanks", "edit") || can_("inventory.supplierOrders", "edit");
+  const supplierWordsFor_ = (v) => seesSupplierCosts_() ? v : wordsWithoutAmounts_(v);
+  // The log of calls to a supplier (vendorLog.js): what was sent and answered holds the supplier's prices in whatever
+  // form each supplier writes them, so it is left out whole.
+  const vendorLogCostsFor_ = (e) => seesSupplierCosts_() ? e : { ...supplierWordsFor_(e), ...("request" in e ? { request: "", response: "", costsHidden: true } : {}) };
   // The audit log's money entries (pricing settings, shop rate, payments, expenses) keep their row without costs.view,
   // not their detail: the amounts are in it.
   const auditCostsFor_ = (entries) => seesPricing_() ? entries : entries.map(e => {
@@ -7484,6 +7539,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       for (const loc of body.locations) {
         if (!loc || typeof loc !== "object") continue;
         if (loc.key != null && (typeof loc.key !== "string" || loc.key.length > 100 || /[<>"'`&]/.test(loc.key))) return "A location's key can't hold that.";
+        if (loc.locationId === "") loc.locationId = null;
+        if (loc.locationId != null) {   // a place on the Locations list; none for one typed in before the list
+          loc.locationId = numberSent_(loc.locationId);
+          if (!Number.isInteger(loc.locationId) || loc.locationId < 1) return "Pick a decoration location from the list.";
+        }
         const dollars = loc.customDesignPrice !== undefined ? loc.customDesignPrice
           : loc.customDesignPriceCents != null ? Number(loc.customDesignPriceCents) / 100 : null;
         delete loc.customDesignPrice; delete loc.customDesignPriceCents;
@@ -7506,6 +7566,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     };
 
     if (body.action === "createProduct") {
+      { const why = checkProductNumbers_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = checkCosting_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = checkProductPrice_(body, null); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
@@ -7635,6 +7696,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "updateProduct") {
       if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       const save = await saveOf_();   // before what was sent is tidied below
+      { const why = checkProductNumbers_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = checkCosting_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = cleanLocationPrices_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = await checkPersonalization_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
@@ -8690,7 +8752,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "setBoxPresets") {
       const presets = body.presets;
       if (!Array.isArray(presets)) return jsonResponse({ status: "error", message: "The presets must be a list." }, 400);
-      await setBoxPresets(env.DB, presets);
+      const clean = cleanBoxPresets_(presets);
+      if (clean.error) return jsonResponse({ status: "error", message: clean.error }, 400);
+      await setBoxPresets(env.DB, clean.presets);
       return jsonResponse({ status: "ok" });
     }
 
@@ -8957,7 +9021,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       catch (e) { return jsonResponse({ status: "error", message: e.message || "The PromoStandards directory couldn't be reached." }, 502); }
     }
     if (body.action === "listVendorConnections") {
-      return jsonResponse({ status: "ok", connections: await listVendorConnections(env.DB), credentialsReady: vendorCredentialsReady(env), labels: PS_OVERRIDES });
+      return jsonResponse({ status: "ok", connections: supplierWordsFor_(await listVendorConnections(env.DB)), credentialsReady: vendorCredentialsReady(env), labels: PS_OVERRIDES });
     }
     if (body.action === "saveVendorConnection") {
       const okUrl = (u) => !u || (/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:\d{2,5})?\/[^\s"'<>`]*$/i.test(String(u)) && String(u).length <= 300);
@@ -8995,31 +9059,32 @@ async function handleOrdersPost_(context, listBefore = null) {
       const id = await saveVendorConnection(env.DB, { id: body.id ? Number(body.id) : null, companyCode: code, name, endpoints, overrides, credentialsEnc });
       audit({ orgId: null, orderId: null, action: body.id ? "vendor.connection_updated" : "vendor.connection_created",
         detail: { id, companyCode: code || undefined, name, endpoints, overrides, credentials: credentialsEnc === undefined ? "unchanged" : (credentialsEnc ? "set" : "cleared") } });
-      return jsonResponse({ status: "ok", id, connections: await listVendorConnections(env.DB) });
+      return jsonResponse({ status: "ok", id, connections: supplierWordsFor_(await listVendorConnections(env.DB)) });
     }
     if (body.action === "deleteVendorConnection") {
       const row = await getVendorConnectionRow(env.DB, body.id);
       if (!row) return jsonResponse({ status: "error", message: "That connection wasn't found." }, 404);
       await deleteVendorConnection(env.DB, row.id);
       audit({ orgId: null, orderId: null, action: "vendor.connection_deleted", detail: { id: row.id, name: row.name } });
-      return jsonResponse({ status: "ok", connections: await listVendorConnections(env.DB) });
+      return jsonResponse({ status: "ok", connections: supplierWordsFor_(await listVendorConnections(env.DB)) });
     }
     if (body.action === "linkVendorConnectionBlanks") {
       const row = await getVendorConnectionRow(env.DB, body.id);
       if (!row) return jsonResponse({ status: "error", message: "That connection wasn't found." }, 404);
       const n = await linkBlanksToVendorConnection(env.DB, row.id, Array.isArray(body.blankIds) ? body.blankIds : []);
       audit({ orgId: null, orderId: null, action: "vendor.blanks_linked", detail: { id: row.id, count: n } });
-      return jsonResponse({ status: "ok", linked: n, connections: await listVendorConnections(env.DB) });
+      return jsonResponse({ status: "ok", linked: n, connections: supplierWordsFor_(await listVendorConnections(env.DB)) });
     }
     // A connection's log of vendor calls (vendorLog.js): newest first, then one call's full request + response.
     if (body.action === "listVendorApiLog") {
       if (!body.connectionId) return jsonResponse({ status: "error", message: "Which connection?" }, 400);
-      return jsonResponse({ status: "ok", ...(await listVendorApiLog(env.DB, { connectionId: body.connectionId, beforeId: body.beforeId, errorsOnly: !!body.errorsOnly, action: String(body.logAction || ""), limit: body.limit })) });
+      const log = await listVendorApiLog(env.DB, { connectionId: body.connectionId, beforeId: body.beforeId, errorsOnly: !!body.errorsOnly, action: String(body.logAction || ""), limit: body.limit });
+      return jsonResponse({ status: "ok", ...log, entries: log.entries.map(vendorLogCostsFor_) });
     }
     if (body.action === "getVendorApiLogEntry") {
       const entry = await getVendorApiLogEntry(env, body.id);
       if (!entry) return jsonResponse({ status: "error", message: "That log entry is gone (logs are kept 30 days)." }, 404);
-      return jsonResponse({ status: "ok", entry });
+      return jsonResponse({ status: "ok", entry: vendorLogCostsFor_(entry) });
     }
     // Test connection / fetch products: the stored login is decrypted here, used for the calls, and dropped.
     if (body.action === "testVendorConnection" || body.action === "fetchVendorProducts") {
@@ -9040,10 +9105,10 @@ async function handleOrdersPost_(context, listBefore = null) {
           const p = await fetchVendorProduct(conn, style, { brand: String(body.brand || "") });
           await setVendorConnectionStatus(env.DB, row.id, { ok: true, tested: true });
           audit({ orgId: null, orderId: null, action: "vendor.connection_tested", detail: { id: row.id, style, ok: true } });
-          return jsonResponse({ status: "ok", product: p });
+          return jsonResponse({ status: "ok", product: can_("inventory.supplierOrders", "edit") ? p : stripCosts_(p, "inventory.blanks", "vendorProducts") });
         } catch (e) {
           await setVendorConnectionStatus(env.DB, row.id, { ok: false, error: e.message, tested: true });
-          return jsonResponse({ status: "error", message: e.message || "The test failed." }, 502);
+          return jsonResponse({ status: "error", message: supplierWordsFor_({ message: e.message }).message || "The test failed." }, 502);
         }
       }
       const styles = (Array.isArray(body.styles) ? body.styles : []).slice(0, 6).map(x => ({ style: String((x && x.style) || (typeof x === "string" ? x : "")).trim().slice(0, 60), brand: String((x && x.brand) || "").slice(0, 100) })).filter(x => x.style);
@@ -9056,7 +9121,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         catch (e) { errors.push({ style: x.style, message: e.message || "That didn't go through." }); }
       }
       await setVendorConnectionStatus(env.DB, row.id, { ok: products.length > 0 || !errors.length, error: errors.length && !products.length ? errors[0].message : "", refreshed: products.length > 0 });
-      return jsonResponse({ status: "ok", products: stripCosts_(products, "inventory.blanks", "vendorProducts"), errors });
+      return jsonResponse({ status: "ok", products: stripCosts_(products, "inventory.blanks", "vendorProducts"), errors: supplierWordsFor_(errors) });
     }
 
     // ---- Publish per shop (migrations/0076): what's unpublished, and a signed link to preview a shop's draft ----

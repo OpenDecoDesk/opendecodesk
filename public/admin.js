@@ -4840,7 +4840,8 @@ async function showVendorLog_(conn){
       const { entry: e } = await hoopApi_({ action: "getVendorApiLogEntry", id });
       if (open !== id) return;
       $("vlDetail").innerHTML = `<div style="font-size:12px;color:#555;margin-bottom:6px;"><strong>${escapeHtml(vendorLogTime_(e.at))}</strong> · ${escapeHtml(e.action)} · <span style="font-family:'IBM Plex Mono',monospace;">${escapeHtml(e.url)}</span>${e.actor ? " · " + escapeHtml(e.actor) : ""}${e.missing ? ` · <span style="color:#b03a2e;">the stored payload is gone</span>` : ""}</div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">${pane("Request", e.request, "request")}${pane("Response", e.response, "response")}</div>`;
+        ${e.costsHidden ? `<div class="vl-hidden" style="font-size:13px;color:#555;">What was sent and answered isn't shown: it can hold the supplier's prices, and your role isn't shown costs.</div>`
+          : `<div style="display:flex;gap:10px;flex-wrap:wrap;">${pane("Request", e.request, "request")}${pane("Response", e.response, "response")}</div>`}`;
       const textOf = (n) => vendorXmlPretty_(n === "request" ? e.request : e.response);
       $("vlDetail").querySelectorAll(".vl-copy").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(textOf(b.dataset.name)); showToast("Copied."); } catch (x) { showToast("Couldn't copy.", true); } });
       $("vlDetail").querySelectorAll(".vl-dl").forEach(b => b.onclick = () => {
@@ -5004,12 +5005,12 @@ function showVendorTest_(conn, onDone){
     try {
       const r = await hoopApi_({ action: "testVendorConnection", id: conn.id, style, brand: (mine.find(b => b.sku === style) || {}).brand || "" });
       const p = r.product, onFile = mine.find(b => String(b.sku).toLowerCase() === style.toLowerCase());
-      const colors = p.colors || [], imgs = colors.reduce((n, c) => n + (c.images || []).length, 0);
-      const firstColor = colors[0] ? colors[0].color : "*", pr = (p.prices[firstColor] || p.prices["*"] || {});
+      const priced = !!p.prices, colors = p.colors || [], imgs = colors.reduce((n, c) => n + (c.images || []).length, 0);
+      const firstColor = colors[0] ? colors[0].color : "*", pr = priced ? p.prices[firstColor] || p.prices["*"] || {} : {};
       out.innerHTML = `<div style="color:#15803d;font-weight:600;margin-bottom:4px;">✓ ${escapeHtml(conn.name)} answered.</div>
         <div><b>${escapeHtml(p.name || style)}</b> ${escapeHtml(p.brand || "")} <span style="color:var(--ink-soft);">(vendor product ID ${escapeHtml(p.productId)})</span></div>
         <div style="color:#555;">${colors.length} colors · sizes ${escapeHtml((p.sizes || []).join(", "))} · ${imgs} images</div>
-        <div style="color:#555;">${escapeHtml(firstColor)}: ${Object.entries(pr).map(([z, v]) => escapeHtml(z) + " " + adminMoney_(v)).join(" · ") || "no prices"}</div>
+        <div style="color:#555;">${priced ? `${escapeHtml(firstColor)}: ${Object.entries(pr).map(([z, v]) => escapeHtml(z) + " " + adminMoney_(v)).join(" · ") || "no prices"}` : "Your role isn't shown costs, so the prices are left out."}</div>
         ${onFile ? `<div style="margin-top:6px;">On file: <b>${escapeHtml(onFile.name)}</b> — ${(onFile.colors || []).length} colors; vendor price ${escapeHtml(((onFile.sizes || []).find(z => z.vendorPrice != null) || {}).vendorPrice != null ? adminMoney_(Number((onFile.sizes || []).find(z => z.vendorPrice != null).vendorPrice)) + " (" + (onFile.sizes || []).find(z => z.vendorPrice != null).size + ")" : "not entered")}</div>` : ""}`;
     } catch (e) { out.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div><div style="font-size:12px;color:#666;margin-top:4px;">If the login is right, the vendor may want its product ID written differently (Edit… → Advanced).</div>`; }
   };
@@ -5594,7 +5595,7 @@ async function showShippingModal(order){
         "US",
       ].filter(Boolean);
       const p = shipment.parcel || {};
-      const dims = p.length ? `${p.length}×${p.width}×${p.height} in` : "";
+      const dims = p.length ? escapeHtml(`${p.length}×${p.width}×${p.height} in`) : "";
       const wLb = (shipment.weightOz / 16).toFixed(2);
       sec.innerHTML = `
         <div style="margin-top:12px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:13px;line-height:1.6;">
@@ -5722,7 +5723,7 @@ async function showShippingModal(order){
         <div style="margin-bottom:10px;">
           <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Box size</label>
           <select id="shipBox" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">
-            ${_presetArr.map(p => `<option value="${escapeHtml(p.key)}"${initialPreset===p.key?" selected":""}>${escapeHtml(p.name)} — ${p.length}×${p.width}×${p.height} in (+${adminMoney_(Number(p.packingCost))} packing)</option>`).join("")}
+            ${_presetArr.map(p => `<option value="${escapeHtml(p.key)}"${initialPreset===p.key?" selected":""}>${escapeHtml(`${p.name} — ${p.length}×${p.width}×${p.height}`)} in (+${adminMoney_(Number(p.packingCost))} packing)</option>`).join("")}
             <option value="custom"${initialPreset==="custom"?" selected":""}>Custom</option>
           </select>
           <div id="shipBoxCustom" style="display:${initialPreset==="custom"?"block":"none"};margin-top:8px;">
@@ -7165,7 +7166,7 @@ async function shipOrder(orgId, orderId){
     const to   = ratesData.toAddress   || {};
     const wOz = (wOzOverride !== undefined ? wOzOverride : ratesData.weightOz) || 0;
     const wLb = (wOz / 16).toFixed(2);
-    const dims = (p && p.length && p.width && p.height) ? `${p.length}\xd7${p.width}\xd7${p.height} ${p.unit||"in"}` : "";
+    const dims = (p && p.length && p.width && p.height) ? escapeHtml(`${p.length}\xd7${p.width}\xd7${p.height} ${p.unit||"in"}`) : "";
     return `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px 14px;margin-bottom:12px;font-size:13px;">
       <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start;">
         <div><div style="font-weight:600;color:#64748b;margin-bottom:2px;">From</div>${addrLines(from)||"<div>—</div>"}</div>
@@ -7220,7 +7221,7 @@ async function shipOrder(orgId, orderId){
         <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Box size</label>
         <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
           <select id="labelBox" style="flex:1;min-width:180px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
-            ${_labelPresetArr.map(p => `<option value="${escapeHtml(p.key)}"${initialLabelPreset===p.key?" selected":""}>${escapeHtml(p.name)} — ${p.length}×${p.width}×${p.height} in</option>`).join("")}
+            ${_labelPresetArr.map(p => `<option value="${escapeHtml(p.key)}"${initialLabelPreset===p.key?" selected":""}>${escapeHtml(`${p.name} — ${p.length}×${p.width}×${p.height}`)} in</option>`).join("")}
             <option value="custom"${initialLabelPreset==="custom"?" selected":""}>Custom</option>
           </select>
           <button type="button" id="labelRefreshBtn" style="padding:6px 14px;background:#f3f4f6;color:#1a1a1a;border:1px solid #ccc;border-radius:4px;font-size:13px;cursor:pointer;white-space:nowrap;">Refresh rates</button>
@@ -13393,7 +13394,7 @@ function wizScreen_(step){
     }
     case "decorate":
       return { title: "How will you decorate for this shop?", help: "This is the starting choice for every product — each one can still be different.",
-        html: wizDecoChoices_(a.decoration).map(([v, l, x]) => radio("wizDeco", v, l, (a.decoration || wizDecoDefault_()) === v, x)).join("") +
+        html: wizDecoChoices_(a.decoration).map(([v, l, x]) => radio("wizDeco", v, escapeHtml(l), (a.decoration || wizDecoDefault_()) === v, x)).join("") +
           // The types offered come from the setup questions once they were applied (they set decoration.types).
           (_wiz.data.globals && _wiz.data.globals.setupApplied ? `<div class="wiz-note" id="wizDecoFromSetup">Picked up from your setup answers: these are the kinds of decoration you said you do. To change them, go to <a href="#getstarted">Settings → Setup questions</a>.</div>` : ""),
         save: async () => { a.decoration = picked("wizDeco")[0] || wizDecoDefault_(); return ""; } };
@@ -13622,7 +13623,7 @@ function wizProductScreen_(step){
     nextStep: nextOf("colors") };
   if (k === "decoration") {
     const d = p.decoration || (st.answers || {}).decoration || wizDecoDefault_();
-    const r = (v, l, x) => `<label class="wiz-choice"><input type="radio" name="wizPDeco" value="${v}"${d === v ? " checked" : ""}> <span>${escapeHtml(l)}<small>${escapeHtml(x)}</small></span></label>`;
+    const r = (v, l, x) => `<label class="wiz-choice"><input type="radio" name="wizPDeco" value="${escapeHtml(v)}"${d === v ? " checked" : ""}> <span>${escapeHtml(l)}<small>${escapeHtml(x)}</small></span></label>`;
     return { title: "How is this product decorated?", html: wizDecoChoices_(d).map(([v, l, x]) => r(v, l, x)).join(""),
       save: async () => { p.decoration = (document.querySelector('input[name="wizPDeco"]:checked') || {}).value || wizDecoDefault_(); markDone("decoration"); return rebuildIfSaved(); },
       nextStep: nextOf("decoration") };
@@ -13644,9 +13645,9 @@ function wizProductScreen_(step){
         <label class="wiz-field">One line under the name <span class="wiz-opt">(optional)</span><input type="text" id="wizPSub" class="wiz-input" maxlength="300" value="${escapeHtml(p.sub || "")}" placeholder="e.g. Soft cotton tee"></label>
         <label class="wiz-field">Section of the shop (category) <span class="pick-with-manage"><select id="wizPType" class="wiz-input">${categoryOptionsHtml_(p.type)}</select>${manageCategoriesBtn_('data-select="#wizPType"')}</span></label>
         <label class="wiz-field">Personalization <span class="wiz-opt">(optional — a name stitched on, for this much more)</span>
-          <span class="wiz-inline">$ <input type="number" id="wizPPers" class="wiz-input wiz-short" min="0" step="0.01" value="${p.personalizationPrice ?? ""}" placeholder="none"></span></label>
+          <span class="wiz-inline">$ <input type="number" id="wizPPers" class="wiz-input wiz-short" min="0" step="0.01" value="${escapeHtml(p.personalizationPrice ?? "")}" placeholder="none"></span></label>
         ${(() => { const w = wizBlankWeight_(b, p); return `<label class="wiz-field">Weight per piece <span class="wiz-opt">(optional — ${w ? `the blank weighs ${escapeHtml(w)}, which shipping uses` : "the blank has no weight yet; shipping needs one when the shop ships"})</span>
-          <span class="wiz-inline"><input type="number" id="wizPWeight" class="wiz-input wiz-short" min="0" step="0.1" value="${p.weightOz ?? ""}" placeholder="${w ? "blank's" : "oz"}"> oz</span>
+          <span class="wiz-inline"><input type="number" id="wizPWeight" class="wiz-input wiz-short" min="0" step="0.1" value="${escapeHtml(p.weightOz ?? "")}" placeholder="${w ? "blank's" : "oz"}"> oz</span>
           <span class="wiz-opt">${w ? "Type a weight only to override the blank's." : `Better: enter it on the blank (Inventory → Blanks → Edit → Weight) so every product made from it has it.`}</span></label>`; })()}
         <div class="wiz-note">Photos: the blank's photos of each color show on the shop. Add your own pictures later on the product's page.</div>`;
     },
@@ -13825,7 +13826,7 @@ function wizMockupsScreen_(p, markDone, nextStep){
               const m = mockups[`${r.locationId}|${r.graphicId}|${c}`];
               if (!g || !g.imageUrl) return `<td><small>Add a picture to the graphic first (Graphics screen)</small></td>`;
               return `<td>${m && m.imageUrl ? `<img src="${escapeHtml(thumbUrl(m.imageUrl))}" alt="" class="wiz-mock-img">` : `<div class="wiz-mock-empty"></div>`}
-                <button type="button" class="admin-btn admin-btn-secondary" data-mock="${r.locationId}|${r.graphicId}" data-color="${escapeHtml(c)}">${m && m.imageUrl ? "Edit" : "Place it"}</button></td>`; }).join("")}</tr>`; }).join("")}
+                <button type="button" class="admin-btn admin-btn-secondary" data-mock="${escapeHtml(`${r.locationId}|${r.graphicId}`)}" data-color="${escapeHtml(c)}">${m && m.imageUrl ? "Edit" : "Place it"}</button></td>`; }).join("")}</tr>`; }).join("")}
           </tbody></table></div>
           <div class="wiz-note">Each one is saved as you make it.</div>`;
         box.querySelectorAll("[data-mock]").forEach(b => b.onclick = () => {
@@ -13884,7 +13885,7 @@ function wizPricingScreen_(p, markDone, rebuildIfSaved, nextStep){
           <div class="wiz-field">How to price
             ${rule ? `<div class="wiz-note wiz-rule">Your price rule${rule.brand ? ` for ${escapeHtml(rule.brand)}` : ""}: ${escapeHtml(priceRuleText_(rule))} (Catalog → Brand rules)${pr.method !== "map" || Number(pr.mapAdd) !== rule.add || (pr.mapUnit || "amount") !== rule.unit ? ` <button type="button" class="admin-btn" id="wizUseRule" style="padding:2px 8px;font-size:12px;">Use it</button>` : ""}</div>` : ""}
             ${priceMethodHtml_(pr, "wiz", { manual: true })}
-            ${pr.method === "manual" ? `<div class="wiz-chips">${p.sizes.map(s => `<label class="wiz-chip">${escapeHtml(s)} $<input type="number" class="wizMan wiz-input wiz-short" data-size="${escapeHtml(s)}" min="0" step="0.01" value="${pr.manual[s] ?? ""}"></label>`).join("")}</div>` : ""}
+            ${pr.method === "manual" ? `<div class="wiz-chips">${p.sizes.map(s => `<label class="wiz-chip">${escapeHtml(s)} $<input type="number" class="wizMan wiz-input wiz-short" data-size="${escapeHtml(s)}" min="0" step="0.01" value="${escapeHtml(pr.manual[s] ?? "")}"></label>`).join("")}</div>` : ""}
           </div>
           <div class="wiz-grid-wrap"><table class="wiz-grid"><thead><tr><th></th>${p.sizes.map(s => `<th>${escapeHtml(s)}</th>`).join("")}</tr></thead>
             <tbody>${groups.map(g => `<tr><th title="${escapeHtml(g.colors.join(", "))}">${escapeHtml(g.label)}</th>${p.sizes.map(s => cell(g, s)).join("")}</tr>`).join("")}</tbody></table></div>
@@ -18159,7 +18160,7 @@ function renderProductForm(app, orgId, product){
           Visible on the storefront${product ? "" : ` <span style="font-weight:400;color:#666;">(a new product starts hidden — tick it once it's ready)</span>`}
         </label>
         <label>Sort order (lower shows first)
-          <input type="number" step="1" id="prodFormSortOrder" value="${product && product.sortOrder != null ? product.sortOrder : 0}">
+          <input type="number" step="1" id="prodFormSortOrder" value="${escapeHtml(product && product.sortOrder != null ? product.sortOrder : 0)}">
         </label>
         <label class="checkbox-row">
           <input type="checkbox" id="prodFormTaxable" ${!product || product.taxable !== false ? "checked" : ""}>
@@ -18193,7 +18194,7 @@ function renderProductForm(app, orgId, product){
         </label>
         <div class="admin-note" style="margin-top:-6px;">Orders for it skip the blank-ordered / received steps and go straight to Run order once paid and the design is ready. Record its materials (patch twill, thread) under Expenses as supplies.</div>
         <label>Weight per item (oz) (optional) — leave blank to use the blank's weight
-          <input type="number" min="0" step="0.1" id="prodFormWeight" value="${product && product.weightOz != null ? product.weightOz : ""}" placeholder="${product && product.blankWeightOz ? `blank: ${product.blankWeightOz} oz` : "e.g. 12"}">
+          <input type="number" min="0" step="0.1" id="prodFormWeight" value="${escapeHtml(product && product.weightOz != null ? product.weightOz : "")}" placeholder="${product && product.blankWeightOz ? `blank: ${escapeHtml(product.blankWeightOz)} oz` : "e.g. 12"}">
           <span style="font-size:12px;color:#666;font-weight:400;">${product && product.blankWeightOz ? `Its blank weighs ${escapeHtml(blankWeightText_(product))} — shipping uses that unless a weight is typed here.` : "Shipping uses the linked blank's weight (Inventory → Blanks → Edit → Weight). Type one here only to override it, or when the product has no blank."}</span>
         </label>
         </section>
@@ -19302,7 +19303,7 @@ function loadColorGroupsSection_(orgId, product){
       <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="admin-btn" id="cgAdd" style="padding:3px 10px;font-size:12px;">+ Add group</button>
         ${adminSeesBlankCosts_() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cgSuggest" style="padding:3px 10px;font-size:12px;" title="Group the colors whose blanks cost the same, keeping Standard's margin">Suggest from blank prices</button>` : ""}
-        <span id="cgNote" style="font-size:12px;color:#555;">${note || ""}</span></div>`;
+        <span id="cgNote" style="font-size:12px;color:#555;">${escapeHtml(note || "")}</span></div>`;
     el.querySelector("#cgAdd").onclick = () => { sync(); groups.push({ label: "", colors: [], sizePricing: Object.fromEntries(sizes().map(z => [z, stdPrice(z) === "" ? "" : Number(stdPrice(z))])), flatPrice: flat() ? Number(stdPrice("")) || null : null }); draw(); };
     el.querySelectorAll(".cgRemove").forEach(b => b.onclick = () => { sync(); groups.splice(Number(b.dataset.i), 1); draw(); });
     el.querySelectorAll(".cgColor").forEach(cb => cb.onchange = () => { sync(); const g = groups[Number(cb.dataset.i)]; cb.checked ? g.colors.push(cb.value) : (g.colors = g.colors.filter(x => x !== cb.value)); draw(); });
@@ -19582,7 +19583,7 @@ async function loadProductConfigSection(orgId, product){
       <div id="cfgFields" style="${product.configurable ? "" : "display:none;"}margin-top:8px;">
         <div style="font-weight:600;font-size:13px;margin:10px 0 4px;">3. Graphics offered at each decoration location ${manageLocationsBtn_('data-after="productFormLocationsChanged_"')}</div>
         <div id="cfgLocs">${locations.map((loc, i) => `
-          <div class="cfgLoc" data-i="${i}" data-key="${escapeHtml(loc.key || "")}" data-label="${escapeHtml(loc.label || "")}" data-locid="${loc.locationId || ""}" style="border:1px solid #eee;border-radius:6px;padding:8px;margin-bottom:8px;">
+          <div class="cfgLoc" data-i="${i}" data-key="${escapeHtml(loc.key || "")}" data-label="${escapeHtml(loc.label || "")}" data-locid="${escapeHtml(loc.locationId || "")}" style="border:1px solid #eee;border-radius:6px;padding:8px;margin-bottom:8px;">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:6px;">
               <label style="font-size:11px;">Decoration location<br><select class="cfgLocPick" style="${inp}min-width:150px;">${locPickOptions(loc)}</select></label>
               <button type="button" class="admin-btn cfgLocRm admin-btn-danger" style="padding:2px 8px;font-size:11px;">Remove</button>

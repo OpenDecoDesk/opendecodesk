@@ -567,18 +567,28 @@ async function copyOldR2_(Miniflare, paths, store, dataDir, log) {
 const UNREAD_KEPT = 5;
 // Secrets set aside unread when sign-in was reset: once they open, the set joins the earlier ones (so the backups made
 // under it open again here), and what nothing has taken the place of — a Shippo key, a mailbox's password — comes back.
-// The passwords made under them don't: those accounts were set up again.
+// The passwords made under them don't: those accounts were set up again. Nor does what was set or removed since, or
+// anything at all once Start fresh ran (notFromUnread_): the set then only opens the backups made under it.
+function notFromUnread_(cfg, keys) {
+  if (!Array.isArray(cfg.secretsUnread) || !cfg.secretsUnread.length) return cfg;
+  return { ...cfg, secretsUnread: cfg.secretsUnread.map((x) => {
+    const was = typeof x === "string" ? { set: x, not: [] } : x || {};
+    return { set: was.set, not: keys === "any" || was.not === "any" ? "any" : [...new Set([...(was.not || []), ...keys])] };
+  }) };
+}
 function takeBackUnread_(cfg, secrets, { unprotect, log }) {
   if (!Array.isArray(cfg.secretsUnread) || !cfg.secretsUnread.length || !unprotect) return { cfg, secrets, took: false };
   const still = [], next = { ...cfg };
   let out = secrets, took = false;
   for (const x of cfg.secretsUnread) {
+    const { set, not } = typeof x === "string" ? { set: x, not: [] } : { set: x && x.set, not: (x && x.not) || [] };
     let had = null;
-    try { had = JSON.parse(unprotect(x)); } catch (e) { had = null; }
+    try { had = JSON.parse(unprotect(set)); } catch (e) { had = null; }
     if (!had || typeof had !== "object") { still.push(x); continue; }
     const seen = new Set([secretsMark(out)]);
     const sets = [...earlierSets_(out), ...withThisSet_(cfg, had)].filter((s) => !seen.has(secretsMark(s)) && seen.add(secretsMark(s))).slice(0, EARLIER_KEPT);
     const { AUTO_SIGNIN_PASSWORD, ...rest } = had;
+    for (const k of not === "any" ? Object.keys(rest) : not) delete rest[k];
     out = { ...rest, ...out, EARLIER_SECRETS: sets };
     took = true;
   }
@@ -700,7 +710,7 @@ function setShippoKey(dataDir, key, { protect, unprotect } = {}) {
   const next = { ...secrets };
   const k = key == null ? "" : String(key).trim();
   if (k) next.SHIPPO_API_KEY = k; else delete next.SHIPPO_API_KEY;
-  saveConfig(dataDir, cfg, next, { protect });
+  saveConfig(dataDir, notFromUnread_(cfg, ["SHIPPO_API_KEY"]), next, { protect });
 }
 
 // The secrets the Worker gets: all but the mailbox password, which only mailer.js uses, and the no-login password,
@@ -768,25 +778,27 @@ function withThisSet_(cfg, secrets) {
   if (set.RECOVERY_KEY && cfg.recoveryKeyShown === keyMark(set.RECOVERY_KEY)) set.shown = true;
   return [set, ...earlierSets_(secrets).filter((s) => secretsMark(s) !== secretsMark(set))].slice(0, EARLIER_KEPT);
 }
-function wipeData(dataDir, { keepPasswords = false, protect, unprotect, rm = fs.rmSync } = {}) {
+// `keepBackups` (finishWipe): the backups Start fresh made stay though the secrets are gone — whoever asked for them to be
+// kept still has the recovery key.
+function wipeData(dataDir, { keepPasswords = false, keepBackups = keepPasswords, protect, unprotect, rm = fs.rmSync } = {}) {
   let kept = null;
   if (keepPasswords) {
     const { cfg, secrets } = loadConfig(dataDir, { unprotect });
     if (!secrets) throw new Error("The saved passwords' secrets couldn't be read on this computer, so they can't be kept. Nothing was wiped.");
-    kept = { cfg: { ...(cfg.port ? { port: cfg.port } : {}), ...(Array.isArray(cfg.secretsUnread) ? { secretsUnread: cfg.secretsUnread } : {}) }, secrets: { ...makeSecrets(), EARLIER_SECRETS: withThisSet_(cfg, secrets) } };
+    kept = { cfg: { ...(cfg.port ? { port: cfg.port } : {}), ...(Array.isArray(cfg.secretsUnread) ? { secretsUnread: notFromUnread_(cfg, "any").secretsUnread } : {}) }, secrets: { ...makeSecrets(), EARLIER_SECRETS: withThisSet_(cfg, secrets) } };
   }
   // Written first and removed last: a start that finds it finishes the job (finishWipe), so a power cut never leaves part
   // of the old data under a program that says it is empty.
   fs.mkdirSync(dataDir, { recursive: true });
   const note = path.join(dataDir, WIPE_NOTE);
-  writeWhole_(note, JSON.stringify({ keepPasswords: !!kept }));
+  writeWhole_(note, JSON.stringify({ keepPasswords: !!kept || keepBackups }));
   rm(path.join(dataDir, "state"), { recursive: true, force: true });
   // The second copy before desktop.json: cut off between the two, it is never the one that is read.
   for (const name of [CONFIG_FILE + ".tmp", CONFIG_COPY + ".tmp", CONFIG_COPY, "update-unfinished.json"]) rm(path.join(dataDir, name), { recursive: true, force: true });
   if (kept) saveConfig(dataDir, kept.cfg, kept.secrets, { protect });
   else rm(path.join(dataDir, "desktop.json"), { recursive: true, force: true });
   const backups = path.join(dataDir, "backups");
-  if (!kept) { rm(backups, { recursive: true, force: true }); rm(note, { force: true }); return; }
+  if (!keepBackups) { rm(backups, { recursive: true, force: true }); rm(note, { force: true }); return; }
   let names = [];
   try { names = fs.readdirSync(backups); } catch (e) { names = []; }
   for (const name of names) if (!WIPE_BACKUP_RE.test(name)) rm(path.join(backups, name), { recursive: true, force: true });
@@ -798,11 +810,14 @@ function wipeData(dataDir, { keepPasswords = false, protect, unprotect, rm = fs.
 const WIPE_NOTE = "wipe-unfinished.json";
 function finishWipe(dataDir, { protect, unprotect, log = () => {}, rm } = {}) {
   let note = null;
-  try { note = JSON.parse(fs.readFileSync(path.join(dataDir, WIPE_NOTE), "utf8")); } catch (e) { return false; }
-  if (!note || typeof note !== "object") return false;
+  // There but not readable now: the program doesn't open, or what is entered meanwhile would go when it is read again.
+  let text = "";
+  try { text = fs.readFileSync(path.join(dataDir, WIPE_NOTE), "utf8"); } catch (e) { if (e && e.code === "ENOENT") return false; throw e; }
+  try { note = JSON.parse(text); } catch (e) { note = null; }
+  if (!note || typeof note !== "object") note = { keepPasswords: true };   // damaged: finished the way that keeps the most
   const { cfg, secrets } = loadConfig(dataDir, { unprotect }), locked = !secrets && !!(cfg.secrets || cfg.secretsProtected);
   if (note.keepPasswords && locked) return false;
-  wipeData(dataDir, { keepPasswords: !!note.keepPasswords && !!secrets, protect, unprotect, ...(rm ? { rm } : {}) });
+  wipeData(dataDir, { keepPasswords: !!note.keepPasswords && !!secrets, keepBackups: !!note.keepPasswords, protect, unprotect, ...(rm ? { rm } : {}) });
   log("Start fresh had been cut off part-way: finished it.");
   return true;
 }
@@ -823,7 +838,7 @@ function smtpPasswordFits_(saved, clean) {
 function setSmtp(dataDir, settings, password, { protect, unprotect } = {}) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   if (!secrets) throw new Error("The saved secrets couldn't be read, so the password can't be saved with them.");
-  const nextCfg = { ...cfg }, nextSecrets = { ...secrets };
+  const nextCfg = { ...notFromUnread_(cfg, ["SMTP_PASSWORD"]) }, nextSecrets = { ...secrets };
   if (settings == null) {
     delete nextCfg.smtp; delete nextSecrets.SMTP_PASSWORD;
     saveConfig(dataDir, nextCfg, nextSecrets, { protect });

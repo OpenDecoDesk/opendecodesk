@@ -76,6 +76,14 @@ const { fakeWorld, T0, OLD, NEW, TOKEN, COPY } = new Function("crypto", "Buffer"
   A = await world(); await A.to("commit"); A.W.hook = async (x) => { if (patch(x)) { const c = "c0mm1tother"; A.W.commits.set(c, { tree: A.W.commits.get(A.W.repos[COPY].refs.main).tree, parents: [A.W.repos[COPY].refs.main], message: "mine" }); A.W.repos[COPY].refs.main = c; A.W.hook = null; } return null; };
   r = await A.step(); ok("somebody else's change on the branch: nothing goes in, and it says so", r.phase === "failed" && r.code === "branch_moved" && on(A) === "mine", r);
 
+  // Something is pushed on top right after ours went in, and the answer is lost: one commit, or several.
+  for (const many of [false, true]) { A = await world(); await A.to("commit"); let ours = "";
+    A.W.hook = async (x) => { if (/\/compare\//.test(x.p)) return new Response(JSON.stringify({ status: x.p.includes(ours + "...") ? "ahead" : "diverged" }), { status: 200 }); if (!patch(x)) return null; await x.go(); ours = A.W.repos[COPY].refs.main; let top = ours;
+      for (const c of many ? ["0n0ne", "0ntw0"] : ["0n0ne"]) { A.W.commits.set(c, { tree: "tree" + c, parents: [top], message: "mine, on top" }); top = c; } A.W.repos[COPY].refs.main = top; throw new TypeError("network lost"); };
+    r = await A.step(); ok(`${many ? "two commits" : "a commit"} pushed on top of it, the answer lost: the update is in all the same`, r.phase === "deploying" && r.commit.sha === ours && on(A) === "mine, on top", r); }
+  A = await world(); await A.to("commit"); A.W.hook = async (x) => { if (x.method === "POST" && /git\/trees$/.test(x.p)) throw new TypeError("network lost"); return null; };
+  r = await A.step(); ok("the network lost before anything was sent to the branch: it doesn't say it may have gone through", r.phase === "failed" && !/may have gone through/.test(r.error) && on(A) === "Initial commit", r);
+
   console.log("\n=== The daily check, when only the feed answers ===");
   const d1 = await createD1(); d1._raw.exec(read("schema.sql"));
   const entry = (tag) => `<entry><updated>2026-12-01T00:00:00Z</updated><link rel="alternate" type="text/html" href="https://github.com/OpenDecoDesk/opendecodesk/releases/tag/${tag}"/></entry>`;

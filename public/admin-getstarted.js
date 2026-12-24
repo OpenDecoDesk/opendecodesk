@@ -887,11 +887,19 @@
   // The keys are read again some seconds after one is saved or removed, and the page drawn from them. What the other keys'
   // panels say, and what is typed in them, stays; `show` writes this one's answer into its new panel.
   const keyPanel = (service, was) => document.querySelector(`.gs-key[data-service="${service}"]`) || was;
+  // A key being checked or removed: its button is off and says so, in the panel drawn meanwhile too.
+  const keysBusy = new Map();   // service → { at: which button, text }
+  const keyButton = (service, at) => { const p = keyPanel(service); return p ? p.querySelectorAll("button")[at] : null; };
+  const showKeyBusy = (service) => { const x = keysBusy.get(service), b = x && keyButton(service, x.at); if (b) { b.disabled = true; b.textContent = x.text; } };
+  function keyBusy(service, panel, btn, text) {
+    const at = [...panel.querySelectorAll("button")].indexOf(btn), label = btn.textContent;
+    keysBusy.set(service, { at, text }); btn.disabled = true; btn.textContent = text;
+    return () => { keysBusy.delete(service); for (const b of [btn, keyButton(service, at)]) if (b) { b.disabled = false; b.textContent = label; } };
+  }
   function redrawKeys(service, show) {
     const BOXES = "input, select, textarea", kept = [...document.querySelectorAll(".gs-key[data-service]")].map(p => {
       const m = p.querySelector("[data-key-msg]");
-      return { service: p.dataset.service, cls: m ? m.className : "", html: m ? m.innerHTML : "", typed: p.dataset.service === service ? [] : [...p.querySelectorAll(BOXES)].map(x => x.type === "checkbox" ? x.checked : x.value),
-        busy: [...p.querySelectorAll("button")].filter(b => b.disabled).map(b => b.textContent) };
+      return { service: p.dataset.service, cls: m ? m.className : "", html: m ? m.innerHTML : "", typed: p.dataset.service === service ? [] : [...p.querySelectorAll(BOXES)].map(x => x.type === "checkbox" ? x.checked : x.value) };
     });
     const at = document.activeElement, atPanel = at && at.closest ? at.closest(".gs-key[data-service]") : null, atBox = atPanel ? [...atPanel.querySelectorAll(BOXES)].indexOf(at) : -1;
     collectNow(); draw();
@@ -900,6 +908,7 @@
       if (!p || k.service === service) continue;
       if (m && k.html) { m.className = k.cls; m.innerHTML = k.html; }
       const now = [...p.querySelectorAll(BOXES)];
+      if (keysBusy.has(k.service)) { showKeyBusy(k.service); continue; }   // still being checked: the key that was sent isn't put back in the box
       if (now.length === k.typed.length) now.forEach((x, i) => { if (x.type === "checkbox") x.checked = k.typed[i]; else if (x.value !== k.typed[i]) x.value = k.typed[i]; });
     }
     const p = keyPanel(service), m = p && p.querySelector("[data-key-msg]");
@@ -918,11 +927,11 @@
     if (service === "stripe" && /^pk_/.test(key)) { msg.textContent = "This is a publishable key. Paste the secret key that starts sk_."; return; }
     const password = await askPassword();
     if (!password) return;
-    btn.disabled = true; const label = btn.textContent; btn.textContent = "Checking…";
+    const free = keyBusy(service, panel, btn, "Checking…");
     const fromBox = panel.querySelector("[data-key-from]"), from = fromBox ? fromBox.value.trim() : "";
     const res = await postKey(Object.assign({ action: "saveServiceKey", service, password }, key ? { serviceKey: key } : {}, siteKey ? { siteKey } : {}, from ? { from } : {}));
     if (keyBox) keyBox.value = "";
-    btn.disabled = false; btn.textContent = label;
+    free();
     const line = () => keyPanel(service, panel).querySelector("[data-key-msg]") || msg;   // the page may have been drawn again meanwhile
     if (!res.ok) { const m = line(); m.className = "wiz-err"; m.textContent = (res.data && res.data.message) || "That key wasn't saved."; return; }
     const d = res.data || {}, saved = obj(d.saved);
@@ -952,9 +961,9 @@
     if (!await askConfirm_(`Remove the key for ${t.title}?\n\n${REMOVE_TEXT[service] || ""}`, { confirmLabel: "Remove", danger: true })) return;
     const password = await askPassword(true);
     if (!password) return;
-    btn.disabled = true; const label = btn.textContent; btn.textContent = "Removing…";
+    const free = keyBusy(service, panel, btn, "Removing…");
     const res = await postKey({ action: "removeServiceKey", service, password });
-    btn.disabled = false; btn.textContent = label;
+    free();
     const line = () => keyPanel(service, panel).querySelector("[data-key-msg]") || msg;
     if (!res.ok) { const m = line(); m.className = "wiz-err"; m.textContent = (res.data && res.data.message) || "That key wasn't removed."; return; }
     const d = res.data || {}, gone = obj(d.removed), notes = Array.isArray(gone.notes) ? gone.notes : [];

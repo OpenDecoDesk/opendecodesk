@@ -7,7 +7,7 @@
 //
 // downloadLink(env, order) is the order's page, /api/download?o=<orderId>&t=<token> on the shop's own address.
 
-import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, takeWork, giveBackWork, getOrderById, getOrgById, getOrderSource } from "./db.js";
+import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, getDownloadsNotEmailed, takeWork, giveBackWork, getOrderById, getOrgById, getOrderSource } from "./db.js";
 import { downloadToken } from "./http.js";
 import { rootDomain } from "./hostConfig.js";
 import { sendDownloadsEmail } from "./email.js";
@@ -68,22 +68,34 @@ export async function deliverOrderDownloads(env, orderId, { resend = false, orig
   if (!resend && (!wantsEmail || await getDownloadsEmailedAt(env.DB, orderId))) return { status: "granted", grants: g.grants };
   const order = await getOrderById(env.DB, orderId);
   if (!order || !order.contact || !String(order.contact).includes("@")) return { status: "notEmailed", grants: g.grants };
-  const link = await downloadLink(env, orderId, order.orgId, { fresh: resend, origin });
   const at = now.toISOString();
   // One sender at a time: the payment's webhook and the customer opening their page may both get here. The order only says
   // "emailed" once the email has gone, so one cut off part-way is sent by whoever comes next.
-  const took = resend ? null : await takeWork(env.DB, "downloads:" + orderId);
-  if (!resend && !took) return { status: "granted", grants: g.grants };
-  let sent = false;
+  // (Resend waits for its turn: its new link would stop the one that is on its way.)
+  const took = await takeWork(env.DB, "downloads:" + orderId, resend ? { waitMs: 12000, stepMs: 2000 } : {});
+  if (!took) return { status: resend ? "busy" : "granted", grants: g.grants };
+  let sent = false, noted = true;
   // Attach only when every line allows it, within the smallest cap any line sets.
   const attachOk = lines.every(l => ({ ...global, ...l.digitalDelivery }).attach !== false);
   const capMb = Math.min(...lines.map(l => Number(({ ...global, ...l.digitalDelivery }).attachMb) || global.attachMb));
-  let att = { attachments: [] };
+  let att = { attachments: [] }, link = "";
   try {
     if (!resend && await getDownloadsEmailedAt(env.DB, orderId)) return { status: "granted", grants: g.grants };
+    link = await downloadLink(env, orderId, order.orgId, { fresh: resend, origin });
     if (attachOk) att = await attachmentsFor_(env, live, capMb * 1048576);
     sent = await sendDownloadsEmail(env, order, { link, grants: live, attachments: att.attachments, tooBig: !!att.tooBig });
-    if (sent) await setDownloadsEmailedAt(env.DB, orderId, at);
-  } finally { await giveBackWork(env.DB, took); }
+    if (sent) noted = await setDownloadsEmailedAt(env.DB, orderId, at) !== false;
+  } finally { if (noted) await giveBackWork(env.DB, took); }   // not noted: the turn runs out by itself, and nobody sends it again meanwhile
   return { status: sent ? "emailed" : "notEmailed", link, grants: g.grants, attached: att.attachments.length, tooBig: !!att.tooBig };
+}
+
+// The daily run: downloads emails of the last days that never went (the send failed, or was cut off). A few a run.
+export async function sendMissedDownloads(env, { limit = 2 } = {}) {
+  const out = { sent: 0 }, list = await getDownloadsNotEmailed(env.DB);
+  if (!list.length) return out;
+  const global = await getDigitalSettings(env.DB);
+  for (const x of list.filter(x => x.settings.some(s => ({ ...global, ...s }).email !== false)).slice(0, limit)) {
+    if ((await deliverOrderDownloads(env, x.orderId)).status === "emailed") out.sent++;
+  }
+  return out;
 }

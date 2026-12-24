@@ -457,7 +457,7 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
       next.phase = "failed";
       next.failedAt = run.phase;
       next.code = (e && e.code) || "unexpected";
-      next.error = e && e.userFacing ? e.message : "Something went wrong (" + String((e && e.message) || e).slice(0, 120) + "). " + (run.phase === "commit" ? SU_LOOK_ : "Nothing in your copy has changed. Try again.");
+      next.error = e && e.userFacing ? e.message : "Something went wrong (" + String((e && e.message) || e).slice(0, 120) + "). " + (next.pushed ? SU_LOOK_ : "Nothing in your copy has changed. Try again.");
     }
   }
   delete next.busyUntil;
@@ -641,7 +641,11 @@ async function suBranchHas_(f, token, run, tree, sha) {
     if (at === run.base.commit) return { is: "same" };
     const c = await suGh_(f, token, "GET", `/repos/${run.repo}/git/commits/${at}`);
     if (!c.ok || !c.data) return { is: "" };
-    return c.data.tree && c.data.tree.sha === tree && (c.data.parents || []).some(p => p && p.sha === run.base.commit) ? { is: "in", sha: at } : { is: "moved" };
+    if (c.data.tree && c.data.tree.sha === tree && (c.data.parents || []).some(p => p && p.sha === run.base.commit)) return { is: "in", sha: at };
+    // Something was pushed on top of it already: the branch has it all the same.
+    if ((c.data.parents || []).some(p => p && p.sha === sha)) return { is: "in", sha };
+    const cmp = await suGh_(f, token, "GET", `/repos/${run.repo}/compare/${sha}...${at}`);
+    return cmp.ok && cmp.data && cmp.data.status === "ahead" ? { is: "in", sha } : { is: "moved" };
   } catch (_) { return { is: "" }; }
 }
 const SU_LOOK_ = "It may have gone through: look at the latest commit in your copy on GitHub before you start another update.";
@@ -661,6 +665,7 @@ async function suStepCommit_(f, token, run) {
   const commit = await suGh_(f, token, "POST", `/repos/${run.repo}/git/commits`, { message, tree: tree.data.sha, parents: [run.base.commit] });
   if (!commit.ok || !commit.data || !commit.data.sha) throw suGhRefused_(commit, "write to " + run.repo);
   let sha = commit.data.sha, moved = null;
+  run.pushed = true;   // from here on, a lost answer can mean it went through
   try { moved = await suGh_(f, token, "PATCH", `/repos/${run.repo}/git/refs/heads/${suEncPath_(run.branch)}`, { sha, force: false }); } catch (_) { moved = null; }
   if (!moved || (!moved.ok && (moved.status === 422 || moved.status >= 500))) {
     const now = await suBranchHas_(f, token, run, tree.data.sha, sha);

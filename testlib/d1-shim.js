@@ -3,6 +3,9 @@
 // Lets tests run the REAL migrations and the REAL functions/_lib/db.js
 // against a real SQLite engine instead of mocking every query.
 //
+// Numbers are bound as D1 binds them: every JS number is a REAL, so 'x:' || ? gives 'x:5.0' for 5 here too, and code
+// that would only fail on Cloudflare fails in the tests.
+//
 // Mirrors the D1 surface db.js uses: prepare(sql).bind(...).first()/all()/run(),
 // batch([...]) (one transaction), exec(sql) for migration files. Like D1,
 // foreign keys are enforced, binding `undefined` or more than 100 parameters is an error, and meta.changes
@@ -22,7 +25,23 @@ function checkParams(params, sql){
   return params.map(p => typeof p === "boolean" ? (p ? 1 : 0) : p);
 }
 
+// sql.js binds a whole number as an INTEGER, choosing with (n === (n | 0)): a Number object isn't equal to its value, so
+// it takes the other way, sqlite3_bind_double.
+let bindsReal = false;
+function bindNumbersAsReal(raw){
+  if(bindsReal) return;
+  const st = raw.prepare("SELECT typeof(?)"), proto = Object.getPrototypeOf(st);
+  const name = Object.getOwnPropertyNames(proto).find(n => typeof proto[n] === "function" && proto[n].length === 2 && /===\s*\(\w+\s*\|\s*0\)/.test(String(proto[n])));
+  if(!name) throw new Error("d1-shim: sql.js's way of binding numbers wasn't found (another version?)");
+  const plain = proto[name];
+  proto[name] = function(n, at){ return plain.call(this, typeof n === "number" ? new Number(n) : n, at); };
+  st.bind([5]); st.step(); const got = st.get()[0]; st.free();
+  if(got !== "real") throw new Error("d1-shim: numbers are bound as " + got + ", not as D1 binds them");
+  bindsReal = true;
+}
+
 function makeD1(SQL, raw){
+  bindNumbersAsReal(raw);
   raw.run("PRAGMA foreign_keys = ON");
 
   function execute(sql, params){

@@ -51,6 +51,7 @@ import { jsonResponse } from "../functions/_lib/http.js";
 import { isDesktopEdition, desktopSuppliersOn, desktopEmailOn } from "../functions/_lib/hostConfig.js";
 import { ensureDesktopReady } from "../functions/_lib/desktop.js";
 import { fillMissingCardFees } from "../functions/_lib/stripeFees.js";
+import { sendMissedDownloads } from "../functions/_lib/digital.js";
 import { checkShippedDeliveries, checkBlankShipments } from "../functions/_lib/deliveryCheck.js";
 import { checkSupplierShipments } from "../functions/_lib/supplierOrders.js";
 import { runUpdateCheck } from "../functions/_lib/updateCheck.js";
@@ -226,6 +227,12 @@ async function runHousekeeping_(env, { firstTry = true } = {}) {
       if (firstTry) await recordSystemIssue(env.DB, "card_fees_failed", refused[0] + (refused.length > 1 ? ` (and ${refused.length - 1} more)` : ""));
     }
   } catch (e) { console.error("Filling missing Stripe fees failed:", e); out.cardFees = { error: String(e && e.message) }; await recordSystemIssue(env.DB, "card_fees_failed", "Card fees: " + (e && e.message)); }
+  // Downloads emails that never went (the email service was down as the payment came in): sent now.
+  try {
+    const d = await sendMissedDownloads(env);
+    out.downloads = d;
+    if (d.sent) console.log("Sent", d.sent, "downloads email(s) that hadn't gone out");
+  } catch (e) { console.error("Sending missed downloads emails failed:", e); out.downloads = { error: String(e && e.message) }; await recordSystemIssue(env.DB, "downloads_email_failed", "Missed downloads emails: " + (e && e.message)); }
   // Vendor web-service logs (vendorLog.js) older than 30 days: their payloads and rows go.
   try {
     const v = await cleanUpVendorApiLog(env);

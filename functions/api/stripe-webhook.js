@@ -110,7 +110,7 @@
 import { jsonResponse, fetchWithTimeout } from "../_lib/http.js";
 import {
   setOrderRefunded, setOrderDisputeStatus, addShippingPayment, addOrderPayment, isShippingPayment, recordStripePayout, failStripePayout, failStripeRefund,
-  getOrderCheckoutState, hasProcessedStripeEvent, recordStripeEvent, recordSystemIssue,
+  getOrderCheckoutState, hasProcessedStripeEvent, recordStripeEvent, recordSystemIssue, recordIssueOnce,
   setCardFeeByRef, issueGiftCard, getGiftCard, getBusinessProfile
 } from "../_lib/db.js";
 import { sendStripePaymentNotification, sendRefundNotification, sendDisputeNotification, sendPaymentProblemNotification,
@@ -259,25 +259,23 @@ async function fillFeeLater_(env, paymentIntentId){
 // lookupFailed: true when that couldn't be established (Stripe unreachable or refusing). A Dispute
 // never carries the order's metadata itself, so for a dispute everything rests on this lookup: the
 // caller answers a failed one with 500 so Stripe sends the event again, rather than 200 and lose it.
-// Takes a refund that failed out of the books (db.js failStripeRefund) and tells the owner. `quiet`: only when it did take
-// it out, not again and again for one whose month is closed.
-async function refundFailed(env, orderId, re, quiet){
+// Takes a refund that failed out of the books (db.js failStripeRefund) and tells the owner.
+async function refundFailed(env, orderId, re){
   const piId = typeof re.payment_intent === "string" ? re.payment_intent : (re.payment_intent && re.payment_intent.id);
   const done = await failStripeRefund(env.DB, { refundId: re.id, reason: re.failure_reason || "", shipping: await isShippingPayment(env.DB, orderId, piId) });
-  if(!done || (quiet && done.done === "kept")) return;
-  await recordSystemIssue(env.DB, "refund_failed", "$" + done.amount.toFixed(2) + " on order " + done.orderId + (re.failure_reason ? " (" + String(re.failure_reason).replace(/_/g, " ").slice(0, 60) + ")" : "")
-    + (done.done === "kept" ? ". Its month is closed or on a statement, so the books still show the refund" : ""));
+  const why = re.failure_reason ? " (" + String(re.failure_reason).replace(/_/g, " ").slice(0, 60) + ")" : "";
+  // Told once for each refund, whichever of Stripe's events gets here first; and once more when the books can't follow.
+  const kept = !!done && done.done === "kept";
+  await recordIssueOnce(env.DB, REFUND_FAILED_KEY + re.id + (kept ? ":kept" : ""), "refund_failed", "$" + (done ? done.amount : (Number(re.amount) || 0) / 100).toFixed(2) + " on order " + (done ? done.orderId : orderId) + why
+    + (kept ? ". Its month is closed or on a statement, so the books still show the refund" : ""));
 }
 
 // A refund that failed before the books ever had it: nothing to take out, but the customer hasn't got the money, so the
-// owner is told all the same — once for each refund.
+// owner is told all the same.
 async function refundNeverMade(env, orderId, re){
-  const first = await env.DB.prepare("INSERT OR IGNORE INTO global_settings (key, value) VALUES (?, ?)").bind(REFUND_FAILED_KEY + re.id, new Date().toISOString()).run();
+  await refundFailed(env, orderId, re);
   // It may have been recorded this very moment, by charge.refunded at work on the same refund: then it comes out as usual.
-  if(await refundRow(env, re.id)) return refundFailed(env, orderId, re);
-  if(!first || !first.meta || !Number(first.meta.changes)) return;
-  await recordSystemIssue(env.DB, "refund_failed", "$" + ((Number(re.amount) || 0) / 100).toFixed(2) + " on order " + orderId
-    + (re.failure_reason ? " (" + String(re.failure_reason).replace(/_/g, " ").slice(0, 60) + ")" : ""));
+  if(await refundRow(env, re.id)) await refundFailed(env, orderId, re);
 }
 const REFUND_FAILED_KEY = "refundFailed:";
 const refundRow = (env, id) => env.DB.prepare("SELECT id, orderId FROM order_payments WHERE externalRef = ? AND kind = 'refund'").bind(String(id || "")).first();
@@ -457,7 +455,8 @@ export async function onRequestPost(context){
           if(typeof issueGiftCard === "function") await issueSoldGiftCard_(env, orderId, orgId);
           // Digital products (migrations/0086): paid now, so the files are granted and emailed — after the response,
           // like the fee lookup; the download page the customer lands on grants them too if this hasn't run yet.
-          if(inserted && typeof deliverOrderDownloads === "function"){
+          // On a replay too: it sends nothing twice, and one that failed or was cut off goes out now.
+          if(typeof deliverOrderDownloads === "function"){
             const deliver = deliverOrderDownloads(env, orderId).catch((e) => console.error("Delivering the downloads failed for", orderId, e));
             if(typeof context.waitUntil === "function") context.waitUntil(deliver); else await deliver;
           }
@@ -492,13 +491,13 @@ export async function onRequestPost(context){
         // transaction as the refund row, so a retry can't lose or repeat the second part.
         const piId = typeof charge.payment_intent === "string" ? charge.payment_intent : (charge.payment_intent && charge.payment_intent.id);
         const shipping = (charge.metadata || {}).type === "shipping_payment" || await isShippingPayment(env.DB, orderId, piId);
-        let newCents = 0, live = 0;
+        let live = 0; const made = [];
         for(const re of list.data){
           if(re.status === "failed" || re.status === "canceled"){
             // Failed after it was recorded, and refund.failed isn't ticked on the webhook: taken out now.
             // One that failed before it was ever recorded: only the owner is told.
             if(re.status === "failed" && re.id && !(await refundRow(env, re.id))) await refundNeverMade(env, orderId, re);
-            else await refundFailed(env, orderId, re, true);
+            else if(re.status === "failed" || await refundRow(env, re.id)) await refundFailed(env, orderId, re);
             continue;
           }
           live++;
@@ -509,9 +508,12 @@ export async function onRequestPost(context){
           if(!id) continue;
           // refund.failed came in between: Stripe's list above is a moment old.
           if(await env.DB.prepare("SELECT 1 AS x FROM global_settings WHERE key = ?").bind(REFUND_FAILED_KEY + re.id).first()){ live--; await refundFailed(env, orderId, re); }
-          else newCents += Number(re.amount) || 0;
+          else made.push(re);
         }
         if(live) await setOrderRefunded(env.DB, orderId, new Date().toISOString());
+        // (One that failed since is not told as a refund.)
+        const stands = made.length ? new Set((await env.DB.prepare("SELECT externalRef FROM order_payments WHERE orderId = ? AND kind = 'refund' AND voidedAt IS NULL").bind(orderId).all()).results.map(r => r.externalRef)) : null;
+        const newCents = made.reduce((t, re) => t + (stands.has(re.id) ? Number(re.amount) || 0 : 0), 0);
         if(newCents) await sendRefundNotification(env, orderId, orgId, newCents / 100);   // this refund, not all of them so far
       }catch(err){
         console.error("markRefunded D1 error for", orderId, err);

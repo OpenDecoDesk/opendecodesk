@@ -1124,13 +1124,24 @@ function cleanBoxPresets_(list) {
   }
   return { presets };
 }
-// What a supplier wrote (an error), without the amounts in it: a number with a currency by it ("$5", "5 USD"), one after
-// a word for money ("unit price 5") and any with decimals or thousands ("4.25", "1.234,50"). Whole numbers (a PO, a
-// quantity), a time and a version or date with two dots ("2.0.0") stay. It would rather hide a number too many.
-const AMOUNT_RE_ = /((?:[$€£¥]|\b(?:US\$|USD|CAD|AUD|EUR|GBP))[\s:]{0,3}|(?<![\d:]|\d[.,]))(\d{0,15}(?:[.,]\d{1,15}){1,8}|\d{1,15})(\s?(?:[$€£¥]|(?:USD|CAD|AUD|EUR|GBP|dollars?|cents?)\b))?/gi;
-const MONEY_WORD_RE_ = /\b((?:price|cost|total|subtotal|amount|charge|fee|freight)s?\b[^\d•\n]{0,20})\d+\b(?![-:/])/gi;
-const withoutAmounts_ = (s) => String(s || "").replace(AMOUNT_RE_, (all, before, n, after) => before || after || (/[.,]/.test(n) && !/^\d+(\.\d+){2,}$/.test(n)) ? "•" : all)
-  .replace(MONEY_WORD_RE_, "$1•");
+// What a supplier wrote (an error), for someone who isn't sent its prices: every number is hidden but those that plainly
+// aren't money — a date, a time, a version, and a whole number that is part of a name ("AB100") or comes with the word
+// for what it counts or names ("PO 1002", "line 3", "24 pieces", "code 401"). Suppliers write amounts in too many ways to
+// look for those instead.
+const SUPPLIER_NUMBER_RE_ = /\d{4}-\d{2}-\d{2}(?:T[\d:.]{1,20}Z?)?|\d{1,2}\/\d{1,2}\/\d{2,4}|[.,]?\d(?:[\d.,:]*\d)?/g;
+const MONEY_BEFORE_RE_ = /(?:[$€£¥₹]|\b(?:USD|CAD|AUD|EUR|GBP|CHF|MXN)|(?:price|cost|total|amount|charge|fee|freight|balance|limit)\w{0,10}[-_]?)[\s:=]{0,3}$/i;
+const MONEY_AFTER_RE_ = /^\s?(?:[$€£¥₹]|(?:USD|CAD|AUD|EUR|GBP|CHF|MXN|kr|dollars?|cents?)\b)/i;
+const NAMED_NUMBER_RE_ = /(?:\b(?:PO|orders?|lines?|parts?|styles?|products?|items?|SKU|sizes?|colou?rs?|qty|quantity|codes?|status|errors?|HTTP|IDs?|no|number|warehouse|zip|box|account|customer|fault)\b[\s#:.=(]{0,4}(?:(?:is|no|number|id|code)\b[\s#:.=]{0,3})?|[A-Za-z][\w-]{0,30})$/i;
+const COUNTED_RE_ = /^\s?(?:pieces?|pcs|units?|items?|lines?|styles?|days?|hours?|minutes?|seconds?)\b/i;
+const withoutAmounts_ = (s) => String(s || "").replace(SUPPLIER_NUMBER_RE_, (n, at, all) => {
+  if (/[-/T]/.test(n)) return n;   // a date
+  const before = all.slice(Math.max(0, at - 40), at), after = all.slice(at + n.length, at + n.length + 12);
+  if (MONEY_BEFORE_RE_.test(before) || MONEY_AFTER_RE_.test(after)) return "•";
+  if (/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(n)) return n;   // a time
+  if (/^\d+(?:\.\d+){2,}$/.test(n) && !/^\d{1,3}(?:\.\d{3})+$/.test(n)) return n;   // a version, or a date with dots
+  if (/^\d\.\d{1,2}$/.test(n) && /(?:version|SOAP|PPC|XML|HTTP\/|\bv|TLSv)\s?$/i.test(before)) return n;
+  return /^\d+$/.test(n) && (NAMED_NUMBER_RE_.test(before) || COUNTED_RE_.test(after)) ? n : "•";
+}).replace(/[$€£¥₹]\s?•/g, "•");
 // …in every error of an answer: its `error`, `lastError` and `message` texts, however deep.
 const wordsWithoutAmounts_ = (v) => Array.isArray(v) ? v.map(wordsWithoutAmounts_)
   : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === "string" && /^(error|lastError|message)$/.test(k) ? withoutAmounts_(x) : wordsWithoutAmounts_(x)])) : v;

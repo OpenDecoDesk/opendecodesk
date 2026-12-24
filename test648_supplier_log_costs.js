@@ -84,11 +84,15 @@ const FAULT = "Line 1: unit price 4.25 does not match $1,234.50 on PO 1002 (serv
   }
   globalThis.fetch = answered;
   // The amounts themselves, as suppliers write them.
-  const src0 = fs.readFileSync(__dirname + "/functions/api/orders.js", "utf8"), from = src0.indexOf("const AMOUNT_RE_"), hide = new Function(src0.slice(from, src0.indexOf("// …in every error of an answer", from)) + "return withoutAmounts_;")();
-  const amounts = ["4.2", ".95", "$5", "USD 5", "5 USD", "5 dollars", "US$4", "€3", "4,25 EUR", "1234,50", "1.234,50", "1,234", "12.50000", "$1,234.50", "4.25."];
-  ok("an amount is hidden however it is written", amounts.every(a => !/\d/.test(hide("It was " + a + " there"))) && !/\d/.test(hide("unit price 5, total: 900")));
-  const kept = ["Authentication failed (code 401)", "PO 1002 line 3, qty 12", "version 2.0.0", "12:30:05.123", "2026-12-24T10:20:30.123Z", "Style AB100 not found"];
-  ok("a PO, a quantity, a time, a version and a code stay", kept.every(t => hide(t) === t));
+  const src0 = fs.readFileSync(__dirname + "/functions/api/orders.js", "utf8"), from = src0.indexOf("const SUPPLIER_NUMBER_RE_"), hide = new Function(src0.slice(from, src0.indexOf("// …in every error of an answer", from)) + "return withoutAmounts_;")();
+  const amounts = ["4.2", ".95", "$5", "USD 5", "USD5", "5 USD", "5 dollars", "US$4", "€3", "CHF 5", "5 kr", "₹500", "4,25 EUR", "1234,50", "1.234,50", "1.234.567", "1 234,50", "$1 234", "1,234", "12.50000", "$1,234.50", "4.25.", "4.25 USD 5", "4.25/ea", "x4.25",
+    "priced at 5", "unit price 5", "UnitPrice: 5", "unitPrice 5", "price_per_unit=5", "price-5", "balance 500", "credit limit 5000", "prices: 4, 5, 6", "order total 900", "price is 7, not 8", "between 4-5"];
+  const shown = amounts.filter(a => /\d/.test(hide("It was " + a + " there")));
+  ok(`an amount is hidden however it is written (${shown.join(" | ") || "all"})`, !shown.length);
+  const kept = ["Authentication failed (code 401)", "HTTP 500", "PO 1002 line 3, qty 12", "PO-20261110-2 was refused", "Total of the order: 24 pieces", "version 2.0.0", "SOAP 1.1 fault", "at 12:30:05.123", "2026-12-24T10:20:30.123Z", "by 12/24/2026", "Style AB100 not found", "Invalid price for part 8000123", "Style K500, size 2XL"];
+  const lost = kept.filter(t => hide(t) !== t);
+  ok(`a PO, a part, a quantity, a date, a time, a version and a code stay (${lost.map(hide).join(" | ") || "all"})`, !lost.length);
+  const from1 = Date.now(); for (const t of ["1", "1,", "1:", ",", "price ", "A-", "2026-12-24T"]) hide(t.repeat(200000 / t.length)); ok("…and a very long answer takes no time", Date.now() - from1 < 2000);
 
   console.log("\n=== The window ===");
   const src = fs.readFileSync(__dirname + "/public/admin.js", "utf8"), cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error("not found: " + a); return src.slice(i, j); };

@@ -6,6 +6,7 @@
 // Miniflare has no setting for this, so http.createServer is wrapped while it starts, and put back after. If a later
 // Miniflare no longer makes its server that way, the program refuses to start rather than run unguarded.
 const http = require("http");
+const childProcess = require("child_process");
 const { BINDING_KEY_HEADER, keyMatches } = require("./binding-key.js");
 
 const SERVICE_HEADER = "mf-custom-fetch-service", NODE_SERVICE_HEADER = "mf-custom-node-service";
@@ -31,10 +32,12 @@ function answerServicesOnly(server, key) {
 }
 
 // new Miniflare(options), started and guarded. Throws what Miniflare throws (a port that is taken, say), nothing left running.
-async function startGuarded(Miniflare, options, key) {
-  const createServer = http.createServer;
+// `onChild(child, command)`: told of each program it starts, as it starts (leftover-server.js).
+async function startGuarded(Miniflare, options, key, onChild) {
+  const createServer = http.createServer, spawn = childProcess.spawn;
   let guarded = 0, mf = null;
   http.createServer = function () { guarded++; return answerServicesOnly(createServer.apply(this, arguments), key); };
+  if (onChild) childProcess.spawn = function (command) { const child = spawn.apply(this, arguments); onChild(child, command); return child; };
   try {
     mf = new Miniflare(options);
     await mf.ready;
@@ -43,7 +46,7 @@ async function startGuarded(Miniflare, options, key) {
   } catch (e) {
     if (mf) { try { await mf.dispose(); } catch (_) { /* it never started */ } }
     throw e;
-  } finally { http.createServer = createServer; }
+  } finally { http.createServer = createServer; childProcess.spawn = spawn; }
 }
 
 module.exports = { startGuarded, answerServicesOnly };

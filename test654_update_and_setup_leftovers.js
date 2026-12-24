@@ -96,7 +96,7 @@ const { fakeWorld, T0, OLD, NEW, TOKEN, COPY } = new Function("crypto", "Buffer"
   ok("every line between them without its \"# \": three whole blocks", blocks.join() === "IMAGES=opendecodesk-images,RECEIPTS=opendecodesk-receipts,DESIGNS=opendecodesk-designs", blocks);
   const said = read("functions/_lib/serviceKeys.js").match(/const R2_REMAINING_ = "(.*)";/)[1];
   for (const [where, text] of [["the app", said], ["docs/accounts-and-keys.md", read("docs/accounts-and-keys.md")], ["the by-hand guide", read("docs/setup.md").split("## The same steps by hand")[1]]])
-    ok(`${where} says to do that, to every line`, /npm run setup: file storage/.test(text) && /every\s+line\s+between\s+them/.test(text) && /binding/.test(text) && /Leave the two lines|leave the two lines/.test(text));
+    ok(`${where} says to do that, to every line`, /setup: file storage/.test(text) && /every\s+line\s+between\s+them/.test(text) && /binding/.test(text) && /Leave the two lines|leave the two lines/.test(text));
 
   console.log("\n=== The installer on Windows ===");
   const setup = await import("./scripts/setup.mjs"), was = Object.getOwnPropertyDescriptor(process, "platform");

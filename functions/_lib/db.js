@@ -2267,7 +2267,15 @@ async function setProductCosting_(db, orgId, p) {
     .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
 }
 
+// Everything the product form saves, in one batch: all of it or none, and one query of the few a request may make. A
+// database an update behind, without one of the columns, is written piece by piece, less what it has no place for.
 export async function updateProduct(db, orgId, p) {
+  const stmts = [], kept = (stmt) => ({ run: async () => { stmts.push(stmt); return { meta: {} }; }, first: (...a) => stmt.first(...a), all: () => stmt.all() });
+  await writeProduct_({ prepare: (sql) => { const stmt = db.prepare(sql); return { ...kept(stmt), bind: (...v) => kept(stmt.bind(...v)) }; } }, orgId, p);
+  try { await db.batch(stmts); }
+  catch (e) { if (!/no such column/i.test(String(e && e.message))) throw e; await writeProduct_(db, orgId, p); }
+}
+async function writeProduct_(db, orgId, p) {
   await setProductCosting_(db, orgId, p);
   if (p.colorGroupsCents !== undefined) await setProductColorGroups_(db, orgId, p.productId, p.colorGroupsCents);
   if (p.qtyBreaks !== undefined) await setProductQtyBreaks_(db, orgId, p.productId, p.qtyBreaks);
@@ -4357,9 +4365,11 @@ export async function getNet30Customer(db, email) {
     return { customerId: Number(row.id), termsDays: row.termsDays != null && termsDaysOk_(own) ? own : (await getTerms(db)).defaultDays };
   } catch (err) { if (noNet30Yet_(err) || noCustomersYet_(err)) return null; throw err; }
 }
+const PO_CHANGED_ = (now) => `The customer has changed the PO number: it is now "${String(now || "").trim()}". Check it, then accept that one.`;
 // Accept PO: the PO the customer typed now counts (the order is cleared for work). Refused when the order isn't Net 30
 // or has no PO. Accepting one already accepted changes nothing ({ ok, already }).
-export async function acceptOrderPo(db, orderId, by = "", now = new Date().toISOString()) {
+// `seenPo`: the PO number shown when Accept PO was pressed. One the customer has changed since is not accepted.
+export async function acceptOrderPo(db, orderId, by = "", now = new Date().toISOString(), seenPo) {
   let row;
   try {
     row = await db.prepare("SELECT orderId, voidedAt, net30, poNumber, poAcceptedAt, poAcceptedBy, poTypedAt, termsDays FROM orders WHERE orderId = ?").bind(String(orderId || "")).first();
@@ -4368,10 +4378,13 @@ export async function acceptOrderPo(db, orderId, by = "", now = new Date().toISO
   if (row.voidedAt) return { error: "This order is voided." };
   if (!Number(row.net30)) return { error: "This order isn't on Net 30." };
   if (!String(row.poNumber || "").trim()) return { error: "There's no PO number to accept yet." };
+  if (seenPo !== undefined && String(seenPo).trim() !== String(row.poNumber).trim()) return { error: PO_CHANGED_(row.poNumber), changed: true, poNumber: row.poNumber };
   const before = termsAuditFields_(row);
   if (row.poAcceptedAt) return { ok: true, already: true, before, after: before, cleared: true, wasCleared: true };
-  await runClearing_(db, row.orderId, db.prepare("UPDATE orders SET poAcceptedAt = ?, poAcceptedBy = ? WHERE orderId = ? AND poAcceptedAt IS NULL AND TRIM(poNumber) <> ''")
-    .bind(now, String(by || "").slice(0, 200), row.orderId));
+  await runClearing_(db, row.orderId, db.prepare("UPDATE orders SET poAcceptedAt = ?, poAcceptedBy = ? WHERE orderId = ? AND poAcceptedAt IS NULL AND TRIM(poNumber) <> '' AND poNumber = ?")
+    .bind(now, String(by || "").slice(0, 200), row.orderId, row.poNumber));
+  const is = await db.prepare("SELECT poNumber, poAcceptedAt FROM orders WHERE orderId = ?").bind(row.orderId).first();
+  if (is && !is.poAcceptedAt) return { error: PO_CHANGED_(is.poNumber), changed: true, poNumber: is.poNumber };
   const after = { ...before, poAcceptedAt: now, poAcceptedBy: String(by || "").slice(0, 200) };
   return { ok: true, before, after, cleared: true, wasCleared: false };
 }
@@ -19172,8 +19185,8 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
     FROM shipping_labels l JOIN orders o ON o.orderId = l.orderId
     WHERE l.purchasedAt >= ? AND l.purchasedAt <= ? ORDER BY l.purchasedAt
   `).bind(dateFrom, dateTo).all();
-  const [taxRows, refundRows, cogs] = await Promise.all([
-    getSalesTaxReport(db, dateFrom, dateTo), getSalesTaxRefunds(db, dateFrom, dateTo), getCogsReport(db, dateFrom, dateTo),
+  const [taxRows, refundRows, cogs, transferCogs] = await Promise.all([
+    getSalesTaxReport(db, dateFrom, dateTo), getSalesTaxRefunds(db, dateFrom, dateTo), getCogsReport(db, dateFrom, dateTo), getTransferCogs(db, dateFrom, dateTo),
   ]);
 
   // Monthly summary, every figure in cents while summing.
@@ -19184,7 +19197,10 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
     serviceIncome: 0, otherIncome: 0, interestIncome: 0, ownerContributions: 0, ownerDraws: 0,
     // migrations/0060: where COGS came from, write-offs by reason, blanks decorated into finished stock
     // (moves between inventory groups — not COGS), and count corrections.
-    cogsBlanks: 0, cogsFinished: 0, writeoffsTesting: 0, writeoffsDamagedLost: 0, writeoffsOther: 0, toFinishedStock: 0, inventoryCorrections: 0 });
+    cogsBlanks: 0, cogsFinished: 0, writeoffsTesting: 0, writeoffsDamagedLost: 0, writeoffsOther: 0, toFinishedStock: 0, inventoryCorrections: 0,
+    // Transfer sheets (migrations/0036): their part of cogs, write-offs and corrections, what was bought, and what was
+    // pressed onto finished stock.
+    cogsTransfers: 0, transferPurchases: 0, writeoffsTransfers: 0, transfersToFinishedStock: 0 });
   for (const r of taxRows) {
     const m = M(r.month);
     m.grossSales += toCents(r.grossSales); m.taxCollected += toCents(r.taxCollected);
@@ -19205,6 +19221,10 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
     m.cogsBlanks += toCents(r.cogsBlanks || 0); m.cogsFinished += toCents(r.cogsFinished || 0);
     m.writeoffsTesting += toCents(r.writeoffsTesting || 0); m.writeoffsDamagedLost += toCents(r.writeoffsDamagedLost || 0); m.writeoffsOther += toCents(r.writeoffsOther || 0);
     m.toFinishedStock += toCents(r.toFinished || 0); m.inventoryCorrections += toCents(r.corrections || 0);
+  }
+  for (const r of transferCogs) {
+    const m = M(r.month); m.cogs += toCents(r.cogs); m.cogsTransfers += toCents(r.cogs); m.writeoffs += toCents(r.writeoffs); m.writeoffsTransfers += toCents(r.writeoffs);
+    m.transferPurchases += toCents(r.purchases); m.transfersToFinishedStock += toCents(r.toFinished); m.inventoryCorrections += toCents(r.corrections);
   }
   const expenseRows = await listExpenses(db, businessDayOf_(dateFrom, tz), businessDayOf_(dateTo, tz), { includeDeleted: true });
   const useTaxRate = Number((await getSalesTaxSettings(db)).rateBps) || 0;
@@ -19297,6 +19317,25 @@ export async function claimLabelPurchase(db, orderId, now = Date.now()) {
      ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE global_settings.value < ?`
   ).bind("labelBuying:" + orderId, new Date(now).toISOString(), new Date(now - LABEL_CLAIM_MS).toISOString()).run();
   return !!(r && r.meta && r.meta.changes > 0);
+}
+// One of a kind of work at a time (`key`): two requests at the same moment both find nothing there yet, and would both
+// write it. Taken before looking, given back when the work is done; one a cut-off request never gave back counts for
+// two minutes. `waitMs`: how long to wait for the other to finish. Answers what took it (give it to giveBackWork), or null.
+export async function takeWork(db, key, { waitMs = 0, stepMs = 700 } = {}) {
+  const k = "working:" + key, until = Date.now() + waitMs;
+  for (;;) {
+    const now = Date.now(), mine = new Date(now).toISOString() + " " + crypto.randomUUID();
+    const r = await db.prepare(`INSERT INTO global_settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE global_settings.value < ?`).bind(k, mine, new Date(now - LABEL_CLAIM_MS).toISOString()).run();
+    if (r && r.meta && r.meta.changes > 0) return { key: k, mine };
+    if (Date.now() + stepMs > until) return null;
+    await new Promise(done => setTimeout(done, stepMs));
+  }
+}
+export async function giveBackWork(db, took) {
+  if (!took) return;
+  try { await db.prepare("DELETE FROM global_settings WHERE key = ? AND value = ?").bind(took.key, took.mine).run(); }
+  catch (e) { console.error("Couldn't give back", took.key, e); }   // it counts for two minutes at most
 }
 // A purchase that got no clear answer from Shippo: remembered for the order, so the next try asks first.
 export async function noteLabelUnclear(db, orderId) {

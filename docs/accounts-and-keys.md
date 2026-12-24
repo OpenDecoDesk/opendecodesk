@@ -593,7 +593,7 @@ says why in plain words.
   says to do it in Cloudflare ([step 6](#6-afterwards-a-public-address-for-the-pictures-bucket)).
   Attaching the buckets to the Worker (the bindings) can't be done from the app: they come from
   `wrangler.toml`. Until the Worker has them, the page says what remains. On a Deploy-button install,
-  open `wrangler.toml` in your GitHub copy, find the two lines with `npm run setup: file storage`,
+  open `wrangler.toml` in your GitHub copy, find the two lines with `setup: file storage`,
   and remove the `# ` from the start of every line between them (the three `[[r2_buckets]]` lines, and
   the `binding` and `bucket_name` lines under each); leave the two lines themselves. Cloudflare then
   builds the site again with them. On a command-line install, run `npm run setup` again.

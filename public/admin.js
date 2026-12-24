@@ -823,6 +823,7 @@ async function adminRoute() {
     if (!adminCanBoard_()) { renderRoleOff_(app, raw); return; }
     try { await ensureBoardPage_(); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_("Orders board");
       app.innerHTML = adminPageHead_("Orders") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -868,6 +869,7 @@ async function adminRoute() {
     const cid = /^[1-9]\d{0,14}$/.test(customersMatch[1] || "") ? Number(customersMatch[1]) : null;
     try { await ensureCustomersPage_(); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_("Customers");
       app.innerHTML = adminPageHead_("Customers") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -885,6 +887,7 @@ async function adminRoute() {
     const qid = /^[1-9]\d{0,14}$/.test(quotesMatch[1] || "") ? Number(quotesMatch[1]) : null;
     try { await ensureQuotesPage_(); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_("Quotes");
       app.innerHTML = adminPageHead_("Quotes") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -903,6 +906,7 @@ async function adminRoute() {
     const gid = /^[1-9]\d{0,14}$/.test(giftMatch[1] || "") ? Number(giftMatch[1]) : null;
     try { await ensureGiftCardsPage_(); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_("Gift cards");
       app.innerHTML = adminPageHead_("Gift cards") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -918,9 +922,12 @@ async function adminRoute() {
   const campaignsMatch = raw.match(/^campaigns(?:\/([^/]*))?$/);
   if (campaignsMatch) {
     const sub = campaignsMatch[1] === "new" ? "new" : /^[1-9]\d{0,14}$/.test(campaignsMatch[1] || "") ? Number(campaignsMatch[1]) : null;
-    if (!(await dcCampaignsOn_())) { await renderDiscountCodes(app); return; }
+    const campaignsOn = await dcCampaignsOn_();
+    if (location.hash.replace(/^#\/?/, "") !== raw) return;
+    if (!campaignsOn) { await renderDiscountCodes(app); return; }
     try { await ensureCampaignsPage_(); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_("Email campaigns");
       app.innerHTML = adminPageHead_("Email campaigns") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -951,6 +958,7 @@ async function adminRoute() {
     const title = { capacity: "Capacity calendar", supplies: "Supplies", timesheets: "Timesheets" }[raw];
     try { await ensureFloorPage_(raw); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_(title);
       app.innerHTML = adminPageHead_(title) + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -967,6 +975,7 @@ async function adminRoute() {
   if (raw === "unpaidpos") {
     try { await ensureReceivablesPage_(); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_("Unpaid POs");
       app.innerHTML = adminPageHead_("Unpaid POs") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -982,6 +991,7 @@ async function adminRoute() {
     const title = { salesby: "Sales by…", profit: "Profit per job", giftliability: "Gift card liability", quickbooks: "QuickBooks export" }[raw];
     try { await (raw === "quickbooks" ? ensureQuickBooksPage_() : ensureSalesReportsPage_()); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_(title);
       app.innerHTML = adminPageHead_(title) + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -1019,6 +1029,7 @@ async function adminRoute() {
     const step = raw.startsWith("getstarted/") ? raw.slice("getstarted/".length) : "";
     try { await ensureGetStartedPage_(); }
     catch (e) {
+      if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
       adminSetHash(raw);
       document.title = adminTitle_("Setup questions");
       app.innerHTML = adminPageHead_("Setup questions") + `<div class="admin-panel" style="--org-accent:var(--accent);"><div class="admin-empty">${escapeHtml(e.message)}. Check your connection and reload the page.</div></div>`;
@@ -6157,7 +6168,7 @@ async function showOrderTerms_(orgId, orderId){
   $("#n30On").onchange = () => { $("#n30Fields").hidden = !$("#n30On").checked; };
   if($("#n30Accept")) $("#n30Accept").onclick = async () => {
     const b = $("#n30Accept"); b.disabled = true;
-    try { await hoopApi_({ action: "acceptOrderPo", orderId, org: orgId }); done(net30PoText_(o.poNumber) + " accepted: order " + orderId + " is cleared for work."); }
+    try { await hoopApi_({ action: "acceptOrderPo", orderId, org: orgId, seenPo: o.poNumber || "" }); done(net30PoText_(o.poNumber) + " accepted: order " + orderId + " is cleared for work."); }
     catch(e){ $("#n30Err").textContent = e.message || "Couldn't accept the PO."; b.disabled = false; }
   };
   $("#n30Form").addEventListener("submit", async (e) => {
@@ -6224,8 +6235,8 @@ async function acceptOrderPoRow_(orgId, orderId){
   const o = ((window._ordersCache || {})[orgId] || []).find(x => x.orderId === orderId);
   const po = net30PoText_(o && o.poNumber) || "the PO";
   if(!(await askConfirm_("Accept " + po + " for order " + orderId + "?\n\nThe order is cleared for work: blanks, the run and delivery go ahead. The money stays owed until it's paid.", { confirmLabel: "Accept PO" }))) return;
-  try { await hoopApi_({ action: "acceptOrderPo", orderId, org: orgId }); showToast(po + " accepted for order " + orderId + "."); refreshOrderRows_(orgId, [orderId]); }
-  catch(e){ showToast("Couldn't accept the PO: " + (e.message || "unknown error"), true); }
+  try { await hoopApi_({ action: "acceptOrderPo", orderId, org: orgId, ...(o ? { seenPo: o.poNumber || "" } : {}) }); showToast(po + " accepted for order " + orderId + "."); refreshOrderRows_(orgId, [orderId]); }
+  catch(e){ showToast("Couldn't accept the PO: " + (e.message || "unknown error"), true); refreshOrderRows_(orgId, [orderId]); }
 }
 // ---- Customer-supplied garments (migrations/0121) ----------------------------------------------------------------
 // A line decorated on the customer's own garments: its tag on the Orders list and card, and Check in garments… while the
@@ -8169,8 +8180,8 @@ async function renderOrdersPage(app, opts){
     app.innerHTML = `${adminPageHead_("Orders")}${ordersFilterBar_("")}<div class="admin-panel orders-panel" style="--org-accent:var(--accent);" id="adminPanel"><div class="admin-summary">Loading orders&hellip;</div></div>`;
     window._ordersRenderLimit = ORDERS_RENDER_STEP_;
   }
+  const panel = document.getElementById("adminPanel"), left = () => !panel || !panel.isConnected;   // another page took its place meanwhile (its panel has the same id)
   if(!adminKey) adminKey = (await adminLogin()) || "";
-  const panel = document.getElementById("adminPanel");
   try{
     // One server-merged request instead of 2×N per-org fetches. The server returns each
     // shop's orders + design verifications for the current date window; filtering/sorting stay here.
@@ -8178,6 +8189,7 @@ async function renderOrdersPage(app, opts){
       body: JSON.stringify({ action:"getOrdersAllShops", lean:true, ...ordersPageAsk_(), key:adminKey,
         dateFrom: (window._ordersFilter || {}).from || "", dateTo: (window._ordersFilter || {}).to || "" }) });
     const data = await res.json().catch(() => ({ status:"error" }));
+    if(left()) return;
     if(!res.ok || data.status !== "ok"){ panel.innerHTML = `<div class="admin-empty">${adminSessionEnded_(res) ? SESSION_ENDED_ : "Couldn't load orders."}</div>`; return; }
     window._ordersCache = window._ordersCache || {};
     window._verifCache = window._verifCache || {};
@@ -8258,6 +8270,7 @@ function renderAdminOrders(app, org, opts){
     window._ordersRenderLimit = ORDERS_RENDER_STEP_;
   }
   const blanksAsked = listCacheAsk_({action:"getBlanks", stockOnly:true, key:adminKey});
+  const panel = document.getElementById("adminPanel");
   return Promise.all([
     fetchOrders(org.orgId),
     !adminFeatureOn_("designVerification") ? Promise.resolve({status:"error"}) : fetch("/api/orders", {
@@ -8275,6 +8288,7 @@ function renderAdminOrders(app, org, opts){
       body: JSON.stringify(blanksAsked)
     }).then(r => r.ok ? r.json() : {status:"error"}).then(d => listCacheTake_(blanksAsked, d)).catch(() => ({status:"error"})),
   ]).then(([orders, verifData, blankLinksData, blanksData]) => {
+    if(!panel || !panel.isConnected) return;   // another page took its place meanwhile (its panel has the same id)
     // Build a map of orderId → latest verification record
     const verifMap = {};
     if(verifData && verifData.status === "ok" && Array.isArray(verifData.verifications)){
@@ -8285,7 +8299,6 @@ function renderAdminOrders(app, org, opts){
     window._verifCache = window._verifCache || {};
     window._verifCache[org.orgId] = verifMap;
 
-    const panel = document.getElementById("adminPanel");
     if(orders && orders.error){
       panel.innerHTML = `
         <div class="admin-empty">${orders.error === "Unauthorized" ? SESSION_ENDED_ : escapeHtml(orders.error)}</div>
@@ -12638,11 +12651,13 @@ async function renderAdminOrgList(app){
       <div class="admin-summary">Loading&hellip;</div>
     </div>
     `;
+  const panel = document.getElementById("adminPanel"), left = () => !panel || !panel.isConnected;   // another page took its place meanwhile (its panel has the same id)
   if(!adminKey){
     adminKey = (await adminLogin()) || "";
   }
+  if(left()) return;
   if(!adminKey){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Passphrase required.</div>`;
+    panel.innerHTML = `<div class="admin-empty">Passphrase required.</div>`;
     return;
   }
   try{
@@ -12654,7 +12669,8 @@ async function renderAdminOrgList(app){
     const data = listCacheTake_(asked, await res.json());
     if(!res.ok || data.status === "error"){
       adminSessionEnded_(res);
-      document.getElementById("adminPanel").innerHTML = `
+      if(left()) return;
+      panel.innerHTML = `
         <div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load shops.")}</div>
         <div class="admin-actions"><button class="admin-btn" data-admin-action="renderAdminOrgList">Try again</button></div>
       `;
@@ -12663,9 +12679,9 @@ async function renderAdminOrgList(app){
     window._adminOrgRegistry = data.orgs;
     if(typeof data.globalNet30 === "boolean") window._adminGlobalNet30 = data.globalNet30;   // the shop form's Net 30 tick (globalNet30On_)
     window._adminCarrierProblem = data.carrierProblem || "";   // why Shipping isn't offered (drawOrgDeliveryList_)
-    renderAdminOrgListTable(data.orgs);
+    if(!left()) renderAdminOrgListTable(data.orgs);
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
+    if(!left()) panel.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
   }
 }
 
@@ -13191,12 +13207,14 @@ async function renderShopWizard(app, orgId, opts){
   opts = opts || {};
   document.title = adminTitle_("New shop setup");
   app.innerHTML = `${adminPageHead_("New shop setup")}<div class="wiz" id="wizRoot"><div class="admin-summary">Loading&hellip;</div></div>`;
-  _wiz = { orgId: orgId || "", org: null, state: null, data: {} };
+  const mine = _wiz = { orgId: orgId || "", org: null, state: null, data: {} };
+  const left = () => _wiz !== mine || !document.getElementById("wizRoot");   // another page, or another shop's setup, meanwhile
   if (orgId) {
     adminSetHash("wizard/" + encodeURIComponent(orgId) + (opts.products ? "/products" : ""));
     adminNoteShop_(orgId);
     const [orgs, st] = await Promise.all([hoopApi_({ action: "listOrgsAdmin" }).catch(() => ({})), hoopApi_({ action: "getShopWizard", org: orgId }).catch(() => ({}))]);
     if (orgs.orgs) { window._adminOrgRegistry = orgs.orgs; window._adminCarrierProblem = orgs.carrierProblem || ""; }
+    if (left()) return;
     _wiz.org = (orgs.orgs || []).find(o => o.orgId === orgId) || null;
     if (!_wiz.org) { document.getElementById("wizRoot").innerHTML = `<div class="admin-empty">That shop wasn't found.</div>`; return; }
     // A shop made before the wizard (or set up by hand) starts with its shop steps done.
@@ -13209,7 +13227,7 @@ async function renderShopWizard(app, orgId, opts){
   // The Global payment methods and the setup questions' state, before the first screen (the Payment and Decoration
   // steps read them). A failed read narrows nothing.
   await wizLoad_("globals").catch(() => {});
-  wizDraw_();
+  if (!left()) wizDraw_();
 }
 
 function wizDraw_(){
@@ -14632,6 +14650,7 @@ async function renderGlobalSettings(app){
       <div class="admin-summary">Loading&hellip;</div>
     </div>
   `;
+  const panel = document.getElementById("adminPanel"), left = () => !panel || !panel.isConnected;   // another page took its place meanwhile (its panel has the same id)
   drawDesktopSignInBox_();
   drawGetStartedBox_("gsSettingsBox", "settings");   // phase 11: the setup questions' banner, one-time card and "Run again"
   loadDomainSetup_();
@@ -14642,8 +14661,9 @@ async function renderGlobalSettings(app){
       body: JSON.stringify({action: "getGlobalSettings", key: adminKey})
     });
     const data = await res.json();
+    if(left()) return;
     if(!res.ok || data.status === "error"){
-      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load global settings.")}</div>`;
+      panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load global settings.")}</div>`;
       return;
     }
     const pay = (data.globalSettings && data.globalSettings.enabledPayments) || {};
@@ -14789,7 +14809,8 @@ async function renderGlobalSettings(app){
       emailSaved: desktop ? (await adminDesktopEmailSettings_()) || null : null, suppliersOn: desktop && adminDesktopSuppliers_(),
       emailSending: desktop ? null : emailSending,
       digitalSettings: desktop ? null : await hoopApi_({ action: "getDigitalSettings" }).then(r => r.digital).catch(() => null) };
-    document.getElementById("adminPanel").innerHTML = `
+    if(left()) return;
+    panel.innerHTML = `
       <div class="admin-form">
         ${setupStatusHtml_(setupItems)}
         <h2 id="gs-business" class="admin-h2">Business profile</h2>
@@ -14999,12 +15020,11 @@ async function renderGlobalSettings(app){
     // own (data-no-dirty: supplier connections) doesn't; buttons that act at once (Send a test email, Preview,
     // Sync Stripe fees) aren't typing, so they never do.
     window._prodFormDirty = false;
-    { const panel = document.getElementById("adminPanel");
-      if (panel) { const dirty = (e) => { if (!(e.target && e.target.closest && e.target.closest("[data-no-dirty]"))) window._prodFormDirty = true; };
+    { if (panel) { const dirty = (e) => { if (!(e.target && e.target.closest && e.target.closest("[data-no-dirty]"))) window._prodFormDirty = true; };
         panel.addEventListener("input", dirty); panel.addEventListener("change", dirty); } }
     try { if (sessionStorage.getItem("oddSettingsSaved")) { sessionStorage.removeItem("oddSettingsSaved"); showToast("Global settings saved."); } } catch (e) {}
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
+    if(!left()) panel.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
   }
 }
 // One-time maintenance: records Stripe's fee on past card payments that
@@ -15712,6 +15732,7 @@ async function render2FASetup(app, forced){
     </div>
     `;
 
+  const panel = document.getElementById("adminPanel"), left = () => !panel || !panel.isConnected;   // another page took its place meanwhile (its panel has the same id)
   if(!adminKey){ adminKey = (await adminLogin()) || ""; }
   if(!adminKey) return;
 
@@ -15722,12 +15743,13 @@ async function render2FASetup(app, forced){
       body: JSON.stringify({action:"status", key:adminKey})
     });
     data = await res.json();
+    if(left()) return;
     if(!res.ok || data.status === "error"){
-      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load security status.")}</div>`;
+      panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load security status.")}</div>`;
       return;
     }
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
+    if(!left()) panel.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
     return;
   }
 
@@ -16042,6 +16064,7 @@ async function loadUsers_(){
   if(!panel) return;
   if(_usersTab === "roles") return loadRoles_();
   const [data, roles] = await Promise.all([usersCall_({action: "list"}), usersCall_({action: "listRoles"})]);
+  if(!panel.isConnected || _usersTab === "roles") return;   // another page, or the other tab, meanwhile
   if(!data){ panel.innerHTML = `<div class="admin-empty">Couldn't load users.</div>`; return; }
   if(roles) _rolesData = roles;
   _usersList = data.users || []; _usersMe = data.me;
@@ -16147,6 +16170,7 @@ async function loadRoles_(){
   const panel = document.getElementById("adminPanel");
   if(!panel) return;
   const data = await usersCall_({action: "listRoles"});
+  if(!panel.isConnected) return;   // another page meanwhile
   if(!data){ panel.innerHTML = usersTabsHtml_() + `<div class="admin-empty">Couldn't load roles.</div>`; return; }
   _rolesData = data;
   const keep = _roleDraft && (data.roles || []).find(r => r.key === _roleDraft.key);
@@ -16441,7 +16465,9 @@ async function renderEditOrgForm(app, orgId){
   let org = (window._adminOrgRegistry || []).find(o => o.orgId === orgId);
   if(!org){
     // Registry not loaded yet (e.g. a stale/direct call) — fetch fresh.
-    await renderAdminOrgList(app);
+    const list = renderAdminOrgList(app), at = location.hash;
+    await list;
+    if (location.hash !== at) return;   // left for another page while it loaded
     org = (window._adminOrgRegistry || []).find(o => o.orgId === orgId);
     if(!org) return;
   }
@@ -18094,7 +18120,9 @@ function renderCreateProductForm(app, orgId){
 async function renderEditProductForm(app, orgId, productId){
   let product = ((window._adminProductRegistry || {})[orgId] || []).find(p => p.productId === productId);
   if(!product){
-    await renderProductList(app, orgId);
+    const list = renderProductList(app, orgId), at = location.hash;
+    await list;
+    if (location.hash !== at) return;   // left for another page while it loaded
     product = ((window._adminProductRegistry || {})[orgId] || []).find(p => p.productId === productId);
     if(!product) return;
   }
@@ -27354,9 +27382,10 @@ async function renderBooks(app){
     summary: [["month","Month"],["grossSales","Gross sales (incl. tax)"],["taxCollected","Sales tax collected"],["taxRefunded","Sales tax refunded"],
       ["netSales","Net sales (excl. tax)"],["exemptSales","Exempt sales"],["shippingIncome","Shipping charged"],["rushFeeIncome","Rush fees charged"],["refunds","Refunds & lost disputes"],["salesReturned","…of sales counted here (excl. tax)"],
       ["cardReceipts","Card receipts (Stripe)"],["otherReceipts","Other receipts"],["stripeFees","Stripe fees"],["postage","Postage (labels)"],
-      ["cogs","Cost of goods sold"],["cogsBlanks","…blanks used on orders"],["cogsFinished","…finished stock sold"],["purchases","Blank purchases"],
-      ["writeoffs","Write-offs"],["writeoffsTesting","…used for testing / shop use"],["writeoffsDamagedLost","…damaged or lost"],["writeoffsOther","…other"],
-      ["toFinishedStock","Blanks decorated into finished stock (between groups)"],["inventoryCorrections","Inventory count corrections"],["testCardCharges","Test card charges (on 1099-K)"],
+      ["cogs","Cost of goods sold"],["cogsBlanks","…blanks used on orders"],["cogsFinished","…finished stock sold"],["cogsTransfers","…transfer sheets used on orders"],
+      ["purchases","Blank purchases"],["transferPurchases","Transfer sheet purchases"],
+      ["writeoffs","Write-offs"],["writeoffsTesting","…used for testing / shop use"],["writeoffsDamagedLost","…damaged or lost"],["writeoffsOther","…other"],["writeoffsTransfers","…transfer sheets"],
+      ["toFinishedStock","Blanks decorated into finished stock (between groups)"],["transfersToFinishedStock","Transfer sheets pressed onto finished stock (between groups)"],["inventoryCorrections","Inventory count corrections"],["testCardCharges","Test card charges (on 1099-K)"],
       ["expensesDeductible","Expenses — deductible"],["capitalPurchases","Capital equipment purchases"],["useTax","Use tax due"],
       ["serviceIncome","Service income (line 1)"],["otherIncome","Other income (line 6)"],["interestIncome","Interest (Schedule B)"],
       ["ownerContributions","Owner contributions"],["ownerDraws","Owner draws"]],
@@ -29995,7 +30024,7 @@ async function showCsvImportModal_(cfg){
     return key && color ? key + "|" + color : key;
   };
   const sendAll = async (rows, indexes, extra, onProgress) => {
-    const total = { results: [], created: 0, updated: 0, skipped: 0, linked: 0 }, seen = [];
+    const total = { results: [], created: 0, updated: 0, skipped: 0, linked: 0, belowMap: [] }, seen = [];
     let took = BATCH;   // how many the last request did
     for (let i = 0; i < rows.length;) {
       let part = rows.slice(i, i + BATCH);
@@ -30005,6 +30034,7 @@ async function showCsvImportModal_(cfg){
       // (cfg.prepare'd rows carry the file's row number themselves, which the server returns.)
       r.results.forEach((x, j) => { if (indexes && !cfg.prepare) x.row = indexes[i + j] + 2; total.results.push(x); });
       for (const k of ["created", "updated", "skipped", "linked"]) total[k] += Number(r[k]) || 0;
+      if (r.belowMap) total.belowMap.push(...r.belowMap);
       // `left`: rows the server had no room for in this request (orders); they start the next one.
       if (Number(r.left) > 0 && Number(r.left) < part.length) part = part.slice(0, part.length - Number(r.left));
       part.forEach(row => { const k = keyOf(row); if (k) seen.push(k); });

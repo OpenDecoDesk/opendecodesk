@@ -1815,8 +1815,8 @@ picture, sample words, colours and a button. Then add, move, copy or remove **bl
 heading, text (bold, italic, underline, links, colours), discount code, button, up to four products,
 a picture, a divider, space — and see it as on a desktop or a phone. Fill-ins: {first name}, {name},
 {code}, {shop}, {expires}. The **HTML** tab shows the email as HTML; change it there and it is
-edited as HTML from then on. A whole page made elsewhere can be pasted there: scripts, forms, frames, `<style>`
-sections (use `style="…"` on the tags) and links that aren't web, email or phone addresses are taken out, and tags left
+edited as HTML from then on. A whole page made elsewhere can be pasted there: the styles in its `<style>`
+sections are put on the tags themselves, scripts, forms, frames and links that aren't web, email or phone addresses are taken out, and tags left
 open are closed, so your address and the unsubscribe line always follow it. At most 200,000 characters. Undo and redo go
 back 50 steps. A draft saves itself as you go.
 
@@ -1856,8 +1856,9 @@ only while their page is open. Your email service has limits of its own: Resend'
 emails a day, order emails included. When a limit is reached the campaign waits, says so on its page, and
 carries on by itself.
 
-**Your own HTML.** An email can be pasted in as HTML (**HTML** on its page). Put styles on the tags themselves:
-`<style>` blocks, scripts and forms are taken out. Links can go to web, email, phone and text-message addresses; any
+**Your own HTML.** An email can be pasted in as HTML (**HTML** on its page). Many mail programs drop
+`<style>` blocks, so saving puts their styles on the tags themselves; rules only for phones (`@media`) or hovering can't be moved and are left
+out, as are scripts and forms. Links can go to web, email, phone and text-message addresses; any
 other kind of link leads nowhere. Outlook's conditional comments (`<!--[if mso]> … <![endif]-->`) are kept, and what is
 in them follows the same rules.
 

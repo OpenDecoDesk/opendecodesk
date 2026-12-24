@@ -7,7 +7,7 @@
 //
 // downloadLink(env, order) is the order's page, /api/download?o=<orderId>&t=<token> on the shop's own address.
 
-import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, getDownloadsNotEmailed, takeWork, giveBackWork, getOrderById, getOrgById, getOrderSource } from "./db.js";
+import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, getDownloadsNotEmailed, takeWork, giveBackWork, getOrderById, getOrgById, getOrderSource, getSettingRaw, setSettingRaw, recordSystemIssue } from "./db.js";
 import { downloadToken } from "./http.js";
 import { rootDomain } from "./hostConfig.js";
 import { sendDownloadsEmail } from "./email.js";
@@ -89,13 +89,29 @@ export async function deliverOrderDownloads(env, orderId, { resend = false, orig
   return { status: sent ? "emailed" : "notEmailed", link, grants: g.grants, attached: att.attachments.length, tooBig: !!att.tooBig };
 }
 
-// The daily run: downloads emails of the last days that never went (the send failed, or was cut off). A few a run.
-export async function sendMissedDownloads(env, { limit = 2 } = {}) {
-  const out = { sent: 0 }, list = await getDownloadsNotEmailed(env.DB);
+// The scheduled run: downloads emails of the last days that never went (the send failed, or was cut off). As many as the
+// run's database queries allow (one takes about 35 at most). Each order is tried up to MISSED_TRIES times, waiting longer
+// each time, those tried least first, so one that can't be sent never holds up the others. A try counts before it is made.
+const MISSED_KEY = "downloadsRetried", MISSED_TRIES = 5, MISSED_QUERIES = 38;
+export async function sendMissedDownloads(env, { limit = 10, now = new Date() } = {}) {
+  const out = { tried: 0, sent: 0 }, enough = () => typeof env.DB.queriesLeft !== "function" || env.DB.queriesLeft() >= MISSED_QUERIES;
+  if (!enough()) return out;
+  const list = await getDownloadsNotEmailed(env.DB, { now });
   if (!list.length) return out;
   const global = await getDigitalSettings(env.DB);
-  for (const x of list.filter(x => x.settings.some(s => ({ ...global, ...s }).email !== false)).slice(0, limit)) {
-    if ((await deliverOrderDownloads(env, x.orderId)).status === "emailed") out.sent++;
+  let was = {}; try { was = JSON.parse(await getSettingRaw(env.DB, MISSED_KEY)) || {}; } catch (_) { was = {}; }
+  const tries = {}; for (const x of list) if (was[x.orderId]) tries[x.orderId] = was[x.orderId];
+  const n = (x) => (tries[x.orderId] || {}).n || 0;
+  const due = list.filter(x => x.settings.some(s => ({ ...global, ...s }).email !== false) && n(x) < MISSED_TRIES
+    && (!n(x) || now.getTime() - Date.parse(tries[x.orderId].at) >= n(x) * n(x) * 3600000 - 600000)).sort((a, b) => n(a) - n(b));
+  for (const x of due.slice(0, limit)) {
+    if (out.tried && !enough()) break;
+    tries[x.orderId] = { n: n(x) + 1, at: now.toISOString() };
+    await setSettingRaw(env.DB, MISSED_KEY, JSON.stringify(tries));
+    out.tried++;
+    let r; try { r = await deliverOrderDownloads(env, x.orderId); } catch (e) { console.error("Sending the downloads email again failed for", x.orderId, e); r = { status: "notEmailed" }; }
+    if (r.status === "emailed") out.sent++;
+    else if (r.status === "notEmailed" && n(x) >= MISSED_TRIES) await recordSystemIssue(env.DB, "downloads_email_failed", "Order " + x.orderId);
   }
   return out;
 }

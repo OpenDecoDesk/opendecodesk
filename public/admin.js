@@ -4835,7 +4835,10 @@ async function showVendorLog_(conn){
       tr.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showEntry(Number(tr.dataset.id)); } };
     });
   };
+  let filling = 0;   // lists asked for from the top: Older… waits for them, or it would add to the wrong one
   const load = async (append) => {
+    if (append && filling) return;
+    if (!append) filling++;
     const late = askedLater_("vendorLog");
     try {
       const r = await hoopApi_({ action: "listVendorApiLog", connectionId: conn.id, errorsOnly: $("vlErrors").checked, logAction: $("vlAction").value, beforeId: append && entries.length ? entries[entries.length - 1].id : null });
@@ -4846,6 +4849,7 @@ async function showVendorLog_(conn){
       sel.value = was;
       drawList();
     } catch (e) { if (!late()) $("vlList").innerHTML = `<div class="admin-empty" style="padding:12px;">${escapeHtml(e.message || "Couldn't load the log.")}</div>`; }
+    finally { if (!append) filling--; }
   };
   const pane = (title, text, name) => `<div style="flex:1;min-width:300px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;"><strong style="font-size:13px;">${title}</strong>
@@ -22797,13 +22801,14 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, cancel, onDo
     try {
       const groups = [];
       for (const { g, blankSel, type } of chosen) {
-        let blankId = blankSel === "__new__" ? made.get(g) || null : Number(blankSel);
+        if (blankSel === "__new__" && made.has(g)) { groups.push(made.get(g)); continue; }
+        const blankId = blankSel === "__new__" ? null : Number(blankSel);
         if (!blankId) {
           const f = blankFieldsFromParsedGroup_(g);
           const r = await mnApi_({ action: "createBlank", ...f, productType: type, vendor: body.querySelector("#piVendor").value.trim(), sku: g.sku,
             sizes: g.lines.map(l => ({ size: l.size, purchasePrice: l.qty ? l.unitCost : 0, quantity: 0 })) });
-          blankId = r.id; made.set(g, blankId);
-          groups.push({ blankId, lines: g.lines.map(l => ({ color: f.color || "", size: l.size, qty: l.qty, total: l.lineTotal })) });
+          made.set(g, { blankId: r.id, lines: g.lines.map(l => ({ color: f.color || "", size: l.size, qty: l.qty, total: l.lineTotal })) });
+          groups.push(made.get(g));
           continue;
         }
         // An existing blank: each line in the blank's own spelling of its color / size; one the blank doesn't
@@ -24436,6 +24441,13 @@ function mnTyped_(el, skip){
   if (skip !== "defaults") ["#mnPostage", "#mnPayout"].forEach(q => { const x = el.querySelector(q); if (x && !same(x)) typed.push([q, x.value]); });
   return () => typed.forEach(([q, v]) => { const x = el.querySelector(q); if (!x) return; if (typeof v === "boolean") x.checked = v; else x.value = v; });
 }
+// This form was saved: what it shows no longer counts as typed, whichever reload draws the page next.
+function mnSaved_(box, clear){
+  box.querySelectorAll("[data-f]").forEach(x => {
+    if (x.tagName === "SELECT") { if (clear) x.selectedIndex = Math.max(0, [...x.options].findIndex(o => o.defaultSelected)); else [...x.options].forEach(o => { o.defaultSelected = o.selected; }); }
+    else if (x.type === "checkbox") { if (clear) x.checked = x.defaultChecked; else x.defaultChecked = x.checked; }
+    else if (clear) x.value = x.defaultValue; else x.defaultValue = x.value; });
+}
 async function mnLoad_(skip){
   const el = document.getElementById("mnBody");
   const yr = document.getElementById("mnYear").value;
@@ -24578,7 +24590,7 @@ async function mnLoad_(skip){
     if (f("openingBalance").value.trim() === "") throw new Error("Enter the opening balance (0 if it started empty).");
       await mnApi_({ action: "saveAccount", account: { id: tr.dataset.acc === "new" ? undefined : Number(tr.dataset.acc), name: f("name").value.trim(),
         type: f("type").value, openingDate: f("openingDate").value, openingBalance: Number(f("openingBalance").value), active: f("active").checked } });
-      showToast("Account saved."); await keepView_(() => mnLoad_(tr));
+      showToast("Account saved."); mnSaved_(tr, tr.dataset.acc === "new"); await keepView_(() => mnLoad_(tr));
   }));
   el.querySelector("#mnDefaultsSave").onclick = oneAtATime_(async () => {
     err.textContent = "";
@@ -24590,7 +24602,7 @@ async function mnLoad_(skip){
     const form = b.closest(".mn-form"), entry = {};
     form.querySelectorAll("[data-f]").forEach(x => { entry[x.dataset.f] = x.value; });
     entry.amount = parseFloat(entry.amount);
-    await mnApi_({ action: "saveMoneyEntry", kind: form.dataset.kind, entry }); showToast("Saved."); await keepView_(() => mnLoad_(form));
+    await mnApi_({ action: "saveMoneyEntry", kind: form.dataset.kind, entry }); showToast("Saved."); mnSaved_(form, true); await keepView_(() => mnLoad_(form));
   }));
   el.querySelectorAll(".mn-stock-acct").forEach(b => b.onclick = () => mnChangeReceiptAccount_(b.dataset.kind, Number(b.dataset.id)));
   el.querySelectorAll(".mn-stock-sheet").forEach(b => b.onclick = () => openTransferSheet_(Number(b.dataset.id), () => mnLoad_()));

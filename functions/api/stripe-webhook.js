@@ -266,6 +266,7 @@ async function refundFailed(env, orderId, re){
   const why = re.failure_reason ? " (" + String(re.failure_reason).replace(/_/g, " ").slice(0, 60) + ")" : "";
   // Told once for each refund, whichever of Stripe's events gets here first; and once more when the books can't follow.
   const kept = !!done && done.done === "kept";
+  if(!done && await env.DB.prepare("SELECT 1 AS x FROM order_payments WHERE externalRef = ? AND kind = 'refund' AND voidedAt < ?").bind(String(re.id), new Date(Date.now() - 4 * 86400000).toISOString()).first()) return;   // out of the books, and told, days ago (Stripe sends an event again for up to 3)
   await recordIssueOnce(env.DB, REFUND_FAILED_KEY + re.id + (kept ? ":kept" : ""), "refund_failed", "$" + (done ? done.amount : (Number(re.amount) || 0) / 100).toFixed(2) + " on order " + (done ? done.orderId : orderId) + why
     + (kept ? ". Its month is closed or on a statement, so the books still show the refund" : ""));
 }

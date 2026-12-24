@@ -2200,12 +2200,17 @@ export async function setDownloadsEmailedAt(db, orderId, at) {
   }
   return false;
 }
-// Paid orders of the last days with files to download and no email about them yet (the send failed, or was cut off):
-// [{ orderId, settings: each file product's own delivery settings }], the oldest first.
-export async function getDownloadsNotEmailed(db, { days = 7, limit = 50 } = {}) {
+// Orders paid in the last days with files to download and no email about them yet (the send failed, or was cut off):
+// [{ orderId, settings: each file product's own delivery settings }], the oldest first. Not one refunded or disputed (its
+// Resend button is there), imported from another store, paid a moment ago (its email may be on its way), or whose product
+// only got its files after it was paid.
+export async function getDownloadsNotEmailed(db, { days = 7, now = new Date() } = {}) {
+  const ago = (ms) => new Date(now.getTime() - ms).toISOString();
   const { results } = await db.prepare(`SELECT o.orderId, p.digitalDeliveryJson FROM orders o JOIN order_items oi ON oi.orderId = o.orderId JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
-    WHERE o.placedAt >= ? AND o.paid = 1 AND o.voidedAt IS NULL AND o.isTest = 0 AND o.downloadsEmailedAt IS NULL AND o.contact LIKE '%@%' AND oi.cancelDate IS NULL AND p.digital = 1
-    ORDER BY o.placedAt, oi.id LIMIT ?`).bind(new Date(Date.now() - days * 86400000).toISOString(), limit).all();
+    WHERE o.placedAt >= ? AND COALESCE(o.paidAt, o.placedAt) BETWEEN ? AND ? AND o.paid = 1 AND o.voidedAt IS NULL AND o.isTest = 0 AND o.downloadsEmailedAt IS NULL AND o.contact LIKE '%@%'
+      AND o.refundedAt IS NULL AND NOT EXISTS (SELECT 1 FROM order_payments r WHERE r.orderId = o.orderId AND r.kind <> 'payment' AND r.voidedAt IS NULL) AND o.disputeStatus IN ('', 'won', 'warning_closed') AND o.source = '' AND oi.cancelDate IS NULL AND p.digital = 1
+      AND EXISTS (SELECT 1 FROM product_files f WHERE f.orgId = p.orgId AND f.productId = p.productId AND f.createdAt <= COALESCE(o.paidAt, o.placedAt))
+    ORDER BY COALESCE(o.paidAt, o.placedAt), oi.id LIMIT 1000`).bind(ago(180 * 86400000), ago(days * 86400000), ago(10 * 60000)).all();
   const by = new Map();
   for (const r of results) (by.get(r.orderId) || by.set(r.orderId, []).get(r.orderId)).push(cleanDigitalDelivery_(tryParse_(r.digitalDeliveryJson, {}) || {}, true));
   return [...by].map(([orderId, settings]) => ({ orderId, settings }));
@@ -21164,7 +21169,7 @@ export const SYSTEM_ISSUE_LABELS = {
   campaign_failed: "Email campaigns that need a look",
   webhook_failed: "Stripe webhook updates that failed (Stripe retries these)",
   payment_needs_review: "Card payments that need a look — more than the order owed, or on a voided order (refund in Stripe if needed)",
-  downloads_email_failed: "Downloads emails that never went out and couldn't be sent by the daily run either (it tries again the next day; or use Resend on the order)",
+  downloads_email_failed: "Downloads emails that never went out, though they were tried again (check the customer's email address, then use Resend on the order)",
   digest_failed: "Daily roll-ups that did not complete (the scheduled run tries again the next hour, up to 3 times a day)",
   recurring_expense_skipped: "Recurring expenses that couldn't be recorded (fix the rule on Expenses — it's recorded once fixed)",
   cleanup_failed: "Daily clean-ups that did not complete (old log entries stay until one does)",

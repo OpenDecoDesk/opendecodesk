@@ -37,6 +37,7 @@ export const COPY_BYTES_PER_STEP = 1000000;
 export const EXPORT_WAIT_MS = 20000;
 export const EXPORT_MOVE_MS = 120000;                    // the time limit for downloading the export and saving it to R2                     // how long one request waits for D1's export before handing back
 export const STEP_LOCK_MS = 90000;                       // a step taken longer than this is treated as abandoned
+export const EXPORT_LOCK_MS = EXPORT_WAIT_MS + 2 * EXPORT_MOVE_MS + 40000;   // …the export's: D1's wait, the file down and up again
 export const STALE_RUN_MS = 6 * 60 * 60 * 1000;          // a run waiting on Cloudflare or on an answer: started over after this
 export const LEFT_RUN_MS = 15 * 60 * 1000;               // a run between steps, untouched this long, has stopped (runLeft_)
 export const TOKEN_SETTLE_MS = 5 * 60 * 1000;            // how long after connecting a site may still be without the new token
@@ -421,7 +422,7 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   }
   if (suWaiting_(run, now())) return runView(run, version, now());
   if (suTokenState_(env, await getCopySetting(env.DB), now()) === "settling") throw suErr_("The site is still picking up the new GitHub token. Wait a moment.", "busy");
-  const claimed = Object.assign({}, run, { busyUntil: new Date(now() + STEP_LOCK_MS).toISOString(), updatedAt: new Date(now()).toISOString() });
+  const claimed = Object.assign({}, run, { busyUntil: new Date(now() + (run.phase === "export" ? EXPORT_LOCK_MS : STEP_LOCK_MS)).toISOString(), updatedAt: new Date(now()).toISOString() });
   delete claimed.waitUntil;
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, claimed))) throw suErr_("That step is still running. Wait a moment.", "busy");
 
@@ -456,20 +457,22 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
       next.phase = "failed";
       next.failedAt = run.phase;
       next.code = (e && e.code) || "unexpected";
-      next.error = e && e.userFacing ? e.message : "Something went wrong (" + String((e && e.message) || e).slice(0, 120) + "). Nothing in your copy has changed. Try again.";
+      next.error = e && e.userFacing ? e.message : "Something went wrong (" + String((e && e.message) || e).slice(0, 120) + "). " + (run.phase === "commit" ? SU_LOOK_ : "Nothing in your copy has changed. Try again.");
     }
   }
   delete next.busyUntil;
   next.updatedAt = new Date(now()).toISOString();
   // Saved only over the run as this step claimed it: if Cancel marked it meanwhile, the run ends cancelled instead
-  // (nothing in the copy changed — only the commit step changes it, and that one can't be cancelled once started).
+  // (nothing in the copy changed — only the commit step changes it, and that one can't be cancelled once started). A step
+  // that outlasted its lock finds the run moved on without it — cancelled, taken again, another one started — and leaves
+  // that as it is. Only a commit that went in is written down whatever happened to the run.
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, JSON.stringify(claimed), next))) {
     const cur = suParse_(await suReadRaw_(env.DB, SELF_UPDATE_RUN_KEY));
-    if (cur && cur.id === next.id && cur.cancelRequested && next.phase !== "deploying") {
-      next = Object.assign({}, next, { phase: "cancelled" });
-      delete next.cancelRequested;
-    }
-    await suWrite_(env.DB, SELF_UPDATE_RUN_KEY, next);
+    const ours = !!cur && cur.id === next.id;
+    if (next.phase === "deploying" ? ours : ours && cur.busyUntil === claimed.busyUntil) {
+      if (cur.cancelRequested && next.phase !== "deploying") { next = Object.assign({}, next, { phase: "cancelled" }); delete next.cancelRequested; }
+      await suWrite_(env.DB, SELF_UPDATE_RUN_KEY, next);
+    } else if (cur) next = cur;
   }
   return Object.assign(runView(next, version, now()), { did: run.phase });
 }
@@ -626,8 +629,26 @@ async function suGhText_(f, token, method, path, bodyText) {
   return { status: res.status, ok: res.ok, data, headers: res.headers };
 }
 
+// The copy's branch now: "in" when the update's commit is on it (this one, or the same change made by a try whose answer
+// got lost), "same" when the branch is where the plan found it, "moved" when something else is on it, "" when GitHub
+// doesn't say.
+async function suBranchHas_(f, token, run, tree, sha) {
+  try {
+    const ref = await suGh_(f, token, "GET", `/repos/${run.repo}/git/ref/heads/${suEncPath_(run.branch)}`);
+    const at = ref.ok && ref.data && ref.data.object ? String(ref.data.object.sha) : "";
+    if (!at) return { is: "" };
+    if (at === sha) return { is: "in", sha: at };
+    if (at === run.base.commit) return { is: "same" };
+    const c = await suGh_(f, token, "GET", `/repos/${run.repo}/git/commits/${at}`);
+    if (!c.ok || !c.data) return { is: "" };
+    return c.data.tree && c.data.tree.sha === tree && (c.data.parents || []).some(p => p && p.sha === run.base.commit) ? { is: "in", sha: at } : { is: "moved" };
+  } catch (_) { return { is: "" }; }
+}
+const SU_LOOK_ = "It may have gone through: look at the latest commit in your copy on GitHub before you start another update.";
+
 // 5. One commit with every change, on top of the commit the plan was made from. If something else was pushed meanwhile,
-// GitHub refuses (not a fast-forward) and nothing changes.
+// GitHub refuses (not a fast-forward) and nothing changes. When GitHub's answer to the last call is lost or says
+// something went wrong, the branch itself is asked.
 async function suStepCommit_(f, token, run) {
   const tree = await suGh_(f, token, "POST", `/repos/${run.repo}/git/trees`, {
     base_tree: run.base.tree,
@@ -639,12 +660,16 @@ async function suStepCommit_(f, token, run) {
     (run.backup ? `Database backup: R2 ${run.backup.bucket}/${run.backup.key}\n` : "") + (run.bookmark ? `D1 Time Travel bookmark: ${run.bookmark}\n` : "");
   const commit = await suGh_(f, token, "POST", `/repos/${run.repo}/git/commits`, { message, tree: tree.data.sha, parents: [run.base.commit] });
   if (!commit.ok || !commit.data || !commit.data.sha) throw suGhRefused_(commit, "write to " + run.repo);
-  const moved = await suGh_(f, token, "PATCH", `/repos/${run.repo}/git/refs/heads/${suEncPath_(run.branch)}`, { sha: commit.data.sha, force: false });
-  if (!moved.ok) {
-    if (moved.status === 422) throw suErr_(`Something else was committed to ${run.branch} while the update ran, so nothing was changed. Press Update now again.`, "branch_moved");
-    throw suGhRefused_(moved, "update the branch " + run.branch);
-  }
-  run.commit = { sha: commit.data.sha, url: `https://github.com/${run.repo}/commit/${commit.data.sha}` };
+  let sha = commit.data.sha, moved = null;
+  try { moved = await suGh_(f, token, "PATCH", `/repos/${run.repo}/git/refs/heads/${suEncPath_(run.branch)}`, { sha, force: false }); } catch (_) { moved = null; }
+  if (!moved || (!moved.ok && (moved.status === 422 || moved.status >= 500))) {
+    const now = await suBranchHas_(f, token, run, tree.data.sha, sha);
+    if (now.is === "in") sha = now.sha;
+    else if (now.is === "moved" || (moved && moved.status === 422)) throw suErr_(`Something else was committed to ${run.branch} while the update ran, so nothing was changed. Press Update now again.`, "branch_moved");
+    else if (now.is === "same") throw suErr_("GitHub didn't put the update into your copy. Nothing has changed. Press Update now again in a minute.", "github_error");
+    else throw suErr_("GitHub didn't answer the last step. " + SU_LOOK_, "commit_unknown");
+  } else if (!moved.ok) throw suGhRefused_(moved, "update the branch " + run.branch);
+  run.commit = { sha, url: `https://github.com/${run.repo}/commit/${sha}` };
   run.phase = "deploying";
   run.committedAt = new Date().toISOString();
   return run;

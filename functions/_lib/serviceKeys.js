@@ -217,7 +217,7 @@ export function serviceKeysStatus(env, opts = {}) {
   };
 }
 
-const R2_REMAINING_ = "The buckets are ready, but this version of the site doesn't use them yet. In your copy of the site on GitHub, open wrangler.toml and remove the # at the start of the [[r2_buckets]] lines (between the two \"npm run setup: file storage\" lines). Cloudflare then builds the site again with them. A site installed from the command line: run `npm run setup` again instead.";
+const R2_REMAINING_ = "The buckets are ready, but this version of the site doesn't use them yet. In your copy of the site on GitHub, open wrangler.toml and find the two lines with \"npm run setup: file storage\". Remove the # and the space after it from the start of every line between them: the three [[r2_buckets]] lines, and the binding and bucket_name lines under each. Leave the two lines themselves as they are. Cloudflare then builds the site again with them. A site installed from the command line: run `npm run setup` again instead.";
 
 /**
  * saveServiceKeyValue(env, req, opts) checks a key and saves it (with what goes with it) as Worker secrets.

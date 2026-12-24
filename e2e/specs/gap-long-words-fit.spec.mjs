@@ -1,6 +1,7 @@
 // One very long word (a product, a personalization, a web address, a shop's name) on every page a customer sees: at 375 px
 // and at desktop width the page never scrolls sideways, nothing leaves the screen, its card or its column, and quantities
-// and prices stay whole. Measured from the drawn text (lib/fits.mjs), and its contrast too, with light and dark shop colours.
+// and prices stay whole. Measured from the drawn text (lib/fits.mjs), and its contrast too, with light and dark
+// shop colours. The first product has more photos than fit in a row.
 import { test, expect, shopUrl, slug, openAdmin } from "../fixtures.mjs";
 import { makeShop } from "../lib/data.mjs";
 import { doesNotFit } from "../lib/fits.mjs";
@@ -11,7 +12,7 @@ const long = (s, n = 70) => (s + "Extraordinarilylongunbrokenword".repeat(9)).sl
 for (const accent of ["#2563eb", "#ffd400", "#0b1026"]) {
   test(`every customer page with one long word in every name, shop colour ${accent}`, async ({ page, api, as }) => {
     const shop = await makeShop(api, { prefix: "long", name: long("Club", 60), products: [
-      { name: long("Tee"), price: 1234.56, extra: { sub: long("Sub", 120), features: [long("Feature", 90)], personalizationPrice: 5, qtyBreaks: [{ minQty: 12, off: 2 }] } },
+      { name: long("Tee"), price: 1234.56, extra: { images: Array.from({ length: 9 }, (_, i) => `images/photo-${i}.jpg`), sub: long("Sub", 120), features: [long("Feature", 90)], personalizationPrice: 5, qtyBreaks: [{ minQty: 12, off: 2 }] } },
       { name: "Plain embroidered cap", price: 15, type: "cap", idPrefix: "cap" }] });
     await api("updateOrg", { org: shop.orgId, orgId: shop.orgId, subdomain: shop.subdomain, name: shop.name, ready: true, accent, desc: long("About", 200), enabledPayments: { venmo: true, check: true },
       taxExempt: true, taxExemptCertificate: "E2E-EXEMPT-1", deliveryOptions: [{ type: "pickup" }, { type: "custom", label: long("Delivery", 50), fee: 5 }] });
@@ -28,8 +29,13 @@ for (const accent of ["#2563eb", "#ffd400", "#0b1026"]) {
     // A price or a quantity is on one line, whatever is beside it.
     const whole = async (css) => { for (const el of await c.locator(css).all()) expect((await el.evaluate(e => { const r = document.createRange(); r.selectNodeContents(e.firstChild); return r.getClientRects().length; }))).toBe(1); };
 
+    // Real pictures: one that is missing shrinks, and nine then fit anywhere.
+    await c.route("**/photo-*", r => r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#888"/></svg>' }));
     await c.goto(shopUrl(shop.subdomain) + "/");
     await expect(c.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(c.locator(".product-images img")).toHaveCount(9);
+    await c.locator(".product-images").first().scrollIntoViewIfNeeded();
+    await expect.poll(() => c.evaluate(() => [...document.querySelectorAll(".product-images img")].some(i => i.naturalWidth === 300))).toBe(true);
     await fits("the shop page");
     await c.locator(".personalize-row input[type=checkbox]").first().check();
     await c.locator("input[id^=pers-name-]").first().fill(long("Name", 60));

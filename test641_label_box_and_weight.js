@@ -108,6 +108,7 @@ const SIZES = [
   w.fetch = async (u, init) => { const b = JSON.parse(init.body); asks.push(b); return { ok: true, json: async () => b.action === "getBoxPresets" ? { status: "ok", presets: SIZES } : b.action === "rates" ? w.answer : { status: "error", message: "stopped here" } }; };
   w.eval(`var adminKey = "x", _boxPresetsCache = null; const escapeHtml = (s) => String(s == null ? "" : s), adminMoney_ = (n) => "$" + Number(n).toFixed(2), showToast = () => {}, adminSessionEnded_ = () => {}, overlayWindow_ = () => {};
     ${cut("const DEFAULT_BOX_PRESETS", "// Saves the package sizes; returns")}
+    ${cut("function attrSel_(", "\n")}
     ${cut("async function shipOrder(", "\n}\n") + "\n}"}; window._ordersCache = { club: [{ orderId: "Q-1", parcelLength: 11, parcelWidth: 11, parcelHeight: 7 }] }; window.ship = shipOrder; window.warm = fetchBoxPresets;`);
   await w.warm();
   const open = async () => { const done = w.ship("club", "Q-1"); for (let i = 0; i < 50 && !d.querySelector("#labelWeight"); i++) await new Promise(res => setTimeout(res, 5)); return done; };

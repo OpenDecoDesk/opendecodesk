@@ -5,6 +5,22 @@
 /* BACKEND: every order and admin call goes to this site's own API (/api/…). The browser never
    talks to any other backend and never holds a secret. */
 
+// A request to this site that never got an answer (no connection, the server not running) says so in words, not the
+// browser's own "Failed to fetch". Other addresses (the machine agent on this computer) keep the browser's error, and so
+// does a request the page itself gave up (AbortError).
+(function(){
+  const send = typeof window !== "undefined" && window.fetch;
+  if(typeof send !== "function") return;
+  const ours = (u) => { try{ return new URL(typeof u === "string" ? u : (u && u.url) || String(u), location.href).origin === location.origin; }catch(_){ return false; } };
+  window.fetch = function(input, init){
+    return Promise.resolve(send.call(window, input, init)).catch(e => {
+      if(!(e && (e.name === "TypeError" || /^(Failed to fetch|NetworkError|Load failed)/i.test(e.message || ""))) || !ours(input)) throw e;
+      throw Object.assign(new Error(navigator.onLine === false ? "You're offline. Check your internet connection, then try again."
+        : "We couldn't reach the server. Check your internet connection, then try again."), { offline: true });
+    });
+  };
+})();
+
 // Who runs this site — name, contact and how to pay by Venmo / Zelle / check. It comes with every
 // /api/catalog answer (Global settings → Business profile in the admin) and is never baked into
 // this page. applyBusiness_ puts it into the header, the footer and the title.
@@ -1575,7 +1591,7 @@ async function renderDesignVerify(app, token){
       input.value = "";   // so the same file can be picked again
       // Say why (too big, wrong kind of file, link expired…) rather than a bare "Failed".
       statusEl.classList.add("err");
-      statusEl.textContent = (e && e.message && !/^(Failed to fetch|NetworkError|Load failed)/i.test(e.message))
+      statusEl.textContent = (e && e.message && !e.offline && !/^(Failed to fetch|NetworkError|Load failed)/i.test(e.message))
         ? e.message : "Upload failed — check your connection and try again.";
     }
     holdSubmit();
@@ -4523,6 +4539,11 @@ function renderTicket(org, orgId){
     bar.hidden = cart.length === 0;
     bar.textContent = "View cart (" + pieces + ") · $" + cart.reduce((s,c) => s + c.lineTotal, 0).toFixed(2);
     document.body.classList.toggle("has-cart-bar", cart.length > 0);
+    // Out of the way while the cart is on the screen: it leads there, and would cover Place order.
+    if(!panel._cartBarSeen && typeof IntersectionObserver === "function"){
+      panel._cartBarSeen = new IntersectionObserver(es => { const b = document.getElementById("cartBar"); if(b) b.classList.toggle("at-cart", es[es.length - 1].isIntersecting); }, { rootMargin: "0px 0px -80px 0px" });
+      panel._cartBarSeen.observe(panel);
+    }
   }
 
   const piecesOf = cartPiecesByProduct_();

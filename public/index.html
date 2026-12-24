@@ -90,7 +90,7 @@
     padding:28px 0 18px 0;
   }
   .brand{font-family:'Fraunces', serif; font-weight:600; font-size:20px; letter-spacing:-0.01em;}
-  .brand small{display:block; font-family:'IBM Plex Mono', monospace; font-size:11px; font-weight:400; letter-spacing:.08em; text-transform:uppercase; opacity:.5; margin-top:2px;}
+  .brand small{display:block; font-family:'IBM Plex Mono', monospace; font-size:var(--fs-11, 11px); font-weight:400; letter-spacing:.08em; text-transform:uppercase; opacity:.5; margin-top:2px;}
   /* The desktop program's name and version, small, above the business's name (applyDesktopMark_). */
   .desktop-mark{display:flex; align-items:center; gap:6px; margin-bottom:4px; font-family:'IBM Plex Sans', sans-serif; font-size:12px; font-weight:400; letter-spacing:0; color:#b9b4a8;}
   .desktop-mark img{width:18px; height:18px; display:block;}
@@ -115,7 +115,7 @@
   }
   .tag h3{font-size:21px; margin-top:6px; line-height:1.15; color:var(--ink);}
   .tag .status{
-    margin-top:14px; font-family:'IBM Plex Mono',monospace; font-size:11px;
+    margin-top:14px; font-family:'IBM Plex Mono',monospace; font-size:var(--fs-11, 11px);
     text-transform:uppercase; letter-spacing:.06em;
     color:var(--ink-soft);
   }
@@ -148,7 +148,7 @@
 
   .cat-nav{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:22px;}
   .cat-nav-link{
-    font-family:'IBM Plex Mono',monospace; font-size:11px; font-weight:600;
+    font-family:'IBM Plex Mono',monospace; font-size:var(--fs-11, 11px); font-weight:600;
     text-transform:uppercase; letter-spacing:.1em; text-decoration:none;
     padding:5px 12px; border-radius:20px;
     border:1px solid var(--org-accent,var(--card-line)); color:var(--org-accent-text, var(--org-accent,var(--ink)));
@@ -166,7 +166,7 @@
   .sf-bar[hidden]{display:none;}
   .sf-dd{position:relative;}
   .sf-ddbtn{min-height:40px; padding:0 14px; border-radius:999px; border:1px solid var(--card-line); background:#fff; color:var(--ink); font-size:14px; display:inline-flex; align-items:center; gap:6px; max-width:280px; white-space:nowrap;}
-  .sf-ddbtn .sf-car{font-size:11px; opacity:.7;}
+  .sf-ddbtn .sf-car{font-size:var(--fs-11, 11px); opacity:.7;}
   .sf-dd-open .sf-ddbtn .sf-car{transform:rotate(180deg);}
   .sf-ddbtn.sf-set{border-color:var(--org-accent,var(--accent)); background:var(--accent-soft); font-weight:600;}
   .sf-ddval{overflow:hidden; text-overflow:ellipsis; font-weight:400;}
@@ -236,7 +236,7 @@
   .product-desc{font-size:13px; color:var(--ink-soft); margin-top:4px; line-height:1.55; max-width:420px;}
   .feature-list{list-style:none; margin:8px 0 0 0; padding:0; display:flex; flex-direction:column; gap:3px;}
   .feature-list li{font-size:12px; color:var(--ink-soft); padding-left:14px; position:relative; line-height:1.5;}
-  .feature-list li::before{content:"\2014"; position:absolute; left:0; color:var(--org-accent-text, var(--org-accent)); font-size:11px;}
+  .feature-list li::before{content:"\2014"; position:absolute; left:0; color:var(--org-accent-text, var(--org-accent)); font-size:var(--fs-11, 11px);}
 
   .product-images{display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;}
   .product-images a{display:inline-block; line-height:0;}
@@ -256,7 +256,7 @@
     cursor:zoom-in;
   }
   .design-preview-imgs a:hover img{opacity:.85;}
-  .design-preview-caption{font-size:11px; color:var(--dim); margin-top:6px; font-family:'IBM Plex Mono',monospace;}
+  .design-preview-caption{font-size:var(--fs-11, 11px); color:var(--dim); margin-top:6px; font-family:'IBM Plex Mono',monospace;}
   .product-controls{display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; align-items:center;}
   select, input[type=text], input[type=email], input[type=tel]{
     font-family:'IBM Plex Mono', monospace; font-size:13px;
@@ -277,8 +277,8 @@
   }
   .add-btn:hover{filter:brightness(1.08);}
   .stock-badge-wrap{display:block; margin-top:8px;}
-  .stock-badge{display:inline-block; font-size:11px; font-weight:600; color:#166534; background:#dcfce7; border:1px solid #bbf7d0; border-radius:4px; padding:2px 8px; letter-spacing:.01em;}
-  .ready-badge{display:inline-block; font-size:11px; font-weight:600; color:#1e40af; background:#dbeafe; border:1px solid #bfdbfe; border-radius:4px; padding:2px 8px; letter-spacing:.01em;}
+  .stock-badge{display:inline-block; font-size:var(--fs-11, 11px); font-weight:600; color:#166534; background:#dcfce7; border:1px solid #bbf7d0; border-radius:4px; padding:2px 8px; letter-spacing:.01em;}
+  .ready-badge{display:inline-block; font-size:var(--fs-11, 11px); font-weight:600; color:#1e40af; background:#dbeafe; border:1px solid #bfdbfe; border-radius:4px; padding:2px 8px; letter-spacing:.01em;}
   .personalize-row{display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; color:var(--ink-soft);}
   .personalize-row input[type=checkbox]{accent-color:var(--org-accent);}
   /* The customer's own design (migrations/0054): the upload box under a product or a location. */
@@ -306,7 +306,7 @@
   .cart-empty{color:var(--dim); font-size:13px; padding:20px 0; font-family:'IBM Plex Mono',monospace;}
   .cart-line{display:flex; justify-content:space-between; gap:10px; font-size:13px; padding:10px 0; border-bottom:1px dashed #3a3a38;}
   .cart-line .l-desc{line-height:1.4;}
-  .cart-line .l-desc small{display:block; color:#8b8a82; font-family:'IBM Plex Mono',monospace; font-size:11px; margin-top:2px;}
+  .cart-line .l-desc small{display:block; color:#8b8a82; font-family:'IBM Plex Mono',monospace; font-size:var(--fs-11, 11px); margin-top:2px;}
   .cart-line .l-price{font-family:'IBM Plex Mono',monospace; white-space:nowrap;}
   .cfg-field-label{font-size:12px; font-weight:600; color:var(--ink-soft); margin-bottom:4px;}
   .cfg-swatches{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:4px;}
@@ -327,7 +327,7 @@
      a white background so a photo (typically shot on white) reads cleanly. */
   .cfg-prev-item.cfg-prev-mockup{width:150px; height:170px;}
   .cfg-prev-item.cfg-prev-mockup img{width:150px; height:170px; object-fit:contain; background:#fff;}
-  .cfg-prev-badge{position:absolute; left:0; bottom:0; right:0; font-size:10px; text-align:center; background:rgba(0,0,0,.6); color:#fff; border-radius:0 0 8px 8px; padding:1px 0;}
+  .cfg-prev-badge{position:absolute; left:0; bottom:0; right:0; font-size:var(--fs-10, 10px); text-align:center; background:rgba(0,0,0,.6); color:#fff; border-radius:0 0 8px 8px; padding:1px 0;}
   .cfg-breakdown{margin-top:8px; font-size:12px; color:var(--ink-soft);}
   .cfg-bd-row{display:flex; justify-content:space-between; gap:10px;}
   .remove-x{background:none; border:none; color:#8b8a82; font-size:14px; margin-left:8px;}
@@ -346,7 +346,7 @@
   }
   .place-order-btn:disabled{background:#3a3a38; color:#6b6a63; cursor:not-allowed;}
   .place-order-btn:not(:disabled):hover{filter:brightness(1.08);}
-  .form-hint{font-size:11px; color:var(--dim); margin-top:-4px; font-family:'IBM Plex Mono',monospace;}
+  .form-hint{font-size:var(--fs-11, 11px); color:var(--dim); margin-top:-4px; font-family:'IBM Plex Mono',monospace;}
 
   .confirmation{
     background:var(--card); color:var(--ink); border-radius:var(--radius); padding:40px 32px; margin:24px 0 60px 0;
@@ -362,7 +362,7 @@
   .admin-empty{color:var(--ink-soft); font-size:13px; padding:20px 0;}
   .admin-actions{display:flex; gap:10px; margin-top:16px; flex-wrap:wrap;}
   .admin-btn{
-    font-family:'IBM Plex Mono',monospace; font-size:11px; text-transform:uppercase; letter-spacing:.06em;
+    font-family:'IBM Plex Mono',monospace; font-size:var(--fs-11, 11px); text-transform:uppercase; letter-spacing:.06em;
     /* Fall back to --accent when a button sits outside an org panel that sets --org-accent
        (e.g. the Orders filter bar, or the All-shops table) — otherwise the background is
        invalid and the white text lands on the cream panel, unreadable. */
@@ -419,7 +419,7 @@
     margin-top:16px; background:#0f1012; border:1px solid #3a3a38;
     border-radius:var(--radius); padding:14px 16px; text-align:left;
   }
-  .pi-label{font-family:'IBM Plex Mono',monospace; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin-bottom:8px;}
+  .pi-label{font-family:'IBM Plex Mono',monospace; font-size:var(--fs-10, 10px); text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin-bottom:8px;}
   .pi-value{font-size:14px; color:#F6F3EC; line-height:1.6; margin-bottom:4px;}
   .pi-note{font-size:12px; color:var(--dim); margin-top:6px; line-height:1.5;}
   .pi-discount{font-size:12px; color:#5cb87a; margin-top:8px; font-weight:600;}
@@ -433,7 +433,7 @@
     margin:0 0 18px 0;
   }
   .deadline-badge{
-    font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase;
+    font-size:var(--fs-11, 11px); font-weight:600; letter-spacing:.04em; text-transform:uppercase;
     background:var(--org-accent, #1E7A4C); color:var(--org-accent-ink,#fff); padding:2px 7px; border-radius:2px;
     white-space:nowrap; flex-shrink:0;
   }
@@ -444,12 +444,12 @@
 
   /* ---- shipping / delivery section (inside ticket panel) ---- */
   .shipping-section{margin:14px 0 6px; padding-top:14px; border-top:1px dashed #3a3a38;}
-  .shipping-section-label{font-family:'IBM Plex Mono',monospace; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:#8b8a82; margin-bottom:8px;}
+  .shipping-section-label{font-family:'IBM Plex Mono',monospace; font-size:var(--fs-10, 10px); text-transform:uppercase; letter-spacing:.08em; color:#8b8a82; margin-bottom:8px;}
   .shipping-option{display:flex; align-items:baseline; gap:8px; font-size:13px; padding:4px 0; cursor:pointer; font-family:'IBM Plex Mono',monospace; line-height:1.4;}
   .shipping-option input[type=radio]{flex-shrink:0; position:relative; top:1px; margin:0; accent-color:var(--org-accent);}
-  .shipping-option small{color:#8b8a82; font-size:11px;}
+  .shipping-option small{color:#8b8a82; font-size:var(--fs-11, 11px);}
   .shipping-zip-row{margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
-  .shipping-zip-label{font-size:11px; color:#8b8a82; font-family:'IBM Plex Mono',monospace;}
+  .shipping-zip-label{font-size:var(--fs-11, 11px); color:#8b8a82; font-family:'IBM Plex Mono',monospace;}
   .shipping-zip-input{
     font-family:'IBM Plex Mono',monospace; font-size:13px; background:#0f1012;
     border:1px solid #3a3a38; color:#F6F3EC; padding:6px 10px; border-radius:var(--radius);
@@ -457,10 +457,10 @@
   }
   .shipping-zip-input::placeholder{color:var(--dim); opacity:1;}
   .shipping-manual-notice{margin:8px 0 4px;padding:8px 12px;background:#2a2506;border:1px solid #856b00;border-radius:4px;font-size:12px;color:#e6cc5a;line-height:1.5;font-family:'IBM Plex Mono',monospace;}
-  .shipping-loading{font-size:11px; color:#8b8a82; font-family:'IBM Plex Mono',monospace;}
+  .shipping-loading{font-size:var(--fs-11, 11px); color:#8b8a82; font-family:'IBM Plex Mono',monospace;}
   /* Rush my order (migrations/0082) */
   .rush-section .shipping-option{font-weight:600;}
-  .rush-note{font-size:11px; color:#8b8a82; font-family:'IBM Plex Mono',monospace; line-height:1.5; margin:2px 0 6px 24px;}
+  .rush-note{font-size:var(--fs-11, 11px); color:#8b8a82; font-family:'IBM Plex Mono',monospace; line-height:1.5; margin:2px 0 6px 24px;}
   .rush-date{margin:4px 0 2px 24px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
   .rush-date input{font-family:'IBM Plex Mono',monospace; font-size:13px; background:#0f1012; border:1px solid #3a3a38; color:#F6F3EC; padding:5px 8px; border-radius:var(--radius); color-scheme:dark;}
   .ticket-breakdown{padding-top:10px; margin-top:6px; border-top:1px solid #3a3a38;}
@@ -512,7 +512,7 @@
   .gb-amount.on{background:var(--org-accent); border-color:var(--org-accent); color:var(--org-accent-ink,#fff);}
   .gb-field{display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:600;}
   .gb-field input,.gb-field textarea{font:inherit; font-weight:400; padding:9px 10px; border:1px solid #999; border-radius:var(--radius); background:#fff; color:#1a1a1a;}
-  .gb-count{font-size:11px; color:#555; text-align:right; margin-top:-8px;}
+  .gb-count{font-size:var(--fs-11, 11px); color:#555; text-align:right; margin-top:-8px;}
   /* Shop news and discounts (email campaigns, migrations/0117): the opt-in box under the email address */
   .marketing-optin{display:flex; gap:10px; align-items:flex-start; margin:2px 0 10px; font-size:13px; line-height:1.45; cursor:pointer; color:#F6F3EC;}
   .checkout-fields .marketing-optin input{width:16px; height:16px; min-height:0; padding:0; margin:2px 0 0; flex:0 0 auto; accent-color:var(--accent);}
@@ -686,6 +686,15 @@
     .cart-bar{display:block;position:fixed;left:12px;right:12px;bottom:12px;z-index:60;padding:14px 16px;border:none;border-radius:10px;background:var(--ink,#1a1a18);color:#fff;font:600 16px/1.2 inherit;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer;}
     .cart-bar[hidden]{display:none;}
     body.has-cart-bar .shell{padding-bottom:84px;}
+    .cart-bar.at-cart{display:none;}   /* the cart itself is on the screen: the bar would only cover Place order */
+  }
+  /* Phones (never paper): no words under 12px, and nothing to tap under 24px. */
+  @media screen and (max-width:760px){
+    :root{--fs-10:12px; --fs-11:12px;}
+    [style*="font-size:10px"], [style*="font-size:11px"]{font-size:12px!important;}
+    input[type=checkbox], input[type=radio]{width:24px!important; height:24px!important; flex:none; vertical-align:middle;}
+    input[type=file]{min-height:28px;}
+    summary{min-height:24px;}
   }
   .preview-bar{position:sticky;top:0;z-index:50;background:#fef3c7;color:#7c2d12;border-bottom:1px solid #f59e0b;padding:8px 16px;font-size:14px;font-weight:600;text-align:center;}
 </style>

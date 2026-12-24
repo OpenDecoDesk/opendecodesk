@@ -371,8 +371,10 @@ function adminPermOk_(spec){
 function adminLockForm_(form){
   if (adminPermOk_(form.getAttribute("data-need-form"))) return;
   if (form.matches("input, select, textarea")) form.disabled = true;   // a single field can carry it too
-  form.querySelectorAll("input, select, textarea").forEach(f => { f.disabled = true; });
-  form.querySelectorAll('button:not([data-perm-keep]), input[type="submit"]').forEach(b => b.setAttribute("data-perm-off", ""));
+  // …but not a part of it with a need of its own that this role meets.
+  const own = (el) => { const n = el.closest("[data-need], [data-need-form]"); return !!n && n !== form && form.contains(n) && adminPermOk_(n.getAttribute("data-need") || n.getAttribute("data-need-form")); };
+  form.querySelectorAll("input, select, textarea").forEach(f => { if (!own(f)) f.disabled = true; });
+  form.querySelectorAll('button:not([data-perm-keep]), input[type="submit"]').forEach(b => { if (!own(b)) b.setAttribute("data-perm-off", ""); });
 }
 function adminApplyPerms_(root){
   if (!root || root.nodeType !== 1) return;
@@ -5246,7 +5248,7 @@ async function renderPackageSizes(app){
     <div style="overflow-x:auto;">
       <table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
         <thead><tr style="background:#f3f4f6;">${th("Name", true)}${th("L (in)")}${th("W (in)")}${th("H (in)")}${th("Packing $")}${th("Box oz")}${th("Max shirts")}${th("Max caps")}${th("Max sweatshirts")}${th("Max oz")}<th></th></tr></thead>
-        <tbody id="pkgPresetsBody">${presets.map(rowHtml).join("")}</tbody>
+        <tbody id="pkgPresetsBody" data-need-form="catalog.packages:edit">${presets.map(rowHtml).join("")}</tbody>
       </table>
     </div>
     <div id="pkgError" role="alert" style="color:#b03a2e;font-size:13px;min-height:16px;margin-top:8px;"></div>
@@ -14625,7 +14627,8 @@ async function renderGlobalSettings(app){
     <div id="domainSetupBox"></div>
     <div id="setupStatusBox"></div>
     <div id="desktopSignInBox"></div>
-    <div class="admin-panel" style="--org-accent:var(--accent);" id="adminPanel">
+    ${adminCan_("settings.global", "edit") ? "" : `<div class="admin-panel admin-note" id="gReadOnly" style="padding:12px 16px;margin-bottom:12px;">You can look at these settings. Your role can't change them.</div>`}
+    <div class="admin-panel" data-need-form="settings.global:edit" style="--org-accent:var(--accent);" id="adminPanel">
       <div class="admin-summary">Loading&hellip;</div>
     </div>
   `;
@@ -15221,7 +15224,7 @@ function setupStatusHtml_(items){
   const sorted = items.map((it, n) => [it, n]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
   const need = items.filter(i => !i.ready && i.level !== "optional").length;
   const mark = (i) => i.ready ? ["✓", "Ready", "#1e7a3c"] : i.level === "required" ? ["✗", "Not set up — required", "#b03a2e"]
-    : i.level === "recommended" ? ["!", "Not set up", "#b9770e"] : ["–", "Not set up (optional)", "#777"];
+    : i.level === "recommended" ? ["!", "Not set up", "#b9770e"] : ["–", "Not set up (optional)", "#6b6b6b"];
   return `<h2 class="admin-h2 admin-h-flush">Setup status</h2>
         <div class="admin-note" style="margin-bottom:10px;">${need
           ? `<strong>${need} thing${need === 1 ? "" : "s"} still need${need === 1 ? "s" : ""} setting up.</strong> ${adminDesktop_() ? "Each is on this page." : "Things set on the server (keys, buckets, the domain) are changed with <code>npm run setup</code> or in the Cloudflare dashboard — see docs/configuration.md; the rest are on this page."}`
@@ -16676,7 +16679,7 @@ function drawOrgDeliveryList_(){
   const btn = "padding:3px 10px;font-size:12px;";
   const rows = list.map((o, i) => {
     const what = o.type === "pickup" ? `<b>Local pickup</b>`
-      : o.type === "shipping" ? (adminIsUS_() ? `<b>Shipping</b> <span style="color:#777;">— carrier rates for the customer's ZIP</span>`
+      : o.type === "shipping" ? (adminIsUS_() ? `<b>Shipping</b> <span style="color:#6b6b6b;">— carrier rates for the customer's ZIP</span>`
         : `<b style="color:#999;text-decoration:line-through;">Shipping</b> <span style="color:#b03a2e;">— not offered to customers: carrier rates need a US ZIP (Global settings → Region). Remove it, or use a custom option with a flat fee.</span>`)
       : `<input type="text" class="dlv-label" maxlength="60" value="${escapeHtml(o.label)}" placeholder="e.g. Delivery at practice" aria-label="Name of this delivery option" style="width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;">`;
     const fee = o.type === "pickup" ? "Free" : o.type === "shipping" ? "Variable"
@@ -17593,7 +17596,7 @@ async function showApplyDesign_(orgId, productIds){
   const allChoice = productIds.every(id => (all.find(p => p.productId === id) || {}).configurable);
   const { ov, close, markClean } = inventoryModal_(`Apply a design to ${productIds.length} product${productIds.length === 1 ? "" : "s"}`, `
     <div style="font-size:13px;color:#555;margin:0 0 10px;">${escapeHtml(names.slice(0, 6).join(", "))}${names.length > 6 ? ` and ${names.length - 6} more` : ""}</div>
-    <div id="adBody" style="font-size:13px;color:#777;">Loading designs…</div>`, 640, { guard: true });
+    <div id="adBody" style="font-size:13px;color:#6b6b6b;">Loading designs…</div>`, 640, { guard: true });
   const body = ov.querySelector("#adBody");
   let graphics = [], designs = [], locations = [];
   const production = adminFeatureOn_("production");
@@ -17724,9 +17727,9 @@ async function showCopyProductsModal_(orgId, onDone){
         <select id="cpFrom" data-no-dirty style="display:block;margin-top:3px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:14px;min-width:260px;">
           <option value="">— Pick a shop —</option>${others.map(o => `<option value="${escapeHtml(o.orgId)}">${escapeHtml(o.name || o.orgId)}</option>`).join("")}
         </select></label>
-      <div id="cpGrid" style="font-size:13px;color:#777;">${others.length ? "Pick a shop to see its products." : "There's no other shop to copy from."}</div>
+      <div id="cpGrid" style="font-size:13px;color:#6b6b6b;">${others.length ? "Pick a shop to see its products." : "There's no other shop to copy from."}</div>
       <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:12px 0 4px;"><input type="checkbox" id="cpImages" checked> Copy product photos too</label>
-      <div style="font-size:12px;color:#777;margin-bottom:10px;">Overlay mockups aren't copied — make them on this shop's products (each shop's graphics differ).</div>
+      <div style="font-size:12px;color:#6b6b6b;margin-bottom:10px;">Overlay mockups aren't copied — make them on this shop's products (each shop's graphics differ).</div>
       <div id="cpErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn admin-btn-secondary" id="cpCancel">Cancel</button><button type="button" class="admin-btn" id="cpGo" disabled>Copy products</button></div>
     </div>`, 1100, { guard: true });
@@ -17752,7 +17755,7 @@ async function showCopyProductsModal_(orgId, onDone){
     go.textContent = picked.length ? `Copy ${picked.length} product${picked.length === 1 ? "" : "s"}` : "Copy products";
   };
   const draw = () => {
-    if (!source.length) { grid.innerHTML = `<div style="color:#777;">That shop has no products.</div>`; check(); return; }
+    if (!source.length) { grid.innerHTML = `<div style="color:#6b6b6b;">That shop has no products.</div>`; check(); return; }
     const cats = productCategories_(), used = new Set(mine);
     const catOptions = (type) => (cats.some(c => c.key === type) ? "" : `<option value="" selected>— Pick a category —</option>`) +
       cats.map(c => `<option value="${escapeHtml(c.key)}"${c.key === type ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("");
@@ -17766,7 +17769,7 @@ async function showCopyProductsModal_(orgId, onDone){
         <tbody>${units.map(u => u.members.map((p, k) => `
           <tr data-from="${escapeHtml(p.productId)}" data-group="${escapeHtml(u.group)}" style="border-top:1px solid ${k ? "#f3f4f6" : "#e5e5e5"};">
             <td style="padding:5px 6px;vertical-align:top;"><input type="checkbox" class="cpPick" aria-label="Copy ${escapeHtml(p.name)}"></td>
-            <td style="padding:5px 6px;vertical-align:top;">${k ? '<span style="color:#999;">↳ </span>' : ""}${escapeHtml(p.name)}${u.group && p.versionLabel ? ` <span style="color:#777;">· ${escapeHtml(p.versionLabel)}</span>` : ""}
+            <td style="padding:5px 6px;vertical-align:top;">${k ? '<span style="color:#999;">↳ </span>' : ""}${escapeHtml(p.name)}${u.group && p.versionLabel ? ` <span style="color:#6b6b6b;">· ${escapeHtml(p.versionLabel)}</span>` : ""}
               <div style="font-size:11px;color:var(--ink-soft);">${escapeHtml(p.productId)}${p.visible ? "" : " · hidden"}${u.group && !k ? " · versions copy together" : ""}</div></td>
             <td style="padding:5px 6px;vertical-align:top;"><input class="cpId" maxlength="40" value="${escapeHtml(copyProductIdFor_(p.productId, used))}" style="${inp}" aria-label="Product ID for the copy of ${escapeHtml(p.name)}">
               <div class="cpProblem" style="color:#b03a2e;font-size:11px;"></div></td>
@@ -17776,7 +17779,7 @@ async function showCopyProductsModal_(orgId, onDone){
             <td style="padding:5px 6px;vertical-align:top;">${u.group ? `<input class="cpLabel" maxlength="40" value="${escapeHtml(p.versionLabel || "")}" style="${inp}" aria-label="Version name">` : '<span style="color:#bbb;">—</span>'}</td>
             <td style="padding:5px 6px;vertical-align:top;text-align:center;"><input type="checkbox" class="cpVis" aria-label="Visible on the shop page"></td>
           </tr>`).join("")).join("")}</tbody></table></div>
-      <div style="font-size:12px;color:#777;margin-top:4px;">Copies start hidden unless you tick Visible. Edit any cell before copying; a product that comes in versions (e.g. short / long sleeve) is always copied with its other version.</div>`;
+      <div style="font-size:12px;color:#6b6b6b;margin-top:4px;">Copies start hidden unless you tick Visible. Edit any cell before copying; a product that comes in versions (e.g. short / long sleeve) is always copied with its other version.</div>`;
     grid.querySelector("#cpAll").onchange = (e) => { rows().forEach(r => { r.querySelector(".cpPick").checked = e.target.checked; }); check(); };
     grid.querySelectorAll(".cpPick").forEach(cb => cb.onchange = () => {
       const g = cb.closest("tr").dataset.group;
@@ -18015,13 +18018,13 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     const rowHtml = (r, comboLabel) => {
       const label = f.flat ? "One size" : r.size, aria = (comboLabel ? comboLabel + ", " : "") + label;
       const made = r.blank
-        ? `<div>${escapeHtml(r.blank.name)}${r.blank.color ? " · " + escapeHtml(r.blank.color) : ""}${r.blank.size && r.blank.size !== "OSFA" ? " · " + escapeHtml(r.blank.size) : ""}</div><div style="color:#777;font-size:11px;" title="Blanks on hand less what's set aside for orders">${r.blank.free} ready to decorate · ${money(r.blank.avgCost)} each</div>`
+        ? `<div>${escapeHtml(r.blank.name)}${r.blank.color ? " · " + escapeHtml(r.blank.color) : ""}${r.blank.size && r.blank.size !== "OSFA" ? " · " + escapeHtml(r.blank.size) : ""}</div><div style="color:#6b6b6b;font-size:11px;" title="Blanks on hand less what's set aside for orders">${r.blank.free} ready to decorate · ${money(r.blank.avgCost)} each</div>`
         : `<span style="color:#b03a2e;font-size:12px;">Not linked to a blank</span>`;
       return `<tr data-size="${escapeHtml(r.size)}" data-variant="${escapeHtml(r.variant || "")}" data-onhand="${Number(r.onHand)}">
         ${f.configurable ? `<td style="${td}">${escapeHtml(comboLabel || "")}</td>` : ""}
         <td style="${td}font-weight:600;">${escapeHtml(label)}</td>
         <td style="${td}${num}">${r.onHand}</td>
-        <td style="${td}${num}" ${r.setAside ? `title="Set aside for ${escapeHtml(r.setAsideOrders.join(", "))}"` : ""}>${r.setAside || "—"}${r.setAside ? `<div style="font-size:10px;color:#777;">${escapeHtml(r.setAsideOrders.join(", "))}</div>` : ""}</td>
+        <td style="${td}${num}" ${r.setAside ? `title="Set aside for ${escapeHtml(r.setAsideOrders.join(", "))}"` : ""}>${r.setAside || "—"}${r.setAside ? `<div style="font-size:10px;color:#6b6b6b;">${escapeHtml(r.setAsideOrders.join(", "))}</div>` : ""}</td>
         <td style="${td}${num}font-weight:600;">${r.available}</td>
         <td style="${td}${num}">${money(r.avgCost)}</td>
         <td style="${td}${num}">${money(r.value)}</td>
@@ -18038,7 +18041,7 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     const rowsHtml = f.configurable ? (f.combinations || []).map(c => c.sizes.map(r => rowHtml(r, c.label)).join("")).join("") : f.sizes.map(r => rowHtml(r, "")).join("");
     ov.querySelector("#fsBody").innerHTML = (f.configurable ? `<div style="font-size:12px;color:#555;margin-bottom:8px;">This product has color and graphic choices, so stock is kept per <b>combination</b> — an order uses it only when its color, graphics and size match exactly.</div>` : "") +
       (rowsHtml ? `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:${f.configurable ? 860 : 720}px;">${head}<tbody>${rowsHtml}</tbody></table></div>`
-        : `<div style="color:#777;font-size:13px;">No combinations in stock yet.</div>`) +
+        : `<div style="color:#6b6b6b;font-size:13px;">No combinations in stock yet.</div>`) +
       (f.configurable ? stockNewComboHtml_(f) : "");
     // The combination a row or the new-combination form is about.
     const comboOf = (tr) => tr && tr.dataset.variant ? { variant: tr.dataset.variant } : {};
@@ -18883,7 +18886,7 @@ function drawProductImages_(){
         <button class="admin-btn-danger admin-btn-danger-solid" type="button" data-act="rm" data-i="${i}" title="Remove this image" aria-label="Remove image ${i + 1}" style="position:absolute;top:-7px;right:-7px;width:20px;height:20px;line-height:18px;padding:0;border-radius:50%;cursor:pointer;font-size:11px;">✕</button>
         <div style="display:flex;gap:3px;justify-content:center;align-items:center;margin-top:4px;">
           <button type="button" data-act="left" data-i="${i}" ${i === 0 ? "disabled" : ""} title="Move earlier" aria-label="Move image ${i + 1} earlier" style="${arrow}">◀</button>
-          <span style="font-size:11px;color:#777;min-width:14px;">${i + 1}</span>
+          <span style="font-size:11px;color:#6b6b6b;min-width:14px;">${i + 1}</span>
           <button type="button" data-act="right" data-i="${i}" ${i === l.length - 1 ? "disabled" : ""} title="Move later" aria-label="Move image ${i + 1} later" style="${arrow}">▶</button>
         </div>
       </div>`).join("")
@@ -18983,7 +18986,7 @@ async function showAddVersionModal_(orgId, productId){
     <label style="display:block;font-size:13px;font-weight:600;margin-bottom:10px;">This version's name<input id="avThis" maxlength="40" value="${escapeHtml(p.versionLabel || "Short sleeve")}" style="${inp}"></label>
     <label style="display:block;font-size:13px;font-weight:600;margin-bottom:10px;">New version's name<input id="avNew" maxlength="40" value="Long sleeve" style="${inp}"></label>
     <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">New version's product ID<input id="avId" maxlength="40" value="${escapeHtml(suggestedId)}" style="${inp}"></label>
-    <div style="font-size:12px;color:#777;margin-bottom:12px;">Lowercase letters, numbers and hyphens. Can't be changed later.</div>
+    <div style="font-size:12px;color:#6b6b6b;margin-bottom:12px;">Lowercase letters, numbers and hyphens. Can't be changed later.</div>
     <div id="avErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="admin-btn admin-btn-secondary" id="avCancel">Cancel</button><button type="button" class="admin-btn" id="avSave">Add version</button></div>`, 480, { guard: true });
   ov.querySelector("#avCancel").onclick = close;
@@ -19759,9 +19762,9 @@ async function loadProductConfigSection(orgId, product){
   function drawMockups(){
     const box = root.querySelector("#cfgMockups"); if (!box) return;
     const title = `<div style="font-weight:600;font-size:13px;margin-bottom:4px;">Mockups (shop page pictures)</div>`;
-    if (!isEditProduct) { box.innerHTML = title + `<div style="font-size:12px;color:#777;">Save the product, then reopen it to add mockups.</div>`; return; }
+    if (!isEditProduct) { box.innerHTML = title + `<div style="font-size:12px;color:#6b6b6b;">Save the product, then reopen it to add mockups.</div>`; return; }
     const cols = mockupColumns_(), secs = mockupSections_();
-    if (!secs.length || !cols.length) { box.innerHTML = title + `<div style="font-size:12px;color:#777;">${!cols.length ? "Tick the colors to offer (under Blanks &amp; colors above) to build mockups here."
+    if (!secs.length || !cols.length) { box.innerHTML = title + `<div style="font-size:12px;color:#6b6b6b;">${!cols.length ? "Tick the colors to offer (under Blanks &amp; colors above) to build mockups here."
       : isOn() ? "Add a location and tick its graphics (or add a printed transfer or embroidered graphic above) to build mockups here."
       : "Add a printed transfer or an embroidered graphic above to build a mockup for each of its locations."}</div>`; return; }
     // Pictures saved under a location this product no longer uses (its location was changed, say Front → Left Chest)
@@ -19777,7 +19780,7 @@ async function loadProductConfigSection(orgId, product){
         ${keys.length} picture${keys.length === 1 ? " is" : "s are"} saved under <b>${escapeHtml(locNameOf(lid))}</b>, which this product doesn't use now.
         <label style="margin-left:4px;">Move ${keys.length === 1 ? "it" : "them"} to <select class="cfgMockMoveTo" style="font-size:12px;padding:3px 6px;">${secs.map(L => `<option value="${L.locationId}">${escapeHtml(L.label)}</option>`).join("")}</select></label>
         <button type="button" class="admin-btn cfgMockMoveBtn" data-from="${lid}" style="padding:2px 10px;font-size:12px;">Move pictures</button></div>`).join("");
-    box.innerHTML = title + moveHtml + `<div style="font-size:11px;color:#777;margin-bottom:8px;">For each location, place the graphic on the blank's photo${isOn() ? " for each color ticked above" : ""}. ${isOn()
+    box.innerHTML = title + moveHtml + `<div style="font-size:11px;color:#6b6b6b;margin-bottom:8px;">For each location, place the graphic on the blank's photo${isOn() ? " for each color ticked above" : ""}. ${isOn()
         ? "The shop page shows the mockup for the color and graphics the customer picks, and the printed transfers' mockups with them."
         : "The shop page shows these first among the product's pictures."}</div>` +
       secs.map(L => `<div style="margin:8px 0;">
@@ -19946,14 +19949,14 @@ async function showOverlayEditorModal_(opts){
         <div style="font-size:11px;margin-top:4px;">or <label style="cursor:pointer;color:#1d4ed8;">upload a base photo<input type="file" id="ovBaseUp" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" style="display:none;"></label></div>
         <div style="font-size:12px;font-weight:600;margin-top:12px;">Graphic</div>
         <div style="font-size:11px;margin-top:2px;">${opts.graphicUrl ? "using the graphic's image" : "no graphic image on file — "}<label style="cursor:pointer;color:#1d4ed8;">${opts.graphicUrl ? "replace…" : "upload a transparent PNG"}<input type="file" id="ovGfxUp" accept="image/png,image/webp" style="display:none;"></label></div>
-        <div style="font-size:12px;font-weight:600;margin-top:14px;">Size &amp; position <span style="font-weight:400;color:#777;">(% of the photo)</span></div>
+        <div style="font-size:12px;font-weight:600;margin-top:14px;">Size &amp; position <span style="font-weight:400;color:#6b6b6b;">(% of the photo)</span></div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px;">
           <label style="font-size:11px;">Width %<input type="number" id="ovW" min="5" max="100" step="0.1" style="${numBox}"></label>
           <label style="font-size:11px;">X % (centre)<input type="number" id="ovX" min="0" max="100" step="0.1" style="${numBox}"></label>
           <label style="font-size:11px;">Y % (centre)<input type="number" id="ovY" min="0" max="100" step="0.1" style="${numBox}"></label>
         </div>
         <input type="range" id="ovSize" min="5" max="100" step="0.5" value="40" style="width:100%;margin-top:6px;" aria-label="Size">
-        <div style="font-size:11px;color:#777;margin-top:2px;">Drag the graphic on the photo, or type exact numbers. Width is the graphic's width as a % of the photo's width; X/Y are its centre from the photo's left/top.</div>
+        <div style="font-size:11px;color:#6b6b6b;margin-top:2px;">Drag the graphic on the photo, or type exact numbers. Width is the graphic's width as a % of the photo's width; X/Y are its centre from the photo's left/top.</div>
         <div style="font-size:12px;font-weight:600;margin-top:14px;">Match the other mockups</div>
         <div style="display:flex;gap:12px;margin-top:4px;font-size:12px;">
           <label><input type="checkbox" id="ovCopySize" checked> Size</label>
@@ -19963,9 +19966,9 @@ async function showOverlayEditorModal_(opts){
           <select id="ovFrom" style="font-size:12px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;flex:1;min-width:0;">${otherOptions}</select>
           <button class="admin-btn admin-btn-secondary admin-btn-sm" type="button" id="ovCopy">Copy from</button></div>
         <label style="display:block;font-size:12px;margin-top:8px;"><input type="checkbox" id="ovApplyAll"> Also apply to <b>all ${others.length} other mockup${others.length === 1 ? "" : "s"}</b> when I save (they're re-made with the ticked size/position)</label>`
-        : `<div style="font-size:11px;color:#777;margin-top:6px;">No other mockups yet — once there are, you can copy from one or apply this to all.</div>`}
+        : `<div style="font-size:11px;color:#6b6b6b;margin-top:6px;">No other mockups yet — once there are, you can copy from one or apply this to all.</div>`}
         ${opts.onBlock ? `<label style="display:block;font-size:12px;margin-top:12px;padding:8px;border:1px solid #fca5a5;border-radius:6px;background:#fef2f2;"><input type="checkbox" id="ovBlock" ${opts.blocked ? "checked" : ""}> <b>Don't offer ${escapeHtml(opts.comboLabel || "this combination")}</b>
-          <span style="display:block;color:#777;font-size:11px;margin-top:2px;">Customers who pick this color won't see this graphic on this product. No mockup is needed.</span></label>` : ""}
+          <span style="display:block;color:#6b6b6b;font-size:11px;margin-top:2px;">Customers who pick this color won't see this graphic on this product. No mockup is needed.</span></label>` : ""}
         <div id="ovErr" role="alert" style="color:#b03a2e;font-size:12px;min-height:16px;margin-top:8px;"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">
           ${opts.hasExisting ? `<button class="admin-btn-danger" type="button" id="ovRemove" style="padding:6px 14px;border-radius:5px;cursor:pointer;margin-right:auto;">Remove mockup</button>` : ""}
@@ -20770,7 +20773,7 @@ function frReportHtml_(r){
       <thead><tr><th class="admin-th">Date</th><th class="admin-th">Shop</th><th class="admin-th admin-th-r">Amount</th><th class="admin-th">Paid from</th><th class="admin-th">Note</th></tr></thead>
       <tbody>${payoutRows || `<tr><td colspan="5" style="${tdL}color:var(--ink-soft);">No payouts in this range.</td></tr>`}</tbody>
     </table></div>
-    <div style="font-size:12px;color:#777;margin-top:6px;">Each payout is an expense in the Fundraiser payouts category${adminCanOpen_("expenses") ? ` — change or void one under <a href="#expenses">Finance → Expenses</a>` : ""}.</div>` : ""}`;
+    <div style="font-size:12px;color:#6b6b6b;margin-top:6px;">Each payout is an expense in the Fundraiser payouts category${adminCanOpen_("expenses") ? ` — change or void one under <a href="#expenses">Finance → Expenses</a>` : ""}.</div>` : ""}`;
 }
 
 // The per-order rows on the screen, as a CSV (the same rows, nothing asked of the server again).
@@ -21795,7 +21798,7 @@ async function showBlankCatchUp_(onDone, filter){
   if (!adminKey) adminKey = (await adminLogin()) || "";
   if (!adminKey) return;
   const fmt = adminMoney_;
-  const { ov, close } = inventoryModal_("Use blanks for past orders", `<div id="cuBody" style="font-size:13px;color:#777;">Checking past orders…</div>`, 1100);
+  const { ov, close } = inventoryModal_("Use blanks for past orders", `<div id="cuBody" style="font-size:13px;color:#6b6b6b;">Checking past orders…</div>`, 1100);
   const body = ov.querySelector("#cuBody");
   const call = async (payload) => {
     const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(Object.assign({ key: adminKey }, payload)) });
@@ -21809,22 +21812,22 @@ async function showBlankCatchUp_(onDone, filter){
     d.lines = d.lines.filter(l => Number(l.blankId) === Number(filter.blankId) && String(l.blankColor || "") === String(filter.color || "") && String(l.blankSize || "") === String(filter.size || ""));
     d.shortLines = d.lines.filter(l => l.shortBy > 0).length;
     if (!d.lines.length) { body.innerHTML = `<div style="font-size:14px;color:#333;">No made orders are missing this blank. Every made order line linked to it already took it out of stock.</div>
-      <div style="font-size:12px;color:#777;margin-top:8px;">Lines that aren't linked to a blank aren't listed — link them under Manage catalog → Products.</div>`; return; }
+      <div style="font-size:12px;color:#6b6b6b;margin-top:8px;">Lines that aren't linked to a blank aren't listed — link them under Manage catalog → Products.</div>`; return; }
   }
   if (!d.lines.length) {
     body.innerHTML = `<div style="font-size:14px;color:#333;">Nothing to catch up. Every made order line that's linked to a blank already has a real cost.</div>
-      <div style="font-size:12px;color:#777;margin-top:8px;">Lines that aren't linked to a blank aren't listed — link them under Manage catalog → Products.</div>`;
+      <div style="font-size:12px;color:#6b6b6b;margin-top:8px;">Lines that aren't linked to a blank aren't listed — link them under Manage catalog → Products.</div>`;
     return;
   }
   const td = "padding:5px 8px;border-bottom:1px solid #e5e5e5;font-size:12px;vertical-align:top;";
   const rows = d.lines.map(l => `<tr>
       <td style="${td}"><input type="checkbox" data-cu="${l.itemId}" ${l.locked ? "disabled" : "checked"}></td>
       <td style="${td}">${escapeHtml(adminDate_(l.useDate))}</td>
-      <td style="${td}">${escapeHtml(l.orderId)}<div style="color:#777;">${escapeHtml(l.customerName || "")}</div></td>
+      <td style="${td}">${escapeHtml(l.orderId)}<div style="color:#6b6b6b;">${escapeHtml(l.customerName || "")}</div></td>
       <td style="${td}">${escapeHtml(l.name)}${l.size ? " (" + escapeHtml(l.size) + ")" : ""} × ${l.qty}</td>
       <td style="${td}">${escapeHtml(l.blankName)}${l.blankSize ? " — " + escapeHtml(l.blankSize) : ""}</td>
       <td style="${td}text-align:right;">${fmt(l.unitCost)}</td>
-      <td style="${td}text-align:right;">${fmt(l.cost)}${l.oldCost != null ? `<div style="color:#777;">was ${fmt(l.oldCost)} est.</div>` : ""}</td>
+      <td style="${td}text-align:right;">${fmt(l.cost)}${l.oldCost != null ? `<div style="color:#6b6b6b;">was ${fmt(l.oldCost)} est.</div>` : ""}</td>
       <td style="${td}color:#b03a2e;">${l.locked ? "Month closed. " : ""}${l.shortBy > 0 ? "Short " + l.shortBy + " in stock. " : ""}${escapeHtml(l.costNote || "")}</td>
     </tr>`).join("");
   body.innerHTML = `
@@ -21875,7 +21878,7 @@ async function showTransferCatchUp_(onDone, filter){
   if (!adminKey) return;
   // Read on Transfers without costs.view gets the preview without costs (orders.js stripCosts_): a dash, never $NaN.
   const fmt = (n) => adminMoneyOr_(Number.isFinite(n) ? n : null);
-  const { ov, close } = inventoryModal_("Use transfers for past orders", `<div id="tcuBody" style="font-size:13px;color:#777;">Checking past orders…</div>`, 1100);
+  const { ov, close } = inventoryModal_("Use transfers for past orders", `<div id="tcuBody" style="font-size:13px;color:#6b6b6b;">Checking past orders…</div>`, 1100);
   const body = ov.querySelector("#tcuBody");
   let d;
   try { d = await hoopApi_({ action: "previewTransferCatchUp" }); } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
@@ -21896,7 +21899,7 @@ async function showTransferCatchUp_(onDone, filter){
   const row = (l) => `<tr>
       <td style="${td}"><input type="checkbox" data-tcu="${l.itemId}" data-shop="${escapeHtml(l.orgId)}" title="Tick or untick this line's transfers" ${l.locked ? "disabled" : ""}></td>
       <td style="${td}">${escapeHtml(adminDate_(l.useDate))}</td>
-      <td style="${td}">${escapeHtml(l.orderId)}<div style="color:#777;">${escapeHtml(l.customerName || "")}</div></td>
+      <td style="${td}">${escapeHtml(l.orderId)}<div style="color:#6b6b6b;">${escapeHtml(l.customerName || "")}</div></td>
       <td style="${td}">${escapeHtml(l.name)}${l.size ? " (" + escapeHtml(l.size) + ")" : ""} × ${l.qty}</td>
       <td style="${td}">${l.uses.map((u, i) => `<label style="display:block;cursor:pointer;white-space:nowrap;"><input type="checkbox" data-tcu-use="${l.itemId}:${i}" data-line="${l.itemId}" data-shop="${escapeHtml(l.orgId)}" data-tid="${Number(u.transferId)}" ${l.locked ? "disabled" : ticked(l, u) ? "checked" : ""}> ${escapeHtml(u.name)} × ${u.qty} @ ${fmt(u.unitCost)}${u.added ? ` <span style="color:#78350f;">(added from the product)</span>` : ""}${u.shortBy > 0 ? ` <span style="color:#b03a2e;">short ${u.shortBy}</span>` : ""}</label>`).join("")}</td>
       <td style="${td}text-align:right;" data-tcu-cost="${l.itemId}"></td>
@@ -21988,7 +21991,7 @@ function showWriteOffModal_(blank, onDone){
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="woCancel">Cancel</button>
       <button class="admin-btn-danger admin-btn-danger-solid" type="button" id="woSave" style="padding:6px 14px;border-radius:5px;cursor:pointer;font-weight:600;">Write off</button>
-    </div>` : `<div style="color:#777;font-size:13px;">Nothing in stock for this blank right now.</div>`}`, undefined, { guard: true });
+    </div>` : `<div style="color:#6b6b6b;font-size:13px;">Nothing in stock for this blank right now.</div>`}`, undefined, { guard: true });
   if (!sizes.length) return;
   ov.querySelector("#woCancel").onclick = close;
   ov.querySelector("#woReason").addEventListener("change", (e) => { ov.querySelector("#woOtherWrap").style.display = e.target.value === "other" ? "" : "none"; });
@@ -22038,7 +22041,7 @@ function showStockCount_(kind, onDone){
       <input type="search" id="scSearch" data-no-dirty placeholder="Search ${isB ? "blanks, colors, sizes" : "transfers"}…" aria-label="Search" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
       <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly" data-no-dirty> Only rows with a difference</label>
     </div>
-    <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><div style="padding:12px;color:#777;font-size:13px;">Loading…</div></div>
+    <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><div style="padding:12px;color:#6b6b6b;font-size:13px;">Loading…</div></div>
     <div id="scErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;white-space:pre-line;"></div>
     <div style="display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-top:6px;">
       <span id="scSum" style="font-size:13px;color:#555;"></span>
@@ -22117,8 +22120,8 @@ function showStockCount_(kind, onDone){
   }
   function rowHtml(r){
     return `<tr data-sc="${escapeHtml(r.key)}">
-      <td style="${td}${isB ? "padding-left:20px;" : ""}"><div style="font-weight:${isB ? 400 : 600};">${escapeHtml(r.label)}</div>${r.sub ? `<div style="font-size:11px;color:#777;">${escapeHtml(r.sub)}</div>` : ""}<div class="sc-note" style="font-size:11px;">${noteHtml(r)}</div></td>
-      <td style="${td}text-align:right;">${r.onHand}${r.held ? `<div style="font-size:11px;color:#777;">${r.held} set aside</div>` : ""}</td>
+      <td style="${td}${isB ? "padding-left:20px;" : ""}"><div style="font-weight:${isB ? 400 : 600};">${escapeHtml(r.label)}</div>${r.sub ? `<div style="font-size:11px;color:#6b6b6b;">${escapeHtml(r.sub)}</div>` : ""}<div class="sc-note" style="font-size:11px;">${noteHtml(r)}</div></td>
+      <td style="${td}text-align:right;">${r.onHand}${r.held ? `<div style="font-size:11px;color:#6b6b6b;">${r.held} set aside</div>` : ""}</td>
       <td style="${td}text-align:right;"><input type="number" min="0" step="1" class="sc-count" id="sc_${escapeHtml(r.key.replace(/[^A-Za-z0-9_-]/g, "_"))}" data-key="${escapeHtml(r.key)}" value="${stale(r) ? "" : counted(r)}" aria-label="Counted" style="width:72px;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;"></td>
       <td class="sc-diff" style="${td}text-align:right;">${diffHtml(r)}</td>
       <td class="sc-act" style="${td}text-align:right;">${actHtml(r)}</td></tr>`;
@@ -22134,8 +22137,8 @@ function showStockCount_(kind, onDone){
   }
   function draw(){
     const list = shownRows(), box = ov.querySelector("#scTable");
-    if (!rows.length) { box.innerHTML = `<div style="padding:12px;color:#777;font-size:13px;">No ${noun}s on file yet.</div>`; summary(); return; }
-    if (!list.length) { box.innerHTML = `<div style="padding:12px;color:#777;font-size:13px;">Nothing matches.</div>`; summary(); return; }
+    if (!rows.length) { box.innerHTML = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">No ${noun}s on file yet.</div>`; summary(); return; }
+    if (!list.length) { box.innerHTML = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">Nothing matches.</div>`; summary(); return; }
     let body = "", group = null;
     for (const r of list) {
       if (isB && r.group !== group) { group = r.group; body += `<tr><td colspan="5" style="${td}background:#fafafa;font-weight:700;">${escapeHtml(group)}</td></tr>`; }
@@ -22588,7 +22591,7 @@ function matchBlanksForImport_(groups, blanks){
 // things that ever write anything; this screen only prepares what to prefill.
 async function showPdfImportModal_(file, onDone){
   // The preview's edits (blanks picked, invoice #, date, costs) ask before ✕ / Cancel / Escape throw them away.
-  const { ov, close, dismiss } = inventoryModal_("Import from PDF", `<div id="pdfImpBody" style="font-size:13px;color:#777;">Reading ${escapeHtml(file.name)}…</div>`, 900, { guard: true });
+  const { ov, close, dismiss } = inventoryModal_("Import from PDF", `<div id="pdfImpBody" style="font-size:13px;color:#6b6b6b;">Reading ${escapeHtml(file.name)}…</div>`, 900, { guard: true });
   const body = ov.querySelector("#pdfImpBody");
   let items, blanks;
   try {
@@ -22597,12 +22600,12 @@ async function showPdfImportModal_(file, onDone){
   } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message || "Couldn't read that PDF.")}</div>`; return; }
   const showError = (message) => {
     body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(message)}</div>
-      <div style="font-size:12px;color:#777;margin-top:6px;">A scanned (non-text) PDF can't be read — enter the order by hand with Receive order instead.</div>`;
+      <div style="font-size:12px;color:#6b6b6b;margin-top:6px;">A scanned (non-text) PDF can't be read — enter the order by hand with Receive order instead.</div>`;
   };
   // The PDF's text, read by a Workers AI model (one call). If that fails, the layout reader's own answer
   // (`fallback`) is shown when it found anything, with why it may be wrong; otherwise the error.
   const readWithAi = async (fallback, problem) => {
-    body.innerHTML = `<div style="font-size:13px;color:#777;">Reading ${escapeHtml(file.name)} with AI…</div>`;
+    body.innerHTML = `<div style="font-size:13px;color:#6b6b6b;">Reading ${escapeHtml(file.name)} with AI…</div>`;
     try { showParsed(await mnApi_({ action: "readInvoiceWithAi", text: pdfItemsToText_(items) })); }
     catch (e) {
       if (fallback && fallback.groups && fallback.groups.length) showParsed({ ...fallback, warnings: [problem, (problem ? "Reading it with AI didn't work either: " : "Reading it with AI didn't work: ") + e.message].filter(Boolean) });
@@ -22636,7 +22639,7 @@ function showPdfImportPreview_(body, parsed, { file, blanks, close, cancel, onDo
     const sizesText = g.lines.map(l => `${escapeHtml(l.size || "—")} × ${l.qty} (${Number(l.lineTotal) > 0 ? fmt(l.lineTotal) : "no price read"})`).join(", ");
     return `<tr data-pi-row="${i}">
       <td style="padding:5px 6px;"><input type="checkbox" class="pi-on" data-i="${i}" checked></td>
-      <td style="padding:5px 6px;">${escapeHtml(g.description)}<div style="color:#777;">${escapeHtml(g.color)}</div></td>
+      <td style="padding:5px 6px;">${escapeHtml(g.description)}<div style="color:#6b6b6b;">${escapeHtml(g.color)}</div></td>
       <td style="padding:5px 6px;">${sizesText}</td>
       <td style="padding:5px 6px;"><select class="pi-blank" data-i="${i}" style="${inp}">
           <option value="__new__"${g.blankId ? "" : " selected"}>— New blank —</option>
@@ -22818,7 +22821,7 @@ function voidRefusedNotice_(message){
   ov.querySelector("#voidRefusedOk").onclick = close;
 }
 async function showBlankHistoryModal(blank, onDone){
-  const { ov } = inventoryModal_("Stock history — " + escapeHtml(blank.name || blank.brand + " " + blank.color), `<div id="histBody" style="font-size:13px;color:#777;">Loading…</div>`, 760);
+  const { ov } = inventoryModal_("Stock history — " + escapeHtml(blank.name || blank.brand + " " + blank.color), `<div id="histBody" style="font-size:13px;color:#6b6b6b;">Loading…</div>`, 760);
   const KIND = { purchase: "Received", consume: "Used", adjust: "Adjusted", writeoff: "Written off" };
   const VOIDABLE = new Set(["purchase", "adjust", "writeoff"]);
   async function load(){
@@ -24155,7 +24158,7 @@ async function renderInventoryReport(app){
     </div>`;
   const fmt = adminMoney_;
   const monthLabel = (m) => adminDate_(m, { month: "short", year: "numeric" });
-  const card = (k, v, sub) => `<div style="border:1px solid #ddd;border-radius:6px;padding:10px 14px;min-width:170px;background:#fff;"><div style="font-size:12px;color:#555;">${k}</div><div style="font-size:20px;font-weight:700;color:#111;">${v}</div>${sub ? `<div style="font-size:11px;color:#777;">${sub}</div>` : ""}</div>`;
+  const card = (k, v, sub) => `<div style="border:1px solid #ddd;border-radius:6px;padding:10px 14px;min-width:170px;background:#fff;"><div style="font-size:12px;color:#555;">${k}</div><div style="font-size:20px;font-weight:700;color:#111;">${v}</div>${sub ? `<div style="font-size:11px;color:#6b6b6b;">${sub}</div>` : ""}</div>`;
   const td = "padding:8px 10px;text-align:right;border-bottom:1px solid #ddd;color:#111;background:#fff;";
   async function load(){
     const el = document.getElementById("cogsResults");
@@ -24173,7 +24176,7 @@ async function renderInventoryReport(app){
       const t = d.totals, g = d.groups || null, rf = d.rollForward || null;
       // Three inventory groups (migrations/0060): blanks for sale, blanks for testing / shop use, and
       // finished stock (decorated pieces on a shop's site). Their roll-forward is Schedule C Part III.
-      const unitsVal = (x) => x ? `${fmt(x.value)} <span style="color:#777;font-size:12px;">· ${x.units} units</span>` : "—";
+      const unitsVal = (x) => x ? `${fmt(x.value)} <span style="color:#6b6b6b;font-size:12px;">· ${x.units} units</span>` : "—";
       const orgName = (id) => ((adminOrgs || []).find(o => o.orgId === id) || {}).name || id;
       const line = (label, v, opts = {}) => `<tr${opts.sub ? ' class="cogs-sub"' : ""}><td style="${td}text-align:left;${opts.sub ? "padding-left:28px;color:#555;font-size:13px;" : ""}${opts.bold ? "font-weight:700;" : ""}">${label}</td><td style="${td}${opts.bold ? "font-weight:700;" : ""}${opts.sub ? "color:#555;font-size:13px;" : ""}">${v}</td></tr>`;
       const stockTable = (title, rows, cls) => `<h2 class="admin-h2">${title}</h2>
@@ -24191,16 +24194,16 @@ async function renderInventoryReport(app){
           <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Group</th><th class="admin-th admin-th-r">Beginning</th><th class="admin-th admin-th-r">Ending</th></tr></thead>
           <tbody>
             <tr><td style="${td}text-align:left;">Blanks for sale</td><td style="${td}">${unitsVal(g.forSale.beginning)}</td><td style="${td}">${unitsVal(g.forSale.ending)}</td></tr>
-            <tr><td style="${td}text-align:left;">Blanks for testing / shop use <div style="font-size:11px;color:#777;">Could still be sold — marked on the blank (Blanks → Edit)</div></td><td style="${td}">${unitsVal(g.testing.beginning)}</td><td style="${td}">${unitsVal(g.testing.ending)}</td></tr>
-            <tr><td style="${td}text-align:left;">Finished stock <div style="font-size:11px;color:#777;">Decorated for a shop, listed as in stock on its site (Products → Stock)</div></td><td style="${td}">${unitsVal(g.finished.beginning)}</td><td style="${td}">${unitsVal(g.finished.ending)}</td></tr>
-            ${d.notYetSold && (d.notYetSold.beginning || d.notYetSold.ending) ? `<tr class="cogs-not-sold"><td style="${td}text-align:left;">${d.saleDate === "placed" ? "Counted as sold, not made yet" : "Made, not yet shipped"} <div style="font-size:11px;color:#777;">${d.saleDate === "placed" ? "Orders placed, whose blanks aren't used yet — their cost is already in COGS" : "Blanks and finished stock used on orders that haven't shipped or been delivered — their cost moves to COGS when they do"} (Global settings → Bookkeeping)</div></td><td style="${td}">${fmt(d.notYetSold.beginning)}</td><td style="${td}">${fmt(d.notYetSold.ending)}</td></tr>` : ""}
+            <tr><td style="${td}text-align:left;">Blanks for testing / shop use <div style="font-size:11px;color:#6b6b6b;">Could still be sold — marked on the blank (Blanks → Edit)</div></td><td style="${td}">${unitsVal(g.testing.beginning)}</td><td style="${td}">${unitsVal(g.testing.ending)}</td></tr>
+            <tr><td style="${td}text-align:left;">Finished stock <div style="font-size:11px;color:#6b6b6b;">Decorated for a shop, listed as in stock on its site (Products → Stock)</div></td><td style="${td}">${unitsVal(g.finished.beginning)}</td><td style="${td}">${unitsVal(g.finished.ending)}</td></tr>
+            ${d.notYetSold && (d.notYetSold.beginning || d.notYetSold.ending) ? `<tr class="cogs-not-sold"><td style="${td}text-align:left;">${d.saleDate === "placed" ? "Counted as sold, not made yet" : "Made, not yet shipped"} <div style="font-size:11px;color:#6b6b6b;">${d.saleDate === "placed" ? "Orders placed, whose blanks aren't used yet — their cost is already in COGS" : "Blanks and finished stock used on orders that haven't shipped or been delivered — their cost moves to COGS when they do"} (Global settings → Bookkeeping)</div></td><td style="${td}">${fmt(d.notYetSold.beginning)}</td><td style="${td}">${fmt(d.notYetSold.ending)}</td></tr>` : ""}
             <tr><td style="${td}text-align:left;font-weight:700;">All inventory</td><td style="${td}font-weight:700;">${fmt(rf ? rf.beginning : d.beginning.value)}</td><td style="${td}font-weight:700;">${fmt(rf ? rf.ending : d.ending.value)}</td></tr>
           </tbody></table></div>` : ""}
         <h2 class="admin-h2 admin-h-flush">Roll-forward <span style="font-weight:400;color:#555;font-size:12px;">(Schedule C Part III)</span></h2>
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:6px;max-width:560px;"><table class="cogs-rollforward" style="width:100%;border-collapse:collapse;font-size:14px;"><tbody>
           ${line("Beginning inventory", fmt(rf ? rf.beginning : d.beginning.value), { bold: true })}
           ${line("+ Purchases", fmt(t.purchases))}
-          ${(t.transfersToFinished || 0) > 0 ? line("+ Transfers pressed onto finished stock <span style='color:#777;font-size:12px;'>(from transfer stock below)</span>", fmt(t.transfersToFinished)) : ""}
+          ${(t.transfersToFinished || 0) > 0 ? line("+ Transfers pressed onto finished stock <span style='color:#6b6b6b;font-size:12px;'>(from transfer stock below)</span>", fmt(t.transfersToFinished)) : ""}
           ${t.corrections ? line("± Count corrections and opening balances", fmt(t.corrections)) : ""}
           ${line("− Cost of goods sold", fmt(t.cogs))}
           ${line("blanks used on orders", fmt(t.cogsBlanks || 0), { sub: true })}
@@ -24210,7 +24213,7 @@ async function renderInventoryReport(app){
           ${line("used for testing / shop use", fmt(t.writeoffsTesting || 0), { sub: true })}
           ${line("damaged or lost", fmt(t.writeoffsDamagedLost || 0), { sub: true })}
           ${(t.writeoffsOther || 0) > 0 ? line("other", fmt(t.writeoffsOther), { sub: true }) : ""}
-          ${(t.toFinished || 0) > 0 ? line("Blanks → finished stock <span style='color:#777;font-size:12px;'>(moved between groups — nets to $0)</span>", fmt(t.toFinished)) : ""}
+          ${(t.toFinished || 0) > 0 ? line("Blanks → finished stock <span style='color:#6b6b6b;font-size:12px;'>(moved between groups — nets to $0)</span>", fmt(t.toFinished)) : ""}
           ${line("Ending inventory", fmt(rf ? rf.ending : d.ending.value), { bold: true })}
         </tbody></table></div>
         ${rf ? `<div class="cogs-check" style="font-size:12px;margin-bottom:16px;color:${checkOff ? "#b03a2e" : "#166534"};">${checkOff
@@ -24375,14 +24378,14 @@ async function mnLoad_(skip){
     ${s.unassigned ? `<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:13px;color:#78350f;">${s.unassigned} payment/expense/stock purchase${s.unassigned === 1 ? " has" : "s have"} no account yet — edit ${s.unassigned === 1 ? "it" : "them"} and choose where the money went, or the balances below won't match your statements.</div>` : ""}
     <h2 class="admin-h2 admin-h-flush">Accounts</h2>
     <p style="font-size:13px;color:#555;margin:0 0 8px;">Set each account's balance on its opening date once (from that day's statement); the balance shown is computed from everything recorded since. A credit card shows what's owed as a negative balance.</p>
-    ${table(["Name", "Type", "Opening date", "Opening balance", "Balance today", "Active", ""], accounts.map(a => `<tr data-acc="${a.id}">
+    ${table(["Name", "Type", "Opening date", "Opening balance", "Balance today", "Active", ""], accounts.map(a => `<tr data-need-form="finance.money:edit" data-acc="${a.id}">
         <td style="${td}"><input data-f="name" value="${escapeHtml(a.name)}" maxlength="60" style="${inp}width:170px;"></td>
         <td style="${td}"><select data-f="type" style="${inp}">${Object.entries(types).map(([k, v]) => `<option value="${k}"${k === a.type ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></td>
         <td style="${td}"><input data-f="openingDate" type="date" value="${escapeHtml(a.openingDate)}" style="${inp}"></td>
         <td style="${td}"><input data-f="openingBalance" type="number" step="0.01" value="${Number(a.openingBalance).toFixed(2)}" style="${inp}width:110px;"></td>
         <td style="${td}text-align:right;font-weight:600;">${fmt(a.balance)}</td>
         <td style="${td}text-align:center;"><input data-f="active" type="checkbox" ${a.active ? "checked" : ""}></td>
-        <td style="${td}"><button type="button" class="admin-btn mn-acc-save" data-need="finance.money:edit" style="padding:3px 10px;font-size:12px;">Save</button></td></tr>`).concat([`<tr data-acc="new">
+        <td style="${td}"><button type="button" class="admin-btn mn-acc-save" data-need="finance.money:edit" style="padding:3px 10px;font-size:12px;">Save</button></td></tr>`).concat([`<tr data-need-form="finance.money:edit" data-acc="new">
         <td style="${td}"><input data-f="name" placeholder="New account" maxlength="60" style="${inp}width:170px;"></td>
         <td style="${td}"><select data-f="type" style="${inp}">${Object.entries(types).map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join("")}</select></td>
         <td style="${td}"><input data-f="openingDate" type="date" value="${yearStartOrToday_()}" style="${inp}"></td>
@@ -24390,8 +24393,8 @@ async function mnLoad_(skip){
         <td style="${td}"></td><td style="${td}text-align:center;"><input data-f="active" type="checkbox" checked></td>
         <td style="${td}"><button type="button" class="admin-btn mn-acc-save" data-need="finance.money:edit" style="padding:3px 10px;font-size:12px;">Add</button></td></tr>`]), "")}
     <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:10px 0 24px;font-size:13px;">
-      <label>Shippo postage is charged to<br><select id="mnPostage" style="${inp}">${accountOptions_(accounts, acc.defaults.postageAccountId)}</select></label>
-      <label>Stripe pays out to<br><select id="mnPayout" style="${inp}">${accountOptions_(accounts, acc.defaults.payoutAccountId)}</select></label>
+      <label>Shippo postage is charged to<br><select data-need-form="finance.money:edit" id="mnPostage" style="${inp}">${accountOptions_(accounts, acc.defaults.postageAccountId)}</select></label>
+      <label>Stripe pays out to<br><select data-need-form="finance.money:edit" id="mnPayout" style="${inp}">${accountOptions_(accounts, acc.defaults.payoutAccountId)}</select></label>
       <button type="button" class="admin-btn" id="mnDefaultsSave" data-need="finance.money:edit" style="padding:5px 12px;font-size:12px;">Save defaults</button>
       <span style="font-size:12px;color:#666;">Payouts are recorded automatically once <code>payout.paid</code> is ticked on your Stripe webhook, and taken out again if your bank sends one back once <code>payout.failed</code> is ticked too. <code>refund.failed</code> does the same for a refund that didn't reach the customer.</span>
     </div>
@@ -24400,7 +24403,7 @@ async function mnLoad_(skip){
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:24px;">
       ${[["Services income (line 1)", s.otherIncome.service], ["Other income (line 6)", s.otherIncome.other], ["Interest (Schedule B)", s.otherIncome.interest],
          ["Owner put in", s.owner.totalIn, s.owner.paidPersonally ? `incl. ${fmt(s.owner.paidPersonally)} of expenses and stock paid personally` : ""], ["Owner took out", s.owner.draws]]
-        .map(([k, v, note]) => `<div style="flex:1;min-width:150px;border:1px solid #ddd;border-radius:6px;padding:10px 12px;background:#fff;"><div style="font-size:12px;color:#666;">${k}</div><div style="font-size:19px;font-weight:700;">${fmt(v)}</div>${note ? `<div style="font-size:11px;color:#777;">${note}</div>` : ""}</div>`).join("")}
+        .map(([k, v, note]) => `<div style="flex:1;min-width:150px;border:1px solid #ddd;border-radius:6px;padding:10px 12px;background:#fff;"><div style="font-size:12px;color:#666;">${k}</div><div style="font-size:19px;font-weight:700;">${fmt(v)}</div>${note ? `<div style="font-size:11px;color:#6b6b6b;">${note}</div>` : ""}</div>`).join("")}
     </div>
 
     ${stockSection}
@@ -24498,7 +24501,7 @@ async function mnLoad_(skip){
 // for every blank on it, its R&D / written-off expense, its personal-use draw), the window lists them, and one Save moves
 // them all. Anything that would make the move wrong (a statement match, a reconciled month, a closed month) is said up front.
 async function mnChangeReceiptAccount_(kind, movementId){
-  const { ov, close } = inventoryModal_("Change account — whole receipt", `<div id="rcaBody" style="font-size:13px;color:#777;">Loading…</div>`, 560);
+  const { ov, close } = inventoryModal_("Change account — whole receipt", `<div id="rcaBody" style="font-size:13px;color:#6b6b6b;">Loading…</div>`, 560);
   const body = ov.querySelector("#rcaBody");
   const fmt = (n) => adminMoney_(Math.abs(Number(n || 0)));
   let acc, pv;
@@ -25498,8 +25501,8 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
         <td style="padding:4px 8px;width:24px;"><input type="checkbox" data-pid="${p.id}" aria-label="In this deposit — ${escapeHtml(p.orderId)}"></td>
         <td style="padding:4px 4px;white-space:nowrap;">${escapeHtml(adminDate_(p.receivedAt))}</td>
         <td style="padding:4px 8px;"><span class="pill pill-info">${escapeHtml((METHOD[p.method] || p.method).toUpperCase())}</span> ${escapeHtml(p.orderId)}
-          <div style="font-size:11px;color:#777;">${escapeHtml(p.customerName)} · in ${escapeHtml(p.accountName)}${p.direct ? " (matched whole)" : ""}</div></td>
-        <td style="padding:4px 8px;font-size:12px;color:#555;">${p.cashedOut > 0 ? `${$(Math.round(p.remaining * 100))} left of ${$(Math.round(p.amount * 100))}<div style="font-size:11px;color:#777;">${$(Math.round(p.cashedOut * 100))} already deposited</div>` : `${$(Math.round(p.amount * 100))}`}</td>
+          <div style="font-size:11px;color:#6b6b6b;">${escapeHtml(p.customerName)} · in ${escapeHtml(p.accountName)}${p.direct ? " (matched whole)" : ""}</div></td>
+        <td style="padding:4px 8px;font-size:12px;color:#555;">${p.cashedOut > 0 ? `${$(Math.round(p.remaining * 100))} left of ${$(Math.round(p.amount * 100))}<div style="font-size:11px;color:#6b6b6b;">${$(Math.round(p.cashedOut * 100))} already deposited</div>` : `${$(Math.round(p.amount * 100))}`}</td>
         <td style="padding:4px 8px;text-align:right;white-space:nowrap;">covers $<input type="number" min="0.01" step="0.01" max="${p.remaining.toFixed(2)}" data-cov="${p.id}" aria-label="Amount covered — ${escapeHtml(p.orderId)}" disabled style="${inp}width:84px;"></td></tr>`).join("")}</table>`
       : `<div style="padding:10px;color:var(--ink-soft);">No Venmo, cash or check payments waiting to be deposited. (Record an order's payment first, under Orders → Payments.)</div>`;
     shown.forEach(p => { box(p).onchange = () => { tickRow(p, box(p).checked); recalc(); }; cov(p).oninput = recalc; });
@@ -25704,17 +25707,17 @@ async function renderExpenses(app){
             <label id="expRefundWrap" style="display:flex;gap:4px;align-items:center;font-size:11px;color:#555;margin-top:3px;" title="Money back for an earlier purchase (a returned item, a reversed fee). It reduces this category instead of counting as income."><input type="checkbox" id="expRefund"> This is a refund</label></div>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;">
-          <div style="flex:1;min-width:160px;"><label style="${lbl}" for="expVendor">Vendor <span style="font-weight:400;color:#777;">(optional)</span></label>${vendorPickerHtml_("expVendor", "", { placeholder: "— none —", style: inp + "flex:1;min-width:0;" })}</div>
+          <div style="flex:1;min-width:160px;"><label style="${lbl}" for="expVendor">Vendor <span style="font-weight:400;color:#6b6b6b;">(optional)</span></label>${vendorPickerHtml_("expVendor", "", { placeholder: "— none —", style: inp + "flex:1;min-width:0;" })}</div>
           <div><label style="${lbl}" for="expPaidFrom">Paid from</label><select id="expPaidFrom" style="${inp}"></select></div>
           <div><label style="${lbl}" for="expBiz">Business use %</label><input id="expBiz" type="number" min="1" max="100" step="1" value="100" style="${inp}width:80px;"></div>
-          <div id="expReceiptWrap"><label style="${lbl}" for="expReceipt">Receipt <span style="font-weight:400;color:#777;">(image or PDF, optional)</span></label>
+          <div id="expReceiptWrap"><label style="${lbl}" for="expReceipt">Receipt <span style="font-weight:400;color:#6b6b6b;">(image or PDF, optional)</span></label>
             <input id="expReceipt" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf" style="font-size:12px;">
             <div id="expReceiptCurrent" style="font-size:12px;color:#555;margin-top:3px;"></div></div>
         </div>
         <div id="expRepeatRow" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;">
           <div><label style="${lbl}" for="expRepeat">Repeats</label><select id="expRepeat" style="${inp}"><option value="">Doesn't repeat</option>${
             Object.entries(EXP_FREQUENCIES_).map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join("")}</select></div>
-          <div id="expEndsWrap" style="display:none;"><label style="${lbl}" for="expEnds">Ends <span style="font-weight:400;color:#777;">(optional)</span></label><input id="expEnds" type="date" style="${inp}"></div>
+          <div id="expEndsWrap" style="display:none;"><label style="${lbl}" for="expEnds">Ends <span style="font-weight:400;color:#6b6b6b;">(optional)</span></label><input id="expEnds" type="date" style="${inp}"></div>
           <div id="expRepeatNote" style="display:none;font-size:12px;color:#555;flex:1;min-width:220px;">Recorded automatically on each date it comes due, starting on the first date — paid from the account above. Add a receipt to each one afterwards.</div>
         </div>
         <div id="expUseTaxRow" style="display:none;margin-top:10px;font-size:13px;">
@@ -25734,7 +25737,7 @@ async function renderExpenses(app){
           <button type="button" class="admin-btn admin-btn-secondary" id="expCancel" style="display:none;font-size:13px;">Cancel edit</button>
           <span id="expFormErr" role="alert" style="color:#b03a2e;font-size:13px;"></span>
         </div>
-        <div style="font-size:12px;color:#777;margin-top:10px;">Don't enter Stripe fees, Shippo postage, or blanks and transfer sheets bought through Receive — those are already recorded automatically. Blanks and transfer sheets are stock, not expenses: review them, and correct a transfer sheet's items and per-item prices, under <a href="#money">Accounts &amp; money → Blanks &amp; transfers bought</a>.</div>
+        <div style="font-size:12px;color:#6b6b6b;margin-top:10px;">Don't enter Stripe fees, Shippo postage, or blanks and transfer sheets bought through Receive — those are already recorded automatically. Blanks and transfer sheets are stock, not expenses: review them, and correct a transfer sheet's items and per-item prices, under <a href="#money">Accounts &amp; money → Blanks &amp; transfers bought</a>.</div>
       </div>
       <div id="expRecurring"></div>
 
@@ -25831,7 +25834,7 @@ function expEdit_(id){
   document.getElementById("expMethod").value = x.depMethod || "ask_cpa";
   document.getElementById("expReceipt").value = "";
   document.getElementById("expReceiptCurrent").innerHTML = x.receiptKey
-    ? `Current: ${escapeHtml(x.receiptName || "receipt")} <button type="button" id="expReceiptRemove" class="admin-btn admin-btn-danger admin-btn-sm">Remove</button> <span style="color:#777;">(choose a file to replace it)</span>` : "";
+    ? `Current: ${escapeHtml(x.receiptName || "receipt")} <button type="button" id="expReceiptRemove" class="admin-btn admin-btn-danger admin-btn-sm">Remove</button> <span style="color:#6b6b6b;">(choose a file to replace it)</span>` : "";
   document.getElementById("expRepeat").value = "";
   expOnRepeatChange_();
   const rm = document.getElementById("expReceiptRemove");
@@ -25988,7 +25991,7 @@ function expEditRecurring_(id){
       <label style="${lbl}">Business use %<input id="erBiz" type="number" min="1" max="100" step="1" value="${r.businessUsePct}" style="${inp}"></label>
       <label style="${lbl}">Repeats<select id="erFreq" style="${inp}">${Object.entries(EXP_FREQUENCIES_).map(([k, v]) => `<option value="${k}"${k === r.frequency ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
       <label style="${lbl}">First date<input id="erStart" type="date" value="${escapeHtml(r.startDate)}" max="${expYearAhead_()}" ${locked ? "disabled" : ""} style="${inp}"></label>
-      <label style="${lbl}">Ends <span style="font-weight:400;color:#777;">(optional)</span><input id="erEnds" type="date" value="${escapeHtml(r.endDate || "")}" style="${inp}"></label>
+      <label style="${lbl}">Ends <span style="font-weight:400;color:#6b6b6b;">(optional)</span><input id="erEnds" type="date" value="${escapeHtml(r.endDate || "")}" style="${inp}"></label>
     </div>
     <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-top:10px;"><input type="checkbox" id="erVendorTax" ${r.vendorChargedTax ? "checked" : ""}> Sales tax is charged by the vendor</label>
     <div style="font-size:12px;color:#555;margin-top:8px;">${locked ? `${r.recordedCount} already recorded — those stay as they are; the changes apply from the next one. The first date can't change now (stop this one and add a new one instead).` : "Nothing has been recorded from this yet."}</div>
@@ -26068,7 +26071,7 @@ async function expLoad_(){
   const s = d.summary;
   const td = "padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;color:#111;background:#fff;";
   const card = (label, v, note) => `<div style="flex:1;min-width:150px;border:1px solid #ddd;border-radius:6px;padding:10px 12px;background:var(--surface,#fff);">
-      <div style="font-size:12px;color:#666;">${label}</div><div style="font-size:20px;font-weight:700;">${expMoney_(v)}</div>${note ? `<div style="font-size:11px;color:#777;">${note}</div>` : ""}</div>`;
+      <div style="font-size:12px;color:#666;">${label}</div><div style="font-size:20px;font-weight:700;">${expMoney_(v)}</div>${note ? `<div style="font-size:11px;color:#6b6b6b;">${note}</div>` : ""}</div>`;
   sumEl.innerHTML = `
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
       ${card("Total spent", s.totals.amount)}
@@ -27326,7 +27329,7 @@ async function renderBooks(app){
     const el = document.getElementById("periodsList");
     el.innerHTML = periods.length ? `<table class="stack-mobile" style="border-collapse:collapse;font-size:14px;color:var(--ink,#111);">${periods.map(p => `<tr>
       <td style="padding:5px 12px 5px 0;font-weight:600;">${escapeHtml(monthName(p.month))}</td>
-      <td style="padding:5px 12px;color:#777;font-size:12px;">closed ${escapeHtml(adminDate_(p.closedAt))}${p.closedBy ? " by " + escapeHtml(p.closedBy) : ""}</td>
+      <td style="padding:5px 12px;color:#6b6b6b;font-size:12px;">closed ${escapeHtml(adminDate_(p.closedAt))}${p.closedBy ? " by " + escapeHtml(p.closedBy) : ""}</td>
       <td style="padding:5px 0;"><button type="button" class="admin-btn" style="padding:3px 10px;font-size:12px;" data-reopen="${escapeHtml(p.month)}" data-need="reports.books:full">Reopen</button></td></tr>`).join("")}</table>`
       : `<span style="color:var(--ink-soft);">No months closed yet.</span>`;
     el.querySelectorAll("[data-reopen]").forEach(b => b.onclick = async () => {
@@ -28739,7 +28742,7 @@ async function showSpoolSizesModal_(onDone){
   const inp = "font-size:13px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
   // A size typed but not added asks before Done / ✕ / Escape throw it away; each Add / Delete redraws the window from
   // the answer, which leaves nothing typed. Closing it either way refreshes the page behind (onDone).
-  const { ov, dismiss, markClean } = inventoryModal_("Spool sizes", `<div id="ssBody" style="font-size:13px;color:#777;">Loading…</div>`, 520,
+  const { ov, dismiss, markClean } = inventoryModal_("Spool sizes", `<div id="ssBody" style="font-size:13px;color:#6b6b6b;">Loading…</div>`, 520,
     { guard: true, onClose: () => { if (onDone) onDone(); } });
   const body = ov.querySelector("#ssBody");
   let sizes = [];
@@ -28851,7 +28854,7 @@ async function showNeedleSettingsModal_(threads){
   const th = "padding:4px 6px;";
   // A size or type typed but not added asks before Done / ✕ / Escape throw it away (an edited row saves when you
   // leave its box); every change redraws the window from the answer, which leaves nothing typed.
-  const { ov, dismiss, markClean } = inventoryModal_("Needle settings", `<div id="ndBody" style="font-size:13px;color:#777;">Loading…</div>`, 560, { guard: true });
+  const { ov, dismiss, markClean } = inventoryModal_("Needle settings", `<div id="ndBody" style="font-size:13px;color:#6b6b6b;">Loading…</div>`, 560, { guard: true });
   const body = ov.querySelector("#ndBody");
   let sizes = [], types = [];
   const apply = (r) => { sizes = r.needleSizes || []; types = r.needleTypes || []; };
@@ -28942,7 +28945,7 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
   const title = `Inventory — ${thread.brand} ${thread.code}${thread.name ? " " + thread.name : ""}`;
   // A spool size picked or a quantity typed for one not yet added asks before Done / ✕ / Escape throw it away (a
   // listed row saves as it's changed); each Add / Remove redraws the window, which leaves nothing typed.
-  const { ov, dismiss, markClean } = inventoryModal_(escapeHtml(title), `<div id="tiBody" style="font-size:13px;color:#777;"></div>`, 560, { guard: true });
+  const { ov, dismiss, markClean } = inventoryModal_(escapeHtml(title), `<div id="tiBody" style="font-size:13px;color:#6b6b6b;"></div>`, 560, { guard: true });
   const body = ov.querySelector("#tiBody");
   const sizes = spoolSizes || [];
   let items = (thread.inventory || []).slice();
@@ -28996,14 +28999,14 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
 // imports the confirmed ones via importThreadChart (upserts on brand+code).
 async function showThreadImportModal_(file, onDone){
   // Rows fixed or unticked in the preview ask before Cancel / ✕ / Escape throw them away.
-  const { ov, close, dismiss } = inventoryModal_("Import thread chart — " + escapeHtml(file.name), `<div id="thiBody" style="font-size:13px;color:#777;">Reading…</div>`, 860, { guard: true });
+  const { ov, close, dismiss } = inventoryModal_("Import thread chart — " + escapeHtml(file.name), `<div id="thiBody" style="font-size:13px;color:#6b6b6b;">Reading…</div>`, 860, { guard: true });
   const body = ov.querySelector("#thiBody");
   let parsed;
   try { parsed = parseThreadChart_(await file.arrayBuffer(), file.name); }
   catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message || "Couldn't read that file.")}</div>`; return; }
   if (!parsed.rows.length) {
     body.innerHTML = `<div style="color:#b03a2e;">No thread rows recognized in this file.</div>
-      ${parsed.errors.length ? `<div style="font-size:12px;color:#777;margin-top:6px;">${parsed.errors.length} unreadable line(s).</div>` : ""}`;
+      ${parsed.errors.length ? `<div style="font-size:12px;color:#6b6b6b;margin-top:6px;">${parsed.errors.length} unreadable line(s).</div>` : ""}`;
     return;
   }
   const inp = "font-size:12px;padding:3px 5px;border:1px solid #ccc;border-radius:3px;";
@@ -29968,7 +29971,7 @@ function csvSizeSummary_(sizes){
 //       file's rows — change them and call ctx.redraw() to preview again), readControls(body) → extra request fields,
 //       done(result) → toast, onDone}
 async function showCsvImportModal_(cfg){
-  const { ov, close } = inventoryModal_(cfg.title + " — " + escapeHtml(cfg.file.name), `<div id="csvImpBody" style="font-size:13px;color:#777;">Reading ${escapeHtml(cfg.file.name)}…</div>`, 1040);
+  const { ov, close } = inventoryModal_(cfg.title + " — " + escapeHtml(cfg.file.name), `<div id="csvImpBody" style="font-size:13px;color:#6b6b6b;">Reading ${escapeHtml(cfg.file.name)}…</div>`, 1040);
   const body = ov.querySelector("#csvImpBody");
   const fail = (html) => { body.innerHTML = `<div style="color:#b03a2e;font-size:13px;">${html}</div>
     <div style="font-size:12px;color:#555;margin-top:10px;line-height:1.5;">${cfg.columnsHelp}</div>
@@ -30013,7 +30016,7 @@ async function showCsvImportModal_(cfg){
   // Drawn again whenever a control changes the rows (e.g. colors merged in from a second file).
   const ctx = { rows: parsed.rows, headers: parsed.headers, redraw: null };
   const draw = async () => {
-  body.innerHTML = `<div style="font-size:13px;color:#777;">Checking ${parsed.rows.length} row${parsed.rows.length === 1 ? "" : "s"}…</div>`;
+  body.innerHTML = `<div style="font-size:13px;color:#6b6b6b;">Checking ${parsed.rows.length} row${parsed.rows.length === 1 ? "" : "s"}…</div>`;
   let plan;
   try { plan = await sendAll(parsed.rows, null, { dryRun: true }, (done, of) => { if (of > BATCH) body.textContent = `Checking rows… ${done} of ${of}`; }); }
   catch (e) { fail(escapeHtml(e.message || "The server couldn't read those rows.")); return; }
@@ -30149,9 +30152,9 @@ async function showProductCsvImportModal_(orgId, file, onDone){
   let graphics = [];
   try { graphics = ((await hoopApi_({ action: "listGraphics", org: orgId })).graphics || []).filter(g => g.visible !== false); } catch (e) {}
   const controls = graphics.length ? `<div style="border:1px solid #e5e5e5;border-radius:6px;padding:8px 10px;margin-bottom:8px;font-size:13px;">
-      <div style="font-weight:600;">Graphics to offer at each new location <span style="font-weight:400;color:#777;">(optional — you can set them per product later)</span></div>
+      <div style="font-weight:600;">Graphics to offer at each new location <span style="font-weight:400;color:#6b6b6b;">(optional — you can set them per product later)</span></div>
       <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px;">${graphics.map(g => `<label><input type="checkbox" class="csvImpGraphic" value="${g.id}"> ${escapeHtml(g.name)}</label>`).join("")}</div>
-      <div style="font-size:11px;color:#777;margin-top:3px;">A location a product already has keeps the graphics it has now.</div></div>` : "";
+      <div style="font-size:11px;color:#6b6b6b;margin-top:3px;">A location a product already has keeps the graphics it has now.</div></div>` : "";
   return showCsvImportModal_({
     title: "Import products", file, action: "importProducts", keyColumn: "sku", keyLabel: "SKU", onDone, extraBody: { org: orgId }, controls,
     readControls: (body) => ({ graphicIds: [...body.querySelectorAll(".csvImpGraphic:checked")].map(c => Number(c.value)) }),
@@ -30425,7 +30428,7 @@ async function mountLocationManager_(box, onChange){
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Decoration location</th><th style="padding:5px 6px;">Sort</th><th style="padding:5px 6px;"></th></tr></thead>
       <tbody>${_locationsCache.map(l => `<tr style="border-bottom:1px solid #eee;">
-        <td style="padding:5px 6px;font-weight:600;">${listNameBtnHtml_(escapeHtml(l.name), `data-loc-edit="${l.id}"`, "catalog.locations:edit", "Edit this location")}${l.notes ? `<div style="font-weight:400;color:#777;font-size:12px;">${escapeHtml(l.notes)}</div>` : ""}</td>
+        <td style="padding:5px 6px;font-weight:600;">${listNameBtnHtml_(escapeHtml(l.name), `data-loc-edit="${l.id}"`, "catalog.locations:edit", "Edit this location")}${l.notes ? `<div style="font-weight:400;color:#6b6b6b;font-size:12px;">${escapeHtml(l.notes)}</div>` : ""}</td>
         <td style="padding:5px 6px;color:#666;">${l.sortOrder}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
           <button type="button" class="admin-btn admin-btn-secondary" style="padding:2px 8px;font-size:11px;" data-loc-edit="${l.id}" data-need="catalog.locations:edit">Edit</button>
@@ -31155,7 +31158,7 @@ async function renderTransfers(app){
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 6px;">Name</th><th style="padding:5px 6px;">On hand</th><th style="padding:5px 6px;">Avg cost</th><th style="padding:5px 6px;"></th></tr></thead>
       <tbody>${transfers.map(t => `<tr style="border-bottom:1px solid #eee;" data-transfer-row="${t.id}">
-        <td style="padding:5px 6px;font-weight:600;">${escapeHtml(t.name)}${t.description ? `<br><span style="font-size:11px;color:#777;">${escapeHtml(t.description)}</span>` : ""}</td>
+        <td style="padding:5px 6px;font-weight:600;">${escapeHtml(t.name)}${t.description ? `<br><span style="font-size:11px;color:#6b6b6b;">${escapeHtml(t.description)}</span>` : ""}</td>
         <td style="padding:5px 6px;">${t.quantity}</td>
         <td style="padding:5px 6px;">${t.purchasePrice == null ? "—" : adminMoney_(Number(t.purchasePrice))}</td>
         <td style="padding:5px 6px;text-align:right;white-space:nowrap;">
@@ -33541,7 +33544,7 @@ async function downloadMachineFiles_(machine, storedNames, report){
     try { got.push(await readMachineFile_(machine, storedNames[i])); }
     catch (e) {
       failed.push({ name: storedNames[i], message: e.message });
-      if (/older version|isn't online|didn't answer|not reachable|Failed to fetch/i.test(e.message)) break; // no point trying the rest
+      if (/older version|isn't online|didn't answer|not reachable|reach the server|You're offline|Failed to fetch/i.test(e.message)) break; // no point trying the rest
     }
   }
   // Two files can share a base name (LOGO.003 and LOGO.017): number the second.
@@ -33762,9 +33765,9 @@ function waitingOnBlanksHtml_(orders){
     return `<div class="ro-waiting-card" style="border:1px solid #ddd;border-radius:8px;padding:10px 12px;background:#fff;color:#1a1a1a;">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div><b>${escapeHtml(o.customerName)}</b> <a href="#orders/${encodeURIComponent(o.orgId)}" style="color:inherit;font-size:13px;">${escapeHtml(o.orderId)}</a>
-          <div style="font-size:12px;color:#777;">${escapeHtml(orgName(o.orgId))}</div></div>
-        <div style="text-align:right;font-size:13px;">Blanks ordered ${escapeHtml(day(o.blankOrderedAt))}${vendor ? `<div style="font-size:12px;color:#777;">${vendor}</div>` : ""}
-          ${o.blankEstDelivery ? `<div style="font-size:12px;${late ? "color:#b03a2e;font-weight:600;" : "color:#777;"}">${late ? "Overdue — expected " : "Expected "}${escapeHtml(day(o.blankEstDelivery))}</div>` : ""}</div>
+          <div style="font-size:12px;color:#6b6b6b;">${escapeHtml(orgName(o.orgId))}</div></div>
+        <div style="text-align:right;font-size:13px;">Blanks ordered ${escapeHtml(day(o.blankOrderedAt))}${vendor ? `<div style="font-size:12px;color:#6b6b6b;">${vendor}</div>` : ""}
+          ${o.blankEstDelivery ? `<div style="font-size:12px;${late ? "color:#b03a2e;font-weight:600;" : "color:#6b6b6b;"}">${late ? "Overdue — expected " : "Expected "}${escapeHtml(day(o.blankEstDelivery))}</div>` : ""}</div>
       </div>
       <div style="font-size:13px;margin-top:6px;">${o.items.map(it => `${it.qty} × ${escapeHtml(it.name)}${escapeHtml(sizeOf(it))}${it.shipped ? ` <span style="color:#b45309;font-size:12px;">· shipped</span>` : ""}`).join("<br>")}</div>
       ${(o.shipments || []).length ? `<div style="margin-top:6px;font-size:12px;">${o.shipments.map(blankShipmentLine_).join("")}</div>` : ""}
@@ -33786,8 +33789,8 @@ function paidUnrunHtml_(orders){
     const garments = o.garmentsStatus ? `<span class="ro-garments" style="color:${o.ownGarments && o.ownGarments.waiting ? "#b03a2e" : "#166534"};">${escapeHtml(o.garmentsStatus)}</span>` : "";
     return `<tr style="border-bottom:1px solid #eee;">
       <td style="padding:5px 8px;white-space:nowrap;">${o.dueDate ? dueBadge_(o.dueDate) : `<span style="color:#999;">—</span>`}</td>
-      <td style="padding:5px 8px;white-space:nowrap;color:#777;">${escapeHtml(adminDate_(o.placedAt))}</td>
-      <td style="padding:5px 8px;"><b>${escapeHtml(o.customerName)}</b> <a href="#orders/${encodeURIComponent(o.orgId)}" style="color:inherit;font-size:12px;">${escapeHtml(o.orderId)}</a><div style="font-size:12px;color:#777;">${escapeHtml(o.orgName)}</div></td>
+      <td style="padding:5px 8px;white-space:nowrap;color:#6b6b6b;">${escapeHtml(adminDate_(o.placedAt))}</td>
+      <td style="padding:5px 8px;"><b>${escapeHtml(o.customerName)}</b> <a href="#orders/${encodeURIComponent(o.orgId)}" style="color:inherit;font-size:12px;">${escapeHtml(o.orderId)}</a><div style="font-size:12px;color:#6b6b6b;">${escapeHtml(o.orgName)}</div></td>
       <td style="padding:5px 8px;font-size:13px;">${items}</td>
       <td class="ro-paid-types" style="padding:5px 8px;">${typesOf(o)}</td>
       <td style="padding:5px 8px;white-space:nowrap;font-size:12px;">${o.needsBlanks === false && garments ? garments : o.needsBlanks === false ? (o.allFromStock ? `<span style="color:#166534;">From stock</span>` : `<span style="color:#666;">No blank needed</span>`) : o.blankReceived ? `<span style="color:#166534;">Blanks in</span>` : o.blankOrdered ? `<span style="color:#b45309;">Blanks ordered</span>`
@@ -34364,7 +34367,7 @@ function runDurationText_(ms){
 // Nothing ticked = a clean run. Cancel leaves the job running. opts: {runId, orgId, orderId,
 // pressedAt (when the button was pressed — the run's end), doneLabel, onDone(result)}.
 async function showRunFinishModal_(opts){
-  const { ov, close } = inventoryModal_("Finish job", `<div id="rfBody" style="font-size:14px;color:#777;">Loading…</div>`, 560, { guard: true });
+  const { ov, close } = inventoryModal_("Finish job", `<div id="rfBody" style="font-size:14px;color:#6b6b6b;">Loading…</div>`, 560, { guard: true });
   const body = ov.querySelector("#rfBody");
   let stats = null, kinds = RUN_ISSUE_KINDS_;
   try { const r = await runOrderApi_({ action: "getRunStats", runId: opts.runId }); stats = r.stats; if (r.issueKinds && r.issueKinds.length) kinds = r.issueKinds; }
@@ -35187,7 +35190,7 @@ function showEditOrderModal(order, products, ctx){
         ).join("");
 
         tr.innerHTML = `
-          <td style="padding:6px 4px;vertical-align:top;">
+          <td class="stack-title" style="padding:6px 4px;vertical-align:top;">
             ${row._removed || row._origConfigurable
               ? `<span style="font-size:12px;${row.configurable && !row._removed ? "" : "color:var(--ink-soft);"}">${escapeHtml(row.name)}</span>`
               : `<select data-rowidx="${idx}" data-field="productId" style="font-size:12px;width:140px;padding:3px 4px;border:1px solid var(--border,#ccc);border-radius:3px;background:var(--surface,#fff);color:var(--ink,#111);">
@@ -35198,7 +35201,7 @@ function showEditOrderModal(order, products, ctx){
               ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;margin-top:3px;" title="The customer brings the garments: no blank is ordered or used, and the work waits until they're checked in"><input type="checkbox" data-rowidx="${idx}" data-field="customerOwned" ${row.customerOwned ? "checked" : ""}> Customer's own garment</label>`
               : row.customerOwned ? `<div style="margin-top:3px;"><span class="og-tag">Customer's garments</span></div>` : ""}
           </td>
-          <td style="padding:6px 4px;vertical-align:top;">
+          <td data-label="Size" style="padding:6px 4px;vertical-align:top;">
             ${row._removed
               ? `<span style="font-size:12px;color:var(--ink-soft);">${escapeHtml(row.size || "—")}</span>`
               : sizes.length > 1
@@ -35206,13 +35209,13 @@ function showEditOrderModal(order, products, ctx){
                 : `<span style="font-size:12px;">${escapeHtml(row.size || sizes[0] || "—")}</span>`
             }
           </td>
-          <td style="padding:6px 4px;vertical-align:top;">
+          <td data-label="Qty" style="padding:6px 4px;vertical-align:top;">
             ${row._removed
               ? `<span style="font-size:12px;color:var(--ink-soft);">${row.qty}</span>`
               : `<input type="number" min="1" max="50" value="${row.qty}" data-rowidx="${idx}" data-field="qty" style="font-size:12px;width:48px;padding:3px 4px;border:1px solid var(--border,#ccc);border-radius:3px;">`
             }
           </td>
-          <td style="padding:6px 4px;vertical-align:top;">
+          <td data-label="Personalization" style="padding:6px 4px;vertical-align:top;">
             ${row.configurable
               ? (row._removed
                   ? `<span style="font-size:12px;color:var(--ink-soft);">${escapeHtml([row.config.garmentColor, ...((row.config.locations || []).map(l => { if (l.custom) return "Customer design"; const g = gById_[l.graphicId]; return g ? g.name : ""; }).filter(Boolean))].filter(Boolean).join(" · ") || "—")}</span>`
@@ -35230,16 +35233,16 @@ function showEditOrderModal(order, products, ctx){
                     : "")
             }
           </td>
-          <td style="padding:6px 4px;vertical-align:top;">
+          <td data-label="Files" style="padding:6px 4px;vertical-align:top;">
             ${!row._removed && row.itemId && ((curProd && curProd.personalizationPrice != null) || row._hasCustom)
               ? `<button type="button" data-rowidx="${idx}" data-edit-action="files" style="font-size:11px;padding:2px 8px;border:1px solid var(--border,#ccc);border-radius:3px;cursor:pointer;background:var(--surface,#fff);">Files${row._fileCount ? ` (${row._fileCount})` : ""}</button>`
               : `<span style="font-size:12px;color:var(--ink-soft);">—</span>`
             }
           </td>
-          ${showMoney_ ? `<td style="padding:6px 4px;vertical-align:top;text-align:right;font-size:12px;">
+          ${showMoney_ ? `<td data-label="Price" class="eo-price" style="padding:6px 4px;vertical-align:top;text-align:right;font-size:12px;">
             ${adminMoney_(calcRowTotal(row))}
           </td>` : ""}
-          <td style="padding:6px 4px;vertical-align:top;">
+          <td class="eo-act" style="padding:6px 4px;vertical-align:top;">
             ${row._removed
               ? `<div style="font-size:11px;">
                   <input type="text" placeholder="Reason" value="${escapeHtml(row._refundReason)}" data-rowidx="${idx}" data-field="_refundReason" style="font-size:11px;width:90px;padding:2px 4px;border:1px solid var(--border,#ccc);border-radius:3px;margin-bottom:3px;">
@@ -35273,7 +35276,9 @@ function showEditOrderModal(order, products, ctx){
           diffEl.textContent = "+" + adminMoney_(diff) + " additional charge" + (taxOnTop ? " + sales tax" : "");
           diffEl.style.color = "#dc2626";
         } else {
-          diffEl.textContent = adminMoney_(Math.abs(diff)) + " credit due" + (taxOnTop ? " (and its sales tax)" : "");
+          // Money goes back only when more has come in than the order now costs; until then there is less to pay.
+          const back = order.balanceDue == null ? -diff : -(Number(order.balanceDue) + diff);
+          diffEl.textContent = adminMoney_(-diff) + " less" + (back < 0.005 ? "" : Math.abs(back + diff) < 0.005 ? ": credit due" : ": " + adminMoney_(back) + " credit due") + (taxOnTop ? " (and its sales tax)" : "");
           diffEl.style.color = "#15803d";
         }
       }
@@ -35295,7 +35300,7 @@ function showEditOrderModal(order, products, ctx){
       <div class="admin-pass-box" style="max-width:720px;width:95vw;max-height:85vh;overflow-y:auto;">
         <div style="font-weight:700;font-size:16px;margin-bottom:4px;">Edit items — ${escapeHtml(order.orderId)}</div>
         <div style="font-size:13px;color:var(--ink-soft,#666);margin-bottom:12px;">${escapeHtml(order.customerName)}${showMoney_ ? ` · Original total: ${adminMoney_(Number(order.total))}` : ""}</div>
-        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
+        <table class="stack-mobile eo-lines" style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
           <thead>
             <tr style="border-bottom:1px solid var(--border,#ccc);">
               <th style="text-align:left;padding:4px;font-size:11px;font-weight:600;color:var(--ink-soft);">Product</th>

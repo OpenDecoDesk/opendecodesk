@@ -674,6 +674,11 @@
   .cart-bar{display:none;}
   .conf-items{text-align:left;margin:16px auto;max-width:440px;font-size:14px;}
   .conf-items .row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed var(--card-line,#ddd);}
+  /* A long word (a name to embroider, typed without a space) breaks rather than push the price off the screen. */
+  .conf-items .row > span:first-child, .cart-line .l-desc{min-width:0; overflow-wrap:anywhere;}
+  .conf-items .row > span:last-child, .cart-line .l-price{flex:none;}
+  /* The Dates window on a phone: each date under its name. */
+  @media (max-width:520px){ .od-dates, .od-dates tbody, .od-dates tr, .od-dates td{display:block;} .od-dates td + td{padding-top:0 !important;} .od-dates input{max-width:calc(100% - 34px); box-sizing:border-box;} }
   .conf-items .row.total{font-weight:700;border-bottom:none;}
   @media(max-width:760px){
     /* Every box a shopper types in or picks from: an iPhone zooms the page in on one with smaller text. The admin's

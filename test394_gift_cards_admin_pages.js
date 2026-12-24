@@ -528,6 +528,14 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("an answer without the number (a repeat of the same Save): the card is named, no number and no Copy", text(issueWin().querySelector(".gc-issued-h")) === "Gift card ••ZZ99 for $5.00 is ready." && !issueWin().querySelector("#gcIssuedCode") && !issueWin().querySelector("#gcCopy"));
   issueWin().querySelector("#gcIssuedDone").click(); await pause(30); if (confirmBox()) await answer(true);
   await openIssue();
+  type($i("#gcAmount"), "50"); type($i("#gcRecipEmail"), "new@example.com"); tick($i("#gcSend"), true);
+  scripted.push({ action: "issueGiftCard", body: { status: "ok", duplicate: true, card: { id: 1, last4: "ZZ99", initial: 25, recipientEmail: "sam@example.com" } } });
+  reset(); fire($i("#gcIssueForm"), "submit");
+  await wait(() => !!issueWin() && !issueWin().querySelector("#gcIssued").hidden); await idle();
+  ok("…made by an earlier press with another amount and address: the card's own are named, and nothing is said to be emailed", text(issueWin().querySelector(".gc-issued-h")) === "Gift card ••ZZ99 for $25.00 is ready." &&
+    /sam@example\.com/.test(text(issueWin().querySelector("#gcIssued"))) && !/It was emailed/.test(text(issueWin().querySelector("#gcIssued"))));
+  issueWin().querySelector("#gcIssuedDone").click(); await pause(30); if (confirmBox()) await answer(true);
+  await openIssue();
   type($i("#gcAmount"), "6");
   scripted.push({ action: "issueGiftCard", body: { status: "ok", last4: "PQRS", code: "abcd efgh jkmn pqrs" } });
   fire($i("#gcIssueForm"), "submit");

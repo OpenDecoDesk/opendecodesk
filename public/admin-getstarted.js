@@ -884,6 +884,28 @@
       return { ok: r.ok && data.status !== "error", data };
     } catch (e) { return { ok: false, data: { message: "Couldn't reach the server. Try again." } }; }
   }
+  // The keys are read again some seconds after one is saved or removed, and the page drawn from them. What the other keys'
+  // panels say, and what is typed in them, stays; `show` writes this one's answer into its new panel.
+  const keyPanel = (service, was) => document.querySelector(`.gs-key[data-service="${service}"]`) || was;
+  function redrawKeys(service, show) {
+    const BOXES = "input, select, textarea", kept = [...document.querySelectorAll(".gs-key[data-service]")].map(p => {
+      const m = p.querySelector("[data-key-msg]");
+      return { service: p.dataset.service, cls: m ? m.className : "", html: m ? m.innerHTML : "", typed: p.dataset.service === service ? [] : [...p.querySelectorAll(BOXES)].map(x => x.type === "checkbox" ? x.checked : x.value),
+        busy: [...p.querySelectorAll("button")].filter(b => b.disabled).map(b => b.textContent) };
+    });
+    const at = document.activeElement, atPanel = at && at.closest ? at.closest(".gs-key[data-service]") : null, atBox = atPanel ? [...atPanel.querySelectorAll(BOXES)].indexOf(at) : -1;
+    collectNow(); draw();
+    for (const k of kept) {
+      const p = keyPanel(k.service), m = p && p.querySelector("[data-key-msg]");
+      if (!p || k.service === service) continue;
+      if (m && k.html) { m.className = k.cls; m.innerHTML = k.html; }
+      const now = [...p.querySelectorAll(BOXES)];
+      if (now.length === k.typed.length) now.forEach((x, i) => { if (x.type === "checkbox") x.checked = k.typed[i]; else if (x.value !== k.typed[i]) x.value = k.typed[i]; });
+    }
+    const p = keyPanel(service), m = p && p.querySelector("[data-key-msg]");
+    if (m) show(m);
+    if (atBox >= 0) { const q = keyPanel(atPanel.dataset.service), x = q && q.querySelectorAll(BOXES)[atBox]; if (x) x.focus(); }
+  }
   async function saveKey(panel, service, btn) {
     const msg = panel.querySelector("[data-key-msg]"), keyBox = panel.querySelector("[data-key-input]"), siteBox = panel.querySelector("[data-key-site]");
     msg.className = "wiz-err"; msg.textContent = "";
@@ -901,7 +923,8 @@
     const res = await postKey(Object.assign({ action: "saveServiceKey", service, password }, key ? { serviceKey: key } : {}, siteKey ? { siteKey } : {}, from ? { from } : {}));
     if (keyBox) keyBox.value = "";
     btn.disabled = false; btn.textContent = label;
-    if (!res.ok) { msg.textContent = (res.data && res.data.message) || "That key wasn't saved."; return; }
+    const line = () => keyPanel(service, panel).querySelector("[data-key-msg]") || msg;   // the page may have been drawn again meanwhile
+    if (!res.ok) { const m = line(); m.className = "wiz-err"; m.textContent = (res.data && res.data.message) || "That key wasn't saved."; return; }
     const d = res.data || {}, saved = obj(d.saved);
     // What the check found, in the server's words: the Stripe account and mode, the webhook, notes and what's left to do.
     const told = [d.message || "Saved."];
@@ -910,16 +933,15 @@
     if (saved.webhook) told.push(saved.webhook === "reused" ? "Stripe's messages to this site were already set up." : "Stripe's messages to this site are set up.");
     const remaining = (Array.isArray(saved.notes) ? saved.notes : []).concat(Array.isArray(saved.remaining) ? saved.remaining : []);
     const show = (el) => { el.className = "wiz-note gs-ok"; el.innerHTML = esc(told.join(" ")) + (remaining.length ? `<ul class="gs-list">${remaining.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""); };
-    show(msg);
+    show(line());
     // Saving a secret deploys a new Worker version: wait a moment, then read the state again.
     await new Promise(r => setTimeout(r, 4000));
     if (!stillHere()) return;
     const [keys, info] = await Promise.all([loadKeys(), loadInfo()]);
     if (!stillHere()) return;
     S.keys = keys; if (!info.error) S.info.ready = info.ready;
-    collectNow(); draw();
-    const again = document.querySelector(`.gs-key[data-service="${service}"] [data-key-msg]`);
-    if (again) { if (obj(keys[service]).ready) told.push("Ready."); show(again); }
+    if (obj(keys[service]).ready) told.push("Ready.");
+    redrawKeys(service, show);
   }
 
   // Remove: confirmed, the password asked again, then removeServiceKey deletes the key from the Worker's secrets (and,
@@ -933,20 +955,19 @@
     btn.disabled = true; const label = btn.textContent; btn.textContent = "Removing…";
     const res = await postKey({ action: "removeServiceKey", service, password });
     btn.disabled = false; btn.textContent = label;
-    if (!res.ok) { msg.textContent = (res.data && res.data.message) || "That key wasn't removed."; return; }
+    const line = () => keyPanel(service, panel).querySelector("[data-key-msg]") || msg;
+    if (!res.ok) { const m = line(); m.className = "wiz-err"; m.textContent = (res.data && res.data.message) || "That key wasn't removed."; return; }
     const d = res.data || {}, gone = obj(d.removed), notes = Array.isArray(gone.notes) ? gone.notes : [];
     const told = [d.message || "Removed."];
     if (gone.webhook === "removed") told.push("Stripe's webhook for this site is removed too.");
     const show = (el) => { el.className = "wiz-note gs-ok"; el.innerHTML = esc(told.join(" ")) + (notes.length ? `<ul class="gs-list">${notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""); };
-    show(msg);
+    show(line());
     await new Promise(r => setTimeout(r, 4000));
     if (!stillHere()) return;
     const [keys, info] = await Promise.all([loadKeys(), loadInfo()]);
     if (!stillHere()) return;
     S.keys = keys; if (!info.error) S.info.ready = info.ready;
-    collectNow(); draw();
-    const again = document.querySelector(`.gs-key[data-service="${service}"] [data-key-msg]`);
-    if (again) show(again);
+    redrawKeys(service, show);
   }
 
   // ---- Step 4: the review, and Apply ----

@@ -230,6 +230,17 @@ function world() {
   await until(() => q('.gs-key[data-service="r2"]'));
   ok("file storage has no Remove; the bot check (set) has one", !!q('.gs-key[data-service="r2"]') && !q('.gs-key[data-service="r2"] [data-key-remove]') && !!q('.gs-key[data-service="turnstile"] [data-key-remove]'));
 
+  // Two keys being typed, the storage checked meanwhile: the page is drawn again from the new state, and what is typed and said stays.
+  const bot = () => q('.gs-key[data-service="turnstile"]'), boxes = () => [...bot().querySelectorAll("input")];
+  boxes().forEach((x, i) => { x.value = "typed_" + i; }); bot().querySelector("[data-key-msg]").innerHTML = "Its own answer."; const drawn = bot();
+  stub.saveServiceKey = () => ({ status: 200, body: { status: "ok", message: "File storage works.", saved: {} } });
+  q('.gs-key[data-service="r2"] [data-key-save]').click(); await until(() => q("#gsPw") || bot() !== drawn);
+  if (q("#gsPw")) { q("#gsPw").value = "correct horse battery"; q("#gsPwForm").dispatchEvent(new w.Event("submit", { cancelable: true })); }
+  for (let i = 0; i < 160 && bot() === drawn; i++) await pause(50);   // read again four seconds after a save
+  await pause(40);
+  ok("a key's page drawn again after another key was saved: what is typed stays, with what each panel said", bot() !== drawn && boxes().length > 0 && boxes().every((x, i) => x.value === "typed_" + i) &&
+    bot().querySelector("[data-key-msg]").textContent === "Its own answer." && q('.gs-key[data-service="r2"] [data-key-msg]').textContent.trim().length > 3);
+
   // 2. D0 (shown while Cloudflare isn't connected) links to #settings/domain.
   cfSet = false;
   w.location.hash = "#getstarted/d:cloudflare";

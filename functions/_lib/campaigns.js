@@ -48,23 +48,25 @@ export const CAMPAIGNS_NOT_READY = "Email campaigns need the latest database upd
 // optIn false: the address goes on the list (a later, stronger reason — an unsubscribe — replaces a checkout's).
 // optIn true: taken off — by a checkout only when a checkout put it there (never undoing an unsubscribe), by the owner
 // ("admin") whatever put it there. { ok, changed } | { ok: false, notReady }.
-// `leftOn`: the box starts empty, and nobody touched it on this order. A new customer hasn't said yes, so they go on the
-// list; someone with another order keeps the answer they gave before.
+// `leftOn`: the box starts empty, and nobody touched it on this order. That isn't a yes, so the address goes on the list —
+// unless it said yes before (marketing_yes, migrations/0138): nobody has to tick the box on every order.
+const noYesYet_ = (e) => /no such table: marketing_yes/i.test(String(e && e.message));
 export async function setMarketingChoice(db, email, optIn, source, now = new Date().toISOString(), { leftOn = "" } = {}) {
   const e = normalizeCustomerEmail_(email);
   if (!e || !OPTOUT_SOURCES.includes(source)) return { ok: false };
+  const out = (unlessYes) => db.prepare(`INSERT INTO marketing_optouts (email, optedOutAt, source) SELECT ?1, ?2, ?3 WHERE ${unlessYes ? "NOT EXISTS (SELECT 1 FROM marketing_yes WHERE email = ?1)" : "1"}
+    ON CONFLICT(email) DO UPDATE SET source = excluded.source, optedOutAt = excluded.optedOutAt
+    WHERE marketing_optouts.source = 'checkout' AND excluded.source <> 'checkout'`).bind(e, now, source);
+  const back = () => source === "admin" ? db.prepare("DELETE FROM marketing_optouts WHERE email = ?").bind(e)
+    : db.prepare("DELETE FROM marketing_optouts WHERE email = ? AND source = 'checkout'").bind(e);
+  const run = async (stmts) => { const r = (await db.batch(stmts))[0]; return { ok: true, changed: Number(r && r.meta && r.meta.changes) > 0 }; };
   try {
-    if (!optIn) {
-      const r = await db.prepare(`INSERT INTO marketing_optouts (email, optedOutAt, source) SELECT ?, ?, ?
-                                   WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM customers c JOIN orders o ON o.customerId = c.id WHERE c.email = ? AND o.orderId <> ? AND o.voidedAt IS NULL)
-                                  ON CONFLICT(email) DO UPDATE SET source = excluded.source, optedOutAt = excluded.optedOutAt
-                                  WHERE marketing_optouts.source = 'checkout' AND excluded.source <> 'checkout'`).bind(e, now, source, String(leftOn), e, String(leftOn)).run();
-      return { ok: true, changed: Number(r && r.meta && r.meta.changes) > 0 };
-    }
-    const r = source === "admin"
-      ? await db.prepare("DELETE FROM marketing_optouts WHERE email = ?").bind(e).run()
-      : await db.prepare("DELETE FROM marketing_optouts WHERE email = ? AND source = 'checkout'").bind(e).run();
-    return { ok: true, changed: Number(r && r.meta && r.meta.changes) > 0 };
+    try {
+      if (!optIn) return await run(leftOn ? [out(true)] : [out(false), db.prepare("DELETE FROM marketing_yes WHERE email = ?").bind(e)]);
+      // A yes only counts once the address is off the list: a tick at checkout never undoes an unsubscribe.
+      return await run([back(), db.prepare(`INSERT INTO marketing_yes (email, at, source) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM marketing_optouts WHERE email = ?1)
+        ON CONFLICT(email) DO UPDATE SET at = excluded.at, source = excluded.source`).bind(e, now, source === "admin" ? "admin" : "checkout")]);
+    } catch (err) { if (!noYesYet_(err)) throw err; return await run([optIn ? back() : out(false)]); }   // an update behind
   } catch (err) { if (noCampaignsYet_(err)) return { ok: false, notReady: true }; throw err; }
 }
 // { optedOut, source, at } for one address (optedOut false when it isn't on the list, or before 0117).

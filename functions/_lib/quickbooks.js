@@ -231,6 +231,9 @@ function qboPaymentItems_(cx) {
     const fee = int_(p.feeCents);
     if (fee) items.push({ account, date: p.date, cents: -fee, description: ["Card fee", "order " + clean_(p.orderId), clean_(p.reference)].filter(Boolean).join(SEP_) });
   }
+  // A voided order's: its money came and went, the fee Stripe kept didn't come back.
+  for (const p of cx.d.keptFees || []) items.push({ account: cx.bankName(p.accountId) || cx.s.accounts.undepositedFunds, date: p.date, cents: -int_(p.feeCents),
+    description: ["Card fee", "voided order " + clean_(p.orderId), clean_(p.reference)].filter(Boolean).join(SEP_) });
   return items;
 }
 function qboExpenseItems_(cx) {
@@ -394,6 +397,12 @@ function iifPayments_(cx) {
         trns: { accnt: p.giftCard ? A.giftCardLiability : moneyAcct, name: who, amount: amt },
         spl: [{ accnt: A.sales, name: who, amount: -amt }] });
     }
+  }
+  // A voided order's: nothing of the sale is exported, but the fee Stripe kept came out of its payouts all the same.
+  for (const p of cx.d.keptFees || []) {
+    const fee = int_(p.feeCents), type = cx.bankType(p.accountId);
+    if (fee > 0 && !/^(venmo|cash)$/.test(type)) list.push({ type: "GENERAL JOURNAL", date: p.date, docnum: "FEE" + p.id, memo: ["Card fee", "voided order " + clean_(p.orderId), clean_(p.reference)].filter(Boolean).join(SEP_),
+      trns: { accnt: A.cardFees, name: "", amount: fee }, spl: [{ accnt: p.accountId != null && !!type && type !== "stripe" ? cx.bankName(p.accountId) : A.undepositedFunds, name: "", amount: -fee }] });
   }
   return list;
 }

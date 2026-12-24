@@ -506,8 +506,8 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
     "IMAGES:opendecodesk-images:created,RECEIPTS:opendecodesk-receipts:created,DESIGNS:opendecodesk-designs:created" && W.buckets.size === 3);
   ok("…the pictures bucket gets its public address, saved as R2_PUBLIC_BASE", r.names.join() === "R2_PUBLIC_BASE" && W.secrets.R2_PUBLIC_BASE === "https://pub-stub0001.r2.dev" &&
     W.calls.some(x => x.m === "PUT" && /r2\/buckets\/opendecodesk-images\/domains\/managed$/.test(x.path)));
-  ok("…and, none bound yet, still to do says to remove the # from the [[r2_buckets]] lines (or run npm run setup)", r.bound.length === 0 && r.remaining.length === 1 &&
-    /remove the # at the start of the \[\[r2_buckets\]\] lines/.test(r.remaining[0]) && /npm run setup/.test(r.remaining[0]) && r.last4 === "" && r.mode === "");
+  ok("…and, none bound yet, still to do says to remove the # from the file storage lines (or run npm run setup)", r.bound.length === 0 && r.remaining.length === 1 &&
+    /Remove the # and the space after it from the start of every line between them: the three \[\[r2_buckets\]\] lines/.test(r.remaining[0]) && /npm run setup/.test(r.remaining[0]) && r.last4 === "" && r.mode === "");
   W.calls = []; W.puts = [];
   r = await L.saveServiceKeyValue(Object.assign(CF_ENV(), { IMAGES: {}, RECEIPTS: {}, DESIGNS: {}, R2_PUBLIC_BASE: "https://pub-stub0001.r2.dev" }), REQ("r2", {}), io);
   ok("again with the buckets there and bound: kept (existed), no public address asked for again, nothing left", r.buckets.every(b => b.status === "existed") &&

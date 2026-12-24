@@ -121,6 +121,10 @@ export async function soapCall_(url, service, request, action, fields, fetchImpl
   }
   // 4xx: the request itself was turned down (408: it timed out). 5xx says nothing about what happened to it.
   if (!res.ok) throw Object.assign(new Error(`The vendor's ${s.name} service answered ${res.status}.`), res.status >= 400 && res.status < 500 && res.status !== 408 ? { refused: true } : {});
+  // A web page or nothing at all, with "200 OK": the service is down for maintenance, say. It answers nothing — not "no
+  // such product", and not whether an order was taken.
+  if (!xmlFirst_(tree, "Envelope") && !xmlFirst_(tree, "Body") && (!tree.children.length || /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype\s+html|html)\b/i.test(text)))
+    throw new Error(`The vendor's ${s.name} service sent ${text.trim() ? "a web page" : "nothing"} instead of an answer. It may be down for maintenance. Try again later.`);
   const err = xmlFirst_(tree, "ErrorMessage") || xmlFirst_(tree, "errorMessage");   // Order Shipment Notification spells it in lower case
   if (err && (psXmlText_(err, "description") || psXmlText_(err, "code"))) throw said(psPlain_(psXmlText_(err, "description")), `${s.name}: ${psPlain_(psXmlText_(err, "description")) || "error " + psXmlText_(err, "code")}`, psXmlText_(err, "code").trim());
   for (const sm of xmlAll_(tree, "ServiceMessage")) {

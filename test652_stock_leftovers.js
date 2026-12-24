@@ -109,7 +109,7 @@ const tick = (ms) => new Promise(r => setTimeout(r, ms || 40));
   // The order menu.
   const org = { orgId: "club", name: "Example Club" }, full = async () => (await act({ action: "getOrdersByIds", org: "club", orderIds: ["LAB"] })).body.orders[0];
   const menu = async () => w.orderActionList_(org, await full()).find(a => a.act === "labelRefunded_");
-  let m = await menu(); ok("the order's menu offers Label refunded…, for whoever may ship", m && m.label === "Label refunded…" && m.need === "orders.shipping:edit" && Number(m.data.label) > 0 && !m.data.undo, m);
+  let m = await menu(); ok("the order's menu offers Label refunded…, for whoever may ship", m && m.label === "Label refunded: USPS 9400EXAMPLE1…" && m.need === "orders.shipping:edit" && Number(m.data.label) > 0 && !m.data.undo, m);
   d1._raw.exec("UPDATE shipping_labels SET voidedAt = 't'"); m = await menu(); ok("with none left: put the last one back", m && m.label === "Label wasn't refunded…" && m.data.undo === "1", m);
   d1._raw.exec("DELETE FROM shipping_labels"); ok("no label: neither", !(await menu()));
   ok("Ship finds its own button to switch it off", /\[data-admin-action="shipOrder"\]`\)/.test(src) && !/\[onclick\^="shipOrder"\]/.test(src));

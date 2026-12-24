@@ -1636,7 +1636,8 @@ export function productShipWeightOz(p, size) {
   return p.blankWeightOz > 0 ? p.blankWeightOz : null;
 }
 
-export async function createProduct(db, orgId, p) {
+export async function createProduct(db, orgId, p) { await writeTogether_(db, (d) => writeNewProduct_(d, orgId, p)); }
+async function writeNewProduct_(db, orgId, p) {
   const now = new Date().toISOString();
   await db.prepare(`INSERT OR REPLACE INTO products
     (productId,orgId,type,name,sub,weightOz,personalizationPriceCents,personalizationOptions,
@@ -1745,7 +1746,7 @@ export async function copyProductsFromOrg(db, fromOrg, toOrg, rows, { copyImages
   };
   const groupId = {};   // source version group → the new id of its first copy
   let sortOrder = mine.reduce((n, p) => Math.max(n, Number(p.sortOrder) || 0), 0);
-  const copied = [];
+  const copied = [], writes = [];   // written together at the end: every copy or none
   for (const r of list) {
     const p = src.get(r.fromProductId), notes = [];
     const locations = (p.locations || []).map(loc => Object.assign({}, loc, {
@@ -1759,24 +1760,27 @@ export async function copyProductsFromOrg(db, fromOrg, toOrg, rows, { copyImages
     for (const [opt, id] of Object.entries(p.personalizationOptionDesigns || {})) { const m = mapDesign(id, notes, `Pick-list option “${opt}”: design`); if (m) optionDesigns[opt] = m; }
     if (p.versionGroup && !groupId[p.versionGroup]) groupId[p.versionGroup] = r.productId;
     sortOrder += 10;
-    await createProduct(db, toOrg, Object.assign({}, p, {
+    const made = Object.assign({}, p, {
       productId: r.productId, name: r.name, sub: r.sub, type: r.type, visible: !!r.visible, sortOrder,
       images: copyImages ? (p.images || []) : [], locations, fixedTransfers, mockupGraphics, personalizationOptionDesigns: optionDesigns,
       versionGroup: p.versionGroup ? groupId[p.versionGroup] : "", versionLabel: p.versionGroup ? (r.versionLabel ?? p.versionLabel) : "",
       // Color price groups (migrations/0064) are saved from colorGroupsCents; the parsed product has them in dollars.
       colorGroupsCents: (p.colorGroups || []).map(g => ({ key: g.key, label: g.label, colors: g.colors || [],
-        ...(g.flatPrice != null ? { flatPriceCents: toCents(g.flatPrice) } : { sizePricingCents: mapValues_(g.sizePricing || {}, toCents) }) })) }));
+        ...(g.flatPrice != null ? { flatPriceCents: toCents(g.flatPrice) } : { sizePricingCents: mapValues_(g.sizePricing || {}, toCents) }) })) });
     const blocked = (p.blockedGraphicColors || []).filter(b => graphicMap[Number(b.graphicId)]).map(b => ({ graphicId: graphicMap[Number(b.graphicId)], color: b.color }));
-    if (blocked.length) await db.prepare("UPDATE products SET blockedGraphicColorsJson=? WHERE orgId=? AND productId=?").bind(JSON.stringify(blocked), toOrg, r.productId).run();
-    const designs = (await listProductDesigns(db, fromOrg, p.productId))
-      .map(d => ({ designId: mapDesign(d.designId, notes, "Design"), placement: d.placement, isMain: d.isMain })).filter(d => d.designId);
-    if (designs.length) await setProductDesigns(db, toOrg, r.productId, designs);
+    const designs = (p.designs || []).map(d => ({ designId: mapDesign(d.designId, notes, "Design"), placement: d.placement, isMain: d.isMain })).filter(d => d.designId);
     const links = blankLinks.filter(l => l.productId === p.productId);
-    if (links.length) await db.batch(links.map(l => db.prepare(
-      "INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).bind(toOrg, r.productId, l.productColor, l.productSize, l.blankId, l.blankColor, l.blankSize)));
+    writes.push(async (d) => {
+      await writeNewProduct_(d, toOrg, made);
+      if (blocked.length) await d.prepare("UPDATE products SET blockedGraphicColorsJson=? WHERE orgId=? AND productId=?").bind(JSON.stringify(blocked), toOrg, r.productId).run();
+      if (designs.length) await d.batch(productDesignStmts_(d, toOrg, r.productId, designs));
+      if (links.length) await d.prepare(`INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize)
+        SELECT ?, ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]') FROM json_each(?) ORDER BY key`)
+        .bind(toOrg, r.productId, JSON.stringify(links.map(l => [l.productColor, l.productSize, l.blankId, l.blankColor, l.blankSize]))).run();
+    });
     copied.push({ productId: r.productId, fromProductId: p.productId, name: r.name, blankLinks: links.length, images: copyImages ? (p.images || []).length : 0, notes: [...new Set(notes)] });
   }
+  await writeTogether_(db, async (d) => { for (const w of writes) await w(d); });
   return copied;
 }
 
@@ -2192,15 +2196,6 @@ export async function revokeOrderDownloads(db, orderId, { now = new Date() } = {
 export async function setDownloadsEmailedAt(db, orderId, at) {
   await db.prepare("UPDATE orders SET downloadsEmailedAt = ? WHERE orderId = ?").bind(at, orderId).run().catch(() => {});
 }
-// Whoever sends the downloads email says so first: of two at the same moment (the payment's webhook and the customer
-// opening their page) one gets true. An email that then doesn't go out gives it back (releaseDownloadsEmail).
-export async function claimDownloadsEmail(db, orderId, at) {
-  const r = await db.prepare("UPDATE orders SET downloadsEmailedAt = ? WHERE orderId = ? AND downloadsEmailedAt IS NULL").bind(at, orderId).run().catch(() => null);
-  return !r || Number(r.meta && r.meta.changes) > 0;
-}
-export async function releaseDownloadsEmail(db, orderId, at) {
-  await db.prepare("UPDATE orders SET downloadsEmailedAt = NULL WHERE orderId = ? AND downloadsEmailedAt = ?").bind(orderId, at).run().catch(() => {});
-}
 export async function getDownloadsEmailedAt(db, orderId) {
   const r = await db.prepare("SELECT downloadsEmailedAt FROM orders WHERE orderId = ?").bind(orderId).first().catch(() => null);
   return (r && r.downloadsEmailedAt) || null;
@@ -2267,14 +2262,19 @@ async function setProductCosting_(db, orgId, p) {
     .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
 }
 
-// Everything the product form saves, in one batch: all of it or none, and one query of the few a request may make. A
-// database an update behind, without one of the columns, is written piece by piece, less what it has no place for.
-export async function updateProduct(db, orgId, p) {
-  const stmts = [], kept = (stmt) => ({ run: async () => { stmts.push(stmt); return { meta: {} }; }, first: (...a) => stmt.first(...a), all: () => stmt.all() });
-  await writeProduct_({ prepare: (sql) => { const stmt = db.prepare(sql); return { ...kept(stmt), bind: (...v) => kept(stmt.bind(...v)) }; } }, orgId, p);
+// Every write `write(db)` makes, sent as one batch: all of it or none, and one query of the few a request may make. Its
+// reads go straight through. A database an update behind, without one of the columns, is written piece by piece, less what
+// it has no place for (each of the writers here copes with a missing column of its own).
+async function writeTogether_(db, write) {
+  const stmts = [], kept = (stmt) => ({ stmt, run: async () => { stmts.push(stmt); return { meta: {} }; }, first: (...a) => stmt.first(...a), all: () => stmt.all() });
+  await write({ prepare: (sql) => { const stmt = db.prepare(sql); return { ...kept(stmt), bind: (...v) => kept(stmt.bind(...v)) }; },
+    batch: async (list) => { stmts.push(...list.map(k => k.stmt)); return list.map(() => ({ meta: {}, results: [] })); } });
+  if (!stmts.length) return;
   try { await db.batch(stmts); }
-  catch (e) { if (!/no such column/i.test(String(e && e.message))) throw e; await writeProduct_(db, orgId, p); }
+  catch (e) { if (!/no such column/i.test(String(e && e.message))) throw e; await write(db); }
 }
+// Everything the product form saves.
+export async function updateProduct(db, orgId, p) { await writeTogether_(db, (d) => writeProduct_(d, orgId, p)); }
 async function writeProduct_(db, orgId, p) {
   await setProductCosting_(db, orgId, p);
   if (p.colorGroupsCents !== undefined) await setProductColorGroups_(db, orgId, p.productId, p.colorGroupsCents);
@@ -2878,22 +2878,38 @@ export async function listProductDesigns(db, orgId, productId) {
 // Replaces the product's design list. list = [{designId, placement, isMain}] in run order; every
 // design must belong to the org. Exactly one is main (the first, if none is marked).
 export async function setProductDesigns(db, orgId, productId, list) {
+  const ids = [...new Set((Array.isArray(list) ? list : []).map(x => x && Number(x.designId)).filter(Boolean))];
+  const known = ids.length ? new Map((await db.prepare("SELECT * FROM designs WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all()).results.map(d => [Number(d.id), d])) : null;
+  for (const id of ids) { const d = known.get(id); if (!d || (d.orgId !== orgId && !Number(d.isGlobal))) throw new Error("Design " + id + " doesn't belong to this shop."); }
+  await db.batch(productDesignStmts_(db, orgId, productId, list));
+}
+// The writes of setProductDesigns, for a caller that has already checked the designs.
+function productDesignStmts_(db, orgId, productId, list) {
   const rows = (Array.isArray(list) ? list : []).filter(x => x && Number(x.designId))
     .map((x, i) => ({ designId: Number(x.designId), placement: String(x.placement || "").trim().slice(0, 60), isMain: !!x.isMain, sortOrder: i }));
-  for (const r of rows) {
-    const d = await db.prepare("SELECT * FROM designs WHERE id=?").bind(r.designId).first();
-    if (!d || (d.orgId !== orgId && !Number(d.isGlobal))) throw new Error("Design " + r.designId + " doesn't belong to this shop.");
-  }
   if (rows.length && rows.filter(r => r.isMain).length !== 1) { rows.forEach(r => { r.isMain = false; }); rows[0].isMain = true; }
-  const main = rows.find(r => r.isMain);
-  const now = new Date().toISOString();
-  await db.batch([
+  const main = rows.find(r => r.isMain), now = new Date().toISOString();
+  return [
     db.prepare("DELETE FROM product_designs WHERE orgId=? AND productId=?").bind(orgId, productId),
     ...rows.map(r => db.prepare(
       "INSERT INTO product_designs (orgId, productId, designId, placement, isMain, sortOrder, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)"
     ).bind(orgId, productId, r.designId, r.placement, r.isMain ? 1 : 0, r.sortOrder, now)),
     db.prepare("UPDATE products SET designId=?, updatedAt=? WHERE orgId=? AND productId=?").bind(main ? main.designId : null, now, orgId, productId),
-  ]);
+  ];
+}
+// One design or graphic put on many products (Apply to products…), written together: `changes` = [{ productId, designs } or
+// { productId, lists }], lists as setProductDecorLists takes them. `designId`: the design being added, checked once.
+export async function applyToProducts(db, orgId, changes, { designId = null } = {}) {
+  if (designId) {
+    const d = await db.prepare("SELECT * FROM designs WHERE id=?").bind(Number(designId)).first();
+    if (!d || (d.orgId !== orgId && !Number(d.isGlobal))) throw pricingError_("That design doesn't belong to this shop.");
+  }
+  await writeTogether_(db, async (d) => {
+    for (const c of changes) {
+      if (c.designs) await d.batch(productDesignStmts_(d, orgId, c.productId, c.designs));
+      if (c.lists) await setProductDecorLists(d, orgId, c.productId, c.lists);
+    }
+  });
 }
 
 // The old one-design call (migrations/0024): the product's designs become just this one, as main.
@@ -13174,7 +13190,9 @@ function reorderShortfall_(row) {
 // nothing on order.
 const RESTOCK_ON_ORDER_DAYS = 45;
 async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
-  const since = new Date(nowMs - RESTOCK_ON_ORDER_DAYS * 86400000).toISOString();
+  // Older orders are read too, but only to take the deliveries that carry their own number: one that arrives late isn't
+  // a newer order's. Nothing of theirs counts as on its way.
+  const recent = new Date(nowMs - RESTOCK_ON_ORDER_DAYS * 86400000).toISOString(), since = new Date(nowMs - 4 * RESTOCK_ON_ORDER_DAYS * 86400000).toISOString();
   const read = (sql) => db.prepare(sql).bind(since).all().then(r => r.results, (e) => { if (/no such table/i.test(String(e && e.message))) return []; throw e; });
   const [placed, byHand] = await Promise.all([
     read("SELECT * FROM supplier_orders WHERE status='placed' AND environment <> 'test' AND COALESCE(placedAt, createdAt) >= ?"),
@@ -13191,7 +13209,7 @@ async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
   for (const r of bought) { const k = keyOf(r); if (!buys.has(k)) buys.set(k, []); buys.get(k).push({ at: String(r.createdAt), ref: String(r.vendorRef || "").trim(), n: Number(r.n) || 0 }); }
   orders.sort((a, b) => String(a.at).localeCompare(String(b.at)));
   for (const own of [true, false]) for (const o of orders) for (const l of o.lines) {
-    if (!l || !l.blankId) continue;
+    if (!l || !l.blankId || (!own && String(o.at) < recent)) continue;
     l.in = l.in || 0;
     for (const b of buys.get(keyOf(l)) || []) {
       if (b.n <= 0 || b.at <= String(o.at) || (own && (!b.ref || b.ref !== String(o.po).trim()))) continue;
@@ -13201,6 +13219,7 @@ async function restockOnOrder_(db, nowMs = Date.now(), besides = 0) {
     }
   }
   const arrived = (o, l) => !!l.any;
+  for (let i = orders.length - 1; i >= 0; i--) if (String(orders[i].at) < recent) orders.splice(i, 1);
   const waiting = await waitingOnSupplierOrders_(db, orders.filter(o => o.itemIds && o.itemIds.length && o.lines.some(l => l && l.blankId && (l.qty < 0 || arrived(o, l)))));
   for (const o of orders) for (const l of o.lines) {
     if (!l || !l.blankId) continue;
@@ -19209,8 +19228,10 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
   }
   for (const r of refundRows) { const m = M(r.month); m.refunds += toCents(r.refunded); m.taxRefunded += toCents(r.taxRefunded); m.salesReturned += toCents(r.returned); }
   for (const p of ledger) {
-    if (p.voidedAt || p.orderVoidedAt) continue;
+    if (p.voidedAt) continue;
     const m = M(monthOf(p.receivedAt, tz));
+    // A voided order's money went back, but Stripe kept its fee: that stays a cost of the month it was charged in.
+    if (p.orderVoidedAt) { if (!p.isTest) m.stripeFees += Number(p.feeCents); continue; }
     if (p.isTest) { if (p.method === "card" && p.kind === "payment") m.testCardCharges += Number(p.amountCents); continue; }
     if (p.kind === "payment" && p.giftCardId == null) { if (p.method === "card") m.cardReceipts += Number(p.amountCents); else m.otherReceipts += Number(p.amountCents); }
     m.stripeFees += Number(p.feeCents);
@@ -19250,14 +19271,17 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
   // Inventory by group at the start and end of the period (migrations/0060): blanks for sale, blanks for
   // testing / shop use, finished stock and transfer sheets (Schedule C Part III, beginning and ending inventory).
   const before = new Date(new Date(dateFrom).getTime() - 1).toISOString();
-  const [[b0, b1], [f0, f1], [t0, t1]] = await Promise.all([getInventoryValuations(db, [before, dateTo]),
-    getFinishedGoodsValuations(db, [before, dateTo]), getTransferValuations(db, [before, dateTo])]);   // each history read once for both ends
+  const [[b0, b1], [f0, f1], [t0, t1], [n0, n1]] = await Promise.all([getInventoryValuations(db, [before, dateTo]),
+    getFinishedGoodsValuations(db, [before, dateTo]), getTransferValuations(db, [before, dateTo]), getOrderCostsNotYetSoldAt(db, [before, dateTo])]);   // each history read once for both ends
+  const waiting = (n) => fromCents(n.blanksCents + n.finishedCents + n.transfersCents);
   const inventoryGroups = [
     { group: "Blanks for sale", beginning: b0.groups.forSale.value, ending: b1.groups.forSale.value },
     { group: "Blanks for testing / shop use", beginning: b0.groups.testing.value, ending: b1.groups.testing.value },
     { group: "Finished stock", beginning: f0.value, ending: f1.value },
     // Transfer sheets on hand (migrations/0036): the Inventory report's own section, at the same two moments.
     { group: "Transfer sheets", beginning: t0.value, ending: t1.value },
+    // Off the shelf, but its order's sale is in a later period: with it, beginning + purchases − costs comes to ending.
+    { group: "Used on orders not sold yet", beginning: waiting(n0), ending: waiting(n1) },
   ];
   return {
     summary,
@@ -19373,6 +19397,8 @@ export async function getOrderLabel(db, orderId) {
 export async function setLabelRefunded(db, { orderId, labelId, refunded }) {
   const row = await db.prepare("SELECT * FROM shipping_labels WHERE id = ? AND orderId = ?").bind(Number(labelId), String(orderId)).first();
   if (!row) return null;
+  // A number typed on other orders too (one box for several): there is no such box any more.
+  const others = refunded && row.trackingNumber ? (await db.prepare("SELECT orderId FROM orders WHERE trackingNumber = ? AND orderId <> ? AND deliveredAt IS NULL ORDER BY orderId LIMIT 50").bind(row.trackingNumber, String(orderId)).all()).results.map(r => r.orderId) : [];
   const res = await db.batch(refunded ? [
     db.prepare("UPDATE shipping_labels SET voidedAt = ? WHERE id = ? AND voidedAt IS NULL").bind(new Date().toISOString(), Number(row.id)),
     db.prepare(`UPDATE orders SET trackingNumber = COALESCE((SELECT l.trackingNumber FROM shipping_labels l WHERE l.orderId = orders.orderId AND l.voidedAt IS NULL AND l.trackingNumber <> '' ORDER BY l.id DESC LIMIT 1), '')
@@ -19381,7 +19407,16 @@ export async function setLabelRefunded(db, { orderId, labelId, refunded }) {
     db.prepare("UPDATE shipping_labels SET voidedAt = NULL WHERE id = ? AND voidedAt IS NOT NULL").bind(Number(row.id)),
     db.prepare("UPDATE orders SET trackingNumber = ? WHERE orderId = ? AND COALESCE(trackingNumber, '') = '' AND changes() > 0").bind(row.trackingNumber || "", String(orderId)),
   ]);
-  return { ...parseLabel_(row), changed: tookRow_(res[0]) };
+  return { ...parseLabel_(row), changed: tookRow_(res[0]), alsoOn: tookRow_(res[0]) ? others : [] };
+}
+// A label's charge that is on a statement, matched or signed off: it was paid that month, whatever came back later.
+export async function labelOnStatement(db, labelId) {
+  const row = await db.prepare("SELECT accountId FROM shipping_labels WHERE id = ?").bind(Number(labelId)).first();
+  if (!row) return false;
+  try {
+    return (row.accountId != null && await isReconciled(db, row.accountId, await labelMonth(db, labelId)))
+      || !!(await db.prepare("SELECT 1 AS x FROM statement_matches WHERE src = 'postage' AND srcId = ? LIMIT 1").bind(Number(labelId)).first());
+  } catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return false; throw e; }
 }
 export async function labelMonth(db, labelId) {
   const r = await db.prepare("SELECT purchasedAt FROM shipping_labels WHERE id = ?").bind(Number(labelId)).first();
@@ -20917,8 +20952,7 @@ export async function autoMatchStatement(db, accountId, month) {
   for (const e of await combineReceipts_(db, moves)) if (e.keys.length > 1) groups.push({ keys: e.keys, cents: e.cents, date: e.date });
   const used = new Set();
   const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
-  const stmts = [], now = new Date().toISOString();
-  let matched = 0;
+  const stmts = [], now = new Date().toISOString(), busySince = new Date(Date.now() - LABEL_CLAIM_MS).toISOString(), lineOf = [];
   for (const l of lines) {
     const best = groups.filter(g => g.cents === Number(l.amountCents) && g.keys.every(k => !used.has(k)) && days(g.date, l.lineDate) <= 5)
       .sort((a, b) => days(a.date, l.lineDate) - days(b.date, l.lineDate) || a.keys.length - b.keys.length)[0];
@@ -20926,12 +20960,18 @@ export async function autoMatchStatement(db, accountId, month) {
     for (const k of best.keys) {
       used.add(k);
       const [src, id] = k.split(":");
-      stmts.push(db.prepare("INSERT OR IGNORE INTO statement_matches (lineId, src, srcId, matchedAt, auto) VALUES (?, ?, ?, ?, 1)").bind(l.id, src, Number(id), now));
+      // Only what still holds as it is written: the line not matched, ignored or being worked on by someone (its turn,
+      // orders.js statementLine:), and every item of the match still free.
+      stmts.push(db.prepare(`INSERT OR IGNORE INTO statement_matches (lineId, src, srcId, matchedAt, auto) SELECT ?1, ?2, ?3, ?4, 1
+        WHERE EXISTS (SELECT 1 FROM statement_lines WHERE id = ?1 AND ignoredAt IS NULL) AND NOT EXISTS (SELECT 1 FROM statement_matches WHERE lineId = ?1 AND matchedAt <> ?4)
+          AND NOT EXISTS (SELECT 1 FROM global_settings WHERE key = 'working:statementLine:' || ?1 AND value >= ?5)
+          AND NOT EXISTS (SELECT 1 FROM statement_matches m JOIN json_each(?6) k ON m.src = json_extract(k.value, '$[0]') AND m.srcId = json_extract(k.value, '$[1]') WHERE m.lineId <> ?1)`)
+        .bind(l.id, src, Number(id), now, busySince, JSON.stringify(best.keys.map(x => { const [s, n] = x.split(":"); return [s, Number(n)]; }))));
+      lineOf.push(l.id);
     }
-    matched++;
   }
-  if (stmts.length) await db.batch(stmts);
-  return matched;
+  const wrote = stmts.length ? await db.batch(stmts) : [];
+  return new Set(lineOf.filter((_, i) => tookRow_(wrote[i]))).size;
 }
 
 export async function getStatementLine(db, id) {
@@ -23007,7 +23047,7 @@ export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
       FROM order_payments p JOIN orders o ON o.orderId = p.orderId
       WHERE p.voidedAt IS NULL AND p.receivedAt >= ? AND p.receivedAt <= ? AND o.isTest = 0 AND o.voidedAt IS NULL${gc ? " AND p.giftCardId IS NULL" : ""}
       GROUP BY o.orderId, substr(p.receivedAt, 1, 16)`)).bind(a, b).all()).then(r => r.results || []);
-  const [pays, other, owner, exp, blanks, sheets] = await Promise.all([
+  const [pays, other, owner, exp, blanks, sheets, keptFees] = await Promise.all([
     // Each order's payments in a month, with what the order comes to and its tax (orderAmounts).
     paysOf(true).catch(e => { if (!noGiftCardsYet_(e)) throw e; return paysOf(false); }),
     books ? rows("SELECT substr(incomeDate, 1, 7) AS month, SUM(amountCents) AS c FROM other_income WHERE deletedAt IS NULL AND incomeDate >= ? AND incomeDate <= ? GROUP BY month", yearFrom, to) : [],
@@ -23020,6 +23060,8 @@ export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
       .then(r => r.length ? r : rows("SELECT substr(expenseDate, 1, 7) AS month, 0 AS tax, 0 AS cap, SUM(amountCents) AS c FROM expenses WHERE deletedAt IS NULL AND expenseDate >= ? AND expenseDate <= ? GROUP BY month", yearFrom, to)) : [],
     rows("SELECT substr(occurredAt, 1, 16) AS month, SUM(qtyDelta * unitCostCents) AS c FROM inventory_movements WHERE kind = 'purchase' AND voidedAt IS NULL AND occurredAt >= ? AND occurredAt <= ? GROUP BY month", a, b),
     rows("SELECT substr(occurredAt, 1, 16) AS month, SUM(qtyDelta * unitCostCents) AS c FROM transfer_movements WHERE kind = 'purchase' AND voidedAt IS NULL AND occurredAt >= ? AND occurredAt <= ? GROUP BY month", a, b),
+    // What Stripe kept of a voided order's payment: the money went back, the fee didn't.
+    rows("SELECT substr(p.receivedAt, 1, 16) AS month, SUM(p.feeCents) AS c FROM order_payments p JOIN orders o ON o.orderId = p.orderId WHERE p.voidedAt IS NULL AND p.feeCents > 0 AND p.receivedAt >= ? AND p.receivedAt <= ? AND +o.isTest = 0 AND +o.voidedAt IS NOT NULL GROUP BY month", a, b),
   ]);
   // Each order's payments in each of the business's months, added up before their tax is worked out.
   const payBy = new Map();
@@ -23036,6 +23078,7 @@ export async function getMoneyInOutByMonth(db, { yearFrom, to }) {
     const t = Math.sign(tax) * Math.min(Math.abs(tax), Math.abs(amt));
     put(r.month, "taxCollected", t); put(r.month, "payments", amt - t); put(r.month, "cardFees", r.feeCents);
   }
+  for (const r of keptFees) put(mo(r.month), "cardFees", r.c);
   for (const r of other) put(r.month, "otherIncome", r.c);
   for (const r of owner) put(r.month, r.kind === "draw" ? "draws" : "contributions", r.c);
   for (const r of exp) put(r.month, Number(r.tax) ? "taxPaid" : Number(r.cap) ? "capital" : "expenses", r.c);
@@ -24693,10 +24736,18 @@ export async function getQuickBooksData(db, { dateFrom, dateTo } = {}) {
       accountId: p.accountId == null ? null : Number(p.accountId), amountCents: Number(p.amountCents) || 0, feeCents: Number(p.feeCents) || 0, kind: p.kind || "payment",
       giftCard: p.giftCardId != null, reference: p.reference || "", customer: p8OrderCustomer_(p, custNames), shop: orgNames.get(p.orgId) || p.orgId,
       net30: !!Number(p.net30), afterSale: !!sold && day > sold, ...(back ? { back } : {}) }; });
-  // Postage: live shipping labels bought in the range (orders not test or void), from the account each was paid from.
+  // The fee Stripe kept on a voided order's payment: the sale and its money are left out, the fee was paid all the same.
+  const { results: keptRows } = await db.prepare(`SELECT p.id, p.orderId, p.receivedAt, p.method, p.accountId, p.feeCents, p.reference
+    FROM order_payments p JOIN orders o ON o.orderId = p.orderId
+    WHERE p.receivedAt >= ? AND p.receivedAt <= ? AND p.voidedAt IS NULL AND p.feeCents > 0 AND +o.isTest = 0 AND +o.voidedAt IS NOT NULL ORDER BY p.receivedAt, p.id`)
+    .bind(range.fromIso, range.toIso).all();
+  const keptFees = (keptRows || []).map(p => ({ id: Number(p.id), orderId: p.orderId, date: businessDay_(p.receivedAt, tz), method: p.method || "other",
+    accountId: p.accountId == null ? null : Number(p.accountId), feeCents: Number(p.feeCents) || 0, reference: p.reference || "" }));
+  // Postage: live shipping labels bought in the range (not test orders'), from the account each was paid from. A label
+  // of an order voided since was paid for all the same, unless the label itself was voided or refunded.
   const { results: labelRows } = await db.prepare(`SELECT l.id, l.orderId, l.purchasedAt, l.accountId, l.amountCents, l.carrier, l.service, l.trackingNumber
     FROM shipping_labels l JOIN orders o ON o.orderId = l.orderId
-    WHERE l.voidedAt IS NULL AND l.purchasedAt >= ? AND l.purchasedAt <= ? AND +o.isTest = 0 AND +o.voidedAt IS NULL ORDER BY l.purchasedAt, l.id`)
+    WHERE l.voidedAt IS NULL AND l.purchasedAt >= ? AND l.purchasedAt <= ? AND +o.isTest = 0 ORDER BY l.purchasedAt, l.id`)
     .bind(range.fromIso, range.toIso).all().catch((e) => { if (/no such (table|column)/i.test(String(e && e.message))) return { results: [] }; throw e; });
   const postage = (labelRows || []).map(l => ({ id: Number(l.id), date: businessDay_(l.purchasedAt, tz), accountId: l.accountId == null ? null : Number(l.accountId),
     amountCents: Number(l.amountCents) || 0, orderId: l.orderId, memo: [l.carrier, l.service, l.trackingNumber].filter(Boolean).join(" ") }));
@@ -24731,7 +24782,7 @@ export async function getQuickBooksData(db, { dateFrom, dateTo } = {}) {
     deposits.push({ id: Number(t.id), date: t.transferDate, accountId, fromAccountId: kind === "stripe_payout" && amount < 0 ? Number(t.toAccountId) : Number(t.fromAccountId),
       amountCents: amount, feeCents, paymentIds: links.map(c => Number(c.paymentId)), kind, note: t.note || "", reference: t.externalRef || "" });
   }
-  return { dateFrom, dateTo, basis, sales, cancellations, payments, expenses, postage, deposits, accounts: app.accounts, categories: app.categories, settings };
+  return { dateFrom, dateTo, basis, sales, cancellations, payments, keptFees, expenses, postage, deposits, accounts: app.accounts, categories: app.categories, settings };
 }
 
 // ---- Supplies stock (migrations/0122) --------------------------------------------------------------------------

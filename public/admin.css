@@ -721,7 +721,7 @@
   tr[hidden], .admin-table-wrap[hidden], .prod-cat-section[hidden], .list-search-empty[hidden]{display:none !important;}
   .list-name-link{background:none; border:0; padding:0; margin:0; font:inherit; font-weight:600; color:inherit; text-align:left; text-decoration:underline; text-underline-offset:2px; cursor:pointer; overflow-wrap:anywhere;}
   .list-name-link:hover{color:var(--accent,#1a1a1a);}
-  @media screen and (max-width:760px){ .list-name-link, .home-board-link{min-height:24px;} .home-board-link{display:inline-flex; align-items:center;} .admin-pass-x{min-width:44px; min-height:44px;} }
+  @media screen and (max-width:760px){ .list-name-link, .home-board-link, .mn-stock-kind{min-height:24px;} .home-board-link{display:inline-flex; align-items:center;} .admin-pass-x{min-width:44px; min-height:44px;} }
   .list-name-link:focus-visible{outline:2px solid var(--accent,#2563eb); outline-offset:2px; border-radius:2px;}
   .cust-tag{display:inline-block; font-size:var(--fs-11, 11px); font-weight:600; line-height:1.4; padding:1px 7px; border-radius:10px; background:#eceff1; color:#455a64; white-space:nowrap; vertical-align:middle;}
   .cust-pager{display:flex; gap:8px; justify-content:flex-end; margin-top:12px;}

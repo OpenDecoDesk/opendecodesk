@@ -17320,6 +17320,7 @@ async function renderProductList(app, orgId, opts){
       <div class="admin-summary">Loading&hellip;</div>
     </div>
   `;
+  const panel = document.getElementById("adminPanel"), left = () => !panel || panel.isConnected === false;   // another page (or a newer list) took its place meanwhile
   try{
     const res = await fetch("/api/orders", {
       method: "POST", headers: {"Content-Type": "application/json"},
@@ -17327,12 +17328,13 @@ async function renderProductList(app, orgId, opts){
     });
     const data = await res.json();
     if(!res.ok || data.status === "error"){
-      document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load products.")}</div>`;
+      if (!left()) panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load products.")}</div>`;
       return;
     }
     window._adminProductRegistry = window._adminProductRegistry || {};
     window._adminProductRegistry[orgId] = data.products;
     await loadProductCategories_();   // the sections and their order (Catalog → Product categories)
+    if (left()) return;
     renderProductListTable(orgId, data.products);
     // Back from saving a product: the list opens where it was left, with that product highlighted.
     const back = window._productListReturn;
@@ -17343,7 +17345,7 @@ async function renderProductList(app, orgId, opts){
       flashRows_([`tr[data-product-row="${attrSel_(back.productId)}"]`]);
     }
   }catch(e){
-    document.getElementById("adminPanel").innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
+    if (!left()) panel.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
   }
 }
 

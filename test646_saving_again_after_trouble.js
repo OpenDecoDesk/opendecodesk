@@ -70,6 +70,8 @@ const DANA = "sess_" + "d".repeat(48);
   o = await load(a2);
   const twin = adding(a2, { seen: o, saveId: newId() }), both = await Promise.all([me(twin), dana(twin)]);
   ok("the same save arriving twice at once: one line", both.every(x => x.status === 200) && await count(a2) === p3s + 1 && entries(a2, "order.edited").length === 1);
+  const a2now = await load(a2);
+  ok("…and both answers have its new total", both.filter(x => x.body.savedBefore).length === 1 && both.every(x => x.body.total === a2now.total && x.body.priceDiff === both[0].body.priceDiff && x.body.priceDiff > 0));
   const [a4] = await S.placed(1, 3); o = await load(a4);
   await me({ action: "addPayment", orderId: a4, amount: 40, method: "cash", requestId: "pay-a4" });
   const offTwin = { action: "editOrder", org: "club", orderId: a4, removals: [{ itemId: o.items[0].sheetRow, refundAmount: 4, refundMethod: "cash" }], updates: [], additions: [], seen: o, saveId: newId() };
@@ -213,6 +215,42 @@ const DANA = "sess_" + "d".repeat(48);
   S.d1._raw.exec(`UPDATE audit_log SET detail = json_remove(detail, '$.payment', '$.priceDiff') WHERE orderId = '${pay}' AND action = 'order.edited'`);
   r2 = await me(payBody);
   ok("cut off while asking: not known, and said so rather than made up", r2.status === 200 && r2.body.paymentUnknown === true && !r2.body.paymentProblem && r2.trips <= BUDGET);
+  // Cut off once the lines are in: nothing is called saved before the tax, the large order discount and the total are worked out.
+  const four = async () => { const [x] = await S.placed(1, 4); await me({ action: "addPayment", orderId: x, amount: (await load(x)).total, method: "cash", requestId: "four-" + x }); return x; };
+  const big = async (x, more) => { const seen = await load(x), at = (p) => seen.items.find(i => i.productId === p); return edit(x, seen, newId(), { removals: [{ itemId: at("p3").sheetRow, refundAmount: 10, refundMethod: "cash" }], updates: [line(at("p1"), { qty: 12 })], additions: [{ productId: "p0", size: "M", qty: 1 }], requestPayment: true, ...more }); };
+  const noTax = (run) => broken("UPDATE OF taxCents ON order_items", run), clean = await four(), cleanSaid = await me(await big(clean)), want = (await load(clean)).total, discount = (await load(clean)).largeOrderDiscount;
+  const c1 = await four(), had1 = await load(c1), cut1 = await big(c1);
+  failed = await noTax(() => me(cut1)); r2 = await noTax(() => me(cut1));
+  ok("cut off before the tax: an error, and another try that can't work it out either doesn't say saved", had1.largeOrderDiscount > 0 && failed.status >= 500 && r2.status === 503 && !r2.body.savedBefore && /Save again/.test(r2.body.message));
+  r2 = await me(cut1); let c1now = await load(c1);
+  ok("…the next one finishes it first: the same total, discount and price difference as an edit nothing stopped", r2.status === 200 && r2.body.savedBefore === true && r2.body.total === want && c1now.total === want && c1now.largeOrderDiscount === discount
+    && r2.body.priceDiff === cleanSaid.body.priceDiff && r2.body.paymentUnknown === true && r2.trips <= BUDGET && c1now.items.length === had1.items.length + 1);
+  const c2 = await four(), cut2 = await big(c2);
+  await noTax(() => me(cut2)); r2 = await me({ ...cut2, additions: [] });
+  ok("…also when something else is sent, which is refused", refused(r2) && r2.body.earlier === true && (await load(c2)).total === want);
+  const c3 = await four(), seen3 = await load(c3), cut3 = await big(c3, { updates: [], additions: [] });
+  await broken("UPDATE OF subtotalCents ON orders", () => me(cut3)); r2 = await me(cut3);
+  ok("only a line taken off, so nothing was owed: nothing is said about a payment", r2.status === 200 && r2.body.savedBefore === true && r2.body.priceDiff < 0 && !r2.body.paymentUnknown && !r2.body.paymentProblem && (await load(c3)).total < seen3.total);
+  // Most of the money went back with the line, then the rest failed: "Save mine anyway" doesn't ask for that refund again.
+  const c4 = await four(), seen4 = await load(c4), nearly = Math.floor(seen4.total * 0.75), cut4 = await big(c4);
+  cut4.removals[0].refundAmount = nearly;
+  await broken("INSERT ON order_items", () => me(cut4)); r2 = await me(cut4);
+  const c4said = await me({ ...cut4, seen: { ...cut4.seen, past: r2.body.past } });
+  ok("a big refund that went through before the rest failed isn't asked for twice", refused(r2) && c4said.status === 200 && !c4said.body.savedBefore && (await load(c4)).total === want && Math.abs((await load(c4)).netReceived - (seen4.netReceived - nearly)) < 0.005 && c4said.trips <= BUDGET);
+  // Someone typed a discount before the edit was finished: theirs stays, and the total follows from it.
+  const c5 = await four(), cut5 = await big(c5);
+  await broken("UPDATE OF largeOrderCents ON orders", () => me(cut5)); await me({ action: "setDiscount", orderId: c5, amount: 25, note: "Agreed" });
+  r2 = await me(cut5); const c5now = await load(c5);
+  const fresh = await four(); await me(await big(fresh)); await me({ action: "setDiscount", orderId: fresh, amount: 25, note: "Agreed" });
+  ok("a discount typed by someone else before the edit is saved again stays, and the total is right", r2.status === 200 && r2.body.savedBefore === true && c5now.discountAmount === 25 && c5now.total === (await load(fresh)).total && r2.body.total === c5now.total);
+  // Voided since: left as it is.
+  const c6 = await four(), cut6 = await big(c6);
+  await noTax(() => me(cut6)); S.d1._raw.exec(`UPDATE orders SET voidedAt = '2026-12-10' WHERE orderId = '${c6}'`);
+  const voided = JSON.stringify(S.d1.q("SELECT totalCents, discountCents FROM orders WHERE orderId = ?", c6)); await me(cut6);
+  ok("an order voided since isn't worked out again", JSON.stringify(S.d1.q("SELECT totalCents, discountCents FROM orders WHERE orderId = ?", c6)) === voided);
+  // The same save twice at once, with a payment asked for: the link's outcome stays in the entry.
+  const c7 = await four(), twice = await big(c7), pair = await Promise.all([me(twice), me(twice)]);
+  ok("the same save twice at once: what became of the payment request is kept", pair.every(x => x.status === 200 && x.body.total === want) && entries(c7, "order.edited").length === 1 && entries(c7, "order.edited")[0].payment?.sent === true && !entries(c7, "order.edited")[0].paymentUnknown);
   o = await load(id);
   await me({ action: "setShippingPaidAmount", org: "club", orderId: id, amount: 5.005 });
   const half = ship(id, { shippingCost: 8.005 }); await me(half);
@@ -469,7 +507,9 @@ const DANA = "sess_" + "d".repeat(48);
   clear();
 
   // The product form's blank links.
-  const form = async () => { w._adminProductRegistry = {}; w.location.hash = "#catalog/orgs/club/products/p0/edit"; await wait(50); await w.renderEditProductForm(d.getElementById("app"), "club", "p0"); await until(() => d.querySelector('.bl-blank[data-ps="M"]')); };
+  // Opened by its address only, as the page does it: called for as well, two loads overlap and the later one replaces the form.
+  const FORM = "#catalog/orgs/club/products/p0/edit", blankM = () => d.querySelector('.bl-blank[data-ps="M"]');
+  const form = async () => { const old = blankM(); w._adminProductRegistry = {}; w.location.hash = FORM; await until(() => blankM() && blankM() !== old && w.location.hash === FORM, 5000); await wait(30); };
   const pick = async (id) => { const s = d.querySelector('.bl-blank[data-ps="M"]'); s.value = String(id); s.dispatchEvent(new w.Event("change", { bubbles: true })); await wait(20); };
   await form(); await dana(link(504)); await wait(); await pick(506);
   w.submitProductForm("club", true); await until(asked);
@@ -485,6 +525,18 @@ const DANA = "sess_" + "d".repeat(48);
   const said = d.getElementById("prodFormError").textContent, edits = () => S.d1.q("SELECT COUNT(*) n FROM audit_log WHERE action = 'product.updated'")[0].n, had = edits();
   await w.submitProductForm("club", true); await wait(80);
   ok("the form's own save with its answer lost: Save again, and it's done", /Couldn't reach/.test(said) && !asked() && edits() === had && S.d1.q("SELECT name FROM products WHERE productId = 'p0'")[0].name === "Renamed once");
+
+  // The product list answering after another page took its place: that page is left alone, whatever the answer is.
+  for (const [what, how] of [["an error", "refuse"], ["no answer", "lose"], ["the list", ""]]) {
+    clear(); net.slow = { listProducts: 200 }; if (how) net[how] = "listProducts";
+    const app = d.getElementById("app");
+    const late = w.renderProductList(app, "club").then(() => "done", e => String(e));
+    await wait(50); app.innerHTML = '<p id="elsewhere">Another page</p>';
+    ok(`a product list that answers late (${what}) leaves the next page alone`, await late === "done" && app.innerHTML === '<p id="elsewhere">Another page</p>');
+  }
+  net.slow = { listProducts: 250 }; w.location.hash = "#home"; await wait(50); await form();
+  ok("a form whose product list is slow opens once, and stays", !!blankM() && (await wait(400), !!blankM() && !!d.getElementById("prodFormName")));
+  net.slow = {};
   w.close();
   process.exit();
 })().catch(e => { console.error(e); process.exit(1); });

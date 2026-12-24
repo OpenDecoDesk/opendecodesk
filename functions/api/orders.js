@@ -66,7 +66,7 @@ import {
   getTerms, buildTermsSettings, setTerms, setOrderTerms, acceptOrderPo, getUnpaidPoReport, net30Cleared,
   net30HoldReady, newNet30ConfirmToken, clearNet30ConfirmLink, checkNet30ConfirmToken, confirmNet30Hold, refuseNet30Hold, NET30_CONFIRM_TTL_DAYS,
   checkInGarments, listGarmentCheckins, undoGarmentCheckin, OWN_GARMENTS_WAIVER_MAX, OWN_GARMENTS_OFF_MESSAGE, GARMENT_CONDITIONS,
-  getShipFromAddress, setShipFromAddress, carrierSettings, carrierShippingProblem, orderChangedSince, saveStamp, findSave, findBulkSaves, auditOnceStmt, auditOnceTaken, auditSaveDoneStmt, auditSaveStopped, auditSaveDetail, auditSaveDone, productChangedSince, blankLinksChangedSince, deleteSettingRaw, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, dayStamp_, setOrdersCompleted, getShippedAwaitingDelivery,
+  getShipFromAddress, setShipFromAddress, carrierSettings, carrierShippingProblem, orderChangedSince, saveStamp, findSave, findBulkSaves, auditOnceStmt, auditOnceTaken, auditSaveDoneStmt, lastSaveEntry, orderLargeNow, warmPriceLookups, insertAuditLogsStmt, settleOrderEdit, finishOrderEdit, auditSaveDetail, auditSaveDone, productChangedSince, blankLinksChangedSince, deleteSettingRaw, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, dayStamp_, setOrdersCompleted, getShippedAwaitingDelivery,
   getBoxPresets, setBoxPresets,
   addShippingPaidAmount, setShippingPaidAmount,
   getAllInventory, createInventoryItem, updateInventoryItem, deleteInventoryItem,
@@ -1710,21 +1710,22 @@ async function handleOrdersPost_(context, listBefore = null) {
   // [{ itemId, name, reason, refund, method }]; method when the refund goes into the ledger too, with recordLineRefund_'s
   // key and check. One that doesn't go in (recorded already, or another refund took the money first) undoes the batch
   // and this is false: the caller then goes line by line.
-  const takeOffLines_ = async (order, lines, record) => {
-    const methods = [...new Set(lines.map(l => l.method).filter(Boolean))], accounts = await Promise.all(methods.map(m => accountIdForMethod(env.DB, m)));
+  const refundAccounts_ = async (methods) => new Map(await Promise.all([...new Set(methods.filter(Boolean))].map(async m => [m, await accountIdForMethod(env.DB, m)])));
+  const takeOffLines_ = async (order, lines, record, accounts) => {
+    if (!accounts) accounts = await refundAccounts_(lines.map(l => l.method));
     const reasons = new Map(), after = new Map();
     for (const l of lines) {
       if (!reasons.has(l.itemId)) { reasons.set(l.itemId, l.reason); after.set(l.itemId, []); }
       const collect = after.get(l.itemId);
       if (l.method) await addOrderPayment(env.DB, order.orderId, -l.refund, ("Refund — " + (l.name || "cancelled item")).slice(0, 500), "",
-        { method: l.method, kind: "refund", requestKey: "lineRefund:" + l.itemId, withinKept: true, accountId: accounts[methods.indexOf(l.method)], collect, noGiftCard: Array.isArray(order.items) && !order.items.some(i => i.productId === "__giftcard__") });
+        { method: l.method, kind: "refund", requestKey: "lineRefund:" + l.itemId, withinKept: true, accountId: accounts.get(l.method), collect, noGiftCard: Array.isArray(order.items) && !order.items.some(i => i.productId === "__giftcard__") });
       if (l.refund > 0) await setLineItemRefund(env.DB, l.itemId, l.refund, null, { orderId: order.orderId, collect });
     }
-    if (record) [...after.values()].pop().push(record);   // the edit's audit entry, written with them or not at all
-    if (!(await cancelLinesWithReason(env.DB, [...reasons.keys()], reasons, null, after))) return false;
-    auditEach_(lines.filter(l => l.method).map(l => ({ orgId: order.orgId, orderId: order.orderId, action: "payment.refunded",
-      detail: { amount: l.refund, method: l.method, reference: "", note: "Refund — " + l.name, shipping: 0, itemId: l.itemId } })));
-    return true;
+    // The audit entries, the edit's own first: written with them or not at all.
+    const refunds = lines.filter(l => l.method).map(l => ({ orgId: order.orgId, orderId: order.orderId, action: "payment.refunded",
+      detail: { amount: l.refund, method: l.method, reference: "", note: "Refund — " + l.name, shipping: 0, itemId: l.itemId } }));
+    [...after.values()].pop().push(...(record ? [record] : []), ...(refunds.length ? [insertAuditLogsStmt(env.DB, refunds.map(auditEntry))] : []));
+    return !!(await cancelLinesWithReason(env.DB, [...reasons.keys()], reasons, null, after));
   };
   // A refund the order no longer holds the money for, because another refund was recorded first (two admins, or two
   // tabs, saving at once).
@@ -6621,7 +6622,6 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Customer-supplied garments (phase 7): marking a line as the customer's own (customerOwned true) needs the feature on;
     // unmarking one (false) always works. Left out, a changed line keeps what it was.
     if (updates.concat(additions).some(x => x.customerOwned === true) && !ownGarmentsOn_()) return ownGarmentsLineOff_();
-    { const locked = await periodGuard(body); if (locked) return locked; }
 
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
@@ -6629,7 +6629,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Whether this very save went through before (its answer was lost) is always asked, whatever the order looks like now:
     // someone may have put it back since.
     const save = await saveOf_({ removals, updates, additions });
-    const [own, order] = await Promise.all([findSave(env.DB, save && save.id, { orderId }), getOrderById(env.DB, orderId)]);
+    const [locked, own, order] = await Promise.all([periodGuard(body), findSave(env.DB, save && save.id, { orderId }), getOrderById(env.DB, orderId)]);
+    if (locked) return locked;
     if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const orgId = order.orgId;
     // Every line removed or changed must be one of this order's (the closed-month check and the totals are this order's).
@@ -6638,21 +6639,45 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "An item in this edit isn't on this order. Reload the order and try again." }, 400);
     // The same edit again (its first answer was lost): it went through, so nothing is written, added or refunded twice, and
     // the answer says what became of the payment request then.
-    const askedToPay_ = (d) => !d.paymentRequested ? "" : d.payment ? d.payment.sent ? "The customer was emailed the payment link." : d.payment.link ? "A payment link was made, but its email couldn't be sent." : "The customer wasn't asked to pay: " + d.payment.problem + "."
-      : d.priceDiff !== undefined ? "" : "It isn't known whether the customer was asked to pay: check before asking again.";
-    const savedBefore_ = async (d) => {
-      let now = order;
-      if (d.priceDiff === undefined) { await recalcOrderTotals(env.DB, orderId); now = await getOrderById(env.DB, orderId) || order; }   // it was cut off before its totals
-      const pay = d.payment || {}, asked = !!body.requestPayment, unknown = !!d.paymentRequested && !d.payment && d.priceDiff === undefined;
+    const askedToPay_ = (d) => d.payment ? d.payment.sent ? "The customer was emailed the payment link." : d.payment.link ? "A payment link was made, but its email couldn't be sent." : "The customer wasn't asked to pay: " + d.payment.problem + "."
+      : d.paymentUnknown ? "It isn't known whether the customer was asked to pay: check before asking again." : "";
+    // `own`: that save. What it had left to work out when it was cut off (its tax, discount and totals) is done first: only then
+    // is it answered as saved. Something else sent now is not written over it: what is in both would be done twice.
+    const ownSave_ = async (own, waited = false) => {
+      let d = own.detail, now = order;
+      if (!order.voidedAt && (d.save.todo || d.priceDiff === undefined || waited)) {
+        try {
+          if (d.save.todo || d.priceDiff === undefined) { now = await finishOrderEdit(env.DB, orderId, own); d = now.detail; }
+          else now = await recalcOrderTotals(env.DB, orderId);   // `order` was read before that save's lines
+        }
+        catch (e) {
+          console.error("editOrder: a save that was cut off couldn't be finished:", orderId, e);
+          return jsonResponse({ status: "error", message: "Your changes to the items were saved, but the order's tax and total couldn't be worked out. Press Save again in a minute." }, 503);
+        }
+      }
+      if (own.what !== save.what) return earlierSave_("order", { changed: ["items"], at: own.at }, { mine: false, more: askedToPay_(d) });
+      const pay = d.payment || {}, unasked = !!body.requestPayment && !d.paymentRequested && d.priceDiff > 0;
       return jsonResponse({ status: "ok", orderId, savedBefore: true, ...(can_("orders.payments", "read") ? { subtotal: now.subtotal, total: now.total, priceDiff: Number(d.priceDiff) || 0 } : {}), addedIds: [], blanksAgain: d.blanksAgain || [], reopened: !!d.reopened, paymentUrl: null, emailSent: !!pay.sent,
-        ...(unknown ? { paymentUnknown: true } : asked && !d.paymentRequested ? { paymentProblem: "these changes were saved before, without a payment request" } : pay.problem ? { paymentProblem: pay.problem } : {}) });
+        ...(d.paymentUnknown ? { paymentUnknown: true } : unasked ? { paymentProblem: "these changes were saved before, without a payment request" } : pay.problem ? { paymentProblem: pay.problem } : {}) });
     };
-    // `d`: that save. Something else sent now is not written over it: what is in both would be done twice.
-    const ownSave_ = (d) => d.what === save.what ? savedBefore_(d.detail) : earlierSave_("order", { changed: ["items"], at: d.at }, { mine: false, more: askedToPay_(d.detail) });
-    if (own) return ownSave_(own);
+    // That save may be at work still (its request came twice, or its answer was lost): it is waited for a little.
+    const waitForSave_ = async (found, tries) => {
+      for (let i = 0; i < tries && (!found || found.detail.save.todo); i++) {
+        await new Promise(next => setTimeout(next, 500));
+        found = await findSave(env.DB, save.id, { orderId });
+      }
+      return found;
+    };
+    if (own) {
+      const working = !!own.detail.save.todo && Date.now() - Date.parse(own.at) < 60000;
+      return ownSave_(working ? await waitForSave_(own, 3) : own, working);
+    }
     {
       const clash = clashOf_("order", body.seen ? await orderChangedSince(env.DB, order, body.seen, ["items"], {}, { save, saved: null }) : null);
-      if (clash) return clash.reply;
+      if (clash) {   // what changed may be this very save, sent twice, that went in between the two reads above
+        const twin = await findSave(env.DB, save && save.id, { orderId });
+        return twin ? ownSave_(await waitForSave_(twin, 3), true) : clash.reply;
+      }
     }
     // A line someone else took off meanwhile can't be changed any more. (Taking it off again is let through and does nothing.)
     const goneLine = updates.map(x => (order.items || []).find(i => Number(i.sheetRow) === Number(x.itemId))).find(i => i && i.cancelDate);
@@ -6668,7 +6693,12 @@ async function handleOrdersPost_(context, listBefore = null) {
       r.refundMethod = m;
     }
     const ledgerRefund = (r) => Number(r.refundAmount) > 0 && !!r.refundMethod && r.refundMethod !== "card";
-    const ledgerCents = removals.filter(ledgerRefund).reduce((sum, r) => sum + Math.round(Number(r.refundAmount) * 100), 0);
+    // A line that is off already, with its refund on file (a save that was cut off did that part): nothing is left to do for it.
+    const refundOnFile = new Set((order.payments || []).map(p => p.refundOfLine).filter(Boolean));
+    const isOff = (r) => { const line = (order.items || []).find(i => Number(i.sheetRow) === Number(r.itemId));
+      return !!line && !!line.cancelDate && (!(Number(r.refundAmount) > 0) || (ledgerRefund(r) ? refundOnFile.has(Number(r.itemId)) : Number(line.refundAmount) === Number(r.refundAmount))); };
+    const off = removals.filter(r => !isOff(r));
+    const ledgerCents = off.filter(ledgerRefund).reduce((sum, r) => sum + Math.round(Number(r.refundAmount) * 100), 0);
     if (ledgerCents > Math.round(order.netReceived * 100))
       return jsonResponse({ status: "error", message: `Refunds can't be more than the $${order.netReceived.toFixed(2)} kept on this order.` }, 400);
     let keptForRefunds = order.netReceived;
@@ -6693,8 +6723,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const removedIds = new Set(removals.map(r => Number(r.itemId)));
     const updateById = new Map(updates.map(u => [Number(u.itemId), u]));
     const cart = updates.concat(additions);
-    const { results: named } = await env.DB.prepare("SELECT productId, name, type FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?))")
-      .bind(orgId, JSON.stringify([...new Set(cart.map(x => String(x.productId || "")))])).all();
+    const [{ results: named }, refundAccounts] = await Promise.all([env.DB.prepare("SELECT productId, name, type FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?))")
+      .bind(orgId, JSON.stringify([...new Set(cart.map(x => String(x.productId || "")))])).all(),
+      refundAccounts_(off.filter(ledgerRefund).map(r => r.refundMethod)), cart.length ? warmPriceLookups(env.DB, orgId, lookups, { choices: cart.some(x => x.config) }) : null]);
     const productNamed = new Map(named.map(p => [p.productId, p]));
     const editBreakQty = orderBreakQty_([
       ...(order.items || []).filter(i => !i.cancelDate && !removedIds.has(Number(i.sheetRow)))
@@ -6766,20 +6797,25 @@ async function handleOrdersPost_(context, listBefore = null) {
     // The edit's audit entry goes in with the first thing written, so an edit that can't have one, or that was saved already,
     // writes nothing. `done` once all of its lines are in, in the same batch as the last of them; `open` until then.
     const saveKey = { ...(save || { id: crypto.randomUUID(), what: "" }), by: crypto.randomUUID() };
-    const detail = { removals: removals.length, updates: updates.length, additions: additions.length, paymentRequested: !!body.requestPayment, save: { ...saveKey, done: true } };
-    const entry_ = (all) => auditOnceStmt(env.DB, auditEntry({ orgId, orderId, action: "order.edited", detail: all ? detail : { ...detail, save: { ...saveKey, open: true } } }), save && save.id), linesToo = updateWrites.length + additionWrites.length > 0;
+    const detail = { removals: off.length, updates: updates.length, additions: additions.length, paymentRequested: !!body.requestPayment, save: { ...saveKey, done: true } };
+    // todo: what is left to work out once the lines are in, for whoever comes next should this be cut off (db.js finishOrderEdit).
+    const todo = { total: originalTotal, last: Math.max(0, ...lineIds), lines: updates.map(u => Number(u.itemId)), off: off.map(r => Number(r.itemId)) };
+    const entry_ = (all, was) => auditOnceStmt(env.DB, auditEntry({ orgId, orderId, action: "order.edited", detail: { ...detail, save: { ...saveKey, ...(all ? { done: true } : { open: true }), todo: { ...todo, ...(was && was.length ? { was } : {}) } } } }), save && save.id);
+    const linesToo = updateWrites.length + additionWrites.length > 0;
+    let settled;
+    const large = Number(order.largeOrderDiscount) > 0;
     let open = false, recorded = false;
     const reasonOf = (r) => String(r.reason || "Admin edit").slice(0, 200);
     const lineName = (id) => { const line = (order.items || []).find(i => Number(i.sheetRow) === id); return line ? line.name : ""; };
     try {
-      if (!removals.length || await takeOffLines_(order, removals.map(r => ({ itemId: Number(r.itemId), name: lineName(Number(r.itemId)), reason: reasonOf(r),
-        refund: Number(r.refundAmount) || 0, method: ledgerRefund(r) ? r.refundMethod : "" })), entry_(!linesToo))) {
-        open = removals.length > 0 && linesToo;
-        recorded = removals.length > 0 && !linesToo;
+      if (!off.length || await takeOffLines_(order, off.map(r => ({ itemId: Number(r.itemId), name: lineName(Number(r.itemId)), reason: reasonOf(r),
+        refund: Number(r.refundAmount) || 0, method: ledgerRefund(r) ? r.refundMethod : "" })), entry_(!linesToo), refundAccounts)) {
+        open = off.length > 0 && linesToo;
+        recorded = off.length > 0 && !linesToo;
       } else {   // one at a time, stopping at the refund that can't be recorded
         await entry_(false).run();
         open = true;
-        for (const removal of removals) {
+        for (const removal of off) {
           const itemId = Number(removal.itemId);
           await cancelLineItemWithReason(env.DB, itemId, reasonOf(removal));
           const refund = Number(removal.refundAmount);
@@ -6791,40 +6827,27 @@ async function handleOrdersPost_(context, listBefore = null) {
           if (refund > 0) await setLineItemRefund(env.DB, itemId, refund);
         }
       }
-      const record = open ? auditSaveDoneStmt(env.DB, orderId, saveKey.id) : entry_(true);
-      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false, blanksAgain, done: saved, record });
-      if (!recorded && !saved.recorded) await record.run();   // no lines to write with it
+      const record = (was) => open ? auditSaveDoneStmt(env.DB, orderId, saveKey.id, was) : entry_(true, was);
+      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false, blanksAgain, done: saved, record,
+        meanwhile: () => orderLargeNow(env.DB, orderId, { large, lookups }) });
+      if (!recorded && !saved.recorded) await record().run();   // no lines to write with it
+      settled = await settleOrderEdit(env.DB, orderId, orgId, linesToo ? updateWrites.map(([id]) => id).concat(addedIds) : [], { blanks: !!saved.blanks, large, lookups, ready: saved.ready });
     } catch (e) {
-      const error = String((e && e.message) || e).slice(0, 200), stopped = await auditSaveStopped(env.DB, orderId, saveKey.id, saveKey.by, error).catch(() => false);
+      const entry = await lastSaveEntry(env.DB, orderId, saveKey.id).catch(() => null), mine = !!entry && entry.detail.save.by === saveKey.by;
       // Another save of the same window is being written, or was meanwhile: this one wrote nothing. That one is waited for a little.
-      if (!stopped && auditOnceTaken(e)) {
-        for (let i = 0; i < 6; i++) {
-          const other = await findSave(env.DB, save.id, { orderId });
-          if (other) return ownSave_(other);
-          await new Promise(next => setTimeout(next, 300));
-        }
+      if (!mine && auditOnceTaken(e)) {
+        const other = await waitForSave_(null, 6);
+        if (other) return ownSave_(other, true);
         return jsonResponse({ status: "error", message: "Your last save of this order is still being worked on, so nothing was saved this time. Wait a minute, then save again." }, 409);
       }
-      const mine = stopped ? null : await findSave(env.DB, saveKey.id, { orderId }).catch(() => null);
-      if (stopped || (mine && mine.detail.save.by === saveKey.by)) {
-        await recalcOrderTotals(env.DB, orderId).catch((e2) => console.error("editOrder: totals not recalculated for", orderId, e2));
-        if (!stopped) audit({ orgId, orderId, action: "order.edited", detail: { removals: removals.length, updates: updates.length, additions: additions.length, incomplete: true, error } });
-      }
+      if (mine) try { await finishOrderEdit(env.DB, orderId, entry, String((e && e.message) || e)); }   // what was written stands, with the totals that go with it
+      catch (e2) { console.error("editOrder: totals not recalculated for", orderId, e2); }
       // A refund refused because another one took the money first (recordLineRefund_): its own answer, not a crash.
       if (e && e.reply) return e.reply;
       throw e;
     }
 
-    // The large order discount follows the edit (migrations/0132): an order that had one gets it worked out again from
-    // its lines as they are now — the whole of their surcharge while its blanks still reach every vendor's free
-    // shipping, none once they don't. Codes on the order then come off what is left.
-    if (Number(order.largeOrderDiscount) > 0) {
-      try { await setOrderLargeDiscount(env.DB, orderId, await orderLargeOrderCentsNow(env.DB, orderId, lookups), { totals: false }); }
-      catch (e) { console.error("editOrder: large order discount not worked out again for", orderId, e); }
-    }
-
-    // Recalculate order totals
-    const { subtotal, total } = await recalcOrderTotals(env.DB, orderId);
+    const { subtotal, total, whole } = settled;
     const priceDiff = Math.round((total - originalTotal) * 100) / 100;
 
     // Optionally create Stripe payment link + email for extra amount owed. paymentProblem: why the customer wasn't asked; the
@@ -6868,7 +6891,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       payment = paymentProblem ? { problem: paymentProblem.slice(0, 300) } : emailSent ? { sent: true } : { link: true };
     }
     // The rest of the entry, before the answer: should that get lost, a second try is told what happened.
-    await auditSaveDetail(env.DB, orderId, saveKey.id, { ...detail, priceDiff, ...(payment ? { payment } : {}), ...(blanksAgain.length ? { blanksAgain } : {}), ...(saved.reopened ? { reopened: true } : {}) })
+    await auditSaveDetail(env.DB, orderId, saveKey.id, { ...detail, ...(whole ? {} : { save: { ...detail.save, todo } }), priceDiff, ...(payment ? { payment } : {}), ...(blanksAgain.length ? { blanksAgain } : {}), ...(saved.reopened ? { reopened: true } : {}) })
       .catch((e) => console.error("AUDIT WRITE FAILED:", "order.edited", orderId, e));
 
     // The order's new amounts only for a role with orders.payments Read, as on the Orders page.

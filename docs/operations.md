@@ -780,7 +780,9 @@ If the answer to a Save is lost on the way ("Couldn't reach the server"), press 
 its own, so a save that did go through isn't made twice, and Edit items says whether the customer was asked to pay. If you
 changed something in between, you're told that the first save went through; for Edit items you then open the order as it is
 now and make the rest of your changes there; that is so even when someone has put the order back since. If your last save of the
-items is still being written, you're asked to wait a minute. Another person adding the same item is never taken for that: they are asked.
+items is still being written, you're asked to wait a minute. Another person adding the same item is never taken for that: they are asked. If a save of the items was cut off once its lines were in, the order's
+tax, discount and total are worked out first and only then are you told it was saved. If nobody presses Save
+again, the order can keep its old total until it is next edited.
 A window that couldn't be saved comes back with what you typed; if you have another one open by then, a message says so and
 it comes back once you close that one. Changes to another part, such as a payment coming in or a step
 being marked, never ask. A window opened while the order's last save is still on its way waits for it, up to six seconds,

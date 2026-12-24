@@ -397,6 +397,13 @@ export function createRunner({ dryRun = false, exec, print = () => {}, wrangler 
 }
 
 export function realExec(file, args, { stream }) {
+  // Windows can't start "npx" without a shell (it's npx.cmd), and a shell would read the arguments as commands: there the
+  // wrangler of this folder is run by this same Node.
+  if (process.platform === "win32" && file === "npx" && args[0] === "wrangler") {
+    const own = fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url));
+    if (!fs.existsSync(own)) return { status: 127, stdout: "", stderr: "wrangler isn't in this folder yet: run npm ci first." };
+    file = process.execPath; args = [own, ...args.slice(1)];
+  }
   const r = spawnSync(file, args, { encoding: "utf8", shell: false, stdio: ["ignore", stream ? "inherit" : "pipe", stream ? "inherit" : "pipe"],
     env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
   if (r.error) return { status: 127, stdout: "", stderr: String(r.error.message || r.error) };

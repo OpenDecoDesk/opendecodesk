@@ -131,7 +131,7 @@ export async function runUpdateCheck(env, { now = Date.now(), fetchImpl = (typeo
       // The API first: with the one-click update's token (selfUpdate.js) when there is one, which has its own,
       // larger limit; nothing else goes with it.
       const token = String((env && env.GITHUB_UPDATE_TOKEN) || "").trim();
-      let list = null, apiError = "";
+      let list = null, apiError = "", known = null;
       try {
         const res = await ask(RELEASES_URL, "application/vnd.github+json", token);
         if (!res || !res.ok) throw new Error("GitHub answered " + (res ? res.status : "nothing"));
@@ -146,8 +146,10 @@ export async function runUpdateCheck(env, { now = Date.now(), fetchImpl = (typeo
         const xml = await Promise.race([res.text(), late]);
         if (!/<feed[\s>]/.test(String(xml))) throw new Error(apiError + "; the releases feed wasn't a feed");
         list = releasesFromFeed(xml);
+        known = last && last.latest;   // the feed has the last few releases of every kind: a newer one already known still counts
       }
       latest = newestWebRelease(list);
+      if (known && compareWebVersions(known.version, latest && latest.version) > 0) latest = known;
     } catch (e) { error = String((e && e.message) || e).slice(0, 200); }
     finally { if (timer) clearTimeout(timer); }
     if (error) {

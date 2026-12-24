@@ -8,7 +8,7 @@
  *
  * setupStatus(env, settings) is pure: `env` is the Worker's environment, `settings` is what the
  * caller read from the database ({ business, salesTax, locale, …, migrations: the database updates it hasn't
- * had, from migrationCheck.js; customDesign: whether a shown product takes the customer's own design }). Each item is
+ * had, from migrationCheck.js; carrier: orders.js carrierView_; customDesign: whether a shown product takes the customer's own design }). Each item is
  *   { key, label, ready, level, affects, note }
  *     level:   "required" (the site doesn't work without it), "recommended" (something visible is
  *              missing), or "optional" (a service you may not want)
@@ -25,7 +25,7 @@ const MIN_AGENT_TOKEN = 32;
 
 export function setupStatus(env, settings) {
   env = env || {};
-  const { business = {}, salesTax = {}, locale = {}, payments = null, mailbox = null, migrations = null, customDesign = false } = settings || {};
+  const { business = {}, salesTax = {}, locale = {}, payments = null, mailbox = null, migrations = null, customDesign = false, carrier = null } = settings || {};
   const items = [];
   const add = (key, label, level, ready, affects, note) => items.push({ key, label, level, ready: !!ready, affects, note: note || "" });
   // The database: bound, and (when the caller could tell — migrationCheck.js) with every migration this code needs.
@@ -100,7 +100,9 @@ export function setupStatus(env, settings) {
     sk && wh ? "" : sk ? "The key is set but STRIPE_WEBHOOK_SECRET is not: cards can be charged, but the payments are not recorded on their orders." : wh ? "STRIPE_WEBHOOK_SECRET is set but STRIPE_SECRET_KEY is not." : "");
 
   add("shippo", "Carrier shipping (Shippo)", "optional", set(env.SHIPPO_API_KEY),
-    "Shipping rates at checkout, buying labels, and the daily tracking check. Without it, shops offer pickup and flat-fee delivery only.");
+    "Shipping rates at checkout, buying labels, and the daily tracking check. Without it, shops offer pickup and flat-fee delivery only.",
+    [carrier && carrier.carrierProblem === "refused" ? "Shippo refused the saved key, so customers aren't offered Shipping." : carrier && carrier.carrierProblem === "zip" ? "The ship-from address has no ZIP, so customers aren't offered Shipping." : "",
+      carrier && (carrier.shippingOnlyShops || []).length ? "Shipping is the only delivery option of " + carrier.shippingOnlyShops.join(", ") + ", so customers can't order there. Add local pickup or a custom option to it." : ""].filter(Boolean).join(" "));
 
   const tsSecret = set(env.TURNSTILE_SECRET_KEY), tsSite = set(env.TURNSTILE_SITE_KEY);
   add("turnstile", "Bot check on orders (Turnstile)", "optional", tsSecret && tsSite,

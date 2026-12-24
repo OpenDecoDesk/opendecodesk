@@ -93,6 +93,9 @@ global.orderMonth = async () => "";
 global.itemOrderMonth = async () => "";
 global.paymentMonth = async () => "";
 
+global.carrierSettings = async () => ({});
+global.carrierShippingProblem = async () => "";
+
 // ---- email.js mocks ----
 global.sendOrderReceivedEmail = async () => true;
 global.sendOrderNotificationEmail = async () => {};

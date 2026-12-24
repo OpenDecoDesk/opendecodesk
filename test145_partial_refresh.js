@@ -195,7 +195,7 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   const body = (name) => { const i = adminJs.indexOf("function " + name + "("); const j = adminJs.indexOf("\nfunction ", i + 10), k = adminJs.indexOf("\nasync function ", i + 10); return adminJs.slice(i, Math.min(j < 0 ? 1e9 : j, k < 0 ? 1e9 : k)); };
   const patches = ["blankShippedFlow_", "completeOrders", "bulkSetFulfillmentStage", "bulkCancelLineItems", "bulkAddTracking", "bulkSetDueDate", "cancelLineItem",
     "setLineItemRefund", "showRushFeeModal_", "deleteTransaction", "shipOrder", "markOrderPaidOnce_", "setFulfillmentStage", "showOrderDates_", "bulkEditCustomerInfo",
-    "createLocalSaleOnce_", "editOrder"];
+    "createLocalSaleOnce_", "sendOrderEdit_"];
   const noFull = patches.filter(f => /refreshOrdersInPlace_\(|refreshAdminOrders\(|rerenderOrdersView\(/.test(body(f)));
   ok("every single-order action patches its rows instead of reloading the list" + (noFull.length ? " — still reloading: " + noFull.join(", ") : ""), noFull.length === 0 &&
     patches.every(f => /refreshOrderRows_\(|replaceOrderRows_\(|patchKnownOrders_\(|refreshLineRows_\(/.test(body(f))));

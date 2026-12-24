@@ -32,7 +32,7 @@
 import { classifyHost } from "../_lib/hostConfig.js";
 import { getCatalogData, getCatalogShop } from "../_lib/catalogCache.js";
 import { jsonResponse } from "../_lib/http.js";
-import { getReadyToShipByOrg, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName, readShopAccess, shopUnlocked_ } from "../_lib/db.js";
+import { getReadyToShipByOrg, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName, readShopAccess, shopUnlocked_, carrierShippingProblem } from "../_lib/db.js";
 
 // ---- The shop page's stock, kept 30 seconds ----
 // Every view of a shop page needs the shop's finished stock (getReadyToShipByOrg), which of its digital products have
@@ -381,8 +381,10 @@ export async function onRequestGet(context){
   // meta entry doesn't carry them (an entry cached before this setting): the page then treats every type as on.
   const decorationTypes = Array.isArray(catalogData.decorationTypes) ? catalogData.decorationTypes.map(String) : undefined;
   const decor = decorationTypes ? { decorationTypes } : {};
-  // Carrier shipping needs both a US install and the Shipping feature.
-  const carrierShipping = country === "US" && features.shipping !== false;
+  // Carrier shipping needs a US install, the Shipping feature, and a Shippo key and ship-from ZIP to get prices with.
+  // (The typeof is for the older tests, which paste this file in without db.js.)
+  const carrierShipping = country === "US" && features.shipping !== false &&
+    !(typeof carrierShippingProblem === "function" && carrierShippingProblem(env, catalogData.carrier));
 
   const host = classifyHost(url.hostname, catalogData.subdomainMap, env);
 
@@ -581,8 +583,8 @@ export async function onRequestGet(context){
       }, shippingEnabled: org.shippingEnabled === true && carrierShipping,
       // What the customer picks from at checkout (migrations/0045): pickup / shipping / the shop's own.
       // Carrier rates need a US ZIP, so outside the US the shipping entry isn't offered — nor when
-      // the Shipping feature is switched off.
-      deliveryOptions: (org.deliveryOptions || []).filter(o => carrierShipping || o.type !== "shipping").map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee })),
+      // the Shipping feature is switched off, or there is no working Shippo key. The list can be empty then.
+      deliveryOptions: org.deliveryOptions && org.deliveryOptions.filter(o => carrierShipping || o.type !== "shipping").map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee })),
       // The storefront's sections, in the managed order (migrations/0056) — only the ones this shop uses.
       categories: (catalogData.categories || []).filter(c => shownProducts.some(p => p.type === c.key)).map(c => ({ key: c.key, label: c.label })),
       products: shownProducts.map(p => ({ ...toClientProduct(p, catalogData.shipSurchargeCents), stock: stockByProduct[p.productId] || null,

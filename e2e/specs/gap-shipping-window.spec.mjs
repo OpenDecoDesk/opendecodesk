@@ -203,7 +203,7 @@ test("Set shipping saves the recipient, address, weight and box; the row offers 
   await dlg.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("An address the server refuses (a ZIP in another state) closes the window with the reason; nothing is saved", async ({ page, api }) => {
+test("An address the server refuses (a ZIP in another state) is said, nothing is saved, and the window stays as typed", async ({ page, api }) => {
   const { shop, order } = await shopWithOrder(api, page);
   const id = order.orderId;
   await ordersPage(page, shop);
@@ -215,20 +215,22 @@ test("An address the server refuses (a ZIP in another state) closes the window w
   await dlg.getByLabel(/^ZIP/).fill("90001");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
   await expect(toast(page)).toContainText("Couldn't save the shipping information: ZIP code 90001 is in CA, but the state says NY. Please check the address.");
-  await expect(dlg).toHaveCount(0);
-  await expectAction(page, actionCell(page, id), "Set shipping");
+  await expect(dlg.getByLabel(/^Address line 1/)).toHaveValue("1 Example Way");
   await expect(trackingCell(page, id)).toHaveText("—");
   const o = await fullOrder(api, shop, id);
   expect(o.shippingAddress && o.shippingAddress.line1 ? o.shippingAddress.line1 : "").toBe("");
 
   // A ZIP that isn't 5 digits: refused the same way.
-  await orderAction(page, actionCell(page, id), "Set shipping");
-  await dlg.getByLabel(/^Address line 1/).fill("1 Example Way");
-  await dlg.getByLabel(/^City/).fill("Sampletown");
   await dlg.getByLabel(/^ZIP/).fill("9000");
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
   await expect(toast(page)).toContainText("Couldn't save the shipping information: ZIP code must be 5 digits (or ZIP+4).");
   expect(((await fullOrder(api, shop, id)).shippingAddress || {}).line1 || "").toBe("");
+
+  // Put right there and then, it saves.
+  await dlg.getByLabel(/^ZIP/).fill("10001");
+  await dlg.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(async () => ((await fullOrder(api, shop, id)).shippingAddress || {}).zip).toBe("10001");
 });
 
 // ---- Get rates without a carrier ---------------------------------------------------------------------------
@@ -273,7 +275,7 @@ test("Get rates checks the ZIP, weight and box first, then says carrier shipping
   await getRates.click();
   const req = await asked;
   expect(JSON.parse(req.postData())).toMatchObject({ zip: "90001", items: [{ weightOz: 14, qty: 1 }], parcel: { preset: "custom", length: "10", width: "8", height: "3" } });
-  await expect(dlg.locator("#shipRatesSection")).toHaveText("Shipping not configured.");
+  await expect(dlg.locator("#shipRatesSection")).toHaveText("There is no Shippo key, so there are no carrier rates (Global settings → Features → Shipping).");
   await expect(err).toHaveText("");
   await expect(getRates).toBeEnabled();
   await expect(getRates).toHaveText("Get rates");
@@ -299,7 +301,7 @@ test("Without a carrier, the owner can still save a package weight and a box siz
   await dlg.getByLabel("Weight (oz)").fill("14");
   await dlg.getByLabel("Box size").selectOption("medium");
   await dlg.getByRole("button", { name: "Get rates" }).click();
-  await expect(dlg.locator("#shipRatesSection")).toHaveText("Shipping not configured.");
+  await expect(dlg.locator("#shipRatesSection")).toHaveText("There is no Shippo key, so there are no carrier rates (Global settings → Features → Shipping).");
   await dlg.getByRole("button", { name: "Save", exact: true }).click({ timeout: 3000 });
   await expect(toast(page)).toContainText("Shipping information saved.");
   const o = await fullOrder(api, shop, id);

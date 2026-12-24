@@ -102,3 +102,10 @@ export function selectBox(items, presets, packAs) {
   }
   return null;
 }
+
+// An empty box's own weight (oz): the package size with these measurements, 0 when it isn't one of the shop's.
+export function boxWeightFor(box, presets) {
+  const same = (a, b) => Number(a) > 0 && Number(a) === Number(b);
+  const p = (Array.isArray(presets) ? presets : []).find(x => x && box && same(x.length, box.length) && same(x.width, box.width) && same(x.height, box.height));
+  return p && Number(p.boxWeightOz) > 0 ? Number(p.boxWeightOz) : 0;
+}

@@ -217,7 +217,7 @@
   .admin-form:not([data-mode="options"]) .prod-emb-options-note{display:none;}
   .prod-run-preview{margin-top:8px;padding:8px 10px;border-radius:6px;background:#f8fafc;border:1px solid #e5e7eb;font-size:13px;}
   .rp-list{margin:2px 0 4px;padding-left:18px;line-height:1.5;} .rp-list ul{margin:0;padding-left:16px;}
-  .rp-dim{color:#777;} .rp-why{color:#b03a2e;font-size:12px;} .rp-step.rp-blocked{color:#b03a2e;} .rp-total{font-size:12px;color:#444;}
+  .rp-dim{color:#666;} .rp-why{color:#b03a2e;font-size:12px;} .rp-step.rp-blocked{color:#b03a2e;} .rp-total{font-size:12px;color:#444;}
   .price-calc{margin:8px 0 10px;padding:8px 12px;border:1px solid var(--card-line,#e5e7eb);border-radius:6px;background:var(--surface,#fff);}
   .price-calc summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--ink);}
   .price-calc[open] summary{margin-bottom:8px;}
@@ -710,6 +710,8 @@
   .list-search input[type=search]{min-width:200px;}
   .orders-search{flex:1 1 220px; max-width:340px;}
   .orders-search .cust-count{margin:2px 0 0;}
+  /* The Orders filters stand on the dark page itself, not on a light panel: their words are light. */
+  .orders-filter-bar > label, .orders-filter-bar .cust-field, .orders-filter-bar .cust-count{color:#d9d6cc;}
   .list-search-bar{display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px 16px; margin:4px 0 6px;}
   .list-search-bar .cust-search{flex:1 1 240px; max-width:420px;}
   tr[hidden], .admin-table-wrap[hidden], .prod-cat-section[hidden], .list-search-empty[hidden]{display:none !important;}
@@ -720,7 +722,7 @@
   .cust-pager{display:flex; gap:8px; justify-content:flex-end; margin-top:12px;}
   .cust-head{display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:12px 20px; margin:12px 0 16px;}
   .cust-name{font-size:22px; margin:0; color:var(--ink,#1a1a1a); text-transform:none; letter-spacing:0; font-family:inherit; overflow-wrap:anywhere;}
-  .cust-sub{font-size:13px; color:var(--ink-soft,#666); margin-top:4px;}
+  .cust-sub{font-size:13px; color:var(--ink-soft,#666); margin-top:4px; overflow-wrap:anywhere;}
   .cust-actions{display:flex; flex-wrap:wrap; gap:8px;}
   .cust-totals{display:flex; flex-wrap:wrap; gap:10px; margin-bottom:18px;}
   .cust-total{display:flex; flex-direction:column; gap:2px; min-width:130px; background:#fff; border:1px solid var(--card-line,#ddd); border-radius:8px; padding:10px 14px;}

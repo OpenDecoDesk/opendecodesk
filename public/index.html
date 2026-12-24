@@ -80,6 +80,11 @@
      table has 13 columns and just needs more room, not narrower text. Only
      admin views get the wider shell (toggled in render(), index.html). */
   .shell.admin-wide{max-width:none; padding:0 16px;}
+  /* A customer's page (shop, confirmation, quote, invoice, design approval): one long word — a name, a personalization, a
+     web address — breaks onto the next line instead of pushing its table, card or page wider than the screen. "anywhere"
+     and not "break-word", which leaves the column as wide as the word. The amount at the end of a row never breaks. */
+  .shell:not(.admin-wide), .ship-addr-overlay, .lb-overlay, .toast{overflow-wrap:anywhere;}
+  .conf-items .row > span:last-child, .ticket-breakdown-line > span:last-child, .ticket-total .t-amount{white-space:nowrap;}
   .topbar{
     display:flex; align-items:baseline; justify-content:space-between;
     padding:28px 0 18px 0;
@@ -590,6 +595,11 @@
   .inv-pay{display:flex; flex-direction:column; gap:12px; align-items:flex-start;}
   .inv-how{border:1px solid #e5e7eb; border-radius:6px; padding:10px 14px; font-size:14px; width:100%; box-sizing:border-box;}
   .inv-how b.t{display:block; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:#666; margin-bottom:2px;}
+  /* On a phone the item's name gets the room: the figures stand closer, and a "was" price goes on a line of its own. */
+  @media (max-width:520px){ .inv-items th{white-space:nowrap;} .inv-items th, .inv-items td, .inv-totals td{padding-left:3px; padding-right:3px;} .inv-items .num .inv-detail{white-space:normal;} }
+  /* On the narrowest phones a quote's four columns don't fit beside a name: the name gets a line of its own, the figures the next. */
+  @media (max-width:360px){ .inv-items:has(th:nth-child(4)), .inv-items:has(th:nth-child(4)) :is(thead, tbody){display:block;}
+    .inv-items tr:has(> :nth-child(4)){display:flex; flex-wrap:wrap; border-bottom:1px solid #f1f1f1;} .inv-items tr:has(> :nth-child(4)) > *{flex:1; border-bottom:0;} .inv-items tr:has(> :nth-child(4)) > :first-child{flex:1 0 100%; padding-bottom:0;} }
   @media (max-width:520px){ .inv{padding:20px 14px 32px; border-radius:0;} .inv-grid{grid-template-columns:1fr;} .inv-ship{margin-left:0;} }
 
   /* Design approval page (/?verify=<token>): a white card like the invoice page, since the site's page

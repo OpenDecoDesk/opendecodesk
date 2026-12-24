@@ -66,7 +66,7 @@ import {
   getTerms, buildTermsSettings, setTerms, setOrderTerms, acceptOrderPo, getUnpaidPoReport, net30Cleared,
   net30HoldReady, newNet30ConfirmToken, clearNet30ConfirmLink, checkNet30ConfirmToken, confirmNet30Hold, refuseNet30Hold, NET30_CONFIRM_TTL_DAYS,
   checkInGarments, listGarmentCheckins, undoGarmentCheckin, OWN_GARMENTS_WAIVER_MAX, OWN_GARMENTS_OFF_MESSAGE, GARMENT_CONDITIONS,
-  getShipFromAddress, setShipFromAddress, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, dayStamp_, setOrdersCompleted, getShippedAwaitingDelivery,
+  getShipFromAddress, setShipFromAddress, carrierSettings, carrierShippingProblem, orderChangedSince, saveStamp, findSave, findBulkSaves, auditOnceStmt, auditOnceTaken, auditSaveDoneStmt, auditSaveStopped, auditSaveDetail, auditSaveDone, productChangedSince, blankLinksChangedSince, deleteSettingRaw, shipFromMissing, getBusinessProfile, setBusinessProfile, getLocaleSettings, setLocaleSettings, FEATURES, getFeatures, setFeatures, resolveTimeZone, localDayEndInstant, dayStamp_, setOrdersCompleted, getShippedAwaitingDelivery,
   getBoxPresets, setBoxPresets,
   addShippingPaidAmount, setShippingPaidAmount,
   getAllInventory, createInventoryItem, updateInventoryItem, deleteInventoryItem,
@@ -779,6 +779,8 @@ const LINE_MONEY_FIELDS_ = ["unitPrice", "personalizationFee", "lineTotal", "tax
 const BULK_STAGE_MAX = 20;
 // The same for the lighter bulk changes — complete, due date, customer info — a row or two per order.
 const BULK_ORDERS_MAX = 100;
+// How many of a bulk edit's changed orders are looked up for who changed them (a query each); the rest are only named.
+const CLASH_WHO_MAX_ = 10;
 // Requests to Stripe one bulkVoidOrders makes to close card pages still open: they count toward the same 50 a request on
 // the Free plan as the database queries (under 20 here). What is left goes in the next request.
 const BULK_VOID_STRIPE_CALLS = 24;
@@ -1033,6 +1035,16 @@ const GLOBAL_SETTINGS_SECTIONS_ = {
   setupWizard: { action: "saveSetupWizard", label: "Setup questions" },
 };
 
+// For Global settings → Shipping and Setup status: why customers aren't offered carrier shipping ("" = they are), and
+// then the open shops with nothing else to offer, where nobody can order.
+async function carrierView_(env) {
+  try {
+    const carrierProblem = carrierShippingProblem(env, await carrierSettings(env.DB), { staff: true });
+    const stuck = carrierProblem ? (await getAllOrgs(env.DB)).filter(o => o.ready && (o.deliveryOptions || []).length && o.deliveryOptions.every(d => d.type === "shipping")) : [];
+    return { carrierProblem, shippingOnlyShops: stuck.map(o => o.name || o.orgId) };
+  } catch (e) { console.error("carrier shipping status:", e); return { carrierProblem: "", shippingOnlyShops: [] }; }
+}
+
 // Setup status's rows (functions/_lib/setupStatus.js) from what the database holds: for getSetupStatus, and the
 // `ready` booleans of getSetupWizard. Says only whether each thing is set — never a key, token or id.
 async function setupStatusItems_(env) {
@@ -1049,7 +1061,8 @@ async function setupStatusItems_(env) {
   const customDesign = await safe(async () => !!(await env.DB.prepare("SELECT 1 AS x FROM products WHERE visible = 1 AND customDesign IS NOT NULL AND customDesign != '' LIMIT 1").first()), false);
   // The setup questions' row (phase 11): applied (now or before a restart), skipped or started — dates only.
   const wizardRow = setupWizard ? { appliedAt: setupWizard.appliedAt || setupWizard.lastAppliedAt || null, dismissedAt: setupWizard.dismissedAt || null, startedAt: setupWizard.startedAt || null } : null;
-  return setupStatus(env, { business, salesTax, locale, payments: (global && global.enabledPayments) || null, mailbox, customDesign, setupWizard: wizardRow, migrations });
+  const carrier = await carrierView_(env);
+  return setupStatus(env, { carrier, business, salesTax, locale, payments: (global && global.enabledPayments) || null, mailbox, customDesign, setupWizard: wizardRow, migrations });
 }
 
 // A product's price must be entered: a flat price, or at least one size's (a blank box used to save as $0).
@@ -1697,7 +1710,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // [{ itemId, name, reason, refund, method }]; method when the refund goes into the ledger too, with recordLineRefund_'s
   // key and check. One that doesn't go in (recorded already, or another refund took the money first) undoes the batch
   // and this is false: the caller then goes line by line.
-  const takeOffLines_ = async (order, lines) => {
+  const takeOffLines_ = async (order, lines, record) => {
     const methods = [...new Set(lines.map(l => l.method).filter(Boolean))], accounts = await Promise.all(methods.map(m => accountIdForMethod(env.DB, m)));
     const reasons = new Map(), after = new Map();
     for (const l of lines) {
@@ -1707,6 +1720,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         { method: l.method, kind: "refund", requestKey: "lineRefund:" + l.itemId, withinKept: true, accountId: accounts[methods.indexOf(l.method)], collect, noGiftCard: Array.isArray(order.items) && !order.items.some(i => i.productId === "__giftcard__") });
       if (l.refund > 0) await setLineItemRefund(env.DB, l.itemId, l.refund, null, { orderId: order.orderId, collect });
     }
+    if (record) [...after.values()].pop().push(record);   // the edit's audit entry, written with them or not at all
     if (!(await cancelLinesWithReason(env.DB, [...reasons.keys()], reasons, null, after))) return false;
     auditEach_(lines.filter(l => l.method).map(l => ({ orgId: order.orgId, orderId: order.orderId, action: "payment.refunded",
       detail: { amount: l.refund, method: l.method, reference: "", note: "Refund — " + l.name, shipping: 0, itemId: l.itemId } })));
@@ -1916,6 +1930,34 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "The audit log couldn't be written, so nothing was changed. Try again." }, 503);
     }
   };
+
+  // An edit window whose order or product someone else changed since it opened (db.js orderChangedSince): nothing is
+  // written, and the page asks whether to load theirs or save anyway (it then sends `past` back with it). null = go on.
+  const changedSince_ = (what, c) => {
+    if (!c) return null;
+    const by = c.by && c.actor === adminActor(request) ? "You" : c.by;   // their own other tab, or phone
+    return jsonResponse({ status: "error", code: "changed_since", what, changed: c.changed, by, at: c.at, past: c.past,
+      message: `${by || "Someone else"} changed this ${what} after you opened it (${c.changed.join(", ")}). Nothing was saved. Load it again, or save yours anyway.` }, 409);
+  };
+  // Which window's save this is (db.js findSave): body.saveId, made when the window opened, and a stamp of what is sent
+  // (`what`: that part, else all of it). null for a page that sends none.
+  const saveOf_ = async (what) => {
+    const id = typeof body.saveId === "string" && /^[A-Za-z0-9-]{16,64}$/.test(body.saveId) ? body.saveId : "";
+    if (!id) return null;
+    const { key, seen, seenDesigns, past, saveId, ...sent } = body;
+    return { id, what: await saveStamp(what || sent) };
+  };
+  // An earlier save from this same window went through (its answer never arrived) and something else is sent now. mine: false
+  // when writing over it would do the same thing twice.
+  const earlierSave_ = (what, c, { mine = true, more = "" } = {}) => jsonResponse({ status: "error", code: "changed_since", earlier: true, mine, what, changed: c.changed, by: "You", at: c.at, more, ...(mine ? { past: c.past } : {}),
+    message: `Your earlier save of ${/^\d/.test(what) ? what : "this " + what} did go through${more ? ". " + more : "."} What you sent now is different, so nothing was saved this time. ${mine ? "Load it again, or save yours anyway." : "Load it again to see it as it is now, then make the rest of your changes."}` }, 409);
+  // → null: go on. { reply }: nothing is written. { mine }: this same save went through already, so it is answered as saved.
+  const clashOf_ = (what, c, more) => !c ? null : c.mine ? c : { reply: c.earlier ? earlierSave_(what, c, more) : changedSince_(what, c) };
+  const orderClash_ = async (order, fields, to, save) => body.seen ? clashOf_("order", await orderChangedSince(env.DB, order, body.seen, fields, to, { save })) : null;
+  // The change is made: its audit entry, written first (auditStrict), now counts as this window's save.
+  const saveDone_ = async (save, orderId) => { if (save) await auditSaveDone(env.DB, orderId, save.id).catch((e) => console.error("The save wasn't marked as done:", orderId, e)); };
+  // An entry written after its change. With a save id it is written before the answer, so a second try finds it.
+  const auditSaved_ = async (save, args) => save ? insertAuditLog(env.DB, auditEntry({ ...args, detail: { ...args.detail, save: { ...save, done: true } } })).catch((e) => console.error("AUDIT WRITE FAILED:", args.action, args.orderId || "", e)) : audit(args);
 
   if (!env.DB) {
     return jsonResponse({ status: "error", message: "Server misconfigured — DB binding not set." }, 500);
@@ -4270,17 +4312,20 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (before.paid) return jsonResponse({ status: "error", message: "This order is already paid in full." }, 409);
       if (!(await net30AllowedFor_(env.DB, await getOrgById(env.DB, before.orgId)))) return jsonResponse({ status: "error", message: NET30_OFF_MSG_ }, 409);
     }
+    const save = await saveOf_(), clash = await orderClash_(before, ["net30", "termsDays", "poNumber"], to, save);
+    if (clash && clash.reply) return clash.reply;
     const changes = {};
-    for (const k of Object.keys(to)) if (to[k] !== was[k]) changes[k] = { from: was[k], to: to[k] };
+    if (!clash) for (const k of Object.keys(to)) if (to[k] !== was[k]) changes[k] = { from: was[k], to: to[k] };
     if (Object.keys(changes).length) {
       // Audited first: taking Net 30 or a PO off (or putting them on) changes whether the order's work may go on unpaid.
-      const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: "order.terms_set", detail: { from: was, to, changes } });
+      const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: "order.terms_set", detail: { from: was, to, changes, ...(save ? { save } : {}) } });
       if (auditErr) return auditErr;
       // Only what changed is sent: a PO sent back unchanged (the page's whole Terms form) is not accepted by it — a
       // customer's PO is accepted with Accept PO (acceptOrderPo). A new PO typed here by staff counts at once.
       const got = await termsCall_(() => setOrderTerms(env.DB, orderId, { net30: to.net30, ...(changes.termsDays ? { termsDays: to.termsDays } : {}),
         ...(changes.poNumber ? { poNumber: to.poNumber, accept: !!to.poNumber } : {}), by: String(adminActor(request) || "").slice(0, 200), typedByCustomer: false }));
       if (got.reply) return got.reply;
+      await saveDone_(save, orderId);
       // A storefront order held for Net 30 (migrations/0128) that staff put on Net 30 here is confirmed by it: the hold
       // and any emailed link are cleared (the terms are already set above).
       if (to.net30 && before.net30HeldAt) await confirmNet30Hold(env.DB, orderId).catch((e) => console.error("Clearing the Net 30 hold failed for", orderId, e));
@@ -4364,11 +4409,18 @@ async function handleOrdersPost_(context, listBefore = null) {
     // A manual discount and discount codes don't mix (phase 6): the codes' discount is worked out from the codes, so a
     // typed one would overwrite it. Take the code off first (removeOrderDiscountCode).
     if (before.discountCode) return jsonResponse({ status: "error", message: ORDER_HAS_CODE_MSG_ }, 409);
-    const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: "order.discount_set",
-      detail: { from: { amount: before.discountAmount, note: before.discountNote }, to: { amount, note } } });
-    if (auditErr) return auditErr;
-    { const r = await setOrderDiscount(env.DB, orderId, amount, note); if (r && r.error) return jsonResponse({ status: "error", message: r.error }, 409); }
-    const updated = await getOrderById(env.DB, orderId);
+    const to = { discountAmount: amount, discountNote: note };
+    const save = await saveOf_(), clash = await orderClash_(before, ["discountAmount", "discountNote"], to, save);
+    if (clash && clash.reply) return clash.reply;
+    let updated = before;
+    if (!clash) {
+      const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: "order.discount_set",
+        detail: { from: { amount: before.discountAmount, note: before.discountNote }, to: { amount, note }, ...(save ? { save } : {}) } });
+      if (auditErr) return auditErr;
+      { const r = await setOrderDiscount(env.DB, orderId, amount, note); if (r && r.error) return jsonResponse({ status: "error", message: r.error }, 409); }
+      await saveDone_(save, orderId);
+      updated = await getOrderById(env.DB, orderId);
+    }
     return jsonResponse({ status: "ok", orderId,
       discountAmount: updated.discountAmount, discountNote: updated.discountNote,
       effectiveTotal: updated.effectiveTotal, balanceDue: updated.balanceDue, ...paidState_(updated) });
@@ -4409,14 +4461,18 @@ async function handleOrdersPost_(context, listBefore = null) {
       const due = dueDate !== undefined ? dueDate : (before.dueDate || "");
       if (payBy && due && payBy > due) return jsonResponse({ status: "error", message: "Payment has to be due on or before the due date — the 'payment received by' date is after it." }, 400);
     }
+    const to = { rushRequested: requested, rushFee: cents / 100, rushFeePending: pending, ...(dueDate !== undefined ? { dueDate } : {}), ...(payBy !== undefined ? { rushPayBy: payBy } : {}) };
+    const save = await saveOf_(), clash = await orderClash_(before, Object.keys(to), to, save);
+    if (clash) return clash.reply || jsonResponse({ status: "ok", orderId, order: orderCostsFor_([before])[0] });
     // The fee's tax follows the setting when rush is first put on an order; after that it keeps its own.
     const taxable = requested && !before.rushRequested ? (await getRushSettings(env.DB)).taxable : undefined;
     const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: "order.rush_fee_set",
       detail: { from: { requested: before.rushRequested, fee: before.rushFee, pending: before.rushFeePending, dueDate: before.dueDate || "", payBy: before.rushPayBy || "" },
-                to: { requested, fee: cents / 100, pending, ...(dueDate !== undefined ? { dueDate } : {}), payBy: requested ? (payBy !== undefined ? payBy : before.rushPayBy || "") : "" } } });
+                to: { requested, fee: cents / 100, pending, ...(dueDate !== undefined ? { dueDate } : {}), payBy: requested ? (payBy !== undefined ? payBy : before.rushPayBy || "") : "" }, ...(save ? { save } : {}) } });
     if (auditErr) return auditErr;
     await setOrderRushFee(env.DB, orderId, { requested, cents, pending, taxable, payBy });
     if (dueDate !== undefined && dueDate !== (before.dueDate || "")) await setOrderDueDate(env.DB, orderId, dueDate || null);
+    await saveDone_(save, orderId);
     const updated = await getOrderById(env.DB, orderId);
     // The order as the list shows it (admin.js redraws its row from it), costs left out as in getOrders.
     return jsonResponse({ status: "ok", orderId, order: updated ? orderCostsFor_([updated])[0] : null });
@@ -4540,8 +4596,38 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (!Object.keys(updates).length) return jsonResponse({ status: "error", message: "There's nothing to change." }, 400);
 
+    // `seen`: { orderId: { customerName, contact, shippingAddress } } as the window had them. Every order of the window is
+    // looked at, not only these (it saves up to 100 at a time), so all that changed are named before anything is saved.
+    const save = await saveOf_(updates);   // what is written, whichever orders this request has: the others go in their own
+    if (body.seen && typeof body.seen === "object") {
+      const all = [...new Set([...orderIds, ...Object.keys(body.seen).filter(id => ORDER_ID_RE.test(id)).slice(0, ORDERS_LIST_MAX)])], mine = new Set(orderIds);
+      const { results } = await env.DB.prepare("SELECT orderId, customerName, contact, shippingAddress FROM orders WHERE orderId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(all)).all();
+      const clashes = [], actor = adminActor(request);
+      // This window's own groups that went through already, newest first.
+      const own = save ? await findBulkSaves(env.DB, save.id) : [], mine_ = new Set();
+      for (const row of results) {
+        let shippingAddress = null; try { shippingAddress = JSON.parse(row.shippingAddress || "null"); } catch (e) { shippingAddress = null; }
+        const order = { ...row, shippingAddress };
+        const c = await orderChangedSince(env.DB, order, body.seen[row.orderId], Object.keys(updates), updates, { who: clashes.length < CLASH_WHO_MAX_, save, saved: own.find(x => !x.orderIds || x.orderIds.includes(row.orderId)) || null });
+        if (c && c.mine) { if (mine.has(row.orderId)) mine_.add(row.orderId); }
+        else if (c) clashes.push({ orderId: row.orderId, ...c, by: c.by && c.actor === actor ? "You" : c.by });
+      }
+      if (clashes.length && clashes.every(c => c.earlier)) {
+        const c = clashes[0], n = clashes.length;
+        const reply = earlierSave_(all.length === 1 ? "order" : n === 1 ? `order (${c.orderId})` : `${n} orders`, c), said = await reply.json();
+        return jsonResponse({ ...said, orders: clashes.map(x => ({ orderId: x.orderId, changed: x.changed, by: "You", at: x.at, past: x.past })) }, 409);
+      }
+      if (clashes.length) {
+        const first = clashes[0], names = clashes.slice(0, 10).map(c => c.orderId).join(", ") + (clashes.length > 10 ? ` and ${clashes.length - 10} more` : "");
+        const alone = all.length === 1;
+        return jsonResponse({ status: "error", code: "changed_since", what: alone ? "order" : clashes.length > 1 ? "orders" : "order (" + first.orderId + ")", changed: first.changed, by: first.by, at: first.at,
+          orders: clashes.map(c => ({ orderId: c.orderId, changed: c.changed, by: c.by, at: c.at, past: c.past })),
+          message: `${alone ? (first.by || "Someone else") + " changed this order" : clashes.length === 1 ? "One order was changed" : clashes.length + " orders were changed"} after you opened ${alone ? "it" : "this"} (${alone ? first.changed.join(", ") : names}). Nothing was saved. Load ${clashes.length > 1 ? "them" : "it"} again, or save yours anyway.` }, 409);
+      }
+      if (mine_.size === mine.size) return jsonResponse({ status: "ok", updated: mine.size });   // this same save went through: its answer was lost
+    }
     await updateOrdersCustomerInfo(env.DB, orderIds, updates);
-    audit({ orgId: body.org, orderId: orderIds.length === 1 ? orderIds[0] : null,
+    await auditSaved_(save, { orgId: body.org, orderId: orderIds.length === 1 ? orderIds[0] : null,
       action: "order.customer_updated", detail: { orderIds, fields: Object.keys(updates) } });
     return jsonResponse({ status: "ok", updated: orderIds.length });
   }
@@ -6538,13 +6624,37 @@ async function handleOrdersPost_(context, listBefore = null) {
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
 
-    const order = await getOrderById(env.DB, orderId);
+    // Whether this very save went through before (its answer was lost) is always asked, whatever the order looks like now:
+    // someone may have put it back since.
+    const save = await saveOf_({ removals, updates, additions });
+    const [own, order] = await Promise.all([findSave(env.DB, save && save.id, { orderId }), getOrderById(env.DB, orderId)]);
     if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const orgId = order.orgId;
     // Every line removed or changed must be one of this order's (the closed-month check and the totals are this order's).
     const lineIds = new Set((order.items || []).map(i => Number(i.sheetRow)));
     if (removals.concat(updates).some(x => !lineIds.has(Number(x.itemId))))
       return jsonResponse({ status: "error", message: "An item in this edit isn't on this order. Reload the order and try again." }, 400);
+    // The same edit again (its first answer was lost): it went through, so nothing is written, added or refunded twice, and
+    // the answer says what became of the payment request then.
+    const askedToPay_ = (d) => !d.paymentRequested ? "" : d.payment ? d.payment.sent ? "The customer was emailed the payment link." : d.payment.link ? "A payment link was made, but its email couldn't be sent." : "The customer wasn't asked to pay: " + d.payment.problem + "."
+      : d.priceDiff !== undefined ? "" : "It isn't known whether the customer was asked to pay: check before asking again.";
+    const savedBefore_ = async (d) => {
+      let now = order;
+      if (d.priceDiff === undefined) { await recalcOrderTotals(env.DB, orderId); now = await getOrderById(env.DB, orderId) || order; }   // it was cut off before its totals
+      const pay = d.payment || {}, asked = !!body.requestPayment, unknown = !!d.paymentRequested && !d.payment && d.priceDiff === undefined;
+      return jsonResponse({ status: "ok", orderId, savedBefore: true, ...(can_("orders.payments", "read") ? { subtotal: now.subtotal, total: now.total, priceDiff: Number(d.priceDiff) || 0 } : {}), addedIds: [], blanksAgain: d.blanksAgain || [], reopened: !!d.reopened, paymentUrl: null, emailSent: !!pay.sent,
+        ...(unknown ? { paymentUnknown: true } : asked && !d.paymentRequested ? { paymentProblem: "these changes were saved before, without a payment request" } : pay.problem ? { paymentProblem: pay.problem } : {}) });
+    };
+    // `d`: that save. Something else sent now is not written over it: what is in both would be done twice.
+    const ownSave_ = (d) => d.what === save.what ? savedBefore_(d.detail) : earlierSave_("order", { changed: ["items"], at: d.at }, { mine: false, more: askedToPay_(d.detail) });
+    if (own) return ownSave_(own);
+    {
+      const clash = clashOf_("order", body.seen ? await orderChangedSince(env.DB, order, body.seen, ["items"], {}, { save, saved: null }) : null);
+      if (clash) return clash.reply;
+    }
+    // A line someone else took off meanwhile can't be changed any more. (Taking it off again is let through and does nothing.)
+    const goneLine = updates.map(x => (order.items || []).find(i => Number(i.sheetRow) === Number(x.itemId))).find(i => i && i.cancelDate);
+    if (goneLine) return jsonResponse({ status: "error", message: `${goneLine.name || "An item"} was already taken off this order, so nothing was changed. Put that line back as it was to save the rest, or close Edit items and open it again to see the order as it is now.` }, 409);
 
     // A refund on a line taken off: how it was paid back (`refundMethod`, as the line's Record refund asks). Not
     // card: it goes into the payments ledger too (recordLineRefund_). Card: Stripe's webhook records it, so the
@@ -6649,33 +6759,54 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // Then write: removals (cancel + optional refund), changes, additions. Should a write fail partway, the
     // order's totals are still worked out again and the audit log says the edit was left incomplete.
-    let addedIds = [], written = 0;
+    let addedIds = [];
     const blanksAgain = [], saved = {};   // changed lines whose blanks were ordered or in, and no longer cover them; saved.reopened: it was marked made
+    // The edit's audit entry goes in with the first thing written, so an edit that can't have one, or that was saved already,
+    // writes nothing. `done` once all of its lines are in, in the same batch as the last of them; `open` until then.
+    const saveKey = { ...(save || { id: crypto.randomUUID(), what: "" }), by: crypto.randomUUID() };
+    const detail = { removals: removals.length, updates: updates.length, additions: additions.length, paymentRequested: !!body.requestPayment, save: { ...saveKey, done: true } };
+    const entry_ = (all) => auditOnceStmt(env.DB, auditEntry({ orgId, orderId, action: "order.edited", detail: all ? detail : { ...detail, save: { ...saveKey, open: true } } }), save && save.id), linesToo = updateWrites.length + additionWrites.length > 0;
+    let open = false, recorded = false;
     const reasonOf = (r) => String(r.reason || "Admin edit").slice(0, 200);
     const lineName = (id) => { const line = (order.items || []).find(i => Number(i.sheetRow) === id); return line ? line.name : ""; };
     try {
       if (!removals.length || await takeOffLines_(order, removals.map(r => ({ itemId: Number(r.itemId), name: lineName(Number(r.itemId)), reason: reasonOf(r),
-        refund: Number(r.refundAmount) || 0, method: ledgerRefund(r) ? r.refundMethod : "" })))) {
-        written += removals.length;
-      } else for (const removal of removals) {   // one at a time, stopping at the refund that can't be recorded
-        const itemId = Number(removal.itemId);
-        await cancelLineItemWithReason(env.DB, itemId, reasonOf(removal));
-        written++;
-        const refund = Number(removal.refundAmount);
-        if (ledgerRefund(removal)) {
-          const refused = await recordLineRefund_(order, itemId, lineName(itemId), refund, removal.refundMethod, null, keptForRefunds);
-          if (refused) throw Object.assign(new Error("The refund for " + (lineName(itemId) || "a line") + " wasn't recorded."), { reply: refused });
-          keptForRefunds -= refund;
+        refund: Number(r.refundAmount) || 0, method: ledgerRefund(r) ? r.refundMethod : "" })), entry_(!linesToo))) {
+        open = removals.length > 0 && linesToo;
+        recorded = removals.length > 0 && !linesToo;
+      } else {   // one at a time, stopping at the refund that can't be recorded
+        await entry_(false).run();
+        open = true;
+        for (const removal of removals) {
+          const itemId = Number(removal.itemId);
+          await cancelLineItemWithReason(env.DB, itemId, reasonOf(removal));
+          const refund = Number(removal.refundAmount);
+          if (ledgerRefund(removal)) {
+            const refused = await recordLineRefund_(order, itemId, lineName(itemId), refund, removal.refundMethod, null, keptForRefunds);
+            if (refused) throw Object.assign(new Error("The refund for " + (lineName(itemId) || "a line") + " wasn't recorded."), { reply: refused });
+            keptForRefunds -= refund;
+          }
+          if (refund > 0) await setLineItemRefund(env.DB, itemId, refund);
         }
-        if (refund > 0) await setLineItemRefund(env.DB, itemId, refund);
       }
-      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false, blanksAgain, done: saved });
-      written += updateWrites.length + additionWrites.length;
+      const record = open ? auditSaveDoneStmt(env.DB, orderId, saveKey.id) : entry_(true);
+      addedIds = await saveOrderItems(env.DB, orderId, orgId, { updates: updateWrites, additions: additionWrites, totals: false, blanksAgain, done: saved, record });
+      if (!recorded && !saved.recorded) await record.run();   // no lines to write with it
     } catch (e) {
-      if (written) {
+      const error = String((e && e.message) || e).slice(0, 200), stopped = await auditSaveStopped(env.DB, orderId, saveKey.id, saveKey.by, error).catch(() => false);
+      // Another save of the same window is being written, or was meanwhile: this one wrote nothing. That one is waited for a little.
+      if (!stopped && auditOnceTaken(e)) {
+        for (let i = 0; i < 6; i++) {
+          const other = await findSave(env.DB, save.id, { orderId });
+          if (other) return ownSave_(other);
+          await new Promise(next => setTimeout(next, 300));
+        }
+        return jsonResponse({ status: "error", message: "Your last save of this order is still being worked on, so nothing was saved this time. Wait a minute, then save again." }, 409);
+      }
+      const mine = stopped ? null : await findSave(env.DB, saveKey.id, { orderId }).catch(() => null);
+      if (stopped || (mine && mine.detail.save.by === saveKey.by)) {
         await recalcOrderTotals(env.DB, orderId).catch((e2) => console.error("editOrder: totals not recalculated for", orderId, e2));
-        audit({ orgId, orderId, action: "order.edited", detail: { removals: removals.length, updates: updates.length, additions: additions.length,
-          incomplete: true, error: String((e && e.message) || e).slice(0, 200) } });
+        if (!stopped) audit({ orgId, orderId, action: "order.edited", detail: { removals: removals.length, updates: updates.length, additions: additions.length, incomplete: true, error } });
       }
       // A refund refused because another one took the money first (recordLineRefund_): its own answer, not a crash.
       if (e && e.reply) return e.reply;
@@ -6694,47 +6825,52 @@ async function handleOrdersPost_(context, listBefore = null) {
     const { subtotal, total } = await recalcOrderTotals(env.DB, orderId);
     const priceDiff = Math.round((total - originalTotal) * 100) / 100;
 
-    // Optionally create Stripe payment link + email for extra amount owed
-    let paymentUrl = null, emailSent = false;
+    // Optionally create Stripe payment link + email for extra amount owed. paymentProblem: why the customer wasn't asked; the
+    // edit is saved all the same, so it is answered as saved.
+    let paymentUrl = null, emailSent = false, paymentProblem = "", payment;
     if (body.requestPayment && priceDiff > 0) {
-      if (!env.STRIPE_SECRET_KEY) {
-        return jsonResponse({ status: "error", message: "Stripe isn't set up." }, 500);
+      if (!env.STRIPE_SECRET_KEY) paymentProblem = "Stripe isn't set up";
+      else if (!order.contact || !order.contact.includes("@")) paymentProblem = "this order has no valid email address on file";
+      else try {
+        const amountCents = Math.round(priceDiff * 100);
+        let orgSubdomain = "";
+        try { const o = await getOrgById(env.DB, orgId, lookups); if (o) orgSubdomain = o.subdomain || ""; } catch (_) {}
+        const origin = orgSubdomain ? `https://${orgSubdomain}.${rootDomain(env)}` : new URL(request.url).origin;
+        const page = await createCheckoutSession(env, {
+          orderId, orgId, amountCents, afterPaid: true, expiresInSec: CHECKOUT_LINK_SECONDS,
+          name: "Order adjustment — " + orderId, description: "Balance due for order changes",
+          metadata: { type: "order_edit_payment" }, customerEmail: order.contact,
+          successUrl: origin + "/?stripe=success&orderId=" + encodeURIComponent(orderId) + "&org=" + encodeURIComponent(orgId),
+          cancelUrl: origin + "/",
+        });
+        if (page.error) paymentProblem = "the payment link couldn't be made: " + String(page.message || "Stripe gave no reason").replace(/\.$/, "");
+        else {
+          paymentUrl = page.url;
+          const emailBody = String(body.emailBody || "").trim().slice(0, 3000) || null;
+          // The order-change email ("Payment for changes to order …"), not the shipping one (#91).
+          emailSent = await sendOrderAdjustmentPaymentEmail(env, {
+            customerName: order.customerName,
+            customerEmail: order.contact,
+            orderId,
+            amountDue: priceDiff,
+            newTotal: total,
+            paymentUrl,
+            customBody: emailBody,
+          });
+        }
+      } catch (e) {
+        console.error("editOrder: the payment request failed for", orderId, e);
+        if (!paymentUrl) paymentProblem = "the payment link couldn't be made";
       }
-      if (!order.contact || !order.contact.includes("@")) {
-        return jsonResponse({ status: "error", message: "This order has no valid email address on file, so payment can't be requested." }, 400);
-      }
-      const amountCents = Math.round(priceDiff * 100);
-      let orgSubdomain = "";
-      try { const o = await getOrgById(env.DB, orgId); if (o) orgSubdomain = o.subdomain || ""; } catch (_) {}
-      const origin = orgSubdomain ? `https://${orgSubdomain}.${rootDomain(env)}` : new URL(request.url).origin;
-      const page = await createCheckoutSession(env, {
-        orderId, orgId, amountCents, afterPaid: true, expiresInSec: CHECKOUT_LINK_SECONDS,
-        name: "Order adjustment — " + orderId, description: "Balance due for order changes",
-        metadata: { type: "order_edit_payment" }, customerEmail: order.contact,
-        successUrl: origin + "/?stripe=success&orderId=" + encodeURIComponent(orderId) + "&org=" + encodeURIComponent(orgId),
-        cancelUrl: origin + "/",
-      });
-      if (page.error) return jsonResponse({ status: "error", message: "The order was saved, but the payment link couldn't be made: " + page.message }, page.error === "stripe" ? 500 : 409);
-      const session = { url: page.url };
-      paymentUrl = session.url;
-      const emailBody = String(body.emailBody || "").trim().slice(0, 3000) || null;
-      // The order-change email ("Payment for changes to order …"), not the shipping one (#91).
-      emailSent = await sendOrderAdjustmentPaymentEmail(env, {
-        customerName: order.customerName,
-        customerEmail: order.contact,
-        orderId,
-        amountDue: priceDiff,
-        newTotal: total,
-        paymentUrl: session.url,
-        customBody: emailBody,
-      });
+      if (paymentProblem) audit({ orgId, orderId, action: "order.payment_request_failed", detail: { amount: priceDiff, error: paymentProblem.slice(0, 200) } });
+      payment = paymentProblem ? { problem: paymentProblem.slice(0, 300) } : emailSent ? { sent: true } : { link: true };
     }
+    // The rest of the entry, before the answer: should that get lost, a second try is told what happened.
+    await auditSaveDetail(env.DB, orderId, saveKey.id, { ...detail, priceDiff, ...(payment ? { payment } : {}), ...(blanksAgain.length ? { blanksAgain } : {}), ...(saved.reopened ? { reopened: true } : {}) })
+      .catch((e) => console.error("AUDIT WRITE FAILED:", "order.edited", orderId, e));
 
-    audit({ orgId, orderId, action: "order.edited",
-      detail: { removals: removals.length, updates: updates.length,
-        additions: additions.length, priceDiff, paymentRequested: !!body.requestPayment, ...(blanksAgain.length ? { blanksAgain } : {}), ...(saved.reopened ? { reopened: true } : {}) } });
     // The order's new amounts only for a role with orders.payments Read, as on the Orders page.
-    return jsonResponse({ status: "ok", orderId, ...(can_("orders.payments", "read") ? { subtotal, total, priceDiff } : {}), addedIds, blanksAgain, reopened: !!saved.reopened, paymentUrl, emailSent });
+    return jsonResponse({ status: "ok", orderId, ...(can_("orders.payments", "read") ? { subtotal, total, priceDiff } : {}), addedIds, blanksAgain, reopened: !!saved.reopened, paymentUrl, emailSent, ...(paymentProblem ? { paymentProblem } : {}) });
   }
 
   // ---- recordTracking --------------------------------------------------------
@@ -6802,7 +6938,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Catalog/price edits are audited: what changed, from → to. Only the
     // fields that actually differ are recorded, so a price change reads as one line in the Audit Log.
     const PRODUCT_AUDIT_FIELDS = ["name", "sub", "type", "pricingMode", "flatPrice", "sizePricing", "colorGroups", "personalizationPrice", "noDesignNeeded", "noBlankNeeded", "digital", "digitalDelivery", "runMinutes", "transferCost", "suppliesCost",
-      "customDesign", "customDesignPrice", "personalizationOptions", "images", "features", "visible", "sortOrder", "weightOz", "taxable", "versionGroup", "versionLabel", "fixedTransfers", "mockupGraphics", "decorationType", "minQty"];
+      "customDesign", "customDesignPrice", "personalizationOptions", "images", "features", "visible", "sortOrder", "weightOz", "taxable", "versionGroup", "versionLabel", "fixedTransfers", "mockupGraphics", "decorationType", "minQty",
+      "personalizationMode", "personalizationHoopId", "personalizationOptionDesigns", "configurable", "garmentColors", "locations", "reorderQr"];
     const ORG_AUDIT_FIELDS = ["subdomain", "name", "eyebrow", "accent", "desc", "ready", "shippingEnabled", "deliveryOptions", "enabledPayments",
       "orderDeadline", "closedMessage", "allowOrdersAfterDeadline", "designImageShirt", "designImageCap", "designImageDetail", "rushFee", "showShipEstimate", "deliveryDates", "accessMessage"];
     // The shop form's set delivery dates (migrations/0131): body.deliveryDates = {mode, rules, extraDates, …} or
@@ -6918,7 +7055,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "listOrgsAdmin") {
       let globalNet30 = false;
       try { globalNet30 = ((await getGlobalSettings(env.DB)) || {}).enabledPayments?.net30 === true; } catch (_) { globalNet30 = false; }
-      return listAnswer_("orgs", "orgs", (d) => d, { globalNet30 });
+      // Why customers aren't offered Shipping now ("" = they are): the shop form says it by the Shipping option.
+      return listAnswer_("orgs", "orgs", (d) => d, { globalNet30, carrierProblem: carrierShippingProblem(env, await carrierSettings(env.DB).catch(() => null), { staff: true }) });
     }
 
     if (body.action === "createOrg") {
@@ -7471,6 +7609,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     if (body.action === "updateProduct") {
       if (!body.org || !body.productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
+      const save = await saveOf_();   // before what was sent is tidied below
       { const why = checkCosting_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = cleanLocationPrices_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
       { const why = await checkPersonalization_(body); if (why) return jsonResponse({ status: "error", message: why }, 400); }
@@ -7501,13 +7640,19 @@ async function handleOrdersPost_(context, listBefore = null) {
         return jsonResponse({ status: "error", message: "Versions are linked with “Add a version” and unlinked with “Separate” on the product, not by editing the product." }, 400);
       }
       if (beforeProduct && !beforeProduct.versionGroup) delete body.versionLabel;   // a label only means something on a version
+      if (body.seen && beforeProduct) {
+        const clash = clashOf_("product", await productChangedSince(env.DB, body.org, beforeProduct, body.seen, body.seenDesigns, body, save));
+        if (clash) return clash.reply || jsonResponse({ status: "ok", pricing: null, product: stripCosts_([beforeProduct], "catalog.products", "products")[0] });
+        // Moved in the list meanwhile (setProductOrder), while its place wasn't touched on the form: it stays where it was moved to.
+        if (Number(body.sortOrder) === Number(body.seen.sortOrder)) body.sortOrder = beforeProduct.sortOrder;
+      }
       await updateProduct(env.DB, body.org, body);
       const afterProduct = await productOf_(body.org, body.productId);
       const changes = diff_(beforeProduct, afterProduct, PRODUCT_AUDIT_FIELDS);
-      if (Object.keys(changes).length) audit({ orgId: body.org, orderId: null, action: "product.updated", detail: { productId: body.productId, changes } });
+      if (Object.keys(changes).length) await auditSaved_(save, { orgId: body.org, orderId: null, action: "product.updated", detail: { productId: body.productId, changes } });
       if (!breaks.skip) {
         const from = qtyBreaksOfProduct_(beforeProduct), to = afterProduct && Array.isArray(afterProduct.qtyBreaks) ? qtyBreaksOfProduct_(afterProduct) : breaks.breaks;
-        if (JSON.stringify(from) !== JSON.stringify(to)) audit({ orgId: body.org, orderId: null, action: "product.qty_breaks_changed", detail: { productId: body.productId, from, to } });
+        if (JSON.stringify(from) !== JSON.stringify(to)) await auditSaved_(save, { orgId: body.org, orderId: null, action: "product.qty_breaks_changed", detail: { productId: body.productId, from, to } });
       }
       // New prices are set against the blanks' vendor prices as they are now (migrations/0062).
       const priceKey = (p) => p ? JSON.stringify([p.pricingMode, p.flatPrice, p.sizePricing, p.personalizationPrice, p.customDesignPrice, p.locations, p.colorGroups]) : "";
@@ -7517,7 +7662,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       const costKey = (p) => p ? JSON.stringify([p.runMinutes, p.transferCost, p.suppliesCost, p.taxable, p.noBlankNeeded, p.reorderQr, p.fixedTransfers]) : "";
       const pricing = seesPricing_() && (priceChanged || (beforeProduct && costKey(beforeProduct) !== costKey(afterProduct)))
         ? ((await analyzePricing(env.DB, { orgId: body.org, productId: body.productId }).catch(() => ({ products: [] }))).products[0] || null) : null;
-      return jsonResponse({ status: "ok", pricing });
+      // As it is now, for a form that stays open: its next Save is compared with this one.
+      return jsonResponse({ status: "ok", pricing, ...(body.seen && afterProduct ? { product: stripCosts_([afterProduct], "catalog.products", "products")[0] } : {}) });
     }
 
     // Products → Apply a design (2026-12): one design onto several of a shop's products at once — a printed transfer
@@ -7785,6 +7931,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         return jsonResponse({ status: "error", code: (e && e.code) || null, message: e && e.userFacing ? e.message : "The service couldn't be reached. Try again in a minute." },
           e && e.userFacing ? (e.code === "timeout" ? 504 : 400) : 502);
       }
+      // Shippo has just accepted this one, so nothing said about the one before it counts.
+      if (service === "shippo") try { await deleteSettingRaw(env.DB, "shippoRefused"); await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } catch (e) { console.error("Forgetting the refused Shippo key failed:", e); }
       audit({ orgId: null, orderId: null, action: "settings.service_key_saved", detail: { service, mode: done.mode || "", last4: done.last4 || "" } });
       return jsonResponse({ status: "ok", saved: done, message: "Saved. The site starts using it within a few seconds." });
     }
@@ -8109,7 +8257,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // shippoKey: whether this install has a Shippo key (never the key) — Shipping can't be on without
     // one, and the Global settings page checks that before it saves anything.
     if (body.action === "getFeatures") {
-      return jsonResponse({ status: "ok", features: await getFeatures(env.DB), list: FEATURES, locked: lockedFeatures_, shippoKey: !!env.SHIPPO_API_KEY });
+      return jsonResponse({ status: "ok", features: await getFeatures(env.DB), list: FEATURES, locked: lockedFeatures_, shippoKey: !!env.SHIPPO_API_KEY, ...await carrierView_(env) });
     }
     // What a Features save would do, checked before anything is written (updateFeatures, saveGlobalSettingsAll):
     // { refused: { status, body } } — the answer to send — or { want, before, shipFrom, changes }: the switches as
@@ -8194,6 +8342,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       const before = await getShipFromAddress(env.DB, env);
       const shipFrom = await setShipFromAddress(env.DB, a, country);
       audit({ orgId: null, orderId: null, action: "settings.ship_from_set", detail: { from: before, to: shipFrom } });
+      // The shop pages offer Shipping once there is a ZIP to price from.
+      try { await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); } catch (e) { console.error("catalog version bump failed:", e); }
       return jsonResponse({ status: "ok", shipFrom });
     }
 
@@ -10896,8 +11046,10 @@ async function handleOrdersPost_(context, listBefore = null) {
         const x = (await analyzePricing(env.DB, { orgId: org, productId }).catch(() => ({ products: [] }))).products[0] || { rows: [], mapProblems: [] };
         return { keys: new Set(x.rows.filter(r => r.flags.includes("map")).map(r => r.group + "|" + r.size)), problems: x.mapProblems || [] };
       };
-      const before = await mapCheck();
       const { results: prev } = await env.DB.prepare("SELECT productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links WHERE orgId=? AND productId=?").bind(org, productId).all();
+      const save = await saveOf_(), clash = clashOf_("product", await blankLinksChangedSince(env.DB, org, productId, prev, body.seen, body.past, sets, removes, save));
+      if (clash) return clash.reply || jsonResponse({ status: "ok", saved: sets.length, removed: removes.length });
+      const before = await mapCheck();
       const upsert = (l) => env.DB.prepare(`INSERT INTO product_blank_links (orgId, productId, productColor, productSize, blankId, blankColor, blankSize) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (orgId, productId, productColor, productSize) DO UPDATE SET blankId=excluded.blankId, blankColor=excluded.blankColor, blankSize=excluded.blankSize`)
         .bind(org, productId, l.productColor, l.productSize, Number(l.blankId), String(l.blankColor || ""), String(l.blankSize || ""));
@@ -10909,6 +11061,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         const why = after.problems.filter(t => !before.problems.includes(t)).join("; ") || "a price would be below a blank's MAP";
         return jsonResponse({ status: "error", code: "belowMap", message: `Not saved — ${why}. Raise the price first.` }, 409);
       }
+      const links = [...sets, ...removes].map(l => l.productColor + "|" + l.productSize);
+      await auditSaved_(save, { orgId: org, orderId: null, action: "product.blank_links_set", detail: { productId, saved: sets.length, removed: removes.length, links: links.slice(0, 100), ...(links.length > 100 ? { more: links.length - 100 } : {}) } });
       return jsonResponse({ status: "ok", saved: sets.length, removed: removes.length });
     }
 
@@ -11229,7 +11383,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Outside the US (Region → country OTHER) the postal code and region are free text and the
     // address isn't stamped "US".
     const usFormats = (await getLocaleSettings(env.DB)).country === "US";
-    const ac = cleanShippingAddress(usFormats ? { ...addr, country: addr.country || "US" } : addr, usFormats ? "US" : "OTHER");
+    // The window shows no phone and no country, so those stay as they are on file (a page opened earlier sends "US" anywhere).
+    const cur = await env.DB.prepare("SELECT shippingCostCents, shippingAddress, totalWeightOz, shippingMethod, parcelLength, parcelWidth, parcelHeight FROM orders WHERE orderId=?").bind(orderId).first();
+    let curAddr = null; try { curAddr = cur && cur.shippingAddress ? JSON.parse(cur.shippingAddress) : null; } catch (e) { curAddr = null; }
+    const had = curAddr && typeof curAddr === "object" ? curAddr : {};
+    const ac = cleanShippingAddress({ ...addr, phone: addr.phone === undefined ? had.phone : addr.phone, country: had.country || (usFormats ? "US" : "") }, usFormats ? "US" : "OTHER");
     if (ac.error) return jsonResponse({ status: "error", message: ac.error }, 400);
     const sanitizedAddr = ac.address || {};
     if (!sanitizedAddr.line1 || !sanitizedAddr.city || !sanitizedAddr.zip) {
@@ -11247,10 +11405,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // The label details (address, weight, box) are Shipping's; what the customer is charged is Payments'. A new
     // shipping charge, or a ship-to state that moves the sales tax, needs Payments too.
     if (!can_("orders.payments", "edit")) {
-      const cur = await env.DB.prepare("SELECT shippingCostCents, shippingAddress FROM orders WHERE orderId=?").bind(orderId).first();
       if (cur) {
-        let curAddr = null; try { curAddr = cur.shippingAddress ? JSON.parse(cur.shippingAddress) : null; } catch (e) { curAddr = null; }
-        const curState = String((curAddr || {}).state || "").trim().toUpperCase();
+        const curState = String(had.state || "").trim().toUpperCase();
         if (Math.round(shippingCost * 100) !== (Number(cur.shippingCostCents) || 0))
           return forbidden_("Your role can't change what the customer pays for shipping. Ask someone who handles payments.");
         if (String(sanitizedAddr.state || "").trim().toUpperCase() !== curState)
@@ -11258,10 +11414,24 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
     }
 
+    const to = { shippingAddress: sanitizedAddr, totalWeightOz, shippingCost, shippingMethod, parcelLength, parcelWidth, parcelHeight };
+    const save = await saveOf_();
+    if (body.seen) {
+      const order = await getOrderById(env.DB, orderId);
+      // shippingPaidAmount is set by its own action right after this one: only compared here, with what the page will send.
+      const paid = body.shippingPaidTo != null ? { shippingPaidAmount: Math.max(0, Number(body.shippingPaidTo) || 0) } : {};
+      const clash = await orderClash_(order, [...Object.keys(to), "shippingPaidAmount"], { ...to, ...paid }, save);
+      if (clash) return clash.reply || jsonResponse({ status: "ok", orderId, ...Object.fromEntries(Object.keys(to).map(f => [f, order[f]])) });
+    }
     await updateOrderShipping(env.DB, orderId, { shippingAddress: sanitizedAddr, totalWeightOz, shippingCost, shippingMethod, parcelLength, parcelWidth, parcelHeight });
-    audit({ orgId: body.org || null, orderId, action: "order.shipping_set",
-      detail: { shippingCost, shippingMethod, city: sanitizedAddr.city, state: sanitizedAddr.state } });
-    return jsonResponse({ status: "ok", orderId, shippingAddress: sanitizedAddr, totalWeightOz, shippingCost, shippingMethod, parcelLength, parcelWidth, parcelHeight });
+    // weightTyped: another weight than the one on file, so it is a person's; the label then keeps it (getOrderForShipping).
+    // fields: what it changed, for a window that has to say who changed what.
+    const was = { ...(cur || {}), shippingAddress: had, shippingCost: (Number(cur && cur.shippingCostCents) || 0) / 100 };
+    const fields = Object.keys(to).filter(f => f === "shippingAddress" ? ["name", "line1", "line2", "city", "state", "zip"].some(k => String(had[k] || "") !== String(sanitizedAddr[k] || "")) : String(was[f] || "") !== String(to[f] || ""));
+    if (String(had.phone || "") !== String(sanitizedAddr.phone || "")) fields.push("phone");
+    await auditSaved_(save, { orgId: body.org || null, orderId, action: "order.shipping_set",
+      detail: { shippingCost, shippingMethod, city: sanitizedAddr.city, state: sanitizedAddr.state, weightTyped: Math.abs(totalWeightOz - (Number(cur && cur.totalWeightOz) || 0)) > 0.001, fields } });
+    return jsonResponse({ status: "ok", orderId, ...to });
   }
 
   // ---- setShippingPaidAmount — admin manually corrects paid amount on an order -
@@ -11467,6 +11637,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if ((d || null) !== (order.dueDate || null)) dueChange = d || null;
     }
     if (!Object.keys(changes).length && dueChange === undefined) return jsonResponse({ status: "ok", order: orderCostsFor_([order])[0], changed: 0 });
+    const save = await saveOf_(), clash = await orderClash_(order, [...Object.keys(changes), ...(dueChange !== undefined ? ["dueDate"] : [])], { ...changes, ...(dueChange !== undefined ? { dueDate: dueChange } : {}) }, save);
+    if (clash) return clash.reply || jsonResponse({ status: "ok", order: orderCostsFor_([order])[0], changed: 0 });
     if (changes.manufacturedAt && !order.manufacturedAt) return jsonResponse({ status: "error", message: "Manufactured is set by marking the order made (stage menu or Run order), not here." }, 400);
     // Ready for pickup (migrations/0123) is set from the stage menu, which checks it's a pickup order and sends the email.
     if (changes.readyForPickupAt && !order.readyForPickupAt) return jsonResponse({ status: "error", message: "Ready for pickup is set by marking the order ready (stage menu), not here." }, 400);
@@ -11497,10 +11669,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const from = Object.fromEntries(Object.keys(changes).map(k => [k, order[k] || null]));
     if (dueChange !== undefined) from.dueDate = order.dueDate || null;
     const to = { ...changes, ...(dueChange !== undefined ? { dueDate: dueChange } : {}) };
-    const auditErr = await auditStrict({ orgId: order.orgId, orderId, action: "order.dates_changed", detail: { from, to } });
+    const auditErr = await auditStrict({ orgId: order.orgId, orderId, action: "order.dates_changed", detail: { from, to, ...(save ? { save } : {}) } });
     if (auditErr) return auditErr;
     await setOrderDates(env.DB, orderId, changes);
     if (dueChange !== undefined) await setOrderDueDate(env.DB, orderId, dueChange);
+    await saveDone_(save, orderId);
     return jsonResponse({ status: "ok", order: orderCostsFor_([await getOrderById(env.DB, orderId)])[0], changed: Object.keys(to).length });
   }
 
@@ -12244,7 +12417,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // Carrier rates are quoted by US ZIP only, so outside the US the shipping option isn't offered,
   // whatever the shop's list says (pickup and the shop's own options still are).
   // The same goes for an install with the Shipping feature switched off.
-  const offersShipping = country === "US" && featureOn("shipping") && delivery.some(o => o.type === "shipping");
+  // Nor without a working Shippo key — but a rate already signed for this cart is one the customer was given.
+  const offersShipping = country === "US" && featureOn("shipping") && delivery.some(o => o.type === "shipping") &&
+    !!(shippingQuoteToken || !carrierShippingProblem(env, await carrierSettings(env.DB)));
   // "Shipping, quote to follow": the cart fits no box, so there is no carrier rate to sign and the
   // shop sets the shipping afterwards. Only the server decides that (below) — the request merely asks.
   const manualShipping = !digitalOnly && !atMeeting && !shippingQuoteToken && !!body.manualShipping && !!cleanAddr;
@@ -12259,12 +12434,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     let fitsABox = true;
     try {
       const products = (await cartProducts()).filter(p => p.visible);
-      const weightOf = new Map(products.map(p => [String(p.productId), p.weightOz]));
+      const weightOf = new Map(products.map(p => [String(p.productId), p.shipWeightOz]));
       let presets = null, packAs = null;
       try { presets = await getBoxPresets(env.DB); } catch (_) {}
       // The same package-size limits /api/shipping uses (product categories, migrations/0056).
       try { packAs = await getCategoryPackMap(env.DB); } catch (_) {}
-      fitsABox = !!selectBox(pricedItems.map(it => ({
+      fitsABox = !!selectBox(pricedItems.filter(it => !digitalIds.has(String(it.productId))).map(it => ({
         type: it.type, qty: it.qty, weightOz: typeof weightOf.get(it.productId) === "number" ? weightOf.get(it.productId) : 0,
       })), presets, packAs);
     } catch (e) {

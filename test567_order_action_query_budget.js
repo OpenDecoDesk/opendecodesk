@@ -76,7 +76,7 @@ const { budgetShop, MAX_CART, BUDGET } = require("./testlib/budget-shop.js");
   const now = S.lines(edited), cart = S.cart(MAX_CART, 5);
   r = await act("6 lines taken off and paid back, 13 changed, 20 added, the rest asked for by card", { action: "editOrder", orderId: edited, requestPayment: true,
     removals: now.slice(0, 6).map((l, i) => ({ itemId: l.id, reason: "why " + i, refundAmount: 1 + i, refundMethod: i % 2 ? "cash" : "venmo" })),
-    updates: now.slice(6).map((l, i) => ({ itemId: l.id, ...cart[Number(l.productId.slice(1))] })), additions: S.cart(MAX_CART, 1) });
+    updates: now.slice(6).map((l, i) => ({ itemId: l.id, ...cart[Number(l.productId.slice(1))] })), additions: S.cart(MAX_CART, 1) }, BUDGET - 1);
   ok("…all of it is done", r.body.addedIds.length === 20 && S.lines(edited).length === 33 && count("order_payments WHERE kind = 'refund' AND orderId = ?", edited) === 6 &&
     d1.q("SELECT cancelReason FROM order_items WHERE id = ?", now[3].id)[0].cancelReason === "why 3" && !!r.body.paymentUrl);
   await act("a sale of 100 lines", { action: "createLocalSale", orderId: "LS-100", customerName: "Al Sample", contact: "al@example.com", paymentMethod: "cash", paid: true, items: Array.from({ length: 100 }, (_, i) => S.line(i % 24, 1)) });

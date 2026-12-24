@@ -46,7 +46,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   for (const f of fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort()) d1.execFile(read("migrations/" + f));
   d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt, ready, shippingEnabled) VALUES ('league','league','League','t','t',1,0), ('plain','plain','Plain','t','t',1,1), ('shiponly','shiponly','Ship only','t','t',1,0);`);
   for (const org of ["league", "plain", "shiponly"]) await lib.createProduct(d1, org, { productId: "tee", type: "shirt", name: "Tee", pricingMode: "sized", sizePricing: { M: 20 }, visible: true, weightOz: 6 });
-  const env = { DB: d1, QUOTE_SIGNING_SECRET: "q".repeat(40), ...MAIL_ENV };
+  const env = { DB: d1, QUOTE_SIGNING_SECRET: "q".repeat(40), SHIPPO_API_KEY: "shippo_test_x", SHIP_FROM_ZIP: "80202", ...MAIL_ENV };
   let emails = [];
   global.fetch = async (url, init) => captureMail(url, init, emails) ? MAIL_OK : { ok: true, json: async () => ({}) };
   const post = async (host, body) => {

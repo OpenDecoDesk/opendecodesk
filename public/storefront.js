@@ -484,9 +484,16 @@ let shippingLost = null;
 let rushOn = false, rushNeededBy = "";
 let shippingManualPicked = false;
 function deliveryOptions_(org){
-  if(org && Array.isArray(org.deliveryOptions) && org.deliveryOptions.length) return org.deliveryOptions;
+  // An empty list is an answer too: Shipping was all the shop offers, and it has no carrier prices now.
+  if(org && Array.isArray(org.deliveryOptions)) return org.deliveryOptions;
   // A catalog answer without the list: free local pickup, plus shipping when enabled.
   return [{id:"pickup", type:"pickup", label:"Local pickup", fee:0}].concat(org && org.shippingEnabled ? [{id:"shipping", type:"shipping", label:"Shipping", fee:null}] : []);
+}
+const NO_DELIVERY_MSG_ = "This shop has no way to get orders to you right now. Please contact the shop.";
+// The server has no carrier prices, whatever the ZIP: Shipping is taken off this page's list too.
+function shippingGone_(){
+  currentOrg.deliveryOptions = deliveryOptions_(currentOrg).filter(o => o.type !== "shipping");
+  currentOrg.shippingEnabled = false;
 }
 function offersShipping_(org){ return deliveryOptions_(org).some(o => o.type === "shipping"); }
 // What's chosen right now → {kind: "quote"|"manual"|"option"|"none", fee, label, option}.
@@ -502,7 +509,7 @@ function currentDelivery_(org){
   if(meet) return meet;
   if(offersShipping_(org) && shippingQuote) return {kind:"quote", fee:shippingQuote.amount, label:shippingQuote.provider + " " + shippingQuote.service};
   if(offersShipping_(org) && shippingManual && shippingManualPicked) return {kind:"manual", fee:0, label:"Shipping — quote to follow"};
-  if(offersShipping_(org) && shippingLost) return {kind:"none", fee:0, label:""};
+  if(shippingLost) return {kind:"none", fee:0, label:""};
   const choices = deliveryOptions_(org).filter(o => o.type !== "shipping");
   const o = choices.find(x => x.id === deliveryOptId) || choices[0];
   return o ? {kind:"option", option:o, fee:Number(o.fee) || 0, label:o.label} : {kind:"none", fee:0, label:""};
@@ -1141,6 +1148,10 @@ async function invGetRates_(){
       body: JSON.stringify({ zip: a.zip, org: v.orgId, invoiceToken: _inv.token, items: v.items.map(it => ({ productId: it.productId, qty: it.qty })) }) });
     const data = await res.json();
     if (data.status === "ok") { _inv.rates = (data.rates || []).filter(r => r.quoteToken); _inv.ratesZip = a.zip; _inv.manual = !!data.manualShipping || !_inv.rates.length; if (_inv.manual && !_inv.rates.length) _inv.rateIdx = -2; }
+    else if (data.code === "no_carrier") {
+      _inv.err = data.message;
+      if (v.delivery.options.some(o => o.type !== "shipping")) { v.delivery.options = v.delivery.options.filter(o => o.type !== "shipping"); if (_inv.pick === "ship") _inv.pick = ""; }
+    }
     else _inv.err = "We couldn't get shipping rates — check the ZIP and try again.";
   } catch (e) { _inv.err = "We couldn't reach the shipping service — try again."; }
   _inv.busy = ""; invDraw_();
@@ -3764,6 +3775,59 @@ function openImageViewer_(links, startIdx, extra){
   document.body.appendChild(ov); show(i); closeBtn.focus();
   return { ov, close, show, setZoom };
 }
+// Type in a field, then press a button straight away: the press takes the field's focus, its change is handled then, and a
+// page that redraws (a total, a new button, the rows) moves or replaces the button before the mouse is let go. The browser
+// gives that click to neither, so Save did nothing. Here, for every page and window: a press on a control that the field's
+// own change moved away is done anyway, once, on that control or on the one drawn in its place.
+const PRESS_WINDOWS_ = ".admin-modal, .admin-pass-overlay, .ship-addr-overlay, .lb-overlay, [role=dialog]";
+let press_ = null;
+const pressRow_ = (el) => { const r = el.closest("tr, li"); return r ? r.textContent.replace(/\s+/g, " ").trim() + "|" + [...r.querySelectorAll("input, select, textarea")].map(f => /^(checkbox|radio)$/.test(f.type) ? f.checked : f.value).join("|") : ""; };
+const pressBare_ = (row) => row.split("|")[0].replace(/[\d.,$+\u2212-]/g, "");   // without its amounts, which a change works out again
+const pressAttrs_ = (el) => [...el.attributes].filter(a => !/^(style|class|disabled|value|checked|title|aria-(busy|expanded|pressed|invalid|describedby))$/.test(a.name));
+// The controls of the same kind as el in its window: the same tag and words, whatever its row number is.
+const pressKind_ = (el) => el.tagName + "|" + pressAttrs_(el).map(a => a.name).sort().join() + "|" + (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? el.type + el.name : el.textContent.replace(/\s+/g, " ").trim());
+const pressSame_ = (root, tag, kind) => [...root.querySelectorAll(tag)].filter(x => pressKind_(x) === kind);
+// The control pressed, or the one a redraw put in its place; null when it can't be told for certain (never a guess).
+function pressedNow_(p){
+  if(p.el.isConnected) return p.el;
+  if(p.win && !p.win.isConnected) return null;
+  const root = p.win || document;
+  if(p.el.id) return root.querySelector("#" + CSS.escape(p.el.id));
+  const all = pressSame_(root, p.el.tagName, p.kind);
+  if(p.row){
+    const rows = all.filter(x => pressRow_(x) === p.row);
+    if(rows.length === 1 && p.rowOnce) return rows[0];
+  }
+  const at = all.length === p.count ? all[p.index] : null;
+  return at && pressBare_(pressRow_(at)) === pressBare_(p.row) && pressAttrs_(at).map(a => a.value).join("|") === p.attrs ? at : null;
+}
+document.addEventListener("mousedown", (e) => {
+  press_ = null;
+  const f = document.activeElement, t = e.target;
+  if(e.button !== 0 || !f || !/^(INPUT|TEXTAREA)$/.test(f.tagName) || !t || !t.closest) return;
+  const el = t.closest("button, a[href], input, select, textarea, label, summary, [data-admin-action], [data-action]");
+  if(!el || el === f || el.contains(f)) return;
+  const win = el.closest(PRESS_WINDOWS_), kind = pressKind_(el), all = pressSame_(win || document, el.tagName, kind), row = pressRow_(el);
+  press_ = { el, win, kind, count: all.length, index: all.indexOf(el), attrs: pressAttrs_(el).map(a => a.value).join("|"), row,
+    rowOnce: all.filter(x => pressRow_(x) === row).length === 1, x: e.clientX, y: e.clientY };
+}, true);
+document.addEventListener("mouseup", (e) => {
+  const p = press_; press_ = null;
+  // Moved off it on purpose, or its click is coming as usual.
+  if(!p || e.button !== 0 || Math.abs(e.clientX - p.x) > 5 || Math.abs(e.clientY - p.y) > 5 || p.el.contains(e.target)) return;
+  // The change opened a window of its own (a question, a refusal): that comes first.
+  const over = e.target && e.target.closest ? e.target.closest(PRESS_WINDOWS_) : null;
+  if(over !== p.win) return;
+  const stray = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };   // the click the browser gives to whatever is behind
+  window.addEventListener("click", stray, true);
+  setTimeout(() => {
+    window.removeEventListener("click", stray, true);
+    const el = pressedNow_(p);
+    if(!el || el.disabled || (el.checkVisibility && !el.checkVisibility())) return;
+    if(el.matches("select, textarea, input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=file])")) el.focus();
+    else el.click();
+  }, 0);
+}, true);
 document.addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest("a.zoom-link"); if (!a) return;
   if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;   // let "open in new tab" shortcuts work
@@ -3904,7 +3968,12 @@ function renderShippingSection(org){
       <div class="shipping-option shipping-meeting">${escapeHtml(meet.label)}, ${escapeHtml(shipEstDay_(meet.day))} — no shipping to pay.</div>
     </div>`;
   const options = deliveryOptions_(org);
-  if(options.length === 1 && options[0].type === "pickup") return "";
+  if(options.length === 1 && options[0].type === "pickup" && !shippingLost) return "";
+  if(!options.length) return `
+    <div class="shipping-section">
+      <div class="shipping-section-label">Delivery</div>
+      <div class="shipping-manual-notice" role="alert">${NO_DELIVERY_MSG_}</div>
+    </div>`;
   const ships = offersShipping_(org);
   const cur = currentDelivery_(org);
   const fee = (f) => Number(f) > 0 ? `$${Number(f).toFixed(2)}` : "Free";
@@ -4014,7 +4083,8 @@ async function fetchShippingQuote(){
     }else{
       shippingRates = []; shippingQuote = null; shippingLost = wanted;
       shippingManual = false; shippingManualPicked = false;
-      showToast(isUS_() ? "Could not get shipping rates — check the ZIP and try again." : (data.message || "Could not get shipping rates."), true);
+      if(data.code === "no_carrier"){ shippingGone_(); if(!wanted) shippingLost = null; }
+      showToast(data.code === "no_carrier" || !isUS_() ? (data.message || "Could not get shipping rates.") : "Could not get shipping rates — check the ZIP and try again.", true);
     }
   }catch(e){
     shippingRates = []; shippingQuote = null; shippingLost = wanted;
@@ -4515,7 +4585,7 @@ function renderTicket(org, orgId){
   const totalHtml = discountedTotal !== null
     ? `<div class="t-label">Total<br><small style="font-size:10px; letter-spacing:.04em;">${CASH_DISCOUNT_PERCENT}% discount applied</small></div>
        <div class="t-amount">
-         <span style="font-size:14px; text-decoration:line-through; opacity:.45; margin-right:6px;">$${grandTotal.toFixed(2)}</span>$${discountedTotal.toFixed(2)}
+         <span style="font-size:14px; text-decoration:line-through; color:#a9a89e; margin-right:6px;">$${grandTotal.toFixed(2)}</span>$${discountedTotal.toFixed(2)}
        </div>`
     : `<div class="t-label">Total</div><div class="t-amount">$${grandTotal.toFixed(2)}</div>`;
   // Tax-included pricing must be disclosed to the buyer; tax added on top gets its own row in the
@@ -4559,7 +4629,7 @@ function renderTicket(org, orgId){
   const restoreFocus = keepFocus_(panel);
 
   panel.innerHTML = `
-    <h2>Your order${pieces ? ` <span class="mono" style="font-size:.7em;opacity:.7;">(${pieces} ${pieces === 1 ? "item" : "items"})</span>` : ""}</h2>
+    <h2>Your order${pieces ? ` <span class="mono" style="font-size:.7em;">(${pieces} ${pieces === 1 ? "item" : "items"})</span>` : ""}</h2>
     ${cart.length===0 ? '<div class="cart-empty">Nothing added yet.</div>' : lines}
     ${breakSavingsCents > 0 ? `<div class="cart-savings" style="font-size:13px;margin:6px 0;">Quantity savings: $${(breakSavingsCents / 100).toFixed(2)} (already taken off the prices above)</div>` : ""}
     ${shipEstimateHtml_(org)}
@@ -4753,7 +4823,7 @@ async function placeOrder(orgId){
   { const why = meetingNeeded_(currentOrg); if(why){ checkoutError_(why); return; } }
   if(delivery.kind === "none"){
     // The shop only ships (no pickup, no options of its own) and no rate is chosen yet.
-    checkoutError_(shippingLost ? "The shipping you chose isn't available for this cart now. Please choose delivery again."
+    checkoutError_(!deliveryOptions_(currentOrg).length ? NO_DELIVERY_MSG_ : shippingLost ? "The shipping you chose isn't available for this cart now. Please choose delivery again."
       : offersShipping_(currentOrg) ? `Enter your ${isUS_() ? "ZIP" : "postal code"} under Delivery and choose a shipping rate.` : "Please choose a delivery option.", "shippingZipInput");
     return;
   }
@@ -5075,8 +5145,8 @@ function showConfirmation(orgId, order){
       ${(order.giftCardUse || []).filter(u => u.refused).map(u => `<p class="gift-refused" role="status">Gift card ••${escapeHtml(u.last4)} couldn't be used${u.reason ? ": " + escapeHtml(u.reason) : ""}. The rest of your order is paid the usual way.</p>`).join("")}
       ${order.cardStartFailed && unpaidCardNotice ? unpaidCardBannerHtml_() : ""}
       ${paymentHtml}
-      ${order.noEmail ? `<p style="font-size:13px;opacity:.8;">Keep your order number for any question about this order.</p>`
-        : `<p style="font-size:13px;opacity:.8;">We'll email a copy to ${escapeHtml(order.contact)} — keep your order number ${escapeHtml(order.orderId)} in case it doesn't arrive.</p>`}
+      ${order.noEmail ? `<p style="font-size:13px;">Keep your order number for any question about this order.</p>`
+        : `<p style="font-size:13px;">We'll email a copy to ${escapeHtml(order.contact)} — keep your order number ${escapeHtml(order.orderId)} in case it doesn't arrive.</p>`}
       <br>
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>

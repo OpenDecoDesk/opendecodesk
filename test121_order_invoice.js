@@ -49,7 +49,7 @@ const plain = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace(/&am
   const d1 = await createD1();
   d1._raw.exec(read("testlib/schema-pre-0006.sql"));
   for (const f of fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort()) d1.execFile(read("migrations/" + f));
-  const env = { DB: d1, STRIPE_SECRET_KEY: "sk_test_x", SIGNING_SECRET: "test-signing-secret", ...MAIL_ENV };
+  const env = { DB: d1, STRIPE_SECRET_KEY: "sk_test_x", SIGNING_SECRET: "test-signing-secret", SHIPPO_API_KEY: "shippo_test_x", SHIP_FROM_ZIP: "80202", ...MAIL_ENV };
   await M.setSalesTaxSettings(d1, { rateBps: 600, jurisdiction: "CO" });
   const ctx = (request) => ({ env, request, waitUntil: (p) => p.then(() => {}, () => {}) });
   const admin = async (body) => { const res = await M.ordersApi(ctx({ url: "https://admin.example.com/api/orders", json: async () => Object.assign({ key: "x" }, body), headers: { get: () => null } }));

@@ -151,7 +151,7 @@ async function migratedDb(){
   qRes = await quote({});
   qBody = await qRes.json();
   console.log("no ZIP anywhere (neither D1 nor env): refuses cleanly instead of quoting from a blank origin:",
-    qRes.status === 500 && /not configured/i.test(qBody.message));
+    qRes.status === 503 && qBody.code === "no_carrier" && !/ZIP/.test(qBody.message));
   await lib.setShipFromAddress(d1, { zip: "43215" });
   qRes = await quote({ SHIP_FROM_ZIP: "45503" });
   qBody = await qRes.json();

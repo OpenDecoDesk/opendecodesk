@@ -129,7 +129,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   const app = id("app");
   const text = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : "";
   const idle = async () => { for (let calm = 0, i = 0; calm < 3 && i < 500; i++) { await pause(10); calm = inflight === 0 ? calm + 1 : 0; } };
-  const of = (action) => sent.filter(b => b.action === action).map(b => { const c = Object.assign({}, b); delete c.key; delete c.listHeld; return c; });
+  const of = (action) => sent.filter(b => b.action === action).map(b => { const c = Object.assign({}, b); delete c.key; delete c.listHeld; delete c.seen; delete c.saveId; return c; });
   const reset = () => { sent.length = 0; toasts.length = 0; };
   const lastToast = () => toasts[toasts.length - 1] || { m: "", err: false };
   const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
@@ -157,6 +157,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   features({});
   w.renderAdminNav();
   w.refreshOrderRows_ = (org, ids) => { w.__refreshed = (w.__refreshed || []).concat([[org, ids]]); };
+  w.replaceOrderRows_ = (org, orders) => w.refreshOrderRows_(org, orders.map(o => o.orderId));   // drawn from the save's own answer
 
   // ==============================================================================================================
   console.log("=== Reports → Unpaid POs in the menu ===");

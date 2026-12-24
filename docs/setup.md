@@ -200,7 +200,7 @@ npx wrangler r2 bucket create opendecodesk-designs
 
 **5. Edit `wrangler.toml`:**
 
-- Turn file storage on, if you made the buckets: find the two lines with `npm run setup: file storage`, and remove the
+- Turn file storage on, if you made the buckets: find the two lines with `setup: file storage`, and remove the
   `# ` from the start of every line between them (the three `[[r2_buckets]]` lines, and the `binding` and `bucket_name`
   lines under each). Leave the two lines themselves. Without this the site has no file storage, buckets or not.
 - Put the database id in `database_id = "…"` under `[[d1_databases]]`.

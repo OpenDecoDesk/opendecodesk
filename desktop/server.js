@@ -16,6 +16,7 @@ const { FileStore, copyFromR2 } = require("./files.js");
 const { Mailer, cleanSmtpSettings } = require("./mailer.js");
 const { newBindingKey, guard } = require("./binding-key.js");
 const { startGuarded } = require("./loopback-guard.js");
+const { noteServer, forgetServer, stopLeftover } = require("./leftover-server.js");
 const { RECOVERY_FILE, SEALED_SECRETS, newRecoveryKey, readKey, keyMark, secretsMark, open, databaseSums, isMacSidecar, sealInto, readSealed, sealedIn } = require("./recovery.js");
 const { displayVersion } = require("./version.js");
 
@@ -364,6 +365,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const { Miniflare } = require("miniflare");
   const root = appRoot();
   fs.mkdirSync(dataDir, { recursive: true });
+  await stopLeftover(dataDir, { log });   // this program's own server, when it was stopped by force last time
   const putBack = putBackUnfinished(dataDir, { log });   // a restore that was cut off
   let { cfg, secrets, fromCopy } = loadConfig(dataDir, { unprotect });
   if (!secrets && (cfg.secrets || cfg.secretsProtected)) {
@@ -462,7 +464,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   let mf = null, used = null;
   for (const p of [...new Set([port, cfg.port].filter(n => Number.isInteger(n) && n > 0)), 0]) {
     try {
-      mf = await startGuarded(Miniflare, options(p), bindingKey);
+      mf = await startGuarded(Miniflare, options(p), bindingKey, (child, command) => noteServer(dataDir, child, command));
       const url = await mf.ready;
       used = Number(url.port);
       break;
@@ -481,7 +483,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
     written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
     adminMarks = await adminMarks_(db);
   } catch (e) {   // a database that can't be used: nothing is left running on it (main.js may put another one in place)
-    try { await mf.dispose(); } catch (_) { /* best effort */ }
+    try { await mf.dispose(); forgetServer(dataDir); } catch (_) { /* best effort */ }
     noteUpdateLeft_(dataDir);
     throw e;
   }
@@ -528,7 +530,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
       const worker = await mf.getWorker();
       return worker.scheduled({ scheduledTime: new Date(), cron: "campaigns" });
     },
-    async stop() { await mf.dispose(); },
+    async stop() { await mf.dispose(); forgetServer(dataDir); },
   };
 }
 

@@ -125,6 +125,50 @@
     await load();
   }
 
+  // An email's <style> rules put on the tags they are for, since campaign-render.js (and many mail programs) drop <style>.
+  // In the order a browser weighs them: how exact the selector is, then where it stands, a tag's own style after those,
+  // and !important last. What only works in a <style> block (@media, :hover) can't be moved: `left` counts it.
+  function stylesOntoTags(html) {
+    const none = { html, moved: 0, left: 0 };
+    if (!/<style[\s>]/i.test(html) || typeof CSSStyleSheet !== "function" || !CSSStyleSheet.prototype.replaceSync) return none;
+    const doc = new DOMParser().parseFromString(html, "text/html"), found = new Map();
+    let moved = 0, left = 0, order = 0;
+    const parts = (s, by) => { const out = [""]; let deep = 0, quote = ""; for (const c of String(s)) {
+      if (quote) { if (c === quote) quote = ""; } else if (c === '"' || c === "'") quote = c; else if (c === "(" || c === "[") deep++; else if (c === ")" || c === "]") deep--;
+      if (c === by && !deep && !quote) out.push(""); else out[out.length - 1] += c; } return out.map(x => x.trim()).filter(Boolean); };
+    const decls = (css) => parts(css, ";").map(d => { const at = d.indexOf(":"); return at > 0 ? [d.slice(0, at).trim().toLowerCase(), d.slice(at + 1).trim()] : null; }).filter(Boolean);
+    for (const tag of [...doc.querySelectorAll("style")]) {
+      const media = (tag.getAttribute("media") || "").trim().toLowerCase(), sheet = new CSSStyleSheet();
+      try { sheet.replaceSync(tag.textContent.replace(/^\s*<!--|-->\s*$/g, "")); } catch (e) { tag.remove(); left++; continue; }
+      const rules = [...sheet.cssRules];
+      if (media && media !== "all" && media !== "screen") { left += rules.length; tag.remove(); continue; }
+      for (const rule of rules) {
+        if (!rule.selectorText || !rule.style) { left++; continue; }
+        let hit = false;
+        for (const sel of parts(rule.selectorText, ",")) {
+          if (/:/.test(sel.replace(/\[[^\]]*\]/g, ""))) { left++; continue; }
+          const bare = sel.replace(/\[[^\]]*\]/g, " [ "), n = (re) => (bare.match(re) || []).length;
+          const weight = n(/#/g) * 1e4 + (n(/\./g) + n(/\[/g)) * 100 + n(/(^|[\s>+~])[a-z]/gi);
+          let els = []; try { els = [...doc.querySelectorAll(sel)]; } catch (e) { left++; continue; }
+          for (const el of els) { if (!found.has(el)) found.set(el, []); found.get(el).push({ weight, order: order++, css: rule.style.cssText }); hit = true; }
+        }
+        if (hit) moved++;
+      }
+      tag.remove();
+    }
+    for (const [el, list] of found) {
+      const now = new Map(), last = [], put = (k, v) => { now.delete(k); now.set(k, v); };
+      for (const r of list.sort((a, b) => a.weight - b.weight || a.order - b.order)) for (const [k, v] of decls(r.css)) /!\s*important$/i.test(v) ? last.push([k, v]) : put(k, v);
+      for (const [k, v] of decls(el.getAttribute("style") || "")) put(k, v);
+      for (const [k, v] of last) put(k, v.replace(/\s*!\s*important$/i, ""));
+      el.setAttribute("style", [...now].map(([k, v]) => k + ": " + v).join("; "));
+    }
+    // An email goes inside another page's body, so what is on this one's (or on html) goes on a box around everything in it.
+    const base = [doc.documentElement, doc.body].filter(el => found.has(el)).map(el => el.getAttribute("style")).join("; ");
+    if (base) { const box = doc.createElement("div"); box.setAttribute("style", base); box.append(...doc.body.childNodes); doc.body.append(box); if (found.has(doc.body)) doc.body.removeAttribute("style"); }
+    return { html: /<body[\s>]/i.test(html) ? doc.body.outerHTML : doc.body.innerHTML, moved, left };
+  }
+
   // ---- One campaign ---------------------------------------------------------------------------------------------
   function newCampaign() {
     const preset = window._campaignPreset || null;
@@ -136,11 +180,13 @@
   }
 
   async function renderOne(app, sub) {
+    const at = location.hash, left = () => location.hash !== at;   // left for another page while it loads
     let c;
     if (sub === "new") c = newCampaign();
     else {
       try { c = (await adminApi_({ action: "getCampaign", id: sub })).campaign; }
       catch (e) {
+        if (left()) return;
         adminSetHash("campaigns/" + sub);
         app.innerHTML = head("Campaign") + `<div class="admin-panel"><div class="cust-err" role="alert">${esc(e.message)}</div></div>`;
         return;
@@ -150,6 +196,7 @@
     if (c.discount && c.discount.mode === "shared" && c.discount.codeId && !c.discount.code) {
       try { const k = (await adminApi_({ action: "getDiscountCode", id: c.discount.codeId })).code; if (k) Object.assign(c.discount, { code: k.code, label: k.label }); } catch (e) { /* shown as CODE */ }
     }
+    if (left()) return;
     if (c.status === "draft" && canEdit()) return renderEditor(app, c);
     return renderStatus(app, c);
   }
@@ -465,15 +512,17 @@
         const body = raw ? c.design.html : (m ? `<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#FFFFFF;font-family:Helvetica,Arial,sans-serif;color:#232323;">${m[1]}</table>` : "");
         cv.innerHTML = `<div class="cmp-html">
           <div class="cmp-small">${raw ? "This email is written in HTML." : "The email as HTML. Change it here and press “Use this HTML” to edit it as HTML from now on (the blocks are then put away)."}</div>
-          <div class="cmp-small" id="cmpHtmlNote">Put styles on the tags themselves (style="…"): &lt;style&gt; blocks, scripts and forms are taken out, because many mail programs drop them. Outlook's conditional comments (&lt;!--[if mso]&gt;) are kept.</div>
+          <div class="cmp-small" id="cmpHtmlNote">Many mail programs drop &lt;style&gt; blocks, so when you save, their styles are put on the tags themselves (style="…"). Rules only for phones (@media) or hovering can't be, and are left out, as are scripts and forms. Outlook's conditional comments (&lt;!--[if mso]&gt;) are kept.</div>
           <textarea id="cmpHtml" rows="18" spellcheck="false">${esc(body)}</textarea>
           <div class="cust-dialog-actions">${raw ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpBackBlocks">Back to blocks (start over from the theme)</button>` : ""}
           <button type="button" class="admin-btn" id="cmpUseHtml">${raw ? "Update" : "Use this HTML"}</button></div></div>`;
         cv.querySelector("#cmpUseHtml").onclick = async () => {
-          const v = cv.querySelector("#cmpHtml").value, max = R().RAW_MAX;
+          const styled = stylesOntoTags(cv.querySelector("#cmpHtml").value), v = styled.html, max = R().RAW_MAX;
           if (v.length > max) { showToast(`This HTML is too long (${v.length.toLocaleString("en-US")} characters; at most ${max.toLocaleString("en-US")}), so it wasn't used.`, true); return; }
           if (!raw && !(await askConfirm_("Edit this email as HTML from now on? The blocks are put away; “Back to blocks” starts again from the theme.", { confirmLabel: "Use this HTML" }))) return;
-          remember(); c.design = { html: v }; changed(); showToast("HTML saved."); drawDesign();
+          remember(); c.design = { html: v }; changed(); drawDesign();
+          showToast("HTML saved." + (styled.moved ? " The styles in its <style> block are now on the tags themselves." : "")
+            + (styled.left ? ` ${styled.left} rule${styled.left === 1 ? "" : "s"} for phones, hovering or other special cases can't go there and ${styled.left === 1 ? "was" : "were"} left out.` : ""));
         };
         const back = cv.querySelector("#cmpBackBlocks");
         if (back) back.onclick = async () => {

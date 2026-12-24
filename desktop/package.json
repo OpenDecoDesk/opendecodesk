@@ -57,6 +57,7 @@
       "mailer-binding.mjs",
       "binding-key.js",
       "loopback-guard.js",
+      "leftover-server.js",
       "recovery.js",
       "recovery-preload.js",
       "log.js",

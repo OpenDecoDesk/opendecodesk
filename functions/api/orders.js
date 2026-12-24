@@ -83,7 +83,7 @@ import {
   getTierPrices, setTierPrices, setOrgReorderQr, setOrgReorderQrTransfer,
   listTransfers, createTransfer, updateTransfer, deleteTransfer, receiveTransferSheetOnce, transferSheetShares, SHEET_PCT_TOLERANCE,
   getTransferSheet, editTransferSheet, transferSheetLabel,
-  writeOffTransfers, setTransferCounts, getTransferMovements, voidTransferMovement, transferMovementVoidable, restoreTransferMovement, getTransferMovementById, getTransferRestoreBlocker, transferMovementMonth, getTransferValuation, getTransferValuations, getTransferCogs,
+  writeOffTransfers, setTransferCounts, getTransferMovements, voidTransferMovement, transferMovementVoidable, restoreTransferMovement, takeWork, giveBackWork, getTransferMovementById, getTransferRestoreBlocker, transferMovementMonth, getTransferValuation, getTransferValuations, getTransferCogs,
   getTransferQueue, setTransferReceived, getGangSheet, makeTransferLine, setTransfersApplied, lineHasEmbroidery, refreshOrderLinesFromCatalog,
   getRunQueue, setDecorationStarted, makeDecoratedLine, getDecorationTypes, getDecorationPricing, buildDecorationSettings,
   listDigitizingJobs, saveDigitizingJob, deleteDigitizingJob,
@@ -628,6 +628,7 @@ const paidState_ = (o) => o ? { paid: !!o.paid, refundedInFull: !!o.refundedInFu
 // What staff and customers send, checked here; db.js does the work (setOrderTerms, acceptOrderPo, checkInGarments…).
 const NET30_OFF_MSG_ = "Net 30 isn't switched on for this shop (Global settings and Shop settings → Payment methods).";
 const NET30_NOT_AVAILABLE_MSG_ = "Net 30 isn't available for this order.";
+const NEW_BLANKS_BUSY_ = "Someone else is adding blanks from a file right now. Wait a moment, then try again.";
 const TERMS_NOT_READY_MSG_ = "Net 30 and customer-supplied garments need the latest database update. Apply the migrations, then try again.";
 // A PO number: optional, trimmed, 1–60 characters, no control characters. `{ value }` ("" = none) or `{ error }`.
 function poNumberOf_(v) {
@@ -2638,6 +2639,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const ymd = (v) => isRealDay(String(v || ""));
     const recData = async (accountId, month) => jsonResponse({ status: "ok", ...(await getReconciliationData(env.DB, accountId, month)) });
     // Line-level changes are refused once that account-month is signed off.
+    const LINE_BUSY_ = "This line is being recorded right now, in another window or by someone else. Reload the page to see it.";
     const lineGuard = async (lineId) => {
       const l = await getStatementLine(env.DB, lineId);
       if (!l) return { res: jsonResponse({ status: "error", message: "That statement line wasn't found." }, 404) };
@@ -2698,7 +2700,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (body.action === "matchStatementLine") {
         const keys = Array.isArray(body.keys) ? body.keys.map(String).filter(k => /^[a-z_]+:\d+$/.test(k)) : [];
         if (!keys.length) return bad("Choose at least one recorded item.");
-        const r = await matchStatementLine(env.DB, g.line.id, keys);
+        const took = await takeWork(env.DB, "statementLine:" + g.line.id);
+        if (!took) return jsonResponse({ status: "error", message: LINE_BUSY_ }, 409);
+        let r;
+        try { r = await matchStatementLine(env.DB, g.line.id, keys); }
+        finally { await giveBackWork(env.DB, took); }
         if (r.error) return bad(r.error);
       } else if (body.action === "unmatchStatementLine") {
         await unmatchStatementLine(env.DB, g.line.id);
@@ -2711,9 +2717,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       audit({ orgId: null, orderId: null, action: "statement." + body.action.replace("StatementLine", "").toLowerCase(), detail: { lineId: g.line.id, keys: body.keys || null, reason: body.reason ?? null } });
       return recData(g.line.accountId, String(g.line.lineDate).slice(0, 7));
     }
-    if (body.action === "createFromStatementLine") {
-      const g = await lineGuard(body.lineId); if (g.res) return g.res;
-      const l = g.line, amount = Math.abs(Number(l.amountCents)) / 100, into = Number(l.amountCents) > 0;
+    const createFromLine_ = async (l) => {
+      const amount = Math.abs(Number(l.amountCents)) / 100, into = Number(l.amountCents) > 0;
       // A line that's already matched (e.g. to a Stripe payout the webhook recorded) must be unmatched first — creating
       // a new entry would silently replace that match and leave the old entry counted twice.
       if ((await env.DB.prepare("SELECT count(*) AS n FROM statement_matches WHERE lineId = ?").bind(l.id).first()).n > 0) {
@@ -2889,6 +2894,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (r.error) return bad(r.error);
       audit({ orgId: null, orderId: null, action: "statement.created_entry", detail: { lineId: l.id, kind: body.kind, key, amount, description } });
       return recData(l.accountId, String(l.lineDate).slice(0, 7));
+    };
+    if (body.action === "createFromStatementLine") {
+      const g = await lineGuard(body.lineId); if (g.res) return g.res;
+      // One at a time for a line: two at the same moment would both find it unmatched and each write an entry.
+      const took = await takeWork(env.DB, "statementLine:" + g.line.id);
+      if (!took) return jsonResponse({ status: "error", message: LINE_BUSY_ }, 409);
+      try { return await createFromLine_(g.line); }
+      finally { await giveBackWork(env.DB, took); }
     }
     if (body.action === "reconcileMonth" || body.action === "unreconcileMonth") {
       if (!MONTH_RE.test(String(body.month || ""))) return bad("The month must be like 2026-12.");
@@ -4416,11 +4429,15 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     if (!before.net30) return jsonResponse({ status: "error", message: "This order isn't on Net 30." }, 409);
     if (!String(before.poNumber || "").trim()) return jsonResponse({ status: "error", message: "There's no PO number to accept yet." }, 409);
+    const seenPo = body.seenPo === undefined ? undefined : String(body.seenPo || "");
     if (!before.poAcceptedAt) {
+      if (seenPo !== undefined && seenPo.trim() !== String(before.poNumber).trim()) {
+        return jsonResponse({ status: "error", poNumber: before.poNumber, message: `The customer has changed the PO number: it is now "${String(before.poNumber).trim()}". Check it, then accept that one.` }, 409);
+      }
       const auditErr = await auditStrict({ orgId: before.orgId, orderId, action: "order.po_accepted",
         detail: { poNumber: before.poNumber, typedAt: before.poTypedAt || null } });
       if (auditErr) return auditErr;
-      const got = await termsCall_(() => acceptOrderPo(env.DB, orderId, String(adminActor(request) || "").slice(0, 200)));
+      const got = await termsCall_(() => acceptOrderPo(env.DB, orderId, String(adminActor(request) || "").slice(0, 200), undefined, before.poNumber));
       if (got.reply) return got.reply;
       // Cleared for work now: its downloads go out, as when a payment pays it.
       if (got.value && got.value.cleared && !got.value.wasCleared && !before.paid) await deliverDigital_(orderId);
@@ -7881,7 +7898,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       // A long file arrives in batches: rowOffset keeps the row numbers right, seen = keys already sent.
       const batch = { dryRun, rowOffset: Number(body.rowOffset) || 0, seen: Array.isArray(body.seen) ? body.seen.slice(0, 5000).map(String) : [] };
       if (body.action === "importBlanks") {
-        const result = await importBlanksCsv(env.DB, rows, { ...batch, actor: adminActor(request) });
+        const took = dryRun ? null : await takeWork(env.DB, "newBlanks", { waitMs: 6000, stepMs: 1500 });   // as applyVendorBlanks
+        if (!dryRun && !took) return jsonResponse({ status: "error", message: NEW_BLANKS_BUSY_ }, 409);
+        let result;
+        try { result = await importBlanksCsv(env.DB, rows, { ...batch, actor: adminActor(request) }); }
+        finally { await giveBackWork(env.DB, took); }
         if (!dryRun) audit({ orgId: null, orderId: null, action: "blanks.imported",
           detail: { created: result.created, updated: result.updated, skipped: result.skipped,
             styles: result.results.filter(x => x.action !== "skip").map(x => x.style).slice(0, 200) } });
@@ -9026,7 +9047,13 @@ async function handleOrdersPost_(context, listBefore = null) {
         const known = new Set((await listVendorConnections(env.DB)).map(c => Number(c.id)));
         for (const p of products) if (p && p.connectionId != null && !known.has(Number(p.connectionId))) delete p.connectionId;
       }
-      const results = await applyVendorBlanks(env.DB, products, selections, { actor: adminActor(request), note, aliases });
+      // One at a time with a blanks file: two people at the same moment would each make the same new blank. The second
+      // one's styles are compared again once it has its turn, so it finds the first one's blanks.
+      const took = await takeWork(env.DB, "newBlanks", { waitMs: 6000, stepMs: 1500 });
+      if (!took) return jsonResponse({ status: "error", message: NEW_BLANKS_BUSY_ }, 409);
+      let results;
+      try { results = await applyVendorBlanks(env.DB, products, selections, { actor: adminActor(request), note, aliases }); }
+      finally { await giveBackWork(env.DB, took); }
       auditEach_(results.map(r => ({ orgId: null, orderId: null, action: r.created ? "inventory.blank_created_from_vendor" : "inventory.blank_updated_from_vendor",
         detail: { ...r, source: note } })));
       // Prices / new blanks just changed: the products using them that are now below a pricing target.

@@ -135,7 +135,7 @@ const rejects = async (fn) => { try { await fn(); return null; } catch (e) { ret
     e = await rejects(() => M.createEstimate(failing(d1, /FROM customers/, "disk I/O error"), { orgId: "club", customerId: pat }));
     ok("createEstimate passes on other errors reading the customer", !!e && /disk I\/O/.test(e.message));
     const runFails = Object.create(d1);
-    runFails.prepare = (sql) => /^UPDATE products SET qtyBreaksJson/.test(sql) ? { bind: () => ({ run: async () => { throw new Error("disk I/O error"); } }) } : d1.prepare(sql);
+    runFails.batch = async () => { throw new Error("disk I/O error"); };   // a product is saved in one batch
     e = await rejects(() => M.updateProduct(runFails, "club",
       { productId: "tee", type: "shirt", name: "Club Tee", pricingMode: "sized", sizePricing: { S: 20, M: 22 }, visible: true, qtyBreaks: [{ minQty: 12, off: 2 }] }));
     ok("saving breaks passes on an error that isn't a missing column", !!e && /disk I\/O/.test(e.message));

@@ -4603,8 +4603,10 @@ async function bulkCancelLineItems(orgId){
   }
   let msg = "Cancelled " + cancelled + " item" + (cancelled === 1 ? "" : "s") + ".";
   if(lateCancels) msg += " ⚠ " + lateCancels + " late cancel(s) — manual reconciliation needed.";
+  const notEmailed = adminDesktopNoEmail_() ? [] : r.replies.flatMap(d => d.notEmailed || []);
+  if(notEmailed.length) msg += ` No email went to the customer of ${notEmailed.join(", ")}.`;
   if(r.error) msg += ` It stopped after ${r.done} of ${sheetRows.length} items (${r.error}) — the others were not cancelled. Select them and try again.`;
-  showToast(msg, lateCancels > 0 || !!r.error);
+  showToast(msg, lateCancels > 0 || notEmailed.length > 0 || !!r.error);
   refreshOrderRows_(orgId, orderIds);
 }
 
@@ -5939,7 +5941,7 @@ async function cancelLineItem(orgId, sheetRow, itemName, lineTotal){
   } else if(data.lateCancel){
     showToast("Item cancelled. ⚠ Blank was already ordered — manual reconciliation needed (inventory + refund decision).", true);
   } else {
-    showToast("Item cancelled." + (data.emailSent ? " Customer notified by email." : ""));
+    showToast("Item cancelled." + (data.emailSent ? " Customer notified by email." : adminDesktopNoEmail_() ? "" : " The customer wasn't emailed."));
   }
   refreshLineRows_(orgId, sheetRow);
 }
@@ -8406,17 +8408,42 @@ async function markOrderPaid(orgId, orderId){
   try{ await markOrderPaidOnce_(orgId, orderId); }
   finally{ markPaidInFlight_.delete(orderId); }
 }
+// "Email the customer a receipt" (the Payments window and Mark as paid): why the box can't be ticked, or "". state: what
+// getReceiptEmailState answered; dateEl: the payment's date box, when it has one. The server decides again.
+function receiptWhyNot_(o, state, dateEl){
+  return o.voidedAt ? "This order is voided." : o.isTest ? "This is a test order." : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(o.contact || "").trim()) ? "This order has no email address."
+    : !state ? " " : state.failed ? "Couldn't check whether email is set up." : !state.emailReady ? "Email isn't set up." : !state.on ? "The “Payment received” email is switched off on Communications."
+    : dateEl && dateEl.value && dateEl.value !== dateEl.dataset.shown && dateEl.value.slice(0, 10) < localDateTime_().slice(0, 10) ? "Not for a payment dated before today." : "";
+}
 async function markOrderPaidOnce_(orgId, orderId){
   // requestId: the server books the balance once for it (migrations/0095), even if this is sent again — after a
   // sign-in, or by pressing the button again in the same window.
   const mark = {action: "markPaidManual", org: orgId, orderId: orderId, requestId: newRequestId_()};
   // The window stays open until the server has answered: a session that ended asks to sign in and sends the
   // same request again, and any other problem is shown in the window.
-  let data = null;
-  const at = await askWhen_("Mark order " + orderId + " as paid? This will email the customer confirming their order.", { whenLabel: "When was it paid?",
-    modal: { submit: async (a) => {
+  let data = null, box = null;
+  const o = ((window._ordersCache && window._ordersCache[orgId]) || []).find(x => x.orderId === orderId);
+  const at = await askWhen_("Mark order " + orderId + " as paid? What is still owed is recorded as a payment.", { whenLabel: "When was it paid?",
+    modal: { more: adminDesktopNoEmail_() ? "" : `<div style="font-size:13px;margin-top:8px;"><label><input type="checkbox" id="mpReceipt" checked> Email the customer a receipt</label> <span id="mpReceiptWhy" role="status" style="font-size:12px;color:#666;"></span></div>`,
+      // The Payments window's box and rules. Until the server has said whether email is on, it stays ticked.
+      opened: (ov) => {
+        box = ov.querySelector("#mpReceipt");
+        if(!box) return;
+        const why = ov.querySelector("#mpReceiptWhy"), date = ov.querySelector("#cmWhen");
+        let wanted = true, state = null;
+        const sync = () => {
+          const no = receiptWhyNot_(o || { contact: "a@b.c" }, state && !state.failed ? state : { emailReady: true, on: true }, date);
+          box.disabled = !!no; box.checked = !no && wanted;
+          why.textContent = no || (o ? "to " + String(o.contact).trim() : "");
+        };
+        box.addEventListener("change", () => { wanted = box.checked; });
+        ["input", "change"].forEach(ev => date.addEventListener(ev, sync));
+        sync();
+        adminApi_({ action: "getReceiptEmailState" }).then(d => { state = d; if(box.isConnected) sync(); }).catch(() => {});
+      },
+      submit: async (a) => {
       let r;
-      try{ r = await adminSave_({ ...mark, at: a.at }); }
+      try{ r = await adminSave_({ ...mark, at: a.at, emailReceipt: !!(box && box.checked) }); }   // no box: this computer has no email set up
       catch(e){ return "Couldn't reach the server."; }
       if(!r.ok) return r.signedOut ? "Nothing was recorded: your session ended. Press Mark again and sign in." : "Couldn't mark as paid: " + (r.data.message || "unknown error");
       data = r.data;
@@ -8427,6 +8454,7 @@ async function markOrderPaidOnce_(orgId, orderId){
   // came in at that moment and changed the balance, so look again before marking it.
   if(data.alreadyPaid) showToast("This order was already paid — nothing more was recorded and no email was sent.");
   else if(data.amountRecorded === 0) showToast("A payment came in on this order just now — check its balance before marking it paid.", true);
+  else if(data.receipt) showToast(data.receipt.sent ? "Marked as paid. The receipt went to " + data.receipt.to + "." : "Marked as paid. No receipt was emailed: " + data.receipt.why + ".", !data.receipt.sent);
   refreshOrderRows_(orgId, [orderId]);
 }
 
@@ -8612,7 +8640,7 @@ async function showPaymentsModal(orgId, orderId, section) {
   const cache = (window._ordersCache && window._ordersCache[orgId]) || [];
   let order = cache.find(o => o.orderId === orderId);
   if (!order) return;
-  let accounts = [];
+  let accounts = [], receiptState = null;   // receiptState: whether a receipt can be emailed (getReceiptEmailState)
   try { accounts = (await loadAccounts_()).accounts; } catch (_) {}
   const acctName = (id) => (accounts.find(a => a.id === Number(id)) || {}).name || "";
 
@@ -8742,6 +8770,8 @@ async function showPaymentsModal(orgId, orderId, section) {
               <input id="pmNote" type="text" placeholder="e.g. Venmo payment" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
             </div>
             <button type="button" id="pmSavePayment" style="padding:6px 14px;background:#1d4ed8;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:13px;font-weight:600;">Save</button>
+            <div style="flex-basis:100%;font-size:13px;"><label><input type="checkbox" id="pmReceipt" data-no-dirty disabled> Email the customer a receipt</label>
+              <span id="pmReceiptWhy" role="status" style="font-size:12px;color:#666;"></span></div>
             <div class="pm-gift" hidden style="flex-basis:100%;font-size:12px;color:#666;">The gift card pays up to what is owed on this order. Leave the amount empty to take as much as it can, or enter less; the rest stays due.</div>
           </div>
         </div>
@@ -8834,6 +8864,24 @@ async function showPaymentsModal(orgId, orderId, section) {
         ov.querySelector("#pmSavePayment").textContent = on ? "Apply card" : "Save";
         const gi = ov.querySelector("#pmGiftInfo"); if (gi) gi.textContent = "";
       });
+      // "Email the customer a receipt": ticked when the "Payment received" email can go (the server decides again, and
+      // says so if it doesn't). Not for a payment dated before today; the tick someone took off stays off.
+      const receiptEl = ov.querySelector("#pmReceipt"), receiptWhy = ov.querySelector("#pmReceiptWhy"), dateEl = ov.querySelector("#pmDate");
+      let receiptWanted = true;
+      const receiptSync = (state) => {
+        const why = receiptWhyNot_(o, state, giftMode() ? null : dateEl);
+        receiptEl.disabled = !!why; receiptEl.checked = !why && receiptWanted;
+        receiptWhy.textContent = why ? why.trim() : "to " + String(o.contact).trim();
+      };
+      if (receiptEl) {
+        receiptEl.addEventListener("change", () => { receiptWanted = receiptEl.checked; });
+        receiptSync(receiptState);
+        for (const e of [dateEl, pmMethodEl]) if (e) ["input", "change"].forEach(ev => e.addEventListener(ev, () => receiptSync(receiptState)));
+        if (!receiptState && adminCan_("orders.payments", "edit")) adminApi_({ action: "getReceiptEmailState" }).catch(() => ({ failed: true })).then(d => { receiptState = d; if (receiptEl.isConnected) receiptSync(d); });
+      }
+      // What became of it, for the message after saving.
+      const receiptSaid = (d) => !d.receipt ? "" : d.receipt.sent ? ` The receipt went to ${d.receipt.to}.` : ` No receipt was emailed: ${d.receipt.why}.`;
+      const wantsReceipt = () => !!receiptEl && !receiptEl.disabled && receiptEl.checked;
       const giftCheck = ov.querySelector("#pmGiftCheck");
       if (giftCheck) giftCheck.onclick = async () => {
         const info = ov.querySelector("#pmGiftInfo"), code = ov.querySelector("#pmGiftCode").value.trim();
@@ -8936,13 +8984,13 @@ async function showPaymentsModal(orgId, orderId, section) {
         const amount = raw === "" ? null : parseFloat(raw);
         if (amount !== null && !(amount > 0)) { errEl.textContent = "Enter an amount, or leave it empty to take as much as the card can."; return; }
         await whileSaving_(ov.querySelector("#pmSavePayment"), async () => { try {
-          const d = await adminApi_({ action: "redeemGiftCard", orderId, code, ...(amount !== null ? { amount } : {}), requestId: giftRequestId });
-          const updated = orderWithAnswer_(order, d);
+          const d = await adminApi_({ action: "redeemGiftCard", orderId, code, ...(amount !== null ? { amount } : {}), requestId: giftRequestId, ...(wantsReceipt() ? { emailReceipt: true } : {}) });
+          const updated = Object.assign(orderWithAnswer_(order, d), d.receipt && d.receipt.sent ? { confirmedEmailAt: d.receipt.at } : {});
           updateOrderCache(orgId, orderId, updated);
           updateOrderTableRow(orgId, orderId, updated);
           const took = d.takenCents != null ? Number(d.takenCents) / 100 : (d.taken != null ? Number(d.taken) : null);
           const left = d.balanceCents != null ? Number(d.balanceCents) / 100 : (d.cardBalance != null ? Number(d.cardBalance) : null);
-          showToast((d.duplicate ? "That gift card payment was already recorded — it isn't taken twice." : took != null ? `Took ${adminMoney_(took)} from the gift card` + (left != null ? `; ${adminMoney_(left)} is left on it.` : ".") : "Gift card applied."));
+          showToast((d.duplicate ? "That gift card payment was already recorded — it isn't taken twice." : took != null ? `Took ${adminMoney_(took)} from the gift card` + (left != null ? `; ${adminMoney_(left)} is left on it.` : ".") : "Gift card applied.") + receiptSaid(d), !!(d.receipt && !d.receipt.sent));
           openModal(updated);
         } catch (ex) { errEl.textContent = (ex && ex.message) || "Couldn't take the gift card."; } });
       };
@@ -9012,7 +9060,7 @@ async function showPaymentsModal(orgId, orderId, section) {
             const r = await fetch("/api/orders", {method:"POST",headers:{"Content-Type":"application/json"},
               body: JSON.stringify({action:"addPayment", key:adminKey, orderId, amount, requestId: payRequestId,
                 method: ov.querySelector("#pmMethod").value, reference: ov.querySelector("#pmReference").value.trim(),
-                at: paidWhen.at,
+                at: paidWhen.at, ...(wantsReceipt() ? { emailReceipt: true } : {}),
                 accountId: Number((ov.querySelector("#pmAccount") || {}).value) || undefined,
                 note: noteEl.value.trim(), discountRemainder: !!discountRemainder, discountNote: discountNote || ""})});
             const d = await r.json();
@@ -9024,10 +9072,11 @@ async function showPaymentsModal(orgId, orderId, section) {
               discountAmount: d.discountAmount, discountNote: d.discountNote != null ? d.discountNote : order.discountNote,
               effectiveTotal: d.effectiveTotal != null ? d.effectiveTotal : order.effectiveTotal,
               salesTax: d.salesTax != null ? d.salesTax : order.salesTax,
+              ...(d.receipt && d.receipt.sent ? { confirmedEmailAt: d.receipt.at } : {}),
             });
             updateOrderCache(orgId, orderId, updated);
             updateOrderTableRow(orgId, orderId, updated);
-            showToast(d.duplicate ? "That payment was already recorded — it isn't added twice." : "Payment recorded.");
+            showToast((d.duplicate ? "That payment was already recorded — it isn't added twice." : "Payment recorded.") + receiptSaid(d), !!(d.receipt && !d.receipt.sent));
             openModal(updated);
           } catch(e) { if(ov.querySelector("#pmError")) ov.querySelector("#pmError").textContent = "No answer from the server — the payment may have been recorded. Press Save again: it won't be added twice."; }
         });
@@ -14635,7 +14684,7 @@ async function renderGlobalSettings(app){
         ${bizField("gBizVenmo", "venmo", "Venmo username", "Without the @. Builds the customer's pre-filled Venmo link.", 'maxlength="60"')}
         ${bizField("gBizZelle", "zelle", "Zelle email or phone", "", 'maxlength="200"')}
         ${bizField("gBizLegalName", "legalName", "Checks payable to", "Your legal or bank-account name, if it differs from the business name.", 'maxlength="160"')}
-        ${bizField("gBizMailing", "mailingAddress", "Mail checks to", us ? "A single line: street, city, state, ZIP." : "A single line: street, city, region, postal code.", 'maxlength="300"')}
+        ${bizField("gBizMailing", "mailingAddress", "Business postal address (checks are mailed here)", (us ? "A single line: street, city, state, ZIP." : "A single line: street, city, region, postal code.") + " Printed on customers' emails, invoices and receipts, and at the bottom of every email campaign: marketing emails have to show it, so campaigns can't be sent without it.", 'maxlength="300"')}
         ${bizField("gBizPhone", "phone", "Phone (optional)", "Printed with your address and email on customers' emails and PDF receipts.", 'maxlength="40"')}
         <div${adminDesktop_() ? ' style="display:none;"' : ""}>
         ${bizField("gBizWebsite", "website", "Website (optional)", "Blank = this site.", 'maxlength="200" placeholder="https://"')}
@@ -14915,8 +14964,8 @@ function customerEmailsBoxHtml_(settings, sending){
   // The ticks and the previews live on Communications now (with the emails to you). Not there while the desktop program has no email set up.
   const where = adminDesktopNoEmail_() ? "Communications (once Email is turned on)" : `<a href="#comms">Communications</a>`;
   return `${sending ? emailSendingBoxHtml_(sending, admin) : ""}<h2 id="gs-email" class="admin-h2">Customer emails</h2>
-    <div class="admin-note" style="margin-bottom:10px;">The “Order received” email goes out when an order is placed, with how to pay; the “Payment received” email when you record the payment. Both list the items priced before tax, the sales tax above the total, and your business details from above.</div>
-    <div class="admin-note">Whether order emails carry a PDF, whether the Ready for pickup and Shipped emails go out, and the email previews are on ${where}, with the emails you get (the daily roll-up and emails right away).</div>`;
+    <div class="admin-note" style="margin-bottom:10px;">The “Order received” email goes out when an order is placed, with how to pay; the “Payment received” email when you mark an order paid, or record a payment with its receipt box ticked. Both list the items priced before tax, the sales tax above the total, and your business details from above.</div>
+    <div class="admin-note">Whether order emails carry a PDF, whether the Payment received, Ready for pickup and Shipped emails go out, and the email previews are on ${where}, with the emails you get (the daily roll-up and emails right away).</div>`;
 }
 // A cloud install's way of sending (Global settings → Email): a hosted service — Resend or Cloudflare Email
 // Service, set up with secrets (docs/email.md) — or the owner's own mailbox over SMTP, set up here as in
@@ -21449,6 +21498,7 @@ function whenFrom_(root, id){
   return w.error ? null : w.at;
 }
 
+// o.more: HTML shown under the date box; o.opened(window) wires it.
 // o.submit(answer): for a question whose Yes sends something. The window stays open, with what was typed, until
 // it is done: submit resolves "" when it went through (the window closes and the answer is resolved as usual), or
 // the problem to show in the window, which then stays open to try again. Nothing closes it while submit is running.
@@ -21462,7 +21512,7 @@ function confirmModal_(o){
     const inputBox = inp ? `<label for="cmInput" style="display:block;font-size:13px;font-weight:600;margin:12px 0 4px;">${escapeHtml(inp.label || "")}</label>
       <input type="text" id="cmInput" autocomplete="off" ${inp.inputMode ? `inputmode="${escapeHtml(inp.inputMode)}"` : ""} placeholder="${escapeHtml(inp.placeholder || "")}" value="${escapeHtml(inp.value == null ? "" : String(inp.value))}" style="width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;">
       <div id="cmInputErr" role="alert" style="color:#b03a2e;font-size:12px;min-height:14px;margin-top:3px;"></div>` : "";
-    const box = whenBox + inputBox + (o.reason ? `<label for="cmReason" style="display:block;font-size:13px;font-weight:600;margin:12px 0 4px;">${escapeHtml(o.reasonLabel || (o.reason === "required" ? "Reason" : "Reason (optional)"))}</label>
+    const box = whenBox + (o.more || "") + inputBox + (o.reason ? `<label for="cmReason" style="display:block;font-size:13px;font-weight:600;margin:12px 0 4px;">${escapeHtml(o.reasonLabel || (o.reason === "required" ? "Reason" : "Reason (optional)"))}</label>
       <textarea id="cmReason" rows="3"${o.reasonPlaceholder ? ` placeholder="${escapeHtml(o.reasonPlaceholder)}"` : ""}${o.reasonMaxLength ? ` maxlength="${Number(o.reasonMaxLength)}"` : ""} style="width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;">${escapeHtml(o.defaultReason || "")}</textarea>` : "");
     const { ov, close } = inventoryModal_(escapeHtml(o.title || "Are you sure?"), `<div class="cm-text" style="font-size:14px;line-height:1.5;white-space:pre-line;">${escapeHtml(o.text || "")}</div>${box}
       ${o.submit ? `<div id="cmSubmitErr" role="alert" style="color:#b03a2e;font-size:13px;margin-top:12px;display:none;"></div>` : ""}
@@ -21485,6 +21535,7 @@ function confirmModal_(o){
       ti.addEventListener("input", () => { ov.querySelector("#cmInputErr").textContent = ""; });
     }
     sync();
+    if (o.opened) o.opened(ov);
     ok.onclick = async () => {
       if (sending) return;
       let at, value;
@@ -26113,6 +26164,8 @@ function commsSettingsHtml_(o, cust){
     <h3 class="comms-h3">Emails to customers</h3>
     ${cust ? `${canCust ? "" : `<div class="admin-note" style="margin-bottom:8px;">Changing these needs access to Global settings.</div>`}
     ${custBox("commsPdf", cust.attachPdf !== false, "Attach a PDF to order emails — an invoice while something is owed, a receipt once paid")}
+    ${custBox("commsPaid", cust.paymentReceived !== false, "Send the “Payment received” email")}
+    <div class="admin-note" style="margin:-2px 0 8px 26px;">When you mark an order paid, or record a payment with “Email the customer a receipt” ticked: that payment, and what is still owed. The order's “Resend” works even when this is off.</div>
     ${custBox("commsPickup", cust.readyForPickup !== false, "Send the “Ready for pickup” email")}
     <div class="admin-note" style="margin:-2px 0 8px 26px;">When you mark a pickup order Ready for pickup: the items, where to pick it up (the business address in Global settings) and anything still to pay. “Send the pickup email again” on the order works even when this is off.</div>
     ${custBox("commsShipped", cust.shipped !== false, "Send the “Your order has shipped” email")}
@@ -26148,7 +26201,7 @@ async function commsSaveSettings_(btn){
   try {
     if (adminCan_("settings.comms", "edit")) { await adminApi_({ action: "updateOwnerEmailSettings", settings }); saved = "Your email settings are saved"; }
     if ($("commsPdf") && !$("commsPdf").disabled) {
-      await adminApi_({ action: "updateEmailSettings", emailSettings: { attachPdf: $("commsPdf").checked, readyForPickup: $("commsPickup").checked, shipped: $("commsShipped").checked } });
+      await adminApi_({ action: "updateEmailSettings", emailSettings: { attachPdf: $("commsPdf").checked, paymentReceived: $("commsPaid").checked, readyForPickup: $("commsPickup").checked, shipped: $("commsShipped").checked } });
       saved = saved ? "Saved" : "Customer email settings saved";
     }
   } catch (e) {
@@ -26224,7 +26277,7 @@ async function renderCommunications(app, opts){
   const awaitingBlanks = d.awaitingBlanks || [];
   const showMoney = adminCan_("orders.payments", "read");   // the server sends no order money without it
   const total = d.orders.reduce((s, o) => s + Math.round(Number(o.total) * 100), 0) / 100;
-  const since = d.firstRun ? "No roll-up has been sent yet — the first one covers the last 24 hours."
+  const since = d.firstRun ? "No roll-up has been sent yet — the first one covers " + (d.firstFrom ? `everything since ${escapeHtml(when(d.firstFrom))}.` : "the last 24 hours.")
     : d.lastSentAt ? `Since the last roll-up email, sent ${escapeHtml(when(d.lastSentAt))}.` : "Since the last roll-up (none has needed sending yet).";
   // The last time the roll-up RAN — a run that finds nothing sends no email, so say that it checked.
   const run = d.lastRun;
@@ -26234,7 +26287,7 @@ async function renderCommunications(app, opts){
     : run.sent && run.problemsOnly ? "a problems-only email was sent (daily roll-ups are off)."
     : run.sent ? `an email was sent${run.orders ? ` (${Number(run.orders)} order${Number(run.orders) === 1 ? "" : "s"})` : ""}.`
     : run.heartbeat === "sent" ? "nothing new — a short “nothing new” email was sent."
-    : run.heartbeat === "failed" ? `nothing new, and <b style="color:#b03a2e;">the “nothing new” email could not be sent</b>.`
+    : run.heartbeat === "failed" ? `nothing new, and <b style="color:#b03a2e;">the “nothing new” email could not be sent</b>. It will try again at the next run.`
     : run.reason === "email not set up" ? "no email was sent, because email isn't set up (Global settings → Setup status)."
     : run.reason === "roll-ups off" ? "daily roll-ups are switched off and there were no problems, so no email was sent."
     : run.reason === "nothing new" ? "nothing new, and the “nothing new” email is switched off, so no email was sent."
@@ -26244,7 +26297,7 @@ async function renderCommunications(app, opts){
       <thead><tr><th class="admin-th">When</th><th class="admin-th">Type</th><th class="admin-th">Order</th><th class="admin-th">Details</th></tr></thead>
       <tbody>${rows.map(x => `<tr>
         <td style="${td}white-space:nowrap;${sub}">${escapeHtml(when(x.createdAt))}</td>
-        <td style="${td}white-space:nowrap;">${escapeHtml(KIND[x.kind] || x.kind)}${ownerOpts && ownerOpts.live && ownerOpts.live[x.ownerKey] ? `<br><span style="${sub}">emailed right away</span>` : ""}${ownerOpts && ownerOpts.inRollUp && ownerOpts.inRollUp[x.ownerKey] === false ? `<br><span style="${sub}">not in the roll-up</span>` : ""}</td>
+        <td style="${td}white-space:nowrap;">${escapeHtml(x.kind === "payment" && x.urgent ? "Payment to check" : KIND[x.kind] || x.kind)}${ownerOpts && ownerOpts.live && ownerOpts.live[x.ownerKey] ? `<br><span style="${sub}">emailed right away</span>` : ""}${ownerOpts && ownerOpts.inRollUp && ownerOpts.inRollUp[x.ownerKey] === false ? `<br><span style="${sub}">not in the roll-up</span>` : ""}</td>
         <td style="${td}white-space:nowrap;">${escapeHtml(x.orderId)}<br><span style="${sub}">${escapeHtml(x.orgName || "")}</span></td>
         <td style="${td}">${escapeHtml(x.summary)}${x.detail ? `<br><span style="${sub}">${escapeHtml(x.detail)}</span>` : ""}${(x.imageUrls || []).length
           ? "<br>" + x.imageUrls.filter(u => isValidImageUrl(u)).map((u, i) => `<a href="${escapeHtml(u)}" target="_blank" rel="noopener" style="font-size:12px;">image ${i + 1}</a>`).join(" · ") : ""}</td>
@@ -26280,7 +26333,7 @@ async function renderCommunications(app, opts){
         <td style="${td}font-family:monospace;font-size:12px;">${escapeHtml(x.carrier)} ${escapeHtml(x.tracking)}</td>
         <td style="${td}">${statusCell(x)}</td></tr>`).join("")}</tbody></table></div>`;
   const pickedUpHtml = pickedUp.length ? `<h2 class="admin-h2">📮 Picked up by the carrier — ${pickedUp.length}</h2>
-    <div style="font-size:13px;color:#555;margin:0 0 8px;">The tracking check found a carrier scan, so these are now marked shipped (dated by the first scan) and each customer was emailed their tracking.</div>
+    <div style="font-size:13px;color:#555;margin:0 0 8px;">The tracking check found a carrier scan, so these are now marked shipped (dated by the first scan). Each customer was emailed their tracking, unless it says otherwise here.</div>
     ${noticeTable(pickedUp)}` : "";
   const awaitingHtml = `<h2 class="admin-h2">🏷 Label created — not shipped yet${awaitingPickup.length ? ` — ${awaitingPickup.length}` : ""}</h2>
     <div style="font-size:13px;color:#555;margin:0 0 8px;">These have a label, but the carrier hasn't scanned them yet. Each is marked shipped automatically (and the customer emailed) once tracking shows a scan — or mark it shipped yourself on the orders screen.</div>
@@ -26410,7 +26463,8 @@ async function checkDeliveriesNow(btn){
     const d = await r.json().catch(() => ({ status: "error", message: "Server error (" + r.status + ")" }));
     if(!r.ok || d.status === "error"){ showToast("Couldn't check the deliveries: " + ((d && d.message) || "unknown error"), true); btn.disabled = false; btn.textContent = "Check now"; return; }
     const n = d.delivered.length, p = (d.pickedUp || []).length;
-    const parts = [p ? `${p} picked up by the carrier — marked shipped, customer emailed` : "",
+    const quiet = (d.pickedUp || []).filter(x => !x.customerEmailed).map(x => x.orderId);
+    const parts = [p ? `${p} picked up by the carrier — marked shipped, ${!quiet.length ? "customer emailed" : quiet.length === p ? "customer not emailed" : "customer emailed except for " + quiet.join(", ")}` : "",
       n ? `${n} delivered — marked delivered and queued for the next roll-up` : ""].filter(Boolean);
     showToast(parts.length ? parts.join("; ") + "." + checkMore_(d)
                 : `Checked ${d.checked} order${d.checked === 1 ? "" : "s"} — nothing picked up or delivered yet.` + (d.errors ? ` (${d.errors} lookup${d.errors === 1 ? "" : "s"} failed)` : "") + checkMore_(d), false);

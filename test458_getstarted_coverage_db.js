@@ -143,7 +143,7 @@ const setRaw = (d1, key, value) => d1._raw.exec(`INSERT OR REPLACE INTO global_s
     r = await call({ action: "getSetupStatus" });
     const pd2 = r.body.items.find(i => i.key === "paymentDetails");
     ok("a payment methods setting that holds nothing counts every method on: Venmo, Zelle and the check address asked for",
-      /Venmo username/.test(pd2.note) && /Zelle email or phone/.test(pd2.note) && /Mail checks to/.test(pd2.note));
+      /Venmo username/.test(pd2.note) && /Zelle email or phone/.test(pd2.note) && /Business postal address/.test(pd2.note));
   }
 
   console.log("\n=== Saving and removing a service key: who, and what goes wrong ===");

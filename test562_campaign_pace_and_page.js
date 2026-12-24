@@ -16,6 +16,7 @@ const read = (f) => fs.readFileSync(__dirname + "/" + f, "utf8");
   const site = async (n, env) => {
     const d1 = await createD1();
     d1._raw.exec(read("schema.sql"));
+    d1._raw.exec(`INSERT INTO global_settings (key, value) VALUES ('business', '{"mailingAddress":"12 Example Street, Springfield, NY 10001"}')`);   // campaigns need one
     d1._raw.run("INSERT INTO email_campaigns (id, name, subject, status, startedAt, createdAt, updatedAt) VALUES (1, 'Fall', 'Hi', 'sending', ?, 't', 't')", [NOW.toISOString()]);
     d1._raw.run("WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?) INSERT INTO email_campaign_recipients (campaignId, email, status) SELECT 1, 'p' || i || '@example.com', 'queued' FROM k", [n]);
     return { d1, env: { DB: d1, ROOT_DOMAIN: "shop.example", SIGNING_SECRET: "test-secret-0123456789", ...env } };

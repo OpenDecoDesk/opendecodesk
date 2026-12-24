@@ -54,6 +54,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // A database from schema.sql with invented shops, customers and orders.
   const d1 = await createD1();
   d1._raw.exec(read("schema.sql"));
+  d1._raw.exec(`INSERT INTO global_settings (key, value) VALUES ('business', '{"mailingAddress":"12 Example Street, Springfield, NY 10001"}')`);   // campaigns need one
   d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('club','club','Example Club','t0','t0'), ('works','works','Sample Works','t0','t0');`);
   const NOW = new Date("2026-11-27T15:00:00Z");
   const daysAgo = (n) => new Date(NOW.getTime() - n * 86400000).toISOString();
@@ -173,7 +174,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const env = { DB: d1, EDITION: "desktop", DESKTOP_EMAIL: "on",
     MAILER: { fetch: async (url, init) => { const m = JSON.parse(init.body); sent.push(m); return new Response(JSON.stringify({ ok: true, message: "250 OK" }), { status: 200 }); } },
     ASSETS: { fetch: async (req) => { const f = __dirname + "/public" + new URL(req.url).pathname; return fs.existsSync(f) ? new Response(fs.readFileSync(f)) : new Response("", { status: 404 }); } } };
-  d1._raw.exec(`INSERT INTO global_settings (key, value) VALUES ('business', '{"name":"Sample Print Co","receiptsEmail":"books@example.com"}')`);
+  d1._raw.exec(`INSERT OR REPLACE INTO global_settings (key, value) VALUES ('business', '{"name":"Sample Print Co","mailingAddress":"12 Example Street, Springfield, NY 10001","receiptsEmail":"books@example.com"}')`);
   {
     const s = await C.saveCampaign(d1, { name: "Fall", subject: "Hi {first name}", theme: "thanksgiving", design: R.starterDesign("thanksgiving", true),
       audience: { orgIds: ["club"] }, discount: { mode: "unique", kind: "percent", percent: 15, maxDiscount: 20, expiresOn: "2026-12-31", prefix: "FALL-" } }, { actor: "owner" });

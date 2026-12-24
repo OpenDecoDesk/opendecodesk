@@ -32,6 +32,7 @@ const MAX = 50;
   const site = async (busy) => {
     const d1 = await createD1();
     d1._raw.exec(read("schema.sql"));
+    d1._raw.exec(`INSERT INTO global_settings (key, value) VALUES ('business', '{"mailingAddress":"12 Example Street, Springfield, NY 10001"}')`);   // campaigns need one
     d1._raw.exec("INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt) VALUES ('shop','shop','Example Shop','t','t')");
     // 45 orders placed today: 20 on their way, 5 delivered, 3 newly picked up, 4 labels not picked up yet.
     for (let i = 0; i < (busy ? 45 : 0); i++) {

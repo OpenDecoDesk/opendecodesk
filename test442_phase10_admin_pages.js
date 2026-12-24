@@ -350,7 +350,7 @@ const NASTY = `<b>Pat & "Co"</b>`;   // a typed name: shown as text, never as ma
     $("commsPickup").checked = false;
     sent.length = 0; await aw.commsSaveSettings_($("commsSaveBtn")); await pause(100);
     const sentEmail = lastSent("updateEmailSettings");
-    ok("Ready for pickup switched off: Save sends all three customer switches", !!sentEmail && JSON.stringify(sentEmail.emailSettings) === JSON.stringify({ attachPdf: true, readyForPickup: false, shipped: true }));
+    ok("Ready for pickup switched off: Save sends all four customer switches", !!sentEmail && JSON.stringify(sentEmail.emailSettings) === JSON.stringify({ attachPdf: true, paymentReceived: true, readyForPickup: false, shipped: true }));
     ok("…and yours go to updateOwnerEmailSettings in the same Save", !!lastSent("updateOwnerEmailSettings") && lastSent("updateOwnerEmailSettings").settings.rollUp === true);
     const es = (await adminCall({ action: "getEmailSettings" })).body.emailSettings;
     ok("…and it's saved", es.readyForPickup === false && es.shipped === true);

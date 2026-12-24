@@ -30,6 +30,16 @@ const SEND_STALE_MS = 20 * 60000;          // …and emails taken this long ago 
 const SEND_KEY_MS = 23 * 3600000;          // Resend remembers a key for 24 hours
 const SINGLES_GROUP = 5;                   // emails taken together where each is its own request: the most a cut-off run leaves unsure
 const PAUSE_KEY = "campaignPause";         // global_settings: { until, why, at } while the email service won't take more
+const ASKED_KEY = "campaignAddressAsked";  // global_settings: when the owner was told that campaigns wait for a postal address
+// global_settings, one per campaign: { at, why: "restored" }. A backup knows nothing of what went out after it was made, so
+// a campaign that was scheduled, getting ready or sending in it waits after a restore until someone presses Go on. Written
+// by the desktop program's first start after a restore (desktop/server.js) and scripts/prepare-restore.mjs.
+// why: "late": it was to be sent while the business had no postal address, more than LATE_MS before there was one.
+const HELD_KEY = "campaignHeld:";
+const heldSql_ = (table) => `EXISTS (SELECT 1 FROM global_settings h WHERE h.key = '${HELD_KEY}' || ${table}.id)`;
+const heldValue_ = `(SELECT COALESCE(h.value, '{}') FROM global_settings h WHERE h.key = '${HELD_KEY}' || email_campaigns.id)`;
+const LATE_MS = 24 * 3600000;
+const letGo_ = (db, id) => db.prepare("DELETE FROM global_settings WHERE key = ?").bind(HELD_KEY + Number(id)).run();
 const OPTOUT_SOURCES = ["checkout", "unsubscribe", "reply", "admin"];
 const noCampaignsYet_ = (e) => /no such table: (marketing_optouts|email_campaigns|email_campaign_recipients)/i.test(String(e && e.message));
 export const CAMPAIGNS_NOT_READY = "Email campaigns need the latest database update. Apply the migrations, then try again.";
@@ -200,10 +210,11 @@ export function cleanDiscount(d) {
     prefix: String(src.prefix || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12) };
 }
 function parseCampaign_(row, counts) {
-  const c = counts || {};
+  const c = counts || {}, held = row.held != null && ["scheduled", "sending"].includes(row.status);
   return { id: Number(row.id), name: row.name || "", subject: row.subject || "", preheader: row.preheader || "", theme: row.theme || "plain",
     design: tryJson_(row.designJson, { blocks: [] }), audience: cleanAudience(tryJson_(row.audienceJson, {})), discount: cleanDiscount(tryJson_(row.discountJson, {})),
     status: row.status, preparing: row.status === "scheduled" && !!row.startedAt, scheduledAt: row.scheduledAt || null, startedAt: row.startedAt || null, sentAt: row.sentAt || null,
+    held, heldWhy: held ? tryJson_(row.held, {}).why || "restored" : "",   // waits for Go on (HELD_KEY)
     createdAt: row.createdAt, createdBy: row.createdBy || "", updatedAt: row.updatedAt,
     counts: { queued: Number(c.queued) || 0, sending: Number(c.sending) || 0, sent: Number(c.sent) || 0, failed: Number(c.failed) || 0, skipped: Number(c.skipped) || 0, unsure: Number(c.unsure) || 0,
       total: (Number(c.queued) || 0) + (Number(c.sending) || 0) + (Number(c.sent) || 0) + (Number(c.failed) || 0) + (Number(c.skipped) || 0) } };
@@ -243,7 +254,7 @@ export async function listCampaigns(db, { status = "", limit = 50, offset = 0 } 
     const w = ok ? " WHERE status = ?" : "";
     const b = ok ? [status] : [];
     const [{ results }, tot] = await Promise.all([
-      db.prepare(`SELECT * FROM email_campaigns${w} ORDER BY updatedAt DESC, id DESC LIMIT ? OFFSET ?`).bind(...b, lim, off).all(),
+      db.prepare(`SELECT *, ${heldValue_} AS held FROM email_campaigns${w} ORDER BY updatedAt DESC, id DESC LIMIT ? OFFSET ?`).bind(...b, lim, off).all(),
       db.prepare(`SELECT count(*) AS n FROM email_campaigns${w}`).bind(...b).first(),
     ]);
     const rows = results || [];
@@ -257,7 +268,7 @@ export async function getCampaign(db, id) {
   const n = Number(id);
   if (!Number.isSafeInteger(n) || n < 1) return null;
   try {
-    const row = await db.prepare("SELECT * FROM email_campaigns WHERE id = ?").bind(n).first();
+    const row = await db.prepare(`SELECT *, ${heldValue_} AS held FROM email_campaigns WHERE id = ?`).bind(n).first();
     if (!row) return null;
     const c = parseCampaign_(row, (await countsFor_(db, [n]))[n]);
     c.codesUsed = await codesUsed_(db, c);
@@ -274,6 +285,10 @@ export async function saveCampaign(db, input, { actor = "", now = new Date().toI
   const p = input && typeof input === "object" ? input : {};
   const Rr = R();
   const themeKey = Rr.THEMES[p.theme] ? p.theme : "plain";
+  // Refused, not cut: a page cut in the middle loses its end without anyone being told.
+  if (p.design && typeof p.design.html === "string" && p.design.html.length > Rr.RAW_MAX) {
+    return { error: `This HTML is too long (${p.design.html.length.toLocaleString("en-US")} characters; at most ${Rr.RAW_MAX.toLocaleString("en-US")}). Pictures pasted into it as text are the usual reason: use their web addresses instead.` };
+  }
   const design = Rr.normalizeDesign(p.design);
   const designJson = JSON.stringify(design);
   if (designJson.length > 400000) return { error: "This email is too big. Take out some blocks or shorten the HTML." };
@@ -302,6 +317,7 @@ export async function saveCampaign(db, input, { actor = "", now = new Date().toI
       const c = await getCampaign(db, id);
       return { error: c ? "This campaign has been sent or is sending, so it can't change. Copy it to make a new one." : "That campaign wasn't found." };
     }
+    await letGo_(db, id);   // a draft: nothing goes by itself
     return { campaign: await getCampaign(db, id) };
   } catch (e) { if (noCampaignsYet_(e)) return { error: CAMPAIGNS_NOT_READY, notReady: true }; throw e; }
 }
@@ -311,7 +327,7 @@ export async function deleteCampaign(db, id) {
   const n = Number(id);
   try {
     const r = await db.prepare("DELETE FROM email_campaigns WHERE id = ? AND startedAt IS NULL AND status IN ('draft','canceled','scheduled')").bind(n).run();
-    if (Number(r && r.meta && r.meta.changes) > 0) return { ok: true };
+    if (Number(r && r.meta && r.meta.changes) > 0) { await letGo_(db, n); return { ok: true }; }
     return { error: (await getCampaign(db, n)) ? "This campaign has started sending, so it's kept for the record." : "That campaign wasn't found." };
   } catch (e) { if (noCampaignsYet_(e)) return { error: CAMPAIGNS_NOT_READY, notReady: true }; throw e; }
 }
@@ -322,11 +338,24 @@ export async function copyCampaign(db, id, { actor = "", now = new Date().toISOS
     audience: c.audience, discount: c.discount }, { actor, now });
 }
 
+// US rules for marketing email (CAN-SPAM) want the sender's postal address in every one. It is the Business profile's
+// address, which every campaign ends with (email.js businessBlock_). Without it a campaign can't be scheduled, sent or
+// gone on with, and one already under way waits; a test to yourself can still go. "-", "TBD" or "n/a" isn't an address.
+export const NO_POSTAL_ADDRESS = "Add your business postal address first (Global settings → Business profile). Marketing emails have to show one, so campaigns can't be sent without it.";
+export const isPostalAddress = (v) => (String(v == null ? "" : v).match(/[\p{L}\p{N}]/gu) || []).length >= 8;
+// Read so that a database that can't answer stops the caller, never reads as "no address".
+async function savedPostalAddress_(db) {
+  const saved = tryJson_(await getSettingRaw(db, "business"), {});
+  return isPostalAddress(saved.mailingAddress);
+}
+
 // What a campaign needs before it can be scheduled or sent: "" when it's ready.
 export function campaignNotReady(c) {
   if (!c.subject) return "Give the email a subject.";
   const d = c.design || {};
-  if (!(d.html && String(d.html).trim()) && !(Array.isArray(d.blocks) && d.blocks.length)) return "The email is empty. Add some blocks.";
+  const raw = d.html != null && String(d.html).trim();
+  if (!raw && !(Array.isArray(d.blocks) && d.blocks.length)) return "The email is empty. Add some blocks.";
+  if (raw && !R().rawHasWords(d.html)) return "The email is empty: its HTML has no words or pictures that can go in an email. Check it on the HTML tab.";
   if (c.discount.mode === "unique") {
     if (c.discount.kind === "percent" && !(c.discount.percent > 0 && c.discount.percent <= 100)) return "Enter the percent off for the codes.";
     if (c.discount.kind === "amount" && !(c.discount.amount > 0)) return "Enter the amount off for the codes.";
@@ -341,7 +370,7 @@ export async function scheduleCampaign(env, id, at, { now = new Date() } = {}) {
   const c = await getCampaign(db, id);
   if (!c) return { error: "That campaign wasn't found." };
   if (!["draft", "scheduled"].includes(c.status) || c.startedAt) return { error: "This campaign has already been sent." };
-  const notReady = campaignNotReady(c);
+  const notReady = campaignNotReady(c) || (await savedPostalAddress_(db) ? "" : NO_POSTAL_ADDRESS);
   if (notReady) return { error: notReady };
   if (c.discount.mode === "shared") {
     const code = await getDiscountCode(db, c.discount.codeId);
@@ -354,11 +383,32 @@ export async function scheduleCampaign(env, id, at, { now = new Date() } = {}) {
     if (when.getTime() > now.getTime() + 366 * 86400000) return { error: "Pick a time within the next year." };
     await db.prepare("UPDATE email_campaigns SET status = 'scheduled', scheduledAt = ?, updatedAt = ? WHERE id = ? AND status IN ('draft','scheduled') AND startedAt IS NULL")
       .bind(when.toISOString(), now.toISOString(), c.id).run();
+    await letGo_(db, c.id);
     return { campaign: await getCampaign(db, c.id) };
   }
   const started = await startCampaign_(env, c, now);
   if (started.error) return started;
+  await letGo_(db, c.id);
   return { campaign: await getCampaign(db, c.id) };
+}
+// "Go on" with a campaign that waits for it (HELD_KEY): it carries on from what is known. A scheduled one whose time has
+// passed is started here, as Send now does. { campaign, resumed } | { error }.
+export async function resumeCampaign(env, id, now = new Date()) {
+  const db = env.DB, c = await getCampaign(db, id);
+  if (!c) return { error: "That campaign wasn't found." };
+  if (!["scheduled", "sending"].includes(c.status)) return { error: "Only a scheduled campaign, or one still sending, can go on." };
+  if (!c.held) return { campaign: c, resumed: false };   // someone else pressed it first
+  if (!(await savedPostalAddress_(db))) return { error: NO_POSTAL_ADDRESS };
+  if (c.status === "scheduled" && !c.startedAt && !(Date.parse(c.scheduledAt) > now.getTime())) {
+    if (!(await campaignMailer(env).catch(() => null))) return { error: "Email isn't set up yet, so nothing can be sent." };
+    const started = await startCampaign_(env, c, now);   // still held meanwhile, so no other run takes it
+    if (started.error) {
+      const is = await getCampaign(db, c.id);
+      return is && is.startedAt ? { campaign: is, resumed: false } : started;   // someone else's press started it
+    }
+  }
+  const r = await letGo_(db, c.id);
+  return { campaign: await getCampaign(db, c.id), resumed: Number(r && r.meta && r.meta.changes) > 0 };
 }
 export async function cancelCampaign(db, id, now = new Date().toISOString()) {
   const n = Number(id);
@@ -367,6 +417,7 @@ export async function cancelCampaign(db, id, now = new Date().toISOString()) {
     if (!(Number(r && r.meta && r.meta.changes) > 0)) return { error: (await getCampaign(db, n)) ? "Only a scheduled campaign, or one still sending, can be canceled." : "That campaign wasn't found." };
     // The emails not sent yet aren't: marked skipped, so the counts say so.
     await db.prepare("UPDATE email_campaign_recipients SET status = 'skipped', error = 'Canceled' WHERE campaignId = ? AND status = 'queued'").bind(n).run();
+    await letGo_(db, n);
     return { ok: true, campaign: await getCampaign(db, n) };
   } catch (e) { if (noCampaignsYet_(e)) return { error: CAMPAIGNS_NOT_READY, notReady: true }; throw e; }
 }
@@ -532,18 +583,21 @@ async function readPause_(db) {
   try { const p = JSON.parse((await getSettingRaw(db, PAUSE_KEY)) || "null"); return p && p.until ? p : null; }
   catch (e) { return null; }
 }
-// When a campaign that is getting ready or sending should be done, for its page: { finishAt (with the page closed),
-// perRun, everyMinutes, pageFaster, paused ({ why, until } while the email service won't take more), sentToday,
+// When a campaign that is getting ready or sending should be done, for its page (a scheduled one has only `paused`, while
+// there is no postal address): { finishAt (with the page closed),
+// perRun, everyMinutes, pageFaster, paused ({ why, until } while the email service won't take more; why "address" while
+// the business has no postal address), sentToday,
 // resendDays (how long 100 a day, Resend's free plan, would take) }. null when there is nothing to say.
 export async function campaignOutlook(env, c, now = new Date()) {
-  if (!c || !(c.preparing || c.status === "sending")) return null;
+  if (!c || c.held || !["scheduled", "sending"].includes(c.status)) return null;
   const db = env.DB, mailer = await campaignMailer(env).catch(() => null);
-  if (!mailer) return null;
+  if (!mailer || (!c.startedAt && isPostalAddress(mailer.postalAddress))) return null;
   const pace = campaignPace(env, mailer.via), mine = c.counts.queued + c.counts.sending;
   // Campaigns that started before this one go first.
   const before = await db.prepare(`SELECT count(*) AS n FROM email_campaign_recipients r JOIN email_campaigns k ON k.id = r.campaignId
-    WHERE r.status = 'queued' AND k.status = 'sending' AND (k.startedAt < ? OR (k.startedAt = ? AND k.id < ?))`).bind(c.startedAt, c.startedAt, c.id).first();
-  const saved = await readPause_(db), paused = saved && Date.parse(saved.until) > now.getTime() ? { why: saved.why, until: saved.until } : null;
+    WHERE r.status = 'queued' AND k.status = 'sending' AND NOT ${heldSql_("k")} AND (k.startedAt < ? OR (k.startedAt = ? AND k.id < ?))`).bind(c.startedAt, c.startedAt, c.id).first();
+  const saved = await readPause_(db), paused = !isPostalAddress(mailer.postalAddress) ? { why: "address", until: null }
+    : saved && Date.parse(saved.until) > now.getTime() ? { why: saved.why, until: saved.until } : null;
   const out = { perRun: pace.perRun, everyMinutes: pace.everyMinutes, pageFaster: true, paused, finishAt: null, sentToday: 0,
     resendDays: mailer.via === "resend" && mine > 100 ? Math.ceil(mine / 100) : 0 };
   if (paused && paused.why !== "soon") {
@@ -586,13 +640,24 @@ export async function runCampaignQueue(env, { limit = null, page = false, now = 
   const stale = new Date(now.getTime() - LIST_STALE_MS).toISOString();
   let due;
   try {
-    due = (await db.prepare(`SELECT id FROM email_campaigns WHERE status = 'scheduled' AND ((startedAt IS NULL AND scheduledAt <= ?) OR (startedAt IS NOT NULL AND (updatedAt <= ? OR updatedAt = startedAt)))
+    due = (await db.prepare(`SELECT id FROM email_campaigns WHERE status = 'scheduled' AND NOT ${heldSql_("email_campaigns")} AND ((startedAt IS NULL AND scheduledAt <= ?) OR (startedAt IS NOT NULL AND (updatedAt <= ? OR updatedAt = startedAt)))
       ORDER BY COALESCE(startedAt, scheduledAt), id LIMIT 5`).bind(now.toISOString(), stale).all()).results || [];
   } catch (e) { if (noCampaignsYet_(e)) return out; throw e; }
-  for (const d of due) {
+  // No postal address (taken out since, or a campaign from before one was asked for): nothing starts or goes out.
+  const noAddress = !isPostalAddress(mailer.postalAddress);
+  if (noAddress && await savedPostalAddress_(db)) return out;   // the mailer couldn't read it just now: the next run can
+  if (!noAddress && await getSettingRaw(db, ASKED_KEY)) {
+    // There is one again. A campaign whose time is long past isn't sent without asking: it waits for Go on.
+    const late = await db.prepare(`INSERT OR IGNORE INTO global_settings (key, value) SELECT '${HELD_KEY}' || id, json_object('at', ?, 'why', 'late')
+      FROM email_campaigns WHERE status = 'scheduled' AND startedAt IS NULL AND scheduledAt < ?`).bind(now.toISOString(), new Date(now.getTime() - LATE_MS).toISOString()).run();
+    if (Number(late && late.meta && late.meta.changes) > 0) await recordSystemIssue(db, "campaign_failed",
+      "The time of an email campaign passed while your business postal address was missing, so it wasn't sent. Open it on the Email campaigns page and press Go on, or cancel it.").catch(() => {});
+    await db.prepare("DELETE FROM global_settings WHERE key = ?").bind(ASKED_KEY).run();
+  }
+  for (const d of noAddress ? [] : due) {
     if (db.queriesLeft() < 30) break;   // the next run starts it
     const c = await getCampaign(db, d.id);
-    if (!c) continue;
+    if (!c || c.held) continue;
     const r = await startCampaign_(env, c, now);
     if (r.ok) out.started++;
     else if (r.error && !r.canceled) {
@@ -605,8 +670,16 @@ export async function runCampaignQueue(env, { limit = null, page = false, now = 
   const pace = campaignPace(env, mailer.via), artCache = new Map(), shares = new Map();
   let room = Math.max(1, Math.min(500, Math.floor(Number(limit)) || (page ? pace.perPage : pace.perRun))), stop = false;
   const paused = await readPause_(db);
-  const resting = !!paused && Date.parse(paused.until) > now.getTime();
-  if (resting) out.paused = paused.why;
+  const resting = noAddress || (!!paused && Date.parse(paused.until) > now.getTime());
+  if (resting) out.paused = noAddress ? "address" : paused.why;
+  if (noAddress) {
+    // Campaigns under way, and those whose time has come, wait for it. Said once.
+    const waiting = await db.prepare("SELECT 1 AS n FROM email_campaigns WHERE (status = 'sending' OR (status = 'scheduled' AND (startedAt IS NOT NULL OR scheduledAt <= ?))) AND NOT " + heldSql_("email_campaigns") + " LIMIT 1").bind(now.toISOString()).first();
+    if (waiting && !(await getSettingRaw(db, ASKED_KEY))) {
+      await setSettingRaw(db, ASKED_KEY, now.toISOString());
+      await recordSystemIssue(db, "campaign_failed", "Email campaigns are waiting. " + NO_POSTAL_ADDRESS);
+    }
+  }
 
   // What became of the emails taken: [id, status, error]. A row already marked UNSURE_SEND by a run that thought this one
   // was cut off is put right. One put back in the queue is skipped instead when the campaign was canceled meanwhile.
@@ -669,7 +742,7 @@ export async function runCampaignQueue(env, { limit = null, page = false, now = 
   // Emails an earlier run took and never settled.
   const cutoff = new Date(now.getTime() - SEND_STALE_MS).toISOString();
   const { results: left } = await db.prepare(`SELECT r.id, r.campaignId, r.error AS sendKey, c.status AS campaignStatus FROM email_campaign_recipients r JOIN email_campaigns c ON c.id = r.campaignId
-    WHERE r.status = 'sending' AND COALESCE(r.sentAt, '') < ? ORDER BY r.id LIMIT 500`).bind(cutoff).all();
+    WHERE r.status = 'sending' AND COALESCE(r.sentAt, '') < ? AND NOT (c.status = 'sending' AND ${heldSql_("c")}) ORDER BY r.id LIMIT 500`).bind(cutoff).all();
   const again = new Map(), lost = [];
   for (const r of left || []) {
     const k = readSendKey_(r.sendKey);
@@ -691,7 +764,7 @@ export async function runCampaignQueue(env, { limit = null, page = false, now = 
   }
 
   const { results: sending } = await db.prepare(`SELECT c.*, EXISTS (SELECT 1 FROM email_campaign_recipients r WHERE r.campaignId = c.id) AS listed
-    FROM email_campaigns c WHERE c.status = 'sending'${campaignId ? " AND c.id = ?" : ""} ORDER BY c.startedAt, c.id LIMIT 5`).bind(...(campaignId ? [Number(campaignId)] : [])).all();
+    FROM email_campaigns c WHERE c.status = 'sending' AND NOT ${heldSql_("c")}${campaignId ? " AND c.id = ?" : ""} ORDER BY c.startedAt, c.id LIMIT 5`).bind(...(campaignId ? [Number(campaignId)] : [])).all();
   for (const s of sending || []) {
     if (!Number(s.listed)) {
       // Started by an earlier version that was cut off before it wrote anyone down: got ready again, not called sent.

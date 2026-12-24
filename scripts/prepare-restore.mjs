@@ -10,7 +10,8 @@
 //   * It writes every row as one INSERT, and D1 refuses a statement over 100,000 bytes ("statement too long:
 //     SQLITE_TOOBIG"): a published catalog, a big campaign email. Here the long text in such a statement goes into a
 //     helper table in pieces, and the INSERT puts it together again; the helper table is dropped at the end.
-// Everything else is copied as it is, in its order.
+// Everything else is copied as it is, in its order. At the end, email campaigns that were scheduled or sending are paused
+// (functions/_lib/campaigns.js HELD_KEY): some of their emails may have gone out after the backup was made.
 // The backup itself isn't changed. The file is read as a stream (twice), whatever its size. Docs: docs/operations.md, "Restoring".
 import fs from "node:fs";
 import path from "node:path";
@@ -100,6 +101,11 @@ export function splitStatement(sql, ids) {
 // What goes first: the tables, and the PRAGMA that lets rows refer to rows that come later.
 const isFirst = (st) => /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:CREATE\s+TABLE|PRAGMA)\s/i.test(st);
 
+const HOLD_CAMPAIGNS = `
+INSERT OR REPLACE INTO "global_settings" (key, value) SELECT 'campaignHeld:' || id, json_object('at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'why', 'restored') FROM "email_campaigns" WHERE status IN ('scheduled', 'sending');
+`;
+const tableOf = (st) => ((/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?(\w+)/i.exec(st)) || [])[1];
+
 async function* statementsOf(input) {
   const split = statementSplitter();
   for await (const chunk of fs.createReadStream(input, { encoding: "utf8", highWaterMark: 1 << 20 })) yield* split.push(chunk);
@@ -120,10 +126,12 @@ export async function prepareRestore(input, output) {
   };
   await Promise.race([new Promise(r => out.once("open", r)), failed]);
   try {
-    for await (const st of statementsOf(input)) if (isFirst(st)) await put(st);
+    const tables = new Set();
+    for await (const st of statementsOf(input)) if (isFirst(st)) { tables.add(tableOf(st)); await put(st); }
     await write(`\nCREATE TABLE "${HELPER}" (id INTEGER, n INTEGER, t TEXT, PRIMARY KEY (id, n));`);
     for await (const st of statementsOf(input)) if (!isFirst(st)) await put(st);
     await write(`\nDROP TABLE "${HELPER}";\n`);
+    if (tables.has("email_campaigns") && tables.has("global_settings")) await write(HOLD_CAMPAIGNS);
     await Promise.race([new Promise(r => out.end(r)), failed]);
   } catch (e) { out.destroy(); fs.rmSync(output, { force: true }); throw e; }
   return { long };

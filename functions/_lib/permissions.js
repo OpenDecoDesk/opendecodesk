@@ -157,7 +157,7 @@ const BY_FN = {
   "orders.payments": {
     // Phase 6: a discount code on an order (apply / take off) is a discount, so Edit as setDiscount is; spending a gift
     // card on an order is a payment (Edit, as addPayment). Putting money back on a card is a refund: Full.
-    edit: ["markPaidManual", "addPayment", "setPaymentDate", "setDiscount", "setShippingPaidAmount", "createShippingPaymentLink", "setPaymentAccount",
+    edit: ["markPaidManual", "addPayment", "getReceiptEmailState", "setPaymentDate", "setDiscount", "setShippingPaidAmount", "createShippingPaymentLink", "setPaymentAccount",
       "applyOrderDiscountCode", "removeOrderDiscountCode", "redeemGiftCard"],
     full: ["setRushFee", "recordRefund", "setRefundShipping", "deletePayment", "voidPayment", "setLineItemRefund", "refundToGiftCard"] },
   // Pay on delivery (migrations/0105): the order's steps go on before it's paid. Its own function, so who may let work
@@ -207,7 +207,7 @@ const BY_FN = {
   "discounts.campaigns": {
     read: ["getCampaignStatus", "listCampaigns", "getCampaign", "previewAudience"],
     edit: ["saveCampaign", "copyCampaign", "sendCampaignTest", "runCampaignQueue"],
-    full: ["scheduleCampaign", "cancelCampaign", "deleteCampaign"] },
+    full: ["scheduleCampaign", "cancelCampaign", "resumeCampaign", "deleteCampaign"] },
   // The one Run order (phase 5) shows every decoration type's work: getRunQueue opens for either half (run.queue, or
   // transfer.queue through ALSO below) and leaves out the half a role has none of. Starting and finishing a line that
   // is screen printed, vinyl, DTG or sublimated is Mark made's, as embroidery's pieces are.

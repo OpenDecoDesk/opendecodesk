@@ -233,7 +233,7 @@ test("Ready for pickup: a packed pickup order is marked ready, the email goes ou
   const ar = await again;
   expect(JSON.parse(ar.request().postData())).toMatchObject({ action: "resendEmail", which: "readyForPickup", org: D.pick.orgId, orderId: p.orderId });
   expect(ar.status()).toBe(502);
-  await expect(toast(page)).toContainText("Couldn't send the pickup email: The email couldn't be sent — see Communications.");
+  await expect(toast(page)).toContainText("Couldn't send the pickup email: Email isn't set up, so nothing was sent.");
   expect(emailsLogged(PICKUP_SUBJECT(p.orderId))).toBe(2);
   // The resend is refused for an order not marked ready, and for Production (no invoices right).
   const notReady = await api("resendEmail", { which: "readyForPickup", org: D.pick.orgId, orderId: d.orderId }, { allowError: true, withStatus: true });

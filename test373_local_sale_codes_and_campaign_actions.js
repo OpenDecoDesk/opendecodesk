@@ -60,6 +60,7 @@ const ordersJs = read("functions/api/orders.js");
 
   const d1 = await createD1();
   d1._raw.exec(read("schema.sql"));
+  d1._raw.exec(`INSERT INTO global_settings (key, value) VALUES ('business', '{"mailingAddress":"12 Example Street, Springfield, NY 10001"}')`);   // campaigns need one
   d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt, ready) VALUES ('acme','acme','Example Club','t','t',1);
     INSERT INTO customers (id, name, email, createdAt, updatedAt) VALUES (1, 'Pat Example', 'pat@example.com', 't', 't'), (2, 'Lee Sample', 'lee@example.com', 't', 't');`);
   let ENV = { SIGNING_SECRET: "s".repeat(40) };

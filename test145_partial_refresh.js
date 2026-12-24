@@ -20,7 +20,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
-  "const sendOrderReceivedEmail = async () => false, sendPaymentConfirmedEmail = async () => false, sendCancellationEmail = async () => false, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false, sendShippedEmail = async () => false, sendInvoiceEmail = async () => false;\n" +
+  "const sendOrderReceivedEmail = async () => false, emailCanSend = async () => false, sendPaymentConfirmedEmail = async () => false, sendCancellationEmail = async () => false, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false, sendShippedEmail = async () => false, sendInvoiceEmail = async () => false;\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({ configured: false });\n" +
   dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
 let pass = 0, fail = 0;
@@ -115,8 +115,8 @@ const wait = async (cond, n = 300) => { for (let i = 0; i < n && !cond(); i++) a
   sent.length = 0;
   await w.markOrderPaid("acme", "R1");
   await wait(() => sent.some(b => b.action === "getOrdersByIds") && row("R1") !== r1Before);
-  ok("Mark as paid sends the payment, then asks for that one order — no list reload", JSON.stringify(sent.map(b => b.action)) === '["markPaidManual","getOrdersByIds"]' &&
-    JSON.stringify(sent[1].orderIds) === '["R1"]' && sent[1].org === "acme" && listReads() === 0);
+  ok("Mark as paid sends the payment, then asks for that one order — no list reload", JSON.stringify(sent.map(b => b.action)) === '["getReceiptEmailState","markPaidManual","getOrdersByIds"]' &&
+    JSON.stringify(sent[2].orderIds) === '["R1"]' && sent[2].org === "acme" && listReads() === 0);
   ok("…its row is redrawn Paid and flashes; the other order's row is the same element, not flashed", /^Paid$/.test(row("R1").querySelector("[data-paid-td]").textContent.trim()) &&
     row("R1").classList.contains("row-flash") && row("R2") === r2Before && !row("R2").classList.contains("row-flash"));
   ok("…the filter bar stays, the tick on it stays, and so does the bulk bar", d.querySelector(".orders-filter-bar") === filterBar && row("R1").querySelector(".order-select").checked &&

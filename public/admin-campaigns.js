@@ -32,7 +32,7 @@
   const shops = () => (adminOrgs || []).slice().sort((a, b) => String(a.name || a.orgId).localeCompare(String(b.name || b.orgId)));
   const statusTag = (s) => `<span class="cust-tag cmp-st-${esc(s)}">${esc(STATUS[s] || s)}</span>`;
   // Where a campaign stands for the tag: one whose list of people is still being written is "Getting ready".
-  const campaignTag = (c) => c.preparing ? `<span class="cust-tag cmp-st-sending">Getting ready</span>` : statusTag(c.status);
+  const campaignTag = (c) => c.held ? `<span class="cust-tag cmp-st-scheduled">Paused</span>` : c.preparing ? `<span class="cust-tag cmp-st-sending">Getting ready</span>` : statusTag(c.status);
   // What to expect of a campaign that is getting ready or sending (the server's `outlook`): when it should be done with
   // this page closed, whether the open page is faster, and what it is waiting for when the email service won't take more.
   function outlookText(c) {
@@ -40,7 +40,8 @@
     const parts = [c.preparing ? "Getting the list of people ready. Sending starts by itself when it's done." : "Sending a few at a time" + (desktop ? " while the program is open" : "") + ". You can leave this page; it carries on."];
     if (!o) return parts[0];
     if (o.paused && o.paused.why !== "soon") {
-      parts[0] = o.paused.why === "day" ? "Waiting: your email service's limit for today is reached. The rest go when it allows more."
+      parts[0] = o.paused.why === "address" ? "Waiting: your business postal address is missing, and marketing emails have to show one. Add it in Global settings → Business profile. The rest go once it's there."
+        : o.paused.why === "day" ? "Waiting: your email service's limit for today is reached. The rest go when it allows more."
         : o.paused.why === "month" ? "Waiting: your email service's limit for the month is reached. The rest go when it allows more, or when you move to a bigger plan there."
         : "Waiting: your email service is refusing to send. Check the email settings (Global settings → Email). The rest go once it's fixed.";
       const left = c.counts.queued + c.counts.sending;
@@ -101,7 +102,7 @@
           <thead><tr><th>Campaign</th><th>Discount</th><th class="cust-num">People</th><th>Status</th><th>Result</th></tr></thead>
           <tbody>${rows.map((c, i) => {
             const th = R().theme(c.theme);
-            const result = c.preparing ? "Getting the list ready" : c.status === "draft" ? "Edited " + adminDate_(c.updatedAt) : c.status === "scheduled" ? "Sends " + when(c.scheduledAt)
+            const result = c.held ? (c.heldWhy === "late" ? "Paused: its time has passed" : "Paused after a restored backup") : c.preparing ? "Getting the list ready" : c.status === "draft" ? "Edited " + adminDate_(c.updatedAt) : c.status === "scheduled" ? (Date.parse(c.scheduledAt) < Date.now() ? "Waiting since " : "Sends ") + when(c.scheduledAt)
               : `${plural(c.counts.sent, "sent")}${c.counts.failed ? " · " + c.counts.failed + " failed" : ""}${c.counts.queued + c.counts.sending ? " · " + (c.counts.queued + c.counts.sending) + " to go" : ""}${c.discount.mode !== "none" ? " · " + plural(c.codesUsed || 0, "code used", "codes used") : ""}`;
             return `<tr class="cust-row" data-cmp-row="${i}">
               <td class="stack-title"><span class="cmp-swatch" style="background:${esc(th.bg)}"></span><a class="cust-link" href="#campaigns/${c.id}">${esc(c.name || c.subject || "Untitled campaign")}</a></td>
@@ -164,13 +165,16 @@
         <div class="admin-panel cust-page cmp-page" id="cmpStatus" style="--org-accent:var(--accent);">
           <div class="cmp-status-head"><div><h2 class="cmp-h">${esc(c.name || c.subject || "Untitled campaign")}</h2>
             <div class="cust-note" style="margin:4px 0 0;">Subject: ${esc(c.subject)}</div></div>${campaignTag(c)}</div>
-          ${c.status === "scheduled" && !c.preparing ? `<div class="cust-note">Sends ${esc(when(c.scheduledAt))}${adminDesktop_() ? " — the program needs to be open then (or it sends the next time it opens)" : ""}.</div>` : ""}
+          ${c.held && c.heldWhy === "late" ? `<div class="cust-err" id="cmpHeld">Paused: it was to be sent ${esc(when(c.scheduledAt))}, but your business postal address was missing, and marketing emails have to show one. There is one now. Press Go on to send it now, change it with Unschedule and edit, or cancel it.</div>`
+          : c.held ? `<div class="cust-err" id="cmpHeld">Paused: a backup was restored. Emails sent after that backup was made aren't in it, so ${c.startedAt ? "some of these people may already have got this email" : "this campaign may already have gone out"}, and would get it again. Check a mailbox on the list or your email service's log, then go on or cancel it.${c.status === "scheduled" && !c.preparing ? ` It was to be sent ${esc(when(c.scheduledAt))}.` : ""}</div>` : ""}
+          ${c.status === "scheduled" && !c.preparing && !c.held ? `<div class="cust-note">${Date.parse(c.scheduledAt) < Date.now() ? "Was to be sent" : "Sends"} ${esc(when(c.scheduledAt))}${adminDesktop_() ? " — the program needs to be open then (or it sends the next time it opens)" : ""}.</div>${c.outlook && c.outlook.paused && c.outlook.paused.why === "address" ? `<div class="cust-err" id="cmpNoAddress">${Date.parse(c.scheduledAt) < Date.now() ? "Waiting" : "It can't be sent yet"}: your business postal address is missing, and marketing emails have to show one. Add it in Global settings → Business profile. If the time above is more than a day past by then, you are asked before it's sent.</div>` : ""}` : ""}
           ${k.total && !c.preparing ? `<div class="cmp-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
             <div class="cmp-counts"><span><b>${k.sent.toLocaleString("en-US")}</b> sent</span><span><b>${k.queued + k.sending}</b> to go</span><span><b>${k.failed}</b> failed</span><span><b>${k.skipped}</b> skipped</span>
             ${c.discount.mode !== "none" ? `<span><b>${c.codesUsed || 0}</b> ${c.codesUsed === 1 ? "code" : "codes"} used</span>` : ""}</div>` : ""}
-          ${c.status === "sending" || c.preparing ? `<div class="cust-note" id="cmpSendingNote">${esc(outlookText(c))}</div>` : ""}
+          ${(c.status === "sending" || c.preparing) && !c.held ? `<div class="cust-note" id="cmpSendingNote">${esc(outlookText(c))}</div>` : ""}
           ${k.unsure ? `<div class="cust-note" id="cmpUnsure">Sending was cut off for ${plural(k.unsure, "person", "people")}, so they may or may not have got it. To avoid emailing anyone twice, it wasn't sent to them again (they're counted as failed): ${esc((c.unsure || []).join(", "))}${k.unsure > (c.unsure || []).length ? "…" : ""}</div>` : ""}
           <div class="cust-dialog-actions cmp-actions">
+            ${c.held && canSend() ? `<button type="button" class="admin-btn" id="cmpResume">Go on</button>` : ""}
             ${c.status === "scheduled" && !c.preparing && canEdit() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpUnschedule">Unschedule and edit</button>` : ""}
             ${(c.status === "scheduled" || c.status === "sending") && canSend() ? `<button type="button" class="admin-btn admin-btn-danger" id="cmpCancel">${c.status === "sending" || c.preparing ? "Stop sending" : "Cancel"}</button>` : ""}
             ${canEdit() ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpCopy">Copy to a new campaign</button>` : ""}
@@ -192,6 +196,12 @@
         if (!(await askConfirm_(c.status === "sending" || c.preparing ? "Stop sending this campaign? The emails not sent yet won't go." : "Cancel this scheduled campaign?", { confirmLabel: c.status === "sending" || c.preparing ? "Stop sending" : "Cancel campaign", danger: true }))) return;
         try { c = (await adminApi_({ action: "cancelCampaign", id: c.id })).campaign; showToast("Campaign canceled."); draw(); } catch (e) { showToast("Couldn't cancel the campaign: " + e.message, true); }
       });
+      on("cmpResume", async () => {
+        const due = c.status === "scheduled" && !c.preparing, later = due && Date.parse(c.scheduledAt) > Date.now();
+        if (!(await askConfirm_(later ? `Go on with this campaign? It's sent ${when(c.scheduledAt)}, as planned.` : due ? "Go on with this campaign? Its time has passed, so it starts sending now, to everyone who matches."
+          : "Go on with this campaign? The emails the backup lists as not sent yet are sent.", { confirmLabel: "Go on" }))) return;
+        try { c = (await adminApi_({ action: "resumeCampaign", id: c.id })).campaign; showToast(later ? "Scheduled again." : "The campaign goes on."); draw(); if (!timer) tick(); } catch (e) { showToast(e.message, true); }
+      });
       on("cmpUnschedule", async () => {
         try { c = (await adminApi_({ action: "saveCampaign", campaign: c })).campaign; renderEditor(document.getElementById("app") || r.parentNode, c); } catch (e) { showToast("Couldn't unschedule the campaign: " + e.message, true); }
       });
@@ -207,7 +217,8 @@
     // carry on when no one is watching).
     async function tick() {
       if (_currentAdminHash !== hash || !root()) return;
-      if (c.status !== "sending" && !c.preparing) return;
+      timer = null;
+      if ((c.status !== "sending" && !c.preparing) || c.held) return;
       try {
         const d = await adminApi_({ action: canEdit() ? "runCampaignQueue" : "getCampaign", id: c.id });
         if (d.campaign) { c = d.campaign; draw(); }
@@ -215,7 +226,7 @@
       timer = setTimeout(tick, 4000);
     }
     draw();
-    if (c.status === "sending" || c.preparing) timer = setTimeout(tick, 1500);
+    if ((c.status === "sending" || c.preparing) && !c.held) timer = setTimeout(tick, 1500);
   }
 
   // The finished email, in a frame of its own with everything switched off (no scripts, forms, new windows or leaving the
@@ -283,8 +294,9 @@
           history.replaceState(null, "", "#" + hash);
         }
         if (d.campaign) { c.status = d.campaign.status; c.counts = d.campaign.counts; }
+        st.notSaved = "";
         $("#cmpSaved").textContent = st.dirty ? "Saving…" : "✓ Draft saved";
-      } catch (e) { $("#cmpSaved").textContent = "Not saved: " + e.message; }
+      } catch (e) { st.notSaved = e.message; $("#cmpSaved").textContent = "Not saved: " + e.message; }
       finally { st.saving = false; }
       return c.id;
     }
@@ -453,11 +465,13 @@
         const body = raw ? c.design.html : (m ? `<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#FFFFFF;font-family:Helvetica,Arial,sans-serif;color:#232323;">${m[1]}</table>` : "");
         cv.innerHTML = `<div class="cmp-html">
           <div class="cmp-small">${raw ? "This email is written in HTML." : "The email as HTML. Change it here and press “Use this HTML” to edit it as HTML from now on (the blocks are then put away)."}</div>
+          <div class="cmp-small" id="cmpHtmlNote">Put styles on the tags themselves (style="…"): &lt;style&gt; blocks, scripts and forms are taken out, because many mail programs drop them. Outlook's conditional comments (&lt;!--[if mso]&gt;) are kept.</div>
           <textarea id="cmpHtml" rows="18" spellcheck="false">${esc(body)}</textarea>
           <div class="cust-dialog-actions">${raw ? `<button type="button" class="admin-btn admin-btn-secondary" id="cmpBackBlocks">Back to blocks (start over from the theme)</button>` : ""}
           <button type="button" class="admin-btn" id="cmpUseHtml">${raw ? "Update" : "Use this HTML"}</button></div></div>`;
         cv.querySelector("#cmpUseHtml").onclick = async () => {
-          const v = cv.querySelector("#cmpHtml").value;
+          const v = cv.querySelector("#cmpHtml").value, max = R().RAW_MAX;
+          if (v.length > max) { showToast(`This HTML is too long (${v.length.toLocaleString("en-US")} characters; at most ${max.toLocaleString("en-US")}), so it wasn't used.`, true); return; }
           if (!raw && !(await askConfirm_("Edit this email as HTML from now on? The blocks are put away; “Back to blocks” starts again from the theme.", { confirmLabel: "Use this HTML" }))) return;
           remember(); c.design = { html: v }; changed(); showToast("HTML saved."); drawDesign();
         };
@@ -678,6 +692,7 @@
         clearTimeout(st.saveTimer);
         await save();
         if (!c.id) { err.textContent = "The campaign couldn't be saved. Try again."; return; }
+        if (st.notSaved) { err.textContent = "Your last change isn't saved, so nothing was sent: " + st.notSaved; return; }   // what is saved is what would go
         const what = at ? `Schedule this campaign for ${when(at)}?` : `Send this campaign now to ${n == null ? "everyone who matches" : plural(n, "person", "people")}?`;
         if (!(await askConfirm_(what + (c.discount.mode === "unique" ? " A code is made for each person." : ""), { confirmLabel: at ? "Schedule" : "Send now" }))) return;
         try {

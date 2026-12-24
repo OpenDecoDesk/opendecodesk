@@ -76,8 +76,15 @@ that morning, and by default a recurring expense alone is enough to send a roll-
 A new order emailed right away is for orders placed on a shop's storefront (not test orders, orders staff type
 in, imports or gift-card purchases, which have their own "gift cards sold" tick).
 
-Progress is only saved after the email is sent, so a failed send is retried the next day. If the
-run itself fails, that is recorded and reported in the next one.
+**If the email can't be sent**, or the run itself fails, it is tried again at the next runs the same day — an hour
+apart on the web, two hours apart in the desktop version — up to 3 times in all, and stops as soon as one goes out:
+one roll-up a day. That goes for the short "nothing new" email too. Progress is only saved after the email is sent, so
+after 3 failures the next morning's roll-up has everything, with the failures among its problems. A shop's
+very first roll-up covers the 24 hours before it; if it can't be sent, the next one still begins there.
+
+**The subject** counts what needs you first, by name: "1 dispute filed" is a chargeback; "1 payment on an order already
+paid", "1 payment on a voided order" and "1 payment of more than was owed" are card payments Stripe took that weren't
+owed — look at the order, and refund them in Stripe if they shouldn't have been paid.
 
 **In the admin:** Settings → **Communications** shows what the next roll-up will contain, when the
 last one ran and what it found, and has a **Check now** button for the tracking checks.
@@ -187,6 +194,16 @@ For a mistake made recently, D1 also has a point-in-time restore of its own
 (`npx wrangler d1 time-travel restore <database> --timestamp=<time>`), which rewinds the database in
 place. How far back it reaches depends on your Cloudflare plan — see Cloudflare's D1 documentation.
 It is not a substitute for backups you hold yourself.
+
+**Email campaigns after a restore.** A campaign that was scheduled or sending at the restore point would send again what has
+gone out since. `prepare-restore.mjs` pauses those campaigns; after a **point-in-time** restore, pause them yourself
+straight away:
+
+```bash
+npx wrangler d1 execute <database> --remote --command "INSERT OR REPLACE INTO global_settings (key, value) SELECT 'campaignHeld:' || id, json_object('why', 'restored') FROM email_campaigns WHERE status IN ('scheduled', 'sending')"
+```
+
+Each then shows as **Paused** on the Email campaigns page, with a **Go on** button.
 
 **Files are not in the database.** Pictures, receipts and design files are in the R2 buckets. This
 script does not copy them; protect those buckets separately if losing them would hurt.
@@ -1774,13 +1791,23 @@ picture, sample words, colours and a button. Then add, move, copy or remove **bl
 heading, text (bold, italic, underline, links, colours), discount code, button, up to four products,
 a picture, a divider, space — and see it as on a desktop or a phone. Fill-ins: {first name}, {name},
 {code}, {shop}, {expires}. The **HTML** tab shows the email as HTML; change it there and it is
-edited as HTML from then on. Undo and redo go back 50 steps. A draft saves itself as you go.
+edited as HTML from then on. A whole page made elsewhere can be pasted there: scripts, forms, frames, `<style>`
+sections (use `style="…"` on the tags) and links that aren't web, email or phone addresses are taken out, and tags left
+open are closed, so your address and the unsubscribe line always follow it. At most 200,000 characters. Undo and redo go
+back 50 steps. A draft saves itself as you go.
 
 **The discount.** None; **one code for everyone** (an existing, usable code); or **a code for each
 person** — single use, tied to their email, made when the campaign starts (with a percent and an
 optional max, or an amount, an expiry, a shop and a prefix). The campaign's codes appear on the Discount codes
 page, and the campaign list shows how many were used. **Email this code** on a code starts a campaign
 with it.
+
+**Your postal address.** Marketing emails have to show where the sender is (in the US, the CAN-SPAM
+law). Every campaign ends with the **Business postal address** from Global settings → Business profile, and without one a
+campaign can't be sent, scheduled or gone on with (a test to yourself can). If the address is taken out while a
+campaign is sending, the campaign waits, says so on its page and in the morning roll-up, and carries on once it's back.
+A scheduled one whose time comes meanwhile waits too, and is sent once there is an address; if that is more than a day
+late, it shows as **Paused** instead and asks you to press **Go on** (send it now) or cancel it.
 
 **Sending.** **Send me a test** first. Then **Send now**, or **Schedule** a time. Emails go a few at a
 time: the website sends with its hourly run and while the campaign's page is open; the desktop program
@@ -1805,11 +1832,23 @@ only while their page is open. Your email service has limits of its own: Resend'
 emails a day, order emails included. When a limit is reached the campaign waits, says so on its page, and
 carries on by itself.
 
+**Your own HTML.** An email can be pasted in as HTML (**HTML** on its page). Put styles on the tags themselves:
+`<style>` blocks, scripts and forms are taken out. Links can go to web, email, phone and text-message addresses; any
+other kind of link leads nowhere. Outlook's conditional comments (`<!--[if mso]> … <![endif]-->`) are kept, and what is
+in them follows the same rules.
+
 **If sending is cut off.** A campaign says **Getting ready** until its whole list of people is written
 down, and is only marked sent once everyone on it is dealt with; a run that stops partway is carried on by
 a later one. Emails that were on their way out at that moment are the exception. Resend can be asked again
 without sending twice, so they are. Other services can't, so those people (at most five at a time) are not
 emailed again: the campaign's page lists them as **may or may not have got it**, and the roll-up mentions it.
+
+**After a restored backup.** A backup doesn't know which emails went out after it was made. So when one is restored
+in the desktop program (File → Restore a backup…), or made loadable with `scripts/prepare-restore.mjs`, every campaign that was
+scheduled, getting ready or sending in it shows as **Paused** and sends nothing. Open it, check whether it has gone out
+since, then press **Go on** (it carries on with the people the backup lists as not sent yet; one that was only scheduled is
+sent at its time, or now if that has passed) or cancel it. A
+point-in-time restore of the website's database can't do this by itself: see [Restoring](#restoring).
 
 **Saying yes, and unsubscribing.** The checkout and the Local sale window have a box, ticked to start
 with, **Email me shop news and discounts**, with the note that the customer's information is never

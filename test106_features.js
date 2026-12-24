@@ -430,7 +430,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     giftCards: ["listGiftCards", "getGiftCard", "revealGiftCardCode", "issueGiftCard", "adjustGiftCard", "voidGiftCard", "resendGiftCard", "giftCardTotals", "redeemGiftCard", "refundToGiftCard",
       "getGiftCardLiability"],   // Gift cards (and the Gift card liability report, phase 8)
     emailCampaigns: ["getCampaignStatus", "listCampaigns", "getCampaign", "previewAudience", "saveCampaign", "copyCampaign", "deleteCampaign",   // Discount codes → Email campaigns
-      "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut"],
+      "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "resumeCampaign", "runCampaignQueue", "setMarketingOptOut"],
     ownGarments: ["checkInGarments", "undoGarmentCheckin", "listGarmentCheckins"],   // an order line's Check in garments…
     // Phase 9 (migrations/0122): the Capacity calendar, the Supplies page, and the time clock and Timesheets.
     scheduling: ["getCapacityPlan", "listCapacityResources", "saveCapacityResource", "deleteCapacityResource", "setCapacityException"],
@@ -445,7 +445,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     "getUpdateCheck", "updateUpdateCheck", "checkUpdatesNow",   // Global settings → Updates: the web version's update check and its Check now, whatever the switches say
     // Orders, payments, fulfilment stages (incl. Mark manufactured, which uses blanks)
     "listOrgs", "getOrders", "getOrdersByIds", "getOrdersAllShops", "getOpenOrders", "getPendingCommunications", "clearSystemIssues", "updateOwnerEmailSettings", "sendTestEmail", "checkMailbox", "setOrderCompleted", "useBlanksFromStock", "releaseSetAsideStock", "markPaidManual", "resendEmail",
-    "addPayment", "recordRefund", "setRefundShipping", "backfillStripeFees", "setPaymentDate", "deletePayment", "voidPayment", "setDiscount", "deleteOrder", "voidOrder", "getStaleUnpaidOrders", "bulkVoidOrders",
+    "addPayment", "getReceiptEmailState", "recordRefund", "setRefundShipping", "backfillStripeFees", "setPaymentDate", "deletePayment", "voidPayment", "setDiscount", "deleteOrder", "voidOrder", "getStaleUnpaidOrders", "bulkVoidOrders",
     "updateCustomerInfo", "createLocalSale", "setPayOnDelivery", "importOrders", "createTestTransaction", "setFulfillmentStage", "bulkSetFulfillmentStage", "cancelLineItem", "bulkCancelLineItems", "setLineItemRefund", "editOrder",
     "setRushFee", "recordTracking", "bulkRecordTracking", "setShippingInfo", "setShippingPaidAmount", "createShippingPaymentLink", "sendInvoice", "getInvoiceDocument", "getOrderPdf", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate",
     "addBlankShipment", "updateBlankShipment", "deleteBlankShipment", "getBlankShipments", "getOrderItemFiles", "saveOrderItemFile", "deleteOrderItemFile",

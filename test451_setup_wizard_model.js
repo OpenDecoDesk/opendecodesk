@@ -96,7 +96,7 @@ const SHIP_FROM = { name: "Example Stitch", street1: "12 Elm St", city: "Columbu
     ok("sales tax read from basis points when there is no percent (725 is 7.25%), each other state too", st.ratePercent === 7.25 && st.states[0].ratePercent === 6 && st.states[1].ratePercent === 7 && st.taxMode === "exclusive");
     ok("sales tax prices are inclusive unless exclusive is saved", L.salesTax.taxMode === "inclusive" && L.salesTax.ratePercent === 0);
     ok("a sale counts when shipped unless placed is saved", L.accounting.saleDate === "shipped" && G.liveFull({ accounting: { saleDate: "placed" } }).accounting.saleDate === "placed");
-    ok("emails: all three on unless saved off", eq(L.email, { attachPdf: true, readyForPickup: true, shipped: true }) && G.liveFull({ email: { shipped: false } }).email.shipped === false);
+    ok("emails: all four on unless saved off", eq(L.email, { attachPdf: true, paymentReceived: true, readyForPickup: true, shipped: true }) && G.liveFull({ email: { shipped: false } }).email.shipped === false);
     ok("digital defaults: 7 days, 5 downloads, files attached up to 10 MB", L.digital.days === 7 && L.digital.downloads === 5 && L.digital.attachMb === 10);
     ok("pricing defaults: card fee 2.9% and $0.30, no supplies, no targets", L.pricing.cardPct === 2.9 && L.pricing.cardFixed === 0.3 && L.pricing.supplies === 0 && L.pricing.targetHourly === null);
     ok("rush is off with its label", L.rush.rule.mode === "off" && L.rush.rule.label === "Rush my order" && L.rush.taxable === false);
@@ -445,7 +445,7 @@ const SHIP_FROM = { name: "Example Stitch", street1: "12 Elm St", city: "Columbu
     ok("a sale date that isn't placed is sent as shipped", G.buildPayload({ ...allYes(), d: { books: { accounting: { saleDate: "later" } } } }, {}, {}).settings.accounting.saleDate === "shipped");
     ok("a skipped page sends nothing (Bookkeeping skipped)", !G.buildPayload({ ...allYes(), d: { books: { accounting: { saleDate: "placed" } } } }, {}, { skipped: ["d:books"] }).settings.accounting);
     const e = unsureAll(); e.d.email = { email: { shipped: false } };
-    ok("email switches are merged with the live ones", eq(G.buildPayload(e, { email: { attachPdf: false } }, {}).settings.email, { attachPdf: false, readyForPickup: true, shipped: false }));
+    ok("email switches are merged with the live ones", eq(G.buildPayload(e, { email: { attachPdf: false } }, {}).settings.email, { attachPdf: false, paymentReceived: true, readyForPickup: true, shipped: false }));
     ok("no email answer sends no email section", !G.buildPayload(unsureAll(), {}, {}).settings.email);
     const f = unsureAll(); f.d.fees = { pricing: { cardPct: 3.1 } };
     ok("fees and targets go only for a role that sees costs", G.buildPayload(f, {}, { costsView: true }).settings.pricing.cardPct === 3.1 && G.buildPayload(f, {}, { costsView: true }).settings.pricing.cardFixed === 0.3 &&

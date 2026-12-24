@@ -31,7 +31,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
   "const sendOrderReceivedEmail = async () => false, sendOrderNotificationEmail = async () => false, sendCancellationEmail = async () => false, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false;\n" +
-  "const sendPaymentConfirmedEmail = async (env, order) => { (globalThis.__paidEmails = globalThis.__paidEmails || []).push(order.orderId); return true; };\n" +
+  "const emailCanSend = async () => true, sendPaymentConfirmedEmail = async (env, order) => { (globalThis.__paidEmails = globalThis.__paidEmails || []).push(order.orderId); return true; };\n" +
   "const deliverOrderDownloads = async (env, orderId) => { (globalThis.__delivered = globalThis.__delivered || []).push(orderId); return null; };\n" +
   dbSrc + "\n" + strip(read("functions/api/orders.js")) +
   "\nreturn { post: onRequestPost, as: __as, normalizePermissions };")();

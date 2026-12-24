@@ -102,8 +102,14 @@ To customers, as things happen:
 - **Order received** — when an order is placed. Subject "Order received — <order> · $X due", or
   "Order received and paid — <order>" when it was paid by card at checkout. While something is owed
   it says **how to pay** (below).
-- **Payment received** — when you record a payment (Mark as paid, or a payment in the payments
-  window), or press the order's **Resend** button once it is paid. Subject "Payment received —
+- **Payment received** — when you press **Mark as paid**, or record a payment (or a gift card) in the
+  Payments window, with **Email the customer a receipt** ticked there. The box is ticked when this email is on
+  (Communications → Emails to customers), email is set up and the order has an email address. It isn't
+  offered for a payment dated before today, a test order or a voided one, and refunds and imported
+  orders never send it. Each payment sends it once at most; the order's **Resend** button sends it
+  again once the order is paid, for its latest payment. It names that payment (its amount, how it was
+  paid, its date), what has been paid in all when there were several, anything returned, and what is
+  still owed. Subject "Payment received —
   <order> · paid in full", or "· $X still due" for a part payment. A card payment does not email the
   customer by itself: it is recorded and reported to you in the roll-up. (Stripe can send its own
   receipt, depending on your Stripe settings.)
@@ -135,7 +141,7 @@ To customers, as things happen:
   pays. A unit price that had to be rounded to the cent says so (the line amounts stay exact).
   Tax added on top reads the same way; a tax-exempt order says "Tax-exempt" above the total.
 - **How to pay**, while something is owed: the way the customer chose first — a check (payable to
-  your legal name, else your business name; mailed to your "Mail checks to" address; the order
+  your legal name, else your business name; mailed to your business postal address; the order
   number on the memo line), Venmo (with a link carrying the amount and the order number), Zelle —
   then the other ways you take (Global settings → Payment methods, and the shop's own), then your
   payment note. A Net 30 order says instead "Payment is due within N days of the invoice (PO 1001)",

@@ -169,7 +169,7 @@ import { verifyQuote, canonicalItems } from "../_lib/quoteToken.js";
 import { selectBox } from "../_lib/boxSize.js";
 import { verifyTurnstile } from "../_lib/turnstile.js";
 import { setMarketingChoice, getMarketingChoice, campaignAudience, listCampaigns, getCampaign, saveCampaign, copyCampaign, deleteCampaign, scheduleCampaign,
-  cancelCampaign, sendCampaignTest, runCampaignQueue, campaignOutlook, campaignPageEnv, cleanDiscount, AUDIENCE_MAX, CAMPAIGNS_NOT_READY } from "../_lib/campaigns.js";
+  cancelCampaign, resumeCampaign, sendCampaignTest, runCampaignQueue, campaignOutlook, campaignPageEnv, cleanDiscount, AUDIENCE_MAX, CAMPAIGNS_NOT_READY } from "../_lib/campaigns.js";
 // Phase 6 (migrations/0120): more than one discount code, gift cards, reorder — kept apart from the long lists above.
 import {
   planDiscountCodes, claimDiscountCodes, applyOrderDiscountCode, removeOrderDiscountCode, getDiscountRules, buildDiscountRules, setDiscountRules, setEstimateDiscountCodes,
@@ -1086,6 +1086,7 @@ const ACTION_PERM_ = typeof ACTION_PERM !== "undefined" ? ACTION_PERM : Object.c
 const NO_MONTH_ACTIONS = new Set([
   // A read that the digitizing form's editors may also make (permissions.js ALSO): it changes nothing.
   "listVendors",
+  "getReceiptEmailState",   // a read: whether the Payments window can email a receipt
   // A read (Home's old unpaid orders), and voiding them together: it checks each order's own months itself.
   "getStaleUnpaidOrders", "bulkVoidOrders",
   // Orders: details, files, steps that don't date stock, shipping, messages, downloads
@@ -1118,7 +1119,7 @@ const NO_MONTH_ACTIONS = new Set([
   // Reads that the screens with a code box or a payment form may also make (permissions.js ALSO): they change nothing.
   "getDiscountRules", "getGiftCardSettings", "getOrderForReorder",   // (…and a read made at Edit: it starts a Local sale)
   // Email campaigns (migrations/0117): marketing email is no sale; a code a campaign makes is booked where it is used.
-  "saveCampaign", "copyCampaign", "deleteCampaign", "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut",
+  "saveCampaign", "copyCampaign", "deleteCampaign", "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "resumeCampaign", "runCampaignQueue", "setMarketingOptOut",
   // Run order and transfer sheets
   "startRun", "completeRun", "abortRun", "markManufacturedOnMachine", "setTransferReceived", "setTransfersApplied",
   // Decoration types (migrations/0118): the type list and its prices apply from now on; Start only notes that work began;
@@ -1289,7 +1290,7 @@ const FEATURE_ACTIONS = {
   // Email campaigns (migrations/0117). The checkout's and Local sale's box check the same switch themselves.
   emailCampaigns: [
     "getCampaignStatus", "listCampaigns", "getCampaign", "previewAudience", "saveCampaign", "copyCampaign", "deleteCampaign",
-    "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut",
+    "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "resumeCampaign", "runCampaignQueue", "setMarketingOptOut",
   ],
   // Customer-supplied garments (migrations/0121): checking them in. The one feature that is off until switched on
   // (db.js normalizeFeatures); each action also asks ownGarmentsOn_ itself, so a catalog cached before the switch
@@ -1326,7 +1327,7 @@ const DESKTOP_REFUSED_ACTIONS = new Set([
 const DESKTOP_REFUSED_MSG = "This needs the internet, so it isn't part of the desktop version.";
 // …and sending email: refused until the owner sets up their mailbox in the program (hostConfig.js
 // desktopEmailOn). An invoice is then the email itself, with no page to pay on (sendInvoice below).
-const DESKTOP_EMAIL_ACTIONS = new Set(["sendTestEmail", "resendEmail", "sendInvoice", "sendCampaignTest", "scheduleCampaign", "runCampaignQueue"]);
+const DESKTOP_EMAIL_ACTIONS = new Set(["sendTestEmail", "resendEmail", "sendInvoice", "sendCampaignTest", "scheduleCampaign", "resumeCampaign", "runCampaignQueue"]);
 const DESKTOP_EMAIL_OFF_MSG = "Email isn't set up. Add your mailbox under Global settings → Email.";
 // …and supplier connections (PromoStandards: the directory, a supplier's live product data, ordering,
 // shipment tracking) and fetching a supplier's pictures from the web: refused until the owner turns
@@ -3276,7 +3277,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const noAmounts_ = (t) => String(t || "").replace(/was only \$\d[\d,]*(\.\d+)?/g, "was less").replace(/(:|\s—)?\s*[−-]?\$\d[\d,]*(\.\d+)?/g, "");
     const noticeFor_ = (x) => seesMoney || !["payment", "refund", "dispute", "gift_card"].includes(x.kind) ? x : { ...x, summary: noAmounts_(x.summary), detail: noAmounts_(x.detail) };
     const issuesFor_ = (issues || []).map(x => seesMoney ? x : { ...x, samples: (x.samples || []).map(noAmounts_) });
-    return jsonResponse({ status: "ok", ownerEmail: await getOwnerEmailSettings(env.DB), lastSentAt: (state && state.sentAt) || "", firstRun: !state, security, issues: issuesFor_, moreOrders: more || 0,
+    return jsonResponse({ status: "ok", ownerEmail: await getOwnerEmailSettings(env.DB), lastSentAt: (state && state.sentAt) || "", firstRun: !state || !!state.firstFrom, firstFrom: (state && state.firstFrom) || "", security, issues: issuesFor_, moreOrders: more || 0,
       lastRun: await getDigestRun(env.DB).catch(() => null),
       priceReminder: priceReminder && { ...priceReminder, products: priceReminder.products.map(p => ({ ...p, orgName: names[p.orgId] || p.orgId })),
         blanks: priceReminder.blanks.map(b => ({ ...b, products: b.products.map(p => ({ ...p, orgName: names[p.orgId] || p.orgId })) })) },
@@ -3751,6 +3752,29 @@ async function handleOrdersPost_(context, listBefore = null) {
     });
   }
 
+  const isAddress_ = (contact) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(contact || "").trim());
+  // The "Payment received" email for a payment just recorded: in the Payments window with "Email the customer a receipt"
+  // ticked (body.emailReceipt; a page from before the box, a script or an import never asks), or by Mark as paid unless
+  // that box was unticked. The callers run it only for the request that recorded the payment, so a repeat sends nothing.
+  // Never for a payment dated before today, a test or voided order, or while the email is off. The payment is recorded whatever happens here. { sent } | { sent: false, why }.
+  const emailReceipt_ = async (order, paymentId, receivedAt) => {
+    try {
+      if (!order || order.voidedAt) return { sent: false, why: "the order is voided" };
+      if (order.isTest) return { sent: false, why: "this is a test order" };
+      if (!isAddress_(order.contact)) return { sent: false, why: "the order has no email address" };
+      const tz = (await bizZone_()) || "UTC", dayOf = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: tz });
+      if (receivedAt && dayOf(receivedAt) < dayOf(Date.now())) return { sent: false, why: "the payment is dated before today" };
+      if ((await getEmailSettings(env.DB)).paymentReceived === false) return { sent: false, why: "the “Payment received” email is switched off" };
+      if (!(await emailCanSend(env))) return { sent: false, why: "email isn't set up" };
+      if (!(await sendPaymentConfirmedEmail(env, order, receivedAt || new Date().toISOString(), { payment: paymentId }))) return { sent: false, why: "it couldn't be sent (see Communications)" };
+      const at = new Date().toISOString();
+      await setOrderEmailTimestamp(env.DB, order.orderId, "confirmedEmailAt", at).catch((e) => console.error("Receipt sent, but not noted on", order.orderId, e));
+      return { sent: true, to: order.contact, at };
+    } catch (e) {
+      console.error("Receipt email failed for", order && order.orderId, e);
+      return { sent: false, why: "it couldn't be sent" };
+    }
+  };
   // ---- markPaidManual — admin marks an order paid + emails customer ----------
   if (body.action === "markPaidManual") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
@@ -3770,21 +3794,18 @@ async function handleOrdersPost_(context, listBefore = null) {
     // another admin, a card payment landing first — records nothing and sends no second email.
     // Whether it's newly paid comes from that guarded write's own result (tookRow), never from comparing a read made
     // before it: of several requests at once, only the one whose write took the row emails, audits and delivers.
-    const { recorded, tookRow } = await settleOrderBalanceOnce(env.DB, body.orderId,
+    const { recorded, tookRow, paymentId } = await settleOrderBalanceOnce(env.DB, body.orderId,
       "Marked paid manually" + (before.paymentMethod ? " (" + before.paymentMethod + ")" : ""), when ? when.at : null,
       requestKeyOf(body, "markPaid"));
 
     const order = await getOrderById(env.DB, body.orderId);
     const paidAt = (order && order.paidAt) || new Date().toISOString();
     if (!tookRow) return jsonResponse({ status: "ok", alreadyPaid: !!(order && order.paid), amountRecorded: 0 });
-    if (order && order.contact) {
-      const sent = await sendPaymentConfirmedEmail(env, order, paidAt);
-      if (sent) await setOrderEmailTimestamp(env.DB, body.orderId, "confirmedEmailAt", new Date().toISOString());
-    }
+    const receipt = body.emailReceipt === false ? null : await emailReceipt_(order, paymentId, when ? when.at : null);
     audit({ orgId: body.org, orderId: body.orderId, action: "order.marked_paid", detail: { paidAt, amountRecorded: recorded } });
     // Digital products (migrations/0086): paid now, so the files are granted and emailed.
     await deliverDigital_(body.orderId);
-    return jsonResponse({ status: "ok" });
+    return jsonResponse({ status: "ok", ...(receipt ? { receipt } : {}) });
   }
 
   // ---- The "ready for pickup" email (migrations/0123) -------------------------------------------------------
@@ -3831,16 +3852,15 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const order = await getOrderById(env.DB, body.orderId);
     if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
-    if (!order.contact || !order.contact.includes("@")) {
-      return jsonResponse({ status: "error", message: "This order has no valid email address on file." }, 400);
-    }
+    if (!isAddress_(order.contact)) return jsonResponse({ status: "error", message: "This order has no valid email address on file." }, 400);
+    const notSent = async () => jsonResponse({ status: "error", message: await emailCanSend(env).catch(() => true) ? "The email couldn't be sent — see Communications." : "Email isn't set up, so nothing was sent." }, 502);
 
     // "Send the pickup email again" (migrations/0123): only once the pickup order is marked ready.
     if (body.which === "readyForPickup") {
       if (order.isTest || order.voidedAt) return jsonResponse({ status: "error", message: "This is a test or voided order — no pickup email goes out." }, 409);
       if (!order.readyForPickupAt) return jsonResponse({ status: "error", message: "Mark the order Ready for pickup first." }, 409);
       const sent = await sendPickupEmail_(order, { force: true });
-      if (!sent) return jsonResponse({ status: "error", message: "The email couldn't be sent — see Communications." }, 502);
+      if (!sent) return notSent();
       audit({ orgId: order.orgId, orderId: order.orderId, action: "order.pickup_email_resent", detail: { to: order.contact } });
       const after = await getOrderById(env.DB, order.orderId);
       return jsonResponse({ status: "ok", resent: "readyForPickup", readyEmailAt: (after && after.readyEmailAt) || "" });
@@ -3849,15 +3869,25 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (order.voidedAt) return jsonResponse({ status: "error", message: "This order was voided, so no email about it goes out." }, 409);
     let resent;
     if (order.paid) {
-      const sent = await sendPaymentConfirmedEmail(env, order, order.paidAt || new Date().toISOString());
-      if (sent) await setOrderEmailTimestamp(env.DB, body.orderId, "confirmedEmailAt", new Date().toISOString());
+      if (order.isTest) return jsonResponse({ status: "error", message: "This is a test order, so no email about its payment goes out." }, 409);
+      const sent = await sendPaymentConfirmedEmail(env, order, order.paidAt || new Date().toISOString(), { force: true });
+      if (!sent) return notSent();
+      await setOrderEmailTimestamp(env.DB, body.orderId, "confirmedEmailAt", new Date().toISOString());
       resent = "confirmed";
     } else {
       const sent = await sendOrderReceivedEmail(env, order);
-      if (sent) await setOrderEmailTimestamp(env.DB, body.orderId, "receivedEmailAt", new Date().toISOString());
+      if (!sent) return notSent();
+      await setOrderEmailTimestamp(env.DB, body.orderId, "receivedEmailAt", new Date().toISOString());
       resent = "received";
     }
     return jsonResponse({ status: "ok", resent });
+  }
+
+  // Whether that box can be ticked at all: email set up, and the "Payment received" email switched on.
+  if (body.action === "getReceiptEmailState") {
+    const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    return jsonResponse({ status: "ok", emailReady: !!(await emailCanSend(env).catch(() => false)), on: (await getEmailSettings(env.DB)).paymentReceived !== false });
   }
 
   // ---- addPayment — record an actual payment received for an order -------------
@@ -3927,8 +3957,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     // audit entry shows it, before and after.
     audit({ orgId: body.org, orderId, action: "payment.added", detail: { amount, note, method, reference, date: body.date || "",
       ...(discountChange ? { discountFrom: discountChange.from, discountTo: discountChange.to, discountNote: discountChange.note } : {}) } });
+    const receipt = body.emailReceipt === true && inserted ? await emailReceipt_(updated, inserted, when && when.receivedAt) : null;
     if (updated && updated.paid) await deliverDigital_(orderId);
-    return jsonResponse({ status: "ok", orderId,
+    return jsonResponse({ status: "ok", orderId, ...(receipt ? { receipt } : {}),
       amountReceived: updated.amountReceived, balanceDue: updated.balanceDue,
       discountAmount: updated.discountAmount, discountNote: updated.discountNote,
       effectiveTotal: updated.effectiveTotal, salesTax: updated.salesTax, payments: paymentsFor_(updated.payments), ...paidState_(updated) });
@@ -5769,8 +5800,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     const updated = await getOrderById(env.DB, orderId);
     audit({ orgId: before.orgId, orderId, action: "payment.added", detail: { amount: (Number(r.takenCents) || 0) / 100, method: "gift card", reference: "Gift card ••" + chk.card.last4, note: "Paid by gift card" } });
+    const receipt = body.emailReceipt === true && !r.duplicate && r.paymentId ? await emailReceipt_(updated, r.paymentId, null) : null;
     if (updated && updated.paid) await deliverDigital_(orderId);
-    return answer_(updated, { taken: (Number(r.takenCents) || 0) / 100, cardBalance: (Number(r.balanceCents) || 0) / 100, last4: chk.card.last4 });
+    return answer_(updated, { ...(receipt ? { receipt } : {}), taken: (Number(r.takenCents) || 0) / 100, cardBalance: (Number(r.balanceCents) || 0) / 100, last4: chk.card.last4 });
   }
 
   // ---- refundToGiftCard — put (part of) a gift-card payment back on its card instead of paying it out ----
@@ -5805,7 +5837,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   const campaignNotFound_ = () => jsonResponse({ status: "error", message: "That campaign wasn't found." }, 404);
   const campaignsNotReady_ = () => jsonResponse({ status: "error", message: CAMPAIGNS_NOT_READY }, 503);
   const CAMPAIGN_ACTIONS_ = ["getCampaignStatus", "listCampaigns", "getCampaign", "previewAudience", "saveCampaign", "copyCampaign", "deleteCampaign",
-    "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "runCampaignQueue", "setMarketingOptOut"];
+    "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "resumeCampaign", "runCampaignQueue", "setMarketingOptOut"];
   if (CAMPAIGN_ACTIONS_.includes(body.action)) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
@@ -5887,6 +5919,19 @@ async function handleOrdersPost_(context, listBefore = null) {
       audit({ orgId: null, orderId: null, action: at ? "campaign.scheduled" : "campaign.started",
         detail: { id, name: c.name, subject: c.subject, ...(at ? { at: c.scheduledAt } : { recipients: c.counts.total }), discount: c.discount.mode } });
       return jsonResponse({ status: "ok", campaign: c });
+    }
+    // Go on with a campaign that waits for it (campaigns.js HELD_KEY): one that is due sends its first few at once, as
+    // Send now does.
+    if (body.action === "resumeCampaign") {
+      const penv = campaignPageEnv(env);
+      const r = await resumeCampaign(penv, campaignIdOf_(body.id));
+      if (r.error) return jsonResponse({ status: "error", message: r.error }, r.error === "That campaign wasn't found." ? 404 : 409);
+      if (r.resumed && r.campaign.startedAt) {
+        try { await runCampaignQueue(penv, { campaignId: r.campaign.id, limit: 10 }); r.campaign = await getCampaign(penv.DB, r.campaign.id); } catch (e) { console.error("Campaign queue failed:", e); }
+      }
+      r.campaign.outlook = await campaignOutlook(penv, r.campaign).catch(() => null);
+      if (r.resumed) audit({ orgId: null, orderId: null, action: "campaign.resumed", detail: { id: r.campaign.id, name: r.campaign.name, sent: r.campaign.counts.sent, toGo: r.campaign.counts.queued } });
+      return jsonResponse({ status: "ok", campaign: r.campaign });
     }
     if (body.action === "cancelCampaign") {
       const r = await cancelCampaign(env.DB, campaignIdOf_(body.id));
@@ -6409,21 +6454,20 @@ async function handleOrdersPost_(context, listBefore = null) {
     const cancelledByOrder = byId_();
     for (const [itemId, r] of did) if (r.changed) (cancelledByOrder[r.orderId] = cancelledByOrder[r.orderId] || []).push({ itemId, lateCancel: r.lateCancel });
     const orderNow = new Map((await getOrdersByIds(env.DB, Object.keys(cancelledByOrder).filter(id => id !== first), { brief: true })).map(o => [o.orderId, o]));
+    const notEmailed = [];   // orders whose customer didn't get the email
     for (const [orderId, lines] of Object.entries(cancelledByOrder)) {
       if (orderId === first) await reworkLargeOrder_(orderId);
       const order = orderNow.get(orderId) || await getOrderById(env.DB, orderId, { brief: true });   // the email has the totals as they are now
       const items = lines.map(l => ({ ...((order && order.items) || []).find(i => Number(i.sheetRow) === l.itemId), lateCancel: l.lateCancel }));
-      if (order && order.contact) {
-        const anyLate = items.some((it) => it.lateCancel);
-        await sendCancellationEmail(env, order, items, body.reason || "", anyLate);
-      }
+      const anyLate = items.some((it) => it.lateCancel);
+      if (!(order && order.contact && await sendCancellationEmail(env, order, items, body.reason || "", anyLate))) notEmailed.push(orderId);
     }
     const cancelledCount = results.filter(r => !r.alreadyCancelled).length;
     if (cancelledCount > 0) {
       audit({ orgId: body.org || null, orderId: null, action: "item.bulk_cancelled",
         detail: { count: cancelledCount, reason: body.reason || "", orderIds: Object.keys(cancelledByOrder) } });
     }
-    return jsonResponse({ status: "ok", results, ...(left.length ? { left } : {}) });
+    return jsonResponse({ status: "ok", results, notEmailed, ...(left.length ? { left } : {}) });
   }
 
   // ---- setLineItemRefund -----------------------------------------------------
@@ -7981,7 +8025,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         try { emailSettings = await setEmailSettings(env.DB, body.emailSettings); }
         catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
       }
-      for (const k of ["attachPdf", "readyForPickup", "shipped"]) if (emailSettings[k] !== before[k]) detail[k] = { from: before[k], to: emailSettings[k] };
+      for (const k of ["attachPdf", "paymentReceived", "readyForPickup", "shipped"]) if (emailSettings[k] !== before[k]) detail[k] = { from: before[k], to: emailSettings[k] };
       audit({ orgId: null, orderId: null, action: "settings.email_set", detail });
       return jsonResponse({ status: "ok", emailSettings, ...(!isDesktopEdition(env) ? await emailSendingView_(env) : {}) });
     }
@@ -8320,7 +8364,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       if (s.email) {
         before.email = await getEmailSettings(env.DB);
-        if ((r = await build("email", () => buildEmailSettings(env.DB, { attachPdf: s.email.attachPdf, readyForPickup: s.email.readyForPickup, shipped: s.email.shipped })))) return r;
+        if ((r = await build("email", () => buildEmailSettings(env.DB, { attachPdf: s.email.attachPdf, paymentReceived: s.email.paymentReceived, readyForPickup: s.email.readyForPickup, shipped: s.email.shipped })))) return r;
       }
       if (s.digital) {
         before.digital = await getDigitalSettings(env.DB);
@@ -8407,7 +8451,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (builds.accounting) audit({ orgId: null, orderId: null, action: "settings.accounting_set", detail: { from: before.accounting, to: v("accounting") } });
       if (builds.email) {
         const detail = {};
-        for (const k of ["attachPdf", "readyForPickup", "shipped"]) if (v("email")[k] !== before.email[k]) detail[k] = { from: before.email[k], to: v("email")[k] };
+        for (const k of ["attachPdf", "paymentReceived", "readyForPickup", "shipped"]) if (v("email")[k] !== before.email[k]) detail[k] = { from: before.email[k], to: v("email")[k] };
         audit({ orgId: null, orderId: null, action: "settings.email_set", detail });
       }
       if (builds.digital) audit({ orgId: null, orderId: null, action: "settings.digital_set", detail: { from: before.digital, to: v("digital") } });

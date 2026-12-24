@@ -190,17 +190,22 @@ export async function handleRequest(request, env, ctx) {
   }
 }
 
-// The desktop program's roll-up is due when it is the roll-up's hour or later, in the business's time
-// zone, and no scheduled roll-up has run yet on this local day (the program may be closed at the hour
-// itself, so "on or after", not "at").
-async function desktopRollUpDue_(env, when) {
-  const tz = await resolveTimeZone(env);
-  if (localHour(when, tz) < digestHour(env)) return false;
+// The desktop program's roll-up is due when it is the roll-up's hour or later, in the business's time zone, and today's
+// hasn't gone out (the program may be closed at the hour itself, so "on or after", not "at"). One that failed is tried
+// again at the program's later runs that day, up to SCHEDULED_MAX_ATTEMPTS tries: the same record as on the web.
+// Returns the record to save before the try, or null when none is due. The roll-up's own last-run record is read too: it
+// is all an older version left behind (its one try counts), and it knows of a run whose record here couldn't be saved.
+async function desktopRollUpTry_(env, when) {
+  const tz = await resolveTimeZone(env), day = localDay(when, tz);
   const last = await getDigestRun(env.DB).catch(() => null);
-  if (!last || last.trigger !== "scheduled" || !last.at) return true;
-  const day = (d) => { try { return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d); } catch (e) { return d.toISOString().slice(0, 10); } };
-  return day(new Date(last.at)) !== day(when);
+  const ranToday = !!last && last.trigger === "scheduled" && !!last.at && localDay(new Date(last.at), tz) === day;
+  if (ranToday && rollUpWent_(last)) return null;
+  let entry = await scheduledEntry_(env, DIGEST_SCHEDULE_KEY);
+  if (!entry || entry.day !== day) entry = ranToday ? { day, attempts: 1, ok: false } : { day: "" };
+  return scheduledJobDue(entry, { hour: localHour(when, tz), jobHour: digestHour(env), day }) ? scheduledAttempt(entry, day) : null;
 }
+// Whether a scheduled roll-up run did all it had to: it completed, and a quiet morning's short email wasn't refused.
+const rollUpWent_ = (run) => run.ok !== false && run.heartbeat !== "failed";
 
 // The daily housekeeping (the tick an hour before the roll-up's — functions/_lib/schedule.js). Each job is
 // on its own: one failing never stops the others. A failed clean-up is recorded, so the roll-up an hour
@@ -305,11 +310,17 @@ export async function handleScheduled(event, env) {
     const suppliers = desktopSuppliersOn(env);
     if (!env.SHIPPO_API_KEY && !suppliers && !desktopEmailOn(env)) return { ran: false, reason: "desktop edition, nothing online turned on" };
     const out = { ran: true, desktop: true };
-    if (desktopEmailOn(env) && await desktopRollUpDue_(env, new Date(event && event.scheduledTime ? event.scheduledTime : Date.now()))) {
+    const rollUpTry = desktopEmailOn(env) ? await desktopRollUpTry_(env, new Date(event && event.scheduledTime ? event.scheduledTime : Date.now())) : null;
+    if (rollUpTry) {
+      // As on the web: the try counts even if the program is closed in the middle of it, and the day is done as soon as
+      // the email is out.
+      const markDone = () => saveScheduledEntry_(env, DIGEST_SCHEDULE_KEY, { ...rollUpTry, ok: true });
+      await saveScheduledEntry_(env, DIGEST_SCHEDULE_KEY, rollUpTry);
       // The roll-up checks tracking and suppliers' shipment notices itself, before it writes.
       try {
-        const res = await dailyDigest.runDailyDigest(env, "scheduled");
+        const res = await dailyDigest.runDailyDigest(env, "scheduled", { onSent: markDone });
         out.rollUp = await res.clone().json().catch(() => ({}));
+        if (res.ok && rollUpWent_(out.rollUp)) await markDone();
         if (!res.ok) await recordSystemIssue(env.DB, "digest_failed", out.rollUp.message || ("HTTP " + res.status));
       } catch (e) {
         console.error("Daily roll-up crashed:", e);
@@ -387,6 +398,8 @@ export async function handleScheduled(event, env) {
       await recordSystemIssue(env.DB, "digest_failed", (body && body.message) || ("HTTP " + res.status));
       return { ran: true, ok: false, body };
     }
+    // A quiet morning whose short email couldn't be sent is tried again too (the failed email is a recorded problem already).
+    if (!rollUpWent_(body)) return { ran: true, ok: false, body };
     await markDone();
     return { ran: true, ok: true, body };
   } catch (e) {

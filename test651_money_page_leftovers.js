@@ -79,11 +79,11 @@ const cents = (x) => Math.round(Number(x) * 100);
   await order("F2"); await refund("F2", "re_2a", 10); await refund("F2", "re_2b", 5); await fail("F2", "re_2a");
   ok("one of two refunds fails: the other stays, and so does the order's mark", !!pays("F2")[1].v && !pays("F2")[2].v && !!q1("SELECT refundedAt x FROM orders WHERE orderId = 'F2'").x);
   await order("F3"); await fail("F3", "re_3"); await refund("F3", "re_3", 40, "failed");
-  ok("the failure first, then \"refunded\": never in the books, never marked refunded", pays("F3").length === 1 && !q1("SELECT refundedAt x FROM orders WHERE orderId = 'F3'").x && issues().length === 2, issues());
+  ok("the failure first, then \"refunded\": never in the books, never marked refunded, and the owner is told", pays("F3").length === 1 && !q1("SELECT refundedAt x FROM orders WHERE orderId = 'F3'").x && issues().length === 3, issues());
   await order("F5"); await refund("F5", "re_5a", 10); listed.ch_F5[0].status = "failed"; await refund("F5", "re_5b", 5);
-  ok("a webhook that doesn't send the failure yet: the next refund's event takes the failed one out", !!pays("F5")[1].v && !pays("F5")[2].v && issues().length === 3, [pays("F5"), issues()]);
+  ok("a webhook that doesn't send the failure yet: the next refund's event takes the failed one out", !!pays("F5")[1].v && !pays("F5")[2].v && issues().length === 4, [pays("F5"), issues()]);
   await order("F6"); await Promise.all([refund("F6", "re_6", 40)]); await Promise.all([1, 2, 3, 4].map(() => fail("F6", "re_6")));
-  ok("four deliveries at the same moment: voided once, said once", issues().length === 4 && !!pays("F6")[1].v);
+  ok("four deliveries at the same moment: voided once, said once", issues().length === 5 && !!pays("F6")[1].v);
   // Shipping, paid by its own link.
   await order("F7"); await db.addShippingPayment(d1, "F7", 9, "Shipping payment", "pi_ship7");
   const ship = () => q1("SELECT shippingPaidCents x FROM orders WHERE orderId = 'F7'").x, before = ship();

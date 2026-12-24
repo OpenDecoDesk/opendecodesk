@@ -117,7 +117,7 @@ import {
   getLatestVerificationsByOrg,
   updateOrderShipping,
   addOrderPayment, getOrderPaymentById, setOrderDiscount, setOrderLargeDiscount, orderLargeOrderCentsNow,
-  setLabelRefunded, labelMonth, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
+  setLabelRefunded, labelOnStatement, labelMonth, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
   voidFinishedGoodsMovement, getFinishedGoodsValuation, getFinishedGoodsValuations, WRITEOFF_REASONS,
   updateOrderPlacedAt, setOrderDueDate, setOrderDueDates,
   insertAuditLog, insertAuditLogs, getAuditLog,
@@ -151,7 +151,7 @@ import {
   getEmailSettings, setEmailSettings, getEmailMailbox, setEmailMailbox, emailMailboxForBrowser,
   getDigitalSettings, setDigitalSettings, listProductFiles, addProductFile, deleteProductFile, listDownloadGrants, resetOrderDownloads, revokeOrderDownloads, getDownloadsEmailedAt, grantBlocked, splitTaxInclusive, addTaxExclusive, orderAmounts,
   writeSettingBuilds, buildLocaleSettings, buildFeatureSettings, buildShipFromAddress, buildGlobalSettings, buildSalesTaxSettings, buildAccountingSettings, buildBusinessProfile,
-  buildEmailSettings, buildDigitalSettings, buildMachineSettings, buildPricingSettings, buildRushSettings, auditLogStatement, setProductDecorLists,
+  buildEmailSettings, buildDigitalSettings, buildMachineSettings, buildPricingSettings, buildRushSettings, auditLogStatement, applyToProducts,
 } from "../_lib/db.js";
 import { smtpCleanSettings, smtpVerify } from "../_lib/smtp.js";
 import { deliverOrderDownloads } from "../_lib/digital.js";
@@ -2704,15 +2704,18 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (!took) return jsonResponse({ status: "error", message: LINE_BUSY_ }, 409);
         let r;
         try { r = await matchStatementLine(env.DB, g.line.id, keys); }
+        catch (e) { if (!/UNIQUE constraint/i.test(String(e && e.message))) throw e; r = { error: "One of the chosen items was just matched to another line. Look again and choose." }; }
         finally { await giveBackWork(env.DB, took); }
         if (r.error) return bad(r.error);
-      } else if (body.action === "unmatchStatementLine") {
-        await unmatchStatementLine(env.DB, g.line.id);
       } else {
-        const reason = body.reason === null ? null : String(body.reason || "").trim();
-        if (reason !== null && !reason) return bad("Give a reason for ignoring this line.");
-        await unmatchStatementLine(env.DB, g.line.id);
-        await setStatementLineIgnored(env.DB, g.line.id, reason);
+        const ignore = body.action === "ignoreStatementLine", reason = body.reason === null ? null : String(body.reason || "").trim();
+        if (ignore && reason !== null && !reason) return bad("Give a reason for ignoring this line.");
+        const took = await takeWork(env.DB, "statementLine:" + g.line.id);
+        if (!took) return jsonResponse({ status: "error", message: LINE_BUSY_ }, 409);
+        try {
+          await unmatchStatementLine(env.DB, g.line.id);
+          if (ignore) await setStatementLineIgnored(env.DB, g.line.id, reason);
+        } finally { await giveBackWork(env.DB, took); }
       }
       audit({ orgId: null, orderId: null, action: "statement." + body.action.replace("StatementLine", "").toLowerCase(), detail: { lineId: g.line.id, keys: body.keys || null, reason: body.reason ?? null } });
       return recData(g.line.accountId, String(g.line.lineDate).slice(0, 7));
@@ -2724,6 +2727,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if ((await env.DB.prepare("SELECT count(*) AS n FROM statement_matches WHERE lineId = ?").bind(l.id).first()).n > 0) {
         return bad("This line is already matched to something — click Unmatch first if it's wrong.");
       }
+      const now = await getStatementLine(env.DB, l.id);
+      if (!now || now.ignoredAt) return bad("This line was just set to be ignored. Refresh the page to see it.");
       const description = String(body.description || l.description || "").trim().slice(0, 300) || "Statement item";
       let key;
       if (body.kind === "expense") {
@@ -3077,25 +3082,27 @@ async function handleOrdersPost_(context, listBefore = null) {
       const amount = Number(x.amount);
       if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return bad("Enter an amount more than 0.");
       const entry = { date: x.date, amount };
+      const before = id ? await getMoneyEntry(env.DB, kind, id) : null;
+      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
+      // An account switched off since may stay on the entry it was on.
+      const entryAccount = async (key) => before && Number(x[key]) && Number(before[key]) === Number(x[key]) ? getAccount(env.DB, x[key]) : activeAccount(x[key]);
       if (kind === "income") {
         entry.description = String(x.description || "").trim().slice(0, 300);
         if (!entry.description) return bad("Enter a description.");
         if (!OTHER_INCOME_TYPES[x.type]) return bad("Choose an income type.");
         entry.type = x.type; entry.reference = String(x.reference || "").trim().slice(0, 100);
-        if (!(await activeAccount(x.accountId))) return bad("Choose the account it was paid into.");
+        if (!(await entryAccount("accountId"))) return bad("Choose the account it was paid into.");
         entry.accountId = Number(x.accountId);
       } else if (kind === "owner") {
         if (!["contribution", "draw"].includes(x.kind)) return bad("Choose contribution or draw.");
-        if (!(await activeAccount(x.accountId))) return bad("Choose the account.");
+        if (!(await entryAccount("accountId"))) return bad("Choose the account.");
         entry.kind = x.kind; entry.accountId = Number(x.accountId); entry.note = String(x.note || "").trim().slice(0, 300);
       } else {
-        if (!(await activeAccount(x.fromAccountId)) || !(await activeAccount(x.toAccountId))) return bad("Choose both accounts.");
+        if (!(await entryAccount("fromAccountId")) || !(await entryAccount("toAccountId"))) return bad("Choose both accounts.");
         if (Number(x.fromAccountId) === Number(x.toAccountId)) return bad("From and to must be different accounts.");
         entry.fromAccountId = Number(x.fromAccountId); entry.toAccountId = Number(x.toAccountId);
         entry.note = String(x.note || "").trim().slice(0, 300); entry.externalRef = "";
       }
-      const before = id ? await getMoneyEntry(env.DB, kind, id) : null;
-      if (id && (!before || before.deletedAt)) return jsonResponse({ status: "error", message: "That entry wasn't found." }, 404);
       if (before && before.externalRef) return bad("This Stripe payout was recorded automatically — it can't be edited here.");
       if (id) {
         const auditErr = await auditStrict({ orgId: null, orderId: null, action: `money.${kind}_updated`, detail: { id, from: before, to: entry } });
@@ -3234,7 +3241,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       let accountId = null;
       if (!paidPersonally) {
         const acct = x.accountId ? await getAccount(env.DB, x.accountId) : null;
-        if (!acct || !acct.active) return bad("Choose which account paid it (or Personal funds).");
+        // An account switched off since stays on the expense it paid: the rest of it can still be changed.
+        const had = acct && !acct.active && id ? await getExpense(env.DB, id) : null;
+        if (!acct || !acct.active && !(had && Number(had.accountId) === Number(acct.id))) return bad("Choose which account paid it (or Personal funds).");
         accountId = acct.id;
       }
       const fields = { date: x.date, description, categoryId: cat.id, amount: isRefund ? -amount : amount, refundOfId, vendor: String(x.vendor || "").trim().slice(0, 120), accountId, paidPersonally,
@@ -3349,7 +3358,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       let accountId = null;
       if (!paidPersonally) {
         const acct = x.accountId ? await getAccount(env.DB, x.accountId) : null;
-        if (!acct || !acct.active) return bad("Choose which account pays it (or Personal funds).");
+        // One that ends, or is only being corrected, may keep the account it had, switched off or not.
+        if (!acct || !acct.active && !(before && Number(before.accountId) === Number(acct.id))) return bad("Choose which account pays it (or Personal funds).");
         accountId = acct.id;
       }
       const fields = { description, categoryId: cat.id, amount, vendor: String(x.vendor || "").trim().slice(0, 120), accountId, paidPersonally,
@@ -7003,11 +7013,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const refunded = body.refunded !== false, label = (order.labels || []).find(l => l.id === Number(body.labelId));
     if (!label) return jsonResponse({ status: "error", message: "That label isn't on this order." }, 404);
+    if (!!label.voidedAt !== refunded && await labelOnStatement(env.DB, label.id)) return jsonResponse({ status: "error", message: `This label's charge of $${Number(label.amount).toFixed(2)} is already on a matched or reconciled statement, so it stays in that month. When the money comes back, record it from its own statement line instead (Finance → Reconcile → Create…).` }, 409);
     const auditErr = await auditStrict({ orgId: order.orgId, orderId: order.orderId, action: refunded ? "label.refunded" : "label.refund_undone",
       detail: { labelId: label.id, amount: label.amount, carrier: label.carrier, trackingNumber: label.trackingNumber } });
     if (auditErr) return auditErr;
     const done = await setLabelRefunded(env.DB, { orderId: order.orderId, labelId: label.id, refunded });
-    return jsonResponse({ status: "ok", changed: !!(done && done.changed) });
+    return jsonResponse({ status: "ok", changed: !!(done && done.changed), alsoOn: (done && done.alsoOn) || [] });
   }
 
   // ---- bulkRecordTracking ----------------------------------------------------
@@ -7399,6 +7410,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         return "Pick the hoop for the personalization's own hooping.";
       return "";
     };
+    // A shop's graphics and the locations, read once however many products are checked.
+    const decorLists_ = (() => { const had = {}; return (org) => had[org] || (had[org] = Promise.all([listGraphics(env.DB, org), listLocations(env.DB).catch(() => [])])
+      .then(([g, l]) => [new Map(g.map(x => [x.id, x])), new Map(l.map(x => [Number(x.id), x]))])); })();
 
     // The customer's own design (migrations/0054): how it's made, and an add-on of $0–$1,000 per
     // piece (blank = free). Only checked — and only saved — when the form sends it.
@@ -7423,8 +7437,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (b.mockupGraphics === null) { b.mockupGraphics = []; return ""; }
       if (!Array.isArray(b.mockupGraphics)) return "Embroidered graphics must be a list.";
       if (b.mockupGraphics.length > 10) return "A product can have at most 10 embroidered graphics for mockups.";
-      const graphics = new Map((await listGraphics(env.DB, b.org)).map(g => [g.id, g]));
-      const locations = new Map((await listLocations(env.DB).catch(() => [])).map(l => [Number(l.id), l]));
+      const [graphics, locations] = await decorLists_(b.org);
       const out = [], seen = new Set();
       for (const f of b.mockupGraphics) {
         const g = graphics.get(Number(f && f.graphicId));
@@ -7448,8 +7461,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (b.fixedTransfers === null) { b.fixedTransfers = []; return ""; }
       if (!Array.isArray(b.fixedTransfers)) return "Printed transfers must be a list.";
       if (b.fixedTransfers.length > 10) return "A product can have at most 10 printed transfers.";
-      const graphics = new Map((await listGraphics(env.DB, b.org)).map(g => [g.id, g]));
-      const locations = new Map((await listLocations(env.DB).catch(() => [])).map(l => [Number(l.id), l]));
+      const [graphics, locations] = await decorLists_(b.org);
       const out = [], seen = new Set();
       for (const f of b.fixedTransfers) {
         const g = graphics.get(Number(f && f.graphicId));
@@ -7603,10 +7615,11 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // A product's category must be one from Catalog → Product categories (migrations/0056). An
     // existing product may keep a category that has since been removed from the list.
+    let categories_ = null;   // read once however many products are checked
     const checkCategory_ = async (b, current) => {
       const type = String(b.type || "");
       if (current != null && type === current) return "";
-      const cats = await listProductCategories(env.DB);
+      const cats = await (categories_ || (categories_ = listProductCategories(env.DB)));
       if (cats.some(c => c.key === type)) return "";
       return `Pick a category for this product (${cats.map(c => c.name).join(", ")}).`;
     };
@@ -7734,8 +7747,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       let copied;
       try { copied = await copyProductsFromOrg(env.DB, from, to, clean, { copyImages: body.copyImages === true }); }
       catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
-      for (const c of copied) audit({ orgId: to, orderId: null, action: "product.copied",
-        detail: { productId: c.productId, fromOrg: from, fromProductId: c.fromProductId, copyImages: body.copyImages === true, notes: c.notes } });
+      auditEach_(copied.map(c => ({ orgId: to, orderId: null, action: "product.copied",
+        detail: { productId: c.productId, fromOrg: from, fromProductId: c.fromProductId, copyImages: body.copyImages === true, notes: c.notes } })));
       return jsonResponse({ status: "ok", copied });
     }
 
@@ -7815,17 +7828,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       const asOption = kind !== "design" && !!body.asOption;
       let optGraphics = null, optLocations = null;
       const products = await getProductsByIds(env.DB, body.org, ids);
-      const out = { applied: [], unchanged: [], skipped: [] };
+      const out = { applied: [], unchanged: [], skipped: [] }, changes = [], log = [], compare = [];   // written together at the end
       for (const productId of ids) {
         const before = products.find(p => p.productId === productId);
         if (!before) { out.skipped.push({ productId, why: "That product wasn't found." }); continue; }
         if (kind === "design") {
-          const cur = (await listProductDesigns(env.DB, body.org, productId)).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }));
+          const cur = (before.designs || []).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }));
           if (!replace && cur.some(d => d.designId === id && d.placement === placement)) { out.unchanged.push(productId); continue; }
           const list = (replace ? [] : cur).concat([{ designId: id, placement, isMain: replace || !cur.length }]);
-          try { await setProductDesigns(env.DB, body.org, productId, list); }
-          catch (e) { out.skipped.push({ productId, why: e.message }); continue; }
-          audit({ orgId: body.org, orderId: null, action: "product.designs_set", detail: { productId, from: cur, to: list, bulk: true } });
+          changes.push({ productId, designs: list });
+          log.push({ orgId: body.org, orderId: null, action: "product.designs_set", detail: { productId, from: cur, to: list, bulk: true } });
           out.applied.push(productId); continue;
         }
         // A customer's choice (`asOption`): the graphic joins the product's menu at that location (products.locationsJson,
@@ -7848,8 +7860,8 @@ async function handleOrdersPost_(context, listBefore = null) {
           if (at && at.graphicIds.includes(id) && (!replace || at.graphicIds.length === 1)) { out.unchanged.push(productId); continue; }
           const list = at ? cur.map(l => l === at ? { ...l, graphicIds: replace ? [id] : l.graphicIds.concat([id]) } : l)
             : cur.concat([{ key: "loc" + L.id, label: L.name, locationId: L.id, graphicIds: [id] }]);
-          await setProductDecorLists(env.DB, body.org, productId, { locations: list });
-          audit({ orgId: body.org, orderId: null, action: "product.updated",
+          changes.push({ productId, lists: { locations: list } });
+          log.push({ orgId: body.org, orderId: null, action: "product.updated",
             detail: { productId, changes: { locations: { from: before.locations || [], to: list } }, bulk: true } });
           out.applied.push(productId); continue;
         }
@@ -7860,12 +7872,20 @@ async function handleOrdersPost_(context, listBefore = null) {
         const b = { org: body.org, [field]: (replace ? [] : cur).concat([entry]) };
         const why = kind === "transfer" ? await checkFixedTransfers_(b) : await checkMockupGraphics_(b);
         if (why) { out.skipped.push({ productId, why }); continue; }
-        await setProductDecorLists(env.DB, body.org, productId, { [field]: b[field] });
-        const after = (await getProductsByIds(env.DB, body.org, [productId]))[0];
-        const changes = diff_(before, after, PRODUCT_AUDIT_FIELDS);
-        if (Object.keys(changes).length) audit({ orgId: body.org, orderId: null, action: "product.updated", detail: { productId, changes, bulk: true } });
+        changes.push({ productId, lists: { [field]: b[field] } });
+        compare.push(before);
         out.applied.push(productId);
       }
+      if (changes.length) {
+        try { await applyToProducts(env.DB, body.org, changes, { designId: kind === "design" ? id : null }); }
+        catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
+      }
+      const now = compare.length ? new Map((await getProductsByIds(env.DB, body.org, compare.map(p => p.productId))).map(p => [p.productId, p])) : null;
+      for (const before of compare) {
+        const changed = now.has(before.productId) ? diff_(before, now.get(before.productId), PRODUCT_AUDIT_FIELDS) : {};
+        if (Object.keys(changed).length) log.push({ orgId: body.org, orderId: null, action: "product.updated", detail: { productId: before.productId, changes: changed, bulk: true } });
+      }
+      auditEach_(log);
       return jsonResponse({ status: "ok", ...out });
     }
 
@@ -8971,7 +8991,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "createBlank") {
-      const result = await createBlank(env.DB, body, Array.isArray(body.sizes) ? body.sizes : [], { actor: adminActor(request) });
+      // One at a time with the files and suppliers that add blanks (applyVendorBlanks above), and with another person
+      // adding the same one: the second is told.
+      const took = await takeWork(env.DB, "newBlanks", { waitMs: 6000, stepMs: 1500 });
+      if (!took) return jsonResponse({ status: "error", message: NEW_BLANKS_BUSY_ }, 409);
+      let result;
+      try {
+        const twin = await env.DB.prepare("SELECT id FROM blanks WHERE name = ? AND sku = ? AND brand = ? AND createdAt > ? LIMIT 1")
+          .bind(String(body.name || "").slice(0, 200), String(body.sku || "").slice(0, 100), String(body.brand || "").slice(0, 100), new Date(Date.now() - 20000).toISOString()).first();
+        if (twin) return jsonResponse({ status: "error", message: `“${String(body.name || "").slice(0, 200)}” was added a moment ago. Refresh the page to see it, or change the name or style number if this is a different one.` }, 409);
+        result = await createBlank(env.DB, body, Array.isArray(body.sizes) ? body.sizes : [], { actor: adminActor(request) });
+      } finally { await giveBackWork(env.DB, took); }
       if (result.priceChanges.length) audit({ orgId: null, orderId: null, action: "inventory.vendor_prices_changed", detail: { blankId: result.id, changes: vendorPriceAudit_(result.priceChanges) } });
       return jsonResponse({ status: "ok", id: result.id, createdAt: result.createdAt });
     }

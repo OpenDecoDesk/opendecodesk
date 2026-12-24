@@ -204,7 +204,7 @@
       if (!(await askConfirm_(`Accept ${po} for order ${r.orderId}?\n\nThe order is cleared for work: blanks, the run and delivery go ahead. The money stays owed until it's paid, and the order stays on this report until then.`, { confirmLabel: "Accept PO" }))) return;
       if (btn) btn.disabled = true;
       try {
-        await adminApi_({ action: "acceptOrderPo", orderId: r.orderId, org: r.orgId });
+        await adminApi_({ action: "acceptOrderPo", orderId: r.orderId, org: r.orgId, seenPo: r.poNumber || "" });
         showToast(`${po} accepted for order ${r.orderId}.`);
         if (stillOn(root)) load();
       } catch (e) { showToast("Couldn't accept the PO: " + (e.message || "unknown error"), true); if (btn && btn.isConnected) btn.disabled = false; }

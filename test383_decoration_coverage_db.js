@@ -26,8 +26,9 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
 
 // A database that fails the statements matching `re` with `message` (not a missing column or table), and answers the rest as usual.
 function failing(db, re, message) {
-  const boom = () => { const s = { bind: () => s, run: async () => { throw new Error(message); }, all: async () => { throw new Error(message); }, first: async () => { throw new Error(message); } }; return s; };
-  return new Proxy(db, { get(t, k) { if (k === "prepare") return (sql) => (re.test(sql) ? boom() : t.prepare(sql)); const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } });
+  const boom = () => { const s = { broken: true, bind: () => s, run: async () => { throw new Error(message); }, all: async () => { throw new Error(message); }, first: async () => { throw new Error(message); } }; return s; };
+  return new Proxy(db, { get(t, k) { if (k === "prepare") return (sql) => (re.test(sql) ? boom() : t.prepare(sql));
+    if (k === "batch") return async (list) => { for (const s of list) if (s.broken) await s.run(); return t.batch(list); }; const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } });
 }
 // A database whose answer to the statements matching `re` has no results list at all.
 function noResults(db, re) {

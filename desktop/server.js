@@ -237,6 +237,15 @@ function copyState(dataDir, dest, { cp = fs.cpSync, unprotect, secrets } = {}) {
 }
 const stamp = () => new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
 
+// The stamp of a new copy, later than every copy there is: they are kept and deleted by their stamps (pruneUpdateCopies),
+// and on a computer whose clock was set back the new one would otherwise be the first to go.
+function stampAfter_(names) {
+  const last = names.map((n) => n.replace(/-first$/, "")).filter((n) => UPDATE_COPY_RE.test(n)).sort().pop(), now = stamp();
+  if (!last || "before-update-" + now > last) return now;
+  const at = Date.parse(last.slice(14, 24) + "T" + last.slice(25, 33).replace(/-/g, ":") + "Z");
+  return Number.isFinite(at) ? new Date(at + 1000).toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19) : now;
+}
+
 // The copies made before an update are whole copies of the data (database and every stored file), one per
 // update, so only the newest KEEP_UPDATE_COPIES are kept: older ones are deleted after a start that
 // updated the database without trouble, but never the first or the last of an update that isn't through or has just
@@ -336,7 +345,7 @@ function copyBeforeUpdate_(dataDir, { secrets, log, asLeft, latest }) {
   if (first && !first.endsWith("-first")) {
     try { renameFolder(path.join(backups, first), path.join(backups, first + "-first")); first += "-first"; } catch (e) { /* kept under its own name */ }
   }
-  const name = "before-update-" + stamp();
+  const name = "before-update-" + stampAfter_(names);
   made.push(name);
   const next = { copy: name, first: first || name, made, to: latest, left: folderMark_(state) };
   save(next);
@@ -366,6 +375,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const root = appRoot();
   fs.mkdirSync(dataDir, { recursive: true });
   await stopLeftover(dataDir, { log });   // this program's own server, when it was stopped by force last time
+  finishWipe(dataDir, { protect, unprotect, log });   // Start fresh, cut off
   const putBack = putBackUnfinished(dataDir, { log });   // a restore that was cut off
   let { cfg, secrets, fromCopy } = loadConfig(dataDir, { unprotect });
   if (!secrets && (cfg.secrets || cfg.secretsProtected)) {
@@ -388,6 +398,8 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   }
   secrets = fresh ? makeSecrets() : withNewSecrets(secrets);
   // Saved now: the copy made next is sealed with them, and a first start that is cut off leaves no data without them.
+  const back = takeBackUnread_(cfg, secrets, { unprotect, log });
+  if (back.took) ({ cfg, secrets } = back);
   if (secrets !== had || fromCopy) saveConfig(dataDir, cfg, secrets, { protect });
   const src = readSources(root);
   const latest = src.migrations[src.migrations.length - 1].name;
@@ -552,6 +564,28 @@ async function copyOldR2_(Miniflare, paths, store, dataDir, log) {
   return copied;
 }
 
+const UNREAD_KEPT = 5;
+// Secrets set aside unread when sign-in was reset: once they open, the set joins the earlier ones (so the backups made
+// under it open again here), and what nothing has taken the place of — a Shippo key, a mailbox's password — comes back.
+// The passwords made under them don't: those accounts were set up again.
+function takeBackUnread_(cfg, secrets, { unprotect, log }) {
+  if (!Array.isArray(cfg.secretsUnread) || !cfg.secretsUnread.length || !unprotect) return { cfg, secrets, took: false };
+  const still = [], next = { ...cfg };
+  let out = secrets, took = false;
+  for (const x of cfg.secretsUnread) {
+    let had = null;
+    try { had = JSON.parse(unprotect(x)); } catch (e) { had = null; }
+    if (!had || typeof had !== "object") { still.push(x); continue; }
+    const seen = new Set([secretsMark(out)]);
+    const sets = [...earlierSets_(out), ...withThisSet_(cfg, had)].filter((s) => !seen.has(secretsMark(s)) && seen.add(secretsMark(s))).slice(0, EARLIER_KEPT);
+    const { AUTO_SIGNIN_PASSWORD, ...rest } = had;
+    out = { ...rest, ...out, EARLIER_SECRETS: sets };
+    took = true;
+  }
+  if (still.length) next.secretsUnread = still; else delete next.secretsUnread;
+  if (took) log("Saved secrets that couldn't be read when sign-in was reset can be read again: backups made with them open here again.");
+  return { cfg: next, secrets: out, took };
+}
 // Locked out: new secrets. Every password stops working (they are keyed with the passphrase,
 // adminAuth.js), so the next start signs in with the new passphrase and asks for a name, email and
 // password again — the desktop version of `npm run setup -- --new-passphrase`. Only while stopped.
@@ -564,6 +598,9 @@ function resetSignIn(dataDir, { protect, unprotect } = {}) {
   const nextCfg = { ...cfg, signInResetAt: new Date().toISOString() };
   delete nextCfg.autoSignInEmail;
   delete nextCfg.autoSignInSinceRestore;
+  // Secrets the keychain won't open now may open later (it was locked, or refused): kept as they are, still encrypted,
+  // for a later start to take back what they hold (takeBackUnread_).
+  if (!secrets && typeof cfg.secretsProtected === "string") nextCfg.secretsUnread = [cfg.secretsProtected, ...(Array.isArray(cfg.secretsUnread) ? cfg.secretsUnread : [])].slice(0, UNREAD_KEPT);
   // A deliberate reset (an Admin signed in, or "No login required" on: menu-gate.js) sets the account up again even
   // on a restored install, so the setup passphrase is offered once more (firstRunKey).
   delete nextCfg.restored;
@@ -736,18 +773,38 @@ function wipeData(dataDir, { keepPasswords = false, protect, unprotect, rm = fs.
   if (keepPasswords) {
     const { cfg, secrets } = loadConfig(dataDir, { unprotect });
     if (!secrets) throw new Error("The saved passwords' secrets couldn't be read on this computer, so they can't be kept. Nothing was wiped.");
-    kept = { cfg: cfg.port ? { port: cfg.port } : {}, secrets: { ...makeSecrets(), EARLIER_SECRETS: withThisSet_(cfg, secrets) } };
+    kept = { cfg: { ...(cfg.port ? { port: cfg.port } : {}), ...(Array.isArray(cfg.secretsUnread) ? { secretsUnread: cfg.secretsUnread } : {}) }, secrets: { ...makeSecrets(), EARLIER_SECRETS: withThisSet_(cfg, secrets) } };
   }
+  // Written first and removed last: a start that finds it finishes the job (finishWipe), so a power cut never leaves part
+  // of the old data under a program that says it is empty.
+  fs.mkdirSync(dataDir, { recursive: true });
+  const note = path.join(dataDir, WIPE_NOTE);
+  writeWhole_(note, JSON.stringify({ keepPasswords: !!kept }));
   rm(path.join(dataDir, "state"), { recursive: true, force: true });
   // The second copy before desktop.json: cut off between the two, it is never the one that is read.
   for (const name of [CONFIG_FILE + ".tmp", CONFIG_COPY + ".tmp", CONFIG_COPY, "update-unfinished.json"]) rm(path.join(dataDir, name), { recursive: true, force: true });
   if (kept) saveConfig(dataDir, kept.cfg, kept.secrets, { protect });
   else rm(path.join(dataDir, "desktop.json"), { recursive: true, force: true });
   const backups = path.join(dataDir, "backups");
-  if (!kept) { rm(backups, { recursive: true, force: true }); return; }
+  if (!kept) { rm(backups, { recursive: true, force: true }); rm(note, { force: true }); return; }
   let names = [];
   try { names = fs.readdirSync(backups); } catch (e) { names = []; }
   for (const name of names) if (!WIPE_BACKUP_RE.test(name)) rm(path.join(backups, name), { recursive: true, force: true });
+  rm(note, { force: true });
+}
+// Start fresh was cut off part-way: finished before anything else is opened. Throws when it can't be, note and all: the
+// program then doesn't open, rather than take new work a later start would wipe. Saved secrets that can't be read now
+// are left for startServer to ask about; the rest is finished at the start after that.
+const WIPE_NOTE = "wipe-unfinished.json";
+function finishWipe(dataDir, { protect, unprotect, log = () => {}, rm } = {}) {
+  let note = null;
+  try { note = JSON.parse(fs.readFileSync(path.join(dataDir, WIPE_NOTE), "utf8")); } catch (e) { return false; }
+  if (!note || typeof note !== "object") return false;
+  const { cfg, secrets } = loadConfig(dataDir, { unprotect }), locked = !secrets && !!(cfg.secrets || cfg.secretsProtected);
+  if (note.keepPasswords && locked) return false;
+  wipeData(dataDir, { keepPasswords: !!note.keepPasswords && !!secrets, protect, unprotect, ...(rm ? { rm } : {}) });
+  log("Start fresh had been cut off part-way: finished it.");
+  return true;
 }
 
 // The saved mailbox password goes only to the server it was saved for, as the same username: another
@@ -1031,7 +1088,7 @@ function putInPlace_(dataDir, incoming, { rename = renameFolder, unfinished = fa
   return { aside };
 }
 
-module.exports = { startServer, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { startServer, finishWipe, takeBackUnread_, stampAfter_, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

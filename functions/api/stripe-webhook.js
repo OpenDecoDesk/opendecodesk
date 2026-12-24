@@ -269,6 +269,19 @@ async function refundFailed(env, orderId, re, quiet){
     + (done.done === "kept" ? ". Its month is closed or on a statement, so the books still show the refund" : ""));
 }
 
+// A refund that failed before the books ever had it: nothing to take out, but the customer hasn't got the money, so the
+// owner is told all the same — once for each refund.
+async function refundNeverMade(env, orderId, re){
+  const first = await env.DB.prepare("INSERT OR IGNORE INTO global_settings (key, value) VALUES (?, ?)").bind(REFUND_FAILED_KEY + re.id, new Date().toISOString()).run();
+  // It may have been recorded this very moment, by charge.refunded at work on the same refund: then it comes out as usual.
+  if(await refundRow(env, re.id)) return refundFailed(env, orderId, re);
+  if(!first || !first.meta || !Number(first.meta.changes)) return;
+  await recordSystemIssue(env.DB, "refund_failed", "$" + ((Number(re.amount) || 0) / 100).toFixed(2) + " on order " + orderId
+    + (re.failure_reason ? " (" + String(re.failure_reason).replace(/_/g, " ").slice(0, 60) + ")" : ""));
+}
+const REFUND_FAILED_KEY = "refundFailed:";
+const refundRow = (env, id) => env.DB.prepare("SELECT id, orderId FROM order_payments WHERE externalRef = ? AND kind = 'refund'").bind(String(id || "")).first();
+
 async function resolveOrderRef(obj, env){
   const meta = (obj && obj.metadata) || {};
   if(meta.orderId && meta.orgId) return { orderId: meta.orderId, orgId: meta.orgId };
@@ -483,7 +496,9 @@ export async function onRequestPost(context){
         for(const re of list.data){
           if(re.status === "failed" || re.status === "canceled"){
             // Failed after it was recorded, and refund.failed isn't ticked on the webhook: taken out now.
-            await refundFailed(env, orderId, re, true);
+            // One that failed before it was ever recorded: only the owner is told.
+            if(re.status === "failed" && re.id && !(await refundRow(env, re.id))) await refundNeverMade(env, orderId, re);
+            else await refundFailed(env, orderId, re, true);
             continue;
           }
           live++;
@@ -491,7 +506,10 @@ export async function onRequestPost(context){
             method: "card", kind: "refund", receivedAt: new Date(re.created * 1000).toISOString(),
             ...(shipping ? { shippingCents: re.amount, reduceShippingPaid: true } : {}),
           });
-          if(id) newCents += Number(re.amount) || 0;
+          if(!id) continue;
+          // refund.failed came in between: Stripe's list above is a moment old.
+          if(await env.DB.prepare("SELECT 1 AS x FROM global_settings WHERE key = ?").bind(REFUND_FAILED_KEY + re.id).first()){ live--; await refundFailed(env, orderId, re); }
+          else newCents += Number(re.amount) || 0;
         }
         if(live) await setOrderRefunded(env.DB, orderId, new Date().toISOString());
         if(newCents) await sendRefundNotification(env, orderId, orgId, newCents / 100);   // this refund, not all of them so far
@@ -510,9 +528,14 @@ export async function onRequestPost(context){
   if(event.type === "refund.failed"){
     const re = event.data.object || {};
     try{
-      const row = await env.DB.prepare("SELECT orderId FROM order_payments WHERE externalRef = ? AND kind = 'refund'").bind(String(re.id || "")).first();
+      const row = await refundRow(env, re.id);
       eventOrderId = (row && row.orderId) || "";
       if(eventOrderId) await refundFailed(env, eventOrderId, re);
+      else if(re.id){
+        const ref = await resolveOrderRef(re, env);
+        if(ref.orderId && ref.orgId){ eventOrderId = ref.orderId; await refundNeverMade(env, ref.orderId, re); }
+        else if(ref.lookupFailed) downstreamFailed = true;
+      }
     }catch(err){
       console.error("refund failed D1 error for", re.id, err);
       downstreamFailed = true;

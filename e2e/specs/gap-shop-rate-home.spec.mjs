@@ -419,7 +419,7 @@ test("A shared home category: left out of the running costs and counted only thr
   // An expense added on the Expenses page, on the last day of 2023, in the home category (not yet shared).
   await openAdmin(page, "home");
   await navTo(page, "Finance", "Expenses");
-  await expect(page.locator("#expYear option")).toHaveText(["2025", "2024", "2023"]);
+  await expect(page.locator("#expYear option")).toHaveText(Array.from({ length: 10 }, (_, n) => String(2025 - n)));
   D.inDesc = "Example electric Dec 2023 " + TAG;
   await page.locator("#expDate").fill("2023-12-31");
   await page.locator("#expDesc").fill(D.inDesc);

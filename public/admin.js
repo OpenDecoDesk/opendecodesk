@@ -85,7 +85,7 @@ const ADMIN_ACTIONS_ = {
   saveInvoicePdf_(){ saveInvoicePdf_(this.dataset.org, this.dataset.order); },
   downloadOrderPdf_(){ downloadOrderPdf_(this.dataset.org, this.dataset.order); },
   reprintLabel(){ reprintLabel(this.dataset.org, this.dataset.order); },
-  labelRefunded_(){ labelRefunded_(this.dataset.org, this.dataset.order, this.dataset.label, this.dataset.undo !== "1"); },
+  labelRefunded_(){ labelRefunded_(this.dataset.org, this.dataset.order, this.dataset.label, this.dataset.undo !== "1", this.dataset.what || ""); },
   shipOrder(){ shipOrder(this.dataset.org, this.dataset.order); },
   cancelLineItem(){ cancelLineItem(this.dataset.org,this.dataset.row,this.dataset.name,this.dataset.total); },
   setLineItemRefund(){ setLineItemRefund(this.dataset.org,this.dataset.row,this.dataset.amount,this.dataset.pay); },
@@ -1040,6 +1040,8 @@ async function adminRoute() {
     return;
   }
   // A new shop is made with the New shop setup wizard; the old form's address leads there.
+  // Every step of the wizard saves, so a role that only reads shops isn't shown it (the server refuses it too).
+  if (/^(catalog\/new-org$|wizard\/|setup\/)/.test(raw) && !adminCan_("catalog.shops", "edit")) { renderRoleOff_(app, raw); return; }
   if (raw === "catalog/new-org" || raw === "wizard/new") { await renderShopWizard(app, null); return; }
   const wizardMatch = raw.match(/^wizard\/([^/]+)(\/products)?$/);
   if (wizardMatch) { const id = routeId_(wizardMatch[1]); if (id) await renderShopWizard(app, id, { products: !!wizardMatch[2] }); else renderAdminOrgList(app); return; }
@@ -3378,14 +3380,14 @@ function wireGlobalFeatures_(c){
       out.textContent = (r.ok ? "✓ " : "✗ ") + (r.message || "");
     } catch (e) { out.textContent = "✗ " + e.message; }
   };
-  if ($("gEmailTest")) $("gEmailTest").onclick = async () => {
+  if ($("gEmailTest")) $("gEmailTest").onclick = oneAtATime_(async () => {
     const out = $("gEmailTestResult"); out.textContent = "Sending…";
     try {
       const r = await hoopApi_({ action: "sendTestEmail", to: (c.emailSaved && c.emailSaved.from) || (c.emailSending && c.emailSending.mailbox && c.emailSending.mailbox.from) || "" });
       const rep = r.report || {};
       out.textContent = rep.ok ? "✓ Sent to " + rep.to + " — " + (rep.providerMessage || "accepted") : "✗ " + (rep.providerMessage || (rep.hints || []).join(" ") || "Not sent.");
     } catch (e) { out.textContent = "✗ " + e.message; }
-  };
+  });
   if ($("gShippoRemove")) $("gShippoRemove").onclick = () => {
     const removing = $("gShippoRemove").dataset.remove !== "1";
     $("gShippoRemove").dataset.remove = removing ? "1" : "";
@@ -3543,7 +3545,7 @@ function adminWebUpdateBanner_(){
     <button type="button" class="admin-btn admin-btn-secondary" id="webUpdateClose" aria-label="Hide until a newer version comes out" title="Hide until a newer version comes out" style="padding:2px 9px;font-size:13px;">&#x2715;</button>`;
   if (nav && nav.parentNode) nav.parentNode.insertBefore(bar, nav.nextSibling); else document.body.prepend(bar);
   bar.querySelector("#webUpdateNow").onclick = () => { try { sessionStorage.setItem("oddShowUpdateNow", "1"); } catch (e) {} };
-  bar.querySelector("#webUpdateClose").onclick = async () => {
+  bar.querySelector("#webUpdateClose").onclick = oneAtATime_(async () => {
     bar.remove();
     adminWebUpdate = null;
     adminPrefs = Object.assign({}, adminPrefs, { webUpdate: { dismissed: found.version } });
@@ -3551,7 +3553,7 @@ function adminWebUpdateBanner_(){
       await fetch("/api/admin-users", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "savePrefs", key: adminKey, prefs: { webUpdate: { dismissed: found.version } } }) });
     } catch (e) { /* hidden for this visit; it comes back on the next if the save didn't reach the server */ }
-  };
+  });
 }
 
 // Desktop version: when a newer release is out (the program asks GitHub as it opens, desktop/updater.js), a button
@@ -4914,10 +4916,10 @@ async function mountVendorConnections_(root){
     body.querySelectorAll(".vcLink").forEach(b => b.onclick = () => showVendorLinkBlanks_(byId(b.dataset.id), draw));
     body.querySelectorAll(".vcEdit").forEach(b => b.onclick = () => showVendorConnect_(byId(b.dataset.id), r.labels || {}, draw));
     body.querySelectorAll(".vcLog").forEach(b => b.onclick = () => showVendorLog_(byId(b.dataset.id)));
-    body.querySelectorAll(".vcDel").forEach(b => b.onclick = async () => {
+    body.querySelectorAll(".vcDel").forEach(b => b.onclick = oneAtATime_(async () => {
       if (!await askConfirm_(`Disconnect ${byId(b.dataset.id).name}? Its saved login is deleted and its blanks are unlinked (the blanks themselves stay).`)) return;
       try { await hoopApi_({ action: "deleteVendorConnection", id: Number(b.dataset.id) }); showToast("Disconnected."); draw(); } catch (e) { showToast("Couldn't disconnect the vendor: " + e.message, true); }
-    });
+    }));
   };
   document.getElementById("vcConnect").onclick = () => showVendorConnect_(null, {}, draw);
   await draw();
@@ -4980,7 +4982,7 @@ function showVendorConnect_(existing, labels, onDone){
     const testEnv = step.querySelector("#vcTestEnv");
     testEnv.onchange = () => step.querySelectorAll(".vcUrl").forEach(inp => { inp.value = pickUrl(endpoints[inp.dataset.key], testEnv.checked ? "test" : "production") || inp.value; });
     if (step.querySelector("#vcBack")) step.querySelector("#vcBack").onclick = showSearch;
-    step.querySelector("#vcSave").onclick = async () => {
+    step.querySelector("#vcSave").onclick = oneAtATime_(async () => {
       const url = (k) => { const el = step.querySelector(`.vcUrl[data-key="${k}"]`); return el ? el.value.trim() : ""; };
       const ver = (k) => endpoints[k] && endpoints[k].pick ? endpoints[k].pick.version || "" : "";
       const idv = step.querySelector("#vcId").value.trim(), pw = step.querySelector("#vcPw").value;
@@ -4997,7 +4999,7 @@ function showVendorConnect_(existing, labels, onDone){
         if (onDone) await onDone();
         if (!existing) { const c = (r2.connections || []).find(x => x.id === r2.id); if (c) showVendorTest_(c, onDone); }
       } catch (e) { err.textContent = e.message; }
-    };
+    });
   };
   if (existing) showServices(); else showSearch();
 }
@@ -5013,7 +5015,7 @@ function showVendorTest_(conn, onDone){
       <div style="display:flex;justify-content:flex-end;margin-top:10px;"><button type="button" class="admin-btn admin-btn-secondary" id="vtClose">Close</button></div></div>`, 760);
   ov.querySelector("#vtClose").onclick = () => { close(); if (onDone) onDone(); };
   if (mine[0]) ov.querySelector("#vtStyle").value = mine[0].sku;
-  ov.querySelector("#vtGo").onclick = async () => {
+  ov.querySelector("#vtGo").onclick = oneAtATime_(async () => {
     const out = ov.querySelector("#vtOut"); out.textContent = "Asking " + conn.name + "…";
     const style = ov.querySelector("#vtStyle").value.trim();
     try {
@@ -5027,7 +5029,7 @@ function showVendorTest_(conn, onDone){
         <div style="color:#555;">${priced ? `${escapeHtml(firstColor)}: ${Object.entries(pr).map(([z, v]) => escapeHtml(z) + " " + adminMoney_(v)).join(" · ") || "no prices"}` : "Your role isn't shown costs, so the prices are left out."}</div>
         ${onFile ? `<div style="margin-top:6px;">On file: <b>${escapeHtml(onFile.name)}</b> — ${(onFile.colors || []).length} colors; vendor price ${escapeHtml(((onFile.sizes || []).find(z => z.vendorPrice != null) || {}).vendorPrice != null ? adminMoney_(Number((onFile.sizes || []).find(z => z.vendorPrice != null).vendorPrice)) + " (" + (onFile.sizes || []).find(z => z.vendorPrice != null).size + ")" : "not entered")}</div>` : ""}`;
     } catch (e) { out.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div><div style="font-size:12px;color:#666;margin-top:4px;">If the login is right, the vendor may want its product ID written differently (Edit… → Advanced).</div>`; }
-  };
+  });
 }
 
 // Which of your blanks this vendor supplies (their SKU = its style #). Pre-ticks the ones whose vendor matches.
@@ -5039,12 +5041,12 @@ function showVendorLinkBlanks_(conn, onDone){
     <div style="max-height:50vh;overflow:auto;border:1px solid #eee;border-radius:6px;">${all.map(b => `<label style="display:flex;gap:8px;align-items:center;padding:4px 8px;font-size:13px;border-bottom:1px solid #f3f3f3;"><input type="checkbox" class="vlb" value="${b.id}"${ticked(b) ? " checked" : ""}> <b>${escapeHtml(b.sku || "(no SKU)")}</b> ${escapeHtml(b.name)} <span style="color:var(--ink-soft);">${escapeHtml(b.vendor || "")}</span></label>`).join("") || `<div style="padding:8px;color:var(--ink-soft);">No blanks yet.</div>`}</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"><button class="admin-btn admin-btn-secondary" type="button" id="vlbCancel">Cancel</button><button type="button" class="admin-btn" id="vlbSave">Save</button></div>`, 680);
   ov.querySelector("#vlbCancel").onclick = close;
-  ov.querySelector("#vlbSave").onclick = async () => {
+  ov.querySelector("#vlbSave").onclick = oneAtATime_(async () => {
     try {
       const r = await hoopApi_({ action: "linkVendorConnectionBlanks", id: conn.id, blankIds: [...ov.querySelectorAll(".vlb:checked")].map(x => Number(x.value)) });
       close(); showToast(`${r.linked} blank${r.linked === 1 ? "" : "s"} linked to ${conn.name}.`); if (onDone) onDone();
     } catch (e) { showToast("Couldn't link the blanks: " + e.message, true); }
-  };
+  });
   if (!(window._blanksAll || []).length) hoopApi_({ action: "getBlanks" }).then(r => { window._blanksAll = r.blanks || []; if (!window._blanksAll.length) return; close(); showVendorLinkBlanks_(conn, onDone); }, () => {});
 }
 
@@ -5201,7 +5203,7 @@ async function renderOrphanImages(app){
       document.body.appendChild(a); a.click(); a.remove();
       status.textContent = `Downloaded ${files.length} image${files.length === 1 ? "" : "s"}${files.length < sel.length ? ` (${sel.length - files.length} couldn't be read)` : ""}.`;
     };
-    document.getElementById("orDelete").onclick = async () => {
+    document.getElementById("orDelete").onclick = oneAtATime_(async () => {
       const sel = picked();
       if (!sel.length) { status.textContent = "Tick at least one."; return; }
       if (!await askConfirm_(`Remove ${sel.length} image${sel.length === 1 ? "" : "s"} from storage? This can't be undone — download them first if you want a copy.`)) return;
@@ -5217,7 +5219,7 @@ async function renderOrphanImages(app){
         showToast(`Removed ${r.deleted.length} file${r.deleted.length === 1 ? "" : "s"} from storage.${r.kept.length ? ` ${r.kept.length} kept (${[...new Set(r.kept.map(k => k.why))].join(", ")}).` : ""}`);
         await scan();
       } catch (e) { status.textContent = e.message; }
-    };
+    });
   };
   document.getElementById("orScan").onclick = scan;
 }
@@ -6436,10 +6438,12 @@ function orderActionList_(org, o, cellOnly){
   const trackBtn = live && !o.pickup && !o.trackingNumber && !o.deliveredAt
     ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="addTrackingFor_" title="Type in a tracking number for this order">Add tracking…</button>` : "";
   // A label Shippo refunded: its postage off the books, and a new one can be bought. With none left, the last one can be put back.
-  const liveLabel = (o.labels || []).find(l => !l.voidedAt), goneLabel = liveLabel ? null : (o.labels || []).slice(-1)[0], lab = liveLabel || goneLabel;
-  const labelRefundBtn = lab && lab.id && (typeof featureOn_ !== "function" || featureOn_("shipping"))
-    ? `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="labelRefunded_" data-label="${escapeHtml(lab.id)}"${goneLabel ? ` data-undo="1"` : ""} title="${goneLabel ? "Marked by mistake: put its postage back" : "Shippo gave the money back for this label"}">${goneLabel ? "Label wasn't refunded…" : "Label refunded…"}</button>` : "";
-  const extras = () => cellOnly ? [] : [A(proofBtn, "steps", { cell: "menu" }), A(trackBtn, "shipping", { cell: "menu" }), A(labelRefundBtn, "shipping", { cell: "menu" })].concat(trackingCellParts_(org, o).map(h => A(h, "shipping", { cell: "tracking" }))).concat((o.items || []).flatMap(it => [
+  // One entry for each label still good, named when there are several.
+  const liveLabels = (o.labels || []).filter(l => l.id && !l.voidedAt), goneLabel = liveLabels.length ? null : (o.labels || []).filter(l => l.id).slice(-1)[0];
+  const labelName = (l) => [l.carrier, l.trackingNumber].filter(Boolean).join(" ") || "$" + Number(l.amount || 0).toFixed(2);
+  const labelBtns = typeof featureOn_ === "function" && !featureOn_("shipping") ? [] : (goneLabel ? [goneLabel] : liveLabels).map(l =>
+    `<button type="button" class="admin-btn" data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}" data-need="orders.shipping:edit" data-admin-action="labelRefunded_" data-label="${escapeHtml(l.id)}"${goneLabel ? ` data-undo="1"` : ""} data-what="${escapeHtml(labelName(l))}" title="${goneLabel ? "Marked by mistake: put its postage back" : "Shippo gave the money back for this label"}">${goneLabel ? "Label wasn't refunded…" : "Label refunded" + (liveLabels.length > 1 ? ": " + escapeHtml(labelName(l)) : "") + "…"}</button>`);
+  const extras = () => cellOnly ? [] : [A(proofBtn, "steps", { cell: "menu" }), A(trackBtn, "shipping", { cell: "menu" }), ...labelBtns.map(b => A(b, "shipping", { cell: "menu" }))].concat(trackingCellParts_(org, o).map(h => A(h, "shipping", { cell: "tracking" }))).concat((o.items || []).flatMap(it => [
     A((/<button[\s\S]*?<\/button>/.exec(ownGarmentLineHtml_(o, it, org.orgId)) || [""])[0], "steps", { cell: "line" }),
     typeof lineGarmentHtml_ === "function" ? A((/<button[\s\S]*?<\/button>/.exec(lineGarmentHtml_(o, it, org.orgId, true)) || [""])[0], "steps", { cell: it.blankPick || it.hasStandIns ? "line" : "menu", label: (it.blankPick ? "Change" : "Choose") + " garment: " + it.name }) : null,
     A(/data-admin-action=/.test(cancelCell(it, o, org.orgId)) ? cancelCell(it, o, org.orgId) : "", "danger", { cell: "line", label: "Cancel " + it.qty + " × " + it.name, danger: true }),
@@ -7067,14 +7071,20 @@ async function reprintLabel(orgId, orderId){
 }
 
 // The order menu's "Label refunded…": the money for a label came back from Shippo.
-async function labelRefunded_(orgId, orderId, labelId, refunded){
+async function labelRefunded_(orgId, orderId, labelId, refunded, what = ""){
   const ask = refunded
-    ? "Mark this order's label as refunded?\n\nAsk Shippo for the refund first (in Shippo: Shipments → the label → Request refund). Its postage then stops counting as an expense, its tracking number comes off the order, and you can buy another label."
-    : "Put this label back?\n\nIts postage counts as an expense again, and its tracking number goes back on the order if it has none.";
+    ? "Mark this label as refunded?" + (what ? "\n\n" + what : "") + "\n\nAsk Shippo for the refund first (in Shippo: Shipments → the label → Request refund). Its postage then stops counting as an expense, its tracking number comes off the order, and you can buy another label."
+    : "Put this label back?" + (what ? "\n\n" + what : "") + "\n\nIts postage counts as an expense again, and its tracking number goes back on the order if it has none.";
   if(!await askConfirm_(ask, { confirmLabel: refunded ? "Mark as refunded" : "Put it back" })) return;
   try{
-    await hoopApi_({ action: "setLabelRefunded", org: orgId, orderId, labelId: Number(labelId), refunded });
-    showToast(refunded ? "Label marked as refunded." : "Label put back.");
+    const d = await hoopApi_({ action: "setLabelRefunded", org: orgId, orderId, labelId: Number(labelId), refunded });
+    const also = d.alsoOn || [];
+    if(also.length){
+      const { ov, close } = inventoryModal_("Label marked as refunded", `<p class="lr-also" style="font-size:14px;line-height:1.5;margin:0 0 14px;">Its tracking number is also on ${also.length === 1 ? "order" : "orders"} ${escapeHtml(also.join(", "))}. Change it there too, or ${also.length === 1 ? "that customer sees" : "those customers see"} a package that isn't coming.</p>
+        <div style="display:flex;justify-content:flex-end;"><button type="button" class="admin-btn" id="lrOk">OK</button></div>`, 480);
+      ov.querySelector("#lrOk").onclick = close; ov.querySelector("#lrOk").focus();
+    }
+    else showToast(refunded ? "Label marked as refunded." : "Label put back.");
     refreshOrderRows_(orgId, [orderId]);
   }catch(e){ showToast(e.message, true); }
 }
@@ -9391,7 +9401,7 @@ async function showOrderDates_(orgId, orderId){
   for (const [f] of ORDER_DATE_ROWS_) if (!(f in seen)) seen[f] = null;
   const { ov, close } = inventoryModal_(`Dates — ${escapeHtml(orderId)}`, `
     <div style="font-size:12px;color:#666;margin-bottom:8px;">When each step happened, in your time. Change any of them (empty = not done yet). Dates have to stay in order, and the order date and Manufactured can't move into or out of a closed month.</div>
-    <table style="border-collapse:collapse;">${ORDER_DATE_ROWS_.filter(([c]) => c !== "readyForPickupAt" || o.readyForPickupAt).map(([c, l]) => row(c, c === "deliveredAt" && o.pickup ? "Picked up" : l)).join("")}
+    <table class="od-dates" style="border-collapse:collapse;">${ORDER_DATE_ROWS_.filter(([c]) => c !== "readyForPickupAt" || o.readyForPickupAt).map(([c, l]) => row(c, c === "deliveredAt" && o.pickup ? "Picked up" : l)).join("")}
       <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Due</td><td style="padding:5px 0;"><input type="date" class="od-due" aria-label="Due" value="${escapeHtml(o.dueDate || "")}" style="font:inherit;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;">
         <button type="button" class="od-due-clear" title="No due date" aria-label="Clear the due date" style="background:none;border:none;color:#b03a2e;cursor:pointer;font-size:13px;">✕</button></td></tr>
       <tr><td style="padding:5px 8px 5px 0;font-size:13px;font-weight:600;">Paid</td><td style="padding:5px 0;font-size:13px;color:#555;">${o.paidAt ? escapeHtml(adminDateTime_(o.paidAt)) : "—"} <span style="font-size:12px;color:var(--ink-soft);">(each payment's own date — Payments…)</span></td></tr>
@@ -15225,14 +15235,14 @@ function showEmailPreview_(opts = {}){
   }
   for (const id of ["epKind", "epExample", "epMethod"]) $(id).onchange = load;
   $("epTabHtml").onclick = () => showTab("html"); $("epTabText").onclick = () => showTab("text"); $("epTabPdf").onclick = () => showTab("pdf");
-  $("epDownload").onclick = async () => {
+  $("epDownload").onclick = oneAtATime_(async () => {
     try { const file = pdfFile || (await hoopApi_({ action: "samplePdf", ...pick() })).file; savePdfFile_(file); }
     catch (e) { $("epErr").textContent = e.message || "Couldn't make the PDF."; }
-  };
-  if ($("epSend")) $("epSend").onclick = async () => {
+  });
+  if ($("epSend")) $("epSend").onclick = oneAtATime_(async () => {
     try { const d = await hoopApi_({ action: "sendSampleEmail", ...pick() }); showToast(d.message || "Sent to your inbox."); }
     catch (e) { $("epErr").textContent = e.message || "It couldn't be sent."; }
-  };
+  });
   $("epClose").onclick = close;
   showTab(tab, true);   // load() below draws the PDF tab too when it opens on it
   load();
@@ -18002,14 +18012,14 @@ function wireStockNewCombo_(ov, f, { orgId, productId, err, money, reload }) {
     try { const r = await hoopApi_({ action: "makeForStock", org: orgId, productId, size: size(), qty, occurredAt: at, ...combo() }); showToast(madeForStockMsg_(qty, r, money)); await reload(); }
     catch (e) { err.textContent = e.message; $("#fsNewMake").disabled = false; }
   };
-  $("#fsNewCorrect").onclick = async () => {
+  $("#fsNewCorrect").onclick = oneAtATime_(async () => {
     const quantity = wholeNumber_($("#fsNewCount").value);
     if (!(quantity >= 0)) { err.textContent = "Enter the count on hand: a whole number, 0 or more."; return; }
     const at = await askWhen_(`Set the count to ${quantity}?`, { whenLabel: "When was it counted?" });
     if (!at) return;
     try { const r = await hoopApi_({ action: "setReadyToShipQty", org: orgId, productId, size: size(), quantity, onHand: 0, isNew: true, at, ...combo() }); showToast(r.delta ? "Count entered." : "No change."); await reload(); }
     catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 
 async function showStockModal(orgId, productId, productName, pricingMode, sizePricing) {
@@ -18100,15 +18110,15 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
         <td style="padding:3px 6px;${num}">${m.qtyDelta > 0 ? "+" : ""}${m.qtyDelta}</td>
         <td style="padding:3px 6px;${num}">${money(m.unitCost)}</td>
         <td style="padding:3px 6px;text-align:right;">${canVoid && !m.voidedAt && ["opening", "make", "adjust"].includes(m.kind) ? `<button type="button" class="admin-btn fsVoid admin-btn-danger" data-id="${m.id}" style="padding:1px 6px;font-size:11px;">Void</button>` : ""}</td>
-      </tr>`).join("")}</table>` : `<div style="color:var(--ink-soft);">No changes yet.</div>`;
-    ov.querySelectorAll(".fsVoid").forEach(btn => btn.onclick = async () => {
+      </tr>`).join("")}</table>${historyCut_(list)}` : `<div style="color:var(--ink-soft);">No changes yet.</div>`;
+    ov.querySelectorAll(".fsVoid").forEach(btn => btn.onclick = oneAtATime_(async () => {
       const ans = await confirmModal_({ title: "Void this entry?", text: "It stays in history (struck through) but stops counting toward stock or cost — voiding a Made for stock entry puts its blanks back too.",
         reason: "required", defaultReason: "Duplicate entry", confirmLabel: "Void", danger: true });
       if (!ans.ok) return;
       const reason = ans.reason;
       try { await hoopApi_({ action: "voidFinishedGoodsMovement", movementId: Number(btn.dataset.id), reason: reason.trim() }); showToast("Entry voided."); await load(); }
       catch (e) { err.textContent = e.message; }
-    });
+    }));
   };
   await load();
 }
@@ -19360,7 +19370,7 @@ function loadColorGroupsSection_(orgId, product){
     el.querySelectorAll(".cgColor").forEach(cb => cb.onchange = () => { sync(); const g = groups[Number(cb.dataset.i)]; cb.checked ? g.colors.push(cb.value) : (g.colors = g.colors.filter(x => x !== cb.value)); draw(); });
     // Only for whoever is sent what blanks cost (adminSeesBlankCosts_): without it the suggestion comes back with no prices.
     const suggestBtn = el.querySelector("#cgSuggest");
-    if (suggestBtn) suggestBtn.onclick = async () => {
+    if (suggestBtn) suggestBtn.onclick = oneAtATime_(async () => {
       sync();
       try {
         const r = await hoopApi_({ action: "suggestColorGroups", org: orgId, productId: product.productId });
@@ -19371,7 +19381,7 @@ function loadColorGroupsSection_(orgId, product){
         groups = r.groups.map(g => ({ label: g.label, colors: g.colors.slice(), sizePricing: { ...(g.sizePricing || {}) }, flatPrice: g.flatPrice }));
         draw(`Suggested ${groups.length} group${groups.length === 1 ? "" : "s"} — prices keep Standard's margin. Check them, then Save changes.` + (r.unpriced.length ? ` No blank price for: ${r.unpriced.join(", ")}.` : ""));
       } catch (e) { draw(e.message); }
-    };
+    });
     el.oninput = (e) => { if (e.target.classList && (e.target.classList.contains("cgLabel") || e.target.classList.contains("cgPrice"))) sync(); };
   };
   // Redraw when the sizes, the pricing mode or the garment colors change on the page.
@@ -20181,11 +20191,11 @@ async function loadDigitalFiles_(orgId, product){
         ${featureOn_("production") ? `<select id="digDesign" style="font-size:12px;max-width:220px;"><option value="">Add from the Designs library…</option></select>` : ""}
       </div><div class="admin-note">Embroidery files in any format, PDFs and zip files, up to 20 MB each.</div>` : `<div class="admin-note">Tick “Digital product” and save, then add the files.</div>`}
       <div id="digErr" role="alert" class="admin-error">${escapeHtml(msg || "")}</div>`;
-    section.querySelectorAll(".dig-del").forEach(b => b.onclick = async () => {
+    section.querySelectorAll(".dig-del").forEach(b => b.onclick = oneAtATime_(async () => {
       if (!(await askConfirm_("Remove this file from the product?\n\nOrders already paid keep their downloads.", { confirmLabel: "Remove" }))) return;
       try { draw((await hoopApi_({ action: "deleteProductFile", org: orgId, productId: product.productId, fileId: Number(b.dataset.id) })).files || []); }
       catch (e) { draw(files, e.message); }
-    });
+    }));
     const up = document.getElementById("digUpload");
     if (up) up.onclick = async () => {
       const f = document.getElementById("digFileInput").files[0];
@@ -21299,7 +21309,52 @@ if (typeof MutationObserver !== "undefined" && typeof document !== "undefined" &
 // the window is added to the page. opts: onEscape (what Escape does; none = Escape does nothing), label (the
 // accessible name when the window has no title of its own), focus (the element to start on). Returns release(),
 // which a window may call when it closes; it also runs by itself once the window leaves the page.
+// A button's work, once at a time: a second click (a double click) while the first is still being answered does nothing.
+function oneAtATime_(fn){
+  let on = false;
+  return async function (...args) {
+    if (on) return;
+    on = true;
+    try { return await fn.apply(this, args); } finally { on = false; }
+  };
+}
 const MODAL_SEL_ = ".admin-modal, .admin-pass-overlay";
+// What opened a window may be gone when it closes: an order's menu shuts as its item is chosen, and an order's row is
+// drawn again once it is saved. openerAgain_ remembers which order it was for and what it did, and finds the same button
+// in the row as it is now — else the row's ⋯, else (on the board) the order's card.
+let pressed_ = null;   // the last button pressed, for a window that opens after its button left the page
+if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("click", (e) => {
+  const b = e.target && e.target.closest ? e.target.closest("[data-order]") : null;
+  pressed_ = b ? { el: b, at: Date.now() } : null;
+}, true);
+function lastPressed_(){ return pressed_ && Date.now() - pressed_.at < 10000 ? pressed_.el : null; }
+function openerAgain_(el){
+  const d = el && el.dataset || {}, order = d.order, act = d.adminAction;
+  if (!order) return () => null;
+  const shown = (x) => x && x.getClientRects().length > 0 && !x.disabled;
+  return () => {
+    const of = [...document.querySelectorAll(`[data-order="${attrSel_(order)}"]`)].filter(shown);
+    return of.find(x => act && x.dataset.adminAction === act && ["item", "row", "stage"].every(k => (x.dataset[k] || "") === (d[k] || ""))) ||
+      of.find(x => x.dataset.adminAction === "openOrderMenu_") || of.find(x => x.hasAttribute("data-board-card")) || null;
+  };
+}
+// The row may be drawn again a moment after the window closed (the save's answer, read then): focus follows into it,
+// unless it has gone anywhere else, or a key or click moved on.
+function keepFocusHere_(el, again){
+  if (typeof MutationObserver === "undefined") return;
+  let over = false;
+  const stop = () => { if (over) return; over = true; mo.disconnect(); clearTimeout(t); ["keydown", "pointerdown"].forEach(k => document.removeEventListener(k, stop, true)); };
+  const mo = new MutationObserver(() => {
+    if (el.isConnected) return;
+    const at = document.activeElement;
+    if (at && at !== document.body) return stop();
+    const b = again();
+    if (b) { el = b; try { b.focus({ preventScroll: true }); } catch (e) {} }
+  });
+  const t = setTimeout(stop, 5000);
+  mo.observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
+  ["keydown", "pointerdown"].forEach(k => document.addEventListener(k, stop, true));
+}
 let dialogSeq_ = 0;
 function topModal_(){ const all = document.querySelectorAll(MODAL_SEL_); return all[all.length - 1] || null; }
 function modalFocusables_(box){
@@ -21313,6 +21368,7 @@ function dialogize_(ov, opts){
   linkLabels_(box);
   const active = document.activeElement;
   const opener = active && active !== document.body && !ov.contains(active) ? active : null;
+  const again = openerAgain_(opener || lastPressed_());
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-modal", "true");
   if (opts.label) box.setAttribute("aria-label", opts.label);
@@ -21348,7 +21404,8 @@ function dialogize_(ov, opts){
     const at = document.activeElement;
     if (at && at !== document.body && at.isConnected && !ov.contains(at)) return;
     const top = topModal_();
-    if (opener && opener.isConnected && (!top || top.contains(opener))) { try { opener.focus(); } catch (e) {} }
+    const back = opener && opener.isConnected ? opener : !top || top === ov ? again() : null;
+    if (back && (!top || top === ov || top.contains(back))) { try { back.focus(); } catch (e) {} if (!top || top === ov) keepFocusHere_(back, again); }
     else if (top && top !== ov) { const f = modalFocusables_(top.firstElementChild || top); try { (f[0] || top).focus(); } catch (e) {} }
   }
   document.addEventListener("keydown", onKey);
@@ -22023,7 +22080,7 @@ function showWriteOffModal_(blank, onDone){
   if (!sizes.length) return;
   ov.querySelector("#woCancel").onclick = close;
   ov.querySelector("#woReason").addEventListener("change", (e) => { ov.querySelector("#woOtherWrap").style.display = e.target.value === "other" ? "" : "none"; });
-  ov.querySelector("#woSave").onclick = async () => {
+  ov.querySelector("#woSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#woError");
     const reasonKey = ov.querySelector("#woReason").value;
     const note = reasonKey === "other" ? (ov.querySelector("#woOther").value.trim() || "Other") : WRITEOFF_REASONS_[reasonKey];
@@ -22037,7 +22094,7 @@ function showWriteOffModal_(blank, onDone){
       if (!r.ok || d.status === "error") { err.textContent = (d && d.message) || "Couldn't write off stock."; return; }
       close(); showToast("Written off." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage); onDone && onDone();
     } catch (e) { err.textContent = "Couldn't reach the server."; }
-  };
+  });
 }
 
 // ---- Count stock (Blanks / Transfers → Count stock…) -----------------------------------------------------------
@@ -22056,6 +22113,9 @@ function showWriteOffModal_(blank, onDone){
 // typed there still stands. key: "<blankId>|<color>|<size>", or a transfer's id.
 function stockCountMoved_(kind, key, delta){ if (typeof window._stockCountMoved === "function") window._stockCountMoved(kind, String(key), delta); }
 // What a box for pieces says: a whole number of 0 or more, or NaN. 2.5 is a slip to be asked about, never 2.
+// A stock history answers with the newest 500 entries (db.js get…Movements): said under the list once it is that long.
+const HISTORY_MAX_ = 500;
+const historyCut_ = (list) => (list || []).length >= HISTORY_MAX_ ? `<div style="margin-top:8px;font-size:12px;color:#555;">Only the newest ${HISTORY_MAX_} entries are shown. Older ones still count toward stock and cost.</div>` : "";
 const wholeNumber_ = (v) => /^\s*\d+\s*$/.test(String(v)) ? Number(v) : NaN;
 function showStockCount_(kind, onDone){
   const isB = kind === "blanks", perm = isB ? "inventory.blanks" : "inventory.transfers", noun = isB ? "blank" : "transfer";
@@ -22872,7 +22932,7 @@ async function showBlankHistoryModal(blank, onDone){
             ${m.receiptKey && adminFeatureOn_("bookkeeping") && costs ? ` <button type="button" class="admin-btn" style="padding:2px 6px;font-size:11px;" title="${escapeHtml(m.receiptName || "Receipt")}" data-key="${escapeHtml(m.receiptKey)}" data-admin-action="expViewReceipt_">📎 Receipt</button>` : ""}
             ${m.voidedAt ? `<div style="color:#b03a2e;">Voided${m.voidReason ? ": " + escapeHtml(m.voidReason) : ""}</div>` : ""}</td>
           <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${!m.voidedAt && VOIDABLE.has(m.kind) ? `<button type="button" class="admin-btn admin-btn-danger" style="padding:2px 6px;font-size:11px;" data-mid="${m.id}" data-need="inventory.blanks:full" data-admin-action="voidBlankMovement_">Void</button>` : ""}${m.voidedAt && VOIDABLE.has(m.kind) ? `<button type="button" class="admin-btn" style="padding:2px 6px;font-size:11px;text-decoration:none;background:#dcfce7;color:#166534;border:1px solid #86efac;" data-mid="${m.id}" data-need="inventory.blanks:edit" title="Make this entry count toward stock and cost again" data-admin-action="restoreBlankMovement_">Undo void</button>` : ""}</td>
-        </tr>`; }).join("")}</tbody></table>` : "No movements yet.";
+        </tr>`; }).join("")}</tbody></table>${historyCut_(d.movements)}` : "No movements yet.";
     } catch (e) { ov.querySelector("#histBody").textContent = "Couldn't reach the server."; }
   }
   window.voidBlankMovement_ = async (idStr) => {
@@ -23450,7 +23510,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
   };
   // Restock in this order: the added / suggested lines whole, and a base line's own restock part.
   const restockLines = () => on().map(l => ({ blankId: l.blankId, color: l.color, size: l.size, qty: l.kind === "base" ? Math.max(0, Number((l.r && l.r.restock) || 0)) : l.qty })).filter(l => l.qty > 0);
-  $("fsMark").onclick = async () => {
+  $("fsMark").onclick = oneAtATime_(async () => {
     if (!on().length) { showToast("Nothing ticked.", true); return; }
     const ref = await askText_(`Record this ${vendor} order as placed (on ${vendor}'s site, by phone or email)?\n\nThe restock in it won't be suggested again until it's received. Order lines on Blanks to order still need “Mark blank ordered” on the order.`,
       { label: "Vendor order # (optional)", value: "", confirmLabel: "Record as placed" });
@@ -23463,7 +23523,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
       showToast(`Recorded — ${lines_.reduce((k, l) => k + l.qty, 0)} pieces of restock on order from ${vendor}.`);
       close(); ctx.onDone && ctx.onDone();
     } catch (e) { showToast("Couldn't record it: " + ((e && e.message) || "unknown error"), true); }
-  };
+  });
   // Continue to order: a vendor whose blanks link to a connection that takes orders (admin).
   const orderBtn = $("fsOrder");
   const canOrder = sup && sup.connections && sup.connections.length && connIds.some(id => supplierOrderableRows_([{ vendorConnectionId: id }], sup).length);
@@ -23529,13 +23589,13 @@ async function loadBrandApprovalBox_(orgId, product, brands){
         : `<div style="color:#b03a2e;margin-top:4px;">None on file — a large order of this product can't be ordered from the supplier here until it's added (verify the logo with the supplier).</div>`}
       ${canEdit ? `<button type="button" class="admin-btn" id="baAdd" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ Add approval…</button>` : ""}</div>`;
     box.querySelectorAll(".ba-view").forEach(b => b.onclick = () => expViewReceipt_(b.dataset.key));
-    box.querySelectorAll(".ba-revoke").forEach(b => b.onclick = async () => {
+    box.querySelectorAll(".ba-revoke").forEach(b => b.onclick = oneAtATime_(async () => {
       const ans = await confirmModal_({ title: "Revoke this approval?", text: "Supplier ordering for this brand will need a new approval.", reason: "optional", reasonLabel: "Why (optional)", confirmLabel: "Revoke", danger: true });
       if (!ans.ok) return;
       const note = ans.reason;
       try { await hoopApi_({ action: "revokeBrandApproval", id: Number(b.dataset.id), note }); approvals = await load(); draw(); showToast("Approval revoked."); }
       catch (e) { showToast("Couldn't revoke the approval: " + e.message, true); }
-    });
+    }));
     const add = box.querySelector("#baAdd");
     if (add) add.onclick = () => showBrandApprovalModal_(orgId, product, brands, async () => { approvals = await load(); draw(); });
   };
@@ -24493,12 +24553,12 @@ async function mnLoad_(skip){
         type: f("type").value, openingDate: f("openingDate").value, openingBalance: Number(f("openingBalance").value), active: f("active").checked } });
       showToast("Account saved."); await keepView_(() => mnLoad_(tr));
   }));
-  el.querySelector("#mnDefaultsSave").onclick = async () => {
+  el.querySelector("#mnDefaultsSave").onclick = oneAtATime_(async () => {
     err.textContent = "";
     try { await mnApi_({ action: "saveMoneyDefaults", defaults: { postageAccountId: Number(el.querySelector("#mnPostage").value), payoutAccountId: Number(el.querySelector("#mnPayout").value) } });
       showToast("Defaults saved."); _accountsCache = null; }
     catch (e) { err.textContent = e.message; }
-  };
+  });
   el.querySelectorAll(".mn-save").forEach(b => b.onclick = saving(b, async () => {
     const form = b.closest(".mn-form"), entry = {};
     form.querySelectorAll("[data-f]").forEach(x => { entry[x.dataset.f] = x.value; });
@@ -24518,12 +24578,12 @@ async function mnLoad_(skip){
   el.querySelectorAll(".mn-stock-kind").forEach(b => b.onclick = () => showStock(b.dataset.k));
   let stockKind = ""; try { stockKind = localStorage.getItem("mnStockKind") || ""; } catch (e) {}
   showStock(["", "blanks", "transfers"].includes(stockKind) ? stockKind : "");
-  el.querySelectorAll(".mn-del").forEach(b => b.onclick = async () => {
+  el.querySelectorAll(".mn-del").forEach(b => b.onclick = oneAtATime_(async () => {
     if (!await askConfirm_("Delete this entry? It's removed from all totals (kept in the audit log).")) return;
     err.textContent = "";
     try { await mnApi_({ action: "deleteMoneyEntry", kind: b.dataset.kind, id: Number(b.dataset.id) }); showToast("Deleted."); await keepView_(() => mnLoad_()); }
     catch (e) { err.textContent = e.message; }
-  });
+  }));
 }
 // Change the paying account of a whole received receipt. The server finds every record the receipt wrote (the stock rows
 // for every blank on it, its R&D / written-off expense, its personal-use draw), the window lists them, and one Save moves
@@ -24971,7 +25031,7 @@ function shopRateWire_(){
     shopRateLocalSync_(window._sr.view);
     refresh(false);
   });
-  panel.querySelector("#srSave").onclick = async () => {
+  panel.querySelector("#srSave").onclick = oneAtATime_(async () => {
     const err = document.getElementById("srError"); err.textContent = "";
     try {
       const d = await hoopApi_({ action: "saveShopRate", shopRate: shopRateChoices_() });
@@ -24980,7 +25040,7 @@ function shopRateWire_(){
       window._prodFormDirty = false;   // saved: leaving no longer asks
       showToast(`Shop rate saved: ${srMoney_(d.shopRate.rate)}/hour.` + (d.belowTarget && d.belowTarget.length ? ` ${d.belowTarget.length} product${d.belowTarget.length === 1 ? " is" : "s are"} now below it — Price analysis shows which.` : ""), !!(d.belowTarget && d.belowTarget.length));
     } catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 // After a change: the totals and each row's counted figure, without redrawing the fields being typed in.
 function shopRateUpdateTotals_(v){
@@ -25669,14 +25729,14 @@ function rcImportPreview_(d, file){
         <table style="border-collapse:collapse;font-size:12px;margin-bottom:8px;">${lines.slice(0, 5).map(l => `<tr><td style="padding:2px 8px;">${escapeHtml(adminDate_(l.date))}</td><td style="padding:2px 8px;">${escapeHtml(l.description)}</td><td style="padding:2px 8px;text-align:right;color:${l.amount < 0 ? "#b03a2e" : "#15803d"};">${adminMoney_(l.amount)}</td></tr>`).join("")}</table>
         <button type="button" id="rcImport" class="admin-btn" style="padding:5px 12px;font-size:12px;" ${lines.length ? "" : "disabled"}>Import ${lines.length} line${lines.length === 1 ? "" : "s"}</button>`;
       mapEl.querySelectorAll("[data-k]").forEach(x => x.onchange = () => { const k = x.dataset.k; mp[k] = k === "flip" ? x.checked : k === "mode" ? x.value : Number(x.value); draw(); });
-      mapEl.querySelector("#rcImport").onclick = async () => {
+      mapEl.querySelector("#rcImport").onclick = oneAtATime_(async () => {
         const saveMap = { date: header[mp.date], desc: header[mp.desc], mode: mp.mode, amount: header[mp.amount], debit: header[mp.debit], credit: header[mp.credit], flip: mp.flip };
         try {
           const r = await mnApi_({ action: "importStatement", accountId: d.account.id, lines, mapping: saveMap });
           showToast(`Imported ${r.inserted} new line${r.inserted === 1 ? "" : "s"}${r.duplicates ? ` (${r.duplicates} already imported)` : ""}; ${r.matched} matched automatically.`);
           _accountsCache = null; await keepView_(() => rcLoad_());
         } catch (e) { showToast("Couldn't import the statement: " + e.message, true); }
-      };
+      });
     };
     draw();
   };
@@ -27340,7 +27400,7 @@ async function renderBooks(app){
         <button type="button" class="admin-btn" data-exp="transfers">Transfers</button>
         <button type="button" class="admin-btn" data-exp="accounts">Account balances</button>
         <button type="button" class="admin-btn" data-exp="reconciliations">Reconciliations</button>
-        <button type="button" class="admin-btn" data-exp="inventoryGroups" title="Blanks for sale, blanks for testing / shop use, finished stock and transfer sheets — beginning and ending value">Inventory by group</button>
+        <button type="button" class="admin-btn" data-exp="inventoryGroups" title="Blanks for sale, blanks for testing / shop use, finished stock, transfer sheets and what is used on orders not sold yet — beginning and ending value">Inventory by group</button>
       </div>
       <div id="expStatus" role="status" style="font-size:13px;color:#555;margin-top:10px;min-height:18px;"></div>
     </div>`;
@@ -27360,21 +27420,21 @@ async function renderBooks(app){
       <td style="padding:5px 12px;color:#6b6b6b;font-size:12px;">closed ${escapeHtml(adminDate_(p.closedAt))}${p.closedBy ? " by " + escapeHtml(p.closedBy) : ""}</td>
       <td style="padding:5px 0;"><button type="button" class="admin-btn" style="padding:3px 10px;font-size:12px;" data-reopen="${escapeHtml(p.month)}" data-need="reports.books:full">Reopen</button></td></tr>`).join("")}</table>`
       : `<span style="color:var(--ink-soft);">No months closed yet.</span>`;
-    el.querySelectorAll("[data-reopen]").forEach(b => b.onclick = async () => {
+    el.querySelectorAll("[data-reopen]").forEach(b => b.onclick = oneAtATime_(async () => {
       if (!await askConfirm_("Reopen " + monthName(b.dataset.reopen) + "? Its numbers can change again until it's closed.")) return;
       try { renderPeriods((await post({ action: "reopenPeriod", month: b.dataset.reopen })).periods); showToast("Month reopened.", false); }
       catch (e) { showToast("Couldn't reopen the month: " + e.message, true); }
-    });
+    }));
   };
   try { renderPeriods((await post({ action: "listClosedPeriods" })).periods); }
   catch (e) { document.getElementById("periodsList").textContent = e.message; }
-  document.getElementById("closeMonthBtn").onclick = async () => {
+  document.getElementById("closeMonthBtn").onclick = oneAtATime_(async () => {
     const month = document.getElementById("closeMonth").value;
     if (!month) return;
     if (!await askConfirm_("Close " + monthName(month) + "? Changes to its numbers will be refused until you reopen it.")) return;
     try { renderPeriods((await post({ action: "closePeriod", month })).periods); showToast(monthName(month) + " closed.", false); }
     catch (e) { showToast("Couldn't close the month: " + e.message, true); }
-  };
+  });
 
   document.querySelectorAll(".expQuick").forEach(b => b.onclick = () => {
     document.getElementById("expFrom").value = b.dataset.from; document.getElementById("expTo").value = b.dataset.to; });
@@ -28286,7 +28346,12 @@ async function showBlankModal(blank, onSave) {
           if (sf === "size") c.sizes[si].size = el.value;
           else if (sf === "vendorPrice") c.sizes[si].vendorPrice = el.value.trim() === "" || !Number.isFinite(parseFloat(el.value)) ? null : Math.max(0, parseFloat(el.value));
           else if (sf === "mapPrice") c.sizes[si].mapPrice = el.value.trim() === "" || !Number.isFinite(parseFloat(el.value)) ? null : Math.max(0, parseFloat(el.value));
-          else if (sf === "quantity") c.sizes[si].quantity = el.value.trim() === "" ? 0 : Number.isNaN(wholeNumber_(el.value)) ? el.value : wholeNumber_(el.value);   // what isn't a whole number stays as typed, and Save says so
+          else if (sf === "quantity") {
+            const s = c.sizes[si];
+            // Stock below zero, left as it was shown, isn't something typed: it stays what it is.
+            if (s.existing && Number(s.baseQuantity) < 0 && el.value.trim() === String(s.baseQuantity)) s.quantity = s.baseQuantity;
+            else s.quantity = el.value.trim() === "" ? 0 : Number.isNaN(wholeNumber_(el.value)) ? el.value : wholeNumber_(el.value);   // what isn't a whole number stays as typed, and Save says so
+          }
           else if (sf === "weightOz") c.sizes[si].weightOz = el.value.trim() === "" || !Number.isFinite(parseFloat(el.value)) ? null : Math.max(0, parseFloat(el.value));
           else if (sf === "reorderPoint") c.sizes[si].reorderPoint = el.value.trim() === "" || !Number.isFinite(parseInt(el.value, 10)) ? null : Math.max(0, parseInt(el.value, 10));
         });
@@ -28402,16 +28467,16 @@ async function showBlankModal(blank, onSave) {
 
     ov.querySelector("#blkAddColor").onclick = () => { syncFromDom(); colors.push({ color: "", images: [], sizes: [] }); drawColors(); };
     if (!isNew) {
-      ov.querySelector("#blkPricesOk").onclick = async () => {
+      ov.querySelector("#blkPricesOk").onclick = oneAtATime_(async () => {
         try {
           const r = await hoopApi_({ action: "markBlankPricesChecked", id: blank.id });
           f.pricesCheckedAt = r.pricesCheckedAt; blank.pricesCheckedAt = r.pricesCheckedAt;
           const el = ov.querySelector("#blkCheckedAt"); el.textContent = blankPricesCheckedLabel_(f); el.style.color = "#555";
           showToast("Marked the prices as checked today.");
         } catch (e) { showToast("Couldn't mark the prices as checked: " + e.message, true); }
-      };
+      });
       ov.querySelector("#blkPriceHist").onclick = () => showBlankPriceHistory_(blank);
-      ov.querySelector("#blkRecompute").onclick = async () => {
+      ov.querySelector("#blkRecompute").onclick = oneAtATime_(async () => {
         try {
           const r = await hoopApi_({ action: "recomputeBlankAverageCosts", id: blank.id });
           if (!r.changed.length) { showToast("The average cost already matches the stock history."); return; }
@@ -28423,7 +28488,7 @@ async function showBlankModal(blank, onSave) {
           showToast("Average cost re-worked: " + r.changed.map(x => `${x.color ? x.color + " " : ""}${x.size} ${adminMoney_(Number(x.from))} → ${adminMoney_(Number(x.to))}`).join(", ") + ".");
           window._blanksCache = r.blanks || window._blanksCache;
         } catch (e) { showToast("Couldn't re-work the average cost: " + e.message, true); }
-      };
+      });
     }
 
     ov.addEventListener("click", e => {
@@ -28549,7 +28614,7 @@ function showMergeBlanksModal_(target, onDone) {
     <div id="mrgErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;"><button class="admin-btn admin-btn-secondary" type="button" id="mrgCancel">Cancel</button><button type="button" id="mrgSave" class="admin-btn">Merge</button></div>`, 560);
   ov.querySelector("#mrgCancel").onclick = close;
-  ov.querySelector("#mrgSave").onclick = async () => {
+  ov.querySelector("#mrgSave").onclick = oneAtATime_(async () => {
     const sourceIds = [...ov.querySelectorAll(".mrgSrc:checked")].map(c => Number(c.value));
     const err = ov.querySelector("#mrgErr");
     if (!sourceIds.length) { err.textContent = "Pick at least one blank to merge in."; return; }
@@ -28558,7 +28623,7 @@ function showMergeBlanksModal_(target, onDone) {
       const r = await hoopApi_({ action: "mergeBlanks", targetId: target.id, sourceIds });
       close(); showToast(`Merged ${r.merged} blank(s).`); onDone && onDone();
     } catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 
 // ---- Thread catalog (migrations/0021) — global, shared across every shop -------
@@ -28752,7 +28817,7 @@ function showThreadFormModal_(thread, onDone){
       <button type="button" id="thfSave" class="admin-btn">${isNew ? "Create thread" : "Save changes"}</button>
     </div>`, 480, { guard: true });
   ov.querySelector("#thfCancel").onclick = close;
-  ov.querySelector("#thfSave").onclick = async () => {
+  ov.querySelector("#thfSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#thfErr");
     const payload = { id: f.id, brand: ov.querySelector("#thfBrand").value.trim(), code: ov.querySelector("#thfCode").value.trim(),
       type: ov.querySelector("#thfType").value.trim(), weight: ov.querySelector("#thfWeight").value.trim(),
@@ -28761,7 +28826,7 @@ function showThreadFormModal_(thread, onDone){
     if (!payload.brand || !payload.code) { err.textContent = "Brand and code are required."; return; }
     try { await threadApi_({ action: "saveThread", thread: payload }); close(); showToast(isNew ? "Thread created." : "Thread updated."); onDone && onDone(); }
     catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 
 // Manage the shared spool-size catalog — a description and a length in metres (M). Thread
@@ -28794,19 +28859,19 @@ async function showSpoolSizesModal_(onDone){
       <div id="ssErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
       <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="ssClose">Done</button></div>`;
     body.querySelector("#ssClose").onclick = dismiss;
-    body.querySelector("#ssAdd").onclick = async () => {
+    body.querySelector("#ssAdd").onclick = oneAtATime_(async () => {
       const err = body.querySelector("#ssErr"); err.textContent = "";
       const description = body.querySelector("#ssDesc").value.trim();
       const meters = body.querySelector("#ssMeters").value;
       if (!description) { err.textContent = "Description is required."; return; }
       try { const r = await threadApi_({ action: "saveSpoolSize", spoolSize: { description, meters } }); sizes = r.spoolSizes || []; render(); }
       catch (e) { err.textContent = e.message; }
-    };
-    body.querySelectorAll(".ssDel").forEach(btn => btn.onclick = async () => {
+    });
+    body.querySelectorAll(".ssDel").forEach(btn => btn.onclick = oneAtATime_(async () => {
       if (!await askConfirm_("Delete this spool size?")) return;
       try { const r = await threadApi_({ action: "deleteSpoolSize", id: Number(btn.dataset.id) }); sizes = r.spoolSizes || []; render(); }
       catch (e) { showToast("Couldn't delete the spool size: " + e.message, true); }
-    });
+    }));
   };
   try { sizes = (await threadApi_({ action: "listSpoolSizes" })).spoolSizes || []; render(); }
   catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; }
@@ -28999,19 +29064,19 @@ function showThreadInventoryModal_(thread, spoolSizes, onDone){
       <div id="tiErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
       <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="admin-btn admin-btn-secondary" type="button" id="tiClose">Done</button></div>`;
     body.querySelector("#tiClose").onclick = dismiss;
-    body.querySelector("#tiAdd").onclick = async () => {
+    body.querySelector("#tiAdd").onclick = oneAtATime_(async () => {
       const err = body.querySelector("#tiErr"); err.textContent = "";
       const spoolSizeId = body.querySelector("#tiNewSize").value;
       if (!spoolSizeId) { err.textContent = "Pick a spool size."; return; }
       const quantity = body.querySelector("#tiNewQty").value;
       try { const r = await threadApi_({ action: "saveThreadInventory", item: { threadId: thread.id, spoolSizeId, quantity } }); refreshItems(r.threads); render(); onDone && onDone(); }
       catch (e) { err.textContent = e.message; }
-    };
-    body.querySelectorAll(".tiDel").forEach(btn => btn.onclick = async () => {
+    });
+    body.querySelectorAll(".tiDel").forEach(btn => btn.onclick = oneAtATime_(async () => {
       if (!(await askConfirm_("Remove this spool size from the thread's inventory?\n\nIts count on hand goes with it."))) return;
       try { const r = await threadApi_({ action: "deleteThreadInventory", id: Number(btn.dataset.id) }); refreshItems(r.threads); render(); onDone && onDone(); }
       catch (e) { showToast("Couldn't remove the spool size: " + e.message, true); }
-    });
+    }));
     const saveRow = async (id) => {
       const spoolSizeId = body.querySelector(`.tiSize[data-id="${id}"]`).value;
       const quantity = body.querySelector(`.tiQty[data-id="${id}"]`).value;
@@ -30334,7 +30399,7 @@ function showHoopFormModal_(hoop, onDone){
       <button type="button" id="hpfSave" class="admin-btn">${isNew ? "Create hoop" : "Save changes"}</button>
     </div>`, 420, { guard: true });
   ov.querySelector("#hpfCancel").onclick = close;
-  ov.querySelector("#hpfSave").onclick = async () => {
+  ov.querySelector("#hpfSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#hpfErr");
     const payload = { id: f.id, name: ov.querySelector("#hpfName").value.trim(), widthMm: ov.querySelector("#hpfWidth").value,
       heightMm: ov.querySelector("#hpfHeight").value, isCapFrame: ov.querySelector("#hpfCap").checked,
@@ -30342,7 +30407,7 @@ function showHoopFormModal_(hoop, onDone){
     if (!payload.name) { err.textContent = "Name is required."; return; }
     try { await hoopApi_({ action: "saveHoop", hoop: payload }); close(); showToast(isNew ? "Hoop created." : "Hoop updated."); onDone && onDone(); }
     catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 
 // ---- Abort reasons (migrations/0030) — the Run order abort dropdown's managed list -------------
@@ -30508,13 +30573,13 @@ function showLocationFormModal_(location, onDone){
       <button type="button" id="locfSave" class="admin-btn">${isNew ? "Create" : "Save changes"}</button>
     </div>`, 440, { guard: true });
   ov.querySelector("#locfCancel").onclick = close;
-  ov.querySelector("#locfSave").onclick = async () => {
+  ov.querySelector("#locfSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#locfErr");
     const payload = { id: f.id, name: ov.querySelector("#locfName").value.trim(), notes: ov.querySelector("#locfNotes").value.trim(), sortOrder: ov.querySelector("#locfSort").value };
     if (!payload.name) { err.textContent = "Name is required."; return; }
     try { await hoopApi_({ action: "saveLocation", location: payload }); close(); showToast(isNew ? "Decoration location created." : "Decoration location updated."); onDone && onDone(); }
     catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 
 // ---- Catalog → Product categories (migrations/0056) ---------------------------------------------
@@ -30773,7 +30838,7 @@ function showVendorFormModal_(vendor, onSaved){
   const sync = () => { ov.querySelector("#vfmOver").disabled = none.checked; ov.querySelector("#vfmQty").disabled = none.checked; };
   none.onchange = sync; sync();
   ov.querySelector("#vfmCancel").onclick = close;
-  ov.querySelector("#vfmSave").onclick = async () => {
+  ov.querySelector("#vfmSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#vfmErr");
     const payload = { id: f.id, name: ov.querySelector("#vfmName").value.trim(), forBlanks: ov.querySelector("#vfmBlanks").checked, forDigitizing: ov.querySelector("#vfmDigitizes").checked,
       noFreeShipping: none.checked, hidden: ov.querySelector("#vfmHidden").checked,
@@ -30787,7 +30852,7 @@ function showVendorFormModal_(vendor, onSaved){
       showToast(isNew ? `${r.vendor.name} added.` : n ? `${r.vendor.name} saved — renamed on ${n} record${n === 1 ? "" : "s"}.` : `${r.vendor.name} saved.`);
       if (onSaved) onSaved(r.vendors, r.vendor);
     } catch (e) { err.textContent = e.message || "Couldn't save the vendor."; }
-  };
+  });
   setTimeout(() => ov.querySelector("#vfmName").focus(), 0);
 }
 // Every Manage… beside a vendor picker opens the list; afterwards every picker on the page is refreshed, and the one
@@ -30821,7 +30886,7 @@ function showCategoryFormModal_(category, onSaved){
       <button type="button" id="pcfSave" class="admin-btn">${isNew ? "Create category" : "Save changes"}</button>
     </div>`, 520, { guard: true });
   ov.querySelector("#pcfCancel").onclick = close;
-  ov.querySelector("#pcfSave").onclick = async () => {
+  ov.querySelector("#pcfSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#pcfErr");
     const name = ov.querySelector("#pcfName").value.trim();
     if (!name) { err.textContent = "Give the category a name."; return; }
@@ -30829,7 +30894,7 @@ function showCategoryFormModal_(category, onSaved){
     if (!isNew) payload.key = category.key;
     try { const r = await hoopApi_({ action: "saveProductCategory", category: payload }); close(); showToast(isNew ? "Category created." : "Category updated."); onSaved && onSaved(r.categories); }
     catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 
 // ---- Run-time report (migrations/0030) — by design, with a per-machine breakdown ---------------
@@ -31129,7 +31194,7 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
     catch (err) { st.textContent = err.message || "Couldn't upload it."; }
   };
   ov.querySelector("#gfCancel").onclick = close;
-  ov.querySelector("#gfSave").onclick = async () => {
+  ov.querySelector("#gfSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#gfErr");
     const kind = ov.querySelector("#gfKind").value;
     const list = (id) => ov.querySelector(id).value.split(",").map(s => s.trim()).filter(Boolean);
@@ -31147,7 +31212,7 @@ function showGraphicFormModal_(graphic, orgId, ctx, onDone){
     if (kind === "embroidery" && !payload.designId) { err.textContent = "Pick a design."; return; }
     try { const r = await hoopApi_({ action: "saveGraphic", org: orgId, graphic: payload }); close(); showToast(isNew ? "Graphic created." : "Graphic updated."); onDone && onDone(r && r.id); }
     catch (e) { err.textContent = e.message; }
-  };
+  });
 }
 
 // ---- Transfers inventory (migrations/0036) — mirrors Blanks ------------------
@@ -31264,7 +31329,7 @@ async function renderTransfers(app){
         <td style="padding:4px 6px;">${m.qtyDelta}</td><td style="padding:4px 6px;">${m.unitCost == null ? "—" : adminMoney_(Number(m.unitCost))}</td>
         <td style="padding:4px 6px;">${where(m)}</td>
         <td style="padding:4px 6px;white-space:nowrap;">${!m.voidedAt && (["purchase", "adjust", "writeoff"].includes(m.kind) || (m.kind === "consume" && m.itemId && m.reason !== "finished")) ? `<button class="admin-btn admin-btn-danger admin-btn-sm" data-mid="${m.id}" data-need="inventory.transfers:full" data-admin-action="transferVoid_">Void</button>` : ""}${m.voidedAt && m.kind === "consume" ? `<span style="font-size:11px;color:var(--ink-soft);" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : ""))}">voided</span>` : ""}${m.voidedAt && ["purchase", "adjust", "writeoff"].includes(m.kind) && m.voidReason !== "Sheet edited" ? `<button class="admin-btn" style="padding:1px 6px;font-size:11px;background:#dcfce7;color:#166534;border:1px solid #86efac;" data-mid="${m.id}" title="${escapeHtml("Voided" + (m.voidReason ? ": " + m.voidReason : "") + " — click to make this entry count again")}" data-need="inventory.transfers:edit" data-admin-action="transferRestore_">Undo void</button>` : ""}${m.voidedAt && m.voidReason === "Sheet edited" ? `<span style="font-size:11px;color:var(--ink-soft);">replaced by an edit</span>` : ""}</td>
-      </tr>`).join("")}</tbody></table></div>`, 820);
+      </tr>`).join("")}</tbody></table>${historyCut_(moves)}</div>`, 820);
     window.transferOpenSheet_ = (mid) => { close(); openTransferSheet_(Number(mid), load); };
     window.transferOpenOrder_ = (org, order) => { close(); openOrderFromDashboard_(org, order); };
     window.transferVoid_ = async (mid) => {
@@ -31305,12 +31370,12 @@ function showTransferFormModal_(t, onDone){
     <div id="tfErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:6px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="admin-btn admin-btn-secondary" type="button" id="tfCancel">Cancel</button><button type="button" id="tfSave" class="admin-btn">${isNew ? "Create" : "Save"}</button></div>`, 440, { guard: true });
   ov.querySelector("#tfCancel").onclick = close;
-  ov.querySelector("#tfSave").onclick = async () => {
+  ov.querySelector("#tfSave").onclick = oneAtATime_(async () => {
     const payload = { id: f.id, name: ov.querySelector("#tfName").value.trim(), description: ov.querySelector("#tfDesc").value.trim(), visible: ov.querySelector("#tfVis").checked };
     if (!payload.name) { ov.querySelector("#tfErr").textContent = "Name is required."; return; }
     try { await hoopApi_({ action: "saveTransfer", transfer: payload }); close(); showToast(isNew ? "Created." : "Saved."); onDone && onDone(); }
     catch (e) { ov.querySelector("#tfErr").textContent = e.message; }
-  };
+  });
 }
 
 // Receive a sheet: a total, then rows (transfer item, count, % of sheet) showing running $ + per-item.
@@ -31709,31 +31774,31 @@ function wireRunCards_(body){
   body.querySelectorAll(".rtDl").forEach(b => b.onclick = () => downloadDesignFile_(b.dataset.key));
   const arg_ = (b) => ({ itemId: Number(b.dataset.item), orderId: b.dataset.order, org: b.dataset.org });
   // Each step asks when it happened (default now).
-  body.querySelectorAll(".rtRecv").forEach(b => b.onclick = async () => {
+  body.querySelectorAll(".rtRecv").forEach(b => b.onclick = oneAtATime_(async () => {
     const at = await askWhen_(`Mark the transfer for order ${b.dataset.order} received?`, { whenLabel: "When did it arrive?" }); if (!at) return;
     try { await hoopApi_(Object.assign({ action: "setTransferReceived", received: true, at }, arg_(b))); showToast("Transfer received."); await refreshRunOrder_(); }
-    catch (e) { showToast("Couldn't mark the transfer received: " + e.message, true); } });
-  body.querySelectorAll(".rtApply").forEach(b => b.onclick = async () => {
+    catch (e) { showToast("Couldn't mark the transfer received: " + e.message, true); } }));
+  body.querySelectorAll(".rtApply").forEach(b => b.onclick = oneAtATime_(async () => {
     const at = await askWhen_(`Mark the transfers on order ${b.dataset.order} applied?`, { whenLabel: "When were they applied?" }); if (!at) return;
     try { await hoopApi_(Object.assign({ action: "setTransfersApplied", applied: true, at }, arg_(b))); showToast("Transfers marked applied."); await refreshRunOrder_(); }
-    catch (e) { showToast("Couldn't mark the transfers applied: " + e.message, true); } });
-  body.querySelectorAll(".rtMake").forEach(b => b.onclick = async () => {
+    catch (e) { showToast("Couldn't mark the transfers applied: " + e.message, true); } }));
+  body.querySelectorAll(".rtMake").forEach(b => b.onclick = oneAtATime_(async () => {
     const at = await askWhen_("Mark this line made? " + madeWarning_(), { whenLabel: "When was it made?", modal: { danger: true } });
     if (!at) return;
     try { const r = await hoopApi_(Object.assign({ action: "makeTransferLine", at }, arg_(b))); showToast(r.orderComplete ? "Order complete." : "Marked made."); await refreshRunOrder_(); }
-    catch (e) { showToast("Couldn't mark the line made: " + e.message, true); } });
+    catch (e) { showToast("Couldn't mark the line made: " + e.message, true); } }));
   const startStop_ = (on) => async (ev) => {
     const b = ev.currentTarget; b.disabled = true;
     try { await hoopApi_(Object.assign({ action: "setDecorationStarted", on, at: new Date().toISOString() }, arg_(b))); showToast(on ? "Started." : "Start undone."); await refreshRunOrder_(); }
     catch (e) { showToast((on ? "Couldn't start it: " : "Couldn't undo the start: ") + e.message, true); b.disabled = false; } };
   body.querySelectorAll(".roDecStart").forEach(b => b.onclick = startStop_(true));
   body.querySelectorAll(".roDecUndo").forEach(b => b.onclick = startStop_(false));
-  body.querySelectorAll(".roDecMake").forEach(b => b.onclick = async () => {
+  body.querySelectorAll(".roDecMake").forEach(b => b.onclick = oneAtATime_(async () => {
     const also = /Mark done/.test(b.textContent);
     const at = await askWhen_(also ? "Mark this decoration done? The piece is made when its embroidery is finished too. It can't be taken back." : "Mark this line made? " + madeWarning_(), { whenLabel: "When was it made?", modal: { danger: true } });
     if (!at) return;
     try { const r = await hoopApi_(Object.assign({ action: "makeDecoratedLine", at }, arg_(b))); showToast(r.orderComplete ? "Order complete." : also ? "Marked done." : "Marked made."); await refreshRunOrder_(); }
-    catch (e) { showToast((also ? "Couldn't mark it done: " : "Couldn't mark the line made: ") + e.message, true); } });
+    catch (e) { showToast((also ? "Couldn't mark it done: " : "Couldn't mark the line made: ") + e.message, true); } }));
 }
 // The gang sheet: what still has to be printed (DTF), with its CSV.
 async function runGangSheet_(){
@@ -32830,7 +32895,7 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
   };
   if (adminFeatureOn_("production")) loadDesign();
   ov.querySelector("#oifClose").onclick = close;
-  ov.querySelector("#oifUpload").onclick = async () => {
+  ov.querySelector("#oifUpload").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#oifErr");
     const fileInput = ov.querySelector("#oifFile");
     const file = fileInput.files && fileInput.files[0];
@@ -32846,7 +32911,7 @@ async function showOrderItemFilesModal_(itemId, itemLabel, onCountChange, slots)
       await designApi_({ action: "saveOrderItemFile", itemId, fileKey: ud.key, fileName: ud.name, fileExt: ud.ext, uploadedBy: "admin" });
       fileInput.value = ""; err.textContent = ""; await load();
     } catch (e) { err.textContent = e.message; }
-  };
+  });
   await load();
 }
 

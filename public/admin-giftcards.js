@@ -221,17 +221,20 @@
           message: $("#gcMessage").value.trim().slice(0, MESSAGE_MAX), note: $("#gcNote").value.trim(), sendEmail: send, requestId });
         const card = d && d.card && typeof d.card === "object" ? d.card : d || {};
         const code = grouped(d.code || card.code || "");
+        // Saved by an earlier press whose answer never came: the card is as it was typed then, not as the form is now.
+        const early = d && d.duplicate === true && !!d.card, amount = early && card.initial != null ? Number(card.initial) : cents / 100;
         // The form is replaced by the result, so the window can't send a second card; Done closes it.
         $("#gcIssueForm").hidden = true;
         modalOpts.guard = false;
         const box = $("#gcIssued");
         box.hidden = false;
         box.innerHTML = `<div class="gc-issued">
-          <div class="gc-issued-h">Gift card ${escapeHtml(cardName(card))} for ${escapeHtml(adminMoney_(cents / 100))} is ready.</div>
+          <div class="gc-issued-h">Gift card ${escapeHtml(cardName(card))} for ${escapeHtml(adminMoney_(amount))} is ready.</div>
+          ${early ? `<div class="cust-note">An earlier press of the button had already made it${card.recipientEmail ? ", for " + escapeHtml(card.recipientEmail) : ""}, so no second card was made and nothing was emailed now. If the amount or address isn't the one you want, void it and make another.</div>` : ""}
           ${code ? `<div class="gc-code" id="gcIssuedCode" data-gc-code>${escapeHtml(code)}</div>
           <div class="cust-note">Give this number to the customer. It can be shown again from the card's window.</div>
           <div class="cust-dialog-actions"><button type="button" class="admin-btn admin-btn-secondary" id="gcCopy">Copy number</button></div>` : ""}
-          ${send ? `<div class="cust-note">${d.emailSent === false ? "The email couldn't be sent. Use Resend on the card to try again." : "It was emailed to " + escapeHtml(email) + "."}</div>` : ""}
+          ${send && early ? `<div class="cust-note">To be sure they have it, open the card and use Resend.</div>` : send ? `<div class="cust-note">${d.emailSent === false ? "The email couldn't be sent. Use Resend on the card to try again." : "It was emailed to " + escapeHtml(email) + "."}</div>` : ""}
           <div class="cust-dialog-actions"><button type="button" class="admin-btn" id="gcIssuedDone">Done</button></div>
         </div>`;
         if (code) $("#gcCopy").onclick = () => copyText(code, "Card number copied.");

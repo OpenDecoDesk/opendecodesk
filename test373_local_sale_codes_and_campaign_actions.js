@@ -159,7 +159,7 @@ const ordersJs = read("functions/api/orders.js");
     ok("a new customer at the counter who wasn't asked: on the list", r.status === 200 && await out("counter@example.com") === true);
     await shop({ contact: "void@example.com", marketingOptIn: true }); d1._raw.exec("UPDATE orders SET voidedAt = 't' WHERE contact = 'void@example.com'");
     await shop({ contact: "void@example.com", ...left });
-    ok("a voided order alone doesn't count as having ordered", await out("void@example.com") === true);
+    ok("a yes given on an order that was voided since still stands", await out("void@example.com") === false);
   }
 
   console.log("\n=== Email campaigns: email not set up ===");

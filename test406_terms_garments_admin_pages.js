@@ -458,7 +458,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   ok("…a failure with no words: “Couldn't accept the PO.”", text(n30q("#n30Err")) === "Couldn't accept the PO.");
   reset(); n30q("#n30Accept").click(); await idle();
   ok("Accept PO: sent, the window closes with “PO-1002 accepted: order … is cleared for work.”",
-    same(of("acceptOrderPo"), [{ action: "acceptOrderPo", orderId: oCheck, org: "club" }]) && !n30() && lastToast().m === "PO-1002 accepted: order " + oCheck + " is cleared for work." && !!orderRow(oCheck).poAcceptedAt);
+    same(of("acceptOrderPo"), [{ action: "acceptOrderPo", orderId: oCheck, org: "club", seenPo: "PO-1002" }]) && !n30() && lastToast().m === "PO-1002 accepted: order " + oCheck + " is cleared for work." && !!orderRow(oCheck).poAcceptedAt);
   d1._raw.exec(`UPDATE orders SET poAcceptedAt = NULL, poAcceptedBy = '' WHERE orderId = '${oCheck}'`);
   await reload();
   { const paidO = Object.assign({}, get(oPaid), { balanceDue: 0 });
@@ -501,8 +501,8 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   ok("…with no words: “Couldn't accept the PO: unknown error”", lastToast().m === "Couldn't accept the PO: unknown error");
   reset();
   p = w.acceptOrderPoRow_("club", oCheck); await answer(true); await p; await idle();
-  ok("Yes: accepted, “PO-1002 accepted for order ….”, the row read again", same(of("acceptOrderPo"), [{ action: "acceptOrderPo", orderId: oCheck, org: "club" }]) && lastToast().m === "PO-1002 accepted for order " + oCheck + "." &&
-    !!orderRow(oCheck).poAcceptedAt && same(w.__refreshed, [["club", [oCheck]]]));
+  ok("Yes: accepted, “PO-1002 accepted for order ….”, the row read again", same(of("acceptOrderPo"), [{ action: "acceptOrderPo", orderId: oCheck, org: "club", seenPo: "PO-1002" }]) && lastToast().m === "PO-1002 accepted for order " + oCheck + "." &&
+    !!orderRow(oCheck).poAcceptedAt && same(w.__refreshed, [1, 2, 3].map(() => ["club", [oCheck]])));   // after each refusal too
   p = w.acceptOrderPoRow_("club", "NOT-LISTED"); asked = await answer(false); await p;
   ok("an order not in the list is asked about as “the PO”", /^Accept the PO for order NOT-LISTED\?/.test(asked));
   d1._raw.exec(`UPDATE orders SET poAcceptedAt = NULL, poAcceptedBy = '' WHERE orderId = '${oCheck}'`);
@@ -1048,7 +1048,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   ok("…with no words: “Couldn't accept the PO: unknown error”", lastToast().m === "Couldn't accept the PO: unknown error");
   reset();
   rowFor(oCheck).querySelector("[data-ar-accept]").click(); await answer(true); await idle();
-  ok("Yes: accepted (“PO-1002 accepted for order ….”) and the report read again", same(of("acceptOrderPo"), [{ action: "acceptOrderPo", orderId: oCheck, org: "club" }]) &&
+  ok("Yes: accepted (“PO-1002 accepted for order ….”) and the report read again", same(of("acceptOrderPo"), [{ action: "acceptOrderPo", orderId: oCheck, org: "club", seenPo: "PO-1002" }]) &&
     lastToast().m === "PO-1002 accepted for order " + oCheck + "." && of("getUnpaidPoReport").length === 1 && !!orderRow(oCheck).poAcceptedAt);
   ok("…the order moves to Not yet due, and nothing is left to check (“None waiting”)", cells(rowFor(oCheck))[3] === "PO accepted" && !rowFor(oCheck).querySelector("[data-ar-accept]") &&
     same(totals()[2], ["POs to check", "0", "None waiting", false]) && strip()[1][2] === "0" && q('#arGroups [data-ar-group="tocheck"]').classList.contains("ar-group-zero"));

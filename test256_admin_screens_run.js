@@ -298,7 +298,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   d.getElementById("expFrom").value = daysAgo(40).slice(0, 10); d.getElementById("expTo").value = new Date().toISOString().slice(0, 10);
   d.querySelector('[data-exp="inventoryGroups"]').click();
   await wait(() => /^Downloaded/.test(d.getElementById("expStatus").textContent));
-  ok("Inventory by group: one CSV of its 4 rows (transfer sheets among them), \"Downloaded 4 rows.\"", d.getElementById("expStatus").textContent === "Downloaded 4 rows." && downloads.length === 1 &&
+  ok("Inventory by group: one CSV of its 5 rows (transfer sheets among them), \"Downloaded 5 rows.\"", d.getElementById("expStatus").textContent === "Downloaded 5 rows." && downloads.length === 1 &&
     /^"?Inventory group"?,[\s\S]*\nTransfer sheets,/.test(await blobText(downloads[0])));
   d.querySelector('[data-exp="sales"]').click();
   await wait(() => downloads.length === 2 && /^Downloaded/.test(d.getElementById("expStatus").textContent));

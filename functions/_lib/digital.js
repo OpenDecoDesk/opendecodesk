@@ -7,7 +7,7 @@
 //
 // downloadLink(env, order) is the order's page, /api/download?o=<orderId>&t=<token> on the shop's own address.
 
-import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, claimDownloadsEmail, releaseDownloadsEmail, getOrderById, getOrgById, getOrderSource } from "./db.js";
+import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, takeWork, giveBackWork, getOrderById, getOrgById, getOrderSource } from "./db.js";
 import { downloadToken } from "./http.js";
 import { rootDomain } from "./hostConfig.js";
 import { sendDownloadsEmail } from "./email.js";
@@ -70,16 +70,20 @@ export async function deliverOrderDownloads(env, orderId, { resend = false, orig
   if (!order || !order.contact || !String(order.contact).includes("@")) return { status: "notEmailed", grants: g.grants };
   const link = await downloadLink(env, orderId, order.orgId, { fresh: resend, origin });
   const at = now.toISOString();
-  if (!resend && !(await claimDownloadsEmail(env.DB, orderId, at))) return { status: "granted", grants: g.grants };
+  // One sender at a time: the payment's webhook and the customer opening their page may both get here. The order only says
+  // "emailed" once the email has gone, so one cut off part-way is sent by whoever comes next.
+  const took = resend ? null : await takeWork(env.DB, "downloads:" + orderId);
+  if (!resend && !took) return { status: "granted", grants: g.grants };
   let sent = false;
   // Attach only when every line allows it, within the smallest cap any line sets.
   const attachOk = lines.every(l => ({ ...global, ...l.digitalDelivery }).attach !== false);
   const capMb = Math.min(...lines.map(l => Number(({ ...global, ...l.digitalDelivery }).attachMb) || global.attachMb));
   let att = { attachments: [] };
   try {
+    if (!resend && await getDownloadsEmailedAt(env.DB, orderId)) return { status: "granted", grants: g.grants };
     if (attachOk) att = await attachmentsFor_(env, live, capMb * 1048576);
     sent = await sendDownloadsEmail(env, order, { link, grants: live, attachments: att.attachments, tooBig: !!att.tooBig });
-  } finally { if (!sent && !resend) await releaseDownloadsEmail(env.DB, orderId, at); }
-  if (sent && resend) await setDownloadsEmailedAt(env.DB, orderId, at);
+    if (sent) await setDownloadsEmailedAt(env.DB, orderId, at);
+  } finally { await giveBackWork(env.DB, took); }
   return { status: sent ? "emailed" : "notEmailed", link, grants: g.grants, attached: att.attachments.length, tooBig: !!att.tooBig };
 }

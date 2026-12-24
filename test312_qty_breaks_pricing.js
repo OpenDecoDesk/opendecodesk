@@ -187,7 +187,7 @@ const say = (line) => console.log("\n=== " + line + " ===");
   let e = await thrown(() => lib.createProduct(d1, "acme", { productId: "bad", type: "shirt", name: "Bad Breaks", pricingMode: "flat", flatPrice: 20, visible: true, images: [], features: [],
     qtyBreaks: [{ minQty: 1, off: 1 }] }));
   ok("createProduct refuses breaks that break a rule, with the rule's message for the person", !!e && e.userFacing === true && e.message === MIN_MSG);
-  ok("…and stores none of them", same(stor(d1, "acme", "bad"), []));
+  ok("…and makes no product at all", (await lib.getProductsByIds(d1, "acme", ["bad"])).length === 0);
   e = await thrown(() => upd(d1, "acme", capDef, { qtyBreaks: { minQty: 12, off: 1 } }));
   ok("updateProduct refuses a value that isn't a list: \"Quantity breaks must be a list.\"", !!e && e.userFacing === true && e.message === "Quantity breaks must be a list.");
   await upd(d1, "acme", capDef, { qtyBreaks: [{ minQty: 6, off: 1 }] });

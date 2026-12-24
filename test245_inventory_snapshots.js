@@ -280,9 +280,9 @@ async function fullNotYetSold(db, asOf, basis) {
     JSON.stringify(rep.body.transfers.ending) === JSON.stringify(await fullTransfers(d1, e[1])) && JSON.stringify(rep.body.finished.beginning) === JSON.stringify(await fullFinished(d1, e[0])));
   const exp = await L.getAccountantExport(d1, "2025-07-01T00:00:00.000Z", "2025-09-30T23:59:59.999Z");
   const tg = exp.inventoryGroups.find(g => g.group === "Transfer sheets");
-  ok("the accountant export's inventory by group has transfer sheets, beginning and ending", exp.inventoryGroups.length === 4 && !!tg &&
+  ok("the accountant export's inventory by group has transfer sheets, beginning and ending", exp.inventoryGroups.length === 5 && !!tg &&
     tg.beginning === (await fullTransfers(d1, e[0])).value && tg.ending === (await fullTransfers(d1, e[1])).value);
-  ok("…the export screen says so", /finished stock and transfer sheets — beginning and ending value">Inventory by group/.test(read("public/admin.js")));
+  ok("…the export screen says so", /finished stock, transfer sheets and what is used on orders not sold yet — beginning and ending value">Inventory by group/.test(read("public/admin.js")));
 
   console.log("\n=== setOrderDates: the sale date and closed months ===");
   d1._raw.run("DELETE FROM closed_periods"); await L.closePeriod(d1, "2026-01", "test");

@@ -692,6 +692,12 @@ CREATE TABLE IF NOT EXISTS marketing_optouts (
   optedOutAt   TEXT NOT NULL,
   source       TEXT NOT NULL CHECK (source IN ('checkout','unsubscribe','reply','admin'))
 );
+-- Who asked for marketing email: one row per address that ticked the box (migrations/0138).
+CREATE TABLE IF NOT EXISTS marketing_yes (
+  email        TEXT PRIMARY KEY,
+  at           TEXT NOT NULL,
+  source       TEXT NOT NULL CHECK (source IN ('checkout','admin'))
+);
 CREATE TABLE IF NOT EXISTS email_campaigns (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   name         TEXT NOT NULL DEFAULT '',

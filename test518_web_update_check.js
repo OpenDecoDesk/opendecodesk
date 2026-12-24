@@ -240,7 +240,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
     const sent = [];
     const fetchStub = async (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return { ok: true, json: async () => ({ status: "ok" }) }; };
     const make = new Function("window", "document", "fetch", "adminDesktop_", "escapeHtml", "__state",
-      "let adminWebUpdate = __state.update, adminPrefs = __state.prefs, adminKey = 'cookie';\n" + adminJs.slice(from, to) +
+      "let adminWebUpdate = __state.update, adminPrefs = __state.prefs, adminKey = 'cookie';\n" + adminJs.slice(from, to) + adminJs.match(/function oneAtATime_[\s\S]*?\n}\n/)[0] +
       "\nreturn { show: adminWebUpdateBanner_, state: () => ({ update: adminWebUpdate, prefs: adminPrefs }) };");
     const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     return { dom, sent, ...make(dom.window, dom.window.document, fetchStub, () => desktop, esc, { update, prefs: { home: { hidden: [] } } }) };
@@ -266,7 +266,7 @@ const T0 = Date.parse("2026-12-10T05:00:00Z");
   const odd = page({ version: "2026.12.08.02<b>", url: "javascript:alert(1)", howTo: "https://example.com/" }); odd.show();
   ok("links that aren't the project's are left out, and the version is shown as text", [...odd.dom.window.document.querySelectorAll("#webUpdateNote a")].map(a => a.id).join() === "webUpdateNow" && !odd.dom.window.document.querySelector("#webUpdateNote b") && /2026\.12\.08\.02<b>/.test(odd.dom.window.document.getElementById("webUpdateNote").textContent));
   const failing = page(up); failing.show();
-  const failFetch = new Function("window", "document", "fetch", "adminDesktop_", "escapeHtml", "let adminWebUpdate = " + JSON.stringify(up) + ", adminPrefs = null, adminKey = 'k';\n" + adminJs.slice(from, to) + "\nreturn adminWebUpdateBanner_;");
+  const failFetch = new Function("window", "document", "fetch", "adminDesktop_", "escapeHtml", "let adminWebUpdate = " + JSON.stringify(up) + ", adminPrefs = null, adminKey = 'k';\n" + adminJs.slice(from, to) + adminJs.match(/function oneAtATime_[\s\S]*?\n}\n/)[0] + "\nreturn adminWebUpdateBanner_;");
   const fd = new JSDOM('<div id="adminNav"></div>');
   failFetch(fd.window, fd.window.document, async () => { throw new Error("offline"); }, () => false, String)();
   await fd.window.document.getElementById("webUpdateClose").onclick();

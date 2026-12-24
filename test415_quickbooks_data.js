@@ -291,8 +291,8 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
 
   const data = await L.getQuickBooksData(d1, { dateFrom: "2026-01-01", dateTo: "2026-01-31" });
   const sale = (id) => data.sales.find(x => x.orderId === id);
-  ok("the answer carries dateFrom, dateTo, basis, sales, cancellations, payments, expenses, postage, deposits, accounts, categories and settings",
-    same(Object.keys(data), ["dateFrom", "dateTo", "basis", "sales", "cancellations", "payments", "expenses", "postage", "deposits", "accounts", "categories", "settings"])
+  ok("the answer carries dateFrom, dateTo, basis, sales, cancellations, payments, keptFees, expenses, postage, deposits, accounts, categories and settings",
+    same(Object.keys(data), ["dateFrom", "dateTo", "basis", "sales", "cancellations", "payments", "keptFees", "expenses", "postage", "deposits", "accounts", "categories", "settings"])
     && data.dateFrom === "2026-01-01" && data.dateTo === "2026-01-31");
   ok("…the sale date basis is the install's (shipped, by default)", data.basis === "shipped");
   ok("…accounts are the app accounts (id, name, type) and categories the expense categories (id, name)",
@@ -376,11 +376,11 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
   ok("a vendor refund is negative", exp(3).amountCents === -500);
   ok("with no vendor, the payee is the description", exp(2).payee === "Office paper" && exp(2).memo === "Office paper");
   ok("one paid personally is marked so, with no account", exp(7).paidPersonally === true && exp(7).accountId === null);
-  ok("postage: live labels bought in the business's January (voided, test-order and void-order labels left out), by when bought",
-    same(data.postage.map(x => x.id), [1, 5]));
+  ok("postage: live labels bought in the business's January (voided and test-order labels left out; an order voided since was still paid for), by when bought",
+    same(data.postage.map(x => x.id), [1, 4, 5]));
   ok("a label row: id, date (the evening of Jan 1 in Chicago), accountId, amountCents, orderId and a memo of carrier, service and tracking",
     same(data.postage[0], { id: 1, date: "2026-01-01", accountId: 2, amountCents: 850, orderId: "OD-1001", memo: "USPS Ground Advantage 9400EXAMPLE1" }));
-  ok("a label with no account and no carrier details: account null, memo empty, dated Jan 31", data.postage[1].accountId === null && data.postage[1].memo === "" && data.postage[1].date === "2026-01-31");
+  ok("a label with no account and no carrier details: account null, memo empty, dated Jan 31", data.postage[2].accountId === null && data.postage[2].memo === "" && data.postage[2].date === "2026-01-31");
 
   console.log("\n--- Deposits ---");
   const dep = (id) => data.deposits.find(x => x.id === id);
@@ -496,7 +496,7 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
     ok("…Gift Cards Outstanding ends 55.00 in credit: 25.00 and 50.00 sold, 20.00 spent", lg["Gift Cards Outstanding"] === -(2500 + 5000) + 2000);
     ok("…the mapped names are used (Embroidery Sales, Checking 1234), and rush income, left at its default, goes to Sales (5.00 + 20.00)", "Embroidery Sales" in lg && "Checking 1234" in lg && !("Business checking" in lg) && lg["Sales"] === -(500 + 2000));
     ok("…Merchant Fees takes the Stripe fees on the payments (2.55, 1.20) and the Venmo and cash fees with their cash-outs (2.00, 0.30)", lg["Merchant Fees"] === 255 + 120 + 200 + 30);
-    ok("…Postage and Delivery takes the labels (8.50, 6.40)", lg["Postage and Delivery"] === 850 + 640);
+    ok("…Postage and Delivery takes the labels (8.50, 14.00, 6.40)", lg["Postage and Delivery"] === 850 + 1400 + 640);
     const netSales = dd.sales.reduce((t, x) => t + x.lines.reduce((a, l) => a + l.amountCents, 0), 0) - 1000;
     ok("…Embroidery Sales is credited the goods less the refund", lg["Embroidery Sales"] === -netSales);
     ok("…Sales Tax Payable is credited the tax", lg["Sales Tax Payable"] === -dd.sales.reduce((t, x) => t + x.taxCents, 0));
@@ -522,7 +522,7 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
       ok("…and Accounts Receivable is left with the unpaid gift card order (50.00) less the December order paid (40.00)", lg["Accounts Receivable"] === 5000 - 4000);
     }
     ok("…the check on the Net 30 order reaches Checking 1234 (with the deposits into it, less the expenses paid from it; the linked move lands on the credit card)",
-      lg["Checking 1234"] === 5350 + 7000 - 300 + 2500 + 300 + 9707 - 4500 + 500 && lg["Credit card"] === -850 - 1200 + 1000);
+      lg["Checking 1234"] === 5350 + 7000 - 300 + 2500 + 300 + 9707 - 4500 + 500 && lg["Credit card"] === -850 - 1400 - 1200 + 1000);
     const parts = QB.buildQuickBooksExport(dd, "desktop", ["sales"]);
     ok("…one part alone (sales) also balances", QB.iifBalanced(parts.files[0].text).ok && !parts.files[0].text.includes("\tDEPOSIT\t"));
     const online = QB.buildQuickBooksExport(dd, "online");
@@ -534,9 +534,9 @@ const payment = (d1, p) => d1._raw.exec(`INSERT INTO order_payments (id, orderId
     ok("…the gift cards sold are \"Gift card\" lines and the Net 30 order is due 02/14/2026", /,Gift card,/.test(csvAll) && csvAll.includes("02/14/2026"));
     ok("…every file has a header and at least one row, all of one width", online.files.every(f => { const ln = f.text.trim().split("\r\n"); const w = (s) => s.replace(/"[^"]*"/g, "").split(",").length; return ln.length > 1 && ln.every(l => w(l) === w(ln[0])); }));
     const sum = desk.summary;
-    ok("the summary counts each part: 7 sales worth Σ totalCents, 8 payments, 4 expenses + 2 labels, 6 deposits",
+    ok("the summary counts each part: 7 sales worth Σ totalCents, 8 payments, 4 expenses + 3 labels, 6 deposits",
       sum.sales.count === 7 && sum.sales.totalCents === dd.sales.reduce((t, x) => t + x.totalCents, 0) && sum.payments.count === 8
-      && sum.expenses.count === 6 && sum.expenses.totalCents === 4500 - 500 + 999 + 1200 + 850 + 640 && sum.deposits.count === 6 && sum.deposits.totalCents === 7000 - 300 + 2500 + 300 + 1000 + 9707);
+      && sum.expenses.count === 7 && sum.expenses.totalCents === 4500 - 500 + 999 + 1200 + 850 + 1400 + 640 && sum.deposits.count === 6 && sum.deposits.totalCents === 7000 - 300 + 2500 + 300 + 1000 + 9707);
   }
   ok("an IIF with a transaction that doesn't balance is caught by iifBalanced, naming it",
     same(QB.iifBalanced("!TRNS\tTRNSTYPE\tAMOUNT\tDOCNUM\r\n!SPL\tTRNSTYPE\tAMOUNT\tDOCNUM\r\nTRNS\tCHECK\t10.00\tX1\r\nSPL\tCHECK\t-9.99\tX1\r\nENDTRNS\r\n"), { ok: false, bad: ["X1"] }));

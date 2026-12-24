@@ -448,7 +448,7 @@ export const SECRET_NAMES = ["PROXY_ADMIN_PASSPHRASE", "SIGNING_SECRET", "CRON_S
   ...INTEGRATIONS.flatMap(i => [...(i.fields || []), ...Object.values((i.choice || {}).options || {}).flat(), ...(i.after || [])]).filter(f => f.secret).map(f => f.name)];
 
 export const STRIPE_WEBHOOK_EVENTS = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
-  "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid", "payout.failed"];
+  "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid", "payout.failed", "refund.failed"];
 
 // ================================================================================================
 // The flow. Everything it touches is passed in, so the test can run it end to end.

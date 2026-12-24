@@ -202,13 +202,14 @@ Do this once `https://admin.<your domain>` opens in a browser.
 3. Events from **your account**. For the payload format choose **Snapshot**, not Thin. Stripe
    marks Thin as recommended, but this software reads the full object inside each event, which
    only Snapshot events carry.
-4. Select exactly these eight events:
+4. Select exactly these nine events:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
    `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`,
-   `charge.dispute.closed`, `payout.paid`, `payout.failed`.
-   (An install from before `payout.failed` was in this list: open the destination in Stripe, edit it and tick that
-   event, or [replace the Stripe key from the app](#setting-keys-from-the-app), which sets the list. Until then a payout
-   your bank sends back stays in the books as money in the bank.)
+   `charge.dispute.closed`, `payout.paid`, `payout.failed`, `refund.failed`.
+   (An install from before `payout.failed` or `refund.failed` was in this list: open the destination in Stripe, edit it
+   and tick them, or [replace the Stripe key from the app](#setting-keys-from-the-app), which sets the list. Until then a
+   payout your bank sends back stays in the books as money in the bank, and a refund the customer's bank wouldn't take
+   stays in them as refunded.)
 5. Destination type **Webhook endpoint**, with the address
    `https://admin.<your domain>/api/stripe-webhook`.
 6. Create it, then reveal its **signing secret**. It starts with `whsec_`.
@@ -558,7 +559,7 @@ says why in plain words.
   and whether the key is a **test** or a **live** key. A publishable key (`pk_…`) or a webhook
   signing secret (`whsec_…`) is refused: paste the secret key that starts `sk_`. A restricted key
   that can't read the account is refused too. Then the app makes the webhook itself, at
-  `https://admin.<your domain>/api/stripe-webhook`, with the eight events listed under
+  `https://admin.<your domain>/api/stripe-webhook`, with the nine events listed under
   [Second pass](#second-pass-the-webhook-signing-secret-stripe_webhook_secret). If that Stripe account
   already has one for the address, it is kept when the site already holds its signing secret (same
   account, same mode). Otherwise it is replaced by a new one, because Stripe shows a signing secret

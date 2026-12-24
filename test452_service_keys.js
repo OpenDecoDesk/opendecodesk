@@ -143,8 +143,8 @@ const REQ = (service, extra) => Object.assign({ service, hostname: ADMIN_HOST, r
   console.log("=== The basics ===");
   ok("the services are Stripe, Shippo, Resend, Turnstile, R2, the mailbox key and Cloudflare",
     L.SERVICE_KEY_SERVICES.join() === "stripe,shippo,resend,turnstile,r2,mailboxKey,cloudflare");
-  ok("Stripe's webhook asks for the eight events the site reads", L.STRIPE_EVENTS_NEEDED.length === 8 &&
-    ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid", "payout.failed"].every(e => L.STRIPE_EVENTS_NEEDED.includes(e)));
+  ok("Stripe's webhook asks for the nine events the site reads", L.STRIPE_EVENTS_NEEDED.length === 9 &&
+    ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "charge.refunded", "charge.dispute.created", "charge.dispute.closed", "payout.paid", "payout.failed", "refund.failed"].every(e => L.STRIPE_EVENTS_NEEDED.includes(e)));
   ok("the last 4 characters are shown only for a value of 12 or more", L.skLast4(S_TEST) === "0001" && L.skLast4("short-value") === "" && L.skLast4(null) === "" && L.skLast4("  abcdefghijkl  ") === "ijkl");
   ok("a Stripe key's mode comes from its start (sk and rk, test and live, else none)", L.stripeKeyMode(S_TEST) === "test" && L.stripeKeyMode(S_LIVE) === "live" &&
     L.stripeKeyMode(S_RESTRICTED) === "test" && L.stripeKeyMode("rk_live_x") === "live" && L.stripeKeyMode("pk_test_x") === "" && L.stripeKeyMode("") === "");

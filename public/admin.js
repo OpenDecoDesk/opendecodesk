@@ -21005,6 +21005,7 @@ async function renderSalesTaxReport(app) {
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="submit" class="admin-pass-submit" style="padding:6px 18px;font-size:13px;">Generate</button>
           ${[0,1,2,3].map(n => `<button type="button" data-from="${q(n)[0]}" data-to="${q(n)[1]}" class="taxQuick" style="padding:6px 10px;font-size:12px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:var(--surface,#fff);">Q${n+1} ${y}</button>`).join("")}
+          <button type="button" data-from="${y - 1}-10-01" data-to="${y - 1}-12-31" class="taxQuick" style="padding:6px 10px;font-size:12px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:var(--surface,#fff);">Q4 ${y - 1}</button>
           ${[y, y-1].map(yy => `<button type="button" data-from="${yy}-01-01" data-to="${yy}-12-31" class="taxQuick" style="padding:6px 10px;font-size:12px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:var(--surface,#fff);">${yy}</button>`).join("")}
         </div>
       </form>
@@ -24271,7 +24272,7 @@ async function renderMoney(app){
     ${adminPageHead_("Accounts & money")}
     <div class="admin-panel panel-wide" style="--org-accent:var(--accent);">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px;">
-        <div><label style="${lbl}" for="mnYear">Year</label><select id="mnYear" style="${inp}">${[y, y - 1, y - 2].map(v => `<option>${v}</option>`).join("")}</select></div>
+        <div><label style="${lbl}" for="mnYear">Year</label><select id="mnYear" style="${inp}">${bookYears_(y).map(v => `<option>${v}</option>`).join("")}</select></div>
       </div>
       <div id="mnBody" style="font-size:14px;color:var(--ink-soft);">Loading…</div>
     </div>`;
@@ -24365,7 +24366,7 @@ async function mnLoad_(skip){
       <label>Shippo postage is charged to<br><select id="mnPostage" style="${inp}">${accountOptions_(accounts, acc.defaults.postageAccountId)}</select></label>
       <label>Stripe pays out to<br><select id="mnPayout" style="${inp}">${accountOptions_(accounts, acc.defaults.payoutAccountId)}</select></label>
       <button type="button" class="admin-btn" id="mnDefaultsSave" data-need="finance.money:edit" style="padding:5px 12px;font-size:12px;">Save defaults</button>
-      <span style="font-size:12px;color:#666;">Payouts are recorded automatically once <code>payout.paid</code> is ticked on your Stripe webhook, and taken out again if your bank sends one back once <code>payout.failed</code> is ticked too.</span>
+      <span style="font-size:12px;color:#666;">Payouts are recorded automatically once <code>payout.paid</code> is ticked on your Stripe webhook, and taken out again if your bank sends one back once <code>payout.failed</code> is ticked too. <code>refund.failed</code> does the same for a refund that didn't reach the customer.</span>
     </div>
 
     <h2 class="admin-h2 admin-h-flush">${escapeHtml(document.getElementById("mnYear").value)} summary</h2>
@@ -24696,8 +24697,8 @@ function shopRateDraw_(){
   shopRateWire_();
 }
 function shopRateExtraHtml_(x, inp){
-  return `<div class="sr-extra" style="display:flex;gap:8px;align-items:center;margin-bottom:4px;"><input type="text" class="sr-xlabel" maxlength="100" placeholder="e.g. Electricity share" value="${escapeHtml((x && x.label) || "")}" style="${inp}flex:1 1 220px;">
-    <input type="number" class="sr-xamt" min="0" step="0.01" placeholder="a year" value="${x && x.amount != null ? x.amount : ""}" style="${inp}width:110px;"><button type="button" class="admin-btn admin-btn-secondary sr-xdel" style="padding:2px 8px;font-size:12px;" aria-label="Remove">×</button></div>`;
+  return `<div class="sr-extra" style="display:flex;gap:8px;align-items:center;margin-bottom:4px;"><input type="text" class="sr-xlabel" aria-label="What the cost is" maxlength="100" placeholder="e.g. Electricity share" value="${escapeHtml((x && x.label) || "")}" style="${inp}flex:1 1 220px;">
+    <input type="number" class="sr-xamt" aria-label="Cost a year" min="0" step="0.01" placeholder="a year" value="${x && x.amount != null ? x.amount : ""}" style="${inp}width:110px;"><button type="button" class="admin-btn admin-btn-secondary sr-xdel" style="padding:2px 8px;font-size:12px;" aria-label="Remove">×</button></div>`;
 }
 const SR_INP_ = "font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
 const SR_TD_ = "padding:4px 6px;font-size:13px;border-bottom:1px solid #f0f0f0;";
@@ -25138,7 +25139,7 @@ async function rcLoad_(data){
   };
   balEl.addEventListener("input", showDiff); showDiff();
   const recBtn = el.querySelector("#rcReconcile");
-  if (recBtn) recBtn.onclick = () => act({ action: "reconcileMonth", accountId: d.account.id, month: d.month, statementBalance: parseFloat(balEl.value) });
+  if (recBtn) recBtn.onclick = () => act({ action: "reconcileMonth", accountId: d.account.id, month: d.month, statementBalance: balEl.value.trim() === "" ? null : parseFloat(balEl.value) });
   const reopen = el.querySelector("#rcReopen");
   if (reopen) reopen.onclick = async () => { if (await askConfirm_("Reopen this month? You can change matches again, then re-reconcile.")) act({ action: "unreconcileMonth", accountId: d.account.id, month: d.month }); };
   el.querySelectorAll(".rc-unmatch").forEach(b => b.onclick = () => act({ action: "unmatchStatementLine", lineId: Number(b.dataset.id) }));
@@ -25463,12 +25464,12 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
   const paint = () => {
     const shown = pays;
     listEl.innerHTML = shown.length ? `<div id="vmEmpty" style="display:none;padding:10px;color:var(--ink-soft);"></div><table style="border-collapse:collapse;width:100%;">${shown.map(p => `<tr data-method="${escapeHtml(p.method)}" style="border-bottom:1px solid #f0f0f0;">
-        <td style="padding:4px 8px;width:24px;"><input type="checkbox" data-pid="${p.id}"></td>
+        <td style="padding:4px 8px;width:24px;"><input type="checkbox" data-pid="${p.id}" aria-label="In this deposit — ${escapeHtml(p.orderId)}"></td>
         <td style="padding:4px 4px;white-space:nowrap;">${escapeHtml(adminDate_(p.receivedAt))}</td>
         <td style="padding:4px 8px;"><span class="pill pill-info">${escapeHtml((METHOD[p.method] || p.method).toUpperCase())}</span> ${escapeHtml(p.orderId)}
           <div style="font-size:11px;color:#777;">${escapeHtml(p.customerName)} · in ${escapeHtml(p.accountName)}${p.direct ? " (matched whole)" : ""}</div></td>
         <td style="padding:4px 8px;font-size:12px;color:#555;">${p.cashedOut > 0 ? `${$(Math.round(p.remaining * 100))} left of ${$(Math.round(p.amount * 100))}<div style="font-size:11px;color:#777;">${$(Math.round(p.cashedOut * 100))} already deposited</div>` : `${$(Math.round(p.amount * 100))}`}</td>
-        <td style="padding:4px 8px;text-align:right;white-space:nowrap;">covers $<input type="number" min="0.01" step="0.01" max="${p.remaining.toFixed(2)}" data-cov="${p.id}" disabled style="${inp}width:84px;"></td></tr>`).join("")}</table>`
+        <td style="padding:4px 8px;text-align:right;white-space:nowrap;">covers $<input type="number" min="0.01" step="0.01" max="${p.remaining.toFixed(2)}" data-cov="${p.id}" aria-label="Amount covered — ${escapeHtml(p.orderId)}" disabled style="${inp}width:84px;"></td></tr>`).join("")}</table>`
       : `<div style="padding:10px;color:var(--ink-soft);">No Venmo, cash or check payments waiting to be deposited. (Record an order's payment first, under Orders → Payments.)</div>`;
     shown.forEach(p => { box(p).onchange = () => { tickRow(p, box(p).checked); recalc(); }; cov(p).oninput = recalc; });
     applyFilter(); recalc();
@@ -25624,6 +25625,8 @@ function rcImportPreview_(d, file){
 const _exp = { categories: [], lines: {}, methods: {}, editing: null, receipt: null, recurring: [] };
 // Recurring expenses (migrations/0085) — the server's RECURRING_FREQUENCIES, in the same order.
 const EXP_FREQUENCIES_ = { weekly: "Weekly", biweekly: "Every 2 weeks", monthly: "Monthly", quarterly: "Every 3 months", semiannual: "Every 6 months", yearly: "Yearly" };
+// The years the money pages offer: this one and the nine before it (tax records are kept for up to seven).
+const bookYears_ = (y) => Array.from({ length: 10 }, (_, n) => Number(y) - n);
 const expYearAhead_ = () => addDays_(localToday_(), 365);
 // Repeating: the date is the FIRST one (may be ahead, up to a year), an end date is offered, and the receipt and refund
 // boxes go (a receipt belongs to each recorded expense; a refund doesn't repeat). Editing one expense never repeats.
@@ -25705,7 +25708,7 @@ async function renderExpenses(app){
       <div id="expRecurring"></div>
 
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px;">
-        <div><label style="${lbl}" for="expYear">Year</label><select id="expYear" style="${inp}">${[y, y - 1, y - 2].map(v => `<option value="${v}">${v}</option>`).join("")}</select></div>
+        <div><label style="${lbl}" for="expYear">Year</label><select id="expYear" style="${inp}">${bookYears_(y).map(v => `<option value="${v}">${v}</option>`).join("")}</select></div>
         <div><label style="${lbl}" for="expMonth">Month</label><select id="expMonth" style="${inp}"><option value="">All months</option>${
           Array.from({ length: 12 }, (_, i) => `<option value="${String(i + 1).padStart(2, "0")}">${new Date(2000, i, 1).toLocaleString("en-US", { month: "long" })}</option>`).join("")}</select></div>
         <div class="list-search-bar" style="margin:0;flex:1 1 240px;">${listSearchHtml_("expQ", "Description, vendor, category or amount", _exp.q || "")}</div>
@@ -26257,7 +26260,7 @@ function showExpenseCategoriesModal_(){
       <td style="padding:5px 4px;text-align:center;font-size:12px;color:#666;">${c ? c.expenseCount : ""}</td>
       <td style="padding:5px 4px;white-space:nowrap;">
         <button type="button" class="admin-btn" data-save="${c ? c.id : "new"}" style="padding:3px 8px;font-size:12px;">${c ? "Save" : "Add"}</button>
-        ${c && c.systemKey ? `<span title="Payments of collected sales tax to the state. Home shows them as sales tax going out. It can be renamed but not deleted." style="font-size:11px;color:#666;">Built in</span>` : c ? `<button type="button" data-del="${c.id}" ${c.expenseCount > 0 ? `disabled title="Used by ${c.expenseCount} expense(s) — can't delete"` : `title="Delete category"`} style="padding:3px 8px;font-size:12px;border-radius:4px;border:1px solid #fca5a5;background:#fee2e2;color:#b03a2e;cursor:${c.expenseCount > 0 ? "not-allowed" : "pointer"};opacity:${c.expenseCount > 0 ? ".45" : "1"};">Delete</button>` : ""}
+        ${c && c.systemKey ? `<span title="Payments of collected sales tax to the state. Home shows them as sales tax going out. It can be renamed but not deleted." style="font-size:11px;color:#666;">Built in</span>` : c ? `<button type="button" data-del="${c.id}" data-need="finance.expenses:full" ${c.expenseCount > 0 ? `disabled title="Used by ${c.expenseCount} expense(s) — can't delete"` : `title="Delete category"`} style="padding:3px 8px;font-size:12px;border-radius:4px;border:1px solid #fca5a5;background:#fee2e2;color:#b03a2e;cursor:${c.expenseCount > 0 ? "not-allowed" : "pointer"};opacity:${c.expenseCount > 0 ? ".45" : "1"};">Delete</button>` : ""}
       </td></tr>`;
   // A row changed but not saved (or a new one typed in) asks before ✕ / Escape throw it away; each Save / Delete
   // redraws the list from the answer, which leaves nothing unsaved.
@@ -26882,19 +26885,21 @@ function taxPacketHtml_(data, sections, opts){
   const out = [];
 
   if (on("cover")) {
-    const glance = [];
-    if (on("revenue")) glance.push([`Gross receipts (Schedule C line 1) ${proposed}`, $(line1)]);
-    if (on("cogs") && part3) glance.push(["Cost of goods sold (Schedule C line 4 / line 42)", $(part3.l42)]);
-    if (on("expenses")) glance.push([`Deductible expenses, including card fees and postage ${proposed}`, $(deductibleAll)]);
+    // A figure whose report didn't load is said to be missing, never shown as $0.00.
+    const glance = [], lost = `<b>not loaded</b>`, has = (...keys) => keys.every(k => data[k]);
+    if (on("revenue")) glance.push([`Gross receipts (Schedule C line 1) ${proposed}`, has("revenue") ? $(line1) : lost]);
+    if (on("cogs")) glance.push(["Cost of goods sold (Schedule C line 4 / line 42)", part3 ? $(part3.l42) : lost]);
+    if (on("expenses")) glance.push([`Deductible expenses, including card fees and postage ${proposed}`, has("expenses", "books") ? $(deductibleAll) : lost]);
     if (on("expenses") && exp.assets.length) glance.push(["Equipment to depreciate or expense (cost)", $(exp.totals.capital)]);
     if (on("expenses") && homeOffice) glance.push([`Business use of home (Schedule C line 30) ${proposed}`, $(homeOffice.yearly)]);
-    if (on("salestax")) glance.push([`${esc(state || "State")} sales & use tax due for the period`, $(taxTotals.netTaxDue)]);
+    if (on("salestax")) glance.push([`${esc(state || "State")} sales & use tax due for the period`, has("tax") ? $(taxTotals.netTaxDue) : lost]);
     if (on("salestax") && extras.selfUsed.length) glance.push(["Possible extra use tax on stock used by the shop (for review)", $(sum(extras.selfUsed, x => x.useTax))]);
     out.push(`<section class="cover">
       <div class="top">Prepared ${esc(printed)}</div>
       <h1 class="big">${esc(biz)}</h1>
       <h2>Tax packet for ${esc(period)}</h2>
       <p>This packet was printed from the shop's own records. Figures marked ${proposed} are a suggestion for where they go on the return — please move them as you see fit.</p>
+      ${Object.keys(data.errors || {}).length ? `<p class="warn">Some reports couldn't be loaded, so this copy is incomplete. Load the packet again before you use it.</p>` : ""}
       ${glance.length ? `<h3>At a glance</h3>${table(["", "Amount"], glance, { right: [1] })}` : ""}
       <h3>How the figures are counted</h3>
       <ul>

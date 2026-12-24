@@ -262,5 +262,5 @@ async function migratedDb(){
   console.log("summary shows tax collected $5.38 and exempt sales $80.00:", txt.includes("$5.38") && txt.includes("$80.00"));
   console.log("taxable sales (excl. tax, exempt excluded) shown ($89.62):", txt.includes("$89.62"));
   console.log("exempt row names its org; rate disclosed:", txt.includes("Exempt (rec)") && txt.includes("6% OH"));
-  console.log("quarter shortcuts rendered (Q1–Q4):", aw.document.querySelectorAll(".taxQuick").length === 6);
+  console.log("quarter shortcuts rendered (Q1–Q4, and last year's Q4):", aw.document.querySelectorAll(".taxQuick").length === 7);
 })().catch(e => { console.log("test34 crashed:", false); console.error(e); process.exit(1); });

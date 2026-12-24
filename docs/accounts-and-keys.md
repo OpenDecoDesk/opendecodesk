@@ -483,6 +483,11 @@ Keep it: a new key makes the saved logins unreadable, and they'd have to be ente
 key, Vendor integrations says so and nothing else changes; you can still import a vendor's product
 file (Blanks → Import → Vendor product file — new blanks…).
 
+Each connection's **Log** keeps what was sent to the supplier and what it answered for 30 days, your
+prices in it. A role that isn't shown costs (no "Money, costs and margins (everywhere)", and no Edit on
+Blanks or on Order from suppliers) sees each call and how it went, but not what was sent and answered;
+amounts in the supplier's error messages are hidden there too.
+
 ---
 
 ## GitHub (optional)

@@ -137,7 +137,8 @@ async function send_(env, msg) {
   if (!msg || !msg.to) return false;
   if (desktopEmail_(env) === "off") return false;
   const id = await mailIdentity_(env);
-  // A marketing email (email campaigns) goes to one customer each: no copy to the receipts inbox.
+  // A marketing email (email campaigns) goes to one customer each, and a gift card's number is only for who gets the
+  // card: no copy to the receipts inbox.
   if (msg.noBcc) id.bcc = "";
   msg = fillTemplate_(msg, id);
   if (!String(msg.to).includes("@")) return false;
@@ -213,8 +214,10 @@ async function sendViaSmtp_(env, { to, subject, html, text, attachments, listUns
 function resendBody_(env, { to, subject, html, text, attachments, listUnsubscribe }, id) {
   const from = String(env.EMAIL_FROM || ("orders@" + siteRoot_(env))).trim();
   const bcc = id.bcc && id.bcc.toLowerCase() !== String(to).trim().toLowerCase() ? [id.bcc] : [];
+  // A name with a comma, a dot… goes in quotes (RFC 5322); bare, "Smith, Jones & Co" reads as two addresses.
+  const name = String(id.name).replace(/[<>"\\\r\n]/g, ""), shown = /[(),.:;@[\]]/.test(name) ? `"${name}"` : name;
   return {
-    from: `${String(id.name).replace(/[<>"\r\n]/g, "")} <${from}>`, to: [to], reply_to: id.owner,
+    from: `${shown} <${from}>`, to: [to], reply_to: id.owner,
     ...(bcc.length ? { bcc } : {}), subject, html: html || undefined, text: text || "(no plain-text body)",
     ...(listUnsubscribe ? { headers: { "List-Unsubscribe": listUnsubscribe } } : {}),
     ...(mailAttachments_(attachments).length ? { attachments: mailAttachments_(attachments).map(x => ({ filename: x.filename, content: x.contentBase64, content_type: x.contentType })) } : {}),
@@ -520,7 +523,7 @@ function longDate_(day) {
 // date, and plainly that without it the date can't be guaranteed. Null when there's no pay-by date, or nothing is
 // left to pay (a rush fee still to follow is still to pay). {html, text}.
 function rushPayByNotice_(order) {
-  if (!order || !order.rushRequested || !order.rushPayBy) return null;
+  if (!order || !order.rushRequested || !order.rushPayBy || order.payOnDelivery) return null;   // (pay on delivery: the work doesn't wait for the money)
   if (order.balanceDue != null && !(Number(order.balanceDue) > 0) && !order.rushFeePending) return null;
   const pay = longDate_(order.rushPayBy), need = order.dueDate ? longDate_(order.dueDate) : "";
   const lead = need ? `This is a rush order with a rush delivery date of ${need}.` : "This is a rush order.";
@@ -1081,11 +1084,14 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
        </p>`
     : "";
   const paidNow = due <= 0 && !r.tbd;
+  // Pay on delivery (migrations/0105): the work doesn't wait for the money.
+  const starts = paidNow ? " and your payment" : terms || held || !(due > 0) || r.tbd ? "" : order.payOnDelivery ? " and will start on it" : " and will start on it once it's paid";
+  const podNote = order.payOnDelivery && !paidNow && !terms && !held ? ` You pay when ${order.pickup ? "you pick it up" : "it's delivered"}.` : "";
   const gcNote = giftCardOrderNote_(order);
   const attachedLine = paidNow ? " Your receipt is attached as a PDF." : terms || held ? " A copy of your order is attached as a PDF." : " Your invoice is attached as a PDF.";
   const html = `<div style="font-family:sans-serif;max-width:600px;margin:auto">
     <h2 style="color:#1d4ed8">Order received${paidNow ? " — paid" : ""}</h2>
-    <p>Hi ${escHtml(order.customerName)}, thank you — we received your order${paidNow ? " and your payment" : terms ? "" : due > 0 && !r.tbd ? " and will start on it once it's paid" : ""}.${terms ? " " + escHtml(termsLead) : ""}${attachment ? attachedLine : ""}</p>
+    <p>Hi ${escHtml(order.customerName)}, thank you — we received your order${starts}.${podNote}${terms ? " " + escHtml(termsLead) : ""}${attachment ? attachedLine : ""}</p>
     ${rushNotice ? rushNotice.html : ""}
     ${deliveryNote ? deliveryNote.html : ""}
     <p><strong>Order number:</strong> ${escHtml(order.orderId)}${order.paymentMethod ? ` &nbsp;·&nbsp; <strong>Payment:</strong> ${escHtml(order.paymentMethod)}` : ""}</p>
@@ -1098,7 +1104,7 @@ export async function buildOrderReceivedEmail(env, order, { pdf = true } = {}) {
     ${pay && pay.any ? pay.html : ""}
     ${biz.html}
   </div>`;
-  const text = `Order received${paidNow ? " — paid" : ""} — ${order.orderId}\n\nHi ${order.customerName},\nThank you — we received your order${paidNow ? " and your payment" : ""}.${terms ? " " + termsLead : ""}${attachment ? attachedLine : ""}\n${rushNotice ? "\n" + rushNotice.text + "\n" : ""}${deliveryNote ? "\n" + deliveryNote.text + "\n" : ""}` +
+  const text = `Order received${paidNow ? " — paid" : ""} — ${order.orderId}\n\nHi ${order.customerName},\nThank you — we received your order${starts}.${podNote}${terms ? " " + termsLead : ""}${attachment ? attachedLine : ""}\n${rushNotice ? "\n" + rushNotice.text + "\n" : ""}${deliveryNote ? "\n" + deliveryNote.text + "\n" : ""}` +
     `\nOrder number: ${order.orderId}${order.paymentMethod ? "\nPayment: " + order.paymentMethod : ""}\n\n${itemsText_(r)}\n\n${totalsText_(r, r.rows)}\n` +
     (gcNote ? "\n" + gcNote.text + "\n" : "") + (termsText ? "\n" + termsText + "\n" : "") + (heldNote ? "\n" + heldNote + "\n" : "") + (pay && pay.any ? "\n" + pay.text + "\n" : "") + `\n${biz.text}`;
   return { to: order.contact, subject, html, text, ...(attachment ? { attachments: [attachment] } : {}) };
@@ -2178,7 +2184,7 @@ export function buildGiftCardEmail({ card, code, business, shopName, to, giftUrl
   return { to: String(to || c.recipientEmail || "").trim(), subject, html, text };
 }
 export async function sendGiftCardEmail(env, args) {
-  return send_(env, buildGiftCardEmail(args || {}));
+  return send_(env, { ...buildGiftCardEmail(args || {}), noBcc: true });   // it has the whole number: no copy to the receipts inbox
 }
 // The buyer's note that the card went out (an online sale): a line they can keep with their receipt.
 export async function sendGiftCardSentReceipt(env, { card, to, business, shopName } = {}) {

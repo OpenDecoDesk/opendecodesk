@@ -7,7 +7,7 @@
 //
 // downloadLink(env, order) is the order's page, /api/download?o=<orderId>&t=<token> on the shop's own address.
 
-import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, getOrderById, getOrgById, getOrderSource } from "./db.js";
+import { grantOrderDownloads, orderDigitalLines, orderDownloadSalt, getDigitalSettings, getDownloadsEmailedAt, setDownloadsEmailedAt, claimDownloadsEmail, releaseDownloadsEmail, getOrderById, getOrgById, getOrderSource } from "./db.js";
 import { downloadToken } from "./http.js";
 import { rootDomain } from "./hostConfig.js";
 import { sendDownloadsEmail } from "./email.js";
@@ -69,11 +69,17 @@ export async function deliverOrderDownloads(env, orderId, { resend = false, orig
   const order = await getOrderById(env.DB, orderId);
   if (!order || !order.contact || !String(order.contact).includes("@")) return { status: "notEmailed", grants: g.grants };
   const link = await downloadLink(env, orderId, order.orgId, { fresh: resend, origin });
+  const at = now.toISOString();
+  if (!resend && !(await claimDownloadsEmail(env.DB, orderId, at))) return { status: "granted", grants: g.grants };
+  let sent = false;
   // Attach only when every line allows it, within the smallest cap any line sets.
   const attachOk = lines.every(l => ({ ...global, ...l.digitalDelivery }).attach !== false);
   const capMb = Math.min(...lines.map(l => Number(({ ...global, ...l.digitalDelivery }).attachMb) || global.attachMb));
-  const att = attachOk ? await attachmentsFor_(env, live, capMb * 1048576) : { attachments: [] };
-  const sent = await sendDownloadsEmail(env, order, { link, grants: live, attachments: att.attachments, tooBig: !!att.tooBig });
-  if (sent) await setDownloadsEmailedAt(env.DB, orderId, now.toISOString());
+  let att = { attachments: [] };
+  try {
+    if (attachOk) att = await attachmentsFor_(env, live, capMb * 1048576);
+    sent = await sendDownloadsEmail(env, order, { link, grants: live, attachments: att.attachments, tooBig: !!att.tooBig });
+  } finally { if (!sent && !resend) await releaseDownloadsEmail(env.DB, orderId, at); }
+  if (sent && resend) await setDownloadsEmailedAt(env.DB, orderId, at);
   return { status: sent ? "emailed" : "notEmailed", link, grants: g.grants, attached: att.attachments.length, tooBig: !!att.tooBig };
 }

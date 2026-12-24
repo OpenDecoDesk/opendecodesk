@@ -2192,6 +2192,15 @@ export async function revokeOrderDownloads(db, orderId, { now = new Date() } = {
 export async function setDownloadsEmailedAt(db, orderId, at) {
   await db.prepare("UPDATE orders SET downloadsEmailedAt = ? WHERE orderId = ?").bind(at, orderId).run().catch(() => {});
 }
+// Whoever sends the downloads email says so first: of two at the same moment (the payment's webhook and the customer
+// opening their page) one gets true. An email that then doesn't go out gives it back (releaseDownloadsEmail).
+export async function claimDownloadsEmail(db, orderId, at) {
+  const r = await db.prepare("UPDATE orders SET downloadsEmailedAt = ? WHERE orderId = ? AND downloadsEmailedAt IS NULL").bind(at, orderId).run().catch(() => null);
+  return !r || Number(r.meta && r.meta.changes) > 0;
+}
+export async function releaseDownloadsEmail(db, orderId, at) {
+  await db.prepare("UPDATE orders SET downloadsEmailedAt = NULL WHERE orderId = ? AND downloadsEmailedAt = ?").bind(orderId, at).run().catch(() => {});
+}
 export async function getDownloadsEmailedAt(db, orderId) {
   const r = await db.prepare("SELECT downloadsEmailedAt FROM orders WHERE orderId = ?").bind(orderId).first().catch(() => null);
   return (r && r.downloadsEmailedAt) || null;

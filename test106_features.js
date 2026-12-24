@@ -447,7 +447,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     "listOrgs", "getOrders", "getOrdersByIds", "getOrdersAllShops", "getOpenOrders", "getPendingCommunications", "clearSystemIssues", "updateOwnerEmailSettings", "sendTestEmail", "checkMailbox", "setOrderCompleted", "useBlanksFromStock", "releaseSetAsideStock", "markPaidManual", "resendEmail",
     "addPayment", "getReceiptEmailState", "recordRefund", "setRefundShipping", "backfillStripeFees", "setPaymentDate", "deletePayment", "voidPayment", "setDiscount", "deleteOrder", "voidOrder", "getStaleUnpaidOrders", "bulkVoidOrders",
     "updateCustomerInfo", "createLocalSale", "setPayOnDelivery", "importOrders", "createTestTransaction", "setFulfillmentStage", "bulkSetFulfillmentStage", "cancelLineItem", "bulkCancelLineItems", "setLineItemRefund", "editOrder",
-    "setRushFee", "recordTracking", "bulkRecordTracking", "setShippingInfo", "setShippingPaidAmount", "createShippingPaymentLink", "sendInvoice", "getInvoiceDocument", "getOrderPdf", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate",
+    "setRushFee", "recordTracking", "bulkRecordTracking", "setLabelRefunded", "setShippingInfo", "setShippingPaidAmount", "createShippingPaymentLink", "sendInvoice", "getInvoiceDocument", "getOrderPdf", "updateOrderDate", "setOrderDates", "setOrderDueDate", "bulkSetDueDate",
     "addBlankShipment", "updateBlankShipment", "deleteBlankShipment", "getBlankShipments", "getOrderItemFiles", "saveOrderItemFile", "deleteOrderItemFile",
     // Customers: the records orders link to
     "listCustomers", "getCustomer", "saveCustomer", "setCustomerArchived", "mergeCustomers", "setOrderCustomer",

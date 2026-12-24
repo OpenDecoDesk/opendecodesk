@@ -137,8 +137,10 @@
   .not-ready h2{font-size:22px;}
   .not-ready p{color:var(--ink-soft); font-size:14px; margin-top:10px; line-height:1.6;}
 
-  .layout{display:grid; grid-template-columns:1.5fr 1fr; gap:0; margin:24px 0 60px 0;}
-  @media(max-width:760px){.layout{grid-template-columns:1fr;}}
+  /* minmax(0, …): a column keeps its share whatever is in it. A plain 1fr is never narrower than its longest list choice. */
+  .layout{display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:0; margin:24px 0 60px 0;}
+  @media(max-width:760px){.layout{grid-template-columns:minmax(0,1fr);}}
+  .shell:not(.admin-wide) select{max-width:100%;}
 
   .catalog{background:var(--card); color:var(--ink); border-radius:var(--radius) 0 0 var(--radius); padding:28px;}
   @media(max-width:760px){.catalog{border-radius:var(--radius) var(--radius) 0 0;}}
@@ -211,7 +213,7 @@
   .lb-pick{display:inline-flex; gap:8px; align-items:center; margin-left:12px; min-height:44px; cursor:pointer;}
   .lb-pick input{width:20px; height:20px;}
   .sf-toggle:focus-visible,.sf-pill:focus-visible,.sf-ddbtn:focus-visible,.sf-done:focus-visible,.sf-zoom:focus-visible,.sf-clear:focus-visible,.sf-chip button:focus-visible{outline:3px solid var(--org-accent,var(--accent)); outline-offset:2px;}
-  @media(max-width:600px){ .sf-bar{display:grid; grid-template-columns:1fr 1fr;} .sf-bar[hidden]{display:none;} .sf-dd{position:static;} .sf-ddbtn{width:100%; max-width:none; justify-content:space-between;} .sf-panel{left:0; right:0; width:auto; max-width:none;} .sf-clear{margin-left:0;} }
+  @media(max-width:600px){ .sf-bar{display:grid; grid-template-columns:repeat(2,minmax(0,1fr));} .sf-bar[hidden]{display:none;} .sf-dd{position:static;} .sf-ddbtn{width:100%; max-width:none; justify-content:space-between;} .sf-panel{left:0; right:0; width:auto; max-width:none;} .sf-clear{margin-left:0;} }
   @media(prefers-reduced-motion:reduce){ .sf-car{transition:none;} }
 
   .cat-section{margin-bottom:8px;}
@@ -573,7 +575,7 @@
   .inv-opt{display:flex; gap:10px; align-items:baseline; padding:7px 0; cursor:pointer;}
   .inv-opt input{flex:none; margin:0; accent-color:var(--inv-accent,#1d4ed8);}
   .inv-ship{margin:4px 0 10px 24px; padding:12px; border:1px solid #e5e7eb; border-radius:6px; background:#fafafa;}
-  .inv-grid{display:grid; grid-template-columns:1fr 1fr; gap:8px 10px;}
+  .inv-grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 10px;}
   .inv-grid .full{grid-column:1/-1;}
   .inv label.f{display:block; font-size:12px; font-weight:600; color:#333;}
   .inv input[type=text]{width:100%; box-sizing:border-box; padding:8px 9px; border:1px solid #bbb; border-radius:4px; font-size:16px; margin-top:3px; background:#fff; color:#111;}
@@ -600,7 +602,7 @@
   /* On a phone a quote's four columns don't fit beside a name: the name gets a line of its own, the figures the next. */
   @media (max-width:430px){ .inv-items:has(th:nth-child(4)), .inv-items:has(th:nth-child(4)) :is(thead, tbody){display:block;}
     .inv-items tr:has(> :nth-child(4)){display:flex; flex-wrap:wrap; border-bottom:1px solid #f1f1f1;} .inv-items tr:has(> :nth-child(4)) > *{flex:1; border-bottom:0;} .inv-items tr:has(> :nth-child(4)) > :first-child{flex:1 0 100%; padding-bottom:0;} }
-  @media (max-width:520px){ .inv{padding:20px 14px 32px; border-radius:0;} .inv-grid{grid-template-columns:1fr;} .inv-ship{margin-left:0;} }
+  @media (max-width:520px){ .inv{padding:20px 14px 32px; border-radius:0;} .inv-grid{grid-template-columns:minmax(0,1fr);} .inv-ship{margin-left:0;} }
 
   /* Design approval page (/?verify=<token>): a white card like the invoice page, since the site's page
      background is dark. Colours checked for WCAG AA on white: text #1a1a1a / #555 / #b03a2e, and the

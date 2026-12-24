@@ -66,7 +66,7 @@ const lib = new Function(strip(read("functions/_lib/db.js")) + "\nreturn { inser
   console.log("January in: other income and the owner's money put in:", mo(1).in.otherIncome === 50 && mo(1).in.contributions === 2000 && mo(1).totalIn === 2050);
   console.log("February in: A's payment, its $7 tax apart (test, voided-order and last year's payments left out):", mo(2).in.payments === 100 && mo(2).in.taxCollected === 7 && mo(2).totalIn === 107);
   console.log("March in: B's payment with tax on top and shipping — $7 tax, $110 the rest (the voided payment left out):", mo(3).in.payments === 110 && mo(3).in.taxCollected === 7);
-  console.log("card fees on those payments are money out the month paid:", mo(2).out.cardFees === 3 && mo(3).out.cardFees === 3);
+  console.log("card fees are money out the month paid (the voided order's too: Stripe keeps it):", mo(2).out.cardFees === 6 && mo(3).out.cardFees === 3);
   console.log("April: the refund takes back its share of the tax ($0.70 of $10.70):", mo(4).in.taxCollected === -0.7 && mo(4).in.payments === -10 && mo(4).totalIn === -10.7);
   console.log("May out: blanks bought (10 × $3.50), not when used, a voided receive left out:", mo(5).out.blanks === 35 && mo(5).totalOut === 35);
   console.log("June out: the owner's draw; a transfer between accounts isn't in or out:", mo(6).out.draws === 500 && mo(6).totalOut === 500 && mo(6).totalIn === 0);
@@ -75,7 +75,7 @@ const lib = new Function(strip(read("functions/_lib/db.js")) + "\nreturn { inser
   console.log("December out: sales tax paid to the state, found by the category's key though renamed:", mo(12).out.taxPaid === 13.3 && mo(12).out.expenses === 0);
   console.log("only December has tax going out:", io.months.filter(m => m.out.taxPaid).length === 1);
   console.log("totals for the year, with tax collected and paid named:", io.totalIn === 50 + 2000 + 107 + 117 - 10.7 && io.taxCollected === 13.3 && io.taxPaid === 13.3
-    && io.contributions === 2000 && io.draws === 500 && io.totalOut === 3 + 3 + 35 + 500 + 25 + 100 + 13.3);
+    && io.contributions === 2000 && io.draws === 500 && io.totalOut === 6 + 3 + 35 + 500 + 25 + 100 + 13.3);
 
   const nov = await lib.getMoneyInOutByMonth(d1, { yearFrom: "2026-01-01", to: "2026-11-18" });
   console.log("partway through the year: January to this month only:", nov.months.length === 11 && nov.taxPaid === 0);
@@ -85,7 +85,7 @@ const lib = new Function(strip(read("functions/_lib/db.js")) + "\nreturn { inser
   const off = await lib.getMoneyInOutByMonth(d1, { yearFrom: "2026-01-01", to: "2026-12-31" });
   console.log("other income, expenses, owner money and tax paid are left out; payments, card fees and stock bought stay:", off.bookkeeping === false
     && off.months[0].totalIn === 0 && off.months[1].totalIn === 107 && off.months[4].out.blanks === 35 && off.months[5].totalOut === 0
-    && off.months[7].totalOut === 0 && off.taxPaid === 0 && off.months[1].out.cardFees === 3);
+    && off.months[7].totalOut === 0 && off.taxPaid === 0 && off.months[1].out.cardFees === 6);
   await lib.setFeatures(d1, { bookkeeping: true });
 
   console.log("\n=== Part of Home's answer (getDashboard) ===");

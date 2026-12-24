@@ -291,7 +291,8 @@ About fifty tables (`schema.sql`). The main groups:
   manufactured), checked against the audit log. Order totals go to the board only with `orders.payments`
   read. The user's board prefs (last view, folded columns and rows) are kept on the user under `board`.
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no
-  marketing email, and why: checkout, unsubscribe, reply or admin), `email_campaigns` (subject, theme,
+  marketing email, and why: checkout, unsubscribe, reply or admin), `marketing_yes` (0138, who ticked the
+  box: only they keep getting email when they leave it empty on a later order), `email_campaigns` (subject, theme,
   the design as blocks or HTML, who it's for, its discount, and draft → scheduled → sending → sent or
   canceled) and `email_campaign_recipients` (who it went to, each person's own code, and whether it was
   sent). `functions/_lib/campaigns.js` does the work; `public/campaign-render.js` makes the email for

@@ -75,3 +75,28 @@ test("Offline: the page says so in words", async ({ page, context }) => {
   await context.setOffline(false);
   expect(said).toBe("You're offline. Check your internet connection, then try again.");
 });
+
+test("Dates on a phone: each date under its name; closing a window puts the focus back on the order", async ({ page, api, as }) => {
+  const shop = await makeShop(api, { prefix: "phd" }); await placeOrder(await as(null), shop);
+  await page.setViewportSize(PHONE); await openAdmin(page, "orders/" + shop.orgId);
+  for (const [item, inside] of [[/^Dates/, ".od-dates"], [/^Edit items/, "#editOrderRows"], [/^Void/, null]]) {
+    await (await orderMenuItem(page, page, item)).click();
+    const box = page.locator(".admin-modal > div, .admin-pass-box").last(); await expect(box).toBeVisible(); if (inside) await expect(box.locator(inside)).toBeVisible();
+    expect(await box.evaluate(b => b.scrollWidth - b.clientWidth), item + " fits across").toBeLessThanOrEqual(0);
+    if (inside === ".od-dates") {
+      const rows = await box.locator(".od-dates tr").evaluateAll(trs => trs.map(tr => { const [a, b] = [...tr.cells].map(c => c.getBoundingClientRect()); return b.top >= a.bottom - 1; }));
+      expect(rows.length).toBeGreaterThan(3); expect(rows.every(Boolean)).toBe(true);
+    }
+    await page.keyboard.press("Escape"); await expect(page.locator(".admin-modal, .admin-pass-box")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => { const e = document.activeElement; return !!(e && e !== document.body && e.closest("[data-order]")); }), item + ": focus").toBe(true);
+  }
+});
+
+test("A long name without spaces breaks in the cart; its price stays on the screen", async ({ api, as }) => {
+  const shop = await makeShop(api, { prefix: "phl", products: [{ name: "Example" + "Longname".repeat(8), price: 20 }] });
+  const page = await as(null); await page.setViewportSize(PHONE); await page.goto(shopUrl(shop.subdomain)); await waitIdle(page);
+  await page.getByRole("button", { name: /add to cart/i }).first().click();
+  const price = page.locator(".cart-line .l-price").first(); await price.scrollIntoViewIfNeeded(); await expect(price).toBeVisible();
+  expect(await price.evaluate(e => { const r = e.getBoundingClientRect(); return r.right <= innerWidth && r.width > 20 && e.closest(".cart-line").scrollWidth <= e.closest(".cart-line").clientWidth + 1; })).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});

@@ -362,7 +362,12 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
   batch releases what was set aside. A partial refund changes nothing. Whatever clears an order runs `stockOnClearing_`'s
   statements in the same batch, so finished pieces are taken then, once, and only while they're free.
 - **Stock changes are movements.** The quantity on hand is the sum of a blank's movements; the
-  count stored on the blank is a cache of that sum.
+  count stored on the blank is a cache of that sum. A deleted blank or transfer keeps its movements, so one is
+  deleted only when they come to none (`deleteBlank`, `deleteTransfer`). A receipt whose pieces were used can't be
+  voided or corrected below them (`usedVoidRefusal_`). Entering, voiding, counting or
+  merging stock never changes the cost of an order already made; the inventory report shows what that leaves as
+  `check`. Only a person's own correction re-costs: Edit sheet, voiding an order's transfer, and Use blanks /
+  transfers for past orders.
 - **One customer per email.** Placing an order (`insertOrder` in `db.js`) links it to the customer
   with the order's email, lower-cased and trimmed, and makes that customer if there isn't one. An
   order whose contact is a phone number, or empty, is left unlinked. A customer is never deleted:

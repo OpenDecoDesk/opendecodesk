@@ -12,7 +12,7 @@ const strip = (src) => src
   .replace(/export (async function|function|const)/g, "$1");
 const dbSrc = strip(read("functions/_lib/db.js"));
 const lib = new Function(dbSrc + `\nreturn { createTransfer, listTransfers, receiveTransferSheet, writeOffTransfers, getTransferMovements,
-  voidTransferMovement, getTransferValuation };`)();
+  voidTransferMovement, setTransferCount, getTransferValuation };`)();
 const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" +
   "const requireAdmin = async () => null; const adminActor = () => 'test';\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
@@ -83,6 +83,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
 
   console.log("\n=== Closed months ===");
   const rec = await mv(w, m => m.occurredAt.startsWith("2026-08-04"));
+  await lib.setTransferCount(d1, { transferId: w, counted: 6, onHand: 2 });   // two of its four were lost since, so it's counted before it is voided (test628)
   await lib.voidTransferMovement(d1, rec.id, "x");
   d1._raw.run("INSERT INTO closed_periods (month, closedAt, closedBy) VALUES ('2026-08','t','test')");
   r = await call({ action: "restoreTransferMovement", movementId: rec.id });
@@ -123,6 +124,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   const autoId2 = d1.q("SELECT max(id) i FROM transfer_movements")[0].i;
   r = await call({ action: "voidTransferMovement", movementId: autoId2, reason: "x" });
   console.log("an automatic (order) entry can't be voided here:", r.status === 400 && /generated automatically/.test(r.body.message));
+  d1._raw.run("DELETE FROM transfer_movements WHERE id = " + autoId2);   // that use was of this entry's pieces (test628)
   r = await call({ action: "voidTransferMovement", movementId: sep.id });
   console.log("a missing reason defaults rather than failing the void:", r.status === 200 && (await mv(v, m => m.id === sep.id)).voidReason === "Entered by mistake");
 

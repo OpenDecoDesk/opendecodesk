@@ -19,7 +19,7 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
 const dbSrc = strip(read("functions/_lib/db.js"));
 const load = () => new Function(dbSrc + `\nreturn { insertOrder, getOrderById, createProduct, createBlank, updateBlank, deleteBlank, mergeBlanks, getAllBlanks, setBlankLink, receiveBlanks,
   getBlanksToOrder, getBlankReservations, getBlankStockCoverage, useBlanksFromStock, markItemPieceManufactured, getRunQueue, getProductionQueue,
-  getLineBlankChoices, setLineBlank };`)();
+  getLineBlankChoices, setLineBlank, writeOffBlanks };`)();
 const lib = load();
 
 const LEVELS = {};
@@ -149,6 +149,9 @@ async function freshDb(before) {
   const twin = (await lib.createBlank(d1, { name: "Twin", color: "Black", standsInForIds: [general] }, sizes)).id;
   await lib.mergeBlanks(d1, { targetId: twin, sourceIds: [standIn] });
   ok("a merged-away garment's pick follows", (await lib.getOrderById(d1, orderId)).items[0].blankPick.blankId === twin);
+  // A blank with stock can't be deleted (test626): both are emptied first.
+  for (const id of [general, twin]) for (const z of d1.q("SELECT color, size, quantity q FROM blank_sizes WHERE blankId = ? AND quantity > 0", id)) await lib.writeOffBlanks(d1, { blankId: id, color: z.color, size: z.size, qty: z.q, note: "Sold off", reason: "other" });
+  d1._raw.exec("UPDATE orders SET shippedAt = '2026-11-20T00:00:00Z'");   // nor one that open orders hold
   await lib.deleteBlank(d1, general);
   ok("deleting the general blank leaves its stand-ins standing on their own", (await lib.getAllBlanks(d1)).find(b => b.id === twin).standsInForIds.length === 0);
   await lib.deleteBlank(d1, twin);

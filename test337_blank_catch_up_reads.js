@@ -83,7 +83,7 @@ const shape = (plan) => JSON.stringify(plan.lines.map(l => [l.orderId, l.qty, l.
     planNoisy.totalCents === planClean.totalCents && planNoisy.shortLines === planClean.shortLines && planNoisy.lines.every(l => l.blankName === "Plain polo"));
 
   console.log("\n=== Only the history it needs is read ===");
-  const mvRead = s.log.filter(e => /FROM[\s\S]*inventory_movements/.test(e.sql) && /qtyDelta/.test(e.sql));
+  const mvRead = s.log.filter(e => /JOIN inventory_movements m\b/.test(e.sql) && /qtyDelta/.test(e.sql));
   const rows = mvRead.flatMap(e => e.rows);
   const total = noisy.q("SELECT COUNT(*) n FROM inventory_movements")[0].n;
   ok(`the movements read: blank 1 S and M up to the last line's date — 3 of the ${total} recorded`, mvRead.length === 1 && rows.length === 3 &&

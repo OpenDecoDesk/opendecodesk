@@ -596,7 +596,7 @@ async function adminApiOnce_(body){
       if(attempt === 0){ if(!_adminLoginInFlight) showToast(SESSION_ENDED_, true); continue; }
       throw new Error(SESSION_ENDED_);
     }
-    if(!r.ok || d.status === "error") throw new Error((d && d.message) || "Request failed");
+    if(!r.ok || d.status === "error") throw Object.assign(new Error((d && d.message) || "Request failed"), { code: (d && d.code) || "" });
     // Only some blanks came back and the copy here couldn't take them: the whole list, read again.
     if(d.listRefetch_ === "blanks"){
       delete d.listRefetch_;
@@ -17892,7 +17892,7 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       const made = r.blank
         ? `<div>${escapeHtml(r.blank.name)}${r.blank.color ? " · " + escapeHtml(r.blank.color) : ""}${r.blank.size && r.blank.size !== "OSFA" ? " · " + escapeHtml(r.blank.size) : ""}</div><div style="color:#777;font-size:11px;" title="Blanks on hand less what's set aside for orders">${r.blank.free} ready to decorate · ${money(r.blank.avgCost)} each</div>`
         : `<span style="color:#b03a2e;font-size:12px;">Not linked to a blank</span>`;
-      return `<tr data-size="${escapeHtml(r.size)}" data-variant="${escapeHtml(r.variant || "")}">
+      return `<tr data-size="${escapeHtml(r.size)}" data-variant="${escapeHtml(r.variant || "")}" data-onhand="${Number(r.onHand)}">
         ${f.configurable ? `<td style="${td}">${escapeHtml(comboLabel || "")}</td>` : ""}
         <td style="${td}font-weight:600;">${escapeHtml(label)}</td>
         <td style="${td}${num}">${r.onHand}</td>
@@ -17932,8 +17932,8 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       const at = await askWhen_(`Correct the count to ${quantity}?`, { whenLabel: "When was it counted?" });
       if (!at) return;
       btn.disabled = true;
-      try { const r = await hoopApi_({ action: "setReadyToShipQty", org: orgId, productId, size: tr.dataset.size, quantity, at, ...comboOf(tr) }); showToast(r.delta ? "Count corrected." : "No change."); await load(); }
-      catch (e) { err.textContent = e.message; btn.disabled = false; }
+      try { const r = await hoopApi_({ action: "setReadyToShipQty", org: orgId, productId, size: tr.dataset.size, quantity, onHand: Number(tr.dataset.onhand), at, ...comboOf(tr) }); showToast(r.delta ? "Count corrected." : "No change."); await load(); }
+      catch (e) { if (/changed while you were counting/.test(e.message)) await load(); err.textContent = e.message; btn.disabled = false; }
     });
     if (f.configurable) wireStockNewCombo_(ov, f, { orgId, productId, err, money, reload: load });
     markClean();   // redrawn from the answer: nothing typed is waiting
@@ -20691,6 +20691,7 @@ const AUDIT_ACTION_LABELS = {
   "inventory.received":       "Blanks received",
   "inventory.written_off":    "Blanks written off",
   "inventory.movement_voided":   "Stock entry voided",
+  "inventory.blank_deleted":     "Blank deleted",
   "inventory.movement_restored": "Stock entry restored (void undone)",
   "transfer.movement_voided":    "Transfer entry voided",
   "inventory.counted":           "Blank stock count corrected",
@@ -21691,7 +21692,8 @@ async function showBlankCatchUp_(onDone, filter){
     const btn = body.querySelector("#cuApply"); btn.disabled = true;
     try {
       const r = await call({ action: "applyBlankCatchUp", itemIds: ids });
-      showToast(`Done: ${r.applied} line${r.applied === 1 ? "" : "s"}, ${r.totalUnits} blanks, ${fmt(r.total)} cost of goods sold.`);
+      if (filter) stockCountMoved_("blanks", [filter.blankId, filter.color || "", filter.size || ""].join("|"), -r.totalUnits);
+      showToast(`Done: ${r.applied} line${r.applied === 1 ? "" : "s"}, ${r.totalUnits} blanks, ${fmt(r.total)} cost of goods sold.${r.shortMessage ? " " + r.shortMessage : ""}`, !!r.shortMessage);
       close(); if (typeof onDone === "function") onDone();
     } catch (e) { body.querySelector("#cuErr").textContent = e.message; btn.disabled = false; }
   };
@@ -21791,6 +21793,7 @@ async function showTransferCatchUp_(onDone, filter){
     const btn = body.querySelector("#tcuApply"); btn.disabled = true;
     try {
       const r = await hoopApi_({ action: "applyTransferCatchUp", uses });
+      for (const [tid, n] of Object.entries(r.unitsBy || {})) stockCountMoved_("transfers", tid, -n);
       showToast(`Done: ${r.applied} line${r.applied === 1 ? "" : "s"}, ${r.totalUnits} transfers, ${fmt(r.total)} cost of goods sold` +
         (r.recostLines ? `; ${r.recostLines} later line${r.recostLines === 1 ? "" : "s"} re-costed (${r.recostTotal >= 0 ? "+" : "−"}${fmt(Math.abs(r.recostTotal))}).` : "."));
       close(); if (typeof onDone === "function") onDone();
@@ -21838,7 +21841,7 @@ function showWriteOffModal_(blank, onDone){
           qty: parseInt(ov.querySelector("#woQty").value, 10) || 0, note, reason: WRITEOFF_REASON_KEYS_[reasonKey] || "other", occurredAt: ov.querySelector("#woDate").value }) });
       const d = await r.json();
       if (!r.ok || d.status === "error") { err.textContent = (d && d.message) || "Couldn't write off stock."; return; }
-      close(); showToast("Written off.", false); onDone && onDone();
+      close(); showToast("Written off." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage); onDone && onDone();
     } catch (e) { err.textContent = "Couldn't reach the server."; }
   };
 }
@@ -21853,7 +21856,11 @@ function showWriteOffModal_(blank, onDone){
 //   History        the item's movements, where a use recorded by mistake can be voided.
 // Correct all remaining differences does the last for every row still off. Every step is dated "When counted".
 // What was typed is kept while the window is open; the numbers on record reload after each step (and whenever a
-// window opened from this one closes), so a settled row's difference goes to 0. kind: "blanks" | "transfers".
+// window opened from this one closes), so a settled row's difference goes to 0. A row whose stock changed any other
+// way since it was typed asks to be counted again. kind: "blanks" | "transfers".
+// Tells an open Count stock window about stock changed from one of the windows it opens (Past orders, History), so a count
+// typed there still stands. key: "<blankId>|<color>|<size>", or a transfer's id.
+function stockCountMoved_(kind, key, delta){ if (typeof window._stockCountMoved === "function") window._stockCountMoved(kind, String(key), delta); }
 function showStockCount_(kind, onDone){
   const isB = kind === "blanks", perm = isB ? "inventory.blanks" : "inventory.transfers", noun = isB ? "blank" : "transfer";
   const { ov, close } = inventoryModal_(isB ? "Count stock — blanks" : "Count stock — transfers", `
@@ -21876,21 +21883,30 @@ function showStockCount_(kind, onDone){
       </span>
     </div>`, 1000, { guard: true, onClose: () => finish() });
   let rows = [], blanks = [];
+  // key → { n: what was typed, base: the stock on record it was typed against }. When the stock is another number by
+  // now (an order made, a sheet received), the count doesn't say anything about it any more: the row is marked, left out of
+  // every correction, and counted again. A change made from this window moves the base along (moved).
   const counts = new Map(), failedMsg = new Map();
   let closed = false;
-  function finish(){ if (closed) return; closed = true; watch.disconnect(); if (typeof onDone === "function") onDone(); }
+  const moved = (key, delta) => { const c = counts.get(key); if (c && Number(delta)) c.base += Number(delta); };
+  window._stockCountMoved = (k, key, delta) => { if (k === kind) moved(key, delta); };
+  function finish(){ if (closed) return; closed = true; window._stockCountMoved = null; watch.disconnect(); if (typeof onDone === "function") onDone(); }
   ov.querySelector("#scClose").onclick = () => { close(); finish(); };
   const err = ov.querySelector("#scErr");
   const when = () => whenFrom_(ov, "scWhen");
-  const counted = (r) => counts.has(r.key) ? counts.get(r.key) : r.onHand;
+  const stale = (r) => counts.has(r.key) && counts.get(r.key).base !== r.onHand;
+  const counted = (r) => counts.has(r.key) && !stale(r) ? counts.get(r.key).n : r.onHand;
   const diffOf = (r) => counted(r) - r.onHand;
   const signed = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
   const nameOf = (r) => (r.group ? r.group + " · " : "") + r.label;
 
+  let asks = 0;   // a slower answer to an earlier load is dropped
   async function load(){
+    const ask = ++asks;
     try {
       if (isB) {
         const d = await hoopApi_({ action: "getBlanks" });
+        if (ask !== asks) return;
         blanks = d.blanks || [];
         const held = d.reserved || {};
         rows = [];
@@ -21907,6 +21923,7 @@ function showStockCount_(kind, onDone){
         }
       } else {
         const d = await hoopApi_({ action: "listTransfers" });
+        if (ask !== asks) return;
         rows = (d.transfers || []).map(t => ({ key: String(t.id), transferId: t.id, group: "", label: t.name || "Transfer " + t.id, sub: t.description || "",
           onHand: Number(t.quantity) || 0, held: 0, find: [t.name, t.description].join(" ").toLowerCase() }));
       }
@@ -21917,6 +21934,7 @@ function showStockCount_(kind, onDone){
   const td = "padding:5px 8px;border-bottom:1px solid #eee;font-size:13px;vertical-align:middle;";
   const btn = (act, key, label, need) => `<button type="button" class="admin-btn" style="padding:2px 8px;font-size:11px;white-space:nowrap;" data-sc-act="${act}" data-key="${escapeHtml(key)}"${need ? ` data-need="${need}"` : ""}>${label}</button>`;
   function diffHtml(r){
+    if (stale(r)) return `<span class="sc-again" style="font-weight:700;color:#b03a2e;">Count again</span>`;
     const d = diffOf(r);
     return `<span style="font-weight:${d ? 700 : 400};color:${d < 0 ? "#b03a2e" : d > 0 ? "#92400e" : "#999"};">${d ? signed(d) : "0"}</span>`;
   }
@@ -21927,7 +21945,8 @@ function showStockCount_(kind, onDone){
   }
   function noteHtml(r){
     const bits = [];
-    if (failedMsg.has(r.key)) bits.push(`<span style="color:#b03a2e;">${escapeHtml(failedMsg.get(r.key))}</span>`);
+    if (stale(r)) bits.push(`<span style="color:#b03a2e;">You typed ${counts.get(r.key).n} when there ${counts.get(r.key).base === 1 ? "was" : "were"} ${counts.get(r.key).base} in the system. It's ${r.onHand} now: count this one again.</span>`);
+    else if (failedMsg.has(r.key)) bits.push(`<span style="color:#b03a2e;">${escapeHtml(failedMsg.get(r.key))}</span>`);
     if (r.held && counted(r) < r.held) bits.push(`<span style="color:#92400e;">Below the ${r.held} set aside for orders.</span>`);
     return bits.join(" ");
   }
@@ -21935,17 +21954,17 @@ function showStockCount_(kind, onDone){
     return `<tr data-sc="${escapeHtml(r.key)}">
       <td style="${td}${isB ? "padding-left:20px;" : ""}"><div style="font-weight:${isB ? 400 : 600};">${escapeHtml(r.label)}</div>${r.sub ? `<div style="font-size:11px;color:#777;">${escapeHtml(r.sub)}</div>` : ""}<div class="sc-note" style="font-size:11px;">${noteHtml(r)}</div></td>
       <td style="${td}text-align:right;">${r.onHand}${r.held ? `<div style="font-size:11px;color:#777;">${r.held} set aside</div>` : ""}</td>
-      <td style="${td}text-align:right;"><input type="number" min="0" step="1" class="sc-count" id="sc_${escapeHtml(r.key.replace(/[^A-Za-z0-9_-]/g, "_"))}" data-key="${escapeHtml(r.key)}" value="${counted(r)}" aria-label="Counted" style="width:72px;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;"></td>
+      <td style="${td}text-align:right;"><input type="number" min="0" step="1" class="sc-count" id="sc_${escapeHtml(r.key.replace(/[^A-Za-z0-9_-]/g, "_"))}" data-key="${escapeHtml(r.key)}" value="${stale(r) ? "" : counted(r)}" aria-label="Counted" style="width:72px;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;"></td>
       <td class="sc-diff" style="${td}text-align:right;">${diffHtml(r)}</td>
       <td class="sc-act" style="${td}text-align:right;">${actHtml(r)}</td></tr>`;
   }
   function shownRows(){
     const q = (ov.querySelector("#scSearch").value || "").toLowerCase().trim(), only = ov.querySelector("#scDiffOnly").checked;
-    return rows.filter(r => (!q || r.find.includes(q)) && (!only || diffOf(r) !== 0));
+    return rows.filter(r => (!q || r.find.includes(q)) && (!only || diffOf(r) !== 0 || stale(r)));
   }
   function summary(){
-    const off = rows.filter(r => diffOf(r) !== 0), net = off.reduce((t, r) => t + diffOf(r), 0);
-    ov.querySelector("#scSum").textContent = `${rows.length} ${isB ? "sizes" : "transfers"} · ${off.length} differ${off.length ? ` · net ${signed(net)}` : ""}`;
+    const off = rows.filter(r => diffOf(r) !== 0), net = off.reduce((t, r) => t + diffOf(r), 0), again = rows.filter(stale).length;
+    ov.querySelector("#scSum").textContent = `${rows.length} ${isB ? "sizes" : "transfers"} · ${off.length} differ${off.length ? ` · net ${signed(net)}` : ""}${again ? ` · ${again} to count again (the stock changed)` : ""}`;
     ov.querySelector("#scAll").style.visibility = off.length ? "" : "hidden";
   }
   function draw(){
@@ -21968,7 +21987,7 @@ function showStockCount_(kind, onDone){
     const inp = e.target.closest(".sc-count"); if (!inp) return;
     const r = rows.find(x => x.key === inp.dataset.key); if (!r) return;
     const v = inp.value.trim();
-    if (v === "" || !(Number(v) >= 0)) counts.delete(r.key); else counts.set(r.key, Math.floor(Number(v)));
+    if (v === "" || !(Number(v) >= 0)) counts.delete(r.key); else counts.set(r.key, { n: Math.floor(Number(v)), base: r.onHand });
     failedMsg.delete(r.key);
     const tr = inp.closest("tr");
     tr.querySelector(".sc-diff").innerHTML = diffHtml(r);
@@ -21995,6 +22014,8 @@ function showStockCount_(kind, onDone){
     const asRow = (r) => isB ? { blankId: r.blankId, color: r.color, size: r.size, counted: counted(r), onHand: r.onHand }
       : { transferId: r.transferId, counted: counted(r), onHand: r.onHand };
     let n = 0, bad = 0, sent = 0, stopped = "";
+    const short = [];
+    for (const r of list) failedMsg.delete(r.key);
     try {
       for (let i = 0; i < list.length; i += COUNT_ROWS_GROUP_) {
         const part = list.slice(i, i + COUNT_ROWS_GROUP_);
@@ -22006,11 +22027,14 @@ function showStockCount_(kind, onDone){
           const r = part.find(x => isB ? x.blankId === f.blankId && x.color === f.color && x.size === f.size : x.transferId === f.transferId);
           if (r) failedMsg.set(r.key, f.error);
         }
+        // A count that was recorded is done with: the row shows the stock on record from here on.
+        for (const r of part) if (!failedMsg.has(r.key)) counts.delete(r.key);
+        if (d.shortMessage) short.push(d.shortMessage);
         n += (d.corrected || []).length; bad += (d.failed || []).length; sent += part.length;
       }
       if (stopped && !sent) { err.textContent = stopped; summary(); return; }
       showToast(bad ? `${n} corrected; ${bad} couldn't be — see the rows marked in red.` : `${n} ${n === 1 ? "count" : "counts"} corrected.`, !!bad);
-      if (stopped) err.textContent = `It stopped after ${sent} of ${list.length} rows (${stopped}) — the other ${list.length - sent} were not corrected. Choose Correct all remaining differences again.`;
+      err.textContent = [stopped ? `It stopped after ${sent} of ${list.length} rows (${stopped}) — the other ${list.length - sent} were not corrected. Choose Correct all remaining differences again.` : "", ...short].filter(Boolean).join("\n");
       await load();
       flashRows_(list.slice(0, sent).filter(r => !failedMsg.has(r.key)).map(r => `#scTable tr[data-sc="${attrSel_(r.key)}"]`));
     } finally { correcting = false; }
@@ -22042,9 +22066,11 @@ function showStockCount_(kind, onDone){
     });
     if (!got) return;
     try {
-      if (isB) await hoopApi_({ action: "writeOffBlanks", blankId: r.blankId, color: r.color, size: r.size, qty: got.qty, note: got.note, reason: got.reason, occurredAt: localDay_(at) });
-      else await hoopApi_({ action: "writeOffTransfers", transferId: r.transferId, qty: got.qty, note: got.note, occurredAt: at });
+      const d = isB ? await hoopApi_({ action: "writeOffBlanks", blankId: r.blankId, color: r.color, size: r.size, qty: got.qty, note: got.note, reason: got.reason, occurredAt: localDay_(at) })
+        : await hoopApi_({ action: "writeOffTransfers", transferId: r.transferId, qty: got.qty, note: got.note, occurredAt: at });
+      moved(r.key, -got.qty);
       showToast("Written off.");
+      err.textContent = d.shortMessage || "";
       await load();
       flashRows_([`#scTable tr[data-sc="${attrSel_(r.key)}"]`]);
     } catch (e) { err.textContent = e.message; }
@@ -22594,6 +22620,13 @@ async function showReceiveOrderModal(onDone, prefill){
   };
 }
 
+// A void refused because what came in has been used since: the server's words, with what to do in order a line each, in
+// a window that stays until it's read.
+function voidRefusedNotice_(message){
+  const { ov, close } = inventoryModal_("Not voided yet", `<div class="void-refused" style="font-size:14px;line-height:1.5;white-space:pre-line;">${escapeHtml(String(message || "").replace(/ ([123]\. [A-Z])/g, "\n$1"))}</div>
+    <div style="text-align:right;margin-top:16px;"><button type="button" class="admin-btn" id="voidRefusedOk">OK</button></div>`, 520);
+  ov.querySelector("#voidRefusedOk").onclick = close;
+}
 async function showBlankHistoryModal(blank, onDone){
   const { ov } = inventoryModal_("Stock history — " + escapeHtml(blank.name || blank.brand + " " + blank.color), `<div id="histBody" style="font-size:13px;color:#777;">Loading…</div>`, 760);
   const KIND = { purchase: "Received", consume: "Used", adjust: "Adjusted", writeoff: "Written off" };
@@ -22622,7 +22655,7 @@ async function showBlankHistoryModal(blank, onDone){
     } catch (e) { ov.querySelector("#histBody").textContent = "Couldn't reach the server."; }
   }
   window.voidBlankMovement_ = async (idStr) => {
-    const ans = await confirmModal_({ title: "Void this entry?", text: "It stays in history (struck through) but stops counting toward stock or cost.",
+    const ans = await confirmModal_({ title: "Void this entry?", text: "It stays in history (struck through) but stops counting toward stock or cost. Orders already made keep the cost they were made with.",
       reason: "required", defaultReason: "Duplicate entry", confirmLabel: "Void", danger: true });
     if (!ans.ok) return;
     const reason = ans.reason;
@@ -22630,9 +22663,11 @@ async function showBlankHistoryModal(blank, onDone){
       const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ action: "voidInventoryMovement", key: adminKey, movementId: Number(idStr), reason }) });
       const d = await r.json();
+      if (d.code === "alreadyUsed") { voidRefusedNotice_(d.message); return; }
       if (!r.ok || d.status === "error") { showToast("Couldn't void it: " + ((d && d.message) || "Unknown"), true); return; }
       window._blanksCache = d.blanks || window._blanksCache;
-      showToast("Entry voided.");
+      stockCountMoved_("blanks", [blank.id, d.color || "", d.size || ""].join("|"), d.stockDelta);
+      showToast("Entry voided." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage);
       await load();
       if (onDone) onDone();
     } catch (e) { showToast("Network error.", true); }
@@ -22647,7 +22682,8 @@ async function showBlankHistoryModal(blank, onDone){
       const d = await r.json();
       if (!r.ok || d.status === "error") { showToast("Couldn't undo the void: " + ((d && d.message) || "Unknown"), true); return; }
       window._blanksCache = d.blanks || window._blanksCache;
-      showToast("Entry restored.");
+      stockCountMoved_("blanks", [blank.id, d.color || "", d.size || ""].join("|"), d.stockDelta);
+      showToast("Entry restored." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage);
       await load();
       if (onDone) onDone();
     } catch (e) { showToast("Network error.", true); }
@@ -22742,6 +22778,15 @@ function suppliesLowHtml_(list){
         </table></div>
       </div>`;
 }
+// Blanks to order's list of sizes with fewer on hand than are set aside for orders (a count, a write-off or a void took them),
+// with the orders that hold them. Nothing is changed for the owner: which order waits is theirs to say.
+function blankShortfallsHtml_(list){
+  if (!list || !list.length) return "";
+  return `<div id="btoShort" style="border:1px solid #fca5a5;background:#fef2f2;border-radius:6px;padding:10px 14px;font-size:13px;color:#7f1d1d;margin-bottom:12px;">
+    <strong>Not enough for orders whose blanks are set aside.</strong> These sizes have fewer on hand than orders marked blanks received still need, so they aren't in the list to buy. Buy the missing pieces, or clear <b>Blank ordered</b> and <b>Blank received</b> on an order (Dates… on the order) to put its blanks back on the list below.
+    <ul style="margin:6px 0 0 18px;">${list.slice(0, 40).map(r => `<li>${escapeHtml([r.blank, r.color, r.size].filter(Boolean).join(" · "))}: <strong>${Number(r.short)} short</strong> (${Number(r.onHand)} on hand, ${Number(r.setAside)} set aside) for ${(r.orders || []).slice(0, 20).map(o => `<a href="#orders/${encodeURIComponent(o.orgId)}" style="color:inherit;">${escapeHtml(o.orderId)}</a> (${Number(o.qty)}${o.customerName ? ", " + escapeHtml(o.customerName) : ""})`).join(", ")}${(r.orders || []).length > 20 ? ` and ${r.orders.length - 20} more` : ""}</li>`).join("")}
+    ${list.length > 40 ? `<li>…and ${list.length - 40} more</li>` : ""}</ul></div>`;
+}
 async function renderBlanksToOrder(app){
   adminSetHash("blankorder");
   document.title = adminTitle_("Blanks to order");
@@ -22825,10 +22870,11 @@ async function renderBlanksToOrder(app){
       ${unsure.length ? `<div id="btoUnsure" style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:10px 14px;font-size:13px;color:#7c2d12;margin-bottom:12px;">${unsure.map(o =>
         `<div>It isn't known whether order <strong>${escapeHtml(o.poNumber)}</strong> to ${escapeHtml(o.vendor)} went through, so its pieces are still on this list. Look on the supplier's site before ordering them again, then say what you found under Orders placed with suppliers.</div>`).join("")}</div>` : ""}
       ${notes.length ? `<div style="font-size:12px;color:#666;margin-bottom:12px;">${notes.map(escapeHtml).join(" ")}</div>` : ""}
+      ${blankShortfallsHtml_(report.shortfalls)}
       ${t.suppliers.length ? supplierHtml + `
         <div id="btoGrand" style="display:flex;justify-content:flex-end;gap:24px;align-items:baseline;border-top:2px solid var(--ink,#222);padding-top:10px;font-size:15px;">
           <span>${t.suppliers.filter(s => s.rows.length).length} supplier${t.suppliers.filter(s => s.rows.length).length === 1 ? "" : "s"} · ${t.grandQty} piece${t.grandQty === 1 ? "" : "s"}</span>${costs ? `<strong>Total ${money(t.grandCost)}</strong>` : ""}</div>`
-        : `<div class="admin-empty">Nothing to order${(report.suppliers || []).length ? " — stock on hand covers every open order." : report.unpaidPieces ? " for paid orders." : " — no open order is waiting on blanks."}</div>`}
+        : `<div class="admin-empty">${(report.shortfalls || []).length ? "Nothing else to order. What is still missing is in the box at the top." : `Nothing to order${(report.suppliers || []).length ? " — stock on hand covers every open order." : report.unpaidPieces ? " for paid orders." : " — no open order is waiting on blanks."}`}</div>`}
       ${unlinkedHtml}
       ${suppliesLowHtml_(report.suppliesLow)}
       ${restockOrdersHtml_(report.restockOrders)}
@@ -23883,6 +23929,13 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
   check();
 }
 
+// Under a roll-forward that doesn't add up: why, and what to do about it.
+function booksOffText_(amount, transfers){
+  return `Doesn't add up by ${amount}. An order keeps the cost it was made with, so a ${transfers ? "sheet entered" : "receipt entered, corrected"} or voided after its pieces were used leaves a difference here. So does stock that went below zero, or an order whose ${transfers ? "transfers" : "blanks"} were never taken out. ` +
+    (transfers ? "What to do: a sheet with the wrong cost or count is corrected in Transfers → History with Open sheet, which re-costs the orders made from it, except in a closed month. For orders that never took their transfers, choose Use transfers for past orders… above. "
+      : "What to do: enter a receipt that is missing, and for orders that never took their blanks choose Use blanks for past orders… above. Re-work average cost sets what the next orders cost; it doesn't change this. ") +
+    "What is left can stay: line 42 of the tax packet is worked out from purchases and the stock left, so it already includes it. A few cents is rounding.";
+}
 async function renderInventoryReport(app){
   adminSetHash("cogs");
   document.title = adminTitle_("Inventory & COGS");
@@ -23964,7 +24017,7 @@ async function renderInventoryReport(app){
           ${line("Ending inventory", fmt(rf ? rf.ending : d.ending.value), { bold: true })}
         </tbody></table></div>
         ${rf ? `<div class="cogs-check" style="font-size:12px;margin-bottom:16px;color:${checkOff ? "#b03a2e" : "#166534"};">${checkOff
-          ? `Doesn't add up by ${fmt(rf.check)} — usually stock that went below zero (made or written off before its receipt was entered) or an order whose blanks were never taken out. ${t.estimatedPart > 0 ? "Estimated costs are left out of this check (they never left recorded stock). " : ""}`
+          ? `${booksOffText_(fmt(rf.check), false)}${t.estimatedPart > 0 ? " Estimated costs are left out of this check (they never left recorded stock)." : ""}`
           : `Adds up${t.estimatedPart > 0 ? " (estimated costs are left out — they never left recorded stock)" : ""}.`}</div>` : ""}
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:18px;"><table class="cogs-months stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
           <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Month</th><th class="admin-th admin-th-r">Units used</th><th class="admin-th admin-th-r">COGS</th><th class="admin-th admin-th-r">…from finished stock</th><th class="admin-th admin-th-r">…estimated</th><th class="admin-th admin-th-r">Purchases</th><th class="admin-th admin-th-r">Blanks → finished</th><th class="admin-th admin-th-r">Write-offs: testing</th><th class="admin-th admin-th-r">Write-offs: other</th></tr></thead>
@@ -23987,11 +24040,13 @@ async function renderInventoryReport(app){
         <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
           ${card("Beginning", fmt(d.transfers.beginning.value), d.transfers.beginning.units + " on hand")}
           ${card("+ Purchases", fmt(d.transfers.totals.purchases))}
+          ${(d.transfers.totals.corrections || 0) ? card("± Count corrections", fmt(d.transfers.totals.corrections)) : ""}
           ${card("− COGS", fmt(d.transfers.totals.cogs))}
           ${card("− Write-offs", fmt(d.transfers.totals.writeoffs))}
           ${(d.transfers.totals.toFinished || 0) > 0 ? card("− Into finished stock", fmt(d.transfers.totals.toFinished)) : ""}
           ${card("Ending", fmt(d.transfers.ending.value), d.transfers.ending.units + " on hand")}
         </div>
+        ${Math.abs(Number(d.transfers.check) || 0) >= 0.05 ? `<div class="cogs-transfer-check" style="font-size:12px;margin-bottom:12px;color:#b03a2e;">${booksOffText_(fmt(d.transfers.check), true)}</div>` : ""}
         <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
           <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Transfer</th><th class="admin-th admin-th-r">On hand</th><th class="admin-th admin-th-r">Avg cost</th><th class="admin-th admin-th-r">Value</th></tr></thead>
           <tbody>${d.transfers.ending.rows.map(r => `<tr><td style="${td}text-align:left;">${escapeHtml(r.name)}</td><td style="${td}${r.qty < 0 ? "color:#b03a2e;" : ""}">${r.qty}</td><td style="${td}">${fmt(r.avgCost)}</td><td style="${td}">${fmt(r.value)}</td></tr>`).join("") || `<tr><td colspan="4" style="${td}text-align:left;color:var(--ink-soft);">No transfer stock.</td></tr>`}</tbody>
@@ -26642,12 +26697,12 @@ function taxPacketHtml_(data, sections, opts){
     const tNys = t.notYetSold || {};
     const beginning = num(num(inv.rollForward.beginning) + num(t.beginning.value) + num(tNys.beginning));
     const purchases = num(num(inv.totals.purchases) + num(t.totals.purchases));
-    const other = num(inv.totals.corrections);
+    const other = num(num(inv.totals.corrections) + num(t.totals.corrections));
     const ending = num(num(inv.rollForward.ending) + num(t.ending.value) + num(tNys.ending));
     const l40 = num(beginning + purchases + other);
     return { beginning, purchases, other, l40, ending, l42: num(l40 - ending),
       cogs: num(num(inv.totals.cogs) + num(t.totals.cogs)), estimated: num(inv.totals.estimatedPart),
-      writeoffs: num(num(inv.totals.writeoffs) + num(t.totals.writeoffs)), check: num(inv.rollForward.check) };
+      writeoffs: num(num(inv.totals.writeoffs) + num(t.totals.writeoffs)), checkBlanks: num(inv.rollForward.check), checkTransfers: num(t.check) };
   })();
 
   const out = [];
@@ -26810,10 +26865,10 @@ function taxPacketHtml_(data, sections, opts){
         { total: true, cells: ["42", "Cost of goods sold (line 40 minus line 41) — goes on line 4", $(part3.l42)] },
       ], { right: [2] })}
       <p class="note">Inventory is valued at average cost. Line 42 includes stock written off (${$(part3.writeoffs)}); stock used for testing or shop use could instead be deducted as supplies. Thread, backing and other supplies are in Expenses, not here.</p>
-      ${Math.abs(part3.check) > 1 ? `<p class="warn">The inventory records are ${$(part3.check)} out of balance (stock went below zero somewhere). Line 42 above uses the counted ending inventory.</p>` : ""}
+      ${Math.max(Math.abs(part3.checkBlanks), Math.abs(part3.checkTransfers)) >= 0.05 ? `<p class="${Math.max(Math.abs(part3.checkBlanks), Math.abs(part3.checkTransfers)) > 1 ? "warn" : "note"} books-off">The inventory records don't add up by ${[part3.checkBlanks ? `${$(part3.checkBlanks)} for blanks and finished stock` : "", part3.checkTransfers ? `${$(part3.checkTransfers)} for transfer sheets` : ""].filter(Boolean).join(" and ")}. An order keeps the cost it was made with, so a receipt entered, corrected or voided after its pieces were used leaves a difference (a few cents is rounding). Line 42 above is worked out from the purchases and the inventory left, so it already includes it. The table by month and the app's own reports show what the orders were costed at.</p>` : ""}
       ${part3.estimated ? `<p class="warn">${$(part3.estimated)} of cost is an estimate (orders made before stock was tracked). It's not in the inventory figures above; the app's cost-of-goods figure including it is ${$(part3.cogs)}.</p>` : ""}` : ""}
       ${groups.length ? `<h3>Inventory by group</h3>${table(["Group", "Beginning", "End"], groups.map(g => [esc(g.group), $(g.beginning), $(g.ending)]), { right: [1, 2] })}` : ""}
-      <h3>By month</h3>
+      <h3>By month (blanks and finished stock)</h3>
       ${table(["Month", "Purchases", "Cost of goods sold", "Written off", "Count corrections"], rows, { right: [1, 2, 3, 4] })}
       ${inv && inv.cogs && inv.cogs.missingCost && inv.cogs.missingCost.length ? `<p class="warn">${inv.cogs.missingCost.length} item${inv.cogs.missingCost.length === 1 ? " was" : "s were"} sold with no cost recorded, so cost of goods may be understated.</p>` : ""}
     </section>`);
@@ -28224,6 +28279,7 @@ async function showBlankModal(blank, onSave) {
         resolve(true);
         // Products priced on the old vendor prices (migrations/0062) — they're flagged on Manage catalog.
         if (d.repricing && d.repricing.length) showToast(`Vendor prices saved. ${d.repricing.length} product${d.repricing.length === 1 ? " was" : "s were"} priced on the old prices — re-price ${d.repricing.length === 1 ? "it" : "them"} (flagged ⚠ on Manage catalog): ` + d.repricing.map(p => p.name).join(", ") + ".");
+        if (d.shortMessage) showToast(d.shortMessage, true);
         // …and the price analysis of the products using it (migrations/0067): any now below a target.
         if (d.belowTarget && d.belowTarget.length) setTimeout(() => belowTargetToast_(d.belowTarget, "With the new blank cost, "), d.repricing && d.repricing.length ? 2500 : 0);
         if (onSave) onSave();
@@ -30931,17 +30987,24 @@ async function renderTransfers(app){
       const use = m && m.kind === "consume";
       const ans = await confirmModal_({ title: use ? `Void this use for order ${m.orderId}?` : "Void this entry?",
         text: use ? `The transfer goes back into stock and its cost (${adminMoney_((Math.abs(m.qtyDelta) * Number(m.unitCost)))}) comes off the order line's cost of goods sold. Use this when the order was made without this transfer. The line shows up again in Inventory & COGS → Use transfers for past orders…, so it can be recorded once the transfer is here.`
-          : "It stays in history (struck through) but stops counting toward stock or cost.",
+          : "It stays in history (struck through) but stops counting toward stock or cost. Orders already made keep the cost they were made with." + (m && m.kind === "purchase" ? " To correct a sheet's cost or counts, use Open sheet instead: that re-costs them." : ""),
         reason: "required", confirmLabel: "Void", danger: true });
       if (!ans.ok) return;
       const reason = ans.reason;
-      try { const r = await hoopApi_({ action: "voidTransferMovement", movementId: Number(mid), reason });
+      try {
+        let r;
+        try { r = await hoopApi_({ action: "voidTransferMovement", movementId: Number(mid), reason }); }
+        catch (e) {
+          if (e.code !== "alreadyUsed") throw e;
+          voidRefusedNotice_(e.message); return;
+        }
+        stockCountMoved_("transfers", t.id, r.stockDelta);
         showToast(r.recosted ? `Voided — ${r.recosted} later use${r.recosted === 1 ? "" : "s"} re-costed.` : "Voided."); close(); await load(); } catch (e) { showToast("Couldn't void it: " + e.message, true); } };
     // Undo a void: the entry counts toward stock and cost again. The server refuses in a closed month, or
     // when restoring a write-off would take stock below zero.
     window.transferRestore_ = async (mid) => {
       if (!await askConfirm_("Undo this void?\n\nThe entry will count toward stock and cost again, exactly as if it had never been voided.")) return;
-      try { await hoopApi_({ action: "restoreTransferMovement", movementId: Number(mid) }); showToast("Entry restored."); close(); await load(); }
+      try { const r = await hoopApi_({ action: "restoreTransferMovement", movementId: Number(mid) }); stockCountMoved_("transfers", t.id, r.stockDelta); showToast("Entry restored."); close(); await load(); }
       catch (e) { showToast("Couldn't undo the void: " + e.message, true); } };
   };
   await load();
@@ -31220,7 +31283,7 @@ function transferSheetPreviewHtml_(p){
       <thead><tr style="text-align:left;"><th style="${td}">Item</th><th style="${td}">Count</th><th style="${td}">% of sheet</th><th style="${td}">Per item</th></tr></thead>
       <tbody>${(p.rows || []).map(r => `<tr><td style="${td}">${escapeHtml(r.name)}</td><td style="${td}">${Number(r.count)}</td><td style="${td}">${Number(r.pctOfSheet)}%</td>
         <td style="${td}white-space:nowrap;">${r.perItemBefore == null ? "new" : $(r.perItemBefore)} → <strong>${$(r.perItem)}</strong></td></tr>`).join("")}</tbody></table></div>
-    ${avg.length ? `<div style="margin-bottom:4px;">Average cost: ${avg.map(t => `${escapeHtml(t.name)} ${$(t.avgBefore)} → <strong>${$(t.avgAfter)}</strong>${t.qtyBefore !== t.qtyAfter ? ` (on hand ${Number(t.qtyBefore)} → ${Number(t.qtyAfter)})` : ""}`).join("; ")}.</div>` : ""}
+    ${avg.length ? `<div style="margin-bottom:4px;">Average cost: ${avg.map(t => `${escapeHtml(t.name)} ${$(t.avgBefore)} → <strong>${$(t.avgAfter)}</strong>${t.qtyBefore !== t.qtyAfter ? ` (on hand ${Number(t.qtyBefore)} → ${Number(t.qtyAfter)}${Number(t.qtyAfter) < 0 ? ", <strong style=\"color:#b03a2e;\">below zero: more have been used than that</strong>" : ""})` : ""}`).join("; ")}.</div>` : ""}
     ${lines.map(l => `<div>${l}</div>`).join("")}
     <div style="margin-top:4px;color:#4338ca;">Click <strong>Save changes</strong> to apply, or change anything above to preview again.</div>
   </div>`;

@@ -6290,11 +6290,11 @@ export async function getAllBlanks(db, { includeArchived = false } = {}) {
 //
 // Stock and cost are only changed where the form's user changed them. The form sends, for each size
 // it loaded, the numbers it was SHOWING (`baseQuantity`, `basePurchasePrice`). A size whose quantity
-// box still holds the shown number keeps whatever the database has NOW — an order made or a delivery
-// received while the form sat open is not overwritten — and a changed box applies the DIFFERENCE
-// (shown 10, typed 12, now 7 → 9). The same for cost: an untouched box keeps the current average
-// cost. A caller that doesn't send the shown numbers (an import, an older page) sets them outright,
-// as before.
+// box still holds the shown number keeps whatever the database has NOW, below zero too — an order made or a
+// delivery received while the form sat open is not overwritten. A changed box is a count typed against the number
+// shown, as in Count stock: refused, before anything is written, when the stock has changed since. An untouched cost
+// box keeps the current average cost. A caller that doesn't send the shown numbers (an import, an older page) sets
+// them outright, as before; a size sent with no quantity at all keeps its stock.
 // Writes the blank's colors and sizes from the form. Per size: quantity (a change is an adjustment
 // movement), the average cost (only when the caller changed it from what it showed — the form no longer
 // does), and the VENDOR price (migrations/0062; only when sent — undefined keeps it, "" clears it), each
@@ -6331,9 +6331,10 @@ async function writeBlankColors_(db, id, colors, mode, opts = {}) {
       seen.add(color + "|" + size);
       const old = oldByKey.get(color + "|" + size);
       const oldQty = old ? Number(old.quantity) || 0 : 0;
-      const typedQty = Math.max(0, Math.floor(Number(s.quantity) || 0));
-      const baseQty = old ? shown(s.baseQuantity) : null;
-      const qty = baseQty === null ? typedQty : Math.max(0, oldQty + (typedQty - Math.max(0, Math.floor(baseQty))));
+      const typedQty = Math.max(0, Math.floor(Number(s.quantity) || 0)), baseQty = old ? shown(s.baseQuantity) : null;
+      const kept = old && (s.quantity == null || (baseQty !== null && Math.floor(Number(s.quantity) || 0) === Math.floor(baseQty)));
+      if (!kept && baseQty !== null && Math.floor(baseQty) !== oldQty) throw pricingError_(`The stock of ${[color, size].filter(Boolean).join(" · ")} changed while this window was open (it's ${oldQty} now), so nothing was saved. Open the blank again and type its count again.`);
+      const qty = kept ? oldQty : typedQty;
       const typedCost = Math.max(0, toCents(s.purchasePrice));
       const baseCost = old ? shown(s.basePurchasePrice) : null;
       const oldVendor = old && old.vendorPriceCents != null ? Number(old.vendorPriceCents) : null;
@@ -6378,6 +6379,7 @@ async function writeBlankColors_(db, id, colors, mode, opts = {}) {
     throw e;
   }
   if (opts.checkOnly) return [];
+  if (opts.moved) opts.moved.push(...movements);
   if (movements.length) { const blankName = await blankName_(db, Number(id)); for (const m of movements) stmts.push(movementStmt_(db, { ...m, blankName })); }
   for (const c of priceChanges) stmts.push(vendorPriceStmt_(db, Number(id), c, now, opts.actor, opts.note || (mode === "update" ? "Blank form" : "New blank")));
   if (priceChanges.length) stmts.push(db.prepare("UPDATE blanks SET pricesCheckedAt=? WHERE id=?").bind(now, Number(id)));
@@ -7153,8 +7155,9 @@ export async function updateBlank(db, id, fields, sizes, opts = {}) {
   const hasColors = Array.isArray(fields.colors) || Array.isArray(sizes) || Array.isArray(fields.sizes);
   const colors = normalizeBlankColors_(fields, sizes);
   const legacyColor = String((fields.color != null ? fields.color : (colors[0] && colors[0].color)) || "").slice(0, 80);
-  // A save that may not change stock or cost (opts.keepStock) is checked before anything is written.
-  if (opts.keepStock && hasColors) await writeBlankColors_(db, Number(id), colors, "update", { ...opts, checkOnly: true });
+  // A save that may not change stock or cost (opts.keepStock), or a count typed against stock that has changed, is
+  // refused before anything is written.
+  if (hasColors) await writeBlankColors_(db, Number(id), colors, "update", { ...opts, checkOnly: true });
   await db.prepare(
     `UPDATE blanks SET name=?, productType=?, vendor=?, brand=?, sku=?, color=?, notes=?, updatedAt=? WHERE id=?`
   ).bind(
@@ -7265,18 +7268,55 @@ export async function setBlankArchived(db, id, archived) {
   return row ? (row.archivedAt || "") : null;
 }
 
+// Why a blank can't be deleted now, or "" if it can. Its stock history stays in the books after it's gone, and nothing
+// could take those pieces out any more: so not while a size has stock (or is below zero), is on its way from a supplier,
+// or is set aside for an order.
+export async function blankDeleteBlocker(db, id) {
+  const n = Number(id), instead = "Or archive the blank instead: it stays on file and isn't offered any more.";
+  const list = (rows) => rows.slice(0, 5).map(r => `${r.qty} × ${[r.color, r.size].filter(Boolean).join(" ") || "one size"}`).join(", ") + (rows.length > 5 ? ` and ${rows.length - 5} more` : "");
+  const [{ results: sizes }, { results: past }] = await Promise.all([
+    db.prepare("SELECT color, size, quantity AS qty FROM blank_sizes WHERE blankId = ? AND quantity <> 0 ORDER BY color, size").bind(n).all(),
+    db.prepare("SELECT color, size, SUM(qtyDelta) AS qty FROM inventory_movements WHERE blankId = ? AND voidedAt IS NULL GROUP BY color, size HAVING SUM(qtyDelta) > 0 ORDER BY color, size").bind(n).all(),
+  ]);
+  const over = sizes.filter(r => Number(r.qty) > 0), under = sizes.filter(r => Number(r.qty) < 0);
+  if (over.length) return `This blank still has stock (${list(over)}), and that stock is in your books. Write it off first (Write off…), or correct it with Count stock… if it isn't there. ${instead}`;
+  if (under.length) return `This blank's stock is below zero (${list(under)}). Set it right with Count stock… first. ${instead}`;
+  if (past.length) return `This blank's stock history still has pieces in it (${list(past)}), so your books count them. Archive the blank instead: it stays on file and isn't offered any more.`;
+  const coming = [...await restockOnOrder_(db)].filter(([k, q]) => q > 0 && Number(k.split("\u0001")[0]) === n).map(([k, qty]) => ({ color: k.split("\u0001")[1], size: k.split("\u0001")[2], qty }));
+  const { results: unsure } = await db.prepare(`SELECT poNumber FROM supplier_orders WHERE status IN ('sending', 'unknown') AND cancelledAt IS NULL AND environment <> 'test' AND createdAt >= ?
+      AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(linesJson) THEN linesJson ELSE '[]' END) l WHERE json_extract(l.value, '$.blankId') = ?)`)
+    .bind(new Date(Date.now() - RESTOCK_ON_ORDER_DAYS * 86400000).toISOString(), n).all().catch((e) => { if (/no such (table|column)/i.test(String(e && e.message))) return { results: [] }; throw e; });
+  const forOrders = (await orderedBlanks_(db, "oi.cancelDate IS NULL AND o.voidedAt IS NULL", [])).filter(x => x.blankId === n);
+  if (coming.length || unsure.length || forOrders.length) {
+    const why = forOrders.length ? `for ${[...new Set(forOrders.map(x => x.orderId))].slice(0, 5).join(", ")}` : unsure.length ? `on ${unsure.slice(0, 5).map(o => o.poNumber).join(", ")}` : list(coming);
+    return `This blank is on order (${why}). Receive it or cancel that order first. ${instead}`;
+  }
+  const held = await getBlankShortfalls(db, { blankIds: [n], all: true });
+  if (held.length) return `This blank is set aside for orders (${[...new Set(held.flatMap(h => h.orders.map(o => o.orderId)))].slice(0, 5).join(", ")}). Make or change those orders first. ${instead}`;
+  return "";
+}
+// Refused while blankDeleteBlocker says why not (an Error with .userFacing). The deletes themselves also only run while
+// no size has stock and the history adds up to none, so a receipt recorded at the same moment isn't lost.
 export async function deleteBlank(db, id) {
+  const n = Number(id);
+  if (!await db.prepare("SELECT 1 FROM blanks WHERE id = ?").bind(n).first()) return;   // already gone (a second click)
+  const why = await blankDeleteBlocker(db, n);
+  if (why) throw pricingError_(why);
+  const free = `NOT EXISTS (SELECT 1 FROM blank_sizes z WHERE z.blankId = ? AND z.quantity <> 0)
+    AND NOT EXISTS (SELECT 1 FROM inventory_movements m WHERE m.blankId = ? AND m.voidedAt IS NULL GROUP BY m.color, m.size HAVING SUM(m.qtyDelta) > 0)`;
+  const del = (sql, ...binds) => db.prepare(`${sql} AND ${free}`).bind(...binds, n, n);
   const standIn = (await hasStandInColumns_(db)) ? [
-    db.prepare("DELETE FROM blank_stand_ins WHERE blankId = ?1 OR generalBlankId = ?1").bind(Number(id)),
-    db.prepare("UPDATE order_items SET blankPickId = NULL, blankPickColor = '', blankPickSize = '' WHERE blankPickId = ?").bind(Number(id)),
+    del("DELETE FROM blank_stand_ins WHERE (blankId = ? OR generalBlankId = ?)", n, n),
+    del("UPDATE order_items SET blankPickId = NULL, blankPickColor = '', blankPickSize = '' WHERE blankPickId = ?", n),
   ] : [];
   await db.batch([
     ...standIn,
-    db.prepare("DELETE FROM product_blank_links WHERE blankId=?").bind(Number(id)),
-    db.prepare("DELETE FROM blank_sizes WHERE blankId=?").bind(Number(id)),
-    db.prepare("DELETE FROM blank_colors WHERE blankId=?").bind(Number(id)),
-    db.prepare("DELETE FROM blanks WHERE id=?").bind(Number(id)),
+    del("DELETE FROM product_blank_links WHERE blankId = ?", n),
+    del("DELETE FROM blank_sizes WHERE blankId = ?", n),
+    del("DELETE FROM blank_colors WHERE blankId = ?", n),
+    del("DELETE FROM blanks WHERE id = ?", n),
   ]);
+  if (await db.prepare("SELECT 1 FROM blanks WHERE id = ?").bind(n).first()) throw pricingError_("This blank's stock just changed, so it wasn't deleted. Reload and look at it again.");
 }
 
 // Folds several single-color (or multi-color) blanks into one (migrations/0037): separate
@@ -7316,6 +7356,12 @@ export async function mergeBlanks(db, { targetId, sourceIds }) {
         SELECT s.blankId, COALESCE(t.generalBlankId, ?1) FROM blank_stand_ins s LEFT JOIN blank_stand_ins t ON t.blankId = ?1
         WHERE s.generalBlankId = ?2 AND s.blankId <> COALESCE(t.generalBlankId, ?1)`).bind(target, src).run();
       await db.prepare("DELETE FROM blank_stand_ins WHERE blankId = ?1 OR generalBlankId = ?1").bind(src).run();
+    }
+    // So do its pieces on their way: the lines of supplier orders and of restock orders placed by hand name the blank.
+    for (const t of ["supplier_orders", "blank_restock_orders"]) {
+      await db.prepare(`UPDATE ${t} SET linesJson = (SELECT json_group_array(json(CASE WHEN json_extract(l.value, '$.blankId') = ?2 THEN json_set(l.value, '$.blankId', ?1) ELSE l.value END)) FROM json_each(${t}.linesJson) l)
+        WHERE CASE WHEN json_valid(linesJson) THEN EXISTS (SELECT 1 FROM json_each(linesJson) l WHERE json_extract(l.value, '$.blankId') = ?2) ELSE 0 END`).bind(target, src).run()
+        .catch((e) => { if (!/no such table/i.test(String(e && e.message))) throw e; });
     }
     // Reorder points (migrations/0074) move to the target's same color + size — the larger one wins.
     await db.prepare(`INSERT INTO blank_sizes (blankId, color, size, purchasePriceCents, quantity, reorderPoint)
@@ -8933,18 +8979,18 @@ async function blankScalarColor_(db, blankId) {
 // that moved the blank into finished stock. Only written when given.
 // m.requestKey (migrations/0107): the Receive form's key for this row. With one, the row is written only if no
 // movement carries that key yet (INSERT OR IGNORE on its unique index) — the caller reads whether it was.
-function movementStmt_(db, m) {
+function movementStmt_(db, m, guard = null) {   // guard ({ sql, binds }): written only while that holds
   const now = new Date().toISOString();
   const withReason = !!m.reason, key = m.requestKey ? String(m.requestKey) : null;
   return db.prepare(
     `INSERT${key ? " OR IGNORE" : ""} INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName, receiptGroup${withReason ? ", reason" : ""}${key ? ", requestKey" : ""})
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withReason ? ", ?" : ""}${key ? ", ?" : ""})`
+     ${guard ? "SELECT" : "VALUES ("} ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withReason ? ", ?" : ""}${key ? ", ?" : ""}${guard ? " WHERE " + guard.sql : ")"}`
   ).bind(Number(m.blankId), m.blankName || "", m.color || "", m.size || "", Math.trunc(m.qtyDelta),
     Math.max(0, Math.round(Number(m.unitCostCents) || 0)), m.kind, m.orderId || null, m.itemId || null,
     String(m.vendor || "").slice(0, 100), String(m.vendorRef || "").slice(0, 100), String(m.note || "").slice(0, 300),
     m.occurredAt || now, now, m.vendorChargedTax ? 1 : 0, m.accountId ? Number(m.accountId) : null, m.paidPersonally ? 1 : 0,
     String(m.receiptKey || "").slice(0, 300), String(m.receiptName || "").slice(0, 200), m.receiptGroup ? String(m.receiptGroup).slice(0, 64) : null,
-    ...(withReason ? [String(m.reason).slice(0, 20)] : []), ...(key ? [key] : []));
+    ...(withReason ? [String(m.reason).slice(0, 20)] : []), ...(key ? [key] : []), ...(guard ? guard.binds : []));
 }
 
 async function insertMovement_(db, m) {
@@ -9058,11 +9104,13 @@ export async function writeOffBlanks(db, { blankId, color, size, qty, note, occu
   if (q <= 0) return;
   const clr = color == null ? await blankScalarColor_(db, blankId) : String(color);
   const cur = await db.prepare("SELECT purchasePriceCents FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(Number(blankId), clr, size).first();
-  await db.batch([
+  const res = await db.batch([   // written only while there are that many: two write-offs at once, or a double click
     movementStmt_(db, { blankId, blankName: await blankName_(db, blankId), color: clr, size, qtyDelta: -q, unitCostCents: cur ? cur.purchasePriceCents : 0,
-      kind: "writeoff", note: note || "Write-off", occurredAt, reason: WRITEOFF_REASONS.includes(reason) ? reason : "other" }),
-    db.prepare("UPDATE blank_sizes SET quantity = quantity - ? WHERE blankId=? AND color=? AND size=?").bind(q, Number(blankId), clr, size),
+      kind: "writeoff", note: note || "Write-off", occurredAt, reason: WRITEOFF_REASONS.includes(reason) ? reason : "other" },
+      { sql: "(SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?) >= ?", binds: [Number(blankId), clr, size, q] }),
+    db.prepare("UPDATE blank_sizes SET quantity = quantity - ? WHERE blankId=? AND color=? AND size=? AND changes() > 0").bind(q, Number(blankId), clr, size),
   ]);
+  if (!tookRow_(res[0])) throw pricingError_("There aren't that many on hand in that size any more, so nothing was written off. Reload and try again.");
 }
 
 // Count stock → Correct count (blanks): sets one blank / color / size to what was counted, as one
@@ -9251,18 +9299,21 @@ async function itemPiecesStmts_(db, item, fromQty, toQty, at, lk = null) {
     const blankId = Number(link.blankId), color = link.blankColor || "", size = link.blankSize || "";
     const avgSql = "COALESCE((SELECT purchasePriceCents FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?), 0)";
     const now = new Date().toISOString(), when = at || now;
+    // Blanks already out for this line (Use blanks for past orders, before it was marked made) aren't taken again: what
+    // it takes in all is never more than its pieces. Read before the movement below is written, so that goes last.
+    const take = `MAX(0, MIN(${pieces}, ${Math.max(1, Number(item.qty) || 1)} + (SELECT COALESCE(SUM(u.qtyDelta), 0) FROM inventory_movements u WHERE u.orderId = ? AND u.itemId = ? AND u.kind = 'consume' AND u.voidedAt IS NULL)))`, tb = [item.orderId, id];
     stmts.push(db.prepare(
-      `INSERT INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName)
-       SELECT ?, ?, ?, ?, ?, MAX(0, ${avgSql}), 'consume', ?, ?, '', '', ?, ?, ?, 0, NULL, 0, '', '' WHERE ${stillAt}`
-    ).bind(blankId, await looked_(lk, "pieceBlank\u0001" + blankId, () => blankName_(db, blankId)), color, size, -pieces, blankId, color, size, item.orderId, id,
-      ("Used for order " + item.orderId).slice(0, 300), when, now, id, fromQty));
-    stmts.push(db.prepare(
-      `UPDATE order_items SET cogsCents = (CASE WHEN cogsSource='consumed' THEN COALESCE(cogsCents,0) ELSE 0 END) + ? * MAX(0, ${avgSql}),
+      `UPDATE order_items SET cogsCents = (CASE WHEN cogsSource='consumed' THEN COALESCE(cogsCents,0) ELSE 0 END) + ${take} * MAX(0, ${avgSql}),
          cogsSource = 'consumed'
        WHERE id = ? AND cancelDate IS NULL AND COALESCE(manufacturedQty,0) = ?`
-    ).bind(pieces, blankId, color, size, id, fromQty));
-    stmts.push(db.prepare(`UPDATE blank_sizes SET quantity = quantity - ? WHERE blankId = ? AND color = ? AND size = ? AND ${stillAt}`)
-      .bind(pieces, blankId, color, size, id, fromQty));
+    ).bind(...tb, blankId, color, size, id, fromQty));
+    stmts.push(db.prepare(`UPDATE blank_sizes SET quantity = quantity - ${take} WHERE blankId = ? AND color = ? AND size = ? AND ${stillAt}`)
+      .bind(...tb, blankId, color, size, id, fromQty));
+    stmts.push(db.prepare(
+      `INSERT INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName)
+       SELECT ?, ?, ?, ?, -${take}, MAX(0, ${avgSql}), 'consume', ?, ?, '', '', ?, ?, ?, 0, NULL, 0, '', '' WHERE ${stillAt} AND ${take} > 0`
+    ).bind(blankId, await looked_(lk, "pieceBlank\u0001" + blankId, () => blankName_(db, blankId)), color, size, ...tb, blankId, color, size, item.orderId, id,
+      ("Used for order " + item.orderId).slice(0, 300), when, now, id, fromQty, ...tb));
   }
   // The line's LAST piece also uses its transfers (migrations/0036): one application per garment of each transfer its
   // saved options name, at the transfer's average cost, added to the line's cost — in this same batch and on the same
@@ -10027,6 +10078,12 @@ export async function getRunReportByDesign(db, { from, to, before = null } = {})
 // was made and priced at the weighted-average cost the blank had THEN, by replaying the movement
 // history in date order — so backdated receipts count. The plan is computed the same way for the
 // preview and for the apply, so what you approve is what gets written.
+// Whether a made line's blanks never came out of stock: it has no cost, or an estimate — or it has a cost, but only its
+// transfers' (which may be $0): a cost on a line doesn't mean its blanks were taken.
+const BLANKS_NOT_TAKEN_SQL_ = (i) => `(${i}.cogsCents IS NULL OR ${i}.cogsSource = 'estimate' OR (EXISTS (SELECT 1 FROM transfer_movements bt WHERE bt.itemId = ${i}.id AND bt.kind = 'consume' AND bt.voidedAt IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM inventory_movements bm WHERE bm.orderId = ${i}.orderId AND bm.itemId = ${i}.id AND bm.kind = 'consume' AND bm.voidedAt IS NULL)))`;
+// What a line's cost of goods has in it for its transfers.
+const TRANSFERS_COST_SQL_ = (i) => `(SELECT COALESCE(SUM(-tm.qtyDelta * tm.unitCostCents), 0) FROM transfer_movements tm WHERE tm.itemId = ${i}.id AND tm.kind = 'consume' AND tm.voidedAt IS NULL)`;
 export async function planBlankCatchUp(db) {
   const fs = await fromStockLine_(db);   // a line filled from finished stock used no blank of its own (0060)
   const og = await ownGarmentSql_(db), lb = await lineBlankSql_(db);   // nor did one on the customer's own garment (0121)
@@ -10034,7 +10091,7 @@ export async function planBlankCatchUp(db) {
   // config.garmentColor, else '' for a classic product.
   const ITEM_COLOR_SQL = "(CASE WHEN i.configJson LIKE '{%' THEN COALESCE(json_extract(i.configJson,'$.garmentColor'),'') ELSE '' END)";
   const { results: cands } = await db.prepare(
-    `SELECT i.id AS itemId, i.orderId, i.orgId, i.name, i.size, i.qty, i.cogsCents, i.cogsSource,
+    `SELECT i.id AS itemId, i.orderId, i.orgId, i.name, i.size, i.qty, i.cogsCents, i.cogsSource, ${TRANSFERS_COST_SQL_("i")} AS transfersCents,
             ${lb.id("i", "l")} AS blankId, ${lb.color("i", "l")} AS blankColor, ${lb.size("i", "l")} AS blankSize, o.customerName,
             COALESCE(o.manufacturedAt, o.shippedAt, o.deliveredAt) AS useDate
      FROM order_items i
@@ -10043,7 +10100,7 @@ export async function planBlankCatchUp(db) {
             AND l.productColor = ${ITEM_COLOR_SQL} AND l.productSize = i.size
      WHERE ${lb.id("i", "l")} IS NOT NULL AND i.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0
        AND COALESCE(o.manufacturedAt, o.shippedAt, o.deliveredAt) IS NOT NULL
-       AND (i.cogsCents IS NULL OR i.cogsSource = 'estimate') AND NOT ${fs("i")} AND NOT ${og.own("i")}
+       AND ${BLANKS_NOT_TAKEN_SQL_("i")} AND NOT ${fs("i")} AND NOT ${og.own("i")}
      ORDER BY useDate, i.id`).all();
   if (!cands.length) return { lines: [], totalUnits: 0, totalCents: 0, replacedEstimateCents: 0, shortLines: 0 };
   // Only the history that can move these lines' costs: the movements of their blank / color / size (on
@@ -10087,7 +10144,7 @@ export async function planBlankCatchUp(db) {
       lines.push({ itemId: Number(c.itemId), orderId: c.orderId, orgId: c.orgId, customerName: c.customerName, name: c.name, size: c.size || "", qty: q,
         blankId: Number(c.blankId), blankColor: c.blankColor || "", blankSize: c.blankSize || "", blankName: blankNames.get(Number(c.blankId)) || "", useDate: c.useDate,
         unitCostCents: unit, costCents: unit * q, costNote,
-        shortBy: Math.max(0, Math.min(q, q - Math.max(0, before))), oldCostCents: c.cogsCents == null ? null : Number(c.cogsCents), oldSource: c.cogsSource || "" });
+        shortBy: Math.max(0, Math.min(q, q - Math.max(0, before))), oldCostCents: c.cogsCents == null || (c.cogsSource !== "estimate" && Number(c.cogsCents) <= Number(c.transfersCents)) ? null : Math.max(0, Number(c.cogsCents) - Number(c.transfersCents)), oldSource: c.cogsSource || "" });
     }
   }
   lines.sort((a, b) => a.useDate < b.useDate ? -1 : a.useDate > b.useDate ? 1 : a.itemId - b.itemId);
@@ -10105,20 +10162,20 @@ export async function applyBlankCatchUp(db, itemIds) {
   const plan = await planBlankCatchUp(db);
   const chosen = plan.lines.filter(l => want.has(l.itemId));
   const applied = [];
-  const stillDue = "EXISTS (SELECT 1 FROM order_items WHERE id = ? AND (cogsCents IS NULL OR cogsSource = 'estimate'))";
   for (const l of chosen) {
     const now = new Date().toISOString();
     const r = await db.batch([
+      // First: claims the line (it no longer qualifies once the use below is written); the rest runs only if it did. Its cost
+      // is these blanks' and its transfers': an estimate stood for the blanks and is replaced.
+      db.prepare(`UPDATE order_items AS i SET cogsCents = ? + ${TRANSFERS_COST_SQL_("i")}, cogsSource = 'consumed' WHERE i.id = ? AND ${BLANKS_NOT_TAKEN_SQL_("i")}`).bind(l.costCents, l.itemId),
       db.prepare(
         `INSERT INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName)
-         SELECT ?, ?, ?, ?, ?, ?, 'consume', ?, ?, '', '', ?, ?, ?, 0, NULL, 0, '', '' WHERE ${stillDue}`
+         SELECT ?, ?, ?, ?, ?, ?, 'consume', ?, ?, '', '', ?, ?, ?, 0, NULL, 0, '', '' WHERE changes() > 0`
       ).bind(Number(l.blankId), l.blankName || await blankName_(db, l.blankId), l.blankColor || "", l.blankSize || "", -Math.trunc(l.qty), Math.max(0, Math.round(Number(l.unitCostCents) || 0)),
-        l.orderId, l.itemId, ("Used for order " + l.orderId + " (catch-up)").slice(0, 300), l.useDate || now, now, l.itemId),
-      db.prepare(`UPDATE blank_sizes SET quantity = quantity - ? WHERE blankId=? AND color=? AND size=? AND ${stillDue}`).bind(l.qty, l.blankId, l.blankColor || "", l.blankSize, l.itemId),
-      // Last: claims the line (it no longer qualifies once this has run).
-      db.prepare("UPDATE order_items SET cogsCents = ?, cogsSource = 'consumed' WHERE id = ? AND (cogsCents IS NULL OR cogsSource = 'estimate')").bind(l.costCents, l.itemId),
+        l.orderId, l.itemId, ("Used for order " + l.orderId + " (catch-up)").slice(0, 300), l.useDate || now, now),
+      db.prepare("UPDATE blank_sizes SET quantity = quantity - ? WHERE blankId=? AND color=? AND size=? AND changes() > 0").bind(l.qty, l.blankId, l.blankColor || "", l.blankSize),
     ]);
-    if (Number(r && r[2] && r[2].meta && r[2].meta.changes) > 0) applied.push(l);
+    if (tookRow_(r[0])) applied.push(l);
   }
   return { applied, totalUnits: applied.reduce((t, l) => t + l.qty, 0), totalCents: applied.reduce((t, l) => t + l.costCents, 0) };
 }
@@ -10287,6 +10344,7 @@ export async function applyTransferCatchUp(db, plan) {
   const r = stmts.length ? await db.batch(stmts) : [];
   const done = plan.lines.filter((l, i) => Number(r[claims[i]] && r[claims[i]].meta && r[claims[i]].meta.changes) > 0);
   return { applied: done.length, totalUnits: done.reduce((a, l) => a + l.uses.reduce((b, u) => b + u.qty, 0), 0), totalCents: done.reduce((a, l) => a + l.costCents, 0),
+    unitsBy: done.flatMap(l => l.uses).reduce((a, u) => { a[u.transferId] = (a[u.transferId] || 0) + u.qty; return a; }, {}),
     recostLines: plan.recostLines, recostCents: plan.recostCents };
 }
 
@@ -10354,6 +10412,12 @@ export async function recomputeBlankAverageCosts(db, blankId) {
   return changed;
 }
 
+// One blank + color + size's entries that aren't voided.
+async function blankLiveMovements_(db, blankId, color, size) {
+  return (await db.prepare("SELECT id, qtyDelta, unitCostCents, kind, reason, itemId, orderId, occurredAt FROM inventory_movements WHERE blankId=? AND color=? AND size=? AND voidedAt IS NULL")
+    .bind(Number(blankId), String(color || ""), size).all()).results;
+}
+
 export async function getInventoryMovementById(db, id) {
   const r = await db.prepare("SELECT * FROM inventory_movements WHERE id=?").bind(Number(id)).first();
   if (!r) return null;
@@ -10369,13 +10433,66 @@ export async function getInventoryMovementById(db, id) {
 // editing that order instead. Recomputes the blank+size's stock/average cost from what's
 // left. Returns the movement (pre-void) for the caller to audit, or null if not found/
 // already voided/wrong kind.
+//
+// Voiding stock that came IN and has been used since would leave less than none: refused (an Error with .userFacing and
+// .code "alreadyUsed"), naming the pieces and the orders, and saying what to do first (usedVoidRefusal_).
+// Only the size's stock and average cost follow: orders already made keep the cost they were made with.
+// One batch: the void is guarded on the size's entries being as read, and the rest follows only from it; when they
+// changed in between it is worked out again. The row returned also has stockDelta (what stock changed by).
 export async function voidInventoryMovement(db, id, reason) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await db.prepare("SELECT * FROM inventory_movements WHERE id=?").bind(Number(id)).first();
+    if (!row || row.voidedAt || !["purchase", "adjust", "writeoff"].includes(row.kind)) return null;
+    const plan = await blankVoidPlan_(db, row);
+    if (plan.refused) throw plan.refused;
+    const g = blankHistoryGuard_(row, plan.live);
+    const res = await db.batch([
+      db.prepare(`UPDATE inventory_movements SET voidedAt=?, voidReason=? WHERE id=? AND voidedAt IS NULL AND ${g.sql}`).bind(new Date().toISOString(), String(reason || "").slice(0, 300), Number(id), ...g.binds),
+      blankSizeFollows_(db, row, plan.left),
+    ]);
+    if (tookRow_(res[0])) return { ...row, stockDelta: -Number(row.qtyDelta) };
+  }
+  throw pricingError_("This blank's stock changed at the same moment. Try again.");
+}
+// { refused (an Error to answer with, or null), live: the size's entries now, left: after it }.
+async function blankVoidPlan_(db, row) {
+  const live = await blankLiveMovements_(db, row.blankId, row.color, row.size), left = live.filter(m => Number(m.id) !== Number(row.id));
+  const gone = !await db.prepare("SELECT 1 FROM blanks WHERE id=?").bind(Number(row.blankId)).first();
+  return { live, left, refused: gone && Number(row.qtyDelta) < 0 ? pricingError_(BLANK_GONE_) : usedVoidRefusal_(row, live, [row.blankName, row.color, row.size].filter(Boolean).join(" · "), gone) };
+}
+// Why it can't be voided, asked before anything is written (the audit entry goes first): an Error, or null.
+export async function inventoryVoidRefusal(db, id) {
   const row = await db.prepare("SELECT * FROM inventory_movements WHERE id=?").bind(Number(id)).first();
-  if (!row || row.voidedAt || !["purchase", "adjust", "writeoff"].includes(row.kind)) return null;
-  await db.prepare("UPDATE inventory_movements SET voidedAt=?, voidReason=? WHERE id=? AND voidedAt IS NULL")
-    .bind(new Date().toISOString(), String(reason || "").slice(0, 300), Number(id)).run();
-  await recomputeBlankSizeFromHistory_(db, row.blankId, row.color || "", row.size);
-  return row;
+  return row ? (await blankVoidPlan_(db, row)).refused : null;
+}
+
+// An entry of a deleted blank or transfer: nothing goes back to stock for it, where no one could take it out again.
+const BLANK_GONE_ = "This blank has been deleted, so nothing can go back into its stock.";
+// Why voiding `row` isn't done, from its item's live entries: an Error to throw, or null. What it brought in is still
+// counted until it's voided, so a count that lets the void through is what's on the shelf plus this entry's pieces.
+function usedVoidRefusal_(row, live, name, gone = false) {
+  const delta = Number(row.qtyDelta), after = live.reduce((t, m) => t + Number(m.qtyDelta), 0) - delta;
+  if (delta <= 0 || after >= 0) return null;
+  const qty = Math.min(delta, -after), uses = live.filter(m => m.kind === "consume" && m.orderId).sort((a, b) => (String(a.occurredAt) < String(b.occurredAt) ? 1 : -1));
+  const orders = [...new Set(uses.map(m => m.orderId))];
+  const e = pricingError_(`${qty} of the ${delta} ${name || "pieces"} in this entry ${qty === 1 ? "has" : "have"} already been used${orders.length ? ` (last for ${orders.slice(0, 5).join(", ")})` : ""}, so ${gone ? `it can't be voided: ${GONE_USED_}` : `voiding it would leave ${after} in stock. ${voidSteps_(delta)}`}`);
+  return Object.assign(e, { code: "alreadyUsed", used: { qty, of: delta, name, orders: orders.slice(0, 20) } });
+}
+// The blank or transfer has been deleted since, so no receipt or count can be entered for it any more.
+const GONE_USED_ = "what it was for has been deleted since, so no other receipt or count can be entered for it. The entry stays in your books as it is. If it was wrong, tell your accountant by how much, to correct the purchases on the tax return.";
+// What to do about it, in order (blanks, transfers and supplies).
+const voidSteps_ = (n, count = "Count stock") => `Do this in order: 1. If the right receipt isn't entered yet, enter it, then try again. 2. If that isn't enough, count what's on the shelf, add the ${n} from this entry (${n === 1 ? "it's" : "they're"} still counted until you void it), and enter that total in ${count}. 3. Void this entry.`;
+// A guard ({ sql, binds }) that a blank + color + size's live entries are still those read.
+function blankHistoryGuard_(row, live) {
+  return { sql: "(SELECT COUNT(*) || ':' || COALESCE(SUM(m.id), 0) FROM inventory_movements m WHERE m.blankId=? AND m.color=? AND m.size=? AND m.voidedAt IS NULL) = ?",
+    binds: [Number(row.blankId), row.color || "", row.size, live.length + ":" + live.reduce((t, m) => t + Number(m.id), 0)] };
+}
+// The size's count and average cost from these entries, written only when the statement before it in the batch did something.
+function blankSizeFollows_(db, row, entries) {
+  const { qty, avg } = replayTransferCosts(entries);
+  return db.prepare(`INSERT INTO blank_sizes (blankId, color, size, purchasePriceCents, quantity) SELECT id, ?, ?, ?, ? FROM blanks WHERE id = ? AND changes() > 0
+    ON CONFLICT(blankId, color, size) DO UPDATE SET purchasePriceCents = excluded.purchasePriceCents, quantity = excluded.quantity`)
+    .bind(row.color || "", row.size, avg, qty, Number(row.blankId));
 }
 
 // Why a voided entry can't be restored right now, or "" if it can. Only purchase/adjust/writeoff rows
@@ -10386,6 +10503,7 @@ export async function getInventoryRestoreBlocker(db, row) {
   if (!row) return "Entry not found";
   if (!row.voidedAt) return "That entry isn't voided";
   if (!["purchase", "adjust", "writeoff"].includes(row.kind)) return "This entry was generated automatically (from an order) and was never voidable.";
+  if (!await db.prepare("SELECT 1 FROM blanks WHERE id=?").bind(Number(row.blankId)).first()) return BLANK_GONE_;
   const delta = Number(row.qtyDelta);
   if (delta < 0) {
     const cur = await db.prepare("SELECT quantity FROM blank_sizes WHERE blankId=? AND color=? AND size=?")
@@ -10402,14 +10520,21 @@ export async function getInventoryRestoreBlocker(db, row) {
 // blank+size is recomputed from the full history (a movement in the middle changes every average
 // cost after it, so this is the same recompute a void does). Returns the entry (as it was while
 // voided) for the caller to audit, or null if it can't be restored (see getInventoryRestoreBlocker).
+// Orders already made keep their cost. In one batch, guarded like the void.
 export async function restoreInventoryMovement(db, id) {
-  const row = await db.prepare("SELECT * FROM inventory_movements WHERE id=?").bind(Number(id)).first();
-  if (await getInventoryRestoreBlocker(db, row)) return null;
-  const r = await db.prepare("UPDATE inventory_movements SET voidedAt=NULL, voidReason='' WHERE id=? AND voidedAt IS NOT NULL")
-    .bind(Number(id)).run();
-  if (!((r.meta && r.meta.changes) > 0)) return null; // someone else restored it first
-  await recomputeBlankSizeFromHistory_(db, row.blankId, row.color || "", row.size);
-  return row;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await db.prepare("SELECT * FROM inventory_movements WHERE id=?").bind(Number(id)).first();
+    if (!row || row.voidedAt === null) return null;   // someone else restored it first
+    const live = await blankLiveMovements_(db, row.blankId, row.color, row.size);   // before the blocker reads the stock on hand
+    if (await getInventoryRestoreBlocker(db, row)) return null;
+    const g = blankHistoryGuard_(row, live), left = [...live, row];
+    const res = await db.batch([
+      db.prepare(`UPDATE inventory_movements SET voidedAt=NULL, voidReason='' WHERE id=? AND voidedAt IS NOT NULL AND ${g.sql}`).bind(Number(id), ...g.binds),
+      blankSizeFollows_(db, row, left),
+    ]);
+    if (tookRow_(res[0])) return { ...row, stockDelta: Number(row.qtyDelta) };
+  }
+  throw pricingError_("This blank's stock changed at the same moment. Try again.");
 }
 
 // Inventory on hand and its value at the END of a given moment (ISO), from
@@ -10639,7 +10764,23 @@ export async function deleteTransfer(db, id) {
   if (qrOrg && Number(qrOrg.n) > 0) throw new Error("A shop uses this transfer as its reorder QR code — change that first (Manage catalog → the shop → Edit).");
   const qrProd = await db.prepare("SELECT COUNT(*) n FROM products WHERE reorderQr=?").bind("t" + Number(id)).first().catch(() => null);
   if (qrProd && Number(qrProd.n) > 0) throw new Error("A product uses this transfer as its reorder QR code — change that on the product first.");
-  await db.prepare("DELETE FROM transfers WHERE id=?").bind(Number(id)).run();
+  // Its stock history stays in the books after it's gone, and nothing could take those pieces out any more: the same
+  // rule as a blank (blankDeleteBlocker). Transfers have no archive; one that isn't Visible stays on file.
+  const n = Number(id), hide = "Or keep it on file and untick Visible under Edit.";
+  const cur = await db.prepare(`SELECT quantity, (SELECT COALESCE(SUM(qtyDelta), 0) FROM transfer_movements WHERE transferId = transfers.id AND voidedAt IS NULL) AS inHistory FROM transfers WHERE id = ?`).bind(n).first();
+  if (!cur) return;   // already gone (a second click)
+  const qty = Number(cur.quantity) || 0;
+  if (qty > 0) throw new Error(`This transfer still has stock (${qty} on hand), and that stock is in your books. Write it off first (Write off), or correct it with Count stock… if it isn't there. ${hide}`);
+  if (qty < 0) throw new Error(`This transfer's stock is below zero (${qty}). Set it right with Count stock… first. ${hide}`);
+  if (Number(cur.inHistory) > 0) throw new Error(`This transfer's stock history still has ${Number(cur.inHistory)} in it, so your books count them. Keep it on file and untick Visible under Edit instead.`);
+  const { results: open } = await db.prepare(`SELECT oi.orderId, oi.configJson${(await hasFromStockColumn_(db)) ? ", oi.fromStock" : ""} FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
+    WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
+      AND COALESCE(oi.manufacturedQty, 0) < oi.qty AND oi.configJson LIKE '%"transferId"%'`).all();
+  const need = [...new Set(open.filter(l => lineTransferIds_(l).includes(n)).map(l => l.orderId))];
+  if (need.length) throw new Error(`This transfer is needed for orders still to make (${need.slice(0, 5).join(", ")}${need.length > 5 ? ` and ${need.length - 5} more` : ""}). Make or change those orders first. ${hide}`);
+  const done = await db.prepare(`DELETE FROM transfers WHERE id = ? AND quantity = 0
+    AND (SELECT COALESCE(SUM(qtyDelta), 0) FROM transfer_movements WHERE transferId = ? AND voidedAt IS NULL) <= 0`).bind(n, n).run();
+  if (!tookRow_(done)) throw new Error("This transfer's stock just changed, so it wasn't deleted. Reload and look at it again.");
 }
 
 async function transferName_(db, id) {
@@ -10781,12 +10922,16 @@ export function replayTransferCosts(movements, closedMonths = new Set(), tz = ""
 export async function writeOffTransfers(db, { transferId, qty, note, occurredAt }) {
   const q = Math.floor(Number(qty) || 0);
   if (q <= 0) return;
-  const cur = await db.prepare("SELECT purchasePriceCents FROM transfers WHERE id=?").bind(Number(transferId)).first();
-  await db.batch([
+  const cur = await db.prepare("SELECT quantity, purchasePriceCents FROM transfers WHERE id=?").bind(Number(transferId)).first();
+  if (!cur) throw pricingError_("That transfer isn't on file.");
+  const few = (n) => pricingError_(`There ${n === 1 ? "is" : "are"} ${n > 0 ? "only " + n : "none"} on hand. If more were lost than that, count the transfer with Count stock… instead.`);
+  if (q > Number(cur.quantity)) throw few(Number(cur.quantity));
+  const res = await db.batch([
     transferMovementStmt_(db, { transferId, transferName: await transferName_(db, transferId), qtyDelta: -q, unitCostCents: cur ? cur.purchasePriceCents : 0,
-      kind: "writeoff", note: note || "Write-off", occurredAt }),
-    db.prepare("UPDATE transfers SET quantity = quantity - ?, updatedAt=? WHERE id=?").bind(q, new Date().toISOString(), Number(transferId)),
+      kind: "writeoff", note: note || "Write-off", occurredAt }, { sql: "(SELECT quantity FROM transfers WHERE id = ?) >= ?", binds: [Number(transferId), q] }),
+    db.prepare("UPDATE transfers SET quantity = quantity - ?, updatedAt=? WHERE id=? AND changes() > 0").bind(q, new Date().toISOString(), Number(transferId)),
   ]);
+  if (!tookRow_(res[0])) throw pricingError_("The stock changed at the same moment, so nothing was written off. Reload and try again.");
 }
 
 // Count stock → Correct count (transfers): the same as setBlankCount — one `adjust` movement for the
@@ -10873,12 +11018,14 @@ export function transferMovementVoidable(row) {
 // One batch: every statement runs only while the transfer's history is as it was read and the entry is still live,
 // and the void itself runs last, so its result says whether the rest happened. A use, sheet or void that landed in
 // between makes it write nothing and throw "Stock changed…" (an Error with .userFacing).
+// Stock that came in and has been used since: refused, as for a blank (voidInventoryMovement).
 export async function voidTransferMovement(db, id, reason) {
   const row = await db.prepare("SELECT * FROM transfer_movements WHERE id=?").bind(Number(id)).first();
   if (!row || row.voidedAt || !transferMovementVoidable(row)) return null;
   const now = new Date().toISOString(), tid = Number(row.transferId), mine = { sql: "m.id = ?", binds: [Number(id)] };
   const keys = await readTransferHistoryKeys_(db, [tid], mine);   // first: a change after it only makes the write refuse
-  const live = await transferLiveMovements_(db, tid, mine);
+  const live = await transferLiveMovements_(db, tid, mine), refused = await transferVoidRefusal_(db, row, [...live, row]);
+  if (refused) throw refused;
   const consume = row.kind === "consume", closed = new Set(), tz = await termsZone_(db);
   if (consume) for (const m of new Set(live.filter(m => Number(m.qtyDelta) < 0).map(m => monthOf(m.occurredAt, tz)))) if (await isMonthClosed(db, m)) closed.add(m);
   const r = replayTransferCosts(live, closed, tz);
@@ -10898,8 +11045,18 @@ export async function voidTransferMovement(db, id, reason) {
     .bind(now, String(reason || "").slice(0, 300), Number(id), ...h.binds));
   const res = await db.batch(stmts);
   if (!tookRow_(res.at(-1))) return transferWriteRefused_(db, id, true);
-  return consume ? { ...row, recosted: r.changes.length } : row;
+  return { ...row, stockDelta: -Number(row.qtyDelta), ...(consume ? { recosted: r.changes.length } : {}) };
 }
+// As blankVoidPlan_ and inventoryVoidRefusal, for a transfer.
+async function transferVoidRefusal_(db, row, live) {
+  const gone = !await db.prepare("SELECT 1 FROM transfers WHERE id=?").bind(Number(row.transferId)).first();
+  return gone && Number(row.qtyDelta) < 0 ? pricingError_(TRANSFER_GONE_) : usedVoidRefusal_(row, live, row.transferName || "", gone);
+}
+export async function transferVoidRefusal(db, id) {
+  const row = await db.prepare("SELECT * FROM transfer_movements WHERE id=?").bind(Number(id)).first();
+  return row ? transferVoidRefusal_(db, row, await transferLiveMovements_(db, row.transferId, { sql: "0", binds: [] })) : null;
+}
+const TRANSFER_GONE_ = "This transfer has been deleted, so nothing can go back into its stock.";
 
 export async function getTransferMovementById(db, id) {
   const r = await db.prepare("SELECT * FROM transfer_movements WHERE id=?").bind(Number(id)).first();
@@ -10923,6 +11080,7 @@ export async function getTransferRestoreBlocker(db, row) {
   if (row.kind === "consume" && row.itemId && row.reason !== "finished") return "An order's use can't be restored here. To record it again, use Inventory & COGS → Use transfers for past orders…";
   if (!["purchase", "adjust", "writeoff"].includes(row.kind)) return "This entry was generated automatically (from an order) and was never voidable.";
   // Replaced by a corrected sheet (editTransferSheet): restoring it would count the sheet twice.
+  if (!await db.prepare("SELECT 1 FROM transfers WHERE id=?").bind(Number(row.transferId)).first()) return TRANSFER_GONE_;
   if (row.kind === "purchase" && row.voidReason === "Sheet edited") return "This entry was replaced when its sheet was edited — restoring it would count the sheet twice. Open the sheet and edit it instead.";
   const delta = Number(row.qtyDelta);
   if (delta < 0) {
@@ -10953,7 +11111,7 @@ export async function restoreTransferMovement(db, id) {
     db.prepare(`UPDATE transfer_movements SET voidedAt = NULL, voidReason = '' WHERE id = ? AND voidedAt IS NOT NULL AND ${h.sql}`).bind(Number(id), ...h.binds),
   ]);
   if (!tookRow_(res.at(-1))) return transferWriteRefused_(db, id, false);
-  return row;
+  return { ...row, stockDelta: Number(row.qtyDelta) };
 }
 
 // Transfer inventory on hand + value at the end of a moment, and COGS by month — same shape as the
@@ -11150,7 +11308,7 @@ export async function getTransferCogs(db, dateFrom, dateTo, { basis } = {}) {
   const { results: mv } = await db.prepare(
     `SELECT month, kind, reason, SUM(outCents) AS outCents, SUM(inCents) AS inCents FROM (
        SELECT substr(t.occurredAt, 1, 16) AS month, t.kind, t.reason, -t.qtyDelta * t.unitCostCents AS outCents, t.qtyDelta * t.unitCostCents AS inCents
-       FROM transfer_movements t WHERE t.occurredAt >= ? AND t.occurredAt <= ? AND t.kind IN ('consume', 'purchase', 'writeoff') AND t.voidedAt IS NULL
+       FROM transfer_movements t WHERE t.occurredAt >= ? AND t.occurredAt <= ? AND t.kind IN ('consume', 'purchase', 'writeoff', 'adjust') AND t.voidedAt IS NULL
          AND NOT ${orderLinked_("t", ["consume"])}
        UNION ALL
        SELECT substr(${sale}, 1, 16), t.kind, t.reason, -t.qtyDelta * t.unitCostCents, t.qtyDelta * t.unitCostCents
@@ -11159,7 +11317,7 @@ export async function getTransferCogs(db, dateFrom, dateTo, { basis } = {}) {
      ) GROUP BY month, kind, reason`
   ).bind(dateFrom, dateTo, dateFrom, dateTo).all();
   const months = {};
-  const at = (m) => (months[m] = months[m] || { month: m, cogs: 0, purchases: 0, writeoffs: 0, toFinished: 0 });
+  const at = (m) => (months[m] = months[m] || { month: m, cogs: 0, purchases: 0, writeoffs: 0, toFinished: 0, corrections: 0 });
   for (const r of mv) {
     const m = at(monthOf(r.month, tz));
     // Used making finished stock (migrations/0081): moved into that piece's cost, counted when it's sold.
@@ -11167,9 +11325,10 @@ export async function getTransferCogs(db, dateFrom, dateTo, { basis } = {}) {
     else if (r.kind === "consume") m.cogs += Number(r.outCents);
     if (r.kind === "purchase") m.purchases += Number(r.inCents);
     if (r.kind === "writeoff") m.writeoffs += Number(r.outCents);
+    if (r.kind === "adjust") m.corrections += Number(r.inCents);
   }
   return Object.values(months).sort((a, b) => a.month.localeCompare(b.month))
-    .map(m => ({ month: m.month, cogs: fromCents(m.cogs), purchases: fromCents(m.purchases), writeoffs: fromCents(m.writeoffs), toFinished: fromCents(m.toFinished) }));
+    .map(m => ({ month: m.month, cogs: fromCents(m.cogs), purchases: fromCents(m.purchases), writeoffs: fromCents(m.writeoffs), toFinished: fromCents(m.toFinished), corrections: fromCents(m.corrections) }));
 }
 
 // ---- Graphics / selectable options catalog + tier prices (migrations/0036) ----
@@ -12296,7 +12455,7 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0 
   const linkAt = new Map(links.map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
   const blankAt = new Map(blanks.map(b => [Number(b.id), b]));
   const sizeAt = new Map(sizes.map(s => [[s.blankId, s.color || "", s.size || ""].join("\u0001"), s]));
-  const rows = new Map(), unlinked = [];
+  const rows = new Map(), unlinked = [], heldBy = new Map();
   let onOrderPieces = 0, unpaidPieces = 0, unpaidOrders = new Set();
   for (const ln of lines) {
     const left = (Number(ln.qty) || 0) - (Number(ln.made) || 0);
@@ -12324,9 +12483,12 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0 
         vendorConnectionId: blank.vendorConnectionId != null ? Number(blank.vendorConnectionId) : null, orders: [], items: [] };
       rows.set(key, row);
     }
-    if (state === "received") row.reserved += left;
+    if (state === "received") { row.reserved += left; holdFor_(heldBy, key, ln, left); }
     else { row.needed += left; if (!row.orders.includes(ln.orderId)) row.orders.push(ln.orderId); row.items.push(Number(ln.id)); (row.itemQtys = row.itemQtys || []).push(left); (row.productKeys = row.productKeys || new Set()).add(ln.orgId + "|" + ln.productId); }
   }
+  // Sizes with fewer on hand than are set aside, and the orders that hold them (as getBlankShortfalls, from what is read here).
+  const shortfalls = [...rows].map(([key, r]) => ({ blankId: r.blankId, blank: r.blank, color: r.color, size: r.size, onHand: r.onHand, setAside: r.reserved,
+    short: Math.max(0, r.reserved - Math.max(0, r.onHand)), orders: heldBy.get(key) || [] })).filter(r => r.short > 0);
   // Reorder points (migrations/0074): a size below its "keep at least N" is listed even with no order waiting on it.
   // `restockOnOrder` is restock already ordered and not yet in (restockOnOrder_). The screen works out the restock to
   // add (blanksToOrderRow_ — it depends on "use stock on hand first"); a row is sent when it could need some.
@@ -12374,7 +12536,7 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0 
   }
   const suppliers = [...bySupplier].map(([vendor, list]) => ({ vendor, rows: list }))
     .sort((a, b) => (a.vendor === "") - (b.vendor === "") || a.vendor.localeCompare(b.vendor));
-  return { suppliers, unlinked, onOrderPieces, unpaidPieces, unpaidOrders: unpaidOrders.size, includeUnpaid: !!includeUnpaid, generatedAt: new Date().toISOString() };
+  return { suppliers, unlinked, shortfalls, onOrderPieces, unpaidPieces, unpaidOrders: unpaidOrders.size, includeUnpaid: !!includeUnpaid, generatedAt: new Date().toISOString() };
 }
 
 // For a general blank's color + size: the blanks standing in for it (migrations/0134) with pieces of that size free —
@@ -12728,13 +12890,14 @@ export async function cancelRestockOrder(db, id) {
 // promised: Blanks to order's `reserved`, the stock coverage below and the Blanks screen all use this.
 // `blankIds`: only those blanks are wanted (the shop page's stock), so only lines of products linked to one of them,
 // and only those links, are read — every shop's lines still count, since a blank is shared stock.
-export async function getBlankReservations(db, { blankIds } = {}) {
+// `orders` (a Map, optional) is filled with who holds them: the same keys → [{ orderId, orgId, customerName, qty }].
+export async function getBlankReservations(db, { blankIds, orders } = {}) {
   const ids = Array.isArray(blankIds) ? new Set(blankIds.map(Number)) : null, only = ids ? JSON.stringify([...ids]) : null;
   if (only === "[]") return {};
   const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
   const [{ results: lines }, { results: links }] = await Promise.all([
     db.prepare(
-      `SELECT oi.orgId, oi.productId, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson, ${lb.cols("oi")}
+      `SELECT oi.orderId, o.customerName, oi.orgId, oi.productId, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson, ${lb.cols("oi")}
        FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
        WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
          AND COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NOT NULL AND ${BLANKS_HELD_SQL_("oi", "o")} AND NOT ${nb("oi")}${only ? `
@@ -12751,8 +12914,29 @@ export async function getBlankReservations(db, { blankIds } = {}) {
     if (!link || (ids && !ids.has(Number(link.blankId)))) continue;
     const key = [link.blankId, link.blankColor || "", link.blankSize || ""].join("|");
     out[key] = (out[key] || 0) + left;
+    if (orders) holdFor_(orders, key, ln, left);
   }
   return out;
+}
+// One more order line holding `qty` pieces of `key`; an order with several lines is listed once.
+function holdFor_(orders, key, ln, qty) {
+  const list = orders.get(key) || orders.set(key, []).get(key), o = list.find(x => x.orderId === ln.orderId);
+  if (o) o.qty += qty; else list.push({ orderId: ln.orderId, orgId: ln.orgId, customerName: ln.customerName || "", qty });
+}
+// Sizes with fewer pieces on hand than are set aside for orders: [{ blankId, blank, color, size, onHand, setAside, short,
+// orders }], orders as getBlankReservations lists them. The set-asides themselves are never changed here. `blankIds`:
+// only those blanks. `keys` ("<blankId>|<color>|<size>"): only those sizes. `all`: every size set aside, short or not.
+export async function getBlankShortfalls(db, { blankIds, keys, all = false } = {}) {
+  const orders = new Map(), held = await getBlankReservations(db, { blankIds, orders });
+  const at = Object.keys(held).filter(k => !keys || keys.includes(k));
+  if (!at.length) return [];
+  const ids = JSON.stringify([...new Set(at.map(k => Number(k.split("|")[0])))]);
+  const { results } = await db.prepare(`SELECT b.id, b.name, z.color, z.size, z.quantity FROM blanks b LEFT JOIN blank_sizes z ON z.blankId = b.id WHERE b.id IN (SELECT value FROM json_each(?))`).bind(ids).all();
+  const names = new Map(results.map(r => [Number(r.id), r.name || ""])), qty = new Map(results.map(r => [[r.id, r.color || "", r.size || ""].join("|"), Number(r.quantity) || 0]));
+  return at.map(k => {
+    const [id, color, ...size] = k.split("|"), onHand = qty.get(k) || 0;
+    return { blankId: Number(id), blank: names.get(Number(id)) || "", color, size: size.join("|"), onHand, setAside: held[k], short: Math.max(0, held[k] - Math.max(0, onHand)), orders: orders.get(k) || [] };
+  }).filter(r => all || r.short > 0);
 }
 
 // ---- Blanks from stock -----------------------------------------------------------------
@@ -19527,6 +19711,11 @@ export async function editTransferSheet(db, seedId, x, { preview = false, newRec
     moneyChanged, stockBefore: fromCents(sheet.stockCents), stockAfter: fromCents(stockCents),
     writeoffBefore: fromCents(oldWo), writeoffAfter: fromCents(woCents), personalBefore: fromCents(oldPe), personalAfter: fromCents(peCents),
   };
+  // Fewer than were used already: refused, preview or save, as a void is (voidSteps_).
+  for (const t of transfers) if (t.qtyAfter < 0 && t.qtyAfter < t.qtyBefore) {
+    const off = t.qtyBefore - t.qtyAfter;
+    throw sheetError_(`This would leave ${t.qtyAfter} of ${t.name || "a transfer"} in stock: more of them have been used than that. Do this in order: 1. If they came from another sheet that isn't entered yet, receive that one, then try again. 2. If that isn't enough, count what's on the shelf, add the ${off} this change takes off, and enter that total in Count stock. 3. Make this change.`);
+  }
   if (preview) return summary;
 
   const now = new Date().toISOString();
@@ -20783,7 +20972,9 @@ export async function makeForStock(db, { orgId, productId, size, qty, occurredAt
 // Stock window → Correct count: sets the on-hand count to what was counted, as an `adjust` movement for
 // the difference (an increase at the current average cost, or the linked blank's when there's none yet).
 // Refused below what's set aside for orders, and if the count changed since it was read.
-export async function setFinishedCount(db, { orgId, productId, size, quantity, note, at = null, color, picks, variant }) {
+// `onHand` is what the Stock window showed when the count was typed: refused when it has changed since (an older page that
+// doesn't send it is taken at its word).
+export async function setFinishedCount(db, { orgId, productId, size, quantity, onHand: shown = null, note, at = null, color, picks, variant }) {
   const want = Math.floor(Number(quantity));
   if (!Number.isFinite(want) || want < 0) throw pricingError_("Enter a count of 0 or more.");
   const p = await stockProduct_(db, orgId, productId);
@@ -20792,6 +20983,7 @@ export async function setFinishedCount(db, { orgId, productId, size, quantity, n
   const combo = await stockVariantFor_(db, orgId, p, sz, { color, picks, variant }), v = combo.key;
   const cur = await db.prepare("SELECT quantity, avgCostCents FROM ready_to_ship WHERE orgId=? AND productId=? AND size=? AND variant=?").bind(orgId, productId, sz, v).first();
   const onHand = cur ? Number(cur.quantity) || 0 : 0, avg = cur ? Number(cur.avgCostCents) || 0 : 0;
+  if (shown != null && Number(shown) !== onHand) throw pricingError_(`The stock changed while you were counting (it's ${onHand} now). Count it again.`);
   const held = ((await finishedSetAside_(db, orgId))[heldKey_(orgId, productId, sz, v)] || {}).n || 0;
   if (want < held) throw pricingError_(`${held} ${held === 1 ? "is" : "are"} set aside for orders — the count can't go below that.`);
   const delta = want - onHand;
@@ -20854,6 +21046,12 @@ export async function voidFinishedGoodsMovement(db, id, reason) {
   const after = (cur ? Number(cur.quantity) : 0) - Number(row.qtyDelta);
   if (after < 0) throw pricingError_(`Voiding this would leave ${after} on hand — some of these pieces have already been sold. Use Correct count instead.`);
   if (after < held) throw pricingError_(`Voiding this would leave ${after} on hand, but ${held} ${held === 1 ? "is" : "are"} set aside for orders.`);
+  if (row.kind === "make") {   // what they were made from goes back to stock, so it has to be on file still
+    const gone = await db.prepare(`SELECT (SELECT COUNT(*) FROM inventory_movements m WHERE m.id = ? AND m.voidedAt IS NULL AND NOT EXISTS (SELECT 1 FROM blanks b WHERE b.id = m.blankId))
+      + (SELECT COUNT(*) FROM transfer_movements m WHERE m.finishedMovementId = ? AND m.voidedAt IS NULL AND NOT EXISTS (SELECT 1 FROM transfers t WHERE t.id = m.transferId)) AS n`)
+      .bind(Number(row.blankMovementId) || 0, Number(row.id)).first();
+    if (gone && Number(gone.n)) throw pricingError_("A blank or transfer these were made from has been deleted, so it can't go back to stock. Use Correct count instead.");
+  }
   const now = new Date().toISOString(), why = String(reason || "").slice(0, 300);
   const r = await db.prepare("UPDATE finished_goods_movements SET voidedAt=?, voidReason=? WHERE id=? AND voidedAt IS NULL").bind(now, why, Number(id)).run();
   if (!((r.meta && r.meta.changes) > 0)) throw pricingError_("That entry was just voided.");
@@ -20940,38 +21138,41 @@ export async function getFinishedGoodsValuations(db, asOfList) {
 }
 
 // A pulled from-stock line taken back (its line cancelled, or its order voided, before it shipped):
-// its pieces return to finished stock at the cost they left with, and the line's cost is cleared.
-// Guarded: the line's cost is the claim (cleared last), so it happens once. itemIds null = every line of those orders.
+// its pieces return to finished stock at the cost they left with (which may be none), and the line's cost is cleared.
+// What it pulled is what its movements say: "sell" less "return", never whether it has a cost — pieces entered with no
+// cost are pieces all the same. That count is the claim: every statement stands on it, and the "return" that brings it
+// to 0 runs last, so it happens once. itemIds null = every line of those orders.
 async function returnFinishedStock_(db, orderIds, itemIds, at = null) {
   if (!(await hasFromStockColumn_(db))) return 0;
+  const out = "(SELECT COALESCE(SUM(-f.qtyDelta), 0) FROM finished_goods_movements f WHERE f.orderId = oi.orderId AND f.itemId = oi.id AND f.kind IN ('sell', 'return') AND f.voidedAt IS NULL)";
   const { results: lines } = await db.prepare(
-    `SELECT oi.id, oi.orderId, oi.orgId, oi.productId, oi.size, oi.stockVariant, oi.manufacturedQty, oi.cogsCents, p.pricingMode, p.name
+    `SELECT * FROM (SELECT oi.id, oi.orderId, oi.orgId, oi.productId, oi.size, oi.stockVariant, oi.cogsCents, p.pricingMode, p.name, ${out} AS pieces
      FROM order_items oi JOIN orders o ON o.orderId = oi.orderId LEFT JOIN products p ON p.orgId = oi.orgId AND p.productId = oi.productId
      WHERE oi.orderId IN (SELECT value FROM json_each(?)) AND COALESCE(o.shippedAt, '') = '' AND COALESCE(o.deliveredAt, '') = ''
-       AND oi.fromStock = 1 AND COALESCE(oi.manufacturedQty, 0) > 0 AND COALESCE(oi.cogsCents, 0) > 0 ${itemIds ? "AND oi.id IN (SELECT value FROM json_each(?))" : ""} ORDER BY oi.id`
+       AND oi.fromStock = 1 AND COALESCE(oi.manufacturedQty, 0) > 0 ${itemIds ? "AND oi.id IN (SELECT value FROM json_each(?))" : ""}) WHERE pieces > 0 ORDER BY id`
   ).bind(JSON.stringify(orderIds), ...(itemIds ? [JSON.stringify(itemIds.map(Number))] : [])).all();
-  // Every line's statements stand on that line's own cost still being there, so they can all go in one batch.
+  // Every line's statements stand on that line's own pieces still being out, so they can all go in one batch.
   const stmts = [];
   for (const l of lines) {
-    const pieces = Number(l.manufacturedQty), cents = Number(l.cogsCents), unit = Math.round(cents / pieces);
+    const pieces = Number(l.pieces), unit = Math.max(0, Math.round((Number(l.cogsCents) || 0) / pieces));
     const sz = stockSize_(l.pricingMode, l.size), v = l.stockVariant || "", now = new Date().toISOString(), when = at || now;
-    const G = "(SELECT COALESCE(cogsCents, 0) FROM order_items WHERE id = ?) = ?", gb = [Number(l.id), cents];
+    const G = `(SELECT ${out} FROM order_items oi WHERE oi.id = ?) = ?`, gb = [Number(l.id), pieces];
     stmts.push(
-      db.prepare(`INSERT INTO finished_goods_movements (orgId, productId, productName, color, size, variant, variantLabel, qtyDelta, unitCostCents, kind, orderId, itemId, note, occurredAt, createdAt)
-        SELECT ?, ?, ?, '', ?, ?, COALESCE((SELECT variantLabel FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), ''), ?, ?, 'return', ?, ?, ?, ?, ? WHERE ${G}`)
-        .bind(l.orgId, l.productId, l.name || l.productId, sz, v, l.orgId, l.productId, sz, v, pieces, unit, l.orderId, Number(l.id), ("Put back from order " + l.orderId).slice(0, 300), when, now, ...gb),
       db.prepare(`INSERT INTO ready_to_ship (orgId, productId, size, variant, quantity, updatedAt, avgCostCents) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${G}
         ON CONFLICT(orgId, productId, size, variant) DO UPDATE SET
           avgCostCents = CAST(ROUND((MAX(ready_to_ship.quantity, 0) * ready_to_ship.avgCostCents + excluded.quantity * excluded.avgCostCents) * 1.0
                                     / (MAX(ready_to_ship.quantity, 0) + excluded.quantity)) AS INTEGER),
           quantity = ready_to_ship.quantity + excluded.quantity, updatedAt = excluded.updatedAt`)
         .bind(l.orgId, l.productId, sz, v, pieces, now, unit, ...gb),
-      db.prepare("UPDATE order_items SET cogsCents = 0 WHERE id = ? AND COALESCE(cogsCents, 0) = ?").bind(Number(l.id), cents),
+      db.prepare(`UPDATE order_items SET cogsCents = 0 WHERE id = ? AND ${G}`).bind(Number(l.id), ...gb),
+      db.prepare(`INSERT INTO finished_goods_movements (orgId, productId, productName, color, size, variant, variantLabel, qtyDelta, unitCostCents, kind, orderId, itemId, note, occurredAt, createdAt)
+        SELECT ?, ?, ?, '', ?, ?, COALESCE((SELECT variantLabel FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), ''), ?, ?, 'return', ?, ?, ?, ?, ? WHERE ${G}`)
+        .bind(l.orgId, l.productId, l.name || l.productId, sz, v, l.orgId, l.productId, sz, v, pieces, unit, l.orderId, Number(l.id), ("Put back from order " + l.orderId).slice(0, 300), when, now, ...gb),
     );
   }
   if (!stmts.length) return 0;
   const res = await db.batch(stmts);
-  return lines.reduce((n, l, i) => n + (tookRow_(res[i * 3 + 2]) ? Number(l.manufacturedQty) : 0), 0);
+  return lines.reduce((n, l, i) => n + (tookRow_(res[i * 3 + 2]) ? Number(l.pieces) : 0), 0);
 }
 
 export async function updateOrderPlacedAt(db, orderId, placedAt) {
@@ -23565,18 +23766,21 @@ export async function receiveSupply(db, { supplyId, qty, totalCostCents = 0, not
   return { supply: await supplyById_(db, id) };
 }
 // A stock count: the supply now has `counted` (0 up); the movement is the difference.
-export async function countSupply(db, { supplyId, counted, note = "", by = "", at = null } = {}) {
+// `onHand`: the stock the count was typed against (the window showed it) — refused when it has changed since.
+export async function countSupply(db, { supplyId, counted, onHand = null, note = "", by = "", at = null } = {}) {
   const ch = await supplyChange_(db, { supplyId, note, by, at });
   if (ch.error) return ch;
   const c = counted == null || counted === "" ? NaN : supplyQty_(counted);
   if (!Number.isFinite(c) || c < 0 || c > SUPPLY_QTY_MAX_) return { error: "Say how many you counted (0 or more)." };
-  const id = ch.supply.id;
-  await db.batch([
-    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) SELECT id, 'count', ROUND(? - quantity, 4), avgCostCents, ?, ?, ? FROM supplies WHERE id = ?")
-      .bind(c, ch.note, ch.at, ch.by, id),
-    db.prepare("UPDATE supplies SET quantity = ? WHERE id = ?").bind(c, id),
+  const id = ch.supply.id, shown = onHand == null || onHand === "" ? null : Number(onHand);
+  const res = await db.batch([
+    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) SELECT id, 'count', ROUND(? - quantity, 4), avgCostCents, ?, ?, ? FROM supplies WHERE id = ? AND (? IS NULL OR ROUND(quantity, 4) = ROUND(?, 4))")
+      .bind(c, ch.note, ch.at, ch.by, id, shown, shown),
+    db.prepare("UPDATE supplies SET quantity = ? WHERE id = ? AND changes() > 0").bind(c, id),
   ]);
-  return { supply: await supplyById_(db, id) };
+  const supply = await supplyById_(db, id);
+  if (!tookRow_(res[0])) return { error: `The stock changed while you were counting${supply ? ` (it's ${supply.quantity} now)` : ""}. Count it again.` };
+  return { supply };
 }
 // A correction by hand: qty ± (not 0), with a note saying why.
 export async function adjustSupply(db, { supplyId, qty, note = "", by = "", at = null } = {}) {
@@ -23585,12 +23789,15 @@ export async function adjustSupply(db, { supplyId, qty, note = "", by = "", at =
   const q = qty == null || qty === "" ? NaN : supplyQty_(qty);
   if (!Number.isFinite(q) || q === 0 || Math.abs(q) > SUPPLY_QTY_MAX_) return { error: "Say how many to add (+) or take off (−)." };
   const id = ch.supply.id;
-  await db.batch([
-    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) SELECT id, 'adjust', ?, avgCostCents, ?, ?, ? FROM supplies WHERE id = ?")
-      .bind(q, ch.note, ch.at, ch.by, id),
-    db.prepare("UPDATE supplies SET quantity = ROUND(quantity + ?, 4) WHERE id = ?").bind(q, id),
+  // Taking off more than there is isn't a correction: what is there is a count.
+  const res = await db.batch([
+    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) SELECT id, 'adjust', ?, avgCostCents, ?, ?, ? FROM supplies WHERE id = ? AND (? > 0 OR ROUND(quantity + ?, 4) >= 0)")
+      .bind(q, ch.note, ch.at, ch.by, id, q, q),
+    db.prepare("UPDATE supplies SET quantity = ROUND(quantity + ?, 4) WHERE id = ? AND changes() > 0").bind(q, id),
   ]);
-  return { supply: await supplyById_(db, id) };
+  const supply = await supplyById_(db, id);
+  if (!tookRow_(res[0])) return { error: `There ${supply && supply.quantity > 0 ? `is only ${supply.quantity}` : "is none"} in stock, so ${-q} can't come off. Use Count and enter what is really there.` };
+  return { supply };
 }
 // The history, newest first: one supply's, or an order's (what its pieces used). `before` = the id the last page
 // ended on. → { movements, next } (next: the id to pass as `before`, or null at the end).
@@ -23611,22 +23818,28 @@ export async function listSupplyMovements(db, { supplyId = null, orderId = null,
 }
 // Undo one movement: its quantity comes back off (or back on) the supply. A purchase's cost also leaves the average
 // while some stock remains. Once only: a second void finds it voided and changes nothing.
+// Voiding what came in and has been used since would leave less than none: refused with { error, code: "alreadyUsed" },
+// saying what to do first, as for a blank. The stock is checked again in the write itself.
 export async function voidSupplyMovement(db, id, by = "") {
   const m = await db.prepare("SELECT id, supplyId, kind, qty, unitCostCents, voidedAt FROM supply_movements WHERE id = ?").bind(Number(id)).first();
   if (!m) return { error: "That movement isn't on file." };
   if (m.voidedAt) return { error: "That movement is already voided." };
   const q = Number(m.qty) || 0, unit = Number(m.unitCostCents) || 0, who = supplyText_(by, 200);
-  const live = "EXISTS (SELECT 1 FROM supply_movements WHERE id = ? AND voidedAt IS NULL)";
+  const live = `EXISTS (SELECT 1 FROM supply_movements WHERE id = ? AND voidedAt IS NULL)${q > 0 ? " AND ROUND(quantity - ?, 4) >= 0" : ""}`, lb = [Number(m.id), ...(q > 0 ? [q] : [])];
   const res = await db.batch([
     m.kind === "purchase"
       ? db.prepare(`UPDATE supplies SET avgCostCents = CASE WHEN quantity - ? > 0 THEN MAX(0, CAST(ROUND((quantity * avgCostCents - ? * ?) / (quantity - ?)) AS INTEGER)) ELSE avgCostCents END,
-          quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${live}`).bind(q, q, unit, q, q, Number(m.supplyId), Number(m.id))
-      : db.prepare(`UPDATE supplies SET quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${live}`).bind(q, Number(m.supplyId), Number(m.id)),
-    db.prepare("UPDATE supply_movements SET voidedAt = ?, note = substr(note || ?, 1, 400) WHERE id = ? AND voidedAt IS NULL")
+          quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${live}`).bind(q, q, unit, q, q, Number(m.supplyId), ...lb)
+      : db.prepare(`UPDATE supplies SET quantity = ROUND(quantity - ?, 4) WHERE id = ? AND ${live}`).bind(q, Number(m.supplyId), ...lb),
+    db.prepare("UPDATE supply_movements SET voidedAt = ?, note = substr(note || ?, 1, 400) WHERE id = ? AND voidedAt IS NULL AND changes() > 0")
       .bind(new Date().toISOString(), who ? (" (voided by " + who + ")") : "", Number(m.id)),
   ]);
-  if (!tookRow_(res[1])) return { error: "That movement is already voided." };
-  return { ok: true, supply: await supplyById_(db, m.supplyId) };
+  const s = await supplyById_(db, m.supplyId);
+  if (tookRow_(res[1])) return { ok: true, supply: s };
+  const after = s ? supplyQty_(Number(s.quantity) - q) : 0;
+  if (q <= 0 || after >= 0) return { error: "That movement is already voided." };
+  const { results: uses } = await db.prepare("SELECT orderId FROM supply_movements WHERE supplyId = ? AND kind = 'consume' AND voidedAt IS NULL AND orderId IS NOT NULL GROUP BY orderId ORDER BY MAX(id) DESC LIMIT 5").bind(Number(m.supplyId)).all();
+  return { code: "alreadyUsed", error: `Some of the ${q}${s.unit ? " " + s.unit : ""} of ${s.name} in this entry has been used${uses.length ? ` (last for ${uses.map(u => u.orderId).join(", ")})` : ""}, so voiding it would leave ${after} in stock. ${voidSteps_(q, "Count")}` };
 }
 // The usage rules, with each supply's name and unit.
 export async function listSupplyUsage(db) {

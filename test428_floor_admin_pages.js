@@ -645,7 +645,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   for (const bad of ["-1", "abc", ""]) { mq("#supMQty").value = bad; ok(`counted “${bad}”: “What you counted is 0 or more.”`, (await moveSave()) === "What you counted is 0 or more."); }
   mq("#supMQty").value = "8"; mq("#supMNote").value = "Shelf count";
   reset(); await moveSave();
-  ok("counted 8: “Count saved.”, 8 in stock", same(of("countSupply"), [{ action: "countSupply", supplyId: supId("Cut-away <backing>"), note: "Shelf count", counted: 8 }]) && lastToast().m === "Count saved." && supCells("Cut-away <backing>")[2] === "8 yard");
+  ok("counted 8: “Count saved.”, 8 in stock", same(of("countSupply"), [{ action: "countSupply", supplyId: supId("Cut-away <backing>"), note: "Shelf count", counted: 8, onHand: 10 }]) && lastToast().m === "Count saved." && supCells("Cut-away <backing>")[2] === "8 yard");
   // Adjust.
   await openMove("Cut-away <backing>", "adjust");
   ok("Adjust: in stock now, add or take away with a minus, the note asks why", modalTitle() === "Adjust — Cut-away <backing>" && /Add with a plain number, take away with a minus/.test(text(modal())) && /Note \(why\)/.test(text(modal())) && mq("#supMNote").placeholder === "e.g. Damaged roll");
@@ -655,7 +655,11 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   mq("#supMNote").value = "Damaged roll";
   reset(); await moveSave();
   ok("adjusted −3: “Adjusted.”, 5 left, low again", /Low/.test(supCells("Cut-away <backing>")[0]) && same(of("adjustSupply"), [{ action: "adjustSupply", supplyId: supId("Cut-away <backing>"), note: "Damaged roll", qty: -3 }]) && lastToast().m === "Adjusted." && supCells("Cut-away <backing>")[2] === "5 yard");
-  await openMove("Bobbins", "adjust"); mq("#supMQty").value = "-2.5"; mq("#supMNote").value = "Lost"; await moveSave();
+  await openMove("Bobbins", "adjust"); mq("#supMQty").value = "-2.5"; mq("#supMNote").value = "Lost";
+  ok("taking away more than there is is refused, pointing to Count", /is none in stock.*Use Count/.test(await moveSave()));
+  closeModals();
+  d1._raw.exec("UPDATE supplies SET quantity = -2.5 WHERE name = 'Bobbins'");   // used by orders before it was received
+  await openSup();
   ok("stock below zero shows with a real minus and in red: “−2.5 each”", supCells("Bobbins")[2] === "−2.5 each" && supRow("Bobbins").querySelector("td:nth-child(3)").classList.contains("sr-negn"));
   ok("…and counts as nothing in the stock value ($21.25 = 5 × $4.25)", totals()[2] === "$21.25 Stock value At average cost");
   scripted = [{ action: "adjustSupply", status: 400, body: { status: "error", message: "No <way>" } }];
@@ -687,6 +691,12 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   scripted = [{ action: "voidSupplyMovement", empty: true }];
   histRows()[1].querySelector("[data-sup-void]").click(); await answer(true); await idle();
   ok("…with no message: “Couldn't void it: unknown error”", lastToast().m === "Couldn't void it: unknown error");
+  const usedUp = { action: "voidSupplyMovement", status: 400, body: { status: "error", code: "alreadyUsed", message: "Some of it is used." } };
+  scripted = [usedUp]; reset();
+  histRows()[1].querySelector("[data-sup-void]").click(); await answer(true); await idle();
+  ok("one that has been used says it isn't voided and why, in a window that stays, and sends nothing more", q(".void-refused").textContent === "Some of it is used." && of("voidSupplyMovement").length === 1 && !histRows()[1].querySelector("[data-sup-void]").disabled);
+  q("#voidRefusedOk").click();
+  ok("…OK closes it", !q(".void-refused"));
   closeModals();
   const mv = (n, extra) => Object.assign({ id: n, supplyId: 1, kind: "consume", qty: -0.5, unitCostCents: 0, orderId: "CLUB-" + n, note: "", at: "2026-12-01T18:00:00.000Z", by: "" }, extra || {});
   scripted = [{ action: "listSupplyMovements", body: { status: "ok", movements: [mv(90, { kind: "odd" })], next: 77 } }, ];

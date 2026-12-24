@@ -279,6 +279,9 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   console.log("the Audit Log has readable labels for void and restore:", /"inventory\.movement_restored":\s+"Stock entry restored/.test(adminSrc) && /"inventory\.movement_voided":\s+"Stock entry voided"/.test(adminSrc));
 
   console.log("\n=== Deleting a blank keeps its cost history ===");
+  // A blank with stock can't be deleted (test626): what's on the shelf is written off first.
+  for (const z of d1.q("SELECT color, size, quantity q FROM blank_sizes WHERE blankId = 1 AND quantity > 0")) await lib.writeOffBlanks(d1, { blankId: 1, color: z.color, size: z.size, qty: z.q, note: "Sold off", reason: "other" });
+  d1._raw.exec("UPDATE orders SET voidedAt = '2026-10-01T00:00:00Z' WHERE voidedAt IS NULL");   // nor one an open order holds
   await lib.deleteBlank(d1, 1);
   const hist = await lib.getBlankMovements(d1, 1);
   console.log("movements survive the delete (for past valuations):", hist.length >= 6);

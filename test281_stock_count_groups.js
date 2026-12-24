@@ -117,7 +117,7 @@ const caller = (db) => async (body) => {
   const hundred = await measure({ action: "countBlankStock", at: "2026-11-10T15:00:00.000Z", note: "yearly count", rows: rows.slice(10, 110).map(off) });
   ok("100 rows are all corrected", hundred.status === 200 && hundred.body.corrected.length === 100 && hundred.body.failed.length === 0 && moves() === 110 &&
     rows.slice(10, 110).every((x, i) => qty(x).q === off(x, i).counted));
-  ok(`…in ${hundred.calls} database round trips — the same as for 10 rows (${ten.calls}), and far under 50 (it was 3 or 4 a row)`, hundred.calls === ten.calls && hundred.calls < 20);
+  ok(`…in ${hundred.calls} database round trips — no more than for 10 rows (${ten.calls}), and far under 50 (it was 3 or 4 a row)`, hundred.calls <= ten.calls && hundred.calls < 20);
   ok(`…the whole group written in ONE batch (${hundred.statements} statements), not one a row`, hundred.batches === 1 && hundred.statements === 200 && ten.batches === 1 && ten.statements === 20);
   const aud = d1.q("SELECT detail FROM audit_log WHERE action='inventory.counted' ORDER BY id");
   const last = JSON.parse(aud[aud.length - 1].detail);

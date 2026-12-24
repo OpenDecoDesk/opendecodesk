@@ -141,7 +141,7 @@ import {
   getSetupWizard, saveSetupWizard, buildSetupWizard, setupWizardInUse_, setupWizardFresh_,
   planDiscardShopChanges, discardShopChanges, applyProductPrices, priceRuleFor_, priceRuleMinCents_,
   getBrandRules, setBrandRules, DEFAULT_BRAND_RULES, brandRuleFor_, listBrandApprovals, addBrandApproval, revokeBrandApproval, getBrandApproval,
-  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, dropIfAlsoSending, blanksNoLongerNeeded, setSupplierOrderLines, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
+  nextSupplierPoNumber, insertSupplierOrder, claimSupplierOrderRetry, setSupplierOrderResult, dropIfAlsoSending, blanksNoLongerNeeded, setSupplierOrderLines, getSupplierOrder, listSupplierOrders, markItemsBlankOrdered, cancelSupplierOrder, getInventoryValuation, getInventoryValuations, getCogsReport, planBlankCatchUp, applyBlankCatchUp, planTransferCatchUp, applyTransferCatchUp, voidInventoryMovement, inventoryVoidRefusal, transferVoidRefusal, getBlankShortfalls, getInventoryMovementById, restoreInventoryMovement, getInventoryRestoreBlocker, removeBlankColorImages, analyzePricing, planProductPreview, getPricingSettingsView, pricingBelowTargetForBlanks, setPricingSettings, getShopRate, computeShopRate, setShopRate,
   voidOrder, workCleared, countStaleUnpaidOrders, listStaleUnpaidIds, bulkVoidRefusal, voidStaleUnpaidOrders, getOpenCheckoutSessions, EXPIRE_SESSION_CALLS, STALE_UNPAID_DAYS, voidPayment, giftCardVoidRefusal, getClosedPeriods, isMonthClosed, closePeriod, reopenPeriod, monthOf,
   orderMonth, itemOrderMonth, itemOrderMonths, paymentMonth, movementMonth, getCashReport, businessRange_, termsZone_, getAccountantExport, getTaxPacketExtras,
   bumpCatalogVersion, listStockPurchases,
@@ -1442,6 +1442,18 @@ export async function onRequestPost(context) {
   if (before && res && res.ok && typeof context.waitUntil === "function") context.waitUntil(refreshCachedLists_(env.DB, before).catch((e) => console.error("list cache refresh failed:", e)));
   return res;
 }
+// What a change just left short: the changed sizes ({ blankId, color, size }) with fewer on hand than are set aside for
+// orders, and a line to show. The set-asides stay as they are; Blanks to order lists every one (getBlanksToOrder).
+// The change is done by now, so a failure here is only logged.
+async function blanksShortNote_(db, rows) {
+  try {
+    const short = rows.length ? await getBlankShortfalls(db, { blankIds: [...new Set(rows.map(r => Number(r.blankId)))], keys: rows.map(r => [r.blankId, r.color || "", r.size || ""].join("|")) }) : [];
+    if (!short.length) return {};
+    const one = (r) => `${[r.blank, r.color, r.size].filter(Boolean).join(" · ")}: ${r.onHand} on hand, ${r.setAside} set aside for ${r.orders.slice(0, 5).map(o => o.orderId).join(", ")}${r.orders.length > 5 ? ` and ${r.orders.length - 5} more` : ""}`;
+    return { short: short.map(r => ({ ...r, orders: r.orders.map(({ orderId, orgId, qty }) => ({ orderId, orgId, qty })) })),   // no customer names: a stock role may not see orders
+      shortMessage: `Not enough left for orders whose blanks are set aside. ${short.slice(0, 5).map(one).join("; ")}${short.length > 5 ? `; and ${short.length - 5} more` : ""}. Blanks to order lists them.` };
+  } catch (e) { console.error("sizes short of what's set aside:", e); return {}; }
+}
 
 // `listBefore`: the list versions taken before a change (onRequestPost), so a change's answer can send only the blanks
 // that moved (withList_).
@@ -2062,7 +2074,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (e && (e.userFacing || (msg && !/SQLITE|D1_|constraint|syntax|undefined|not a function|Cannot read/i.test(msg)))) return { reply: jsonResponse({ status: "error", message: msg }, /not found/i.test(msg) ? 404 : 400) };
       throw e;
     }
-    if (value && typeof value === "object" && !Array.isArray(value) && typeof value.error === "string") return { reply: jsonResponse({ status: "error", message: value.error }, value.status || 400) };
+    if (value && typeof value === "object" && !Array.isArray(value) && typeof value.error === "string") return { reply: jsonResponse({ status: "error", message: value.error, ...(value.code ? { code: value.code } : {}) }, value.status || 400) };
     return { value };
   };
   // A db.js call of phase 7 (Net 30, garments): its answer `{ value }`, or `{ reply }` — the refusal to send. db.js refuses
@@ -3567,7 +3579,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (e && e.userFacing) return { reply: jsonResponse({ status: "error", message: e.message }, 400) };
       throw e;
     }
-    if (value && value.error) return { reply: jsonResponse({ status: "error", message: value.error }, value.status || 400) };
+    if (value && value.error) return { reply: jsonResponse({ status: "error", message: value.error, ...(value.code ? { code: value.code } : {}) }, value.status || 400) };
     return { value };
   };
   const p8NoCosts_ = () => jsonResponse({ status: "error", code: "forbidden", message: "You can't see costs." }, 403);
@@ -8695,15 +8707,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Stock on hand and average cost are Full's (Count stock, Write off, Recompute): with Edit, a save that would
       // change them is refused (db.js writeBlankColors_ keepStock).
       let priceChanges;
-      try { priceChanges = await updateBlank(env.DB, id, body, Array.isArray(body.sizes) ? body.sizes : null, { actor: adminActor(request), keepStock: !can_("inventory.blanks", "full") }); }
-      catch (e) { if (e && e.code === "forbidden") return forbidden_(e.message); throw e; }
+      const how = { actor: adminActor(request), keepStock: !can_("inventory.blanks", "full"), moved: [] };   // moved: the sizes whose stock this changed
+      try { priceChanges = await updateBlank(env.DB, id, body, Array.isArray(body.sizes) ? body.sizes : null, how); }
+      catch (e) { if (e && e.code === "forbidden") return forbidden_(e.message); if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       if (before && !!Number(before.forTesting) !== !!body.forTesting) audit({ orgId: null, orderId: null, action: "inventory.blank_testing_changed", detail: { blankId: id, forTesting: !!body.forTesting } });
       if (priceChanges.length) audit({ orgId: null, orderId: null, action: "inventory.vendor_prices_changed", detail: { blankId: id, changes: vendorPriceAudit_(priceChanges) } });
       // Products priced on the old vendor prices — the form offers to open them.
       const repricing = priceChanges.length ? (await getProductPriceChanges(env.DB).catch(() => [])).filter(p => p.changes.some(c => c.blankId === id)) : [];
       // A new vendor price or MAP (migrations/0070): the products using this blank now below a target or its MAP.
       const belowTarget = await belowForBlanks_([id]);
-      return jsonResponse({ status: "ok", priceChanges: priceChanges.length, repricing: repricing.map(p => ({ orgId: p.orgId, productId: p.productId, name: p.name })), belowTarget });
+      return jsonResponse({ status: "ok", ...await blanksShortNote_(env.DB, how.moved.filter(m => m.qtyDelta < 0)), priceChanges: priceChanges.length, repricing: repricing.map(p => ({ orgId: p.orgId, productId: p.productId, name: p.name })), belowTarget });
     }
 
     // Vendor prices (migrations/0062). "The prices are current": checked with the vendor, nothing changed.
@@ -9216,7 +9229,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "deleteBlank") {
       const id = Number(body.id);
       if (!id) return jsonResponse({ status: "error", message: "Pick a blank." }, 400);
-      await deleteBlank(env.DB, id);
+      const was = await env.DB.prepare("SELECT name, brand FROM blanks WHERE id = ?").bind(id).first();
+      // Refused (userFacing) while it has stock, is on order or is set aside for orders.
+      try { await deleteBlank(env.DB, id); }
+      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+      if (was) audit({ orgId: null, orderId: null, action: "inventory.blank_deleted", detail: { id, name: was.name || was.brand || "" } });
       return jsonResponse({ status: "ok" });
     }
 
@@ -9617,7 +9634,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!(Number(body.qty) > 0)) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
       const when = actionTime(body, "occurredAt");   // a date and time, or a bare date (it used to be stored unchecked)
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
-      await writeOffTransfers(env.DB, { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note, occurredAt: when ? when.at : undefined });
+      try { await writeOffTransfers(env.DB, { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note, occurredAt: when ? when.at : undefined }); }
+      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       audit({ orgId: null, orderId: null, action: "transfer.writeoff", detail: { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note || "" } });
       return jsonResponse({ status: "ok", transfers: await listTransfers(env.DB, body.org || null) });
     }
@@ -9632,7 +9650,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       { const locked = await periodGuard(body); if (locked) return locked; }
       const note = String(body.note || "").trim().slice(0, 200), done = [], failed = [];
-      const list = rows.map(r => ({ transferId: Number(r.transferId), counted: Number(r.counted), onHand: Number(r.onHand) }));
+      const list = rows.map(r => ({ transferId: Number(r.transferId), counted: Number(r.counted), onHand: r.onHand == null || r.onHand === "" ? NaN : Number(r.onHand) }));
       (await setTransferCounts(env.DB, list, { note, at: when ? when.at : null })).forEach((x, i) => {
         if (x.error) failed.push({ ...list[i], error: x.error }); else if (x.delta) done.push({ ...list[i], delta: x.delta });
       });
@@ -9642,6 +9660,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "getTransferMovements") {
       return jsonResponse({ status: "ok", movements: movementCostsFor_(await getTransferMovements(env.DB, Number(body.transferId)), "inventory.transfers") });
     }
+    // A void that wasn't done, with why. code "alreadyUsed": what came in has been used since, and the message says what
+    // to do first (db.js voidInventoryMovement).
+    const voidRefused_ = (e) => jsonResponse({ status: "error", message: e.message, ...(e.code ? { code: e.code, used: e.used } : {}) }, 409);
     // Void a mistaken transfer movement. Held to the same rules as voiding a blank movement: a closed month
     // refuses it (periodGuard), and the audit row is written FIRST — no record, no change.
     if (body.action === "voidTransferMovement") {
@@ -9657,15 +9678,17 @@ async function handleOrdersPost_(context, listBefore = null) {
           : "This entry was generated automatically and can't be voided here." }, 400);
       }
       const reason = String(body.reason || "Entered by mistake").trim().slice(0, 300);
+      const refused = await transferVoidRefusal(env.DB, movementId);
+      if (refused) return voidRefused_(refused);
       const auditErr = await auditStrict({ orgId: null, orderId: mv.orderId || null, action: "transfer.movement_voided",
         detail: { movementId, reason, transferName: mv.transferName, occurredAt: mv.occurredAt, unitCost: mv.unitCost, vendor: mv.vendor, vendorRef: mv.vendorRef,
           before: { transferId: mv.transferId, qtyDelta: mv.qtyDelta, kind: mv.kind, orderId: mv.orderId || null, itemId: mv.itemId } } });
       if (auditErr) return auditErr;
       let row;   // refused (userFacing) when the transfer's stock changed while this was being worked out
       try { row = await voidTransferMovement(env.DB, movementId, reason); }
-      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+      catch (e) { if (e && e.userFacing) return voidRefused_(e); throw e; }
       if (!row) return jsonResponse({ status: "error", message: "That entry was just changed — reload the history and try again." }, 409);
-      return jsonResponse({ status: "ok", recosted: row.recosted || 0 });
+      return jsonResponse({ status: "ok", recosted: row.recosted || 0, stockDelta: row.stockDelta });
     }
 
     // Undo a transfer void. Same safeguards as restoring a blank movement: closed months refuse it, the
@@ -9686,7 +9709,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       try { restored = await restoreTransferMovement(env.DB, movementId); }
       catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       if (!restored) return jsonResponse({ status: "error", message: "That entry was just changed — reload the history and try again." }, 409);
-      return jsonResponse({ status: "ok", movements: await getTransferMovements(env.DB, mv.transferId), transfers: await listTransfers(env.DB, body.org || null) });
+      return jsonResponse({ status: "ok", stockDelta: restored.stockDelta || 0, movements: await getTransferMovements(env.DB, mv.transferId), transfers: await listTransfers(env.DB, body.org || null) });
     }
 
     // ---- Run Transfer Sheets + gang sheet (migrations/0036) ----
@@ -9964,7 +9987,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       } else if (body.action === "countSupply") {
         const counted = num(body.counted);
         if (!(Number.isFinite(counted) && counted >= 0 && counted <= 1e7)) return jsonResponse({ status: "error", message: "Enter the count (0 or more)." }, 400);
-        run = () => countSupply(env.DB, { supplyId, counted, note, by, at });
+        run = () => countSupply(env.DB, { supplyId, counted, onHand: body.onHand, note, by, at });
         detail = { supplyId, counted, note };
       } else {
         const qty = num(body.qty);
@@ -10613,7 +10636,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         : ((await env.DB.prepare("SELECT color FROM blanks WHERE id=?").bind(blankId).first()) || {}).color || "";
       const sizeRow = await env.DB.prepare("SELECT quantity FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(blankId, color, size).first();
       if (!sizeRow) return jsonResponse({ status: "error", message: "Choose a size on file for this blank." }, 400);
-      if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: `There are only ${sizeRow.quantity} on hand in that size.` }, 400);
+      if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: sizeRow.quantity > 0 ? `There ${sizeRow.quantity === 1 ? "is" : "are"} only ${sizeRow.quantity} on hand in that size.` : "There are none on hand in that size." }, 400);
       let occurredAt;
       if (body.occurredAt) {
         if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
@@ -10625,9 +10648,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       // that sends only the note gets the reason worked out from it.
       const reason = WRITEOFF_REASONS.includes(body.reason) ? body.reason
         : /test|sample|scrap/i.test(note) ? "testing" : /damage/i.test(note) ? "damaged" : /lost|miscount/i.test(note) ? "lost" : "other";
-      await writeOffBlanks(env.DB, { blankId, color, size, qty, note, occurredAt, reason });
+      try { await writeOffBlanks(env.DB, { blankId, color, size, qty, note, occurredAt, reason }); }
+      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       audit({ orgId: null, orderId: null, action: "inventory.written_off", detail: { blankId, color, size, qty, note, reason, occurredAt: occurredAt || null } });
-      return withList_({ status: "ok" }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", ...await blanksShortNote_(env.DB, [{ blankId, color, size }]) }, "blanks", "blanks", blankCostsFor_);
     }
     // Count stock (blanks): each row's counted number, recorded as a correction for the difference
     // (setBlankCounts). rows: [{blankId, color, size, counted, onHand}] — one row from a row's Correct count,
@@ -10644,12 +10668,12 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       { const locked = await periodGuard(body); if (locked) return locked; }
       const note = String(body.note || "").trim().slice(0, 200), done = [], failed = [];
-      const list = rows.map(r => ({ blankId: Number(r.blankId), color: String(r.color ?? ""), size: String(r.size ?? ""), counted: Number(r.counted), onHand: Number(r.onHand) }));
+      const list = rows.map(r => ({ blankId: Number(r.blankId), color: String(r.color ?? ""), size: String(r.size ?? ""), counted: Number(r.counted), onHand: r.onHand == null || r.onHand === "" ? NaN : Number(r.onHand) }));
       (await setBlankCounts(env.DB, list, { note, at: when ? when.at : null })).forEach((x, i) => {
         if (x.error) failed.push({ ...list[i], error: x.error }); else if (x.delta) done.push({ ...list[i], delta: x.delta });
       });
       if (done.length) audit({ orgId: null, orderId: null, action: "inventory.counted", detail: { rows: done, ...(note ? { note } : {}), occurredAt: when ? when.at : null } });
-      return withList_({ status: "ok", corrected: done, failed }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", corrected: done, failed, ...await blanksShortNote_(env.DB, done.filter(r => r.delta < 0)) }, "blanks", "blanks", blankCostsFor_);
     }
     if (body.action === "getBlankMovements") {
       return jsonResponse({ status: "ok", movements: movementCostsFor_(await getBlankMovements(env.DB, Number(body.blankId)), "inventory.blanks") });
@@ -10665,12 +10689,17 @@ async function handleOrdersPost_(context, listBefore = null) {
         return jsonResponse({ status: "error", message: "This entry was generated automatically (from an order) and can't be voided here — fix the order instead." }, 400);
       }
       const reason = String(body.reason || "Entered by mistake").trim().slice(0, 300);
+      const refused = await inventoryVoidRefusal(env.DB, movementId);
+      if (refused) return voidRefused_(refused);
       const auditErr = await auditStrict({ orgId: null, orderId: null, action: "inventory.movement_voided",
         detail: { movementId, blankId: mv.blankId, blankName: mv.blankName, size: mv.size, qtyDelta: mv.qtyDelta, unitCost: mv.unitCost,
           kind: mv.kind, vendor: mv.vendor, vendorRef: mv.vendorRef, occurredAt: mv.occurredAt, reason } });
       if (auditErr) return auditErr;
-      await voidInventoryMovement(env.DB, movementId, reason);
-      return withList_({ status: "ok", movements: await getBlankMovements(env.DB, mv.blankId) }, "blanks", "blanks", blankCostsFor_);
+      let row;
+      try { row = await voidInventoryMovement(env.DB, movementId, reason); }
+      catch (e) { if (e && e.userFacing) return voidRefused_(e); throw e; }
+      if (!row) return jsonResponse({ status: "error", message: "That entry was just changed — reload the history and try again." }, 409);
+      return withList_({ status: "ok", stockDelta: row.stockDelta, color: mv.color, size: mv.size, movements: await getBlankMovements(env.DB, mv.blankId), ...await blanksShortNote_(env.DB, [mv]) }, "blanks", "blanks", blankCostsFor_);
     }
     // Undo a void: the entry counts again. Same guards as voiding (closed months, audit written first).
     if (body.action === "restoreInventoryMovement") {
@@ -10685,9 +10714,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         detail: { movementId, blankId: mv.blankId, blankName: mv.blankName, size: mv.size, qtyDelta: mv.qtyDelta, unitCost: mv.unitCost,
           kind: mv.kind, vendor: mv.vendor, vendorRef: mv.vendorRef, occurredAt: mv.occurredAt, wasVoidedAt: mv.voidedAt, wasVoidReason: mv.voidReason } });
       if (auditErr) return auditErr;
-      const restored = await restoreInventoryMovement(env.DB, movementId);
+      let restored;
+      try { restored = await restoreInventoryMovement(env.DB, movementId); }
+      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       if (!restored) return jsonResponse({ status: "error", message: "That entry was just changed — reload the history and try again." }, 409);
-      return withList_({ status: "ok", movements: await getBlankMovements(env.DB, mv.blankId) }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", stockDelta: restored.stockDelta, color: mv.color, size: mv.size, movements: await getBlankMovements(env.DB, mv.blankId), ...await blanksShortNote_(env.DB, [mv]) }, "blanks", "blanks", blankCostsFor_);
     }
     if (body.action === "previewBlankCatchUp") {
       const plan = await planBlankCatchUp(env.DB);
@@ -10715,7 +10746,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         detail: { lines: chosen.map(l => ({ itemId: l.itemId, orderId: l.orderId, blankId: l.blankId, blankSize: l.blankSize, qty: l.qty, unitCostCents: l.unitCostCents, oldCostCents: l.oldCostCents, useDate: l.useDate })) } });
       if (auditErr) return auditErr;
       const r = await applyBlankCatchUp(env.DB, chosen.map(l => l.itemId));
-      return withList_({ status: "ok", applied: r.applied.length, totalUnits: r.totalUnits, total: r.totalCents / 100 }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", applied: r.applied.length, totalUnits: r.totalUnits, total: r.totalCents / 100, ...await blanksShortNote_(env.DB, r.applied.map(l => ({ blankId: l.blankId, color: l.blankColor, size: l.blankSize }))) }, "blanks", "blanks", blankCostsFor_);
     }
     // Use transfers for past orders: made lines that never took their transfers out of stock (planTransferCatchUp).
     // The preview plans every line; the apply re-plans exactly the ticked ones, so the later uses it re-costs match them.
@@ -10753,7 +10784,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           recost: plan.recost.map(c => ({ movementId: c.movementId, itemId: c.itemId, oldUnit: c.oldUnit, newUnit: c.newUnit, qty: c.qty })) } });
       if (auditErr) return auditErr;
       const r = await applyTransferCatchUp(env.DB, plan);
-      return jsonResponse({ status: "ok", applied: r.applied, totalUnits: r.totalUnits, total: money(r.totalCents), recostLines: r.recostLines, recostTotal: money(r.recostCents) });
+      return jsonResponse({ status: "ok", applied: r.applied, totalUnits: r.totalUnits, unitsBy: r.unitsBy, total: money(r.totalCents), recostLines: r.recostLines, recostTotal: money(r.recostCents) });
     }
     if (body.action === "getInventoryReport") {
       const dateFrom = String(body.dateFrom || ""), dateTo = String(body.dateTo || "");
@@ -10781,9 +10812,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       const tsum = (k) => Math.round(tCogs.reduce((a, r) => a + r[k] * 100, 0)) / 100;
       // Transfer-sheet inventory is a parallel section (migrations/0036), same beginning/purchases −
       // COGS − write-offs = ending shape as blanks.
+      const c = (x) => Math.round(Number(x || 0) * 100);
+      const tTotals = { cogs: tsum("cogs"), purchases: tsum("purchases"), writeoffs: tsum("writeoffs"), toFinished: tsum("toFinished"), corrections: tsum("corrections") };
       const transfers = { beginning: tBeginning, ending: tEnding, cogs: tCogs,
         notYetSold: { beginning: nysBeg.transfersCents / 100, ending: nysEnd.transfersCents / 100 },
-        totals: { cogs: tsum("cogs"), purchases: tsum("purchases"), writeoffs: tsum("writeoffs"), toFinished: tsum("toFinished") } };
+        totals: tTotals,
+        // What doesn't add up, as rollForward.check below: beginning + purchases + corrections − COGS − write-offs − into finished stock − ending.
+        check: (c(tBeginning.value) + nysBeg.transfersCents + c(tTotals.purchases) + c(tTotals.corrections) - c(tTotals.cogs) - c(tTotals.writeoffs) - c(tTotals.toFinished)
+          - c(tEnding.value) - nysEnd.transfersCents) / 100 };
       // The three inventory groups (migrations/0060): blanks for sale, blanks for testing / shop use, and
       // finished stock. Their roll-forward — beginning + purchases + corrections − COGS (on blanks and
       // finished stock; estimates have no stock movement, so they're left out) − write-offs = ending. Blanks
@@ -10792,7 +10828,6 @@ async function handleOrdersPost_(context, listBefore = null) {
       const totals = { cogs: sum("cogs"), estimatedPart: sum("estimatedPart"), purchases: sum("purchases"), writeoffs: sum("writeoffs"),
         cogsBlanks: sum("cogsBlanks"), cogsFinished: sum("cogsFinished"), writeoffsTesting: sum("writeoffsTesting"),
         writeoffsDamagedLost: sum("writeoffsDamagedLost"), writeoffsOther: sum("writeoffsOther"), toFinished: sum("toFinished"), corrections: sum("corrections") };
-      const c = (x) => Math.round(Number(x || 0) * 100);
       // Blanks and finished stock used on orders not sold yet (notYetSold) count with the stock they came
       // from, so beginning + purchases − COGS − write-offs still equals ending.
       const nysB = nysBeg.blanksCents + nysBeg.finishedCents, nysE = nysEnd.blanksCents + nysEnd.finishedCents;
@@ -10917,7 +10952,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       { const locked = await periodGuard(body); if (locked) return locked; }
       let r;
-      try { r = await setFinishedCount(env.DB, { orgId: org, productId: String(productId), size: size ?? "", quantity: Number(quantity), note: body.note, at: when ? when.at : null, ...combo.args }); }
+      try { r = await setFinishedCount(env.DB, { orgId: org, productId: String(productId), size: size ?? "", quantity: Number(quantity), onHand: body.onHand, note: body.note, at: when ? when.at : null, ...combo.args }); }
       catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       if (r.delta) audit({ orgId: org, orderId: null, action: "inventory.finished_counted", detail: { productId, size: size ?? "", ...(r.variantLabel ? { combination: r.variantLabel } : {}), quantity: Number(quantity), delta: r.delta } });
       return jsonResponse({ status: "ok", delta: r.delta });

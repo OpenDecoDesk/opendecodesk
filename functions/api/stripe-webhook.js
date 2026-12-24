@@ -33,6 +33,7 @@
  *      charge.dispute.closed                — bank made final decision (won/lost)
  *      payout.paid                          — Stripe paid out to your bank
  *      payout.failed                        — your bank sent a payout back
+ *      refund.failed                        — a refund didn't reach the customer
  * 2. Copy the "Signing secret" Stripe shows you (whsec_...)
  * 3. Add as a Worker secret (see docs/configuration.md):
  *    STRIPE_WEBHOOK_SECRET  — the whsec_... signing secret from step 2
@@ -108,7 +109,7 @@
 
 import { jsonResponse, fetchWithTimeout } from "../_lib/http.js";
 import {
-  setOrderRefunded, setOrderDisputeStatus, addShippingPayment, addOrderPayment, isShippingPayment, recordStripePayout, failStripePayout,
+  setOrderRefunded, setOrderDisputeStatus, addShippingPayment, addOrderPayment, isShippingPayment, recordStripePayout, failStripePayout, failStripeRefund,
   getOrderCheckoutState, hasProcessedStripeEvent, recordStripeEvent, recordSystemIssue,
   setCardFeeByRef, issueGiftCard, getGiftCard, getBusinessProfile
 } from "../_lib/db.js";
@@ -258,6 +259,16 @@ async function fillFeeLater_(env, paymentIntentId){
 // lookupFailed: true when that couldn't be established (Stripe unreachable or refusing). A Dispute
 // never carries the order's metadata itself, so for a dispute everything rests on this lookup: the
 // caller answers a failed one with 500 so Stripe sends the event again, rather than 200 and lose it.
+// Takes a refund that failed out of the books (db.js failStripeRefund) and tells the owner. `quiet`: only when it did take
+// it out, not again and again for one whose month is closed.
+async function refundFailed(env, orderId, re, quiet){
+  const piId = typeof re.payment_intent === "string" ? re.payment_intent : (re.payment_intent && re.payment_intent.id);
+  const done = await failStripeRefund(env.DB, { refundId: re.id, reason: re.failure_reason || "", shipping: await isShippingPayment(env.DB, orderId, piId) });
+  if(!done || (quiet && done.done === "kept")) return;
+  await recordSystemIssue(env.DB, "refund_failed", "$" + done.amount.toFixed(2) + " on order " + done.orderId + (re.failure_reason ? " (" + String(re.failure_reason).replace(/_/g, " ").slice(0, 60) + ")" : "")
+    + (done.done === "kept" ? ". Its month is closed or on a statement, so the books still show the refund" : ""));
+}
+
 async function resolveOrderRef(obj, env){
   const meta = (obj && obj.metadata) || {};
   if(meta.orderId && meta.orgId) return { orderId: meta.orderId, orgId: meta.orgId };
@@ -468,16 +479,21 @@ export async function onRequestPost(context){
         // transaction as the refund row, so a retry can't lose or repeat the second part.
         const piId = typeof charge.payment_intent === "string" ? charge.payment_intent : (charge.payment_intent && charge.payment_intent.id);
         const shipping = (charge.metadata || {}).type === "shipping_payment" || await isShippingPayment(env.DB, orderId, piId);
-        let newCents = 0;
+        let newCents = 0, live = 0;
         for(const re of list.data){
-          if(re.status === "failed" || re.status === "canceled") continue;
+          if(re.status === "failed" || re.status === "canceled"){
+            // Failed after it was recorded, and refund.failed isn't ticked on the webhook: taken out now.
+            await refundFailed(env, orderId, re, true);
+            continue;
+          }
+          live++;
           const id = await addOrderPayment(env.DB, orderId, -(re.amount / 100), "Stripe refund", re.id, {
             method: "card", kind: "refund", receivedAt: new Date(re.created * 1000).toISOString(),
             ...(shipping ? { shippingCents: re.amount, reduceShippingPaid: true } : {}),
           });
           if(id) newCents += Number(re.amount) || 0;
         }
-        await setOrderRefunded(env.DB, orderId, new Date().toISOString());
+        if(live) await setOrderRefunded(env.DB, orderId, new Date().toISOString());
         if(newCents) await sendRefundNotification(env, orderId, orgId, newCents / 100);   // this refund, not all of them so far
       }catch(err){
         console.error("markRefunded D1 error for", orderId, err);
@@ -486,6 +502,20 @@ export async function onRequestPost(context){
     }else{
       console.error("charge.refunded: could not resolve orderId/orgId for charge " + (charge.id || "?"));
       if(ref.lookupFailed) downstreamFailed = true;
+    }
+  }
+
+  // A refund that failed after charge.refunded recorded it, often days later: the books take it out again, and the owner
+  // is told (Stripe keeps the money until they pay the customer another way).
+  if(event.type === "refund.failed"){
+    const re = event.data.object || {};
+    try{
+      const row = await env.DB.prepare("SELECT orderId FROM order_payments WHERE externalRef = ? AND kind = 'refund'").bind(String(re.id || "")).first();
+      eventOrderId = (row && row.orderId) || "";
+      if(eventOrderId) await refundFailed(env, eventOrderId, re);
+    }catch(err){
+      console.error("refund failed D1 error for", re.id, err);
+      downstreamFailed = true;
     }
   }
 

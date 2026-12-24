@@ -170,7 +170,7 @@ setup would go on with the first site's orders, users and files.
 6. **Stripe**: in Stripe, add a webhook endpoint at `https://admin.<your domain>/api/stripe-webhook`
    for these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
    `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`,
-   `charge.dispute.closed`, `payout.paid`, `payout.failed`. If Stripe asks for a payload format, choose Snapshot.
+   `charge.dispute.closed`, `payout.paid`, `payout.failed`, `refund.failed`. If Stripe asks for a payload format, choose Snapshot.
    Stripe then shows a signing secret (`whsec_…`): run
    `npm run setup` again, answer `y` to Stripe, press Enter at the key (it's kept) and paste the
    signing secret. Until you do, card payments are charged but not recorded.

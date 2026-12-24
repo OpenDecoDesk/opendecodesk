@@ -18873,7 +18873,9 @@ export async function voidOrder(db, orderId, reason) {
 // back off the card, in the same batch, with a ledger 'refund' row (negative, "Refund voided"); when the card no
 // longer has it (spent, or voided) the void is refused — { error } and nothing changes. When the payment it refunded
 // is already voided, that void already settled the card, so nothing is taken.
-export async function voidPayment(db, id, reason) {
+// `failed` (failStripeRefund, a refund that never reached the customer): in the same batch, the shipping it took off what
+// was paid (failed.shippingCents) goes back and the order's Refunded mark comes off; failed.done says whether this call did it.
+export async function voidPayment(db, id, reason, { failed = null } = {}) {
   let row;
   try { row = await db.prepare("SELECT orderId, giftCardId, amountCents, kind, voidedAt, externalRef FROM order_payments WHERE id=?").bind(Number(id)).first(); }
   catch (e) { if (!noGiftCardsYet_(e)) throw e; row = await db.prepare("SELECT orderId FROM order_payments WHERE id=?").bind(Number(id)).first(); }
@@ -18902,6 +18904,8 @@ export async function voidPayment(db, id, reason) {
     }
   }
   const stmts = [voidStmt];
+  // Directly after the void, so changes() still says whether it was this call's.
+  if (failed && failed.shippingCents > 0) stmts.push(db.prepare("UPDATE orders SET shippingPaidCents = COALESCE(shippingPaidCents, 0) + ? WHERE orderId = ? AND changes() > 0").bind(failed.shippingCents, row.orderId));
   // What goes back for a voided gift-card payment: what it paid less what has already been refunded to the card for it.
   let back = row.giftCardId != null && row.kind === "payment" && !row.voidedAt ? Number(row.amountCents) || 0 : 0;
   if (back > 0) {
@@ -18921,9 +18925,28 @@ export async function voidPayment(db, id, reason) {
     stmts.push(db.prepare("INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by) SELECT ?, 'refund', ?, ?, ?, 'Payment voided', ?, '' WHERE changes() > 0")
       .bind(Number(row.giftCardId), back, row.orderId, Number(id), now));
   }
-  await db.batch(stmts);
+  if (failed) stmts.push(db.prepare("UPDATE orders SET refundedAt = NULL WHERE orderId = ?1 AND NOT EXISTS (SELECT 1 FROM order_payments WHERE orderId = ?1 AND kind = 'refund' AND voidedAt IS NULL)").bind(row.orderId));
+  const res = await db.batch(stmts);
+  if (failed) failed.done = tookRow_(res[0]);
   await refreshPaidStatus(db, row.orderId);
   return row.orderId;
+}
+// A Stripe refund that failed after it was recorded (the customer's bank wouldn't take it, sometimes weeks later): Stripe
+// has the money again, so the refund's entry is voided, with all it did: a gift card it took back, the shipping it took
+// off what was paid, the order's Refunded mark. In a month that is closed or reconciled, or already on a statement, the
+// books stay as they were filed and the owner is only told. Returns null (nothing to do) or { orderId, amount, done:
+// "voided" | "kept" }.
+export async function failStripeRefund(db, { refundId, reason = "", shipping = false }) {
+  if (!refundId) return null;
+  const row = await db.prepare("SELECT id, orderId, amountCents, shippingCents, accountId, receivedAt FROM order_payments WHERE externalRef = ? AND kind = 'refund' AND voidedAt IS NULL").bind(String(refundId)).first();
+  if (!row) return null;
+  const id = Number(row.id), month = await paymentMonth(db, id), told = { orderId: row.orderId, amount: fromCents(-Number(row.amountCents)) };
+  if (await isMonthClosed(db, month) || (row.accountId != null && await isReconciled(db, row.accountId, month))
+    || await db.prepare("SELECT 1 AS x FROM statement_matches WHERE src = 'payment' AND srcId = ? LIMIT 1").bind(id).first()) return { ...told, done: "kept" };
+  const why = "Stripe refund failed" + (reason ? ": " + String(reason).slice(0, 200) : "");
+  const failed = { shippingCents: shipping ? Number(row.shippingCents) || 0 : 0, done: false };
+  await voidPayment(db, id, why, { failed });
+  return failed.done ? { ...told, done: "voided" } : null;
 }
 const giftCardRefundVoidRefusal_ = (cents) => "The gift card no longer has the $" + (cents / 100).toFixed(2) + " this refund put on it, so the refund can't be voided.";
 // For the Void button, before anything is written: the reason voidPayment would refuse this entry, or "" (see above).
@@ -20971,6 +20994,7 @@ export const SYSTEM_ISSUE_LABELS = {
   migrations_pending: "Database updates this version needs that haven't been applied (until they are, some pages can show $0 or empty lists; see Global settings → Setup status)",
   api_error: "Requests that failed with an unexpected error (the page showed \"Something went wrong\")",
   payout_failed: "Stripe payouts your bank sent back (the money is in your Stripe balance again: check the bank account in Stripe)",
+  refund_failed: "Stripe refunds that didn't reach the customer (Stripe has the money again: pay them another way)",
   gift_card_refund_spent: "Gift cards refunded after some of the card had been spent",
   gift_card_email_failed: "Gift cards sold online whose email to the recipient did not send (the card exists: use Resend on the Gift cards page)",
   desktop_menu: "Sign-in reset or a backup restored from the desktop program's menu (if that wasn't you or someone you asked, see Reports → Audit log)",
@@ -23002,7 +23026,7 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
            o.shippingCostCents, o.shippingDiscountCents, o.rushFeeCents, o.rushFeeTaxCents, i.lineTotalCents, i.taxCents, i.taxable, i.taxRateBps AS lineRateBps, ${tm} AS taxMode
     FROM orders o JOIN order_items i ON i.orderId = o.orderId
     WHERE o.placedAt >= ? AND o.placedAt <= ? AND o.isTest = 0 AND o.voidedAt IS NULL AND i.cancelDate IS NULL AND i.productId <> '__giftcard__'
-    ORDER BY o.orderId`)).bind(dateFrom, dateTo).all());
+    ORDER BY o.orderId, i.id`)).bind(dateFrom, dateTo).all());
   // Each sale in the business's month (Region; UTC when none); expenses are plain days, read on its calendar.
   const tz = await termsZone_(db);
   for (const l of lines) l.month = monthOf(l.month, tz);
@@ -23026,12 +23050,20 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
   const M = (st, m) => { const b = (buckets[st] = buckets[st] || {}); return (b[m] = b[m] || blank(m)); };
   const orderGross = byId_();
   for (const l of lines) orderGross[l.orderId] = (orderGross[l.orderId] || 0) + Number(l.lineTotalCents);
+  // Each line's part of its order's discount, to the cent: what is rounded off one line goes to the next, so the parts
+  // add up to the discount.
+  const soFar = byId_();
+  for (const l of lines) {
+    const gross = orderGross[l.orderId], off = Math.min(Number(l.discountCents) || 0, gross), at = soFar[l.orderId] || 0;
+    const part = (upTo) => gross > 0 ? Math.round(off * upTo / gross) : 0;
+    soFar[l.orderId] = at + Number(l.lineTotalCents);
+    l.discShare = part(soFar[l.orderId]) - part(at);
+  }
   // One line onto one return; inState: the sale is that return's own (else it is the home return's interstate sale).
   const addLine = (m, l, inState) => {
     const incl = taxMode_(l.taxMode) !== "exclusive";
     const gross = orderGross[l.orderId] || 0, line = Number(l.lineTotalCents);
-    const discShare = gross > 0 ? Math.round(Math.min(Number(l.discountCents) || 0, gross) * line / gross) : 0;
-    const after = line - discShare;
+    const after = line - l.discShare;
     if (!m.orders.has(l.orderId)) {
       m.orders.add(l.orderId);
       if (gross > 0) m.shipping += Math.max(0, (Number(l.shippingCostCents) || 0) - (Number(l.shippingDiscountCents) || 0));   // shipping as charged (migrations/0120)

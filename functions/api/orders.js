@@ -2899,7 +2899,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         await clearReconciled(env.DB, acct.id, body.month);
         return recData(acct.id, body.month);
       }
-      const entered = Number(body.statementBalance);
+      // An empty box arrives as null (or ""), and Number() would make $0.00 of it.
+      const entered = body.statementBalance == null || String(body.statementBalance).trim() === "" ? NaN : Number(body.statementBalance);
       if (!Number.isFinite(entered)) return bad("Enter the statement's ending balance.");
       // Credit card statements show what's owed as a positive balance.
       const statementCents = Math.round((acct.type === "credit_card" ? -entered : entered) * 100);

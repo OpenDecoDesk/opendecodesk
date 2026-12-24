@@ -358,16 +358,17 @@ function iifPayments_(cx) {
     const type = cx.bankType(p.accountId);
     const direct = !p.giftCard && p.accountId != null && p.accountId !== "" && !!type && !/^(stripe|venmo|cash)$/.test(type);
     const moneyAcct = direct ? cx.bankName(p.accountId) : A.undepositedFunds;
+    // A card processor's fee (Stripe): its payout is already net and links no payments, so the fee leaves Undeposited
+    // Funds here — a payment's, or the one Stripe keeps on a lost dispute. Venmo / cash fees go with the cash-out
+    // deposit that took them (iifDeposits_).
+    const fee = p.giftCard ? 0 : int_(p.feeCents);
+    if (fee > 0 && !/^(venmo|cash)$/.test(type)) list.push({ type: "GENERAL JOURNAL", date: p.date, docnum: "FEE" + p.id, memo: ["Card fee", "order " + clean_(p.orderId), clean_(p.reference)].filter(Boolean).join(SEP_),
+      trns: { accnt: A.cardFees, name: "", amount: fee }, spl: [{ accnt: moneyAcct, name: "", amount: -fee }] });
     if (amt > 0 && p.giftCard) {
       // A card's balance spent on the order: the liability goes down, and the order is settled by it.
       list.push({ type: "GENERAL JOURNAL", date: p.date, docnum, memo,
         trns: { accnt: A.giftCardLiability, name: who, amount: amt }, spl: [{ accnt: owedAcct, name: who, amount: -amt }] });
     } else if (amt > 0) {
-      // A card processor's fee (Stripe): its payout is already net and links no payments, so the fee leaves
-      // Undeposited Funds here. Venmo / cash fees go with the cash-out deposit that took them (iifDeposits_).
-      const fee = int_(p.feeCents), feeHere = fee > 0 && !/^(venmo|cash)$/.test(type);
-      if (feeHere) list.push({ type: "GENERAL JOURNAL", date: p.date, docnum: "FEE" + p.id, memo: ["Card fee", "order " + clean_(p.orderId), clean_(p.reference)].filter(Boolean).join(SEP_),
-        trns: { accnt: A.cardFees, name: "", amount: fee }, spl: [{ accnt: moneyAcct, name: "", amount: -fee }] });
       if (inv) {
         list.push({ type: "PAYMENT", date: p.date, docnum, memo,
           trns: { accnt: moneyAcct, name: who, amount: amt }, spl: [{ accnt: A.ar, name: who, amount: -amt }] });

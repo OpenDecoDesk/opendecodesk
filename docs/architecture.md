@@ -355,6 +355,9 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
   the books date an entry in.
 - **A payout the bank sends back leaves the books.** `payout.failed` deletes the transfer `payout.paid`
   made, or records one back when it is already on a statement or in a closed month (`failStripePayout`).
+- **So does a refund that never reached the customer.** `refund.failed` voids the entry `charge.refunded`
+  made, with what it did to the gift card, the shipping paid and the order's Refunded mark
+  (`failStripeRefund`); in a closed or reconciled month it stays and the owner is told.
 - **Only an order cleared to start holds stock.** `stockHeldSql_` in `db.js` is the one rule for what
   counts as set aside: the order is cleared (`workClearedSql_`), or staff set stock aside for it
   (`useBlanksFromStock`, let go with `releaseSetAsideStock`), or its pieces are pulled. An order whose

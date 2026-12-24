@@ -48,14 +48,17 @@ export const CAMPAIGNS_NOT_READY = "Email campaigns need the latest database upd
 // optIn false: the address goes on the list (a later, stronger reason — an unsubscribe — replaces a checkout's).
 // optIn true: taken off — by a checkout only when a checkout put it there (never undoing an unsubscribe), by the owner
 // ("admin") whatever put it there. { ok, changed } | { ok: false, notReady }.
-export async function setMarketingChoice(db, email, optIn, source, now = new Date().toISOString()) {
+// `leftOn`: the box starts empty, and nobody touched it on this order. A new customer hasn't said yes, so they go on the
+// list; someone with another order keeps the answer they gave before.
+export async function setMarketingChoice(db, email, optIn, source, now = new Date().toISOString(), { leftOn = "" } = {}) {
   const e = normalizeCustomerEmail_(email);
   if (!e || !OPTOUT_SOURCES.includes(source)) return { ok: false };
   try {
     if (!optIn) {
-      const r = await db.prepare(`INSERT INTO marketing_optouts (email, optedOutAt, source) VALUES (?, ?, ?)
+      const r = await db.prepare(`INSERT INTO marketing_optouts (email, optedOutAt, source) SELECT ?, ?, ?
+                                   WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM customers c JOIN orders o ON o.customerId = c.id WHERE c.email = ? AND o.orderId <> ? AND o.voidedAt IS NULL)
                                   ON CONFLICT(email) DO UPDATE SET source = excluded.source, optedOutAt = excluded.optedOutAt
-                                  WHERE marketing_optouts.source = 'checkout' AND excluded.source <> 'checkout'`).bind(e, now, source).run();
+                                  WHERE marketing_optouts.source = 'checkout' AND excluded.source <> 'checkout'`).bind(e, now, source, String(leftOn), e, String(leftOn)).run();
       return { ok: true, changed: Number(r && r.meta && r.meta.changes) > 0 };
     }
     const r = source === "admin"

@@ -1874,10 +1874,13 @@ since, then press **Go on** (it carries on with the people the backup lists as n
 sent at its time, or now if that has passed) or cancel it. A
 point-in-time restore of the website's database can't do this by itself: see [Restoring](#restoring).
 
-**Saying yes, and unsubscribing.** The checkout and the Local sale window have a box, ticked to start
+**Saying yes, and unsubscribing.** The checkout and the Local sale window have a box, empty to start
 with, **Email me shop news and discounts**, with the note that the customer's information is never
-sold or shared. Unticked, the address goes on the no-marketing list; ticked later at checkout takes
-it off again (but never undoes an unsubscribe). Every campaign email says how to stop: a one-click
+sold or shared. Nobody new gets campaigns unless they tick it: left empty, the address goes on the
+no-marketing list, and ticked later at checkout takes it off again (but never undoes an unsubscribe).
+Someone who has ordered before and leaves the box alone keeps what they chose then; ticking and then
+unticking it is a no. (Until December 2026 the box started ticked. Customers from then stay subscribed
+until they unsubscribe.) Every campaign email says how to stop: a one-click
 **Unsubscribe** link on the website; in the desktop program, "reply with UNSUBSCRIBE" — then press
 **Stop marketing email** on the customer's page. The customer page shows whether they're subscribed,
 and **Subscribe again** if they ask. Receipts, invoices and other order emails always go.

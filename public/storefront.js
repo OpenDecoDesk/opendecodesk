@@ -3488,10 +3488,11 @@ function net30PoHtml_(show){
       </div>`;
 }
 
-// Shop news and discounts (email campaigns, migrations/0117): a box under the email address, ticked to start with.
-// Unticked, the order puts the address on the no-marketing list; ticked takes off only what an earlier checkout put
-// there. Kept across redraws; shown while the Email campaigns feature is on (never on a preview).
-let marketingOptIn_ = true;
+// Shop news and discounts (email campaigns, migrations/0117): a box under the email address, empty to start with
+// (2026-12-24: nobody is signed up without saying so). Unticked, the order puts the address on the no-marketing list —
+// but left as it was, it changes nothing for someone who has ordered before; ticked takes off only what an earlier
+// checkout put there. Kept across redraws; shown while the Email campaigns feature is on (never on a preview).
+let marketingOptIn_ = false, marketingTouched_ = false;
 function marketingBoxOn_(org){ return !!(org && featureOn_("emailCampaigns") && !org.preview); }
 function marketingBoxHtml_(org){
   if(!marketingBoxOn_(org)) return "";
@@ -3881,7 +3882,7 @@ document.addEventListener("change", (e)=>{
     if(ch === "rush") setRush_(e.target.checked);
     else if(ch === "rush-date"){ rushNeededBy = e.target.value; renderTicket(currentOrg, currentOrgId); }
     else if(ch === "payment-method") updatePaymentHint(e.target.value);
-    else if(ch === "marketing") marketingOptIn_ = !!e.target.checked;
+    else if(ch === "marketing"){ marketingOptIn_ = !!e.target.checked; marketingTouched_ = true; }
     else if(ch === "dv-upload") window.handleCustVerifyUpload(e.target);
     return;
   }
@@ -4885,7 +4886,7 @@ async function placeOrder(orgId){
     // Gift cards (migrations/0120): number and the amount the page showed it paying (dollars).
     ...(giftPlanNow.length ? { giftCards: giftPlanNow.map(p => ({ code: p.card.code, amount: p.take })) } : {}),
     // Shop news and discounts (migrations/0117): only sent when the box was shown.
-    ...(marketingBoxOn_(currentOrg) ? { marketingOptIn: !!marketingOptIn_ } : {}),
+    ...(marketingBoxOn_(currentOrg) ? { marketingOptIn: !!marketingOptIn_, ...(marketingTouched_ ? {} : { marketingLeft: true }) } : {}),
     ...(rush ? { rush: true, rushFee: rush.fee, rushFeePending: rush.pending } : {}),
     ...(rush && rushNeededBy ? { neededBy: rushNeededBy } : {}),
     ...(shipEstDeliveryDate_() ? { deliveryDate: shipEstDeliveryDate_() } : {}),

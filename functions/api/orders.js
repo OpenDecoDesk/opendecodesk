@@ -4960,7 +4960,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // Shop news and discounts (migrations/0117): the Local sale's box, for the customer's email (picked or typed).
     if (typeof body.marketingOptIn === "boolean" && featureOn("emailCampaigns")) {
-      try { const em = await localSaleCodeEmail_(body); if (em) await setMarketingChoice(env.DB, em, body.marketingOptIn, "checkout"); }
+      try { const em = await localSaleCodeEmail_(body); if (em) await setMarketingChoice(env.DB, em, body.marketingOptIn, "checkout", undefined, { leftOn: body.marketingLeft === true ? orderId : "" }); }
       catch (e) { console.error("Saving the marketing choice failed for", orderId, e); }
     }
 
@@ -12769,7 +12769,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // Shop news and discounts (migrations/0117): the box at checkout, sent only when it was shown. A failure here
   // never fails the order.
   if (typeof body.marketingOptIn === "boolean" && featureOn("emailCampaigns") && typeof setMarketingChoice === "function") {
-    try { await setMarketingChoice(env.DB, contact, body.marketingOptIn, "checkout"); }
+    try { await setMarketingChoice(env.DB, contact, body.marketingOptIn, "checkout", undefined, { leftOn: body.marketingLeft === true ? orderId : "" }); }
     catch (e) { console.error("Saving the marketing choice failed for", orderId, e); }
   }
 

@@ -78,7 +78,7 @@ for (const accent of ["#2563eb", "#ffd400", "#0b1026"]) {
   });
 }
 
-test("a quote with large amounts on the narrowest phone: names aren't cut inside a word", async ({ api, as }) => {
+test("a quote with large amounts on a phone: names aren't cut inside a word", async ({ api, as }) => {
   const shop = await makeShop(api, { prefix: "narrow", products: [{ name: "Embroidered Crewneck Sweatshirt", price: 1234.56, extra: { personalizationPrice: 5, qtyBreaks: [{ minQty: 12, off: 2 }] } }] });
   const pat = await api("saveCustomer", { name: "Pat Customer", email: slug("narrow") + "@example.test" });
   const made = await api("createEstimate", { org: shop.orgId, customerId: pat.id, title: "Spring order", expiresOn: "2099-12-31" });
@@ -87,16 +87,18 @@ test("a quote with large amounts on the narrowest phone: names aren't cut inside
   const quote = await api("sendEstimate", { id: made.id, email: "pat@example.test" }), c = await as(null);
   await c.goto(shopUrl(shop.subdomain) + "/?estimate=" + /estimate=([0-9a-f]+)/.exec(quote.link)[1]);
   await expect(c.locator(".inv-items").first()).toContainText("Banner");
-  for (const width of [320, 360, 375]) {
+  // Every phone width, and once more with wider letters: a phone's own font can take more room than this computer's.
+  for (const [width, wider] of [320, 360, 375, 390, 412, 430, 480].flatMap(w => [[w, ""], [w, " with wider letters"]])) {
     await c.setViewportSize({ width, height: 740 });
-    await expect.poll(() => doesNotFit(c), "at " + width).toEqual([]);
-    expect(await c.evaluate(() => {
+    await c.evaluate((on) => { document.body.style.letterSpacing = on ? "0.4px" : ""; }, !!wider);
+    await expect.poll(() => doesNotFit(c), "at " + width + wider).toEqual([]);
+    expect.soft(await c.evaluate(() => {
       const cut = [], walk = document.createTreeWalker(document.querySelector(".inv"), NodeFilter.SHOW_TEXT);
       for (let n = walk.nextNode(); n; n = walk.nextNode()) for (const m of n.nodeValue.matchAll(/[A-Za-z]{2,15}/g)) {
         const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
         if (new Set([...r.getClientRects()].filter(x => x.width > 1).map(x => Math.round(x.top))).size > 1) cut.push(m[0]);
       }
       return cut;
-    }), "words cut in two at " + width).toEqual([]);
+    }), "words cut in two at " + width + wider).toEqual([]);
   }
 });

@@ -10948,7 +10948,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
             ${LS("Email", true)}
             <input type="email" id="lsEmail" maxlength="200" placeholder="customer@example.com" style="${IS()}">
             ${adminFeatureOn_("emailCampaigns") ? `<label class="ls-optin" style="font-size:13px;display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:-4px 0 10px;">
-              <input type="checkbox" id="lsMarketing" checked style="width:auto;margin:3px 0 0;">
+              <input type="checkbox" id="lsMarketing" style="width:auto;margin:3px 0 0;">
               <span>Email them shop news and discounts <span style="display:block;color:var(--ink-soft,#888);font-size:12px;">Ask the customer. Their information is never sold or shared, and every email has a way to unsubscribe.</span></span>
             </label>` : ""}
             ${LS("Phone", true)}
@@ -11384,6 +11384,8 @@ function showLocalSaleModal(products, blanks, opts = {}){
     wireLine(lines()[0]);
     renumber();
 
+    // The shop news box starts empty: left alone, it changes nothing for a customer who has ordered before.
+    overlay.addEventListener("change", (e) => { if(e.target.id === "lsMarketing") e.target.dataset.touched = "1"; });
     let sending = false;
     // The customer picked from the records (migrations/0108): the sale is put on their record by its id, whatever
     // is typed under Customer info afterwards — except the email. A different email is a different person, so
@@ -11807,7 +11809,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
         ...(giftCards.length ? { giftCards: giftCards.map(g => ({ code: g.code, amount: g.balance })) } : {}),
         ...(opts.reorder && opts.reorder.reorderOf ? { reorderOf: opts.reorder.reorderOf } : {}),
         // Shop news and discounts (migrations/0117): only with an email to keep it for.
-        ...(overlay.querySelector("#lsMarketing") && (contact || pickedCustomer) ? { marketingOptIn: overlay.querySelector("#lsMarketing").checked } : {}),
+        ...(overlay.querySelector("#lsMarketing") && (contact || pickedCustomer) ? { marketingOptIn: overlay.querySelector("#lsMarketing").checked, ...(overlay.querySelector("#lsMarketing").dataset.touched ? {} : { marketingLeft: true }) } : {}),
       };
       if(submit){
         const btns = [overlay.querySelector(".admin-pass-submit"), overlay.querySelector(".admin-pass-cancel")];

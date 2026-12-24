@@ -140,6 +140,26 @@ const ordersJs = read("functions/api/orders.js");
     await shop({ marketingOptIn: false });
     await shop({});
     ok("an order sent without the box (an older page) changes nothing", (await S.getMarketingChoice(d1, "kim@example.com")).optedOut === true);
+    // The box starts empty: marketingLeft says nobody touched it.
+    const left = { marketingOptIn: false, marketingLeft: true }, out = async (e) => (await S.getMarketingChoice(d1, e)).optedOut;
+    r = await shop({ contact: "first@example.com", ...left });
+    ok("a new customer who leaves the box empty hasn't said yes: on the list", r.status === 200 && await out("first@example.com") === true);
+    await shop({ contact: "first@example.com", ...left });
+    ok("…and stays on it when they leave it empty again", await out("first@example.com") === true);
+    await shop({ contact: "yes@example.com", marketingOptIn: true });
+    await shop({ contact: "yes@example.com", ...left });
+    ok("someone who said yes before and leaves the box alone keeps their yes", await out("yes@example.com") === false);
+    await shop({ contact: " YES@example.com ", ...left });
+    ok("…however the address is typed", await out("yes@example.com") === false);
+    await sale({ contact: "yes@example.com", ...left });
+    ok("…and on a Local sale", await out("yes@example.com") === false);
+    await shop({ contact: "yes@example.com", marketingOptIn: false });
+    ok("…but unticking it is a no", await out("yes@example.com") === true);
+    r = await sale({ contact: "counter@example.com", ...left });
+    ok("a new customer at the counter who wasn't asked: on the list", r.status === 200 && await out("counter@example.com") === true);
+    await shop({ contact: "void@example.com", marketingOptIn: true }); d1._raw.exec("UPDATE orders SET voidedAt = 't' WHERE contact = 'void@example.com'");
+    await shop({ contact: "void@example.com", ...left });
+    ok("a voided order alone doesn't count as having ordered", await out("void@example.com") === true);
   }
 
   console.log("\n=== Email campaigns: email not set up ===");

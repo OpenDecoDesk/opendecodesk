@@ -227,12 +227,6 @@ async function runHousekeeping_(env, { firstTry = true } = {}) {
       if (firstTry) await recordSystemIssue(env.DB, "card_fees_failed", refused[0] + (refused.length > 1 ? ` (and ${refused.length - 1} more)` : ""));
     }
   } catch (e) { console.error("Filling missing Stripe fees failed:", e); out.cardFees = { error: String(e && e.message) }; await recordSystemIssue(env.DB, "card_fees_failed", "Card fees: " + (e && e.message)); }
-  // Downloads emails that never went (the email service was down as the payment came in): sent now.
-  try {
-    const d = await sendMissedDownloads(env);
-    out.downloads = d;
-    if (d.sent) console.log("Sent", d.sent, "downloads email(s) that hadn't gone out");
-  } catch (e) { console.error("Sending missed downloads emails failed:", e); out.downloads = { error: String(e && e.message) }; await recordSystemIssue(env.DB, "downloads_email_failed", "Missed downloads emails: " + (e && e.message)); }
   // Vendor web-service logs (vendorLog.js) older than 30 days: their payloads and rows go.
   try {
     const v = await cleanUpVendorApiLog(env);
@@ -389,6 +383,13 @@ export async function handleScheduled(event, env) {
         await saveScheduledEntry_(env, DIGEST_SCHEDULE_KEY, { ...rollUpEntry, more: checks.more ? rollUpEntry.more - 1 : 0 });
         return { ran: true, checks };
       }
+      // Downloads emails that never went (the email service was down as the payment came in): every second hour, so
+      // campaigns, which wait when this used the run's queries, always get the hour between.
+      if (when.getUTCHours() % 2 === 0) try {
+        const downloads = await sendMissedDownloads(env);
+        if (downloads.sent) console.log("Sent", downloads.sent, "downloads email(s) that hadn't gone out");
+        if (downloads.tried && env.DB.queriesLeft() < 40) return { ran: true, downloads };
+      } catch (e) { console.error("Sending missed downloads emails failed:", e); await recordSystemIssue(env.DB, "downloads_email_failed", "The check for them stopped: " + (e && e.message)); }
       return { ran: false, reason: "not the digest hour", campaigns: await runCampaigns() };
     }
     const attempt = scheduledAttempt(hkEntry, day);

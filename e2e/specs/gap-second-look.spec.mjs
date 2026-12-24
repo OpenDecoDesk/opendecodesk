@@ -60,7 +60,9 @@ test("Unpaid POs: the PO on screen is what's accepted, and a refusal brings the 
 test("narrow phones: Communications fits, and a refund's amount can be read", async ({ page, api, as }) => {
   for (const w of [320, 360]) {
     await page.setViewportSize({ width: w, height: 740 }); await openAdmin(page, "comms"); await waitIdle(page);
-    const past = await page.evaluate(() => [...document.querySelectorAll("#app *")].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).slice(0, 4).map(e => e.tagName + "." + e.className));
+    // (A table in a box that scrolls sideways by itself may be wider.)
+    const past = await page.evaluate(() => { const scrolls = (e) => { for (let x = e.parentElement; x && x.id !== "app"; x = x.parentElement) if (/auto|scroll/.test(getComputedStyle(x).overflowX)) return true; return false; };
+      return [...document.querySelectorAll("#app *")].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1 && !scrolls(e)).slice(0, 4).map(e => e.tagName + "." + e.className + " in " + e.parentElement.outerHTML.slice(0, 200)); });
     expect(past, w + " px").toEqual([]);
   }
   const shop = await makeShop(api, { prefix: "sec", products: [{ name: "Jacket", price: 1234.5 }] });
@@ -90,4 +92,46 @@ test("an email's <style> block: Outlook's own parts stay, and the strongest rule
   const big = "<style>" + Array.from({ length: 4000 }, (_, i) => `td{color:#${100000 + i}}`).join("") + "</style><table>" + "<tr><td>x</td></tr>".repeat(1500) + "</table>", t = Date.now();
   await page.locator("#cmpHtml").fill(big); await page.locator("#cmpUseHtml").click();
   await expect(page.getByText(/too many rules to put on its tags/)).toBeVisible(); expect(Date.now() - t).toBeLessThan(15000);
+});
+
+test("Accounts & money: a form that was saved comes back empty, also when the year is changed right after", async ({ page }) => {
+  await openAdmin(page, "money"); await waitIdle(page); const saved = [];
+  let first = true;
+  await page.route("**/api/orders", async (r) => { const b = asked(r);
+    if (b.action === "saveMoneyEntry") { saved.push(b.kind); return r.fulfill({ json: { status: "ok", id: 1 } }); }
+    if (b.action === "listMoney" && saved.length && first) { first = false; const res = await r.fetch(); await wait(800); return r.fulfill({ response: res }); }
+    return r.continue(); });
+  const amount = (kind) => page.locator(`.mn-form[data-kind="${kind}"] [data-f="amount"]`);
+  await amount("income").fill("25"); await amount("owner").fill("40");
+  await page.locator('.mn-form[data-kind="income"] .mn-save').click(); await expect.poll(() => first).toBe(false);
+  const year = String(new Date().getFullYear() - 1); await page.evaluate((y) => { const e = document.getElementById("mnYear"); e.value = y; e.dispatchEvent(new Event("change", { bubbles: true })); }, year);
+  await page.waitForTimeout(1300); await waitIdle(page);
+  await expect(amount("income")).toHaveValue(""); await expect(amount("owner")).toHaveValue("40"); expect(saved).toEqual(["income"]);
+});
+
+test("the supplier call log: Older… while a filter loads adds nothing that the filter leaves out", async ({ page }) => {
+  await openAdmin(page, "hoops"); const row = (id, ok) => ({ id, at: "2026-12-01T10:00:00.000Z", action: "getProduct", subject: "", httpStatus: ok ? 200 : 500, ok, error: "", durationMs: 10, requestBytes: 1, responseBytes: 1, context: "" });
+  await page.route("**/api/orders", async (r) => { const b = asked(r); if (b.action !== "listVendorApiLog") return r.continue();
+    if (b.errorsOnly && !b.beforeId) await wait(700);
+    const all = Array.from({ length: 12 }, (_, i) => row(100 - i, i % 3 !== 0)).filter(x => (!b.errorsOnly || !x.ok) && (!b.beforeId || x.id < b.beforeId));
+    await r.fulfill({ json: { status: "ok", entries: all.slice(0, 4), more: all.length > 4, actions: [] } }); });
+  await page.evaluate(() => { showVendorLog_({ id: 1, name: "Example Blanks Co" }); });
+  await expect(page.locator(".vl-row")).toHaveCount(4);
+  await page.locator("#vlErrors").check(); await page.locator("#vlMore").click(); await page.waitForTimeout(1100);
+  await expect(page.locator(".vl-row")).toHaveCount(4); await expect(page.locator("#vlList")).not.toContainText("✓");
+});
+
+test("Import from PDF: pressed again after an error, a blank made the first time gets no second size or color", async ({ page }) => {
+  await openAdmin(page, "blanks"); await waitIdle(page); const made = [], added = []; let fail = true;
+  await page.route("**/api/orders", async (r) => { const b = asked(r);
+    if (b.action === "addBlankSizes") { added.push(b.sizes); return r.fulfill({ json: { status: "ok" } }); }
+    if (b.action !== "createBlank") return r.continue();
+    if (b.sku === "Y9" && fail) { fail = false; return r.fulfill({ status: 500, json: { status: "error", message: "Try again." } }); }
+    made.push(b.sku); return r.fulfill({ json: { status: "ok", id: 9000 + made.length } }); });
+  await page.evaluate(() => { const { ov, close } = inventoryModal_("Import from PDF", '<div id="pdfImpBody"></div>', 900); window.__got = null; const was = showReceiveOrderModal; showReceiveOrderModal = async (_, o) => { window.__got = o.groups; showReceiveOrderModal = was; };
+    showPdfImportPreview_(ov.querySelector("#pdfImpBody"), { vendor: "Example Blanks Co", vendorRef: "1", groups: [{ sku: "X1", color: "Navy®", description: "Brand - Trucker cap", lines: [{ size: "One Size", qty: 12, unitCost: 5, lineTotal: 60 }] },
+      { sku: "Y9", color: "Red", description: "Brand - Tee", lines: [{ size: "L", qty: 2, unitCost: 4, lineTotal: 8 }] }] }, { file: { name: "a.pdf" }, blanks: [], close, cancel: close, onDone() {}, showError() {}, readWithAi: null }); });
+  await page.locator("#piNext").click(); await expect(page.locator("#piErr")).toContainText("Try again."); await page.locator("#piNext").click();
+  await expect.poll(() => page.evaluate(() => window.__got)).toEqual([{ blankId: 9001, lines: [{ color: "Navy", size: "One Size", qty: 12, total: 60 }] }, { blankId: 9002, lines: [{ color: "Red", size: "L", qty: 2, total: 8 }] }]);
+  expect(made).toEqual(["X1", "Y9"]); expect(added).toEqual([]);
 });

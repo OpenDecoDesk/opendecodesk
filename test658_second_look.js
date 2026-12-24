@@ -80,6 +80,9 @@ const ok = (what, good, got) => { if (!check.ok(what, good) && got !== undefined
   await paid("RK"); const b2 = d1.batch; d1.batch = async (s) => { if (s.some(x => /system_issues/.test(x._sql))) { d1.batch = b2; throw new Error("D1 busy"); } return b2.call(d1, s); };
   r = await failed("RK"); const first = told("RK"); await failed("RK"); ok("the database busy as the owner is told: Stripe is asked to send it again, and then it is told", r.status === 500 && first === 0 && told("RK") === 1, [r.status, first, told("RK")]);
   await paid("RM"); list("RM", "succeeded"); await refunded("RM"); ok("a refund that went through is recorded, and the order marked", !out("RM") && !!refundedAt("RM") && told("RM") === 0);
+  await paid("RO"); await db.addOrderPayment(d1, "RO", -40, "Stripe refund", "re_RO", { method: "card", kind: "refund" }); d1._raw.exec(`UPDATE order_payments SET voidedAt = '${iso(9)}', voidReason = 'Stripe refund failed' WHERE externalRef = 're_RO'`);
+  listed.RO = [{ id: "re_RO2", amount: 4000, status: "succeeded", created: Math.floor(Date.now() / 1000), ...meta("RO") }, { id: "re_RO", amount: 4000, status: "failed", created: 1, ...meta("RO") }];
+  await refunded("RO"); ok("refunded again after one that failed last week: that one isn't told again", told("RO") === 0 && !!refundedAt("RO") && all("SELECT 1 x FROM order_payments WHERE orderId = 'RO' AND voidedAt IS NULL").length === 2, told("RO"));
   globalThis.fetch = net;
 
   console.log("\n=== The downloads email ===");
@@ -100,8 +103,34 @@ const ok = (what, good, got) => { if (!check.ok(what, good) && got !== undefined
   const event = () => S.stripeEvent("checkout.session.completed", { id: "cs_1", payment_status: "paid", amount_total: 1296, payment_intent: "pi_d3", metadata: { orderId: "D3", orgId: "club" } });
   await event(); const none = links().length; mailUp = true; await event(); for (let i = 0; i < 40 && !at("D3"); i++) await new Promise(go => setTimeout(go, 25));
   ok("the email service was down as it was paid: Stripe's next try sends it", none === 0 && links().length === 1 && !!at("D3"), [none, links().length]); await event(); await new Promise(go => setTimeout(go, 100)); ok("…once", links().length === 1);
-  sent.length = 0; d1._raw.exec("UPDATE orders SET downloadsEmailedAt = 'x' WHERE orderId = 'D2'"); for (const [id, p, days] of [["D4", true, 1], ["D5", false, 1], ["D6", true, 30]]) await buy(id, p, iso(days));
-  r = await dig.sendMissedDownloads(renv); ok("the daily run sends what never went: paid ones of this week only", r.sent === 1 && !!at("D4") && !at("D5") && !at("D6"), r); r = await dig.sendMissedDownloads(renv); ok("…once", r.sent === 0 && links().length === 1);
+  // Afterwards: the scheduled runs try the ones that never went, each a few times, longer apart each time.
+  await db.createProduct(d1, "club", { productId: "nofile", type: "other", name: "No file", pricingMode: "flat", flatPrice: 12, visible: true, digital: true });
+  await db.createProduct(d1, "club", { productId: "quiet", type: "other", name: "Quiet", pricingMode: "flat", flatPrice: 12, visible: true, digital: true, digitalDelivery: { email: false } }); await db.addProductFile(d1, "club", "quiet", { fileKey: "digital/q.pdf", fileName: "q.pdf", fileExt: "pdf", bytes: 90 });
+  await db.createProduct(d1, "club", { productId: "poster", type: "other", name: "Poster", pricingMode: "flat", flatPrice: 12, visible: true });
+  const paidOn = (id, days) => d1._raw.exec(`UPDATE orders SET paidAt = '${iso(days)}' WHERE orderId = '${id}'`), old = async (id, days, productId = "dl") => { await make(id, iso(days), 12, { productId, name: "File", type: "other", size: "", digital: productId !== "poster" }); await db.addOrderPayment(d1, id, 50, "", "", { method: "check" }); paidOn(id, days); };
+  d1._raw.exec(`UPDATE orders SET downloadsEmailedAt = 'x'; UPDATE product_files SET createdAt = '${iso(90)}'`);
+  await old("X-REFUND", 1); await db.addOrderPayment(d1, "X-REFUND", -50, "", "", { method: "cash", kind: "refund" }); await old("X-LOST", 1); d1._raw.exec("UPDATE orders SET disputeStatus = 'lost' WHERE orderId = 'X-LOST'"); await old("X-ETSY", 1); d1._raw.exec("UPDATE orders SET source = 'etsy' WHERE orderId = 'X-ETSY'");
+  await old("X-NOFILE", 1, "nofile"); await old("X-QUIET", 1, "quiet"); await old("X-LONG", 30); await buy("X-UNPAID", false, iso(1)); await buy("X-NOW");
+  d1._raw.exec("UPDATE orders SET paid = 1 WHERE orderId = 'X-REFUND'");
+  await old("X-POSTER", 4, "poster"); d1._raw.exec("UPDATE products SET digital = 1 WHERE productId = 'poster'"); await db.addProductFile(d1, "club", "poster", { fileKey: "digital/p.pdf", fileName: "p.pdf", fileExt: "pdf", bytes: 90 });
+  await old("BAD", 3); await old("GOOD", 2); await old("LATE", 1); d1._raw.exec(`UPDATE orders SET placedAt = '${iso(20)}' WHERE orderId = 'LATE'`);
+  const send = globalThis.fetch, to = () => sent.map(b => (/Your downloads \S+ ([A-Z-]+)/.exec(b) || [])[1]).filter(Boolean).sort().join(); let clock = Date.now(), badTries = 0;
+  globalThis.fetch = async (u, i) => { if (/BAD/.test((i && i.body) || "")) { badTries++; return { ok: false, status: 422, json: async () => ({}), text: async () => "no" }; } return send(u, i); };
+  sent.length = 0; const quietly = async (f) => { const e = console.error; console.error = () => {}; try { return await f(); } finally { console.error = e; } }, missed = () => quietly(() => dig.sendMissedDownloads(renv, { now: new Date(clock) }));
+  r = await missed(); ok("sent later: only orders still owed their files (not refunded, disputed, imported, unpaid, just paid, long ago, with no file, with no email wanted, or for a product that got its files since)", to() === "GOOD,LATE" && r.sent === 2 && r.tried === 3, [to(), r]);
+  r = await missed(); ok("asked again right away: nothing is sent twice, and the one refused waits", r.tried === 0 && links().length === 2, r);
+  for (let h = 0; h < 48; h++) { clock += 3600000; await missed(); } ok("the one refused is tried 5 times in all, then the owner is told, once", badTries === 5 && all("SELECT sample s FROM system_issues WHERE kind = 'downloads_email_failed'").map(x => x.s).join() === "Order BAD", badTries);
+  globalThis.fetch = send;
+
+  console.log("\n=== The scheduled runs, on the free plan ===");
+  const W = await import("./src/worker.js"), DAY = Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z"); d1._raw.exec("UPDATE orders SET downloadsEmailedAt = 'x'; DELETE FROM system_issues; DELETE FROM global_settings WHERE key = 'downloadsRetried'");
+  for (const id of ["MA", "MB", "MC"]) await old(id, 1); let used = 0, most = 0, refused = 0;
+  const count = (st) => ({ _sql: st._sql, _params: st._params, _st: st, bind: (...v) => count(st.bind(...v)), ...Object.fromEntries(["run", "first", "all"].map(k => [k, async (...a) => { if (++used > 50) { refused++; throw new Error("Too many API requests"); } return st[k](...a); }])) });
+  const capped = { prepare: (q) => count(d1.prepare(q)), batch: async (l) => { if (++used > 50) { refused++; throw new Error("Too many API requests"); } return d1.batch(l.map(x => x._st || x)); } };
+  const senv = { ...S.env, ...mailEnv, DB: capped, OWNER_EMAIL: "owner@example.com", SIGNING_SECRET: "test-secret-0123456789", TIMEZONE: "UTC", ROOT_DOMAIN: "shop.example" }; sent.length = 0; let campaigns = 0, housekeeping = null;
+  await quietly(async () => { const log = console.log; console.log = () => {}; try { for (let h = 0; h < 24; h++) { used = 0; const x = await W.handleScheduled({ cron: "0 * * * *", scheduledTime: DAY + h * 3600000 }, senv); most = Math.max(most, used); if (x.campaigns) campaigns++; if (x.housekeeping) housekeeping = x.housekeeping; } } finally { console.log = log; } });
+  const gone = links().length; ok("three missed emails go within the day, one to an hour, each once", gone === 3 && to() === "MA,MB,MC" && ["MA", "MB", "MC"].every(at), [gone, to()]);
+  ok("no run goes past 50 queries, the daily clean-up does all it has to, and campaigns keep their hours", refused === 0 && most <= 50 && housekeeping && !Object.values(housekeeping).some(x => x && x.error) && campaigns >= 18, [most, refused, campaigns]);
   globalThis.fetch = net;
 
   console.log("\n=== The news box, when the database was busy ===");

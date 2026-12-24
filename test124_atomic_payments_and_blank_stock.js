@@ -104,8 +104,12 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("saving the form with only the name changed leaves the stock and cost exactly as they are now", JSON.stringify(stock()) === JSON.stringify(beforeSave) && d1.q("SELECT name FROM blanks WHERE id=?", blankId)[0].name === "Polo (renamed)");
   ok("…and writes no stock adjustment", Number(d1.q("SELECT count(*) n FROM inventory_movements WHERE blankId=? AND note='Edited in blank form'", blankId)[0].n) === 0);
   const f2 = formAsOpened(); f2.colors[0].sizes[1].quantity = 12;      // the user counted 2 more L than the form showed
+  let stale = null;
+  try { await lib.updateBlank(d1, blankId, f2); } catch (e) { stale = e; }
+  ok("a quantity typed against a count that has changed since (shown 10, now 7) is refused, naming the size, and nothing is saved", !!stale && stale.userFacing && /Navy · L changed/.test(stale.message) && /7 now/.test(stale.message) && stock()["Navy|L"] === "7@600" && moved("Navy|L") === 7);
+  f2.colors[0].sizes[1].baseQuantity = 7; f2.colors[0].sizes[1].quantity = 9;      // opened again, and typed against what it is now
   await lib.updateBlank(d1, blankId, f2);
-  ok("changing a quantity applies the difference to the stock as it is now (shown 10, typed 12, was 7 → 9)", stock()["Navy|L"] === "9@600" && stock()["Navy|M"] === "30@733");
+  ok("opened again and typed (shown 7, typed 9), it is saved", stock()["Navy|L"] === "9@600" && stock()["Navy|M"] === "30@733");
   ok("the adjustment is recorded, and the history still adds up to the stock", moved("Navy|L") === 9 && moved("Navy|M") === 30);
   const f3 = formAsOpened(); f3.colors[0].sizes[0].purchasePrice = 7.25; // a deliberate cost edit
   f3.colors[0].sizes[1].baseQuantity = 10; f3.colors[0].sizes[1].quantity = 10;

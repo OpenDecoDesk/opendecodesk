@@ -242,8 +242,10 @@ const supOf = async (d1, id) => (await L.listSupplies(d1, { includeInactive: tru
     const oneBuy = await L.receiveSupply(d1, { supplyId: thread.id, qty: 5, totalCostCents: 5000, at: T(12) });   // 0 on hand → 5 at 1000
     await L.adjustSupply(d1, { supplyId: thread.id, qty: -3, note: "Used for samples", at: T(12) });
     const buyId = one(d1, `SELECT id FROM supply_movements WHERE supplyId = ${thread.id} AND kind = 'purchase' ORDER BY id DESC LIMIT 1`).id;
-    const v5 = await L.voidSupplyMovement(d1, buyId);
-    ok("voiding a purchase when less than it is left takes stock below zero and keeps the average", oneBuy.supply.avgCostCents === 1000 && v5.supply.quantity === -3 && v5.supply.avgCostCents === 1000);
+    ok("voiding a purchase when some of it is used is refused, saying what would be left (test628)", (await L.voidSupplyMovement(d1, buyId)).code === "alreadyUsed" && (await qtyOf(d1, thread.id)) === 2);
+    await L.countSupply(d1, { supplyId: thread.id, counted: 5, onHand: 2 });   // none on the shelf, plus the 5 it is about to take off
+    const v5 = await L.voidSupplyMovement(d1, buyId, "");
+    ok("…and once it's counted, it voids to 0 and keeps the average", oneBuy.supply.avgCostCents === 1000 && v5.supply.quantity === 0 && v5.supply.avgCostCents === 1000);
     // A purchase whose cost was more than everything on hand is worth: the average never goes below 0.
     glue = (await L.saveSupply(d1, { name: "Spray glue", kind: "other" })).supply;
     await L.receiveSupply(d1, { supplyId: glue.id, qty: 1, totalCostCents: 10000, at: T(13) });
@@ -371,7 +373,7 @@ const supOf = async (d1, id) => (await L.listSupplies(d1, { includeInactive: tru
     ok("thread follows the line's own stitches: latest Front 3,000 + Back 1,000 = 4,000 → 2 cones", bySupply[thread.id].qty === -2 && bySupply[thread.id].unitCostCents === 1000);
     ok("bobbins: 0.25 per embroidered piece at 50", bySupply[bobbin.id].qty === -0.25 && bySupply[bobbin.id].unitCostCents === 50);
     ok("stock comes down by what was used", (await qtyOf(d1, backing.id)) === backing0 - 2 && (await qtyOf(d1, bobbin.id)) === bobbin0 - 0.25);
-    ok("thread already below zero goes further below — making the piece was never held up", thread0 === -3 && (await qtyOf(d1, thread.id)) === -5);
+    ok("thread there is none of goes below zero — making the piece was never held up", thread0 === 0 && (await qtyOf(d1, thread.id)) === -2);
     ok("a supply not in use is never taken", (await qtyOf(d1, old.id)) === old0 && !used.some(m => m.supplyId === old.id));
     ok("the history for the order lists what its pieces used", (await L.listSupplyMovements(d1, { orderId: "EX-1" })).movements.length === 3);
 

@@ -487,10 +487,45 @@ that's off shows how to settle it:
 **Correct all remaining differences** records a correction for every row still off, after listing
 them. Everything is dated **When was it counted?**, so a count dated in a closed month is refused.
 What you typed stays while the window is open. The numbers on record reload after each step, so a
-settled row's difference drops to 0. If an item's stock changed while you were counting (an order
-was made, a sheet received), its correction is refused and the row is marked: count that row again.
+settled row's difference drops to 0. A count belongs to the stock number it was typed against: if an
+item's stock changes while you are counting (an order was made, a sheet received), the row says
+**Count again** with the new number, and nothing corrects it until you do. Changes made from the
+window itself don't do that. Finished stock and supplies refuse an out-of-date count the same way.
 Corrections are audited as "Blank / Transfer stock count corrected". Writing off and correcting need
 full access to Blanks or Transfers, like a plain write-off.
+
+**When less is left than orders hold.** A count, a write-off, a void or an edit that leaves fewer blanks
+than are set aside is recorded, and tells you which orders are short. **Blanks to order** lists every
+such size at the top, with its orders, until there is enough again. What is set aside isn't changed for
+you: buy the missing pieces, or clear an order's blank dates with **Dates…**.
+
+**Voiding a receipt whose pieces were used.** Voiding an entry in History that would leave less than
+none is refused, naming the pieces and the orders that used them. It says what to do, in this order:
+
+1. If the right receipt isn't entered yet, enter it, then void the wrong one. That is usually all it takes.
+2. If more were used than the right receipt had, count what's on the shelf and add the pieces of the wrong
+   entry, because they are still counted until it's voided. Enter that total in **Count stock**. With 3 on
+   the shelf and a wrong entry of 10, enter 13.
+3. Void the entry. Stock ends at what's on the shelf.
+
+Orders already made keep the cost they were made with. When the wrong entry had another cost, Inventory &
+COGS then says by how much the books don't add up, and why. The tax packet's cost of goods (line 42) is worked
+out from purchases and the stock left, so it already includes the difference. **Re-work average cost** sets what the
+next orders cost and doesn't change it. A transfer sheet entered at the wrong cost is better corrected with
+**Open sheet** in its History, which does re-cost the orders made from it, except in a closed month. Correcting a sheet to
+fewer than were used is refused like a void, and so is voiding a supply's receipt that has been used. An entry
+of a blank or transfer that has since been deleted can't be corrected any more once its pieces were used: tell
+your accountant by how much it was wrong.
+
+**Pieces used before their receipt is entered.** Stock shows below zero until the receipt is in, and the order
+keeps the cost it was made with. The blank's form leaves a size below zero alone unless you type a count for
+it, and a count typed after the stock has changed is refused with the number there is now. Pieces taken out
+with **Use blanks for past orders…** aren't taken again when the order is marked made.
+
+**Deleting a blank or a transfer.** One with stock can't be deleted, because its value would stay in your
+books with nothing left to take it out of. Write the stock off first. One that is on order, or needed by
+an open order, can't be deleted either. A blank can be archived instead; a transfer can stay on file with
+**Visible** unticked.
 
 ## Stand-in blanks: one listing, different garments
 

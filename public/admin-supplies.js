@@ -7,7 +7,7 @@
 // Costs (average cost, a receipt's cost) are shown only to a role with costs.view; the server strips them otherwise.
 //
 // A classic script like admin.js and admin-receivables.js, so it uses admin.js's own helpers as they are (adminApi_,
-// adminSetHash, adminTitle_, adminPageHead_, adminCan_, inventoryModal_, askConfirm_, adminMoney_, adminDateTime_,
+// adminSetHash, adminTitle_, adminPageHead_, adminCan_, inventoryModal_, askConfirm_, voidRefusedNotice_, adminMoney_, adminDateTime_,
 // decorationLabel_, decorationTypesOn_, _currentAdminHash) and storefront.js's (escapeHtml, showToast). It adds one
 // global, renderSupplies(app).
 //
@@ -205,15 +205,20 @@
           if (costs) { const c = q("#supMCost").value.trim(); if (c !== "") { const cents = toCents(c); if (!(cents >= 0)) { err.textContent = "The total cost is dollars and cents, like 42.50."; return; } ask.totalCostCents = cents; } }
         } else if (kind === "count") {
           if (!(n >= 0)) { err.textContent = "What you counted is 0 or more."; return; }
-          ask.action = "countSupply"; ask.counted = n;
+          ask.action = "countSupply"; ask.counted = n; ask.onHand = s.quantity;
         } else {
           if (!Number.isFinite(n) || !n) { err.textContent = "Type the change, like 5 or -3."; return; }
           if (!note) { err.textContent = "Say why in the note."; return; }
           ask.action = "adjustSupply"; ask.qty = n;
         }
         const btn = q("#supMSave"); btn.disabled = true;
-        try { await adminApi_(ask); close(); showToast({ receive: "Received.", count: "Count saved.", adjust: "Adjusted." }[kind]); if (stillOn(root)) load(); }
-        catch (e) { err.textContent = e.message || "Couldn't save."; btn.disabled = false; }
+        // The answer's stock goes on the row at once: a second count, before the list is back, is typed against it.
+        try { const d = await adminApi_(ask); if (d && d.supply) Object.assign(s, d.supply); close(); showToast({ receive: "Received.", count: "Count saved.", adjust: "Adjusted." }[kind]); if (stillOn(root)) load(); }
+        catch (e) {
+          err.textContent = e.message || "Couldn't save."; btn.disabled = false;
+          // Counted against a number that isn't the stock any more: the list behind takes the new one.
+          if (kind === "count" && /changed while you were counting/.test(err.textContent)) { err.textContent += " Close this window and choose Count once more."; if (stillOn(root)) load(); }
+        }
       });
       q("#supMQty").focus();
     }
@@ -259,8 +264,10 @@
           if (!m) return;
           if (!(await askConfirm_(`Void this movement?\n\n${MOVE[m.kind] || "It"} ${qty(m.qty)} ${s.unit || "each"} is undone: the quantity goes back as it was. It stays in the history, marked void.`, { confirmLabel: "Void", danger: true }))) return;
           b.disabled = true;
-          try { await adminApi_({ action: "voidSupplyMovement", id: m.id }); showToast("Voided."); fetchPage(); if (stillOn(root)) load(); }
-          catch (err) { showToast("Couldn't void it: " + (err.message || "unknown error"), true); if (b.isConnected) b.disabled = false; }
+          try {
+            await adminApi_({ action: "voidSupplyMovement", id: m.id });
+            showToast("Voided."); fetchPage(); if (stillOn(root)) load(); }
+          catch (err) { if (err.code === "alreadyUsed") voidRefusedNotice_(err.message); else showToast("Couldn't void it: " + (err.message || "unknown error"), true); if (b.isConnected) b.disabled = false; }
         }
       });
       fetchPage();

@@ -31,7 +31,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("…and so do its taxed purchases", taxed.length && taxed.every(t => t.blank === "Team 365 TT51 Zone Performance Polo"));
 
   // The data fix: bring stored names up to date; a deleted blank's movements keep theirs.
-  await lib.deleteBlank(d1, gone);
+  d1._raw.exec(`DELETE FROM blank_sizes WHERE blankId = ${gone}; DELETE FROM blank_colors WHERE blankId = ${gone}; DELETE FROM blanks WHERE id = ${gone}`);   // deleted with stock, as one once could be
   d1.execFile(read("migrations/0066_data_fix_movement_blank_names.sql"));
   ok("migration 0066 brings every movement of an existing blank to its current name", names().join() === "Team 365 TT51 Zone Performance Polo");
   ok("…and leaves a deleted blank's movements as they were", d1.q("SELECT blankName FROM inventory_movements WHERE blankId=?", gone)[0].blankName === "Old cap");

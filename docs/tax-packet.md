@@ -36,7 +36,11 @@ accountant decides where it actually goes:
   money counted in line 1, less the sales tax in them. What was refunded for a cancelled item, or for
   a bill paid twice, was never in line 1, so it isn't taken off again; a note under the lines says how
   much that was.
-- Line 39 holds the stock-count corrections.
+- Line 39 holds the stock-count corrections of blanks and transfer sheets. The table by month is blanks and
+  finished stock only.
+- An order keeps the cost it was made with, so a receipt entered or corrected later leaves the inventory records
+  out of balance. The packet says by how much under Part III. Line 42 (purchases less the inventory left) already
+  includes it.
 
 ## Use tax: the "for review" list
 

@@ -172,7 +172,7 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
     return rk.every((v, i) => i === 0 || rk[i - 1] <= v) && keys[0] === "images";
   })());
   ok("it matches the server: images, Stripe and Turnstile not set up; the domain, email and the business profile ready", !ready("images") && !ready("stripe") && !ready("turnstile") && ready("rootDomain") && ready("email") && ready("business"));
-  ok("it says how many things still need setting up, and where server-side settings are changed", box.dataset.need === "2" && /2 things still need setting up/.test(panel.textContent) && !ready("paymentDetails") && /npm run setup/.test(panel.textContent) && /docs\/configuration\.md/.test(panel.textContent));
+  ok("it says how many things still need setting up, and where server-side settings are changed", box.dataset.toDo === "2" && /2 things still need setting up/.test(panel.textContent) && !ready("paymentDetails") && /npm run setup/.test(panel.textContent) && /docs\/configuration\.md/.test(panel.textContent));
   ok("an optional service that's off is marked optional, not as a problem", /Not set up \(optional\)/.test(rows.find(r => r.dataset.key === "stripe").textContent) && !/required/.test(rows.find(r => r.dataset.key === "stripe").textContent));
   ok("a half-configured service shows its warning", /EVERY order is refused/.test(rows.find(r => r.dataset.key === "turnstile").textContent));
   ok("it promises — and shows — no key or password", /never a key or password/.test(panel.textContent) && !/zzq/.test(panel.innerHTML));

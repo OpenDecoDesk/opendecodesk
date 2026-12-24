@@ -13,6 +13,11 @@ settings → Region (else the `TIMEZONE` variable, else UTC). Two ticks a day do
 roll-up's, and the daily housekeeping an hour before it; the other 22 do a few small database reads, send
 the next [campaign emails](#email-campaigns) if there are any, and stop. This keeps the roll-up at the same local hour through daylight-saving changes.
 
+**Downloads emails that never went.** If the email service was down when a customer paid for a digital product,
+every second hour's run tries that email again, for orders paid in the last 7 days: up to 5 times each,
+about a day and a half in all. One that still can't go is listed in the roll-up (use **Resend** on the order).
+Refunded and disputed orders are left out.
+
 **The housekeeping tick** (an hour before the roll-up) runs on its own, so its requests never come out
 of the roll-up's allowance (Cloudflare limits how many outside requests one run can make: 50 on the
 Free plan). A clean-up that fails is recorded and reported in the roll-up an hour later.
@@ -1851,7 +1856,7 @@ faster than leaving it. With the page closed, the website's hourly run sends:
 So 1,000 people take about half a day through Resend. The limits keep each run inside what Cloudflare's
 Free plan allows; on the Workers Paid plan, set `WORKERS_PLAN` ([configuration.md](configuration.md)).
 Campaigns wait during the roll-up's hour and the housekeeping's, and an hour spent finishing the
-morning's tracking lookups. If you changed the cron trigger to run only at those hours, campaigns send
+morning's tracking lookups or sending a missed downloads email. If you changed the cron trigger to run only at those hours, campaigns send
 only while their page is open. Your email service has limits of its own: Resend's free plan sends 100
 emails a day, order emails included. When a limit is reached the campaign waits, says so on its page, and
 carries on by itself.

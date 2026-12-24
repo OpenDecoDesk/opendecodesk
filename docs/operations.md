@@ -374,7 +374,7 @@ its own Time Travel restore point) and deploys it, as after any change you push 
   Updates and type your password. It is checked against the copy and saved as the Worker secret
   `GITHUB_UPDATE_TOKEN`, through the Cloudflare key, beside your other keys. It is never shown again
   or written to the database or the log; only the copy's name and the token's last four characters
-  are. **Disconnect** removes it. The token expires after a year: then make a new one and connect again.
+  are. The site has it within a few seconds; an update started at once waits for that. **Disconnect** removes it. The token expires after a year: then make a new one and connect again.
 
 **What Update now does**, after asking for your password again. Each step is its own request, and the
 page carries on from where it got to if you come back to it:
@@ -425,6 +425,15 @@ nothing in your copy changes. The commit step can't be cancelled once it has sta
 closed, or a step stopped answering, **Keep going** carries on from where it got to, within 15 minutes.
 After that the update has stopped, and you start it again. While Cloudflare builds the commit, **Stop
 waiting** closes the update (the commit stays) so another can be started.
+
+**When GitHub asks for a wait.** GitHub limits how many requests an account may make in an hour, and how
+many close together. An update that meets a limit isn't ended, and nothing is wrong with the token: the page
+says until when it waits (at most about an hour) and goes on by itself then, from where it was, while the
+page is open. Closed meanwhile, it offers **Keep going**. While connecting a copy, it says to try again later. When the
+commit comes more than an hour and a half after the backup, a new backup and restore point are made
+first, so they hold what was saved meanwhile. The files already copied aren't copied again. That is done
+once. If the limits go on for hours more, the update ends and says so, with nothing changed: start it
+again later.
 
 **Going back.** Under **If you need to go back**, the page shows the backup's name and the restore
 command:

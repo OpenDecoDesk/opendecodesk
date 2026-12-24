@@ -71,6 +71,10 @@ function stripComments_(s) {
 }
 
 const MIGRATION_NAME_RE = /^\d{4}_[A-Za-z0-9_.-]+\.sql$/;
+const NEWER_DATA = "This data has been opened by a newer version of OpenDecoDesk, and this older one can't use it. Nothing was changed.\n\n" +
+  "Install the newest version (https://github.com/opendecodesk/opendecodesk/releases/latest) and open it again.\n\n" +
+  "To go back to an earlier backup instead: in the data folder, rename the folder \"state\" to keep it, copy the backup there, and name the copy \"state\". " +
+  "The folder backups has the copies made before each update (before-update-…).";
 const MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS d1_migrations(\n  id         INTEGER PRIMARY KEY AUTOINCREMENT,\n  name       TEXT UNIQUE,\n  applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\n)";
 
 // The schema and migration files, read from the program's copy of the repository.
@@ -83,9 +87,22 @@ function readSources(root) {
   };
 }
 
+// Throws NEWER_DATA for a database a newer program has updated: this one doesn't know what changed in it. checkDatabase
+// (server.js) refuses such a backup in the same way. No migration that was in a release is ever renamed or taken out of
+// the folder. Returns the names of the migrations it has had.
+async function refuseNewer(db, migrations) {
+  let had = [];
+  try { had = (await db.prepare("SELECT name FROM d1_migrations").all()).results || []; }
+  catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; }
+  const known = new Set(migrations.map(m => m.name));
+  if (had.some(r => !known.has(r.name))) throw Object.assign(new Error(NEWER_DATA), { code: "NEWER_DATA" });
+  return new Set(had.map(r => r.name));
+}
+
 // Brings the database up to date. `beforeChange()` (optional) is called once, before the first
 // migration is applied to an EXISTING database — the program copies the database file there, so
-// an upgrade that goes wrong can be undone. Returns { isNew, applied: [names] }.
+// an upgrade that goes wrong can be undone. Throws NEWER_DATA, having changed nothing, when a newer program has updated
+// it. Returns { isNew, applied: [names] }.
 async function migrate(db, { schema, migrations }, { beforeChange } = {}) {
   if (!migrations.length) throw new Error("No migration files found.");
   const state = await db.prepare(
@@ -104,7 +121,7 @@ async function migrate(db, { schema, migrations }, { beforeChange } = {}) {
     // both in one transaction), so guessing could damage it.
     throw new Error("This database has tables but no record of which updates were applied, so it can't be updated safely.");
   }
-  const done = new Set(((await db.prepare("SELECT name FROM d1_migrations").all()).results || []).map(r => r.name));
+  const done = await refuseNewer(db, migrations);
   const todo = migrations.filter(m => !done.has(m.name));
   if (todo.length && beforeChange) await beforeChange(todo.map(m => m.name));
   const applied = [];
@@ -118,4 +135,4 @@ async function migrate(db, { schema, migrations }, { beforeChange } = {}) {
   return { isNew: false, applied };
 }
 
-module.exports = { splitSql, readSources, migrate };
+module.exports = { splitSql, readSources, migrate, refuseNewer };

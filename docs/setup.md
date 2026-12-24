@@ -89,7 +89,11 @@ stops working. If you are ever locked out, `npm run setup -- --new-passphrase` p
 It says which step failed, shows `wrangler`'s own error, and lists what was already done. Fix the
 problem and run `npm run setup` again: every step first looks at what exists, so the database,
 buckets and tables are not created twice. Secrets that were generated
-but not yet deployed are simply generated again.
+but not yet deployed are simply generated again. A deploy can also fail after Cloudflare has stored
+the secrets (attaching the hostname is its last step). Setup then shows the admin passphrase right
+there: write it down, because the next run finds it set and doesn't show it. If you don't have it,
+`npm run setup -- --new-passphrase` makes a new one and shows it. Every user's password then stops
+working, which on a site nobody has signed in to yet costs nothing.
 
 The most likely first-run problems (the first has happened on a real account; the rest are
 expected, not confirmed):

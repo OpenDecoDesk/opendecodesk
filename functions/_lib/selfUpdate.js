@@ -39,7 +39,12 @@ export const EXPORT_MOVE_MS = 120000;                    // the time limit for d
 export const STEP_LOCK_MS = 90000;                       // a step taken longer than this is treated as abandoned
 export const STALE_RUN_MS = 6 * 60 * 60 * 1000;          // a run waiting on Cloudflare or on an answer: started over after this
 export const LEFT_RUN_MS = 15 * 60 * 1000;               // a run between steps, untouched this long, has stopped (runLeft_)
+export const TOKEN_SETTLE_MS = 5 * 60 * 1000;            // how long after connecting a site may still be without the new token
+export const BACKUP_FRESH_MS = 90 * 60 * 1000;           // a commit waits for a new backup when the run's is older than this; longer than GITHUB_WAIT_MAX_MS
+export const LIMITED_RUN_MS = 12 * 60 * 60 * 1000;       // a run still held up by GitHub's limits after this ends
 export const GITHUB_API = "https://api.github.com";
+export const GITHUB_WAIT_MS = 60 * 1000;                 // GitHub asks for a wait without saying how long
+export const GITHUB_WAIT_MAX_MS = 65 * 60 * 1000;        // its limits are by the hour
 const SU_CF_API = "https://api.cloudflare.com/client/v4";
 const SU_CALL_MS = 15000;
 const SU_PHASES = ["backup", "export", "plan", "conflicts", "copy", "commit", "deploying", "failed", "cancelled"];
@@ -71,10 +76,30 @@ const suGhHeaders_ = (token, json) => Object.assign({ "Accept": "application/vnd
 async function suGh_(f, token, method, path, body) {
   const res = await f(GITHUB_API + path, { method, headers: suGhHeaders_(token, !!body), body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => null);
-  return { status: res.status, ok: res.ok, data };
+  return { status: res.status, ok: res.ok, data, headers: res.headers };
 }
 const suGhWhy_ = (r) => (r.data && r.data.message ? String(r.data.message).slice(0, 200) : "HTTP " + r.status);
-const suGhRefused_ = (r, what) => r.status === 401 ? suErr_("GitHub didn't accept the token (it may have expired or been deleted). Make a new one and connect again.", "github_token")
+// GitHub asks to wait, with 403 or 429: the hour's requests are used up (x-ratelimit-remaining 0, until x-ratelimit-reset),
+// or too many came close together (a "secondary" limit, with retry-after or nothing but its message). Neither says
+// anything about the token. → how long to wait, in ms, or 0 when it isn't that.
+const SU_LOGINS_RE = /login attempts exceeded/i;   // 403 after many tries with a token that isn't right: no limit on requests
+function suGhWait_(r, now = Date.now()) {
+  if (r.status !== 403 && r.status !== 429) return 0;
+  const head = (k) => { const v = r.headers && typeof r.headers.get === "function" ? r.headers.get(k) : null; return v == null || v === "" ? NaN : Number(v); };
+  const why = String((r.data && r.data.message) || ""), after = head("retry-after"), used = head("x-ratelimit-remaining") === 0, reset = head("x-ratelimit-reset");
+  const limited = r.status === 429 || !Number.isNaN(after) || /rate limit|abuse detection|too many requests/i.test(why) || (used && !/not accessible/i.test(why));
+  if (!limited || SU_LOGINS_RE.test(why)) return 0;
+  const ms = after >= 0 ? after * 1000 : used && reset > 0 ? reset * 1000 - now + 5000 : GITHUB_WAIT_MS;
+  return Math.min(Math.max(ms, 5000), GITHUB_WAIT_MAX_MS);
+}
+function suGhLimited_(ms) {
+  const minutes = Math.ceil(ms / 60000);
+  const e = suErr_(`GitHub is limiting how many requests this site may make just now. That doesn't mean anything is wrong with the token. Try again in ${minutes === 1 ? "a minute" : minutes + " minutes"}.`, "github_limit");
+  e.waitMs = ms;
+  return e;
+}
+const suGhRefused_ = (r, what) => suGhWait_(r) ? suGhLimited_(suGhWait_(r)) : SU_LOGINS_RE.test(suGhWhy_(r)) ? suErr_("GitHub is refusing sign-ins for a while, after too many with a token it didn't accept. The token may have expired or been deleted: look at it on GitHub, make a new one if so, and connect again in a few minutes.", "github_token")
+  : r.status === 401 ? suErr_("GitHub didn't accept the token (it may have expired or been deleted). Make a new one and connect again.", "github_token")
   : r.status === 403 || r.status === 404 ? suErr_(`The token can't ${what}. It needs this one repository chosen and Contents set to Read and write. Make a new one and connect again.`, "github_permission")
   : suErr_(`GitHub refused to ${what}: ${suGhWhy_(r)}.`, "github_error");
 
@@ -180,6 +205,14 @@ export async function getCopySetting(db) {
   const v = suParse_(await suReadRaw_(db, SELF_UPDATE_COPY_KEY));
   return v && cleanRepoName(v.repo) ? { repo: cleanRepoName(v.repo), branch: String(v.branch || "main"), connectedAt: v.connectedAt || null, last4: String(v.last4 || "") } : null;
 }
+// The copy's token as this request sees it: "set", "missing", or "settling" — connected a moment ago, while the part of
+// the site that answers was started before that and still has no token, or the one before. A secret saved on the Worker
+// reaches the whole site within seconds.
+function suTokenState_(env, copy, now) {
+  const token = String(env[SELF_UPDATE_TOKEN_SECRET] || "").trim(), since = copy ? now - Date.parse(copy.connectedAt || 0) : NaN;
+  if (copy && !(token && token.slice(-4) === copy.last4) && since >= -SU_CALL_MS && since < TOKEN_SETTLE_MS) return "settling";
+  return token ? "set" : "missing";
+}
 export async function getSelfUpdateRun(db) { return suParse_(await suReadRaw_(db, SELF_UPDATE_RUN_KEY)); }
 
 // What the page shows of a run (no keys, no file contents).
@@ -189,8 +222,10 @@ export async function getSelfUpdateRun(db) { return suParse_(await suReadRaw_(db
 function runLeft_(run, now = Date.now()) {
   if (run && run.busyUntil && Date.parse(run.busyUntil) > now) return false;   // a step is at work on it
   if (!run || !["backup", "export", "plan", "conflicts", "copy", "commit"].includes(run.phase)) return false;
-  return !(now - Date.parse(run.updatedAt || 0) < (run.phase === "conflicts" ? STALE_RUN_MS : LEFT_RUN_MS));
+  // One waiting for GitHub is untouched until then: the time counts from the end of the wait.
+  return !(now - Math.max(Date.parse(run.updatedAt || 0), Date.parse(run.waitUntil || 0)) < (run.phase === "conflicts" ? STALE_RUN_MS : LEFT_RUN_MS));
 }
+const suWaiting_ = (run, now) => ["backup", "export", "plan", "copy", "commit"].includes(run.phase) && Date.parse(run.waitUntil || 0) > now;
 export function runView(run, version = WEB_VERSION, now = Date.now()) {
   if (!run) return null;
   if (runLeft_(run, now)) run = Object.assign({}, run, { left: run.phase, phase: "cancelled" });
@@ -203,6 +238,8 @@ export function runView(run, version = WEB_VERSION, now = Date.now()) {
     conflicts: Array.isArray(run.conflicts) ? run.conflicts.slice(0, 50) : [], conflictCount: Array.isArray(run.conflicts) ? run.conflicts.length : 0,
     replace: run.replace === true, commit: run.commit || null, error: run.error || null, code: run.code || null,
     next: ["backup", "export", "plan", "copy", "commit"].includes(run.phase),
+    // GitHub asked for a wait: when it ends. The step it was at is then taken again, and what is copied stays copied.
+    waitUntil: suWaiting_(run, now) ? run.waitUntil : null,
     // Cancel was pressed while a step was running: the run stops as cancelled when that step ends.
     cancelRequested: run.cancelRequested === true,
     // It was left part-way and stopped by itself (the step it had got to), not cancelled by somebody.
@@ -231,7 +268,7 @@ export async function selfUpdateStatus(env, opts = {}) {
   const desktop = isDesktopEdition(env);
   const cf = !!cloudflareCfg(env, opts.hostname);
   const copy = env.DB && !desktop ? await getCopySetting(env.DB) : null;
-  const tokenSet = !!String(env[SELF_UPDATE_TOKEN_SECRET] || "").trim();
+  const tokenSet = suTokenState_(env, copy, opts.now || Date.now()) !== "missing";
   let available = null;
   if (env.DB && !desktop && (await getUpdateCheckSetting(env.DB)).on) {
     const last = await getLastUpdateCheck(env.DB);
@@ -263,7 +300,7 @@ export async function connectSelfUpdate(env, req, opts = {}) {
     if (!repo) throw suErr_("Write the copy's name as owner/name, like the end of its GitHub address.", "bad_repo");
   } else {
     const r = await suGh_(f, token, "GET", "/user/repos?per_page=100&sort=updated");
-    if (r.status === 401) throw suGhRefused_(r, "read");
+    if (!r.ok) throw suGhRefused_(r, "list its repositories");
     const mine = (r.ok && Array.isArray(r.data) ? r.data : []).filter(x => x && x.full_name && !suSameRepo_(x.full_name, UPSTREAM_REPO) && (!x.permissions || x.permissions.push !== false));
     if (mine.length !== 1) throw suErr_(mine.length ? "The token can reach more than one repository. Write the copy's name (owner/name) too." : "The token can't reach any repository. When you make it, choose only the copy under Repository access.", mine.length ? "which_repo" : "no_repo");
     repo = mine[0].full_name;
@@ -276,6 +313,7 @@ export async function connectSelfUpdate(env, req, opts = {}) {
   repo = String(r.data.full_name || repo);
   const branch = String(r.data.default_branch || "main");
   const v = await suGh_(f, token, "GET", `/repos/${repo}/contents/functions/_lib/version.js?ref=${encodeURIComponent(branch)}`);
+  if (!v.ok && v.status !== 404) throw suGhRefused_(v, "read " + repo);
   if (!v.ok || !v.data || typeof v.data.content !== "string") throw suErr_(`${repo} doesn't look like a copy of OpenDecoDesk (no functions/_lib/version.js on ${branch}).`, "not_a_copy");
   const version = versionInSource(suFromBase64Text_(v.data.content));
   await putWorkerSecrets(cfg, { [SELF_UPDATE_TOKEN_SECRET]: token }, { fetch: opts.fetch, timeoutMs: opts.timeoutMs });
@@ -381,7 +419,10 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
     if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, done))) throw suErr_("That step is still running. Wait a moment.", "busy");
     return runView(done, version, now());
   }
+  if (suWaiting_(run, now())) return runView(run, version, now());
+  if (suTokenState_(env, await getCopySetting(env.DB), now()) === "settling") throw suErr_("The site is still picking up the new GitHub token. Wait a moment.", "busy");
   const claimed = Object.assign({}, run, { busyUntil: new Date(now() + STEP_LOCK_MS).toISOString(), updatedAt: new Date(now()).toISOString() });
+  delete claimed.waitUntil;
   if (!(await suSwap_(env.DB, SELF_UPDATE_RUN_KEY, raw, claimed))) throw suErr_("That step is still running. Wait a moment.", "busy");
 
   const f = suTimed_(opts.fetch, opts.timeoutMs);
@@ -399,13 +440,24 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
     else if (run.phase === "export") next = await suStepExport_(f, cfg, next, opts, now);
     else if (run.phase === "plan") next = await suStepPlan_(f, token, next);
     else if (run.phase === "copy") next = await suStepCopy_(f, token, next);
+    else if (run.phase === "commit" && !suBackupFresh_(run, now())) {
+      // Held up for long (GitHub's limits, a page closed and come back to): what was saved since isn't in the backup, so
+      // it is made again first. The files already copied stay copied, and the export step comes straight back here.
+      // Once: a backup is a whole export of the database, and a second one that grew too old means hours of limits.
+      if (next.backedUpAgain) throw suHeldUp_();
+      next.phase = "backup"; next.backedUpAgain = true; delete next.backup; delete next.bookmark; delete next.exportBookmark;
+    }
     else if (run.phase === "commit") next = await suStepCommit_(f, token, next);
-  } catch (e) {
-    if (!e || !e.userFacing) console.error("One-click update: step " + run.phase + " failed:", e && (e.message || e.name));
-    next.phase = "failed";
-    next.failedAt = run.phase;
-    next.code = (e && e.code) || "unexpected";
-    next.error = e && e.userFacing ? e.message : "Something went wrong (" + String((e && e.message) || e).slice(0, 120) + "). Nothing in your copy has changed. Try again.";
+  } catch (err) {
+    const e = err && err.code === "github_limit" && now() - Date.parse(run.startedAt || "") > LIMITED_RUN_MS ? suHeldUp_() : err;
+    if (e && e.code === "github_limit") next.waitUntil = new Date(now() + e.waitMs).toISOString();   // the same step again, then
+    else {
+      if (!e || !e.userFacing) console.error("One-click update: step " + run.phase + " failed:", e && (e.message || e.name));
+      next.phase = "failed";
+      next.failedAt = run.phase;
+      next.code = (e && e.code) || "unexpected";
+      next.error = e && e.userFacing ? e.message : "Something went wrong (" + String((e && e.message) || e).slice(0, 120) + "). Nothing in your copy has changed. Try again.";
+    }
   }
   delete next.busyUntil;
   next.updatedAt = new Date(now()).toISOString();
@@ -439,6 +491,9 @@ async function suCheckNotAhead_(f, token, run) {
     `(commit ${String(hit.sha).slice(0, 7)}), so Update now would put older code back. Keep updating this copy the way you have been, ` +
     `by bringing in OpenDecoDesk's main branch. Nothing has changed.`, "copy_ahead");
 }
+
+const suHeldUp_ = () => suErr_("GitHub has been limiting how many requests this site may make for hours, so the update has stopped. Nothing in your copy has changed. Start it again later.", "github_limit_long");
+const suBackupFresh_ = (run, now) => now - Date.parse((run.backup && run.backup.at) || 0) < BACKUP_FRESH_MS;
 
 // 1. The bucket (R2 switched on), the database's id and a Time Travel restore point.
 async function suStepBackup_(f, cfg, run, opts) {
@@ -490,7 +545,7 @@ async function suStepExport_(f, cfg, run, opts, now) {
       if (!put.ok) throw suErr_(`The export couldn't be saved in the bucket ${BACKUP_BUCKET}: ${suCfWhy_(put)}.` + (put.status === 401 || put.status === 403 ? " The Cloudflare key needs R2 permission (Account → Workers R2 Storage → Edit): make it again in Get started → Cloudflare." : "") + " Nothing has changed. Try again.", "backup_failed");
       run.backup = { bucket: BACKUP_BUCKET, key, bytes, at: new Date(now()).toISOString() };
       delete run.exportBookmark;
-      run.phase = "plan";
+      run.phase = Array.isArray(run.changes) && run.base && !run.changes.some(c => c.sha && !c.done) ? "commit" : "plan";   // planned and copied already: made again (stepSelfUpdate)
       return run;
     }
     if (now() + pollMs >= until) return run;          // still exporting: the page asks again
@@ -555,7 +610,7 @@ async function suStepCopy_(f, token, run) {
 async function suReadBlob_(f, token, c) {
   const res = await f(GITHUB_API + `/repos/${UPSTREAM_REPO}/git/blobs/${c.sha}`, { method: "GET", headers: suGhHeaders_(token, false) });
   const text = await res.text().catch(() => "");
-  const refuse = () => { let data = null; try { data = JSON.parse(text); } catch (_) {} return suGhRefused_({ status: res.status, ok: res.ok, data }, "read " + c.path + " from the release"); };
+  const refuse = () => { let data = null; try { data = JSON.parse(text); } catch (_) {} return suGhRefused_({ status: res.status, ok: res.ok, data, headers: res.headers }, "read " + c.path + " from the release"); };
   if (!res.ok) throw refuse();
   const key = '"content":"', at = text.indexOf(key);
   const end = at < 0 ? -1 : text.indexOf('"', at + key.length);
@@ -568,7 +623,7 @@ async function suReadBlob_(f, token, c) {
 async function suGhText_(f, token, method, path, bodyText) {
   const res = await f(GITHUB_API + path, { method, headers: suGhHeaders_(token, true), body: bodyText });
   const data = await res.json().catch(() => null);
-  return { status: res.status, ok: res.ok, data };
+  return { status: res.status, ok: res.ok, data, headers: res.headers };
 }
 
 // 5. One commit with every change, on top of the commit the plan was made from. If something else was pushed meanwhile,

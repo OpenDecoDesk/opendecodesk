@@ -104,7 +104,7 @@ const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
     ok("…and is deleted, while nothing else is touched", !left.includes("before-update-2026-04-01_00-00-00.partial") && left.includes("before-restore-2026-04-01_00-00-00") && left.includes("my own notes.partial") &&
       tree(path.join(data, "state")).length > 0);
     const src = fs.readFileSync(__dirname + "/desktop/server.js", "utf8");
-    ok("the copy before an update is made by copyState, so it is whole or not there", /copyState\(dataDir, path\.join\(dataDir, "backups", "before-update-" \+ stamp\(\)\), \{ secrets \}\)/.test(src));
+    ok("the copy before an update is made by copyState, so it is whole or not there", /copyState\(dataDir, path\.join\(backups, name\), \{ secrets \}\)/.test(src));
     const dest = path.join(data, "backups", "before-update-2026-05-01_00-00-00");
     const e = thrown(() => server.copyState(data, dest, { cp: failingCopy(1) }));
     ok("…a failed one leaves nothing that could push a good copy out", !!e && fs.readdirSync(path.join(data, "backups")).filter(n => /2026-05-01/.test(n)).length === 0);

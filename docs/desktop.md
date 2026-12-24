@@ -307,7 +307,9 @@ Inside:
 - `state/do/`: the send-agent's mailbox.
 - `desktop.json`: the port, the secrets the program signs links and passwords with (and the Shippo
   key and mailbox password, if set), the mailbox's server settings, and the last database update
-  applied.
+  applied. `desktop-copy.json` is a second copy of it, used when the first is missing or damaged. The
+  program then says so, and when that copy was written: an older version of the program doesn't keep it,
+  so a Shippo key, mailbox or recovery key changed with one since then may be out of date.
 - `logs/opendecodesk.log`: what the program and the Worker printed, each line with its time.
   **Help → Open the log** opens it. Send it along when reporting a problem. It never holds
   passwords or keys. For email it has each subject and the mail server's answer, not addresses. At 5 MB it becomes `opendecodesk.log.1` and a new one starts.
@@ -321,6 +323,13 @@ The secrets in `desktop.json` are encrypted with the system's keychain where the
 and Mac). The database and files themselves are not encrypted. Your password keeps people out of
 the program, but anyone who can read your user folder can read the files. Use the computer's own
 account password and disk encryption (BitLocker, FileVault) for that.
+
+If neither file can be used (both damaged, or a second copy that doesn't go with this data) and there is
+data, the program doesn't open: with new secrets nobody's password would work. It says so and changes
+nothing. Put an earlier `desktop.json` back in the data folder, from a backup of the computer (Time
+Machine, File History), and open it again. Without one, choose **Reset sign-in and open**: every order,
+book and file stays, and you set up your account again. Check the Shippo key, the mailbox and suppliers'
+logins afterwards: they may be gone or out of date. Backups made before that then need their [recovery key](#the-recovery-key).
 
 The program keeps its data out of its own folder, so replacing the program with a newer download
 keeps everything.
@@ -379,8 +388,18 @@ customers in it with the right tools, so keep it somewhere safe.
 A newer version of the program updates the database on its first start (the same migrations as a
 cloud install, `desktop/migrate.js`), and copies it to `backups/before-update-…` first. Each of
 these is a whole copy of your data (the database and every stored file), so only the newest three
-are kept: older ones are deleted once an update has gone through. Copies made before a restore, and
-your own backups, are never deleted by the program.
+are kept: older ones are deleted once an update has gone through. If an update fails, the program tries
+it again each time it opens, without another copy while the data is as the last try left it. If you use
+the version before in between, the data is copied again at the next try. The copy from before the first
+try is then kept too, with `-first` after its name, and neither is deleted before the update has gone
+through. Of one update only those two stay, however often it is tried or cut off: once a newer copy is
+whole, the one before it goes. Copies made before a restore, and your own backups, are never deleted by
+the program.
+
+**An older version of the program** doesn't open data that a newer one has updated: it says so, and
+changes nothing. Install the newest version and open it again. To go back to an earlier backup instead,
+close the program, rename the folder `state` in the data folder (to keep it), copy the backup there and
+name the copy `state`. The newest `backups/before-update-…` is the data from just before the last update.
 
 ## No login required
 

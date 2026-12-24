@@ -11,7 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { readSources, migrate } = require("./migrate.js");
+const { readSources, migrate, refuseNewer } = require("./migrate.js");
 const { FileStore, copyFromR2 } = require("./files.js");
 const { Mailer, cleanSmtpSettings } = require("./mailer.js");
 const { newBindingKey, guard } = require("./binding-key.js");
@@ -52,26 +52,53 @@ function appRoot() {
 // encrypts with, and the last migration this database has had. `protect` / `unprotect` encrypt the
 // secrets at rest when the program provides them (Electron's safeStorage, main.js); without them
 // (node desktop/server.js) the file holds them as they are — it is the user's own folder.
+//
+// Without those secrets nobody's password works, so desktop-copy.json is a second copy, written each time just after it
+// and read when desktop.json is missing or damaged, or its secrets can't be opened. → { cfg, secrets, bytes, fromCopy }:
+// secrets null when neither file gives them (cfg then says whether there are any, saved but unreadable here), bytes the
+// file as it was read.
+const CONFIG_FILE = "desktop.json", CONFIG_COPY = "desktop-copy.json";
 function loadConfig(dataDir, { unprotect } = {}) {
-  const file = path.join(dataDir, "desktop.json");
-  let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { /* first start */ }
-  let secrets = null;
-  if (cfg.secrets && typeof cfg.secrets === "object") secrets = cfg.secrets;
-  else if (typeof cfg.secretsProtected === "string" && unprotect) {
-    try { secrets = JSON.parse(unprotect(cfg.secretsProtected)); } catch (e) { secrets = null; }
+  let locked = null, bare = null;
+  for (const name of [CONFIG_FILE, CONFIG_COPY]) {
+    let bytes, cfg, secrets = null;
+    try { bytes = fs.readFileSync(path.join(dataDir, name)); cfg = JSON.parse(bytes.toString("utf8")); } catch (e) { continue; }   // missing or damaged
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
+    const found = { cfg, secrets: null, bytes, fromCopy: name === CONFIG_COPY };
+    if (cfg.secrets && typeof cfg.secrets === "object") secrets = cfg.secrets;
+    else if (typeof cfg.secretsProtected === "string") {
+      if (unprotect) { try { secrets = JSON.parse(unprotect(cfg.secretsProtected)); } catch (e) { secrets = null; } }
+      if (!secrets || typeof secrets !== "object") { locked = locked || found; continue; }
+    } else { bare = bare || found; continue; }   // no secrets in it at all
+    return { ...found, secrets };
   }
-  return { cfg, secrets };
+  return locked || bare || { cfg: {}, secrets: null, bytes: null, fromCopy: false };
+}
+// Written beside the file and moved into its place once it is safely on the disk, so a power cut leaves the old file or
+// the new one, never part of one.
+function writeWhole_(file, data) {
+  try {
+    const f = fs.openSync(file + ".tmp", "w", 0o600);
+    try { fs.writeFileSync(f, data); fs.fsyncSync(f); } finally { fs.closeSync(f); }
+    renameFolder(file + ".tmp", file);
+  } catch (e) {
+    rmQuietly(file + ".tmp");
+    throw Object.assign(new Error("Writing " + file + " did not finish: " + copyFailure(e) + "."), { code: e && e.code });
+  }
+}
+// desktop.json, then its second copy. One that can't be written now is removed: it would hold older secrets.
+function writeConfig_(dataDir, data) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  writeWhole_(path.join(dataDir, CONFIG_FILE), data);
+  const copy = path.join(dataDir, CONFIG_COPY);
+  try { writeWhole_(copy, data); } catch (e) { rmQuietly(copy + ".tmp"); rmQuietly(copy); }
 }
 function saveConfig(dataDir, cfg, secrets, { protect } = {}) {
   const out = { ...cfg };
   delete out.secrets; delete out.secretsProtected;
   if (protect) out.secretsProtected = protect(JSON.stringify(secrets));
   else out.secrets = secrets;
-  fs.mkdirSync(dataDir, { recursive: true });
-  const file = path.join(dataDir, "desktop.json");
-  fs.writeFileSync(file + ".tmp", JSON.stringify(out, null, 2), { mode: 0o600 });
-  fs.renameSync(file + ".tmp", file);
+  writeConfig_(dataDir, JSON.stringify(out, null, 2));
 }
 const newSecret = () => crypto.randomBytes(32).toString("hex");
 // RECOVERY_KEY opens the program's backups on another computer (recovery.js). Never given to the Worker.
@@ -113,8 +140,29 @@ async function adminPasswordMarks_(db) {
   const { results } = await db.prepare("SELECT password FROM users WHERE role = 'admin' AND status = 'active'").all();
   return (results || []).map((r) => { try { return JSON.parse(r.password).mark; } catch (e) { return null; } }).filter(Boolean);
 }
+const adminMarks_ = async (db) => [...new Set(await adminPasswordMarks_(db))].sort();
 async function adminHasUsablePassword(db, passphrase) {
   return (await adminPasswordMarks_(db)).includes(passphraseMark_(passphrase));
+}
+
+// Whether this database, when desktop.json can't be read, would be opened with secrets it doesn't go with: going on would
+// void passwords. With none (`secrets` null) that is any database in use. The second copy may be older than a reset or a
+// restore made with a program that didn't know of it, so its secrets must be shown to be the ones, by the marks of the
+// Admins' passwords: each was made under them, or was there already at the start that noted them (cfg.adminMarks). When
+// none was made under them (sign-in was reset and the account not set up yet; a restored backup nobody here can sign in
+// to), they must be the very marks of that start.
+async function secretsLost_(db, cfg, secrets) {
+  try {
+    const { n } = await db.prepare("SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM orgs) + (SELECT count(*) FROM orders) AS n").first();
+    if (!Number(n)) return false;
+    if (!secrets) return true;
+    const marks = await adminMarks_(db), own = passphraseMark_(secrets.PROXY_ADMIN_PASSPHRASE), seen = Array.isArray(cfg.adminMarks) ? cfg.adminMarks : null;
+    if (marks.includes(own)) return !marks.every((m) => m === own || (seen || []).includes(m));
+    return !seen || marks.join() !== seen.join();
+  } catch (e) {
+    if (/no such table/i.test(String(e && e.message))) return false;   // a first start that was cut off: nothing in it yet
+    throw e;
+  }
 }
 
 // The passphrase for the program's own first sign-in (main.js), and only while no admin has a password yet — after
@@ -149,7 +197,7 @@ function copyFailure(e) {
   return plain ? plain + " (" + raw + ")" : raw;
 }
 const rmQuietly = (dir) => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* best effort */ } };
-// Renames a folder, trying again for a couple of seconds when the system says it is busy: on Windows
+// Renames a folder (or a file), trying again for a couple of seconds when the system says it is busy: on Windows
 // a virus scanner or the search index often still has a just-copied file open for a moment.
 function renameFolder(from, to) {
   for (let tries = 0; ; tries++) {
@@ -190,13 +238,15 @@ const stamp = () => new Date().toISOString().replace(/[:.]/g, "-").replace("T", 
 
 // The copies made before an update are whole copies of the data (database and every stored file), one per
 // update, so only the newest KEEP_UPDATE_COPIES are kept: older ones are deleted after a start that
-// updated the database without trouble. Only folders named before-update-<stamp> directly inside
+// updated the database without trouble, but never the first or the last of an update that isn't through or has just
+// gone through (copyBeforeUpdate_).
+// Only folders named before-update-<stamp> directly inside
 // backups/ are ever touched — never the data itself (state/), the owner's own backups, or the copies
 // made before a restore (before-restore-…), which are the only copy of what was there.
 // A before-update-<stamp>.partial folder is a copy that was cut off before it finished (copyState):
 // it is never counted as one of the copies to keep, and is deleted here.
 const KEEP_UPDATE_COPIES = 3;
-const UPDATE_COPY_RE = /^before-update-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/;
+const UPDATE_COPY_RE = /^before-update-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-first)?$/;
 const UPDATE_PARTIAL_RE = /^before-update-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.partial$/;
 function pruneUpdateCopies(dataDir, { keep = KEEP_UPDATE_COPIES, log = () => {} } = {}) {
   const backups = path.join(dataDir, "backups");
@@ -207,7 +257,9 @@ function pruneUpdateCopies(dataDir, { keep = KEEP_UPDATE_COPIES, log = () => {} 
     for (const d of dirs) if (UPDATE_PARTIAL_RE.test(d.name)) rmQuietly(path.join(backups, d.name));
   }
   catch (e) { return []; }   // no backups folder yet
-  const old = names.sort().reverse().slice(Math.max(1, keep));   // the stamps sort by time; the newest is always kept
+  const note = readUpdateNote_(dataDir) || {}, held = (n) => n === note.first || n === note.copy || (Array.isArray(note.made) && note.made.includes(n));
+  // The stamps sort by time; the newest is always kept.
+  const old = names.sort().reverse().sort((a, b) => held(b) - held(a)).slice(Math.max(1, keep));
   const state = path.resolve(statePaths(dataDir).state);
   const removed = [];
   for (const name of old) {
@@ -218,6 +270,84 @@ function pruneUpdateCopies(dataDir, { keep = KEEP_UPDATE_COPIES, log = () => {} 
   }
   if (removed.length) log("Deleted " + removed.length + " older cop" + (removed.length === 1 ? "y" : "ies") + " made before an update (the newest " + Math.max(1, keep) + " are kept).");
   return removed;
+}
+
+// The copy made before an update changes the database. An update that fails is tried again at every start, each migration
+// that went through staying in, so one copy serves all the tries. update-unfinished.json says, until the update is
+// through: which copy (`copy`), what the data folder looked like when the last try ended (`left`), the first copy since
+// the update began failing (`first`), all of its copies (`made`), and the migration it was to reach (`to`). The copy serves again only while the
+// folder is exactly as that try left it. Otherwise it has been used since (by the version before, which still opens it
+// when no migration went through) or is other data, so it is copied anew, and the first copy is kept too: named -first,
+// which versions from before this leave alone when they delete older ones.
+const updateNote_ = (dataDir) => path.join(dataDir, "update-unfinished.json");
+function readUpdateNote_(dataDir) {
+  try { const n = JSON.parse(fs.readFileSync(updateNote_(dataDir), "utf8")); return n && UPDATE_COPY_RE.test(n.copy) ? n : null; }
+  catch (e) { return null; }
+}
+// Every file's name, size and time, in short. (-shm: SQLite's scratch memory, made anew whenever the database is opened.)
+function folderMark_(dir) {
+  const h = crypto.createHash("sha256");
+  const walk = (d, rel) => {
+    for (const x of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = path.join(d, x.name), name = rel + "/" + x.name;
+      if (x.isDirectory()) walk(p, name);
+      else if (!name.endsWith("-shm")) { const st = fs.statSync(p); h.update(JSON.stringify([name, st.size, st.mtimeMs])); }
+    }
+  };
+  try { walk(dir, ""); } catch (e) { return null; }
+  return h.digest("hex");
+}
+// Copies made before an update by a version that wrote no note: it copied everything at each try. They are the ones made
+// since desktop.json was written, which every start that succeeds does — unless that file was put back from an earlier
+// day (it keeps its date, but the disk's own record of the change is new): then some may be from other updates, and the
+// newest two are left to the usual rule (pruneUpdateCopies).
+function copiesWithoutNote_(dataDir, names) {
+  const at = (name) => Date.parse(name.slice(14, 24) + "T" + name.slice(25, 33).replace(/-/g, ":") + "Z");
+  let st = null;
+  try { st = fs.statSync(path.join(dataDir, CONFIG_FILE)); } catch (e) { return { first: null, made: [] }; }
+  const since = names.filter((n) => UPDATE_COPY_RE.test(n) && at(n) > st.mtimeMs && at(n) <= Date.now()).sort();
+  return { first: since[0] || null, made: Math.abs(st.ctimeMs - st.mtimeMs) < 60000 ? since : since.slice(0, -2) };
+}
+// `asLeft`: the folder's mark at the beginning of this start, before anything opened the database.
+//
+// However a try ends (a power cut leaves no word of it, and then the data is copied again), at most two copies of one
+// update stay: the first, and the newest that is whole. `made` lists its copies, so that no other is ever deleted here;
+// the one before the newest goes only once the newest is whole.
+function copyBeforeUpdate_(dataDir, { secrets, log, asLeft, latest }) {
+  const backups = path.join(dataDir, "backups"), { state } = statePaths(dataDir), note = readUpdateNote_(dataDir);
+  const whole = (name) => UPDATE_COPY_RE.test(name || "") && hasDatabase(path.join(backups, name));
+  const save = (n) => writeWhole_(updateNote_(dataDir), JSON.stringify(n));
+  let names = [];
+  try { names = fs.readdirSync(backups); } catch (e) { names = []; }
+  const before = note ? { first: note.first, made: [...(Array.isArray(note.made) ? note.made : []), note.copy] } : copiesWithoutNote_(dataDir, names);
+  const made = [...new Set(before.made)].filter((n) => UPDATE_COPY_RE.test(n) && names.includes(n));
+  // (Its new name, when the program was stopped just after giving it.)
+  let first = [before.first, before.first + "-first", ...made].find(whole) || null;
+  const deleteBut = (newest) => {
+    for (const n of made) if (n !== first && n !== newest) rmQuietly(path.join(backups, n));
+    return made.filter((n) => fs.existsSync(path.join(backups, n)));
+  };
+  if (note && note.left && note.left === asLeft && whole(note.copy)) {
+    save({ ...note, to: latest, made: deleteBut(note.copy) });
+    return log("The last update didn't finish. The data as it was before it is in " + path.join(backups, note.copy) + "; it isn't copied again.");
+  }
+  deleteBut(made.filter((n) => n !== first && whole(n)).pop());
+  if (first && !first.endsWith("-first")) {
+    try { renameFolder(path.join(backups, first), path.join(backups, first + "-first")); first += "-first"; } catch (e) { /* kept under its own name */ }
+  }
+  const name = "before-update-" + stamp();
+  made.push(name);
+  const next = { copy: name, first: first || name, made, to: latest, left: folderMark_(state) };
+  save(next);
+  for (const n of names) if (UPDATE_PARTIAL_RE.test(n)) rmQuietly(path.join(backups, n));   // copies cut off part-way
+  log("Copied the database before updating it: " + copyState(dataDir, path.join(backups, name), { secrets }));
+  first = next.first;
+  save({ ...next, made: deleteBut(name) });
+}
+// The try failed: what it left.
+function noteUpdateLeft_(dataDir) {
+  const note = readUpdateNote_(dataDir);
+  try { if (note) writeWhole_(updateNote_(dataDir), JSON.stringify({ ...note, left: folderMark_(statePaths(dataDir).state) })); } catch (e) { /* then it is copied again */ }
 }
 
 // Starts the server. Returns { url, port, mf, migrations, stop() }.
@@ -235,7 +365,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const root = appRoot();
   fs.mkdirSync(dataDir, { recursive: true });
   const putBack = putBackUnfinished(dataDir, { log });   // a restore that was cut off
-  let { cfg, secrets } = loadConfig(dataDir, { unprotect });
+  let { cfg, secrets, fromCopy } = loadConfig(dataDir, { unprotect });
   if (!secrets && (cfg.secrets || cfg.secretsProtected)) {
     // Saved secrets this start can't read (the system keychain locked or unavailable, or the folder
     // copied from another computer). Never replaced silently: every password is keyed with the
@@ -243,15 +373,27 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
     // (main.js), and resetSignIn() is the deliberate way to start over.
     throw Object.assign(new Error("The saved secrets in desktop.json couldn't be read on this computer."), { code: "SECRETS_UNREADABLE" });
   }
-  const fresh = !secrets, had = secrets;
-  secrets = fresh ? makeSecrets() : withNewSecrets(secrets);   // saved below (saveConfig), before this returns and the window opens
-  if (!fresh && secrets !== had) saveConfig(dataDir, cfg, secrets, { protect });   // now: the copy made next is sealed with them
+  const fresh = !secrets, had = secrets, { state } = statePaths(dataDir), asLeft = readUpdateNote_(dataDir) ? folderMark_(state) : null;
+  // Secrets that may not be the ones this data goes with: asked of the database before anything is written.
+  if ((fresh || fromCopy) && hasDatabase(state) && await withDatabase_(state, (db) => secretsLost_(db, cfg, secrets))) {
+    throw Object.assign(new Error("The program's settings file (desktop.json), which holds the secrets your passwords are made with, is missing or damaged, and its second copy (desktop-copy.json) can't stand in for it. Nothing was changed. " +
+      "If you have an earlier desktop.json, from a backup of this computer, put it back in the data folder and open the program again."), { code: "SECRETS_UNREADABLE", damaged: true });
+  }
+  let copyFrom = null;   // when the second copy was written, once it has taken the first one's place
+  if (fromCopy) {
+    copyFrom = fs.statSync(path.join(dataDir, CONFIG_COPY)).mtime.toISOString();
+    log("desktop.json was missing or damaged: its second copy, desktop-copy.json, written " + copyFrom + ", took its place. A Shippo key, mailbox, supplier connections or recovery key changed after that with an older version of the program are as they were then.");
+  }
+  secrets = fresh ? makeSecrets() : withNewSecrets(secrets);
+  // Saved now: the copy made next is sealed with them, and a first start that is cut off leaves no data without them.
+  if (secrets !== had || fromCopy) saveConfig(dataDir, cfg, secrets, { protect });
   const src = readSources(root);
   const latest = src.migrations[src.migrations.length - 1].name;
-  // Before a newer program updates an existing database, keep a copy of it as it was.
-  if (cfg.lastMigration && cfg.lastMigration < latest && fs.existsSync(statePaths(dataDir).state)) {
-    const dest = copyState(dataDir, path.join(dataDir, "backups", "before-update-" + stamp()), { secrets });
-    if (dest) log("Copied the database before updating it: " + dest);
+  // Before a newer program updates an existing database, keep a copy of it as it was. (No lastMigration: desktop.json was
+  // lost and sign-in reset, so nothing says how old the database is.)
+  if (!(cfg.lastMigration >= latest) && hasDatabase(state)) {
+    await withDatabase_(state, (db) => refuseNewer(db, src.migrations));   // before the copy: it may be large, and isn't needed
+    copyBeforeUpdate_(dataDir, { secrets, log, asLeft, latest });
   }
   const paths = statePaths(dataDir);
   const store = new FileStore(paths.files);
@@ -331,23 +473,27 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
       log("Port " + p + " isn't free; trying another.");
     }
   }
-  let db, result, written;
+  let db, result, written, adminMarks;
   try {
     db = await mf.getD1Database("DB");
     result = await migrate(db, src);
     written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
+    adminMarks = await adminMarks_(db);
   } catch (e) {   // a database that can't be used: nothing is left running on it (main.js may put another one in place)
     try { await mf.dispose(); } catch (_) { /* best effort */ }
+    noteUpdateLeft_(dataDir);
     throw e;
   }
-  cfg = { ...cfg, port: used, lastMigration: latest, createdAt: cfg.createdAt || new Date().toISOString() };
+  cfg = { ...cfg, adminMarks, port: used, lastMigration: latest, createdAt: cfg.createdAt || new Date().toISOString() };
   for (const k of written) delete cfg[k];
   saveConfig(dataDir, cfg, secrets, { protect });
   // The update went through: older copies made before updates can go (the newest few stay).
   pruneUpdateCopies(dataDir, { log });
+  // Through, unless this is the version before, opened between tries of a newer one.
+  if (!((readUpdateNote_(dataDir) || {}).to > latest)) rmQuietly(updateNote_(dataDir));
   const url = "http://localhost:" + used + "/";
   return {
-    url, port: used, mf, migrations: result, fresh, putBack,
+    url, port: used, mf, migrations: result, fresh, putBack, copyFrom,
     // The passphrase for the program's own first sign-in (main.js); see firstRunKeyFor.
     firstRunKey: () => firstRunKeyFor(db, cfg, secrets),
     // A restored backup with no Admin who can sign in here: the sign-in screen points to Start fresh (main.js).
@@ -436,13 +582,12 @@ function resetSignIn(dataDir, { protect, unprotect } = {}) {
 // The last step of a restore: what was here before gets its own secrets, sealed, if it has none yet, and the note that a
 // restore is under way goes (putInPlace_).
 function noteRestored(dataDir, { protect, unprotect } = {}) {
-  const file = path.join(dataDir, "desktop.json"), under = readUnfinished_(dataDir);
+  const under = readUnfinished_(dataDir);
   if (under && under.aside) {
     const aside = path.join(dataDir, "backups", under.aside);
     if (fs.existsSync(aside) && !fs.existsSync(path.join(aside, RECOVERY_FILE))) sealInto(aside, loadConfig(dataDir, { unprotect }).secrets);
   }
-  let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { cfg = {}; }
+  const { cfg } = loadConfig(dataDir, { unprotect });
   const next = { ...cfg, restoredAt: new Date().toISOString(), restored: true };
   delete next.autoSignInEmail;
   delete next.autoSignInSinceRestore;
@@ -457,9 +602,7 @@ function noteRestored(dataDir, { protect, unprotect } = {}) {
       next.secretsProtected = protect(JSON.stringify(secrets));
     }
   }
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(file + ".tmp", JSON.stringify(next, null, 2), { mode: 0o600 });
-  fs.renameSync(file + ".tmp", file);
+  writeConfig_(dataDir, JSON.stringify(next, null, 2));
   fs.rmSync(unfinishedFile_(dataDir), { force: true });
 }
 
@@ -576,7 +719,8 @@ function wipeData(dataDir, { keepPasswords = false, protect, unprotect, rm = fs.
     kept = { cfg: cfg.port ? { port: cfg.port } : {}, secrets: { ...makeSecrets(), EARLIER_SECRETS: withThisSet_(cfg, secrets) } };
   }
   rm(path.join(dataDir, "state"), { recursive: true, force: true });
-  rm(path.join(dataDir, "desktop.json.tmp"), { recursive: true, force: true });
+  // The second copy before desktop.json: cut off between the two, it is never the one that is read.
+  for (const name of [CONFIG_FILE + ".tmp", CONFIG_COPY + ".tmp", CONFIG_COPY, "update-unfinished.json"]) rm(path.join(dataDir, name), { recursive: true, force: true });
   if (kept) saveConfig(dataDir, kept.cfg, kept.secrets, { protect });
   else rm(path.join(dataDir, "desktop.json"), { recursive: true, force: true });
   const backups = path.join(dataDir, "backups");
@@ -694,9 +838,8 @@ async function restoreChecked(dataDir, from, { check = checkDatabase, unprotect,
   }
   catch (e) { wrong = damaged("its database can't be opened (" + String((e && e.message) || e).slice(0, 200) + ")"); }
   if (wrong) { rmQuietly(incoming); throw new Error(NOT_RESTORED + wrong); }
-  let config = null;
-  try { config = fs.readFileSync(path.join(dataDir, "desktop.json")); } catch (e) { config = null; }
-  const earlier = earlierSetFor_(loadConfig(dataDir, { unprotect }).secrets, read.sealed, seen.marks);
+  const { secrets, bytes: config } = loadConfig(dataDir, { unprotect });
+  const earlier = earlierSetFor_(secrets, read.sealed, seen.marks);
   return { ...putInPlace_(dataDir, incoming, { ...opts, config, unfinished: true }), config, earlier };
 }
 // Which earlier set of secrets a backup goes with: by its mark, or for one made before there was a recovery key by the
@@ -712,11 +855,7 @@ const damaged = (why) => "that backup is damaged: " + why + ". Try another backu
 // Opens the database in a state folder with the program's own engine and reads all of it. → "" when it is whole and one
 // this program can use, or what is wrong.
 async function checkDatabase(dir, seen = {}) {
-  const { Miniflare } = require("miniflare");
-  const mf = await startGuarded(Miniflare, { host: "127.0.0.1", port: 0, modules: true, script: "export default { fetch() { return new Response(null); } }",
-    d1Persist: path.join(dir, "d1"), d1Databases: { DB: "desktop" } });
-  try {
-    const db = await mf.getD1Database("DB");
+  return withDatabase_(dir, async (db) => {
     const { results: found } = await db.prepare("PRAGMA quick_check").all();
     const said = (found || []).map((r) => String(Object.values(r)[0]));
     if (said.length !== 1 || said[0] !== "ok") return damaged("its database has errors (" + (said[0] || "no answer").slice(0, 200) + ")");
@@ -727,7 +866,15 @@ async function checkDatabase(dir, seen = {}) {
     if (!had.every((r) => known.has(r.name))) return NEWER;
     seen.marks = await adminPasswordMarks_(db).catch(() => []);
     return "";
-  } finally { await mf.dispose(); }
+  });
+}
+// `ask` with the database of a state folder open, and only that: no Worker.
+async function withDatabase_(dir, ask) {
+  const { Miniflare } = require("miniflare");
+  const mf = await startGuarded(Miniflare, { host: "127.0.0.1", port: 0, modules: true, script: "export default { fetch() { return new Response(null); } }",
+    d1Persist: path.join(dir, "d1"), d1Databases: { DB: "desktop" } });
+  try { return await ask(await mf.getD1Database("DB")); }
+  finally { await mf.dispose(); }
 }
 // The program couldn't start on a restored backup: the data and desktop.json as they were, and the backup's copy kept
 // aside as backups/failed-restore-…. Returns false when there was nothing to put back. Only while stopped.
@@ -743,9 +890,7 @@ function undoRestore(dataDir, done, { rename = renameFolder } = {}) {
 const unusedFolder_ = (dir) => { let to = dir; for (let i = 2; fs.existsSync(to); i++) to = dir + "-" + i; return to; };
 const unfinishedFile_ = (dataDir) => path.join(dataDir, "restore-unfinished.json");
 function noteUnfinished_(dataDir, aside, config) {
-  const file = unfinishedFile_(dataDir);
-  fs.writeFileSync(file + ".tmp", JSON.stringify({ aside, config: config ? Buffer.from(config).toString("base64") : null }), { mode: 0o600 });
-  fs.renameSync(file + ".tmp", file);
+  writeWhole_(unfinishedFile_(dataDir), JSON.stringify({ aside, config: config ? Buffer.from(config).toString("base64") : null }));
 }
 function readUnfinished_(dataDir) {
   try { const m = JSON.parse(fs.readFileSync(unfinishedFile_(dataDir), "utf8")); return m && typeof m === "object" ? { ...m, aside: m.aside ? path.basename(String(m.aside)) : null } : null; }
@@ -755,13 +900,13 @@ function readUnfinished_(dataDir) {
 function putBackUnfinished(dataDir, { rename = renameFolder, log = () => {} } = {}) {
   const under = readUnfinished_(dataDir);
   if (!under) return false;
-  const { state } = statePaths(dataDir), backups = path.join(dataDir, "backups"), aside = under.aside && path.join(backups, under.aside), file = path.join(dataDir, "desktop.json");
+  const { state } = statePaths(dataDir), backups = path.join(dataDir, "backups"), aside = under.aside && path.join(backups, under.aside);
   const done = (moved) => { rmQuietly(state + ".restoring"); fs.rmSync(unfinishedFile_(dataDir), { force: true }); return moved; };
   if (aside && !fs.existsSync(aside)) {   // not moved yet, or back already
     if (fs.existsSync(state)) return done(false);
     throw new Error("Your data isn't where it should be. A restore was moving it to " + aside + ", and that folder is gone. If you have it elsewhere, put it at " + state + " and open the program again. To begin with an empty program instead, delete " + unfinishedFile_(dataDir) + ".");
   }
-  if (under.config) { fs.writeFileSync(file + ".tmp", Buffer.from(String(under.config), "base64"), { mode: 0o600 }); fs.renameSync(file + ".tmp", file); }
+  if (under.config) writeConfig_(dataDir, Buffer.from(String(under.config), "base64"));
   if (fs.existsSync(state)) rename(state, unusedFolder_(path.join(backups, "failed-restore-" + stamp())));
   if (aside) { rename(aside, state); rmQuietly(path.join(state, RECOVERY_FILE)); }
   log("A restore didn't finish. The data is as it was before it" + (aside ? "" : ": none") + ".");

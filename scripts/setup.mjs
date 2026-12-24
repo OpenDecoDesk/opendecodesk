@@ -22,7 +22,8 @@
 //   - A secret is never put on a command line, printed or logged. Secrets reach Cloudflare in one
 //     temporary file (mode 0600, deleted straight after) given to `wrangler deploy --secrets-file`.
 //     The one exception is by design: a NEWLY generated admin passphrase (and send-agent token) is
-//     shown once at the very end, because nothing else could tell you what it is.
+//     shown once at the very end, because nothing else could tell you what it is — or when the
+//     deploy fails after the secrets reached Cloudflare: the next run then finds them set.
 //   - Safe to run again: every step first looks at what exists. Nothing is deleted or replaced
 //     unless you type a new value for it.
 //
@@ -272,6 +273,8 @@ export function parseBucketList(stdout) { return [...String(stdout || "").matchA
 // error, a warning in the way). "None are set" and "couldn't tell" must never look the same: the
 // installer makes a new secret for every name it believes is missing.
 export function readSecretList(stdout) { const list = jsonIn(stdout); return Array.isArray(list) ? list.map(s => s && s.name).filter(Boolean) : null; }
+// What wrangler says when there is no such Worker yet (cli.js "secret list": the API's codes 10007 and 10090).
+export const noWorkerYet = (r) => !r.ok && /Worker "[^"]*"[^\n]* not found|does not exist on your account|\b(?:10007|10090)\b/i.test(r.stdout + "\n" + r.stderr);
 export function parseSecretList(stdout) { return readSecretList(stdout) || []; }
 
 // ---- the commands (argument lists for `wrangler`, never a shell string) ---------------------------
@@ -680,7 +683,7 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
   // so there is nothing to list) and every secret is made. On an install that is in use it must
   // never be read as "no secrets yet": a new pepper voids every password, a new signing secret every
   // link and session already out, and neither old value can be read back. So that case stops here.
-  const alreadySet = !r.skipped && r.ok ? readSecretList(r.stdout) : null;
+  const alreadySet = !r.skipped && r.ok ? readSecretList(r.stdout) : null, noWorker = !r.skipped && noWorkerYet(r);
   let inUse = false;
   if (!r.skipped && alreadySet === null) {
     const q = run(commands.d1Query(configPath, DB_IN_USE_SQL));
@@ -770,7 +773,25 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
   } finally {
     if (secretsFile && !dry) files.remove(secretsFile);
   }
-  if (!r.skipped && !r.ok) fail("The deploy failed.", r, "The database, buckets, wrangler.toml and migrations are done; the secrets were not stored. Fix the problem and run `npm run setup` again." +
+  const showOnce = (list) => {
+    say(""); say("Shown ONCE — write these down now. They can't be read back later (only replaced):");
+    if (list.includes("PROXY_ADMIN_PASSPHRASE")) say("  Admin passphrase:   " + shown.PROXY_ADMIN_PASSPHRASE);
+    if (list.includes("AGENT_TOKEN")) say("  Send-agent token:   " + shown.AGENT_TOKEN);
+  };
+  let failedNote = "";
+  if (!r.skipped && !r.ok && names.length) {
+    // wrangler sends the secrets with the code, and only then attaches the hostnames: a deploy can fail with the secrets
+    // stored. The next run would find them set and make none, so a passphrase not shown now would never be. The same list
+    // the next run goes by says which are there; one that was set before may be the old value or the new one.
+    const l = run(commands.secretList(configPath)), now = l.ok ? readSecretList(l.stdout) : noWorkerYet(l) ? [] : null;
+    const there = names.filter(n => !now || now.includes(n)), sure = !!now && (noWorker || !!alreadySet) && there.every(n => !existing.includes(n));
+    const show = Object.keys(shown).filter(n => there.includes(n));
+    if (show.length) showOnce(show);
+    failedNote = !there.length ? "; the secrets were not stored" : (sure ? ", and the new secrets were stored" : ", and the new secrets may have been stored") + " (" + there.join(", ") + ")" +
+      (show.includes("PROXY_ADMIN_PASSPHRASE") ? ". The admin passphrase is shown above: write it down, because the next run won't show it again" + (sure ? "" : existing.includes("PROXY_ADMIN_PASSPHRASE") ? ". If it isn't accepted, the one before it still is" : " unless it makes another") : "") +
+      ". If the admin passphrase is ever lost or isn't accepted, `npm run setup -- --new-passphrase` makes a new one and shows it (every user's password then stops working)";
+  }
+  if (!r.skipped && !r.ok) fail("The deploy failed.", r, "The database, buckets, wrangler.toml and migrations are done" + failedNote + ". Fix the problem and run `npm run setup` again." +
     `\nIf it says the hostname ${adminHost} already has a DNS record, delete that record in the Cloudflare dashboard (DNS) and run again.`);
   done.push(dry ? "the Worker would be deployed" : `deployed — https://${adminHost}`);
 
@@ -779,7 +800,7 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
   for (const d of done) say("  ✓ " + d);
   say(""); say("What to do next:");
   const next = [];
-  next.push(`Open https://${adminHost} and sign in with the admin passphrase${shown.PROXY_ADMIN_PASSPHRASE ? (dry ? " (a real run shows it once at the end)" : " shown below") : " you already have"}. (A new hostname can take a few minutes to get its certificate.) Leave the email empty the first time: it then asks for your name, your email and a password of your own, and from then on you sign in with those. Add other people under Settings → Users.`);
+  next.push(`Open https://${adminHost} and sign in with the admin passphrase${shown.PROXY_ADMIN_PASSPHRASE ? (dry ? " (a real run shows it once at the end)" : " shown below") : " you already have (lost it, or never saw it? `npm run setup -- --new-passphrase` makes a new one and shows it; every user's password then stops working)"}. (A new hostname can take a few minutes to get its certificate.) Leave the email empty the first time: it then asks for your name, your email and a password of your own, and from then on you sign in with those. Add other people under Settings → Users.`);
   next.push("Turn on two-step sign-in: Settings → Two-step sign-in.");
   next.push("Settings → Global settings: check the Setup status list at the top, then fill in the Business profile, Region and Sales tax.");
   if (noStorage) next.push(`File storage is off, so product pictures, receipts and design files can't be uploaded. To add it: switch on R2 (${R2_WHERE}), then run setup again. It makes the three buckets and turns uploads on.`);
@@ -795,11 +816,7 @@ export async function setup({ io, run, files, configPath = "wrangler.toml", flag
   next.push(`Keep ${configPath} — it now holds your database id and hostnames (see docs/operations.md before upgrading).`);
   next.forEach((n, i) => say(`  ${i + 1}. ${n}`));
   if (dry) return { ok: true, done, deployed: false, shown: {}, adminHost, rootDomain, secretNames: names, chosen };
-  if (Object.keys(shown).length) {
-    say(""); say("Shown ONCE — write these down now. They can't be read back later (only replaced):");
-    if (shown.PROXY_ADMIN_PASSPHRASE) say("  Admin passphrase:   " + shown.PROXY_ADMIN_PASSPHRASE);
-    if (shown.AGENT_TOKEN) say("  Send-agent token:   " + shown.AGENT_TOKEN);
-  }
+  if (Object.keys(shown).length) showOnce(Object.keys(shown));
   return { ok: true, done, deployed: true, shown, adminHost, rootDomain, secretNames: names, chosen };
 }
 

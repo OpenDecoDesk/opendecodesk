@@ -82,6 +82,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
     const after = JSON.parse(fs.readFileSync(path.join(tmp, "desktop.json"), "utf8")).secrets;
     ok("Reset sign-in replaces the passphrase but keeps the pepper", after.PASSWORD_PEPPER === "the-saved-pepper" && after.PROXY_ADMIN_PASSPHRASE !== "p");
     fs.writeFileSync(path.join(tmp, "desktop.json"), JSON.stringify({ port: 47831, secretsProtected: "not readable here" }));
+    fs.rmSync(path.join(tmp, "desktop-copy.json"));   // the second copy, which could be read, would be used (test622)
     server.resetSignIn(tmp);
     ok("…and new secrets (nothing readable to keep) include one", /^[0-9a-f]{64}$/.test(JSON.parse(fs.readFileSync(path.join(tmp, "desktop.json"), "utf8")).secrets.PASSWORD_PEPPER));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

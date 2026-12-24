@@ -108,3 +108,26 @@ test("a quote with large amounts on a phone: names aren't cut inside a word", as
     }), "words cut in two at " + width + wider).toEqual([]);
   }
 });
+
+test("long choices in the shop page's lists don't push its columns: every width", async ({ api, as }) => {
+  const words = (s) => s + " with a long description that goes on for a good while", longest = (s) => (s + " in the longest name there can be").slice(0, 40);
+  const shop = await makeShop(api, { prefix: "lists", products: [
+    { name: "Sized Tee", price: 20, extra: { pricingMode: "sized", sizePricing: { [longest("Adult S")]: 20, [longest("Adult M")]: 22 }, personalizationPrice: 5, personalizationOptions: [words("Closure one"), words("Closure two")] } },
+    { name: "Colored Cap", price: 15, type: "cap", idPrefix: "cap", extra: { configurable: true, garmentColors: [longest("Navy"), longest("Red")] } }] });
+  const c = await as(null);
+  // Net 30's label is the longest of the ways to pay; whether a shop takes it is a setting other tests change too.
+  await c.route("**/api/catalog*", async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, body: (await res.text()).replace(/"net30Offered":(false|null)/g, '"net30Offered":true') });
+  });
+  await c.goto(shopUrl(shop.subdomain) + "/");
+  await expect(c.getByLabel("Payment method")).toContainText("Net 30 (approved accounts");
+  await c.locator(".personalize-row input[type=checkbox]").first().check();
+  for (const width of [320, 375, 500, 760, 800, 1024, 1280]) {
+    await c.setViewportSize({ width, height: 740 });
+    await expect.poll(() => doesNotFit(c), "at " + width).toEqual([]);
+    // Side by side, the products keep the wider part.
+    const [products, order] = await c.evaluate(() => [".catalog", ".ticket"].map(s => document.querySelector(s).getBoundingClientRect().width));
+    expect.soft(products / order, "products beside the order at " + width).toBeCloseTo(width > 760 ? 1.5 : 1, 1);
+  }
+});

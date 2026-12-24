@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const { ok } = require("./testlib/check");
 const { budgetShop, MAX_CART, BUDGET } = require("./testlib/budget-shop.js");
 
@@ -79,6 +80,32 @@ const { budgetShop, MAX_CART, BUDGET } = require("./testlib/budget-shop.js");
     updates: now.slice(6).map((l, i) => ({ itemId: l.id, ...cart[Number(l.productId.slice(1))] })), additions: S.cart(MAX_CART, 1) }, BUDGET - 1);
   ok("…all of it is done", r.body.addedIds.length === 20 && S.lines(edited).length === 33 && count("order_payments WHERE kind = 'refund' AND orderId = ?", edited) === 6 &&
     d1.q("SELECT cancelReason FROM order_items WHERE id = ?", now[3].id)[0].cancelReason === "why 3" && !!r.body.paymentUrl);
+  // The most one edit can set off: the large order discount (four small lines: their blanks reach free shipping) with a code
+  // on top, and blanks on their way from a supplier for a line taken off and one that now needs more.
+  const heavy = async () => {
+    d1._raw.exec("UPDATE blank_sizes SET quantity = 0");   // everything has to be bought
+    const [id] = await S.placed(1, 4); await S.admin({ org: "club", action: "markPaidManual", orderId: id, method: "cash" });
+    d1.q("INSERT OR IGNORE INTO discount_codes (code, kind, percentBps, maxUses, createdAt) VALUES ('TENOFF', 'percent', 1000, 99, '2026-12-01')");
+    d1.q("INSERT INTO discount_code_uses (codeId, orderId, email, amountCents, usedAt) SELECT id, ?, 'alex@example.com', 100, '2026-12-01' FROM discount_codes WHERE code = 'TENOFF'", id);
+    d1.q("UPDATE order_items SET blankOrderedAt = '2026-12-02T00:00:00Z', blankVendor = 'Example Blanks', blankVendorOrderId = ? WHERE orderId = ?", "PO-" + id, id);
+    d1.q("UPDATE orders SET blankOrderedAt = '2026-12-02T00:00:00Z', blankVendor = 'Example Blanks' WHERE orderId = ?", id);
+    d1.q("INSERT INTO supplier_orders (connectionId, poNumber, vendor, status, itemIdsJson, boxesJson, createdAt) VALUES (1, ?, 'Example Blanks', 'placed', ?, '{\"reported\":[]}', ?)", "PO-" + id, JSON.stringify(S.lines(id).map(l => l.id)), new Date().toISOString());
+    const seen = (await S.admin({ org: "club", action: "getOrdersByIds", orderIds: [id] })).body.orders[0], at = (p) => seen.items.find(i => i.productId === p), saveId = crypto.randomUUID();
+    return { action: "editOrder", org: "club", orderId: id, requestPayment: true, seen, saveId, removals: [{ itemId: at("p3").sheetRow, reason: "x", refundAmount: 10, refundMethod: "cash" }],
+      updates: [{ itemId: at("p1").sheetRow, productId: "p1", size: at("p1").size, qty: 12, config: at("p1").config }], additions: [{ productId: "p0", size: "M", qty: 1 }] };
+  };
+  let edit = await heavy();
+  ok("(that order has the large order discount)", edit.seen.largeOrderDiscount > 0);
+  r = await act("an edit with the large order discount, a code, a refund, blanks on their way and a payment link", edit);
+  ok("…done, with the link", !!r.body.paymentUrl && r.body.addedIds.length === 1);
+  await act("…sent again", edit);
+  // Stopped between the lines taken off and the rest, then saved anyway.
+  edit = await heavy();
+  d1._raw.exec("CREATE TRIGGER stop BEFORE INSERT ON order_items BEGIN SELECT RAISE(ABORT, 'stopped'); END");
+  const stopped = await S.admin(edit); d1._raw.exec("DROP TRIGGER stop");
+  const asked2 = await S.admin(edit);
+  ok("…stopped halfway: asked about", stopped.status === 500 && asked2.body.code === "changed_since" && !!asked2.body.past);
+  await act("…and saved anyway", { ...edit, seen: { ...edit.seen, past: asked2.body.past } });
   await act("a sale of 100 lines", { action: "createLocalSale", orderId: "LS-100", customerName: "Al Sample", contact: "al@example.com", paymentMethod: "cash", paid: true, items: Array.from({ length: 100 }, (_, i) => S.line(i % 24, 1)) });
   const orders = (n, lines) => Array.from({ length: n }, (_, i) => ({ order: `X${i}-${lines}`, row: i + 2, lines: Array.from({ length: lines }, (_, k) => ({ order: `X${i}-${lines}`, date: "2026-12-01", customer: "Al Sample", email: "al@example.com",
     sku: "p" + (k % 6 * 4 + 3), item: "Thing", size: "OSFA", qty: "1", price: "12.00", shipping: "5", discount: "3", paid: "yes", shipped: "2026-12-03" })) }));

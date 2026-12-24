@@ -236,7 +236,7 @@ const SESS = { dana: "sess_" + "d".repeat(48), robin: "sess_" + "e".repeat(48) }
   ok("shipping paid while the window was open stays as paid", (await load(pid)).shippingPaidAmount === 8 && (await load(pid)).shippingAddress.line2 === "Unit 4");
 
   // The product form, which stays on the page.
-  const form = async () => { w._adminProductRegistry = { club: await list() }; w.location.hash = "#catalog/orgs/club/products/p3/edit"; await tick(50); await w.renderEditProductForm(d.getElementById("app"), "club", "p3"); await tick(100); };
+  const form = async () => { w._adminProductRegistry = { club: await list() }; const old = d.getElementById("prodFormName"); w.location.hash = "#catalog/orgs/club/products/p3/edit"; await until(() => d.getElementById("prodFormName") && d.getElementById("prodFormName") !== old); await tick(100); };
   await form();
   await dana(save((await list()).find(x => x.productId === "p3"), { name: "Theirs" })); await wait();
   await type("#prodFormName", "Mine"); w.submitProductForm("club", true);

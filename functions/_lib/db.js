@@ -924,6 +924,9 @@ function preloadCart_(db, orgId, items, lk) {
     return true;
   });
 }
+// What pricing lines reads one after the other, asked for together (a request counts queries that go together as one). What
+// can't be read is asked for again where it is needed.
+export const warmPriceLookups = (db, orgId, lk, { choices = true } = {}) => Promise.all([publishedSnap_(db, orgId, lk), lookedOrgRow_(db, orgId, lk), choices ? looked_(lk, "locations", () => listLocations(db)) : null]).catch(() => {});
 const publishedSnap_ = (db, orgId, lk) => looked_(lk, "snapshot\u0001" + orgId, () => getCatalogSnapshot(db, orgId));
 // The shop as shoppers see it (published orgs row), for order submission's checks (open, deadline, delivery fees).
 export async function getPublishedOrg(db, orgId, lk) {
@@ -7122,15 +7125,21 @@ function supplierOrderResultStmt_(db, id, { status, transactionId = "", error = 
 // the shelf or from pieces already on their way.
 // Pieces that were on their way for an order line and aren't for it any more ([{ vendor, ref, blankId, color, size, qty }]):
 // stock on its way, kept with the supplier order they are on (so cancelling that takes them off), else a restock order.
-async function piecesFreedOnTheirWay_(db, freed, note, actor) {
+// Placed supplier orders by PO number, as they are now.
+async function placedOrders_(db, refs) {
+  const list = [...new Set(refs.filter(Boolean))];
+  if (!list.length) return new Map();
+  try {
+    const { results } = await db.prepare("SELECT id, poNumber, linesJson FROM supplier_orders WHERE poNumber IN (SELECT value FROM json_each(?)) AND status='placed' AND cancelledAt IS NULL").bind(JSON.stringify(list)).all();
+    return new Map(results.map(o => [o.poNumber, o]));
+  } catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; return new Map(); }
+}
+// placed: placedOrders_'s answer for these, when the caller has just read it.
+async function piecesFreedOnTheirWay_(db, freed, note, actor, placed) {
   const byRef = new Map(), key = (l) => [Number(l.blankId), l.color || "", l.size || ""].join("|");
   for (const f of freed) if (f.qty > 0) { const k = f.vendor + "\u0001" + f.ref; (byRef.get(k) || byRef.set(k, []).get(k)).push(f); }
   if (!byRef.size) return;
-  const refs = [...new Set([...byRef.values()].map(l => l[0].ref).filter(Boolean))], orders = new Map();
-  if (refs.length) try {
-    const { results } = await db.prepare("SELECT id, poNumber, linesJson FROM supplier_orders WHERE poNumber IN (SELECT value FROM json_each(?)) AND status='placed' AND cancelledAt IS NULL").bind(JSON.stringify(refs)).all();
-    for (const o of results) orders.set(o.poNumber, o);
-  } catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; }
+  const orders = placed || await placedOrders_(db, [...byRef.values()].map(l => l[0].ref));
   const byHand = [];
   for (const list of byRef.values()) {
     const o = orders.get(list[0].ref), lines = o ? tryParse_(o.linesJson, []) || [] : [], rest = [];
@@ -13181,16 +13190,16 @@ async function waitingOnSupplierOrders_(db, orders) {
 }
 // Order lines whose blanks are ordered and not marked received, with pieces left to make, and the blank each needs:
 // [{ itemId, orderId, vendor, ref, blankId, color, size, qty }]. `where`: SQL on oi (the line) and o (its order).
-async function orderedBlanks_(db, where, binds) {
+async function orderedBlanks_(db, where, binds, withLinks = null) {
   const nb = await noBlankLine_(db);
   const { results: lines } = await db.prepare(`SELECT oi.* FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
     WHERE ${where} AND oi.blankOrderedAt IS NOT NULL AND oi.blankReceivedAt IS NULL AND NOT ${nb("oi")} AND oi.qty > COALESCE(oi.manufacturedQty, 0)
       AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL`).bind(...binds).all();
   if (!lines.length) return [];
   const linkKey = (r) => JSON.stringify([r.orgId, r.productId, itemColor_(r), r.size || ""]);
-  const { results: links } = await db.prepare(`SELECT l.* FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
+  const [{ results: links }] = await Promise.all([db.prepare(`SELECT l.* FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
     AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`)
-    .bind(JSON.stringify([...new Set(lines.map(linkKey))].map(k => JSON.parse(k)))).all();
+    .bind(JSON.stringify([...new Set(lines.map(linkKey))].map(k => JSON.parse(k)))).all(), withLinks && withLinks(lines)]);
   const linkAt = new Map(links.map(l => [JSON.stringify([l.orgId, l.productId, l.productColor || "", l.productSize || ""]), l]));
   return lines.map(r => ({ r, b: lineBlank_(r, linkAt.get(linkKey(r)) || null) })).filter(x => x.b).map(({ r, b }) => ({ itemId: Number(r.id), orderId: r.orderId, vendor: r.blankVendor || "", ref: r.blankVendorOrderId || "",
     blankId: Number(b.blankId), color: b.blankColor || "", size: b.blankSize || "", qty: (Number(r.qty) || 0) - (Number(r.manufacturedQty) || 0) }));
@@ -13206,9 +13215,9 @@ async function blanksSpokenFor_(db, opts = {}) {
 // they count as stock on its way. The cancel itself is done by now: a failure here is only logged.
 async function freeOrderedBlanks_(db, where, binds, why) {
   try {
-    const byOrder = new Map();
-    for (const x of await orderedBlanks_(db, where, binds)) (byOrder.get(x.orderId) || byOrder.set(x.orderId, []).get(x.orderId)).push(x);
-    for (const [orderId, list] of byOrder) await piecesFreedOnTheirWay_(db, list, `was for ${orderId} (${why})`, why);
+    const byOrder = new Map(); let placed;
+    for (const x of await orderedBlanks_(db, where, binds, async (lines) => { placed = await placedOrders_(db, lines.map(l => l.blankVendorOrderId)); })) (byOrder.get(x.orderId) || byOrder.set(x.orderId, []).get(x.orderId)).push(x);
+    for (const [orderId, list] of byOrder) { await piecesFreedOnTheirWay_(db, list, `was for ${orderId} (${why})`, why, placed); placed = undefined; }   // the next order's: read again, this one may have changed them
   } catch (e) { console.error("blanks on order after a cancel:", e); }
 }
 
@@ -16362,12 +16371,12 @@ async function orderCodeState_(db, orderId) {
                                      ${large} AS largeOrderCents,
                                      COALESCE((SELECT SUM(lineTotalCents) FROM order_items WHERE orderId = orders.orderId AND cancelDate IS NULL), 0) AS goodsCents
                                 FROM orders WHERE orderId = ?`).bind(String(orderId)).first();
-  let o;
-  try { o = await read("COALESCE(largeOrderCents, 0)"); }
-  catch (e) { if (!/no such column: largeOrderCents/i.test(String(e && e.message))) throw e; o = await read("0"); }
+  const [o, { results }] = await Promise.all([
+    read("COALESCE(largeOrderCents, 0)").catch((e) => { if (!/no such column: largeOrderCents/i.test(String(e && e.message))) throw e; return read("0"); }),
+    db.prepare(`SELECT c.*, ${DISCOUNT_USED_SQL_} AS used_ FROM discount_code_uses u JOIN discount_codes c ON c.id = u.codeId
+                 WHERE u.orderId = ? AND u.releasedAt IS NULL ORDER BY u.id`).bind(String(orderId)).all(),
+  ]);
   if (!o) return null;
-  const { results } = await db.prepare(`SELECT c.*, ${DISCOUNT_USED_SQL_} AS used_ FROM discount_code_uses u JOIN discount_codes c ON c.id = u.codeId
-                                         WHERE u.orderId = ? AND u.releasedAt IS NULL ORDER BY u.id`).bind(String(orderId)).all();
   return { order: o, goodsCents: Number(o.goodsCents) || 0, largeCents: Math.max(0, Number(o.largeOrderCents) || 0), rows: results || [] };
 }
 export const LARGE_ORDER_NOTE = "Large order discount";
@@ -16382,18 +16391,18 @@ function orderDiscountNote_(largeCents, codes) {
 // status. The large order discount (migrations/0132) comes off first and the codes work on what is left; it stays when
 // the codes change. With no live code left the discount is the large order discount alone (or none). Each use's
 // amountCents is its share.
-async function applyCodesToOrder_(db, orderId, state, now, totals = true) {
+async function applyCodesToOrder_(db, orderId, state, now, totals = true, tax = true, first = []) {
   const { order, goodsCents, rows } = state;
   const large = Math.min(Math.max(0, Number(state.largeCents) || 0), goodsCents);
   const combined = combineDiscounts_(rows, { goodsCents: goodsCents - large, shippingCents: Number(order.shippingCostCents) || 0 });
   const note = orderDiscountNote_(large, rows.map(r => r.code));
-  const stmts = [db.prepare("UPDATE orders SET discountCents = ?, discountNote = ?, shippingDiscountCents = ? WHERE orderId = ?")
+  const stmts = [...first, db.prepare("UPDATE orders SET discountCents = ?, discountNote = ?, shippingDiscountCents = ? WHERE orderId = ?")
     .bind(large + combined.goodsOffCents, note, combined.shippingOffCents, orderId)];
   for (const pc of combined.perCode) {
     stmts.push(db.prepare("UPDATE discount_code_uses SET amountCents = ? WHERE orderId = ? AND codeId = ? AND releasedAt IS NULL").bind(pc.goodsOffCents + pc.shippingOffCents, orderId, pc.id));
   }
   await db.batch(stmts);
-  await recomputeOrderTax_(db, orderId, { totals });
+  if (tax) await recomputeOrderTax_(db, orderId, { totals });
   // The stored total has the shipping discount taken off (recomputeOrderTax_ stores it only when tax is added on top).
   if (totals) { await storeOrderTotals_(db, orderId); await refreshPaidStatus(db, orderId); }
   return { ok: true, codes: rows.map(r => r.code), discountCents: large + combined.goodsOffCents, discountNote: note, shippingDiscountCents: combined.shippingOffCents, perCode: combined.perCode };
@@ -16401,9 +16410,10 @@ async function applyCodesToOrder_(db, orderId, state, now, totals = true) {
 // An order's large order discount set again (migrations/0132; an edit changed its lines): cents is what it is now (0 =
 // none). With codes on the order they are worked out again on what is left (applyCodesToOrder_); without, the rest of
 // the discount (a typed one) stays and the note says "Large order discount" only while there is one. Safe before 0132.
-// totals: false when the caller works the stored totals and the paid state out again itself (recalcOrderTotals).
-export async function setOrderLargeDiscount(db, orderId, cents, { totals = true } = {}) {
-  const state = await orderCodeState_(db, orderId).catch((e) => { if (orderCodesNotReady_(e)) return null; throw e; });
+// totals: false when the caller works the stored totals and the paid state out again itself (recalcOrderTotals); tax: false
+// when it does the tax too, if this answers `changed`. codes: orderCodeState_'s answer, when the caller has read it.
+export async function setOrderLargeDiscount(db, orderId, cents, { totals = true, tax = true, codes } = {}) {
+  const state = codes !== undefined ? codes : await orderCodeState_(db, orderId).catch((e) => { if (orderCodesNotReady_(e)) return null; throw e; });
   let base = state;
   if (!base) {
     const o = await db.prepare(`SELECT orderId, discountCents, discountNote, COALESCE((SELECT SUM(lineTotalCents) FROM order_items
@@ -16416,20 +16426,17 @@ export async function setOrderLargeDiscount(db, orderId, cents, { totals = true 
   }
   const now = Math.max(0, Math.min(Math.round(Number(cents) || 0), base.goodsCents));
   if (now === base.largeCents) return { ok: true, largeOrderCents: now, changed: false };
-  const set = async (...more) => {
-    try { await db.batch([db.prepare("UPDATE orders SET largeOrderCents = ? WHERE orderId = ?").bind(now, String(orderId)), ...more]); return true; }
-    catch (e) { if (/no such column: largeOrderCents/i.test(String(e && e.message))) return false; throw e; }
-  };
+  const set = db.prepare("UPDATE orders SET largeOrderCents = ? WHERE orderId = ?").bind(now, String(orderId));
+  const wrote = async (write) => { try { await write(); return true; } catch (e) { if (/no such column: largeOrderCents/i.test(String(e && e.message))) return false; throw e; } };
   if (state && state.rows.length) {
-    if (!(await set())) return { ok: false };
-    await applyCodesToOrder_(db, String(orderId), { ...state, largeCents: now }, new Date().toISOString(), totals);
+    if (!(await wrote(() => applyCodesToOrder_(db, String(orderId), { ...state, largeCents: now }, new Date().toISOString(), totals, tax, [set])))) return { ok: false };
     return { ok: true, largeOrderCents: now, changed: true };
   }
   const other = Math.max(0, (Number(base.order.discountCents) || 0) - base.largeCents);
   const rest = String(base.order.discountNote || "").split("; ").filter(p => p && p !== LARGE_ORDER_NOTE);
   const note = (now > 0 ? [LARGE_ORDER_NOTE, ...rest] : rest).join("; ").slice(0, 300);
-  if (!(await set(db.prepare("UPDATE orders SET discountCents = ?, discountNote = ? WHERE orderId = ?").bind(other + now, note, String(orderId))))) return { ok: false };
-  await recomputeOrderTax_(db, String(orderId), { totals });
+  if (!(await wrote(() => db.batch([set, db.prepare("UPDATE orders SET discountCents = ?, discountNote = ? WHERE orderId = ?").bind(other + now, note, String(orderId))])))) return { ok: false };
+  if (tax) await recomputeOrderTax_(db, String(orderId), { totals });
   if (totals) await refreshPaidStatus(db, String(orderId));
   return { ok: true, largeOrderCents: now, changed: true };
 }
@@ -16445,12 +16452,13 @@ export async function largeDiscountLines(db, itemIds) {
 // when the setting is on and the blanks those lines would have to buy (the order's own set-aside stock and blank needs
 // counted as free) reach free shipping at every vendor; 0 otherwise. The customer's own garments buy nothing.
 export async function orderLargeOrderCentsNow(db, orderId, lookups = priceLookups()) {
-  let o, lines;
+  let o, lines, vendors;
   try {
-    [o, { results: lines }] = await Promise.all([
+    [o, { results: lines }, vendors] = await Promise.all([
       db.prepare("SELECT orgId FROM orders WHERE orderId = ?").bind(String(orderId)).first(),
       db.prepare(`SELECT productId, qty, size, configJson, surchargeCents, COALESCE(customerOwned, 0) AS customerOwned
         FROM order_items WHERE orderId = ? AND cancelDate IS NULL`).bind(String(orderId)).all(),
+      listVendors(db, { lookups }),
     ]);
   } catch (e) { if (/no such column/i.test(String(e && e.message))) return 0; throw e; }
   if (!o) return 0;
@@ -16462,7 +16470,7 @@ export async function orderLargeOrderCentsNow(db, orderId, lookups = priceLookup
     return { productId: l.productId, qty: Number(l.qty) || 0, ...(l.size ? { size: String(l.size) } : {}), ...(cfg && typeof cfg === "object" && !Array.isArray(cfg) ? { config: cfg } : {}) };
   });
   const inputs = await getShipEstimateInputs(db, o.orgId, items, { excludeOrderId: String(orderId), lookups, buysOnly: true });
-  return largeOrderQualifies(inputs && inputs.buys, await listVendors(db, { lookups })) ? sur : 0;
+  return largeOrderQualifies(inputs && inputs.buys, vendors) ? sur : 0;
 }
 // Adds a discount code to an existing order: checked against the order's goods, its shop and its email (and the rule
 // about more than one code), claimed, and the order's discount worked out again from all its codes. Refused on a void,
@@ -17451,9 +17459,11 @@ export async function cancelLinesWithReason(db, itemIds, reason, at = null, afte
   try { done = (await db.batch([...stock.before, ...stmts, ...stock.after])).slice(stock.before.length); } catch (e) { if (after) return null; throw e; }
   const cancelled = takes.filter(([, i]) => (done[i].results || []).length).map(([line]) => line);
   if (!cancelled.length) return out;
-  await returnFinishedStock_(db, [...new Set(cancelled.map(l => l.orderId))], cancelled.map(l => Number(l.id)), at);   // pieces already pulled from stock go back (0060)
   const coming = cancelled.filter(l => l.ordered && !l.received).map(l => Number(l.id));
-  if (coming.length) await freeOrderedBlanks_(db, "oi.id IN (SELECT value FROM json_each(?))", [JSON.stringify(coming)], "cancelled");
+  await Promise.all([
+    returnFinishedStock_(db, [...new Set(cancelled.map(l => l.orderId))], cancelled.map(l => Number(l.id)), at),   // pieces already pulled from stock go back (0060)
+    coming.length ? freeOrderedBlanks_(db, "oi.id IN (SELECT value FROM json_each(?))", [JSON.stringify(coming)], "cancelled") : null,
+  ]);
   await settleBoxesOf_(db, { ids: suppliers });
   for (const l of cancelled) out.set(Number(l.id), { lateCancel: !!l.blankOrderedAt, changed: true, orderId: l.orderId });
   return out;
@@ -17503,29 +17513,33 @@ export async function addOrderItem(db, orderId, orgId, fields) {
 }
 // One edit's changed lines ([id, fields] as updateOrderItem takes them) and added ones, written together: all of them
 // or none. Taxable is the catalog product's; for a custom line (no such product) the caller's value, default yes. A
-// surcharge is never more than the line's own total. The order's blank status, tax and fundraiser amounts are then worked out once (`totals: false`: the caller stores the
-// order's totals itself afterwards). Returns the added lines' ids. `blanksAgain`: a list to fill with the changed lines that
+// surcharge is never more than the line's own total. The order's blank status, tax and fundraiser amounts are then worked out once (`totals: false`: the caller
+// does that with settleOrderEdit; `done.blanks`: the blank status too). Returns the added lines' ids. `blanksAgain`: a list to fill with the changed lines that
 // need blanks again (recheckEditedBlanks_), for the caller to tell staff; `done.reopened`: the order was marked made and has
-// pieces to make now, so it isn't any more. `record`: the audit entry's statement (auditOnceStmt, auditSaveDoneStmt) written with the lines or not at all; `done.recorded`: it was.
-export async function saveOrderItems(db, orderId, orgId, { updates = [], additions = [], totals = true, blanksAgain = [], done = {}, record = null } = {}) {
+// pieces to make now, so it isn't any more. `record`: → the audit entry's statement (auditOnceStmt, auditSaveDoneStmt), written with the lines or not at all;
+// it is given the changed lines that have blanks as they were, for finishOrderEdit. `done.recorded`: it was.
+// `meanwhile`: called once they are, beside the last steps here; `done.ready`: its answer (orderLargeNow's, for settleOrderEdit).
+export async function saveOrderItems(db, orderId, orgId, { updates = [], additions = [], totals = true, blanksAgain = [], done = {}, record = null, meanwhile = null } = {}) {
   const lines = updates.map(([id, f]) => ({ id: Number(id), f })).concat(additions.map(f => ({ f })));
   if (!lines.length) return [];
   if (lines.some(l => l.f.customerOwned)) { const why = await ownGarmentsRefusal_(db); if (why) throw pricingError_(why); }
   const [hasConfig, hasOwn, hasStock] = [await orderItemsHasConfigCol_(db), await hasOwnGarmentColumn_(db), await hasFromStockColumn_(db)];
   // made: an order marked made with pieces to make now: what it had is made, and the order isn't.
-  const [{ results: products }, { results: saved }, suppliers, { results: [made] }] = await Promise.all([
+  const [{ results: products }, { results: saved }, suppliers, { results: [order = {}] }] = await Promise.all([
     db.prepare("SELECT productId, taxable, pricingMode, configurable FROM products WHERE orgId=? AND productId IN (SELECT value FROM json_each(?))")
       .bind(orgId, JSON.stringify([...new Set(lines.map(l => l.f.productId).filter(Boolean))])).all(),
     updates.length ? db.prepare("SELECT * FROM order_items WHERE orderId=? AND id IN (SELECT value FROM json_each(?))").bind(orderId, JSON.stringify(updates.map(([id]) => Number(id)))).all() : { results: [] },
     supplierOrdersWith_(db, { itemIds: updates.map(([id]) => Number(id)) }),
-    db.prepare("SELECT * FROM orders WHERE orderId = ? AND manufacturedAt IS NOT NULL AND shippedAt IS NULL AND deliveredAt IS NULL AND completedAt IS NULL AND voidedAt IS NULL").bind(orderId).all(),
+    db.prepare("SELECT * FROM orders WHERE orderId = ?").bind(orderId).all(),
   ]);
+  const made = order.manufacturedAt != null && ["shippedAt", "deliveredAt", "completedAt", "voidedAt"].every(c => order[c] == null) ? order : null;
   const claims = hasStock ? await claimsStockSql_(db) : null, holds = hasStock ? await stockHeldSql_(db) : null;
   const productAt = new Map(products.map(p => [p.productId, p])), savedAt = new Map(saved.map(r => [Number(r.id), r]));
   // An order from before each line kept its own blank dates (only the order has them): its lines take the order's, so a
   // line added now isn't read as having its blanks too.
   const nb = await noBlankLine_(db);
-  await db.prepare(`UPDATE order_items SET blankOrderedAt = o.blankOrderedAt, blankReceivedAt = o.blankReceivedAt, blankVendor = COALESCE(o.blankVendor, ''), blankVendorOrderId = COALESCE(o.blankVendorOrderId, '')
+  const dated = (r) => r.blankOrderedAt != null || r.blankReceivedAt != null;
+  if (dated(order) && !saved.some(r => r.cancelDate == null && dated(r))) await db.prepare(`UPDATE order_items SET blankOrderedAt = o.blankOrderedAt, blankReceivedAt = o.blankReceivedAt, blankVendor = COALESCE(o.blankVendor, ''), blankVendorOrderId = COALESCE(o.blankVendorOrderId, '')
     FROM orders o WHERE o.orderId = ?1 AND order_items.orderId = o.orderId AND order_items.cancelDate IS NULL AND (o.blankOrderedAt IS NOT NULL OR o.blankReceivedAt IS NOT NULL)
       AND NOT ${nb("order_items")} AND NOT EXISTS (SELECT 1 FROM order_items x WHERE x.orderId = ?1 AND x.cancelDate IS NULL AND (x.blankOrderedAt IS NOT NULL OR x.blankReceivedAt IS NOT NULL))`).bind(orderId).run()
     .then((r) => { if (r.meta && r.meta.changes) return db.prepare("SELECT id, blankOrderedAt, blankReceivedAt, blankVendor, blankVendorOrderId FROM order_items WHERE orderId = ?").bind(orderId).all()
@@ -17585,7 +17599,10 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
   };
   let { stmts, at } = build(true), res;
   if (stmts.length < (made ? 2 : 1)) return [];
-  const write = () => db.batch(record ? [...stmts, record] : stmts);
+  const was = record && [...savedAt.values()].filter(r => r.blankOrderedAt || r.blankReceivedAt).map(r => ({ id: r.id, orgId: r.orgId, productId: r.productId, size: r.size, qty: r.qty, configJson: JSON.stringify({ garmentColor: itemColor_(r) }),
+    manufacturedQty: made && !r.cancelDate ? Math.max(Number(r.manufacturedQty) || 0, Number(r.qty) || 0) : r.manufacturedQty, customerOwned: r.customerOwned, blankOrderedAt: r.blankOrderedAt, blankReceivedAt: r.blankReceivedAt,
+    ...(r.blankPickId != null ? { blankPickId: r.blankPickId, blankPickColor: r.blankPickColor, blankPickSize: r.blankPickSize } : {}) }));
+  const write = () => db.batch(record ? [...stmts, record(was)] : stmts);
   try { res = await write(); }
   catch (e) {   // a database before migrations/0132 keeps no surcharge
     if (!/surchargeCents/i.test(String(e && e.message)) || !/no such column|has no column/i.test(String(e && e.message))) throw e;
@@ -17595,20 +17612,48 @@ export async function saveOrderItems(db, orderId, orgId, { updates = [], additio
   const added = at.map(i => Number(res[i].meta.last_row_id));
   if (made) { done.reopened = !!(res[stmts.length - 1].meta || {}).changes; for (const r of savedAt.values()) if (!r.cancelDate) r.manufacturedQty = Math.max(Number(r.manufacturedQty) || 0, Number(r.qty) || 0); }
   // An added line has no blanks yet, a changed one may need more: the order is only as far along as its lines are.
-  blanksAgain.push(...await recheckEditedBlanks_(db, orderId, savedAt));
+  const [again, ready] = await Promise.all([recheckEditedBlanks_(db, orderId, savedAt), meanwhile && meanwhile()]);
+  blanksAgain.push(...again); done.ready = ready;
   await settleBoxesOf_(db, { ids: suppliers });
-  if (added.length || blanksAgain.length || updates.some(([, f]) => f.customerOwned !== undefined)) await recomputeOrderBlankStatus_(db, orderId);
-  await recomputeOrderTax_(db, orderId, { totals });
+  done.blanks = !!(added.length || blanksAgain.length || updates.some(([, f]) => f.customerOwned !== undefined));
+  if (!totals) return added;
+  if (done.blanks) await recomputeOrderBlankStatus_(db, orderId);
+  await recomputeOrderTax_(db, orderId);
   await storeLinesFundraiser_(db, orgId, [...savedAt.keys(), ...added]);   // what they raise now (migrations/0110), at their new tax rate
   return added;
+}
+
+// What follows from an edit's lines once they are written: the order's blank status, its large order discount (migrations/0132: an
+// order that had one gets it worked out again from its lines as they are now — the whole of their surcharge while its blanks
+// still reach every vendor's free shipping, none once they don't; codes then come off what is left), tax, what the changed and
+// added lines (`lines`: ids) raise, the totals and the paid state. All of it is worked out from what is on file, so it can be
+// done again. large: whether the order has that discount (left out: looked up). → { subtotal, total, whole }: whole is false
+// when the large order discount couldn't be worked out.
+export async function settleOrderEdit(db, orderId, orgId, lines, { blanks = true, large, lookups, ready } = {}) {
+  const id = String(orderId);
+  const [{ codes, cents }] = await Promise.all([ready || orderLargeNow(db, id, { large, lookups }), blanks ? recomputeOrderBlankStatus_(db, id) : null]);
+  const moved = cents !== null && codes !== null && (await setOrderLargeDiscount(db, id, cents, { totals: false, tax: false, codes })).changed;
+  if (lines.length || moved) await recomputeOrderTax_(db, id, { totals: false });
+  const [totals] = await Promise.all([recalcOrderTotals(db, id), lines.length ? storeLinesFundraiser_(db, orgId, lines) : null]);   // what they raise now (migrations/0110), at their new tax rate
+  return { ...totals, whole: cents !== null };
+}
+// The order's codes and what its large order discount comes to now, for settleOrderEdit: { codes, cents }. codes null: it has no
+// such discount; undefined: a database without codes. cents null: it couldn't be worked out.
+export async function orderLargeNow(db, orderId, { large, lookups } = {}) {
+  if (large === false) return { codes: null, cents: 0 };
+  const now = () => orderLargeOrderCentsNow(db, orderId, lookups).catch((e) => { console.error("large order discount not worked out again for", orderId, e); return null; });
+  const state = orderCodeState_(db, orderId).catch((e) => { if (orderCodesNotReady_(e)) return undefined; throw e; });
+  if (large) { const [codes, cents] = await Promise.all([state, now()]); return { codes, cents }; }
+  const codes = await state;
+  return codes === null || (codes && !codes.largeCents) ? { codes: null, cents: 0 } : { codes, cents: await now() };
 }
 
 // After Edit items: lines whose blanks were ordered or in, now for more pieces or another garment (`was`: id → the row as
 // it was). Such a line keeps its dates only while the stock on hand covers it; otherwise it needs blanks again, so it is
 // back on Blanks to order (what arrived for it is free stock there). Pieces that were on order for it, or are here and were
 // never counted into stock, are recorded as stock on its way, so they aren't bought twice; so are the ones a smaller line
-// doesn't need. A line that is the customer's own garment now has no blank dates. Returns [{ id, name, size, qty, onOrder, inStock }] for those lines.
-async function recheckEditedBlanks_(db, orderId, was) {
+// doesn't need (not when `again`: a cut-off edit's, which may have counted those). A line that is the customer's own garment now has no blank dates. Returns [{ id, name, size, qty, onOrder, inStock }] for those lines.
+async function recheckEditedBlanks_(db, orderId, was, { again: repeat = false } = {}) {
   const marked = [...was.values()].filter(r => r.blankOrderedAt || r.blankReceivedAt);
   if (!marked.length) return [];
   const nb = await noBlankLine_(db), left = (r) => Math.max(0, (Number(r.qty) || 0) - (Number(r.manufacturedQty) || 0));
@@ -17620,23 +17665,23 @@ async function recheckEditedBlanks_(db, orderId, was) {
   const lines = rows.filter(r => !(Number(r.fromStock) && !Number(r.manufacturedQty))).concat(own).map(now => ({ now, old: was.get(Number(now.id)) }));
   if (!lines.length) return [];
   const linkKey = (r) => [r.orgId, r.productId, itemColor_(r), r.size || ""];
-  const { results: links } = await db.prepare(`SELECT l.* FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
+  const [{ results: links }, placed] = await Promise.all([db.prepare(`SELECT l.* FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
     AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`)
-    .bind(JSON.stringify([...new Set(lines.flatMap(x => [x.now, x.old]).map(r => JSON.stringify(linkKey(r))))].map(k => JSON.parse(k)))).all();
+    .bind(JSON.stringify([...new Set(lines.flatMap(x => [x.now, x.old]).map(r => JSON.stringify(linkKey(r))))].map(k => JSON.parse(k)))).all(), placedOrders_(db, lines.map(x => x.now.blankVendorOrderId))]);
   const linkAt = new Map(links.map(l => [JSON.stringify([l.orgId, l.productId, l.productColor || "", l.productSize || ""]), l]));
   const blankOf = (r) => { const b = lineBlank_(r, linkAt.get(JSON.stringify(linkKey(r)))); return b && { blankId: Number(b.blankId), color: b.blankColor || "", size: b.blankSize || "", key: [b.blankId, b.blankColor || "", b.blankSize || ""].join("|") }; };
   const all = lines.map(x => ({ ...x, from: blankOf(x.old), to: Number(x.now.noBlank) ? null : blankOf(x.now) }));
   const onItsWay = (x, qty, unmark = Number(x.now.id)) => ({ unmark, vendor: x.now.blankVendor || "", ref: x.now.blankVendorOrderId || "", blankId: x.from.blankId, color: x.from.color, size: x.from.size, qty });
-  const coming = all.filter(x => x.from && !x.now.blankReceivedAt && !Number(x.now.noBlank) && x.to && x.from.key === x.to.key && left(x.now) < left(x.old)).map(x => onItsWay(x, left(x.old) - left(x.now), 0));
+  const coming = repeat ? [] : all.filter(x => x.from && !x.now.blankReceivedAt && !Number(x.now.noBlank) && x.to && x.from.key === x.to.key && left(x.now) < left(x.old)).map(x => onItsWay(x, left(x.old) - left(x.now), 0));
   const more = all
     .filter(x => { if (Number(x.now.noBlank)) return true; x.changed = x.from || x.to ? (x.from || {}).key !== (x.to || {}).key : JSON.stringify(linkKey(x.now)) !== JSON.stringify(linkKey(x.old));
       return x.changed ? left(x.now) > 0 : left(x.now) > left(x.old); });
-  if (!more.length) { await piecesFreedOnTheirWay_(db, coming, "was for " + orderId, "Edit items"); return []; }
+  if (!more.length) { await piecesFreedOnTheirWay_(db, coming, "was for " + orderId, "Edit items", placed); return []; }
   // What is left of each blank once every order that holds some has its pieces, these lines at their new count included.
   const ids = [...new Set(more.filter(x => x.to).map(x => x.to.blankId))], spare = new Map();
   if (ids.length) {
-    const [{ results: sizes }, held] = [await db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all(),
-      await blanksSpokenFor_(db, { blankIds: ids })];
+    const [{ results: sizes }, held] = await Promise.all([db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all(),
+      blanksSpokenFor_(db, { blankIds: ids })]);
     for (const s of sizes) { const k = [s.blankId, s.color || "", s.size || ""].join("|"); spare.set(k, (Number(s.quantity) || 0) - (held[k] || 0)); }
   }
   const again = [], keep = [], off = [];
@@ -17658,13 +17703,12 @@ async function recheckEditedBlanks_(db, orderId, was) {
   const wrote = stmts.length ? await db.batch(stmts) : [];
   // Two edits at once: the one that took the marks off counts its pieces.
   const mine = new Set(again.length || off.length ? (wrote[0].results || []).map(r => Number(r.id)) : []);
-  await piecesFreedOnTheirWay_(db, coming.filter(c => !c.unmark || mine.has(c.unmark)), "was for " + orderId, "Edit items");
+  await piecesFreedOnTheirWay_(db, coming.filter(c => !c.unmark || mine.has(c.unmark)), "was for " + orderId, "Edit items", placed);
   return again;
 }
 
 export async function recalcOrderTotals(db, orderId) {
-  const { subtotalCents, totalCents } = await storeOrderTotals_(db, orderId);
-  await refreshPaidStatus(db, orderId);
+  const [{ subtotalCents, totalCents }] = await Promise.all([storeOrderTotals_(db, orderId), refreshPaidStatus(db, orderId)]);   // neither reads what the other writes
   return { subtotal: fromCents(subtotalCents), total: fromCents(totalCents) };
 }
 
@@ -17679,17 +17723,23 @@ export async function recalcOrderTotals(db, orderId) {
 // stamp of what was sent), done }. Only an entry with `done` proves that the save went through: Edit items writes it in the
 // same batch as the lines (auditOnceStmt), and one that takes lines off first writes it with those, `open` until the rest is
 // in; the others, which can be written twice without harm, once all of theirs is written
-// (auditSaveDone, or an entry written afterwards). The same id again is that window's own save whose answer was lost;
+// (auditSaveDone, or an entry written afterwards). save.todo, on Edit items' entry until all that follows from its lines is
+// worked out: { total (the order's before), last (its newest line then), lines (changed), off (taken off), was (blanks) }. The
+// same id again is that window's own save whose answer was lost;
 // anything else that changed is someone else's, however alike.
 const saveOf_ = (a, key) => `CASE WHEN json_valid(${a}detail) THEN json_extract(${a}detail, '$.save.${key}') END`;
 export async function saveStamp(sent) { return seenStamp_(sent); }
-// The save with this id that went through: { what, at, detail }, or null. Of one order, else of a shop's products (`actions`).
+// The save with this id that went through: { what, at, detail, row, orgId }, or null. Of one order, else of a shop's products (`actions`).
 export async function findSave(db, id, { orderId, orgId, actions } = {}) {
   if (!id) return null;
-  const row = await db.prepare(`SELECT a.createdAt, a.detail FROM audit_log a WHERE ${orderId ? "a.orderId = ?2" : "a.orgId = ?2 AND a.createdAt > ?3 AND a.action IN (SELECT value FROM json_each(?4))"}
+  const row = await db.prepare(`SELECT a.id, a.orgId, a.createdAt, a.detail FROM audit_log a WHERE ${orderId ? "a.orderId = ?2" : "a.orgId = ?2 AND a.createdAt > ?3 AND a.action IN (SELECT value FROM json_each(?4))"}
     AND ${saveOf_("a.", "id")} = ?1 AND ${saveOf_("a.", "done")} = 1 ORDER BY a.id DESC LIMIT 1`).bind(id, orderId || orgId, ...(orderId ? [] : [monthAgo_(), JSON.stringify(actions)])).first();
-  const detail = row && tryParse_(row.detail, null);
-  return detail && detail.save ? { what: detail.save.what, at: row.createdAt, detail } : null;
+  return auditSave_(row);
+}
+const auditSave_ = (row) => { const detail = row && tryParse_(row.detail, null); return detail && detail.save ? { what: detail.save.what, at: row.createdAt, detail, row: row.id, orgId: row.orgId } : null; };
+// The newest entry with this id, whatever became of its save.
+export async function lastSaveEntry(db, orderId, id) {
+  return auditSave_(await db.prepare(`SELECT id, orgId, createdAt, detail FROM audit_log WHERE id = ${saveEntry_}`).bind(orderId, id).first());
 }
 // …of a bulk edit, which goes in groups: every group with this id that went through, the newest first. orderIds null: the entry
 // was too long to keep them.
@@ -17715,14 +17765,42 @@ export async function auditSaveDetail(db, orderId, id, detail) {
 }
 // An entry written before its change (auditStrict), or `open`: the change is made.
 const saveEntry_ = `(SELECT MAX(a.id) FROM audit_log a WHERE a.orderId = ?1 AND ${saveOf_("a.", "id")} = ?2)`;
-export const auditSaveDoneStmt = (db, orderId, id) => db.prepare(`UPDATE audit_log SET detail = json_set(json_remove(detail, '$.save.open'), '$.save.done', 1) WHERE id = ${saveEntry_}`).bind(orderId, id);
+// was: the changed lines that had blanks, for save.todo.
+export const auditSaveDoneStmt = (db, orderId, id, was = null) => db.prepare(`UPDATE audit_log SET detail = json_set(json_remove(detail, '$.save.open'), '$.save.done', 1${was && was.length ? ", '$.save.todo.was', json(?3)" : ""}) WHERE id = ${saveEntry_}`)
+  .bind(orderId, id, ...(was && was.length ? [JSON.stringify(was)] : []));
 export async function auditSaveDone(db, orderId, id) { await auditSaveDoneStmt(db, orderId, id).run(); }
-// An `open` one stopped partway: it says so, and the same window may save again. by: the request's own mark on it
-// (detail.save.by), so that no other request's is touched. → whether there was one.
-export async function auditSaveStopped(db, orderId, id, by, error) {
-  const r = await db.prepare(`UPDATE audit_log SET detail = json_set(json_remove(detail, '$.save.open'), '$.incomplete', json('true'), '$.error', ?3) WHERE id = ${saveEntry_} AND ${saveOf_("", "open")} = 1 AND ${saveOf_("", "by")} = ?4`).bind(orderId, id, error, by).run();
-  return !!(r.meta && r.meta.changes);
+// Does what an edit that was cut off had left (save.todo), and says so in its entry (findSave, lastSaveEntry). It is all worked
+// out from the order as it is, so it can be done twice, or after someone else's change. An entry still `open` had taken lines
+// off and not written the rest: it is marked incomplete, with `error`, and its window may save again. Throws when it can't be
+// done; what is left then stays in the entry. → { subtotal, total, detail }.
+export async function finishOrderEdit(db, orderId, entry, error = "It was cut off.") {
+  let d = entry.detail;
+  const { todo = {}, open, ...save } = d.save, last = todo.last === undefined ? Infinity : Number(todo.last), changed = new Set(todo.lines || []);
+  if (open) {
+    d = { ...d, save: { ...save, todo }, incomplete: true, error: String(error).slice(0, 200) };
+    await auditDetailSet_(db, entry.row, d);
+  }
+  // A discount or code changed since is somebody's own word: it stays, and only the tax and total follow from it.
+  const [{ results: now }, since] = await Promise.all([db.prepare("SELECT id, cancelDate FROM order_items WHERE orderId = ?").bind(orderId).all(),
+    db.prepare("SELECT 1 FROM audit_log WHERE orderId = ? AND id > ? AND action IN ('order.discount_set', 'order.discount_code_applied', 'order.discount_code_removed', 'order.invoice_code_applied', 'order.invoice_code_removed') LIMIT 1").bind(orderId, entry.row).first()]);
+  const lines = open ? [] : now.map(r => Number(r.id)).filter(id => changed.has(id) || id > last), off = (todo.off || []).filter(id => now.some(r => Number(r.id) === id && r.cancelDate));
+  if (off.length) await returnFinishedStock_(db, [orderId], off);
+  const blanksAgain = await recheckEditedBlanks_(db, orderId, new Map((todo.was || []).map(r => [Number(r.id), r])), { again: true });
+  if (off.length || changed.size) await settleBoxesOf_(db, { orderIds: [orderId] });
+  const { subtotal, total, whole } = await settleOrderEdit(db, orderId, entry.orgId, lines, since ? { large: false } : {});
+  if (!whole) throw new Error("The large order discount couldn't be worked out.");
+  if (d.priceDiff === undefined && todo.total !== undefined) d = { ...d, priceDiff: Math.round((total - todo.total) * 100) / 100 };
+  // Whether the customer was asked to pay is only known when the entry got that far, or there was nothing to ask for.
+  const unknown = !open && !!d.paymentRequested && !d.payment && !(d.priceDiff <= 0);
+  const detail = { ...d, save, ...(blanksAgain.length ? { blanksAgain } : {}), ...(unknown ? { paymentUnknown: true } : {}) };
+  // Its own request may have got to the end meanwhile: what that wrote (the payment asked for) is kept.
+  if (await auditDetailSet_(db, entry.row, detail)) return { subtotal, total, detail };
+  const own = await db.prepare("SELECT detail FROM audit_log WHERE id = ?").bind(entry.row).first();
+  return { subtotal, total, detail: tryParse_(own && own.detail, null) || detail };
 }
+// Only while there is something left to do, or it says less than that (an entry without save.todo and without its amounts).
+const auditDetailSet_ = async (db, row, detail) => { const r = await db.prepare(`UPDATE audit_log SET detail = ? WHERE id = ? AND (${saveOf_("", "todo")} IS NOT NULL OR json_extract(detail, '$.priceDiff') IS NULL)`)
+  .bind(auditDetailJson_(detail), row).run(); return !!(r.meta && r.meta.changes); };
 const seenText_ = (v) => {
   if (v == null || v === "" || v === false) return "";
   if (Array.isArray(v)) return v.length ? "[" + v.map(seenText_).join(",") + "]" : "";
@@ -21153,6 +21231,7 @@ function parsePayment_(row) {
     reference: row.reference || "",
     fee: fromCents(row.feeCents),                // kept by the processor (Stripe)
     kind: row.kind || "payment",
+    ...(/^lineRefund:\d+$/.test(row.requestKey || "") ? { refundOfLine: Number(row.requestKey.slice(11)) } : {}),   // the refund of a line taken off
     voidedAt: row.voidedAt || "",                // voided entries are excluded from every total
     voidReason: row.voidReason || "",
     receivedAt: row.receivedAt || "",
@@ -23293,12 +23372,15 @@ export function auditDetailJson_(detail) {
 }
 
 // Several entries by one statement (a bulk change records one for each order); the same rules as insertAuditLog.
-export async function insertAuditLogs(db, entries) {
-  if (!entries.length) return;
+export function insertAuditLogsStmt(db, entries) {
   const createdAt = new Date().toISOString();
   const rows = entries.map(e => [e.orgId || null, e.orderId != null && /^[A-Za-z0-9\-]{1,64}$/.test(String(e.orderId)) ? String(e.orderId) : null, e.action, auditDetailJson_(e.detail), e.actor || null, e.ip || null]);
   const v = [0, 1, 2, 3, 4, 5].map(n => `json_extract(value, '$[${n}]')`).join(", ");
-  try { await db.prepare(`INSERT INTO audit_log (createdAt, orgId, orderId, action, detail, actor, ip) SELECT ?, ${v} FROM json_each(?) ORDER BY key`).bind(createdAt, JSON.stringify(rows)).run(); }
+  return db.prepare(`INSERT INTO audit_log (createdAt, orgId, orderId, action, detail, actor, ip) SELECT ?, ${v} FROM json_each(?) ORDER BY key`).bind(createdAt, JSON.stringify(rows));
+}
+export async function insertAuditLogs(db, entries) {
+  if (!entries.length) return;
+  try { await insertAuditLogsStmt(db, entries).run(); }
   catch (e) {   // a database before migrations/0004: each by insertAuditLog, which copes
     if (!/no such column|has no column named/i.test(String(e && e.message))) throw e;
     for (const x of entries) await insertAuditLog(db, x);

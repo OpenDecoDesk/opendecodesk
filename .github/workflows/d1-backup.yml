@@ -26,7 +26,7 @@ jobs:
   backup:
     if: ${{ vars.D1_BACKUP_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 (pinned to a commit: this job holds a Cloudflare token)
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -48,4 +48,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # Optional repository variables: another database or bucket name.
           BACKUP_BUCKET: ${{ vars.D1_BACKUP_BUCKET || 'opendecodesk-db-backups' }}
-        run: bash scripts/d1-backup.sh "${{ vars.D1_BACKUP_DATABASE || 'opendecodesk-db' }}"
+          DATABASE: ${{ vars.D1_BACKUP_DATABASE || 'opendecodesk-db' }}
+          R2_BACKUP_BUCKETS: ${{ vars.R2_BACKUP_BUCKETS }}
+        run: bash scripts/d1-backup.sh "$DATABASE"

@@ -170,6 +170,51 @@ Check the first run's log, and check that a file really appeared in the bucket.
 GitHub pauses scheduled workflows in a repository that has had no activity for a while; if you
 rely on this, look at the bucket now and then.
 
+### Include uploaded files
+
+The nightly job and `npm run db:backup:now` save only D1 by default. To include uploads, set
+the **Actions variable** `R2_BACKUP_BUCKETS` to a comma-separated list of your actual source
+bucket names. A standard install with all three enabled uses
+`opendecodesk-images,opendecodesk-receipts,opendecodesk-designs`. Include only buckets you
+have attached to this site. For a local run, set the same environment variable and supply
+both Cloudflare credentials above. The file script needs Node 22 and an API token even
+if you have signed in to Wrangler.
+
+Keep the destination separate and private. The file option stops before exporting SQL if
+the backup bucket has r2.dev enabled or any custom domains. Do not serve the bucket through
+a Worker either. Use a different database name per installation. Set `D1_BACKUP_DATABASE`
+and `D1_BACKUP_BUCKET` in Actions if your names differ from the defaults.
+
+Run the job by hand first. Look for both the daily SQL file and
+`<database>/files/snapshots/<same timestamp>.json.gz`. This inventory is written last.
+A failed file copy can leave a usable SQL backup without an inventory. Run the job again.
+It reuses files already copied, including on a large first run that exceeds the job timeout.
+The two backups are taken in sequence. Pick a quiet time because changes during the run
+can leave files and database records out of sync.
+
+**Storage costs.** The first copy needs roughly the size of the source files again.
+Later runs list the buckets and copy only new or changed file versions. Inventories and
+old file versions stay until you remove them, including uploads deleted from the site.
+Watch R2 usage and account for this when deleting customer data. Never apply the daily
+SQL expiry rule to `files/objects/`. Multiple inventories can share a file. These copies
+are in the same Cloudflare account and do not protect against losing access to the account.
+
+### Recover uploaded files
+
+On a trusted computer, set the same Cloudflare credentials and `BACKUP_BUCKET` if needed.
+Choose the inventory that matches the SQL backup and a folder that doesn't exist yet.
+
+```bash
+node scripts/file-backup.mjs restore opendecodesk-db/files/snapshots/2026-12-11T030000Z.json.gz recovered
+```
+
+Only a completed recovery writes `recovered/inventory.json`. Each entry gives the original
+bucket (`source`), object name (`key`), metadata (`http` and `custom`) and local filename
+(`version`). The script checks each file's size and SHA-256 before saving it. It never
+writes to the live site. To put files back, upload the recovered bytes to new private
+buckets under the original keys, preserving the recorded metadata. Check the files against
+the restored database before switching bindings. Keep the recovery folder private.
+
 ### Restoring
 
 Restore into a **new** database first, look at it, and only then switch over.
@@ -213,8 +258,9 @@ npx wrangler d1 execute <database> --remote --command "INSERT OR REPLACE INTO gl
 
 Each then shows as **Paused** on the Email campaigns page, with a **Go on** button.
 
-**Files are not in the database.** Pictures, receipts and design files are in the R2 buckets. This
-script does not copy them; protect those buckets separately if losing them would hurt.
+**Files are not in the database.** Restore them separately from a matching
+[file inventory](#recover-uploaded-files) if you enabled file backups. **Update now**
+still backs up only the database.
 
 **After a restore, re-enter what was lost within 30 days.** A restored database no longer names the
 receipts and design, order and digital-product files that were saved after the restore point. The

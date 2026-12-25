@@ -21,6 +21,11 @@ export CLOUDFLARE_ACCOUNT_ID
 # D1 and R2, so it must never pick up a new release unreviewed.
 WRANGLER="${WRANGLER:-npx --yes wrangler@4.110.0}"
 
+# Check privacy before writing even the SQL export when file backups are enabled.
+if [[ -n "${R2_BACKUP_BUCKETS:-}" ]]; then
+  FILES="$(dirname "$0")/file-backup.mjs"
+  node "$FILES" check
+fi
 STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -52,4 +57,8 @@ else
     echo "Couldn't check for this month's copy — writing it anyway. wrangler said: $(printf '%s' "$CHECK" | tail -n 3)" >&2
   fi
   put "$MONTHLY"
+fi
+
+if [[ -n "${R2_BACKUP_BUCKETS:-}" ]]; then
+  node "$FILES" backup "$DB" "$STAMP"
 fi

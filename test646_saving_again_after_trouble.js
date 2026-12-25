@@ -340,7 +340,11 @@ const DANA = "sess_" + "d".repeat(48);
   ok("…a product the same", did[0].status === 200 && did[1].status === 200 && did[1].body.product?.name === "Sent once" && refused(did[2]) && did[2].body.earlier === true && (await prod()).name === "Sent once" && (await saveP2({ name: "Sent twice", seen: { ...p2, past: did[2].body.past } })).status === 200 && (await prod()).name === "Sent twice");
 
   // ---- The page itself.
-  const adminJs = Buffer.from(fs.readFileSync(__dirname + "/public/admin.js"));
+  // How long a window waits for a save that isn't answered (6 seconds) is only tried where that is what is looked at: a slow
+  // machine can take as long over a save that is.
+  const src = fs.readFileSync(__dirname + "/public/admin.js", "utf8"), WAIT = "const ORDER_SAVE_WAIT_MS_ = 6000;";
+  ok("a window waits 6 seconds for a save that isn't answered", src.split(WAIT).length === 2);
+  const adminJs = Buffer.from(src.replace(WAIT, "var ORDER_SAVE_WAIT_MS_ = 6e5;"));
   class L extends ResourceLoader { fetch(url) { return Promise.resolve(url.includes("/admin.js") ? adminJs : Buffer.from("")); } }
   const net = { lose: "", fail: "", refuse: "", slow: {} }, sent = [];
   const w = new JSDOM(storefrontPage(), { runScripts: "dangerously", resources: new L(), url: "https://admin.example.com/", pretendToBeVisual: true, beforeParse(win) {
@@ -353,14 +357,17 @@ const DANA = "sess_" + "d".repeat(48);
       if (net.fail === body.action) { net.fail = ""; throw new TypeError("Failed to fetch"); }
       if (net.refuse === body.action) { net.refuse = ""; return reply(503, { status: "error", message: "Try again in a minute." }); }
       const got = await me(body, { warm: true });
-      if (net.slow[body.action]) await wait(net.slow[body.action]);
+      const slow = net.slow[body.action]; if (slow) await (typeof slow === "number" ? wait(slow) : slow);
       if (net.lose === body.action) { net.lose = ""; throw new TypeError("Failed to fetch"); }
       return reply(got.status, got.body);
     };
   } }).window, d = w.document;
-  const until = async (f) => { for (let i = 0; i < 300 && !f(); i++) await wait(10); return f(); };
+  // What is expected is waited for, however slow the machine; a fixed wait is only for what must not happen.
+  const until = async (f, ms = 60000) => { for (const t0 = Date.now(); Date.now() - t0 < ms && !f();) await wait(10); return f(); };
+  // An action's answer held back until let go: net.slow[action] = held(), then release().
+  let release = () => {}; const held = () => new Promise(go => { release = () => go("now"); });
   await wait(150); await w.loadAdminScript();
-  if (await until(() => d.getElementById("adminPassInput"))) d.querySelector(".admin-pass-overlay .admin-pass-cancel").click();
+  if (await until(() => d.getElementById("adminPassInput"), 5000)) d.querySelector(".admin-pass-overlay .admin-pass-cancel").click();
   await wait(60);
   w.eval('adminKey = "cookie"; adminOrgs = [{ orgId: "club", name: "Example Club" }];');
   const toasts = []; w.showToast = (m) => toasts.push(String(m));
@@ -371,6 +378,8 @@ const DANA = "sess_" + "d".repeat(48);
   const box = (css) => until(() => d.querySelector(css)), gone = (css) => until(() => !d.querySelector(css));
   const type = async (css, v) => { const el = await box(css); el.value = v; for (const t of ["input", "change"]) el.dispatchEvent(new w.Event(t, { bubbles: true })); };
   const press = async (css) => { const el = await box(css); el.tagName === "FORM" ? el.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })) : el.click(); };
+  // Saves with `button`, the answer to `action` held back (or `ms` late): on when the save is on its way.
+  const pressHeld = async (button, action, ms) => { const n = sent.length; net.slow = { [action]: ms || held() }; await press(button); await until(() => sent.slice(n).some(b => b.action === action)); await wait(30); };
   const asked = () => d.querySelector("[data-changed]"), clear = () => d.querySelectorAll(".admin-modal, .admin-pass-overlay").forEach(x => x.remove());
   const QTY = '[data-field="qty"]';
   const wins = [
@@ -384,20 +393,20 @@ const DANA = "sess_" + "d".repeat(48);
     // Opened again at once, before the first answer or the list are through.
     net.slow = { [action]: 120, getOrdersByIds: 120 };
     open(); await type(field, v[0]); await press(button); await gone(field);
-    open(); await type(field, v[1]); await press(button); await gone(field); await wait(500);
+    open(); await type(field, v[1]); await press(button); await gone(field); await until(() => asked() || read(cache()) === v[1]); await wait(100);
     ok(`${what}: opened again before the last save is through, it starts from what was saved and never asks`, !asked() && await filed() === v[1] && read(cache()) === v[1]);
     clear(); net.slow = {}; toasts.length = 0;
     // Refused, then unreachable: the window comes back with what was typed.
     for (const how of ["refuse", "fail"]) {
-      open(); await type(field, v[2]); net[how] = action; await press(button); await until(() => toasts.length); await wait(30);
+      open(); await type(field, v[2]); net[how] = action; await press(button); await until(() => toasts.length); await box(field); await wait(30);
       ok(`…${how === "refuse" ? "refused by the server" : "the server out of reach"}: said, and the window is back as typed`, toasts.length === 1 && !!d.querySelector(field) && d.querySelector(field).value === v[2] && await filed() === v[1]);
       clear(); toasts.length = 0;
     }
     // Saved, but the answer is lost: pressing Save again is enough.
-    open(); await type(field, v[3]); net.lose = action; await press(button); await until(() => toasts.length); await wait(30);
+    open(); await type(field, v[3]); net.lose = action; await press(button); await until(() => toasts.length); await box(field); await wait(30);
     const n = S.d1.q("SELECT COUNT(*) n FROM audit_log")[0].n;
     if (d.querySelector(field)) await press(button);
-    await gone(field); await wait(80);
+    await gone(field); await until(() => asked() || toasts.length > 1); await wait(80);
     ok("…the answer lost: Save again, and it's done, with nothing recorded twice", !asked() && !d.querySelector(field) && await filed() === v[3] && S.d1.q("SELECT COUNT(*) n FROM audit_log")[0].n === n && toasts.length === 2);
     clear(); w._ordersCache.club = [await load(pid)];
   }
@@ -408,7 +417,7 @@ const DANA = "sess_" + "d".repeat(48);
   const lines0 = (await load(pid)).items.filter(i => !i.cancelDate).length;
   w.editOrder("club", pid); await box(QTY);
   if (d.querySelector("#editOrderAddItem")) d.querySelector("#editOrderAddItem").click();
-  await type(QTY, "8"); net.lose = "editOrder"; await press("#editOrderSave"); await until(() => toasts.length); await wait(30);
+  await type(QTY, "8"); net.lose = "editOrder"; await press("#editOrderSave"); await until(() => toasts.length); await box(QTY); await wait(30);
   await type(QTY, "9"); await press("#editOrderSave"); await until(asked);
   const told = asked() ? asked().closest(".admin-modal").textContent : "";
   ok("Edit items saved with its answer lost, then changed: told that it went through, with no Save mine anyway", /earlier save did go through/.test(told) && !d.querySelector('[data-changed="mine"]') && (await load(pid)).items[0].qty === 8);
@@ -418,29 +427,29 @@ const DANA = "sess_" + "d".repeat(48);
 
   // Clicks while a save is on its way: one window, and it doesn't wait for ever.
   const windows = (css) => d.querySelectorAll(css).length, ship2 = () => w.setShippingInfo("club", pid);
-  ship2(); await type("#shipLine2", "Slow one"); net.slow = { setShippingInfo: 400 }; await press("#shipSave"); await wait(50);
+  ship2(); await type("#shipLine2", "Slow one"); await pressHeld("#shipSave", "setShippingInfo");
   ship2(); ship2(); w.editOrder("club", pid); ship2();
-  await wait(100); const early = windows("#shipSave") + windows("#editOrderSave");
+  await wait(100); const early = windows("#shipSave") + windows("#editOrderSave"); release();
   await until(() => windows("#shipSave")); await wait(150);
   ok("four clicks during a save: one window, once it is saved, and the page said it was waiting", early === 0 && windows("#shipSave") === 1 && windows("#editOrderSave") === 0 && d.querySelector("#shipLine2").value === "Slow one" && toasts.some(t => /Waiting for the last save/.test(t)) && !d.querySelector("[data-late-save]"));
   clear(); w.editOrder("club", pid); w.editOrder("club", pid); await box(QTY); await wait(100);
   ok("…and two clicks on Edit items with nothing on its way open one", windows("#editOrderSave") === 1);
-  clear(); net.slow = { setShippingInfo: 1e8 }; ship2(); await type("#shipLine2", "Never"); await press("#shipSave"); await wait(50);
-  const t0 = Date.now(); ship2(); for (let i = 0; i < 100 && !windows("#shipSave"); i++) await wait(100);
+  clear(); ship2(); await type("#shipLine2", "Never"); await pressHeld("#shipSave", "setShippingInfo", 1e8); w.ORDER_SAVE_WAIT_MS_ = 6000;
+  const t0 = Date.now(); ship2(); await until(() => windows("#shipSave"));
   const took = Date.now() - t0, note = (d.querySelector("[data-late-save]") || {}).textContent || "";
-  ok("a save that is never answered: the next window opens after some seconds, with a note", windows("#shipSave") === 1 && took < 8000 && /hasn't been answered/.test(note));
-  clear(); const t1 = Date.now(); w.editOrder("club", pid); await box(QTY);
-  ok("…and the ones after it at once", Date.now() - t1 < 1500 && !!d.querySelector("[data-late-save]"));
-  clear(); net.slow = {}; w.eval("_orderSaves_.clear()"); w._ordersCache.club = [await load(pid)]; toasts.length = 0;
+  ok("a save that is never answered: the next window opens after some seconds, with a note", windows("#shipSave") === 1 && took < 60000 && /hasn't been answered/.test(note));
+  clear(); toasts.length = 0; w.editOrder("club", pid); await box(QTY);
+  ok("…and the ones after it at once", !toasts.some(t => /Waiting for the last save/.test(t)) && !!d.querySelector("[data-late-save]"));
+  w.ORDER_SAVE_WAIT_MS_ = 6e5; clear(); net.slow = {}; w.eval("_orderSaves_.clear()"); w._ordersCache.club = [await load(pid)]; toasts.length = 0;
 
   // One waiting its turn is dropped by Escape, by leaving the page, and by another window opened meanwhile.
-  const slowShip = async (line2, ms) => { clear(); w._ordersCache.club = [await load(pid)]; toasts.length = 0; ship2(); await type("#shipLine2", line2); net.slow = { setShippingInfo: ms }; await press("#shipSave"); await wait(30); };
+  const slowShip = async (line2) => { clear(); w._ordersCache.club = [await load(pid)]; toasts.length = 0; ship2(); await type("#shipLine2", line2); await pressHeld("#shipSave", "setShippingInfo"); };
   for (const [what, drop] of [
     ["Escape", () => d.body.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }))],
     ["another page", () => { w.location.hash = "#home"; }],
     ["another window", () => w.showOrderDates_("club", pid)],
   ]) {
-    await slowShip("Wait " + what, 300); ship2(); await wait(60); const none = !windows("#shipSave") && /Waiting for the last save/.test(toasts.join()); drop(); await wait(600);
+    await slowShip("Wait " + what); ship2(); await wait(60); const none = !windows("#shipSave") && /Waiting for the last save/.test(toasts.join()); drop(); await wait(30); release(); await wait(600);
     ok(`a window waiting for the last save, then ${what}: it doesn't open afterwards`, none && !windows("#shipSave") && windows('[role="dialog"]') === (what === "another window" ? 1 : 0));
   }
   clear(); w.editOrder("club", pid); d.body.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(200);
@@ -449,16 +458,16 @@ const DANA = "sess_" + "d".repeat(48);
   for (const [what, action, open, field, button] of wins) {
     clear(); net.slow = {}; w._ordersCache.club = [await load(pid)]; toasts.length = 0;
     const theirs = what === "Edit customer info" ? ["#shipLine1", ship2] : ["#ecName", () => w.bulkEditCustomerInfo("club", [pid])], v = what === "Edit items" ? "13" : "Typed first";
-    open(); await type(field, v); net.slow = { [action]: 500 }; net.lose = action; await press(button); await wait(30);
-    w.eval("_orderSaves_.clear()"); theirs[1](); await type(theirs[0], "Typed second"); await until(() => toasts.length > 1); await wait(150);
+    open(); await type(field, v); net.lose = action; await pressHeld(button, action);
+    w.eval("_orderSaves_.clear()"); theirs[1](); await type(theirs[0], "Typed second"); release(); await until(() => /What you typed is kept/.test(toasts.join())); await wait(150);
     const alone = windows('[role="dialog"]') === 1 && d.querySelector(theirs[0]).value === "Typed second" && !d.querySelector(field) && /What you typed is kept/.test(toasts.join());
     d.querySelector(".admin-modal, .admin-pass-overlay").remove(); await box(field);
     ok(`${what} failing late: the window open by then stays alone, and it comes back as typed when that one is closed`, alone && windows('[role="dialog"]') === 1 && (d.querySelector(field) || {}).value === v);
   }
   // The same for the question about someone else's change.
   clear(); net.slow = {}; w._ordersCache.club = [await load(pid)]; toasts.length = 0;
-  ship2(); await type("#shipLine2", "Mine, late"); await dana(ship(pid, { shippingAddress: { ...ship(pid).shippingAddress, line2: "Theirs" } })); net.slow = { setShippingInfo: 300 }; await press("#shipSave"); await wait(30);
-  w.eval("_orderSaves_.clear()"); w.bulkEditCustomerInfo("club", [pid]); await type("#ecName", "Typed second"); await wait(600);
+  ship2(); await type("#shipLine2", "Mine, late"); await dana(ship(pid, { shippingAddress: { ...ship(pid).shippingAddress, line2: "Theirs" } })); await pressHeld("#shipSave", "setShippingInfo");
+  w.eval("_orderSaves_.clear()"); w.bulkEditCustomerInfo("club", [pid]); await type("#ecName", "Typed second"); release(); await wait(600);
   const quiet = !asked() && windows('[role="dialog"]') === 1; d.querySelector(".admin-modal, .admin-pass-overlay").remove(); await until(asked);
   if (asked()) d.querySelector('[data-changed="back"]').click(); await box("#shipLine2");
   ok("…a question about it waits too, and nothing typed is lost", quiet && windows('[role="dialog"]') === 1 && (d.querySelector("#shipLine2") || {}).value === "Mine, late");
@@ -476,10 +485,10 @@ const DANA = "sess_" + "d".repeat(48);
   ]) {
     await before(); w._ordersCache.club = [await load(pid)]; toasts.length = 0;
     const n = entries(pid, "order.edited").length;
-    w.editOrder("club", pid); await type(QTY, String(++q)); await press("#editOrderPay"); await until(() => toasts.length); await wait(120);
+    w.editOrder("club", pid); await type(QTY, String(++q)); await press("#editOrderPay"); await until(() => toasts.length && cache().items[0].qty === q); await wait(120);
     await after();
     ok(`${what}: the edit is saved, on record, and the page says the customer wasn't asked and why`, (await load(pid)).items[0].qty === q && entries(pid, "order.edited").length === n + 1 && entries(pid, "order.payment_request_failed").length > 0 && toasts.length === 1 && /changes are saved, but the customer wasn't asked to pay/.test(toasts[0]) && why.test(toasts[0]));
-    ok("…the page has the new numbers, and the next save goes through", !d.querySelector(QTY) && cache().items[0].qty === q && await (async () => { w.editOrder("club", pid); await type(QTY, String(++q)); await press("#editOrderSave"); await gone(QTY); await wait(120); return !asked() && (await load(pid)).items[0].qty === q; })());
+    ok("…the page has the new numbers, and the next save goes through", !d.querySelector(QTY) && cache().items[0].qty === q && await (async () => { w.editOrder("club", pid); await type(QTY, String(++q)); await press("#editOrderSave"); await gone(QTY); await until(() => asked() || cache().items[0].qty === q); await wait(50); return !asked() && (await load(pid)).items[0].qty === q; })());
     clear();
   }
   w._ordersCache.club = [await load(pid)]; toasts.length = 0;
@@ -491,7 +500,7 @@ const DANA = "sess_" + "d".repeat(48);
   const target = cache().items.find(i => !i.cancelDate);
   w.editOrder("club", pid); await type(QTY, "33");
   await dana({ action: "editOrder", org: "club", orderId: pid, removals: [{ itemId: target.sheetRow }], updates: [], additions: [] });
-  await press("#editOrderSave"); await until(asked); if (asked()) d.querySelector('[data-changed="mine"]').click(); await until(() => toasts.length); await wait(50);
+  await press("#editOrderSave"); await until(asked); if (asked()) d.querySelector('[data-changed="mine"]').click(); await until(() => toasts.length); await box(QTY); await wait(50);
   ok("Save mine anyway on a line that's gone: said, and the window is still there as typed", /already taken off this order/.test(toasts[0]) && !!d.querySelector(QTY) && d.querySelector(QTY).value === "33");
   clear();
 
@@ -505,24 +514,24 @@ const DANA = "sess_" + "d".repeat(48);
   await dana({ action: "updateCustomerInfo", org: "club", orderIds: [many[2]], customerName: "Theirs 2" }); await wait();
   if (asked()) d.querySelector('[data-changed="mine"]').click(); await gone("[data-changed]"); await until(asked);
   ok("…one changed while it was up is asked about next", asked() && asked().closest(".admin-modal").textContent.includes(many[2]) && (await load(many[0])).customerName === "Theirs 0");
-  if (asked()) d.querySelector('[data-changed="mine"]').click(); await wait(150);
+  if (asked()) d.querySelector('[data-changed="mine"]').click(); await gone("[data-changed]"); for (let i = 0; i < 300 && !asked() && (await load(many[2])).customerName !== "Mine"; i++) await wait(20);
   ok("…and then all are saved", !asked() && (await Promise.all(many.map(load))).every(x => x.customerName === "Mine"));
   clear();
 
   // The product form's blank links.
   // Opened by its address only, as the page does it: called for as well, two loads overlap and the later one replaces the form.
   const FORM = "#catalog/orgs/club/products/p0/edit", blankM = () => d.querySelector('.bl-blank[data-ps="M"]');
-  const form = async () => { const old = blankM(); w._adminProductRegistry = {}; w.location.hash = FORM; await until(() => blankM() && blankM() !== old && w.location.hash === FORM, 5000); await wait(30); };
+  const form = async () => { const old = blankM(); w._adminProductRegistry = {}; w.location.hash = FORM; await until(() => blankM() && blankM() !== old && w.location.hash === FORM); await wait(30); };
   const pick = async (id) => { const s = d.querySelector('.bl-blank[data-ps="M"]'); s.value = String(id); s.dispatchEvent(new w.Event("change", { bubbles: true })); await wait(20); };
   await form(); await dana(link(504)); await wait(); await pick(506);
   w.submitProductForm("club", true); await until(asked);
   ok("the product form: someone else's blank link is told, and that the rest is saved", !!asked() && /the blank for M/.test(asked().closest(".admin-modal").textContent) && /rest of the product is saved/.test(asked().closest(".admin-modal").textContent) && linked() === 504);
-  if (asked()) d.querySelector('[data-changed="back"]').click(); await wait(80);
+  if (asked()) d.querySelector('[data-changed="back"]').click(); await until(() => /not saved/.test((d.getElementById("prodFormError") || {}).textContent)); await wait(30);
   ok("…Back keeps the form and says so", /Blank links: not saved/.test(d.getElementById("prodFormError").textContent) && d.querySelector('.bl-blank[data-ps="M"]').value === "506");
   ok("…and it counts as unsaved, so leaving asks", w._prodFormDirty === true);
   w.submitProductForm("club", true); await until(asked); if (asked()) d.querySelector('[data-changed="theirs"]').click(); await wait(300); await until(() => (d.querySelector('.bl-blank[data-ps="M"]') || {}).value === "504");
   ok("…Load theirs shows theirs", (d.querySelector('.bl-blank[data-ps="M"]') || {}).value === "504");
-  await pick(506); await w.submitProductForm("club", true); await wait(100);
+  await pick(506); await w.submitProductForm("club", true); await until(() => asked() || linked() === 506); await wait(100);
   ok("…and from there it saves", !asked() && linked() === 506);
   await form(); await type("#prodFormName", "Renamed once"); await type("#prodFormFeatures", "Soft\nWarm"); net.lose = "updateProduct"; await w.submitProductForm("club", true);
   const said = d.getElementById("prodFormError").textContent, edits = () => S.d1.q("SELECT COUNT(*) n FROM audit_log WHERE action = 'product.updated'")[0].n, had = edits();

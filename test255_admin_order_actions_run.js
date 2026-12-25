@@ -219,7 +219,7 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
   ok("cancelling it again: \"already cancelled — nothing changed and no email was sent\"", /already cancelled — nothing changed and no email was sent/.test(lastToast().m) && globalThis.__cancelEmails.length === 1);
 
   reset();
-  acting = w.setLineItemRefund("acme", teeLine.sheetRow, 18, "Venmo");
+  acting = w.setLineItemRefund("acme", teeLine.sheetRow, { over: "18.00", card: "18.00" }, "Venmo");
   await wait(() => d.getElementById("lrOk"));
   ok("Record refund opens on how the order was paid (Venmo) and the line's amount", d.getElementById("lrMethod").value === "venmo" && d.getElementById("lrAmount").value === "18.00" &&
     d.getElementById("lrOk").textContent === "Record refund" && /Send the money back first \(Venmo\)/.test(d.getElementById("lrNote").textContent));

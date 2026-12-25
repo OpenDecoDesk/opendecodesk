@@ -88,7 +88,7 @@ const ADMIN_ACTIONS_ = {
   labelRefunded_(){ labelRefunded_(this.dataset.org, this.dataset.order, this.dataset.label, this.dataset.undo !== "1", this.dataset.what || ""); },
   shipOrder(){ shipOrder(this.dataset.org, this.dataset.order); },
   cancelLineItem(){ cancelLineItem(this.dataset.org,this.dataset.row,this.dataset.name,this.dataset.total); },
-  setLineItemRefund(){ setLineItemRefund(this.dataset.org,this.dataset.row,this.dataset.amount,this.dataset.pay); },
+  setLineItemRefund(){ setLineItemRefund(this.dataset.org,this.dataset.row,{ over: this.dataset.amount, card: this.dataset.card },this.dataset.pay); },
   ordersShowMore_(){ ordersShowMore_(); },
   onOrdersDateChange(){ onOrdersDateChange(); },
   ordersIncludeCompleted_(){ ordersSetInclude('completed', this.checked); },
@@ -6034,11 +6034,28 @@ function lineRefundMethodFor_(paymentMethod){
   const pm = String(paymentMethod || "").toLowerCase();
   return pm in LINE_REFUND_METHODS_ ? pm : "other";
 }
-async function setLineItemRefund(orgId, sheetRow, defaultAmount, paymentMethod){
+// What there is to give back on an order, in cents: what it holds beyond what it costs (`cost` in dollars: what it will
+// cost once an edit is saved; left out, what it costs now). { over } for money returned by hand; { card } for a refund made
+// in Stripe, which only gets noted on its line: one that reached Payments already is still to be noted, and one noted that
+// hasn't reached Payments yet is spoken for. null: this role isn't sent the order's amounts.
+function orderRefundRoom_(o, cost){
+  if(!o || o.netReceived == null || o.effectiveTotal == null) return null;
+  const c = (v) => Math.round((Number(v) || 0) * 100);
+  const held = c(o.netReceived) - Math.max(0, c(cost == null ? o.effectiveTotal : cost));
+  const live = (o.payments || []).filter(p => !p.voidedAt && p.kind === "refund"), byLine = new Set(live.map(p => Number(p.refundOfLine)).filter(Boolean));
+  const arrived = live.filter(p => !p.refundOfLine).reduce((t, p) => t - c(p.amount), 0);
+  const noted = (o.items || []).filter(i => i.cancelDate && i.refundDate && !byLine.has(Number(i.sheetRow))).reduce((t, i) => t + c(i.refundAmount), 0);
+  return { over: Math.max(0, held + Math.min(0, arrived - noted)), card: Math.max(0, held + arrived - noted) };
+}
+// What a line cost the customer, in cents: its price, and its sales tax when that is added on top.
+const lineCostCents_ = (o, it) => Math.round((Number(it.lineTotal) || 0) * 100) + (o.taxMode === "exclusive" ? Math.round((Number(it.tax) || 0) * 100) : 0);
+// `amounts`: { over, card } in dollars, what the refund starts at by hand and by card.
+async function setLineItemRefund(orgId, sheetRow, amounts, paymentMethod){
   const METHODS = LINE_REFUND_METHODS_;
   const pm = String(paymentMethod || "").toLowerCase();
   const defaultMethod = pm in METHODS ? pm : "other";
-  const fee = (Number(defaultAmount) * 0.029 + 0.30).toFixed(2);
+  const startAt = (m) => (Number(m === "card" ? amounts.card : amounts.over) || 0).toFixed(2);
+  const fee = (Number(startAt("card")) * 0.029 + 0.30).toFixed(2);
   const note = (m) => m === "card"
     ? "Refund it in the Stripe Dashboard first — the refund then appears under 💰 Payments by itself, so this only notes it on the line. Stripe keeps its fee (about $" + fee + ")."
     : "Send the money back first (" + METHODS[m] + "). Recording it here adds the refund to 💰 Payments as money returned.";
@@ -6051,12 +6068,15 @@ async function setLineItemRefund(orgId, sheetRow, defaultAmount, paymentMethod){
       </select>
       <div id="lrNote" style="font-size:13px;color:#444;margin-top:8px;">${escapeHtml(note(defaultMethod))}</div>
       <label for="lrAmount" style="display:block;font-size:13px;font-weight:600;margin:12px 0 4px;">Amount refunded ($)</label>
-      <input type="number" id="lrAmount" min="0" step="0.01" value="${Number(defaultAmount).toFixed(2)}" style="font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;width:140px;">
+      <input type="number" id="lrAmount" min="0" step="0.01" value="${startAt(defaultMethod)}" style="font:inherit;font-size:14px;padding:6px 8px;border:1px solid #ccc;border-radius:4px;width:140px;">
       ${whenFieldHtml_("lrWhen", "When was it refunded?")}
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;"><button type="button" class="admin-btn admin-btn-secondary" id="lrCancel">Cancel</button><button type="button" class="admin-btn" id="lrOk">${defaultMethod === "card" ? "Note refund on line" : "Record refund"}</button></div>`, 460,
       { guard: true, onClose: () => resolve(null) });
-    const methodEl = ov.querySelector("#lrMethod");
+    const methodEl = ov.querySelector("#lrMethod"), amountEl = ov.querySelector("#lrAmount");
+    let typed = false;
+    amountEl.oninput = () => { typed = true; };
     methodEl.onchange = () => {
+      if(!typed) amountEl.value = startAt(methodEl.value);
       ov.querySelector("#lrNote").textContent = note(methodEl.value);
       ov.querySelector("#lrOk").textContent = methodEl.value === "card" ? "Note refund on line" : "Record refund";
     };
@@ -7507,7 +7527,9 @@ function refundCell(it, o, orgId){
     // Without Payments Read the server sends no amount (phase 12): "Refunded" and the date.
     return `<span class="refund-badge">${it.refundAmount == null ? "Refunded" : adminMoney_(Number(it.refundAmount))}<br>${adminDate_(it.refundDate)}</span>`;
   }
-  return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-amount="${Number(it.lineTotal).toFixed(2)}" data-pay="${escapeHtml(o.paymentMethod||"")}" data-need="orders.payments:full" data-admin-action="setLineItemRefund">Record refund</button>`;
+  // It starts at what the order holds beyond what it costs now, up to what the line cost.
+  const cost = lineCostCents_(o, it), room = orderRefundRoom_(o), upTo = (v) => ((room ? Math.min(cost, v) : cost) / 100).toFixed(2);
+  return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-amount="${upTo(room && room.over)}" data-card="${upTo(room && room.card)}" data-pay="${escapeHtml(o.paymentMethod||"")}" data-need="orders.payments:full" data-admin-action="setLineItemRefund">Record refund</button>`;
 }
 
 // ---- Finding things in a long list (2026-11) ----------------------------------------------------------------
@@ -35236,7 +35258,9 @@ function showEditOrderModal(order, products, ctx){
             return stale.length ? `${stale.map(l => `"${l.graphicName || l.label || l.location}"`).join(", ")} now link${stale.length === 1 ? "s" : ""} to a different design. Use Update from catalog to fix.` : "";
           })(),
           _removed: false,
-          _refundAmount: Number(it.lineTotal).toFixed(2),
+          _costCents: lineCostCents_(order, it),
+          _refundAmount: "0.00",     // worked out by suggestRefunds_ until one is typed
+          _refundTyped: false,
           _refundMethod: lineRefundMethodFor_(order.paymentMethod),
           _refundReason: "",
         };
@@ -35409,7 +35433,30 @@ function showEditOrderModal(order, products, ctx){
       });
     }
 
+    // What the order will cost once this is saved, in dollars: the lines taken off go with their own sales tax, what else
+    // changes takes the rate the order's lines have. Nothing left on it: nothing to pay (its shipping goes too).
+    function costAfter_(){
+      const goods = (order.items || []).filter(it => !it.cancelDate), sumOf = (k) => goods.reduce((t, it) => t + (Number(it[k]) || 0), 0);
+      const rate = taxOnTop && sumOf("lineTotal") > 0 ? 1 + sumOf("tax") / sumOf("lineTotal") : 1;
+      if(!state.rows.some(r => !r._removed)) return 0;
+      return Math.max(0, state.rows.reduce((t, r) => t + (r._removed ? -(r._costCents || 0) / 100 : (calcRowTotal(r) - (Number(r.originalLineTotal) || 0)) * rate), Number(order.effectiveTotal) || 0));
+    }
+    // A line taken off starts at the money there is to give back for it: what the order holds beyond what it will cost, up to
+    // what the line cost, shared by the lines taken off in their order. An amount that was typed stays, and counts first.
+    function suggestRefunds_(){
+      const room = orderRefundRoom_(order, costAfter_()), off = state.rows.filter(r => r._removed && r.itemId != null);
+      let used = off.filter(r => r._refundTyped).reduce((t, r) => t + Math.round((parseFloat(r._refundAmount) || 0) * 100), 0);
+      for(const r of off.filter(x => !x._refundTyped)){
+        const cents = room ? Math.max(0, Math.min(r._costCents, (r._refundMethod === "card" ? room.card : room.over) - used)) : r._costCents;
+        used += cents;
+        r._refundAmount = (cents / 100).toFixed(2);
+        const box = tbody.querySelector(`[data-field="_refundAmount"][data-rowidx="${state.rows.indexOf(r)}"]`);
+        if(box) box.value = r._refundAmount;
+      }
+    }
+
     function updateSummary(overlay){
+      suggestRefunds_();
       const newTotal = calcNewTotal();
       const diff = Math.round((newTotal - state.originalTotal) * 100) / 100;
       const diffEl = overlay.querySelector("#editOrderDiff");
@@ -35426,9 +35473,8 @@ function showEditOrderModal(order, products, ctx){
         } else {
           // Money goes back only when more has come in than the order now costs; until then there is less to pay.
           // With tax on top the lines' tax goes with them, at the rate the order's own lines have.
-          const goods = (order.items || []).filter(it => !it.cancelDate), sumOf = (k) => goods.reduce((t, it) => t + (Number(it[k]) || 0), 0);
-          const all = diff * (taxOnTop && sumOf("lineTotal") > 0 ? 1 + sumOf("tax") / sumOf("lineTotal") : 1);
-          const back = order.balanceDue == null ? -all : -(Number(order.balanceDue) + all);
+          const all = order.effectiveTotal == null ? diff : costAfter_() - Number(order.effectiveTotal);
+          const back = order.netReceived == null || order.effectiveTotal == null ? -all : Number(order.netReceived) - costAfter_();
           diffEl.textContent = adminMoney_(-diff) + " less" + (back < 0.005 ? "" : Math.abs(back + all) < 0.01 ? ": credit due" : ": " + (taxOnTop ? "about " : "") + adminMoney_(back) + " credit due") + (taxOnTop ? " (and its sales tax)" : "");
           diffEl.style.color = "#15803d";
         }
@@ -35570,10 +35616,9 @@ function showEditOrderModal(order, products, ctx){
         return;
       } else if(field === "_refundAmount"){
         row._refundAmount = el.value;
-        return;
+        row._refundTyped = true;
       } else if(field === "_refundMethod"){
         row._refundMethod = el.value;
-        return;
       }
       updateSummary(overlay);
     });
@@ -35597,6 +35642,7 @@ function showEditOrderModal(order, products, ctx){
         row._removed = true;
       } else if(action === "unremove"){
         row._removed = false;
+        row._refundTyped = false;
       } else if(action === "files"){
         showOrderItemFilesModal_(row.itemId, row.name, (count) => { row._fileCount = count; renderRows(tbody); }, row._designSlots);
         return;

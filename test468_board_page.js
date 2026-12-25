@@ -256,11 +256,13 @@ const api = new Function(
   const filt = (k) => d.querySelector(`[data-bd-filter="${k}"]`);
   let before = boards().length;
   keepShop = true; w.adminSetWorkingShop_("district"); await go("#orders/board"); await settle(); before = boards().length - 1;   // the menu bar's shop; the board is read again for it
+  ok("shop is sent before limiting", lastBoard().orgIds?.join() === "district");
   ok("The menu bar's shop, Example School District: its cards only: " + allCards().join(" "), allCards().join(" ") === "M1 N2 R04 R08 R12 R16");
   ok("…no shop line on the cards (one shop shown)", !card("M1").querySelector(".bd-shop"));
   ok("…and the board was asked for once more, no more", boards().length === before + 1);
   keepShop = false; await go("#orders/board"); await settle();
   await setSel(filt("due"), "0");
+  ok("business day sent before limiting", lastBoard().dueThrough === "2026-11-09");
   ok("Due today or late (on the business's day): " + allCards().join(" "), allCards().join(" ") === "N1 N2 R04 R05");
   await setSel(filt("due"), "7");
   ok("Due within a week: up to Nov 16 as well", allCards().join(" ") === "N1 N2 R04 R05 R06 R08 R09");
@@ -623,8 +625,14 @@ const api = new Function(
   ok("…Try again loads it and the message goes", text(d.getElementById("bdStatus")) === "" && !!card("N1"));
   tweak.getBoardOrders = (b, a) => { a.more = true; };
   d.getElementById("bdRefresh").click(); await settle();
-  ok("more open orders than the board loads: it says so", /There are more open orders than the board loads at once\. Use the shop or due filters, or the Orders list\./.test(text(d.getElementById("bdStatus"))));
+  ok("overflow links to Orders", !!d.querySelector('#bdStatus a[href="#orders"]'));
   delete tweak.getBoardOrders;
+  d.querySelector('[data-bd-page="1"]').click(); await settle();
+  ok("next requests the next open page", lastBoard().openOffset === 1500 && !card("N1"));
+  d.getElementById("bdRefresh").click(); await settle();
+  ok("refresh stays on the current page", lastBoard().openOffset === 1500);
+  d.querySelector('[data-bd-page="-1"]').click(); await settle();
+  ok("previous restores the first page", !lastBoard().openOffset && !!card("N1"));
   tweak.listBoardViews = () => ({ status: 500, body: { status: "error", message: "Example outage" } });
   await go("#orders/board/payments");
   await waitFor(() => card("N1")); await settle();

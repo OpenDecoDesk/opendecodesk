@@ -2298,7 +2298,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   const BOARD_OTHER_COLUMN_ = "_other";   // a view's catchAll column (column keys never start with "_")
 
   // ---- getBoardOrders — the board's cards ----
-  // { viewId?, ids?, orgIds?, closedDays?, includeCancelled? } → { orders: [row], counts: { step: n }, more, max, asOf,
+  // { viewId?, ids?, orgIds?, dueThrough?, openOffset?, closedDays?, includeCancelled? } → { orders: [row], counts: { step: n }, more, max, asOf,
   // money, view?, notOnView, notOnViewIds, closed: { completed, cancelled } }. Each row is db.js getBoardOrders' plus
   // orgName and, with a view, `column` (its column's key; "" = no column takes it — counted in notOnView, open orders
   // only). With a view, completed orders load only when a column names "completed", for that column's days; cancelled
@@ -2315,6 +2315,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!body.ids.every((id) => typeof id === "string" && ORDER_ID_RE.test(id))) return jsonResponse({ status: "error", message: "One of those isn't an order number." }, 400);
       ids = body.ids;
     }
+    if (body.dueThrough != null && !isRealDay(body.dueThrough))
+      return jsonResponse({ status: "error", message: "Choose a valid due date." }, 400);
+    if (body.openOffset != null && (!Number.isSafeInteger(body.openOffset) || body.openOffset < 0))
+      return jsonResponse({ status: "error", message: "Choose a valid board page." }, 400);
     if (body.orgIds != null && (!Array.isArray(body.orgIds) || body.orgIds.length > 200 || !body.orgIds.every(s => typeof s === "string" && BOARD_ORG_RE_.test(s))))
       return jsonResponse({ status: "error", message: "One of those shops isn't valid." }, 400);
     let view = null;
@@ -2331,6 +2335,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const presence = { userId: me && me.id != null ? me.id : null };
     // Always recheck admin, view access and money permissions before a conditional response.
     const got = await getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null,
+      dueThrough: body.dueThrough, openOffset: body.openOffset,
       completedDays: closed.completed, cancelledDays: closed.cancelled, money, presence,
       poll: body.poll === true, known: body.known, viewId: view && view.id });
     if (got.unchanged) return jsonResponse({ status: "ok", unchanged: true, asOf: got.asOf, openBy: got.openBy });

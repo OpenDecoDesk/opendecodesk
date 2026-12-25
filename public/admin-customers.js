@@ -172,22 +172,17 @@
     const crumbs = (label) => ({ crumbs: [{ label: "Customers", hash: "customers" }, { label }], srOnly: true });   // the page shows its own name and ‹ back link
     app.innerHTML = `${adminPageHead_("Customer", crumbs("Customer"))}
       <div class="admin-panel cust-page" id="custPage" style="--org-accent:var(--accent);">${backLink()}<div class="cust-note">Loading…</div></div>`;
+    const loading = document.getElementById("custPage");
     let d;
     try { d = await adminApi_({ action: "getCustomer", id }); }
     catch (e) {
-      if (!stillOn(hash)) return;
+      if (!stillOn(hash, loading)) return;
       document.getElementById("custPage").innerHTML = `${backLink()}<div class="cust-err" role="alert">${escapeHtml(e.message)}</div>`;
       return;
     }
-    if (!stillOn(hash) || !d || !d.customer) return;
-    // The customer's quotes (public/admin-quotes.js), asked for before anything is drawn so the page is drawn once. A
-    // server or role without quotes simply leaves the section out.
-    let quotes = known && quotesOn_() ? known.quotes : null;
-    if (!known && quotesOn_()) {
-      try { quotes = (await adminApi_({ action: "listEstimates", customerId: Number(d.customer.id), limit: QUOTES_SHOWN_MAX, offset: 0 })).estimates || []; }
-      catch (e) { quotes = null; }
-      if (!stillOn(hash)) return;
-    }
+    if (!stillOn(hash, loading) || !d || !d.customer) return;
+    const showQuotes = quotesOn_();
+    let quotes = showQuotes && known ? known.quotes : null;
     const c = d.customer, orders = d.orders || [], totals = d.totals || {};
     // Marketing email (migrations/0117): shown with the Email campaigns feature on and an email to keep it for.
     const mkt = c.email && d.marketing && typeof featureOn_ === "function" && featureOn_("emailCampaigns") ? d.marketing : null;
@@ -210,6 +205,19 @@
     const defaultDays = Number.isInteger(Number(d.defaultDays)) && Number(d.defaultDays) >= 1 ? Number(d.defaultDays) : 30;   // Global settings → Net 30 terms
     const shopName = (orgId) => { const o = (adminOrgs || []).find(x => x.orgId === orgId); return (o && o.name) || orgId || ""; };
     const field = (label, fid, value, attrs) => `<label class="cust-field"><span>${label}</span><input id="${fid}" value="${escapeHtml(value == null ? "" : value)}" ${attrs || 'type="text"'}></label>`;
+
+    const quoteRows = () => quotes.length ? `<div class="admin-table-wrap"><table class="stack-mobile cust-table cust-quotes">
+          <thead><tr><th>Quote</th><th>Title</th><th>Shop</th><th>Status</th><th class="cust-num">Total</th><th>Updated</th></tr></thead>
+          <tbody>${quotes.map(q => `<tr class="${q.status === "cancelled" ? "cust-row-archived" : ""}">
+            <td class="stack-title"><a class="cust-link" href="#quotes/${encodeURIComponent(q.id)}">${escapeHtml(q.number || "Quote " + q.id)}</a></td>
+            <td>${escapeHtml(q.title || "")}</td>
+            <td>${escapeHtml(shopName(q.orgId))}</td>
+            <td><span class="cust-tag qt-st-${escapeHtml(QUOTE_STATUS[q.status] ? q.status : "draft")}">${escapeHtml(QUOTE_STATUS[q.status] || "Draft")}</span>${q.orderId ? " " + escapeHtml("Order " + q.orderId) : ""}</td>
+            <td class="cust-num">${adminMoneyOr_(q.total)}</td>
+            <td>${escapeHtml(q.updatedAt ? adminDate_(q.updatedAt) : "")}</td>
+          </tr>`).join("")}</tbody></table></div>
+          ${quotes.length >= QUOTES_SHOWN_MAX ? `<div class="cust-note">The ${QUOTES_SHOWN_MAX} most recent quotes are listed; the Quotes page has them all.</div>` : ""}`
+          : `<div class="cust-note">No quotes yet.</div>`;
 
     app.innerHTML = `${adminPageHead_(custLabel(c), crumbs(custLabel(c)))}
       <div class="admin-panel cust-page" id="custPage" style="--org-accent:var(--accent);">
@@ -299,24 +307,29 @@
           ${orders.length >= ORDERS_SHOWN_MAX ? `<div class="cust-note">The ${ORDERS_SHOWN_MAX} most recent orders are listed. The ${showMoney ? "totals above count" : "number above counts"} every order.</div>` : ""}
           ${orders.some(o => o.voided || o.isTest) ? `<div class="cust-note">Voided and test orders are listed but not counted in the ${showMoney ? "totals" : "number of orders"}.</div>` : ""}`
           : `<div class="cust-note">No orders yet.</div>`}
-        ${quotes == null ? "" : `<div class="cust-h-row"><h3 class="cust-h">Quotes</h3>
+        ${!showQuotes ? "" : `<div class="cust-h-row"><h3 class="cust-h">Quotes</h3>
           ${c.archived ? "" : `<button type="button" class="admin-btn admin-btn-secondary" id="custNewQuote" data-need="${QUOTES_FN}:edit">New quote for this customer</button>`}</div>
-        ${quotes.length ? `<div class="admin-table-wrap"><table class="stack-mobile cust-table cust-quotes">
-          <thead><tr><th>Quote</th><th>Title</th><th>Shop</th><th>Status</th><th class="cust-num">Total</th><th>Updated</th></tr></thead>
-          <tbody>${quotes.map(q => `<tr class="${q.status === "cancelled" ? "cust-row-archived" : ""}">
-            <td class="stack-title"><a class="cust-link" href="#quotes/${encodeURIComponent(q.id)}">${escapeHtml(q.number || "Quote " + q.id)}</a></td>
-            <td>${escapeHtml(q.title || "")}</td>
-            <td>${escapeHtml(shopName(q.orgId))}</td>
-            <td><span class="cust-tag qt-st-${escapeHtml(QUOTE_STATUS[q.status] ? q.status : "draft")}">${escapeHtml(QUOTE_STATUS[q.status] || "Draft")}</span>${q.orderId ? " " + escapeHtml("Order " + q.orderId) : ""}</td>
-            <td class="cust-num">${adminMoneyOr_(q.total)}</td>
-            <td>${escapeHtml(q.updatedAt ? adminDate_(q.updatedAt) : "")}</td>
-          </tr>`).join("")}</tbody></table></div>
-          ${quotes.length >= QUOTES_SHOWN_MAX ? `<div class="cust-note">The ${QUOTES_SHOWN_MAX} most recent quotes are listed; the Quotes page has them all.</div>` : ""}`
-          : `<div class="cust-note">No quotes yet.</div>`}`}
+        <div id="custQuotes" aria-live="polite">${quotes ? quoteRows() : "Loading quotes…"}</div>`}
       </div>`;
 
     const root = document.getElementById("custPage");
-    const reload = () => { if (stillOn(hash)) renderOne(app, Number(c.id), { quotes }); };
+    const section = root.querySelector("#custQuotes");
+    async function loadQuotes() {
+      if (!stillOn(hash, root) || !quotesOn_()) return;
+      section.textContent = "Loading quotes…";
+      try {
+        const result = await adminApi_({ action: "listEstimates", customerId: Number(c.id), limit: QUOTES_SHOWN_MAX, offset: 0 });
+        if (!stillOn(hash, root) || !quotesOn_()) return;
+        quotes = result.estimates || [];
+        section.innerHTML = quoteRows();
+      } catch (e) {
+        if (!stillOn(hash, root) || !quotesOn_()) return;
+        section.innerHTML = '<div role="alert" class="cust-err">Couldn’t load quotes. <button type="button" id="custRetryQuotes">Retry</button></div>';
+        section.querySelector("button").addEventListener("click", loadQuotes);
+      }
+    }
+    if (section && !quotes) loadQuotes();
+    const reload = () => { if (stillOn(hash, root)) renderOne(app, Number(c.id), { quotes }); };
     const val = (fid) => root.querySelector("#" + fid).value.trim();
     const mktBtn = root.querySelector("#custMktBtn");
     if (mktBtn) mktBtn.addEventListener("click", async () => {

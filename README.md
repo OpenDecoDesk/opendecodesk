@@ -200,8 +200,11 @@ For the command-line installer (the Quickstart below):
 
 ## Quickstart
 
+Contributors working from a fork should use their fork’s URL in the clone command.
+
 ```bash
-git clone <this repository> && cd opendecodesk
+git clone https://github.com/OpenDecoDesk/opendecodesk.git
+cd opendecodesk
 npm ci
 npx wrangler login
 npm run setup -- --dry-run     # see what it would do — changes nothing

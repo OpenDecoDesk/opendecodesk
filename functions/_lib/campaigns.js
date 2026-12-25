@@ -575,7 +575,7 @@ function sampleLabel_(d) {
 
 // ---- How fast ------------------------------------------------------------------------------------------------------
 // Emails one unattended run sends, and one request from the open page. On the web the unattended run is hourly and must
-// stay inside what the Free plan allows one run: 50 outside requests, 50 database queries and little computing time.
+// stay within our Free plan budgets of 50 outside requests, 50 database calls and limited computing time.
 // Resend takes 50 emails in one request, so it goes furthest. A shop's own mailbox keeps to 20 whatever the plan:
 // mailbox providers have daily limits of their own. WORKERS_PLAN=paid (db.js workersQueryLimit) allows more.
 export function campaignPace(env, via) {

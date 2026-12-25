@@ -80,6 +80,7 @@ async function main() {
   const out = { orders, sqlite, rttMs, at: new Date().toISOString(), ops: [] };
   for (const name of args.ops) {
     const op = [...READS, ...WRITES].find(o => o.name === name);
+    if (name === "design-verifications" && !ctx.designVerification) { console.log("  (design approval disabled)"); continue; }
     if (!op) { console.log("  (no operation " + name + ")"); continue; }
     // The request, or a screen's requests sent at once (ops.js bodies): here one after another, so each one's round
     // trips are its own; on Cloudflare they overlap, so the longest of them is what the page waits for.

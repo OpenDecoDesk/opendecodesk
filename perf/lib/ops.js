@@ -29,7 +29,7 @@ const take = (list, i, n = 1) => {
 const ORDERS_PAGE_COMPANIONS = (c) => [
   { action: "getBlanks", stockOnly: true },
   { action: "getBlankLinks", org: c.shops[0] },
-  { action: "listDesignVerifications", org: c.shops[0], dateFrom: c.d30, dateTo: c.today },
+  ...(c.designVerification === false ? [] : [{ action: "listDesignVerifications", org: c.shops[0], dateFrom: c.d30, dateTo: c.today }]),
 ];
 
 const READS = [
@@ -105,6 +105,7 @@ function makeContext(db, shops, now = Date.now()) {
   const recent = one("SELECT orderId, orgId FROM orders WHERE orgId = ? AND voidedAt IS NULL AND isTest = 0 AND completedAt IS NOT NULL ORDER BY placedAt DESC LIMIT 1", shops[0]);
   const old = one("SELECT orderId, orgId FROM orders WHERE orgId = ? AND voidedAt IS NULL AND isTest = 0 AND completedAt IS NOT NULL ORDER BY placedAt ASC LIMIT 1", shops[0]);
   return {
+    designVerification: JSON.parse(one("SELECT value FROM global_settings WHERE key='features'")?.value || "{}").designVerification === true,
     shops, today: new Date(now).toISOString().slice(0, 10),
     d30: new Date(now - 30 * DAY).toISOString().slice(0, 10), y1: new Date(now - 365 * DAY).toISOString().slice(0, 10),
     recentOrderId: recent.orderId, recentOrg: recent.orgId, oldOrderId: old.orderId, oldOrg: old.orgId,
@@ -125,6 +126,7 @@ const poolNeeds = (calls) => ({ pay: calls, stage: calls, info: calls, bulk: cal
 // list in it (lines, report rows), one level deep.
 function rowsOf(body) {
   if (!body || typeof body !== "object") return 0;
+  if (body.verifications) return Object.keys(body.verifications).length;
   if (Array.isArray(body.orders)) return body.orders.length;
   const shops = Object.values(body).find(v => Array.isArray(v) && v.length && v.every(x => x && Array.isArray(x.orders)));
   if (shops) return shops.reduce((n, x) => n + x.orders.length, 0);

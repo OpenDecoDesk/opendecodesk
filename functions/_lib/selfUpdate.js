@@ -175,7 +175,7 @@ async function suCf_(f, token, method, path, body, raw) {
   return { status: res.status, ok: res.ok && data.success !== false, data, headers: res.headers };
 }
 const suCfWhy_ = (r) => ((r.data && r.data.errors) || []).map(e => e && e.message).filter(Boolean).join("; ").slice(0, 200) || ("HTTP " + r.status);
-const SU_D1_KEY_ = " The Cloudflare key saved on this site needs D1 permission: make the key again in Get started → Cloudflare (its button asks for Account → D1 → Edit too), then try again.";
+const SU_D1_KEY_ = " The Cloudflare key saved on this site needs D1 permission: make the key again in Settings → Setup questions → Connect Cloudflare (its button asks for Account → D1 → Edit too), then try again.";
 const suCfRefusedD1_ = (r, what) => suErr_(`Cloudflare refused to ${what}: ${suCfWhy_(r)}.` + (r.status === 401 || r.status === 403 ? SU_D1_KEY_ : ""), r.status === 401 || r.status === 403 ? "d1_permission" : "d1_error");
 
 // The site's Cloudflare key, account and Worker, or null.
@@ -291,7 +291,7 @@ export async function connectSelfUpdate(env, req, opts = {}) {
   env = env || {}; req = req || {};
   if (isDesktopEdition(env)) throw suErr_("The desktop program updates itself (Help → Check for updates).", "desktop");
   const cfg = cloudflareCfg(env, req.hostname);
-  if (!cfg) throw suErr_("Connect your Cloudflare account first (Get started → Cloudflare): the token is saved on the site through it.", "needs_cloudflare");
+  if (!cfg) throw suErr_("Connect your Cloudflare account first (Settings → Setup questions → Connect Cloudflare): the token is saved on the site through it.", "needs_cloudflare");
   const token = String(req.token == null ? "" : req.token).trim();
   if (!token) throw suErr_("Paste the GitHub token first.", "no_token");
   if (token.length > 255 || !/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token)) throw suErr_("That isn't a GitHub token. Fine-grained tokens start with github_pat_. Copy it again.", "wrong_kind");
@@ -344,7 +344,7 @@ export async function startSelfUpdate(env, req = {}, opts = {}) {
   const why = {
     desktop: "The desktop program updates itself (Help → Check for updates).",
     dev: "This is a development build, which has no release to update from. Update it by hand.",
-    no_cloudflare: "Connect your Cloudflare account first (Get started → Cloudflare).",
+    no_cloudflare: "Connect your Cloudflare account first (Settings → Setup questions → Connect Cloudflare).",
     no_copy: "Connect the site's copy on GitHub first (below).",
     up_to_date: "There is no newer version to update to. The check runs once a day.",
   }[st.blocker];
@@ -433,7 +433,7 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   let next = Object.assign({}, claimed);
   delete next.cfRetries; // only consecutive failures of the read-only database check count
   try {
-    if (!cfg) throw suErr_("The site's Cloudflare key is gone. Connect Cloudflare again (Get started → Cloudflare).", "needs_cloudflare");
+    if (!cfg) throw suErr_("The site's Cloudflare key is gone. Connect Cloudflare again (Settings → Setup questions → Connect Cloudflare).", "needs_cloudflare");
     if (!token) throw suErr_("The GitHub token is gone from the site. Connect the copy again.", "no_copy");
     // A paused update can resume after a binding change or an upgrade from the name-based updater.
     if (run.phase === "export" || run.phase === "commit") await suDatabase_(f, cfg, run);
@@ -529,7 +529,7 @@ async function suVerificationRequest_(f, cfg, method, path, body) {
 async function suDatabase_(f, cfg, run) {
   const account = `/accounts/${cfg.accountId}`;
   const settings = await suVerificationRequest_(f, cfg, "GET", `${account}/workers/scripts/${encodeURIComponent(cfg.service)}/settings`);
-  if (!settings.ok) throw suErr_("Cloudflare couldn't read this Worker's settings. Check the Worker name and API token in Get started → Cloudflare.", "worker_settings");
+  if (!settings.ok) throw suErr_("Cloudflare couldn't read this Worker's settings. Check the Worker name and API token in Settings → Setup questions → Connect Cloudflare.", "worker_settings");
   const bindings = settings.data.result?.bindings;
   const matches = Array.isArray(bindings) ? bindings.filter(b => b?.name === "DB") : [];
   const dbId = matches.length === 1 && matches[0].type === "d1" && matches[0].id;
@@ -590,7 +590,7 @@ async function suStepExport_(f, cfg, run, opts, now) {
       const bytes = Number.isFinite(len) && len > 0 ? len : body.byteLength;
       const put = await suCf_(big, cfg.token, "PUT", `/accounts/${cfg.accountId}/r2/buckets/${BACKUP_BUCKET}/objects/${encodeURIComponent(key)}`, null,
         { headers: { "Content-Type": "application/sql" }, body });
-      if (!put.ok) throw suErr_(`The export couldn't be saved in the bucket ${BACKUP_BUCKET}: ${suCfWhy_(put)}.` + (put.status === 401 || put.status === 403 ? " The Cloudflare key needs R2 permission (Account → Workers R2 Storage → Edit): make it again in Get started → Cloudflare." : "") + " Nothing has changed. Try again.", "backup_failed");
+      if (!put.ok) throw suErr_(`The export couldn't be saved in the bucket ${BACKUP_BUCKET}: ${suCfWhy_(put)}.` + (put.status === 401 || put.status === 403 ? " The Cloudflare key needs R2 permission (Account → Workers R2 Storage → Edit): make it again in Settings → Setup questions → Connect Cloudflare." : "") + " Nothing has changed. Try again.", "backup_failed");
       run.backup = { bucket: BACKUP_BUCKET, key, bytes, at: new Date(now()).toISOString() };
       delete run.exportBookmark;
       run.phase = Array.isArray(run.changes) && run.base && !run.changes.some(c => c.sha && !c.done) ? "commit" : "plan";   // planned and copied already: made again (stepSelfUpdate)

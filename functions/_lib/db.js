@@ -22661,8 +22661,9 @@ async function boardSnapshot_(db) {
   }
 }
 
-// The board's cards (orders.js getBoardOrders): every open order (not a test; at most BOARD_ORDERS_MAX_, the oldest
-// placed first — `more` says some were left out, the oldest unpaid ones: keepOpenOrdersSql_), plus completed orders of the last `completedDays` days and cancelled
+// The board's cards (orders.js getBoardOrders): one page of open orders in keepOpenOrdersSql_ priority order.
+// Filter shops and the optional inclusive dueThrough day before openOffset and the cap. Each page also includes
+// completed orders of the last `completedDays` days and cancelled
 // or voided ones of the last `cancelledDays` (0 = none), each read once. `ids`: just these orders, open or not (a card
 // after an action, or read before acting on it). `orgIds`: only these shops'. `money`: with each card's total and
 // balance due (orders.payments Read; otherwise no amount at all). One search per kind of order, then one read each of
@@ -22682,6 +22683,8 @@ export async function getBoardOrders(db, opts = {}) {
   const completedDays = days(opts.completedDays), cancelledDays = days(opts.cancelledDays);
   const orgIds = Array.isArray(opts.orgIds) && opts.orgIds.length ? opts.orgIds.map(String) : null;
   const money = opts.money === true;
+  const openOffset = Number.isSafeInteger(opts.openOffset) && opts.openOffset > 0 ? opts.openOffset : 0;
+  const dueThrough = opts.dueThrough || null;
   const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, BOARD_ORDERS_MAX_) : BOARD_ORDERS_MAX_;
   if (ids && !ids.length) return { orders: [], more: false, asOf: new Date().toISOString() };
   const presence = opts.presence && typeof opts.presence === "object" ? opts.presence : null;
@@ -22693,7 +22696,7 @@ export async function getBoardOrders(db, opts = {}) {
   const active = snapshot && presence ? await orderPresenceBy_(db, null, [], presence.userId) : null;
   const stamp = {};
   if (snapshot) {
-    const key = await sha256Hex_(JSON.stringify([snapshot, today, money, orgIds, limit, completedDays,
+    const key = await sha256Hex_(JSON.stringify([snapshot, today, money, orgIds, limit, openOffset, dueThrough, completedDays,
       cancelledDays, opts.viewId, presence]));
     const now = Date.now(), known = opts.known;
     if (known && known.key === key && Number.isFinite(known.until) && now < known.until)
@@ -22725,7 +22728,8 @@ export async function getBoardOrders(db, opts = {}) {
     if (ids) rows = await read("o.isTest = 0 AND o.orderId IN (SELECT value FROM json_each(?))", [JSON.stringify(ids)]);
     else {
       const [o1, done, gone] = await Promise.all([
-        read(OPEN_ORDERS_SQL_, [], `ORDER BY ${await keepOpenOrdersSql_(db)} LIMIT ${limit + 1}`),
+        read(OPEN_ORDERS_SQL_ + (dueThrough ? " AND o.dueDate <> '' AND substr(o.dueDate,1,10) <= ?" : ""),
+          dueThrough ? [dueThrough] : [], `ORDER BY ${await keepOpenOrdersSql_(db)}, o.orderId ASC LIMIT ${limit + 1} OFFSET ${openOffset}`),
         // Use the completion-date index instead of walking every non-test order.
         completedDays ? read("+o.isTest = 0 AND +o.voidedAt IS NULL AND o.completedAt >= ?", [since(completedDays)]) : [],
         // Cancelled (every line cancelled, the last of them lately) or voided lately; never both counted.
@@ -25441,7 +25445,7 @@ export async function getTimesheet(db, { from, to, userId = null } = {}) {
 }
 
 // ---- A run's own view of the database: how many queries it has made, and the saved settings read once --------------
-// Cloudflare allows one run of the Worker 50 database queries on the Free plan and 1,000 on the paid one (a batch
+// Our job budgets (below the D1 limits, see docs/operations.md) are 50 calls on Free and 1,000 on Paid (a batch
 // counts as one). The site can't ask which plan it is on, so it is Free unless the WORKERS_PLAN variable says "paid".
 export function workersQueryLimit(env) {
   if (String((env && env.EDITION) || "").trim().toLowerCase() === "desktop") return Infinity;

@@ -413,7 +413,8 @@ password in `desktop.json`, encrypted with the computer's keychain like its othe
 it to sign in each time it opens. Neither the password nor the session reaches the page.
 
 - Anyone who can use your computer account can open the program and everything in it. The computer's
-  own sign-in is the only barrier.
+  own sign-in is the only barrier. Use a separate account, lock the screen when you step away,
+  and encrypt the drives holding your shop data and backups.
 - Two-step sign-in can't be used with it: the program can't type the code.
 - Other users still sign in with their own email and password. Signing out just signs you back in.
 - To require a password again, use **Global settings → Sign-in on this computer → Require a

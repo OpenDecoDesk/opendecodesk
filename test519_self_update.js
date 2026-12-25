@@ -500,6 +500,7 @@ function fakeWorld() {
   ok("…and the token isn't left on the page", !P.doc.getElementById("selfUpdateBox").innerHTML.includes(TOKEN));
   P = page(() => ({ body: { status: "ok", selfUpdate: Object.assign({}, base, { blocker: "no_cloudflare", cloudflare: false }) } }));
   await P.load();
+  ok("update notice links directly to Connect Cloudflare", P.doc.querySelector('#selfUpdateBox a[href="#getstarted/d:cloudflare"]')?.textContent === "Settings → Setup questions → Connect Cloudflare");
   ok("no Cloudflare key: says to connect it first", /connect your Cloudflare account first/i.test(P.doc.getElementById("selfUpdateBox").textContent) && !P.doc.getElementById("suToken"));
   P = page(() => ({ status: 403, body: { status: "error", code: "forbidden" } }));
   await P.load();

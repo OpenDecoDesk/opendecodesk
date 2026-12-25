@@ -22,8 +22,14 @@ Refunded and disputed orders are left out.
 of the roll-up's allowance (Cloudflare limits how many outside requests one run can make: 50 on the
 Free plan). A clean-up that fails is recorded and reported in the roll-up an hour later.
 
-**The Free plan's limits.** One run may make 50 outside requests and 50 database queries on the Free plan, and
-every kind of run keeps to both. When a busy morning has more tracking to look up than fits, the roll-up goes
+**Request budgets.** On Free, [Workers](https://developers.cloudflare.com/workers/platform/limits/)
+allows 50 external subrequests and 1,000 internal subrequests per invocation.
+[D1](https://developers.cloudflare.com/d1/platform/limits/) allows 1,000 queries per invocation on Free
+and 10,000 by default on Paid (checked 2026-12-25). OpenDecoDesk uses smaller database budgets of
+50 calls on Free and 1,000 on Paid for jobs that can continue later. These budgets count a batch as one
+call and are separate from daily rows read and written.
+
+When a busy morning has more tracking to look up than fits, the roll-up goes
 out on time with what it has, and the next hours look up the rest; what they find is in the next roll-up. On the
 Workers Paid plan, set `WORKERS_PLAN` to `paid` ([configuration.md](configuration.md)) and more is done at once.
 
@@ -497,7 +503,7 @@ its own Time Travel restore point) and deploys it, as after any change you push 
 
 **What it needs, once:**
 
-- **Your Cloudflare account connected** (Get started → Cloudflare), with a key made by the current
+- **Your Cloudflare account connected** (Settings → Setup questions → Connect Cloudflare), with a key made by the current
   button: it now also asks for **Account → D1 → Edit**, for the backup. A key made before this
   version doesn't have it. When the update says so, make the key again with the button and save it.
 - **A GitHub token for your copy.** Updates has a link that opens GitHub's form for a fine-grained
@@ -964,12 +970,13 @@ one placed in a closed month. Open such an order to deal with it by itself.
 
 The count, the list and the button are only for roles that may void an order (**Order details, items and notes** at Full).
 
-Home's lists hold up to 1,000 open orders and the board 1,500. With more than that, the oldest unpaid
-orders are the ones left out, so they don't crowd out orders to make or orders just placed.
+Home’s lists hold up to 1,000 open orders. The board shows up to 1,500 open orders per page.
+Use **Next** and **Previous** to see more. Shop and Due apply across pages. Search and the remaining
+card filters apply to the current page. Recent closed orders appear alongside each page of open orders.
 
 ## Setup questions
 
-**Get started — Set up OpenDecoDesk for your shop** asks what kind of shop this is and sets the
+**Settings → Setup questions** asks what kind of shop this is and sets the
 admin up to match: it turns off the parts you don't use, so the menus stay short, and fills in
 the settings you'd otherwise find on Global settings. It looks and works like New shop setup: a
 list of steps on the left (a drop-down on a phone), a progress bar, Back, **Save & continue** and

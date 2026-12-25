@@ -22,7 +22,7 @@ function sqlitePath(dataDir) {
 
 async function openServer(dataDir, { timeoutMs = 120000, quiet = !process.env.PERF_SERVER_LOG } = {}) {
   const t0 = performance.now();
-  const s = await startServer({ dataDir, port: 0, onOutput: quiet ? () => {} : (o) => process.stdout.write("  [server] " + o) });
+  const s = await startServer({ dataDir, port: 0, mailTransport: { async sendMail() { throw new Error("Benchmark email disabled"); } }, onOutput: quiet ? () => {} : (o) => process.stdout.write("  [server] " + o) });
   const startMs = performance.now() - t0;
   const origin = s.url.replace(/\/$/, "");
   let cookie = "";

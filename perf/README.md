@@ -86,3 +86,11 @@ Every operation is the same request `public/admin.js` sends to `/api/orders`. Ea
 - **A fixed window that slows down** is the clearest kind of problem. This is a 30-day list, open orders or a queue whose answer stays the same size while it takes longer: it reads more than its window.
 - **Modeled D1 time.** The desktop program's SQLite answers a statement in microseconds; on Cloudflare every statement (and every batch) is a round trip from the Worker to D1. The profile counts each operation's round trips and shows **modeled D1 time = trips × `PERF_D1_RTT_MS`** (default 10 ms). For requests sent at once it uses the longest of them, since they overlap. That is a floor the scale timings don't include: an operation with 200 trips is 2 s on Cloudflare however fast its queries are.
 - **Where the time goes** comes from `npm run perf:profile`. It runs the same requests through the app's handler code on Node's own SQLite against a copy of the kept database, timing every statement, and shows each statement's call count and query plan. A full table scan is marked. Migrations added since the data was kept (a new index, say) are applied to the copy first, so a fix can be profiled on the old data.
+
+## Orders page coverage
+
+The default fixture enables design approval with a simulated mailbox and seeds up to 25 approval
+records per step. Email delivery is disabled. The Orders page timing includes the orders, stock,
+blank links and approvals fetched together. Use `--no-design-verification` to omit both the approval
+request and its standalone timing. The runner exits with an error if a selected operation fails,
+gets skipped or produces fewer samples than requested. Check the saved report for the affected step.

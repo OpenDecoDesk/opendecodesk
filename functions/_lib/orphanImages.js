@@ -8,7 +8,7 @@
 // The addresses found are kept as a set of keys (each value's image keys pulled out as it's read, a page of rows at a
 // time), so the work grows with the number of files and references, not their product.
 //
-// The scan runs in steps the screen drives (2026-11, review round 2). Cloudflare caps the database queries one
+// The scan runs in steps the screen drives (2026-11, review round 2). We budget the database calls one
 // request may run — 50 on the Free plan — and the scan used to run one per text column of every table (700 on a new
 // install). Now each table is read with ONE statement covering all its text columns, a page of rows at a time, and a
 // request runs at most STEP_QUERIES queries: scanOrphanImages reads tables until its share is used, keeps the image

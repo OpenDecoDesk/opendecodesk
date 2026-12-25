@@ -54,6 +54,9 @@ const crypt = { protect: (s) => "P:" + Buffer.from(s).toString("base64"), unprot
     ok("turning it on checks the password by signing in, and only for an admin", /signInWith_\(email, password\)/.test(set) && /role !== "admin"/.test(set) && set.indexOf("signInWith_(") < set.indexOf("setAutoSignIn("));
     ok("the sign-in prompt offers Start fresh on the desktop", /admin-pass-wipe/.test(admin) && />Start fresh…<\/button>/.test(admin) && /oddDesktop\.backupAndWipe\(\)/.test(admin));
     ok("the first setup offers No login required", /id="acctNoLogin"/.test(admin) && /adminRandomPassword_\(\)/.test(admin) && /oddDesktop\.setAutoSignIn\(\{ email, password: next \}\)/.test(admin));
+    const warnings = admin.split("\n").filter(line => line.includes("Anyone who can use this computer"));
+    ok("setup and settings explain automatic return, two-step and storage", admin.split("${desktopNoLoginWarning_()}").length === 4 && warnings.length === 1 && warnings.every(line =>
+      /Signing out signs you back in automatically/.test(line) && /Two-step sign-in is unavailable/.test(line) && /encrypt the drive and backups/.test(line)));
     ok("Global settings can turn it on and off", /drawDesktopSignInBox_\(\);/.test(admin) && /oddDesktop\.clearAutoSignIn\(next\)/.test(admin));
     const login = admin.slice(admin.indexOf("async function adminLoginOnce_"), admin.indexOf("async function fetchOrders"));
     ok("…and counts as a sign-in, so a new install goes on to the setup questions", /_adminJustSignedIn = true;[^\n]*\n\s*rememberAdminEmail_\(\(auto\.user/.test(login));

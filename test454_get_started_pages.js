@@ -142,7 +142,7 @@ const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, js
     delete hook.getSetupWizard;
     sent.length = 0;
     await open("#getstarted");
-    ok("the page head reads Set up OpenDecoDesk for your shop, under Settings → Setup questions", /Set up OpenDecoDesk for your shop/.test(text("#app h1")) && /Settings/.test(text("#app")) && /Setup questions/.test(text("#app")));
+    ok("the page head reads Setup questions, under Settings → Setup questions", /Setup questions/.test(text("#app h1")) && /Settings/.test(text("#app")) && /Setup questions/.test(text("#app")));
     ok("the tab's title names Setup questions", /Setup questions/.test(d.title));
     ok("the first screen asks What do you make?", text("#gsQ") === "What do you make?");
     ok("…with the six kinds of decoration as tick boxes", qa('input[name="gsType"]').length === 6 && qa('input[name="gsType"]').every(x => x.type === "checkbox"));

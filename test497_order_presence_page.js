@@ -222,10 +222,21 @@ const ODD = { id: 7, name: "Jo <b>Bold</b>", email: "jo@example.com", role: "sta
   ok("it repeats every 60 seconds while open", !!rep);
   rep.fn(); await pause(30);
   ok("…the repeat says 'editing' again", JSON.stringify(touchesOf("NEW1")) === '["editing","editing"]');
+  const visibility = value => {
+    Object.defineProperty(d, "visibilityState", { configurable: true, value });
+    d.dispatchEvent(new w.Event("visibilitychange"));
+  };
+  visibility("hidden");
+  for (let i = 0; i < 480; i++) rep.fn();
+  await pause(30);
+  ok("eight hours hidden sends no additional touches", touchesOf("NEW1").length === 2);
+  visibility("visible"); await pause(30);
+  ok("returning immediately renews editing", touchesOf("NEW1").join() === "editing,editing,editing");
   d.getElementById("editOrderCancel").click();
   await editing; await pause(30);
   freeTimers();
-  ok("closed: 'none', and the repeat stopped", JSON.stringify(touchesOf("NEW1")) === '["editing","editing","none"]' && cleared.includes(900000 + timers.indexOf(rep) + 1));
+  visibility("hidden"); visibility("visible"); await pause(30);
+  ok("closed: 'none', and the repeat stopped", JSON.stringify(touchesOf("NEW1")) === '["editing","editing","editing","none"]' && cleared.includes(900000 + timers.indexOf(rep) + 1));
   ok("…and the server no longer has Pat on it", !presence().some(r => r.startsWith("NEW1:5:")));
   ok("the closing one is sent to survive the page going away (keepalive)", touches().filter(b => b.mode === "none").every(b => b._init.keepalive === true) && touches().filter(b => b.mode !== "none").every(b => b._init.keepalive === false));
 

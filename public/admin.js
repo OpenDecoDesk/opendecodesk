@@ -4369,7 +4369,7 @@ function ticketSelection_(checked){
     const orgId = c.dataset.org, orderId = c.dataset.order;
     if(!orgId || !orderId) return;
     const o = (caches[orgId] || []).find(x => x && x.orderId === orderId);
-    (o && o.digitalOnly ? skipped : print).push({ orgId, orderId });
+    (o && (o.digitalOnly || o.voidedAt) ? skipped : print).push({ orgId, orderId });
   });
   return { print, skipped };
 }
@@ -4380,7 +4380,7 @@ function bulkTicketsButton_(checked){
   b.textContent = "Print job tickets (" + print.length + ")";
   b.disabled = print.length === 0;
   b.title = !checked.length ? "Tick the orders whose job tickets to print"
-    : !print.length ? "None of the ticked orders has anything to make (downloads only)"
+    : !print.length ? "None of the ticked orders has anything to make (downloads only, or voided)"
     : "Print the job tickets of the " + (print.length === 1 ? "ticked order" : print.length + " ticked orders") + " that have something to make";
 }
 // Print job tickets: the ticked orders' tickets in one printout, after the one-or-several-per-page choice
@@ -4611,22 +4611,25 @@ async function bulkCancelLineItems(orgId){
   const orderIds = checked.map(c => c.dataset.order);
   const orders = (window._ordersCache && window._ordersCache[orgId]) || [];
   const sheetRows = [];
+  let fromOrders = 0, voided = 0;   // a voided order is closed: left out, and said so
   // Sent in groups of at most BULK_CANCEL_GROUP_ lines (the server's limit), each order's lines kept together.
   const groups = [];
   orderIds.forEach(orderId => {
     const o = orders.find(o => o.orderId === orderId);
     if(!o) return;
+    if(o.voidedAt){ voided++; return; }
     const lines = o.items.filter(it => !it.cancelDate && !o.blankOrderedAt).map(it => Number(it.sheetRow));
     for(let i = 0; i < lines.length; i += BULK_CANCEL_GROUP_){
       const part = lines.slice(i, i + BULK_CANCEL_GROUP_);
       const last = groups[groups.length - 1];
       if(last && last.length + part.length <= BULK_CANCEL_GROUP_) last.push(...part); else groups.push(part);
     }
+    if(lines.length) fromOrders++;
     sheetRows.push(...lines);
   });
-  if(!sheetRows.length){ showToast("No cancellable items in selection (blank already ordered or all already cancelled).", true); return; }
+  if(!sheetRows.length){ showToast("No cancellable items in selection (blank already ordered, or already cancelled or voided).", true); return; }
   const ans = await confirmModal_({ title: "Cancel " + sheetRows.length + " item" + (sheetRows.length === 1 ? "" : "s") + "?",
-    text: "Across " + orderIds.length + " order" + (orderIds.length === 1 ? "" : "s") + ". Customers are told by email. This can't be undone.",
+    text: "Across " + fromOrders + " order" + (fromOrders === 1 ? "" : "s") + (voided ? " (" + voided + " voided order" + (voided === 1 ? " is" : "s are") + " left out)" : "") + ". Customers are told by email. This can't be undone.",
     reason: "optional", reasonLabel: "Reason (applies to all, optional)", confirmLabel: "Cancel items", cancelLabel: "Keep them", danger: true,
     when: { label: "When were they cancelled?" } });
   if(!ans.ok) return;
@@ -5982,9 +5985,9 @@ async function bulkSetDueDate(orgId){
   const r = await postOrdersInGroups_({ action: "bulkSetDueDate", org: orgId, dueDate: result.dueDate }, orderIds, BULK_ORDERS_GROUP_);
   if(!r.done){ showToast(r.unreachable ? r.error : "Couldn't set due date: " + r.error, true); return; }
   const updated = r.replies.reduce((n, d) => n + (Number(d.updated) || 0), 0);
-  showToast((result.dueDate ? "Due date set for " : "Due date cleared on ") + updated + " order" + (updated === 1 ? "" : "s") + "." + (r.error ? bulkStoppedNote_(r, orderIds.length) : ""), !!r.error);
+  showToast((result.dueDate ? "Due date set for " : "Due date cleared on ") + updated + " order" + (updated === 1 ? "" : "s") + "." + (r.error ? bulkStoppedNote_(r, orderIds.length) : updated < orderIds.length ? " " + (orderIds.length - updated) + " left out (voided or not found)." : ""), !!r.error);
   // The page knows the new date: those orders' rows are drawn with it, no reload (only the groups that went through).
-  patchKnownOrders_(orgId, orderIds.slice(0, r.done), o => { o.dueDate = result.dueDate || null; });
+  patchKnownOrders_(orgId, orderIds.slice(0, r.done), o => { if(!o.voidedAt) o.dueDate = result.dueDate || null; });
 }
 
 // After an action on one line (cancel, refund): its order's rows are drawn again; a line not in the loaded list
@@ -8873,9 +8876,9 @@ async function showPaymentsModal(orgId, orderId, section) {
           ${labelCost > 0 ? `<tr><td style="padding:2px 0;color:#666;font-size:12px;">Postage paid (expense)</td><td style="padding:2px 0;text-align:right;color:#666;font-size:12px;">${adminMoney_(labelCost)}</td></tr>` : ""}
           ${credit > 0.005
             ? `<tr style="font-weight:700;border-top:1px solid #e5e7eb;color:#92400e;"><td style="padding:4px 0;" title="More was received than the order comes to — refund the difference, or keep it as a credit">Credit (paid more than owed)</td><td style="padding:4px 0;text-align:right;">${adminMoney_(credit)}</td></tr>`
-            : `<tr style="font-weight:700;border-top:1px solid #e5e7eb;color:${balanceDue > 0.005 ? "#b03a2e" : "#166534"};"><td style="padding:4px 0;">Balance due</td><td style="padding:4px 0;text-align:right;">${balanceDue > 0.005 ? adminMoney_(balanceDue) : "Settled ✓"}</td></tr>`}
+            : o.voidedAt ? "" : `<tr style="font-weight:700;border-top:1px solid #e5e7eb;color:${balanceDue > 0.005 ? "#b03a2e" : "#166534"};"><td style="padding:4px 0;">Balance due</td><td style="padding:4px 0;text-align:right;">${balanceDue > 0.005 ? adminMoney_(balanceDue) : "Settled ✓"}</td></tr>`}
         </table>
-        ${adminCan_("costs.view", "read") ? `<div class="pm-profit" id="pmProfit" aria-live="polite"><div class="pm-profit-h">Profit</div><div class="pm-profit-note">Working it out…</div></div>` : ""}
+        ${adminCan_("costs.view", "read") && !o.voidedAt ? `<div class="pm-profit" id="pmProfit" aria-live="polite"><div class="pm-profit-h">Profit</div><div class="pm-profit-note">Working it out…</div></div>` : ""}
 
         ${o.payments && o.payments.length ? `
         <div style="font-size:12px;font-weight:600;margin-bottom:6px;color:#666;">Payment history</div>
@@ -34280,7 +34283,7 @@ async function renderRunOrder(app, opts){
     </div>`).join("");
     } else list = ordered_(shown, sort).map(cardOf_).join("");
     const paid = type === "all" ? paidUnrun : paidUnrun.filter(o => !o.types || o.types.includes(type));
-    body.innerHTML = scan ? list : paidUnrunHtml_(paid) + list + waitingOnBlanksHtml_(waiting);
+    body.innerHTML = scan ? list : runsOffListHtml_(activeRuns, queue) + paidUnrunHtml_(paid) + list + waitingOnBlanksHtml_(waiting);
     wireRunOrderHandlers_(body, queue);
     wireRunCards_(body);
     renderRunPreviews_();
@@ -34290,6 +34293,22 @@ async function renderRunOrder(app, opts){
   window._roCtx.entries = entries;
   window._roCtx.draw = draw_;
   draw_();
+}
+
+// A machine still running a line that has no card here any more (its order was voided, the line cancelled, its payment taken
+// back): the run is finished or aborted from here, or that machine would stay taken.
+function runsOffListHtml_(runs, queue){
+  const listed = new Set(queue.map(j => Number(j.itemId))), off = runs.filter(r => !listed.has(Number(r.itemId)));
+  if (!off.length) return "";
+  return `<div class="ro-off-list" style="border:1px solid #f59e0b;background:#fffbeb;border-radius:10px;padding:14px 16px;margin-bottom:16px;">
+      <div style="font-weight:700;margin-bottom:4px;">Still running, but no longer on this list</div>
+      <div style="font-size:13px;color:#666;margin-bottom:8px;">The order was voided, cancelled or is not paid any more. Its machine stays taken until the job is finished or aborted.</div>
+      ${off.map(r => { const ids = `data-need="run.runs:edit" data-runid="${r.runId}" data-orgid="${escapeHtml(r.orgId)}" data-orderid="${escapeHtml(r.orderId)}" data-step="${r.stepNo || 1}"`, last = (r.stepNo || 1) >= (r.stepCount || 1);
+        return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 0;">
+        <span style="flex:1 1 220px;"><strong>${escapeHtml(r.machineName || "Machine")}</strong> · ${escapeHtml(r.orderId)}${r.designName ? " · " + escapeHtml(r.designName) : ""}</span>
+        <button type="button" class="admin-btn run-complete-btn" ${ids}>${last ? "Mark piece done" : `Mark hooping ${r.stepNo} done`}</button>
+        <button type="button" class="admin-btn admin-btn-danger run-abort-btn" ${ids}>Abort job</button></div>`; }).join("")}
+    </div>`;
 }
 
 // ---- Scanning a job ticket on the Run order (phase 9) ------------------------------------------------------------
@@ -34512,7 +34531,7 @@ function wireRunOrderHandlers_(body, queue){
     const card = cardFor_(btn);
     showRunFinishModal_({ runId: Number(btn.dataset.runid), orgId: btn.dataset.orgid, orderId: btn.dataset.orderid, pressedAt: new Date().toISOString(),
       doneLabel: btn.textContent.trim() || "Mark done",
-      makesPiece: !card || Number(btn.dataset.step) >= ((card.job.steps || []).length || 1),
+      makesPiece: !card ? !/hooping/.test(btn.textContent) : Number(btn.dataset.step) >= ((card.job.steps || []).length || 1),
       onDone: async (r) => { showToast(card ? doneToast_(r, card) : "Done."); await rerender_(); } });
   });
   body.querySelectorAll(".run-abort-btn").forEach(btn => btn.onclick = () =>

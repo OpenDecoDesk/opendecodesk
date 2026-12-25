@@ -855,7 +855,8 @@ function sampleOrder_({ example = "shipping", method = "Check", paid = false, sa
 }
 
 const VOID_CLOSED_WORK_ = new Set(["startRun", "markManufacturedOnMachine", "markHoopingDone", "makeTransferLine", "makeDecoratedLine", "setTransfersApplied",
-  "setDecorationStarted", "saveOrderItemDesign", "saveOrderItemFile"]);
+  "setDecorationStarted", "setTransferReceived", "saveOrderItemDesign", "saveOrderItemFile"]);
+const VOID_WORK_UNDO_ = { setTransfersApplied: "applied", setDecorationStarted: "on", setTransferReceived: "received" };   // false in it takes the mark back
 const CATALOG_ADMIN_ACTIONS = new Set([
   "createOrg", "updateOrg", "listOrgsAdmin", "setupOrgDomain", "getOrgDomainStatus", "previewDeliveryDates",
   "listProducts", "createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion", "copyProductsFromOrg", "importProducts", "importBlanks", "getBlanksToOrder",
@@ -4635,9 +4636,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     const orgId = existing.orgId;
     const reason = String(body.reason || "").trim().slice(0, 300) || "Voided by admin";
-    const auditErr = await auditStrict({ orgId, orderId, action: "order.voided", detail: voidSnapshot_(existing, reason) });
-    if (auditErr) return auditErr;
-    await voidOrder(env.DB, orderId, reason);
+    // The void and its audit entry together or not at all, and only while the order still holds no money.
+    let did;
+    try { did = await voidOrder(env.DB, orderId, reason, { audit: auditEntry({ orgId, orderId, action: "order.voided", detail: voidSnapshot_(existing, reason) }) }); }
+    catch (e) {
+      console.error("VOID FAILED:", orderId, e);
+      return jsonResponse({ status: "error", message: "The order couldn't be voided. Try again." }, 503);
+    }
+    if (did.kept) return jsonResponse({ status: "error", message: "This order was just changed: a payment came in, or someone else voided it. Reload the order and look at 💰 Payments." }, 409);
     try { await revokeOrderDownloads(env.DB, orderId); } catch (e) { /* digital products (migrations/0086): none to revoke */ }
     return jsonResponse({ status: "ok", orderId, voided: true });
   }
@@ -6941,6 +6947,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         open = off.length > 0 && linesToo;
         recorded = off.length > 0 && !linesToo;
       } else {   // one at a time, stopping at the refund that can't be recorded
+        { const no = await voidedLineNo_(orderId); if (no) return no; }   // voided just now: nothing was written
         await entry_(false).run();
         open = true;
         for (const removal of off) {
@@ -7090,7 +7097,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     // Work isn't started or marked made on a voided order, nor a file added to one. A run already going is finished or
     // aborted as ever (the piece was sewn), and what was started can be taken back.
-    if (VOID_CLOSED_WORK_.has(body.action) && body.applied !== false && body.on !== false) { const no = await voidedLineNo_(body.orderId, body.itemId); if (no) return no; }
+    if (VOID_CLOSED_WORK_.has(body.action) && body[VOID_WORK_UNDO_[body.action]] !== false) { const no = await voidedLineNo_(body.orderId, body.itemId); if (no) return no; }
     if (typeof env.DB.forgetSettings === "function") env.DB.forgetSettings();   // what is saved here is built on the settings as they are now
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
 

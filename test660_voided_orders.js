@@ -69,7 +69,7 @@ const CLOSED = {   // refused on a voided order: what each is sent
   setFulfillmentStage: { stage: "designApproved" }, undoFulfillmentStage: { stage: "designApproved" },
   startRun: (o) => ({ itemId: o.items[0].sheetRow }), markManufacturedOnMachine: (o) => ({ itemId: o.items[0].sheetRow }), markHoopingDone: (o) => ({ itemId: o.items[0].sheetRow }),
   makeTransferLine: (o) => ({ itemId: o.items[0].sheetRow }), makeDecoratedLine: (o) => ({ itemId: o.items[0].sheetRow }), setTransfersApplied: (o) => ({ itemId: o.items[0].sheetRow }),
-  setDecorationStarted: (o) => ({ itemId: o.items[0].sheetRow }),
+  setDecorationStarted: (o) => ({ itemId: o.items[0].sheetRow }), setTransferReceived: (o) => ({ itemId: o.items[0].sheetRow }),
 };
 // Refuse it with a check of their own that comes first here (a feature, a code or a card that isn't there): any refusal will do.
 const OWN_WORDS = ["applyOrderDiscountCode", "removeOrderDiscountCode", "redeemGiftCard", "checkInGarments", "undoGarmentCheckin", "setLineBlank", "setPayOnDelivery", "setOrderTerms", "setRushFee",
@@ -82,7 +82,9 @@ const STAYS = {   // still possible, and why
   ownCheck: ["createShippingPaymentLink", "acceptOrderPo", "confirmNet30Hold", "refuseNet30Hold", "resendDownloads", "deleteOrder", "voidOrder"],   // they refuse it themselves
   notOneOrder: ["createLocalSale", "checkLocalSaleCode", "getReceiptEmailState", "touchOrderPresence", "listExpenseCategories", "priceDecoration"],
 };
-const FNS = ["orders.details", "orders.stepsEarly", "orders.stepsLate", "orders.shipping", "orders.payments", "orders.payOnDelivery", "orders.terms", "orders.invoices", "orders.downloads"];
+// Work on the shop floor that isn't about one order's going on: the lists, and what ends or takes back a run or a mark.
+const FLOOR = ["completeRun", "abortRun", "listAbortReasons"];
+const FNS = ["run.runs", "run.markMade", "transfer.mark", "orders.details", "orders.stepsEarly", "orders.stepsLate", "orders.shipping", "orders.payments", "orders.payOnDelivery", "orders.terms", "orders.invoices", "orders.downloads"];
 const TABLES = ["orders", "order_items", "order_payments", "order_item_files", "blank_shipments", "design_verifications", "production_runs", "audit_log"];
 
 (async () => {
@@ -94,6 +96,7 @@ const TABLES = ["orders", "order_items", "order_payments", "order_item_files", "
   const dump = () => JSON.stringify(TABLES.map(t => d1.q("SELECT * FROM " + t)));
   const orderOf = (id) => S.getOrderById(d1, id);
 
+  let r1;
   console.log("\n=== Every closed action ===");
   for (const paid of [false, true]) {
     const o = await order();
@@ -109,6 +112,15 @@ const TABLES = ["orders", "order_items", "order_payments", "order_item_files", "
     }
     ok(`${paid ? "paid" : "unpaid"}: ${Object.keys(CLOSED).length} actions are refused on a voided order (${wrong.join("; ") || "all"})`, wrong.length === 0);
     ok(`${paid ? "paid" : "unpaid"}: …and none of them wrote anything (${wrote.join(", ") || "none"})`, wrote.length === 0);
+  }
+  {
+    const o = await order(); await admin({ action: "markPaidManual", orderId: o.orderId, emailReceipt: false }); voided(o.orderId);
+    const got = [], was = dump();   // a flag another action uses to take its mark back opens nothing here
+    for (const a of ["startRun", "markHoopingDone", "markManufacturedOnMachine", "makeTransferLine", "makeDecoratedLine", "saveOrderItemDesign", "saveOrderItemFile"])
+      for (const flag of ["on", "applied", "received"]) got.push((await admin({ action: a, orderId: o.orderId, itemId: o.items[0].sheetRow, fileKey: "order-files/1/a.png", machineFileKey: "order-files/1/a.dst", [flag]: false })).status);
+    ok("…whatever flags come with it, and nothing is written", got.every(x => x === 409) && dump() === was);
+    r1 = await admin({ action: "setDecorationStarted", orderId: o.orderId, itemId: o.items[0].sheetRow, on: false });
+    ok("a mark can be taken back on a voided order", r1.status !== 409);
   }
   { const o = await order(); await admin({ action: "markPaidManual", orderId: o.orderId, emailReceipt: false }); voided(o.orderId);
     const r = await admin({ action: "setFulfillmentStage", orderId: o.orderId, stage: "designApproved" });
@@ -151,6 +163,25 @@ const TABLES = ["orders", "order_items", "order_payments", "order_item_files", "
   ok("…nor the balance by Mark as paid", (await S.settleOrderBalanceOnce(d1, q.orderId, "x")).tookRow === false && (await orderOf(q.orderId)).payments.length === 0);
   ok("money that arrived from Stripe still is", await S.addOrderPayment(d1, q.orderId, 5, "Card", "pi_test_660", { method: "card" }) > 0 && (await orderOf(q.orderId)).netReceived === 5);
 
+  // The void lands between an action's own check and its write: the statement `when` first matches runs after it.
+  const meanwhile = async (when, act, go) => {
+    const real = d1.prepare; let done = false;
+    d1.prepare = function (sql) { if (!done && when.test(sql)) { done = true; act(); } return real.call(d1, sql); };
+    try { const x = await go(); return { ...x, done }; } finally { d1.prepare = real; }
+  };
+  const e1 = await order(); await admin({ action: "addPayment", orderId: e1.orderId, amount: 40, method: "card" });
+  r = await meanwhile(/SELECT i\.id, i\.orderId, o\.blankOrderedAt/, () => voided(e1.orderId), () => admin({ action: "editOrder", orderId: e1.orderId, removals: [{ itemId: e1.items[0].sheetRow, reason: "x", refundAmount: 5, refundMethod: "card" }] }));
+  { const line = (await orderOf(e1.orderId)).items[0];
+    ok("Edit items: an order voided while it is saved is refused, and its line is neither cancelled nor refunded", r.done && r.status === 409 && /This order is voided/.test(r.body.message) && !line.cancelDate && !line.refundDate
+      && !q1("SELECT 1 AS x FROM audit_log WHERE orderId = ? AND action = 'order.edited'", e1.orderId)); }
+  const e2 = await order();
+  r = await meanwhile(/INSERT INTO audit_log[\s\S]*FROM orders WHERE/, () => d1._raw.exec(`INSERT INTO order_payments (orderId, amountCents, note, receivedAt, externalRef, method, kind) VALUES ('${e2.orderId}', 2000, '', '2026-12-01T00:00:00Z', '', 'cash', 'payment')`),
+    () => admin({ action: "voidOrder", orderId: e2.orderId, reason: "x" }));
+  ok("voiding: a payment recorded meanwhile stops it, and nothing says it was voided", r.done && r.status === 409 && !(await orderOf(e2.orderId)).voidedAt && !q1("SELECT 1 AS x FROM audit_log WHERE orderId = ? AND action = 'order.voided'", e2.orderId));
+  const e3 = await order();
+  r = await admin({ action: "voidOrder", orderId: e3.orderId, reason: "Twice" });
+  ok("…an order with no money is voided, with its entry", r.status === 200 && !!(await orderOf(e3.orderId)).voidedAt && !!q1("SELECT 1 AS x FROM audit_log WHERE orderId = ? AND action = 'order.voided'", e3.orderId));
+
   console.log("\n=== The customer's proof link and a shipping label ===");
   const proof = await order(), open = await order();
   for (const [o, token] of [[proof, "tok-void"], [open, "tok-live"]]) d1._raw.exec(`INSERT INTO design_verifications (token, orderId, orgId, customerName, customerEmail, message, imagesJson, status, sentAt)
@@ -164,13 +195,14 @@ const TABLES = ["orders", "order_items", "order_payments", "order_item_files", "
   ok("…and can't approve it: no step is set and the proof stays unanswered", r.status === 410 && !(await orderOf(proof.orderId)).designApprovedAt && q1("SELECT status FROM design_verifications WHERE token='tok-void'").status === "pending");
   r = await answer("tok-live");
   ok("a live order's proof is approved as before", r.status === 200 && !!(await orderOf(open.orderId)).designApprovedAt);
+  { const U = read("functions/api/upload-verify.js"); ok("…nor can pictures be sent through it", U.indexOf("row.orderVoidedAt") > 0 && U.indexOf("row.orderVoidedAt") < U.indexOf("IMAGES.put")); }
   const label = read("functions/api/shippo-label.js");
   ok("buying a label: the void is checked before anything is claimed or paid, and after a reprint has been answered",
     label.indexOf("orderData.voidedAt") > label.indexOf('"reprint"') && label.indexOf("orderData.voidedAt") < label.indexOf("await claimLabelPurchase("));
 
   console.log("\n=== Every order action has its place ===");
   const P = await import("data:text/javascript;base64," + Buffer.from(read("functions/_lib/permissions.js")).toString("base64"));
-  const placed = new Set([...Object.keys(CLOSED), ...BULK, ...Object.values(STAYS).flat()]);
+  const placed = new Set([...Object.keys(CLOSED), ...BULK, ...FLOOR, ...Object.values(STAYS).flat()]);
   const needs = (a) => JSON.stringify(P.ACTION_PERM[a] || "");
   const reads = (a) => FNS.some(f => needs(a).includes(`"${f}","read"`));
   const lost = Object.keys(P.ACTION_PERM).filter(a => FNS.some(f => needs(a).includes(`"${f}"`)) && !reads(a) && !placed.has(a) && !/^get/.test(a) && a !== "bulkSetFulfillmentStage");

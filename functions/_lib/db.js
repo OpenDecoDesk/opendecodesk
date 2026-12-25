@@ -17322,7 +17322,8 @@ export async function setFulfillmentStages(db, orderIds, stage, extras = {}) {
   if (stage === "blankOrdered") {
     // Stamp the chosen line items (default all active) with the vendor order, then roll up to orders.
     const lines = await targets();
-    if (lines.length) await db.prepare(`UPDATE order_items SET blankOrderedAt=COALESCE(blankOrderedAt, ?), blankVendor=?, blankVendorOrderId=?, blankEstDelivery=? WHERE id ${IN} AND cancelDate IS NULL`)
+    if (lines.length) await db.prepare(`UPDATE order_items SET blankOrderedAt=COALESCE(blankOrderedAt, ?), blankVendor=?, blankVendorOrderId=?, blankEstDelivery=? WHERE id ${IN} AND cancelDate IS NULL
+        AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId AND o.voidedAt IS NOT NULL)`)   // voided meanwhile: its pieces on order were freed
       .bind(now, extras.vendor || "", extras.vendorOrderId || "", extras.estimatedDelivery || null, JSON.stringify(lines)).run();
     await settleBoxesOf_(db, { itemIds: lines });   // the number typed may be another supplier order's
     await recomputeOrdersBlankStatus_(db, ids);
@@ -17573,8 +17574,10 @@ export async function cancelLinesWithReason(db, itemIds, reason, at = null, afte
   // leave only lines whose blanks are ordered, or in: the order's own blank dates follow, or its steps could never go on.
   const stock = await stockOnClearing_(db, results.map(l => l.orderId), ids), of = JSON.stringify([...new Set(results.map(l => String(l.orderId)))]);
   if (!stock.after.length) stock.after.push(await blankRollupStmt_(db, of));
+  // With what goes in the same batch (`after`): an order voided meanwhile undoes it all, as a refund that doesn't go in does.
+  const open = after ? [db.prepare("SELECT json(CASE WHEN EXISTS (SELECT 1 FROM order_items i JOIN orders o ON o.orderId = i.orderId WHERE i.id IN (SELECT value FROM json_each(?)) AND o.voidedAt IS NOT NULL) THEN 'voided' ELSE '1' END)").bind(JSON.stringify(ids))] : [];
   let done;
-  try { done = (await db.batch([...stock.before, ...stmts, ...stock.after])).slice(stock.before.length); } catch (e) { if (after) return null; throw e; }
+  try { done = (await db.batch([...open, ...stock.before, ...stmts, ...stock.after])).slice(open.length + stock.before.length); } catch (e) { if (after) return null; throw e; }
   const cancelled = takes.filter(([, i]) => (done[i].results || []).length).map(([line]) => line);
   if (!cancelled.length) return out;
   const coming = cancelled.filter(l => l.ordered && !l.received).map(l => Number(l.id));
@@ -18974,9 +18977,20 @@ export async function getLatestVerificationsByOrg(db, orgId, range = {}, opts = 
 
 // Voids an order: kept on record, excluded from every report. Callers must
 // first make sure no money is still held on it (see orders.js voidOrder).
-export async function voidOrder(db, orderId, reason) {
-  const done = await db.prepare("UPDATE orders SET voidedAt = ?, voidReason = ? WHERE orderId = ? AND voidedAt IS NULL")
-    .bind(new Date().toISOString(), String(reason || "").slice(0, 300), orderId).run();
+// `audit` (its entry: { orgId, orderId, action, detail, actor, ip }): written in the same batch, and both only while the order
+// holds no money at that moment: a payment recorded since the caller looked → { kept: true }, and nothing is changed.
+export async function voidOrder(db, orderId, reason, { audit = null } = {}) {
+  const at = new Date().toISOString(), why = String(reason || "").slice(0, 300);
+  let done;
+  if (audit) {
+    const clear = `orderId = ? AND voidedAt IS NULL AND COALESCE((SELECT SUM(p.amountCents) FROM order_payments p WHERE p.orderId = orders.orderId AND p.voidedAt IS NULL), 0) <= 0`;
+    done = (await db.batch([
+      db.prepare(`INSERT INTO audit_log (createdAt, orgId, orderId, action, detail, actor, ip) SELECT ?, ?, orderId, ?, ?, ?, ? FROM orders WHERE ${clear}`)
+        .bind(at, audit.orgId || null, audit.action, auditDetailJson_(audit.detail), audit.actor || null, audit.ip || null, orderId),
+      db.prepare(`UPDATE orders SET voidedAt = ?, voidReason = ? WHERE ${clear}`).bind(at, why, orderId),
+    ]))[1];
+    if (!(done.meta && done.meta.changes)) return { kept: true };
+  } else done = await db.prepare("UPDATE orders SET voidedAt = ?, voidReason = ? WHERE orderId = ? AND voidedAt IS NULL").bind(at, why, orderId).run();
   await returnFinishedStock_(db, [orderId], null);   // pieces already pulled from finished stock go back (0060)
   if (done.meta && done.meta.changes) { await freeOrderedBlanks_(db, "oi.orderId = ? AND oi.cancelDate IS NULL", [orderId], "voided"); await settleBoxesOf_(db, { orderIds: [orderId] }); }
   // A discount code it used is given back (migrations/0115): the customer who never paid can use it again.

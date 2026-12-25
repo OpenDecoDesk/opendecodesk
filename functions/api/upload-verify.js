@@ -41,6 +41,8 @@ export async function onRequestPost(context) {
   if (row.status !== "pending") return jsonResponse({ status: "error", message: "This verification is already closed." }, 409);
   if (verificationExpired(row)) return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);
 
+  if (row.orderVoidedAt) return jsonResponse({ status: "error", message: "This order was cancelled, so there's nothing to approve. Contact us if you have a question." }, 410);
+
   const contentType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   const ext = ALLOWED_TYPES[contentType];
   if (!ext) return jsonResponse({ status: "error", message: "Unsupported image type — use JPEG, PNG, WebP, or GIF." }, 400);

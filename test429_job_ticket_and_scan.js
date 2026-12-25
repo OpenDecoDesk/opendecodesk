@@ -492,7 +492,7 @@ const sumOf = (p) => [...p].reduce((a, c) => a + Number(c), 0);
     tickOnly(["CLUB-1001", "CLUB-1002", "CLUB-1009"]);
     ok("three ticked, one of them downloads only: “Print job tickets (2)”, on", text(btn()) === "Print job tickets (2)" && !btn().disabled && /2 ticked orders/.test(btn().title) && q("#bulkBar").style.display !== "none");
     tickOnly(["CLUB-1009"]);
-    ok("only the downloads-only order ticked: (0), off, saying none has anything to make", text(btn()) === "Print job tickets (0)" && btn().disabled && btn().title === "None of the ticked orders has anything to make (downloads only)");
+    ok("only the downloads-only order ticked: (0), off, saying none has anything to make", text(btn()) === "Print job tickets (0)" && btn().disabled && btn().title === "None of the ticked orders has anything to make (downloads only, or voided)");
     toasts.length = 0;
     await w.printJobTicketsSelected_();
     ok("…and asked anyway, it says so and opens nothing", toasts.some(t => t.m === "None of the ticked orders has anything to make." && t.err) && !q(".jt-choose"));

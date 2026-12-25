@@ -9,6 +9,19 @@ import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gzipSync, gunzipSync } from "node:zlib";
 
+class TemporaryDeleteError extends Error {}
+
+function retentionWarning(mode) {
+  if (mode && !["off", "preview", "apply"].includes(mode))
+    return `Unrecognized R2_FILE_RETENTION value ${JSON.stringify(mode)}. Use off, preview or apply. Cleanup skipped.`;
+}
+
+function warn(message) {
+  // Keep a mistyped variable on one line, including in GitHub Actions annotations.
+  const text = message.replaceAll("\r", " ").replaceAll("\n", " ");
+  console.warn(process.env.GITHUB_ACTIONS === "true" ? "::warning::" + text.replaceAll("%", "%25") : "Warning: " + text);
+}
+
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const check = (ok, why) => { if (!ok) throw new Error(why); };
 const cleanTag = tag => String(tag || "").replace(/^"|"$/g, "");
@@ -62,7 +75,8 @@ export function storage(env, send = fetch, sleep = pause) {
             !["ETIMEDOUT", "ECONNRESET", "EAI_AGAIN"].includes(e.code)) throw e;
         failure = e;
       }
-      if (method === "DELETE" || attempt >= 3 || delay > 120000) throw failure;
+      if (method === "DELETE") throw new TemporaryDeleteError("Could not delete " + path + ". " + failure.message, { cause: failure });
+      if (attempt >= 3 || delay > 120000) throw failure;
       await sleep(delay);
     }
   }
@@ -97,7 +111,6 @@ export function storage(env, send = fetch, sleep = pause) {
     check(managed?.enabled === false && Array.isArray(custom?.domains), "Cannot verify backup bucket privacy");
   }
   async function preflight() {
-    check(["", "off", "preview", "apply"].includes(env.R2_FILE_RETENTION || ""), "Use off, preview or apply for R2_FILE_RETENTION");
     await destination();
     const sources = env.R2_BACKUP_BUCKETS?.split(",").map(s => s.trim());
     check(sources?.every(bucket) && new Set(sources).size === sources.length && !sources.includes(dest),
@@ -137,7 +150,9 @@ export function storage(env, send = fetch, sleep = pause) {
     await api(dest, objectPath(inventory), gzipSync(JSON.stringify({ db, stamp, sources, entries })));
     const result = { inventory, copied, total: entries.length };
     const mode = env.R2_FILE_RETENTION;
-    if (mode && mode !== "off") {
+    const warning = retentionWarning(mode);
+    if (warning) result.retention = { status: "skipped", warning };
+    else if (mode && mode !== "off") {
       result.retention = await retention({
         db, stamp, mode, list: prefix => list(dest, prefix),
         async read(key) {
@@ -146,8 +161,15 @@ export function storage(env, send = fetch, sleep = pause) {
         },
         async remove(key) {
           const r = await request(dest, objectPath(key), undefined, false, "DELETE");
-          check(r.success === true, "R2 refused file cleanup");
+          check(r.success === true, "R2 refused cleanup of " + key);
         },
+      }).catch(error => {
+        // Never repeat a deletion after losing its response. Recheck all references next run.
+        if (error instanceof TemporaryDeleteError) return {
+          mode, status: "unfinished",
+          warning: "Cleanup unfinished. " + error.message + ". Cleanup will be planned again after the next successful backup.",
+        };
+        throw new Error("File backup saved at " + inventory + ". Retention failed. " + error.message, { cause: error });
       });
     }
     return result;
@@ -203,9 +225,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   else if (command === "check") {
     await client.preflight();
+    const warning = retentionWarning(process.env.R2_FILE_RETENTION);
+    if (warning) warn(warning);
     console.log("Both domain checks passed and the source bucket names are valid.");
   }
-  else if (command === "backup") console.log(await client.backup(a, b));
+  else if (command === "backup") {
+    const result = await client.backup(a, b);
+    if (result.retention?.warning) {
+      warn("File backup saved at " + result.inventory + ". " + result.retention.warning);
+      console.log({ inventory: result.inventory, copied: result.copied, total: result.total, cleanup: result.retention.status });
+    } else console.log(result);
+  }
   else if (command === "restore") console.log(await client.restore(a, b));
   else throw new Error("Expected check, backup or restore");
 }

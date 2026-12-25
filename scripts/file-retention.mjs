@@ -11,7 +11,7 @@ function time(stamp) {
     const ms = Date.parse(iso);
     if (Number.isFinite(ms) && new Date(ms).toISOString() === iso) return ms;
   }
-  throw new Error("Invalid backup timestamp");
+  throw new Error("Invalid backup timestamp " + JSON.stringify(stamp));
 }
 
 export async function retention({ db, stamp, mode, list, read, remove }) {
@@ -23,7 +23,7 @@ export async function retention({ db, stamp, mode, list, read, remove }) {
     const rows = [];
     for await (const row of list(snapshots)) {
       if (!row.key.startsWith(snapshots) || !row.key.endsWith(".json.gz") || !row.etag)
-        throw new Error("Unrecognized inventory in snapshot folder");
+        throw new Error("Unrecognized inventory " + JSON.stringify(row.key));
       const date = row.key.slice(snapshots.length, -8);
       rows.push({ key: row.key, date, ms: time(date), tag: row.etag });
     }
@@ -36,31 +36,39 @@ export async function retention({ db, stamp, mode, list, read, remove }) {
   const keep = [], expired = [], referenced = new Map();
   let month;
   for (const row of inventories) {
-    const saved = await read(row.key);
-    if (saved.db !== db || saved.stamp !== row.date || !Array.isArray(saved.entries))
-      throw new Error("Incorrect file inventory");
+    let saved;
+    try { saved = await read(row.key); }
+    catch (error) { throw new Error("Cannot read inventory " + row.key + ". " + error.message, { cause: error }); }
+    if (saved?.db !== db || saved.stamp !== row.date || !Array.isArray(saved.entries))
+      throw new Error("Incorrect file inventory " + row.key);
     const current = row.date.slice(0, 7);
     const protect = current !== month || row.ms >= cutoff;
     month = current;
     (protect ? keep : expired).push(row);
-    for (const { version, digest, size } of saved.entries) {
+    for (const [index, entry] of saved.entries.entries()) {
+      const { version, digest, size } = entry || {};
       if (typeof version !== "string" || !id.test(version) || typeof digest !== "string" || !id.test(digest) ||
           !Number.isSafeInteger(size) || size < 0)
-        throw new Error("Bad file reference");
+        throw new Error("Bad file reference in " + row.key + " at entry " + (index + 1));
       const key = objects + version + "/" + digest;
-      if (protect && referenced.has(key) && referenced.get(key) !== size)
-        throw new Error("Inconsistent file size across retained inventories");
-      if (protect) referenced.set(key, size);
+      if (!protect) continue;
+      // Identify archived objects without putting customer filenames in the job log.
+      const prior = referenced.get(key);
+      if (prior && prior.size !== size)
+        throw new Error(`Inconsistent size for ${key} in ${prior.inventory} and ${row.key}`);
+      if (!prior) referenced.set(key, { size, inventory: row.key, entry: index + 1 });
     }
   }
 
   const garbage = [], seen = new Set();
   let bytes = 0;
   for await (const row of list(objects)) {
-    if (seen.has(row.key)) throw new Error("Duplicate file in backup listing");
+    if (seen.has(row.key)) throw new Error("Duplicate file in backup listing " + JSON.stringify(row.key));
     seen.add(row.key);
     if (referenced.has(row.key)) {
-      if (referenced.get(row.key) !== row.size) throw new Error("Retained backup file size mismatch");
+      const ref = referenced.get(row.key);
+      if (ref.size !== row.size)
+        throw new Error(`Size mismatch for ${row.key} in ${ref.inventory} at entry ${ref.entry}. Expected ${ref.size} bytes, found ${row.size}.`);
       referenced.delete(row.key);
       continue;
     }
@@ -73,7 +81,14 @@ export async function retention({ db, stamp, mode, list, read, remove }) {
       bytes += row.size;
     }
   }
-  if (referenced.size) throw new Error("A retained backup is missing files");
+  if (referenced.size) {
+    const examples = [];
+    for (const [key, ref] of referenced) {
+      examples.push(`${key} needed by ${ref.inventory} at entry ${ref.entry}`);
+      if (examples.length === 3) break;
+    }
+    throw new Error(`Missing ${referenced.size} retained backup ${referenced.size === 1 ? "file" : "files"}. ${examples.join(". ")}`);
+  }
   const plan = { mode, kept: keep.length, expired: expired.length, files: garbage.length, bytes };
   if (mode === "apply" && (expired.length || garbage.length)) {
     const unchanged = async expected => {

@@ -469,7 +469,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     // Decoration types (Global settings) and outside digitizing records: with any feature set
     "getDecorationSettings", "updateDecorationSettings", "priceDecoration", "listDigitizingJobs", "saveDigitizingJob", "deleteDigitizingJob",
     // Discount code rules and Gift cards settings (Global settings) and a past order's lines for Reorder: with any feature set
-    "getDiscountRules", "updateDiscountRules", "getGiftCardSettings", "updateGiftCardSettings", "getOrderForReorder",
+    "getDiscountRules", "updateDiscountRules", "getGiftCardSettings", "updateGiftCardSettings", "getOrderForReorder", "priceOrderEdit",
     // Net 30 terms with a PO (phase 7): a payment way, not a feature — it follows Global settings → Payment methods
     "getTermsSettings", "updateTermsSettings", "setOrderTerms", "acceptOrderPo", "getUnpaidPoReport", "confirmNet30Hold", "refuseNet30Hold",
     // Phase 8 reports that aren't bookkeeping: sales by customer / product / shop / decoration, and profit per job

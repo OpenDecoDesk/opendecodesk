@@ -156,6 +156,7 @@ test("a transfer sheet is received into stock and counted", async ({ page }) => 
   await page.getByRole("dialog", { name: /Record a correction of −2/ }).locator("#cmOk").click();
   await expect(toast(page)).toContainText("1 count corrected.");
   await cd.getByRole("button", { name: "Close" }).last().click();
+  await expect(cd).toHaveCount(0);   // its table has a row by the same name
   await expect(row).toContainText(TRANSFER + " 8 $2.50");
 });
 

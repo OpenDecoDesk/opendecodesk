@@ -1190,7 +1190,7 @@ const NO_MONTH_ACTIONS = new Set([
   // voiding and showing or resending a card, and the two rules in Global settings, touch no month's numbers.
   "issueGiftCard", "adjustGiftCard", "voidGiftCard", "resendGiftCard", "revealGiftCardCode", "updateDiscountRules", "updateGiftCardSettings",
   // Reads that the screens with a code box or a payment form may also make (permissions.js ALSO): they change nothing.
-  "getDiscountRules", "getGiftCardSettings", "getOrderForReorder",   // (…and a read made at Edit: it starts a Local sale)
+  "getDiscountRules", "getGiftCardSettings", "getOrderForReorder", "priceOrderEdit",   // (…and two reads made at Edit: they start a Local sale, and price an edit before it is saved)
   // Email campaigns (migrations/0117): marketing email is no sale; a code a campaign makes is booked where it is used.
   "saveCampaign", "copyCampaign", "deleteCampaign", "sendCampaignTest", "scheduleCampaign", "cancelCampaign", "resumeCampaign", "runCampaignQueue", "setMarketingOptOut",
   // Run order and transfer sheets
@@ -6704,12 +6704,16 @@ async function handleOrdersPost_(context, listBefore = null) {
   }
 
   // ---- editOrder — change/add/remove items, optionally request payment --------
-  if (body.action === "editOrder") {
+  // priceOrderEdit: what the edit's changed and new lines would cost, by the same rules, and nothing is written: Edit items
+  // shows it before it is saved. → { lineTotals: in dollars, the changed lines in the order sent, then the new ones }
+  if (body.action === "editOrder" || body.action === "priceOrderEdit") {
+    const pricesOnly = body.action === "priceOrderEdit";
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const removals = (Array.isArray(body.removals) ? body.removals : []).filter(r => r && Number(r.itemId));
     const updates = (Array.isArray(body.updates) ? body.updates : []).filter(u => u && Number(u.itemId));
     const additions = (Array.isArray(body.additions) ? body.additions : []).filter(a => a && typeof a === "object");
+    if (pricesOnly && !can_("orders.payments", "read")) return forbidden_("Your role can't see prices. Ask an admin.");
     // Taking a line off cancels it and a refund is a refund: they need what Cancel and Refund need on their own
     // (permissions.js), and asking the customer to pay needs Payments.
     if (removals.length && !can_("orders.details", "full")) return forbidden_("Your role can't remove items from an order. Ask an admin.");
@@ -6885,6 +6889,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         ...(add.customerOwned === true ? { customerOwned: true } : {}),
       });
     }
+
+    if (pricesOnly) return jsonResponse({ status: "ok", orderId, lineTotals: updateWrites.map(([, w]) => w).concat(additionWrites)
+      .map(w => w.qty * (Math.round(w.unitPrice * 100) + Math.round(w.personalizationFee * 100)) / 100) });
 
     // Then write: removals (cancel + optional refund), changes, additions. Should a write fail partway, the
     // order's totals are still worked out again and the audit log says the edit was left incomplete.

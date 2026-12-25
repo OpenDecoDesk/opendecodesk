@@ -320,7 +320,7 @@ price at or under a break's amount is refused until the break is lowered.
   out again when the order is placed, as it does for a local sale when it is recorded.
 - **Edit items** counts the order as it will be after the edit. Only the lines you change or add
   are priced again: a line already on the order keeps the price it was sold at, even if the edit
-  takes the order past a break.
+  takes the order past a break. The window shows the server's price for those lines before you save.
 - **MAP.** The deepest break is a price like any other: a break that takes a piece under the
   blank's MAP is refused when you save, and one that falls under a MAP that rose later is flagged in
   Price analysis. Managers see the deepest break's price and what it leaves in the pricing panel

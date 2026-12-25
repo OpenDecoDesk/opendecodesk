@@ -5,7 +5,7 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 
 (async () => {
-  const { storage } = await import("./scripts/file-backup.mjs");
+  const { storage, rawObject } = await import("./scripts/file-backup.mjs");
   const workflow = fs.readFileSync(".github/workflows/d1-backup.yml", "utf8");
   assert.equal(workflow, fs.readFileSync("scripts/nightly-backup.yml", "utf8"));
   assert.match(workflow, /vars\.R2_BACKUP_BUCKETS/);
@@ -30,7 +30,7 @@ const { createHash } = require("node:crypto");
     if (action === "objects") {
       const rows = [...store].filter(([key]) => key.startsWith(u.searchParams.get("prefix") || ""));
       const at = Number(u.searchParams.get("cursor"));
-      return response(rows.slice(at, at + 1).map(([key, data]) => ({ key, size: data.length, etag: tag(data),
+      return response(rows.slice(at, at + 1).map(([key, data]) => ({ key, size: data.length, etag: Buffer.isBuffer(data) ? tag(data) : "huge",
         custom_metadata: { name: "Original file" }, http_metadata: { contentType: "image/jpeg" } })),
         { is_truncated: at + 1 < rows.length, cursor: badCursor ? "" : String(at + 1) });
     }
@@ -44,7 +44,35 @@ const { createHash } = require("node:crypto");
     const body = store.get(key);
     return body ? new Response(body, { headers: { etag: '"' + (changed ? "changed" : tag(body)) + '"' } }) : new Response("", { status: 404 });
   }
-  const client = storage(env, send);
+  const waits = [];
+  const client = storage(env, send, async ms => waits.push(ms));
+  // A real HTTPS response stream carries encoded bytes, unlike fetch.
+  const compressed = require("node:zlib").gzipSync("hello");
+  const raw = await rawObject("https://example.com", {}, (_, init, ready) => {
+    const res = require("node:stream").Readable.from([compressed]);
+    res.statusCode = 200;
+    res.headers = { "content-encoding": "gzip" };
+    ready(res);
+    return res;
+  });
+  assert.deepEqual(Buffer.from(await raw.arrayBuffer()), compressed);
+  let transient = 0;
+  const flaky = storage(env, async (url, init) => {
+    if (++transient === 1) throw new DOMException("timeout", "TimeoutError");
+    if (transient === 2) return new Response("", { status: 429, headers: { "Retry-After": "9" } });
+    if (transient === 3) return new Response("", { status: 503 });
+    return send(url, init);
+  }, async ms => waits.push(ms));
+  await flaky.preflight();
+  assert.deepEqual(waits.splice(0), [1000, 9000, 4000]);
+  const missingFlag = storage(env, async (url, init) => {
+    const r = await send(url, init);
+    if (!url.includes("objects?")) return r;
+    const page = await r.json();
+    if (!page.result_info.is_truncated) delete page.result_info.cursor;
+    delete page.result_info.is_truncated;
+    return Response.json(page);
+  });
   const run = day => client.backup("shop", "2026-12-" + day + "T030000Z");
   exposed = true;
   await assert.rejects(run(10), /r2.dev/);
@@ -60,7 +88,8 @@ const { createHash } = require("node:crypto");
   await assert.rejects(run(10), /cursor/);
   assert.equal(saved.size, 1); // partial copy, no inventory
   badCursor = false;
-  const first = await run(11);
+  live.designs.set("folder/", Buffer.alloc(0));
+  const first = await missingFlag.backup("shop", "2026-12-11T030000Z");
   assert.equal(first.copied, 2);
   assert.equal(first.total, 3);
   assert.equal((await run(12)).copied, 0);
@@ -69,10 +98,17 @@ const { createHash } = require("node:crypto");
   failPut = true;
   await assert.rejects(run(13), /503/);
   assert.ok(![...saved.keys()].some(key => key.includes("2026-12-13")));
+  assert.deepEqual(waits.splice(0), [1000, 2000, 4000]);
   failPut = false;
   const next = await run(14);
   assert.equal(next.copied, 1);
   assert.equal(next.total, 2);
+  live.designs.set("bad/../key", Buffer.from("bad"));
+  await assert.rejects(run(13), /designs\/bad\/\.\.\/key/);
+  live.designs.delete("bad/../key");
+  live.designs.set("huge", { length: 300000001 });
+  await assert.rejects(run(13), /300 MB.*designs\/huge/);
+  live.designs.delete("huge");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "odd-restore-"));
   try {
     const dir = path.join(tmp, "old");
@@ -82,9 +118,72 @@ const { createHash } = require("node:crypto");
     assert.equal(entries[0].http.contentType, "image/jpeg");
     assert.deepEqual(entries.map(e => fs.readFileSync(path.join(dir, e.version))), [Buffer.from([0,255,12]), Buffer.from("B"), Buffer.from("receipt")]);
     await assert.rejects(client.restore(first.inventory, dir), /EEXIST/);
+    const { uploadRecovery } = await import("./scripts/upload-recovery.mjs");
+    const credentials = { ...env, CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), AWS_ACCESS_KEY_ID: "example", AWS_SECRET_ACCESS_KEY: "example" };
+    const uploads = [];
+    let exists = false;
+    const bucketApi = async (url, init) => {
+      if (url.endsWith("/buckets/new-private")) return new Response("", { status: exists ? 200 : 404 });
+      if (url.endsWith("/buckets") && init.method === "POST") return response({ name: JSON.parse(init.body).name });
+      return send(url.replace(credentials.CLOUDFLARE_ACCOUNT_ID, "acct"), init);
+    };
+    const upload = target => uploadRecovery(dir, "images", target, credentials, bucketApi, (cmd, args, opts) => {
+      assert.equal(cmd, "aws");
+      assert.equal(opts.env.CLOUDFLARE_API_TOKEN, undefined);
+      if (args[0] !== "--version") uploads.push(JSON.parse(args[args.indexOf("--cli-input-json") + 1]));
+    });
+    await assert.rejects(upload("images"), /separate/);
+    exists = true;
+    await assert.rejects(upload("new-private"), /destination is new/);
+    exists = false; exposed = true;
+    await assert.rejects(upload("new-private"), /r2.dev/);
+    assert.equal(uploads.length, 0);
+    exposed = false;
+    assert.equal((await upload("new-private")).uploaded, 2);
+    assert.deepEqual(uploads.map(o => o.Key), ["a/b #1.jpg", "other"]);
+    assert.ok(uploads.every(o => o.IfNoneMatch === "*" && o.Bucket === "new-private" &&
+      o.Metadata.name === "Original file" && o.ContentType === "image/jpeg"));
+    const partial = path.join(tmp, "partial");
+    let block = true;
+    const downloads = [];
+    const interrupted = storage(env, async (url, init) => {
+      const entry = entries.findIndex(e => url.endsWith(e.digest));
+      if (entry >= 0) downloads.push(entry);
+      if (block && entry === 2) return new Response("", { status: 503 });
+      return send(url, init);
+    }, async () => {});
+    await assert.rejects(interrupted.restore(first.inventory, partial), /503/);
+    assert.deepEqual(downloads.splice(0), [0, 1, 2, 2, 2, 2]);
+    assert.ok(!fs.existsSync(path.join(partial, "inventory.json")));
+    await assert.rejects(client.restore(next.inventory, partial), /matching partial/);
+    fs.writeFileSync(path.join(partial, entries[1].version), "Z");
+    block = false;
+    assert.equal((await interrupted.restore(first.inventory, partial)).verified, 3);
+    assert.deepEqual(downloads, [1, 2]); // keep verified bytes, replace corrupt ones
+    assert.equal(fs.readFileSync(path.join(partial, entries[1].version), "utf8"), "B");
     saved.set("shop/files/objects/" + entries[0].version + "/" + entries[0].digest, Buffer.from("bad"));
     await assert.rejects(client.restore(first.inventory, path.join(tmp, "bad")), /verification/);
     assert.ok(!fs.existsSync(path.join(tmp, "bad", "inventory.json")));
+    // Reproduce the reported interruption at file 149 of 200.
+    const many = new Map();
+    for (let i = 0; i < 200; i++) many.set("file-" + i, Buffer.from(String(i)));
+    live.batch = many;
+    const batchEnv = { ...env, R2_BACKUP_BUCKETS: "batch" };
+    let reads = 0, down = true;
+    const batch = storage(batchEnv, async (url, init) => {
+      if (init.method === "GET" && url.includes("/private/objects/big/files/objects/")) {
+        reads++;
+        if (down && reads >= 149) return new Response("", { status: 503 });
+      }
+      return send(url, init);
+    }, async () => {});
+    const archive = await batch.backup("big", "2026-12-15T030000Z");
+    const folder = path.join(tmp, "batch");
+    await assert.rejects(batch.restore(archive.inventory, folder), /503/);
+    assert.equal(reads, 152);
+    down = false; reads = 0;
+    assert.equal((await batch.restore(archive.inventory, folder)).verified, 200);
+    assert.equal(reads, 52);
     // Exercise the actual nightly shell entry point without Cloudflare credentials or network.
     if (process.platform !== "win32") {
       const mock = path.join(tmp, "mock.cjs");
@@ -93,6 +192,7 @@ const { createHash } = require("node:crypto");
         global.fetch = async (url, init) => {
           const { pathname } = new URL(url);
           fs.appendFileSync(process.env.EVENTS, pathname + "\\n");
+          if (process.env.DOWN) return new Response("", {status:503, headers:{"retry-after":"180"}});
           if (pathname.endsWith("/domains/managed")) return Response.json({success:true,result:{enabled:!!process.env.PUBLIC_TEST}});
           if (pathname.endsWith("/domains/custom")) return Response.json({success:true,result:{domains:[]}});
           if (pathname.endsWith("/objects")) return Response.json({success:true,result:[],result_info:{is_truncated:false}});
@@ -108,12 +208,22 @@ if [[ "$1" == d1 ]]; then
 fi
 `, { mode: 0o700 });
       const events = path.join(tmp, "events");
-      const invoke = flag => require("node:child_process").spawnSync("bash", ["scripts/d1-backup.sh", "shop"], {
+      const invoke = (flag, extra = {}) => require("node:child_process").spawnSync("bash", ["scripts/d1-backup.sh", "shop"], {
         encoding: "utf8", env: { ...env, PATH: tmp + ":" + process.env.PATH, WRANGLER: "wrangler", EVENTS: events,
-          PUBLIC_TEST: flag, NODE_OPTIONS: '--require="' + mock + '"' },
+          PUBLIC_TEST: flag, TMPDIR: tmp, ...extra, NODE_OPTIONS: '--require="' + mock + '"' },
       });
       assert.notEqual(invoke("yes").status, 0);
       assert.ok(!fs.readFileSync(events, "utf8").includes("d1 export"));
+      const typo = invoke("", { R2_BACKUP_BUCKETS: "Images_typo" });
+      assert.notEqual(typo.status, 0);
+      assert.match(fs.readFileSync(events, "utf8"), /r2 object put private\/shop\/daily/);
+      fs.writeFileSync(events, "");
+      const outage = invoke("", { DOWN: "yes" });
+      assert.notEqual(outage.status, 0);
+      assert.match(fs.readFileSync(events, "utf8"), /d1 export/);
+      assert.doesNotMatch(fs.readFileSync(events, "utf8"), /r2 object put/);
+      assert.ok(fs.existsSync(/SQL export kept at (.*) on this machine/.exec(outage.stderr)[1]));
+      fs.writeFileSync(events, "");
       const result = invoke("");
       assert.equal(result.status, 0, result.stderr);
       const log = fs.readFileSync(events, "utf8");

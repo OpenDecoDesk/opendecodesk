@@ -1,7 +1,8 @@
 // Incremental companion to d1-backup.sh. Only the final inventory marks a complete snapshot.
 // Restore to a new local directory. Remote object names are data, never local paths.
-import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { get } from "node:https";
+import { mkdir, writeFile, readFile, lstat, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -16,23 +17,56 @@ const objectPath = key => {
   return "objects/" + parts.map(encodeURIComponent).join("/");
 };
 
-export function storage(env, send = fetch) {
+// fetch automatically decodes Content-Encoding, even when the request asked for
+// identity. Read source objects as stored, so the inventory describes the exact bytes.
+export function rawObject(url, init, open = get) {
+  return new Promise((resolve, reject) => {
+    open(url, { headers: init.headers, signal: init.signal }, res => {
+      // A 304 or 204 cannot have a Response body.
+      const empty = [204, 205, 304].includes(res.statusCode);
+      if (empty) res.resume();
+      resolve(new Response(empty ? null : res, { status: res.statusCode, headers: res.headers }));
+    }).on("error", reject);
+  });
+}
+
+export function storage(env, send = fetch, sleep = pause) {
   const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, BACKUP_BUCKET: dest = "opendecodesk-db-backups" } = env;
   const bucket = b => /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(b);
   check(account && token && bucket(dest), "Set Cloudflare credentials and a valid private backup bucket");
   const root = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) + "/r2/buckets/";
-  async function request(b, path, body) {
+  async function request(b, path, body, binary = false) {
     const headers = { Authorization: "Bearer " + token, "Accept-Encoding": "identity" };
     if (body) headers["Content-Type"] = "application/octet-stream";
-    // Space out requests on a large first run. A retry reuses completed uploads.
-    if (send === fetch) await pause(300);
-    const r = await send(root + b + "/" + path, { method: body ? "PUT" : "GET", headers, body,
-      redirect: "error", signal: AbortSignal.timeout(120000) });
-    check(r.ok, "R2 request failed for " + b + " (HTTP " + r.status + ")");
-    return r;
+    const transport = binary && b !== dest && send === fetch ? rawObject : send;
+    // Only GETs and repeatable PUTs to the same archive key come through here.
+    for (let attempt = 0; ; attempt++) {
+      if (send === fetch) await sleep(300);
+      let delay = 1000 * 2 ** attempt;
+      let failure;
+      try {
+        const r = await transport(root + b + "/" + path, { method: body ? "PUT" : "GET", headers, body,
+          redirect: "error", signal: AbortSignal.timeout(120000) });
+        if (r.ok) return binary ? { headers: r.headers, data: Buffer.from(await r.arrayBuffer()) } : await r.json();
+        await r.body?.cancel();
+        failure = new Error("R2 request failed for " + b + " (HTTP " + r.status + ")");
+        if (![408, 429].includes(r.status) && r.status < 500) throw failure;
+        const after = r.headers.get("retry-after");
+        if (after) {
+          const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+          if (ms > delay) delay = ms;
+        }
+      } catch (e) {
+        if (!["TimeoutError", "AbortError", "TypeError"].includes(e.name) &&
+            !["ETIMEDOUT", "ECONNRESET", "EAI_AGAIN"].includes(e.code)) throw e;
+        failure = e;
+      }
+      if (attempt >= 3 || delay > 120000) throw failure;
+      await sleep(delay);
+    }
   }
   async function api(b, path, body) {
-    const data = await (await request(b, path, body)).json();
+    const data = await request(b, path, body);
     check(data.success === true, "R2 rejected a request for " + b);
     return data;
   }
@@ -42,22 +76,30 @@ export function storage(env, send = fetch) {
     const seen = new Set();
     for (;;) {
       const { result, result_info: info } = await api(b, "objects?" + params);
-      check(Array.isArray(result) && typeof info?.is_truncated === "boolean", "Incomplete R2 listing");
+      check(Array.isArray(result) && (info?.is_truncated == null || typeof info.is_truncated === "boolean"), "Incomplete R2 listing");
       yield* result;
-      if (!info.is_truncated) return;
+      if (info?.is_truncated === false) return;
+      if (info?.is_truncated == null && !info?.cursor) {
+        check(result.length < (info?.per_page || 1000), "Full R2 page without a continuation marker");
+        return;
+      }
       check(info.cursor && !seen.has(info.cursor), "Missing or repeated R2 cursor");
       seen.add(info.cursor);
       params.set("cursor", info.cursor);
     }
   }
+  async function destination() {
+    const managed = (await api(dest, "domains/managed")).result;
+    if (managed?.enabled === true) throw Object.assign(new Error("Disable r2.dev on the backup bucket"), { code: "PUBLIC_BUCKET" });
+    const custom = (await api(dest, "domains/custom")).result;
+    if (custom?.domains?.length) throw Object.assign(new Error("Remove custom domains from the backup bucket"), { code: "PUBLIC_BUCKET" });
+    check(managed?.enabled === false && Array.isArray(custom?.domains), "Cannot verify backup bucket privacy");
+  }
   async function preflight() {
+    await destination();
     const sources = env.R2_BACKUP_BUCKETS?.split(",").map(s => s.trim());
     check(sources?.every(bucket) && new Set(sources).size === sources.length && !sources.includes(dest),
       "Set R2_BACKUP_BUCKETS to distinct source buckets, excluding the backup bucket");
-    const managed = (await api(dest, "domains/managed")).result;
-    const custom = (await api(dest, "domains/custom")).result;
-    check(managed?.enabled === false && Array.isArray(custom?.domains) && !custom.domains.length,
-      "Backup bucket must have r2.dev disabled and no custom domains");
     return sources;
   }
   async function backup(db, stamp) {
@@ -72,14 +114,16 @@ export function storage(env, send = fetch) {
     let copied = 0;
     for (const source of sources) {
       for await (const o of list(source)) {
+        const label = JSON.stringify(source + "/" + o.key);
+        if (o.key.endsWith("/") && o.size === 0) continue; // dashboard folder marker
+        check(o.key.split("/").every(p => p && p !== "." && p !== ".."), "Unsupported object path " + label);
         const tag = cleanTag(o.etag);
-        check(tag && Number.isSafeInteger(o.size) && o.size >= 0 && o.size <= 300000000, "Missing version or unsupported file size");
+        check(tag && Number.isSafeInteger(o.size) && o.size >= 0 && o.size <= 300000000, "Missing version or unsupported file size (maximum 300 MB) for " + label);
         const version = hash(JSON.stringify([source, o.key, tag, o.size]));
         let digest = existing.get(version)?.digest;
         if (!digest || existing.get(version).size !== o.size) {
-          const r = await request(source, objectPath(o.key));
-          const data = Buffer.from(await r.arrayBuffer());
-          check(cleanTag(r.headers.get("etag")) === tag && data.length === o.size, "File changed during backup. Run again.");
+          const { headers, data } = await request(source, objectPath(o.key), undefined, true);
+          check(cleanTag(headers.get("etag")) === tag && data.length === o.size, "File changed during backup: " + label + ". Run again.");
           digest = hash(data);
           await api(dest, objectPath(objects + version + "/" + digest), data);
           copied++;
@@ -94,27 +138,56 @@ export function storage(env, send = fetch) {
   async function restore(inventory, dir) {
     const match = /^([a-zA-Z0-9_-]+)\/files\/snapshots\/(\d{4}-\d\d-\d\dT\d{6}Z)\.json\.gz$/.exec(inventory);
     check(match && dir, "Supply the snapshot key and a new recovery directory");
-    const raw = await (await request(dest, objectPath(inventory))).arrayBuffer();
+    const { data: raw } = await request(dest, objectPath(inventory), undefined, true);
     const saved = JSON.parse(gunzipSync(Buffer.from(raw)));
     check(saved.db === match[1] && saved.stamp === match[2] && Array.isArray(saved.entries), "Invalid file inventory");
-    await mkdir(dir, { mode: 0o700 });
-    for (const { version, digest, size } of saved.entries) {
-      check([version, digest].every(s => /^[a-f0-9]{64}$/.test(s)), "Invalid object reference");
-      const key = saved.db + "/files/objects/" + version + "/" + digest;
-      const data = Buffer.from(await (await request(dest, objectPath(key))).arrayBuffer());
-      check(data.length === size && hash(data) === digest, "Backup file failed verification");
-      await writeFile(join(dir, version), data, { flag: "wx", mode: 0o600 });
+    // A partial recovery belongs to one exact inventory, even if its key is later reused.
+    const marker = join(dir, ".recovering");
+    const completed = join(dir, "inventory.json");
+    const identity = hash(raw);
+    const stat = file => lstat(file).catch(e => { if (e.code !== "ENOENT") throw e; });
+    const folder = await stat(dir);
+    if (folder) {
+      check(folder.isDirectory() && !(await stat(completed)) && (await stat(marker))?.isFile() &&
+        await readFile(marker, "utf8") === identity, "EEXIST: choose a new directory or the matching partial recovery");
+    } else {
+      await mkdir(dir, { mode: 0o700 });
+      await writeFile(marker, identity, { flag: "wx", mode: 0o600 });
     }
-    await writeFile(join(dir, "inventory.json"), JSON.stringify(saved, null, 2), { flag: "wx", mode: 0o600 });
+    for (const { version, digest, size } of saved.entries) {
+      check([version, digest].every(s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s)), "Invalid object reference");
+      const key = saved.db + "/files/objects/" + version + "/" + digest;
+      const file = join(dir, version);
+      const prior = await stat(file);
+      if (prior) {
+        check(prior.isFile(), "Unexpected path in recovery directory");
+        if (prior.size === size && hash(await readFile(file)) === digest) continue;
+      }
+      const { data } = await request(dest, objectPath(key), undefined, true);
+      check(data.length === size && hash(data) === digest, "Backup file failed verification");
+      if (prior) await unlink(file);
+      await writeFile(file, data, { flag: "wx", mode: 0o600 });
+    }
+    const temp = join(dir, ".inventory-" + randomUUID());
+    await writeFile(temp, JSON.stringify(saved, null, 2), { flag: "wx", mode: 0o600 });
+    await rename(temp, completed);
+    await unlink(marker);
     return { verified: saved.entries.length };
   }
-  return { preflight, backup, restore };
+  return { destination, preflight, backup, restore };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, a, b] = process.argv.slice(2);
   const client = storage(process.env);
-  if (command === "check") await client.preflight();
+  if (command === "destination") {
+    try { await client.destination(); }
+    catch (e) { console.error(e.message); process.exitCode = e.code === "PUBLIC_BUCKET" ? 2 : 1; }
+  }
+  else if (command === "check") {
+    await client.preflight();
+    console.log("Both domain checks passed and the source bucket names are valid.");
+  }
   else if (command === "backup") console.log(await client.backup(a, b));
   else if (command === "restore") console.log(await client.restore(a, b));
   else throw new Error("Expected check, backup or restore");

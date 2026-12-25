@@ -14506,6 +14506,9 @@ function selfUpdateRunHtml_(run){
     const extra = key === "copy" && run.files ? ` (${run.copied} of ${run.files})` : key === "export" && run.backup ? ` — <code>${escapeHtml(run.backup.bucket + "/" + run.backup.key)}</code>` : "";
     return `<li data-phase="${key}"><span style="display:inline-block;width:1.2em;">${mark}</span>${escapeHtml(label)}${extra}</li>`;
   }).join("");
+  const waitMessage = run.waitUntil && (run.cloudflareWait
+    ? "Cloudflare couldn't verify the database just now. Your progress is saved. The site will retry the check shortly."
+    : `GitHub is limiting how many requests this site may make, until about ${escapeHtml(adminTime_(run.waitUntil, { hour: "numeric", minute: "2-digit" }))}. Nothing is wrong with the token, and nothing done so far is lost.`);
   let tail = "";
   if (run.phase === "conflicts") tail = `<div class="admin-note" style="margin-top:8px;color:#92400e;">You (or someone) changed ${run.conflictCount} file${run.conflictCount === 1 ? "" : "s"} in your copy that version ${escapeHtml(run.target)} changes too:
       <ul style="margin:4px 0 4px 18px;">${run.conflicts.map(p => `<li><code>${escapeHtml(p)}</code></li>`).join("")}${run.conflictCount > run.conflicts.length ? "<li>…</li>" : ""}</ul>
@@ -14517,7 +14520,7 @@ function selfUpdateRunHtml_(run){
       <div style="margin-top:6px;"><button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Stop waiting</button> <span class="admin-note">The commit stays in your copy; you can start another update.</span></div>`;
   else if (run.next) tail = run.cancelRequested
     ? `<div class="admin-note" style="margin-top:8px;">Cancelling: the step under way finishes first. Nothing in your copy changes.</div>`
-    : `${run.waitUntil ? `<div class="admin-note" id="suWaiting" style="margin-top:8px;">GitHub is limiting how many requests this site may make, until about ${escapeHtml(adminTime_(run.waitUntil, { hour: "numeric", minute: "2-digit" }))}. Nothing is wrong with the token, and nothing done so far is lost. ${_selfUpdateDriving ? "The update goes on by itself then, while this page is open." : "Press Keep going, and it goes on then."}</div>` : ""}<div style="margin-top:8px;">${_selfUpdateDriving ? "" : `<button type="button" class="admin-btn" id="suKeepGoing">Keep going</button> `}<button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div>
+    : `${run.waitUntil ? `<div class="admin-note" id="suWaiting" style="margin-top:8px;">${waitMessage} ${_selfUpdateDriving ? "The update goes on by itself then, while this page is open." : "Press Keep going, and it goes on then."}</div>` : ""}<div style="margin-top:8px;">${_selfUpdateDriving ? "" : `<button type="button" class="admin-btn" id="suKeepGoing">Keep going</button> `}<button type="button" class="admin-btn admin-btn-secondary" id="suCancel">Cancel the update</button></div>
       ${_selfUpdateDriving ? "" : `<div class="admin-note" id="suRestored" style="margin-top:6px;">Just put the database back to how it was before an update? Then cancel: going on would install that update again.</div>`}`;
   else if (run.phase === "closed") tail = `<div class="admin-note" style="margin-top:8px;">Stopped waiting. Version ${escapeHtml(run.target)} was committed to your copy${run.commit ? ` (<a href="${escapeHtml(run.commit.url)}" target="_blank" rel="noopener noreferrer">the commit</a>)` : ""}; Cloudflare → Workers &amp; Pages → your Worker → Deployments shows whether it was deployed.</div>`;
   else if (run.phase === "done") tail = `<div class="admin-note" style="margin-top:8px;color:#166534;"><strong>The site now runs ${escapeHtml(run.target)}.</strong> Reload the page to use it.</div>`;
@@ -14613,7 +14616,7 @@ async function selfUpdateDrive_(s, opts = {}){
     let run = s.run;
     if (run && run.waitUntil) selfUpdateDraw_(s);   // Keep going was pressed: it now says it goes on by itself
     for (let i = 0; run && run.next && i < 400 && document.getElementById("selfUpdateBox"); i++) {
-      // GitHub asked for a wait: ask the site (its clock counts) until it is over, or the update was cancelled meanwhile.
+      // During a retry delay, ask the site (its clock counts) until it is over, or the update was cancelled meanwhile.
       while (run && run.waitUntil && document.getElementById("selfUpdateBox")) {
         await wait(poll);
         const w = await selfUpdatePost_({ action: "getSelfUpdate" });

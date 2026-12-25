@@ -529,6 +529,12 @@ closed, or a step stopped answering, **Keep going** carries on from where it got
 After that the update has stopped, and you start it again. While Cloudflare builds the commit, **Stop
 waiting** closes the update (the commit stays) so another can be started.
 
+**If Cloudflare is temporarily unavailable.** The site saves progress and retries the database
+check up to three times, normally after 15, 30 and 60 seconds. If Cloudflare asks for a longer
+wait, the site waits up to five minutes per retry. For a longer delay or a continuing outage,
+the update stops and you can try again later. Keep the page open or press **Keep going** when
+you return. A missing or mismatched database binding stops the update immediately.
+
 **When GitHub asks for a wait.** GitHub limits how many requests an account may make in an hour, and how
 many close together. An update that meets a limit isn't ended, and nothing is wrong with the token: the page
 says until when it waits (at most about an hour) and goes on by itself then, from where it was, while the

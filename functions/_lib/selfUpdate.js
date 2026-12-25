@@ -172,7 +172,7 @@ async function suCf_(f, token, method, path, body, raw) {
     body: raw ? raw.body : (body ? JSON.stringify(body) : undefined),
   });
   const data = await res.json().catch(() => ({}));
-  return { status: res.status, ok: res.ok && data.success !== false, data };
+  return { status: res.status, ok: res.ok && data.success !== false, data, headers: res.headers };
 }
 const suCfWhy_ = (r) => ((r.data && r.data.errors) || []).map(e => e && e.message).filter(Boolean).join("; ").slice(0, 200) || ("HTTP " + r.status);
 const SU_D1_KEY_ = " The Cloudflare key saved on this site needs D1 permission: make the key again in Get started → Cloudflare (its button asks for Account → D1 → Edit too), then try again.";
@@ -239,7 +239,8 @@ export function runView(run, version = WEB_VERSION, now = Date.now()) {
     conflicts: Array.isArray(run.conflicts) ? run.conflicts.slice(0, 50) : [], conflictCount: Array.isArray(run.conflicts) ? run.conflicts.length : 0,
     replace: run.replace === true, commit: run.commit || null, error: run.error || null, code: run.code || null,
     next: ["backup", "export", "plan", "copy", "commit"].includes(run.phase),
-    // GitHub asked for a wait: when it ends. The step it was at is then taken again, and what is copied stays copied.
+    // Retry the same step when the wait ends. What is copied stays copied.
+    cloudflareWait: !!run.cfRetries && suWaiting_(run, now),
     waitUntil: suWaiting_(run, now) ? run.waitUntil : null,
     // Cancel was pressed while a step was running: the run stops as cancelled when that step ends.
     cancelRequested: run.cancelRequested === true,
@@ -430,6 +431,7 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   const cfg = cloudflareCfg(env, req.hostname);
   const token = String(env[SELF_UPDATE_TOKEN_SECRET] || "").trim();
   let next = Object.assign({}, claimed);
+  delete next.cfRetries; // only consecutive failures of the read-only database check count
   try {
     if (!cfg) throw suErr_("The site's Cloudflare key is gone. Connect Cloudflare again (Get started → Cloudflare).", "needs_cloudflare");
     if (!token) throw suErr_("The GitHub token is gone from the site. Connect the copy again.", "no_copy");
@@ -453,7 +455,12 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
     else if (run.phase === "commit") next = await suStepCommit_(f, token, next);
   } catch (err) {
     const e = err && err.code === "github_limit" && now() - Date.parse(run.startedAt || "") > LIMITED_RUN_MS ? suHeldUp_() : err;
-    if (e && e.code === "github_limit") next.waitUntil = new Date(now() + e.waitMs).toISOString();   // the same step again, then
+    const retries = run.cfRetries || 0;
+    if (e?.code === "cloudflare_unavailable" && retries < 3 && !(e.waitMs > 300000)) {
+      next.cfRetries = retries + 1;
+      next.waitUntil = new Date(now() + Math.max(15000 * 2 ** retries, e.waitMs || 0)).toISOString();
+    }
+    else if (e && e.code === "github_limit") next.waitUntil = new Date(now() + e.waitMs).toISOString();   // the same step again, then
     else {
       if (!e || !e.userFacing) console.error("One-click update: step " + run.phase + " failed:", e && (e.message || e.name));
       next.phase = "failed";
@@ -500,11 +507,28 @@ async function suCheckNotAhead_(f, token, run) {
 const suHeldUp_ = () => suErr_("GitHub has been limiting how many requests this site may make for hours, so the update has stopped. Nothing in your copy has changed. Start it again later.", "github_limit_long");
 const suBackupFresh_ = (run, now) => now - Date.parse((run.backup && run.backup.at) || 0) < BACKUP_FRESH_MS;
 
+// Retry only the two read-only checks. A timeout on an export or push could mean it already started.
+async function suVerificationRequest_(f, cfg, method, path, body) {
+  const unavailable = suErr_("Cloudflare couldn't verify this site's database in time. Your GitHub copy hasn't changed. Try the update again later.", "cloudflare_unavailable");
+  let r;
+  try { r = await suCf_(f, cfg.token, method, path, body); }
+  catch (e) {
+    if (e?.code === "timeout" || e?.name === "TimeoutError" || e?.name === "AbortError" || e instanceof TypeError) throw unavailable;
+    throw e;
+  }
+  if (r.status === 408 || r.status === 429 || r.status >= 500) {
+    const after = r.headers?.get?.("retry-after");
+    if (after) unavailable.waitMs = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+    throw unavailable;
+  }
+  return r;
+}
+
 // A Worker name can itself be misconfigured. Check that its DB binding sees the
 // run we just claimed through env.DB before using the Cloudflare API for backups.
 async function suDatabase_(f, cfg, run) {
   const account = `/accounts/${cfg.accountId}`;
-  const settings = await suCf_(f, cfg.token, "GET", `${account}/workers/scripts/${encodeURIComponent(cfg.service)}/settings`);
+  const settings = await suVerificationRequest_(f, cfg, "GET", `${account}/workers/scripts/${encodeURIComponent(cfg.service)}/settings`);
   if (!settings.ok) throw suErr_("Cloudflare couldn't read this Worker's settings. Check the Worker name and API token in Get started → Cloudflare.", "worker_settings");
   const bindings = settings.data.result?.bindings;
   const matches = Array.isArray(bindings) ? bindings.filter(b => b?.name === "DB") : [];
@@ -513,7 +537,7 @@ async function suDatabase_(f, cfg, run) {
     throw suErr_("This Worker needs a D1 database bound as DB. Check its bindings in Cloudflare before updating.", "no_database");
   const mismatch = () => suErr_("The Worker's DB binding doesn't match this update. Check the Worker and database in Cloudflare, then start a new update.", "database_mismatch");
   if (run.phase !== "backup" && run.dbId !== dbId) throw mismatch();
-  const check = await suCf_(f, cfg.token, "POST", `${account}/d1/database/${dbId}/query`, {
+  const check = await suVerificationRequest_(f, cfg, "POST", `${account}/d1/database/${dbId}/query`, {
     sql: "SELECT 1 AS matched FROM global_settings WHERE key = ? AND json_extract(value, '$.id') = ?",
     params: [SELF_UPDATE_RUN_KEY, run.id],
   });

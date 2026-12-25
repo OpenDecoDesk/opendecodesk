@@ -174,7 +174,12 @@ const answer = (status, message, headers = {}) => new Response(JSON.stringify({ 
   };
   const until = "2030-01-01T02:05:00.000Z";   // 3:05 PM at the business
   const at = (phase, extra = {}) => ({ blocker: "", copy: { repo: COPY, branch: "main", last4: "ab12" }, tokenSet: true, available: NEW, bucket: "b", tokenLink: "https://github.com/x", run: { id: "r1", from: OLD, target: NEW, phase, next: ["backup", "copy", "commit"].includes(phase), files: 40, copied: 16, conflicts: [], conflictCount: 0, waitUntil: null, ...extra } });
-  let P = page(() => at("copy")); P.draw(at("copy", { waitUntil: until }));
+  let P = page(() => at("commit"));
+  P.draw(at("commit", { waitUntil: until, cloudflareWait: true }));
+  ok("a temporary database check failure names Cloudflare without blaming GitHub or the token",
+    /Cloudflare couldn't verify/.test(P.text()) && /progress is saved/.test(P.text()) &&
+    !/GitHub is limiting|wrong with the token/.test(P.text()) && P.doc.getElementById("suKeepGoing"));
+  P = page(() => at("copy")); P.draw(at("copy", { waitUntil: until }));
   ok("a run that waits, found when the page opens: until when, that nothing is lost, Keep going and Cancel", /GitHub is limiting/.test(P.text()) && /until about 3:05/.test(P.text()) && /nothing done so far is lost/.test(P.text()) && /Press Keep going/.test(P.text()) && P.doc.getElementById("suKeepGoing") && P.doc.getElementById("suCancel") && !/undefined|Invalid Date/.test(P.text()));
   let k = 0;
   P = page((a) => (a === "getSelfUpdate" ? (++k === 1 ? at("copy", { waitUntil: until }) : k === 2 ? null : at("copy")) : P.sent.filter((x) => x === "stepSelfUpdate").length === 1 ? at("copy", { waitUntil: until }) : at("failed", { error: "end" })));

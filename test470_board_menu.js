@@ -234,7 +234,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   await add("RUN1", "acme"); ready("RUN1");                                 // Ready to run: Open in Run order
   await add("MADE1", "acme"); ready("MADE1"); set("MADE1", "manufacturedAt = ?", [STEP]);
   await add("SHIP1", "acme", { placedAt: LATE }); ready("SHIP1"); set("SHIP1", "manufacturedAt = ?, qaPackedAt = ?", [STEP, STEP]);
-  await add("CAN1", "acme"); set("CAN1", "paid = 1, digitizingCompleteAt = ?", [STEP]);   // paid, one line cancelled: Record a refund
+  await add("CAN1", "acme"); await (await import("./functions/_lib/db.js")).addOrderPayment(d1, "CAN1", d1.q("SELECT SUM(lineTotalCents) AS c FROM order_items WHERE orderId = 'CAN1'")[0].c / 100, "Cash", "", { method: "cash", receivedAt: STEP }); set("CAN1", "paid = 1, digitizingCompleteAt = ?", [STEP]);   // paid, one line cancelled: Record a refund
   d1._raw.run("UPDATE order_items SET cancelDate = ?, cancelReason = 'Changed mind' WHERE orderId = 'CAN1' AND productId = 'tee'", [STEP]);
   await add("REC1", "rec");                                                 // a shop with both turned off
   await add("LOC1", "loc");                                                 // pay on delivery for local sales only

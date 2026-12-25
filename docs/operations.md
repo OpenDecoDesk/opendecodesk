@@ -490,14 +490,13 @@ page carries on from where it got to if you come back to it:
    A copy made with the Deploy button, and one only ever updated with Update now, never stops here.
 1. **Backup.** It makes the R2 bucket `opendecodesk-db-backups` if it isn't there, asks D1 for a Time
    Travel restore point, and has D1 export the whole database as SQL into that bucket, named
-   `opendecodesk-db-<time>-before-<version>.sql`. If **R2 isn't switched on** for your Cloudflare account,
+   `opendecodesk-db-<database-id>-<time>-before-<version>.sql`. If **R2 isn't switched on** for your Cloudflare account,
    it stops here and changes nothing. To switch it on, open **R2** in Cloudflare's menu and switch it
    on (it asks for a payment method; a shop's backups fit in the free allowance), then press Update
    now again. While the export runs (seconds for most shops), D1 answers other requests a little later.
-   The database is found by its name, **`opendecodesk-db`**, the name the Deploy button gives it. An
-   account with a second install, or a database you renamed or restored under another name, would have
-   the wrong one (or none) backed up: update such a site by hand, and back it up yourself first
-   (`npx wrangler d1 export <your database's name> --remote --output backup.sql`).
+   The updater reads the Worker's D1 binding called `DB` and checks that the database contains
+   this update's ID. If it can't confirm the match, it stops. Check the Worker name and the
+   `DB` binding in Cloudflare before starting a new update.
 2. **Plan.** It compares three lists of files: the release this site runs, the new release, and your
    copy. Only files the release changed are touched. It always leaves alone:
    - `wrangler.toml`, which holds your site's own settings;
@@ -540,10 +539,11 @@ once. If the limits go on for hours more, the update ends and says so, with noth
 again later.
 
 **Going back.** Under **If you need to go back**, the page shows the backup's name and the restore
-command:
+command. In your site's project folder, verify that the `DB` binding in `wrangler.toml`
+has the database ID shown on the page before running the command.
 
 ```bash
-npx wrangler d1 time-travel restore opendecodesk-db --bookmark=<bookmark>
+npx wrangler d1 time-travel restore DB --bookmark=<bookmark>
 ```
 
 Restoring also undoes everything saved after it, so use it only when the new version can't run on the

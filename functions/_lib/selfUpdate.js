@@ -234,7 +234,7 @@ export function runView(run, version = WEB_VERSION, now = Date.now()) {
   const live = run.phase === "deploying" && compareWebVersions(version, run.target) >= 0;
   return {
     id: run.id, from: run.from, target: run.target, phase: live ? "done" : run.phase, startedAt: run.startedAt || null, updatedAt: run.updatedAt || null,
-    bookmark: run.bookmark || null, backup: run.backup || null,
+    dbId: run.dbId || null, bookmark: run.bookmark || null, backup: run.backup || null,
     files: changes.length, copied: changes.filter(c => c.sha === null || c.done).length,
     conflicts: Array.isArray(run.conflicts) ? run.conflicts.slice(0, 50) : [], conflictCount: Array.isArray(run.conflicts) ? run.conflicts.length : 0,
     replace: run.replace === true, commit: run.commit || null, error: run.error || null, code: run.code || null,
@@ -433,6 +433,8 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
   try {
     if (!cfg) throw suErr_("The site's Cloudflare key is gone. Connect Cloudflare again (Get started → Cloudflare).", "needs_cloudflare");
     if (!token) throw suErr_("The GitHub token is gone from the site. Connect the copy again.", "no_copy");
+    // A paused update can resume after a binding change or an upgrade from the name-based updater.
+    if (run.phase === "export" || run.phase === "commit") await suDatabase_(f, cfg, run);
     if (run.phase === "backup") {
       // Before anything is done: a copy that already runs code newer than the release would lose it (checked once).
       if (!next.aheadChecked) { await suCheckNotAhead_(f, token, next); next.aheadChecked = true; }
@@ -498,18 +500,37 @@ async function suCheckNotAhead_(f, token, run) {
 const suHeldUp_ = () => suErr_("GitHub has been limiting how many requests this site may make for hours, so the update has stopped. Nothing in your copy has changed. Start it again later.", "github_limit_long");
 const suBackupFresh_ = (run, now) => now - Date.parse((run.backup && run.backup.at) || 0) < BACKUP_FRESH_MS;
 
-// 1. The bucket (R2 switched on), the database's id and a Time Travel restore point.
+// A Worker name can itself be misconfigured. Check that its DB binding sees the
+// run we just claimed through env.DB before using the Cloudflare API for backups.
+async function suDatabase_(f, cfg, run) {
+  const account = `/accounts/${cfg.accountId}`;
+  const settings = await suCf_(f, cfg.token, "GET", `${account}/workers/scripts/${encodeURIComponent(cfg.service)}/settings`);
+  if (!settings.ok) throw suErr_("Cloudflare couldn't read this Worker's settings. Check the Worker name and API token in Get started → Cloudflare.", "worker_settings");
+  const bindings = settings.data.result?.bindings;
+  const matches = Array.isArray(bindings) ? bindings.filter(b => b?.name === "DB") : [];
+  const dbId = matches.length === 1 && matches[0].type === "d1" && matches[0].id;
+  if (typeof dbId !== "string" || !/^[a-z0-9-]+$/i.test(dbId))
+    throw suErr_("This Worker needs a D1 database bound as DB. Check its bindings in Cloudflare before updating.", "no_database");
+  const mismatch = () => suErr_("The Worker's DB binding doesn't match this update. Check the Worker and database in Cloudflare, then start a new update.", "database_mismatch");
+  if (run.phase !== "backup" && run.dbId !== dbId) throw mismatch();
+  const check = await suCf_(f, cfg.token, "POST", `${account}/d1/database/${dbId}/query`, {
+    sql: "SELECT 1 AS matched FROM global_settings WHERE key = ? AND json_extract(value, '$.id') = ?",
+    params: [SELF_UPDATE_RUN_KEY, run.id],
+  });
+  if (!check.ok) throw suCfRefusedD1_(check, "verify this site's database");
+  const result = check.data.result?.[0];
+  if (!result?.success || result.results?.[0]?.matched !== 1) throw mismatch();
+  return dbId;
+}
+
+// 1. The database, the bucket (R2 switched on) and a Time Travel restore point.
 async function suStepBackup_(f, cfg, run, opts) {
+  const dbId = await suDatabase_(f, cfg, run);
   try { await ensureR2Buckets(cfg, { only: { BACKUPS: BACKUP_BUCKET }, fetch: opts.fetch, timeoutMs: opts.timeoutMs }); }
   catch (e) {
     if (e && e.code === "r2_off") throw suErr_("The backup is saved on R2 (Cloudflare's file storage), and R2 isn't switched on for this Cloudflare account yet. In Cloudflare, open R2 in the menu and switch it on (it asks for a payment method; small backups stay within the free allowance), then press Update now again. Nothing has changed yet.", "r2_off");
     throw e;
   }
-  const db = await suCf_(f, cfg.token, "GET", `/accounts/${cfg.accountId}/d1/database?name=${encodeURIComponent(DATABASE_NAME)}`);
-  if (!db.ok) throw suCfRefusedD1_(db, "list the databases");
-  const found = (Array.isArray(db.data.result) ? db.data.result : []).find(d => d && d.name === DATABASE_NAME);
-  const dbId = found && String(found.uuid || found.id || "");
-  if (!dbId) throw suErr_(`The database ${DATABASE_NAME} wasn't found on this Cloudflare account. Update by hand this time.`, "no_database");
   const bm = await suCf_(f, cfg.token, "GET", `/accounts/${cfg.accountId}/d1/database/${dbId}/time_travel/bookmark`);
   const bookmark = bm.ok && bm.data.result ? String(bm.data.result.bookmark || "") : "";
   if (!bookmark) throw suCfRefusedD1_(bm, "give a restore point");
@@ -534,7 +555,7 @@ async function suStepExport_(f, cfg, run, opts, now) {
       const file = await big(url, { method: "GET" });
       if (!file.ok || !file.body) throw suErr_("The database export couldn't be downloaded (HTTP " + file.status + "). Try again.", "export_failed");
       const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-      const key = `${DATABASE_NAME}-${stamp}-before-${run.target}.sql`;
+      const key = `${DATABASE_NAME}-${run.dbId}-${stamp}-before-${run.target}.sql`;
       const len = Number(file.headers && file.headers.get ? file.headers.get("content-length") : NaN);
       let body;
       if (Number.isFinite(len) && len > 0 && typeof FixedLengthStream === "function") {   // Workers: stream it, whatever its size

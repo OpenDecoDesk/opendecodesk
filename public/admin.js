@@ -35477,12 +35477,13 @@ function showEditOrderModal(order, products, ctx){
       if(!showMoney_) return;
       const d = editDiff_(), key = d.updates.length || d.additions.length ? JSON.stringify([d.removals.map(r => r.itemId), d.updates, d.additions]) : "";
       if(key === asked.key) return;
-      asked.key = key; asked.wait = null;
+      asked.key = key; asked.wait = null; asked.answered = false; asked.told = false;
       if(!key) return;
       const wait = asked.wait = (async () => {
         try{
           const r = await adminApi_({ action: "priceOrderEdit", org: order.orgId, orderId: order.orderId, removals: d.removals.map(x => ({ itemId: x.itemId })), updates: d.updates, additions: d.additions });
           if(asked.key !== key) return;
+          asked.answered = true;
           d.updateRows.concat(d.additionRows).forEach((row, i) => { row._priced = { key, total: Number(r.lineTotals[i]) || 0 }; });
           updateSummary(overlay);
         }catch(e){ /* the figures stay as worked out here; what is wrong with a line is said when it is saved */ }
@@ -35669,9 +35670,11 @@ function showEditOrderModal(order, products, ctx){
     // so it's never lost if Save is clicked without tabbing out first.
     tbody.addEventListener("input", (e) => {
       const el = e.target;
-      if(el.dataset.field !== "persName") return;
       const row = state.rows[Number(el.dataset.rowidx)];
-      if(row) row.persName = el.value;
+      if(!row) return;
+      if(el.dataset.field === "persName") row.persName = el.value;
+      // A refund counts as typed from the first key, so a price that arrives meanwhile leaves it alone.
+      if(el.dataset.field === "_refundAmount"){ row._refundAmount = el.value; row._refundTyped = true; }
     });
 
     tbody.addEventListener("click", (e) => {
@@ -35794,9 +35797,17 @@ function showEditOrderModal(order, products, ctx){
         const figures = () => JSON.stringify([state.rows.map(r => r._removed && !r._refundTyped ? r._refundAmount : ""), requestPayment ? Math.round(calcNewTotal() * 100) : 0]);
         const was = figures(), btns = ["#editOrderSave", "#editOrderPay"].map(q => overlay.querySelector(q)).filter(Boolean);
         btns.forEach(b => { b.disabled = true; });
+        // Escape, ✕ or another change meanwhile is a second thought: this Save is dropped, whatever is then answered to
+        // "Discard changes?".
+        let dropped = false;
+        const drop = (e) => { if(e.type === "keydown" ? e.key === "Escape" : e.type !== "click" || e.target.closest("button:not(#editOrderSave):not(#editOrderPay)")) dropped = true; };
+        const heard = ["keydown", "click", "input", "change"];
+        heard.forEach(t => document.addEventListener(t, drop, true));
         await Promise.race([asked.wait, new Promise(next => setTimeout(next, 5000))]);
+        heard.forEach(t => document.removeEventListener(t, drop, true));
         btns.forEach(b => { b.disabled = false; });
         if(!overlay.isConnected) return;
+        if(dropped){ errEl.textContent = "Nothing was saved yet. Press the button again when you're ready."; errEl.style.display = ""; return; }
         if(figures() !== was){
           errEl.textContent = "The prices were just worked out, and what you see changed. Check it, then press the button again.";
           errEl.style.display = "";
@@ -35804,6 +35815,13 @@ function showEditOrderModal(order, products, ctx){
         }
       }
       const { removals, updates, additions } = editDiff_();
+      // No answer about the prices: a refund worked out here, or a payment asked for, is only as good as this window's guess.
+      if(asked.key && !asked.answered && !asked.told && showMoney_ && (requestPayment || state.rows.some(r => r._removed && !r._refundTyped && Number(r._refundAmount) > 0))){
+        asked.told = true;
+        errEl.textContent = "The prices of the changed items couldn't be checked, so the amounts here may be off. Check them, then press the button again to go ahead.";
+        errEl.style.display = "";
+        return;
+      }
 
       // The typed message goes out with the payment request (#91); blank means the standard note.
       const bodyEl = overlay.querySelector("#editOrderEmailBody");

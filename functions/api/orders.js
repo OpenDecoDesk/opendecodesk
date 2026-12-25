@@ -6728,8 +6728,9 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // Whether this very save went through before (its answer was lost) is always asked, whatever the order looks like now:
     // someone may have put it back since.
-    const save = await saveOf_({ removals, updates, additions });
-    const [locked, own, order] = await Promise.all([periodGuard(body), findSave(env.DB, save && save.id, { orderId }), getOrderById(env.DB, orderId)]);
+    // (Asking for prices saves nothing, so it is never such a save, and never finishes one.)
+    const save = pricesOnly ? null : await saveOf_({ removals, updates, additions });
+    const [locked, own, order] = await Promise.all([periodGuard(body), save ? findSave(env.DB, save.id, { orderId }) : null, getOrderById(env.DB, orderId)]);
     if (locked) return locked;
     if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     const orgId = order.orgId;
@@ -6773,7 +6774,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return ownSave_(working ? await waitForSave_(own, 3) : own, working);
     }
     {
-      const clash = clashOf_("order", body.seen ? await orderChangedSince(env.DB, order, body.seen, ["items"], {}, { save, saved: null }) : null);
+      const clash = clashOf_("order", body.seen && !pricesOnly ? await orderChangedSince(env.DB, order, body.seen, ["items"], {}, { save, saved: null }) : null);
       if (clash) {   // what changed may be this very save, sent twice, that went in between the two reads above
         const twin = await findSave(env.DB, save && save.id, { orderId });
         return twin ? ownSave_(await waitForSave_(twin, 3), true) : clash.reply;

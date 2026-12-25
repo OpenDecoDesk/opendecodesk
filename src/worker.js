@@ -160,7 +160,7 @@ export async function handleRequest(request, env, ctx) {
   const handler = handlerFor(mod, request.method);
   if (!handler) return text("Method not allowed", 405);
   // One view of the database for the whole request: the settings are read once and reads asked for together are one query,
-  // because D1 allows 50 queries a request on the Free plan. A few are kept back for what is written after the answer.
+  // to conserve our 50-call budget on Free. A few are kept back for what is written after the answer.
   // The desktop version has no such limit and uses its database as it is.
   if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { max: workersQueryLimit(env) - 5 }) };
   env = await withSigningSecret(env);

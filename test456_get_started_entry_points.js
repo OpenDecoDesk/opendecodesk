@@ -373,7 +373,7 @@ const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'
   w.location.hash = "#getstarted";
   await w.eval("adminRoute()");
   await until(() => q("#gsRoot"));
-  ok("…opened again once it can load: the questions, \"Set up OpenDecoDesk for your shop\"", !!q("#gsRoot") && typeof w.renderGetStarted === "function" && /Set up OpenDecoDesk for your shop/.test(q("#app").textContent));
+  ok("…opened again once it can load: the questions, \"Setup questions\"", !!q("#gsRoot") && typeof w.renderGetStarted === "function" && /Setup questions/.test(q("#app").textContent));
   const scripts = () => [...d.querySelectorAll("script[src]")].map(s => new URL(s.src).pathname).filter(p => /getstarted/.test(p));
   ok("…each script is in the page once (the failed one was taken out)", scripts().filter(p => p === "/admin-getstarted.js").length === 1 && scripts().filter(p => p === "/admin-getstarted-model.js").length === 1);
   const real = w.renderGetStarted, calls = [];

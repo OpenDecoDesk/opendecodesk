@@ -26,7 +26,7 @@ const SECURITY_ALERT_THRESHOLD = 5;
 const DIGEST_REQUEST_BUDGET = 40;
 const DIGEST_EMAIL_RESERVE = 2;
 // Database queries kept back for the roll-up itself while the checks before it run, and while recurring expenses are
-// recorded: a run may make 50 on the Free plan (db.js runDatabase; test564 counts them).
+// recorded: we budget 50 per run on Free (db.js runDatabase; test564 counts them).
 const DIGEST_QUERY_RESERVE = 34;
 const DIGEST_REPORT_QUERIES = 31;
 // Blanks on their way have this share of a run's lookups, taken first, and leave these queries for the deliveries.

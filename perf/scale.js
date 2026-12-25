@@ -6,6 +6,7 @@
 //   npm run perf                                  the full ladder (about 20–40 minutes)
 //   npm run perf -- --max 5000 --runs 2           a quick smoke run
 //   npm run perf -- --tiers 1000,10000 --only open-orders,orders-30d
+//   npm run perf -- --no-design-verification      time Orders without approval requests
 //   npm run perf -- --keep-data                   keep the database (for npm run perf:profile)
 //   npm run perf -- --data-root <folder>          where the databases go (default ~/Library/Caches/opendecodesk-perf
 //                                                 on a Mac, else the temp folder; never a synced folder)
@@ -31,11 +32,12 @@ const ROOT = path.join(__dirname, "..");
 const DAY = 86400000;
 
 function parseArgs(argv) {
-  const a = { dataRoot: null, max: 250000, tiers: null, runs: 5, only: null, keepData: false, compare: null, perDay: 25, timeoutS: 120, slowSkipS: 60 };
+  const a = { designVerification: true, dataRoot: null, max: 250000, tiers: null, runs: 5, only: null, keepData: false, compare: null, perDay: 25, timeoutS: 120, slowSkipS: 60 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = argv[i + 1];
     if (k === "--max") { a.max = Number(v); i++; }
     else if (k === "--tiers") { a.tiers = v.split(",").map(Number); i++; }
+    else if (k === "--no-design-verification") a.designVerification = false;
     else if (k === "--runs") { a.runs = Number(v); i++; }
     else if (k === "--only") { a.only = v.split(","); i++; }
     else if (k === "--keep-data") a.keepData = true;
@@ -48,6 +50,7 @@ function parseArgs(argv) {
   }
   a.tiers = (a.tiers || [1000, 5000, 25000, 100000, 250000, 500000, 1000000]).filter(t => t <= a.max).sort((x, y) => x - y);
   if (!a.tiers.length) throw new Error("No steps at or under --max " + a.max);
+  if (!Number.isSafeInteger(a.runs) || a.runs < 1) throw new Error("--runs must be a positive integer");
   return a;
 }
 
@@ -98,12 +101,17 @@ async function main() {
   const dataDir = path.join(args.dataRoot || (process.platform === "darwin" ? path.join(os.homedir(), "Library", "Caches", "opendecodesk-perf") : path.join(os.tmpdir(), "opendecodesk-perf")), run);
   const outDir = path.join(ROOT, "perf", "results", run);
   fs.mkdirSync(outDir, { recursive: true });
-  const ops = [...READS, ...WRITES].filter(o => !args.only || args.only.includes(o.name));
+  const ops = [...READS, ...WRITES]
+    .filter(o => args.designVerification || o.name !== "design-verifications")
+    .filter(o => !args.only || args.only.includes(o.name));
+  for (const name of args.only || []) {
+    if (!ops.some(op => op.name === name)) throw new Error("Unknown or disabled operation " + name);
+  }
   const results = {
     meta: { run, startedAt: new Date().toISOString(), commit: commit(), node: process.version, platform: os.platform() + " " + os.release(),
       cpu: (os.cpus()[0] || {}).model, cpus: os.cpus().length, memGB: Math.round(os.totalmem() / 1073741824), args },
     classes: CLASSES,
-    ops: ops.map(o => ({ name: o.name, title: o.title, cls: o.cls, windowed: !!o.windowed })),
+    ops: ops.map(o => ({ name: o.name, title: !args.designVerification && o.name === "orders-page" ? "Orders page, design approval off (list and 2 companions)" : o.title, cls: o.cls, windowed: !!o.windowed })),
     templates: null, tiers: [],
   };
   const save = () => {
@@ -116,6 +124,7 @@ async function main() {
   let S = await openServer(dataDir, { timeoutMs: args.timeoutS * 1000 });
   const T = await buildTemplates(S);
   await S.stop();
+  if (args.designVerification) require("../desktop/server.js").setSmtp(dataDir, { host: "smtp.example.invalid", port: 587, from: "perf@example.com" }, "fixture");
   const db0 = openDb(dataDir);
   const tplPlaced = new Map(db0.prepare("SELECT orderId, placedAt, orgId FROM orders").all().map(r => [r.orderId, r]));
   db0.close();
@@ -139,6 +148,16 @@ async function main() {
     const c = cloneOrders(A, { templates: T.templates, count: add, perDay: args.perDay, state });
     have += add;
     tier.cloneMs = c.ms;
+    // Exercise actual approval records through the same feature gate as the UI.
+    db.prepare(`INSERT INTO global_settings(key,value) VALUES('features',json_object('designVerification',json(?)))
+      ON CONFLICT(key) DO UPDATE SET value=json_set(value,'$.designVerification',json(?))`)
+      .run(String(args.designVerification), String(args.designVerification));
+    if (args.designVerification) {
+      db.prepare(`INSERT INTO design_verifications(token,orgId,orderId,customerEmail,status,sentAt,respondedAt)
+        SELECT 'perf-'||orderId,orgId,orderId,'perf@example.com','approved',placedAt,placedAt FROM orders
+        WHERE orgId=? AND isTest=0 AND voidedAt IS NULL ORDER BY placedAt DESC LIMIT 25
+        ON CONFLICT(token) DO NOTHING`).run(T.shops[0].orgId);
+    }
     const t1 = Date.now();
     tier.checks = { foreignKeyProblems: db.prepare("PRAGMA foreign_key_check").all().length, quickCheck: db.prepare("PRAGMA quick_check").get().quick_check, checkMs: 0 };
     tier.checks.checkMs = Date.now() - t1;
@@ -219,6 +238,11 @@ async function main() {
   console.log("\nReport: " + path.relative(ROOT, path.join(outDir, "report.html")));
   if (args.keepData) console.log("Data kept: " + dataDir + "\n  npm run perf:profile -- --data " + dataDir);
   else fs.rmSync(dataDir, { recursive: true, force: true });
+  const incomplete = results.tiers.flatMap(t => ops.filter(op => {
+    const r = t.ops[op.name];
+    return !r || r.error || r.skipped || r.times?.length !== args.runs;
+  }).map(op => t.orders + "/" + op.name));
+  if (incomplete.length) throw new Error("Incomplete timings for " + incomplete.join(", "));
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

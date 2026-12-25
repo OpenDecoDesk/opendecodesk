@@ -605,6 +605,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
   console.log("\n=== 7. Pay on delivery and Net 30… follow the shop's rules and the role ===");
   const actsOf = async (orgId, id) => flat((await itemsFor(orgId, id)).items).filter(x => x.act).map(x => sig(x.act, x.data));
   // From the board alone: each shop's rules come with the board's orders (nothing from the Orders list).
+  w.adminSetWorkingShop_("all");   // Request all three shops before comparing their payment rules.
   w.eval("window._ordersPod = {}; window._ordersNet30 = {};");
   await go("#orders/board");
   await waitFor(() => card("NEW1"));

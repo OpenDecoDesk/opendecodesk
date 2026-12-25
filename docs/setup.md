@@ -150,7 +150,7 @@ setup would go on with the first site's orders, users and files.
    Settings → Change password.
 2. **Turn on two-step sign-in**: Settings → Two-step sign-in.
 3. **The setup questions open first.** On a new install (no orders, no settings saved yet),
-   signing in opens **Get started — Set up OpenDecoDesk for your shop**. It asks what you make and
+   signing in opens **Settings → Setup questions**. It asks what you make and
    how you work, a few plain questions at a time, then the details: your business and region, how
    customers pay, sales tax, shipping, email and your prices. It shows every change before it saves
    anything, and turns off the parts of the admin you said you don't use (nothing is deleted).

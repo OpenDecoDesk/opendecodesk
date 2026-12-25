@@ -101,6 +101,8 @@ const agoIso = (n) => new Date(Date.now() - n * DAY).toISOString();
   const { timeOp } = require("./perf/lib/measure.js");
   const pageOp = READS.find(o => o.name === "orders-page");
   const ctx = { shops: ["acme"], today: agoIso(0).slice(0, 10), d30: agoIso(30).slice(0, 10) };
+  ok("disabled approvals omit only the proof request", pageOp.bodies({ ...ctx, designVerification: false }).map(b => b.action).join() === "getOrders,getBlanks,getBlankLinks");
+  ok("counts approvals keyed by order", rowsOf({ verifications: { A: {}, B: {} } }) === 2);
   const sent = pageOp ? pageOp.bodies(ctx, 0) : [];
   ok("the orders-page operation sends getOrders with getBlanks (stock only), getBlankLinks and listDesignVerifications",
     sent.map(b => b.action).join() === "getOrders,getBlanks,getBlankLinks,listDesignVerifications" && sent[1].stockOnly === true && sent.every(b => b.action === "getBlanks" || b.org === "acme"));

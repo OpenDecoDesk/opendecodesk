@@ -14406,7 +14406,7 @@ async function drawDesktopSignInBox_(){
   box.innerHTML = `<div class="admin-panel" style="--org-accent:var(--accent);">
     <h2 class="admin-h2" id="gs-desktopSignIn">Sign-in on this computer</h2>
     ${st.on ? `
-      <p class="admin-note">No login required: the program opens signed in as <strong>${escapeHtml(st.email)}</strong>. Anyone who can use this computer can open it.</p>
+      <p class="admin-note">No login required: the program opens signed in as <strong>${escapeHtml(st.email)}</strong>. ${desktopNoLoginWarning_()}</p>
       <form class="admin-form" id="dsiOffForm" style="max-width:440px;">
         ${mine ? `<p class="admin-note">To require a password again, choose the password you'll sign in with from now on.</p>
         <label for="dsiNext">New password (at least ${ADMIN_MIN_PASSWORD_} characters)</label>
@@ -14418,7 +14418,7 @@ async function drawDesktopSignInBox_(){
       </form>` : `
       <p class="admin-note">Each time the program opens, you sign in with your email and password.</p>
       <form class="admin-form" id="dsiOnForm" style="max-width:440px;">
-        <p class="admin-note">No login required: open the program signed in as you, without a password. Anyone who can use this computer can open it. Two-step sign-in has to be off.</p>
+        <p class="admin-note">No login required: open the program signed in as you, without a password. ${desktopNoLoginWarning_()}</p>
         <label for="dsiPassword">Your current password</label>
         <input type="password" id="dsiPassword" autocomplete="current-password" required style="width:100%;margin:4px 0 12px;" />
         <div id="dsiError" role="alert" class="admin-error" style="margin-top:8px;"></div>
@@ -14539,7 +14539,7 @@ function selfUpdateHtml_(s){
   const run = s.run && s.run.phase !== "cancelled" && s.run.phase !== "closed" ? s.run : null;
   const head = `<h3 class="admin-h3" style="margin-top:14px;">Update now</h3>`;
   if (s.blocker === "dev") return head + `<div class="admin-note">A development build has no release to update from: update it by hand.</div>`;
-  if (s.blocker === "no_cloudflare") return head + `<div class="admin-note">To update from this page, connect your Cloudflare account first (Get started → Cloudflare): the update saves a database backup there and keeps its GitHub token with your site's other keys.</div>`;
+  if (s.blocker === "no_cloudflare") return head + `<div class="admin-note">To update from this page, connect your Cloudflare account first (<a href="#getstarted/d:cloudflare">Settings → Setup questions → Connect Cloudflare</a>): the update saves a database backup there and keeps its GitHub token with your site's other keys.</div>`;
   const busy = run && (run.next || run.phase === "conflicts" || run.phase === "deploying");
   let body = "";
   if (!s.copy || !s.tokenSet) {
@@ -15613,7 +15613,7 @@ async function renderAccountSetup(app){
         ${needPassword && adminDesktopNoLogin_() ? `
         <label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 12px;font-weight:400;">
           <input type="checkbox" id="acctNoLogin" style="margin-top:3px;" />
-          <span><strong>No login required</strong> — open the program without a password on this computer. Anyone who can use this computer can open it. You can require a password later in Global settings.</span>
+          <span><strong>No login required</strong> — open the program without a password on this computer. ${desktopNoLoginWarning_()} You can require a password later in Global settings.</span>
         </label>` : ""}
         ${needPassword ? `<div id="acctPasswordFields">
         <label for="acctNext">Password (at least ${ADMIN_MIN_PASSWORD_} characters)</label>
@@ -15637,6 +15637,9 @@ async function renderAccountSetup(app){
 }
 
 // The desktop program's "No login required" (desktop/main.js): offered when the program can keep a password for the admin.
+function desktopNoLoginWarning_(){
+  return "Anyone who can use this computer can open it. Signing out signs you back in automatically. Two-step sign-in is unavailable. Use a private computer account and encrypt the drive and backups.";
+}
 function adminDesktopNoLogin_(){
   return adminDesktop_() && !!window.oddDesktop && typeof window.oddDesktop.setAutoSignIn === "function";
 }
@@ -34882,7 +34885,7 @@ async function loadMachineFileList_(machine, opts){
 
 // ---- Who has an order open (migrations/0126) -------------------------------------------------------------------
 // An order window says so when it opens (mode 'editing' for Edit items, 'viewing' for Dates…), again every 60 seconds
-// while it stays open, and 'none' when it closes; the board shows it on the order's card to everyone else (db.js
+// while visible, immediately on return, and 'none' when it closes; the board shows it on the order's card to everyone else (db.js
 // getBoardOrders openBy). Quiet: it never asks to sign in, and a failure shows nothing. Returns { stop } (safe twice).
 const ORDER_PRESENCE_MS_ = 60000;
 function orderPresence_(orderId, mode){
@@ -34894,9 +34897,17 @@ function orderPresence_(orderId, mode){
       if(p && typeof p.catch === "function") p.catch(() => {});
     }catch(e){ /* quiet */ }
   };
-  send(mode);
-  let timer = setInterval(() => send(mode), ORDER_PRESENCE_MS_);
-  return { stop(){ if(timer === null) return; clearInterval(timer); timer = null; send("none"); } };
+  const refresh = () => { if(document.visibilityState !== "hidden") send(mode); };
+  refresh();
+  let timer = setInterval(refresh, ORDER_PRESENCE_MS_);
+  document.addEventListener("visibilitychange", refresh);
+  return { stop(){
+    if(timer === null) return;
+    document.removeEventListener("visibilitychange", refresh);
+    clearInterval(timer);
+    timer = null;
+    send("none");
+  } };
 }
 
 // ---- Two people editing the same thing -----------------------------------------------------------------------------

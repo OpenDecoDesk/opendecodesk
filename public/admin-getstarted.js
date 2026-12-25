@@ -27,7 +27,7 @@
   "use strict";
 
   const FN = "settings.global";
-  const TITLE = "Set up OpenDecoDesk for your shop";
+  const TITLE = "Setup questions";
   const esc = (v) => escapeHtml(v == null ? "" : String(v));
   const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
@@ -111,8 +111,8 @@
 
   async function renderGetStarted(app, stepId) {
     adminSetHash(stepId ? "getstarted/" + stepId : "getstarted");
-    document.title = adminTitle_("Setup questions");
-    app.innerHTML = `${adminPageHead_(TITLE, { crumbs: [{ label: "Settings" }, { label: "Setup questions" }] })}<div class="wiz" id="gsRoot"><div class="admin-summary">Loading&hellip;</div></div>`;
+    document.title = adminTitle_(TITLE);
+    app.innerHTML = `${adminPageHead_(TITLE, { crumbs: [{ label: "Settings" }, { label: TITLE }] })}<div class="wiz" id="gsRoot"><div class="admin-summary">Loading&hellip;</div></div>`;
     if (!M()) { document.getElementById("gsRoot").innerHTML = `<div class="admin-empty">The setup questions didn't load. Reload the page.</div>`; return; }
     const [info, loaded, keys] = await Promise.all([loadInfo(), loadLive(), loadKeys()]);
     if (!stillHere()) return;
@@ -196,13 +196,13 @@
     const isFirst = idx === 0;
     const canSkipAll = S.canEdit && isFirst && !(S.state && (S.state.appliedAt || S.state.dismissedAt));
     root.innerHTML = `
-      <aside class="wiz-rail" aria-label="Setup questions">
+      <aside class="wiz-rail" aria-label="${TITLE}">
         <select class="wiz-rail-pick" aria-label="Go to a screen">${railSteps.map((s, i) => `<option value="${esc(s.id)}"${s.id === cur.id ? " selected" : ""}>${i + 1} of ${railSteps.length}: ${esc(railLabel(s))}</option>`).join("")}</select>
         <div class="wiz-rail-list">${rail}</div>
       </aside>
       <section class="wiz-main">
         <div class="wiz-top">
-          <div class="wiz-shop">Get started</div>
+          <div class="wiz-shop">${TITLE}</div>
           <div class="wiz-progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${prog.percent}" aria-valuetext="${esc(prog.text)}"><span style="width:${prog.percent}%"></span></div>
           <div class="gs-stepline" id="gsStepLine">${esc(prog.text)}</div>
           ${S.canEdit && cur.id !== "done" ? `<button type="button" class="admin-btn admin-btn-secondary" id="gsExit">Save &amp; exit</button>` : ""}

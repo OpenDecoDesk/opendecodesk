@@ -308,6 +308,14 @@ const newDb = async () => {
   ok("the completed ones still come past the cap", ["B1", "B2", "B3"].every(id => rb.orders.some(o => o.orderId === id && o.step === "completed")));
   ok("every card of the big read is whole (pieces and money from the shared reads)", rb.orders.every(o => o.pieces === 2 && o.total === 40));
   ok("a limit above the cap is the cap", (await S.getBoardOrders(big, { limit: 5000 })).orders.length === 1500);
+  big._raw.exec("UPDATE orders SET paid=1; INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES ('solo','solo','Solo','t','t');");
+  big._raw.run("UPDATE orders SET orgId='solo', placedAt=?, dueDate=? WHERE orderId='B0'", [iso(NOW), iso(NOW).slice(0,10)]);
+  const firstPaid = await S.getBoardOrders(big, { poll: true });
+  ok("1,501 paid orders put the newest due order past page one", firstPaid.more && !ids(firstPaid).includes("B0"));
+  for (const scope of [{ openOffset: 1500 }, { dueThrough: iso(NOW).slice(0,10) }, { orgIds: ["solo"] }]) {
+    const next = await S.getBoardOrders(big, { ...scope, poll: true, known: firstPaid.snapshot });
+    ok("scope recovers the paid order and invalidates the previous snapshot " + JSON.stringify(scope), !next.unchanged && !next.more && same(ids(next), ["B0"]));
+  }
   ok("the big read is quick enough for a page (under 20 seconds here)", secs < 20);
 
   console.log("\n=== 1. getBoardOrders: a database from before the board ===");
@@ -357,6 +365,11 @@ const newDb = async () => {
   globalThis.__role = "admin";
   ok("a different shop or closed window always reloads", (await call({ ...conditional, orgIds: ["dist"] })).body.orders.length === 1 &&
     (await call({ ...conditional, closedDays: 0 })).body.orders.length === OPEN.length);
+  const dueScope = { ...conditional, closedDays: 0, dueThrough: "2026-03-01" };
+  const duePage = (await call(dueScope)).body;
+  ok("due through the business day is inclusive and excludes undated orders", same(ids(duePage).sort(), ["EDGE1", "LATE1"]));
+  ok("refresh reuses the scoped board only for the same day", (await call({ ...dueScope, known: duePage.snapshot })).body.unchanged &&
+    (await call({ ...dueScope, known: duePage.snapshot, dueThrough: "2026-03-03" })).body.orders.some(o => o.orderId === "SOON1"));
   ok("reads before a move ignore a poll token", (await call({ ...conditional, ids: ["RUN1"] })).body.orders.length === 1);
   NOW += 61 * MIN;
   ok("a completed card ages out without a database write", !(await call(conditional)).body.orders.some(o => o.orderId === "DONEIN"));
@@ -369,6 +382,8 @@ const newDb = async () => {
   ok("ids: a number is not an id", await refuse({ ids: [12] }, 400, "One of those isn't an order number."));
   r = await call({ action: "getBoardOrders", ids: Array.from({ length: 100 }, (_, i) => i ? "X" + i : "DONEOUT") });
   ok("ids: 100 is fine, and a closed one comes", r.status === 200 && same(r.body.orders.map(o => o.orderId), ["DONEOUT"]));
+  ok("reject impossible due date", await refuse({ dueThrough: "2026-02-29" }, 400, "Choose a valid due date."));
+  for (const openOffset of [-1, 1.5, "1", 1e20]) ok("reject invalid offset " + openOffset, await refuse({ openOffset }, 400, "Choose a valid board page."));
   ok("orgIds: not a list is refused", await refuse({ orgIds: "acme" }, 400, "One of those shops isn't valid."));
   ok("orgIds: more than 200 is refused", await refuse({ orgIds: Array.from({ length: 201 }, (_, i) => "s" + i) }, 400, "One of those shops isn't valid."));
   ok("orgIds: a malformed shop is refused", await refuse({ orgIds: ["acme", "a shop"] }, 400, "One of those shops isn't valid."));

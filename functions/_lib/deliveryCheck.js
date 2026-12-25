@@ -28,7 +28,7 @@
  * not delivered yet, unknown to the carrier, or that errors is simply checked again on a later run — a
  * failure here never stops the roll-up (the caller wraps it).
  *
- * Database queries are limited the same way (50 a run on the Free plan): given a database that counts them (db.js
+ * We also budget database calls (50 a run on Free): given a database that counts them (db.js
  * runDatabase), a check stops while the caller still has `keep` left and says so with `more`; src/worker.js then
  * carries on in a later hour. `more` is also said when the run's lookups were used up with some not looked at yet today;
  * with `dueOnly` only those are looked up (that later hour: the ones done in the morning don't use up its share again).

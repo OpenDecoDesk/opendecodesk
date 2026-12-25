@@ -82,7 +82,7 @@
 
   // Kept while the admin is open: the filters typed on this visit, per view, and how many cards each cell shows.
   const visit = { filters: {}, shown: {}, mobileCol: {} };
-  const S = { root: null, views: [], view: null, cols: [], orders: [], asOf: "", more: false, loading: false, busy: 0,
+  const S = { root: null, views: [], view: null, cols: [], orders: [], asOf: "", more: false, page: 0, pageSize: 1500, loading: false, busy: 0,
     listErr: "", loadErr: "", timer: null, pending: new Map(), seq: 0, money: false, lastLoad: 0, snapshot: null };
   // The moves, the menu and the views editor fill in window.__boardHooks: afterDraw(root, api), openMenu(card, anchor, ctx),
   // keydown(event, card, api) (true: handled), pointerdown(event, card, api), cardClick(event, card, api), editViews(ctx).
@@ -276,7 +276,7 @@
     if (!Array.isArray(r.decorations)) r.decorations = [];
     return r;
   }
-  async function ask(ids, known) {
+  async function ask(ids, known, page) {
     // completedDays / cancelledDays: how far back closed orders come (db.js getBoardOrders; 0 = none). Cancelled and
     // voided ones only with Show cancelled ticked.
     const cd = closedDays(), showC = !!filters().showCancelled;
@@ -286,6 +286,11 @@
     if (ids) body.ids = ids;
     else {
       body.poll = true;
+      const f = filters(), bar = adminWorkingOrgFilter_();
+      const shops = bar ? [bar] : !f.orgId ? f.orgIds : f.orgId === "*" ? [] : [f.orgId];
+      if (shops && shops.length) body.orgIds = shops;
+      if (f.due !== "") body.dueThrough = addDays_(localToday_(), Number(f.due) || 0);
+      if (page) body.openOffset = page * S.pageSize;
       if (known) body.known = known;
     }
     const d = await adminApi_(body);
@@ -295,18 +300,21 @@
       if (r && r.payOnDelivery) (window._ordersPod = window._ordersPod || {})[orgId] = r.payOnDelivery;
       if (r && r.net30) (window._ordersNet30 = window._ordersNet30 || {})[orgId] = r.net30;
     }
-    return { rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, asOf: d.asOf || new Date().toISOString(), money: d.money, snapshot: d.snapshot };
+    return { rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, max: d.max, asOf: d.asOf || new Date().toISOString(), money: d.money, snapshot: d.snapshot };
   }
   // Only automatic checks may reuse the current cards. A failed request clears the token.
-  async function loadAll(checkOnly = false) {
+  async function loadAll(checkOnly = false, page = S.page) {
     const my = ++S.seq;
     const known = checkOnly ? S.snapshot : null;
     S.snapshot = null;
     S.loading = true; drawStatus();
     try {
-      const a = await ask(null, known);
+      const a = await ask(null, known, page);
       if (my !== S.seq || !stillOn()) return;
-      if (!a.unchanged) { S.orders = a.rows; S.more = a.more; }
+      if (!a.unchanged) {
+        S.orders = a.rows; S.more = a.more; S.page = page;
+        if (Number.isSafeInteger(a.max) && a.max > 0) S.pageSize = a.max;
+      }
       else if (a.openBy) {
         for (const o of S.orders) o.openBy = a.openBy[o.orderId] || [];
       }
@@ -529,7 +537,10 @@
     const bits = [];
     if (S.loadErr) bits.push(`<div class="cust-err">Couldn't load the board: ${escapeHtml(S.loadErr)}. <button type="button" class="admin-btn admin-btn-secondary bd-retry" data-bd-retry data-perm-keep>Try again</button></div>`);
     if (S.listErr) bits.push(`<div class="cust-note">The saved views couldn't be loaded, so this is the built-in "All steps" view.</div>`);
-    if (S.more) bits.push(`<div class="cust-note bd-more-note">There are more open orders than the board loads at once. Use the shop or due filters, or the Orders list.</div>`);
+    if (S.more || S.page) bits.push(`<div class="cust-note bd-more-note">Open orders · Page ${S.page + 1}
+      ${S.page ? '<button type="button" class="admin-btn admin-btn-secondary" data-bd-page="-1" data-perm-keep>Previous</button>' : ""}
+      ${S.more ? '<button type="button" class="admin-btn admin-btn-secondary" data-bd-page="1" data-perm-keep>Next</button>' : ""}
+      Shop and Due apply across pages. Other filters and search apply to this page. <a href="#orders">Orders list</a></div>`);
     st.innerHTML = bits.join("");
     up.textContent = S.loading ? "Loading…" : S.asOf ? "Updated " + adminDateTime_(S.asOf, { hour: "numeric", minute: "2-digit" }) : "";
   }
@@ -693,7 +704,9 @@
       const f = filters();
       const before = f.showCancelled;
       f[k] = t.type === "checkbox" ? t.checked : t.value;
-      if (k === "showCancelled" && f.showCancelled !== before) { draw(); loadAll(); return; }
+      if (k === "due" || (k === "showCancelled" && f.showCancelled !== before)) {
+        S.page = 0; draw(); loadAll(); return;
+      }
       draw();
     });
     let qTimer = null;
@@ -705,6 +718,11 @@
     });
     root.addEventListener("click", (e) => {
       const t = e.target;
+      const paging = t.closest("[data-bd-page]");
+      if (paging) {
+        if (!S.loading && !S.busy && !S.pending.size && !heldByMoves()) loadAll(false, S.page + Number(paging.dataset.bdPage));
+        return;
+      }
       if (t.closest("#bdRefresh") || t.closest("[data-bd-retry]")) { loadAll(); return; }
       if (t.closest("#bdViews")) { editViews(); return; }
       if (t.closest("#bdOffView")) { offViewModal(); return; }
@@ -807,7 +825,7 @@
       await loadViews();
       S.views.forEach(v => { const k = v.key || v.id || "all-steps"; if (was.has(k) && was.get(k) !== JSON.stringify(v.filters || {})) delete visit.filters[k]; });
       if (!stillOn()) return;
-      S.view = pickView(keep);
+      S.page = 0; S.more = false; S.view = pickView(keep);
       drawViewSelect(); drawFilters(); draw();
       await loadAll();
     } })).catch(e => showToast((e && e.message) || "Couldn't load the board views.", true));
@@ -816,7 +834,7 @@
   async function switchView(want) {
     const v = S.views.find(x => x.key === want || x.id === want);
     if (!v || v === S.view) return;
-    S.view = v;
+    S.page = 0; S.more = false; S.view = v;
     savePrefs({ viewId: v.key || v.id });
     adminSetHash(hashFor(v));
     S.orders = []; S.asOf = "";
@@ -867,7 +885,7 @@
   // ---- The page -------------------------------------------------------------------------------------------------------
   async function renderOrdersBoard(app, viewKey) {
     stopPoll(); closeMenu();
-    S.root = null; S.pending.clear();
+    S.root = null; S.pending.clear(); S.page = 0; S.more = false;
     const want = viewKey ? String(viewKey) : "";
     adminSetHash(PAGE + (want ? "/" + encodeURIComponent(want) : ""));
     document.title = adminTitle_("Orders board");

@@ -1077,7 +1077,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   console.log("\n=== A customer's page: their quotes and “New quote for this customer” ===");
   const cpage = () => d.getElementById("custPage");
   const custDrawn = () => !!(cpage() && cpage().querySelector("#custForm"));
-  const openCust = async (id) => { const old = cpage(); if (hashNow() === "customers/" + id) w.adminRoute(); else w.location.hash = "#customers/" + id; return wait(() => cpage() && cpage() !== old && custDrawn()); };
+  const openCust = async (id) => { const old = cpage(); if (hashNow() === "customers/" + id) w.adminRoute(); else w.location.hash = "#customers/" + id; return wait(() => cpage() && cpage() !== old && custDrawn() && q("#custQuotes")?.textContent !== "Loading quotes…"); };
   const qHead = () => qa("#custPage h3.cust-h").find(h => h.textContent === "Quotes");
   const qRows = () => qa("#custPage table.cust-quotes tbody tr");
   d1._raw.run("UPDATE estimates SET updatedAt = '2026-05-03T12:00:00.000Z' WHERE id = ?", [QOLD]);
@@ -1111,7 +1111,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("back on the customer's page, the new quote is listed first", qRows().length === 4 && qRows()[0].querySelector("a").getAttribute("href") === "#quotes/" + QFROMC);
   reset();
   q("#custPhone").value = "555-0102";
-  { const old = cpage(); q("#custSave").click(); await wait(() => cpage() && cpage() !== old && custDrawn()); }
+  { const old = cpage(); q("#custSave").click(); await wait(() => cpage() && cpage() !== old && custDrawn() && q("#custQuotes")?.textContent !== "Loading quotes…"); }
   ok("saving the customer draws the page again without asking for the quotes again — they are still listed", of("saveCustomer").length === 1 && of("listEstimates").length === 0 && qRows().length === 4);
   { const realEnsure = w.ensureQuotesPage_;
     w.ensureQuotesPage_ = () => Promise.reject(new Error("Couldn't load the Quotes page"));
@@ -1136,7 +1136,11 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   ok("an answer with no list reads as no quotes yet", !!qHead() && qa("#custPage .cust-note").some(n => n.textContent === "No quotes yet."));
   scripted = { action: "listEstimates", status: 503, body: { status: "error", message: "Quotes aren't set up on this database yet." } };
   await openCust(PAT);
-  ok("a server that can't list quotes (a database not yet updated): the section is left out, the rest of the page is there", !qHead() && !q("#custNewQuote") && !!q("#custForm") && q(".cust-name").textContent === "Pat Example");
+  ok("a failed quote request leaves the customer and a retry visible", !!qHead() && !!q("#custRetryQuotes") && !!q("#custForm"));
+  const draft = q("#custForm input");
+  draft.value = "Unfinished edit";
+  q("#custRetryQuotes").click();
+  ok("retry restores the list without dropping edits", await wait(() => qRows().length === 4) && draft.isConnected && draft.value === "Unfinished edit");
   features({ quotes: false });
   reset(); await openCust(PAT);
   ok("with the Quotes feature off: no section, and no quotes asked for", !qHead() && of("listEstimates").length === 0);
@@ -1150,6 +1154,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   asRoles("admin");
   { let release; hold = { action: "listEstimates", gate: new Promise(r => { release = r; }) };
     w.location.hash = "#customers/" + SAM; await wait(() => !hold);
+    ok("a slow quotes request leaves the customer usable", custDrawn() && q("#custQuotes")?.textContent === "Loading quotes…");
     await go("quotes");
     release(); await pause(120);
     ok("a customer's quotes that arrive after the admin moved on draw nothing", !!q("#qtQ") && !cpage()); }
